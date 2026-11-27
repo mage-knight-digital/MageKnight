@@ -4350,6 +4350,81 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     // ---- Power of Crystals ----
 
     #[test]
+    fn enemy_target_spells_require_an_eligible_enemy() {
+        const ARCANE_IMMUNE_ENEMY: &str = "shadow";
+        const TARGETABLE_ENEMY: &str = "orc_stonethrowers";
+        const ENEMY_INSTANCE: &str = "enemy_0";
+        let mut state = test_state();
+        state.combat = Some(Box::new(CombatState::default()));
+        for effect in [CardEffect::WingsOfNight, CardEffect::PossessEnemy] {
+            assert!(!is_resolvable(&state, 0, &effect));
+            let combat = state.combat.as_mut().unwrap();
+            combat.enemies = vec![CombatEnemy {
+                enemy_id: mk_types::ids::EnemyId::from(ARCANE_IMMUNE_ENEMY),
+                instance_id: ENEMY_INSTANCE.into(),
+                is_blocked: false, is_defeated: false, damage_assigned: false,
+                is_required_for_conquest: false, summoned_by_instance_id: None,
+                is_summoner_hidden: false, attacks_blocked: vec![],
+                attacks_damage_assigned: vec![], attacks_cancelled: vec![],
+            }];
+            assert!(!is_resolvable(&state, 0, &effect));
+            let enemy = &mut state.combat.as_mut().unwrap().enemies[0];
+            enemy.enemy_id = mk_types::ids::EnemyId::from(TARGETABLE_ENEMY);
+            enemy.is_defeated = true;
+            assert!(!is_resolvable(&state, 0, &effect));
+            state.combat.as_mut().unwrap().enemies[0].is_defeated = false;
+            assert!(is_resolvable(&state, 0, &effect));
+            state.combat.as_mut().unwrap().enemies.clear();
+        }
+    }
+
+    #[test]
+    fn mandatory_discard_for_crystal_requires_non_wound_card() {
+        let mut state = test_state();
+        state.players[0].hand.push(CardId::from(WOUND_CARD_ID));
+        assert!(!is_resolvable(&state, 0, &CardEffect::DiscardForCrystal { optional: false }));
+    }
+
+    #[test]
+    fn mind_read_choice_uses_eligible_color_order() {
+        let mut state = test_state();
+        state.players[0].crystals.red = 3;
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::MindRead { powered: false }, None);
+        let DrainResult::NeedsChoice { options, continuation, resolution } = queue.drain(&mut state, 0) else {
+            panic!("Mind Read should offer a choice");
+        };
+        state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None, skill_id: None, unit_instance_id: None, options,
+            continuation: continuation.into_iter().map(|q| ContinuationEntry { effect: q.effect, source_card_id: q.source_card_id }).collect(),
+            movement_bonus_applied: false, resolution,
+        }));
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+        assert_eq!(state.players[0].crystals.blue, 1);
+    }
+
+    #[test]
+    fn mind_read_last_color_and_continuation() {
+        let mut state = test_state();
+        state.players[0].crystals.red = 3;
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::MindRead { powered: true }, None);
+        queue.push(CardEffect::GainMove { amount: 2 }, None);
+        let DrainResult::NeedsChoice { options, continuation, resolution } = queue.drain(&mut state, 0) else {
+            panic!("Mind Read should offer a choice");
+        };
+        state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None, skill_id: None, unit_instance_id: None, options,
+            continuation: continuation.into_iter().map(|q| ContinuationEntry { effect: q.effect, source_card_id: q.source_card_id }).collect(),
+            movement_bonus_applied: false, resolution,
+        }));
+        resolve_pending_choice(&mut state, 0, 2).unwrap();
+        assert_eq!(state.players[0].crystals.white, 1);
+        assert_eq!(state.players[0].move_points, 2);
+        assert!(state.players[0].pure_mana.is_empty());
+    }
+
+    #[test]
     fn power_crystals_basic_all_below_max_4_colors() {
         let mut state = test_state();
         // All at 0 — 4 eligible colors

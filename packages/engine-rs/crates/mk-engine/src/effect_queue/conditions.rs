@@ -3,6 +3,7 @@
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::state::*;
+use super::utils::is_spell_targetable_enemy;
 
 use crate::unit_eligibility::{has_heal_unit_target, has_ready_unit_target};
 use super::{
@@ -125,8 +126,9 @@ pub(crate) fn is_resolvable(state: &GameState, player_idx: usize, effect: &CardE
             )
         }),
 
-        // DiscardForCrystal: always resolvable (optional can skip)
-        CardEffect::DiscardForCrystal { .. } => true,
+        CardEffect::DiscardForCrystal { optional } => {
+            *optional || player.hand.iter().any(|c| c.as_str() != WOUND_CARD_ID)
+        }
 
         // Sacrifice: need crystal pairs
         CardEffect::Sacrifice => {
@@ -207,14 +209,8 @@ pub(crate) fn is_resolvable(state: &GameState, player_idx: usize, effect: &CardE
             let has_command_slot = player.units.len() < player.command_tokens as usize;
             !free_recruit_unit_indices(&state.offers.units, has_command_slot).is_empty()
         }
-        CardEffect::WingsOfNight => {
-            // Need to be in combat with non-arcane-immune enemies
-            state.combat.is_some()
-        }
-        CardEffect::PossessEnemy => {
-            // Need to be in combat with non-arcane-immune enemies
-            state.combat.is_some()
-        }
+        CardEffect::WingsOfNight | CardEffect::PossessEnemy => state.combat.as_ref()
+            .is_some_and(|combat| combat.enemies.iter().any(is_spell_targetable_enemy)),
         CardEffect::Meditation { .. } => true,
         CardEffect::ReadyUnitsBudget { .. } => {
             // Need at least one spent unit
