@@ -645,6 +645,95 @@ export function extractLevelUpAAOptions(actions: LegalAction[]): LevelUpAAOption
 }
 
 // =============================================================================
+// Site conquest reward options
+// =============================================================================
+
+export interface ArtifactSelectionOption {
+  cardId: string;
+  action: LegalAction;
+}
+
+export function extractArtifactSelectionOptions(actions: LegalAction[]): ArtifactSelectionOption[] {
+  const result: ArtifactSelectionOption[] = [];
+  for (const action of actions) {
+    if (actionType(action) !== "SelectArtifact") continue;
+    const data = actionData(action)!;
+    result.push({
+      cardId: data["card_id"] as string,
+      action,
+    });
+  }
+  return result;
+}
+
+export interface CrystalRollColorOption {
+  color: string;
+  action: LegalAction;
+}
+
+export function extractCrystalRollColorOptions(actions: LegalAction[]): CrystalRollColorOption[] {
+  const result: CrystalRollColorOption[] = [];
+  for (const action of actions) {
+    if (actionType(action) !== "ResolveCrystalRollColor") continue;
+    const data = actionData(action)!;
+    result.push({
+      color: data["color"] as string,
+      action,
+    });
+  }
+  return result;
+}
+
+export interface RewardCardOption {
+  cardId: string;
+  rewardIndex: number;
+  unitId: string | null;
+  action: LegalAction;
+}
+
+export interface DisbandUnitRewardOption {
+  unitInstanceId: string;
+  rewardUnitId: string;
+  action: LegalAction;
+}
+
+export interface RewardSelectionActions {
+  cardOptions: RewardCardOption[];
+  disbandUnitOptions: DisbandUnitRewardOption[];
+  forfeitUnitAction?: LegalAction;
+}
+
+export function extractRewardSelectionActions(actions: LegalAction[]): RewardSelectionActions {
+  const result: RewardSelectionActions = {
+    cardOptions: [],
+    disbandUnitOptions: [],
+  };
+
+  for (const action of actions) {
+    const type = actionType(action);
+    const data = actionData(action);
+    if (type === "SelectReward" && data) {
+      result.cardOptions.push({
+        cardId: data["card_id"] as string,
+        rewardIndex: data["reward_index"] as number,
+        unitId: (data["unit_id"] as string | null | undefined) ?? null,
+        action,
+      });
+    } else if (type === "DisbandUnitForReward" && data) {
+      result.disbandUnitOptions.push({
+        unitInstanceId: data["unit_instance_id"] as string,
+        rewardUnitId: data["reward_unit_id"] as string,
+        action,
+      });
+    } else if (type === "ForfeitUnitReward") {
+      result.forfeitUnitAction = action;
+    }
+  }
+
+  return result;
+}
+
+// =============================================================================
 // Generic action presence check
 // =============================================================================
 

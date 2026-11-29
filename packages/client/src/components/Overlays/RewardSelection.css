@@ -60,6 +60,43 @@
   background: var(--surface-hover-lift);
 }
 
+.reward-selection__card--crystal-red {
+  border-color: #c0392b;
+}
+
+.reward-selection__card--crystal-blue {
+  border-color: #2980b9;
+}
+
+.reward-selection__card--crystal-green {
+  border-color: #27ae60;
+}
+
+.reward-selection__card--crystal-white {
+  border-color: #d0d4dc;
+}
+
+.reward-selection__actions {
+  display: flex;
+  justify-content: center;
+  margin-top: 1rem;
+}
+
+.reward-selection__forfeit {
+  background: transparent;
+  border: 1px solid var(--border-on-raised);
+  border-radius: 6px;
+  padding: 0.5rem 1.25rem;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.reward-selection__forfeit:hover {
+  border-color: var(--text-primary);
+  color: var(--text-primary);
+}
+
 .reward-selection__card-name {
   font-size: 1rem;
   font-weight: 500;

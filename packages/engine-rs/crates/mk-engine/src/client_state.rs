@@ -156,7 +156,7 @@ fn to_client_player(player: &PlayerState, is_self: bool, state: &GameState) -> C
             .pending
             .active
             .as_ref()
-            .map(|active| to_client_pending(active, player, state)),
+            .map(|active| to_client_pending(active, player, is_self, state)),
     }
 }
 
@@ -167,6 +167,7 @@ fn to_client_player(player: &PlayerState, is_self: bool, state: &GameState) -> C
 fn to_client_pending(
     active: &ActivePending,
     player: &PlayerState,
+    is_self: bool,
     state: &GameState,
 ) -> ClientPendingInfo {
     let kind = pending_kind(active).to_string();
@@ -184,7 +185,7 @@ fn to_client_pending(
         }),
         _ => None,
     };
-    let card_ids = pending_card_ids(active, player);
+    let card_ids = pending_card_ids(active, player, is_self);
     ClientPendingInfo {
         kind,
         label,
@@ -196,7 +197,7 @@ fn to_client_pending(
 }
 
 /// Expose card IDs for pendings that require the client to show a card selection UI.
-fn pending_card_ids(active: &ActivePending, player: &PlayerState) -> Vec<CardId> {
+fn pending_card_ids(active: &ActivePending, player: &PlayerState, is_self: bool) -> Vec<CardId> {
     match active {
         ActivePending::Meditation(_) => {
             // Expose discard pile card IDs so the client can show card images
@@ -210,16 +211,17 @@ fn pending_card_ids(active: &ActivePending, player: &PlayerState) -> Vec<CardId>
         ActivePending::TacticDecision(td) => {
             use mk_types::pending::PendingTacticDecision;
             match td {
-                PendingTacticDecision::Preparation { deck_snapshot } => {
+                PendingTacticDecision::Preparation { deck_snapshot } if is_self => {
                     deck_snapshot.clone()
                 }
                 _ => Vec::new(),
             }
         }
-        ActivePending::DiscardForCrystal(_) => {
+        ActivePending::DiscardForCrystal(_) if is_self => {
             // Expose hand card IDs (already visible to self, but included for consistency)
             player.hand.clone()
         }
+        ActivePending::ArtifactSelection(sel) if is_self => sel.choices.to_vec(),
         _ => Vec::new(),
     }
 }
@@ -303,7 +305,14 @@ fn pending_label(active: &ActivePending) -> &'static str {
             _ => "Select cards",
         },
         ActivePending::SelectCombatEnemy { .. } => "Select combat enemy",
-        ActivePending::SiteRewardChoice { .. } => "Select reward",
+        ActivePending::SiteRewardChoice { reward, .. } => match reward {
+            mk_types::pending::SiteReward::Spell { .. } => "Select a spell from the offer",
+            mk_types::pending::SiteReward::AdvancedAction { .. } => {
+                "Select an advanced action from the offer"
+            }
+            mk_types::pending::SiteReward::Unit => "Select a unit reward",
+            _ => "Select reward",
+        },
         ActivePending::TomeOfAllSpells(_) => "Tome of All Spells",
         ActivePending::CircletOfProficiency(_) => "Circlet of Proficiency",
         ActivePending::ArtifactSelection(_) => "Select artifact to keep",
@@ -1034,5 +1043,33 @@ mod tests {
         // Round-trip
         let _: ClientGameState =
             serde_json::from_str(&json).expect("should deserialize from JSON");
+    }
+
+    #[test]
+    fn artifact_selection_exposes_choices_only_to_self() {
+        let mut state = create_solo_game(42, Hero::Arythea);
+        let mut choices = arrayvec::ArrayVec::new();
+        choices.push(CardId::from("banner_of_command"));
+        choices.push(CardId::from("ring_of_flame"));
+        state.players[0].pending.active = Some(ActivePending::ArtifactSelection(
+            mk_types::pending::PendingArtifactSelection {
+                choices,
+                keep_count: 1,
+            },
+        ));
+
+        let self_id = state.players[0].id.clone();
+        let self_view = to_client_state(&state, &self_id);
+        let self_pending = self_view.players[0].pending.as_ref().unwrap();
+        assert_eq!(self_pending.kind, "artifact_selection");
+        assert_eq!(self_pending.card_ids.len(), 2);
+
+        let other_view = to_client_state(&state, &PlayerId::from("other_player"));
+        let other_pending = other_view.players[0].pending.as_ref().unwrap();
+        assert_eq!(other_pending.kind, "artifact_selection");
+        assert!(
+            other_pending.card_ids.is_empty(),
+            "Opponent should not see private artifact selection card IDs"
+        );
     }
 }
