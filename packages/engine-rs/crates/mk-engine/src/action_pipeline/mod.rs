@@ -1166,6 +1166,8 @@ fn action_type_label(action: &LegalAction) -> String {
             TacticDecisionData::SparingPowerTake => "SparingPowerTake".to_string(),
             TacticDecisionData::Preparation { .. } => "PreparationSelect".to_string(),
             TacticDecisionData::ManaSteal { .. } => "ManaSteal".to_string(),
+            TacticDecisionData::LongNightActivate => "LongNightActivate".to_string(),
+            TacticDecisionData::LongNightSkip => "LongNightSkip".to_string(),
         },
         LegalAction::ActivateTactic => "ActivateTactic".to_string(),
         LegalAction::InitiateManaSearch => "InitiateManaSearch".to_string(),

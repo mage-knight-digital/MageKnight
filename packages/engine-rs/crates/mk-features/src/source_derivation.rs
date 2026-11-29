@@ -233,6 +233,13 @@ fn derive_tactic_decision_source(
                     _ => "pending_tactic_decision.card",
                 }
             }
+            PendingTacticDecision::LongNight { .. } => match data {
+                mk_types::legal_action::TacticDecisionData::LongNightActivate => {
+                    "normal.tactic.activate"
+                }
+                mk_types::legal_action::TacticDecisionData::LongNightSkip => "turn.end_turn",
+                _ => "pending_tactic_decision.card",
+            },
         },
         _ => "pending_tactic_decision.card",
     }
@@ -348,7 +355,7 @@ mod tests {
             "pending_choice.index",
             "normal.turn.end_turn", "normal.turn.declare_rest",
             "normal.turn.complete_rest", "normal.turn.announce_end_round",
-            "normal.turn.forfeit", "turn.undo",
+            "normal.turn.forfeit", "turn.end_turn", "turn.undo",
             "tactics.available", "normal.tactic.activate", "normal.tactic.reroll",
             "pending_tactic_decision.die", "pending_tactic_decision.card",
             "pending_tactic_decision.cards.0", "pending_tactic_decision.cards.1",

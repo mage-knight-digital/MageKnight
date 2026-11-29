@@ -1,6 +1,8 @@
 //! Tactic selection, decision resolution, subset selection, and activation.
 
-use mk_data::tactics::tactic_turn_order;
+use mk_data::tactics::{
+    tactic_turn_order, TACTIC_LONG_NIGHT, TACTIC_MIDNIGHT_MEDITATION, TACTIC_THE_RIGHT_MOMENT,
+};
 use mk_types::enums::*;
 use mk_types::events::GameEvent;
 use mk_types::ids::{CardId, CombatInstanceId, PlayerId};
@@ -11,7 +13,7 @@ use mk_types::pending::{
 };
 use mk_types::state::*;
 
-use crate::mana;
+use crate::{end_turn, mana};
 
 use super::{ApplyError, ApplyResult};
 use super::turn_flow;
@@ -288,6 +290,42 @@ pub(super) fn apply_resolve_tactic_decision(
             player.pending.active = None;
             player.flags.remove(PlayerFlags::BEFORE_TURN_TACTIC_PENDING);
         }
+
+        TacticDecisionData::LongNightActivate => {
+            let draw_limit = match state.players[player_idx].pending.active.take() {
+                Some(ActivePending::TacticDecision(PendingTacticDecision::LongNight {
+                    draw_limit,
+                })) => draw_limit,
+                other => {
+                    state.players[player_idx].pending.active = other;
+                    return Err(ApplyError::InternalError(
+                        "LongNightActivate: no Long Night mid-draw decision pending".into(),
+                    ));
+                }
+            };
+            end_turn::execute_long_night(state, player_idx);
+            end_turn::draw_up_to_limit(&mut state.players[player_idx], draw_limit);
+            return turn_flow::end_turn_result_to_apply(
+                Ok(end_turn::advance_turn_pub(state, player_idx)),
+                state,
+            );
+        }
+
+        TacticDecisionData::LongNightSkip => {
+            match state.players[player_idx].pending.active.take() {
+                Some(ActivePending::TacticDecision(PendingTacticDecision::LongNight { .. })) => {}
+                other => {
+                    state.players[player_idx].pending.active = other;
+                    return Err(ApplyError::InternalError(
+                        "LongNightSkip: no Long Night mid-draw decision pending".into(),
+                    ));
+                }
+            }
+            return turn_flow::end_turn_result_to_apply(
+                Ok(end_turn::advance_turn_pub(state, player_idx)),
+                state,
+            );
+        }
     }
 
     Ok(ApplyResult {
@@ -537,22 +575,13 @@ pub(super) fn apply_activate_tactic(
     state.players[player_idx].flags.insert(PlayerFlags::TACTIC_FLIPPED);
 
     match tactic_id.as_str() {
-        "the_right_moment" => {
+        TACTIC_THE_RIGHT_MOMENT => {
             state.players[player_idx].tactic_state.extra_turn_pending = true;
         }
-        "long_night" => {
-            // Shuffle discard pile
-            let discard = &mut state.players[player_idx].discard;
-            state.rng.shuffle(discard);
-            // Move min(3, discard.len()) from discard to deck
-            let player = &mut state.players[player_idx];
-            let move_count = 3.min(player.discard.len());
-            for _ in 0..move_count {
-                let card = player.discard.remove(0);
-                player.deck.push(card);
-            }
+        TACTIC_LONG_NIGHT => {
+            end_turn::execute_long_night(state, player_idx);
         }
-        "midnight_meditation" => {
+        TACTIC_MIDNIGHT_MEDITATION => {
             let hand_len = state.players[player_idx].hand.len();
             if hand_len > 0 {
                 state.players[player_idx].pending.active =

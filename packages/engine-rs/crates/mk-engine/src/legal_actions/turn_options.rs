@@ -137,9 +137,9 @@ fn can_activate_tactic(state: &GameState, player_idx: usize) -> bool {
         return false;
     }
     match player.selected_tactic.as_ref().map(|t| t.as_str()) {
-        Some("the_right_moment") => state.end_of_round_announced_by.is_none(),
-        Some("long_night") => player.deck.is_empty() && !player.discard.is_empty(),
-        Some("midnight_meditation") => {
+        Some(mk_data::tactics::TACTIC_THE_RIGHT_MOMENT) => state.end_of_round_announced_by.is_none(),
+        Some(mk_data::tactics::TACTIC_LONG_NIGHT) => crate::end_turn::can_activate_long_night(player),
+        Some(mk_data::tactics::TACTIC_MIDNIGHT_MEDITATION) => {
             !player
                 .flags
                 .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)

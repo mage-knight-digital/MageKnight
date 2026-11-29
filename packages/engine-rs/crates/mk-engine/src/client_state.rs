@@ -648,6 +648,11 @@ fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameSta
         ActivePending::TacticDecision(mk_types::pending::PendingTacticDecision::SparingPower) => {
             vec![player.tactic_state.sparing_power_stored.len().to_string()]
         }
+        ActivePending::TacticDecision(mk_types::pending::PendingTacticDecision::LongNight {
+            draw_limit,
+        }) => {
+            vec![draw_limit.to_string()]
+        }
         _ => Vec::new(),
     }
 }

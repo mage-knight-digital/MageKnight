@@ -1477,3 +1477,449 @@ fn stale_epoch_rejected_for_tactic_selection() {
     assert!(matches!(result, Err(ApplyError::StaleActionSet { .. })));
 }
 
+#[test]
+fn long_night_mid_draw_offers_activation_and_resumes_draw() {
+    let mut state = setup_playing_game(vec!["march", "rage"]);
+    state.time_of_day = TimeOfDay::Night;
+    state.players[0].selected_tactic =
+        Some(mk_types::ids::TacticId::from(mk_data::tactics::TACTIC_LONG_NIGHT));
+    state.players[0].deck = vec![CardId::from("stamina"), CardId::from("swiftness")];
+    state.players[0].discard = vec![
+        CardId::from("determination"),
+        CardId::from("promise"),
+        CardId::from("threaten"),
+        CardId::from("crystallize"),
+    ];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from("march"),
+            sideways_as: SidewaysAs::Move,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+    // Hand had 1 card ("rage") + drew 2 from deck = 3 cards (< hand_limit 5).
+    assert_eq!(state.players[0].hand.len(), 3);
+    assert!(state.players[0].deck.is_empty());
+    assert!(
+        matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::TacticDecision(PendingTacticDecision::LongNight {
+                draw_limit: 5,
+            }))
+        ),
+        "End-of-turn draw should pause to offer Long Night when deck empties mid-draw"
+    );
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.contains(&LegalAction::ResolveTacticDecision {
+        data: TacticDecisionData::LongNightActivate,
+    }));
+    assert!(legal.actions.contains(&LegalAction::ResolveTacticDecision {
+        data: TacticDecisionData::LongNightSkip,
+    }));
+
+    // Activate Long Night: 5 discard cards (4 + played "march") → 3 shuffled into deck,
+    // then 2 drawn to reach hand_limit 5 (leaving 1 in deck, 2 in discard).
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveTacticDecision {
+            data: TacticDecisionData::LongNightActivate,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(!state.players[0].pending.has_active());
+    assert!(state.players[0].flags.contains(PlayerFlags::TACTIC_FLIPPED));
+    assert_eq!(state.players[0].hand.len(), 5);
+    assert_eq!(state.players[0].deck.len(), 1);
+    assert_eq!(state.players[0].discard.len(), 2);
+}
+
+#[test]
+fn long_night_mid_draw_skip_preserves_tactic_and_stops_draw() {
+    let mut state = setup_playing_game(vec!["march", "rage"]);
+    state.time_of_day = TimeOfDay::Night;
+    state.players[0].selected_tactic =
+        Some(mk_types::ids::TacticId::from(mk_data::tactics::TACTIC_LONG_NIGHT));
+    state.players[0].deck = vec![CardId::from("stamina"), CardId::from("swiftness")];
+    state.players[0].discard = vec![
+        CardId::from("determination"),
+        CardId::from("promise"),
+        CardId::from("threaten"),
+        CardId::from("crystallize"),
+    ];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from("march"),
+            sideways_as: SidewaysAs::Move,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert!(state.players[0].pending.has_active());
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveTacticDecision {
+            data: TacticDecisionData::LongNightSkip,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(!state.players[0].pending.has_active());
+    assert!(
+        !state.players[0].flags.contains(PlayerFlags::TACTIC_FLIPPED),
+        "Declining Long Night mid-draw must leave tactic unflipped for later use"
+    );
+    assert_eq!(state.players[0].hand.len(), 3);
+    assert!(state.players[0].deck.is_empty());
+    assert_eq!(state.players[0].discard.len(), 5);
+}
+
+#[test]
+fn long_night_mid_draw_prevents_premature_round_end_when_activated() {
+    let mut state = setup_playing_game(vec!["march"]);
+    state.time_of_day = TimeOfDay::Night;
+    state.players[0].selected_tactic =
+        Some(mk_types::ids::TacticId::from(mk_data::tactics::TACTIC_LONG_NIGHT));
+    state.players[0].deck.clear();
+    state.players[0].discard = vec![
+        CardId::from("stamina"),
+        CardId::from("swiftness"),
+        CardId::from("rage"),
+    ];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from("march"),
+            sideways_as: SidewaysAs::Move,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Hand and deck are both empty when ending turn, but Long Night can be used mid-draw!
+    let start_round = state.round;
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert!(state.players[0].pending.has_active());
+    assert_eq!(state.round, start_round);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveTacticDecision {
+            data: TacticDecisionData::LongNightActivate,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // 3 cards moved to deck and immediately drawn into hand → round continues!
+    assert_eq!(state.round, start_round);
+    assert_eq!(state.round_phase, RoundPhase::PlayerTurns);
+    assert_eq!(state.players[0].hand.len(), 3);
+    assert!(state.players[0].deck.is_empty());
+    assert_eq!(state.players[0].discard.len(), 1);
+    assert!(state.players[0].flags.contains(PlayerFlags::TACTIC_FLIPPED));
+}
+
+#[test]
+fn long_night_mid_draw_skip_with_empty_hand_ends_round() {
+    let mut state = setup_playing_game(vec!["march"]);
+    state.time_of_day = TimeOfDay::Night;
+    state.players[0].selected_tactic =
+        Some(mk_types::ids::TacticId::from(mk_data::tactics::TACTIC_LONG_NIGHT));
+    state.players[0].deck.clear();
+    state.players[0].discard = vec![CardId::from("stamina")];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from("march"),
+            sideways_as: SidewaysAs::Move,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let start_round = state.round;
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert!(state.players[0].pending.has_active());
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveTacticDecision {
+            data: TacticDecisionData::LongNightSkip,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Hand + deck are both empty after declining Long Night → solo round ends!
+    assert_eq!(state.round, start_round + 1);
+    assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+}
+
+#[test]
+fn long_night_no_mid_draw_prompt_when_deck_satisfies_hand_limit() {
+    let mut state = setup_playing_game(vec!["march", "rage", "stamina", "swiftness"]);
+    state.time_of_day = TimeOfDay::Night;
+    state.players[0].selected_tactic =
+        Some(mk_types::ids::TacticId::from(mk_data::tactics::TACTIC_LONG_NIGHT));
+    // Hand will have 3 cards after playing 1; deck has exactly 2 cards to reach hand_limit 5.
+    state.players[0].deck = vec![CardId::from("determination"), CardId::from("promise")];
+    state.players[0].discard = vec![CardId::from("threaten")];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from("march"),
+            sideways_as: SidewaysAs::Move,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+    assert!(
+        !state.players[0].pending.has_active(),
+        "Should not prompt mid-draw when deck had enough cards to reach hand limit"
+    );
+    assert_eq!(state.players[0].hand.len(), 5);
+    assert!(state.players[0].deck.is_empty());
+    assert!(!state.players[0].flags.contains(PlayerFlags::TACTIC_FLIPPED));
+}
+
+#[test]
+fn long_night_no_mid_draw_prompt_when_already_flipped() {
+    let mut state = setup_playing_game(vec!["march", "rage"]);
+    state.time_of_day = TimeOfDay::Night;
+    state.players[0].selected_tactic =
+        Some(mk_types::ids::TacticId::from(mk_data::tactics::TACTIC_LONG_NIGHT));
+    state.players[0].flags.insert(PlayerFlags::TACTIC_FLIPPED);
+    state.players[0].deck = vec![CardId::from("stamina")];
+    state.players[0].discard = vec![CardId::from("determination"), CardId::from("promise")];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from("march"),
+            sideways_as: SidewaysAs::Move,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+    assert!(!state.players[0].pending.has_active());
+    assert_eq!(state.players[0].hand.len(), 2);
+}
+
+#[test]
+fn long_night_mid_draw_respects_hand_limit_bonuses() {
+    let mut state = setup_playing_game(vec!["march", "rage", "stamina", "swiftness"]);
+    state.time_of_day = TimeOfDay::Night;
+    state.players[0].selected_tactic =
+        Some(mk_types::ids::TacticId::from(mk_data::tactics::TACTIC_LONG_NIGHT));
+    state.players[0].meditation_hand_limit_bonus = 2; // effective draw_limit = 5 + 2 = 7
+    state.players[0].deck = vec![CardId::from("determination"), CardId::from("promise")];
+    state.players[0].discard = vec![
+        CardId::from("threaten"),
+        CardId::from("crystallize"),
+        CardId::from("improvisation"),
+    ];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from("march"),
+            sideways_as: SidewaysAs::Move,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Hand has 3 + 2 drawn = 5, which equals base hand_limit (5) but is < draw_limit (7).
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::TacticDecision(PendingTacticDecision::LongNight {
+            draw_limit: 7,
+        }))
+    ));
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveTacticDecision {
+            data: TacticDecisionData::LongNightActivate,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.players[0].hand.len(), 7);
+    assert_eq!(state.players[0].deck.len(), 1);
+}
+
+#[test]
+fn long_night_mid_draw_after_even_level_up() {
+    let mut state = setup_playing_game(vec!["march"]);
+    state.time_of_day = TimeOfDay::Night;
+    state.players[0].selected_tactic =
+        Some(mk_types::ids::TacticId::from(mk_data::tactics::TACTIC_LONG_NIGHT));
+    state.players[0].fame = 3; // crosses level 2 at end of turn
+    state.players[0].deck.clear();
+    state.players[0].discard = vec![
+        CardId::from("stamina"),
+        CardId::from("swiftness"),
+        CardId::from("rage"),
+    ];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from("march"),
+            sideways_as: SidewaysAs::Move,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::LevelUpReward(_))
+    ));
+
+    // Step 1: pick drawn skill 0
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ChooseLevelUpSkill {
+            skill_index: 0,
+            from_common_pool: false,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Step 2: pick first AA from offer (placed on top of empty deck, then drawn → hand=1 < 5)
+    let aa_id = state.offers.advanced_actions[0].clone();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ChooseLevelUpAdvancedAction {
+            advanced_action_id: aa_id,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::TacticDecision(PendingTacticDecision::LongNight {
+            draw_limit: 5,
+        }))
+    ));
+    assert_eq!(state.players[0].hand.len(), 1);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveTacticDecision {
+            data: TacticDecisionData::LongNightActivate,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(!state.players[0].pending.has_active());
+    assert_eq!(state.players[0].hand.len(), 4);
+    assert!(state.players[0].flags.contains(PlayerFlags::TACTIC_FLIPPED));
+}
+
+

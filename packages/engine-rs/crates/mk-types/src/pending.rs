@@ -761,6 +761,7 @@ pub enum PendingTacticDecision {
     ManaSteal,
     Preparation { deck_snapshot: Vec<CardId> },
     SparingPower,
+    LongNight { draw_limit: usize },
 }
 
 /// Pending terrain cost reduction choice.

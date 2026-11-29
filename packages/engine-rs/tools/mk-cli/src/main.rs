@@ -1141,6 +1141,10 @@ fn format_tactic_decision(data: &TacticDecisionData, state: &GameState, player_i
         }
         TacticDecisionData::SparingPowerStash => "Sparing Power: stash top card".into(),
         TacticDecisionData::SparingPowerTake => "Sparing Power: take all stored cards".into(),
+        TacticDecisionData::LongNightActivate => {
+            "Long Night: shuffle discard (up to 3 to deck) and continue drawing".into()
+        }
+        TacticDecisionData::LongNightSkip => "Long Night: skip and finish turn".into(),
     }
 }
 

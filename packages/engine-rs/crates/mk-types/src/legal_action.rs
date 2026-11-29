@@ -23,6 +23,10 @@ pub enum TacticDecisionData {
     SparingPowerStash,
     /// Sparing Power: take all stashed cards to hand.
     SparingPowerTake,
+    /// Long Night (mid-draw): shuffle discard, put up to 3 cards into deck, and continue drawing.
+    LongNightActivate,
+    /// Long Night (mid-draw): decline activation and finish ending the turn.
+    LongNightSkip,
 }
 
 /// Player decision for a scheduled card end-turn effect.

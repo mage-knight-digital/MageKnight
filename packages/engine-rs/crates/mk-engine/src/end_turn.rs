@@ -11,11 +11,16 @@
 
 use arrayvec::ArrayVec;
 use mk_data::levels::{get_level_from_fame, get_level_stats, is_skill_level_up};
-use mk_data::tactics::get_tactics_for_time;
+use mk_data::tactics::{
+    get_tactics_for_time, LONG_NIGHT_DECK_REFILL_COUNT, TACTIC_LONG_NIGHT, TACTIC_PLANNING,
+};
 use mk_types::enums::*;
 use mk_types::ids::*;
 use mk_types::modifier::{ModifierEffect, RuleOverride};
-use mk_types::pending::{ActivePending, DeferredPending, PendingLevelUpReward, MAX_DEEP_MINE_COLORS, MAX_DRAWN_SKILLS};
+use mk_types::pending::{
+    ActivePending, DeferredPending, PendingLevelUpReward, PendingTacticDecision,
+    MAX_DEEP_MINE_COLORS, MAX_DRAWN_SKILLS,
+};
 use mk_types::state::*;
 
 use crate::card_play::is_rule_active;
@@ -166,15 +171,20 @@ pub fn end_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnResul
 
     // Card flow: play area → discard, draw up to hand limit
     // (Time Bending: return played cards to hand, skip draw)
-    if is_time_bending {
+    let awaiting_long_night = if is_time_bending {
         process_time_bending_card_flow(state, player_idx);
+        false
     } else {
-        process_card_flow(state, player_idx);
-    }
+        process_card_flow(state, player_idx)
+    };
 
     // Return dice while the spent and reserved die records are still available.
     cleanup_end_turn_mana(state, player_idx);
     reset_player_turn_inner(&mut state.players[player_idx]);
+
+    if awaiting_long_night {
+        return Ok(EndTurnResult::AwaitingEndTurnChoice);
+    }
 
     // Determine next player or round end
     let result = advance_turn(state, player_idx, is_time_bending);
@@ -402,8 +412,9 @@ pub fn process_level_ups_pub(state: &mut GameState, player_idx: usize) {
 }
 
 /// Public wrapper for process_card_flow (used by action_pipeline after level-up rewards).
-pub fn process_card_flow_pub(state: &mut GameState, player_idx: usize) {
-    process_card_flow(state, player_idx);
+/// Returns true if Long Night mid-draw choice is now pending.
+pub fn process_card_flow_pub(state: &mut GameState, player_idx: usize) -> bool {
+    process_card_flow(state, player_idx)
 }
 
 /// Public wrapper for advance_turn (used by action_pipeline after level-up rewards).
@@ -618,11 +629,46 @@ fn city_leader_bonus(player_id: &mk_types::ids::PlayerId, shield_tokens: &[mk_ty
     }
 }
 
+/// Returns true when the player has Long Night unflipped, an empty Deed deck, and a non-empty discard pile.
+pub(crate) fn can_activate_long_night(player: &PlayerState) -> bool {
+    !player.flags.contains(PlayerFlags::TACTIC_FLIPPED)
+        && player.selected_tactic.as_ref().map(|t| t.as_str()) == Some(TACTIC_LONG_NIGHT)
+        && player.deck.is_empty()
+        && !player.discard.is_empty()
+}
+
+/// Execute Long Night: flip the tactic, shuffle discard pile, and move up to 3 cards into the Deed deck.
+pub(crate) fn execute_long_night(state: &mut GameState, player_idx: usize) {
+    state.players[player_idx]
+        .flags
+        .insert(PlayerFlags::TACTIC_FLIPPED);
+    let discard = &mut state.players[player_idx].discard;
+    state.rng.shuffle(discard);
+    let player = &mut state.players[player_idx];
+    let move_count = LONG_NIGHT_DECK_REFILL_COUNT.min(player.discard.len());
+    for _ in 0..move_count {
+        let card = player.discard.remove(0);
+        player.deck.push(card);
+    }
+}
+
+/// Draw cards from the player's Deed deck until reaching `draw_limit` or emptying the deck.
+pub(crate) fn draw_up_to_limit(player: &mut PlayerState, draw_limit: usize) {
+    while player.hand.len() < draw_limit {
+        if player.deck.is_empty() {
+            break;
+        }
+        let card = player.deck.remove(0);
+        player.hand.push(card);
+    }
+}
+
 /// Move play area to discard, draw up to hand limit.
 ///
-/// Matches TS `processCardFlow()` in `cardFlow.ts`.
-/// No mid-round reshuffle — stops drawing if deck empties.
-fn process_card_flow(state: &mut GameState, player_idx: usize) {
+/// If the Deed deck empties before reaching `draw_limit` and Long Night can be activated,
+/// creates `PendingTacticDecision::LongNight` and returns `true` so the player can activate
+/// Long Night mid-draw and continue drawing.
+fn process_card_flow(state: &mut GameState, player_idx: usize) -> bool {
     // Compute site bonus before mutable borrow (needs shared access to map)
     let site_bonus = count_adjacent_site_hand_bonus(state, player_idx);
 
@@ -633,7 +679,7 @@ fn process_card_flow(state: &mut GameState, player_idx: usize) {
 
     // Draw up to hand limit (base hand_limit from level stats)
     // Planning tactic: +1 hand limit when drawing up (if hand has ≥2 cards)
-    let planning_bonus = if player.selected_tactic.as_ref().map(|t| t.as_str()) == Some("planning")
+    let planning_bonus = if player.selected_tactic.as_ref().map(|t| t.as_str()) == Some(TACTIC_PLANNING)
         && player.hand.len() >= 2
     {
         1
@@ -643,13 +689,16 @@ fn process_card_flow(state: &mut GameState, player_idx: usize) {
     let draw_limit =
         (player.hand_limit as usize) + planning_bonus + (player.meditation_hand_limit_bonus as usize) + site_bonus;
 
-    while player.hand.len() < draw_limit {
-        if player.deck.is_empty() {
-            break; // No mid-round reshuffle
-        }
-        let card = player.deck.remove(0);
-        player.hand.push(card);
+    draw_up_to_limit(player, draw_limit);
+
+    if player.hand.len() < draw_limit && can_activate_long_night(player) {
+        player.pending.active = Some(ActivePending::TacticDecision(
+            PendingTacticDecision::LongNight { draw_limit },
+        ));
+        return true;
     }
+
+    false
 }
 
 /// Time Bending card flow: return played cards to hand (except Space Bending),
