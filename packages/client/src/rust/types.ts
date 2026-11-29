@@ -10,11 +10,16 @@
 // LegalAction — externally-tagged serde enum
 // =============================================================================
 
+export const TACTIC_DECISION_DATA_LONG_NIGHT_ACTIVATE = "long_night_activate" as const;
+export const TACTIC_DECISION_DATA_LONG_NIGHT_SKIP = "long_night_skip" as const;
+
 export type TacticDecisionData =
   | { type: "mana_steal"; die_index: number }
   | { type: "preparation"; deck_card_index: number }
   | { type: "sparing_power_stash" }
-  | { type: "sparing_power_take" };
+  | { type: "sparing_power_take" }
+  | { type: typeof TACTIC_DECISION_DATA_LONG_NIGHT_ACTIVATE }
+  | { type: typeof TACTIC_DECISION_DATA_LONG_NIGHT_SKIP };
 
 /**
  * A fully parameterized, executable action from the Rust engine.

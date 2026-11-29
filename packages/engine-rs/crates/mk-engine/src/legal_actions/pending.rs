@@ -464,6 +464,14 @@ fn enumerate_tactic_decision(
                 data: TacticDecisionData::SparingPowerTake,
             });
         }
+        PendingTacticDecision::LongNight { .. } => {
+            actions.push(LegalAction::ResolveTacticDecision {
+                data: TacticDecisionData::LongNightActivate,
+            });
+            actions.push(LegalAction::ResolveTacticDecision {
+                data: TacticDecisionData::LongNightSkip,
+            });
+        }
     }
 }
 

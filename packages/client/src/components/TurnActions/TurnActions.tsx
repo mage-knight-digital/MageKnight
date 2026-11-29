@@ -1,4 +1,9 @@
 import { useEffect, useState, useRef, useMemo } from "react";
+import {
+  TACTIC_LONG_NIGHT,
+  TACTIC_MIDNIGHT_MEDITATION,
+  TACTIC_THE_RIGHT_MOMENT,
+} from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useIsMyTurn } from "../../hooks/useIsMyTurn";
@@ -67,10 +72,12 @@ export function TurnActions() {
   }, [hasTactic, isIntroComplete]);
 
   const canUndo = turnOptions.canUndo;
-  const canActivateTactic = turnOptions.canActivateTactic;
-  // TODO: Phase 2 — derive from legalActions when Rust supports these tactic variants
-  const canActivateLongNight = false;
-  const canActivateMidnightMeditation = false;
+  const canActivateRightMoment =
+    turnOptions.canActivateTactic && player?.selectedTactic === TACTIC_THE_RIGHT_MOMENT;
+  const canActivateLongNight =
+    turnOptions.canActivateTactic && player?.selectedTactic === TACTIC_LONG_NIGHT;
+  const canActivateMidnightMeditation =
+    turnOptions.canActivateTactic && player?.selectedTactic === TACTIC_MIDNIGHT_MEDITATION;
 
   const canDeclareRest = turnOptions.canDeclareRest;
   const canAnnounceEndOfRound = hasAction(legalActions, "AnnounceEndOfRound");
@@ -105,7 +112,7 @@ export function TurnActions() {
     }
   };
 
-  const handleActivateTheRightMoment = () => {
+  const handleActivateTactic = () => {
     if (turnOptions.activateTacticAction) {
       sendAction(turnOptions.activateTacticAction);
     }
@@ -156,10 +163,10 @@ export function TurnActions() {
       {showSeal && (
         <div className="turn-actions">
           {/* Tactic buttons */}
-          {canActivateTactic && (
+          {canActivateRightMoment && (
             <button
               className="turn-actions__btn turn-actions__btn--tactic"
-              onClick={handleActivateTheRightMoment}
+              onClick={handleActivateTactic}
               type="button"
               title="Take another turn after this one"
             >
@@ -169,7 +176,7 @@ export function TurnActions() {
           {canActivateLongNight && (
             <button
               className="turn-actions__btn turn-actions__btn--tactic-dark"
-              onClick={() => {}}
+              onClick={handleActivateTactic}
               type="button"
               title="Shuffle discard, put 3 cards back in deck"
             >
@@ -179,7 +186,7 @@ export function TurnActions() {
           {canActivateMidnightMeditation && (
             <button
               className="turn-actions__btn turn-actions__btn--tactic-dark"
-              onClick={() => {}}
+              onClick={handleActivateTactic}
               type="button"
               title="Shuffle hand cards into deck, draw same amount"
             >

@@ -2,24 +2,34 @@
 //!
 //! Matches `packages/shared/src/tacticIds/`.
 
+pub const TACTIC_PLANNING: &str = "planning";
+pub const TACTIC_THE_RIGHT_MOMENT: &str = "the_right_moment";
+pub const TACTIC_LONG_NIGHT: &str = "long_night";
+pub const TACTIC_MANA_SEARCH: &str = "mana_search";
+pub const TACTIC_MIDNIGHT_MEDITATION: &str = "midnight_meditation";
+pub const TACTIC_SPARING_POWER: &str = "sparing_power";
+
+/// Maximum number of cards moved from shuffled discard pile into the Deed deck by Long Night.
+pub const LONG_NIGHT_DECK_REFILL_COUNT: usize = 3;
+
 /// The 6 day tactics, in canonical order.
 pub const DAY_TACTIC_IDS: [&str; 6] = [
     "early_bird",
     "rethink",
     "mana_steal",
-    "planning",
+    TACTIC_PLANNING,
     "great_start",
-    "the_right_moment",
+    TACTIC_THE_RIGHT_MOMENT,
 ];
 
 /// The 6 night tactics, in canonical order.
 pub const NIGHT_TACTIC_IDS: [&str; 6] = [
     "from_the_dusk",
-    "long_night",
-    "mana_search",
-    "midnight_meditation",
+    TACTIC_LONG_NIGHT,
+    TACTIC_MANA_SEARCH,
+    TACTIC_MIDNIGHT_MEDITATION,
     "preparation",
-    "sparing_power",
+    TACTIC_SPARING_POWER,
 ];
 
 /// Get tactic IDs for a given time of day.

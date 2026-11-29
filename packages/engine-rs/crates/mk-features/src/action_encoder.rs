@@ -691,6 +691,12 @@ fn extract_action_scalars(
                 mk_types::legal_action::TacticDecisionData::Preparation { deck_card_index } => {
                     scalars[19] = scale(*deck_card_index as f32, 5.0);
                 }
+                mk_types::legal_action::TacticDecisionData::LongNightActivate => {
+                    scalars[0] = 1.0;
+                }
+                mk_types::legal_action::TacticDecisionData::LongNightSkip => {
+                    scalars[0] = 0.0;
+                }
                 _ => {}
             }
         }

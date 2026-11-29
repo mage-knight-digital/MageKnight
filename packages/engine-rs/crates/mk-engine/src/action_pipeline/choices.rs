@@ -536,7 +536,13 @@ fn finish_level_up(
         });
     }
 
-    end_turn::process_card_flow_pub(state, player_idx);
+    if end_turn::process_card_flow_pub(state, player_idx) {
+        return Ok(ApplyResult {
+            needs_reenumeration: true,
+            game_ended: false,
+            events,
+        });
+    }
     let turn_result = end_turn::advance_turn_pub(state, player_idx);
 
     let game_ended = matches!(turn_result, end_turn::EndTurnResult::GameEnded);
