@@ -1181,12 +1181,80 @@ pub(super) fn apply_select_reward(
 // Site reward queueing & promotion
 // =============================================================================
 
-/// Queue a site reward for the player. Auto-grants immediate rewards (Fame, CrystalRoll,
-/// Artifact) and queues choice rewards (Spell, AdvancedAction) as deferred.
+/// Queue a site reward for the player. Auto-grants immediate rewards when no active
+/// pending exists, or defers rewards until the current active pending resolves.
 pub(super) fn queue_site_reward(state: &mut GameState, player_idx: usize, reward: SiteReward) {
     match reward {
         SiteReward::Compound { rewards } => {
-            // Flatten compound rewards — process each sub-reward
+            // Flatten compound rewards — process each sub-reward in order
+            for sub in rewards {
+                queue_site_reward(state, player_idx, sub);
+            }
+        }
+        SiteReward::Fame { amount } => {
+            state.players[player_idx].fame += amount;
+        }
+        SiteReward::CrystalRoll { .. }
+        | SiteReward::DungeonRoll
+        | SiteReward::Artifact { .. }
+        | SiteReward::Spell { .. }
+        | SiteReward::AdvancedAction { .. }
+        | SiteReward::Unit => {
+            if state.players[player_idx].pending.active.is_some() {
+                push_deferred_reward(&mut state.players[player_idx], reward);
+            } else {
+                activate_or_resolve_site_reward(state, player_idx, reward);
+                if state.players[player_idx].pending.active.is_none() {
+                    promote_site_reward(state, player_idx);
+                }
+            }
+        }
+    }
+}
+
+fn push_deferred_reward(player: &mut PlayerState, reward: SiteReward) {
+    for d in player.pending.deferred.iter_mut() {
+        if let DeferredPending::Rewards(ref mut rewards) = d {
+            if !rewards.is_full() {
+                rewards.push(reward);
+            }
+            return;
+        }
+    }
+
+    let mut arr = ArrayVec::<SiteReward, MAX_REWARDS>::new();
+    arr.push(reward);
+    if !player.pending.deferred.is_full() {
+        player.pending.deferred.push(DeferredPending::Rewards(arr));
+    }
+}
+
+fn pop_next_deferred_reward(player: &mut PlayerState) -> Option<SiteReward> {
+    let mut popped: Option<SiteReward> = None;
+    let mut empty_deferred_idx: Option<usize> = None;
+
+    for (i, d) in player.pending.deferred.iter_mut().enumerate() {
+        if let DeferredPending::Rewards(ref mut rewards) = d {
+            if !rewards.is_empty() {
+                popped = Some(rewards.remove(0));
+                if rewards.is_empty() {
+                    empty_deferred_idx = Some(i);
+                }
+                break;
+            }
+        }
+    }
+
+    if let Some(idx) = empty_deferred_idx {
+        player.pending.deferred.remove(idx);
+    }
+
+    popped
+}
+
+fn activate_or_resolve_site_reward(state: &mut GameState, player_idx: usize, reward: SiteReward) {
+    match reward {
+        SiteReward::Compound { rewards } => {
             for sub in rewards {
                 queue_site_reward(state, player_idx, sub);
             }
@@ -1202,11 +1270,13 @@ pub(super) fn queue_site_reward(state: &mut GameState, player_idx: usize, reward
             // Roll a mana die: gold/black → Spell, basic color → Artifact.
             let roll = state.rng.next_int(0, 5) as usize;
             if roll >= 4 {
-                // Gold or Black → Spell reward
-                queue_site_reward(state, player_idx, SiteReward::Spell { count: 1 });
+                activate_or_resolve_site_reward(state, player_idx, SiteReward::Spell { count: 1 });
             } else {
-                // Basic color → Artifact reward
-                queue_site_reward(state, player_idx, SiteReward::Artifact { count: 1 });
+                activate_or_resolve_site_reward(
+                    state,
+                    player_idx,
+                    SiteReward::Artifact { count: 1 },
+                );
             }
         }
         SiteReward::Artifact { count } => {
@@ -1215,10 +1285,12 @@ pub(super) fn queue_site_reward(state: &mut GameState, player_idx: usize, reward
             let draw_count = (count + 1).min(deck_len);
             if draw_count == 0 {
                 // Empty deck — no reward
-            } else if draw_count == 1 {
-                // Only 1 card in deck — auto-grant (no choice)
-                let artifact = state.decks.artifact_deck.remove(0);
-                state.players[player_idx].deck.insert(0, artifact);
+            } else if draw_count <= count {
+                // Not enough extra cards for a choice — auto-grant all drawn cards
+                for _ in 0..draw_count {
+                    let artifact = state.decks.artifact_deck.remove(0);
+                    state.players[player_idx].deck.insert(0, artifact);
+                }
             } else {
                 // Draw draw_count, keep count, return rest to bottom
                 let mut choices = ArrayVec::<CardId, 4>::new();
@@ -1229,7 +1301,7 @@ pub(super) fn queue_site_reward(state: &mut GameState, player_idx: usize, reward
                     ActivePending::ArtifactSelection(mk_types::pending::PendingArtifactSelection {
                         choices,
                         keep_count: count as usize,
-                    })
+                    }),
                 );
             }
         }
@@ -1238,73 +1310,21 @@ pub(super) fn queue_site_reward(state: &mut GameState, player_idx: usize, reward
             if matches!(reward, SiteReward::Unit) && state.offers.units.is_empty() {
                 return;
             }
-
-            // Queue as deferred reward
-            let player = &mut state.players[player_idx];
-            // Find existing Rewards deferred entry or create new one
-            let mut found = false;
-            for d in player.pending.deferred.iter_mut() {
-                if let DeferredPending::Rewards(ref mut rewards) = d {
-                    if !rewards.is_full() {
-                        rewards.push(reward.clone());
-                    }
-                    found = true;
-                    break;
-                }
-            }
-            if !found {
-                let mut arr = ArrayVec::<SiteReward, MAX_REWARDS>::new();
-                arr.push(reward);
-                if !player.pending.deferred.is_full() {
-                    player.pending.deferred.push(DeferredPending::Rewards(arr));
-                }
-            }
-
-            // If no active pending, promote immediately
-            if player.pending.active.is_none() {
-                promote_site_reward(state, player_idx);
-            }
+            state.players[player_idx].pending.active = Some(ActivePending::SiteRewardChoice {
+                reward,
+                reward_index: 0,
+            });
         }
     }
 }
 
-
-/// Promote the first deferred site reward to active pending.
+/// Promote deferred site rewards until an active pending is created or none remain.
 pub(super) fn promote_site_reward(state: &mut GameState, player_idx: usize) {
-    let player = &mut state.players[player_idx];
-
-    // Already have an active pending — don't overwrite
-    if player.pending.active.is_some() {
-        return;
-    }
-
-    // Find the first Rewards deferred entry and pop the first reward
-    let mut reward_to_promote: Option<SiteReward> = None;
-    let mut empty_deferred_idx: Option<usize> = None;
-
-    for (i, d) in player.pending.deferred.iter_mut().enumerate() {
-        if let DeferredPending::Rewards(ref mut rewards) = d {
-            if !rewards.is_empty() {
-                reward_to_promote = Some(rewards.remove(0));
-                if rewards.is_empty() {
-                    empty_deferred_idx = Some(i);
-                }
-                break;
-            }
-        }
-    }
-
-    // Clean up empty deferred entry
-    if let Some(idx) = empty_deferred_idx {
-        player.pending.deferred.remove(idx);
-    }
-
-    // Set as active pending
-    if let Some(reward) = reward_to_promote {
-        player.pending.active = Some(ActivePending::SiteRewardChoice {
-            reward,
-            reward_index: 0,
-        });
+    while state.players[player_idx].pending.active.is_none() {
+        let Some(reward) = pop_next_deferred_reward(&mut state.players[player_idx]) else {
+            break;
+        };
+        activate_or_resolve_site_reward(state, player_idx, reward);
     }
 }
 
@@ -1369,9 +1389,8 @@ pub(super) fn apply_resolve_crystal_roll_color(
 
     if remaining_rolls > 0 {
         resolve_crystal_rolls(state, player_idx, remaining_rolls);
-    } else {
-        promote_site_reward(state, player_idx);
     }
+    promote_site_reward(state, player_idx);
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -1409,15 +1428,30 @@ pub(super) fn apply_select_artifact(
     // Keep the selected card — add to top of deed deck
     state.players[player_idx].deck.insert(0, card_id.clone());
 
-    // Return unchosen cards to artifact deck bottom
-    for c in &selection.choices {
-        if c != card_id {
-            state.decks.artifact_deck.push(c.clone());
+    if selection.keep_count > 1 {
+        let mut remaining = ArrayVec::new();
+        for c in &selection.choices {
+            if c != card_id {
+                remaining.push(c.clone());
+            }
         }
-    }
+        state.players[player_idx].pending.active = Some(ActivePending::ArtifactSelection(
+            mk_types::pending::PendingArtifactSelection {
+                choices: remaining,
+                keep_count: selection.keep_count - 1,
+            },
+        ));
+    } else {
+        // Return unchosen cards to artifact deck bottom
+        for c in &selection.choices {
+            if c != card_id {
+                state.decks.artifact_deck.push(c.clone());
+            }
+        }
 
-    // Promote next reward if any
-    promote_site_reward(state, player_idx);
+        // Promote next reward if any
+        promote_site_reward(state, player_idx);
+    }
 
     Ok(ApplyResult {
         needs_reenumeration: true,

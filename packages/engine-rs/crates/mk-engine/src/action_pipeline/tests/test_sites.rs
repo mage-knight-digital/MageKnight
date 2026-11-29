@@ -5643,3 +5643,359 @@ fn city_conquest_no_trigger_for_non_city_sites() {
 
     assert!(!state.scenario_end_triggered);
 }
+
+#[test]
+fn spawning_grounds_partial_defeat_replaces_defeated_enemy() {
+    let mut state = setup_playing_game(vec!["march"]);
+    let coord = place_player_on_site(&mut state, SiteType::SpawningGrounds);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch).unwrap();
+
+    let hex_before = state.map.hexes.get(&coord.key()).unwrap();
+    assert_eq!(hex_before.enemies.len(), 2);
+    let defeated_token = hex_before.enemies[0].token_id.clone();
+    let surviving_token = hex_before.enemies[1].token_id.clone();
+    let brown_draw_before_end = state.enemy_tokens.brown_draw.len();
+
+    // Defeat only the first enemy, leave the second undefeated, and end combat.
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::Attack;
+    combat.enemies[0].is_defeated = true;
+    combat.enemies[1].is_defeated = false;
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    let hex_after = state.map.hexes.get(&coord.key()).unwrap();
+    assert!(
+        !hex_after.site.as_ref().unwrap().is_conquered,
+        "Spawning Grounds should remain unconquered on partial defeat"
+    );
+    assert!(
+        state.enemy_tokens.brown_discard.contains(&defeated_token),
+        "Defeated enemy token should be discarded"
+    );
+    assert_eq!(
+        state.enemy_tokens.brown_draw.len(),
+        brown_draw_before_end - 1,
+        "One replacement brown enemy token should be drawn"
+    );
+    assert_eq!(
+        hex_after.enemies.len(),
+        2,
+        "Spawning Grounds should still have 2 enemies (1 surviving + 1 replacement)"
+    );
+    assert_eq!(hex_after.enemies[0].token_id, surviving_token);
+    assert_ne!(hex_after.enemies[1].token_id, defeated_token);
+    assert_eq!(hex_after.enemies[1].color, EnemyColor::Brown);
+    assert!(hex_after.enemies[1].is_revealed);
+}
+
+#[test]
+fn spawning_grounds_victory_preserves_artifact_selection_when_crystal_roll_hits_gold() {
+    let mut state = setup_playing_game(vec!["march"]);
+    let coord = place_player_on_site(&mut state, SiteType::SpawningGrounds);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch).unwrap();
+
+    // Ensure artifact deck has 3 artifacts so Artifact{count:1} creates ArtifactSelection(2 choices).
+    state.decks.artifact_deck = vec![
+        CardId::from("banner_of_command"),
+        CardId::from("ring_of_flame"),
+        CardId::from("amulet_of_the_sun"),
+    ];
+
+    // Pick a deterministic seed whose first crystal die roll is Gold (4).
+    let gold_seed = (0..1000u32)
+        .find(|&seed| {
+            let mut rng = mk_types::rng::RngState::new(seed);
+            rng.next_int(0, 5) == 4
+        })
+        .expect("should find seed with gold crystal roll");
+    state.rng = mk_types::rng::RngState::new(gold_seed);
+
+    // Defeat both enemies at Spawning Grounds and finish combat.
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::Attack;
+    combat.enemies[0].is_defeated = true;
+    combat.enemies[1].is_defeated = true;
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    // Site is conquered and cleared.
+    let hex_after = state.map.hexes.get(&coord.key()).unwrap();
+    assert!(hex_after.site.as_ref().unwrap().is_conquered);
+    assert!(hex_after.enemies.is_empty());
+
+    // First pending must be ArtifactSelection (not overwritten by CrystalRollColorChoice!).
+    assert!(
+        matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::ArtifactSelection(_))
+        ),
+        "Expected ArtifactSelection pending first, got {:?}",
+        state.players[0].pending.active
+    );
+
+    // Select an artifact -> promotes CrystalRoll(3) -> hits Gold -> CrystalRollColorChoice!
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SelectArtifact {
+            card_id: CardId::from("banner_of_command"),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].deck[0].as_str(), "banner_of_command");
+
+    assert!(
+        matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::CrystalRollColorChoice { .. })
+        ),
+        "Expected CrystalRollColorChoice after selecting artifact, got {:?}",
+        state.players[0].pending.active
+    );
+
+    // Resolve any remaining Gold color choices until all 3 crystal rolls finish.
+    while matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::CrystalRollColorChoice { .. })
+    ) {
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveCrystalRollColor {
+                color: BasicManaColor::Blue,
+            },
+            epoch,
+        )
+        .unwrap();
+    }
+
+    assert!(state.players[0].pending.active.is_none());
+}
+
+
+#[test]
+fn spawning_grounds_total_failure_preserves_both_enemies_without_replacement() {
+    let mut state = setup_playing_game(vec!["march"]);
+    let coord = place_player_on_site(&mut state, SiteType::SpawningGrounds);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch).unwrap();
+
+    let hex_before = state.map.hexes.get(&coord.key()).unwrap();
+    let first_token = hex_before.enemies[0].token_id.clone();
+    let second_token = hex_before.enemies[1].token_id.clone();
+    let brown_draw_before_end = state.enemy_tokens.brown_draw.len();
+    let rng_before_end = state.rng;
+
+    // 0 defeated -> total failure.
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::Attack;
+    combat.enemies[0].is_defeated = false;
+    combat.enemies[1].is_defeated = false;
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    let hex_after = state.map.hexes.get(&coord.key()).unwrap();
+    assert!(!hex_after.site.as_ref().unwrap().is_conquered);
+    assert_eq!(hex_after.enemies.len(), 2);
+    assert_eq!(hex_after.enemies[0].token_id, first_token);
+    assert_eq!(hex_after.enemies[1].token_id, second_token);
+    assert_eq!(state.enemy_tokens.brown_draw.len(), brown_draw_before_end);
+    assert_eq!(state.rng.counter, rng_before_end.counter, "No replacement RNG rolls on 0 defeated");
+}
+
+#[test]
+fn spawning_grounds_reentry_uses_surviving_and_replacement_enemies() {
+    let mut state = setup_playing_game(vec!["march"]);
+    let coord = place_player_on_site(&mut state, SiteType::SpawningGrounds);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch).unwrap();
+
+    let surviving_token = state.map.hexes.get(&coord.key()).unwrap().enemies[1].token_id.clone();
+
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::Attack;
+    combat.enemies[0].is_defeated = true;
+    combat.enemies[1].is_defeated = false;
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    let stored_tokens: Vec<EnemyTokenId> = state
+        .map
+        .hexes
+        .get(&coord.key())
+        .unwrap()
+        .enemies
+        .iter()
+        .map(|e| e.token_id.clone())
+        .collect();
+    assert_eq!(stored_tokens.len(), 2);
+    assert_eq!(stored_tokens[0], surviving_token);
+
+    // Next turn: clear turn action flags and re-enter Spawning Grounds.
+    state.players[0].flags.remove(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+    state.players[0].flags.remove(PlayerFlags::HAS_COMBATTED_THIS_TURN);
+    let brown_draw_before_reentry = state.enemy_tokens.brown_draw.len();
+
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(actions.actions.iter().any(|a| matches!(a, LegalAction::EnterSite)));
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch).unwrap();
+
+    assert_eq!(
+        state.enemy_tokens.brown_draw.len(),
+        brown_draw_before_reentry,
+        "Re-entry should reuse stored enemies rather than drawing fresh ones"
+    );
+    let combat = state.combat.as_ref().unwrap();
+    assert_eq!(combat.enemies.len(), 2);
+    assert_eq!(
+        combat.enemies[0].enemy_id.as_str(),
+        mk_data::enemy_piles::enemy_id_from_token(&stored_tokens[0])
+    );
+    assert_eq!(
+        combat.enemies[1].enemy_id.as_str(),
+        mk_data::enemy_piles::enemy_id_from_token(&stored_tokens[1])
+    );
+}
+
+#[test]
+fn spawning_grounds_partial_defeat_with_duplicate_enemy_id_keeps_second_copy() {
+    let mut state = setup_playing_game(vec!["march"]);
+    let coord = place_player_on_site(&mut state, SiteType::SpawningGrounds);
+
+    // Put two tokens of the same base enemy ("crypt_worm") on Spawning Grounds.
+    let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
+    hex.enemies.push(HexEnemy {
+        token_id: EnemyTokenId::from("crypt_worm_1"),
+        color: EnemyColor::Brown,
+        is_revealed: true,
+    });
+    hex.enemies.push(HexEnemy {
+        token_id: EnemyTokenId::from("crypt_worm_2"),
+        color: EnemyColor::Brown,
+        is_revealed: true,
+    });
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch).unwrap();
+
+    // Defeat only 1 of the 2 crypt worms.
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::Attack;
+    combat.enemies[0].is_defeated = true;
+    combat.enemies[1].is_defeated = false;
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    let hex_after = state.map.hexes.get(&coord.key()).unwrap();
+    assert_eq!(
+        hex_after.enemies.len(),
+        2,
+        "Undefeated duplicate enemy should remain + 1 replacement drawn"
+    );
+    assert_eq!(hex_after.enemies[0].token_id.as_str(), "crypt_worm_2");
+    assert!(
+        state
+            .enemy_tokens
+            .brown_discard
+            .contains(&EnemyTokenId::from("crypt_worm_1"))
+    );
+}
+
+#[test]
+fn spawning_grounds_conquered_cannot_reenter_and_grants_three_crystals_plus_artifact() {
+    let mut state = setup_playing_game(vec!["march"]);
+    let coord = place_player_on_site(&mut state, SiteType::SpawningGrounds);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch).unwrap();
+
+    state.decks.artifact_deck = vec![
+        CardId::from("banner_of_command"),
+        CardId::from("ring_of_flame"),
+    ];
+
+    // Seed where all 3 crystal rolls are basic/black (<4 or 5, none == 4) so they auto-resolve.
+    let no_gold_seed = (0..1000u32)
+        .find(|&seed| {
+            let mut rng = mk_types::rng::RngState::new(seed);
+            (0..3).all(|_| rng.next_int(0, 5) != 4)
+        })
+        .expect("should find seed without gold crystal rolls");
+    state.rng = mk_types::rng::RngState::new(no_gold_seed);
+
+    let fame_before = state.players[0].fame;
+    let crystals_before = state.players[0].crystals.red as u32
+        + state.players[0].crystals.blue as u32
+        + state.players[0].crystals.green as u32
+        + state.players[0].crystals.white as u32;
+
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::Attack;
+    combat.enemies[0].is_defeated = true;
+    combat.enemies[1].is_defeated = true;
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    // Select artifact -> 3 crystal rolls auto-resolve immediately!
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SelectArtifact {
+            card_id: CardId::from("ring_of_flame"),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.players[0].deck[0].as_str(), "ring_of_flame");
+    assert_eq!(state.decks.artifact_deck.last().unwrap().as_str(), "banner_of_command");
+    assert!(state.players[0].pending.active.is_none());
+
+    let crystals_after = state.players[0].crystals.red as u32
+        + state.players[0].crystals.blue as u32
+        + state.players[0].crystals.green as u32
+        + state.players[0].crystals.white as u32;
+    let total_roll_gains = (crystals_after - crystals_before) + (state.players[0].fame - fame_before);
+    assert_eq!(total_roll_gains, 3, "3 crystal rolls should grant 3 crystals/fame");
+
+    let hex_after = state.map.hexes.get(&coord.key()).unwrap();
+    assert!(hex_after.site.as_ref().unwrap().is_conquered);
+    assert_eq!(hex_after.shield_tokens.len(), 1);
+
+    // Even on a fresh turn, conquered Spawning Grounds cannot be re-entered.
+    state.players[0].flags.remove(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+    state.players[0].flags.remove(PlayerFlags::HAS_COMBATTED_THIS_TURN);
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !actions.actions.iter().any(|a| matches!(a, LegalAction::EnterSite)),
+        "Conquered Spawning Grounds should not enumerate EnterSite"
+    );
+}

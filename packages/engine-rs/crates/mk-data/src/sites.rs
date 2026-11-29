@@ -193,6 +193,11 @@ pub fn draws_fresh_enemies(site_type: SiteType) -> bool {
     matches!(site_type, SiteType::Dungeon | SiteType::Tomb)
 }
 
+/// Whether defeated enemies on this site are replaced by newly drawn tokens when combat fails.
+pub fn replaces_defeated_enemies_on_failure(site_type: SiteType) -> bool {
+    matches!(site_type, SiteType::SpawningGrounds)
+}
+
 // =============================================================================
 // Tests
 // =============================================================================
@@ -265,6 +270,15 @@ mod tests {
         assert!(draws_fresh_enemies(SiteType::Tomb));
         assert!(!draws_fresh_enemies(SiteType::MonsterDen));
         assert!(!draws_fresh_enemies(SiteType::SpawningGrounds));
+    }
+
+    #[test]
+    fn replacement_on_failure() {
+        assert!(replaces_defeated_enemies_on_failure(SiteType::SpawningGrounds));
+        assert!(!replaces_defeated_enemies_on_failure(SiteType::MonsterDen));
+        assert!(!replaces_defeated_enemies_on_failure(SiteType::Dungeon));
+        assert!(!replaces_defeated_enemies_on_failure(SiteType::Tomb));
+        assert!(!replaces_defeated_enemies_on_failure(SiteType::AncientRuins));
     }
 
     #[test]
