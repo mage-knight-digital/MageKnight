@@ -53,12 +53,18 @@ pub(super) fn apply_move(
     state: &mut GameState,
     player_idx: usize,
     target: mk_types::hex::HexCoord,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     movement::execute_move(state, player_idx, target)
-        .map(|_| ApplyResult {
-            needs_reenumeration: true,
-            game_ended: false,
-            events: Vec::new(),
+        .map(|move_result| {
+            if move_result.revealed_information {
+                undo_stack.set_checkpoint();
+            }
+            ApplyResult {
+                needs_reenumeration: true,
+                game_ended: false,
+                events: Vec::new(),
+            }
         })
         .map_err(|e| ApplyError::InternalError(format!("execute_move failed: {:?}", e)))
 }

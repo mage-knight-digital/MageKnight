@@ -4,6 +4,7 @@
 use super::{eligible_colored_hand_cards, ColoredHandCardScope, ResolveResult};
 use crate::action_pipeline::{ApplyError, ApplyResult};
 use crate::mana;
+use crate::undo::UndoStack;
 use mk_types::ids::CardId;
 use mk_types::legal_action::LegalAction;
 use mk_types::pending::{ActivePending, EffectMode, PendingBookOfWisdom};
@@ -50,6 +51,7 @@ pub(crate) fn apply_resolve_book_of_wisdom(
     state: &mut GameState,
     player_idx: usize,
     selection_index: usize,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     use mk_types::pending::{ActivePending, BookOfWisdomPhase, PendingBookOfWisdom};
 
@@ -109,7 +111,7 @@ pub(crate) fn apply_resolve_book_of_wisdom(
             } else if available.len() == 1 {
                 // Auto-select the only option
                 let selected_id = available[0].clone();
-                resolve_book_of_wisdom_selection(state, player_idx, &pending, &selected_id);
+                resolve_book_of_wisdom_selection(state, player_idx, &pending, &selected_id, undo_stack);
                 Ok(ApplyResult {
                     needs_reenumeration: true,
                     game_ended: false,
@@ -140,7 +142,7 @@ pub(crate) fn apply_resolve_book_of_wisdom(
             }
 
             let selected_id = pending.available_offer_cards[selection_index].clone();
-            resolve_book_of_wisdom_selection(state, player_idx, &pending, &selected_id);
+            resolve_book_of_wisdom_selection(state, player_idx, &pending, &selected_id, undo_stack);
             Ok(ApplyResult {
                 needs_reenumeration: true,
                 game_ended: false,
@@ -155,6 +157,7 @@ fn resolve_book_of_wisdom_selection(
     player_idx: usize,
     pending: &mk_types::pending::PendingBookOfWisdom,
     selected_id: &CardId,
+    undo_stack: &mut UndoStack,
 ) {
     match pending.mode {
         mk_types::pending::EffectMode::Basic => {
@@ -166,7 +169,9 @@ fn resolve_book_of_wisdom_selection(
                 .position(|id| id == selected_id)
             {
                 state.offers.advanced_actions.remove(idx);
-                super::replenish_aa_offer(state);
+                if super::replenish_aa_offer(state) {
+                    undo_stack.set_checkpoint();
+                }
             }
             state.players[player_idx].discard.push(selected_id.clone());
         }
@@ -174,7 +179,9 @@ fn resolve_book_of_wisdom_selection(
             // Remove spell from offer, add to top of player's deck
             if let Some(idx) = state.offers.spells.iter().position(|id| id == selected_id) {
                 state.offers.spells.remove(idx);
-                super::replenish_spell_offer(state);
+                if super::replenish_spell_offer(state) {
+                    undo_stack.set_checkpoint();
+                }
             }
             state.players[player_idx]
                 .deck

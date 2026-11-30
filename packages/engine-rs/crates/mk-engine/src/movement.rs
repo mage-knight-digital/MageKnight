@@ -125,6 +125,8 @@ pub struct MoveResult {
     pub provocation: Option<ProvocationInfo>,
     /// Whether an assault on a fortified site was triggered.
     pub assault: bool,
+    /// Whether the move revealed hidden information or consumed RNG.
+    pub revealed_information: bool,
 }
 
 // =============================================================================
@@ -508,8 +510,9 @@ fn reveal_garrison_at_adjacent_sites(
     player_idx: usize,
     from: HexCoord,
     to: HexCoord,
-) {
+) -> bool {
     let is_day = state.time_of_day == TimeOfDay::Day;
+    let mut revealed_any = false;
 
     // At night, only cities reveal. If not day and no cities could reveal, skip entirely.
     // (We still need to check individual hexes for city type at night.)
@@ -562,12 +565,16 @@ fn reveal_garrison_at_adjacent_sites(
                 // Reveal all enemies at this hex
                 if let Some(hex) = state.map.hexes.get_mut(&key) {
                     for enemy in &mut hex.enemies {
-                        enemy.is_revealed = true;
+                        if !enemy.is_revealed {
+                            enemy.is_revealed = true;
+                            revealed_any = true;
+                        }
                     }
                 }
             }
         }
     }
+    revealed_any
 }
 
 // =============================================================================
@@ -628,9 +635,20 @@ pub fn execute_move(
     // ---- Assault detection ----
     let assault_info = detect_assault(state, player_idx, target);
     let mut assault = false;
+    let mut revealed_information = false;
 
     if let Some(info) = assault_info {
         assault = true;
+        if info.is_other_player_keep
+            || info.needs_city_draw
+            || state
+                .map
+                .hexes
+                .get(&target.key())
+                .is_some_and(|h| h.enemies.iter().any(|e| !e.is_revealed))
+        {
+            revealed_information = true;
+        }
 
         // Other-player keep assault: draw a grey enemy as garrison
         if info.is_other_player_keep {
@@ -741,13 +759,16 @@ pub fn execute_move(
     }
 
     // During daytime, reveal face-down enemies at newly adjacent fortified sites
-    reveal_garrison_at_adjacent_sites(state, player_idx, from, target);
+    if reveal_garrison_at_adjacent_sites(state, player_idx, from, target) {
+        revealed_information = true;
+    }
 
     // Ruins token reveal: entering a hex with face-down ruins token reveals it
     if let Some(hex) = state.map.hexes.get_mut(&target.key()) {
         if let Some(ref mut ruins_token) = hex.ruins_token {
             if !ruins_token.is_revealed {
                 ruins_token.is_revealed = true;
+                revealed_information = true;
             }
         }
     }
@@ -756,6 +777,7 @@ pub fn execute_move(
         cost,
         provocation,
         assault,
+        revealed_information,
     })
 }
 

@@ -208,9 +208,9 @@ pub fn apply_legal_action(
         }
 
         LegalAction::Move { target, .. } => {
-            // Reversible: save snapshot
+            // Reversible unless hidden info is revealed or RNG is consumed
             undo_stack.save(state);
-            turn_flow::apply_move(state, player_idx, *target)?
+            turn_flow::apply_move(state, player_idx, *target, undo_stack)?
         }
 
         LegalAction::Explore { target_center } => {
@@ -581,7 +581,7 @@ pub fn apply_legal_action(
         }
 
         LegalAction::UseSkill { skill_id } => {
-            // Reversible: save snapshot
+            // Reversible unless skill reveals hidden info or consumes RNG
             undo_stack.save(state);
             let effect_desc = mk_data::skills::get_skill_description(skill_id.as_str());
             events.push(GameEvent::SkillUsed {
@@ -589,7 +589,7 @@ pub fn apply_legal_action(
                 skill_id: skill_id.clone(),
                 effect_description: effect_desc,
             });
-            skills::apply_use_skill(state, player_idx, skill_id)?
+            skills::apply_use_skill(state, player_idx, skill_id, undo_stack)?
         }
 
         LegalAction::ReturnInteractiveSkill { skill_id } => {
@@ -609,7 +609,7 @@ pub fn apply_legal_action(
                 undo_stack.save(state);
             }
             // No undo save for subsequent selects (only mutates pending.active.selected)
-            let r = tactics::apply_subset_select(state, player_idx, *index)?;
+            let r = tactics::apply_subset_select(state, player_idx, *index, undo_stack)?;
             // Emit start event on first select
             if is_first_select {
                 let kind_label = match &state.players[player_idx].pending.active {
@@ -634,14 +634,18 @@ pub fn apply_legal_action(
                 }
                 _ => ("selection".to_string(), 0),
             };
-            // AttackTargets: reversible (just stores targets, no RNG).
-            // Others (Rethink, ManaSearch, RestWoundDiscard): irreversible (RNG shuffle).
-            let is_attack_targets = matches!(
+            // AttackTargets & RestWoundDiscard: reversible (no RNG or hidden info).
+            // Rethink, MidnightMeditation, ManaSearch: irreversible (RNG shuffle / die reroll).
+            let is_reversible_subset = matches!(
                 &state.players[player_idx].pending.active,
                 Some(mk_types::pending::ActivePending::SubsetSelection(ss))
-                    if matches!(ss.kind, mk_types::pending::SubsetSelectionKind::AttackTargets { .. })
+                    if matches!(
+                        ss.kind,
+                        mk_types::pending::SubsetSelectionKind::AttackTargets { .. }
+                            | mk_types::pending::SubsetSelectionKind::RestWoundDiscard { .. }
+                    )
             );
-            if is_attack_targets {
+            if is_reversible_subset {
                 undo_stack.save(state);
             } else {
                 undo_stack.set_checkpoint();
@@ -651,7 +655,7 @@ pub fn apply_legal_action(
                 kind: kind_label,
                 count,
             });
-            tactics::apply_subset_confirm(state, player_idx)?
+            tactics::apply_subset_confirm(state, player_idx, undo_stack)?
         }
 
         LegalAction::AnnounceEndOfRound => {
@@ -684,14 +688,14 @@ pub fn apply_legal_action(
         }
 
         LegalAction::ResolveTraining { selection_index } => {
-            // Reversible: save snapshot
+            // Reversible unless offer deck replenishment reveals a new card
             undo_stack.save(state);
-            crate::effect_queue::apply_resolve_training(state, player_idx, *selection_index)?
+            crate::effect_queue::apply_resolve_training(state, player_idx, *selection_index, undo_stack)?
         }
 
         LegalAction::ResolveBookOfWisdom { selection_index } => {
             undo_stack.save(state);
-            crate::effect_queue::apply_resolve_book_of_wisdom(state, player_idx, *selection_index)?
+            crate::effect_queue::apply_resolve_book_of_wisdom(state, player_idx, *selection_index, undo_stack)?
         }
 
         LegalAction::ResolveTomeOfAllSpells { selection_index } => {

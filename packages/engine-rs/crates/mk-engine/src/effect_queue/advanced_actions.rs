@@ -13,6 +13,9 @@ use super::{
     ResolveResult, WOUND_CARD_ID,
 };
 use super::utils::*;
+use crate::undo::UndoStack;
+
+const RUSH_OF_ADRENALINE_CARD_ID: &str = "rush_of_adrenaline";
 
 // =============================================================================
 // Advanced Action effect handlers
@@ -117,8 +120,10 @@ pub(super) fn apply_rush_of_adrenaline(
     state: &mut GameState,
     player_idx: usize,
     mode: EffectMode,
+    undo: &mut Option<&mut UndoStack>,
 ) -> ResolveResult {
     let player = &mut state.players[player_idx];
+    let mut drew_card = false;
 
     match mode {
         EffectMode::Basic => {
@@ -128,12 +133,12 @@ pub(super) fn apply_rush_of_adrenaline(
 
             // Draw retroactive cards
             for _ in 0..wounds_taken {
-                draw_one_card(player);
+                drew_card |= draw_one_card(player);
             }
 
             // Apply modifier for future wounds
             if remaining > 0 {
-                let mod_id = ModifierId::from("rush_of_adrenaline");
+                let mod_id = ModifierId::from(RUSH_OF_ADRENALINE_CARD_ID);
                 let player_id = state.players[player_idx].id.clone();
                 state.active_modifiers.push(ActiveModifier {
                     id: mod_id,
@@ -145,12 +150,17 @@ pub(super) fn apply_rush_of_adrenaline(
                     duration: ModifierDuration::Turn,
                     scope: ModifierScope::SelfScope,
                     source: ModifierSource::Card {
-                        card_id: CardId::from("rush_of_adrenaline"),
+                        card_id: CardId::from(RUSH_OF_ADRENALINE_CARD_ID),
                         player_id: player_id.clone(),
                     },
                     created_at_round: state.round,
                     created_by_player_id: player_id,
                 });
+            }
+            if drew_card {
+                if let Some(stack) = undo.as_mut() {
+                    stack.set_checkpoint();
+                }
             }
             ResolveResult::Applied
         }
@@ -166,7 +176,7 @@ pub(super) fn apply_rush_of_adrenaline(
                     player.removed_cards.push(CardId::from(WOUND_CARD_ID));
                     thrown = true;
                     // Draw 1 card for the thrown wound
-                    draw_one_card(player);
+                    drew_card |= draw_one_card(player);
                 }
             }
 
@@ -174,13 +184,13 @@ pub(super) fn apply_rush_of_adrenaline(
             let already_handled = if thrown { 1 } else { 0 };
             let retroactive = wounds_taken.saturating_sub(already_handled).min(3);
             for _ in 0..retroactive {
-                draw_one_card(player);
+                drew_card |= draw_one_card(player);
             }
 
             // Apply modifier for future wounds
             let remaining = 3u32.saturating_sub(retroactive);
             if remaining > 0 {
-                let mod_id = ModifierId::from("rush_of_adrenaline");
+                let mod_id = ModifierId::from(RUSH_OF_ADRENALINE_CARD_ID);
                 let player_id = state.players[player_idx].id.clone();
                 state.active_modifiers.push(ActiveModifier {
                     id: mod_id,
@@ -192,12 +202,17 @@ pub(super) fn apply_rush_of_adrenaline(
                     duration: ModifierDuration::Turn,
                     scope: ModifierScope::SelfScope,
                     source: ModifierSource::Card {
-                        card_id: CardId::from("rush_of_adrenaline"),
+                        card_id: CardId::from(RUSH_OF_ADRENALINE_CARD_ID),
                         player_id: player_id.clone(),
                     },
                     created_at_round: state.round,
                     created_by_player_id: player_id,
                 });
+            }
+            if drew_card {
+                if let Some(stack) = undo.as_mut() {
+                    stack.set_checkpoint();
+                }
             }
             ResolveResult::Applied
         }

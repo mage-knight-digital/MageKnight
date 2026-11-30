@@ -693,6 +693,7 @@ pub(super) fn apply_resolve_unit_ability_choice(
     state: &mut GameState,
     player_idx: usize,
     choice_index: usize,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     // Extract the pending
     let pending = state.players[player_idx]
@@ -779,10 +780,27 @@ pub(super) fn apply_resolve_unit_ability_choice(
                 push_combat_modifier(state, player_idx, ModifierEffect::AddSiegeToAttacks);
             }
             UnitAbilityChoiceOption::ScoutPeekHex { coord, enemy_index, fame_bonus } => {
-                return resolve_scout_peek_hex(state, player_idx, coord, enemy_index, fame_bonus, &unit_instance_id);
+                let res = resolve_scout_peek_hex(
+                    state,
+                    player_idx,
+                    coord,
+                    enemy_index,
+                    fame_bonus,
+                    &unit_instance_id,
+                )?;
+                undo_stack.set_checkpoint();
+                return Ok(res);
             }
             UnitAbilityChoiceOption::ScoutPeekPile { color, fame_bonus } => {
-                return resolve_scout_peek_pile(state, player_idx, color, fame_bonus, &unit_instance_id);
+                let res = resolve_scout_peek_pile(
+                    state,
+                    player_idx,
+                    color,
+                    fame_bonus,
+                    &unit_instance_id,
+                )?;
+                undo_stack.set_checkpoint();
+                return Ok(res);
             }
         }
 

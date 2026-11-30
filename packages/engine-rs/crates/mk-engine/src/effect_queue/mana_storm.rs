@@ -3,6 +3,7 @@
 
 use super::utils::{available_basic_source_dice, gain_crystal_color, resolve_eligible_noop_choice};
 use super::ResolveResult;
+use crate::undo::UndoStack;
 use mk_types::enums::{BasicManaColor, ManaColor};
 use mk_types::ids::{CardId, ModifierId, SourceDieId};
 use mk_types::modifier::{
@@ -13,12 +14,16 @@ use mk_types::state::GameState;
 
 const MANA_STORM_CARD_ID: &str = "mana_storm";
 
-pub(super) fn apply_mana_storm_basic(state: &mut GameState, player_idx: usize) -> ResolveResult {
+pub(super) fn apply_mana_storm_basic(
+    state: &mut GameState,
+    player_idx: usize,
+    undo: &mut Option<&mut UndoStack>,
+) -> ResolveResult {
     resolve_eligible_noop_choice(
         available_basic_source_dice(state),
         |(die_id, color)| {
             // Auto-select: gain crystal + reroll
-            gain_crystal_and_reroll(state, player_idx, &die_id, color);
+            gain_crystal_and_reroll(state, player_idx, &die_id, color, undo.as_deref_mut());
             ResolveResult::Applied
         },
         |eligible_dice| {
@@ -31,7 +36,11 @@ pub(super) fn apply_mana_storm_basic(state: &mut GameState, player_idx: usize) -
     )
 }
 
-pub(super) fn apply_mana_storm_powered(state: &mut GameState, player_idx: usize) -> ResolveResult {
+pub(super) fn apply_mana_storm_powered(
+    state: &mut GameState,
+    player_idx: usize,
+    undo: &mut Option<&mut UndoStack>,
+) -> ResolveResult {
     // Depleted dice are still in the Source. Dice already taken are not.
     let die_ids: Vec<SourceDieId> = state.source.dice.iter()
         .filter(|die| crate::mana::is_in_source(state, die))
@@ -39,6 +48,11 @@ pub(super) fn apply_mana_storm_powered(state: &mut GameState, player_idx: usize)
         .collect();
     for die_id in &die_ids {
         crate::mana::reroll_die(&mut state.source, die_id, state.time_of_day, &mut state.rng);
+    }
+    if !die_ids.is_empty() {
+        if let Some(stack) = undo.as_mut() {
+            stack.set_checkpoint();
+        }
     }
 
     // Push 3x ExtraSourceDie + BlackAsAnyColor + GoldAsAnyColor modifiers
@@ -83,9 +97,13 @@ fn gain_crystal_and_reroll(
     player_idx: usize,
     die_id: &SourceDieId,
     color: BasicManaColor,
+    undo: Option<&mut UndoStack>,
 ) {
     gain_crystal_color(state, player_idx, color);
     crate::mana::reroll_die(&mut state.source, die_id, state.time_of_day, &mut state.rng);
+    if let Some(stack) = undo {
+        stack.set_checkpoint();
+    }
 }
 
 pub(super) fn select_die(
@@ -94,6 +112,7 @@ pub(super) fn select_die(
     choice_index: usize,
     die_ids: &[SourceDieId],
     die_colors: &[BasicManaColor],
+    undo: Option<&mut UndoStack>,
 ) -> bool {
     let Some((die_id, &color)) = die_ids.get(choice_index).zip(die_colors.get(choice_index)) else {
         return false;
@@ -103,7 +122,7 @@ pub(super) fn select_die(
         && crate::mana::is_in_source(state, die)) {
         return false;
     }
-    gain_crystal_and_reroll(state, player_idx, die_id, color);
+    gain_crystal_and_reroll(state, player_idx, die_id, color, undo);
     true
 }
 

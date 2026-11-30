@@ -17,6 +17,7 @@ use mk_types::state::GameState;
 pub(super) fn apply_blood_of_ancients_basic(
     state: &mut GameState,
     player_idx: usize,
+    undo: &mut Option<&mut UndoStack>,
 ) -> ResolveResult {
     // Take wound to hand
     state.players[player_idx]
@@ -88,7 +89,11 @@ pub(super) fn apply_blood_of_ancients_basic(
             let (offer_idx, aa_id) = &matching[0];
             let aa_id = aa_id.clone();
             state.offers.advanced_actions.remove(*offer_idx);
-            replenish_aa_offer(state);
+            if replenish_aa_offer(state) {
+                if let Some(stack) = undo.as_mut() {
+                    stack.set_checkpoint();
+                }
+            }
             state.players[player_idx].hand.push(aa_id);
         }
         // Preserve the legacy behavior: with multiple matches, mana is spent but no AA is gained.
@@ -125,7 +130,7 @@ pub(super) fn resolve_choice(
     player_idx: usize,
     choice_index: usize,
     choice: PendingChoice,
-    undo: Option<&mut UndoStack>,
+    mut undo: Option<&mut UndoStack>,
 ) -> Result<(), ResolveChoiceError> {
     let chosen_effect = choice.options[choice_index].clone();
     let source_card_id = choice.card_id.clone();
@@ -150,7 +155,11 @@ pub(super) fn resolve_choice(
                     let (offer_idx, aa_id) = &matching_aas[0];
                     let aa_id = aa_id.clone();
                     state.offers.advanced_actions.remove(*offer_idx);
-                    replenish_aa_offer(state);
+                    if replenish_aa_offer(state) {
+                        if let Some(stack) = undo.as_deref_mut() {
+                            stack.set_checkpoint();
+                        }
+                    }
                     state.players[player_idx].hand.push(aa_id);
                 } else if matching_aas.len() > 1 {
                     let options: Vec<CardEffect> =
@@ -190,7 +199,11 @@ pub(super) fn resolve_choice(
                 let (offer_idx, aa_id) = &matching_aas[choice_index];
                 let aa_id = aa_id.clone();
                 state.offers.advanced_actions.remove(*offer_idx);
-                replenish_aa_offer(state);
+                if replenish_aa_offer(state) {
+                    if let Some(stack) = undo.as_deref_mut() {
+                        stack.set_checkpoint();
+                    }
+                }
                 state.players[player_idx].hand.push(aa_id);
             }
             // Continue with any continuation

@@ -49,7 +49,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
     state: &mut GameState,
     player_idx: usize,
     choice_index: usize,
-    undo: Option<&mut UndoStack>,
+    mut undo: Option<&mut UndoStack>,
 ) -> Result<(), ResolveChoiceError> {
     // Extract the pending choice
     let pending = state.players[player_idx]
@@ -201,7 +201,13 @@ pub(crate) fn resolve_pending_choice_with_undo(
             // Consume the specific mana source, remove wound, conditionally draw
             if choice_index < sources.len() {
                 let source = &sources[choice_index];
-                if let Err(err) = crate::action_pipeline::execute_regenerate(state, player_idx, source, *bonus_color) {
+                if let Err(err) = crate::action_pipeline::execute_regenerate(
+                    state,
+                    player_idx,
+                    source,
+                    *bonus_color,
+                    undo.as_deref_mut(),
+                ) {
                     state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
                     return Err(ResolveChoiceError::InternalError(format!("{err:?}")));
                 }
@@ -356,7 +362,11 @@ pub(crate) fn resolve_pending_choice_with_undo(
         ChoiceResolution::SourceOpeningDieSelect { ref die_ids } => {
             let ids = die_ids.clone();
             crate::action_pipeline::execute_source_opening_die_select(
-                state, player_idx, &ids, choice_index,
+                state,
+                player_idx,
+                &ids,
+                choice_index,
+                undo.as_deref_mut(),
             );
         }
         ChoiceResolution::MasterOfChaosGoldChoice => {
@@ -563,7 +573,14 @@ pub(crate) fn resolve_pending_choice_with_undo(
             }
         }
         ChoiceResolution::ManaStormDieSelect { die_ids, die_colors } => {
-            if super::mana_storm::select_die(state, player_idx, choice_index, die_ids, die_colors) {
+            if super::mana_storm::select_die(
+                state,
+                player_idx,
+                choice_index,
+                die_ids,
+                die_colors,
+                undo.as_deref_mut(),
+            ) {
                 // Don't enqueue Noop — we handled the effect.
                 super::continuation::run_continuation(
                     state, player_idx, choice.continuation, source_card_id, undo,
@@ -617,7 +634,13 @@ pub(crate) fn resolve_pending_choice_with_undo(
             }
         }
         ChoiceResolution::MagicTalentGainSelect { gain_entries } => {
-            if super::magic_talent::select_powered_spell(state, player_idx, gain_entries, choice_index) {
+            if super::magic_talent::select_powered_spell(
+                state,
+                player_idx,
+                gain_entries,
+                choice_index,
+                undo.as_deref_mut(),
+            ) {
                 // Continue
                 super::continuation::run_continuation(
                     state, player_idx, choice.continuation, source_card_id, undo,
@@ -650,7 +673,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
         ChoiceResolution::FreeRecruitTarget { eligible_unit_indices } => {
             if choice_index < eligible_unit_indices.len() {
                 let offer_idx = eligible_unit_indices[choice_index];
-                execute_free_recruit(state, player_idx, offer_idx);
+                execute_free_recruit(state, player_idx, offer_idx, undo.as_deref_mut());
                 resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
                 return Ok(());
             }

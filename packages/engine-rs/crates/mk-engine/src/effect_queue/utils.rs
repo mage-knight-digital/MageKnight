@@ -200,9 +200,12 @@ pub(super) fn discard_eligible_cards(
     }
 }
 
-pub(super) fn draw_one_card(player: &mut PlayerState) {
+pub(super) fn draw_one_card(player: &mut PlayerState) -> bool {
     if let Some(card_id) = player.deck.pop() {
         player.hand.push(card_id);
+        true
+    } else {
+        false
     }
 }
 
@@ -258,10 +261,13 @@ pub(super) fn increment_crystal(c: &mut Crystals, color: BasicManaColor) {
     *slot += 1;
 }
 
-/// Replenish the spell offer from the deck.
-pub fn replenish_spell_offer(state: &mut GameState) {
+/// Replenish the spell offer from the deck. Returns true if a new spell was revealed.
+pub fn replenish_spell_offer(state: &mut GameState) -> bool {
     if let Some(card_id) = state.decks.spell_deck.pop() {
         state.offers.spells.push(card_id);
+        true
+    } else {
+        false
     }
 }
 
@@ -420,10 +426,14 @@ pub(super) fn scale_effect(effect: &CardEffect, bonus: u32) -> CardEffect {
 }
 
 /// Replenish the advanced action offer from the deck after one is taken.
-pub fn replenish_aa_offer(state: &mut GameState) {
+/// Returns true if a new card was revealed from the deck.
+pub fn replenish_aa_offer(state: &mut GameState) -> bool {
     if !state.decks.advanced_action_deck.is_empty() {
         let new_card = state.decks.advanced_action_deck.remove(0);
         state.offers.advanced_actions.insert(0, new_card);
+        true
+    } else {
+        false
     }
 }
 

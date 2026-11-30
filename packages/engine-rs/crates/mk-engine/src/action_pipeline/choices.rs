@@ -46,7 +46,7 @@ pub(super) fn apply_resolve_choice(
     if let Some(ActivePending::UnitAbilityChoice { .. }) =
         state.players[player_idx].pending.active
     {
-        return units::apply_resolve_unit_ability_choice(state, player_idx, choice_index);
+        return units::apply_resolve_unit_ability_choice(state, player_idx, choice_index, undo_stack);
     }
 
     // Check if this is a SelectCombatEnemy
