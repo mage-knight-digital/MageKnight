@@ -191,6 +191,48 @@ fn enemy_target_spells_gated_by_targetability_and_hidden_summoners_end_to_end() 
     );
 }
 
+#[test]
+fn wings_of_night_phase_gating_vs_possess_enemy_end_to_end() {
+    // RangedSiege & Block: Wings of Night is offered.
+    for phase in [CombatPhase::RangedSiege, CombatPhase::Block] {
+        let mut state = combat_block_state(
+            &[WINGS_OF_WIND, CHARM],
+            vec![make_enemy(ENEMY_0, ORC_STONETHROWERS)],
+        );
+        state.combat.as_mut().unwrap().phase = phase;
+        assert!(
+            find_powered_play(&state, WINGS_OF_WIND).is_some(),
+            "Wings of Night should be playable in {:?} phase",
+            phase
+        );
+        assert!(
+            find_powered_play(&state, CHARM).is_some(),
+            "Possess should be playable in {:?} phase",
+            phase
+        );
+    }
+
+    // Attack phase: Wings of Night is pruned, while Possess remains playable and grants melee attack.
+    let mut attack_state = combat_block_state(
+        &[WINGS_OF_WIND, CHARM],
+        vec![make_enemy(ENEMY_0, ORC_STONETHROWERS)],
+    );
+    attack_state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    assert!(
+        find_powered_play(&attack_state, WINGS_OF_WIND).is_none(),
+        "Wings of Night must be pruned in Attack phase"
+    );
+    let possess = find_powered_play(&attack_state, CHARM)
+        .expect("Possess should remain playable in Attack phase");
+    let mut undo = UndoStack::new();
+    apply_action(&mut attack_state, &mut undo, &possess);
+    assert!(attack_state.players[0].pending.active.is_none());
+    assert_eq!(
+        attack_state.players[0].combat_accumulator.attack.normal, 7,
+        "Possess should grant melee attack equal to target enemy's attack (7) in Attack phase"
+    );
+}
+
 // =========================================================================
 // 2. WingsOfNight multi-target loop (Done vs pay 1 move for 2nd target)
 // =========================================================================
