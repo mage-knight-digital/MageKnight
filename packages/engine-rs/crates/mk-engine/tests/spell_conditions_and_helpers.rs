@@ -25,7 +25,7 @@ const PURE_MAGIC: &str = "pure_magic";
 const OFFERING: &str = "offering";
 const SWIFTNESS: &str = "swiftness";
 const WOUND: &str = "wound";
-const SECRET_WAYS_SKILL: &str = "braevalar_secret_ways";
+const BRAEVALAR_LAKE_SKILL: &str = "braevalar_secret_ways";
 const SHADOW: &str = "shadow";
 const ORC_STONETHROWERS: &str = "orc_stonethrowers";
 const ORC_SUMMONERS: &str = "orc_summoners";
@@ -350,19 +350,19 @@ fn mana_meltdown_multiplayer_and_mana_radiance_end_to_end() {
 // =========================================================================
 
 #[test]
-fn secret_ways_lake_decline_accept_and_stale_rollback_end_to_end() {
-    let make_secret_ways_state = || {
+fn lake_payment_decline_accept_and_stale_rollback_end_to_end() {
+    let build_lake_skill_state = || {
         let mut state = solo_turn_state(&[], TimeOfDay::Day);
-        state.players[0].skills = vec![SkillId::from(SECRET_WAYS_SKILL)];
+        state.players[0].skills = vec![SkillId::from(BRAEVALAR_LAKE_SKILL)];
         state.players[0].pure_mana = vec![make_token(ManaColor::Blue, false)];
         state
     };
 
     // Decline (choice 0): blue token preserved, no lake modifiers added.
-    let mut decline_state = make_secret_ways_state();
+    let mut decline_state = build_lake_skill_state();
     let mut undo = UndoStack::new();
     let use_skill = LegalAction::UseSkill {
-        skill_id: SkillId::from(SECRET_WAYS_SKILL),
+        skill_id: SkillId::from(BRAEVALAR_LAKE_SKILL),
     };
     apply_action(&mut decline_state, &mut undo, &use_skill);
     assert!(matches!(
@@ -377,7 +377,7 @@ fn secret_ways_lake_decline_accept_and_stale_rollback_end_to_end() {
     )));
 
     // Accept (choice 1): consumes blue token and installs Lake cost=2 + Lake safe.
-    let mut accept_state = make_secret_ways_state();
+    let mut accept_state = build_lake_skill_state();
     let mut undo = UndoStack::new();
     apply_action(&mut accept_state, &mut undo, &use_skill);
     apply_action(&mut accept_state, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
@@ -396,7 +396,7 @@ fn secret_ways_lake_decline_accept_and_stale_rollback_end_to_end() {
     )));
 
     // Stale payment: clear blue mana while choice is pending → returns Err and preserves pending.
-    let mut stale_state = make_secret_ways_state();
+    let mut stale_state = build_lake_skill_state();
     let mut undo = UndoStack::new();
     apply_action(&mut stale_state, &mut undo, &use_skill);
     stale_state.players[0].pure_mana.clear();
