@@ -1012,7 +1012,7 @@ fn has_block_useful_leaf(state: &GameState, player_idx: usize, effect: &CardEffe
 /// Returns true if the effect tree is "dominated" in the Attack phase — i.e., it contains
 /// no leaf that provides tactical value during Attack. Useful leaves include all attack types,
 /// ManaBolt, PureMagic, DiscardForAttack, mana/crystal/draw/boost, modifiers, targeting,
-/// and Disease. Block, move, influence, healing, and cure are all useless.
+/// and Disease. Block, move, influence, healing, cure, and WingsOfNight are all useless.
 pub(super) fn is_dominated_in_attack(
     _state: &GameState,
     _player_idx: usize,
@@ -1067,6 +1067,9 @@ fn has_attack_useful_leaf(effect: &CardEffect) -> bool {
 
         // Cure — not useful in Attack
         CardEffect::Cure { .. } => false,
+
+        // Wings of Night — skips enemy attacks, which have already resolved by Attack phase
+        CardEffect::WingsOfNight => false,
 
         // Neutral effects — don't count as useful
         CardEffect::TakeWound

@@ -1669,3 +1669,72 @@ fn mandatory_discard_for_crystal_excludes_source_hand_card() {
         "discard_costs_payable_with_hand must allow optional DiscardForCrystal with empty remaining hand"
     );
 }
+
+#[test]
+fn wings_of_night_pruned_in_attack_phase() {
+    const WINGS_OF_WIND: &str = "wings_of_wind";
+    const PROWLERS: &str = "prowlers";
+
+    let (mut state, _undo) = setup_card_combat(WINGS_OF_WIND, &[PROWLERS]);
+    give_strong_spell_mana(&mut state, ManaColor::White);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+
+    let legal = enumerate_legal_actions(&state, 0);
+    let has_powered = legal.actions.iter().any(|a| {
+        matches!(
+            a,
+            LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == WINGS_OF_WIND
+        )
+    });
+    assert!(
+        !has_powered,
+        "wings_of_wind powered (Wings of Night) should be pruned during Attack phase"
+    );
+}
+
+#[test]
+fn wings_of_night_available_in_ranged_siege_and_block_phases() {
+    const WINGS_OF_WIND: &str = "wings_of_wind";
+    const PROWLERS: &str = "prowlers";
+
+    for phase in [CombatPhase::RangedSiege, CombatPhase::Block] {
+        let (mut state, _undo) = setup_card_combat(WINGS_OF_WIND, &[PROWLERS]);
+        give_strong_spell_mana(&mut state, ManaColor::White);
+        state.combat.as_mut().unwrap().phase = phase;
+
+        let legal = enumerate_legal_actions(&state, 0);
+        let has_powered = legal.actions.iter().any(|a| {
+            matches!(
+                a,
+                LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == WINGS_OF_WIND
+            )
+        });
+        assert!(
+            has_powered,
+            "wings_of_wind powered (Wings of Night) should remain available in {:?} phase",
+            phase
+        );
+    }
+}
+
+#[test]
+fn possess_enemy_available_in_attack_phase() {
+    const CHARM: &str = "charm";
+    const PROWLERS: &str = "prowlers";
+
+    let (mut state, _undo) = setup_card_combat(CHARM, &[PROWLERS]);
+    give_strong_spell_mana(&mut state, ManaColor::White);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+
+    let legal = enumerate_legal_actions(&state, 0);
+    let has_powered = legal.actions.iter().any(|a| {
+        matches!(
+            a,
+            LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CHARM
+        )
+    });
+    assert!(
+        has_powered,
+        "charm powered (PossessEnemy) should remain available during Attack phase"
+    );
+}
