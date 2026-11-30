@@ -109,6 +109,33 @@ fn violates_hero_thug_exclusion(
     false
 }
 
+/// Enumerate actions to spend accumulated healing points on wounded units.
+///
+/// Allowed at any point during a turn outside combat (including while Resting).
+/// Cost per wound is equal to the unit's level (1-4).
+pub(super) fn enumerate_healing_pool_actions(
+    state: &GameState,
+    player_idx: usize,
+    actions: &mut Vec<LegalAction>,
+) {
+    if state.combat.is_some() {
+        return;
+    }
+
+    let player = &state.players[player_idx];
+    if player.healing_points == 0 {
+        return;
+    }
+
+    for unit in &player.units {
+        if unit.wounded && player.healing_points >= unit.level as u32 {
+            actions.push(LegalAction::SpendHealingOnUnit {
+                unit_instance_id: unit.instance_id.clone(),
+            });
+        }
+    }
+}
+
 pub(super) fn enumerate_unit_actions(
     state: &GameState,
     player_idx: usize,
@@ -420,10 +447,11 @@ pub(super) fn enumerate_unit_activations(
                     continue;
                 }
 
-                // Heal: skip if no wounds in hand
+                // Heal: skip if no wounds in hand AND no wounded units
                 if matches!(slot.ability, UnitAbility::Heal { .. }) {
-                    let has_wounds = player.hand.iter().any(|c| c.as_str() == "wound");
-                    if !has_wounds {
+                    let has_wounds = player.hand.iter().any(|c| c.as_str() == crate::effect_queue::WOUND_CARD_ID);
+                    let has_wounded_unit = player.units.iter().any(|u| u.wounded);
+                    if !has_wounds && !has_wounded_unit {
                         continue;
                     }
                 }

@@ -473,10 +473,11 @@ fn commerce_state_hash(state: &GameState) -> u64 {
         die.taken_by_player_id.is_some().hash(&mut h);
     }
 
-    // Units (relevant for recruitment decisions)
+    // Units (relevant for recruitment & healing decisions)
     p.units.len().hash(&mut h);
     for unit in &p.units {
         unit.wounded.hash(&mut h);
+        unit.poisoned.hash(&mut h);
         unit.unit_id.as_str().hash(&mut h);
     }
 
@@ -515,7 +516,9 @@ fn action_priority(action: &LegalAction) -> u32 {
         // Unit abilities (may generate influence)
         LegalAction::ActivateUnit { .. } => 3,
         // Commerce purchases
-        LegalAction::InteractSite { .. } => 4,
+        LegalAction::InteractSite { .. }
+        | LegalAction::HealUnitAtSite { .. }
+        | LegalAction::SpendHealingOnUnit { .. } => 4,
         LegalAction::BuySpell { .. } => 5,
         LegalAction::LearnAdvancedAction { .. } => 5,
         LegalAction::RecruitUnit { .. } => 5,
@@ -542,7 +545,9 @@ fn action_priority(action: &LegalAction) -> u32 {
 fn action_weight(action: &LegalAction) -> u32 {
     match action {
         // Heavily favor commerce purchases
-        LegalAction::InteractSite { .. } => 20,
+        LegalAction::InteractSite { .. }
+        | LegalAction::HealUnitAtSite { .. }
+        | LegalAction::SpendHealingOnUnit { .. } => 20,
         LegalAction::BuySpell { .. } => 15,
         LegalAction::LearnAdvancedAction { .. } => 15,
         LegalAction::RecruitUnit { .. } => 15,

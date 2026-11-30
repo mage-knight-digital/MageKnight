@@ -372,6 +372,7 @@ fn mana_costed_ability_requires_mana() {
         level: 2,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: Vec::new(),
         mana_token: None,
@@ -427,6 +428,7 @@ fn activate_mana_costed_consumes_mana() {
         level: 2,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: Vec::new(),
         mana_token: None,
@@ -471,6 +473,7 @@ fn heal_ability_removes_wounds() {
         level: 2,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: Vec::new(),
         mana_token: None,
@@ -501,6 +504,7 @@ fn heal_ability_not_available_without_wounds() {
         level: 2,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: Vec::new(),
         mana_token: None,
@@ -534,6 +538,7 @@ fn ranged_blocked_at_fortified_site_in_rangedsiege() {
         level: 1,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: Vec::new(),
         mana_token: None,
@@ -573,6 +578,7 @@ fn siege_allowed_at_fortified_site_in_rangedsiege() {
         level: 3,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: Vec::new(),
         mana_token: None,
@@ -611,6 +617,7 @@ fn ranged_and_siege_at_fortified_with_mana() {
         level: 2,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: Vec::new(),
         mana_token: None,
@@ -671,6 +678,7 @@ fn two_units_both_contribute_in_attack_phase() {
         level: 1,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: Vec::new(),
         mana_token: None,
@@ -681,6 +689,7 @@ fn two_units_both_contribute_in_attack_phase() {
         level: 1,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: Vec::new(),
         mana_token: None,
@@ -734,6 +743,7 @@ fn elemental_values_tracked_across_unit_activations() {
         level: 2,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: Vec::new(),
         mana_token: None,
@@ -746,6 +756,7 @@ fn elemental_values_tracked_across_unit_activations() {
         level: 2,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: Vec::new(),
         mana_token: None,
@@ -811,6 +822,7 @@ fn block_elemental_values_from_multiple_units() {
         level: 1,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: Vec::new(),
         mana_token: None,
@@ -823,6 +835,7 @@ fn block_elemental_values_from_multiple_units() {
         level: 2,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: Vec::new(),
         mana_token: None,
@@ -898,6 +911,7 @@ fn herbalist_ready_unit_auto() {
         level: 1,
         state: UnitState::Spent,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: Vec::new(),
         mana_token: None,
@@ -2052,10 +2066,10 @@ fn assign_damage_to_hero_adds_wound_cards() {
 }
 
 #[test]
-fn assign_damage_poison_destroys_unit() {
+fn assign_damage_poison_gives_unit_two_wounds() {
     // Cursed Hags: 3 physical attack, Poison.
     // Peasants level 1, armor = level = 1.
-    // Poison → instant destruction regardless of armor/damage.
+    // Official rulebook §6a: Poison gives the unit 2 Wound cards instead of 1 (NOT destruction).
     let (mut state, mut undo) = setup_damage_assignment_combat("peasants", "unit_p", &["cursed_hags"]);
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -2065,7 +2079,10 @@ fn assign_damage_poison_destroys_unit() {
 
     assert_eq!(state.players[0].units.len(), 1);
     let _ = apply_legal_action(&mut state, &mut undo, 0, action, legal.epoch);
-    assert_eq!(state.players[0].units.len(), 0, "Poison should destroy unit");
+    assert_eq!(state.players[0].units.len(), 1, "Poison should wound twice, not destroy unit");
+    assert!(state.players[0].units[0].wounded, "Unit should be wounded");
+    assert!(state.players[0].units[0].poisoned, "Unit should be poisoned");
+    assert_eq!(state.players[0].units[0].wound_count(), 2, "Poisoned unit should have 2 wounds");
 }
 
 #[test]

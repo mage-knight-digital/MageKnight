@@ -86,7 +86,9 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
 
         // === Sites ===
         LegalAction::EnterSite => "normal.site.enter",
-        LegalAction::InteractSite { .. } => "normal.site.interact",
+        LegalAction::InteractSite { .. }
+        | LegalAction::HealUnitAtSite { .. }
+        | LegalAction::SpendHealingOnUnit { .. } => "normal.site.interact",
         LegalAction::PlunderSite => "plunder_decision.plunder",
         LegalAction::DeclinePlunder => "plunder_decision.decline",
         LegalAction::ResolveGladeWound { choice } => {

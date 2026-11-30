@@ -429,6 +429,12 @@ export function narrateRustEvent(
             EVENT_CATEGORY.SITES,
             pid,
           );
+        case "HealUnit":
+          return msg(
+            `${name} healed a unit (${healing ?? "?"} HP) at ${siteLabel}`,
+            EVENT_CATEGORY.SITES,
+            pid,
+          );
         default:
           return msg(
             `${name} interacted with ${siteLabel}${cardLabel ? ` (${cardLabel})` : ""}`,

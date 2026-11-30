@@ -863,6 +863,30 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
         LegalAction::InteractSite { healing } => {
             format!("Interact with site (heal {} wounds)", healing)
         }
+        LegalAction::HealUnitAtSite { unit_instance_id } => {
+            let unit_label = state.players[player_idx]
+                .units
+                .iter()
+                .find(|u| u.instance_id == *unit_instance_id)
+                .map(|u| {
+                    let name = get_unit(u.unit_id.as_str()).map(|d| d.name).unwrap_or("?");
+                    format!("{} (Lv {}, {} HP)", name, u.level, u.level)
+                })
+                .unwrap_or_else(|| unit_instance_id.as_str().to_string());
+            format!("Heal unit at site: {}", unit_label)
+        }
+        LegalAction::SpendHealingOnUnit { unit_instance_id } => {
+            let unit_label = state.players[player_idx]
+                .units
+                .iter()
+                .find(|u| u.instance_id == *unit_instance_id)
+                .map(|u| {
+                    let name = get_unit(u.unit_id.as_str()).map(|d| d.name).unwrap_or("?");
+                    format!("{} (Lv {}, {} HP)", name, u.level, u.level)
+                })
+                .unwrap_or_else(|| unit_instance_id.as_str().to_string());
+            format!("Spend healing points on unit: {}", unit_label)
+        }
         LegalAction::PlunderSite => "Plunder site".into(),
         LegalAction::DeclinePlunder => "Decline plunder".into(),
         LegalAction::ResolveGladeWound { choice } => {

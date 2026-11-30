@@ -1232,6 +1232,7 @@ fn combat_state_hash(state: &GameState) -> u64 {
     // Units
     for unit in &p.units {
         unit.wounded.hash(&mut h);
+        unit.poisoned.hash(&mut h);
         unit.used_resistance_this_combat.hash(&mut h);
         unit.used_ability_indices.hash(&mut h);
     }

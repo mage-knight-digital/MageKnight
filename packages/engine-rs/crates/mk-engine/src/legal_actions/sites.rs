@@ -163,7 +163,7 @@ pub(super) fn enumerate_site_actions(
     // Compute effective influence once (accounts for reputation bonus + shield tokens)
     let effective_influence = compute_effective_influence(state, player_idx);
 
-    // InteractSite — healing at inhabited sites
+    // InteractSite & HealUnitAtSite — healing at inhabited sites (Village: 3 Inf/HP, Monastery: 2 Inf/HP)
     if is_inhabited(site.site_type) {
         // Access check: Village/Monastery/RefugeeCamp always accessible.
         // Keep/MageTower/City only when conquered.
@@ -186,6 +186,27 @@ pub(super) fn enumerate_site_actions(
 
                 for healing in 1..=max_healing {
                     actions.push(LegalAction::InteractSite { healing });
+                }
+
+                // Unit healing at site: costs unit.level healing points per wound.
+                // Combines any accumulated healing_points with site-purchased healing points.
+                // When player.healing_points >= unit.level, SpendHealingOnUnit is already
+                // enumerated for 0 influence, so only emit HealUnitAtSite when influence is needed.
+                for unit in &player.units {
+                    if !unit.wounded {
+                        continue;
+                    }
+                    let needed_hp = unit.level as u32;
+                    if player.healing_points >= needed_hp {
+                        continue;
+                    }
+                    let hp_to_buy = needed_hp - player.healing_points;
+                    let influence_cost = hp_to_buy * cost;
+                    if effective_influence >= influence_cost {
+                        actions.push(LegalAction::HealUnitAtSite {
+                            unit_instance_id: unit.instance_id.clone(),
+                        });
+                    }
                 }
             }
         }

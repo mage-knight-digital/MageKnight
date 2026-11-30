@@ -82,6 +82,7 @@ mod tests {
             level,
             state,
             wounded,
+            poisoned: false,
             used_resistance_this_combat: false,
             used_ability_indices: Vec::new(),
             mana_token: None,

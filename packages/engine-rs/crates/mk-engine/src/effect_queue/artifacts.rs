@@ -29,8 +29,15 @@ pub(super) fn apply_ready_all_units(state: &mut GameState, player_idx: usize) ->
 }
 
 pub(super) fn apply_heal_all_units(state: &mut GameState, player_idx: usize) -> ResolveResult {
-    for unit in &mut state.players[player_idx].units {
-        unit.wounded = false;
+    let player = &mut state.players[player_idx];
+    for unit in &mut player.units {
+        if unit.wounded {
+            unit.heal_completely();
+            let iid = unit.instance_id.clone();
+            if !player.units_healed_this_turn.contains(&iid) {
+                player.units_healed_this_turn.push(iid);
+            }
+        }
     }
     ResolveResult::Applied
 }

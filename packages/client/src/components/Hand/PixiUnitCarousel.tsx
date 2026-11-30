@@ -386,7 +386,14 @@ export function PixiUnitCarousel({
 
         // Status badge for wounded/exhausted
         if (isWounded || !isReady) {
-          const badgeText = isWounded ? "Wounded" : "Exhausted";
+          const woundCount =
+            (unit as typeof unit & { readonly woundCount?: number }).woundCount ??
+            (isWounded ? 1 : 0);
+          const badgeText = isWounded
+            ? woundCount >= 2
+              ? "Poisoned (2)"
+              : "Wounded"
+            : "Exhausted";
           const badgeBg = new Graphics();
           const badgeColor = isWounded ? STATUS_COLORS.wounded : STATUS_COLORS.exhausted;
 

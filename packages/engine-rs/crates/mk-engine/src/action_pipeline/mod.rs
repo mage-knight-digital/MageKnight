@@ -398,6 +398,37 @@ pub fn apply_legal_action(
             result
         }
 
+        LegalAction::HealUnitAtSite { unit_instance_id } => {
+            // Reversible: unit wound removal + influence/healing point deduction (no RNG)
+            undo_stack.save(state);
+            let site_type = state.players[player_idx].position
+                .and_then(|hex| state.map.hexes.get(&hex.key()))
+                .and_then(|h| h.site.as_ref())
+                .map(|s| s.site_type);
+            let unit_level = state.players[player_idx]
+                .units
+                .iter()
+                .find(|u| u.instance_id == *unit_instance_id)
+                .map(|u| u.level as u32);
+            let mut result = sites::apply_heal_unit_at_site(state, player_idx, unit_instance_id)?;
+            if let Some(st) = site_type {
+                result.events.push(GameEvent::SiteInteractionCompleted {
+                    player_id: player_id.clone(),
+                    site_type: st,
+                    interaction: "HealUnit".into(),
+                    card_id: None,
+                    healing: unit_level,
+                });
+            }
+            result
+        }
+
+        LegalAction::SpendHealingOnUnit { unit_instance_id } => {
+            // Reversible: spend accumulated healing points on a wounded unit
+            undo_stack.save(state);
+            sites::apply_spend_healing_on_unit(state, player_idx, unit_instance_id)?
+        }
+
         LegalAction::PlunderSite => {
             // Irreversible: reputation loss + card draw (village not destroyed)
             undo_stack.set_checkpoint();
@@ -1175,6 +1206,8 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::BeginPeacefulMomentHealing => "BeginPeacefulMomentHealing".to_string(),
         LegalAction::EnterSite => "EnterSite".to_string(),
         LegalAction::InteractSite { .. } => "InteractSite".to_string(),
+        LegalAction::HealUnitAtSite { .. } => "HealUnitAtSite".to_string(),
+        LegalAction::SpendHealingOnUnit { .. } => "SpendHealingOnUnit".to_string(),
         LegalAction::PlunderSite => "PlunderSite".to_string(),
         LegalAction::DeclinePlunder => "DeclinePlunder".to_string(),
         LegalAction::ResolveGladeWound { .. } => "ResolveGladeWound".to_string(),

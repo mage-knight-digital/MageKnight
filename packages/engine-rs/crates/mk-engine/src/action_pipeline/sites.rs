@@ -8,7 +8,7 @@ use mk_data::sites::{
 };
 use mk_types::enums::*;
 use arrayvec::ArrayVec;
-use mk_types::ids::{CardId, CombatInstanceId, EnemyTokenId};
+use mk_types::ids::{CardId, CombatInstanceId, EnemyTokenId, UnitInstanceId};
 use mk_types::pending::{ActivePending, DeferredPending, SiteReward, MAX_REWARDS};
 use mk_types::state::*;
 
@@ -315,10 +315,33 @@ pub(super) fn apply_interact_site(
     player_idx: usize,
     healing: u32,
 ) -> Result<ApplyResult, ApplyError> {
-    // Apply blanket reputation + shield bonus (once per turn)
-    apply_interaction_bonus_if_needed(state, player_idx);
+    if state.combat.is_some() {
+        return Err(ApplyError::InternalError(
+            "InteractSite: cannot heal during combat".into(),
+        ));
+    }
 
-    let player_pos = state.players[player_idx]
+    if healing == 0 {
+        return Err(ApplyError::InternalError(
+            "InteractSite: healing amount must be > 0".into(),
+        ));
+    }
+
+    let player = &state.players[player_idx];
+    if player.flags.contains(PlayerFlags::IS_RESTING)
+        || player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN)
+    {
+        return Err(ApplyError::InternalError(
+            "InteractSite: cannot interact with locals while resting".into(),
+        ));
+    }
+    if player.reputation == -7 {
+        return Err(ApplyError::InternalError(
+            "InteractSite: blocked by X-space reputation".into(),
+        ));
+    }
+
+    let player_pos = player
         .position
         .ok_or_else(|| ApplyError::InternalError("InteractSite: no position".into()))?;
 
@@ -333,26 +356,49 @@ pub(super) fn apply_interact_site(
         .as_ref()
         .ok_or_else(|| ApplyError::InternalError("InteractSite: no site on hex".into()))?;
 
+    let accessible = match site.site_type {
+        SiteType::Keep | SiteType::MageTower | SiteType::City => site.is_conquered,
+        _ => true,
+    };
+    if !accessible || site.is_burned {
+        return Err(ApplyError::InternalError(
+            "InteractSite: site is not accessible for healing".into(),
+        ));
+    }
+
     let cost_per_wound = mk_data::sites::healing_cost(site.site_type)
         .ok_or_else(|| ApplyError::InternalError("InteractSite: site has no healing cost".into()))?;
 
+    let wounds_in_hand = player
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == crate::effect_queue::WOUND_CARD_ID)
+        .count() as u32;
+    if wounds_in_hand < healing {
+        return Err(ApplyError::InternalError(
+            "InteractSite: not enough wounds in hand".into(),
+        ));
+    }
+
     let total_cost = healing * cost_per_wound;
-
-    let player = &mut state.players[player_idx];
-
-    if player.influence_points < total_cost {
+    let effective_influence = crate::legal_actions::sites::compute_effective_influence(state, player_idx);
+    if effective_influence < total_cost {
         return Err(ApplyError::InternalError(
             "InteractSite: not enough influence".into(),
         ));
     }
 
+    // Apply blanket reputation + shield bonus (once per turn)
+    apply_interaction_bonus_if_needed(state, player_idx);
+
+    let player = &mut state.players[player_idx];
     // Deduct influence
     player.influence_points -= total_cost;
 
     // Remove wound cards from hand
     let mut healed = 0u32;
     player.hand.retain(|card| {
-        if healed < healing && card.as_str() == "wound" {
+        if healed < healing && card.as_str() == crate::effect_queue::WOUND_CARD_ID {
             healed += 1;
             false
         } else {
@@ -360,7 +406,184 @@ pub(super) fn apply_interact_site(
         }
     });
 
-    player.flags.insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+    player.wounds_healed_from_hand_this_turn += healed;
+
+    // Hook: Golden Grail powered — draw 1 card per wound healed from hand this turn
+    if healed > 0 && crate::effect_queue::has_golden_grail_draw_on_heal(&state.active_modifiers) {
+        let player = &mut state.players[player_idx];
+        let draw_count = (healed as usize).min(player.deck.len());
+        let drawn: Vec<CardId> = player.deck.drain(..draw_count).collect();
+        player.hand.extend(drawn);
+    }
+
+    state.players[player_idx]
+        .flags
+        .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
+}
+
+pub(super) fn apply_heal_unit_at_site(
+    state: &mut GameState,
+    player_idx: usize,
+    unit_instance_id: &UnitInstanceId,
+) -> Result<ApplyResult, ApplyError> {
+    if state.combat.is_some() {
+        return Err(ApplyError::InternalError(
+            "HealUnitAtSite: cannot heal during combat".into(),
+        ));
+    }
+
+    let player = &state.players[player_idx];
+    if player.flags.contains(PlayerFlags::IS_RESTING)
+        || player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN)
+    {
+        return Err(ApplyError::InternalError(
+            "HealUnitAtSite: cannot interact with locals while resting".into(),
+        ));
+    }
+    if player.reputation == -7 {
+        return Err(ApplyError::InternalError(
+            "HealUnitAtSite: blocked by X-space reputation".into(),
+        ));
+    }
+
+    let player_pos = player
+        .position
+        .ok_or_else(|| ApplyError::InternalError("HealUnitAtSite: no position".into()))?;
+
+    let hex_state = state
+        .map
+        .hexes
+        .get(&player_pos.key())
+        .ok_or_else(|| ApplyError::InternalError("HealUnitAtSite: hex not found".into()))?;
+
+    let site = hex_state
+        .site
+        .as_ref()
+        .ok_or_else(|| ApplyError::InternalError("HealUnitAtSite: no site on hex".into()))?;
+
+    let accessible = match site.site_type {
+        SiteType::Keep | SiteType::MageTower | SiteType::City => site.is_conquered,
+        _ => true,
+    };
+    if !accessible || site.is_burned {
+        return Err(ApplyError::InternalError(
+            "HealUnitAtSite: site is not accessible for healing".into(),
+        ));
+    }
+
+    let cost_per_hp = mk_data::sites::healing_cost(site.site_type).ok_or_else(|| {
+        ApplyError::InternalError("HealUnitAtSite: site has no healing cost".into())
+    })?;
+
+    let unit_idx = player
+        .units
+        .iter()
+        .position(|u| u.instance_id == *unit_instance_id)
+        .ok_or_else(|| ApplyError::InternalError("HealUnitAtSite: unit not found".into()))?;
+
+    let unit = &player.units[unit_idx];
+    if !unit.wounded {
+        return Err(ApplyError::InternalError(
+            "HealUnitAtSite: unit is not wounded".into(),
+        ));
+    }
+
+    let needed_hp = unit.level as u32;
+    let pool_used = player.healing_points.min(needed_hp);
+    let hp_to_buy = needed_hp - pool_used;
+    let influence_cost = hp_to_buy * cost_per_hp;
+
+    let effective_influence =
+        crate::legal_actions::sites::compute_effective_influence(state, player_idx);
+    if effective_influence < influence_cost {
+        return Err(ApplyError::InternalError(
+            "HealUnitAtSite: not enough influence".into(),
+        ));
+    }
+
+    // Apply blanket reputation + shield bonus (once per turn)
+    apply_interaction_bonus_if_needed(state, player_idx);
+
+    {
+        let player = &mut state.players[player_idx];
+        player.healing_points -= pool_used;
+        player.influence_points -= influence_cost;
+        player.units[unit_idx].heal_one_wound();
+        if !player.units_healed_this_turn.contains(unit_instance_id) {
+            player.units_healed_this_turn.push(unit_instance_id.clone());
+        }
+        player.flags.insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+    }
+
+    // Hook: Golden Grail basic — fame for healing points spent from card pool
+    if pool_used > 0 {
+        let fame_bonus =
+            crate::effect_queue::consume_golden_grail_fame(&mut state.active_modifiers, pool_used);
+        if fame_bonus > 0 {
+            state.players[player_idx].fame += fame_bonus;
+        }
+    }
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
+}
+
+pub(super) fn apply_spend_healing_on_unit(
+    state: &mut GameState,
+    player_idx: usize,
+    unit_instance_id: &UnitInstanceId,
+) -> Result<ApplyResult, ApplyError> {
+    if state.combat.is_some() {
+        return Err(ApplyError::InternalError(
+            "SpendHealingOnUnit: cannot heal during combat".into(),
+        ));
+    }
+
+    let player = &state.players[player_idx];
+    let unit_idx = player
+        .units
+        .iter()
+        .position(|u| u.instance_id == *unit_instance_id)
+        .ok_or_else(|| ApplyError::InternalError("SpendHealingOnUnit: unit not found".into()))?;
+
+    let unit = &player.units[unit_idx];
+    if !unit.wounded {
+        return Err(ApplyError::InternalError(
+            "SpendHealingOnUnit: unit is not wounded".into(),
+        ));
+    }
+
+    let needed_hp = unit.level as u32;
+    if player.healing_points < needed_hp {
+        return Err(ApplyError::InternalError(
+            "SpendHealingOnUnit: not enough healing points".into(),
+        ));
+    }
+
+    {
+        let player = &mut state.players[player_idx];
+        player.healing_points -= needed_hp;
+        player.units[unit_idx].heal_one_wound();
+        if !player.units_healed_this_turn.contains(unit_instance_id) {
+            player.units_healed_this_turn.push(unit_instance_id.clone());
+        }
+    }
+
+    // Hook: Golden Grail basic — fame for healing points spent from card pool
+    let fame_bonus =
+        crate::effect_queue::consume_golden_grail_fame(&mut state.active_modifiers, needed_hp);
+    if fame_bonus > 0 {
+        state.players[player_idx].fame += fame_bonus;
+    }
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -1146,6 +1369,7 @@ pub(super) fn apply_select_reward(
                 level: mk_data::units::get_unit(uid.as_str()).map(|u| u.level).unwrap_or(1),
                 state: UnitState::Ready,
                 wounded: false,
+                poisoned: false,
                 used_resistance_this_combat: false,
                 used_ability_indices: Vec::new(),
                 mana_token: None,
@@ -1534,6 +1758,7 @@ pub(super) fn apply_disband_unit_for_reward(
         level,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: Vec::new(),
         mana_token: None,

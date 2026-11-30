@@ -29,6 +29,7 @@ import "./SiteActionList.css";
 export type SiteAction =
   | { kind: "legalAction"; action: LegalAction }
   | { kind: "openDetails" }
+  | { kind: "openHealing" }
   | { kind: "openSpellOffer" }
   | { kind: "openAAOffer" }
   | { kind: "openUnitOffer" };
@@ -74,16 +75,26 @@ function buildActionItems(info: SiteActionInfo): ActionItem[] {
     });
   }
 
-  // Healing options — show max available
-  if (info.healOptions.length > 0) {
-    const maxHeal = info.healOptions[info.healOptions.length - 1]!;
+  // Healing options — open Healing Allocation UI (supports hero wounds + wounded units)
+  if (info.canHealAtSite) {
+    const hasHero = info.healOptions.length > 0;
+    const hasUnits = info.healUnitSiteActions.length > 0;
+    let label = "Heal...";
+    if (hasHero && hasUnits) {
+      label = "Heal Hero / Units...";
+    } else if (hasUnits) {
+      label = "Heal Units...";
+    } else if (hasHero) {
+      const maxHeal = info.healOptions[info.healOptions.length - 1]!;
+      label = `Heal (up to ${maxHeal.healing} wound${maxHeal.healing > 1 ? "s" : ""})...`;
+    }
     items.push({
       id: "heal",
-      label: `Heal (up to ${maxHeal.healing} wound${maxHeal.healing > 1 ? "s" : ""})`,
+      label,
       icon: "\u{1F49A}", // Green heart
       shortcut: "H",
       className: "site-action-list__item--heal",
-      onActivate: () => ({ kind: "legalAction", action: maxHeal.action }),
+      onActivate: () => ({ kind: "openHealing" }),
     });
   }
 

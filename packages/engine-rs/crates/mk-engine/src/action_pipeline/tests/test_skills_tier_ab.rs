@@ -1609,6 +1609,7 @@ fn wolfs_howl_scales_with_empty_slots() {
         level: 1,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: vec![],
         mana_token: None,

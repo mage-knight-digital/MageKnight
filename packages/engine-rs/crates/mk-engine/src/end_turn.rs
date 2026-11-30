@@ -2094,6 +2094,7 @@ mod tests {
             level: 1,
             state: UnitState::Spent,
             wounded: true,
+            poisoned: false,
             used_resistance_this_combat: false,
             used_ability_indices: Vec::new(),
             mana_token: None,
@@ -2719,6 +2720,7 @@ mod tests {
             level: 1,
             state: UnitState::Ready,
             wounded: false,
+            poisoned: false,
             used_resistance_this_combat: true,  // Used during combat
             used_ability_indices: Vec::new(),
             mana_token: None,

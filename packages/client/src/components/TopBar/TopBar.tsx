@@ -123,6 +123,16 @@ export function TopBar() {
           <span className="top-bar__icon top-bar__icon--influence">♦</span>
           <span className="top-bar__value">{player.influencePoints}</span>
         </div>
+
+        {player.healingPoints > 0 && (
+          <div
+            className="top-bar__stat top-bar__stat--healing"
+            title="Healing Points (usable outside combat; cleared on combat or end of turn)"
+          >
+            <span className="top-bar__icon top-bar__icon--healing">♥</span>
+            <span className="top-bar__value">{player.healingPoints}</span>
+          </div>
+        )}
       </div>
 
       {/* Center section: Mana */}

@@ -1,10 +1,26 @@
 import { describe, expect, it } from "bun:test";
 import {
+  CARD_WOUND,
+  RECRUIT_SITE_MONASTERY,
+  RECRUIT_SITE_VILLAGE,
+  UNIT_STATE_READY,
+  UNIT_STATE_SPENT,
+  type CardId,
+  type ClientPlayer,
+  type UnitId,
+} from "@mage-knight/shared";
+import {
+  computeHealingBudget,
+  evaluateHealingAllocation,
   extractArtifactSelectionOptions,
   extractCrystalRollColorOptions,
   extractRewardSelectionActions,
+  extractSiteActions,
+  getSiteHealingCost,
+  pickNextHealingAction,
+  reputationInfluenceBonus,
 } from "../legalActionUtils";
-import type { LegalAction } from "../types";
+import type { LegalAction, RustClientPlayerFields, RustClientUnitFields } from "../types";
 
 describe("site conquest reward legal action extractors", () => {
   it("extracts SelectArtifact options in order", () => {
@@ -56,5 +72,282 @@ describe("site conquest reward legal action extractors", () => {
       },
     ]);
     expect(unitParsed.forfeitUnitAction).toBe("ForfeitUnitReward");
+  });
+});
+
+function makeTestPlayer(
+  overrides: Partial<ClientPlayer & RustClientPlayerFields> = {},
+): ClientPlayer & RustClientPlayerFields {
+  return {
+    id: "player_0",
+    hero: "arythea" as ClientPlayer["hero"],
+    position: { q: 0, r: 0 },
+    fame: 0,
+    level: 1,
+    reputation: 0,
+    armor: 2,
+    handLimit: 5,
+    commandTokens: 2,
+    hand: [CARD_WOUND, CARD_WOUND, "march" as CardId],
+    deckCount: 10,
+    discardCount: 0,
+    playArea: [],
+    units: [],
+    attachedBanners: [],
+    skills: [],
+    crystals: { red: 0, blue: 0, green: 0, white: 0 },
+    manaTokens: [],
+    keptEnemyTokens: [],
+    movePoints: 0,
+    influencePoints: 9,
+    healingPoints: 0,
+    combatAccumulator: {
+      attack: {
+        normal: 0,
+        ranged: 0,
+        siege: 0,
+        normalElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
+        rangedElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
+        siegeElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
+      },
+      block: 0,
+      blockElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
+    },
+    selectedTactic: null,
+    tacticFlipped: false,
+    stolenManaDie: null,
+    hasMovedThisTurn: false,
+    hasTakenActionThisTurn: true,
+    hasCombattedThisTurn: false,
+    usedManaFromSource: false,
+    playedCardFromHandThisTurn: true,
+    isResting: false,
+    knockedOut: false,
+    pending: null,
+    isInteracting: true,
+    reputationBonusAppliedThisTurn: true,
+    ...overrides,
+  } as ClientPlayer & RustClientPlayerFields;
+}
+
+describe("site & unit healing allocation helpers", () => {
+  it("extracts site unit healing and pool unit healing legal actions", () => {
+    const actions: LegalAction[] = [
+      { InteractSite: { healing: 1 } },
+      { HealUnitAtSite: { unit_instance_id: "u1" } },
+      { SpendHealingOnUnit: { unit_instance_id: "u2" } },
+    ];
+    const info = extractSiteActions(actions);
+    expect(info.canHealAtSite).toBe(true);
+    expect(info.hasSiteActions).toBe(true);
+    expect(info.healOptions).toHaveLength(1);
+    expect(info.healUnitSiteActions).toEqual([
+      { unitInstanceId: "u1", action: { HealUnitAtSite: { unit_instance_id: "u1" } } },
+    ]);
+    expect(info.spendHealingUnitActions).toEqual([
+      { unitInstanceId: "u2", action: { SpendHealingOnUnit: { unit_instance_id: "u2" } } },
+    ]);
+  });
+
+  it("returns official site healing costs (Village=3, Monastery=2, RefugeeCamp=null)", () => {
+    expect(getSiteHealingCost(RECRUIT_SITE_VILLAGE)).toBe(3);
+    expect(getSiteHealingCost(RECRUIT_SITE_MONASTERY)).toBe(2);
+    expect(getSiteHealingCost("refugee_camp")).toBeNull();
+    expect(getSiteHealingCost("keep")).toBeNull();
+    expect(reputationInfluenceBonus(5)).toBe(2);
+    expect(reputationInfluenceBonus(-3)).toBe(-1);
+  });
+
+  it("computes site healing budget including pending reputation bonus and poisoned units", () => {
+    const unitLv2 = {
+      instanceId: "u_guards",
+      unitId: "utem_guardsmen" as UnitId,
+      state: UNIT_STATE_SPENT,
+      wounded: true,
+      level: 2,
+      woundCount: 2,
+    } as ClientPlayer["units"][number] & RustClientUnitFields;
+
+    const player = makeTestPlayer({
+      influencePoints: 4,
+      reputation: 5, // +2 pending bonus -> 6 effective influence -> 2 HP at Village
+      reputationBonusAppliedThisTurn: false,
+      units: [unitLv2],
+    });
+
+    const budget = computeHealingBudget(player, RECRUIT_SITE_VILLAGE, [
+      { InteractSite: { healing: 1 } },
+      { InteractSite: { healing: 2 } },
+      { HealUnitAtSite: { unit_instance_id: "u_guards" } },
+    ]);
+
+    expect(budget.mode).toBe("site");
+    expect(budget.healCost).toBe(3);
+    expect(budget.reputationBonusPending).toBe(2);
+    expect(budget.effectiveInfluence).toBe(6);
+    expect(budget.buyableHealingPoints).toBe(2);
+    expect(budget.heroWoundsInHand).toBe(2);
+    expect(budget.woundedUnits).toHaveLength(1);
+    expect(budget.woundedUnits[0]?.isPoisoned).toBe(true);
+    expect(budget.woundedUnits[0]?.woundCount).toBe(2);
+    expect(budget.woundedUnits[0]?.level).toBe(2);
+  });
+
+  it("validates split hero + unit allocations and prevents over-allocation", () => {
+    const unitLv2 = {
+      instanceId: "u_guards",
+      unitId: "utem_guardsmen" as UnitId,
+      state: UNIT_STATE_READY,
+      wounded: true,
+      level: 2,
+      woundCount: 1,
+    } as ClientPlayer["units"][number] & RustClientUnitFields;
+
+    const player = makeTestPlayer({
+      influencePoints: 9, // 3 HP at Village
+      units: [unitLv2],
+    });
+    const budget = computeHealingBudget(player, RECRUIT_SITE_VILLAGE, [
+      { InteractSite: { healing: 1 } },
+      { HealUnitAtSite: { unit_instance_id: "u_guards" } },
+    ]);
+
+    // 1 hero wound (1 HP) + 1 level-2 unit wound (2 HP) = 3 HP (9 Inf) -> valid
+    const split = evaluateHealingAllocation(budget, {
+      heroWounds: 1,
+      unitHeals: { u_guards: 1 },
+    });
+    expect(split.isValid).toBe(true);
+    expect(split.canConfirm).toBe(true);
+    expect(split.allocatedPoints).toBe(3);
+    expect(split.remainingPoints).toBe(0);
+    expect(split.influenceCost).toBe(9);
+
+    // 2 hero wounds + 1 level-2 unit = 4 HP > 3 HP -> invalid (over-allocated)
+    const over = evaluateHealingAllocation(budget, {
+      heroWounds: 2,
+      unitHeals: { u_guards: 1 },
+    });
+    expect(over.isValid).toBe(false);
+    expect(over.canConfirm).toBe(false);
+
+    // 2 wounds on a non-poisoned unit -> invalid
+    const tooManyUnitWounds = evaluateHealingAllocation(budget, {
+      heroWounds: 0,
+      unitHeals: { u_guards: 2 },
+    });
+    expect(tooManyUnitWounds.isValid).toBe(false);
+  });
+
+  it("supports partial and full healing on poisoned units and combines pool + site HP", () => {
+    const poisonedLv2 = {
+      instanceId: "u_poison",
+      unitId: "utem_guardsmen" as UnitId,
+      state: UNIT_STATE_READY,
+      wounded: true,
+      level: 2,
+      woundCount: 2,
+    } as ClientPlayer["units"][number] & RustClientUnitFields;
+
+    // 1 pool HP + 6 Inf at Monastery (3 buyable HP) = 4 total HP -> enough for full 2-wound heal!
+    const player = makeTestPlayer({
+      influencePoints: 6,
+      healingPoints: 1,
+      units: [poisonedLv2],
+    });
+    const budget = computeHealingBudget(player, RECRUIT_SITE_MONASTERY, [
+      { HealUnitAtSite: { unit_instance_id: "u_poison" } },
+    ]);
+
+    const partial = evaluateHealingAllocation(budget, {
+      heroWounds: 0,
+      unitHeals: { u_poison: 1 },
+    });
+    expect(partial.isValid).toBe(true);
+    expect(partial.poolPointsUsed).toBe(1);
+    expect(partial.boughtPoints).toBe(1);
+    expect(partial.influenceCost).toBe(2);
+
+    const full = evaluateHealingAllocation(budget, {
+      heroWounds: 0,
+      unitHeals: { u_poison: 2 },
+    });
+    expect(full.isValid).toBe(true);
+    expect(full.allocatedPoints).toBe(4);
+    expect(full.poolPointsUsed).toBe(1);
+    expect(full.boughtPoints).toBe(3);
+    expect(full.influenceCost).toBe(6);
+  });
+
+  it("uses pool-only mode during Resting (blocks site influence healing)", () => {
+    const unitLv2 = {
+      instanceId: "u_guards",
+      unitId: "utem_guardsmen" as UnitId,
+      state: UNIT_STATE_READY,
+      wounded: true,
+      level: 2,
+      woundCount: 1,
+    } as ClientPlayer["units"][number] & RustClientUnitFields;
+
+    const player = makeTestPlayer({
+      isResting: true,
+      isInteracting: false,
+      influencePoints: 10,
+      healingPoints: 2,
+      units: [unitLv2],
+    });
+    const budget = computeHealingBudget(player, RECRUIT_SITE_VILLAGE, [
+      { SpendHealingOnUnit: { unit_instance_id: "u_guards" } },
+    ]);
+
+    expect(budget.mode).toBe("pool");
+    expect(budget.canHealHero).toBe(false);
+    expect(budget.buyableHealingPoints).toBe(0);
+    expect(budget.poolHealingPoints).toBe(2);
+
+    const unitHeal = evaluateHealingAllocation(budget, {
+      heroWounds: 0,
+      unitHeals: { u_guards: 1 },
+    });
+    expect(unitHeal.isValid).toBe(true);
+    expect(unitHeal.influenceCost).toBe(0);
+
+    const heroHealDuringRest = evaluateHealingAllocation(budget, {
+      heroWounds: 1,
+      unitHeals: {},
+    });
+    expect(heroHealDuringRest.isValid).toBe(false);
+  });
+
+  it("dispatches unit heals before hero wounds across sequential steps", () => {
+    const initialDraft = {
+      heroWounds: 1,
+      unitHeals: { u_poison: 2 },
+    };
+
+    const step1 = pickNextHealingAction(initialDraft, [
+      { InteractSite: { healing: 1 } },
+      { SpendHealingOnUnit: { unit_instance_id: "u_poison" } },
+      { HealUnitAtSite: { unit_instance_id: "u_poison" } },
+    ]);
+    // Prefers SpendHealingOnUnit when pool covers the unit level
+    expect(step1?.action).toEqual({ SpendHealingOnUnit: { unit_instance_id: "u_poison" } });
+    expect(step1?.remainingDraft).toEqual({ heroWounds: 1, unitHeals: { u_poison: 1 } });
+
+    const step2 = pickNextHealingAction(step1!.remainingDraft, [
+      { InteractSite: { healing: 1 } },
+      { HealUnitAtSite: { unit_instance_id: "u_poison" } },
+    ]);
+    expect(step2?.action).toEqual({ HealUnitAtSite: { unit_instance_id: "u_poison" } });
+    expect(step2?.remainingDraft).toEqual({ heroWounds: 1, unitHeals: {} });
+
+    const step3 = pickNextHealingAction(step2!.remainingDraft, [
+      { InteractSite: { healing: 1 } },
+    ]);
+    expect(step3?.action).toEqual({ InteractSite: { healing: 1 } });
+    expect(step3?.remainingDraft).toEqual({ heroWounds: 0, unitHeals: {} });
+
+    const done = pickNextHealingAction(step3!.remainingDraft, []);
+    expect(done).toBeNull();
   });
 });

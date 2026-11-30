@@ -63,12 +63,18 @@ export interface PixiHexGridProps {
   onNavigateToUnitOffer?: () => void;
   /** Callback when user wants to navigate to spell offer panel */
   onNavigateToSpellOffer?: () => void;
+  /** Callback when user wants to open the healing allocation overlay */
+  onOpenHealing?: () => void;
 }
 
 /**
  * PixiJS Hex Grid Component
  */
-export function PixiHexGrid({ onNavigateToUnitOffer, onNavigateToSpellOffer }: PixiHexGridProps = {}) {
+export function PixiHexGrid({
+  onNavigateToUnitOffer,
+  onNavigateToSpellOffer,
+  onOpenHealing,
+}: PixiHexGridProps = {}) {
   // Refs for PixiJS objects
   const containerRef = useRef<HTMLDivElement>(null);
   const appRef = useRef<Application | null>(null);
@@ -196,6 +202,9 @@ export function PixiHexGrid({ onNavigateToUnitOffer, onNavigateToSpellOffer }: P
           handleOpenSitePanel(player.position);
         }
         break;
+      case "openHealing":
+        onOpenHealing?.();
+        break;
       case "openUnitOffer":
         onNavigateToUnitOffer?.();
         break;
@@ -207,7 +216,7 @@ export function PixiHexGrid({ onNavigateToUnitOffer, onNavigateToSpellOffer }: P
         break;
     }
     handleCloseSiteActionList();
-  }, [isMyTurn, sendAction, player?.position, handleOpenSitePanel, handleCloseSiteActionList, onNavigateToUnitOffer, onNavigateToSpellOffer]);
+  }, [isMyTurn, sendAction, player?.position, handleOpenSitePanel, handleCloseSiteActionList, onNavigateToUnitOffer, onNavigateToSpellOffer, onOpenHealing]);
 
   // Calculate screen position for hero (for action list)
   const getHeroScreenPosition = useCallback((): { x: number; y: number } | null => {
@@ -531,6 +540,14 @@ export function PixiHexGrid({ onNavigateToUnitOffer, onNavigateToSpellOffer }: P
         isArrivalMode={false}
         timeOfDay={state?.timeOfDay}
         onNavigateToUnitOffer={onNavigateToUnitOffer}
+        canHealNow={
+          isMyTurn &&
+          siteInfo.canHealAtSite &&
+          sitePanelHex != null &&
+          player?.position != null &&
+          hexKey(sitePanelHex) === hexKey(player.position)
+        }
+        onOpenHealing={onOpenHealing}
       />
 
       {/* Site Action List - compact action menu on Space key */}

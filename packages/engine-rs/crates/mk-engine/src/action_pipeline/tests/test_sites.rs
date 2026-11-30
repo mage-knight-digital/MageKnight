@@ -332,7 +332,7 @@ fn keep_only_when_conquered() {
 
     // Conquer it
     state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_conquered = true;
-    // Keep doesn't have healing cost by default (only Village/Monastery/RefugeeCamp)
+    // Keep doesn't have healing cost (only Village and Monastery do)
     // So InteractSite still won't be enumerated — correct behavior
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(
@@ -3265,6 +3265,7 @@ fn unit_reward_no_slots_offers_disband_and_forfeit() {
         level: 1,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: Vec::new(),
         mana_token: None,
@@ -3330,6 +3331,7 @@ fn disband_unit_for_reward_replaces_unit() {
         level: 1,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: Vec::new(),
         mana_token: None,
@@ -5998,4 +6000,575 @@ fn spawning_grounds_conquered_cannot_reenter_and_grants_three_crystals_plus_arti
         !actions.actions.iter().any(|a| matches!(a, LegalAction::EnterSite)),
         "Conquered Spawning Grounds should not enumerate EnterSite"
     );
+}
+
+// =============================================================================
+// Issue #83: Site Healing, Unit Healing, Poisoned Units, and Healing Pool
+// =============================================================================
+
+fn make_test_unit(
+    instance_id: &str,
+    unit_id: &str,
+    level: u8,
+    state: UnitState,
+    wounded: bool,
+    poisoned: bool,
+) -> PlayerUnit {
+    PlayerUnit {
+        instance_id: mk_types::ids::UnitInstanceId::from(instance_id),
+        unit_id: UnitId::from(unit_id),
+        level,
+        state,
+        wounded,
+        poisoned,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    }
+}
+
+#[test]
+fn heal_unit_at_village_costs_level_times_three_influence() {
+    let mut state = setup_playing_game(vec!["march"]);
+    place_player_on_site(&mut state, SiteType::Village);
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+
+    // Level 1 (3 Inf), Level 2 (6 Inf), Level 3 (9 Inf), Level 4 (12 Inf)
+    state.players[0].units.push(make_test_unit("u1", "peasants", 1, UnitState::Ready, true, false));
+    state.players[0].units.push(make_test_unit("u2", "utem_guardsmen", 2, UnitState::Ready, true, false));
+    state.players[0].units.push(make_test_unit("u3", "catapults", 3, UnitState::Ready, true, false));
+    state.players[0].units.push(make_test_unit("u4", "altem_guardians", 4, UnitState::Ready, true, false));
+
+    // With 5 influence: only level 1 unit is affordable (3 <= 5 < 6)
+    state.players[0].influence_points = 5;
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+    let unit_heals: Vec<&str> = legal
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::HealUnitAtSite { unit_instance_id } => Some(unit_instance_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(unit_heals, vec!["u1"]);
+
+    // With 12 influence: all four units are affordable
+    state.players[0].influence_points = 12;
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+    let unit_heals: Vec<&str> = legal
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::HealUnitAtSite { unit_instance_id } => Some(unit_instance_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(unit_heals, vec!["u1", "u2", "u3", "u4"]);
+
+    // Heal Level 3 unit → deducts 9 influence (12 - 9 = 3)
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    let res = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::HealUnitAtSite {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("u3"),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].influence_points, 3);
+    assert!(!state.players[0].units[2].wounded);
+    assert_eq!(state.players[0].units[2].wound_count(), 0);
+    assert!(state.players[0]
+        .units_healed_this_turn
+        .contains(&mk_types::ids::UnitInstanceId::from("u3")));
+    assert!(res.events.iter().any(|e| matches!(
+        e,
+        mk_types::events::GameEvent::SiteInteractionCompleted {
+            site_type: SiteType::Village,
+            interaction,
+            healing: Some(3),
+            ..
+        } if interaction == "HealUnit"
+    )));
+}
+
+#[test]
+fn heal_unit_at_monastery_costs_level_times_two_influence() {
+    let mut state = setup_playing_game(vec!["march"]);
+    place_player_on_site(&mut state, SiteType::Monastery);
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.players[0].units.push(make_test_unit("u2", "utem_guardsmen", 2, UnitState::Spent, true, false));
+    state.players[0].influence_points = 4; // Monastery: 2 Inf/HP * level 2 = 4 Inf
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::HealUnitAtSite { unit_instance_id } if unit_instance_id.as_str() == "u2"
+    )));
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::HealUnitAtSite {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("u2"),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.players[0].influence_points, 0);
+    assert!(!state.players[0].units[0].wounded);
+    // Rulebook §2b: healing does NOT ready a spent unit
+    assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+}
+
+#[test]
+fn split_site_healing_between_hero_wounds_and_units() {
+    // Player at Village with 9 Influence (3 HP): 2 hero wounds + Level 2 wounded unit.
+    // Split: heal Level 2 unit (6 Inf = 2 HP) + heal 1 hero wound (3 Inf = 1 HP) = 9 Inf.
+    let mut state = setup_playing_game(vec!["wound", "wound", "march"]);
+    place_player_on_site(&mut state, SiteType::Village);
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.players[0].influence_points = 9;
+    state.players[0].units.push(make_test_unit("u2", "utem_guardsmen", 2, UnitState::Ready, true, false));
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::HealUnitAtSite {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("u2"),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].influence_points, 3);
+    assert!(!state.players[0].units[0].wounded);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::InteractSite { healing: 1 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].influence_points, 0);
+    let remaining_wounds = state.players[0]
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == "wound")
+        .count();
+    assert_eq!(remaining_wounds, 1);
+    assert_eq!(state.players[0].wounds_healed_from_hand_this_turn, 1);
+}
+
+#[test]
+fn poisoned_unit_partial_and_full_healing_at_site() {
+    let mut state = setup_playing_game(vec!["march"]);
+    place_player_on_site(&mut state, SiteType::Monastery); // 2 Inf/HP
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    // Poisoned Level 2 unit: 2 wounds, needs 2 HP (4 Inf) per wound = 8 Inf total
+    state.players[0].units.push(make_test_unit("u_poison", "utem_guardsmen", 2, UnitState::Ready, true, true));
+    state.players[0].influence_points = 8;
+
+    assert_eq!(state.players[0].units[0].wound_count(), 2);
+
+    // First heal (partial): 2 -> 1 wound, still wounded & unusable
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::HealUnitAtSite {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("u_poison"),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].influence_points, 4);
+    assert!(state.players[0].units[0].wounded, "Unit still wounded after partial poison heal");
+    assert!(!state.players[0].units[0].poisoned, "Poison flag cleared after first wound removed");
+    assert_eq!(state.players[0].units[0].wound_count(), 1);
+
+    // Still cannot be activated while 1 wound remains, and can be healed again
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!legal.actions.iter().any(|a| matches!(a, LegalAction::ActivateUnit { .. })));
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::HealUnitAtSite { unit_instance_id } if unit_instance_id.as_str() == "u_poison"
+    )));
+
+    // Second heal (full): 1 -> 0 wounds, now healthy
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::HealUnitAtSite {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("u_poison"),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].influence_points, 0);
+    assert!(!state.players[0].units[0].wounded);
+    assert!(!state.players[0].units[0].poisoned);
+    assert_eq!(state.players[0].units[0].wound_count(), 0);
+}
+
+#[test]
+fn combine_healing_points_pool_with_site_influence() {
+    // Official rulebook §3c: "Add up all Healing points played or bought"
+    // Player has 1 healing_points from a card + 3 Influence at Village (buys 1 HP) = 2 HP
+    // Enough to heal a Level 2 unit!
+    let mut state = setup_playing_game(vec!["march"]);
+    place_player_on_site(&mut state, SiteType::Village);
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.players[0].healing_points = 1;
+    state.players[0].influence_points = 3;
+    state.players[0].units.push(make_test_unit("u2", "utem_guardsmen", 2, UnitState::Ready, true, false));
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::HealUnitAtSite { unit_instance_id } if unit_instance_id.as_str() == "u2"
+    )));
+    assert!(!legal.actions.iter().any(|a| matches!(a, LegalAction::SpendHealingOnUnit { .. })));
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::HealUnitAtSite {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("u2"),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.players[0].healing_points, 0);
+    assert_eq!(state.players[0].influence_points, 0);
+    assert!(!state.players[0].units[0].wounded);
+}
+
+#[test]
+fn healing_pool_heals_unit_without_duplicating_site_action() {
+    // When healing_points >= unit.level, SpendHealingOnUnit is offered (0 Influence)
+    // and HealUnitAtSite is not duplicated for that unit.
+    let mut state = setup_playing_game(vec!["march"]);
+    place_player_on_site(&mut state, SiteType::Village);
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.players[0].healing_points = 2;
+    state.players[0].influence_points = 6;
+    state.players[0].units.push(make_test_unit("u2", "utem_guardsmen", 2, UnitState::Ready, true, false));
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::SpendHealingOnUnit { unit_instance_id } if unit_instance_id.as_str() == "u2"
+    )));
+    assert!(!legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::HealUnitAtSite { unit_instance_id } if unit_instance_id.as_str() == "u2"
+    )));
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SpendHealingOnUnit {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("u2"),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].healing_points, 0);
+    assert_eq!(state.players[0].influence_points, 6, "Influence untouched when using pool HP");
+    assert!(!state.players[0].units[0].wounded);
+}
+
+#[test]
+fn resting_blocks_site_healing_but_allows_card_and_pool_healing() {
+    // Official rulebook §7: "If Resting, you cannot move, initiate combat or interact with locals."
+    // Official rulebook §3: "Players can Heal during their turn, even when Resting."
+    let mut state = setup_playing_game(vec!["wound", "march"]);
+    place_player_on_site(&mut state, SiteType::Village);
+    state.players[0].flags.insert(PlayerFlags::IS_RESTING);
+    state.players[0].influence_points = 10;
+    state.players[0].healing_points = 2;
+    state.players[0].units.push(make_test_unit("u2", "utem_guardsmen", 2, UnitState::Ready, true, false));
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+    // Site interaction actions must NOT be enumerated while resting
+    assert!(!legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::BeginInteraction | LegalAction::InteractSite { .. } | LegalAction::HealUnitAtSite { .. }
+    )));
+    // Pool healing on unit MUST be enumerated while resting
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::SpendHealingOnUnit { unit_instance_id } if unit_instance_id.as_str() == "u2"
+    )));
+
+    // Direct apply of site healing while resting must fail
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::InteractSite { healing: 1 },
+        epoch,
+    ).is_err());
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::HealUnitAtSite {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("u2"),
+        },
+        epoch,
+    ).is_err());
+
+    // Spending healing_points on unit while resting must succeed
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SpendHealingOnUnit {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("u2"),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(!state.players[0].units[0].wounded);
+    assert_eq!(state.players[0].healing_points, 0);
+}
+
+#[test]
+fn herbalist_heal_ability_enumerated_for_wounded_unit_without_hero_wounds() {
+    // Player has no wounds in hand, only a wounded Level 2 unit + ready Herbalist (Green mana: Heal 2).
+    let mut state = setup_playing_game(vec!["march"]);
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.players[0].units.push(make_test_unit("u_herb", "herbalist", 1, UnitState::Ready, false, false));
+    state.players[0].units.push(make_test_unit("u_target", "utem_guardsmen", 2, UnitState::Ready, true, false));
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+    let heal_act = legal
+        .actions
+        .iter()
+        .find(|a| matches!(
+            a,
+            LegalAction::ActivateUnit { unit_instance_id, ability_index: 0 }
+                if unit_instance_id.as_str() == "u_herb"
+        ))
+        .cloned()
+        .expect("Herbalist Heal 2 should be activatable when a unit is wounded");
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &heal_act, epoch).unwrap();
+    assert_eq!(state.players[0].healing_points, 2);
+
+    // Now SpendHealingOnUnit is available to heal the Level 2 unit!
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::SpendHealingOnUnit { unit_instance_id } if unit_instance_id.as_str() == "u_target"
+    )));
+}
+
+#[test]
+fn refugee_camp_does_not_offer_site_healing() {
+    let mut state = setup_playing_game(vec!["wound", "march"]);
+    place_player_on_site(&mut state, SiteType::RefugeeCamp);
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.players[0].influence_points = 20;
+    state.players[0].units.push(make_test_unit("u1", "peasants", 1, UnitState::Ready, true, false));
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+    assert!(!legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::InteractSite { .. } | LegalAction::HealUnitAtSite { .. }
+    )));
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::InteractSite { healing: 1 },
+        epoch,
+    ).is_err());
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::HealUnitAtSite {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("u1"),
+        },
+        epoch,
+    ).is_err());
+}
+
+#[test]
+fn site_and_pool_healing_validation_rejects_invalid_requests() {
+    let mut state = setup_playing_game(vec!["wound", "march"]);
+    place_player_on_site(&mut state, SiteType::Village);
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.players[0].influence_points = 10;
+    state.players[0].units.push(make_test_unit("u_healthy", "peasants", 1, UnitState::Ready, false, false));
+    state.players[0].units.push(make_test_unit("u_wounded", "catapults", 3, UnitState::Ready, true, false));
+
+    let mut undo = UndoStack::new();
+
+    // Unit not wounded
+    let epoch = state.action_epoch;
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::HealUnitAtSite {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("u_healthy"),
+        },
+        epoch,
+    ).is_err());
+
+    // Unknown unit
+    let epoch = state.action_epoch;
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::HealUnitAtSite {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("missing"),
+        },
+        epoch,
+    ).is_err());
+
+    // Hero healing = 0 or more than wounds in hand
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::InteractSite { healing: 0 },
+        epoch,
+    ).is_err());
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::InteractSite { healing: 2 },
+        epoch,
+    ).is_err());
+
+    // SpendHealingOnUnit with insufficient pool points (0 < 3)
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SpendHealingOnUnit {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("u_wounded"),
+        },
+        epoch,
+    ).is_err());
+
+    // X-space reputation (-7) blocks site healing even with plenty of influence
+    state.players[0].reputation = -7;
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::HealUnitAtSite {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("u_wounded"),
+        },
+        epoch,
+    ).is_err());
+
+    // Combat blocks both site and pool healing
+    state.players[0].reputation = 0;
+    state.players[0].healing_points = 5;
+    state.combat = Some(Box::default());
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SpendHealingOnUnit {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("u_wounded"),
+        },
+        epoch,
+    ).is_err());
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::HealUnitAtSite {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("u_wounded"),
+        },
+        epoch,
+    ).is_err());
+}
+
+#[test]
+fn client_state_reports_unit_wound_count_and_interaction_flags() {
+    let mut state = setup_playing_game(vec!["wound", "march"]);
+    place_player_on_site(&mut state, SiteType::Village);
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.players[0].flags.insert(PlayerFlags::REPUTATION_BONUS_APPLIED_THIS_TURN);
+    state.players[0].units.push(make_test_unit("u0", "peasants", 1, UnitState::Ready, false, false));
+    state.players[0].units.push(make_test_unit("u1", "utem_guardsmen", 2, UnitState::Ready, true, false));
+    state.players[0].units.push(make_test_unit("u2", "catapults", 3, UnitState::Spent, true, true));
+
+    let client = crate::client_state::to_client_state(&state, &state.players[0].id);
+    let p = &client.players[0];
+    assert!(p.is_interacting);
+    assert!(p.reputation_bonus_applied_this_turn);
+    assert_eq!(p.units[0].wound_count, 0);
+    assert_eq!(p.units[1].wound_count, 1);
+    assert_eq!(p.units[2].wound_count, 2);
+}
+
+#[test]
+fn single_wound_heal_effect_only_removes_one_wound_from_poisoned_unit() {
+    // Rulebook §3c: "Effects that heal a Unit will heal one Wound on that Unit."
+    let mut state = setup_playing_game(vec!["march"]);
+    state.players[0].units.push(make_test_unit("u_poison", "utem_guardsmen", 2, UnitState::Ready, true, true));
+
+    let mut queue = crate::effect_queue::EffectQueue::new();
+    queue.push(mk_types::effect::CardEffect::HealUnit { max_level: 4 }, None);
+    queue.drain(&mut state, 0);
+
+    assert!(state.players[0].units[0].wounded);
+    assert!(!state.players[0].units[0].poisoned);
+    assert_eq!(state.players[0].units[0].wound_count(), 1);
+
+    // Banner of Fortitude powered (HealAllUnits): "Heal all of your Units completely."
+    state.players[0].units[0].apply_poison_wound();
+    assert_eq!(state.players[0].units[0].wound_count(), 2);
+    let mut queue = crate::effect_queue::EffectQueue::new();
+    queue.push(mk_types::effect::CardEffect::HealAllUnits, None);
+    queue.drain(&mut state, 0);
+    assert!(!state.players[0].units[0].wounded);
+    assert!(!state.players[0].units[0].poisoned);
+    assert_eq!(state.players[0].units[0].wound_count(), 0);
 }

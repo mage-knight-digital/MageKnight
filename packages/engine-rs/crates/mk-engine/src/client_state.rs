@@ -105,6 +105,7 @@ fn to_client_player(player: &PlayerState, is_self: bool, state: &GameState) -> C
                 level: u.level,
                 state: u.state,
                 wounded: u.wounded,
+                wound_count: u.wound_count(),
             })
             .collect(),
         attached_banners: player.attached_banners.to_vec(),
@@ -151,6 +152,10 @@ fn to_client_player(player: &PlayerState, is_self: bool, state: &GameState) -> C
             .contains(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN),
         is_resting: player.flags.contains(PlayerFlags::IS_RESTING),
         knocked_out: player.flags.contains(PlayerFlags::KNOCKED_OUT),
+        is_interacting: player.flags.contains(PlayerFlags::IS_INTERACTING),
+        reputation_bonus_applied_this_turn: player
+            .flags
+            .contains(PlayerFlags::REPUTATION_BONUS_APPLIED_THIS_TURN),
 
         pending: player
             .pending

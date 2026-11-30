@@ -242,6 +242,7 @@ fn setup_combat_drill(seed: u32, hero: Hero, config: &CombatDrillConfig<'_>) -> 
                 level,
                 state: UnitState::Ready,
                 wounded: false,
+                poisoned: false,
                 used_resistance_this_combat: false,
                 used_ability_indices: Vec::new(),
                 mana_token: None,
