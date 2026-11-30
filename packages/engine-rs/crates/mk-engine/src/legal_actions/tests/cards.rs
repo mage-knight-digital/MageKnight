@@ -1616,3 +1616,56 @@ fn move_only_cards_pruned_after_combat() {
     assert!(!stamina_powered, "stamina powered (Move 4) should be pruned after combat");
     assert!(!sideways_move, "sideways move should be pruned after combat");
 }
+
+#[test]
+fn mandatory_discard_for_crystal_excludes_source_hand_card() {
+    const MARCH: &str = "march";
+    const STAMINA: &str = "stamina";
+    let mandatory = CardEffect::DiscardForCrystal { optional: false };
+    let optional = CardEffect::DiscardForCrystal { optional: true };
+
+    let state = setup_game(vec![MARCH, crate::effect_queue::WOUND_CARD_ID]);
+    assert!(
+        !crate::legal_actions::cards::is_effect_playable_for_enumeration(&state, 0, 0, &mandatory, None),
+        "mandatory DiscardForCrystal must exclude the source card at hand_index 0"
+    );
+    assert!(
+        crate::legal_actions::cards::is_effect_playable_for_enumeration(&state, 0, 0, &optional, None),
+        "optional DiscardForCrystal remains playable without another non-wound card"
+    );
+
+    let state_with_second_card = setup_game(vec![MARCH, STAMINA]);
+    assert!(
+        crate::legal_actions::cards::is_effect_playable_for_enumeration(
+            &state_with_second_card,
+            0,
+            0,
+            &mandatory,
+            None,
+        ),
+        "mandatory DiscardForCrystal is playable when another non-wound card exists"
+    );
+
+    assert!(
+        !crate::legal_actions::cards::discard_costs_payable_with_hand(
+            &mandatory,
+            &[CardId::from(crate::effect_queue::WOUND_CARD_ID)],
+        ),
+        "discard_costs_payable_with_hand must reject mandatory DiscardForCrystal with only wounds left"
+    );
+    assert!(
+        !crate::legal_actions::cards::discard_costs_payable_with_hand(&mandatory, &[]),
+        "discard_costs_payable_with_hand must reject mandatory DiscardForCrystal with empty remaining hand"
+    );
+    assert!(
+        crate::legal_actions::cards::discard_costs_payable_with_hand(
+            &mandatory,
+            &[CardId::from(STAMINA)],
+        ),
+        "discard_costs_payable_with_hand must allow mandatory DiscardForCrystal when a non-wound remains"
+    );
+    assert!(
+        crate::legal_actions::cards::discard_costs_payable_with_hand(&optional, &[]),
+        "discard_costs_payable_with_hand must allow optional DiscardForCrystal with empty remaining hand"
+    );
+}

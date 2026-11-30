@@ -10,7 +10,7 @@ use mk_types::state::{GameState, PlayerFlags};
 use crate::card_payment::can_pay;
 use crate::card_play::{get_effective_sideways_value, is_rule_active};
 use crate::combat_resolution;
-use crate::effect_queue::is_resolvable;
+use crate::effect_queue::{is_resolvable, is_resolvable_excluding_hand_index};
 
 use super::utils::WOUND_CARD_ID;
 
@@ -389,7 +389,7 @@ pub(super) fn enumerate_combat_cards(
     actions.extend(sideways_actions);
 }
 
-fn is_effect_playable_for_enumeration(
+pub(super) fn is_effect_playable_for_enumeration(
     state: &GameState,
     player_idx: usize,
     source_hand_index: usize,
@@ -400,7 +400,7 @@ fn is_effect_playable_for_enumeration(
         CardEffect::CardBoost { .. } => {
             has_playable_card_boost_target(state, player_idx, source_hand_index, combat_phase)
         }
-        _ => is_resolvable(state, player_idx, effect),
+        _ => is_resolvable_excluding_hand_index(state, player_idx, effect, Some(source_hand_index)),
     }
 }
 
@@ -469,7 +469,7 @@ fn has_playable_card_boost_target(
         })
 }
 
-fn discard_costs_payable_with_hand(effect: &CardEffect, remaining_hand: &[CardId]) -> bool {
+pub(super) fn discard_costs_payable_with_hand(effect: &CardEffect, remaining_hand: &[CardId]) -> bool {
     match effect {
         CardEffect::DiscardCost {
             count,
@@ -491,6 +491,9 @@ fn discard_costs_payable_with_hand(effect: &CardEffect, remaining_hand: &[CardId
                 })
                 .count() as u32;
             eligible >= *count && discard_costs_payable_with_hand(then_effect, remaining_hand)
+        }
+        CardEffect::DiscardForCrystal { optional } => {
+            *optional || remaining_hand.iter().any(|id| id.as_str() != WOUND_CARD_ID)
         }
         CardEffect::Choice { options } => options
             .iter()

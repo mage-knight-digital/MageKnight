@@ -138,7 +138,6 @@ fn apply_attack_to_accumulator(
         acc.siege += amount;
         add_to_elemental(&mut acc.siege_elements, effective_element, amount);
     }
-
 }
 
 pub(super) fn apply_gain_block(

@@ -312,16 +312,22 @@ pub(super) fn basic_tokens(player: &PlayerState) -> (Vec<BasicManaColor>, bool) 
     let mut colors = Vec::new();
     let mut gold = false;
     for token in &player.pure_mana {
-        if token.color == ManaColor::Gold { gold = true; }
-        if let Some(color) = to_basic_mana_color(token.color) {
-            if !colors.contains(&color) { colors.push(color); }
+        if token.color == ManaColor::Gold {
+            gold = true;
+        } else if let Some(color) = to_basic_mana_color(token.color) {
+            if !colors.contains(&color) {
+                colors.push(color);
+            }
         }
     }
     (colors, gold)
 }
 
+/// Return true if a combat enemy is active, visible, and not Arcane Immune.
 pub(super) fn is_spell_targetable_enemy(enemy: &CombatEnemy) -> bool {
-    !enemy.is_defeated && !is_enemy_arcane_immune_by_id(enemy.enemy_id.as_str())
+    !enemy.is_defeated
+        && !enemy.is_summoner_hidden
+        && !is_enemy_arcane_immune_by_id(enemy.enemy_id.as_str())
 }
 
 pub(super) fn is_enemy_arcane_immune_by_id(enemy_id: &str) -> bool {

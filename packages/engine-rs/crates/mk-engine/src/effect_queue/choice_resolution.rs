@@ -679,7 +679,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 state.active_modifiers.push(ActiveModifier {
                     id: mod_id,
                     source: ModifierSource::Card {
-                        card_id: CardId::from("wings_of_wind"),
+                        card_id: CardId::from(super::spells::WINGS_OF_WIND_CARD_ID),
                         player_id: player_id.clone(),
                     },
                     duration: ModifierDuration::Combat,

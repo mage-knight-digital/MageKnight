@@ -17,8 +17,20 @@ use super::{
 // Resolvability check
 // =============================================================================
 
-/// Check if an effect can currently be resolved (used for Choice filtering).
+/// Check if an effect can currently be resolved (used for Choice filtering and drain).
+/// Assumes any played source card has already been removed from `player.hand`.
 pub(crate) fn is_resolvable(state: &GameState, player_idx: usize, effect: &CardEffect) -> bool {
+    is_resolvable_excluding_hand_index(state, player_idx, effect, None)
+}
+
+/// Check if an effect can currently be resolved while `excluded_hand_index` is still in
+/// `player.hand` (used during legal-action enumeration before a played card leaves hand).
+pub(crate) fn is_resolvable_excluding_hand_index(
+    state: &GameState,
+    player_idx: usize,
+    effect: &CardEffect,
+    excluded_hand_index: Option<usize>,
+) -> bool {
     let player = &state.players[player_idx];
 
     match effect {
@@ -51,20 +63,22 @@ pub(crate) fn is_resolvable(state: &GameState, player_idx: usize, effect: &CardE
         CardEffect::DrawCards { .. } => !player.deck.is_empty(),
 
         // Compound: at least one sub-effect resolvable
-        CardEffect::Compound { effects } => {
-            effects.iter().any(|e| is_resolvable(state, player_idx, e))
-        }
+        CardEffect::Compound { effects } => effects
+            .iter()
+            .any(|e| is_resolvable_excluding_hand_index(state, player_idx, e, excluded_hand_index)),
 
         // Choice: at least one option resolvable
-        CardEffect::Choice { options } => {
-            options.iter().any(|o| is_resolvable(state, player_idx, o))
-        }
+        CardEffect::Choice { options } => options
+            .iter()
+            .any(|o| is_resolvable_excluding_hand_index(state, player_idx, o, excluded_hand_index)),
 
         // Conditional: always resolvable (condition evaluated at resolve time)
         CardEffect::Conditional { .. } => true,
 
         // Scaling: resolvable if base effect is resolvable
-        CardEffect::Scaling { base_effect, .. } => is_resolvable(state, player_idx, base_effect),
+        CardEffect::Scaling { base_effect, .. } => {
+            is_resolvable_excluding_hand_index(state, player_idx, base_effect, excluded_hand_index)
+        }
 
         // Crystallize: resolvable if player has a basic-color mana token OR an available
         // basic-color source die (gold/black excluded — no gold/black crystal exists)
@@ -127,7 +141,12 @@ pub(crate) fn is_resolvable(state: &GameState, player_idx: usize, effect: &CardE
         }),
 
         CardEffect::DiscardForCrystal { optional } => {
-            *optional || player.hand.iter().any(|c| c.as_str() != WOUND_CARD_ID)
+            *optional
+                || player
+                    .hand
+                    .iter()
+                    .enumerate()
+                    .any(|(idx, c)| excluded_hand_index != Some(idx) && c.as_str() != WOUND_CARD_ID)
         }
 
         // Sacrifice: need crystal pairs
@@ -209,7 +228,10 @@ pub(crate) fn is_resolvable(state: &GameState, player_idx: usize, effect: &CardE
             let has_command_slot = player.units.len() < player.command_tokens as usize;
             !free_recruit_unit_indices(&state.offers.units, has_command_slot).is_empty()
         }
-        CardEffect::WingsOfNight | CardEffect::PossessEnemy => state.combat.as_ref()
+        CardEffect::WingsOfNight => !super::spells::wings_of_night_eligible_enemies(state).is_empty(),
+        CardEffect::PossessEnemy => state
+            .combat
+            .as_ref()
             .is_some_and(|combat| combat.enemies.iter().any(is_spell_targetable_enemy)),
         CardEffect::Meditation { .. } => true,
         CardEffect::ReadyUnitsBudget { .. } => {
