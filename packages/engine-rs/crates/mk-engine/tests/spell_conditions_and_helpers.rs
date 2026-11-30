@@ -6,14 +6,14 @@ use mk_engine::undo::UndoStack;
 use mk_types::enums::{
     CombatPhase, Hero, ManaColor, RoundPhase, Terrain, TimeOfDay,
 };
-use mk_types::ids::{CardId, CombatInstanceId, EnemyId, ModifierId, SkillId};
+use mk_types::ids::{CardId, CombatInstanceId, EnemyId, ModifierId, SkillId, SourceDieId};
 use mk_types::legal_action::LegalAction;
 use mk_types::modifier::{
     ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, TerrainOrAll,
 };
 use mk_types::pending::{ActivePending, ChoiceResolution};
 use mk_types::state::{
-    CombatEnemy, CombatState, GameState, ManaToken, ManaTokenSource,
+    CombatEnemy, CombatState, GameState, ManaToken, ManaTokenSource, SourceDie,
 };
 
 const WINGS_OF_WIND: &str = "wings_of_wind";
@@ -24,6 +24,7 @@ const MANA_BOLT: &str = "mana_bolt";
 const PURE_MAGIC: &str = "pure_magic";
 const OFFERING: &str = "offering";
 const SWIFTNESS: &str = "swiftness";
+const SONG_OF_WIND: &str = "song_of_wind";
 const WOUND: &str = "wound";
 const BRAEVALAR_LAKE_SKILL: &str = "braevalar_secret_ways";
 const SHADOW: &str = "shadow";
@@ -34,6 +35,7 @@ const ENEMY_1: &str = "enemy_1";
 const MOD_BOW: &str = "bow_transform";
 const MOD_COLDFIRE: &str = "altem_coldfire";
 const MOD_SIEGE: &str = "altem_siege";
+const DIE_BLUE: &str = "die_blue";
 
 fn make_token(color: ManaColor, cannot_power_spells: bool) -> ManaToken {
     ManaToken {
@@ -405,6 +407,112 @@ fn lake_payment_decline_accept_and_stale_rollback_end_to_end() {
         stale_state.players[0].pending.active,
         Some(ActivePending::Choice(ref c)) if matches!(c.resolution, ChoiceResolution::SecretWaysLake)
     ));
+}
+
+#[test]
+fn song_of_wind_powered_lake_decline_accept_and_stale_rollback_end_to_end() {
+    let has_lake_zero_modifier = |state: &GameState| {
+        state.active_modifiers.iter().any(|m| {
+            matches!(
+                &m.effect,
+                ModifierEffect::TerrainCost {
+                    terrain: TerrainOrAll::Specific(Terrain::Lake),
+                    replace_cost: Some(0),
+                    ..
+                }
+            )
+        })
+    };
+
+    // 1. Decline (choice 0): Blue token preserved, no Lake modifier added.
+    let mut decline_state = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    decline_state.players[0].pure_mana = vec![
+        make_token(ManaColor::White, false),
+        make_token(ManaColor::Blue, false),
+    ];
+    let mut undo = UndoStack::new();
+    let play_song = find_powered_play(&decline_state, SONG_OF_WIND)
+        .expect("Song of Wind powered should be playable with White mana");
+    apply_action(&mut decline_state, &mut undo, &play_song);
+    assert_eq!(decline_state.players[0].move_points, 2);
+    assert!(matches!(
+        decline_state.players[0].pending.active,
+        Some(ActivePending::Choice(ref c)) if matches!(c.resolution, ChoiceResolution::SongOfWindLake)
+    ));
+    apply_action(&mut decline_state, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(decline_state.players[0].pure_mana.len(), 1);
+    assert_eq!(decline_state.players[0].pure_mana[0].color, ManaColor::Blue);
+    assert!(!has_lake_zero_modifier(&decline_state));
+
+    // 2. Accept with Blue token (choice 1): consumes Blue token and installs Lake cost=0.
+    let mut token_state = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    token_state.players[0].pure_mana = vec![
+        make_token(ManaColor::White, false),
+        make_token(ManaColor::Blue, false),
+    ];
+    let mut undo = UndoStack::new();
+    let play_song = find_powered_play(&token_state, SONG_OF_WIND).unwrap();
+    apply_action(&mut token_state, &mut undo, &play_song);
+    apply_action(&mut token_state, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
+    assert!(token_state.players[0].pure_mana.is_empty());
+    assert!(has_lake_zero_modifier(&token_state));
+
+    // 3. Accept with Blue crystal (choice 1): consumes Blue crystal and installs Lake cost=0.
+    let mut crystal_state = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    crystal_state.players[0].pure_mana = vec![make_token(ManaColor::White, false)];
+    crystal_state.players[0].crystals.blue = 1;
+    let mut undo = UndoStack::new();
+    let play_song = find_powered_play(&crystal_state, SONG_OF_WIND).unwrap();
+    apply_action(&mut crystal_state, &mut undo, &play_song);
+    assert!(matches!(
+        crystal_state.players[0].pending.active,
+        Some(ActivePending::Choice(ref c)) if matches!(c.resolution, ChoiceResolution::SongOfWindLake)
+    ));
+    apply_action(&mut crystal_state, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
+    assert_eq!(crystal_state.players[0].crystals.blue, 0);
+    assert_eq!(crystal_state.players[0].spent_crystals_this_turn.blue, 1);
+    assert!(has_lake_zero_modifier(&crystal_state));
+
+    // 4. Accept with Blue source die (choice 1): consumes Blue die and installs Lake cost=0.
+    let mut die_state = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    die_state.players[0].pure_mana = vec![make_token(ManaColor::White, false)];
+    die_state.source.dice.push(SourceDie {
+        id: SourceDieId::from(DIE_BLUE),
+        color: ManaColor::Blue,
+        is_depleted: false,
+        taken_by_player_id: None,
+    });
+    let mut undo = UndoStack::new();
+    let play_song = find_powered_play(&die_state, SONG_OF_WIND).unwrap();
+    apply_action(&mut die_state, &mut undo, &play_song);
+    assert!(matches!(
+        die_state.players[0].pending.active,
+        Some(ActivePending::Choice(ref c)) if matches!(c.resolution, ChoiceResolution::SongOfWindLake)
+    ));
+    apply_action(&mut die_state, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
+    assert_eq!(
+        die_state.source.dice[0].taken_by_player_id.as_ref(),
+        Some(&die_state.players[0].id)
+    );
+    assert!(die_state.players[0].used_die_ids.contains(&SourceDieId::from(DIE_BLUE)));
+    assert!(has_lake_zero_modifier(&die_state));
+
+    // 5. Stale payment: clear Blue mana while choice is pending -> returns Err and restores pending.
+    let mut stale_state = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    stale_state.players[0].pure_mana = vec![
+        make_token(ManaColor::White, false),
+        make_token(ManaColor::Blue, false),
+    ];
+    let mut undo = UndoStack::new();
+    let play_song = find_powered_play(&stale_state, SONG_OF_WIND).unwrap();
+    apply_action(&mut stale_state, &mut undo, &play_song);
+    stale_state.players[0].pure_mana.clear();
+    assert!(resolve_pending_choice(&mut stale_state, 0, 1).is_err());
+    assert!(matches!(
+        stale_state.players[0].pending.active,
+        Some(ActivePending::Choice(ref c)) if matches!(c.resolution, ChoiceResolution::SongOfWindLake)
+    ));
+    assert!(!has_lake_zero_modifier(&stale_state));
 }
 
 // =========================================================================
