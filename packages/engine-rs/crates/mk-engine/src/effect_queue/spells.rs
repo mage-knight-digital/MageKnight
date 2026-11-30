@@ -12,6 +12,7 @@ use mk_types::state::*;
 use super::ResolveResult;
 use super::utils::*;
 use super::{MAX_CRYSTALS_PER_COLOR, WOUND_CARD_ID};
+use crate::undo::UndoStack;
 
 // =============================================================================
 // Spell effect handlers
@@ -461,7 +462,12 @@ pub(super) fn execute_mana_claim_mode(
 // =============================================================================
 
 /// Cure: remove up to `amount` wounds from hand, draw 1 card per wound removed.
-pub(super) fn resolve_cure(state: &mut GameState, player_idx: usize, amount: u32) -> ResolveResult {
+pub(super) fn resolve_cure(
+    state: &mut GameState,
+    player_idx: usize,
+    amount: u32,
+    undo: &mut Option<&mut UndoStack>,
+) -> ResolveResult {
     let player = &mut state.players[player_idx];
 
     // Remove wounds from hand (up to amount)
@@ -484,6 +490,11 @@ pub(super) fn resolve_cure(state: &mut GameState, player_idx: usize, amount: u32
     let actual_draw = (wounds_removed as usize).min(player.deck.len());
     let drawn: Vec<CardId> = player.deck.drain(..actual_draw).collect();
     player.hand.extend(drawn);
+    if actual_draw > 0 {
+        if let Some(stack) = undo.as_mut() {
+            stack.set_checkpoint();
+        }
+    }
 
     ResolveResult::Applied
 }
@@ -778,7 +789,11 @@ pub(super) fn apply_mind_read(
 }
 
 /// Free Recruit (Call to Arms powered): recruit any unit from offer for free.
-pub(super) fn apply_free_recruit(state: &mut GameState, player_idx: usize) -> ResolveResult {
+pub(super) fn apply_free_recruit(
+    state: &mut GameState,
+    player_idx: usize,
+    undo: &mut Option<&mut UndoStack>,
+) -> ResolveResult {
     // Find eligible units (exclude restricted_from_free_recruit, check command limit)
     let player = &state.players[player_idx];
     let command_slots = player.command_tokens;
@@ -788,7 +803,7 @@ pub(super) fn apply_free_recruit(state: &mut GameState, player_idx: usize) -> Re
     resolve_eligible_noop_choice(
         eligible_indices,
         |offer_index| {
-            execute_free_recruit(state, player_idx, offer_index);
+            execute_free_recruit(state, player_idx, offer_index, undo.as_deref_mut());
             ResolveResult::Applied
         },
         |eligible_unit_indices| ChoiceResolution::FreeRecruitTarget { eligible_unit_indices },
@@ -796,7 +811,12 @@ pub(super) fn apply_free_recruit(state: &mut GameState, player_idx: usize) -> Re
 }
 
 /// Execute free recruit: add unit to player, remove from offer, replenish.
-pub(super) fn execute_free_recruit(state: &mut GameState, player_idx: usize, offer_index: usize) {
+pub(super) fn execute_free_recruit(
+    state: &mut GameState,
+    player_idx: usize,
+    offer_index: usize,
+    undo: Option<&mut UndoStack>,
+) {
     let unit_id = state.offers.units.remove(offer_index);
     let unit_def = mk_data::units::get_unit(unit_id.as_str());
     let instance_id = mk_types::ids::UnitInstanceId::from(
@@ -820,6 +840,9 @@ pub(super) fn execute_free_recruit(state: &mut GameState, player_idx: usize, off
     // Replenish offer from unit deck
     if let Some(next_unit) = state.decks.unit_deck.pop() {
         state.offers.units.push(next_unit);
+        if let Some(stack) = undo {
+            stack.set_checkpoint();
+        }
     }
 }
 
@@ -992,6 +1015,7 @@ pub(super) fn apply_meditation(
     state: &mut GameState,
     player_idx: usize,
     powered: bool,
+    undo: &mut Option<&mut UndoStack>,
 ) -> ResolveResult {
     use mk_types::pending::{MeditationPhase, PendingMeditation};
 
@@ -1041,6 +1065,12 @@ pub(super) fn apply_meditation(
                     }
                     count += 1;
                 }
+            }
+        }
+
+        if !selected.is_empty() {
+            if let Some(stack) = undo.as_mut() {
+                stack.set_checkpoint();
             }
         }
 

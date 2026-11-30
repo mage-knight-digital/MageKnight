@@ -175,7 +175,7 @@ pub(super) fn resolve_one(
         }
 
         // === Healing spells ===
-        CardEffect::Cure { amount } => resolve_cure(state, player_idx, *amount),
+        CardEffect::Cure { amount } => resolve_cure(state, player_idx, *amount, undo),
         CardEffect::Disease => resolve_disease(state, player_idx),
 
         // === Spell effects ===
@@ -192,19 +192,21 @@ pub(super) fn resolve_one(
             apply_select_unit_for_modifier(state, player_idx, modifier, duration)
         }
         CardEffect::SongOfWindPowered => apply_song_of_wind_powered(state, player_idx),
-        CardEffect::RushOfAdrenaline { mode } => apply_rush_of_adrenaline(state, player_idx, *mode),
+        CardEffect::RushOfAdrenaline { mode } => {
+            apply_rush_of_adrenaline(state, player_idx, *mode, undo)
+        }
         CardEffect::PowerOfCrystalsBasic => apply_power_of_crystals_basic(state, player_idx),
         CardEffect::PowerOfCrystalsPowered => apply_power_of_crystals_powered(state, player_idx),
         CardEffect::CrystalMasteryBasic => apply_crystal_mastery_basic(state, player_idx),
         CardEffect::CrystalMasteryPowered => apply_crystal_mastery_powered(state, player_idx),
-        CardEffect::ManaStormBasic => apply_mana_storm_basic(state, player_idx),
-        CardEffect::ManaStormPowered => apply_mana_storm_powered(state, player_idx),
+        CardEffect::ManaStormBasic => apply_mana_storm_basic(state, player_idx, undo),
+        CardEffect::ManaStormPowered => apply_mana_storm_powered(state, player_idx, undo),
         CardEffect::Training { mode } => apply_training(state, player_idx, *mode),
         CardEffect::SpellForgeBasic => apply_spell_forge_basic(state, player_idx),
         CardEffect::SpellForgePowered => apply_spell_forge_powered(state, player_idx),
         CardEffect::MagicTalentBasic => apply_magic_talent_basic(state, player_idx),
-        CardEffect::MagicTalentPowered => apply_magic_talent_powered(state, player_idx),
-        CardEffect::BloodOfAncientsBasic => apply_blood_of_ancients_basic(state, player_idx),
+        CardEffect::MagicTalentPowered => apply_magic_talent_powered(state, player_idx, undo),
+        CardEffect::BloodOfAncientsBasic => apply_blood_of_ancients_basic(state, player_idx, undo),
         CardEffect::BloodOfAncientsPowered => apply_blood_of_ancients_powered(state, player_idx),
         CardEffect::MaximalEffect { mode } => apply_maximal_effect(state, player_idx, *mode),
         CardEffect::PeacefulMomentAction { influence, allow_refresh } => {
@@ -218,10 +220,10 @@ pub(super) fn resolve_one(
         CardEffect::ManaMeltdown { powered } => apply_mana_meltdown(state, player_idx, *powered),
         CardEffect::MindRead { powered } => apply_mind_read(state, player_idx, *powered),
         CardEffect::CallToArms => apply_call_to_arms(state, player_idx),
-        CardEffect::FreeRecruit => apply_free_recruit(state, player_idx),
+        CardEffect::FreeRecruit => apply_free_recruit(state, player_idx, undo),
         CardEffect::WingsOfNight => apply_wings_of_night(state, player_idx),
         CardEffect::PossessEnemy => apply_possess_enemy(state, player_idx),
-        CardEffect::Meditation { powered } => apply_meditation(state, player_idx, *powered),
+        CardEffect::Meditation { powered } => apply_meditation(state, player_idx, *powered, undo),
         CardEffect::ReadyUnitsBudget { total_levels } => {
             apply_ready_units_budget(state, player_idx, *total_levels)
         }
@@ -241,7 +243,7 @@ pub(super) fn resolve_one(
             apply_fame_per_enemy_defeated(state, player_idx, *amount, *exclude_summoned)
         }
         CardEffect::RollDieForWound { die_count } => {
-            apply_roll_die_for_wound(state, player_idx, *die_count)
+            apply_roll_die_for_wound(state, player_idx, *die_count, undo)
         }
         CardEffect::ChooseBonusWithRisk {
             bonus_per_roll,
@@ -250,16 +252,24 @@ pub(super) fn resolve_one(
             accumulated,
             rolled,
         } => apply_choose_bonus_with_risk(
-            state, player_idx, *bonus_per_roll, *combat_type, *element, *accumulated, *rolled,
+            state,
+            BonusWithRiskParams {
+                bonus_per_roll: *bonus_per_roll,
+                combat_type: *combat_type,
+                element: *element,
+                accumulated: *accumulated,
+                rolled: *rolled,
+            },
+            undo,
         ),
         CardEffect::RollForCrystals { die_count } => {
-            apply_roll_for_crystals(state, player_idx, *die_count)
+            apply_roll_for_crystals(state, player_idx, *die_count, undo)
         }
         CardEffect::BookOfWisdom { mode } => apply_book_of_wisdom(state, player_idx, *mode),
         CardEffect::TomeOfAllSpells { mode } => apply_tome_of_all_spells(state, player_idx, *mode),
         CardEffect::CircletOfProficiencyBasic => apply_circlet_of_proficiency(state, player_idx, EffectMode::Basic),
         CardEffect::CircletOfProficiencyPowered => apply_circlet_of_proficiency(state, player_idx, EffectMode::Powered),
-        CardEffect::MysteriousBox => apply_mysterious_box(state, player_idx),
+        CardEffect::MysteriousBox => apply_mysterious_box(state, player_idx, undo),
         CardEffect::DruidicStaffBasic => apply_druidic_staff_basic(state, player_idx),
         CardEffect::DruidicStaffPowered => apply_druidic_staff_powered(state, player_idx),
         CardEffect::GainAttackBowResolved {

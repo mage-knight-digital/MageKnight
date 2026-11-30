@@ -3,6 +3,7 @@
 
 use super::{eligible_action_hand_indices, ResolveResult};
 use crate::action_pipeline::{ApplyError, ApplyResult};
+use crate::undo::UndoStack;
 use arrayvec::ArrayVec;
 use mk_types::ids::CardId;
 use mk_types::legal_action::LegalAction;
@@ -49,6 +50,7 @@ pub(crate) fn apply_resolve_training(
     state: &mut GameState,
     player_idx: usize,
     selection_index: usize,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let pending = match state.players[player_idx].pending.active.take() {
         Some(ActivePending::Training(t)) => t,
@@ -117,7 +119,9 @@ pub(crate) fn apply_resolve_training(
                     .position(|id| *id == aa_id)
                     .unwrap();
                 state.offers.advanced_actions.remove(offer_idx);
-                super::replenish_aa_offer(state);
+                if super::replenish_aa_offer(state) {
+                    undo_stack.set_checkpoint();
+                }
                 let player = &mut state.players[player_idx];
                 match pending.mode {
                     mk_types::pending::EffectMode::Powered => player.hand.push(aa_id),
@@ -161,7 +165,9 @@ pub(crate) fn apply_resolve_training(
                 .position(|id| *id == aa_id)
             {
                 state.offers.advanced_actions.remove(offer_idx);
-                super::replenish_aa_offer(state);
+                if super::replenish_aa_offer(state) {
+                    undo_stack.set_checkpoint();
+                }
             }
 
             let player = &mut state.players[player_idx];

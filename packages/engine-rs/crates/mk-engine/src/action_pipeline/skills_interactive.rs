@@ -7,6 +7,7 @@ use mk_types::state::*;
 use mk_types::pending::ActivePending;
 
 use crate::{combat_resolution, effect_queue};
+use crate::undo::UndoStack;
 
 use super::{ApplyError, ApplyResult};
 use super::skills;
@@ -584,6 +585,7 @@ pub(crate) fn execute_source_opening_die_select(
     player_idx: usize,
     die_ids: &[SourceDieId],
     choice_index: usize,
+    undo: Option<&mut UndoStack>,
 ) {
     let skill_id = SkillId::from("goldyx_source_opening");
 
@@ -592,6 +594,9 @@ pub(crate) fn execute_source_opening_die_select(
             && !die.is_depleted && crate::mana::is_in_source(state, die))
     }) {
         crate::mana::reroll_die(&mut state.source, die_id, state.time_of_day, &mut state.rng);
+        if let Some(stack) = undo {
+            stack.set_checkpoint();
+        }
     }
 
     // Set center state
@@ -610,6 +615,7 @@ pub(super) fn apply_master_of_chaos(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     use mk_types::pending::ChoiceResolution;
 
@@ -630,7 +636,7 @@ pub(super) fn apply_master_of_chaos(
     // Resolve via effect queue
     let mut queue = effect_queue::EffectQueue::new();
     queue.push(effect, None);
-    match queue.drain(state, player_idx) {
+    match queue.drain_with_undo(state, player_idx, Some(undo_stack)) {
         effect_queue::DrainResult::Complete => Ok(ApplyResult { needs_reenumeration: true, game_ended: false, events: Vec::new() }),
         effect_queue::DrainResult::NeedsChoice { options, continuation, resolution: _ } => {
             // Gold position → choice

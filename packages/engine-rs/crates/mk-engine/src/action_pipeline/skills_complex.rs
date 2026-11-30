@@ -7,6 +7,8 @@ use mk_types::state::*;
 use mk_types::pending::ActivePending;
 
 use crate::combat_resolution;
+use crate::effect_queue::WOUND_CARD_ID;
+use crate::undo::UndoStack;
 
 use super::{ApplyError, ApplyResult};
 use super::skills;
@@ -456,6 +458,7 @@ pub(super) fn apply_regenerate(
     player_idx: usize,
     skill_id: &SkillId,
     bonus_color: BasicManaColor,
+    undo: Option<&mut UndoStack>,
 ) -> Result<ApplyResult, ApplyError> {
     use mk_types::effect::CardEffect;
     use mk_types::pending::{ChoiceResolution, PendingChoice, RegenerateManaSource};
@@ -508,7 +511,7 @@ pub(super) fn apply_regenerate(
 
     if sources.len() == 1 {
         // Auto-consume the single option
-        execute_regenerate(state, player_idx, &sources[0], bonus_color)?;
+        execute_regenerate(state, player_idx, &sources[0], bonus_color, undo)?;
     } else {
         // Multiple options: set pending choice
         let options: Vec<CardEffect> = sources
@@ -556,6 +559,7 @@ pub(crate) fn execute_regenerate(
     player_idx: usize,
     source: &mk_types::pending::RegenerateManaSource,
     bonus_color: BasicManaColor,
+    undo: Option<&mut UndoStack>,
 ) -> Result<(), ApplyError> {
     use mk_types::pending::RegenerateManaSource;
 
@@ -608,7 +612,7 @@ pub(crate) fn execute_regenerate(
 
     // Remove first wound from hand
     let player = &mut state.players[player_idx];
-    if let Some(pos) = player.hand.iter().position(|c| c.as_str() == "wound") {
+    if let Some(pos) = player.hand.iter().position(|c| c.as_str() == WOUND_CARD_ID) {
         player.hand.remove(pos);
         state.wound_pile_count = Some(state.wound_pile_count.unwrap_or(0) + 1);
     }
@@ -622,6 +626,9 @@ pub(crate) fn execute_regenerate(
         if !player.deck.is_empty() {
             let card = player.deck.remove(0);
             player.hand.push(card);
+            if let Some(stack) = undo {
+                stack.set_checkpoint();
+            }
         }
     }
 

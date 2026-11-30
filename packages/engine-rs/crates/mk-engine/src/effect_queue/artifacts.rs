@@ -14,6 +14,7 @@ use super::{
 };
 use super::{DRUIDIC_STAFF_CARD_ID, WOUND_CARD_ID};
 use super::atomic::apply_gain_block;
+use crate::undo::UndoStack;
 
 // =============================================================================
 // Artifact effect handlers
@@ -80,6 +81,7 @@ pub(super) fn apply_roll_die_for_wound(
     state: &mut GameState,
     _player_idx: usize,
     die_count: u32,
+    undo: &mut Option<&mut UndoStack>,
 ) -> ResolveResult {
     // Roll dice: for each black or red result, take a wound.
     let mut wounds = 0u32;
@@ -87,6 +89,11 @@ pub(super) fn apply_roll_die_for_wound(
         let color = roll_mana_die_color(&mut state.rng);
         if matches!(color, ManaColor::Black | ManaColor::Red) {
             wounds += 1;
+        }
+    }
+    if die_count > 0 {
+        if let Some(stack) = undo.as_mut() {
+            stack.set_checkpoint();
         }
     }
     if wounds > 0 {
@@ -98,15 +105,26 @@ pub(super) fn apply_roll_die_for_wound(
     }
 }
 
+pub(super) struct BonusWithRiskParams {
+    pub bonus_per_roll: u32,
+    pub combat_type: CombatType,
+    pub element: Element,
+    pub accumulated: u32,
+    pub rolled: bool,
+}
+
 pub(super) fn apply_choose_bonus_with_risk(
     state: &mut GameState,
-    _player_idx: usize,
-    bonus_per_roll: u32,
-    combat_type: CombatType,
-    element: Element,
-    accumulated: u32,
-    rolled: bool,
+    params: BonusWithRiskParams,
+    undo: &mut Option<&mut UndoStack>,
 ) -> ResolveResult {
+    let BonusWithRiskParams {
+        bonus_per_roll,
+        combat_type,
+        element,
+        accumulated,
+        rolled,
+    } = params;
     if !rolled {
         // First call: present choice to roll or skip (if accumulated > 0)
         let roll_option = CardEffect::ChooseBonusWithRisk {
@@ -137,6 +155,9 @@ pub(super) fn apply_choose_bonus_with_risk(
     } else {
         // Execute the roll
         let color = roll_mana_die_color(&mut state.rng);
+        if let Some(stack) = undo.as_mut() {
+            stack.set_checkpoint();
+        }
         if matches!(color, ManaColor::Black | ManaColor::Red) {
             // Wound! Lose all accumulated bonus.
             ResolveResult::Decomposed(vec![CardEffect::TakeWound])
@@ -158,6 +179,7 @@ pub(super) fn apply_roll_for_crystals(
     state: &mut GameState,
     _player_idx: usize,
     die_count: u32,
+    undo: &mut Option<&mut UndoStack>,
 ) -> ResolveResult {
     let mut effects = Vec::new();
     for _ in 0..die_count {
@@ -179,6 +201,11 @@ pub(super) fn apply_roll_for_crystals(
                 color: Some(BasicManaColor::White), // Gold → White crystal
             }),
             ManaColor::Black => effects.push(CardEffect::GainFame { amount: 1 }),
+        }
+    }
+    if die_count > 0 {
+        if let Some(stack) = undo.as_mut() {
+            stack.set_checkpoint();
         }
     }
     if effects.is_empty() {
@@ -250,6 +277,7 @@ pub(super) fn apply_circlet_of_proficiency(
 pub(super) fn apply_mysterious_box(
     state: &mut GameState,
     player_idx: usize,
+    undo: &mut Option<&mut UndoStack>,
 ) -> ResolveResult {
     // Reveal top artifact from artifact deck/offer.
     if state.offers.artifacts.is_empty() {
@@ -264,6 +292,10 @@ pub(super) fn apply_mysterious_box(
         Some(def) => def,
         None => return ResolveResult::Skipped,
     };
+
+    if let Some(stack) = undo.as_mut() {
+        stack.set_checkpoint();
+    }
 
     // Initialize mysterious_box_state with the revealed artifact
     state.players[player_idx].mysterious_box_state = Some(MysteriousBoxState {

@@ -13,6 +13,7 @@ use super::{
     ResolveResult, WOUND_CARD_ID,
 };
 use super::utils::*;
+use crate::undo::UndoStack;
 
 // =============================================================================
 // Advanced Action effect handlers
@@ -117,8 +118,10 @@ pub(super) fn apply_rush_of_adrenaline(
     state: &mut GameState,
     player_idx: usize,
     mode: EffectMode,
+    undo: &mut Option<&mut UndoStack>,
 ) -> ResolveResult {
     let player = &mut state.players[player_idx];
+    let mut drew_card = false;
 
     match mode {
         EffectMode::Basic => {
@@ -128,7 +131,7 @@ pub(super) fn apply_rush_of_adrenaline(
 
             // Draw retroactive cards
             for _ in 0..wounds_taken {
-                draw_one_card(player);
+                drew_card |= draw_one_card(player);
             }
 
             // Apply modifier for future wounds
@@ -152,6 +155,11 @@ pub(super) fn apply_rush_of_adrenaline(
                     created_by_player_id: player_id,
                 });
             }
+            if drew_card {
+                if let Some(stack) = undo.as_mut() {
+                    stack.set_checkpoint();
+                }
+            }
             ResolveResult::Applied
         }
         EffectMode::Powered => {
@@ -166,7 +174,7 @@ pub(super) fn apply_rush_of_adrenaline(
                     player.removed_cards.push(CardId::from(WOUND_CARD_ID));
                     thrown = true;
                     // Draw 1 card for the thrown wound
-                    draw_one_card(player);
+                    drew_card |= draw_one_card(player);
                 }
             }
 
@@ -174,7 +182,7 @@ pub(super) fn apply_rush_of_adrenaline(
             let already_handled = if thrown { 1 } else { 0 };
             let retroactive = wounds_taken.saturating_sub(already_handled).min(3);
             for _ in 0..retroactive {
-                draw_one_card(player);
+                drew_card |= draw_one_card(player);
             }
 
             // Apply modifier for future wounds
@@ -198,6 +206,11 @@ pub(super) fn apply_rush_of_adrenaline(
                     created_at_round: state.round,
                     created_by_player_id: player_id,
                 });
+            }
+            if drew_card {
+                if let Some(stack) = undo.as_mut() {
+                    stack.set_checkpoint();
+                }
             }
             ResolveResult::Applied
         }

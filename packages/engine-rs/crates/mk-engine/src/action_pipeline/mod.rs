@@ -208,9 +208,9 @@ pub fn apply_legal_action(
         }
 
         LegalAction::Move { target, .. } => {
-            // Reversible: save snapshot
+            // Reversible unless hidden info is revealed or RNG is consumed
             undo_stack.save(state);
-            turn_flow::apply_move(state, player_idx, *target)?
+            turn_flow::apply_move(state, player_idx, *target, undo_stack)?
         }
 
         LegalAction::Explore { target_center } => {
@@ -581,7 +581,7 @@ pub fn apply_legal_action(
         }
 
         LegalAction::UseSkill { skill_id } => {
-            // Reversible: save snapshot
+            // Reversible unless skill reveals hidden info or consumes RNG
             undo_stack.save(state);
             let effect_desc = mk_data::skills::get_skill_description(skill_id.as_str());
             events.push(GameEvent::SkillUsed {
@@ -589,7 +589,7 @@ pub fn apply_legal_action(
                 skill_id: skill_id.clone(),
                 effect_description: effect_desc,
             });
-            skills::apply_use_skill(state, player_idx, skill_id)?
+            skills::apply_use_skill(state, player_idx, skill_id, undo_stack)?
         }
 
         LegalAction::ReturnInteractiveSkill { skill_id } => {
@@ -684,14 +684,14 @@ pub fn apply_legal_action(
         }
 
         LegalAction::ResolveTraining { selection_index } => {
-            // Reversible: save snapshot
+            // Reversible unless offer deck replenishment reveals a new card
             undo_stack.save(state);
-            crate::effect_queue::apply_resolve_training(state, player_idx, *selection_index)?
+            crate::effect_queue::apply_resolve_training(state, player_idx, *selection_index, undo_stack)?
         }
 
         LegalAction::ResolveBookOfWisdom { selection_index } => {
             undo_stack.save(state);
-            crate::effect_queue::apply_resolve_book_of_wisdom(state, player_idx, *selection_index)?
+            crate::effect_queue::apply_resolve_book_of_wisdom(state, player_idx, *selection_index, undo_stack)?
         }
 
         LegalAction::ResolveTomeOfAllSpells { selection_index } => {

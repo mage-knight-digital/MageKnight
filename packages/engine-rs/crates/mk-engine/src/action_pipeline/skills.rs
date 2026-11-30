@@ -6,6 +6,7 @@ use mk_types::pending::ActivePending;
 use mk_types::state::*;
 
 use crate::effect_queue;
+use crate::undo::UndoStack;
 
 use super::{ApplyError, ApplyResult};
 use super::skills_complex;
@@ -20,6 +21,7 @@ pub(super) fn apply_use_skill(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     use mk_data::skills::{get_skill, SkillUsageType};
 
@@ -64,8 +66,24 @@ pub(super) fn apply_use_skill(
         "tovak_who_needs_magic" => return apply_who_needs_magic(state, player_idx, skill_id),
         "goldyx_universal_power" => return apply_universal_power(state, player_idx, skill_id),
         "braevalar_secret_ways" => return skills_complex::apply_secret_ways(state, player_idx, skill_id),
-        "krang_regenerate" => return skills_complex::apply_regenerate(state, player_idx, skill_id, BasicManaColor::Red),
-        "braevalar_regenerate" => return skills_complex::apply_regenerate(state, player_idx, skill_id, BasicManaColor::Green),
+        "krang_regenerate" => {
+            return skills_complex::apply_regenerate(
+                state,
+                player_idx,
+                skill_id,
+                BasicManaColor::Red,
+                Some(undo_stack),
+            )
+        }
+        "braevalar_regenerate" => {
+            return skills_complex::apply_regenerate(
+                state,
+                player_idx,
+                skill_id,
+                BasicManaColor::Green,
+                Some(undo_stack),
+            )
+        }
         "wolfhawk_dueling" => return skills_complex::apply_dueling(state, player_idx, skill_id),
         "arythea_invocation" => return skills_complex::apply_invocation(state, player_idx, skill_id),
         "arythea_polarization" => return skills_complex::apply_polarization(state, player_idx, skill_id),
@@ -80,14 +98,16 @@ pub(super) fn apply_use_skill(
         "braevalar_natures_vengeance" => return skills_interactive::apply_natures_vengeance(state, player_idx, skill_id),
         "tovak_mana_overload" => return skills_interactive::apply_mana_overload(state, player_idx, skill_id),
         "goldyx_source_opening" => return skills_interactive::apply_source_opening(state, player_idx, skill_id),
-        "krang_master_of_chaos" => return skills_interactive::apply_master_of_chaos(state, player_idx, skill_id),
+        "krang_master_of_chaos" => {
+            return skills_interactive::apply_master_of_chaos(state, player_idx, skill_id, undo_stack)
+        }
         _ => {}
     }
 
     // Create effect queue and resolve
     let mut queue = effect_queue::EffectQueue::new();
     queue.push(_effect, None);
-    let drain_result = queue.drain(state, player_idx);
+    let drain_result = queue.drain_with_undo(state, player_idx, Some(undo_stack));
 
     match drain_result {
         effect_queue::DrainResult::Complete => {}

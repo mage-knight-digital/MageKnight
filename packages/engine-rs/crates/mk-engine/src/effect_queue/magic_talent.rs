@@ -7,6 +7,7 @@ use super::utils::{
     colored_card_offer_entries, replenish_spell_offer, resolve_eligible_noop_choice,
 };
 use super::{eligible_colored_hand_cards, ColoredHandCardScope, ResolveResult};
+use crate::undo::UndoStack;
 use mk_types::effect::CardEffect;
 use mk_types::enums::{BasicManaColor, ManaColor};
 use mk_types::ids::CardId;
@@ -48,6 +49,7 @@ pub(super) fn apply_magic_talent_basic(state: &mut GameState, player_idx: usize)
 pub(super) fn apply_magic_talent_powered(
     state: &mut GameState,
     player_idx: usize,
+    undo: &mut Option<&mut UndoStack>,
 ) -> ResolveResult {
     // Find available mana token colors with matching spells in offer
     let player = &state.players[player_idx];
@@ -66,7 +68,7 @@ pub(super) fn apply_magic_talent_powered(
     resolve_eligible_noop_choice(
         gain_entries,
         |(offer_idx, spell_id, mana_color)| {
-            gain_spell(state, player_idx, offer_idx, spell_id, mana_color);
+            gain_spell(state, player_idx, offer_idx, spell_id, mana_color, undo.as_deref_mut());
             ResolveResult::Applied
         },
         |gain_entries| ChoiceResolution::MagicTalentGainSelect { gain_entries },
@@ -115,6 +117,7 @@ pub(super) fn select_powered_spell(
     player_idx: usize,
     entries: &[(usize, CardId, BasicManaColor)],
     index: usize,
+    undo: Option<&mut UndoStack>,
 ) -> bool {
     let Some((offer_index, spell_id, mana_color)) = entries.get(index) else {
         return false;
@@ -125,6 +128,7 @@ pub(super) fn select_powered_spell(
         *offer_index,
         spell_id.clone(),
         *mana_color,
+        undo,
     );
     true
 }
@@ -135,6 +139,7 @@ fn gain_spell(
     offer_index: usize,
     spell_id: CardId,
     mana_color: BasicManaColor,
+    undo: Option<&mut UndoStack>,
 ) {
     let target = ManaColor::from(mana_color);
     let player = &mut state.players[player_idx];
@@ -147,7 +152,11 @@ fn gain_spell(
     }
     if offer_index < state.offers.spells.len() {
         state.offers.spells.remove(offer_index);
-        replenish_spell_offer(state);
+        if replenish_spell_offer(state) {
+            if let Some(stack) = undo {
+                stack.set_checkpoint();
+            }
+        }
     }
     state.players[player_idx].discard.push(spell_id);
 }
