@@ -60,24 +60,7 @@ pub(super) fn apply_mana_bolt(state: &mut GameState, player_idx: usize, base_val
 
     let player = &state.players[player_idx];
 
-    // Collect unique basic colors from tokens
-    let mut available_basics: Vec<BasicManaColor> = Vec::new();
-    let mut has_gold = false;
-    for token in &player.pure_mana {
-        match token.color {
-            ManaColor::Gold => {
-                has_gold = true;
-            }
-            ManaColor::Red | ManaColor::Blue | ManaColor::Green | ManaColor::White => {
-                if let Some(basic) = to_basic_mana_color(token.color) {
-                    if !available_basics.contains(&basic) {
-                        available_basics.push(basic);
-                    }
-                }
-            }
-            _ => {} // Black: not usable for mana bolt
-        }
-    }
+    let (available_basics, has_gold) = basic_tokens(player);
 
     // Build options: (token_color, combat_type, element, attack_value)
     let mut options: Vec<CardEffect> = Vec::new();
@@ -665,43 +648,19 @@ pub(super) fn apply_mana_meltdown(
             .collect();
         for &opp_idx in &opponent_indices {
             let opp = &mut state.players[opp_idx];
-            for color in [BasicManaColor::Red, BasicManaColor::Blue, BasicManaColor::Green, BasicManaColor::White] {
-                let opp_slot = match color {
-                    BasicManaColor::Red => &mut opp.crystals.red,
-                    BasicManaColor::Blue => &mut opp.crystals.blue,
-                    BasicManaColor::Green => &mut opp.crystals.green,
-                    BasicManaColor::White => &mut opp.crystals.white,
-                };
-                if *opp_slot > 0 {
-                    *opp_slot -= 1;
-                    let gained_slot = match color {
-                        BasicManaColor::Red => &mut gained.red,
-                        BasicManaColor::Blue => &mut gained.blue,
-                        BasicManaColor::Green => &mut gained.green,
-                        BasicManaColor::White => &mut gained.white,
-                    };
-                    *gained_slot += 1;
+            for color in ALL_BASIC_MANA_COLORS {
+                if crystal_count(&opp.crystals, color) > 0 {
+                    decrement_crystal(&mut opp.crystals, color);
+                    increment_crystal(&mut gained, color);
                 }
             }
         }
         // Caster gains the stolen crystals (capped)
         let caster = &mut state.players[player_idx];
-        for color in [BasicManaColor::Red, BasicManaColor::Blue, BasicManaColor::Green, BasicManaColor::White] {
-            let amount = match color {
-                BasicManaColor::Red => gained.red,
-                BasicManaColor::Blue => gained.blue,
-                BasicManaColor::Green => gained.green,
-                BasicManaColor::White => gained.white,
-            };
-            let slot = match color {
-                BasicManaColor::Red => &mut caster.crystals.red,
-                BasicManaColor::Blue => &mut caster.crystals.blue,
-                BasicManaColor::Green => &mut caster.crystals.green,
-                BasicManaColor::White => &mut caster.crystals.white,
-            };
-            for _ in 0..amount {
-                if *slot < MAX_CRYSTALS_PER_COLOR {
-                    *slot += 1;
+        for color in ALL_BASIC_MANA_COLORS {
+            for _ in 0..crystal_count(&gained, color) {
+                if crystal_count(&caster.crystals, color) < MAX_CRYSTALS_PER_COLOR {
+                    increment_crystal(&mut caster.crystals, color);
                 }
             }
         }
@@ -736,26 +695,13 @@ pub(super) fn apply_mana_meltdown(
 /// Execute Mana Radiance: take wounds = crystals of chosen color, gain 2 crystals of that color.
 pub(super) fn resolve_mana_radiance(state: &mut GameState, player_idx: usize, color: BasicManaColor) {
     let player = &mut state.players[player_idx];
-    let crystal_count = match color {
-        BasicManaColor::Red => player.crystals.red,
-        BasicManaColor::Blue => player.crystals.blue,
-        BasicManaColor::Green => player.crystals.green,
-        BasicManaColor::White => player.crystals.white,
-    };
-    // Take wounds = number of crystals of that color
-    for _ in 0..crystal_count {
+    let count = crystal_count(&player.crystals, color);
+    for _ in 0..count {
         player.hand.push(CardId::from(WOUND_CARD_ID));
     }
-    // Gain 2 crystals of chosen color (capped at max)
-    let slot = match color {
-        BasicManaColor::Red => &mut state.players[player_idx].crystals.red,
-        BasicManaColor::Blue => &mut state.players[player_idx].crystals.blue,
-        BasicManaColor::Green => &mut state.players[player_idx].crystals.green,
-        BasicManaColor::White => &mut state.players[player_idx].crystals.white,
-    };
     for _ in 0..2 {
-        if *slot < MAX_CRYSTALS_PER_COLOR {
-            *slot += 1;
+        if crystal_count(&player.crystals, color) < MAX_CRYSTALS_PER_COLOR {
+            increment_crystal(&mut player.crystals, color);
         }
     }
 }
@@ -846,6 +792,43 @@ pub(super) fn execute_free_recruit(
     }
 }
 
+pub(super) const WINGS_OF_WIND_CARD_ID: &str = "wings_of_wind";
+
+/// Find active, visible, non-arcane-immune enemies not yet targeted by Wings of Night.
+pub(super) fn wings_of_night_eligible_enemies(state: &GameState) -> Vec<String> {
+    let Some(combat) = state.combat.as_ref() else {
+        return Vec::new();
+    };
+
+    let already_targeted: Vec<&str> = state
+        .active_modifiers
+        .iter()
+        .filter(|m| {
+            matches!(&m.effect, ModifierEffect::EnemySkipAttack)
+                && matches!(
+                    &m.source,
+                    ModifierSource::Card { card_id, .. } if card_id.as_str() == WINGS_OF_WIND_CARD_ID
+                )
+        })
+        .filter_map(|m| {
+            if let ModifierScope::OneEnemy { enemy_id } = &m.scope {
+                Some(enemy_id.as_str())
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    combat
+        .enemies
+        .iter()
+        .filter(|e| {
+            is_spell_targetable_enemy(e) && !already_targeted.contains(&e.instance_id.as_str())
+        })
+        .map(|e| e.instance_id.to_string())
+        .collect()
+}
+
 /// Wings of Night: iterative enemy targeting (skip attack for scaling move cost).
 pub(super) fn apply_wings_of_night(state: &mut GameState, player_idx: usize) -> ResolveResult {
     resolve_wings_of_night_step(state, player_idx, 0)
@@ -857,10 +840,9 @@ pub(super) fn resolve_wings_of_night_step(
     player_idx: usize,
     targets_so_far: u32,
 ) -> ResolveResult {
-    let combat = match state.combat.as_ref() {
-        Some(c) => c,
-        None => return ResolveResult::Skipped,
-    };
+    if state.combat.is_none() {
+        return ResolveResult::Skipped;
+    }
 
     // Move cost for the next target: 0, 1, 2, 3, ...
     let move_cost = targets_so_far;
@@ -869,33 +851,7 @@ pub(super) fn resolve_wings_of_night_step(
         return ResolveResult::Applied; // Can't afford more targets
     }
 
-    // Find eligible enemies: not arcane immune, not already targeted by Wings of Night
-    let already_targeted: Vec<String> = state
-        .active_modifiers
-        .iter()
-        .filter(|m| {
-            matches!(&m.effect, ModifierEffect::EnemySkipAttack)
-                && matches!(&m.source, ModifierSource::Card { card_id, .. } if card_id.as_str() == "wings_of_wind")
-        })
-        .filter_map(|m| {
-            if let ModifierScope::OneEnemy { enemy_id } = &m.scope {
-                Some(enemy_id.clone())
-            } else {
-                None
-            }
-        })
-        .collect();
-
-    let eligible_enemy_ids: Vec<String> = combat
-        .enemies
-        .iter()
-        .filter(|e| {
-            !e.is_defeated
-                && !is_enemy_arcane_immune_by_id(e.enemy_id.as_str())
-                && !already_targeted.contains(&e.instance_id.to_string())
-        })
-        .map(|e| e.instance_id.to_string())
-        .collect();
+    let eligible_enemy_ids = wings_of_night_eligible_enemies(state);
 
     if eligible_enemy_ids.is_empty() {
         return ResolveResult::Applied; // No more valid targets
@@ -929,10 +885,7 @@ pub(super) fn apply_possess_enemy(state: &mut GameState, player_idx: usize) -> R
     let eligible_enemy_ids: Vec<String> = combat
         .enemies
         .iter()
-        .filter(|e| {
-            !e.is_defeated
-                && !is_enemy_arcane_immune_by_id(e.enemy_id.as_str())
-        })
+        .filter(|e| is_spell_targetable_enemy(e))
         .map(|e| e.instance_id.to_string())
         .collect();
 

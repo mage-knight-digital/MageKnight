@@ -78,6 +78,31 @@ pub(super) fn apply_gain_attack(
         }
     }
 
+    apply_attack_to_accumulator(state, player_idx, amount, combat_type, element);
+    ResolveResult::Applied
+}
+
+/// Apply a resolved bow attack transformation choice — writes directly to accumulator
+/// without re-checking BowAttackTransformation (prevents re-entry).
+pub(super) fn apply_gain_attack_bow_resolved(
+    state: &mut GameState,
+    player_idx: usize,
+    amount: u32,
+    combat_type: CombatType,
+    element: Element,
+) -> ResolveResult {
+    if state.combat.is_none() {
+        return ResolveResult::Skipped;
+    }
+
+    apply_attack_to_accumulator(state, player_idx, amount, combat_type, element);
+    ResolveResult::Applied
+}
+
+fn apply_attack_to_accumulator(
+    state: &mut GameState, player_idx: usize, amount: u32,
+    combat_type: CombatType, element: Element,
+) {
     // Altem Mages modifier hooks (after Bow, before writing)
     let player_id = &state.players[player_idx].id;
     let has_coldfire_transform = state.active_modifiers.iter().any(|m| {
@@ -113,59 +138,6 @@ pub(super) fn apply_gain_attack(
         acc.siege += amount;
         add_to_elemental(&mut acc.siege_elements, effective_element, amount);
     }
-
-    ResolveResult::Applied
-}
-
-/// Apply a resolved bow attack transformation choice — writes directly to accumulator
-/// without re-checking BowAttackTransformation (prevents re-entry).
-pub(super) fn apply_gain_attack_bow_resolved(
-    state: &mut GameState,
-    player_idx: usize,
-    amount: u32,
-    combat_type: CombatType,
-    element: Element,
-) -> ResolveResult {
-    if state.combat.is_none() {
-        return ResolveResult::Skipped;
-    }
-
-    // Altem Mages modifier hooks
-    let player_id = &state.players[player_idx].id;
-    let has_coldfire_transform = state.active_modifiers.iter().any(|m| {
-        matches!(&m.effect, ModifierEffect::TransformAttacksColdFire)
-            && m.created_by_player_id == *player_id
-    });
-    let has_siege_add = state.active_modifiers.iter().any(|m| {
-        matches!(&m.effect, ModifierEffect::AddSiegeToAttacks)
-            && m.created_by_player_id == *player_id
-    });
-
-    let effective_element = if has_coldfire_transform { Element::ColdFire } else { element };
-
-    let acc = &mut state.players[player_idx].combat_accumulator.attack;
-    match combat_type {
-        CombatType::Melee => {
-            acc.normal += amount;
-            add_to_elemental(&mut acc.normal_elements, effective_element, amount);
-        }
-        CombatType::Ranged => {
-            acc.ranged += amount;
-            add_to_elemental(&mut acc.ranged_elements, effective_element, amount);
-        }
-        CombatType::Siege => {
-            acc.siege += amount;
-            add_to_elemental(&mut acc.siege_elements, effective_element, amount);
-        }
-    }
-
-    if has_siege_add {
-        let acc = &mut state.players[player_idx].combat_accumulator.attack;
-        acc.siege += amount;
-        add_to_elemental(&mut acc.siege_elements, effective_element, amount);
-    }
-
-    ResolveResult::Applied
 }
 
 pub(super) fn apply_gain_block(

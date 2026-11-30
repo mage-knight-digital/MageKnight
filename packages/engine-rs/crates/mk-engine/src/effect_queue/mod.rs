@@ -68,7 +68,7 @@ pub(crate) use self::choice_resolution::{
     resolve_pending_choice_with_undo, resolve_decompose_with_undo,
     resolve_discard_for_bonus_with_undo,
 };
-pub(crate) use self::conditions::is_resolvable;
+pub(crate) use self::conditions::{is_resolvable, is_resolvable_excluding_hand_index};
 pub(crate) use self::call_to_arms::describe_call_to_arms_ability;
 pub(crate) use self::mana_storm::describe_mana_storm_die;
 pub(crate) use self::spell_forge::describe_spell_forge_crystal;

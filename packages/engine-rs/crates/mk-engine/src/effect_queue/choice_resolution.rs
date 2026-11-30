@@ -191,7 +191,8 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 );
             }
         }
-        ChoiceResolution::SecretWaysLake => {
+        ChoiceResolution::SecretWaysLake | ChoiceResolution::SongOfWindLake => {
+            // Choice 1 = pay Blue mana for lake modifiers. Choice 0 = decline (Noop).
             if choice_index == 1 && !super::utils::consume_blue_lake_mana(state, player_idx) {
                 state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
                 return Err(ResolveChoiceError::InternalError("Lake payment is no longer available".into()));
@@ -507,12 +508,6 @@ pub(crate) fn resolve_pending_choice_with_undo(
             state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
             return Err(ResolveChoiceError::InternalError("Card mana payment is no longer available".into()));
         }
-        ChoiceResolution::SongOfWindLake => {
-            if choice_index == 1 && !super::utils::consume_blue_lake_mana(state, player_idx) {
-                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
-                return Err(ResolveChoiceError::InternalError("Lake payment is no longer available".into()));
-            }
-        }
         ChoiceResolution::SelectUnitModifier { eligible_unit_indices } => {
             if choice_index < eligible_unit_indices.len() {
                 let unit_idx = eligible_unit_indices[choice_index];
@@ -707,7 +702,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 state.active_modifiers.push(ActiveModifier {
                     id: mod_id,
                     source: ModifierSource::Card {
-                        card_id: CardId::from("wings_of_wind"),
+                        card_id: CardId::from(super::spells::WINGS_OF_WIND_CARD_ID),
                         player_id: player_id.clone(),
                     },
                     duration: ModifierDuration::Combat,

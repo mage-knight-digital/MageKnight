@@ -303,6 +303,7 @@ pub(super) fn to_basic_mana_color(color: ManaColor) -> Option<BasicManaColor> {
     }
 }
 
+/// Add amount to the appropriate element field of ElementalValues.
 pub(super) fn add_to_elemental(values: &mut ElementalValues, element: Element, amount: u32) {
     match element {
         Element::Physical => values.physical += amount,
@@ -312,7 +313,29 @@ pub(super) fn add_to_elemental(values: &mut ElementalValues, element: Element, a
     }
 }
 
-/// Add amount to the appropriate element field of ElementalValues.
+/// Collect unique basic token colors in `player.pure_mana`, plus whether a Gold token is present.
+pub(super) fn basic_tokens(player: &PlayerState) -> (Vec<BasicManaColor>, bool) {
+    let mut colors = Vec::new();
+    let mut gold = false;
+    for token in &player.pure_mana {
+        if token.color == ManaColor::Gold {
+            gold = true;
+        } else if let Some(color) = to_basic_mana_color(token.color) {
+            if !colors.contains(&color) {
+                colors.push(color);
+            }
+        }
+    }
+    (colors, gold)
+}
+
+/// Return true if a combat enemy is active, visible, and not Arcane Immune.
+pub(super) fn is_spell_targetable_enemy(enemy: &CombatEnemy) -> bool {
+    !enemy.is_defeated
+        && !enemy.is_summoner_hidden
+        && !is_enemy_arcane_immune_by_id(enemy.enemy_id.as_str())
+}
+
 pub(super) fn is_enemy_arcane_immune_by_id(enemy_id: &str) -> bool {
     mk_data::enemies::get_enemy(enemy_id)
         .map(|d| d.abilities.contains(&EnemyAbilityType::ArcaneImmunity))

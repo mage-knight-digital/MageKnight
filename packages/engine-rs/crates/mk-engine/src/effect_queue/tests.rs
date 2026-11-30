@@ -761,6 +761,59 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     }
 
     #[test]
+    fn mind_read_choice_uses_eligible_color_order() {
+        let mut state = test_state();
+        state.players[0].crystals.red = 3;
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::MindRead { powered: false }, None);
+        let DrainResult::NeedsChoice { options, continuation, resolution } = queue.drain(&mut state, 0) else {
+            panic!("Mind Read should offer a choice");
+        };
+        state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options,
+            continuation: continuation
+                .into_iter()
+                .map(|q| ContinuationEntry { effect: q.effect, source_card_id: q.source_card_id })
+                .collect(),
+            movement_bonus_applied: false,
+            resolution,
+        }));
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+        assert_eq!(state.players[0].crystals.blue, 1);
+    }
+
+    #[test]
+    fn mind_read_last_color_and_continuation() {
+        let mut state = test_state();
+        state.players[0].crystals.red = 3;
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::MindRead { powered: true }, None);
+        queue.push(CardEffect::GainMove { amount: 2 }, None);
+        let DrainResult::NeedsChoice { options, continuation, resolution } = queue.drain(&mut state, 0) else {
+            panic!("Mind Read should offer a choice");
+        };
+        state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options,
+            continuation: continuation
+                .into_iter()
+                .map(|q| ContinuationEntry { effect: q.effect, source_card_id: q.source_card_id })
+                .collect(),
+            movement_bonus_applied: false,
+            resolution,
+        }));
+        resolve_pending_choice(&mut state, 0, 2).unwrap();
+        assert_eq!(state.players[0].crystals.white, 1);
+        assert_eq!(state.players[0].move_points, 2);
+        assert!(state.players[0].pure_mana.is_empty());
+    }
+
+    #[test]
     fn mana_radiance_skips_without_crystals() {
         let mut state = test_state();
         let mut queue = EffectQueue::new();
@@ -3771,6 +3824,107 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             0,
             &CardEffect::ManaClaim { with_curse: false }
         ));
+    }
+
+    #[test]
+    fn enemy_target_spells_require_an_eligible_enemy() {
+        const ARCANE_IMMUNE_ENEMY: &str = "shadow";
+        const TARGETABLE_ENEMY: &str = "orc_stonethrowers";
+        let mut state = test_state();
+
+        for effect in [CardEffect::WingsOfNight, CardEffect::PossessEnemy] {
+            // Outside combat: not resolvable.
+            state.combat = None;
+            assert!(!is_resolvable(&state, 0, &effect));
+
+            // Empty combat: not resolvable.
+            state.combat = Some(Box::new(CombatState::default()));
+            assert!(!is_resolvable(&state, 0, &effect));
+
+            // Only Arcane Immune enemy: not resolvable.
+            state.combat.as_mut().unwrap().enemies =
+                vec![make_combat_enemy(TEST_ENEMY_INSTANCE_0, ARCANE_IMMUNE_ENEMY, false)];
+            assert!(!is_resolvable(&state, 0, &effect));
+
+            // Only defeated non-arcane-immune enemy: not resolvable.
+            state.combat.as_mut().unwrap().enemies =
+                vec![make_combat_enemy(TEST_ENEMY_INSTANCE_0, TARGETABLE_ENEMY, true)];
+            assert!(!is_resolvable(&state, 0, &effect));
+
+            // Active, visible, non-arcane-immune enemy: resolvable.
+            state.combat.as_mut().unwrap().enemies[0].is_defeated = false;
+            assert!(is_resolvable(&state, 0, &effect));
+        }
+    }
+
+    #[test]
+    fn mandatory_discard_for_crystal_requires_non_wound_card() {
+        const MARCH: &str = "march";
+        let mut state = test_state();
+        let mandatory = CardEffect::DiscardForCrystal { optional: false };
+        let optional = CardEffect::DiscardForCrystal { optional: true };
+
+        // Empty hand: optional is resolvable, mandatory is not.
+        assert!(!is_resolvable(&state, 0, &mandatory));
+        assert!(is_resolvable(&state, 0, &optional));
+
+        // Wound-only hand: optional is resolvable, mandatory is not.
+        state.players[0].hand.push(CardId::from(WOUND_CARD_ID));
+        assert!(!is_resolvable(&state, 0, &mandatory));
+        assert!(is_resolvable(&state, 0, &optional));
+
+        // Non-wound card present: mandatory becomes resolvable.
+        state.players[0].hand.push(CardId::from(MARCH));
+        assert!(is_resolvable(&state, 0, &mandatory));
+    }
+
+    #[test]
+    fn enemy_target_spells_ignore_hidden_summoners() {
+        const SUMMONER_ENEMY: &str = "orc_summoners";
+        let mut state = test_state();
+        let mut hidden_summoner = make_combat_enemy(TEST_ENEMY_INSTANCE_0, SUMMONER_ENEMY, false);
+        hidden_summoner.is_summoner_hidden = true;
+        state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::Block,
+            enemies: vec![hidden_summoner],
+            ..CombatState::default()
+        }));
+
+        for effect in [CardEffect::WingsOfNight, CardEffect::PossessEnemy] {
+            assert!(
+                !is_resolvable(&state, 0, &effect),
+                "hidden summoner should not make {:?} resolvable",
+                effect
+            );
+        }
+    }
+
+    #[test]
+    fn wings_of_night_not_resolvable_when_all_enemies_already_targeted() {
+        const TARGETABLE_ENEMY: &str = "orc_stonethrowers";
+        const WINGS_OF_WIND: &str = "wings_of_wind";
+        let mut state = test_state();
+        state.combat = Some(Box::new(CombatState {
+            enemies: vec![make_combat_enemy(TEST_ENEMY_INSTANCE_0, TARGETABLE_ENEMY, false)],
+            ..CombatState::default()
+        }));
+        let player_id = state.players[0].id.clone();
+        state.active_modifiers.push(ActiveModifier {
+            id: mk_types::ids::ModifierId::from("wings_night_enemy_0"),
+            source: ModifierSource::Card {
+                card_id: CardId::from(WINGS_OF_WIND),
+                player_id: player_id.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::OneEnemy {
+                enemy_id: TEST_ENEMY_INSTANCE_0.to_string(),
+            },
+            effect: ModifierEffect::EnemySkipAttack,
+            created_at_round: state.round,
+            created_by_player_id: player_id,
+        });
+
+        assert!(!is_resolvable(&state, 0, &CardEffect::WingsOfNight));
     }
 
     // =========================================================================

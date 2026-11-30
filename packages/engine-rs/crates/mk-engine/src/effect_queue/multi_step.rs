@@ -197,24 +197,7 @@ pub(super) fn apply_pure_magic(
         return ResolveResult::Skipped;
     }
 
-    // Collect unique basic colors from tokens
-    let mut available_colors: Vec<BasicManaColor> = Vec::new();
-    let mut has_gold = false;
-    for token in &player.pure_mana {
-        match token.color {
-            ManaColor::Gold => {
-                has_gold = true;
-            }
-            ManaColor::Red | ManaColor::Blue | ManaColor::Green | ManaColor::White => {
-                if let Some(basic) = to_basic_mana_color(token.color) {
-                    if !available_colors.contains(&basic) {
-                        available_colors.push(basic);
-                    }
-                }
-            }
-            _ => {} // Black: not usable for pure magic
-        }
-    }
+    let (available_colors, has_gold) = basic_tokens(player);
 
     // Build parallel arrays: options (gain effects) + token_colors (which token to consume)
     let mut options: Vec<CardEffect> = Vec::new();
