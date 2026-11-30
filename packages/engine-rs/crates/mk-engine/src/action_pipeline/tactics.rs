@@ -13,6 +13,7 @@ use mk_types::pending::{
 };
 use mk_types::state::*;
 
+use crate::undo::UndoStack;
 use crate::{end_turn, mana};
 
 use super::{ApplyError, ApplyResult};
@@ -344,6 +345,7 @@ pub(super) fn apply_subset_select(
     state: &mut GameState,
     player_idx: usize,
     index: usize,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     // Lazy creation: if no active pending, create SubsetSelectionState from combat context
     if state.players[player_idx].pending.active.is_none() {
@@ -413,7 +415,7 @@ pub(super) fn apply_subset_select(
     // Auto-confirm if we've hit the max
     let should_auto_confirm = ss.selected.len() >= ss.max_selections;
     if should_auto_confirm {
-        return finalize_subset_selection(state, player_idx);
+        return finalize_subset_selection(state, player_idx, undo_stack);
     }
 
     Ok(ApplyResult {
@@ -427,6 +429,7 @@ pub(super) fn apply_subset_select(
 pub(super) fn apply_subset_confirm(
     state: &mut GameState,
     player_idx: usize,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let min_ok = match &state.players[player_idx].pending.active {
         Some(ActivePending::SubsetSelection(ss)) => ss.selected.len() >= ss.min_selections,
@@ -439,13 +442,14 @@ pub(super) fn apply_subset_confirm(
         ));
     }
 
-    finalize_subset_selection(state, player_idx)
+    finalize_subset_selection(state, player_idx, undo_stack)
 }
 
 
 pub(super) fn finalize_subset_selection(
     state: &mut GameState,
     player_idx: usize,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let ss = match state.players[player_idx].pending.active.take() {
         Some(ActivePending::SubsetSelection(ss)) => ss,
@@ -493,6 +497,7 @@ pub(super) fn finalize_subset_selection(
             // Remaining → deck
             player.deck = pool;
             player.discard.clear();
+            undo_stack.set_checkpoint();
         }
         SubsetSelectionKind::ManaSearch { ref rerollable_die_indices } => {
             let selected: Option<Vec<_>> = ss.selected.iter().map(|&pool_index| {
@@ -508,6 +513,7 @@ pub(super) fn finalize_subset_selection(
                 mana::reroll_die(&mut state.source, &die_id, state.time_of_day, &mut state.rng);
             }
             state.players[player_idx].tactic_state.mana_search_used_this_turn = true;
+            undo_stack.set_checkpoint();
         }
         SubsetSelectionKind::AttackTargets {
             attack_type,

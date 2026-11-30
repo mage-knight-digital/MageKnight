@@ -780,12 +780,27 @@ pub(super) fn apply_resolve_unit_ability_choice(
                 push_combat_modifier(state, player_idx, ModifierEffect::AddSiegeToAttacks);
             }
             UnitAbilityChoiceOption::ScoutPeekHex { coord, enemy_index, fame_bonus } => {
+                let res = resolve_scout_peek_hex(
+                    state,
+                    player_idx,
+                    coord,
+                    enemy_index,
+                    fame_bonus,
+                    &unit_instance_id,
+                )?;
                 undo_stack.set_checkpoint();
-                return resolve_scout_peek_hex(state, player_idx, coord, enemy_index, fame_bonus, &unit_instance_id);
+                return Ok(res);
             }
             UnitAbilityChoiceOption::ScoutPeekPile { color, fame_bonus } => {
+                let res = resolve_scout_peek_pile(
+                    state,
+                    player_idx,
+                    color,
+                    fame_bonus,
+                    &unit_instance_id,
+                )?;
                 undo_stack.set_checkpoint();
-                return resolve_scout_peek_pile(state, player_idx, color, fame_bonus, &unit_instance_id);
+                return Ok(res);
             }
         }
 

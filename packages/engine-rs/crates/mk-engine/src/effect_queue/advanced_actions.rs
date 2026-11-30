@@ -15,6 +15,8 @@ use super::{
 use super::utils::*;
 use crate::undo::UndoStack;
 
+const RUSH_OF_ADRENALINE_CARD_ID: &str = "rush_of_adrenaline";
+
 // =============================================================================
 // Advanced Action effect handlers
 // =============================================================================
@@ -136,7 +138,7 @@ pub(super) fn apply_rush_of_adrenaline(
 
             // Apply modifier for future wounds
             if remaining > 0 {
-                let mod_id = ModifierId::from("rush_of_adrenaline");
+                let mod_id = ModifierId::from(RUSH_OF_ADRENALINE_CARD_ID);
                 let player_id = state.players[player_idx].id.clone();
                 state.active_modifiers.push(ActiveModifier {
                     id: mod_id,
@@ -148,7 +150,7 @@ pub(super) fn apply_rush_of_adrenaline(
                     duration: ModifierDuration::Turn,
                     scope: ModifierScope::SelfScope,
                     source: ModifierSource::Card {
-                        card_id: CardId::from("rush_of_adrenaline"),
+                        card_id: CardId::from(RUSH_OF_ADRENALINE_CARD_ID),
                         player_id: player_id.clone(),
                     },
                     created_at_round: state.round,
@@ -188,7 +190,7 @@ pub(super) fn apply_rush_of_adrenaline(
             // Apply modifier for future wounds
             let remaining = 3u32.saturating_sub(retroactive);
             if remaining > 0 {
-                let mod_id = ModifierId::from("rush_of_adrenaline");
+                let mod_id = ModifierId::from(RUSH_OF_ADRENALINE_CARD_ID);
                 let player_id = state.players[player_idx].id.clone();
                 state.active_modifiers.push(ActiveModifier {
                     id: mod_id,
@@ -200,7 +202,7 @@ pub(super) fn apply_rush_of_adrenaline(
                     duration: ModifierDuration::Turn,
                     scope: ModifierScope::SelfScope,
                     source: ModifierSource::Card {
-                        card_id: CardId::from("rush_of_adrenaline"),
+                        card_id: CardId::from(RUSH_OF_ADRENALINE_CARD_ID),
                         player_id: player_id.clone(),
                     },
                     created_at_round: state.round,

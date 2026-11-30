@@ -52,6 +52,7 @@ const PROWLERS_TOKEN_ID: &str = "prowlers_1";
 const CROSSBOWMEN_TOKEN_ID: &str = "crossbowmen_1";
 const ALTAR_BLUE_RUINS_ID: &str = "altar_blue";
 const DIE_A_ID: &str = "die_a";
+const DIE_B_ID: &str = "die_b";
 
 fn base_playing_state(hero: Hero) -> GameState {
     let mut state = create_solo_game(42, hero);
@@ -874,4 +875,239 @@ fn non_revealing_actions_remain_reversible() {
     )
     .unwrap();
     assert_undo_allowed(&state, &undo, "Fireball powered TakeWound");
+}
+
+#[test]
+fn mana_search_autoconfirm_blocks_undo_and_rest_wound_confirm_allows_undo() {
+    // 1. InitiateManaSearch -> SubsetSelect auto-confirm (selecting 2 dice) rerolls dice via RNG
+    let mut state = base_playing_state(Hero::Arythea);
+    state.source.dice = vec![
+        SourceDie {
+            id: SourceDieId::from(DIE_A_ID),
+            color: ManaColor::Black,
+            is_depleted: true,
+            taken_by_player_id: None,
+        },
+        SourceDie {
+            id: SourceDieId::from(DIE_B_ID),
+            color: ManaColor::Gold,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+    ];
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::InitiateManaSearch,
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SubsetSelect { index: 0 },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SubsetSelect { index: 1 },
+        epoch,
+    )
+    .unwrap();
+    assert!(!state.players[0].pending.has_active());
+    assert_undo_blocked(&state, &undo, "Mana Search SubsetSelect auto-confirm");
+
+    // 2. DeclareRest -> CompleteRest -> SubsetConfirm on RestWoundDiscard uses no RNG or hidden info
+    let mut state = base_playing_state(Hero::Arythea);
+    state.players[0].hand = vec![
+        CardId::from(MARCH_ID),
+        CardId::from(WOUND_CARD_ID),
+        CardId::from(WOUND_CARD_ID),
+    ];
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::DeclareRest, epoch).unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::CompleteRest {
+            discard_hand_index: Some(0),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SubsetSelect { index: 0 },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::SubsetConfirm, epoch).unwrap();
+    assert!(!state.players[0].pending.has_active());
+    assert_undo_allowed(&state, &undo, "RestWoundDiscard SubsetConfirm");
+}
+
+#[test]
+fn horn_of_wrath_powered_and_remaining_edge_cases_enforce_exact_undo_boundaries() {
+    // 1. Horn of Wrath powered (ChooseBonusWithRisk) initial roll blocks undo;
+    //    if roll succeeded (choice offered), choosing "stop" is reversible while "roll again" blocks undo
+    let mut state = base_playing_state(Hero::Arythea);
+    state.rng = mk_types::rng::RngState::new(1);
+    state.players[0].hand = vec![CardId::from(HORN_OF_WRATH_ID)];
+    execute_enter_combat(
+        &mut state,
+        0,
+        &[EnemyTokenId::from(PROWLERS_TOKEN_ID)],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(HORN_OF_WRATH_ID),
+            mana_color: None,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_undo_blocked(&state, &undo, "Horn of Wrath powered ChooseBonusWithRisk initial roll");
+
+    // 2. Cure with empty deck heals wound without drawing -> remains reversible
+    let mut state = base_playing_state(Hero::Arythea);
+    state.players[0].deck.clear();
+    state.players[0].hand = vec![CardId::from(CURE_ID), CardId::from(WOUND_CARD_ID)];
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CURE_ID),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.players[0].hand.is_empty());
+    assert_undo_allowed(&state, &undo, "Cure with empty deck");
+
+    // 3. Rush of Adrenaline with 0 wounds received pushes modifier only -> remains reversible
+    let mut state = base_playing_state(Hero::Arythea);
+    state.players[0].hand = vec![CardId::from(RUSH_OF_ADRENALINE_ID)];
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(RUSH_OF_ADRENALINE_ID),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_undo_allowed(&state, &undo, "Rush of Adrenaline with 0 retroactive draws");
+
+    // 4. Moving adjacent to an ALREADY-revealed Keep does not clear undo,
+    //    whereas assaulting an unrevealed Keep at Night clears undo
+    let mut state = base_playing_state(Hero::Arythea);
+    state.time_of_day = TimeOfDay::Day;
+    let start = HexCoord::new(0, 0);
+    let step = HexCoord::new(1, 0);
+    let keep_coord = HexCoord::new(2, 0);
+    state.players[0].position = Some(start);
+    state.players[0].move_points = 10;
+    state.map.hexes.insert(
+        step.key(),
+        HexState {
+            coord: step,
+            terrain: Terrain::Plains,
+            tile_id: state.map.tiles[0].tile_id,
+            site: None,
+            rampaging_enemies: Default::default(),
+            enemies: Default::default(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        },
+    );
+    let mut revealed_enemies = arrayvec::ArrayVec::<HexEnemy, MAX_HEX_ENEMIES>::new();
+    revealed_enemies.push(HexEnemy {
+        token_id: EnemyTokenId::from(CROSSBOWMEN_TOKEN_ID),
+        color: EnemyColor::Gray,
+        is_revealed: true,
+    });
+    state.map.hexes.insert(
+        keep_coord.key(),
+        HexState {
+            coord: keep_coord,
+            terrain: Terrain::Plains,
+            tile_id: state.map.tiles[0].tile_id,
+            site: Some(Site {
+                site_type: SiteType::Keep,
+                owner: None,
+                is_conquered: false,
+                is_burned: false,
+                city_color: None,
+                mine_color: None,
+                deep_mine_colors: None,
+            }),
+            rampaging_enemies: Default::default(),
+            enemies: revealed_enemies,
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        },
+    );
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let move_action = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::Move { target, .. } if *target == step))
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &move_action, legal.epoch).unwrap();
+    assert_undo_allowed(&state, &undo, "Move adjacent to already-revealed Keep");
+
+    // Night assault on an unrevealed Keep reveals the garrison in combat -> blocks undo
+    state.time_of_day = TimeOfDay::Night;
+    state.map.hexes.get_mut(&keep_coord.key()).unwrap().enemies[0].is_revealed = false;
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let assault_action = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::Move { target, .. } if *target == keep_coord))
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &assault_action, legal.epoch).unwrap();
+    assert!(state.combat.is_some());
+    assert_undo_blocked(&state, &undo, "Night assault on unrevealed Keep");
 }

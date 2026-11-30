@@ -12,6 +12,10 @@ use super::{ApplyError, ApplyResult};
 use super::skills_complex;
 use super::skills_interactive;
 
+const KRANG_REGENERATE_SKILL_ID: &str = "krang_regenerate";
+const BRAEVALAR_REGENERATE_SKILL_ID: &str = "braevalar_regenerate";
+const KRANG_MASTER_OF_CHAOS_SKILL_ID: &str = "krang_master_of_chaos";
+
 
 // =============================================================================
 // Skill activation
@@ -66,7 +70,7 @@ pub(super) fn apply_use_skill(
         "tovak_who_needs_magic" => return apply_who_needs_magic(state, player_idx, skill_id),
         "goldyx_universal_power" => return apply_universal_power(state, player_idx, skill_id),
         "braevalar_secret_ways" => return skills_complex::apply_secret_ways(state, player_idx, skill_id),
-        "krang_regenerate" => {
+        KRANG_REGENERATE_SKILL_ID => {
             return skills_complex::apply_regenerate(
                 state,
                 player_idx,
@@ -75,7 +79,7 @@ pub(super) fn apply_use_skill(
                 Some(undo_stack),
             )
         }
-        "braevalar_regenerate" => {
+        BRAEVALAR_REGENERATE_SKILL_ID => {
             return skills_complex::apply_regenerate(
                 state,
                 player_idx,
@@ -98,7 +102,7 @@ pub(super) fn apply_use_skill(
         "braevalar_natures_vengeance" => return skills_interactive::apply_natures_vengeance(state, player_idx, skill_id),
         "tovak_mana_overload" => return skills_interactive::apply_mana_overload(state, player_idx, skill_id),
         "goldyx_source_opening" => return skills_interactive::apply_source_opening(state, player_idx, skill_id),
-        "krang_master_of_chaos" => {
+        KRANG_MASTER_OF_CHAOS_SKILL_ID => {
             return skills_interactive::apply_master_of_chaos(state, player_idx, skill_id, undo_stack)
         }
         _ => {}

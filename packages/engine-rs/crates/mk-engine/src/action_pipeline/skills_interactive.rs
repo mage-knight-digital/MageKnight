@@ -579,6 +579,8 @@ pub(super) fn apply_source_opening(
 }
 
 
+const GOLDYX_SOURCE_OPENING_SKILL_ID: &str = "goldyx_source_opening";
+
 /// Execute Source Opening die selection.
 pub(crate) fn execute_source_opening_die_select(
     state: &mut GameState,
@@ -587,7 +589,7 @@ pub(crate) fn execute_source_opening_die_select(
     choice_index: usize,
     undo: Option<&mut UndoStack>,
 ) {
-    let skill_id = SkillId::from("goldyx_source_opening");
+    let skill_id = SkillId::from(GOLDYX_SOURCE_OPENING_SKILL_ID);
 
     if let Some(die_id) = die_ids.get(choice_index).filter(|id| {
         state.source.dice.iter().any(|die| die.id == **id

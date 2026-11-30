@@ -609,7 +609,7 @@ pub fn apply_legal_action(
                 undo_stack.save(state);
             }
             // No undo save for subsequent selects (only mutates pending.active.selected)
-            let r = tactics::apply_subset_select(state, player_idx, *index)?;
+            let r = tactics::apply_subset_select(state, player_idx, *index, undo_stack)?;
             // Emit start event on first select
             if is_first_select {
                 let kind_label = match &state.players[player_idx].pending.active {
@@ -634,14 +634,18 @@ pub fn apply_legal_action(
                 }
                 _ => ("selection".to_string(), 0),
             };
-            // AttackTargets: reversible (just stores targets, no RNG).
-            // Others (Rethink, ManaSearch, RestWoundDiscard): irreversible (RNG shuffle).
-            let is_attack_targets = matches!(
+            // AttackTargets & RestWoundDiscard: reversible (no RNG or hidden info).
+            // Rethink, MidnightMeditation, ManaSearch: irreversible (RNG shuffle / die reroll).
+            let is_reversible_subset = matches!(
                 &state.players[player_idx].pending.active,
                 Some(mk_types::pending::ActivePending::SubsetSelection(ss))
-                    if matches!(ss.kind, mk_types::pending::SubsetSelectionKind::AttackTargets { .. })
+                    if matches!(
+                        ss.kind,
+                        mk_types::pending::SubsetSelectionKind::AttackTargets { .. }
+                            | mk_types::pending::SubsetSelectionKind::RestWoundDiscard { .. }
+                    )
             );
-            if is_attack_targets {
+            if is_reversible_subset {
                 undo_stack.save(state);
             } else {
                 undo_stack.set_checkpoint();
@@ -651,7 +655,7 @@ pub fn apply_legal_action(
                 kind: kind_label,
                 count,
             });
-            tactics::apply_subset_confirm(state, player_idx)?
+            tactics::apply_subset_confirm(state, player_idx, undo_stack)?
         }
 
         LegalAction::AnnounceEndOfRound => {
