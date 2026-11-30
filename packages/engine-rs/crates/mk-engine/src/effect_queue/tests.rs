@@ -4147,44 +4147,50 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::SongOfWindPowered, None);
         let result = queue.drain(&mut state, 0);
-        // Should get NeedsChoice for the lake option (after move + terrain mods resolve)
+        // Should get NeedsChoice with SongOfWindLake resolution (after move + terrain mods resolve)
         match result {
-            DrainResult::NeedsChoice { options, .. } => {
+            DrainResult::NeedsChoice { options, resolution, .. } => {
                 assert_eq!(options.len(), 2); // skip or lake
+                assert!(matches!(resolution, ChoiceResolution::SongOfWindLake));
             }
             other => panic!("Expected NeedsChoice for lake, got {:?}", other),
         }
         // Move and terrain mods already applied
         assert_eq!(state.players[0].move_points, 2);
+        let terrain_mods: Vec<_> = state.active_modifiers.iter().filter(|m| {
+            matches!(&m.effect, ModifierEffect::TerrainCost { .. })
+        }).collect();
+        assert_eq!(terrain_mods.len(), 3);
     }
 
     #[test]
     fn song_of_wind_powered_lake_accept_consumes_blue_token() {
         let mut state = test_state();
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Blue));
-        // Set up pending choice for lake (option 1 = lake modifier)
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::SongOfWindPowered, Some(CardId::from("song_of_wind")));
+        let DrainResult::NeedsChoice { options, continuation, resolution } = queue.drain(&mut state, 0) else {
+            panic!("Expected NeedsChoice for lake");
+        };
+        assert!(matches!(resolution, ChoiceResolution::SongOfWindLake));
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
             card_id: Some(CardId::from("song_of_wind")),
             skill_id: None,
             unit_instance_id: None,
-            options: vec![
-                CardEffect::Noop,
-                CardEffect::ApplyModifier {
-                    effect: ModifierEffect::TerrainCost {
-                        terrain: TerrainOrAll::Specific(Terrain::Lake),
-                        amount: 0,
-                        minimum: 0,
-                        replace_cost: Some(0),
-                    },
-                    duration: ModifierDuration::Turn,
-                    scope: ModifierScope::SelfScope,
-                },
-            ],
-            continuation: vec![],
-            resolution: ChoiceResolution::Standard,
+            options,
+            continuation: continuation
+                .into_iter()
+                .map(|qe| ContinuationEntry {
+                    effect: qe.effect,
+                    source_card_id: qe.source_card_id,
+                })
+                .collect(),
+            resolution,
             movement_bonus_applied: false,
         }));
         resolve_pending_choice(&mut state, 0, 1).unwrap();
+        // Blue token consumed
+        assert!(state.players[0].pure_mana.is_empty());
         // Lake modifier applied
         let has_lake = state.active_modifiers.iter().any(|m| {
             matches!(&m.effect, ModifierEffect::TerrainCost { terrain: TerrainOrAll::Specific(Terrain::Lake), replace_cost: Some(0), .. })
@@ -4196,25 +4202,25 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn song_of_wind_powered_lake_decline_keeps_token() {
         let mut state = test_state();
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Blue));
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::SongOfWindPowered, Some(CardId::from("song_of_wind")));
+        let DrainResult::NeedsChoice { options, continuation, resolution } = queue.drain(&mut state, 0) else {
+            panic!("Expected NeedsChoice for lake");
+        };
+        assert!(matches!(resolution, ChoiceResolution::SongOfWindLake));
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
             card_id: Some(CardId::from("song_of_wind")),
             skill_id: None,
             unit_instance_id: None,
-            options: vec![
-                CardEffect::Noop,
-                CardEffect::ApplyModifier {
-                    effect: ModifierEffect::TerrainCost {
-                        terrain: TerrainOrAll::Specific(Terrain::Lake),
-                        amount: 0,
-                        minimum: 0,
-                        replace_cost: Some(0),
-                    },
-                    duration: ModifierDuration::Turn,
-                    scope: ModifierScope::SelfScope,
-                },
-            ],
-            continuation: vec![],
-            resolution: ChoiceResolution::Standard,
+            options,
+            continuation: continuation
+                .into_iter()
+                .map(|qe| ContinuationEntry {
+                    effect: qe.effect,
+                    source_card_id: qe.source_card_id,
+                })
+                .collect(),
+            resolution,
             movement_bonus_applied: false,
         }));
         resolve_pending_choice(&mut state, 0, 0).unwrap();
@@ -4234,8 +4240,11 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::SongOfWindPowered, None);
         let result = queue.drain(&mut state, 0);
-        // Should offer lake choice since blue crystal available
-        assert!(matches!(result, DrainResult::NeedsChoice { .. }));
+        // Should offer lake choice with SongOfWindLake since blue crystal available
+        assert!(matches!(
+            result,
+            DrainResult::NeedsChoice { resolution: ChoiceResolution::SongOfWindLake, .. }
+        ));
     }
 
     #[test]
@@ -4245,7 +4254,10 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::SongOfWindPowered, None);
         let result = queue.drain(&mut state, 0);
-        assert!(matches!(result, DrainResult::NeedsChoice { .. }));
+        assert!(matches!(
+            result,
+            DrainResult::NeedsChoice { resolution: ChoiceResolution::SongOfWindLake, .. }
+        ));
     }
 
     #[test]

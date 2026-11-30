@@ -60,34 +60,22 @@ pub(super) fn apply_select_unit_for_modifier(
 }
 
 pub(super) fn apply_song_of_wind_powered(state: &mut GameState, player_idx: usize) -> ResolveResult {
-    // Build compound: Move 2 + terrain reductions -2 + optional lake choice
-    let mut effects = vec![
-        CardEffect::GainMove { amount: 2 },
-        CardEffect::ApplyModifier {
-            effect: ModifierEffect::TerrainCost {
-                terrain: TerrainOrAll::Specific(Terrain::Plains),
-                amount: -2, minimum: 0, replace_cost: None,
+    // Apply Move 2 and Plains/Desert/Wasteland -2 terrain cost modifiers immediately.
+    state.players[player_idx].move_points += 2;
+    for terrain in [Terrain::Plains, Terrain::Desert, Terrain::Wasteland] {
+        super::atomic::apply_modifier(
+            state,
+            player_idx,
+            &ModifierEffect::TerrainCost {
+                terrain: TerrainOrAll::Specific(terrain),
+                amount: -2,
+                minimum: 0,
+                replace_cost: None,
             },
-            duration: ModifierDuration::Turn,
-            scope: ModifierScope::SelfScope,
-        },
-        CardEffect::ApplyModifier {
-            effect: ModifierEffect::TerrainCost {
-                terrain: TerrainOrAll::Specific(Terrain::Desert),
-                amount: -2, minimum: 0, replace_cost: None,
-            },
-            duration: ModifierDuration::Turn,
-            scope: ModifierScope::SelfScope,
-        },
-        CardEffect::ApplyModifier {
-            effect: ModifierEffect::TerrainCost {
-                terrain: TerrainOrAll::Specific(Terrain::Wasteland),
-                amount: -2, minimum: 0, replace_cost: None,
-            },
-            duration: ModifierDuration::Turn,
-            scope: ModifierScope::SelfScope,
-        },
-    ];
+            &ModifierDuration::Turn,
+            &ModifierScope::SelfScope,
+        );
+    }
 
     // Check if player has blue mana available (token, crystal, or die)
     let player = &state.players[player_idx];
@@ -96,24 +84,26 @@ pub(super) fn apply_song_of_wind_powered(state: &mut GameState, player_idx: usiz
         || crate::mana::exact_source_dice(state, player_idx).any(|die| die.color == ManaColor::Blue);
 
     if has_blue {
-        // Add choice: skip or pay blue for lake cost 0
-        effects.push(CardEffect::Choice {
-            options: vec![
+        // Offer choice: skip or pay Blue mana for Lake cost 0
+        ResolveResult::NeedsChoiceWith(
+            vec![
                 CardEffect::Noop,
-                // Lake cost 0 modifier (applied after mana is consumed in ChoiceResolution)
                 CardEffect::ApplyModifier {
                     effect: ModifierEffect::TerrainCost {
                         terrain: TerrainOrAll::Specific(Terrain::Lake),
-                        amount: 0, minimum: 0, replace_cost: Some(0),
+                        amount: 0,
+                        minimum: 0,
+                        replace_cost: Some(0),
                     },
                     duration: ModifierDuration::Turn,
                     scope: ModifierScope::SelfScope,
                 },
             ],
-        });
+            ChoiceResolution::SongOfWindLake,
+        )
+    } else {
+        ResolveResult::Applied
     }
-
-    ResolveResult::Decomposed(effects)
 }
 
 pub(super) fn apply_rush_of_adrenaline(
