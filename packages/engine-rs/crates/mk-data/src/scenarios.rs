@@ -5,6 +5,16 @@ use mk_types::scoring::*;
 use mk_types::state::ScenarioConfig;
 use std::collections::BTreeMap;
 
+/// Scenario ID: First Reconnaissance (solo).
+pub const SCENARIO_FIRST_RECONNAISSANCE: &str = "first_reconnaissance";
+/// Scenario ID: Solo Conquest.
+pub const SCENARIO_SOLO_CONQUEST: &str = "solo_conquest";
+
+/// Solo Conquest garrison level for the first revealed city.
+pub const SOLO_CONQUEST_FIRST_CITY_LEVEL: u32 = 5;
+/// Solo Conquest garrison level for the second revealed city.
+pub const SOLO_CONQUEST_SECOND_CITY_LEVEL: u32 = 8;
+
 /// First Reconnaissance — solo introductory scenario.
 ///
 /// Map: Wedge shape, 8 countryside + 2 non-city core + 1 city tile.
@@ -36,6 +46,9 @@ pub fn first_reconnaissance() -> ScenarioConfig {
         fame_per_level_crossed: 0,
         extra_source_dice: 0,
         extra_unit_offer_slots: 0,
+        city_levels: vec![],
+        remove_competitive_spells: false,
+        remove_interactive_skills: false,
         tactic_removal_mode: TacticRemovalMode::AllUsed,
         dummy_tactic_order: DummyTacticOrder::AfterHumans,
         end_trigger: ScenarioEndTrigger::CityRevealed,
@@ -81,6 +94,9 @@ pub fn first_reconnaissance_2p() -> ScenarioConfig {
         fame_per_level_crossed: 0,
         extra_source_dice: 0,
         extra_unit_offer_slots: 0,
+        city_levels: vec![],
+        remove_competitive_spells: false,
+        remove_interactive_skills: false,
         tactic_removal_mode: TacticRemovalMode::RemoveTwo,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityRevealed,
@@ -118,6 +134,9 @@ pub fn first_reconnaissance_3p() -> ScenarioConfig {
         fame_per_level_crossed: 0,
         extra_source_dice: 0,
         extra_unit_offer_slots: 0,
+        city_levels: vec![],
+        remove_competitive_spells: false,
+        remove_interactive_skills: false,
         tactic_removal_mode: TacticRemovalMode::RemoveOne,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityRevealed,
@@ -155,6 +174,9 @@ pub fn first_reconnaissance_4p() -> ScenarioConfig {
         fame_per_level_crossed: 0,
         extra_source_dice: 0,
         extra_unit_offer_slots: 0,
+        city_levels: vec![],
+        remove_competitive_spells: false,
+        remove_interactive_skills: false,
         tactic_removal_mode: TacticRemovalMode::None,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityRevealed,
@@ -212,6 +234,9 @@ pub fn full_conquest_2p() -> ScenarioConfig {
         fame_per_level_crossed: 0,
         extra_source_dice: 0,
         extra_unit_offer_slots: 0,
+        city_levels: vec![],
+        remove_competitive_spells: false,
+        remove_interactive_skills: false,
         tactic_removal_mode: TacticRemovalMode::RemoveTwo,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -249,6 +274,9 @@ pub fn full_conquest_3p() -> ScenarioConfig {
         fame_per_level_crossed: 0,
         extra_source_dice: 0,
         extra_unit_offer_slots: 0,
+        city_levels: vec![],
+        remove_competitive_spells: false,
+        remove_interactive_skills: false,
         tactic_removal_mode: TacticRemovalMode::RemoveOne,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -286,6 +314,9 @@ pub fn full_conquest_4p() -> ScenarioConfig {
         fame_per_level_crossed: 0,
         extra_source_dice: 0,
         extra_unit_offer_slots: 0,
+        city_levels: vec![],
+        remove_competitive_spells: false,
+        remove_interactive_skills: false,
         tactic_removal_mode: TacticRemovalMode::None,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -343,6 +374,9 @@ pub fn blitz_conquest_2p() -> ScenarioConfig {
         fame_per_level_crossed: 1,
         extra_source_dice: 1,
         extra_unit_offer_slots: 1,
+        city_levels: vec![],
+        remove_competitive_spells: false,
+        remove_interactive_skills: false,
         tactic_removal_mode: TacticRemovalMode::RemoveTwo,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -380,6 +414,9 @@ pub fn blitz_conquest_3p() -> ScenarioConfig {
         fame_per_level_crossed: 1,
         extra_source_dice: 1,
         extra_unit_offer_slots: 1,
+        city_levels: vec![],
+        remove_competitive_spells: false,
+        remove_interactive_skills: false,
         tactic_removal_mode: TacticRemovalMode::RemoveOne,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -418,6 +455,9 @@ pub fn blitz_conquest_4p() -> ScenarioConfig {
         fame_per_level_crossed: 1,
         extra_source_dice: 1,
         extra_unit_offer_slots: 1,
+        city_levels: vec![],
+        remove_competitive_spells: false,
+        remove_interactive_skills: false,
         tactic_removal_mode: TacticRemovalMode::None,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityConquered,
@@ -425,10 +465,83 @@ pub fn blitz_conquest_4p() -> ScenarioConfig {
     }
 }
 
-/// Look up a scenario by ID string (and optional player count).
+fn solo_conquest_scoring() -> ScenarioScoringConfig {
+    ScenarioScoringConfig {
+        base_score_mode: BaseScoreMode::IndividualFame,
+        achievements: AchievementsConfig {
+            enabled: true,
+            // Standard achievements, but no titles are awarded in solo.
+            mode: AchievementMode::Solo,
+            overrides: BTreeMap::new(),
+        },
+        modules: vec![
+            ScoringModuleConfig::ObjectiveCompletion(ObjectiveCompletionModuleConfig {
+                objectives: vec![ObjectiveConfig {
+                    id: OBJECTIVE_CITIES_CONQUERED.to_string(),
+                    description: "Cities conquered".to_string(),
+                    points_each: 10,
+                    all_completed_bonus: Some(15),
+                    every_player_participated_bonus: None,
+                }],
+            }),
+            ScoringModuleConfig::TimeEfficiency(TimeEfficiencyModuleConfig {
+                points_per_early_round: 30,
+                points_per_dummy_card: 1,
+                bonus_if_round_not_announced: 5,
+            }),
+        ],
+    }
+}
+
+/// Solo Conquest — the standard solitaire scenario.
+///
+/// Map: Wedge, 7 countryside + 2 non-city core + 2 city tiles. 6 rounds (3 day + 3 night).
+/// First revealed city is level 5, second is level 8. Competitive spells and the
+/// interactive skill are removed. The Dummy player picks a random tactic after the
+/// player, and all used tactics are removed from the game at the end of each round.
+/// The game ends when all cities are conquered (the player gets one last turn, the
+/// Dummy does not).
+pub fn solo_conquest() -> ScenarioConfig {
+    ScenarioConfig {
+        countryside_tile_count: 7,
+        core_tile_count: 2,
+        city_tile_count: 2,
+        map_shape: MapShape::Wedge,
+        day_rounds: 3,
+        night_rounds: 3,
+        total_rounds: 6,
+        min_players: 1,
+        max_players: 1,
+        starting_fame: 0,
+        starting_reputation: 0,
+        skills_enabled: true,
+        elite_units_enabled: true,
+        guarantee_village_unit_in_offer: false,
+        pvp_enabled: false,
+        spells_available: true,
+        advanced_actions_available: true,
+        enabled_expansions: vec![],
+        fame_per_tile_explored: 0,
+        cities_can_be_entered: true,
+        default_city_level: SOLO_CONQUEST_FIRST_CITY_LEVEL,
+        fame_per_level_crossed: 0,
+        extra_source_dice: 0,
+        extra_unit_offer_slots: 0,
+        city_levels: vec![SOLO_CONQUEST_FIRST_CITY_LEVEL, SOLO_CONQUEST_SECOND_CITY_LEVEL],
+        remove_competitive_spells: true,
+        remove_interactive_skills: true,
+        tactic_removal_mode: TacticRemovalMode::AllUsed,
+        dummy_tactic_order: DummyTacticOrder::AfterHumans,
+        end_trigger: ScenarioEndTrigger::CityConquered,
+        scoring_config: Some(solo_conquest_scoring()),
+    }
+}
+
+/// Look up a scenario by ID string.
 pub fn get_scenario(id: &str) -> Option<ScenarioConfig> {
     match id {
-        "first_reconnaissance" => Some(first_reconnaissance()),
+        SCENARIO_FIRST_RECONNAISSANCE => Some(first_reconnaissance()),
+        SCENARIO_SOLO_CONQUEST => Some(solo_conquest()),
         "first_reconnaissance_2p" => Some(first_reconnaissance_2p()),
         "first_reconnaissance_3p" => Some(first_reconnaissance_3p()),
         "first_reconnaissance_4p" => Some(first_reconnaissance_4p()),
@@ -543,7 +656,67 @@ mod tests {
     }
 
     #[test]
+    fn solo_conquest_config() {
+        let config = solo_conquest();
+        assert_eq!(config.map_shape, MapShape::Wedge);
+        assert_eq!(config.countryside_tile_count, 7);
+        assert_eq!(config.core_tile_count, 2);
+        assert_eq!(config.city_tile_count, 2);
+        assert_eq!(config.day_rounds, 3);
+        assert_eq!(config.night_rounds, 3);
+        assert_eq!(config.total_rounds, 6);
+        assert_eq!(config.min_players, 1);
+        assert_eq!(config.max_players, 1);
+        assert_eq!(config.city_levels, vec![5, 8]);
+        assert!(config.cities_can_be_entered);
+        assert!(config.remove_competitive_spells);
+        assert!(config.remove_interactive_skills);
+        assert!(!config.pvp_enabled);
+        assert_eq!(config.tactic_removal_mode, TacticRemovalMode::AllUsed);
+        assert_eq!(config.dummy_tactic_order, DummyTacticOrder::AfterHumans);
+        assert_eq!(config.end_trigger, ScenarioEndTrigger::CityConquered);
+    }
+
+    #[test]
+    fn solo_conquest_scoring_modules() {
+        let config = solo_conquest();
+        let scoring = config.scoring_config.as_ref().unwrap();
+        assert_eq!(scoring.base_score_mode, BaseScoreMode::IndividualFame);
+        assert!(scoring.achievements.enabled);
+        assert_eq!(scoring.achievements.mode, AchievementMode::Solo);
+        assert_eq!(scoring.modules.len(), 2);
+        match &scoring.modules[0] {
+            ScoringModuleConfig::ObjectiveCompletion(m) => {
+                assert_eq!(m.objectives.len(), 1);
+                assert_eq!(m.objectives[0].id, OBJECTIVE_CITIES_CONQUERED);
+                assert_eq!(m.objectives[0].points_each, 10);
+                assert_eq!(m.objectives[0].all_completed_bonus, Some(15));
+            }
+            other => panic!("expected ObjectiveCompletion, got {other:?}"),
+        }
+        match &scoring.modules[1] {
+            ScoringModuleConfig::TimeEfficiency(m) => {
+                assert_eq!(m.points_per_early_round, 30);
+                assert_eq!(m.points_per_dummy_card, 1);
+                assert_eq!(m.bonus_if_round_not_announced, 5);
+            }
+            other => panic!("expected TimeEfficiency, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn existing_scenarios_keep_default_solo_conquest_fields() {
+        for id in ["first_reconnaissance", "full_conquest_2p", "blitz_conquest_3p"] {
+            let config = get_scenario(id).unwrap();
+            assert!(config.city_levels.is_empty(), "{id}: city_levels should be empty");
+            assert!(!config.remove_competitive_spells, "{id}");
+            assert!(!config.remove_interactive_skills, "{id}");
+        }
+    }
+
+    #[test]
     fn get_scenario_lookup() {
+        assert!(get_scenario(SCENARIO_SOLO_CONQUEST).is_some());
         assert!(get_scenario("first_reconnaissance").is_some());
         assert!(get_scenario("first_reconnaissance_2p").is_some());
         assert!(get_scenario("first_reconnaissance_3p").is_some());

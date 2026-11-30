@@ -10,7 +10,7 @@ use mk_data::heroes::{
     STARTING_HAND_SIZE,
 };
 use mk_data::enemy_piles::create_enemy_token_piles;
-use mk_data::offers::{create_aa_deck_and_offer, create_spell_deck_and_offer};
+use mk_data::offers::{create_aa_deck_and_offer, create_spell_deck_and_offer_excluding};
 use mk_data::unit_offers::create_unit_deck_and_offer;
 use mk_data::tiles::{find_portal, get_tile_hexes, starting_tile_hexes};
 use mk_types::enums::*;
@@ -275,9 +275,43 @@ pub(crate) fn place_starting_tile(tile_id: TileId) -> MapState {
 /// Note: Does NOT place initial countryside tiles. Call `place_initial_tiles()`
 /// after this to place the scenario's starting map tiles (e.g., NE + E for Wedge).
 pub fn create_solo_game(seed: u32, hero: Hero) -> GameState {
-    let mut rng = RngState::new(seed);
+    create_solo_game_with_scenario(
+        seed,
+        hero,
+        mk_data::scenarios::first_reconnaissance(),
+        mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+    )
+}
 
-    let scenario_config = mk_data::scenarios::first_reconnaissance();
+/// Spell IDs the scenario removes from the Spell deck before shuffling.
+fn scenario_excluded_spells(config: &ScenarioConfig) -> &'static [&'static str] {
+    if config.remove_competitive_spells {
+        &mk_data::offers::COMPETITIVE_SPELL_IDS
+    } else {
+        &[]
+    }
+}
+
+/// Apply scenario-driven Skill deck removals to a freshly created player.
+fn apply_scenario_skill_removals(player: &mut PlayerState, config: &ScenarioConfig) {
+    if config.remove_interactive_skills {
+        player
+            .remaining_hero_skills
+            .retain(|skill| !mk_data::skills::is_interactive_skill(skill.as_str()));
+    }
+}
+
+/// Create a solo game (1 player + Dummy player) for an arbitrary solo scenario.
+///
+/// Note: Does NOT place initial countryside tiles. Call `place_initial_tiles()`
+/// after this to place the scenario's starting map tiles.
+pub fn create_solo_game_with_scenario(
+    seed: u32,
+    hero: Hero,
+    scenario_config: ScenarioConfig,
+    scenario_id: &str,
+) -> GameState {
+    let mut rng = RngState::new(seed);
 
     // Place starting tile
     let mut map = place_starting_tile(TileId::StartingA);
@@ -296,7 +330,7 @@ pub fn create_solo_game(seed: u32, hero: Hero) -> GameState {
 
     // Create player
     let player_id = "player_0";
-    let player = create_player(
+    let mut player = create_player(
         player_id,
         hero,
         player_pos,
@@ -304,6 +338,7 @@ pub fn create_solo_game(seed: u32, hero: Hero) -> GameState {
         scenario_config.starting_reputation,
         &mut rng,
     );
+    apply_scenario_skill_removals(&mut player, &scenario_config);
 
     // Create mana source
     let source = create_mana_source(1, scenario_config.extra_source_dice, TimeOfDay::Day, &mut rng);
@@ -313,7 +348,8 @@ pub fn create_solo_game(seed: u32, hero: Hero) -> GameState {
 
     // Create offers and decks
     let (aa_deck, aa_offer) = create_aa_deck_and_offer(&mut rng);
-    let (spell_deck, spell_offer) = create_spell_deck_and_offer(&mut rng);
+    let (spell_deck, spell_offer) =
+        create_spell_deck_and_offer_excluding(&mut rng, scenario_excluded_spells(&scenario_config));
     let (unit_deck, elite_unit_deck, unit_offer) =
         create_unit_deck_and_offer(&mut rng, 1 + scenario_config.extra_unit_offer_slots as usize, scenario_config.elite_units_enabled, scenario_config.guarantee_village_unit_in_offer);
 
@@ -375,7 +411,7 @@ pub fn create_solo_game(seed: u32, hero: Hero) -> GameState {
 
         wound_pile_count: None, // unlimited
 
-        scenario_id: ScenarioId::from("first_reconnaissance"),
+        scenario_id: ScenarioId::from(scenario_id),
         scenario_config,
         scenario_end_triggered: false,
         final_turns_remaining: None,
@@ -441,7 +477,7 @@ pub fn create_multiplayer_game(
     let mut player_ids = Vec::with_capacity(player_count);
     for (i, &hero) in heroes.iter().enumerate() {
         let pid = format!("player_{}", i);
-        let player = create_player(
+        let mut player = create_player(
             &pid,
             hero,
             player_pos,
@@ -449,6 +485,7 @@ pub fn create_multiplayer_game(
             scenario_config.starting_reputation,
             &mut rng,
         );
+        apply_scenario_skill_removals(&mut player, &scenario_config);
         player_ids.push(PlayerId::from(pid.as_str()));
         players.push(player);
     }
@@ -461,7 +498,8 @@ pub fn create_multiplayer_game(
 
     // Create offers and decks
     let (aa_deck, aa_offer) = create_aa_deck_and_offer(&mut rng);
-    let (spell_deck, spell_offer) = create_spell_deck_and_offer(&mut rng);
+    let (spell_deck, spell_offer) =
+        create_spell_deck_and_offer_excluding(&mut rng, scenario_excluded_spells(&scenario_config));
     let (unit_deck, elite_unit_deck, unit_offer) =
         create_unit_deck_and_offer(&mut rng, player_count + scenario_config.extra_unit_offer_slots as usize, scenario_config.elite_units_enabled, scenario_config.guarantee_village_unit_in_offer);
 
@@ -1143,5 +1181,90 @@ mod tests {
         let mid = slots.get("4,-5").unwrap();
         assert_eq!(mid.row, 2);
         assert_eq!(mid.column, 1);
+    }
+
+    // =========================================================================
+    // Solo Conquest setup
+    // =========================================================================
+
+    fn solo_conquest_game(seed: u32, hero: Hero) -> GameState {
+        create_solo_game_with_scenario(
+            seed,
+            hero,
+            mk_data::scenarios::solo_conquest(),
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+        )
+    }
+
+    #[test]
+    fn solo_conquest_creates_solo_game_with_dummy() {
+        let state = solo_conquest_game(42, Hero::Arythea);
+        assert_eq!(state.scenario_id.as_str(), mk_data::scenarios::SCENARIO_SOLO_CONQUEST);
+        assert_eq!(state.players.len(), 1);
+        assert!(state.dummy_player.is_some(), "Dummy player initialized");
+        assert_eq!(state.turn_order.len(), 2);
+        assert_eq!(state.scenario_config.map_shape, MapShape::Wedge);
+        assert_eq!(state.scenario_config.total_rounds, 6);
+        assert_eq!(state.available_tactics.len(), 6);
+    }
+
+    #[test]
+    fn solo_conquest_tile_deck_counts() {
+        let state = solo_conquest_game(42, Hero::Arythea);
+        let deck = &state.map.tile_deck;
+        assert_eq!(deck.countryside.len(), 7);
+        assert_eq!(deck.core.len(), 4);
+        let city_count = deck
+            .core
+            .iter()
+            .filter(|&&t| mk_data::tiles::is_city_tile(t))
+            .count();
+        assert_eq!(city_count, 2, "2 core city tiles");
+        assert_eq!(deck.core.len() - city_count, 2, "2 core non-city tiles");
+    }
+
+    #[test]
+    fn solo_conquest_removes_competitive_spells() {
+        for seed in [1, 42, 999] {
+            let state = solo_conquest_game(seed, Hero::Goldyx);
+            let spells: Vec<&CardId> = state
+                .decks
+                .spell_deck
+                .iter()
+                .chain(state.offers.spells.iter())
+                .collect();
+            assert_eq!(spells.len(), 24 - mk_data::offers::COMPETITIVE_SPELL_IDS.len());
+            for spell in spells {
+                assert!(
+                    !mk_data::offers::COMPETITIVE_SPELL_IDS.contains(&spell.as_str()),
+                    "competitive spell {} should be removed",
+                    spell.as_str()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn solo_conquest_removes_interactive_skill() {
+        for hero in [Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas, Hero::Krang] {
+            let state = solo_conquest_game(42, hero);
+            let skills = &state.players[0].remaining_hero_skills;
+            assert_eq!(skills.len(), 9, "{hero:?}: 10 skills minus the interactive one");
+            assert!(
+                skills.iter().all(|s| !mk_data::skills::is_interactive_skill(s.as_str())),
+                "{hero:?}: interactive skill should be removed"
+            );
+        }
+    }
+
+    #[test]
+    fn first_reconnaissance_keeps_all_spells_and_skills() {
+        let state = create_solo_game(42, Hero::Arythea);
+        assert_eq!(state.decks.spell_deck.len() + state.offers.spells.len(), 24);
+        assert_eq!(state.players[0].remaining_hero_skills.len(), 10);
+        assert_eq!(
+            state.scenario_id.as_str(),
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE
+        );
     }
 }

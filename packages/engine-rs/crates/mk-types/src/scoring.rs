@@ -138,13 +138,21 @@ pub struct CityConquestModuleConfig {
     pub title_tied_bonus: i32,
 }
 
-/// Time efficiency scoring module.
+/// Time efficiency scoring module (solo / co-op time bonuses).
+///
+/// Only awarded when the scenario objective was achieved.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TimeEfficiencyModuleConfig {
+    /// Points for each full Round left unplayed when the game ended.
     pub points_per_early_round: i32,
+    /// Points for each card still in the Dummy player's (unflipped) Deed deck.
     pub points_per_dummy_card: i32,
+    /// Bonus if End of Round had not been announced in the final Round.
     pub bonus_if_round_not_announced: i32,
 }
+
+/// Objective ID: number of conquered cities (out of the scenario's city count).
+pub const OBJECTIVE_CITIES_CONQUERED: &str = "cities_conquered";
 
 /// Objective configuration within a scoring module.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -322,6 +330,10 @@ pub struct FinalScoreResult {
     /// Player IDs sorted by score (highest first).
     pub rankings: Vec<String>,
     pub is_tied: bool,
+    /// Whether the scenario objective was achieved (e.g. all cities conquered).
+    /// `None` for scenarios without a pass/fail objective (round limit only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub objective_completed: Option<bool>,
 }
 
 // =============================================================================

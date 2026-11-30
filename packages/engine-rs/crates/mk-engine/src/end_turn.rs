@@ -831,6 +831,15 @@ fn reset_player_turn_inner(player: &mut PlayerState) {
 
 /// Determine next player or trigger round end.
 fn advance_turn(state: &mut GameState, current_player_idx: usize, is_time_bending: bool) -> EndTurnResult {
+    // If this was the very last final turn of the game, end immediately before
+    // `check_round_end` can auto-announce End of Round when the player empties
+    // their hand + deck on their final turn (which would spuriously cancel the
+    // +5 "End of Round not announced" time efficiency bonus).
+    if state.scenario_end_triggered && state.final_turns_remaining == Some(1) {
+        finalize_game_end(state);
+        return EndTurnResult::GameEnded;
+    }
+
     // Check if round should end
     let should_end_round = check_round_end(state, current_player_idx);
 
@@ -888,6 +897,12 @@ fn advance_turn(state: &mut GameState, current_player_idx: usize, is_time_bendin
         let turn_id = &state.turn_order[next_turn_idx];
 
         if crate::dummy_player::is_dummy_player(turn_id.as_str()) {
+            // The Dummy player never takes final turns after the scenario end is
+            // triggered (Solo Conquest: "you have one last turn, the Dummy does not").
+            if state.scenario_end_triggered {
+                next_turn_idx = (next_turn_idx + 1) % turn_order_len;
+                continue;
+            }
             if let Some(ref mut dummy) = state.dummy_player {
                 if crate::dummy_player::execute_dummy_turn(dummy).is_none() {
                     // Dummy deck exhausted → announce end of round
@@ -940,6 +955,10 @@ fn advance_turn(state: &mut GameState, current_player_idx: usize, is_time_bendin
                     while crate::dummy_player::is_dummy_player(
                         state.turn_order[next_turn_idx].as_str(),
                     ) {
+                        if state.scenario_end_triggered {
+                            next_turn_idx = (next_turn_idx + 1) % turn_order_len;
+                            continue;
+                        }
                         if let Some(ref mut dummy) = state.dummy_player {
                             if crate::dummy_player::execute_dummy_turn(dummy).is_none() {
                                 state.end_of_round_announced_by =
@@ -1100,8 +1119,13 @@ fn finalize_game_end(state: &mut GameState) {
     // Calculate full scoring result
     let result = crate::scoring::calculate_final_scores(state);
 
-    // Determine winning player from rankings
-    state.winning_player_id = if result.is_tied {
+    // Determine winning player from rankings.
+    // In solo conquest scenarios, failing to conquer all cities is a defeat
+    // even though the player still calculates their score.
+    let solo_conquest_failed = state.players.len() == 1
+        && state.scenario_config.end_trigger == ScenarioEndTrigger::CityConquered
+        && result.objective_completed == Some(false);
+    state.winning_player_id = if result.is_tied || solo_conquest_failed {
         None
     } else {
         result
@@ -2853,6 +2877,272 @@ mod tests {
             Some(0),
             "final_turns_remaining should be set to 0 on game end"
         );
+    }
+
+    // =========================================================================
+    // Solo Conquest — final turn after all cities are conquered
+    // =========================================================================
+
+    fn setup_solo_conquest_playing_game() -> GameState {
+        let mut state = crate::setup::create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            mk_data::scenarios::solo_conquest(),
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+        );
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = vec![
+            state.players[0].id.clone(),
+            PlayerId::from(crate::dummy_player::DUMMY_PLAYER_ID),
+        ];
+        state.current_player_index = 0;
+        state.players[0].hand = vec![CardId::from("march")];
+        state.players[0].deck = (0..10).map(|_| CardId::from("march")).collect();
+        state
+    }
+
+    #[test]
+    fn solo_conquest_player_gets_final_turn_and_dummy_does_not() {
+        let mut state = setup_solo_conquest_playing_game();
+        // All cities conquered during this turn (see combat_end).
+        state.scenario_end_triggered = true;
+        state.final_turns_remaining = Some(2);
+        let dummy_turn_index = state.dummy_player.as_ref().unwrap().current_turn_index;
+        let dummy_deck_len = state.dummy_player.as_ref().unwrap().deck.len();
+
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        let result = end_turn(&mut state, 0).unwrap();
+
+        assert!(
+            matches!(result, EndTurnResult::NextPlayer { next_player_idx: 0 }),
+            "player should get one last turn, got {result:?}"
+        );
+        assert!(!state.game_ended);
+        assert_eq!(state.final_turns_remaining, Some(1));
+        let dummy = state.dummy_player.as_ref().unwrap();
+        assert_eq!(dummy.current_turn_index, dummy_turn_index, "dummy must not take a turn");
+        assert_eq!(dummy.deck.len(), dummy_deck_len, "dummy must not flip cards");
+
+        // The final turn ends the game.
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        let result = end_turn(&mut state, 0).unwrap();
+        assert!(matches!(result, EndTurnResult::GameEnded), "got {result:?}");
+        assert!(state.game_ended);
+        assert_eq!(state.phase, GamePhase::End);
+    }
+
+    #[test]
+    fn solo_conquest_dummy_still_plays_before_scenario_end() {
+        let mut state = setup_solo_conquest_playing_game();
+        let dummy_turn_index = state.dummy_player.as_ref().unwrap().current_turn_index;
+
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        end_turn(&mut state, 0).unwrap();
+
+        assert_eq!(
+            state.dummy_player.as_ref().unwrap().current_turn_index,
+            dummy_turn_index + 1,
+            "dummy takes its normal turn when no scenario end is pending"
+        );
+    }
+
+    #[test]
+    fn solo_conquest_round_end_on_conquest_turn_ends_game() {
+        let mut state = setup_solo_conquest_playing_game();
+        state.players[0].deck.clear(); // hand + deck empty → round ends
+        state.scenario_end_triggered = true;
+        state.final_turns_remaining = Some(2);
+
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        let result = end_turn(&mut state, 0).unwrap();
+
+        assert!(matches!(result, EndTurnResult::GameEnded), "got {result:?}");
+        assert!(state.game_ended);
+    }
+
+    #[test]
+    fn solo_conquest_end_round_removes_both_used_tactics() {
+        let mut state = setup_solo_conquest_playing_game();
+        state.players[0].selected_tactic = Some(TacticId::from("early_bird"));
+        state.dummy_player_tactic = Some(TacticId::from("planning"));
+        state.available_tactics.retain(|t| t.as_str() != "early_bird" && t.as_str() != "planning");
+
+        // Day 1 → Night 1 → Day 2
+        end_round(&mut state);
+        assert_eq!(state.time_of_day, TimeOfDay::Night);
+        assert_eq!(state.available_tactics.len(), 6, "night tactics untouched");
+        state.players[0].selected_tactic = None;
+        state.dummy_player_tactic = None;
+        end_round(&mut state);
+        assert_eq!(state.time_of_day, TimeOfDay::Day);
+
+        let available: Vec<&str> = state.available_tactics.iter().map(|t| t.as_str()).collect();
+        assert_eq!(available.len(), 4, "both used day tactics removed: {available:?}");
+        assert!(!available.contains(&"early_bird"));
+        assert!(!available.contains(&"planning"));
+    }
+
+    #[test]
+    fn solo_conquest_final_turn_empty_deck_preserves_not_announced_bonus() {
+        let mut state = setup_solo_conquest_playing_game();
+        state.round = 4;
+        // Mark 2 cities conquered so objective_completed == Some(true).
+        for q in [50, 60] {
+            let coord = mk_types::hex::HexCoord::new(q, 50);
+            state.map.hexes.insert(
+                coord.key(),
+                HexState {
+                    coord,
+                    terrain: Terrain::Plains,
+                    tile_id: TileId::Core5GreenCity,
+                    site: Some(Site {
+                        site_type: SiteType::City,
+                        owner: Some(state.players[0].id.clone()),
+                        is_conquered: true,
+                        is_burned: false,
+                        city_color: Some(BasicManaColor::Green),
+                        mine_color: None,
+                        deep_mine_colors: None,
+                    }),
+                    rampaging_enemies: arrayvec::ArrayVec::new(),
+                    enemies: arrayvec::ArrayVec::new(),
+                    ruins_token: None,
+                    shield_tokens: vec![state.players[0].id.clone()],
+                },
+            );
+        }
+        // Final turn: player empties their last card in hand with an empty deck.
+        state.players[0].hand = vec![CardId::from("march")];
+        state.players[0].deck.clear();
+        state.scenario_end_triggered = true;
+        state.final_turns_remaining = Some(1);
+        state.end_of_round_announced_by = None;
+
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        let result = end_turn(&mut state, 0).unwrap();
+
+        assert!(matches!(result, EndTurnResult::GameEnded), "got {result:?}");
+        assert!(state.game_ended);
+        assert!(
+            state.end_of_round_announced_by.is_none(),
+            "final turn ending the game must not spuriously announce end of round"
+        );
+        let score = state.final_score_result.as_ref().unwrap();
+        assert_eq!(score.objective_completed, Some(true));
+        let time_mod = score.player_results[0]
+            .module_results
+            .iter()
+            .find(|m| m.module_type == mk_types::scoring::ScoringModuleType::TimeEfficiency)
+            .unwrap();
+        assert!(
+            time_mod
+                .breakdown
+                .iter()
+                .any(|b| b.description == "End of Round not announced" && b.points == 5),
+            "expected +5 not-announced bonus, got {:?}",
+            time_mod.breakdown
+        );
+    }
+
+    #[test]
+    fn solo_conquest_failure_clears_winning_player_id() {
+        let mut state = setup_solo_conquest_playing_game();
+        state.round = state.scenario_config.total_rounds;
+        state.players[0].deck.clear();
+        state.players[0].fame = 10;
+        state.players[0].level = mk_data::levels::get_level_from_fame(10);
+
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        let result = end_turn(&mut state, 0).unwrap();
+
+        assert!(matches!(result, EndTurnResult::GameEnded));
+        assert!(state.game_ended);
+        assert!(
+            state.winning_player_id.is_none(),
+            "Solo Conquest defeat must not set winning_player_id"
+        );
+        let score = state.final_score_result.as_ref().unwrap();
+        assert_eq!(score.objective_completed, Some(false));
+    }
+
+    #[test]
+    fn solo_conquest_six_rounds_uses_each_tactic_exactly_once() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::undo::UndoStack;
+        use mk_types::legal_action::LegalAction;
+        use std::collections::BTreeSet;
+
+        let mut state = crate::setup::create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            mk_data::scenarios::solo_conquest(),
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+        );
+        let mut undo = UndoStack::new();
+        let mut used_day: BTreeSet<String> = BTreeSet::new();
+        let mut used_night: BTreeSet<String> = BTreeSet::new();
+
+        for round in 1..=6u32 {
+            assert_eq!(state.round, round);
+            assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+            let expected_available = match round {
+                1 | 2 => 6,
+                3 | 4 => 4,
+                5 | 6 => 2,
+                _ => unreachable!(),
+            };
+            assert_eq!(
+                state.available_tactics.len(),
+                expected_available,
+                "round {round} available tactics"
+            );
+
+            // Player always selects first.
+            assert_eq!(
+                state.current_tactic_selector.as_ref().map(|id| id.as_str()),
+                Some(state.players[0].id.as_str())
+            );
+            let chosen = state.available_tactics[0].clone();
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::SelectTactic {
+                    tactic_id: chosen.clone(),
+                },
+                epoch,
+            )
+            .unwrap();
+
+            let dummy_tactic = state
+                .dummy_player_tactic
+                .clone()
+                .expect("Dummy should pick a random tactic from remaining");
+            assert_ne!(chosen, dummy_tactic, "Dummy must pick a different tactic");
+
+            let target_set = match state.time_of_day {
+                TimeOfDay::Day => &mut used_day,
+                TimeOfDay::Night => &mut used_night,
+            };
+            assert!(
+                target_set.insert(chosen.as_str().to_string()),
+                "player tactic {} reused in round {round}",
+                chosen.as_str()
+            );
+            assert!(
+                target_set.insert(dummy_tactic.as_str().to_string()),
+                "dummy tactic {} reused in round {round}",
+                dummy_tactic.as_str()
+            );
+
+            if round < 6 {
+                end_round(&mut state);
+            }
+        }
+
+        assert_eq!(used_day.len(), 6, "all 6 Day tactics used exactly once");
+        assert_eq!(used_night.len(), 6, "all 6 Night tactics used exactly once");
     }
 
     // =========================================================================

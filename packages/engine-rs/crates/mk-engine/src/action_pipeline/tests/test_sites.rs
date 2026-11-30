@@ -5594,7 +5594,25 @@ fn city_conquest_triggers_scenario_end_when_last_city() {
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
 
     assert!(state.scenario_end_triggered);
-    assert_eq!(state.final_turns_remaining, Some(1));
+    // Solo (Dummy present): the conquering turn plus one last player turn.
+    assert_eq!(state.final_turns_remaining, Some(2));
+}
+
+#[test]
+fn city_conquest_trigger_multiplayer_gives_one_countdown_per_player() {
+    let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.scenario_config.end_trigger = ScenarioEndTrigger::CityConquered;
+    state.scenario_config.city_tile_count = 1;
+    let coord = place_player_on_site(&mut state, SiteType::City);
+    setup_city_combat(&mut state, coord);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    assert!(state.scenario_end_triggered);
+    assert_eq!(state.final_turns_remaining, Some(2));
 }
 
 #[test]

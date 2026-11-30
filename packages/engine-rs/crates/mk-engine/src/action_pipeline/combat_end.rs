@@ -17,6 +17,22 @@ use super::sites;
 use super::skills_complex;
 
 
+/// Number of turn ends (counting the current turn) before the game ends once
+/// all cities are conquered.
+///
+/// Solo (Dummy player present): "When all cities are conquered, you have one last
+/// turn (the Dummy player does not)" — the current turn plus one more player turn.
+/// Dummy turns are skipped during final turns (see `end_turn::advance_turn`).
+/// Multiplayer: one countdown step per player, starting with the current turn.
+fn final_turns_after_all_cities_conquered(state: &GameState) -> u32 {
+    let player_count = state.players.len() as u32;
+    if state.players.len() == 1 && state.dummy_player.is_some() {
+        player_count + 1
+    } else {
+        player_count
+    }
+}
+
 /// End combat: remove defeated enemies from map hex, discard tokens, clean up state.
 pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
     if let Some(ref combat) = state.combat {
@@ -211,7 +227,7 @@ pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
                 .count() as u32;
             if conquered_city_count >= state.scenario_config.city_tile_count {
                 state.scenario_end_triggered = true;
-                state.final_turns_remaining = Some(state.players.len() as u32);
+                state.final_turns_remaining = Some(final_turns_after_all_cities_conquered(state));
             }
         }
 

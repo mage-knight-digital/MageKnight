@@ -31,6 +31,7 @@ import {
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_CONQUEST_3P,
   SCENARIO_FULL_CONQUEST_4P,
+  SCENARIO_SOLO_CONQUEST,
 } from "@mage-knight/shared";
 import { SetupSpine, type SetupStepKey } from "./SetupSpine";
 import { AdventureStep } from "./AdventureStep";
@@ -41,6 +42,7 @@ import "./SetupScreen.css";
 const SETUP_MAX_PLAYERS = 4;
 const SETUP_PLAYER_ID_PREFIX = "player_" as const;
 const SETUP_SCENARIO_STANDARD = "standard" as const;
+const SETUP_SCENARIO_SOLO_CONQUEST = "solo_conquest" as const;
 const SETUP_SCENARIO_FULL_CONQUEST = "full_conquest" as const;
 const SETUP_SCENARIO_BLITZ_CONQUEST = "blitz_conquest" as const;
 const SETUP_SCENARIO_RECON_EXPLORE = "recon_explore" as const;
@@ -52,6 +54,7 @@ const SETUP_CATEGORY_DRILLS = "drills" as const;
 
 export type SetupScenarioKey =
   | typeof SETUP_SCENARIO_STANDARD
+  | typeof SETUP_SCENARIO_SOLO_CONQUEST
   | typeof SETUP_SCENARIO_FULL_CONQUEST
   | typeof SETUP_SCENARIO_BLITZ_CONQUEST
   | typeof SETUP_SCENARIO_RECON_EXPLORE
@@ -112,6 +115,20 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     rounds: "4 rounds",
     tableLength: "~45 min",
     objective: "Reveal a city",
+  },
+  {
+    key: SETUP_SCENARIO_SOLO_CONQUEST,
+    category: SETUP_CATEGORY_CONQUEST,
+    title: SCENARIO_DISPLAY_NAMES[SCENARIO_SOLO_CONQUEST],
+    tagline: "Conquer two cities · 6 rounds",
+    premise:
+      "You ride alone, but the Council still needs its cities taken. Race the Dummy player's clock across three days and nights, then storm a level 5 and a level 8 city. Finish early for a hefty bonus.",
+    launchConfig: { scenarioId: SCENARIO_SOLO_CONQUEST },
+    minPlayers: 1,
+    maxPlayers: 1,
+    rounds: "6 rounds",
+    tableLength: "~2 hrs",
+    objective: "Conquer every city",
   },
   {
     key: SETUP_SCENARIO_FULL_CONQUEST,

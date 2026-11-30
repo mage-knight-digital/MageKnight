@@ -689,6 +689,9 @@ pub struct CityState {
     pub color: BasicManaColor,
     pub leader_enemy_id: Option<EnemyId>,
     pub garrison: Vec<EnemyId>,
+    /// Garrison level, fixed when the city tile is revealed.
+    #[serde(default)]
+    pub level: u32,
 }
 
 /// Cooperative assault proposal.
@@ -790,6 +793,17 @@ pub struct ScenarioConfig {
     pub extra_source_dice: u32,
     /// Extra slots added to the Unit offer beyond the standard player_count + 2 (Blitz scenarios).
     pub extra_unit_offer_slots: u32,
+    /// Garrison level for each city, indexed by reveal order (first revealed city uses
+    /// index 0). Cities revealed beyond the end of this list use `default_city_level`.
+    /// Empty means every city uses `default_city_level`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub city_levels: Vec<u32>,
+    /// Remove the competitive (player-interactive) spells from the Spell deck (solo scenarios).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remove_competitive_spells: bool,
+    /// Remove interactive skills from each player's Skill deck (solo scenarios).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remove_interactive_skills: bool,
     // Tactic handling
     pub tactic_removal_mode: TacticRemovalMode,
     pub dummy_tactic_order: DummyTacticOrder,
