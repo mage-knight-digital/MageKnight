@@ -117,8 +117,27 @@ pub fn create_aa_deck_and_offer(rng: &mut RngState) -> (Vec<CardId>, Vec<CardId>
 /// Shuffle the spell pool, draw initial offer of 3.
 /// Returns `(deck, offer)` where deck has remaining cards and offer has 3.
 pub fn create_spell_deck_and_offer(rng: &mut RngState) -> (Vec<CardId>, Vec<CardId>) {
+    create_spell_deck_and_offer_excluding(rng, &[])
+}
+
+/// The four competitive Spells (109-112) whose powered effects target other
+/// players. Solo scenarios remove them from the Spell deck.
+pub const COMPETITIVE_SPELL_IDS: [&str; 4] = [
+    "mana_meltdown",
+    "mana_claim",
+    "energy_flow",
+    "mind_read",
+];
+
+/// Like [`create_spell_deck_and_offer`], but removes `excluded` spell IDs from
+/// the pool before shuffling.
+pub fn create_spell_deck_and_offer_excluding(
+    rng: &mut RngState,
+    excluded: &[&str],
+) -> (Vec<CardId>, Vec<CardId>) {
     let mut pool: Vec<CardId> = all_spell_ids()
         .into_iter()
+        .filter(|id| !excluded.contains(id))
         .map(CardId::from)
         .collect();
     rng.shuffle(&mut pool);
@@ -232,6 +251,38 @@ mod tests {
         assert_eq!(offer.len(), SPELL_OFFER_SIZE);
         assert_eq!(deck.len(), 24 - SPELL_OFFER_SIZE);
         assert_eq!(deck.len() + offer.len(), 24);
+    }
+
+    #[test]
+    fn competitive_spells_are_real_spells() {
+        let all = all_spell_ids();
+        for id in COMPETITIVE_SPELL_IDS {
+            assert!(all.contains(&id), "{id} should be a spell");
+        }
+    }
+
+    #[test]
+    fn spell_deck_excluding_competitive_spells() {
+        let mut rng = RngState::new(42);
+        let (deck, offer) = create_spell_deck_and_offer_excluding(&mut rng, &COMPETITIVE_SPELL_IDS);
+        assert_eq!(offer.len(), SPELL_OFFER_SIZE);
+        assert_eq!(deck.len() + offer.len(), 24 - COMPETITIVE_SPELL_IDS.len());
+        for card in deck.iter().chain(offer.iter()) {
+            assert!(
+                !COMPETITIVE_SPELL_IDS.contains(&card.as_str()),
+                "competitive spell {} should be removed",
+                card.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn spell_deck_excluding_nothing_matches_default() {
+        let mut rng1 = RngState::new(7);
+        let mut rng2 = RngState::new(7);
+        let default = create_spell_deck_and_offer(&mut rng1);
+        let excluding = create_spell_deck_and_offer_excluding(&mut rng2, &[]);
+        assert_eq!(default, excluding);
     }
 
     #[test]

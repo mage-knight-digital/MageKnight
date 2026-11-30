@@ -159,5 +159,6 @@ function buildNewGameMessage(config: GameConfig, seed?: number): NewGameMessage 
     hero: config.heroIds[0],
     seed,
     scenario: config.serverScenario,
+    scenarioId: config.scenarioId,
   };
 }

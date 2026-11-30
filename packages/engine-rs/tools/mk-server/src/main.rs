@@ -6,6 +6,7 @@
 //!
 //! Client → Server messages:
 //!   { "type": "new_game", "hero": "arythea", "seed": 42 }
+//!   { "type": "new_game", "hero": "arythea", "scenarioId": "solo_conquest" }
 //!   { "type": "new_game", "launchMode": "hotseat", "scenarioId": "full_conquest_2p", "players": [...] }
 //!   { "type": "action", "action": <LegalAction>, "epoch": 5 }
 //!   { "type": "undo" }
@@ -29,7 +30,7 @@ use tower_http::cors::CorsLayer;
 use mk_engine::action_pipeline::{apply_legal_action, initial_events, ApplyError};
 use mk_engine::client_state::to_client_state;
 use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
-use mk_engine::setup::create_multiplayer_game;
+use mk_engine::setup::{create_multiplayer_game, create_solo_game_with_scenario, place_initial_tiles};
 use mk_engine::undo::UndoStack;
 use mk_env::training_scenario::{create_training_game, TrainingScenario};
 use mk_types::client_state::ClientGameState;
@@ -180,6 +181,30 @@ impl GameSession {
             },
             pending_events: events,
         }
+    }
+
+    /// Solo game for a named engine scenario (e.g. `solo_conquest`).
+    fn new_solo_scenario(seed: u32, hero: Hero, scenario_id: &str) -> Result<Self, String> {
+        let scenario_config = mk_data::scenarios::get_scenario(scenario_id)
+            .ok_or_else(|| format!("Unknown scenarioId '{scenario_id}'."))?;
+        if scenario_config.min_players > 1 {
+            return Err(format!(
+                "Scenario '{scenario_id}' requires {}-{} players, got 1.",
+                scenario_config.min_players, scenario_config.max_players
+            ));
+        }
+
+        let mut state = create_solo_game_with_scenario(seed, hero, scenario_config, scenario_id);
+        place_initial_tiles(&mut state);
+        let events = initial_events(&state, seed, hero);
+        Ok(Self {
+            state,
+            undo_stack: UndoStack::new(),
+            view: SessionView::Solo {
+                player_id: PlayerId::from(DEFAULT_PLAYER_ID),
+            },
+            pending_events: events,
+        })
     }
 
     fn new_hotseat(
@@ -341,11 +366,16 @@ fn create_session_from_new_game(
     match launch_mode.unwrap_or(LaunchMode::Solo) {
         LaunchMode::Solo => {
             let hero = hero.ok_or_else(|| "Solo new_game requires hero.".to_string())?;
-            let training_scenario = match scenario.as_deref() {
-                None | Some("") => TrainingScenario::FullGame,
-                Some(s) => parse_scenario_string(s)?,
-            };
-            Ok(GameSession::new_solo(seed, hero, &training_scenario))
+            // A training preset (drills) takes precedence; otherwise a named
+            // engine scenario; otherwise the default full game.
+            match (scenario.as_deref(), scenario_id.as_deref()) {
+                (Some(s), _) if !s.is_empty() => {
+                    let training_scenario = parse_scenario_string(s)?;
+                    Ok(GameSession::new_solo(seed, hero, &training_scenario))
+                }
+                (_, Some(id)) if !id.is_empty() => GameSession::new_solo_scenario(seed, hero, id),
+                _ => Ok(GameSession::new_solo(seed, hero, &TrainingScenario::FullGame)),
+            }
         }
         LaunchMode::Hotseat => {
             let scenario_id =
@@ -618,6 +648,75 @@ mod tests {
             }
             _ => panic!("expected new_game"),
         }
+    }
+
+    #[test]
+    fn solo_creates_solo_conquest_session() {
+        let session = create_session_from_new_game(
+            Some(Hero::Arythea),
+            Some(42),
+            None,
+            Some(LaunchMode::Solo),
+            Some(mk_data::scenarios::SCENARIO_SOLO_CONQUEST.to_string()),
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(session.state.players.len(), 1);
+        assert_eq!(
+            session.state.scenario_id.as_str(),
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST
+        );
+        assert_eq!(session.state.scenario_config.total_rounds, 6);
+        assert!(session.state.dummy_player.is_some());
+        // Starting tile + 2 initial countryside tiles placed.
+        assert_eq!(session.state.map.tiles.len(), 3);
+    }
+
+    #[test]
+    fn solo_without_scenario_id_defaults_to_first_reconnaissance() {
+        let session = create_session_from_new_game(
+            Some(Hero::Arythea),
+            Some(42),
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(
+            session.state.scenario_id.as_str(),
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE
+        );
+    }
+
+    #[test]
+    fn solo_rejects_multiplayer_scenario() {
+        let result = create_session_from_new_game(
+            Some(Hero::Arythea),
+            Some(42),
+            None,
+            Some(LaunchMode::Solo),
+            Some("full_conquest_2p".to_string()),
+            None,
+        );
+
+        assert!(result.unwrap_err().contains("requires 2-2 players"));
+    }
+
+    #[test]
+    fn solo_rejects_unknown_scenario() {
+        let result = create_session_from_new_game(
+            Some(Hero::Arythea),
+            Some(42),
+            None,
+            Some(LaunchMode::Solo),
+            Some("unknown".to_string()),
+            None,
+        );
+
+        assert!(result.unwrap_err().contains("Unknown scenarioId"));
     }
 
     #[test]

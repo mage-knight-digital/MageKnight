@@ -34,6 +34,7 @@ export const SCENARIO_FIRST_RECONNAISSANCE = "first_reconnaissance" as const;
 export const SCENARIO_FIRST_RECONNAISSANCE_2P = "first_reconnaissance_2p" as const;
 export const SCENARIO_FIRST_RECONNAISSANCE_3P = "first_reconnaissance_3p" as const;
 export const SCENARIO_FIRST_RECONNAISSANCE_4P = "first_reconnaissance_4p" as const;
+export const SCENARIO_SOLO_CONQUEST = "solo_conquest" as const;
 export const SCENARIO_FULL_CONQUEST = "full_conquest" as const;
 export const SCENARIO_FULL_CONQUEST_2P = "full_conquest_2p" as const;
 export const SCENARIO_FULL_CONQUEST_3P = "full_conquest_3p" as const;
@@ -48,6 +49,7 @@ export type ScenarioId =
   | typeof SCENARIO_FIRST_RECONNAISSANCE_2P
   | typeof SCENARIO_FIRST_RECONNAISSANCE_3P
   | typeof SCENARIO_FIRST_RECONNAISSANCE_4P
+  | typeof SCENARIO_SOLO_CONQUEST
   | typeof SCENARIO_FULL_CONQUEST
   | typeof SCENARIO_FULL_CONQUEST_2P
   | typeof SCENARIO_FULL_CONQUEST_3P
@@ -63,6 +65,7 @@ export const SCENARIO_DISPLAY_NAMES: Record<ScenarioId, string> = {
   [SCENARIO_FIRST_RECONNAISSANCE_2P]: "First Reconnaissance",
   [SCENARIO_FIRST_RECONNAISSANCE_3P]: "First Reconnaissance",
   [SCENARIO_FIRST_RECONNAISSANCE_4P]: "First Reconnaissance",
+  [SCENARIO_SOLO_CONQUEST]: "Solo Conquest",
   [SCENARIO_FULL_CONQUEST]: "Full Conquest",
   [SCENARIO_FULL_CONQUEST_2P]: "Full Conquest",
   [SCENARIO_FULL_CONQUEST_3P]: "Full Conquest",

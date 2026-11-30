@@ -176,6 +176,13 @@ pub fn is_motivation_skill(id: &str) -> bool {
     get_skill(id).is_some_and(|s| s.is_motivation)
 }
 
+/// Check if a skill ID is an interactive skill (placed in the center of the table).
+///
+/// Solo scenarios remove these from the player's Skill deck.
+pub fn is_interactive_skill(id: &str) -> bool {
+    get_skill(id).is_some_and(|s| s.usage_type == SkillUsageType::Interactive)
+}
+
 /// Get passive modifiers for a skill (always-on while skill is owned).
 /// Returns empty vec for skills without passive effects.
 /// These are pushed as Permanent modifiers when the skill is acquired.
@@ -1347,6 +1354,26 @@ fn stub(id: &'static str, usage_type: SkillUsageType, phase_restriction: SkillPh
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interactive_skill_counts_per_hero() {
+        // Every hero except Wolfhawk (a loner with no interactive skill) has 1 interactive skill.
+        for (hero, expected) in [
+            (Hero::Arythea, 1),
+            (Hero::Tovak, 1),
+            (Hero::Goldyx, 1),
+            (Hero::Norowas, 1),
+            (Hero::Wolfhawk, 0),
+            (Hero::Krang, 1),
+            (Hero::Braevalar, 1),
+        ] {
+            let count = get_hero_skill_ids(hero)
+                .iter()
+                .filter(|id| is_interactive_skill(id))
+                .count();
+            assert_eq!(count, expected, "{hero:?} interactive skill count mismatch");
+        }
+    }
 
     #[test]
     fn arythea_has_10_skills() {

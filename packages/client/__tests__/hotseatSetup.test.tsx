@@ -2,10 +2,12 @@ import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   GAME_LAUNCH_MODE_HOTSEAT,
+  GAME_LAUNCH_MODE_SOLO,
   GAME_SEAT_CONTROLLER_LOCAL,
   SCENARIO_BLITZ_CONQUEST_3P,
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_CONQUEST_4P,
+  SCENARIO_SOLO_CONQUEST,
 } from "@mage-knight/shared";
 import {
   createGameConfigForSetup,
@@ -48,6 +50,16 @@ describe("hotseat setup", () => {
     expect(getSetupScenarioLaunchConfig("blitz_conquest", 3)?.scenarioId).toBe(
       SCENARIO_BLITZ_CONQUEST_3P
     );
+  });
+
+  it("maps solo conquest to a one-player solo launch", () => {
+    const launchConfig = getSetupScenarioLaunchConfig("solo_conquest", 1);
+    expect(launchConfig?.scenarioId).toBe(SCENARIO_SOLO_CONQUEST);
+
+    const config = createGameConfigForSetup(1, ["goldyx"], launchConfig!);
+    expect(config?.launchMode).toBe(GAME_LAUNCH_MODE_SOLO);
+    expect(config?.scenarioId).toBe(SCENARIO_SOLO_CONQUEST);
+    expect(config?.serverScenario).toBeUndefined();
   });
 
   it("renders the hotseat pass screen for the next active player", () => {

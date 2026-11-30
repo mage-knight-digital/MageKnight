@@ -372,9 +372,58 @@ fn detect_assault(state: &GameState, player_idx: usize, target: HexCoord) -> Opt
     Some(AssaultInfo {
         needs_city_draw: site.site_type == SiteType::City,
         city_color: site.city_color,
-        city_level: state.scenario_config.default_city_level,
+        city_level: city_level_at(state, target),
         is_other_player_keep: false,
     })
+}
+
+/// Garrison level of the city at `coord`.
+///
+/// Uses the level fixed when the city was revealed (scenario `city_levels`, by
+/// reveal order), falling back to the scenario's `default_city_level` (including
+/// for legacy deserialized `CityState` entries where `level == 0`).
+pub fn city_level_at(state: &GameState, coord: HexCoord) -> u32 {
+    state
+        .cities
+        .get(&coord.key())
+        .map(|city| city.level)
+        .filter(|&level| level > 0)
+        .unwrap_or(state.scenario_config.default_city_level)
+}
+
+/// Record cities on a newly revealed tile, fixing each city's garrison level by
+/// reveal order (`scenario_config.city_levels[n]`, else `default_city_level`).
+fn register_revealed_cities(
+    state: &mut GameState,
+    tile_id: TileId,
+    center: HexCoord,
+    tile_hexes: &[mk_data::tiles::TileHex],
+) {
+    let Some(color) = mk_data::tiles::city_color_for_tile(tile_id) else {
+        return;
+    };
+    for tile_hex in tile_hexes {
+        if tile_hex.site_type != Some(SiteType::City) {
+            continue;
+        }
+        let coord = HexCoord::new(center.q + tile_hex.local.q, center.r + tile_hex.local.r);
+        let reveal_index = state.cities.len();
+        let level = state
+            .scenario_config
+            .city_levels
+            .get(reveal_index)
+            .copied()
+            .unwrap_or(state.scenario_config.default_city_level);
+        state.cities.insert(
+            coord.key(),
+            CityState {
+                color,
+                leader_enemy_id: None,
+                garrison: Vec::new(),
+                level,
+            },
+        );
+    }
 }
 
 /// Draw city garrison defenders onto the target hex.
@@ -1036,6 +1085,7 @@ pub fn execute_explore(
 
     // Place hexes on the map
     place_tile_on_map(&mut state.map, tile_id, new_center, tile_hexes);
+    register_revealed_cities(state, tile_id, new_center, tile_hexes);
 
     // Track tile placement
     state.map.tiles.push(TilePlacement {
@@ -1999,6 +2049,101 @@ mod tests {
         // Both should be required for conquest
         assert!(combat.enemies[0].is_required_for_conquest);
         assert!(combat.enemies[1].is_required_for_conquest);
+    }
+
+    #[test]
+    fn city_garrison_uses_level_fixed_at_reveal() {
+        let mut state = setup_game_with_move_points(10);
+        state.scenario_config.cities_can_be_entered = true;
+        state.scenario_config.default_city_level = 1;
+
+        let hex = state.map.hexes.get_mut("1,0").unwrap();
+        hex.site = Some(Site {
+            site_type: SiteType::City,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            city_color: Some(BasicManaColor::Blue),
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+        // City revealed as the second city in Solo Conquest → level 8.
+        state.cities.insert(
+            HexCoord::new(1, 0).key(),
+            CityState {
+                color: BasicManaColor::Blue,
+                leader_enemy_id: None,
+                garrison: Vec::new(),
+                level: 8,
+            },
+        );
+
+        let result = execute_move(&mut state, 0, HexCoord::new(1, 0)).unwrap();
+        assert!(result.assault);
+
+        let expected = get_city_garrison(BasicManaColor::Blue, 8).len();
+        assert!(expected > get_city_garrison(BasicManaColor::Blue, 1).len());
+        assert_eq!(state.combat.as_ref().unwrap().enemies.len(), expected);
+    }
+
+    #[test]
+    fn explored_cities_get_levels_in_reveal_order() {
+        let mut state = setup_game_with_move_points(10);
+        state.scenario_config.city_levels = vec![5, 8];
+        state.scenario_config.default_city_level = 3;
+        state.map.tile_deck.core = vec![TileId::Core5GreenCity, TileId::Core6BlueCity];
+
+        move_to_east_edge(&mut state);
+        test_explore(&mut state, 0, HexDirection::E).unwrap();
+        // Move onto the new tile's far edge and explore again.
+        let first_center = state.map.tiles.last().unwrap().center_coord;
+        state.players[0].position = Some(HexCoord::new(first_center.q + 1, first_center.r - 1));
+        test_explore(&mut state, 0, HexDirection::E).unwrap();
+
+        let city_level_by_color = |state: &GameState, color: BasicManaColor| {
+            let (key, city) = state
+                .cities
+                .iter()
+                .find(|(_, c)| c.color == color)
+                .expect("city registered on reveal");
+            let hex = state.map.hexes.get(key).unwrap();
+            assert_eq!(hex.site.as_ref().map(|s| s.site_type), Some(SiteType::City));
+            assert_eq!(city_level_at(state, hex.coord), city.level);
+            city.level
+        };
+        assert_eq!(state.cities.len(), 2);
+        assert_eq!(city_level_by_color(&state, BasicManaColor::Green), 5, "first city");
+        assert_eq!(city_level_by_color(&state, BasicManaColor::Blue), 8, "second city");
+    }
+
+    #[test]
+    fn cities_beyond_configured_levels_use_default() {
+        let mut state = setup_game_with_move_points(10);
+        state.scenario_config.city_levels = vec![5];
+        state.scenario_config.default_city_level = 3;
+        let green = get_tile_hexes(TileId::Core5GreenCity).unwrap();
+        let blue = get_tile_hexes(TileId::Core6BlueCity).unwrap();
+        register_revealed_cities(&mut state, TileId::Core5GreenCity, HexCoord::new(20, 0), green);
+        register_revealed_cities(&mut state, TileId::Core6BlueCity, HexCoord::new(40, 0), blue);
+
+        let mut levels: Vec<(BasicManaColor, u32)> =
+            state.cities.values().map(|c| (c.color, c.level)).collect();
+        levels.sort_by_key(|(_, level)| *level);
+        assert_eq!(levels, vec![(BasicManaColor::Blue, 3), (BasicManaColor::Green, 5)]);
+        // Unregistered hexes fall back to the default level.
+        assert_eq!(city_level_at(&state, HexCoord::new(-50, -50)), 3);
+        // Legacy deserialized CityState with level == 0 also falls back to default.
+        let legacy_coord = HexCoord::new(-40, -40);
+        state.cities.insert(
+            legacy_coord.key(),
+            CityState {
+                color: BasicManaColor::Red,
+                leader_enemy_id: None,
+                garrison: Vec::new(),
+                level: 0,
+            },
+        );
+        assert_eq!(city_level_at(&state, legacy_coord), 3);
     }
 
     #[test]
