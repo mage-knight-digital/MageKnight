@@ -178,11 +178,11 @@ pub fn adventure_site_enemies(site_type: SiteType) -> Option<AdventureSiteEnemie
 // Healing costs
 // =============================================================================
 
-/// Influence cost per wound healed at an inhabited site.
-/// Returns `None` for sites that don't offer healing.
+/// Influence cost per healing point at an inhabited site.
+/// Returns `None` for sites that don't offer healing (only Village and Monastery do).
 pub fn healing_cost(site_type: SiteType) -> Option<u32> {
     match site_type {
-        SiteType::Village | SiteType::RefugeeCamp => Some(3),
+        SiteType::Village => Some(3),
         SiteType::Monastery => Some(2),
         _ => None,
     }
@@ -258,8 +258,8 @@ mod tests {
     #[test]
     fn healing_costs() {
         assert_eq!(healing_cost(SiteType::Village), Some(3));
-        assert_eq!(healing_cost(SiteType::RefugeeCamp), Some(3));
         assert_eq!(healing_cost(SiteType::Monastery), Some(2));
+        assert_eq!(healing_cost(SiteType::RefugeeCamp), None);
         assert_eq!(healing_cost(SiteType::Dungeon), None);
         assert_eq!(healing_cost(SiteType::Keep), None);
     }

@@ -11,10 +11,20 @@ import {
   useGameIntro,
   UI_REVEAL_TIMING,
 } from "../../contexts/GameIntroContext";
-import { extractTurnOptions, hasAction, type TurnOptions } from "../../rust/legalActionUtils";
+import {
+  extractSiteActions,
+  extractTurnOptions,
+  hasAction,
+  type TurnOptions,
+} from "../../rust/legalActionUtils";
 import "./TurnActions.css";
 
-export function TurnActions() {
+export interface TurnActionsProps {
+  /** Callback to open the healing allocation overlay */
+  onOpenHealing?: () => void;
+}
+
+export function TurnActions({ onOpenHealing }: TurnActionsProps = {}) {
   const { state, sendAction, legalActions } = useGame();
   const player = useMyPlayer();
   const { isIntroComplete } = useGameIntro();
@@ -28,6 +38,14 @@ export function TurnActions() {
     () => extractTurnOptions(legalActions),
     [legalActions]
   );
+  const siteActions = useMemo(
+    () => extractSiteActions(legalActions),
+    [legalActions]
+  );
+  const canOpenHealing =
+    Boolean(onOpenHealing) &&
+    isMyTurn &&
+    (siteActions.canHealAtSite || siteActions.spendHealingUnitActions.length > 0);
 
   // End turn seal should only appear after a tactic is selected
   // - "hidden": No tactic selected yet, or intro is running
@@ -191,6 +209,21 @@ export function TurnActions() {
               title="Shuffle hand cards into deck, draw same amount"
             >
               Meditation
+            </button>
+          )}
+
+          {/* Healing button (site healing or accumulated healing points for units) */}
+          {canOpenHealing && (
+            <button
+              className="turn-actions__btn turn-actions__btn--heal"
+              onClick={onOpenHealing}
+              type="button"
+              title="Allocate healing points to hero wounds or wounded units"
+              data-testid="open-healing-btn"
+            >
+              {siteActions.canHealAtSite
+                ? "Heal..."
+                : `Heal Unit (${player.healingPoints} HP)`}
             </button>
           )}
 

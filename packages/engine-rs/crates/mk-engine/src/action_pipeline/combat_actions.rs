@@ -1523,15 +1523,28 @@ pub(super) fn apply_assign_damage_to_unit(
 
     // Apply result to unit (with Banner of Fortitude intercept)
     if damage_result.unit_destroyed {
-        // Check fortitude before destruction — if wound would be negated, unit survives as wounded
-        // Fortitude only prevents the wound step, not destruction from double-wound
-        state.players[player_idx].units.remove(unit_idx);
+        // Banner of Fortitude: "when the Unit is about to get wounded, flip this card
+        // to ignore the wound and any additional effects from it" (including Paralyze).
+        // Fortitude does NOT prevent destruction of an already-wounded unit.
+        let negated = is_paralyze
+            && !state.players[player_idx].units[unit_idx].wounded
+            && sites::try_negate_wound_with_fortitude(state, player_idx, unit_instance_id);
+        if !negated {
+            state.players[player_idx].units.remove(unit_idx);
+        } else if damage_result.resistance_used {
+            state.players[player_idx].units[unit_idx].used_resistance_this_combat = true;
+        }
     } else {
         if damage_result.unit_wounded {
-            // Banner of Fortitude: negate the wound if available
+            // Banner of Fortitude: negate the wound (and Poison if applicable)
             let negated = sites::try_negate_wound_with_fortitude(state, player_idx, unit_instance_id);
             if !negated {
-                state.players[player_idx].units[unit_idx].wounded = true;
+                let target_unit = &mut state.players[player_idx].units[unit_idx];
+                if damage_result.unit_poisoned {
+                    target_unit.apply_poison_wound();
+                } else {
+                    target_unit.wounded = true;
+                }
             }
         }
         if damage_result.resistance_used {

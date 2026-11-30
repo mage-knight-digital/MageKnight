@@ -583,6 +583,10 @@ export interface SitePanelProps {
   timeOfDay?: TimeOfDay;
   /** Callback to navigate to unit offer panel */
   onNavigateToUnitOffer?: () => void;
+  /** Whether the player can currently heal at this site */
+  canHealNow?: boolean;
+  /** Callback to open the healing allocation overlay */
+  onOpenHealing?: () => void;
 }
 
 // Helper to format site name from type when siteOptions not available
@@ -643,6 +647,8 @@ export function SitePanel({
   isArrivalMode = false,
   timeOfDay,
   onNavigateToUnitOffer,
+  canHealNow = false,
+  onOpenHealing,
 }: SitePanelProps) {
   // Track animation state
   const [isAnimating, setIsAnimating] = useState(false);
@@ -842,6 +848,33 @@ export function SitePanel({
                         </div>
                       );
                     }
+                    const isHealService = service.toLowerCase().startsWith("heal");
+                    if (isHealService) {
+                      const clickable = canHealNow && Boolean(onOpenHealing);
+                      return (
+                        <div
+                          key={i}
+                          className={`site-panel__service ${clickable ? "site-panel__service--clickable" : ""}`}
+                          onClick={
+                            clickable
+                              ? () => {
+                                  onClose();
+                                  onOpenHealing?.();
+                                }
+                              : undefined
+                          }
+                        >
+                          <GameIcon type="heal" size={20} className="site-panel__service-icon" />
+                          <div className="site-panel__service-text">
+                            <strong>Healing</strong>
+                            <span>{service}</span>
+                            {clickable && (
+                              <span className="site-panel__view-offer-link">Allocate Healing</span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    }
                     return <p key={i} className="site-panel__description">{service}</p>;
                   })}
                 </div>
@@ -940,13 +973,26 @@ export function SitePanel({
                 </h3>
                 <div className="site-panel__section-content">
                   {siteOptions.interactOptions.canHeal && (
-                    <div className="site-panel__service">
+                    <div
+                      className={`site-panel__service ${canHealNow && onOpenHealing ? "site-panel__service--clickable" : ""}`}
+                      onClick={
+                        canHealNow && onOpenHealing
+                          ? () => {
+                              onClose();
+                              onOpenHealing();
+                            }
+                          : undefined
+                      }
+                    >
                       <GameIcon type="heal" size={20} className="site-panel__service-icon" />
                       <div className="site-panel__service-text">
                         <strong>Healing</strong>
                         <span>
                           {siteOptions.interactOptions.healCost} Influence = 1 HP
                         </span>
+                        {canHealNow && onOpenHealing && (
+                          <span className="site-panel__view-offer-link">Allocate Healing</span>
+                        )}
                       </div>
                     </div>
                   )}

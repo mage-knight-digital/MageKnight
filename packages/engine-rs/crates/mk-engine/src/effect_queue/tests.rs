@@ -1625,6 +1625,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                 UnitState::Ready
             },
             wounded: false,
+            poisoned: false,
             used_resistance_this_combat: false,
             used_ability_indices: Vec::new(),
             mana_token: None,

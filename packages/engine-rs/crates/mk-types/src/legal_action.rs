@@ -114,6 +114,16 @@ pub enum LegalAction {
     InteractSite {
         healing: u32,
     },
+    /// Heal 1 wound on a unit at a healing site (Village: 3 Inf/HP, Monastery: 2 Inf/HP).
+    /// Combines any accumulated healing_points with site-purchased healing points.
+    HealUnitAtSite {
+        unit_instance_id: UnitInstanceId,
+    },
+    /// Spend accumulated healing_points (equal to unit level) to heal 1 wound on a unit.
+    /// Usable anytime outside combat, including while Resting.
+    SpendHealingOnUnit {
+        unit_instance_id: UnitInstanceId,
+    },
     PlunderSite,
     DeclinePlunder,
     ResolveGladeWound {

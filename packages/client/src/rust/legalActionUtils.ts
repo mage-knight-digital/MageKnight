@@ -6,7 +6,22 @@
  * choices and then send the selected action back unchanged.
  */
 
-import { type LegalAction, actionType, actionData } from "./types";
+import {
+  CARD_WOUND,
+  RECRUIT_SITE_MONASTERY,
+  RECRUIT_SITE_VILLAGE,
+  UNITS,
+  type ClientPlayer,
+  type UnitId,
+  type UnitState,
+} from "@mage-knight/shared";
+import {
+  type LegalAction,
+  type RustClientPlayerFields,
+  type RustClientUnitFields,
+  actionType,
+  actionData,
+} from "./types";
 
 // =============================================================================
 // Card actions — grouped by card_id
@@ -489,6 +504,10 @@ export interface SiteActionInfo {
   canEnter: boolean;
   enterAction?: LegalAction;
   healOptions: { healing: number; action: LegalAction }[];
+  healUnitSiteActions: { unitInstanceId: string; action: LegalAction }[];
+  spendHealingUnitActions: { unitInstanceId: string; action: LegalAction }[];
+  /** True if any healing action (hero wounds or wounded units) is available at the site. */
+  canHealAtSite: boolean;
   buySpellActions: { cardId: string; offerIndex: number; manaColor: string; action: LegalAction }[];
   learnAAActions: { cardId: string; offerIndex: number; action: LegalAction }[];
   buyCityAAActions: { cardId: string; offerIndex: number; action: LegalAction }[];
@@ -512,6 +531,9 @@ export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
     canBeginInteraction: false,
     canEnter: false,
     healOptions: [],
+    healUnitSiteActions: [],
+    spendHealingUnitActions: [],
+    canHealAtSite: false,
     buySpellActions: [],
     learnAAActions: [],
     buyCityAAActions: [],
@@ -539,6 +561,18 @@ export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
         break;
       case "InteractSite":
         info.healOptions.push({ healing: data!["healing"] as number, action });
+        break;
+      case "HealUnitAtSite":
+        info.healUnitSiteActions.push({
+          unitInstanceId: data!["unit_instance_id"] as string,
+          action,
+        });
+        break;
+      case "SpendHealingOnUnit":
+        info.spendHealingUnitActions.push({
+          unitInstanceId: data!["unit_instance_id"] as string,
+          action,
+        });
         break;
       case "BuySpell":
         info.buySpellActions.push({
@@ -593,8 +627,9 @@ export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
     }
   }
 
+  info.canHealAtSite = info.healOptions.length > 0 || info.healUnitSiteActions.length > 0;
   info.hasSiteActions = info.canBeginInteraction || info.canEnter
-    || info.healOptions.length > 0 || info.buySpellActions.length > 0
+    || info.canHealAtSite || info.buySpellActions.length > 0
     || info.learnAAActions.length > 0 || info.buyCityAAActions.length > 0
     || info.canBurnMonastery || info.canPlunder || info.canBuyArtifact
     || info.canAddElite || info.canBuyCityAAFromDeck || info.recruitActions.length > 0;
@@ -731,6 +766,327 @@ export function extractRewardSelectionActions(actions: LegalAction[]): RewardSel
   }
 
   return result;
+}
+
+// =============================================================================
+// Site & pool healing allocation helpers
+// =============================================================================
+
+export const SITE_HEAL_COST_VILLAGE = 3;
+export const SITE_HEAL_COST_MONASTERY = 2;
+
+const ACTION_INTERACT_SITE = "InteractSite";
+const ACTION_HEAL_UNIT_AT_SITE = "HealUnitAtSite";
+const ACTION_SPEND_HEALING_ON_UNIT = "SpendHealingOnUnit";
+
+/** Reputation track influence modifier matching mk-engine's table. */
+export function reputationInfluenceBonus(reputation: number): number {
+  const clamped = Math.max(-7, Math.min(7, reputation));
+  switch (clamped) {
+    case -7:
+    case -6:
+      return -5;
+    case -5:
+      return -3;
+    case -4:
+      return -2;
+    case -3:
+    case -2:
+      return -1;
+    case -1:
+    case 0:
+    case 1:
+      return 0;
+    case 2:
+    case 3:
+      return 1;
+    case 4:
+    case 5:
+      return 2;
+    case 6:
+      return 3;
+    case 7:
+      return 5;
+    default:
+      return 0;
+  }
+}
+
+/** Official Mage Knight healing cost per healing point by site type (Village=3, Monastery=2). */
+export function getSiteHealingCost(siteType: string | null | undefined): number | null {
+  if (siteType === RECRUIT_SITE_VILLAGE) return SITE_HEAL_COST_VILLAGE;
+  if (siteType === RECRUIT_SITE_MONASTERY) return SITE_HEAL_COST_MONASTERY;
+  return null;
+}
+
+export interface WoundedUnitHealingInfo {
+  readonly instanceId: string;
+  readonly unitId: UnitId;
+  readonly name: string;
+  readonly level: number;
+  readonly woundCount: number;
+  readonly isPoisoned: boolean;
+  readonly state: UnitState;
+}
+
+export interface HealingBudgetSummary {
+  readonly mode: "site" | "pool";
+  readonly siteName: string | null;
+  readonly healCost: number | null;
+  readonly effectiveInfluence: number;
+  readonly reputationBonusPending: number;
+  readonly buyableHealingPoints: number;
+  readonly poolHealingPoints: number;
+  readonly totalAvailablePoints: number;
+  readonly heroWoundsInHand: number;
+  readonly canHealHero: boolean;
+  readonly woundedUnits: readonly WoundedUnitHealingInfo[];
+}
+
+export interface HealingAllocationDraft {
+  readonly heroWounds: number;
+  readonly unitHeals: Readonly<Record<string, number>>;
+}
+
+export interface HealingAllocationEvaluation {
+  readonly heroPoints: number;
+  readonly unitPoints: number;
+  readonly allocatedPoints: number;
+  readonly remainingPoints: number;
+  readonly poolPointsUsed: number;
+  readonly boughtPoints: number;
+  readonly influenceCost: number;
+  readonly isValid: boolean;
+  readonly canConfirm: boolean;
+}
+
+function formatUnitDisplayName(unitId: string): string {
+  return UNITS[unitId as UnitId]?.name
+    ?? unitId
+      .split("_")
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(" ");
+}
+
+/** Compute healing budget and targets for the Healing Allocation UI. */
+export function computeHealingBudget(
+  player: ClientPlayer & RustClientPlayerFields,
+  siteType: string | null | undefined,
+  legalActions: readonly LegalAction[],
+): HealingBudgetSummary {
+  const siteInfo = extractSiteActions([...legalActions]);
+  const healCost = getSiteHealingCost(siteType);
+  const isSiteMode =
+    healCost !== null &&
+    !player.isResting &&
+    player.reputation !== -7 &&
+    (Boolean(player.isInteracting) || siteInfo.canHealAtSite);
+
+  const repPending =
+    isSiteMode && !player.reputationBonusAppliedThisTurn
+      ? reputationInfluenceBonus(player.reputation)
+      : 0;
+  const effectiveInfluence = isSiteMode
+    ? Math.max(0, player.influencePoints + repPending)
+    : 0;
+  const buyableHealingPoints =
+    isSiteMode && healCost !== null ? Math.floor(effectiveInfluence / healCost) : 0;
+  const poolHealingPoints = Math.max(0, player.healingPoints ?? 0);
+  const totalAvailablePoints = buyableHealingPoints + poolHealingPoints;
+
+  const heroWoundsInHand = Array.isArray(player.hand)
+    ? player.hand.filter((card) => card === CARD_WOUND).length
+    : 0;
+
+  const woundedUnits: WoundedUnitHealingInfo[] = [];
+  for (const rawUnit of player.units) {
+    const unit = rawUnit as typeof rawUnit & RustClientUnitFields;
+    const woundCount = unit.woundCount ?? (unit.wounded ? 1 : 0);
+    if (!unit.wounded || woundCount <= 0) continue;
+    const level = unit.level ?? UNITS[unit.unitId]?.level ?? 1;
+    woundedUnits.push({
+      instanceId: unit.instanceId,
+      unitId: unit.unitId,
+      name: formatUnitDisplayName(unit.unitId),
+      level,
+      woundCount,
+      isPoisoned: woundCount >= 2,
+      state: unit.state,
+    });
+  }
+
+  const siteName =
+    siteType === RECRUIT_SITE_VILLAGE
+      ? "Village"
+      : siteType === RECRUIT_SITE_MONASTERY
+        ? "Monastery"
+        : null;
+
+  return {
+    mode: isSiteMode ? "site" : "pool",
+    siteName: isSiteMode ? siteName : null,
+    healCost: isSiteMode ? healCost : null,
+    effectiveInfluence,
+    reputationBonusPending: repPending,
+    buyableHealingPoints,
+    poolHealingPoints,
+    totalAvailablePoints,
+    heroWoundsInHand,
+    canHealHero: isSiteMode && heroWoundsInHand > 0 && buyableHealingPoints > 0,
+    woundedUnits,
+  };
+}
+
+/** Validate a draft allocation against available healing points and influence. */
+export function evaluateHealingAllocation(
+  budget: HealingBudgetSummary,
+  draft: HealingAllocationDraft,
+): HealingAllocationEvaluation {
+  let valid = true;
+
+  const heroWounds = draft.heroWounds;
+  if (
+    !Number.isInteger(heroWounds) ||
+    heroWounds < 0 ||
+    heroWounds > budget.heroWoundsInHand ||
+    (heroWounds > 0 && !budget.canHealHero)
+  ) {
+    valid = false;
+  }
+
+  const unitsById = new Map(budget.woundedUnits.map((u) => [u.instanceId, u]));
+  let unitPoints = 0;
+  for (const [instanceId, count] of Object.entries(draft.unitHeals)) {
+    if (count === 0) continue;
+    const unit = unitsById.get(instanceId);
+    if (!unit || !Number.isInteger(count) || count < 0 || count > unit.woundCount) {
+      valid = false;
+      continue;
+    }
+    unitPoints += count * unit.level;
+  }
+
+  const heroPoints = Math.max(0, heroWounds);
+  const allocatedPoints = heroPoints + unitPoints;
+
+  // Pool healing points cover unit wounds first (SpendHealingOnUnit / HealUnitAtSite),
+  // while InteractSite purchases hero wound heals with Influence.
+  const poolPointsUsed = Math.min(budget.poolHealingPoints, unitPoints);
+  const boughtForUnits = unitPoints - poolPointsUsed;
+  const boughtPoints = boughtForUnits + heroPoints;
+  const influenceCost = budget.healCost !== null ? boughtPoints * budget.healCost : 0;
+
+  if (budget.mode === "pool" && boughtPoints > 0) {
+    valid = false;
+  }
+  if (boughtPoints > budget.buyableHealingPoints) {
+    valid = false;
+  }
+  if (allocatedPoints > budget.totalAvailablePoints) {
+    valid = false;
+  }
+
+  const remainingPoints = Math.max(0, budget.totalAvailablePoints - allocatedPoints);
+
+  return {
+    heroPoints,
+    unitPoints,
+    allocatedPoints,
+    remainingPoints,
+    poolPointsUsed,
+    boughtPoints,
+    influenceCost,
+    isValid: valid,
+    canConfirm: valid && allocatedPoints > 0,
+  };
+}
+
+export interface NextHealingStep {
+  readonly action: LegalAction;
+  readonly remainingDraft: HealingAllocationDraft;
+}
+
+/**
+ * Pick the next executable LegalAction to fulfill a confirmed HealingAllocationDraft.
+ *
+ * Executes unit heals first so pool healing points combine with site influence cleanly
+ * before hero wounds are purchased via InteractSite.
+ */
+export function pickNextHealingAction(
+  draft: HealingAllocationDraft,
+  legalActions: readonly LegalAction[],
+): NextHealingStep | null {
+  // 1. Unit heals first (prefer SpendHealingOnUnit if pool covers level, else HealUnitAtSite)
+  for (const [instanceId, count] of Object.entries(draft.unitHeals)) {
+    if (count <= 0) continue;
+
+    const poolAction = legalActions.find(
+      (a) =>
+        actionType(a) === ACTION_SPEND_HEALING_ON_UNIT &&
+        actionData(a)?.["unit_instance_id"] === instanceId,
+    );
+    const siteAction = legalActions.find(
+      (a) =>
+        actionType(a) === ACTION_HEAL_UNIT_AT_SITE &&
+        actionData(a)?.["unit_instance_id"] === instanceId,
+    );
+    const chosen = poolAction ?? siteAction;
+    if (!chosen) continue;
+
+    const nextUnitHeals: Record<string, number> = { ...draft.unitHeals };
+    if (count - 1 <= 0) {
+      delete nextUnitHeals[instanceId];
+    } else {
+      nextUnitHeals[instanceId] = count - 1;
+    }
+
+    return {
+      action: chosen,
+      remainingDraft: {
+        heroWounds: draft.heroWounds,
+        unitHeals: nextUnitHeals,
+      },
+    };
+  }
+
+  // 2. Hero wounds via InteractSite
+  if (draft.heroWounds > 0) {
+    const exact = legalActions.find(
+      (a) =>
+        actionType(a) === ACTION_INTERACT_SITE &&
+        actionData(a)?.["healing"] === draft.heroWounds,
+    );
+    if (exact) {
+      return {
+        action: exact,
+        remainingDraft: {
+          heroWounds: 0,
+          unitHeals: { ...draft.unitHeals },
+        },
+      };
+    }
+
+    // Fallback: largest InteractSite <= draft.heroWounds
+    let best: { healing: number; action: LegalAction } | null = null;
+    for (const a of legalActions) {
+      if (actionType(a) !== ACTION_INTERACT_SITE) continue;
+      const healing = actionData(a)?.["healing"] as number | undefined;
+      if (healing != null && healing <= draft.heroWounds && (!best || healing > best.healing)) {
+        best = { healing, action: a };
+      }
+    }
+    if (best) {
+      return {
+        action: best.action,
+        remainingDraft: {
+          heroWounds: draft.heroWounds - best.healing,
+          unitHeals: { ...draft.unitHeals },
+        },
+      };
+    }
+  }
+
+  return null;
 }
 
 // =============================================================================

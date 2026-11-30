@@ -228,7 +228,7 @@ pub(super) fn apply_gain_healing(state: &mut GameState, player_idx: usize, amoun
 }
 
 /// Consume GoldenGrailFameTracking modifier, awarding fame and decrementing the tracker.
-pub(super) fn consume_golden_grail_fame(
+pub(crate) fn consume_golden_grail_fame(
     modifiers: &mut Vec<ActiveModifier>,
     healed: u32,
 ) -> u32 {
@@ -256,7 +256,7 @@ pub(super) fn consume_golden_grail_fame(
 }
 
 /// Check if GoldenGrailDrawOnHeal modifier is active.
-pub(super) fn has_golden_grail_draw_on_heal(modifiers: &[ActiveModifier]) -> bool {
+pub(crate) fn has_golden_grail_draw_on_heal(modifiers: &[ActiveModifier]) -> bool {
     modifiers.iter().any(|m| {
         matches!(&m.effect, ModifierEffect::GoldenGrailDrawOnHeal)
     })
@@ -421,7 +421,13 @@ pub(super) fn apply_heal_unit(state: &mut GameState, player_idx: usize, max_leve
     resolve_eligible_noop_choice(
         eligible,
         |unit_idx| {
-            state.players[player_idx].units[unit_idx].wounded = false;
+            let player = &mut state.players[player_idx];
+            if player.units[unit_idx].heal_one_wound() {
+                let iid = player.units[unit_idx].instance_id.clone();
+                if !player.units_healed_this_turn.contains(&iid) {
+                    player.units_healed_this_turn.push(iid);
+                }
+            }
             ResolveResult::Applied
         },
         |eligible_unit_indices| ChoiceResolution::HealUnitTarget {

@@ -244,12 +244,12 @@ pub(super) fn choose_conversion(
             }
         }
         PeacefulMomentOption::HealUnit { unit_index } => {
-            // Heal wounded unit, cost = level × 2 influence
+            // Heal one wound on wounded unit, cost = level × 2 influence
             let player = &mut state.players[player_idx];
             if unit_index < player.units.len() && player.units[unit_index].wounded {
                 let cost = player.units[unit_index].level as u32 * 2;
                 new_influence = influence_remaining.saturating_sub(cost);
-                player.units[unit_index].wounded = false;
+                player.units[unit_index].heal_one_wound();
             }
         }
     }

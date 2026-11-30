@@ -678,6 +678,7 @@ fn add_units(state: &mut GameState, unit_ids: &[&str]) {
             level: definition.level,
             state: UnitState::Ready,
             wounded: false,
+            poisoned: false,
             used_resistance_this_combat: false,
             used_ability_indices: Vec::new(),
             mana_token: None,

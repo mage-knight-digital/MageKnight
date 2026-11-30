@@ -78,7 +78,9 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::BeginInteraction => "BEGIN_INTERACTION",
         LegalAction::BeginPeacefulMomentHealing => "BEGIN_PEACEFUL_MOMENT_HEALING",
         LegalAction::EnterSite => "ENTER_SITE",
-        LegalAction::InteractSite { .. } => "INTERACT",
+        LegalAction::InteractSite { .. }
+        | LegalAction::HealUnitAtSite { .. }
+        | LegalAction::SpendHealingOnUnit { .. } => "INTERACT",
         LegalAction::PlunderSite => "PLUNDER_VILLAGE",
         LegalAction::DeclinePlunder => "DECLINE_PLUNDER",
         LegalAction::ResolveGladeWound { .. } => "RESOLVE_GLADE_WOUND",
@@ -205,7 +207,9 @@ fn extract_entity_ids(
 
         LegalAction::AssignDamageToUnit {
             unit_instance_id, ..
-        } => {
+        }
+        | LegalAction::HealUnitAtSite { unit_instance_id }
+        | LegalAction::SpendHealingOnUnit { unit_instance_id } => {
             if let Some(u) = player.units.iter().find(|u| u.instance_id == *unit_instance_id) {
                 unit_id = UNIT_VOCAB.encode(u.unit_id.as_str());
             }
@@ -657,6 +661,14 @@ fn extract_action_scalars(
         }
         LegalAction::InteractSite { healing } => {
             scalars[0] = scale(*healing as f32, 10.0);
+        }
+        LegalAction::HealUnitAtSite { unit_instance_id }
+        | LegalAction::SpendHealingOnUnit { unit_instance_id } => {
+            scalars[9] = 1.0; // has_unit
+            let player = &state.players[player_idx];
+            if let Some(u) = player.units.iter().find(|u| u.instance_id == *unit_instance_id) {
+                scalars[0] = scale(u.level as f32, 10.0);
+            }
         }
         LegalAction::SpendMoveOnCumbersome { .. } => {
             scalars[7] = 1.0; // has_enemy_target

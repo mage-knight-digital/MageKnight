@@ -152,6 +152,16 @@
   transform: none;
 }
 
+.turn-actions__btn--heal {
+  border-color: rgba(72, 192, 72, 0.55);
+  color: #7ae07a;
+}
+
+.turn-actions__btn--heal:not(:disabled):hover {
+  border-color: #48c048;
+  color: #ffffff;
+}
+
 .turn-actions__btn--undo {
   font-size: 1.25rem;
   padding: 0.5rem 0.75rem;

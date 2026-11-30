@@ -653,18 +653,21 @@ pub fn calculate_hero_wounds_with_damage(
 pub struct UnitDamageResult {
     pub unit_destroyed: bool,
     pub unit_wounded: bool,
+    /// True when a Poison attack wounds the unit (gives 2 Wound cards instead of 1).
+    pub unit_poisoned: bool,
     /// Whether a resistance was consumed for this damage calculation.
     pub resistance_used: bool,
 }
 
 /// Calculate result of assigning an enemy attack to a unit.
 ///
-/// - Poison → instant destruction
 /// - Unit armor = unit level
 /// - If unit has matching resistance and hasn't used it: halve damage (ceiling)
-/// - If effective_damage <= armor → fully absorbed
-/// - If not wounded → becomes wounded
-/// - If already wounded → destroyed
+/// - If effective_damage <= armor → fully absorbed (no wound, Poison/Paralyze do not trigger)
+/// - Otherwise (unit would be wounded):
+///   - Paralyze or already wounded → destroyed
+///   - Poison → wounded with 2 Wound cards (must be healed twice)
+///   - Normal → wounded with 1 Wound card
 #[allow(clippy::too_many_arguments)] // attack + unit properties are cohesive
 pub fn calculate_unit_damage(
     attack_damage: u32,
@@ -676,14 +679,6 @@ pub fn calculate_unit_damage(
     used_resistance_this_combat: bool,
     unit_resistances: &[ResistanceElement],
 ) -> UnitDamageResult {
-    if is_poison || is_paralyze {
-        return UnitDamageResult {
-            unit_destroyed: true,
-            unit_wounded: false,
-            resistance_used: false,
-        };
-    }
-
     let armor = unit_level as u32;
 
     // Check if unit has matching resistance and can use it
@@ -697,21 +692,26 @@ pub fn calculate_unit_damage(
     };
 
     if effective_damage <= armor {
-        UnitDamageResult {
+        return UnitDamageResult {
             unit_destroyed: false,
             unit_wounded: false,
+            unit_poisoned: false,
             resistance_used: can_resist && attack_damage > 0,
-        }
-    } else if !unit_wounded {
+        };
+    }
+
+    if is_paralyze || unit_wounded {
         UnitDamageResult {
-            unit_destroyed: false,
-            unit_wounded: true,
+            unit_destroyed: true,
+            unit_wounded: false,
+            unit_poisoned: false,
             resistance_used: can_resist && attack_damage > 0,
         }
     } else {
         UnitDamageResult {
-            unit_destroyed: true,
-            unit_wounded: false,
+            unit_destroyed: false,
+            unit_wounded: true,
+            unit_poisoned: is_poison,
             resistance_used: can_resist && attack_damage > 0,
         }
     }

@@ -106,6 +106,10 @@ pub struct ClientPlayer {
     pub played_card_from_hand_this_turn: bool,
     pub is_resting: bool,
     pub knocked_out: bool,
+    #[serde(default)]
+    pub is_interacting: bool,
+    #[serde(default)]
+    pub reputation_bonus_applied_this_turn: bool,
 
     // Pending state description (for UI display)
     pub pending: Option<ClientPendingInfo>,
@@ -143,6 +147,9 @@ pub struct ClientPlayerUnit {
     pub level: u8,
     pub state: UnitState,
     pub wounded: bool,
+    /// Number of wounds currently on this unit (0 = healthy, 1 = wounded, 2 = poisoned).
+    #[serde(default)]
+    pub wound_count: u8,
 }
 
 /// Description of pending state for UI display.

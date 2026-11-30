@@ -52,6 +52,7 @@ pub(super) fn apply_recruit_unit(
         level,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: Vec::new(),
         mana_token: None,

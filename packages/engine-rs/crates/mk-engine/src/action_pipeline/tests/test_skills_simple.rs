@@ -111,6 +111,7 @@ fn inspiration_heals_wounded_unit() {
         level: 1,
         state: UnitState::Ready,
         wounded: true,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: vec![],
         mana_token: None,
@@ -718,6 +719,7 @@ fn forward_march_one_ready_unit() {
         unit_id: mk_types::ids::UnitId::from("peasants"),
         instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
         level: 1, state: UnitState::Ready, wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false, used_ability_indices: vec![], mana_token: None,
     });
     let before = state.players[0].move_points;
@@ -733,6 +735,7 @@ fn forward_march_max_three_units() {
             unit_id: mk_types::ids::UnitId::from("peasants"),
             instance_id: mk_types::ids::UnitInstanceId::from(format!("unit_{}", i)),
             level: 1, state: UnitState::Ready, wounded: false,
+            poisoned: false,
             used_resistance_this_combat: false, used_ability_indices: vec![], mana_token: None,
         });
     }
@@ -748,6 +751,7 @@ fn forward_march_wounded_units_excluded() {
         unit_id: mk_types::ids::UnitId::from("peasants"),
         instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
         level: 1, state: UnitState::Ready, wounded: true,
+        poisoned: false,
         used_resistance_this_combat: false, used_ability_indices: vec![], mana_token: None,
     });
     let before = state.players[0].move_points;

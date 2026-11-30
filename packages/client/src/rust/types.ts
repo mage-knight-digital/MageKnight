@@ -57,6 +57,8 @@ export type LegalAction =
   | { ResolveTacticDecision: { data: TacticDecisionData } }
   // Sites & commerce
   | { InteractSite: { healing: number } }
+  | { HealUnitAtSite: { unit_instance_id: string } }
+  | { SpendHealingOnUnit: { unit_instance_id: string } }
   | { ResolveGladeWound: { choice: string } }
   | { RecruitUnit: { unit_id: string; offer_index: number; influence_cost: number } }
   | { BuySpell: { card_id: string; offer_index: number; mana_color: string } }
@@ -172,3 +174,17 @@ export type ServerMessage =
   | { type: "state_update"; state: Record<string, unknown>; events: unknown[]; legal_actions: LegalAction[]; epoch: number }
   | { type: "error"; message: string }
   | { type: "pong" };
+
+// =============================================================================
+// Rust client state extensions (fields serialized by mk-server beyond legacy TS types)
+// =============================================================================
+
+export interface RustClientUnitFields {
+  readonly level?: number;
+  readonly woundCount?: number;
+}
+
+export interface RustClientPlayerFields {
+  readonly isInteracting?: boolean;
+  readonly reputationBonusAppliedThisTurn?: boolean;
+}

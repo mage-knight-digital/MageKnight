@@ -30,6 +30,7 @@ import { HexCostReductionOverlay } from "./Overlays/HexCostReductionOverlay";
 import { TerrainCostReductionOverlay } from "./Overlays/TerrainCostReductionOverlay";
 import { PlunderDecisionOverlay } from "./Overlays/PlunderDecisionOverlay";
 import { LevelUpRewardSelection } from "./Overlays/LevelUpRewardSelection";
+import { HealingAllocationOverlay } from "./Overlays/HealingAllocationOverlay";
 import { CombatOverlay, PixiCombatOverlay } from "./Combat";
 import { OfferView, type OfferPane } from "./OfferView";
 import { ReplayControls, PolicyInfoPanel } from "./Replay";
@@ -43,6 +44,7 @@ export function GameView() {
   const { isOverlayActive } = useOverlay();
   const [isOfferViewVisible, setIsOfferViewVisible] = useState(false);
   const [offerViewInitialTab, setOfferViewInitialTab] = useState<OfferPane>("units");
+  const [isHealingOverlayOpen, setIsHealingOverlayOpen] = useState(false);
 
   // Show combat overlay when in combat
   // Note: We check state.combat existence, not validActions.combat
@@ -74,6 +76,15 @@ export function GameView() {
   const handleNavigateToSpellOffer = useCallback(() => {
     setOfferViewInitialTab("spells");
     setIsOfferViewVisible(true);
+  }, []);
+
+  // Handle opening / closing healing allocation overlay
+  const handleOpenHealing = useCallback(() => {
+    setIsHealingOverlayOpen(true);
+  }, []);
+
+  const handleCloseHealing = useCallback(() => {
+    setIsHealingOverlayOpen(false);
   }, []);
 
   // Check if we're in tactic selection mode
@@ -119,6 +130,10 @@ export function GameView() {
       <HexCostReductionOverlay />
       <TerrainCostReductionOverlay />
       <PlunderDecisionOverlay />
+      <HealingAllocationOverlay
+        isOpen={isHealingOverlayOpen}
+        onClose={handleCloseHealing}
+      />
       {inCombat && (
         <>
           <PixiCombatOverlay combat={state.combat} />
@@ -136,6 +151,7 @@ export function GameView() {
           <PixiHexGrid
             onNavigateToUnitOffer={handleNavigateToUnitOffer}
             onNavigateToSpellOffer={handleNavigateToSpellOffer}
+            onOpenHealing={handleOpenHealing}
           />
           {!inCombat && <ManaSourceOverlay />}
         </div>
@@ -144,7 +160,7 @@ export function GameView() {
       <ActivityFeed />
       <PolicyInfoPanel />
       <PlayerHand onOfferViewChange={handleOfferViewChange} />
-      <TurnActions />
+      <TurnActions onOpenHealing={handleOpenHealing} />
       <ReplayControls />
     </div>
   );

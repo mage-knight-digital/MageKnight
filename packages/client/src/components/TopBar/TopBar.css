@@ -107,8 +107,13 @@
   color: var(--stat-influence);
 }
 
+.top-bar__icon--healing {
+  color: #48c048;
+}
+
 .top-bar__stat--move .top-bar__value,
-.top-bar__stat--influence .top-bar__value {
+.top-bar__stat--influence .top-bar__value,
+.top-bar__stat--healing .top-bar__value {
   color: var(--text-primary);
   font-weight: 600;
 }

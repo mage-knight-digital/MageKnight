@@ -23,6 +23,7 @@ fn setup_combat_with_unit_and_bonus(
         level: 1,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: vec![],
         mana_token: None,
@@ -126,6 +127,7 @@ fn setup_game_with_banner_and_unit() -> (GameState, UndoStack) {
         level: 1,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: vec![],
         mana_token: None,
@@ -278,6 +280,7 @@ fn fortitude_negates_unit_wound() {
         level: 1,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: vec![],
         mana_token: None,
@@ -309,6 +312,7 @@ fn fortitude_only_negates_once() {
         level: 1,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: vec![],
         mana_token: None,
@@ -339,6 +343,7 @@ fn fortitude_no_banner_no_negate() {
         level: 1,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: vec![],
         mana_token: None,
@@ -366,6 +371,7 @@ fn banner_fear_cancels_attack_and_grants_fame() {
         level: 1,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: vec![],
         mana_token: None,
@@ -525,6 +531,7 @@ fn glory_bonus_applies_to_ranged_attack() {
         level: 2,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: vec![],
         mana_token: None,
@@ -593,6 +600,7 @@ fn glory_unit_block_bonus_adds_to_block_not_attack() {
         level: 1,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: vec![],
         mana_token: None,
@@ -643,6 +651,7 @@ fn glory_unit_block_bonus_does_not_affect_attack() {
         level: 1,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: vec![],
         mana_token: None,
@@ -691,6 +700,7 @@ fn banner_fear_unit_becomes_spent() {
         level: 1,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: vec![],
         mana_token: None,
@@ -729,6 +739,7 @@ fn banner_fear_cannot_use_on_already_cancelled_attack() {
         level: 1,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: vec![],
         mana_token: None,
@@ -785,6 +796,7 @@ fn banner_fear_multiple_enemies() {
             level: 1,
             state: UnitState::Ready,
             wounded: false,
+            poisoned: false,
             used_resistance_this_combat: false,
             used_ability_indices: vec![],
             mana_token: None,
@@ -845,6 +857,7 @@ fn banner_fear_not_enumerated_outside_block_phase() {
         level: 1,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: vec![],
         mana_token: None,
@@ -878,6 +891,7 @@ fn banner_fear_enumerated_in_block_phase() {
         level: 1,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: vec![],
         mana_token: None,
@@ -915,6 +929,7 @@ fn fortitude_damage_test(
         level: 1,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: vec![],
         mana_token: None,
@@ -971,6 +986,7 @@ fn fortitude_prevents_wound_only_once_per_round() {
         level: 1,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: vec![],
         mana_token: None,
@@ -1025,6 +1041,7 @@ fn fortitude_does_not_prevent_unit_destruction() {
         level: 1,
         state: UnitState::Ready,
         wounded: true, // Already wounded!
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: vec![],
         mana_token: None,
@@ -1065,6 +1082,7 @@ fn fortitude_without_banner_unit_gets_wounded() {
         level: 1,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: vec![],
         mana_token: None,
@@ -1203,6 +1221,7 @@ fn unit_destroyed_in_combat_orphans_banner_attachment() {
         level: 1,
         state: UnitState::Ready,
         wounded: true, // already wounded
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: vec![],
         mana_token: None,
@@ -1256,6 +1275,7 @@ fn unit_disbanded_cleans_up_banner_attachment() {
         level: 1,
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: vec![],
         mana_token: None,
@@ -1316,6 +1336,7 @@ fn fortitude_cannot_prevent_destruction_of_already_wounded_unit() {
         level: 1,
         state: UnitState::Ready,
         wounded: true, // already wounded → next wound = destruction
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: vec![],
         mana_token: None,
@@ -1351,5 +1372,27 @@ fn fortitude_cannot_prevent_destruction_of_already_wounded_unit() {
             .any(|b| b.banner_id.as_str() == "banner_of_fortitude" && b.is_used_this_round),
         "Fortitude should not be consumed on destruction"
     );
+}
+
+#[test]
+fn fortitude_negates_poison_wounds() {
+    // Cursed Hags: Attack 3 Physical, Poison.
+    // Official FAQ: Banner of Fortitude ignores the wound AND the Poison effect.
+    let (state, is_wounded) = fortitude_damage_test("cursed_hags", 0);
+    assert!(!is_wounded);
+    assert_eq!(state.players[0].units.len(), 1);
+    assert!(!state.players[0].units[0].poisoned);
+    assert_eq!(state.players[0].units[0].wound_count(), 0);
+    assert!(state.players[0].attached_banners[0].is_used_this_round);
+}
+
+#[test]
+fn fortitude_negates_paralyze_destruction_on_unwounded_unit() {
+    // Medusa: Attack 6 Physical, Paralyze.
+    // Official FAQ: Banner of Fortitude ignores the wound AND the Paralyze destruction.
+    let (state, is_wounded) = fortitude_damage_test("medusa", 0);
+    assert!(!is_wounded);
+    assert_eq!(state.players[0].units.len(), 1);
+    assert!(state.players[0].attached_banners[0].is_used_this_round);
 }
 

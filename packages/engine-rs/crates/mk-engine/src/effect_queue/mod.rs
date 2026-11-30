@@ -33,6 +33,7 @@ mod choice_resolution;
 mod call_to_arms;
 mod card_queries;
 mod conditions;
+pub(crate) use atomic::{consume_golden_grail_fame, has_golden_grail_draw_on_heal};
 pub(crate) mod continuation;
 mod multi_step;
 mod magic_talent;

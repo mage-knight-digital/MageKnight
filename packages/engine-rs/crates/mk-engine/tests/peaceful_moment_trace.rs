@@ -29,6 +29,7 @@ fn unit(id: &str, level: u8, spent: bool, wounded: bool) -> PlayerUnit {
             UnitState::Ready
         },
         wounded,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: Vec::new(),
         mana_token: None,

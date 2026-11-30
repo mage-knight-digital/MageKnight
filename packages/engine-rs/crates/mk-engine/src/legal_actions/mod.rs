@@ -56,7 +56,7 @@ use self::tactics::enumerate_tactics;
 use self::turn_options::enumerate_turn_options;
 use self::returnable_skills::enumerate_returnable_skills;
 use self::skills::enumerate_skill_activations;
-use self::units::{enumerate_unit_actions, enumerate_unit_activations};
+use self::units::{enumerate_healing_pool_actions, enumerate_unit_actions, enumerate_unit_activations};
 
 /// Enumerate all legal actions for the given player.
 ///
@@ -245,6 +245,7 @@ pub fn enumerate_legal_actions_with_undo(
     // Normal turn.
     enumerate_normal_cards(state, player_idx, &mut actions);
     enumerate_unit_activations(state, player_idx, &mut actions);
+    enumerate_healing_pool_actions(state, player_idx, &mut actions);
     enumerate_skill_activations(state, player_idx, &mut actions);
     enumerate_returnable_skills(state, player_idx, &mut actions);
     enumerate_moves(state, player_idx, &mut actions);

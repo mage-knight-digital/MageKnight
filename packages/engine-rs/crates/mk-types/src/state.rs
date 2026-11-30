@@ -270,9 +270,52 @@ pub struct PlayerUnit {
     pub level: u8,
     pub state: UnitState,
     pub wounded: bool,
+    /// True when the unit has a second wound card from a Poison attack (needs healing twice).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub poisoned: bool,
     pub used_resistance_this_combat: bool,
     pub used_ability_indices: Vec<u32>,
     pub mana_token: Option<ManaToken>,
+}
+
+impl PlayerUnit {
+    /// Number of Wound cards currently on this unit (0 = healthy, 1 = wounded, 2 = poisoned).
+    pub fn wound_count(&self) -> u8 {
+        if !self.wounded {
+            0
+        } else if self.poisoned {
+            2
+        } else {
+            1
+        }
+    }
+
+    /// Remove a single Wound card from this unit.
+    /// A poisoned unit (2 wounds) becomes normally wounded (1 wound remaining).
+    /// Returns true if a wound was removed.
+    pub fn heal_one_wound(&mut self) -> bool {
+        if !self.wounded {
+            return false;
+        }
+        if self.poisoned {
+            self.poisoned = false;
+        } else {
+            self.wounded = false;
+        }
+        true
+    }
+
+    /// Remove all Wound cards from this unit (e.g., Banner of Fortitude powered).
+    pub fn heal_completely(&mut self) {
+        self.wounded = false;
+        self.poisoned = false;
+    }
+
+    /// Apply a Poison attack wound (places 2 Wound cards on the unit).
+    pub fn apply_poison_wound(&mut self) {
+        self.wounded = true;
+        self.poisoned = true;
+    }
 }
 
 // =============================================================================

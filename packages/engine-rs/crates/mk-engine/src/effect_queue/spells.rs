@@ -33,10 +33,13 @@ pub(super) fn apply_energy_flow(state: &mut GameState, player_idx: usize, heal: 
     resolve_eligible_noop_choice(
         eligible,
         |unit_idx| {
-            let unit = &mut state.players[player_idx].units[unit_idx];
-            unit.state = UnitState::Ready;
-            if heal {
-                unit.wounded = false;
+            let player = &mut state.players[player_idx];
+            player.units[unit_idx].state = UnitState::Ready;
+            if heal && player.units[unit_idx].heal_one_wound() {
+                let iid = player.units[unit_idx].instance_id.clone();
+                if !player.units_healed_this_turn.contains(&iid) {
+                    player.units_healed_this_turn.push(iid);
+                }
             }
             ResolveResult::Applied
         },
@@ -806,6 +809,7 @@ pub(super) fn execute_free_recruit(state: &mut GameState, player_idx: usize, off
         level: unit_def.map_or(1, |d| d.level),
         state: UnitState::Ready,
         wounded: false,
+        poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: Vec::new(),
         mana_token: None,
