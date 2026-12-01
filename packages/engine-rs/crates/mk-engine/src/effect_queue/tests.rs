@@ -18,6 +18,7 @@ const TEST_FIREBALL_CARD_ID: &str = "fireball";
 const TEST_SNOWSTORM_CARD_ID: &str = "snowstorm";
 const TEST_STAMINA_CARD_ID: &str = "stamina";
 const TEST_SWIFTNESS_CARD_ID: &str = "swiftness";
+const TEST_SONG_OF_WIND_CARD_ID: &str = "song_of_wind";
 const TEST_RAGE_CARD_ID: &str = "rage";
 const TEST_RUBY_RING_CARD_ID: &str = "ruby_ring";
 const TEST_UNKNOWN_CARD_ID: &str = "unknown_test_card";
@@ -4168,13 +4169,13 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let mut state = test_state();
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Blue));
         let mut queue = EffectQueue::new();
-        queue.push(CardEffect::SongOfWindPowered, Some(CardId::from("song_of_wind")));
+        queue.push(CardEffect::SongOfWindPowered, Some(CardId::from(TEST_SONG_OF_WIND_CARD_ID)));
         let DrainResult::NeedsChoice { options, continuation, resolution } = queue.drain(&mut state, 0) else {
             panic!("Expected NeedsChoice for lake");
         };
         assert!(matches!(resolution, ChoiceResolution::SongOfWindLake));
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
-            card_id: Some(CardId::from("song_of_wind")),
+            card_id: Some(CardId::from(TEST_SONG_OF_WIND_CARD_ID)),
             skill_id: None,
             unit_instance_id: None,
             options,
@@ -4203,13 +4204,13 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let mut state = test_state();
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Blue));
         let mut queue = EffectQueue::new();
-        queue.push(CardEffect::SongOfWindPowered, Some(CardId::from("song_of_wind")));
+        queue.push(CardEffect::SongOfWindPowered, Some(CardId::from(TEST_SONG_OF_WIND_CARD_ID)));
         let DrainResult::NeedsChoice { options, continuation, resolution } = queue.drain(&mut state, 0) else {
             panic!("Expected NeedsChoice for lake");
         };
         assert!(matches!(resolution, ChoiceResolution::SongOfWindLake));
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
-            card_id: Some(CardId::from("song_of_wind")),
+            card_id: Some(CardId::from(TEST_SONG_OF_WIND_CARD_ID)),
             skill_id: None,
             unit_instance_id: None,
             options,

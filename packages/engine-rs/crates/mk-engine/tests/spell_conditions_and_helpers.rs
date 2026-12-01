@@ -1,11 +1,13 @@
 use mk_engine::action_pipeline::apply_legal_action;
 use mk_engine::effect_queue::resolve_pending_choice;
-use mk_engine::legal_actions::enumerate_legal_actions;
+use mk_engine::legal_actions::{enumerate_legal_actions, enumerate_legal_actions_with_undo};
+use mk_engine::movement::{evaluate_move_entry, MoveBlockReason};
 use mk_engine::setup::{create_solo_game, create_two_player_game};
 use mk_engine::undo::UndoStack;
 use mk_types::enums::{
     BasicManaColor, CombatPhase, Hero, ManaColor, RoundPhase, Terrain, TimeOfDay,
 };
+use mk_types::hex::HexCoord;
 use mk_types::ids::{CardId, CombatInstanceId, EnemyId, ModifierId, SkillId, SourceDieId};
 use mk_types::legal_action::LegalAction;
 use mk_types::modifier::{
@@ -457,21 +459,21 @@ fn lake_payment_decline_accept_and_stale_rollback_end_to_end() {
     ));
 }
 
+fn has_lake_zero_modifier(state: &GameState) -> bool {
+    state.active_modifiers.iter().any(|m| {
+        matches!(
+            &m.effect,
+            ModifierEffect::TerrainCost {
+                terrain: TerrainOrAll::Specific(Terrain::Lake),
+                replace_cost: Some(0),
+                ..
+            }
+        )
+    })
+}
+
 #[test]
 fn song_of_wind_powered_lake_decline_accept_and_stale_rollback_end_to_end() {
-    let has_lake_zero_modifier = |state: &GameState| {
-        state.active_modifiers.iter().any(|m| {
-            matches!(
-                &m.effect,
-                ModifierEffect::TerrainCost {
-                    terrain: TerrainOrAll::Specific(Terrain::Lake),
-                    replace_cost: Some(0),
-                    ..
-                }
-            )
-        })
-    };
-
     // 1. Decline (choice 0): Blue token preserved, no Lake modifier added.
     let mut decline_state = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
     decline_state.players[0].pure_mana = vec![
@@ -1058,6 +1060,173 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
             .map(|c| c.marked_color),
         Some(BasicManaColor::Blue)
     );
+}
+
+#[test]
+fn song_of_wind_powered_with_white_source_die_does_not_offer_blue_die_lake_choice() {
+    let mut state = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    state.source.dice = vec![
+        SourceDie {
+            id: SourceDieId::from(DIE_WHITE),
+            color: ManaColor::White,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+        SourceDie {
+            id: SourceDieId::from(DIE_BLUE),
+            color: ManaColor::Blue,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+    ];
+    let mut undo = UndoStack::new();
+
+    let play_song = find_powered_play(&state, SONG_OF_WIND)
+        .expect("Song of Wind powered should be playable with White source die");
+    apply_action(&mut state, &mut undo, &play_song);
+
+    assert!(state.players[0].pending.active.is_none());
+    assert_eq!(state.players[0].move_points, 2);
+    assert_eq!(state.players[0].used_die_ids, vec![SourceDieId::from(DIE_WHITE)]);
+    assert_eq!(
+        state.source.dice[0].taken_by_player_id.as_ref(),
+        Some(&state.players[0].id)
+    );
+    assert!(state.source.dice[1].taken_by_player_id.is_none());
+    assert!(!has_lake_zero_modifier(&state));
+}
+
+#[test]
+fn song_of_wind_powered_lake_accept_succeeds_with_cannot_power_spells_blue_token() {
+    let mut state = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    state.players[0].pure_mana = vec![
+        make_token(ManaColor::White, false),
+        make_token(ManaColor::Blue, true),
+    ];
+    let mut undo = UndoStack::new();
+
+    let play_song = find_powered_play(&state, SONG_OF_WIND)
+        .expect("Song of Wind powered should be playable with White token");
+    apply_action(&mut state, &mut undo, &play_song);
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::Choice(ref c)) if matches!(c.resolution, ChoiceResolution::SongOfWindLake)
+    ));
+
+    apply_action(&mut state, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
+    assert!(state.players[0].pending.active.is_none());
+    assert!(state.players[0].pure_mana.is_empty());
+    assert!(has_lake_zero_modifier(&state));
+}
+
+#[test]
+fn song_of_wind_powered_lake_accept_undo_restores_mana_and_removes_modifier() {
+    // 1. Token payment undo
+    let mut token_state = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    token_state.players[0].pure_mana = vec![
+        make_token(ManaColor::White, false),
+        make_token(ManaColor::Blue, false),
+    ];
+    let mut undo = UndoStack::new();
+    let play_song = find_powered_play(&token_state, SONG_OF_WIND).unwrap();
+    apply_action(&mut token_state, &mut undo, &play_song);
+    apply_action(&mut token_state, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
+    assert!(token_state.players[0].pure_mana.is_empty());
+    assert!(has_lake_zero_modifier(&token_state));
+    assert!(enumerate_legal_actions_with_undo(&token_state, 0, &undo)
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::Undo)));
+
+    apply_action(&mut token_state, &mut undo, &LegalAction::Undo);
+    assert!(matches!(
+        token_state.players[0].pending.active,
+        Some(ActivePending::Choice(ref c)) if matches!(c.resolution, ChoiceResolution::SongOfWindLake)
+    ));
+    assert_eq!(token_state.players[0].pure_mana.len(), 1);
+    assert_eq!(token_state.players[0].pure_mana[0].color, ManaColor::Blue);
+    assert!(!has_lake_zero_modifier(&token_state));
+
+    // 2. Source die payment undo
+    let mut die_state = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    die_state.players[0].pure_mana = vec![make_token(ManaColor::White, false)];
+    die_state.source.dice.push(SourceDie {
+        id: SourceDieId::from(DIE_BLUE),
+        color: ManaColor::Blue,
+        is_depleted: false,
+        taken_by_player_id: None,
+    });
+    let mut undo = UndoStack::new();
+    let play_song = find_powered_play(&die_state, SONG_OF_WIND).unwrap();
+    apply_action(&mut die_state, &mut undo, &play_song);
+    apply_action(&mut die_state, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
+    assert_eq!(
+        die_state.source.dice[0].taken_by_player_id.as_ref(),
+        Some(&die_state.players[0].id)
+    );
+    assert!(die_state.players[0].used_die_ids.contains(&SourceDieId::from(DIE_BLUE)));
+    assert!(has_lake_zero_modifier(&die_state));
+
+    apply_action(&mut die_state, &mut undo, &LegalAction::Undo);
+    assert!(matches!(
+        die_state.players[0].pending.active,
+        Some(ActivePending::Choice(ref c)) if matches!(c.resolution, ChoiceResolution::SongOfWindLake)
+    ));
+    assert!(die_state.source.dice[0].taken_by_player_id.is_none());
+    assert!(die_state.players[0].used_die_ids.is_empty());
+    assert!(!has_lake_zero_modifier(&die_state));
+}
+
+#[test]
+fn song_of_wind_powered_lake_movement_succeeds_at_cost_0_after_accept_and_impassable_after_decline() {
+    let lake_hex = HexCoord::new(-1, 0);
+
+    // 1. Accept: Lake hex becomes passable at cost 0.
+    let mut accept_state = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    assert_eq!(accept_state.players[0].position, Some(HexCoord::new(0, 0)));
+    assert_eq!(
+        accept_state.map.hexes.get(&lake_hex.key()).unwrap().terrain,
+        Terrain::Lake
+    );
+    accept_state.players[0].pure_mana = vec![
+        make_token(ManaColor::White, false),
+        make_token(ManaColor::Blue, false),
+    ];
+    let mut undo = UndoStack::new();
+    let play_song = find_powered_play(&accept_state, SONG_OF_WIND).unwrap();
+    apply_action(&mut accept_state, &mut undo, &play_song);
+    apply_action(&mut accept_state, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
+    assert_eq!(accept_state.players[0].move_points, 2);
+
+    let move_to_lake = enumerate_legal_actions(&accept_state, 0)
+        .actions
+        .into_iter()
+        .find(|a| matches!(a, LegalAction::Move { target, .. } if *target == lake_hex))
+        .expect("Lake hex should be a legal move target after accepting SongOfWindLake");
+    assert!(matches!(move_to_lake, LegalAction::Move { cost: 0, .. }));
+    apply_action(&mut accept_state, &mut undo, &move_to_lake);
+    assert_eq!(accept_state.players[0].position, Some(lake_hex));
+    assert_eq!(accept_state.players[0].move_points, 2);
+
+    // 2. Decline: Lake hex remains impassable.
+    let mut decline_state = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    decline_state.players[0].pure_mana = vec![
+        make_token(ManaColor::White, false),
+        make_token(ManaColor::Blue, false),
+    ];
+    let mut undo = UndoStack::new();
+    let play_song = find_powered_play(&decline_state, SONG_OF_WIND).unwrap();
+    apply_action(&mut decline_state, &mut undo, &play_song);
+    apply_action(&mut decline_state, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(decline_state.players[0].move_points, 2);
+
+    assert!(!enumerate_legal_actions(&decline_state, 0)
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::Move { target, .. } if *target == lake_hex)));
+    let entry = evaluate_move_entry(&decline_state, 0, lake_hex);
+    assert_eq!(entry.cost, None);
+    assert_eq!(entry.block_reason, Some(MoveBlockReason::Impassable));
 }
 
 // =========================================================================

@@ -505,10 +505,10 @@ fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameSta
                     format!("Sustained: gain 1 {:?} token/turn", color),
                 ];
             }
-            if matches!(choice.resolution, ChoiceResolution::SecretWaysLake) {
-                return vec!["Skip".to_string(), "Pay Blue mana for lake movement".to_string()];
-            }
-            if matches!(choice.resolution, ChoiceResolution::SongOfWindLake) {
+            if matches!(
+                choice.resolution,
+                ChoiceResolution::SecretWaysLake | ChoiceResolution::SongOfWindLake
+            ) {
                 return vec!["Skip".to_string(), "Pay Blue mana for lake movement".to_string()];
             }
             if let ChoiceResolution::RitualOfPainDiscard { max_wounds } = &choice.resolution {
