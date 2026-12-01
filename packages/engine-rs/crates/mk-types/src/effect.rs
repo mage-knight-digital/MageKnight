@@ -750,7 +750,92 @@ impl CardEffect {
                 if *heal { Some("Ready & heal unit".to_string()) }
                 else { Some("Ready unit".to_string()) }
             }
-            CardEffect::PureMagic { .. } => None,
+            CardEffect::PureMagic { amount } => Some(format!("Pure Magic ({amount})")),
+            CardEffect::ManaDrawPowered { dice_count, tokens_per_die } => {
+                let die_word = if *dice_count == 1 { "die" } else { "dice" };
+                Some(format!("Mana Draw ({dice_count} {die_word}, {tokens_per_die} tokens)"))
+            }
+            CardEffect::DiscardCost { then_effect, .. } => {
+                then_effect.describe()
+                    .map(|d| format!("Discard card → {d}"))
+                    .or_else(|| Some("Discard card".to_string()))
+            }
+            CardEffect::DiscardForBonus { .. } => Some("Discard cards for bonus".to_string()),
+            CardEffect::MaximalEffect { .. } => Some("Maximal Effect".to_string()),
+            CardEffect::DiscardForAttack { .. } => Some("Discard card for attack".to_string()),
+            CardEffect::SelectCombatEnemy { .. } => Some("Target enemy".to_string()),
+            CardEffect::ManaBolt { base_value } => Some(format!("Mana Bolt (base {base_value})")),
+            CardEffect::ManaClaim { with_curse } => Some(if *with_curse {
+                "Mana Claim + Curse".to_string()
+            } else {
+                "Mana Claim".to_string()
+            }),
+            CardEffect::SelectUnitForModifier { .. } => Some("Enhance unit".to_string()),
+            CardEffect::SongOfWindPowered => Some("Move 2, terrain reductions".to_string()),
+            CardEffect::RushOfAdrenaline { .. } => Some("Rush of Adrenaline".to_string()),
+            CardEffect::PowerOfCrystalsBasic => Some("Gain crystal".to_string()),
+            CardEffect::PowerOfCrystalsPowered => Some("Crystal set bonus".to_string()),
+            CardEffect::CrystalMasteryBasic => Some("Gain owned crystal".to_string()),
+            CardEffect::CrystalMasteryPowered => Some("Return spent crystals".to_string()),
+            CardEffect::ManaStormBasic
+            | CardEffect::ManaStormPowered
+            | CardEffect::SpellForgeBasic
+            | CardEffect::SpellForgePowered
+            | CardEffect::MagicTalentBasic
+            | CardEffect::MagicTalentPowered
+            | CardEffect::BloodOfAncientsBasic
+            | CardEffect::BloodOfAncientsPowered
+            | CardEffect::PeacefulMomentAction { .. }
+            | CardEffect::CallToArms
+            | CardEffect::FreeRecruit
+            | CardEffect::BookOfWisdom { .. }
+            | CardEffect::TomeOfAllSpells { .. } => None,
+            CardEffect::ManaMeltdown { powered } => Some(if *powered {
+                "Mana Radiance".to_string()
+            } else {
+                "Mana Meltdown".to_string()
+            }),
+            CardEffect::MindRead { .. } => Some("Gain crystal".to_string()),
+            CardEffect::WingsOfNight => Some("Skip enemy attacks".to_string()),
+            CardEffect::PossessEnemy => Some("Possess enemy".to_string()),
+            CardEffect::Meditation { .. } => Some("Reclaim 2 cards from discard".to_string()),
+            CardEffect::GrantWoundImmunity => Some("Wound immunity".to_string()),
+            CardEffect::ReadyAllUnits => Some("Ready all units".to_string()),
+            CardEffect::HealAllUnits => Some("Heal all units".to_string()),
+            CardEffect::ActivateBannerProtection => Some("Banner of Protection".to_string()),
+            CardEffect::FamePerEnemyDefeated { amount, .. } => {
+                Some(format!("+{amount} Fame per defeat"))
+            }
+            CardEffect::RollDieForWound { die_count } => {
+                let die_word = if *die_count == 1 { "die" } else { "dice" };
+                Some(format!("Roll {die_count} {die_word} for wounds"))
+            }
+            CardEffect::ChooseBonusWithRisk { bonus_per_roll, .. } => {
+                Some(format!("+{bonus_per_roll} attack per safe roll"))
+            }
+            CardEffect::CircletOfProficiencyBasic => Some("Use offer skill".to_string()),
+            CardEffect::CircletOfProficiencyPowered => Some("Gain offer skill".to_string()),
+            CardEffect::MysteriousBox => Some("Mysterious Box".to_string()),
+            CardEffect::DruidicStaffBasic => Some("Druidic Staff".to_string()),
+            CardEffect::DruidicStaffPowered => Some("Druidic Staff (dual mana)".to_string()),
+            CardEffect::GainAttackBowResolved { amount, element, combat_type } => {
+                let combat = match combat_type {
+                    CombatType::Melee => "",
+                    CombatType::Ranged => "Ranged ",
+                    CombatType::Siege => "Siege ",
+                };
+                let elem = match element {
+                    Element::Physical => "",
+                    Element::Fire => " Fire",
+                    Element::Ice => " Ice",
+                    Element::ColdFire => " ColdFire",
+                };
+                Some(format!("{combat}Attack {amount}{elem}"))
+            }
+            CardEffect::ScheduleEndTurn { effect } => Some(match effect {
+                CardEndTurnEffect::OfferDiscardReclaim { .. } => "Reclaim discard card at end of turn".to_string(),
+                CardEndTurnEffect::OfferDeckPlacement { .. } => "Place card on deck at end of turn".to_string(),
+            }),
             CardEffect::Disease => Some("Disease (set armor to 1)".to_string()),
             CardEffect::DiscardForCrystal { .. } => Some("Discard for crystal".to_string()),
             CardEffect::Sacrifice => Some("Sacrifice crystals".to_string()),

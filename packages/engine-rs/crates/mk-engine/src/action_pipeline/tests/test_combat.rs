@@ -2538,3 +2538,484 @@ fn end_combat_phase_clears_declared_attack() {
     }
 }
 
+// =========================================================================
+// Combat Log Events (#1028)
+// =========================================================================
+
+#[test]
+fn declare_block_emits_block_declared_event() {
+    use mk_types::events::GameEvent;
+
+    // Prowlers: 4 physical attack
+    let mut state = setup_combat_game(&["prowlers"]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.players[0].combat_accumulator.block_elements = ElementalValues {
+        physical: 5,
+        fire: 0,
+        ice: 0,
+        cold_fire: 0,
+    };
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    let res = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DeclareBlock {
+            enemy_instance_id: CombatInstanceId::from("enemy_0"),
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(
+        !res.events.iter().any(|e| matches!(e, GameEvent::ActionTaken { .. })),
+        "DeclareBlock should not fall back to ActionTaken"
+    );
+    let block_event = res.events.iter().find_map(|e| match e {
+        GameEvent::BlockDeclared {
+            enemy_id,
+            attack_index,
+            block_used,
+            required_block,
+            success,
+            enemy_fully_blocked,
+            ..
+        } => Some((enemy_id, *attack_index, *block_used, *required_block, *success, *enemy_fully_blocked)),
+        _ => None,
+    });
+    let (enemy_id, attack_index, block_used, required_block, success, enemy_fully_blocked) =
+        block_event.expect("Expected BlockDeclared event");
+    assert_eq!(enemy_id.as_str(), "prowlers");
+    assert_eq!(attack_index, 0);
+    assert_eq!(block_used, 5);
+    assert_eq!(required_block, 4);
+    assert!(success);
+    assert!(enemy_fully_blocked);
+}
+
+#[test]
+fn resolve_attack_emits_attack_resolved_for_victory_and_insufficient() {
+    use mk_types::events::GameEvent;
+
+    // Prowlers: armor 3, fame 2
+    let mut state = setup_combat_game(&["prowlers"]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+
+    // Insufficient attack (2 vs 3 armor)
+    state.players[0].combat_accumulator.attack.normal_elements = ElementalValues {
+        physical: 2,
+        fire: 0,
+        ice: 0,
+        cold_fire: 0,
+    };
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::SubsetSelect { index: 0 }, epoch).unwrap();
+    if state.players[0].pending.has_active() {
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::SubsetConfirm, epoch).unwrap();
+    }
+    let epoch = state.action_epoch;
+    let res_fail = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch).unwrap();
+    assert!(!res_fail.events.iter().any(|e| matches!(e, GameEvent::ActionTaken { .. })));
+    let fail_evt = res_fail.events.iter().find_map(|e| match e {
+        GameEvent::AttackResolved {
+            attack_type,
+            enemy_ids,
+            effective_attack,
+            total_armor,
+            defeated,
+            fame_gained,
+            ..
+        } => Some((*attack_type, enemy_ids.clone(), *effective_attack, *total_armor, *defeated, *fame_gained)),
+        _ => None,
+    });
+    let (atk_type, enemies, eff_atk, armor, defeated, fame) = fail_evt.expect("Expected AttackResolved on insufficient attack");
+    assert_eq!(atk_type, CombatType::Melee);
+    assert_eq!(enemies.len(), 1);
+    assert_eq!(enemies[0].as_str(), "prowlers");
+    assert_eq!(eff_atk, 2);
+    assert_eq!(armor, 3);
+    assert!(!defeated);
+    assert_eq!(fame, 0);
+
+    // Sufficient attack (4 vs 3 armor)
+    state.players[0].combat_accumulator.attack.normal_elements = ElementalValues {
+        physical: 4,
+        fire: 0,
+        ice: 0,
+        cold_fire: 0,
+    };
+    state.players[0].combat_accumulator.assigned_attack = AccumulatedAttack::default();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::SubsetSelect { index: 0 }, epoch).unwrap();
+    if state.players[0].pending.has_active() {
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::SubsetConfirm, epoch).unwrap();
+    }
+    let epoch = state.action_epoch;
+    let res_win = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch).unwrap();
+    let win_idx = res_win.events.iter().position(|e| matches!(e, GameEvent::AttackResolved { defeated: true, fame_gained: 2, .. })).expect("Expected AttackResolved victory");
+    let enemy_defeated_idx = res_win.events.iter().position(|e| matches!(e, GameEvent::EnemyDefeated { fame_gained: Some(2), .. })).expect("Expected EnemyDefeated with fame 2");
+    assert!(win_idx < enemy_defeated_idx, "AttackResolved should precede EnemyDefeated");
+}
+
+#[test]
+fn assign_damage_to_hero_unit_and_auto_damage_emit_damage_assigned() {
+    use mk_types::events::GameEvent;
+
+    // 1. Auto-damage when no units exist
+    let mut state = setup_combat_game(&["prowlers"]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    let res = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    let ended_idx = res.events.iter().position(|e| matches!(
+        e,
+        GameEvent::CombatPhaseEnded { phase: CombatPhase::Block, summary: Some(s), .. } if s == "Skipped Block"
+    )).expect("Expected CombatPhaseEnded (Skipped Block)");
+    let changed_idx = res.events.iter().position(|e| matches!(
+        e,
+        GameEvent::CombatPhaseChanged { phase: CombatPhase::AssignDamage, summary: None }
+    )).expect("Expected CombatPhaseChanged to AssignDamage");
+    let dmg_idx = res.events.iter().position(|e| matches!(
+        e,
+        GameEvent::DamageAssigned { target_unit_id: None, damage: 4, wounds: 2, .. }
+    )).expect("Expected DamageAssigned from auto-damage");
+    assert!(ended_idx < changed_idx && changed_idx < dmg_idx, "Events must be in chronological order");
+
+    // 2. Explicit AssignDamageToHero
+    let mut state2 = setup_combat_game(&["prowlers"]);
+    state2.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    let mut undo2 = UndoStack::new();
+    let epoch2 = state2.action_epoch;
+    let res_hero = apply_legal_action(
+        &mut state2,
+        &mut undo2,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch2,
+    ).unwrap();
+    assert!(!res_hero.events.iter().any(|e| matches!(e, GameEvent::ActionTaken { .. })));
+    assert!(res_hero.events.iter().any(|e| matches!(
+        e,
+        GameEvent::DamageAssigned { target_unit_id: None, damage: 4, wounds: 2, .. }
+    )));
+
+    // 3. AssignDamageToUnit (wounded + destroyed + resisted via Banner of Fortitude)
+    let mut state3 = setup_combat_game(&["prowlers"]);
+    state3.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    state3.players[0].units.push(PlayerUnit {
+        unit_id: UnitId::from("peasants"),
+        instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    });
+    let mut undo3 = UndoStack::new();
+    let epoch3 = state3.action_epoch;
+    let res_unit = apply_legal_action(
+        &mut state3,
+        &mut undo3,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        },
+        epoch3,
+    ).unwrap();
+    assert!(res_unit.events.iter().any(|e| matches!(
+        e,
+        GameEvent::DamageAssigned {
+            target_unit_id: Some(uid),
+            damage: 4,
+            wounds: 1,
+            unit_destroyed: false,
+            ..
+        } if uid.as_str() == "peasants"
+    )));
+
+    // Already-wounded unit gets destroyed by damage
+    let mut state4 = setup_combat_game(&["prowlers"]);
+    state4.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    state4.players[0].units.push(PlayerUnit {
+        unit_id: UnitId::from("peasants"),
+        instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: true,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    });
+    let mut undo4 = UndoStack::new();
+    let epoch4 = state4.action_epoch;
+    let res_destroyed = apply_legal_action(
+        &mut state4,
+        &mut undo4,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        },
+        epoch4,
+    ).unwrap();
+    assert!(res_destroyed.events.iter().any(|e| matches!(
+        e,
+        GameEvent::DamageAssigned {
+            target_unit_id: Some(uid),
+            damage: 4,
+            wounds: 1,
+            unit_destroyed: true,
+            ..
+        } if uid.as_str() == "peasants"
+    )));
+
+    // Unit with physical resistance (e.g. from Altem Guardians modifier) resists 4 physical damage (armor >= 1? Peasants armor is level 1 + 1 = 2; 4 >= 2, wait: level 1 unit armor is 2? Actually let's use level 4 unit or 1 dmg; with resistance, 4 <= 4? Wait: Altem Guardians level 4 -> armor 5 >= 4 so 0 wounds!)
+    let mut state5 = setup_combat_game(&["prowlers"]);
+    state5.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    state5.players[0].units.push(PlayerUnit {
+        unit_id: UnitId::from("altem_guardians"),
+        instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        level: 4,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    });
+    state5.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("test_res"),
+        source: mk_types::modifier::ModifierSource::Unit {
+            unit_index: 0,
+            player_id: state5.players[0].id.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Combat,
+        scope: mk_types::modifier::ModifierScope::AllUnits,
+        effect: mk_types::modifier::ModifierEffect::GrantResistances {
+            resistances: vec![ResistanceElement::Physical],
+        },
+        created_at_round: 1,
+        created_by_player_id: state5.players[0].id.clone(),
+    });
+    let mut undo5 = UndoStack::new();
+    let epoch5 = state5.action_epoch;
+    let res_resisted = apply_legal_action(
+        &mut state5,
+        &mut undo5,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        },
+        epoch5,
+    ).unwrap();
+    assert!(res_resisted.events.iter().any(|e| matches!(
+        e,
+        GameEvent::DamageAssigned {
+            target_unit_id: Some(uid),
+            wounds: 0,
+            unit_destroyed: false,
+            ..
+        } if uid.as_str() == "altem_guardians"
+    )));
+}
+
+#[test]
+fn end_combat_phase_summaries_and_combat_ended_totals() {
+    use mk_types::events::GameEvent;
+
+    let mut state = setup_combat_game(&["prowlers"]);
+    let mut undo = UndoStack::new();
+
+    // 1. RangedSiege -> Block emits Skipped Ranged/Siege
+    let epoch = state.action_epoch;
+    let res1 = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert!(res1.events.iter().any(|e| matches!(
+        e,
+        GameEvent::CombatPhaseEnded { phase: CombatPhase::RangedSiege, summary: Some(s), .. } if s == "Skipped Ranged/Siege"
+    )));
+    assert!(res1.events.iter().any(|e| matches!(
+        e,
+        GameEvent::CombatPhaseChanged { phase: CombatPhase::Block, summary: None }
+    )));
+
+    // 2. Block all attacks -> Block -> AssignDamage emits "No unblocked damage"
+    state.players[0].combat_accumulator.block_elements.physical = 4;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DeclareBlock {
+            enemy_instance_id: CombatInstanceId::from("enemy_0"),
+            attack_index: 0,
+        },
+        epoch,
+    ).unwrap();
+    let epoch = state.action_epoch;
+    let res2 = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert!(!res2.events.iter().any(|e| matches!(e, GameEvent::CombatPhaseEnded { .. })));
+    assert!(res2.events.iter().any(|e| matches!(
+        e,
+        GameEvent::CombatPhaseChanged { phase: CombatPhase::AssignDamage, summary: Some(s) } if s == "No unblocked damage"
+    )));
+
+    // 3. AssignDamage -> Attack
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    // 4. Defeat prowlers (+2 fame) then end combat -> CombatEnded reports accurate fame & victory
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 3;
+    execute_attack(&mut state, &mut undo, CombatType::Melee, 1);
+
+    let epoch = state.action_epoch;
+    let res_end = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert!(res_end.events.iter().any(|e| matches!(
+        e,
+        GameEvent::CombatEnded {
+            victory: Some(true),
+            total_fame_gained: Some(2),
+            enemies_defeated: Some(1),
+            ..
+        }
+    )));
+}
+
+#[test]
+fn summoned_enemy_defeated_emits_zero_fame() {
+    use mk_types::events::GameEvent;
+
+    let mut state = setup_combat_game(&["prowlers"]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.combat.as_mut().unwrap().enemies[0].summoned_by_instance_id =
+        Some(CombatInstanceId::from("summoner_0"));
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 3;
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::SubsetSelect { index: 0 }, epoch).unwrap();
+    if state.players[0].pending.has_active() {
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::SubsetConfirm, epoch).unwrap();
+    }
+    let epoch = state.action_epoch;
+    let res = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch).unwrap();
+    assert!(res.events.iter().any(|e| matches!(
+        e,
+        GameEvent::EnemyDefeated { fame_gained: Some(0), .. }
+    )));
+}
+
+#[test]
+fn card_played_sideways_includes_boosted_value_and_powered_includes_mana_color() {
+    use mk_types::events::{CardPlayMode, GameEvent};
+
+    let mut state = setup_combat_game(&["prowlers"]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.players[0].hand = vec![CardId::from("ambush"), CardId::from("march")];
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Red,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let mut undo = UndoStack::new();
+
+    // Play Ambush basic -> Choice (+2 Block for sideways card)
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from("ambush"),
+        },
+        epoch,
+    ).unwrap();
+    // Pick option 1 (+2 Block bonus) if pending choice exists
+    if let Some(ActivePending::Choice(pc)) = &state.players[0].pending.active {
+        let block_opt = pc.options.iter().position(|o| {
+            o.describe().is_some_and(|d| d.contains("Block") || d.contains("Attack"))
+        }).unwrap_or(1);
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveChoice { choice_index: block_opt },
+            epoch,
+        ).unwrap();
+    }
+
+    // Play March sideways as Block -> should emit "Block 3" (base 1 + Ambush 2)
+    let epoch = state.action_epoch;
+    let res_sw = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from("march"),
+            sideways_as: SidewaysAs::Block,
+        },
+        epoch,
+    ).unwrap();
+    assert!(res_sw.events.iter().any(|e| matches!(
+        e,
+        GameEvent::CardPlayed {
+            mode: CardPlayMode::Sideways(SidewaysAs::Block),
+            effect_description: Some(desc),
+            ..
+        } if desc == "Block 3"
+    )));
+
+    // Powered card play with mana_color: None falls back to card_def.powered_by primary color (Red for rage)
+    let mut state2 = setup_combat_game(&["prowlers"]);
+    state2.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state2.players[0].hand = vec![CardId::from("rage")];
+    state2.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Red,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let mut undo2 = UndoStack::new();
+    let epoch2 = state2.action_epoch;
+    let res_pow = apply_legal_action(
+        &mut state2,
+        &mut undo2,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from("rage"),
+            mana_color: None,
+        },
+        epoch2,
+    ).unwrap();
+    assert!(res_pow.events.iter().any(|e| matches!(
+        e,
+        GameEvent::CardPlayed {
+            mode: CardPlayMode::Powered,
+            mana_color: Some(BasicManaColor::Red),
+            effect_description: Some(_),
+            ..
+        }
+    )));
+}
+

@@ -361,6 +361,16 @@ pub fn play_card_sideways(
     hand_index: usize,
     sideways_as: SidewaysAs,
 ) -> Result<(), CardPlayError> {
+    play_card_sideways_with_value(state, player_idx, hand_index, sideways_as).map(|_| ())
+}
+
+/// Play a card sideways and return the total resource value granted (including one-shot bonuses).
+pub(crate) fn play_card_sideways_with_value(
+    state: &mut GameState,
+    player_idx: usize,
+    hand_index: usize,
+    sideways_as: SidewaysAs,
+) -> Result<u32, CardPlayError> {
     let player = &state.players[player_idx];
 
     // Validate hand index
@@ -406,7 +416,7 @@ pub fn play_card_sideways(
         });
     }
 
-    Ok(())
+    Ok(total_value)
 }
 
 /// Consume one-shot bonus modifiers for sideways plays.

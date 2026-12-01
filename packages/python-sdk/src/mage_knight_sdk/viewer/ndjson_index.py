@@ -150,26 +150,69 @@ def build_ndjson_from_message_log(
 
 # Priority order for picking the most informative event from a step's event list.
 _EVENT_PRIORITY: dict[str, int] = {
-    "cardPlayed": 1,
-    "playerMoved": 2,
-    "tacticSelected": 3,
-    "tileExplored": 4,
-    "siteEntered": 5,
-    "combatStarted": 6,
-    "enemyDefeated": 7,
-    "levelUp": 8,
-    "fameGained": 9,
-    "crystalGained": 10,
-    "woundTaken": 11,
-    "combatEnded": 12,
-    "turnStarted": 13,
-    "turnEnded": 14,
-    "roundEnded": 15,
-    "choiceResolved": 16,
-    "undone": 17,
-    "gameStarted": 18,
-    "gameEnded": 19,
+    "attackResolved": 1,
+    "blockDeclared": 2,
+    "damageAssigned": 3,
+    "cardPlayed": 4,
+    "unitActivated": 5,
+    "skillUsed": 6,
+    "playerMoved": 7,
+    "tacticSelected": 8,
+    "tileExplored": 9,
+    "siteInteractionCompleted": 10,
+    "siteEntered": 11,
+    "siteInteractionStarted": 12,
+    "siteConquered": 13,
+    "rewardSelected": 14,
+    "combatStarted": 15,
+    "enemyDefeated": 16,
+    "unitRecruited": 17,
+    "skillGained": 18,
+    "cardGained": 19,
+    "levelUp": 20,
+    "fameGained": 21,
+    "crystalGained": 22,
+    "woundTaken": 23,
+    "unitWounded": 24,
+    "unitDestroyed": 25,
+    "reputationChanged": 26,
+    "combatEnded": 27,
+    "combatPhaseEnded": 28,
+    "combatPhaseChanged": 29,
+    "choiceResolved": 30,
+    "rested": 31,
+    "restCompleted": 32,
+    "subsetSelectionStarted": 33,
+    "subsetSelectionConfirmed": 34,
+    "interactiveSkillReturned": 35,
+    "turnStarted": 36,
+    "turnEnded": 37,
+    "roundEnded": 38,
+    "actionTaken": 39,
+    "undone": 40,
+    "gameStarted": 41,
+    "gameEnded": 42,
 }
+
+
+def _format_id(value: str) -> str:
+    """Turn a snake_case/kebab-case identifier into Title Case."""
+    return value.replace("_", " ").replace("-", " ").title()
+
+
+def _format_combat_phase(phase: str) -> str:
+    """Format Rust serde CombatPhase (snake_case or PascalCase) for display."""
+    mapping = {
+        "ranged_siege": "Ranged & Siege",
+        "RangedSiege": "Ranged & Siege",
+        "block": "Block",
+        "Block": "Block",
+        "assign_damage": "Assign Damage",
+        "AssignDamage": "Assign Damage",
+        "attack": "Attack",
+        "Attack": "Attack",
+    }
+    return mapping.get(phase, _format_id(phase))
 
 
 def _summarize_events(events: list[dict]) -> dict:
@@ -188,31 +231,221 @@ def _summarize_events(events: list[dict]) -> dict:
     summary: dict = {"type": etype}
 
     if etype == "cardPlayed":
-        if best.get("card_id"):
-            summary["cardId"] = best["card_id"]
-        if best.get("mode"):
-            summary["as"] = best["mode"]
+        card_id = best.get("card_id")
+        mode = best.get("mode")
+        effect_desc = best.get("effect_description")
+        mana_color = best.get("mana_color")
+        if card_id:
+            summary["cardId"] = card_id
+        if mode is not None:
+            summary["as"] = mode
+        if effect_desc:
+            summary["effectDescription"] = effect_desc
+        if mana_color:
+            summary["manaColor"] = mana_color
+        card_label = _format_id(card_id) if card_id else "Card"
+        if isinstance(mode, dict) and "sideways" in mode:
+            sideways_as = str(mode["sideways"])
+            desc_part = effect_desc or f"{_format_id(sideways_as)} 1"
+            summary["description"] = f"Played {card_label} → {desc_part}"
+        elif mode == "powered":
+            color_note = f" (powered by {_format_id(str(mana_color))})" if mana_color else " (powered)"
+            eff_note = f" — {effect_desc}" if effect_desc else ""
+            summary["description"] = f"Played {card_label}{color_note}{eff_note}"
+        else:
+            eff_note = f" — {effect_desc}" if effect_desc else ""
+            summary["description"] = f"Played {card_label}{eff_note}"
     elif etype == "tacticSelected":
         if best.get("tactic_id"):
             summary["tacticId"] = best["tactic_id"]
+            summary["description"] = f"Selected tactic: {_format_id(best['tactic_id'])}"
     elif etype == "playerMoved":
         if best.get("to"):
             summary["target"] = best["to"]
+            to = best["to"]
+            if isinstance(to, dict) and "q" in to and "r" in to:
+                summary["description"] = f"Moved to ({to['q']}, {to['r']})"
     elif etype == "enemyDefeated":
-        if best.get("enemy_id"):
-            summary["target"] = best["enemy_id"]
+        enemy_id = best.get("enemy_id")
+        if enemy_id:
+            summary["target"] = enemy_id
+        fame = best.get("fame_gained")
+        fame_note = f" (+{fame} fame)" if fame else ""
+        enemy_label = _format_id(enemy_id) if enemy_id else "Enemy"
+        summary["description"] = f"Defeated {enemy_label}{fame_note}"
     elif etype == "tileExplored":
         if best.get("direction"):
             summary["target"] = best["direction"]
+        elif best.get("tile_id"):
+            summary["target"] = best["tile_id"]
+        elif best.get("center"):
+            summary["target"] = best["center"]
+        tile_id = best.get("tile_id")
+        summary["description"] = (
+            f"Explored {_format_id(tile_id)}" if tile_id else "Explored new territory"
+        )
     elif etype == "fameGained":
         if best.get("amount"):
             summary["target"] = f"+{best['amount']}"
+            summary["description"] = f"+{best['amount']} fame"
     elif etype == "levelUp":
         if best.get("new_level"):
             summary["target"] = f"level {best['new_level']}"
+            summary["description"] = f"Reached level {best['new_level']}"
     elif etype == "choiceResolved":
         if best.get("choice_index") is not None:
             summary["decision"] = best["choice_index"]
+        chosen_desc = best.get("chosen_description")
+        src_id = best.get("card_id") or best.get("skill_id")
+        src_note = f" ({_format_id(src_id)})" if src_id else ""
+        if chosen_desc:
+            summary["description"] = f"Chose: {chosen_desc}{src_note}"
+        else:
+            summary["description"] = f"Choice #{best.get('choice_index', '?')}{src_note}"
+    elif etype == "blockDeclared":
+        enemy_id = best.get("enemy_id")
+        if enemy_id:
+            summary["target"] = enemy_id
+        enemy_label = _format_id(enemy_id) if enemy_id else "enemy"
+        used = best.get("block_used")
+        req = best.get("required_block")
+        success = best.get("success")
+        fully = best.get("enemy_fully_blocked")
+        if success and fully:
+            summary["description"] = f"Blocked {enemy_label} ({used}/{req} block — fully blocked)"
+        elif success:
+            atk_num = (best.get("attack_index") or 0) + 1
+            summary["description"] = f"Blocked {enemy_label} attack {atk_num} ({used}/{req} block)"
+        else:
+            summary["description"] = f"Failed to block {enemy_label} ({used}/{req} block)"
+    elif etype == "attackResolved":
+        enemy_ids = best.get("enemy_ids") or []
+        if enemy_ids:
+            summary["target"] = enemy_ids
+        atk_type = best.get("attack_type", "melee")
+        atk_label = (
+            "ranged attack"
+            if atk_type == "ranged"
+            else ("siege attack" if atk_type == "siege" else "attack")
+        )
+        eff_atk = best.get("effective_attack")
+        armor = best.get("total_armor")
+        defeated = best.get("defeated")
+        fame = best.get("fame_gained")
+        targets = ", ".join(_format_id(e) for e in enemy_ids) if enemy_ids else "enemies"
+        if defeated:
+            fame_note = f" (+{fame} fame)" if fame else ""
+            summary["description"] = (
+                f"Attacked {targets}: {eff_atk} {atk_label} vs {armor} armor — DEFEATED{fame_note}"
+            )
+        else:
+            summary["description"] = (
+                f"Attacked {targets}: {eff_atk} {atk_label} vs {armor} armor — insufficient"
+            )
+    elif etype == "damageAssigned":
+        enemy_id = best.get("enemy_id")
+        unit_id = best.get("target_unit_id")
+        summary["target"] = unit_id or enemy_id
+        enemy_label = _format_id(enemy_id) if enemy_id else "enemy"
+        dmg = best.get("damage")
+        wounds = best.get("wounds") or 0
+        destroyed = bool(best.get("unit_destroyed"))
+        poison = bool(best.get("poison"))
+        paralyze = bool(best.get("paralyze"))
+        if unit_id:
+            if destroyed:
+                outcome = "destroyed"
+            elif wounds > 0:
+                outcome = "poisoned" if poison else "wounded"
+            else:
+                outcome = "resisted"
+            traits = [
+                t
+                for t in (
+                    "Poison" if (poison and outcome != "poisoned") else None,
+                    "Paralyze" if paralyze else None,
+                )
+                if t
+            ]
+            trait_note = f", {', '.join(traits)}" if traits else ""
+            summary["description"] = (
+                f"Assigned {dmg} damage from {enemy_label} to {_format_id(unit_id)} "
+                f"({outcome}{trait_note})"
+            )
+        else:
+            traits = [
+                t
+                for t in (
+                    "Poison" if poison else None,
+                    "Paralyze" if paralyze else None,
+                )
+                if t
+            ]
+            trait_note = f", {', '.join(traits)}" if traits else ""
+            wound_word = "wound" if wounds == 1 else "wounds"
+            summary["description"] = (
+                f"Took {dmg} damage from {enemy_label} ({wounds} {wound_word}{trait_note})"
+            )
+    elif etype == "combatPhaseEnded":
+        phase = best.get("phase") or ""
+        phase_summary = best.get("summary")
+        summary["description"] = phase_summary or f"Ended {_format_combat_phase(phase)} phase"
+    elif etype == "combatPhaseChanged":
+        phase = best.get("phase")
+        phase_summary = best.get("summary")
+        phase_label = _format_combat_phase(phase) if phase else "Next"
+        summary["description"] = (
+            f"— {phase_label} Phase — {phase_summary}"
+            if phase_summary
+            else f"— {phase_label} Phase —"
+        )
+    elif etype == "combatStarted":
+        enemy_ids = best.get("enemy_ids") or []
+        if enemy_ids:
+            summary["target"] = enemy_ids
+            summary["description"] = "Combat started vs " + ", ".join(
+                _format_id(e) for e in enemy_ids
+            )
+        else:
+            summary["description"] = "Combat started"
+    elif etype == "combatEnded":
+        parts = ["Combat ended"]
+        fame = best.get("total_fame_gained")
+        defeated = best.get("enemies_defeated")
+        if fame:
+            parts.append(f"+{fame} fame")
+        if defeated is not None:
+            parts.append(f"{defeated} defeated")
+        summary["description"] = " — ".join(parts)
+    elif etype == "unitActivated":
+        uid = best.get("unit_id")
+        eff = best.get("effect_description")
+        if uid:
+            summary["target"] = uid
+        unit_label = _format_id(uid) if uid else "Unit"
+        summary["description"] = f"Activated {unit_label}" + (f" — {eff}" if eff else "")
+    elif etype == "skillUsed":
+        sid = best.get("skill_id")
+        eff = best.get("effect_description")
+        if sid:
+            summary["target"] = sid
+        skill_label = _format_id(sid) if sid else "Skill"
+        summary["description"] = f"Used {skill_label}" + (f" — {eff}" if eff else "")
+    elif etype == "siteInteractionCompleted":
+        inter = best.get("interaction", "interact")
+        cid = best.get("card_id")
+        summary["description"] = f"{inter}: {_format_id(cid)}" if cid else str(inter)
+    elif etype == "rewardSelected":
+        cid = best.get("card_id")
+        if cid:
+            summary["target"] = cid
+        summary["description"] = f"Selected reward: {_format_id(cid)}" if cid else "Selected reward"
+    elif etype == "actionTaken":
+        atype = best.get("action_type", "action")
+        detail = best.get("detail")
+        if detail:
+            summary["detail"] = detail
+        summary["description"] = f"{atype} — {detail}" if detail else str(atype)
 
     return summary
 

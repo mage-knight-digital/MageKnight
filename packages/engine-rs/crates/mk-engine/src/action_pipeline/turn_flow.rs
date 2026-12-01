@@ -40,13 +40,27 @@ pub(super) fn apply_play_card_sideways(
     hand_index: usize,
     sideways_as: SidewaysAs,
 ) -> Result<ApplyResult, ApplyError> {
-    card_play::play_card_sideways(state, player_idx, hand_index, sideways_as)
-        .map(|_| ApplyResult {
-            needs_reenumeration: true,
-            game_ended: false,
-            events: Vec::new(),
-        })
-        .map_err(|e| ApplyError::InternalError(format!("play_card_sideways failed: {:?}", e)))
+    let player_id = state.players[player_idx].id.clone();
+    let card_id = state.players[player_idx]
+        .hand
+        .get(hand_index)
+        .cloned()
+        .ok_or_else(|| ApplyError::InternalError("play_card_sideways: invalid hand index".into()))?;
+    let total_value =
+        card_play::play_card_sideways_with_value(state, player_idx, hand_index, sideways_as)
+            .map_err(|e| ApplyError::InternalError(format!("play_card_sideways failed: {:?}", e)))?;
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: vec![GameEvent::CardPlayed {
+            player_id,
+            card_id,
+            mode: mk_types::events::CardPlayMode::Sideways(sideways_as),
+            // Base sideways value 1 is implied by mode: Sideways(_); record non-1 modifier values explicitly.
+            effect_description: (total_value != 1).then(|| format!("{sideways_as:?} {total_value}")),
+            mana_color: None,
+        }],
+    })
 }
 
 pub(super) fn apply_move(
