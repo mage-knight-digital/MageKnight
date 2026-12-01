@@ -311,9 +311,10 @@ pub(super) fn apply_undo(
 ) -> Result<ApplyResult, ApplyError> {
     match undo_stack.undo() {
         Some(restored) => {
+            let current_epoch = state.action_epoch;
             *state = restored;
-            // Note: epoch will be incremented by the caller after this returns,
-            // which is correct — the restored state gets a new epoch.
+            // Preserve monotonic action_epoch across undo (caller increments by 1).
+            state.action_epoch = current_epoch;
             Ok(ApplyResult {
                 needs_reenumeration: true,
                 game_ended: false,

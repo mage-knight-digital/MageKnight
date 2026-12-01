@@ -1,4 +1,19 @@
-export { type LegalAction, actionType, actionData, isAction } from "./types";
+export {
+  type LegalAction,
+  type LobbyStatus,
+  type LobbySlot,
+  type LobbyState,
+  type RoomBootstrapResponse,
+  type RoomStateResponse,
+  type CreateGameRequest,
+  type JoinGameRequest,
+  type HttpErrorResponse,
+  type ClientMessage,
+  type ServerMessage,
+  actionType,
+  actionData,
+  isAction,
+} from "./types";
 export {
   groupCardActions,
   extractMoveTargets,

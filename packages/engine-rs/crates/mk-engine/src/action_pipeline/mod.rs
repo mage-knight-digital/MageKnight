@@ -593,8 +593,8 @@ pub fn apply_legal_action(
         }
 
         LegalAction::ReturnInteractiveSkill { skill_id } => {
-            // Reversible: save snapshot
-            undo_stack.save(state);
+            // Irreversible: cross-player turn boundary action must not be rolled back by active player's undo.
+            undo_stack.set_checkpoint();
             events.push(GameEvent::InteractiveSkillReturned {
                 player_id: player_id.clone(),
                 skill_id: skill_id.clone(),

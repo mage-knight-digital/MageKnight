@@ -162,9 +162,55 @@ export interface NewGamePlayer {
   readonly hero: string;
 }
 
+export type LobbyStatus = "lobby" | "started";
+
+export interface LobbySlot {
+  readonly playerId: string | null;
+  readonly heroId: string | null;
+  readonly ready: boolean;
+}
+
+export interface LobbyState {
+  readonly gameId: string;
+  readonly scenarioId: string;
+  readonly playerCount: number;
+  readonly status: LobbyStatus;
+  readonly slots: readonly LobbySlot[];
+}
+
+export interface RoomBootstrapResponse {
+  readonly gameId: string;
+  readonly playerId: string;
+  readonly sessionToken: string;
+  readonly lobby: LobbyState;
+}
+
+export interface RoomStateResponse {
+  readonly lobby: LobbyState;
+}
+
+export interface CreateGameRequest {
+  readonly playerCount: number;
+  readonly scenarioId?: string;
+  readonly seed?: number;
+  readonly heroId?: string;
+}
+
+export interface JoinGameRequest {
+  readonly sessionToken?: string;
+}
+
+export interface HttpErrorResponse {
+  readonly error: string;
+  readonly message: string;
+}
+
 /** Messages the client sends to the server. */
 export type ClientMessage =
   | { type: "new_game"; hero?: string; seed?: number; scenario?: string; launchMode?: string; scenarioId?: string; players?: readonly NewGamePlayer[] }
+  | { type: "create_room"; playerCount: number; scenarioId?: string; seed?: number; heroId?: string }
+  | { type: "join_game"; gameId: string; sessionToken?: string }
+  | { type: "select_hero"; heroId: string }
   | { type: "action"; action: LegalAction; epoch: number }
   | { type: "ping" }
   | { type: "undo" };
@@ -172,7 +218,10 @@ export type ClientMessage =
 /** Messages the server sends to the client. */
 export type ServerMessage =
   | { type: "state_update"; state: Record<string, unknown>; events: unknown[]; legal_actions: LegalAction[]; epoch: number }
-  | { type: "error"; message: string }
+  | { type: "session_joined"; gameId: string; playerId: string; sessionToken: string; lobby: LobbyState }
+  | { type: "lobby_update"; lobby: LobbyState }
+  | { type: "game_started"; gameId: string }
+  | { type: "error"; message: string; errorCode?: string }
   | { type: "pong" };
 
 // =============================================================================
