@@ -1,107 +1,61 @@
-//! WebSocket game server for Mage Knight.
+//! WebSocket and HTTP game server for Mage Knight.
 //!
 //! Protocol:
-//! - Client sends JSON messages, server responds with state updates.
-//! - Each WS connection owns one game session.
-//!
-//! Client → Server messages:
-//!   { "type": "new_game", "hero": "arythea", "seed": 42 }
-//!   { "type": "new_game", "hero": "arythea", "scenarioId": "solo_conquest" }
-//!   { "type": "new_game", "launchMode": "hotseat", "scenarioId": "full_conquest_2p", "players": [...] }
-//!   { "type": "action", "action": <LegalAction>, "epoch": 5 }
-//!   { "type": "undo" }
-//!
-//! Server → Client messages:
-//!   { "type": "state_update", "state": <ClientGameState>, "events": [...], "legal_actions": [...], "epoch": 5 }
-//!   { "type": "error", "message": "..." }
+//! - Solo / Hotseat: WS connection owns a local `GameSession` via `new_game`.
+//! - Online Multiplayer:
+//!   - HTTP bootstrap: `POST /games`, `GET /games/{gameId}`, `POST /games/{gameId}/join`
+//!   - WebSocket room messages: `create_room`, `join_game`, `select_hero`, `action`, `undo`, `ping`
+//!   - Or connect directly via `/ws?gameId=...&sessionToken=...`
+
+mod lobby;
+mod protocol;
 
 use axum::{
-    extract::ws::{Message, WebSocket, WebSocketUpgrade},
+    body::Bytes,
+    extract::{
+        ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
+        Path, Query, State,
+    },
+    http::StatusCode,
     response::{Html, IntoResponse},
-    routing::get,
-    Extension, Router,
+    routing::{get, post},
+    Json, Router,
 };
 use metrics_exporter_prometheus::PrometheusHandle;
-use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use serde::Deserialize;
+use std::sync::Arc;
+use tokio::sync::{mpsc, Mutex};
 use tower_http::cors::CorsLayer;
 
 use mk_engine::action_pipeline::{apply_legal_action, initial_events, ApplyError};
-use mk_engine::client_state::to_client_state;
-use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
 use mk_engine::setup::{create_multiplayer_game, create_solo_game_with_scenario, place_initial_tiles};
 use mk_engine::undo::UndoStack;
 use mk_env::training_scenario::{create_training_game, TrainingScenario};
-use mk_types::client_state::ClientGameState;
 use mk_types::enums::{Hero, RoundPhase};
 use mk_types::events::GameEvent;
 use mk_types::ids::PlayerId;
 use mk_types::legal_action::LegalAction;
 use mk_types::state::GameState;
 
-// =============================================================================
-// Wire protocol types
-// =============================================================================
+use lobby::{
+    build_multiplayer_initial_events, make_player_state_update, resolve_seed,
+    validate_multiplayer_scenario, AttachedConnection, LobbyError, RoomRegistry,
+    CONNECTION_QUEUE_CAPACITY,
+};
+use protocol::{
+    ClientMessage, CreateGameRequest, HttpErrorResponse, JoinGameRequest, LaunchMode,
+    NewGamePlayer, RoomBootstrapResponse, RoomStateResponse, ServerMessage, DEFAULT_PLAYER_ID,
+    ERR_INVALID_PAYLOAD, ERR_NOT_IN_ROOM, ERR_SESSION_SUPERSEDED, MAX_ONLINE_PLAYERS,
+    MIN_ONLINE_PLAYERS, PLAYER_ID_PREFIX, WS_CLOSE_POLICY_VIOLATION,
+    WS_CLOSE_SESSION_SUPERSEDED,
+};
 
-const DEFAULT_PLAYER_ID: &str = "player_0";
-const HOTSEAT_PLAYER_ID_PREFIX: &str = "player_";
+type SharedRegistry = Arc<Mutex<RoomRegistry>>;
 
-#[derive(Debug, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum ClientMessage {
-    NewGame {
-        #[serde(default)]
-        hero: Option<Hero>,
-        #[serde(default)]
-        seed: Option<u32>,
-        /// Optional JSON string for TrainingScenario (e.g. ExplorationDrill).
-        #[serde(default)]
-        scenario: Option<String>,
-        #[serde(default, rename = "launchMode")]
-        launch_mode: Option<LaunchMode>,
-        #[serde(default, rename = "scenarioId")]
-        scenario_id: Option<String>,
-        #[serde(default)]
-        players: Option<Vec<NewGamePlayer>>,
-    },
-    Action {
-        action: LegalAction,
-        epoch: u64,
-    },
-    Ping,
-    Undo,
-}
-
-#[derive(Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-enum LaunchMode {
-    Solo,
-    Hotseat,
-    Online,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct NewGamePlayer {
-    player_id: String,
-    hero: Hero,
-}
-
-static GENERATED_SEED_COUNTER: AtomicU32 = AtomicU32::new(0);
-
-fn generate_seed() -> u32 {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos() as u64)
-        .unwrap_or(0);
-    let counter = GENERATED_SEED_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let mixed = nanos ^ nanos.rotate_left(17) ^ u64::from(counter);
-    (mixed as u32) ^ ((mixed >> 32) as u32)
-}
-
-fn resolve_new_game_seed(seed: Option<u32>) -> u32 {
-    seed.unwrap_or_else(generate_seed)
+#[derive(Clone)]
+struct AppState {
+    registry: SharedRegistry,
+    prometheus_handle: Option<PrometheusHandle>,
 }
 
 /// Parse a scenario string: either a named preset or raw JSON.
@@ -135,23 +89,8 @@ fn parse_scenario_string(s: &str) -> Result<TrainingScenario, String> {
     }
 }
 
-#[derive(Debug, Serialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum ServerMessage {
-    StateUpdate {
-        state: Box<ClientGameState>,
-        events: Vec<GameEvent>,
-        legal_actions: Vec<LegalAction>,
-        epoch: u64,
-    },
-    Error {
-        message: String,
-    },
-    Pong,
-}
-
 // =============================================================================
-// Game session
+// Solo / Hotseat game session
 // =============================================================================
 
 #[derive(Debug)]
@@ -213,12 +152,14 @@ impl GameSession {
         players: &[NewGamePlayer],
     ) -> Result<Self, String> {
         let player_count = players.len();
-        if !(2..=4).contains(&player_count) {
-            return Err(format!("Hotseat requires 2-4 players, got {player_count}."));
+        if !(MIN_ONLINE_PLAYERS..=MAX_ONLINE_PLAYERS).contains(&player_count) {
+            return Err(format!(
+                "Hotseat requires {MIN_ONLINE_PLAYERS}-{MAX_ONLINE_PLAYERS} players, got {player_count}."
+            ));
         }
 
         for (index, player) in players.iter().enumerate() {
-            let expected_player_id = format!("{HOTSEAT_PLAYER_ID_PREFIX}{index}");
+            let expected_player_id = format!("{PLAYER_ID_PREFIX}{index}");
             if player.player_id != expected_player_id {
                 return Err(format!(
                     "Hotseat player at seat {} must use playerId '{}'.",
@@ -228,18 +169,8 @@ impl GameSession {
             }
         }
 
-        let scenario_config = mk_data::scenarios::get_scenario(scenario_id)
-            .ok_or_else(|| format!("Unknown scenarioId '{scenario_id}'."))?;
-
-        let player_count_u32 = player_count as u32;
-        if player_count_u32 < scenario_config.min_players
-            || player_count_u32 > scenario_config.max_players
-        {
-            return Err(format!(
-                "Scenario '{scenario_id}' requires {}-{} players, got {player_count}.",
-                scenario_config.min_players, scenario_config.max_players
-            ));
-        }
+        let scenario_config =
+            validate_multiplayer_scenario(player_count, scenario_id).map_err(|e| e.message())?;
 
         let heroes: Vec<Hero> = players.iter().map(|player| player.hero).collect();
         let state = create_multiplayer_game(seed, &heroes, scenario_config, scenario_id);
@@ -247,22 +178,7 @@ impl GameSession {
             .first()
             .copied()
             .ok_or_else(|| "Hotseat requires at least one hero.".to_string())?;
-        let active_player_id = state
-            .current_tactic_selector
-            .clone()
-            .or_else(|| state.turn_order.first().cloned())
-            .unwrap_or_else(|| PlayerId::from(DEFAULT_PLAYER_ID));
-        let events = vec![
-            GameEvent::GameStarted {
-                seed,
-                hero: first_hero,
-            },
-            GameEvent::TurnStarted {
-                player_id: active_player_id,
-                round: state.round,
-                time_of_day: state.time_of_day,
-            },
-        ];
+        let events = build_multiplayer_initial_events(&state, seed, first_hero);
 
         Ok(Self {
             state,
@@ -274,18 +190,8 @@ impl GameSession {
 
     fn make_update(&mut self) -> ServerMessage {
         let player_idx = self.view_player_idx();
-        let player_id = self.state.players[player_idx].id.clone();
-        let client_state = to_client_state(&self.state, &player_id);
-        let action_set =
-            enumerate_legal_actions_with_undo(&self.state, player_idx, &self.undo_stack);
         let events = std::mem::take(&mut self.pending_events);
-
-        ServerMessage::StateUpdate {
-            epoch: action_set.epoch,
-            legal_actions: action_set.actions,
-            state: Box::new(client_state),
-            events,
-        }
+        make_player_state_update(&self.state, &self.undo_stack, player_idx, events)
     }
 
     fn apply_action(&mut self, action: &LegalAction, epoch: u64) -> Result<(), ApplyError> {
@@ -302,7 +208,9 @@ impl GameSession {
     }
 
     fn undo(&mut self) -> bool {
-        if let Some(restored) = self.undo_stack.undo() {
+        let next_epoch = self.state.action_epoch + 1;
+        if let Some(mut restored) = self.undo_stack.undo() {
+            restored.action_epoch = next_epoch;
             self.state = restored;
             let player_idx = self.view_player_idx();
             self.pending_events = vec![GameEvent::Undone {
@@ -362,7 +270,7 @@ fn create_session_from_new_game(
     scenario_id: Option<String>,
     players: Option<Vec<NewGamePlayer>>,
 ) -> Result<GameSession, String> {
-    let seed = resolve_new_game_seed(seed);
+    let seed = resolve_seed(seed);
     match launch_mode.unwrap_or(LaunchMode::Solo) {
         LaunchMode::Solo => {
             let hero = hero.ok_or_else(|| "Solo new_game requires hero.".to_string())?;
@@ -384,121 +292,453 @@ fn create_session_from_new_game(
                 players.ok_or_else(|| "Hotseat new_game requires players.".to_string())?;
             GameSession::new_hotseat(seed, &scenario_id, &players)
         }
-        LaunchMode::Online => Err("Online launch mode is not supported by this server yet.".into()),
+        LaunchMode::Online => {
+            Err("Online launch mode uses POST /games or create_room / join_game.".into())
+        }
     }
+}
+
+// =============================================================================
+// HTTP Room Bootstrap Handlers
+// =============================================================================
+
+type HttpApiResult<T> = Result<(StatusCode, Json<T>), (StatusCode, Json<HttpErrorResponse>)>;
+
+fn lobby_http_error(err: LobbyError) -> (StatusCode, Json<HttpErrorResponse>) {
+    (
+        err.http_status(),
+        Json(HttpErrorResponse {
+            error: err.code().to_string(),
+            message: err.message(),
+        }),
+    )
+}
+
+async fn create_game_handler(
+    State(state): State<AppState>,
+    Json(req): Json<CreateGameRequest>,
+) -> HttpApiResult<RoomBootstrapResponse> {
+    let mut registry = state.registry.lock().await;
+    let resp = registry
+        .create_room(req.player_count, req.scenario_id, req.seed, req.hero_id)
+        .map_err(lobby_http_error)?;
+    Ok((StatusCode::CREATED, Json(resp)))
+}
+
+async fn get_game_handler(
+    State(state): State<AppState>,
+    Path(game_id): Path<String>,
+) -> HttpApiResult<RoomStateResponse> {
+    let registry = state.registry.lock().await;
+    let lobby = registry.get_lobby(&game_id).map_err(lobby_http_error)?;
+    Ok((StatusCode::OK, Json(RoomStateResponse { lobby })))
+}
+
+const MAX_JOIN_BODY_BYTES: usize = 4096;
+
+async fn join_game_handler(
+    State(state): State<AppState>,
+    Path(game_id): Path<String>,
+    body: Bytes,
+) -> HttpApiResult<RoomBootstrapResponse> {
+    let Json(req) = if body.is_empty() {
+        Json(JoinGameRequest::default())
+    } else if body.len() > MAX_JOIN_BODY_BYTES {
+        return Err((
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(HttpErrorResponse {
+                error: ERR_INVALID_PAYLOAD.to_string(),
+                message: format!("Request body exceeds {MAX_JOIN_BODY_BYTES} bytes."),
+            }),
+        ));
+    } else {
+        Json::<JoinGameRequest>::from_bytes(&body).map_err(|e| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(HttpErrorResponse {
+                    error: ERR_INVALID_PAYLOAD.to_string(),
+                    message: format!("Invalid JSON: {}", e.body_text()),
+                }),
+            )
+        })?
+    };
+    let mut registry = state.registry.lock().await;
+    let (resp, _) = registry
+        .join_or_rejoin_room(&game_id, req.session_token.as_deref())
+        .map_err(lobby_http_error)?;
+    Ok((StatusCode::OK, Json(resp)))
 }
 
 // =============================================================================
 // WebSocket handler
 // =============================================================================
 
-async fn ws_handler(ws: WebSocketUpgrade) -> impl IntoResponse {
-    ws.on_upgrade(handle_socket)
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WsQueryParams {
+    game_id: Option<String>,
+    session_token: Option<String>,
 }
 
-async fn handle_socket(mut socket: WebSocket) {
+async fn ws_handler(
+    ws: WebSocketUpgrade,
+    Query(query): Query<WsQueryParams>,
+    State(state): State<AppState>,
+) -> impl IntoResponse {
+    ws.on_upgrade(move |socket| handle_socket(socket, state.registry, query))
+}
+
+fn lobby_ws_error(err: LobbyError) -> ServerMessage {
+    ServerMessage::error_with_code(err.message(), err.code())
+}
+
+async fn detach_room(
+    registry: &SharedRegistry,
+    room_binding: &mut Option<AttachedConnection>,
+    room_rx: &mut Option<mpsc::Receiver<ServerMessage>>,
+) {
+    *room_rx = None;
+    if let Some(binding) = room_binding.take() {
+        registry
+            .lock()
+            .await
+            .detach_connection(&binding.game_id, &binding.player_id, binding.conn_id);
+    }
+}
+
+async fn attach_room_socket<F>(
+    registry: &SharedRegistry,
+    session: &mut Option<GameSession>,
+    room_binding: &mut Option<AttachedConnection>,
+    room_rx: &mut Option<mpsc::Receiver<ServerMessage>>,
+    bootstrap_fn: F,
+) -> Result<(), LobbyError>
+where
+    F: FnOnce(&mut RoomRegistry) -> Result<RoomBootstrapResponse, LobbyError>,
+{
+    let (tx, rx) = mpsc::channel(CONNECTION_QUEUE_CAPACITY);
+    {
+        let mut reg = registry.lock().await;
+        let bootstrap = bootstrap_fn(&mut reg)?;
+        let new_binding =
+            reg.attach_connection(&bootstrap.game_id, &bootstrap.session_token, tx)?;
+        if let Some(old_binding) = room_binding.replace(new_binding) {
+            reg.detach_connection(
+                &old_binding.game_id,
+                &old_binding.player_id,
+                old_binding.conn_id,
+            );
+        }
+    }
+    *session = None;
+    *room_rx = Some(rx);
+    Ok(())
+}
+
+async fn recv_room_msg(
+    rx: &mut Option<mpsc::Receiver<ServerMessage>>,
+) -> Option<ServerMessage> {
+    match rx.as_mut() {
+        Some(receiver) => receiver.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn send_error_and_close(
+    socket: &mut WebSocket,
+    msg: &ServerMessage,
+    code: u16,
+    reason: &'static str,
+) {
+    let _ = send_json(socket, msg).await;
+    let _ = socket
+        .send(Message::Close(Some(CloseFrame {
+            code,
+            reason: reason.into(),
+        })))
+        .await;
+}
+
+async fn handle_socket(mut socket: WebSocket, registry: SharedRegistry, query: WsQueryParams) {
     let mut session: Option<GameSession> = None;
+    let mut room_binding: Option<AttachedConnection> = None;
+    let mut room_rx: Option<mpsc::Receiver<ServerMessage>> = None;
 
-    while let Some(msg) = socket.recv().await {
-        let msg = match msg {
-            Ok(msg) => msg,
-            Err(_) => return, // client disconnected
-        };
-
-        let text = match msg {
-            Message::Text(t) => t,
-            Message::Close(_) => return,
-            _ => continue, // ignore binary/ping/pong
-        };
-
-        let client_msg: ClientMessage = match serde_json::from_str(&text) {
-            Ok(m) => m,
-            Err(e) => {
-                let _ = send_json(
-                    &mut socket,
-                    &ServerMessage::Error {
-                        message: format!("Invalid JSON: {e}"),
-                    },
-                )
-                .await;
-                continue;
+    match (query.game_id, query.session_token) {
+        (Some(game_id), Some(session_token)) => {
+            let (tx, rx) = mpsc::channel(CONNECTION_QUEUE_CAPACITY);
+            let attach_result = {
+                let mut reg = registry.lock().await;
+                reg.attach_connection(&game_id, &session_token, tx)
+            };
+            match attach_result {
+                Ok(binding) => {
+                    room_binding = Some(binding);
+                    room_rx = Some(rx);
+                }
+                Err(err) => {
+                    send_error_and_close(
+                        &mut socket,
+                        &lobby_ws_error(err),
+                        WS_CLOSE_POLICY_VIOLATION,
+                        "room_attach_failed",
+                    )
+                    .await;
+                    return;
+                }
             }
-        };
+        }
+        (Some(_), None) | (None, Some(_)) => {
+            send_error_and_close(
+                &mut socket,
+                &ServerMessage::error_with_code(
+                    "Both gameId and sessionToken query parameters are required together.",
+                    ERR_INVALID_PAYLOAD,
+                ),
+                WS_CLOSE_POLICY_VIOLATION,
+                "invalid_query_params",
+            )
+            .await;
+            return;
+        }
+        (None, None) => {}
+    }
 
-        let response = match client_msg {
-            ClientMessage::NewGame {
-                hero,
-                seed,
-                scenario,
-                launch_mode,
-                scenario_id,
-                players,
-            } => {
-                match create_session_from_new_game(
-                    hero,
-                    seed,
-                    scenario,
-                    launch_mode,
-                    scenario_id,
-                    players,
-                ) {
-                    Ok(mut s) => {
-                        let update = s.make_update();
-                        session = Some(s);
-                        update
+    loop {
+        tokio::select! {
+            maybe_outbound = recv_room_msg(&mut room_rx) => {
+                match maybe_outbound {
+                    Some(out_msg) => {
+                        if send_json(&mut socket, &out_msg).await.is_err() {
+                            break;
+                        }
                     }
-                    Err(e) => {
-                        let _ = send_json(
+                    None => {
+                        // Channel closed (superseded by a reconnecting socket or dropped).
+                        room_rx = None;
+                        room_binding = None;
+                        send_error_and_close(
                             &mut socket,
-                            &ServerMessage::Error {
-                                message: format!("Invalid new_game: {e}"),
+                            &ServerMessage::error_with_code(
+                                LobbyError::SessionSuperseded.message(),
+                                ERR_SESSION_SUPERSEDED,
+                            ),
+                            WS_CLOSE_SESSION_SUPERSEDED,
+                            ERR_SESSION_SUPERSEDED,
+                        )
+                        .await;
+                        break;
+                    }
+                }
+            }
+            maybe_inbound = socket.recv() => {
+                let msg = match maybe_inbound {
+                    Some(Ok(msg)) => msg,
+                    Some(Err(_)) | None => break,
+                };
+
+                let text = match msg {
+                    Message::Text(t) => t,
+                    Message::Close(_) => break,
+                    _ => continue, // ignore binary/ping/pong
+                };
+
+                let client_msg: ClientMessage = match serde_json::from_str(&text) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        if send_json(
+                            &mut socket,
+                            &ServerMessage::error_with_code(
+                                format!("Invalid JSON: {e}"),
+                                ERR_INVALID_PAYLOAD,
+                            ),
+                        )
+                        .await
+                        .is_err()
+                        {
+                            break;
+                        }
+                        continue;
+                    }
+                };
+
+                let mut close_after_error = false;
+                let direct_response: Option<ServerMessage> = match client_msg {
+                    ClientMessage::NewGame {
+                        hero,
+                        seed,
+                        scenario,
+                        launch_mode,
+                        scenario_id,
+                        players,
+                    } => {
+                        match create_session_from_new_game(
+                            hero,
+                            seed,
+                            scenario,
+                            launch_mode,
+                            scenario_id,
+                            players,
+                        ) {
+                            Ok(mut s) => {
+                                detach_room(&registry, &mut room_binding, &mut room_rx).await;
+                                let update = s.make_update();
+                                session = Some(s);
+                                Some(update)
+                            }
+                            Err(e) => Some(ServerMessage::error_with_code(
+                                format!("Invalid new_game: {e}"),
+                                ERR_INVALID_PAYLOAD,
+                            )),
+                        }
+                    }
+
+                    ClientMessage::CreateRoom {
+                        player_count,
+                        scenario_id,
+                        seed,
+                        hero_id,
+                    } => {
+                        let res = attach_room_socket(
+                            &registry,
+                            &mut session,
+                            &mut room_binding,
+                            &mut room_rx,
+                            |reg| reg.create_room(player_count, scenario_id, seed, hero_id),
+                        )
+                        .await;
+                        res.err().map(lobby_ws_error)
+                    }
+
+                    ClientMessage::JoinGame {
+                        game_id,
+                        session_token,
+                    } => {
+                        let res = attach_room_socket(
+                            &registry,
+                            &mut session,
+                            &mut room_binding,
+                            &mut room_rx,
+                            |reg| {
+                                reg.join_or_rejoin_room(&game_id, session_token.as_deref())
+                                    .map(|(bootstrap, _)| bootstrap)
                             },
                         )
                         .await;
-                        continue;
+                        res.err().map(lobby_ws_error)
+                    }
+
+                    ClientMessage::SelectHero { hero_id } => match room_binding.as_ref() {
+                        None => Some(ServerMessage::error_with_code(
+                            "Not in an online room. Create or join a room first.",
+                            ERR_NOT_IN_ROOM,
+                        )),
+                        Some(binding) => {
+                            let res = {
+                                let mut reg = registry.lock().await;
+                                reg.select_hero(
+                                    &binding.game_id,
+                                    &binding.player_id,
+                                    binding.conn_id,
+                                    hero_id,
+                                )
+                            };
+                            if matches!(res, Err(LobbyError::SessionSuperseded)) {
+                                close_after_error = true;
+                            }
+                            res.err().map(lobby_ws_error)
+                        }
+                    },
+
+                    ClientMessage::Action { action, epoch } => {
+                        if let Some(binding) = room_binding.as_ref() {
+                            let res = {
+                                let mut reg = registry.lock().await;
+                                reg.apply_action(
+                                    &binding.game_id,
+                                    &binding.player_id,
+                                    binding.conn_id,
+                                    &action,
+                                    epoch,
+                                )
+                            };
+                            if matches!(res, Err(LobbyError::SessionSuperseded)) {
+                                close_after_error = true;
+                            }
+                            res.err().map(lobby_ws_error)
+                        } else {
+                            let msg = match session.as_mut() {
+                                None => ServerMessage::error(
+                                    "No active game. Send new_game first.",
+                                ),
+                                Some(s) => match s.apply_action(&action, epoch) {
+                                    Ok(()) => s.make_update(),
+                                    Err(ApplyError::StaleActionSet { expected, got }) => {
+                                        ServerMessage::error(format!(
+                                            "Stale epoch: state is at {expected}, you sent {got}. Re-fetch actions."
+                                        ))
+                                    }
+                                    Err(ApplyError::InternalError(msg)) => {
+                                        ServerMessage::error(format!("Internal error: {msg}"))
+                                    }
+                                },
+                            };
+                            Some(msg)
+                        }
+                    }
+
+                    ClientMessage::Ping => Some(ServerMessage::Pong),
+
+                    ClientMessage::Undo => {
+                        if let Some(binding) = room_binding.as_ref() {
+                            let res = {
+                                let mut reg = registry.lock().await;
+                                reg.undo(&binding.game_id, &binding.player_id, binding.conn_id)
+                            };
+                            if matches!(res, Err(LobbyError::SessionSuperseded)) {
+                                close_after_error = true;
+                            }
+                            res.err().map(lobby_ws_error)
+                        } else {
+                            let msg = match session.as_mut() {
+                                None => ServerMessage::error(
+                                    "No active game. Send new_game first.",
+                                ),
+                                Some(s) => {
+                                    if s.undo() {
+                                        s.make_update()
+                                    } else {
+                                        ServerMessage::error("Nothing to undo.")
+                                    }
+                                }
+                            };
+                            Some(msg)
+                        }
+                    }
+                };
+
+                if let Some(resp) = direct_response {
+                    if close_after_error {
+                        room_rx = None;
+                        room_binding = None;
+                        send_error_and_close(
+                            &mut socket,
+                            &resp,
+                            WS_CLOSE_SESSION_SUPERSEDED,
+                            ERR_SESSION_SUPERSEDED,
+                        )
+                        .await;
+                        break;
+                    }
+                    if send_json(&mut socket, &resp).await.is_err() {
+                        break;
                     }
                 }
             }
-
-            ClientMessage::Action { action, epoch } => match session.as_mut() {
-                None => ServerMessage::Error {
-                    message: "No active game. Send new_game first.".into(),
-                },
-                Some(s) => match s.apply_action(&action, epoch) {
-                    Ok(()) => s.make_update(),
-                    Err(ApplyError::StaleActionSet { expected, got }) => ServerMessage::Error {
-                        message: format!(
-                            "Stale epoch: state is at {expected}, you sent {got}. Re-fetch actions."
-                        ),
-                    },
-                    Err(ApplyError::InternalError(msg)) => ServerMessage::Error {
-                        message: format!("Internal error: {msg}"),
-                    },
-                },
-            },
-
-            ClientMessage::Ping => ServerMessage::Pong,
-
-            ClientMessage::Undo => match session.as_mut() {
-                None => ServerMessage::Error {
-                    message: "No active game. Send new_game first.".into(),
-                },
-                Some(s) => {
-                    if s.undo() {
-                        s.make_update()
-                    } else {
-                        ServerMessage::Error {
-                            message: "Nothing to undo.".into(),
-                        }
-                    }
-                }
-            },
-        };
-
-        if send_json(&mut socket, &response).await.is_err() {
-            return; // client disconnected
         }
     }
+
+    detach_room(&registry, &mut room_binding, &mut room_rx).await;
 }
 
 async fn send_json(socket: &mut WebSocket, msg: &ServerMessage) -> Result<(), axum::Error> {
@@ -514,8 +754,11 @@ async fn health() -> &'static str {
     "mk-server ok"
 }
 
-async fn metrics_handler(Extension(handle): Extension<PrometheusHandle>) -> String {
-    handle.render()
+async fn metrics_handler(State(state): State<AppState>) -> impl IntoResponse {
+    match &state.prometheus_handle {
+        Some(handle) => (StatusCode::OK, handle.render()),
+        None => (StatusCode::SERVICE_UNAVAILABLE, String::new()),
+    }
 }
 
 async fn index() -> Html<&'static str> {
@@ -524,7 +767,7 @@ async fn index() -> Html<&'static str> {
 <html><head><title>MK Server</title></head>
 <body>
 <h1>Mage Knight WebSocket Server</h1>
-<p>Connect via WebSocket at <code>/ws</code></p>
+<p>Connect via WebSocket at <code>/ws</code> or bootstrap rooms at <code>POST /games</code>.</p>
 <pre>
 // Example:
 const ws = new WebSocket("ws://localhost:3030/ws");
@@ -533,6 +776,24 @@ ws.onopen = () => ws.send(JSON.stringify({ type: "new_game", hero: "arythea", se
 </pre>
 </body></html>"#,
     )
+}
+
+fn build_router(registry: SharedRegistry, prometheus_handle: Option<PrometheusHandle>) -> Router {
+    let app_state = AppState {
+        registry,
+        prometheus_handle,
+    };
+
+    Router::new()
+        .route("/", get(index))
+        .route("/health", get(health))
+        .route("/metrics", get(metrics_handler))
+        .route("/games", post(create_game_handler))
+        .route("/games/{game_id}", get(get_game_handler))
+        .route("/games/{game_id}/join", post(join_game_handler))
+        .route("/ws", get(ws_handler))
+        .layer(CorsLayer::permissive())
+        .with_state(app_state)
 }
 
 #[tokio::main]
@@ -554,13 +815,8 @@ async fn main() {
         }
     });
 
-    let app = Router::new()
-        .route("/", get(index))
-        .route("/health", get(health))
-        .route("/metrics", get(metrics_handler))
-        .route("/ws", get(ws_handler))
-        .layer(CorsLayer::permissive())
-        .layer(Extension(prometheus_handle));
+    let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+    let app = build_router(registry, Some(prometheus_handle));
 
     let addr = format!("0.0.0.0:{port}");
 
@@ -578,7 +834,14 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::{
+        LobbySlot, LobbyState, LobbyStatus, ERR_GAME_ALREADY_STARTED, ERR_GAME_FULL,
+        ERR_INVALID_PLAYER_COUNT, ERR_INVALID_SCENARIO, ERR_INVALID_SESSION,
+        SCENARIO_FULL_CONQUEST_2P, SCENARIO_FULL_CONQUEST_3P,
+    };
     use mk_types::ids::TacticId;
+
+    const TEST_PLAYER_1: &str = "player_1";
 
     #[test]
     fn new_game_without_seed_deserializes_as_unseeded() {
@@ -614,8 +877,8 @@ mod tests {
 
     #[test]
     fn generated_seed_is_not_fixed() {
-        let first = resolve_new_game_seed(None);
-        let second = resolve_new_game_seed(None);
+        let first = resolve_seed(None);
+        let second = resolve_seed(None);
 
         assert_ne!(first, second);
     }
@@ -643,7 +906,7 @@ mod tests {
                 ..
             } => {
                 assert_eq!(launch_mode, Some(LaunchMode::Hotseat));
-                assert_eq!(scenario_id.as_deref(), Some("full_conquest_2p"));
+                assert_eq!(scenario_id.as_deref(), Some(SCENARIO_FULL_CONQUEST_2P));
                 assert_eq!(players.unwrap().len(), 2);
             }
             _ => panic!("expected new_game"),
@@ -698,7 +961,7 @@ mod tests {
             Some(42),
             None,
             Some(LaunchMode::Solo),
-            Some("full_conquest_2p".to_string()),
+            Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
             None,
         );
 
@@ -729,11 +992,11 @@ mod tests {
             Some("unknown".to_string()),
             Some(vec![
                 NewGamePlayer {
-                    player_id: "player_0".to_string(),
+                    player_id: DEFAULT_PLAYER_ID.to_string(),
                     hero: Hero::Arythea,
                 },
                 NewGamePlayer {
-                    player_id: "player_1".to_string(),
+                    player_id: TEST_PLAYER_1.to_string(),
                     hero: Hero::Tovak,
                 },
             ]),
@@ -749,14 +1012,14 @@ mod tests {
             Some(42),
             None,
             Some(LaunchMode::Hotseat),
-            Some("full_conquest_3p".to_string()),
+            Some(SCENARIO_FULL_CONQUEST_3P.to_string()),
             Some(vec![
                 NewGamePlayer {
-                    player_id: "player_0".to_string(),
+                    player_id: DEFAULT_PLAYER_ID.to_string(),
                     hero: Hero::Arythea,
                 },
                 NewGamePlayer {
-                    player_id: "player_1".to_string(),
+                    player_id: TEST_PLAYER_1.to_string(),
                     hero: Hero::Tovak,
                 },
             ]),
@@ -772,14 +1035,14 @@ mod tests {
             Some(42),
             None,
             Some(LaunchMode::Hotseat),
-            Some("full_conquest_2p".to_string()),
+            Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
             Some(vec![
                 NewGamePlayer {
-                    player_id: "player_0".to_string(),
+                    player_id: DEFAULT_PLAYER_ID.to_string(),
                     hero: Hero::Arythea,
                 },
                 NewGamePlayer {
-                    player_id: "player_1".to_string(),
+                    player_id: TEST_PLAYER_1.to_string(),
                     hero: Hero::Tovak,
                 },
             ]),
@@ -801,11 +1064,11 @@ mod tests {
             Some("blitz_conquest_2p".to_string()),
             Some(vec![
                 NewGamePlayer {
-                    player_id: "player_0".to_string(),
+                    player_id: DEFAULT_PLAYER_ID.to_string(),
                     hero: Hero::Arythea,
                 },
                 NewGamePlayer {
-                    player_id: "player_1".to_string(),
+                    player_id: TEST_PLAYER_1.to_string(),
                     hero: Hero::Tovak,
                 },
             ]),
@@ -824,14 +1087,14 @@ mod tests {
             Some(42),
             None,
             Some(LaunchMode::Hotseat),
-            Some("full_conquest_2p".to_string()),
+            Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
             Some(vec![
                 NewGamePlayer {
-                    player_id: "player_0".to_string(),
+                    player_id: DEFAULT_PLAYER_ID.to_string(),
                     hero: Hero::Arythea,
                 },
                 NewGamePlayer {
-                    player_id: "player_1".to_string(),
+                    player_id: TEST_PLAYER_1.to_string(),
                     hero: Hero::Tovak,
                 },
             ]),
@@ -868,5 +1131,360 @@ mod tests {
             .unwrap();
 
         assert_eq!(session.view_player_idx(), 0);
+    }
+
+    #[test]
+    fn lobby_client_messages_deserialize_with_camel_case_fields() {
+        let create_msg: ClientMessage = serde_json::from_str(
+            r#"{"type":"create_room","playerCount":3,"scenarioId":"blitz_conquest_3p","seed":77,"heroId":"goldyx"}"#,
+        )
+        .unwrap();
+        match create_msg {
+            ClientMessage::CreateRoom {
+                player_count,
+                scenario_id,
+                seed,
+                hero_id,
+            } => {
+                assert_eq!(player_count, 3);
+                assert_eq!(scenario_id.as_deref(), Some("blitz_conquest_3p"));
+                assert_eq!(seed, Some(77));
+                assert_eq!(hero_id, Some(Hero::Goldyx));
+            }
+            _ => panic!("expected create_room"),
+        }
+
+        let join_msg: ClientMessage = serde_json::from_str(
+            r#"{"type":"join_game","gameId":"ABC234","sessionToken":"tok123"}"#,
+        )
+        .unwrap();
+        match join_msg {
+            ClientMessage::JoinGame {
+                game_id,
+                session_token,
+            } => {
+                assert_eq!(game_id, "ABC234");
+                assert_eq!(session_token.as_deref(), Some("tok123"));
+            }
+            _ => panic!("expected join_game"),
+        }
+
+        let select_msg: ClientMessage =
+            serde_json::from_str(r#"{"type":"select_hero","heroId":"norowas"}"#).unwrap();
+        match select_msg {
+            ClientMessage::SelectHero { hero_id } => assert_eq!(hero_id, Hero::Norowas),
+            _ => panic!("expected select_hero"),
+        }
+    }
+
+    #[test]
+    fn lobby_server_messages_serialize_with_expected_camel_case_fields() {
+        let lobby = LobbyState {
+            game_id: "ROOM99".to_string(),
+            scenario_id: SCENARIO_FULL_CONQUEST_2P.to_string(),
+            player_count: 2,
+            status: LobbyStatus::Lobby,
+            slots: vec![
+                LobbySlot {
+                    player_id: Some(DEFAULT_PLAYER_ID.to_string()),
+                    hero_id: Some(Hero::Arythea),
+                    ready: true,
+                },
+                LobbySlot {
+                    player_id: None,
+                    hero_id: None,
+                    ready: false,
+                },
+            ],
+        };
+
+        let joined_json = serde_json::to_value(ServerMessage::SessionJoined {
+            game_id: "ROOM99".to_string(),
+            player_id: DEFAULT_PLAYER_ID.to_string(),
+            session_token: "sec123".to_string(),
+            lobby: lobby.clone(),
+        })
+        .unwrap();
+        assert_eq!(joined_json["type"], "session_joined");
+        assert_eq!(joined_json["gameId"], "ROOM99");
+        assert_eq!(joined_json["playerId"], DEFAULT_PLAYER_ID);
+        assert_eq!(joined_json["sessionToken"], "sec123");
+        assert_eq!(joined_json["lobby"]["playerCount"], 2);
+        assert_eq!(
+            joined_json["lobby"]["scenarioId"],
+            SCENARIO_FULL_CONQUEST_2P
+        );
+        assert_eq!(joined_json["lobby"]["slots"][0]["heroId"], "arythea");
+
+        let lobby_json = serde_json::to_value(ServerMessage::LobbyUpdate { lobby }).unwrap();
+        assert_eq!(lobby_json["type"], "lobby_update");
+        assert_eq!(lobby_json["lobby"]["gameId"], "ROOM99");
+
+        let started_json = serde_json::to_value(ServerMessage::GameStarted {
+            game_id: "ROOM99".to_string(),
+        })
+        .unwrap();
+        assert_eq!(started_json["type"], "game_started");
+        assert_eq!(started_json["gameId"], "ROOM99");
+
+        let plain_err = serde_json::to_value(ServerMessage::error("oops")).unwrap();
+        assert!(plain_err.get("errorCode").is_none());
+
+        let coded_err =
+            serde_json::to_value(ServerMessage::error_with_code("full", ERR_GAME_FULL)).unwrap();
+        assert_eq!(coded_err["errorCode"], ERR_GAME_FULL);
+    }
+
+    async fn read_json_body<T: serde::de::DeserializeOwned>(
+        resp: axum::response::Response,
+    ) -> T {
+        use http_body_util::BodyExt;
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn http_room_bootstrap_and_join_lifecycle() {
+        use axum::body::Body;
+        use axum::http::{header, Method, Request};
+        use tower::ServiceExt;
+
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let app = build_router(registry.clone(), None);
+
+        // Invalid playerCount -> 400 Bad Request
+        let bad_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/games")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"playerCount":1}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_resp.status(), StatusCode::BAD_REQUEST);
+        let bad_err: HttpErrorResponse = read_json_body(bad_resp).await;
+        assert_eq!(bad_err.error, ERR_INVALID_PLAYER_COUNT);
+
+        // Invalid / mismatched scenarioId -> 400 Bad Request
+        let bad_scen_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/games")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"playerCount":2,"scenarioId":"full_conquest_3p"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_scen_resp.status(), StatusCode::BAD_REQUEST);
+        let bad_scen_err: HttpErrorResponse = read_json_body(bad_scen_resp).await;
+        assert_eq!(bad_scen_err.error, ERR_INVALID_SCENARIO);
+
+        // Create room -> 201 Created
+        let create_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/games")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"playerCount":2,"seed":42,"heroId":"arythea"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(create_resp.status(), StatusCode::CREATED);
+        let p0: RoomBootstrapResponse = read_json_body(create_resp).await;
+        assert_eq!(p0.player_id, DEFAULT_PLAYER_ID);
+        assert_eq!(p0.lobby.player_count, 2);
+        assert_eq!(p0.lobby.slots[0].hero_id, Some(Hero::Arythea));
+
+        // GET /games/{game_id} (case-insensitive) -> 200 OK
+        let get_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(format!("/games/{}", p0.game_id.to_lowercase()))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(get_resp.status(), StatusCode::OK);
+        let room_state: RoomStateResponse = read_json_body(get_resp).await;
+        assert_eq!(room_state.lobby.game_id, p0.game_id);
+
+        // GET unknown game -> 404 Not Found
+        let missing_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri("/games/NOPE99")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(missing_resp.status(), StatusCode::NOT_FOUND);
+
+        // POST /games/{game_id}/join with malformed JSON -> 400 structured JSON
+        let bad_json_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/games/{}/join", p0.game_id))
+                    .body(Body::from("{not-json"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_json_resp.status(), StatusCode::BAD_REQUEST);
+        let bad_json_err: HttpErrorResponse = read_json_body(bad_json_resp).await;
+        assert_eq!(bad_json_err.error, ERR_INVALID_PAYLOAD);
+
+        // POST /games/{game_id}/join with oversized body -> 413 Payload Too Large
+        let oversized = "x".repeat(MAX_JOIN_BODY_BYTES + 1);
+        let oversized_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/games/{}/join", p0.game_id))
+                    .body(Body::from(oversized))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(oversized_resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let oversized_err: HttpErrorResponse = read_json_body(oversized_resp).await;
+        assert_eq!(oversized_err.error, ERR_INVALID_PAYLOAD);
+
+        // POST /games/{game_id}/join with empty body -> 200 OK as player_1
+        let join_p1_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/games/{}/join", p0.game_id))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(join_p1_resp.status(), StatusCode::OK);
+        let p1: RoomBootstrapResponse = read_json_body(join_p1_resp).await;
+        assert_eq!(p1.player_id, TEST_PLAYER_1);
+
+        // Idempotent rejoin WITHOUT Content-Type header still parses sessionToken
+        let rejoin_p0_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/games/{}/join", p0.game_id))
+                    .body(Body::from(format!(
+                        r#"{{"sessionToken":"{}"}}"#,
+                        p0.session_token
+                    )))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rejoin_p0_resp.status(), StatusCode::OK);
+        let p0_rejoined: RoomBootstrapResponse = read_json_body(rejoin_p0_resp).await;
+        assert_eq!(p0_rejoined.player_id, DEFAULT_PLAYER_ID);
+        assert_eq!(p0_rejoined.session_token, p0.session_token);
+
+        // Third player without token -> 409 Conflict (game_full)
+        let full_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/games/{}/join", p0.game_id))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(full_resp.status(), StatusCode::CONFLICT);
+        let full_err: HttpErrorResponse = read_json_body(full_resp).await;
+        assert_eq!(full_err.error, ERR_GAME_FULL);
+
+        // Invalid session token -> 401 Unauthorized (invalid_session)
+        let unauth_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/games/{}/join", p0.game_id))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"sessionToken":"bad-token"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unauth_resp.status(), StatusCode::UNAUTHORIZED);
+        let unauth_err: HttpErrorResponse = read_json_body(unauth_resp).await;
+        assert_eq!(unauth_err.error, ERR_INVALID_SESSION);
+
+        // Transition room to Started, then verify HTTP join/rejoin behavior
+        {
+            let mut reg = registry.lock().await;
+            let (tx1, _rx1) = mpsc::channel(CONNECTION_QUEUE_CAPACITY);
+            let c1 = reg
+                .attach_connection(&p0.game_id, &p1.session_token, tx1)
+                .unwrap();
+            reg.select_hero(&p0.game_id, &p1.player_id, c1.conn_id, Hero::Tovak)
+                .unwrap();
+        }
+
+        let late_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/games/{}/join", p0.game_id))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(late_resp.status(), StatusCode::CONFLICT);
+        let late_err: HttpErrorResponse = read_json_body(late_resp).await;
+        assert_eq!(late_err.error, ERR_GAME_ALREADY_STARTED);
+
+        let mid_rejoin_resp = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/games/{}/join", p0.game_id))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(format!(
+                        r#"{{"sessionToken":"{}"}}"#,
+                        p1.session_token
+                    )))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(mid_rejoin_resp.status(), StatusCode::OK);
+        let p1_rejoined: RoomBootstrapResponse = read_json_body(mid_rejoin_resp).await;
+        assert_eq!(p1_rejoined.player_id, TEST_PLAYER_1);
+        assert_eq!(p1_rejoined.lobby.status, LobbyStatus::Started);
     }
 }

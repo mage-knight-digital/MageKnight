@@ -1,0 +1,236 @@
+//! Wire protocol and HTTP DTO types for `mk-server`.
+
+use mk_types::client_state::ClientGameState;
+use mk_types::enums::Hero;
+use mk_types::events::GameEvent;
+use mk_types::legal_action::LegalAction;
+use serde::{Deserialize, Serialize};
+
+// =============================================================================
+// Constants (No Magic Strings)
+// =============================================================================
+
+pub const DEFAULT_PLAYER_ID: &str = "player_0";
+pub const PLAYER_ID_PREFIX: &str = "player_";
+
+pub const SCENARIO_FULL_CONQUEST_2P: &str = "full_conquest_2p";
+pub const SCENARIO_FULL_CONQUEST_3P: &str = "full_conquest_3p";
+pub const SCENARIO_FULL_CONQUEST_4P: &str = "full_conquest_4p";
+
+pub const MIN_ONLINE_PLAYERS: usize = 2;
+pub const MAX_ONLINE_PLAYERS: usize = 4;
+pub const REDACTED_ONLINE_SEED: u32 = 0;
+
+pub const WS_CLOSE_POLICY_VIOLATION: u16 = 1008;
+pub const WS_CLOSE_SESSION_SUPERSEDED: u16 = 4001;
+
+pub const ERR_INVALID_PLAYER_COUNT: &str = "invalid_player_count";
+pub const ERR_INVALID_SCENARIO: &str = "invalid_scenario";
+pub const ERR_GAME_NOT_FOUND: &str = "game_not_found";
+pub const ERR_GAME_ALREADY_STARTED: &str = "game_already_started";
+pub const ERR_GAME_NOT_STARTED: &str = "game_not_started";
+pub const ERR_GAME_FULL: &str = "game_full";
+pub const ERR_INVALID_SESSION: &str = "invalid_session";
+pub const ERR_SESSION_SUPERSEDED: &str = "session_superseded";
+pub const ERR_HERO_ALREADY_TAKEN: &str = "hero_already_taken";
+pub const ERR_NOT_IN_LOBBY: &str = "not_in_lobby";
+pub const ERR_NOT_IN_ROOM: &str = "not_in_room";
+pub const ERR_ACTION_NOT_LEGAL: &str = "action_not_legal";
+pub const ERR_STALE_EPOCH: &str = "stale_epoch";
+pub const ERR_NOTHING_TO_UNDO: &str = "nothing_to_undo";
+pub const ERR_INVALID_PAYLOAD: &str = "invalid_payload";
+pub const ERR_SERVER_AT_CAPACITY: &str = "server_at_capacity";
+pub const ERR_INTERNAL: &str = "internal_error";
+
+pub fn default_multiplayer_scenario_id(player_count: usize) -> Option<&'static str> {
+    match player_count {
+        2 => Some(SCENARIO_FULL_CONQUEST_2P),
+        3 => Some(SCENARIO_FULL_CONQUEST_3P),
+        4 => Some(SCENARIO_FULL_CONQUEST_4P),
+        _ => None,
+    }
+}
+
+// =============================================================================
+// Lobby & Bootstrap DTOs
+// =============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LobbyStatus {
+    Lobby,
+    Started,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LobbySlot {
+    pub player_id: Option<String>,
+    pub hero_id: Option<Hero>,
+    pub ready: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LobbyState {
+    pub game_id: String,
+    pub scenario_id: String,
+    pub player_count: usize,
+    pub status: LobbyStatus,
+    pub slots: Vec<LobbySlot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomBootstrapResponse {
+    pub game_id: String,
+    pub player_id: String,
+    pub session_token: String,
+    pub lobby: LobbyState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomStateResponse {
+    pub lobby: LobbyState,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateGameRequest {
+    pub player_count: usize,
+    #[serde(default)]
+    pub scenario_id: Option<String>,
+    #[serde(default)]
+    pub seed: Option<u32>,
+    #[serde(default)]
+    pub hero_id: Option<Hero>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct JoinGameRequest {
+    #[serde(default)]
+    pub session_token: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HttpErrorResponse {
+    pub error: String,
+    pub message: String,
+}
+
+// =============================================================================
+// WebSocket Messages
+// =============================================================================
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LaunchMode {
+    Solo,
+    Hotseat,
+    Online,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewGamePlayer {
+    pub player_id: String,
+    pub hero: Hero,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ClientMessage {
+    NewGame {
+        #[serde(default)]
+        hero: Option<Hero>,
+        #[serde(default)]
+        seed: Option<u32>,
+        /// Optional JSON string for TrainingScenario (e.g. ExplorationDrill).
+        #[serde(default)]
+        scenario: Option<String>,
+        #[serde(default, rename = "launchMode")]
+        launch_mode: Option<LaunchMode>,
+        #[serde(default, rename = "scenarioId")]
+        scenario_id: Option<String>,
+        #[serde(default)]
+        players: Option<Vec<NewGamePlayer>>,
+    },
+    Action {
+        action: LegalAction,
+        epoch: u64,
+    },
+    Ping,
+    Undo,
+    CreateRoom {
+        #[serde(rename = "playerCount")]
+        player_count: usize,
+        #[serde(default, rename = "scenarioId")]
+        scenario_id: Option<String>,
+        #[serde(default)]
+        seed: Option<u32>,
+        #[serde(default, rename = "heroId")]
+        hero_id: Option<Hero>,
+    },
+    JoinGame {
+        #[serde(rename = "gameId")]
+        game_id: String,
+        #[serde(default, rename = "sessionToken")]
+        session_token: Option<String>,
+    },
+    SelectHero {
+        #[serde(rename = "heroId")]
+        hero_id: Hero,
+    },
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ServerMessage {
+    StateUpdate {
+        state: Box<ClientGameState>,
+        events: Vec<GameEvent>,
+        legal_actions: Vec<LegalAction>,
+        epoch: u64,
+    },
+    Error {
+        message: String,
+        #[serde(skip_serializing_if = "Option::is_none", rename = "errorCode")]
+        error_code: Option<String>,
+    },
+    Pong,
+    SessionJoined {
+        #[serde(rename = "gameId")]
+        game_id: String,
+        #[serde(rename = "playerId")]
+        player_id: String,
+        #[serde(rename = "sessionToken")]
+        session_token: String,
+        lobby: LobbyState,
+    },
+    LobbyUpdate {
+        lobby: LobbyState,
+    },
+    GameStarted {
+        #[serde(rename = "gameId")]
+        game_id: String,
+    },
+}
+
+impl ServerMessage {
+    pub fn error(message: impl Into<String>) -> Self {
+        Self::Error {
+            message: message.into(),
+            error_code: None,
+        }
+    }
+
+    pub fn error_with_code(message: impl Into<String>, error_code: impl Into<String>) -> Self {
+        Self::Error {
+            message: message.into(),
+            error_code: Some(error_code.into()),
+        }
+    }
+}

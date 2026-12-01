@@ -177,18 +177,30 @@ fn to_client_pending(
 ) -> ClientPendingInfo {
     let kind = pending_kind(active).to_string();
     let label = pending_label(active).to_string();
-    let options = pending_options(active, player, state);
-    let selected = match active {
-        ActivePending::SubsetSelection(ss) => ss.selected.clone(),
-        _ => Vec::new(),
+    let options = if is_self {
+        pending_options(active, player, state)
+    } else {
+        Vec::new()
     };
-    let level_up_data = match active {
-        ActivePending::LevelUpReward(reward) => Some(ClientLevelUpData {
-            level: reward.level,
-            drawn_skills: reward.drawn_skills.to_vec(),
-            common_pool_skills: state.offers.common_skills.clone(),
-        }),
-        _ => None,
+    let selected = if is_self {
+        match active {
+            ActivePending::SubsetSelection(ss) => ss.selected.clone(),
+            _ => Vec::new(),
+        }
+    } else {
+        Vec::new()
+    };
+    let level_up_data = if is_self {
+        match active {
+            ActivePending::LevelUpReward(reward) => Some(ClientLevelUpData {
+                level: reward.level,
+                drawn_skills: reward.drawn_skills.to_vec(),
+                common_pool_skills: state.offers.common_skills.clone(),
+            }),
+            _ => None,
+        }
+    } else {
+        None
     };
     let card_ids = pending_card_ids(active, player, is_self);
     ClientPendingInfo {
@@ -1081,5 +1093,56 @@ mod tests {
             other_pending.card_ids.is_empty(),
             "Opponent should not see private artifact selection card IDs"
         );
+    }
+
+    #[test]
+    fn pending_options_and_card_ids_redacted_for_opponent() {
+        let mut state = create_solo_game(42, Hero::Arythea);
+        state.players[0].pending.active = Some(ActivePending::Choice(
+            mk_types::pending::PendingChoice {
+                card_id: Some(CardId::from("improvisation")),
+                skill_id: None,
+                unit_instance_id: None,
+                options: vec![mk_types::effect::CardEffect::Noop],
+                continuation: Vec::new(),
+                movement_bonus_applied: false,
+                resolution: ChoiceResolution::DiscardThenContinue {
+                    eligible_indices: vec![0, 1],
+                },
+            },
+        ));
+
+        let self_id = state.players[0].id.clone();
+        let self_view = to_client_state(&state, &self_id);
+        let self_pending = self_view.players[0].pending.as_ref().unwrap();
+        assert_eq!(self_pending.options.len(), 2);
+
+        let other_view = to_client_state(&state, &PlayerId::from("other_player"));
+        let other_pending = other_view.players[0].pending.as_ref().unwrap();
+        assert!(
+            other_pending.options.is_empty(),
+            "Opponent should not see private hand card names in pending.options"
+        );
+
+        state.players[0].pending.active = Some(ActivePending::DiscardForCrystal(
+            mk_types::pending::PendingDiscardForCrystal {
+                source_card_id: CardId::from("crystallize"),
+                optional: false,
+                discarded_card_id: None,
+                awaiting_color_choice: false,
+            },
+        ));
+        let self_crystal = to_client_state(&state, &self_id);
+        assert!(!self_crystal.players[0]
+            .pending
+            .as_ref()
+            .unwrap()
+            .card_ids
+            .is_empty());
+
+        let other_crystal = to_client_state(&state, &PlayerId::from("other_player"));
+        let other_crystal_pending = other_crystal.players[0].pending.as_ref().unwrap();
+        assert!(other_crystal_pending.card_ids.is_empty());
+        assert!(other_crystal_pending.options.is_empty());
     }
 }

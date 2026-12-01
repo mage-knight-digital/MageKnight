@@ -1,0 +1,1562 @@
+//! Room registry, pre-game lobby state, session bootstrap, and online gameplay orchestration.
+
+use axum::http::StatusCode;
+use mk_engine::action_pipeline::{apply_legal_action, ApplyError};
+use mk_engine::client_state::to_client_state;
+use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
+use mk_engine::setup::{create_multiplayer_game, place_initial_tiles};
+use mk_engine::undo::UndoStack;
+use mk_types::enums::Hero;
+use mk_types::events::GameEvent;
+use mk_types::ids::PlayerId;
+use mk_types::legal_action::LegalAction;
+use mk_types::state::{GameState, ScenarioConfig};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::sync::mpsc;
+
+use crate::protocol::{
+    default_multiplayer_scenario_id, LobbySlot, LobbyState, LobbyStatus, RoomBootstrapResponse,
+    ServerMessage, DEFAULT_PLAYER_ID, ERR_ACTION_NOT_LEGAL, ERR_GAME_ALREADY_STARTED,
+    ERR_GAME_FULL, ERR_GAME_NOT_FOUND, ERR_GAME_NOT_STARTED, ERR_HERO_ALREADY_TAKEN, ERR_INTERNAL,
+    ERR_INVALID_PLAYER_COUNT, ERR_INVALID_SCENARIO, ERR_INVALID_SESSION, ERR_NOTHING_TO_UNDO,
+    ERR_NOT_IN_LOBBY, ERR_NOT_IN_ROOM, ERR_SERVER_AT_CAPACITY, ERR_SESSION_SUPERSEDED,
+    ERR_STALE_EPOCH, MAX_ONLINE_PLAYERS, MIN_ONLINE_PLAYERS, PLAYER_ID_PREFIX,
+    REDACTED_ONLINE_SEED,
+};
+
+const GAME_ID_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const GAME_ID_LEN: usize = 6;
+const SESSION_TOKEN_BYTES: usize = 16;
+
+pub const CONNECTION_QUEUE_CAPACITY: usize = 64;
+pub const DEFAULT_MAX_ROOMS: usize = 1024;
+
+static GENERATED_SEED_COUNTER: AtomicU32 = AtomicU32::new(0);
+
+// =============================================================================
+// Shared session/seed/scenario helpers
+// =============================================================================
+
+pub fn resolve_seed(seed: Option<u32>) -> u32 {
+    seed.unwrap_or_else(generate_seed)
+}
+
+fn generate_seed() -> u32 {
+    let mut bytes = [0u8; 4];
+    if getrandom::fill(&mut bytes).is_ok() {
+        return u32::from_le_bytes(bytes);
+    }
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos() as u64)
+        .unwrap_or(0);
+    let counter = GENERATED_SEED_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let mixed = nanos ^ nanos.rotate_left(17) ^ u64::from(counter);
+    (mixed as u32) ^ ((mixed >> 32) as u32)
+}
+
+pub fn validate_multiplayer_scenario(
+    player_count: usize,
+    scenario_id: &str,
+) -> Result<ScenarioConfig, LobbyError> {
+    if !(MIN_ONLINE_PLAYERS..=MAX_ONLINE_PLAYERS).contains(&player_count) {
+        return Err(LobbyError::InvalidPlayerCount(player_count));
+    }
+
+    let config = mk_data::scenarios::get_scenario(scenario_id)
+        .ok_or_else(|| LobbyError::InvalidScenario(format!("Unknown scenarioId '{scenario_id}'.")))?;
+
+    let count_u32 = player_count as u32;
+    if count_u32 < config.min_players || count_u32 > config.max_players {
+        return Err(LobbyError::InvalidScenario(format!(
+            "Scenario '{scenario_id}' requires {}-{} players, got {player_count}.",
+            config.min_players, config.max_players
+        )));
+    }
+
+    Ok(config)
+}
+
+pub fn build_multiplayer_initial_events(
+    state: &GameState,
+    seed: u32,
+    first_hero: Hero,
+) -> Vec<GameEvent> {
+    let active_player_id = state
+        .current_tactic_selector
+        .clone()
+        .or_else(|| state.turn_order.first().cloned())
+        .unwrap_or_else(|| PlayerId::from(DEFAULT_PLAYER_ID));
+    vec![
+        GameEvent::GameStarted {
+            seed,
+            hero: first_hero,
+        },
+        GameEvent::TurnStarted {
+            player_id: active_player_id,
+            round: state.round,
+            time_of_day: state.time_of_day,
+        },
+    ]
+}
+
+pub fn make_player_state_update(
+    state: &GameState,
+    undo_stack: &UndoStack,
+    player_idx: usize,
+    events: Vec<GameEvent>,
+) -> ServerMessage {
+    let player_id = state.players[player_idx].id.clone();
+    let client_state = to_client_state(state, &player_id);
+    let action_set = enumerate_legal_actions_with_undo(state, player_idx, undo_stack);
+    ServerMessage::StateUpdate {
+        epoch: action_set.epoch,
+        legal_actions: action_set.actions,
+        state: Box::new(client_state),
+        events,
+    }
+}
+
+// =============================================================================
+// Errors
+// =============================================================================
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LobbyError {
+    InvalidPlayerCount(usize),
+    InvalidScenario(String),
+    GameNotFound(String),
+    GameAlreadyStarted(String),
+    GameNotStarted(String),
+    GameFull(String),
+    InvalidSession,
+    SessionSuperseded,
+    HeroAlreadyTaken(Hero),
+    NotInLobby,
+    PlayerNotInRoom,
+    StaleEpoch { expected: u64, got: u64 },
+    ActionNotLegal,
+    NothingToUndo,
+    ServerAtCapacity,
+    Internal(String),
+}
+
+impl LobbyError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidPlayerCount(_) => ERR_INVALID_PLAYER_COUNT,
+            Self::InvalidScenario(_) => ERR_INVALID_SCENARIO,
+            Self::GameNotFound(_) => ERR_GAME_NOT_FOUND,
+            Self::GameAlreadyStarted(_) => ERR_GAME_ALREADY_STARTED,
+            Self::GameNotStarted(_) => ERR_GAME_NOT_STARTED,
+            Self::GameFull(_) => ERR_GAME_FULL,
+            Self::InvalidSession => ERR_INVALID_SESSION,
+            Self::SessionSuperseded => ERR_SESSION_SUPERSEDED,
+            Self::HeroAlreadyTaken(_) => ERR_HERO_ALREADY_TAKEN,
+            Self::NotInLobby => ERR_NOT_IN_LOBBY,
+            Self::PlayerNotInRoom => ERR_NOT_IN_ROOM,
+            Self::StaleEpoch { .. } => ERR_STALE_EPOCH,
+            Self::ActionNotLegal => ERR_ACTION_NOT_LEGAL,
+            Self::NothingToUndo => ERR_NOTHING_TO_UNDO,
+            Self::ServerAtCapacity => ERR_SERVER_AT_CAPACITY,
+            Self::Internal(_) => ERR_INTERNAL,
+        }
+    }
+
+    pub fn message(&self) -> String {
+        match self {
+            Self::InvalidPlayerCount(count) => {
+                format!(
+                    "Online games require {MIN_ONLINE_PLAYERS}-{MAX_ONLINE_PLAYERS} players, got {count}."
+                )
+            }
+            Self::InvalidScenario(reason) => reason.clone(),
+            Self::GameNotFound(game_id) => format!("Game '{game_id}' was not found."),
+            Self::GameAlreadyStarted(game_id) => {
+                format!("Game '{game_id}' has already started.")
+            }
+            Self::GameNotStarted(game_id) => {
+                format!("Game '{game_id}' has not started yet.")
+            }
+            Self::GameFull(game_id) => format!("Game '{game_id}' is full."),
+            Self::InvalidSession => "Invalid or unknown session token.".to_string(),
+            Self::SessionSuperseded => {
+                "Session has been superseded by a newer connection.".to_string()
+            }
+            Self::HeroAlreadyTaken(hero) => format!("Hero '{hero:?}' is already taken."),
+            Self::NotInLobby => "Room is no longer in the lobby phase.".to_string(),
+            Self::PlayerNotInRoom => "Player is not part of this room.".to_string(),
+            Self::StaleEpoch { expected, got } => {
+                format!("Stale epoch: state is at {expected}, you sent {got}. Re-fetch actions.")
+            }
+            Self::ActionNotLegal => "Action is not currently legal for this player.".to_string(),
+            Self::NothingToUndo => "Nothing to undo.".to_string(),
+            Self::ServerAtCapacity => "Server room capacity reached. Try again later.".to_string(),
+            Self::Internal(msg) => format!("Internal error: {msg}"),
+        }
+    }
+
+    pub fn http_status(&self) -> StatusCode {
+        match self {
+            Self::InvalidPlayerCount(_)
+            | Self::InvalidScenario(_)
+            | Self::HeroAlreadyTaken(_)
+            | Self::NotInLobby
+            | Self::ActionNotLegal => StatusCode::BAD_REQUEST,
+            Self::InvalidSession => StatusCode::UNAUTHORIZED,
+            Self::GameNotFound(_) | Self::PlayerNotInRoom => StatusCode::NOT_FOUND,
+            Self::GameAlreadyStarted(_)
+            | Self::GameNotStarted(_)
+            | Self::GameFull(_)
+            | Self::SessionSuperseded
+            | Self::StaleEpoch { .. }
+            | Self::NothingToUndo => StatusCode::CONFLICT,
+            Self::ServerAtCapacity => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+}
+
+// =============================================================================
+// Random ID / token generation & normalization
+// =============================================================================
+
+fn normalize_game_id(game_id: &str) -> String {
+    game_id.trim().to_ascii_uppercase()
+}
+
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    let a_bytes = a.as_bytes();
+    let b_bytes = b.as_bytes();
+    let max_len = a_bytes.len().max(b_bytes.len());
+    let mut diff = a_bytes.len() ^ b_bytes.len();
+    for i in 0..max_len {
+        let ab = a_bytes.get(i).copied().unwrap_or(0);
+        let bb = b_bytes.get(i).copied().unwrap_or(0);
+        diff |= usize::from(ab ^ bb);
+    }
+    diff == 0
+}
+
+fn generate_game_id(existing: &BTreeMap<String, RoomEntry>) -> Result<String, LobbyError> {
+    let mut bytes = [0u8; GAME_ID_LEN];
+    for _ in 0..64 {
+        getrandom::fill(&mut bytes).map_err(|e| LobbyError::Internal(e.to_string()))?;
+        let candidate: String = bytes
+            .iter()
+            .map(|b| GAME_ID_ALPHABET[(*b as usize) % GAME_ID_ALPHABET.len()] as char)
+            .collect();
+        if !existing.contains_key(&candidate) {
+            return Ok(candidate);
+        }
+    }
+    Err(LobbyError::Internal(
+        "Failed to generate a unique game ID.".to_string(),
+    ))
+}
+
+fn generate_session_token() -> Result<String, LobbyError> {
+    let mut bytes = [0u8; SESSION_TOKEN_BYTES];
+    getrandom::fill(&mut bytes).map_err(|e| LobbyError::Internal(e.to_string()))?;
+    let mut out = String::with_capacity(SESSION_TOKEN_BYTES * 2);
+    for byte in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    Ok(out)
+}
+
+// =============================================================================
+// Room & Lobby State
+// =============================================================================
+
+#[derive(Debug, Clone)]
+struct RoomSlot {
+    player_id: Option<String>,
+    session_token: Option<String>,
+    hero_id: Option<Hero>,
+}
+
+impl RoomSlot {
+    fn open() -> Self {
+        Self {
+            player_id: None,
+            session_token: None,
+            hero_id: None,
+        }
+    }
+
+    fn to_lobby_slot(&self) -> LobbySlot {
+        LobbySlot {
+            player_id: self.player_id.clone(),
+            hero_id: self.hero_id,
+            ready: self.player_id.is_some() && self.hero_id.is_some(),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct StartedRoomGame {
+    state: GameState,
+    undo_stack: UndoStack,
+}
+
+#[derive(Debug)]
+struct GameRoom {
+    game_id: String,
+    scenario_id: String,
+    player_count: usize,
+    seed: u32,
+    slots: Vec<RoomSlot>,
+    status: LobbyStatus,
+    started_game: Option<StartedRoomGame>,
+}
+
+impl GameRoom {
+    fn lobby_state(&self) -> LobbyState {
+        LobbyState {
+            game_id: self.game_id.clone(),
+            scenario_id: self.scenario_id.clone(),
+            player_count: self.player_count,
+            status: self.status,
+            slots: self.slots.iter().map(RoomSlot::to_lobby_slot).collect(),
+        }
+    }
+
+    fn resolve_scenario_id(
+        player_count: usize,
+        scenario_id: Option<&str>,
+    ) -> Result<String, LobbyError> {
+        let resolved = match scenario_id {
+            Some(id) if !id.is_empty() => id.to_string(),
+            _ => default_multiplayer_scenario_id(player_count)
+                .ok_or(LobbyError::InvalidPlayerCount(player_count))?
+                .to_string(),
+        };
+
+        validate_multiplayer_scenario(player_count, &resolved)?;
+        Ok(resolved)
+    }
+
+    fn slot_index_for_player(&self, player_id: &str) -> Option<usize> {
+        self.slots
+            .iter()
+            .position(|slot| slot.player_id.as_deref() == Some(player_id))
+    }
+
+    fn slot_index_for_token(&self, session_token: &str) -> Option<usize> {
+        self.slots.iter().position(|slot| {
+            slot.session_token
+                .as_deref()
+                .is_some_and(|stored| constant_time_eq(stored, session_token))
+        })
+    }
+
+    fn make_player_state_update(&self, player_idx: usize, events: Vec<GameEvent>) -> ServerMessage {
+        let game = self
+            .started_game
+            .as_ref()
+            .expect("make_player_state_update requires started game");
+        make_player_state_update(&game.state, &game.undo_stack, player_idx, events)
+    }
+
+    fn start_game_if_ready(&mut self) -> Option<Vec<GameEvent>> {
+        if self.status != LobbyStatus::Lobby {
+            return None;
+        }
+        if !self
+            .slots
+            .iter()
+            .all(|slot| slot.player_id.is_some() && slot.hero_id.is_some())
+        {
+            return None;
+        }
+
+        let heroes: Vec<Hero> = self
+            .slots
+            .iter()
+            .filter_map(|slot| slot.hero_id)
+            .collect();
+        let scenario_config = mk_data::scenarios::get_scenario(&self.scenario_id)
+            .expect("validated scenario must exist");
+
+        let mut state =
+            create_multiplayer_game(self.seed, &heroes, scenario_config, &self.scenario_id);
+        place_initial_tiles(&mut state);
+
+        // Redact the server RNG seed from online client broadcasts so peers cannot
+        // reconstruct shuffled decks or opponent hands from Mulberry32.
+        let events = build_multiplayer_initial_events(&state, REDACTED_ONLINE_SEED, heroes[0]);
+        self.status = LobbyStatus::Started;
+        self.started_game = Some(StartedRoomGame {
+            state,
+            undo_stack: UndoStack::new(),
+        });
+        Some(events)
+    }
+}
+
+#[derive(Debug)]
+struct PlayerConnection {
+    conn_id: u64,
+    tx: mpsc::Sender<ServerMessage>,
+}
+
+#[derive(Debug)]
+struct RoomEntry {
+    room: GameRoom,
+    connections: BTreeMap<String, PlayerConnection>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachedConnection {
+    pub game_id: String,
+    pub player_id: String,
+    pub slot_idx: usize,
+    pub conn_id: u64,
+}
+
+#[derive(Debug)]
+pub struct RoomRegistry {
+    rooms: BTreeMap<String, RoomEntry>,
+    next_conn_id: u64,
+    max_rooms: usize,
+}
+
+impl Default for RoomRegistry {
+    fn default() -> Self {
+        Self {
+            rooms: BTreeMap::new(),
+            next_conn_id: 0,
+            max_rooms: DEFAULT_MAX_ROOMS,
+        }
+    }
+}
+
+impl RoomRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[cfg(test)]
+    pub fn with_max_rooms(max_rooms: usize) -> Self {
+        Self {
+            rooms: BTreeMap::new(),
+            next_conn_id: 0,
+            max_rooms,
+        }
+    }
+
+    pub fn create_room(
+        &mut self,
+        player_count: usize,
+        scenario_id: Option<String>,
+        seed: Option<u32>,
+        hero_id: Option<Hero>,
+    ) -> Result<RoomBootstrapResponse, LobbyError> {
+        let scenario_id = GameRoom::resolve_scenario_id(player_count, scenario_id.as_deref())?;
+
+        if self.rooms.len() >= self.max_rooms {
+            self.rooms.retain(|_, entry| {
+                let ended = entry
+                    .room
+                    .started_game
+                    .as_ref()
+                    .is_some_and(|game| game.state.game_ended);
+                !(ended && entry.connections.is_empty())
+            });
+            if self.rooms.len() >= self.max_rooms {
+                return Err(LobbyError::ServerAtCapacity);
+            }
+        }
+
+        let game_id = generate_game_id(&self.rooms)?;
+        let session_token = generate_session_token()?;
+        let creator_id = DEFAULT_PLAYER_ID.to_string();
+
+        let mut slots: Vec<RoomSlot> = (0..player_count).map(|_| RoomSlot::open()).collect();
+        slots[0] = RoomSlot {
+            player_id: Some(creator_id.clone()),
+            session_token: Some(session_token.clone()),
+            hero_id,
+        };
+
+        let room = GameRoom {
+            game_id: game_id.clone(),
+            scenario_id,
+            player_count,
+            seed: resolve_seed(seed),
+            slots,
+            status: LobbyStatus::Lobby,
+            started_game: None,
+        };
+        let lobby = room.lobby_state();
+
+        self.rooms.insert(
+            game_id.clone(),
+            RoomEntry {
+                room,
+                connections: BTreeMap::new(),
+            },
+        );
+
+        Ok(RoomBootstrapResponse {
+            game_id,
+            player_id: creator_id,
+            session_token,
+            lobby,
+        })
+    }
+
+    pub fn get_lobby(&self, game_id: &str) -> Result<LobbyState, LobbyError> {
+        let key = normalize_game_id(game_id);
+        self.rooms
+            .get(&key)
+            .map(|entry| entry.room.lobby_state())
+            .ok_or(LobbyError::GameNotFound(key))
+    }
+
+    /// Joins an open slot in a room, or idempotently rejoins using `session_token`.
+    /// Returns `(bootstrap_response, is_new_join)`.
+    pub fn join_or_rejoin_room(
+        &mut self,
+        game_id: &str,
+        session_token: Option<&str>,
+    ) -> Result<(RoomBootstrapResponse, bool), LobbyError> {
+        let key = normalize_game_id(game_id);
+        let entry = self
+            .rooms
+            .get_mut(&key)
+            .ok_or_else(|| LobbyError::GameNotFound(key.clone()))?;
+
+        if let Some(token) = session_token {
+            let slot_idx = entry
+                .room
+                .slot_index_for_token(token)
+                .ok_or(LobbyError::InvalidSession)?;
+            let player_id = entry.room.slots[slot_idx]
+                .player_id
+                .clone()
+                .ok_or(LobbyError::InvalidSession)?;
+            return Ok((
+                RoomBootstrapResponse {
+                    game_id: entry.room.game_id.clone(),
+                    player_id,
+                    session_token: token.to_string(),
+                    lobby: entry.room.lobby_state(),
+                },
+                false,
+            ));
+        }
+
+        if entry.room.status == LobbyStatus::Started {
+            return Err(LobbyError::GameAlreadyStarted(key));
+        }
+
+        let open_idx = entry
+            .room
+            .slots
+            .iter()
+            .position(|slot| slot.player_id.is_none())
+            .ok_or(LobbyError::GameFull(key))?;
+
+        let player_id = format!("{PLAYER_ID_PREFIX}{open_idx}");
+        let new_token = generate_session_token()?;
+        entry.room.slots[open_idx].player_id = Some(player_id.clone());
+        entry.room.slots[open_idx].session_token = Some(new_token.clone());
+
+        let lobby = entry.room.lobby_state();
+        broadcast_to_connections(
+            &mut entry.connections,
+            &ServerMessage::LobbyUpdate {
+                lobby: lobby.clone(),
+            },
+        );
+
+        Ok((
+            RoomBootstrapResponse {
+                game_id: entry.room.game_id.clone(),
+                player_id,
+                session_token: new_token,
+                lobby,
+            },
+            true,
+        ))
+    }
+
+    pub fn attach_connection(
+        &mut self,
+        game_id: &str,
+        session_token: &str,
+        tx: mpsc::Sender<ServerMessage>,
+    ) -> Result<AttachedConnection, LobbyError> {
+        let key = normalize_game_id(game_id);
+        let entry = self
+            .rooms
+            .get_mut(&key)
+            .ok_or(LobbyError::GameNotFound(key))?;
+
+        let slot_idx = entry
+            .room
+            .slot_index_for_token(session_token)
+            .ok_or(LobbyError::InvalidSession)?;
+        let player_id = entry.room.slots[slot_idx]
+            .player_id
+            .clone()
+            .ok_or(LobbyError::InvalidSession)?;
+
+        self.next_conn_id += 1;
+        let conn_id = self.next_conn_id;
+
+        let lobby = entry.room.lobby_state();
+        let _ = tx.try_send(ServerMessage::SessionJoined {
+            game_id: entry.room.game_id.clone(),
+            player_id: player_id.clone(),
+            session_token: session_token.to_string(),
+            lobby: lobby.clone(),
+        });
+
+        match entry.room.status {
+            LobbyStatus::Lobby => {
+                let _ = tx.try_send(ServerMessage::LobbyUpdate { lobby });
+            }
+            LobbyStatus::Started => {
+                let _ = tx.try_send(ServerMessage::GameStarted {
+                    game_id: entry.room.game_id.clone(),
+                });
+                let state_msg = entry.room.make_player_state_update(slot_idx, Vec::new());
+                let _ = tx.try_send(state_msg);
+            }
+        }
+
+        // Replacing an existing entry drops the old sender, signaling the old socket task to exit.
+        entry
+            .connections
+            .insert(player_id.clone(), PlayerConnection { conn_id, tx });
+
+        Ok(AttachedConnection {
+            game_id: entry.room.game_id.clone(),
+            player_id,
+            slot_idx,
+            conn_id,
+        })
+    }
+
+    pub fn detach_connection(&mut self, game_id: &str, player_id: &str, conn_id: u64) {
+        let key = normalize_game_id(game_id);
+        let Some(entry) = self.rooms.get_mut(&key) else {
+            return;
+        };
+        if entry
+            .connections
+            .get(player_id)
+            .is_some_and(|conn| conn.conn_id == conn_id)
+        {
+            entry.connections.remove(player_id);
+        }
+    }
+
+    pub fn select_hero(
+        &mut self,
+        game_id: &str,
+        player_id: &str,
+        conn_id: u64,
+        hero_id: Hero,
+    ) -> Result<(), LobbyError> {
+        let key = normalize_game_id(game_id);
+        let entry = self
+            .rooms
+            .get_mut(&key)
+            .ok_or(LobbyError::GameNotFound(key))?;
+
+        verify_active_connection(entry, player_id, conn_id)?;
+
+        if entry.room.status != LobbyStatus::Lobby {
+            return Err(LobbyError::NotInLobby);
+        }
+
+        let slot_idx = entry
+            .room
+            .slot_index_for_player(player_id)
+            .ok_or(LobbyError::PlayerNotInRoom)?;
+
+        if entry.room.slots[slot_idx].hero_id == Some(hero_id) {
+            return Ok(());
+        }
+
+        if entry
+            .room
+            .slots
+            .iter()
+            .enumerate()
+            .any(|(idx, slot)| idx != slot_idx && slot.hero_id == Some(hero_id))
+        {
+            return Err(LobbyError::HeroAlreadyTaken(hero_id));
+        }
+
+        entry.room.slots[slot_idx].hero_id = Some(hero_id);
+        let started_events = entry.room.start_game_if_ready();
+
+        let lobby = entry.room.lobby_state();
+        broadcast_to_connections(
+            &mut entry.connections,
+            &ServerMessage::LobbyUpdate { lobby },
+        );
+
+        if let Some(events) = started_events {
+            broadcast_to_connections(
+                &mut entry.connections,
+                &ServerMessage::GameStarted {
+                    game_id: entry.room.game_id.clone(),
+                },
+            );
+            broadcast_state_updates(&entry.room, &mut entry.connections, &events);
+        }
+
+        Ok(())
+    }
+
+    pub fn apply_action(
+        &mut self,
+        game_id: &str,
+        player_id: &str,
+        conn_id: u64,
+        action: &LegalAction,
+        epoch: u64,
+    ) -> Result<(), LobbyError> {
+        let key = normalize_game_id(game_id);
+        let entry = self
+            .rooms
+            .get_mut(&key)
+            .ok_or_else(|| LobbyError::GameNotFound(key.clone()))?;
+
+        verify_active_connection(entry, player_id, conn_id)?;
+
+        let player_idx = entry
+            .room
+            .slot_index_for_player(player_id)
+            .ok_or(LobbyError::PlayerNotInRoom)?;
+
+        let events = {
+            let game = entry
+                .room
+                .started_game
+                .as_mut()
+                .ok_or(LobbyError::GameNotStarted(key))?;
+
+            if game.state.action_epoch != epoch {
+                return Err(LobbyError::StaleEpoch {
+                    expected: game.state.action_epoch,
+                    got: epoch,
+                });
+            }
+
+            let action_set =
+                enumerate_legal_actions_with_undo(&game.state, player_idx, &game.undo_stack);
+            if !action_set.actions.contains(action) {
+                return Err(LobbyError::ActionNotLegal);
+            }
+
+            let result = apply_legal_action(
+                &mut game.state,
+                &mut game.undo_stack,
+                player_idx,
+                action,
+                epoch,
+            )
+            .map_err(|err| match err {
+                ApplyError::StaleActionSet { expected, got } => {
+                    LobbyError::StaleEpoch { expected, got }
+                }
+                ApplyError::InternalError(msg) => LobbyError::Internal(msg),
+            })?;
+            result.events
+        };
+
+        broadcast_state_updates(&entry.room, &mut entry.connections, &events);
+        Ok(())
+    }
+
+    pub fn undo(&mut self, game_id: &str, player_id: &str, conn_id: u64) -> Result<(), LobbyError> {
+        let key = normalize_game_id(game_id);
+        let entry = self
+            .rooms
+            .get_mut(&key)
+            .ok_or_else(|| LobbyError::GameNotFound(key.clone()))?;
+
+        verify_active_connection(entry, player_id, conn_id)?;
+
+        let player_idx = entry
+            .room
+            .slot_index_for_player(player_id)
+            .ok_or(LobbyError::PlayerNotInRoom)?;
+
+        {
+            let game = entry
+                .room
+                .started_game
+                .as_mut()
+                .ok_or(LobbyError::GameNotStarted(key))?;
+
+            let action_set =
+                enumerate_legal_actions_with_undo(&game.state, player_idx, &game.undo_stack);
+            if !action_set.actions.contains(&LegalAction::Undo) {
+                return Err(LobbyError::NothingToUndo);
+            }
+
+            let next_epoch = game.state.action_epoch + 1;
+            let Some(mut restored) = game.undo_stack.undo() else {
+                return Err(LobbyError::NothingToUndo);
+            };
+            restored.action_epoch = next_epoch;
+            game.state = restored;
+        }
+
+        let events = [GameEvent::Undone {
+            player_id: PlayerId::from(player_id),
+        }];
+        broadcast_state_updates(&entry.room, &mut entry.connections, &events);
+        Ok(())
+    }
+}
+
+fn verify_active_connection(
+    entry: &RoomEntry,
+    player_id: &str,
+    conn_id: u64,
+) -> Result<(), LobbyError> {
+    if entry
+        .connections
+        .get(player_id)
+        .is_some_and(|conn| conn.conn_id == conn_id)
+    {
+        Ok(())
+    } else {
+        Err(LobbyError::SessionSuperseded)
+    }
+}
+
+fn broadcast_to_connections(
+    connections: &mut BTreeMap<String, PlayerConnection>,
+    msg: &ServerMessage,
+) {
+    connections.retain(|_, conn| conn.tx.try_send(msg.clone()).is_ok());
+}
+
+fn broadcast_state_updates(
+    room: &GameRoom,
+    connections: &mut BTreeMap<String, PlayerConnection>,
+    events: &[GameEvent],
+) {
+    connections.retain(|pid, conn| {
+        let Some(player_idx) = room.slot_index_for_player(pid) else {
+            return false;
+        };
+        let msg = room.make_player_state_update(player_idx, events.to_vec());
+        conn.tx.try_send(msg).is_ok()
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::{
+        SCENARIO_FULL_CONQUEST_2P, SCENARIO_FULL_CONQUEST_3P, SCENARIO_FULL_CONQUEST_4P,
+    };
+    use mk_types::ids::TacticId;
+
+    const TEST_PLAYER_1: &str = "player_1";
+    const TEST_SCENARIO_BLITZ_2P: &str = "blitz_conquest_2p";
+
+    fn drain_messages(rx: &mut mpsc::Receiver<ServerMessage>) -> Vec<ServerMessage> {
+        let mut out = Vec::new();
+        while let Ok(msg) = rx.try_recv() {
+            out.push(msg);
+        }
+        out
+    }
+
+    fn connect_player(
+        reg: &mut RoomRegistry,
+        game_id: &str,
+        session_token: &str,
+    ) -> (AttachedConnection, mpsc::Receiver<ServerMessage>) {
+        let (tx, mut rx) = mpsc::channel(CONNECTION_QUEUE_CAPACITY);
+        let conn = reg.attach_connection(game_id, session_token, tx).unwrap();
+        let _ = drain_messages(&mut rx);
+        (conn, rx)
+    }
+
+    #[test]
+    fn create_room_validates_player_count_and_scenario() {
+        let mut reg = RoomRegistry::new();
+
+        assert_eq!(
+            reg.create_room(1, None, Some(42), None).unwrap_err(),
+            LobbyError::InvalidPlayerCount(1)
+        );
+        assert_eq!(
+            reg.create_room(5, None, Some(42), None).unwrap_err(),
+            LobbyError::InvalidPlayerCount(5)
+        );
+
+        for (count, expected_scenario) in [
+            (2, SCENARIO_FULL_CONQUEST_2P),
+            (3, SCENARIO_FULL_CONQUEST_3P),
+            (4, SCENARIO_FULL_CONQUEST_4P),
+        ] {
+            let boot = reg.create_room(count, None, Some(42), None).unwrap();
+            assert_eq!(boot.player_id, DEFAULT_PLAYER_ID);
+            assert_eq!(boot.lobby.player_count, count);
+            assert_eq!(boot.lobby.scenario_id, expected_scenario);
+            assert_eq!(boot.lobby.status, LobbyStatus::Lobby);
+            assert_eq!(boot.lobby.slots.len(), count);
+            assert_eq!(
+                boot.lobby.slots[0].player_id.as_deref(),
+                Some(DEFAULT_PLAYER_ID)
+            );
+            assert!(!boot.lobby.slots[0].ready);
+        }
+
+        let blitz = reg
+            .create_room(2, Some(TEST_SCENARIO_BLITZ_2P.to_string()), Some(42), None)
+            .unwrap();
+        assert_eq!(blitz.lobby.scenario_id, TEST_SCENARIO_BLITZ_2P);
+
+        let mismatch = reg.create_room(
+            2,
+            Some(SCENARIO_FULL_CONQUEST_3P.to_string()),
+            Some(42),
+            None,
+        );
+        assert!(matches!(mismatch, Err(LobbyError::InvalidScenario(_))));
+    }
+
+    #[test]
+    fn create_room_with_initial_hero_marks_creator_ready() {
+        let mut reg = RoomRegistry::new();
+        let boot = reg
+            .create_room(2, None, Some(42), Some(Hero::Arythea))
+            .unwrap();
+
+        assert_eq!(boot.lobby.slots[0].hero_id, Some(Hero::Arythea));
+        assert!(boot.lobby.slots[0].ready);
+        assert_eq!(boot.lobby.slots[1].player_id, None);
+        assert!(!boot.lobby.slots[1].ready);
+    }
+
+    #[test]
+    fn join_broadcasts_lobby_update_and_hero_selection_enforces_uniqueness() {
+        let mut reg = RoomRegistry::new();
+        let p0 = reg.create_room(2, None, Some(42), None).unwrap();
+
+        let (tx0, mut rx0) = mpsc::channel(CONNECTION_QUEUE_CAPACITY);
+        let c0 = reg
+            .attach_connection(&p0.game_id, &p0.session_token, tx0)
+            .unwrap();
+        let initial_msgs = drain_messages(&mut rx0);
+        assert!(matches!(initial_msgs[0], ServerMessage::SessionJoined { .. }));
+        assert!(matches!(initial_msgs[1], ServerMessage::LobbyUpdate { .. }));
+
+        // Player 1 joins (case-insensitive game_id)
+        let (p1, is_new) = reg
+            .join_or_rejoin_room(&p0.game_id.to_lowercase(), None)
+            .unwrap();
+        assert!(is_new);
+        assert_eq!(p1.player_id, TEST_PLAYER_1);
+        assert_ne!(p1.session_token, p0.session_token);
+
+        let p0_after_join = drain_messages(&mut rx0);
+        assert_eq!(p0_after_join.len(), 1);
+        match &p0_after_join[0] {
+            ServerMessage::LobbyUpdate { lobby } => {
+                assert_eq!(lobby.slots[1].player_id.as_deref(), Some(TEST_PLAYER_1));
+                assert!(!lobby.slots[1].ready);
+            }
+            other => panic!("expected LobbyUpdate, got {other:?}"),
+        }
+
+        let (c1, mut rx1) = connect_player(&mut reg, &p0.game_id, &p1.session_token);
+
+        // Player 0 picks Arythea
+        reg.select_hero(&p0.game_id, &p0.player_id, c0.conn_id, Hero::Arythea)
+            .unwrap();
+
+        // Player 1 cannot pick Arythea while Player 0 holds her
+        assert_eq!(
+            reg.select_hero(&p0.game_id, &p1.player_id, c1.conn_id, Hero::Arythea)
+                .unwrap_err(),
+            LobbyError::HeroAlreadyTaken(Hero::Arythea)
+        );
+
+        // Re-selecting own current hero is a silent no-op (no redundant broadcast)
+        let _ = drain_messages(&mut rx0);
+        reg.select_hero(&p0.game_id, &p0.player_id, c0.conn_id, Hero::Arythea)
+            .unwrap();
+        assert!(drain_messages(&mut rx0).is_empty());
+
+        // Switching to Goldyx frees Arythea
+        reg.select_hero(&p0.game_id, &p0.player_id, c0.conn_id, Hero::Goldyx)
+            .unwrap();
+
+        // Now Player 1 can pick Arythea, which auto-starts the game
+        reg.select_hero(&p0.game_id, &p1.player_id, c1.conn_id, Hero::Arythea)
+            .unwrap();
+
+        let p0_msgs = drain_messages(&mut rx0);
+        let p1_msgs = drain_messages(&mut rx1);
+        assert!(p0_msgs
+            .iter()
+            .any(|m| matches!(m, ServerMessage::GameStarted { .. })));
+        assert!(p1_msgs
+            .iter()
+            .any(|m| matches!(m, ServerMessage::GameStarted { .. })));
+
+        // Hero cannot be changed after game starts
+        assert_eq!(
+            reg.select_hero(&p0.game_id, &p0.player_id, c0.conn_id, Hero::Tovak)
+                .unwrap_err(),
+            LobbyError::NotInLobby
+        );
+    }
+
+    #[test]
+    fn auto_start_broadcasts_per_player_filtered_state_and_redacts_seed() {
+        let mut reg = RoomRegistry::new();
+        let p0 = reg
+            .create_room(2, None, Some(42), Some(Hero::Tovak))
+            .unwrap();
+        let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+
+        let (_c0, mut rx0) = connect_player(&mut reg, &p0.game_id, &p0.session_token);
+        let (c1, mut rx1) = connect_player(&mut reg, &p0.game_id, &p1.session_token);
+
+        reg.select_hero(&p0.game_id, &p1.player_id, c1.conn_id, Hero::Norowas)
+            .unwrap();
+
+        let p0_msgs = drain_messages(&mut rx0);
+        let p1_msgs = drain_messages(&mut rx1);
+
+        let (p0_state, p0_events, p0_actions) = match p0_msgs.last().unwrap() {
+            ServerMessage::StateUpdate {
+                state,
+                events,
+                legal_actions,
+                ..
+            } => (state, events, legal_actions),
+            other => panic!("expected StateUpdate for player 0, got {other:?}"),
+        };
+        let (p1_state, p1_actions) = match p1_msgs.last().unwrap() {
+            ServerMessage::StateUpdate {
+                state,
+                legal_actions,
+                ..
+            } => (state, legal_actions),
+            other => panic!("expected StateUpdate for player 1, got {other:?}"),
+        };
+
+        // RNG seed is redacted from online client broadcasts
+        assert!(p0_events.iter().any(|ev| matches!(
+            ev,
+            GameEvent::GameStarted {
+                seed: REDACTED_ONLINE_SEED,
+                hero: Hero::Tovak,
+            }
+        )));
+
+        // Identities and heroes persist in slot order
+        assert_eq!(p0_state.players[0].id.as_str(), DEFAULT_PLAYER_ID);
+        assert_eq!(p0_state.players[0].hero, Hero::Tovak);
+        assert_eq!(p0_state.players[1].id.as_str(), TEST_PLAYER_1);
+        assert_eq!(p0_state.players[1].hero, Hero::Norowas);
+
+        // Initial countryside tiles placed alongside starting tile
+        assert!(p0_state.map.tiles.len() > 1);
+
+        // Per-player hidden hand filtering
+        assert!(!p0_state.players[0].hand.is_empty());
+        assert!(p0_state.players[1].hand.is_empty());
+        assert!(p0_state.players[1].hand_count > 0);
+
+        assert!(p1_state.players[0].hand.is_empty());
+        assert!(p1_state.players[0].hand_count > 0);
+        assert!(!p1_state.players[1].hand.is_empty());
+
+        // Tactic selection starts in reverse order (player_1 selects first)
+        assert!(p0_actions.is_empty());
+        assert!(p1_actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::SelectTactic { .. })));
+    }
+
+    #[test]
+    fn late_joins_and_lobby_phase_actions_are_rejected() {
+        let mut reg = RoomRegistry::new();
+        let p0 = reg
+            .create_room(2, None, Some(42), Some(Hero::Arythea))
+            .unwrap();
+        let (c0, _rx0) = connect_player(&mut reg, &p0.game_id, &p0.session_token);
+
+        // Action & undo before game starts return GameNotStarted
+        assert_eq!(
+            reg.apply_action(
+                &p0.game_id,
+                &p0.player_id,
+                c0.conn_id,
+                &LegalAction::EndTurn,
+                0,
+            )
+            .unwrap_err(),
+            LobbyError::GameNotStarted(p0.game_id.clone())
+        );
+        assert_eq!(
+            reg.undo(&p0.game_id, &p0.player_id, c0.conn_id).unwrap_err(),
+            LobbyError::GameNotStarted(p0.game_id.clone())
+        );
+
+        let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+        let (c1, _rx1) = connect_player(&mut reg, &p0.game_id, &p1.session_token);
+
+        // Unknown session token rejected
+        assert_eq!(
+            reg.join_or_rejoin_room(&p0.game_id, Some("bogus")).unwrap_err(),
+            LobbyError::InvalidSession
+        );
+
+        // Room is full while still in lobby
+        assert_eq!(
+            reg.join_or_rejoin_room(&p0.game_id, None).unwrap_err(),
+            LobbyError::GameFull(p0.game_id.clone())
+        );
+
+        // Start game
+        reg.select_hero(&p0.game_id, &p1.player_id, c1.conn_id, Hero::Tovak)
+            .unwrap();
+
+        // Late join without token rejected after game start
+        assert_eq!(
+            reg.join_or_rejoin_room(&p0.game_id, None).unwrap_err(),
+            LobbyError::GameAlreadyStarted(p0.game_id.clone())
+        );
+    }
+
+    #[test]
+    fn superseded_connection_is_rejected_and_stale_detach_is_ignored() {
+        let mut reg = RoomRegistry::new();
+        let p0 = reg
+            .create_room(2, None, Some(42), Some(Hero::Arythea))
+            .unwrap();
+
+        // Idempotent rejoin in lobby does not consume slot 1
+        let (rejoined, is_new) = reg
+            .join_or_rejoin_room(&p0.game_id, Some(&p0.session_token))
+            .unwrap();
+        assert!(!is_new);
+        assert_eq!(rejoined.player_id, DEFAULT_PLAYER_ID);
+        assert_eq!(rejoined.lobby.slots[1].player_id, None);
+
+        let (tx_old, mut rx_old) = mpsc::channel(CONNECTION_QUEUE_CAPACITY);
+        let old_conn = reg
+            .attach_connection(&p0.game_id, &p0.session_token, tx_old)
+            .unwrap();
+        let _ = drain_messages(&mut rx_old);
+
+        // Reconnect with same session token replaces old connection
+        let (tx_new, mut rx_new) = mpsc::channel(CONNECTION_QUEUE_CAPACITY);
+        let new_conn = reg
+            .attach_connection(&p0.game_id, &p0.session_token, tx_new)
+            .unwrap();
+        assert_ne!(old_conn.conn_id, new_conn.conn_id);
+        assert_eq!(
+            rx_old.try_recv().unwrap_err(),
+            mpsc::error::TryRecvError::Disconnected
+        );
+        let new_msgs = drain_messages(&mut rx_new);
+        assert!(matches!(new_msgs[0], ServerMessage::SessionJoined { .. }));
+        assert!(matches!(new_msgs[1], ServerMessage::LobbyUpdate { .. }));
+
+        // Superseded conn_id cannot mutate lobby
+        assert_eq!(
+            reg.select_hero(&p0.game_id, &p0.player_id, old_conn.conn_id, Hero::Goldyx)
+                .unwrap_err(),
+            LobbyError::SessionSuperseded
+        );
+
+        // Detaching the superseded conn_id must NOT remove the new connection
+        reg.detach_connection(&p0.game_id, &old_conn.player_id, old_conn.conn_id);
+
+        // Join player 1 and verify new_conn still receives broadcasts, then start game
+        let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+        let (c1, _) = connect_player(&mut reg, &p0.game_id, &p1.session_token);
+        assert!(drain_messages(&mut rx_new)
+            .iter()
+            .any(|m| matches!(m, ServerMessage::LobbyUpdate { .. })));
+
+        reg.select_hero(&p0.game_id, &p1.player_id, c1.conn_id, Hero::Tovak)
+            .unwrap();
+        assert!(drain_messages(&mut rx_new)
+            .iter()
+            .any(|m| matches!(m, ServerMessage::GameStarted { .. })));
+
+        // Superseded conn_id cannot apply_action or undo once game has started
+        assert_eq!(
+            reg.apply_action(
+                &p0.game_id,
+                &p0.player_id,
+                old_conn.conn_id,
+                &LegalAction::EndTurn,
+                0,
+            )
+            .unwrap_err(),
+            LobbyError::SessionSuperseded
+        );
+        assert_eq!(
+            reg.undo(&p0.game_id, &p0.player_id, old_conn.conn_id)
+                .unwrap_err(),
+            LobbyError::SessionSuperseded
+        );
+
+        // Mid-game rejoin delivers SessionJoined + GameStarted + StateUpdate
+        let (tx_p1_re, mut rx_p1_re) = mpsc::channel(CONNECTION_QUEUE_CAPACITY);
+        reg.attach_connection(&p0.game_id, &p1.session_token, tx_p1_re)
+            .unwrap();
+        let p1_re_msgs = drain_messages(&mut rx_p1_re);
+        assert!(matches!(p1_re_msgs[0], ServerMessage::SessionJoined { .. }));
+        assert!(matches!(p1_re_msgs[1], ServerMessage::GameStarted { .. }));
+        assert!(matches!(p1_re_msgs[2], ServerMessage::StateUpdate { .. }));
+    }
+
+    #[test]
+    fn online_gameplay_enforces_turns_stale_epoch_and_monotonic_undo() {
+        let mut reg = RoomRegistry::new();
+        let p0 = reg
+            .create_room(2, None, Some(42), Some(Hero::Arythea))
+            .unwrap();
+        let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+
+        let (c0, mut rx0) = connect_player(&mut reg, &p0.game_id, &p0.session_token);
+        let (c1, mut rx1) = connect_player(&mut reg, &p0.game_id, &p1.session_token);
+
+        reg.select_hero(&p0.game_id, &p1.player_id, c1.conn_id, Hero::Tovak)
+            .unwrap();
+        let _ = drain_messages(&mut rx0);
+        let p1_start = drain_messages(&mut rx1);
+
+        let (epoch0, p1_tactic) = match p1_start.last().unwrap() {
+            ServerMessage::StateUpdate {
+                epoch,
+                legal_actions,
+                ..
+            } => (
+                *epoch,
+                legal_actions
+                    .iter()
+                    .find(|a| matches!(a, LegalAction::SelectTactic { .. }))
+                    .cloned()
+                    .unwrap(),
+            ),
+            other => panic!("expected StateUpdate, got {other:?}"),
+        };
+
+        // Non-active player (player_0) cannot act or undo
+        assert_eq!(
+            reg.apply_action(&p0.game_id, &p0.player_id, c0.conn_id, &p1_tactic, epoch0)
+                .unwrap_err(),
+            LobbyError::ActionNotLegal
+        );
+        assert_eq!(
+            reg.undo(&p0.game_id, &p0.player_id, c0.conn_id)
+                .unwrap_err(),
+            LobbyError::NothingToUndo
+        );
+
+        // Stale epoch is rejected
+        assert_eq!(
+            reg.apply_action(
+                &p0.game_id,
+                &p1.player_id,
+                c1.conn_id,
+                &p1_tactic,
+                epoch0 + 99,
+            )
+            .unwrap_err(),
+            LobbyError::StaleEpoch {
+                expected: epoch0,
+                got: epoch0 + 99,
+            }
+        );
+
+        // Player 1 selects tactic -> Player 0 selects tactic -> enters PlayerTurns
+        reg.apply_action(&p0.game_id, &p1.player_id, c1.conn_id, &p1_tactic, epoch0)
+            .unwrap();
+
+        let p0_msgs = drain_messages(&mut rx0);
+        let _ = drain_messages(&mut rx1);
+        let (epoch1, p0_tactic) = match p0_msgs.last().unwrap() {
+            ServerMessage::StateUpdate {
+                epoch,
+                legal_actions,
+                ..
+            } => (
+                *epoch,
+                legal_actions
+                    .iter()
+                    .find(|a| matches!(a, LegalAction::SelectTactic { .. }))
+                    .cloned()
+                    .unwrap(),
+            ),
+            other => panic!("expected StateUpdate for player 0, got {other:?}"),
+        };
+        assert!(epoch1 > epoch0);
+
+        reg.apply_action(&p0.game_id, &p0.player_id, c0.conn_id, &p0_tactic, epoch1)
+            .unwrap();
+
+        let p0_turn_msgs = drain_messages(&mut rx0);
+        let p1_turn_msgs = drain_messages(&mut rx1);
+        let (turn_epoch, active_cid, active_pid, inactive_cid, inactive_pid, sideways_action) =
+            match (p0_turn_msgs.last().unwrap(), p1_turn_msgs.last().unwrap()) {
+                (
+                    ServerMessage::StateUpdate {
+                        state: s0,
+                        epoch: e0,
+                        legal_actions: a0,
+                        ..
+                    },
+                    ServerMessage::StateUpdate {
+                        legal_actions: a1, ..
+                    },
+                ) => {
+                    if s0.current_player_id.as_str() == DEFAULT_PLAYER_ID {
+                        let act = a0
+                            .iter()
+                            .find(|a| matches!(a, LegalAction::PlayCardSideways { .. }))
+                            .cloned()
+                            .unwrap();
+                        (
+                            *e0,
+                            c0.conn_id,
+                            p0.player_id.clone(),
+                            c1.conn_id,
+                            p1.player_id.clone(),
+                            act,
+                        )
+                    } else {
+                        let act = a1
+                            .iter()
+                            .find(|a| matches!(a, LegalAction::PlayCardSideways { .. }))
+                            .cloned()
+                            .unwrap();
+                        (
+                            *e0,
+                            c1.conn_id,
+                            p1.player_id.clone(),
+                            c0.conn_id,
+                            p0.player_id.clone(),
+                            act,
+                        )
+                    }
+                }
+                _ => panic!("expected StateUpdates"),
+            };
+
+        // Active player plays a card sideways (reversible -> pushes onto undo_stack)
+        reg.apply_action(
+            &p0.game_id,
+            &active_pid,
+            active_cid,
+            &sideways_action,
+            turn_epoch,
+        )
+        .unwrap();
+
+        let after_play_msgs = if active_pid == DEFAULT_PLAYER_ID {
+            drain_messages(&mut rx0)
+        } else {
+            drain_messages(&mut rx1)
+        };
+        let _ = drain_messages(&mut rx0);
+        let _ = drain_messages(&mut rx1);
+        let post_play_epoch = match after_play_msgs.last().unwrap() {
+            ServerMessage::StateUpdate { epoch, .. } => *epoch,
+            other => panic!("expected StateUpdate, got {other:?}"),
+        };
+        assert!(post_play_epoch > turn_epoch);
+
+        // Even with a non-empty undo_stack, the INACTIVE player cannot undo!
+        assert_eq!(
+            reg.undo(&p0.game_id, &inactive_pid, inactive_cid)
+                .unwrap_err(),
+            LobbyError::NothingToUndo
+        );
+
+        // Active player undoes -> broadcasts Undone AND advances epoch strictly monotonically
+        reg.undo(&p0.game_id, &active_pid, active_cid).unwrap();
+        let after_undo_msgs = if active_pid == DEFAULT_PLAYER_ID {
+            drain_messages(&mut rx0)
+        } else {
+            drain_messages(&mut rx1)
+        };
+        let (post_undo_epoch, undo_events) = match after_undo_msgs.last().unwrap() {
+            ServerMessage::StateUpdate { epoch, events, .. } => (*epoch, events),
+            other => panic!("expected StateUpdate after undo, got {other:?}"),
+        };
+        assert!(
+            post_undo_epoch > post_play_epoch,
+            "Epoch must strictly increase across undo (got {post_undo_epoch} <= {post_play_epoch})"
+        );
+        assert!(undo_events.iter().any(|ev| matches!(
+            ev,
+            GameEvent::Undone { player_id } if player_id.as_str() == active_pid
+        )));
+
+        // Replaying the pre-undo epoch fails with StaleEpoch
+        assert_eq!(
+            reg.apply_action(
+                &p0.game_id,
+                &active_pid,
+                active_cid,
+                &sideways_action,
+                turn_epoch,
+            )
+            .unwrap_err(),
+            LobbyError::StaleEpoch {
+                expected: post_undo_epoch,
+                got: turn_epoch,
+            }
+        );
+
+        // Re-applying with the new post-undo epoch succeeds
+        reg.apply_action(
+            &p0.game_id,
+            &active_pid,
+            active_cid,
+            &sideways_action,
+            post_undo_epoch,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn dead_receivers_are_pruned_and_room_capacity_is_enforced() {
+        let mut reg = RoomRegistry::with_max_rooms(1);
+        let p0 = reg
+            .create_room(2, None, Some(42), Some(Hero::Arythea))
+            .unwrap();
+
+        // 2nd room hits capacity
+        assert_eq!(
+            reg.create_room(2, None, Some(43), Some(Hero::Tovak))
+                .unwrap_err(),
+            LobbyError::ServerAtCapacity
+        );
+
+        // Attach p0 (live) and p1 (drop receiver immediately to simulate dead socket)
+        let (_c0, mut rx0) = connect_player(&mut reg, &p0.game_id, &p0.session_token);
+        let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+        let _ = drain_messages(&mut rx0);
+
+        let (tx1, rx1) = mpsc::channel(CONNECTION_QUEUE_CAPACITY);
+        let c1 = reg
+            .attach_connection(&p0.game_id, &p1.session_token, tx1)
+            .unwrap();
+        drop(rx1);
+
+        // Broadcast prunes dead p1 without failing p0
+        let entry = reg.rooms.get_mut(&p0.game_id).unwrap();
+        assert_eq!(entry.connections.len(), 2);
+        broadcast_to_connections(
+            &mut entry.connections,
+            &ServerMessage::LobbyUpdate {
+                lobby: entry.room.lobby_state(),
+            },
+        );
+        assert_eq!(entry.connections.len(), 1);
+        assert!(entry.connections.contains_key(&p0.player_id));
+        assert!(!drain_messages(&mut rx0).is_empty());
+
+        // Ended room with no connections is evicted on new create_room
+        let _ = c1;
+        let p1_re = reg
+            .join_or_rejoin_room(&p0.game_id, Some(&p1.session_token))
+            .unwrap()
+            .0;
+        let (c1_live, _rx1_live) = connect_player(&mut reg, &p0.game_id, &p1_re.session_token);
+        reg.select_hero(&p0.game_id, &p1.player_id, c1_live.conn_id, Hero::Tovak)
+            .unwrap();
+
+        {
+            let entry = reg.rooms.get_mut(&p0.game_id).unwrap();
+            entry.room.started_game.as_mut().unwrap().state.game_ended = true;
+            entry.connections.clear();
+        }
+
+        let new_room = reg
+            .create_room(2, None, Some(44), Some(Hero::Goldyx))
+            .unwrap();
+        assert!(reg.get_lobby(&new_room.game_id).is_ok());
+        assert_eq!(
+            reg.get_lobby(&p0.game_id).unwrap_err(),
+            LobbyError::GameNotFound(p0.game_id)
+        );
+    }
+
+    #[test]
+    fn three_and_four_player_lobbies_auto_start_cleanly() {
+        for (count, heroes) in [
+            (3, vec![Hero::Arythea, Hero::Tovak, Hero::Goldyx]),
+            (4, vec![Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas]),
+        ] {
+            let mut reg = RoomRegistry::new();
+            let creator = reg
+                .create_room(count, None, Some(100), Some(heroes[0]))
+                .unwrap();
+
+            let mut sessions = vec![creator.clone()];
+            for _ in 1..count {
+                let (joined, _) = reg.join_or_rejoin_room(&creator.game_id, None).unwrap();
+                sessions.push(joined);
+            }
+
+            let mut conns = Vec::new();
+            let mut receivers = Vec::new();
+            for s in &sessions {
+                let (conn, rx) = connect_player(&mut reg, &creator.game_id, &s.session_token);
+                conns.push(conn);
+                receivers.push(rx);
+            }
+
+            for idx in 1..count {
+                reg.select_hero(
+                    &creator.game_id,
+                    &sessions[idx].player_id,
+                    conns[idx].conn_id,
+                    heroes[idx],
+                )
+                .unwrap();
+            }
+
+            let lobby = reg.get_lobby(&creator.game_id).unwrap();
+            assert_eq!(lobby.status, LobbyStatus::Started);
+
+            for (idx, rx) in receivers.iter_mut().enumerate() {
+                let msgs = drain_messages(rx);
+                assert!(msgs
+                    .iter()
+                    .any(|m| matches!(m, ServerMessage::GameStarted { .. })));
+                let state = match msgs.last().unwrap() {
+                    ServerMessage::StateUpdate { state, .. } => state,
+                    other => panic!("expected StateUpdate for slot {idx}, got {other:?}"),
+                };
+                assert_eq!(state.players.len(), count);
+                assert_eq!(state.players[idx].hero, heroes[idx]);
+                assert!(!state.players[idx].hand.is_empty());
+            }
+        }
+    }
+
+    // Silence unused-import warning when TacticId is only used in match arms or future tests.
+    fn _tactic_id_type_check(_: TacticId) {}
+}
