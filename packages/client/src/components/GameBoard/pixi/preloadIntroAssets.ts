@@ -10,7 +10,7 @@
  */
 
 import { Assets } from "pixi.js";
-import type { ClientGameState } from "@mage-knight/shared";
+import type { ClientMapState, ClientPlayer } from "@mage-knight/shared";
 import {
   getTileImageUrl,
   getEnemyTokenBackUrl,
@@ -30,16 +30,18 @@ import {
  * Preload all assets needed for the intro animation.
  * Call this BEFORE starting the intro sequence.
  *
- * @param state - Current game state with tiles, hexes, and player info
+ * @param map - Current map state with tiles and hexes
+ * @param players - Current players for hero token lookup
  * @returns Promise that resolves when all assets are preloaded
  */
 export async function preloadIntroAssets(
-  state: ClientGameState
+  map: ClientMapState,
+  players: readonly ClientPlayer[]
 ): Promise<void> {
   const urlsToPreload: string[] = [];
 
   // Collect tile image URLs (only for revealed tiles that have tileId)
-  for (const tile of state.map.tiles) {
+  for (const tile of map.tiles) {
     if (tile.tileId) {
       urlsToPreload.push(getTileImageUrl(tile.tileId));
     }
@@ -47,7 +49,7 @@ export async function preloadIntroAssets(
 
   // Collect enemy token back URLs (we only need the back colors for unrevealed enemies)
   const enemyColors = new Set<EnemyTokenColor>();
-  for (const hex of Object.values(state.map.hexes)) {
+  for (const hex of Object.values(map.hexes)) {
     for (const enemy of hex.enemies) {
       const color = (enemy.color === "gray" ? "grey" : enemy.color) as EnemyTokenColor;
       enemyColors.add(color);
@@ -58,7 +60,7 @@ export async function preloadIntroAssets(
   }
 
   // Collect hero token URLs for all players
-  for (const player of state.players) {
+  for (const player of players) {
     urlsToPreload.push(getHeroTokenUrl(player.hero));
   }
 
