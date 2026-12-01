@@ -145,7 +145,16 @@ pub fn apply_legal_action(
     let pre_skills: Vec<SkillId> = state.players[player_idx].skills.clone();
     let pre_combat_phase = state.combat.as_ref().map(|c| c.phase);
     // Capture combat summary for CombatEnded event (combat state is consumed by action handler)
-    let pre_combat_enemy_count: usize = state.combat.as_ref().map(|c| c.enemies.len()).unwrap_or(0);
+    let pre_combat_fame_gained: u32 = state.combat.as_ref().map(|c| c.fame_gained).unwrap_or(0);
+    let pre_combat_defeated_count: usize = state
+        .combat
+        .as_ref()
+        .map(|c| c.enemies.iter().filter(|e| e.is_defeated).count())
+        .unwrap_or(0);
+    let pre_combat_all_defeated: bool = state
+        .combat
+        .as_ref()
+        .is_some_and(|c| c.enemies.iter().all(|e| e.is_defeated));
 
     let mut events = Vec::new();
 
@@ -178,32 +187,29 @@ pub fn apply_legal_action(
             card_id,
             mana_color,
         } => {
-            let effect_desc = mk_data::cards::get_card(card_id.as_str())
+            let card_def = mk_data::cards::get_card(card_id.as_str());
+            let effect_desc = card_def
+                .as_ref()
                 .and_then(|def| def.powered_effect.describe());
+            let resolved_mana_color =
+                (*mana_color).or_else(|| card_def.and_then(|def| def.powered_by.primary_color()));
             events.push(GameEvent::CardPlayed {
                 player_id: player_id.clone(),
                 card_id: card_id.clone(),
                 mode: CardPlayMode::Powered,
                 effect_description: effect_desc,
-                mana_color: *mana_color,
+                mana_color: resolved_mana_color,
             });
             turn_flow::apply_play_card(state, player_idx, *hand_index, true, *mana_color, undo_stack)?
         }
 
         LegalAction::PlayCardSideways {
             hand_index,
-            card_id,
+            card_id: _,
             sideways_as,
         } => {
             // Reversible: save snapshot
             undo_stack.save(state);
-            events.push(GameEvent::CardPlayed {
-                player_id: player_id.clone(),
-                card_id: card_id.clone(),
-                mode: CardPlayMode::Sideways(*sideways_as),
-                effect_description: None,
-                mana_color: None,
-            });
             turn_flow::apply_play_card_sideways(state, player_idx, *hand_index, *sideways_as)?
         }
 
@@ -967,10 +973,11 @@ pub fn apply_legal_action(
     };
 
     // Post-action event generation based on state deltas
+    let mut delta_events = Vec::new();
     let post_position = state.players[player_idx].position;
     if post_position != pre_position {
         if let (Some(from), Some(to)) = (pre_position, post_position) {
-            events.push(GameEvent::PlayerMoved {
+            delta_events.push(GameEvent::PlayerMoved {
                 player_id: player_id.clone(),
                 from,
                 to,
@@ -985,28 +992,28 @@ pub fn apply_legal_action(
             let enemy_ids = state.combat.as_ref().map(|c| {
                 c.enemies.iter().map(|e| e.enemy_id.clone()).collect()
             });
-            events.push(GameEvent::CombatStarted {
+            delta_events.push(GameEvent::CombatStarted {
                 player_id: player_id.clone(),
                 hex,
                 enemy_ids,
             });
         }
     } else if pre_combat && !post_combat {
-        // Combat ended — use player fame delta for accurate total (includes final kill fame)
+        // Combat ended — include accumulated combat fame plus any fame delta from the ending action
         let post_fame_combat = state.players[player_idx].fame;
-        let combat_fame = post_fame_combat.saturating_sub(pre_fame);
-        events.push(GameEvent::CombatEnded {
+        let combat_fame = pre_combat_fame_gained + post_fame_combat.saturating_sub(pre_fame);
+        delta_events.push(GameEvent::CombatEnded {
             player_id: player_id.clone(),
-            victory: Some(true), // combat only ends when all enemies defeated
+            victory: Some(pre_combat_all_defeated),
             total_fame_gained: Some(combat_fame),
-            enemies_defeated: Some(pre_combat_enemy_count as u32),
+            enemies_defeated: Some(pre_combat_defeated_count as u32),
         });
     }
 
     // Detect fame gain
     let post_fame = state.players[player_idx].fame;
     if post_fame > pre_fame {
-        events.push(GameEvent::FameGained {
+        delta_events.push(GameEvent::FameGained {
             player_id: player_id.clone(),
             amount: post_fame - pre_fame,
         });
@@ -1020,7 +1027,7 @@ pub fn apply_legal_action(
             .count()
     };
     for _ in pre_wound_count..post_wound_count {
-        events.push(GameEvent::WoundTaken {
+        delta_events.push(GameEvent::WoundTaken {
             player_id: player_id.clone(),
         });
     }
@@ -1028,7 +1035,7 @@ pub fn apply_legal_action(
     // Detect level up
     let post_level = state.players[player_idx].level;
     if post_level > pre_level {
-        events.push(GameEvent::LevelUp {
+        delta_events.push(GameEvent::LevelUp {
             player_id: player_id.clone(),
             new_level: post_level,
         });
@@ -1038,9 +1045,13 @@ pub fn apply_legal_action(
     if let Some(combat) = &state.combat {
         for enemy in &combat.enemies {
             if enemy.is_defeated && !pre_defeated.contains(&enemy.instance_id) {
-                let fame = mk_data::enemies::get_enemy(enemy.enemy_id.as_str())
-                    .map(|def| def.fame);
-                events.push(GameEvent::EnemyDefeated {
+                let fame = if enemy.summoned_by_instance_id.is_some() {
+                    Some(0)
+                } else {
+                    mk_data::enemies::get_enemy(enemy.enemy_id.as_str())
+                        .map(|def| def.fame)
+                };
+                delta_events.push(GameEvent::EnemyDefeated {
                     player_id: player_id.clone(),
                     enemy_id: enemy.enemy_id.clone(),
                     fame_gained: fame,
@@ -1058,7 +1069,7 @@ pub fn apply_legal_action(
         (BasicManaColor::White, pre_crystals.white, post_crystals.white),
     ] {
         for _ in pre..post {
-            events.push(GameEvent::CrystalGained {
+            delta_events.push(GameEvent::CrystalGained {
                 player_id: player_id.clone(),
                 color,
             });
@@ -1068,7 +1079,7 @@ pub fn apply_legal_action(
     // Detect reputation change
     let post_reputation = state.players[player_idx].reputation;
     if post_reputation != pre_reputation {
-        events.push(GameEvent::ReputationChanged {
+        delta_events.push(GameEvent::ReputationChanged {
             player_id: player_id.clone(),
             old_value: pre_reputation,
             new_value: post_reputation,
@@ -1083,7 +1094,7 @@ pub fn apply_legal_action(
         .collect();
     for uid in &post_unit_ids {
         if !pre_unit_ids.contains(uid) {
-            events.push(GameEvent::UnitRecruited {
+            delta_events.push(GameEvent::UnitRecruited {
                 player_id: player_id.clone(),
                 unit_id: uid.clone(),
             });
@@ -1093,7 +1104,7 @@ pub fn apply_legal_action(
     // Detect unit destruction (units that disappeared)
     for uid in &pre_unit_ids {
         if !post_unit_ids.contains(uid) {
-            events.push(GameEvent::UnitDestroyed {
+            delta_events.push(GameEvent::UnitDestroyed {
                 player_id: player_id.clone(),
                 unit_id: uid.clone(),
             });
@@ -1105,7 +1116,7 @@ pub fn apply_legal_action(
         if pu.wounded {
             if let Some((_, was_wounded)) = pre_unit_wounded.iter().find(|(id, _)| *id == pu.unit_id) {
                 if !was_wounded {
-                    events.push(GameEvent::UnitWounded {
+                    delta_events.push(GameEvent::UnitWounded {
                         player_id: player_id.clone(),
                         unit_id: pu.unit_id.clone(),
                     });
@@ -1117,36 +1128,49 @@ pub fn apply_legal_action(
     // Detect skill gain
     for skill in &state.players[player_idx].skills {
         if !pre_skills.contains(skill) {
-            events.push(GameEvent::SkillGained {
+            delta_events.push(GameEvent::SkillGained {
                 player_id: player_id.clone(),
                 skill_id: skill.clone(),
             });
         }
     }
 
-    // Detect combat phase change
+    // Detect combat phase change (unless action already emitted CombatPhaseChanged with summary)
     let post_combat_phase = state.combat.as_ref().map(|c| c.phase);
     if post_combat_phase != pre_combat_phase {
         if let Some(phase) = post_combat_phase {
-            events.push(GameEvent::CombatPhaseChanged { phase });
+            let already_emitted = result
+                .events
+                .iter()
+                .any(|e| matches!(e, GameEvent::CombatPhaseChanged { .. }));
+            if !already_emitted {
+                delta_events.push(GameEvent::CombatPhaseChanged {
+                    phase,
+                    summary: None,
+                });
+            }
         }
     }
 
     // Detect game end
     if result.game_ended {
-        events.push(GameEvent::GameEnded {
+        delta_events.push(GameEvent::GameEnded {
             reason: "game_over".to_string(),
         });
     }
 
-    // Merge events: action-specific events first, then delta-detected events
-    if result.events.is_empty() {
-        result.events = events;
-    } else {
-        let mut merged = events;
+    // Merge events in chronological order:
+    // - EndTurn / ForfeitTurn: pre_events (TurnEnded) -> delta_events -> result.events (RoundEnded, TurnStarted)
+    // - All other actions: pre_events -> result.events (action-specific events) -> delta_events
+    let mut merged = events;
+    if matches!(action, LegalAction::EndTurn | LegalAction::ForfeitTurn) {
+        merged.append(&mut delta_events);
         merged.append(&mut result.events);
-        result.events = merged;
+    } else {
+        merged.append(&mut result.events);
+        merged.append(&mut delta_events);
     }
+    result.events = merged;
 
     // Drain auto-resolved choice events from the effect queue event buffer
     if !state.event_buffer.is_empty() {
@@ -1626,6 +1650,11 @@ fn describe_choice_resolution(
         ChoiceResolution::PeacefulMomentConversion { option_map, .. } => {
             crate::effect_queue::describe_peaceful_moment_choice(option_map, choice_index, state, player_idx)
         }
+        ChoiceResolution::MysteriousBoxUse { revealed_artifact_id } => Some(match choice_index {
+            0 => format!("Use {} (basic)", revealed_artifact_id),
+            1 => format!("Use {} (powered)", revealed_artifact_id),
+            _ => format!("Skip {}", revealed_artifact_id),
+        }),
         _ => None,
     }
 }

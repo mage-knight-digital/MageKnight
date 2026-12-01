@@ -10,7 +10,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::enums::{BasicManaColor, CombatPhase, Hero, SidewaysAs, SiteType, TileId, TimeOfDay};
+use crate::enums::{
+    BasicManaColor, CombatPhase, CombatType, Hero, SidewaysAs, SiteType, TileId, TimeOfDay,
+};
 use crate::hex::HexCoord;
 use crate::ids::{CardId, EnemyId, PlayerId, SkillId, TacticId, UnitId};
 
@@ -217,6 +219,56 @@ pub enum GameEvent {
     /// Combat phase changed.
     CombatPhaseChanged {
         phase: CombatPhase,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<String>,
+    },
+
+    /// A combat phase ended with an optional summary (e.g. skipped phase).
+    CombatPhaseEnded {
+        player_id: PlayerId,
+        phase: CombatPhase,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<String>,
+    },
+
+    /// A player declared a block against an enemy attack.
+    BlockDeclared {
+        player_id: PlayerId,
+        enemy_id: EnemyId,
+        attack_index: usize,
+        block_used: u32,
+        required_block: u32,
+        success: bool,
+        enemy_fully_blocked: bool,
+    },
+
+    /// A player resolved an attack against one or more enemies.
+    AttackResolved {
+        player_id: PlayerId,
+        attack_type: CombatType,
+        enemy_ids: Vec<EnemyId>,
+        effective_attack: u32,
+        total_armor: u32,
+        defeated: bool,
+        fame_gained: u32,
+    },
+
+    /// Unblocked enemy attack damage was assigned to the hero or a unit.
+    DamageAssigned {
+        player_id: PlayerId,
+        enemy_id: EnemyId,
+        attack_index: usize,
+        damage: u32,
+        /// Unit that absorbed the damage, or None if assigned to the hero.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target_unit_id: Option<UnitId>,
+        wounds: u32,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unit_destroyed: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        poison: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        paralyze: bool,
     },
 
     /// A site was conquered.

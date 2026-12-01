@@ -342,14 +342,23 @@
 
     function formatAction(entry) {
       const a = entry.action || {};
+      if (a.description) return a.description;
       const type = a.type || '?';
       const parts = [type];
       if (a.cardId) parts.push(`card: ${a.cardId}`);
       if (a.tacticId) parts.push(`tactic: ${a.tacticId}`);
-      if (a.as) parts.push(`as: ${a.as}`);
+      if (a.as !== undefined) {
+        const asLabel = typeof a.as === 'object' && a.as !== null && 'sideways' in a.as
+          ? `sideways(${a.as.sideways})`
+          : String(a.as);
+        parts.push(`as: ${asLabel}`);
+      }
+      if (a.manaColor) parts.push(`mana: ${a.manaColor}`);
+      if (a.effectDescription) parts.push(`effect: ${a.effectDescription}`);
       if (a.powered !== undefined) parts.push(`powered: ${a.powered}`);
       if (a.target) parts.push(`target: ${JSON.stringify(a.target)}`);
-      if (a.decision) parts.push(`decision: ${JSON.stringify(a.decision)}`);
+      if (a.decision !== undefined) parts.push(`decision: ${JSON.stringify(a.decision)}`);
+      if (a.detail) parts.push(`detail: ${a.detail}`);
       return parts.join(' · ');
     }
 

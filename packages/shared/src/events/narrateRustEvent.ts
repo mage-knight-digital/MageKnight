@@ -187,12 +187,16 @@ function formatActionType(actionType: string): string {
 /** Format combat phase for display */
 function formatCombatPhase(phase: string): string {
   switch (phase) {
+    case "ranged_siege":
     case "RangedSiege":
       return "Ranged & Siege";
+    case "block":
     case "Block":
       return "Block";
+    case "assign_damage":
     case "AssignDamage":
       return "Assign Damage";
+    case "attack":
     case "Attack":
       return "Attack";
     default:
@@ -319,7 +323,7 @@ export function narrateRustEvent(
         modeLabel = effectDesc ? ` (powered${colorLabel}) — ${effectDesc}` : ` (powered${colorLabel})`;
       } else if (typeof mode === "object" && mode !== null && "sideways" in mode) {
         const sidewaysAs = (mode as { sideways: string }).sideways;
-        modeLabel = ` → ${formatId(sidewaysAs)} 1`;
+        modeLabel = effectDesc ? ` → ${effectDesc}` : ` → ${formatId(sidewaysAs)} 1`;
       }
       return msg(`${name} played ${cardLabel}${modeLabel}`, EVENT_CATEGORY.CARDS, pid);
     }
@@ -372,7 +376,117 @@ export function narrateRustEvent(
     case "combatPhaseChanged": {
       const phase = event["phase"] as string | undefined;
       const phaseLabel = phase ? formatCombatPhase(phase) : "next phase";
-      return msg(`— ${phaseLabel} Phase —`, EVENT_CATEGORY.COMBAT);
+      const summary = event["summary"] as string | undefined;
+      return msg(
+        summary ? `— ${phaseLabel} Phase — ${summary}` : `— ${phaseLabel} Phase —`,
+        EVENT_CATEGORY.COMBAT,
+      );
+    }
+
+    case "combatPhaseEnded": {
+      const name = pid ? heroName(players, pid) : "Hero";
+      const phase = event["phase"] as string | undefined;
+      const summary = event["summary"] as string | undefined;
+      if (summary) {
+        if (summary.startsWith("Skipped ")) {
+          return msg(`${name} s${summary.slice(1)}`, EVENT_CATEGORY.COMBAT, pid);
+        }
+        return msg(`${name}: ${summary}`, EVENT_CATEGORY.COMBAT, pid);
+      }
+      const phaseLabel = phase ? formatCombatPhase(phase) : "combat";
+      return msg(`${name} ended ${phaseLabel} phase`, EVENT_CATEGORY.COMBAT, pid);
+    }
+
+    case "blockDeclared": {
+      const name = pid ? heroName(players, pid) : "Hero";
+      const enemyId = field(event, "enemy_id", "enemyId") as string | undefined;
+      const enemyLabel = enemyId ? formatId(enemyId) : "enemy";
+      const attackIndex = field(event, "attack_index", "attackIndex") as number | undefined;
+      const blockUsed = field(event, "block_used", "blockUsed") as number | undefined;
+      const requiredBlock = field(event, "required_block", "requiredBlock") as number | undefined;
+      const success = event["success"] as boolean | undefined;
+      const enemyFullyBlocked = field(event, "enemy_fully_blocked", "enemyFullyBlocked") as boolean | undefined;
+      const blockStats =
+        blockUsed != null && requiredBlock != null ? ` (${blockUsed}/${requiredBlock} block)` : "";
+      if (success && enemyFullyBlocked) {
+        const detail =
+          blockUsed != null && requiredBlock != null
+            ? ` (${blockUsed}/${requiredBlock} block — fully blocked)`
+            : " (fully blocked)";
+        return msg(`${name} blocked ${enemyLabel}${detail}`, EVENT_CATEGORY.COMBAT, pid);
+      }
+      if (success) {
+        const atkNum = attackIndex != null ? ` attack ${attackIndex + 1}` : "";
+        return msg(`${name} blocked ${enemyLabel}${atkNum}${blockStats}`, EVENT_CATEGORY.COMBAT, pid);
+      }
+      return msg(`${name} failed to block ${enemyLabel}${blockStats}`, EVENT_CATEGORY.COMBAT, pid);
+    }
+
+    case "attackResolved": {
+      const name = pid ? heroName(players, pid) : "Hero";
+      const attackType = field(event, "attack_type", "attackType") as string | undefined;
+      const enemyIds = field(event, "enemy_ids", "enemyIds") as string[] | undefined;
+      const effectiveAttack = field(event, "effective_attack", "effectiveAttack") as number | undefined;
+      const totalArmor = field(event, "total_armor", "totalArmor") as number | undefined;
+      const defeated = event["defeated"] as boolean | undefined;
+      const fameGained = field(event, "fame_gained", "fameGained") as number | undefined;
+      const attackLabel =
+        attackType === "ranged"
+          ? "ranged attack"
+          : attackType === "siege"
+            ? "siege attack"
+            : "attack";
+      const targets = enemyIds?.length ? enemyIds.map(formatId).join(", ") : "enemies";
+      const stats =
+        effectiveAttack != null && totalArmor != null
+          ? `: ${effectiveAttack} ${attackLabel} vs ${totalArmor} armor`
+          : "";
+      if (defeated) {
+        const fameSuffix = fameGained != null && fameGained > 0 ? ` (+${fameGained} fame)` : "";
+        return msg(`${name} attacked ${targets}${stats} — DEFEATED${fameSuffix}`, EVENT_CATEGORY.COMBAT, pid);
+      }
+      return msg(`${name} attacked ${targets}${stats} — insufficient`, EVENT_CATEGORY.COMBAT, pid);
+    }
+
+    case "damageAssigned": {
+      const name = pid ? heroName(players, pid) : "Hero";
+      const enemyId = field(event, "enemy_id", "enemyId") as string | undefined;
+      const enemyLabel = enemyId ? formatId(enemyId) : "enemy";
+      const damage = event["damage"] as number | undefined;
+      const targetUnitId = field(event, "target_unit_id", "targetUnitId") as string | undefined;
+      const wounds = (event["wounds"] as number | undefined) ?? 0;
+      const unitDestroyed = Boolean(field(event, "unit_destroyed", "unitDestroyed"));
+      const poison = Boolean(event["poison"]);
+      const paralyze = Boolean(event["paralyze"]);
+      const traits: string[] = [];
+      if (poison) traits.push("Poison");
+      if (paralyze) traits.push("Paralyze");
+      const traitNote = traits.length > 0 ? `, ${traits.join(", ")}` : "";
+      const dmgLabel = damage != null ? `${damage} ` : "";
+      if (targetUnitId) {
+        const unitLabel = formatId(targetUnitId);
+        const outcome = unitDestroyed
+          ? "destroyed"
+          : wounds > 0
+            ? poison
+              ? "poisoned"
+              : "wounded"
+            : "resisted";
+        const unitTraits: string[] = [];
+        if (poison && outcome !== "poisoned") unitTraits.push("Poison");
+        if (paralyze) unitTraits.push("Paralyze");
+        const unitTraitNote = unitTraits.length > 0 ? `, ${unitTraits.join(", ")}` : "";
+        return msg(
+          `${name} assigned ${dmgLabel}damage from ${enemyLabel} to ${unitLabel} (${outcome}${unitTraitNote})`,
+          EVENT_CATEGORY.COMBAT,
+          pid,
+        );
+      }
+      return msg(
+        `${name} took ${dmgLabel}damage from ${enemyLabel} (${wounds} wound${wounds === 1 ? "" : "s"}${traitNote})`,
+        EVENT_CATEGORY.HEALTH,
+        pid,
+      );
     }
 
     case "enemyDefeated": {

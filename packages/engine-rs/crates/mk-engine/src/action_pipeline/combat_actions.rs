@@ -3,6 +3,7 @@
 use mk_data::enemies::{attack_count, get_enemy};
 use mk_data::enemy_piles::{draw_enemy_token, enemy_id_from_token};
 use mk_types::enums::*;
+use mk_types::events::GameEvent;
 use mk_types::ids::{CardId, CombatInstanceId, EnemyId, PlayerId};
 use mk_types::state::*;
 
@@ -22,8 +23,10 @@ pub(super) fn apply_declare_block(
     enemy_instance_id: &CombatInstanceId,
     attack_index: usize,
 ) -> Result<ApplyResult, ApplyError> {
+    let player_id = state.players[player_idx].id.clone();
+
     // Phase 1: Read-only — compute city color for this enemy and resolve block
-    let (block_success, enemy_idx, city_color) = {
+    let (block_result, enemy_idx, city_color, enemy_id) = {
         let combat = state
             .combat
             .as_ref()
@@ -48,11 +51,11 @@ pub(super) fn apply_declare_block(
             city_color,
         );
 
-        (block_result.success, idx, city_color)
+        (block_result, idx, city_color, enemy.enemy_id.clone())
     };
 
     // Phase 2: Mutate
-    if block_success {
+    if block_result.success {
         let combat = state.combat.as_mut().unwrap();
         let def = get_enemy(combat.enemies[enemy_idx].enemy_id.as_str()).unwrap();
 
@@ -80,6 +83,11 @@ pub(super) fn apply_declare_block(
         apply_shield_bash_on_block(state, player_idx, enemy_instance_id, attack_index, city_color);
     }
 
+    let enemy_fully_blocked = state
+        .combat
+        .as_ref()
+        .is_some_and(|c| c.enemies[enemy_idx].is_blocked);
+
     // Block is consumed (all accumulated block used for this declaration)
     let player = &mut state.players[player_idx];
     player.combat_accumulator.block = 0;
@@ -90,7 +98,15 @@ pub(super) fn apply_declare_block(
     Ok(ApplyResult {
         needs_reenumeration: true,
         game_ended: false,
-        events: Vec::new(),
+        events: vec![GameEvent::BlockDeclared {
+            player_id,
+            enemy_id,
+            attack_index,
+            block_used: block_result.effective_block,
+            required_block: block_result.required,
+            success: block_result.success,
+            enemy_fully_blocked,
+        }],
     })
 }
 
@@ -318,7 +334,7 @@ pub(super) fn apply_declare_attack_inner(
     attack_type: CombatType,
 ) -> Result<ApplyResult, ApplyError> {
     // Phase 1: Collect indices and compute resolution without holding borrows across mutation.
-    let (target_indices, result, available, target_count, defend_assignments) = {
+    let (target_indices, enemy_ids, result, available, target_count, defend_assignments) = {
         let combat = state
             .combat
             .as_ref()
@@ -348,6 +364,8 @@ pub(super) fn apply_declare_attack_inner(
             target_indices.push(idx);
             target_pairs.push((enemy.clone(), def));
         }
+
+        let enemy_ids: Vec<EnemyId> = target_pairs.iter().map(|(e, _)| e.enemy_id.clone()).collect();
 
         // Phase-based pool selection: in RangedSiege, combine ranged+siege pools
         // (ranged only if no target is fortified). In Attack phase, use declared type.
@@ -475,7 +493,7 @@ pub(super) fn apply_declare_attack_inner(
         );
         let target_count = target_indices.len();
 
-        (target_indices, result, available, target_count, defend_assignments)
+        (target_indices, enemy_ids, result, available, target_count, defend_assignments)
     };
 
     // Phase 2: Record defend usage BEFORE marking defeats (FAQ S28/S29: defend
@@ -539,6 +557,7 @@ pub(super) fn apply_declare_attack_inner(
     }
 
     // Phase 3: Apply mutations on success
+    let mut total_fame_gained = 0u32;
     if result.success {
         let combat = state.combat.as_mut().unwrap();
         for &idx in &target_indices {
@@ -580,6 +599,8 @@ pub(super) fn apply_declare_attack_inner(
             state.players[player_idx].fame += scout_bonus;
             state.combat.as_mut().unwrap().fame_gained += scout_bonus;
         }
+
+        total_fame_gained = result.fame_gained + bonus_fame + scout_bonus;
 
         // Hook: SoulHarvesterCrystalTracking — award crystals per defeated enemy
         resolve_soul_harvester_crystals(state, player_idx, &defeated_summoned_flags);
@@ -624,10 +645,20 @@ pub(super) fn apply_declare_attack_inner(
         }
     }
 
+    let player_id = state.players[player_idx].id.clone();
+
     Ok(ApplyResult {
         needs_reenumeration: true,
         game_ended: false,
-        events: Vec::new(),
+        events: vec![GameEvent::AttackResolved {
+            player_id,
+            attack_type,
+            enemy_ids,
+            effective_attack: result.effective_attack,
+            total_armor: result.total_armor,
+            defeated: result.success,
+            fame_gained: total_fame_gained,
+        }],
     })
 }
 
@@ -850,6 +881,9 @@ pub(super) fn apply_end_combat_phase(
     state: &mut GameState,
     player_idx: usize,
 ) -> Result<ApplyResult, ApplyError> {
+    let player_id = state.players[player_idx].id.clone();
+    let mut phase_events: Vec<GameEvent> = Vec::new();
+
     let combat = state
         .combat
         .as_mut()
@@ -861,6 +895,30 @@ pub(super) fn apply_end_combat_phase(
 
     match combat.phase {
         CombatPhase::RangedSiege => {
+            // Check whether any ranged/siege attack occurred in this phase
+            let no_ranged_siege_attack = {
+                let c = state.combat.as_ref().unwrap();
+                let assigned = &state.players[player_idx].combat_accumulator.assigned_attack;
+                let r = &assigned.ranged_elements;
+                let s = &assigned.siege_elements;
+                c.ranged_siege_defeats == 0
+                    && r.physical == 0
+                    && r.fire == 0
+                    && r.ice == 0
+                    && r.cold_fire == 0
+                    && s.physical == 0
+                    && s.fire == 0
+                    && s.ice == 0
+                    && s.cold_fire == 0
+            };
+            if no_ranged_siege_attack {
+                phase_events.push(GameEvent::CombatPhaseEnded {
+                    player_id: player_id.clone(),
+                    phase: CombatPhase::RangedSiege,
+                    summary: Some("Skipped Ranged/Siege".to_string()),
+                });
+            }
+
             // Clear all attack pools — rules: "You may not save Attack points for later use"
             let accumulator = &mut state.players[player_idx].combat_accumulator;
             accumulator.attack = AccumulatedAttack::default();
@@ -874,7 +932,6 @@ pub(super) fn apply_end_combat_phase(
             {
                 let ranged_defeats = state.combat.as_ref().unwrap().ranged_siege_defeats;
                 if ranged_defeats > 0 {
-                    let player_id = state.players[player_idx].id.clone();
                     let bonus_fame: u32 = state.active_modifiers.iter()
                         .filter(|m| {
                             matches!(&m.effect, mk_types::modifier::ModifierEffect::BowPhaseFameTracking { .. })
@@ -898,8 +955,71 @@ pub(super) fn apply_end_combat_phase(
 
             // Resolve summons at the start of Block phase
             resolve_summons(state)?;
+
+            phase_events.push(GameEvent::CombatPhaseChanged {
+                phase: CombatPhase::Block,
+                summary: None,
+            });
         }
         CombatPhase::Block => {
+            // Check whether player skipped blocking (unblocked attacks exist and nothing was blocked)
+            let (any_attack_blocked, any_unblocked_attack) = {
+                let c = state.combat.as_ref().unwrap();
+                let mut blocked = false;
+                let mut unblocked = false;
+                for enemy in &c.enemies {
+                    if enemy.is_defeated
+                        || enemy.is_summoner_hidden
+                        || combat_resolution::is_enemy_attacks_skipped(
+                            &state.active_modifiers,
+                            enemy.instance_id.as_str(),
+                        )
+                    {
+                        continue;
+                    }
+                    let def = get_enemy(enemy.enemy_id.as_str());
+                    let city_color = combat_resolution::effective_city_color_for_enemy(c, enemy);
+                    let cumbersome_red = c
+                        .cumbersome_reductions
+                        .get(enemy.instance_id.as_str())
+                        .copied()
+                        .unwrap_or(0);
+                    let (atk_change, atk_min) = combat_resolution::get_enemy_attack_modifier(
+                        &state.active_modifiers,
+                        enemy.instance_id.as_str(),
+                    );
+                    for (i, &is_blk) in enemy.attacks_blocked.iter().enumerate() {
+                        if enemy.attacks_cancelled.get(i).copied().unwrap_or(false) {
+                            continue;
+                        }
+                        if is_blk {
+                            blocked = true;
+                        } else if let Some(d) = def {
+                            let (base_dmg, _, _) =
+                                combat_resolution::get_enemy_attack_info_with_city(d, i, city_color);
+                            let mod_dmg = if atk_change != 0 {
+                                (base_dmg as i32 + atk_change).max(atk_min as i32) as u32
+                            } else {
+                                base_dmg
+                            };
+                            if mod_dmg.saturating_sub(cumbersome_red) > 0 {
+                                unblocked = true;
+                            }
+                        } else {
+                            unblocked = true;
+                        }
+                    }
+                }
+                (blocked, unblocked)
+            };
+            if any_unblocked_attack && !any_attack_blocked {
+                phase_events.push(GameEvent::CombatPhaseEnded {
+                    player_id: player_id.clone(),
+                    phase: CombatPhase::Block,
+                    summary: Some("Skipped Block".to_string()),
+                });
+            }
+
             // Check DefeatIfBlocked: enemies with the modifier whose ALL attacks are blocked → defeated
             {
                 let combat = state.combat.as_ref().unwrap();
@@ -971,10 +1091,24 @@ pub(super) fn apply_end_combat_phase(
 
             if has_eligible_units && has_unassigned_damage(state) {
                 state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+                phase_events.push(GameEvent::CombatPhaseChanged {
+                    phase: CombatPhase::AssignDamage,
+                    summary: None,
+                });
             } else {
                 // Auto-assign all damage to hero (no units to choose)
-                apply_auto_damage(state, player_idx)?;
+                let auto_damage_events = apply_auto_damage(state, player_idx)?;
                 state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+                let summary = if auto_damage_events.is_empty() {
+                    Some("No unblocked damage".to_string())
+                } else {
+                    None
+                };
+                phase_events.push(GameEvent::CombatPhaseChanged {
+                    phase: CombatPhase::AssignDamage,
+                    summary,
+                });
+                phase_events.extend(auto_damage_events);
             }
         }
         CombatPhase::AssignDamage => {
@@ -1008,6 +1142,11 @@ pub(super) fn apply_end_combat_phase(
 
             // Dueling: grant Attack 1 Physical at Block→Attack transition
             skills_complex::apply_dueling_attack_bonus(state, player_idx);
+
+            phase_events.push(GameEvent::CombatPhaseChanged {
+                phase: CombatPhase::Attack,
+                summary: None,
+            });
         }
         CombatPhase::Attack => {
             // End combat — remove defeated enemies from map, discard tokens
@@ -1023,7 +1162,7 @@ pub(super) fn apply_end_combat_phase(
     Ok(ApplyResult {
         needs_reenumeration: true,
         game_ended: false,
-        events: Vec::new(),
+        events: phase_events,
     })
 }
 
@@ -1038,7 +1177,7 @@ pub(super) fn apply_end_combat_phase(
 pub(super) fn apply_auto_damage(
     state: &mut GameState,
     player_idx: usize,
-) -> Result<(), ApplyError> {
+) -> Result<Vec<GameEvent>, ApplyError> {
     let combat = state
         .combat
         .as_ref()
@@ -1049,7 +1188,9 @@ pub(super) fn apply_auto_damage(
     // Collect damage info before mutating
     struct DamageInfo {
         enemy_idx: usize,
+        enemy_id: EnemyId,
         attack_index: usize,
+        effective_damage: u32,
         wounds: u32,
         is_poison: bool,
         is_paralyze: bool,
@@ -1131,12 +1272,16 @@ pub(super) fn apply_auto_damage(
                     def, attack_index, hero_armor, reduced_damage, enemy_city,
                 );
 
+            let is_brutal = combat_resolution::has_ability_with_city(def, EnemyAbilityType::Brutal, enemy_city);
+            let effective_damage = if is_brutal { reduced_damage * 2 } else { reduced_damage };
             let is_paralyze = combat_resolution::has_ability(def, EnemyAbilityType::Paralyze);
 
             if wounds > 0 || is_poison {
                 damage_entries.push(DamageInfo {
                     enemy_idx,
+                    enemy_id: enemy.enemy_id.clone(),
                     attack_index,
+                    effective_damage,
                     wounds,
                     is_poison,
                     is_paralyze,
@@ -1268,7 +1413,23 @@ pub(super) fn apply_auto_damage(
         player.discard.extend(non_wounds);
     }
 
-    Ok(())
+    let player_id = state.players[player_idx].id.clone();
+    let damage_events = damage_entries
+        .iter()
+        .map(|entry| GameEvent::DamageAssigned {
+            player_id: player_id.clone(),
+            enemy_id: entry.enemy_id.clone(),
+            attack_index: entry.attack_index,
+            damage: entry.effective_damage,
+            target_unit_id: None,
+            wounds: entry.wounds + if entry.is_poison { entry.wounds } else { 0 },
+            unit_destroyed: false,
+            poison: entry.is_poison,
+            paralyze: entry.is_paralyze && entry.wounds > 0,
+        })
+        .collect();
+
+    Ok(damage_events)
 }
 
 
@@ -1328,6 +1489,7 @@ pub(super) fn apply_assign_damage_to_hero(
     let enemy = combat.enemies.get(enemy_index).ok_or_else(|| {
         ApplyError::InternalError(format!("AssignDamageToHero: enemy_index {} out of range", enemy_index))
     })?;
+    let enemy_id = enemy.enemy_id.clone();
 
     let def = get_enemy(enemy.enemy_id.as_str()).ok_or_else(|| {
         ApplyError::InternalError(format!("AssignDamageToHero: unknown enemy '{}'", enemy.enemy_id.as_str()))
@@ -1364,6 +1526,8 @@ pub(super) fn apply_assign_damage_to_hero(
             def, attack_index, hero_armor, reduced_damage, city_color,
         );
 
+    let is_brutal = combat_resolution::has_ability_with_city(def, EnemyAbilityType::Brutal, city_color);
+    let effective_damage = if is_brutal { reduced_damage * 2 } else { reduced_damage };
     let is_paralyze = combat_resolution::has_ability(def, EnemyAbilityType::Paralyze);
 
     // Apply wounds to hero
@@ -1415,10 +1579,23 @@ pub(super) fn apply_assign_damage_to_hero(
         combat.has_paralyze_damage_to_hero = true;
     }
 
+    let player_id = state.players[player_idx].id.clone();
+    let total_wounds = wounds + if is_poison { wounds } else { 0 };
+
     Ok(ApplyResult {
         needs_reenumeration: true,
         game_ended: false,
-        events: Vec::new(),
+        events: vec![GameEvent::DamageAssigned {
+            player_id,
+            enemy_id,
+            attack_index,
+            damage: effective_damage,
+            target_unit_id: None,
+            wounds: total_wounds,
+            unit_destroyed: false,
+            poison: is_poison,
+            paralyze: is_paralyze && wounds > 0,
+        }],
     })
 }
 
@@ -1438,6 +1615,7 @@ pub(super) fn apply_assign_damage_to_unit(
     let enemy = combat.enemies.get(enemy_index).ok_or_else(|| {
         ApplyError::InternalError(format!("AssignDamageToUnit: enemy_index {} out of range", enemy_index))
     })?;
+    let enemy_id = enemy.enemy_id.clone();
 
     let def = get_enemy(enemy.enemy_id.as_str()).ok_or_else(|| {
         ApplyError::InternalError(format!("AssignDamageToUnit: unknown enemy '{}'", enemy.enemy_id.as_str()))
@@ -1522,6 +1700,9 @@ pub(super) fn apply_assign_damage_to_unit(
     );
 
     // Apply result to unit (with Banner of Fortitude intercept)
+    let mut actually_destroyed = false;
+    let mut actually_wounded = false;
+    let mut actually_poisoned = false;
     if damage_result.unit_destroyed {
         // Banner of Fortitude: "when the Unit is about to get wounded, flip this card
         // to ignore the wound and any additional effects from it" (including Paralyze).
@@ -1531,6 +1712,7 @@ pub(super) fn apply_assign_damage_to_unit(
             && sites::try_negate_wound_with_fortitude(state, player_idx, unit_instance_id);
         if !negated {
             state.players[player_idx].units.remove(unit_idx);
+            actually_destroyed = true;
         } else if damage_result.resistance_used {
             state.players[player_idx].units[unit_idx].used_resistance_this_combat = true;
         }
@@ -1539,6 +1721,8 @@ pub(super) fn apply_assign_damage_to_unit(
             // Banner of Fortitude: negate the wound (and Poison if applicable)
             let negated = sites::try_negate_wound_with_fortitude(state, player_idx, unit_instance_id);
             if !negated {
+                actually_wounded = true;
+                actually_poisoned = damage_result.unit_poisoned;
                 let target_unit = &mut state.players[player_idx].units[unit_idx];
                 if damage_result.unit_poisoned {
                     target_unit.apply_poison_wound();
@@ -1557,10 +1741,27 @@ pub(super) fn apply_assign_damage_to_unit(
     combat.enemies[enemy_index].attacks_damage_assigned[attack_index] = true;
     combat.enemies[enemy_index].damage_assigned = true;
 
+    let player_id = state.players[player_idx].id.clone();
+    let wounds = if actually_destroyed || actually_wounded {
+        if actually_poisoned { 2 } else { 1 }
+    } else {
+        0
+    };
+
     Ok(ApplyResult {
         needs_reenumeration: true,
         game_ended: false,
-        events: Vec::new(),
+        events: vec![GameEvent::DamageAssigned {
+            player_id,
+            enemy_id,
+            attack_index,
+            damage: effective_damage,
+            target_unit_id: Some(unit_id),
+            wounds,
+            unit_destroyed: actually_destroyed,
+            poison: actually_poisoned,
+            paralyze: is_paralyze && actually_destroyed,
+        }],
     })
 }
 
