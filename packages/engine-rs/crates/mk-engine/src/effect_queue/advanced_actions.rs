@@ -77,13 +77,8 @@ pub(super) fn apply_song_of_wind_powered(state: &mut GameState, player_idx: usiz
         );
     }
 
-    // Check if player has blue mana available (token, crystal, or die)
-    let player = &state.players[player_idx];
-    let has_blue = player.pure_mana.iter().any(|t| t.color == ManaColor::Blue)
-        || player.crystals.blue > 0
-        || crate::mana::exact_source_dice(state, player_idx).any(|die| die.color == ManaColor::Blue);
-
-    if has_blue {
+    // Check if player can pay Blue mana (including wild Gold when allowed)
+    if can_pay_blue_lake_mana(state, player_idx) {
         // Offer choice: skip or pay Blue mana for Lake cost 0
         ResolveResult::NeedsChoiceWith(
             vec![
