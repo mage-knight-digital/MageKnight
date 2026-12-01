@@ -1,0 +1,315 @@
+import { describe, expect, it } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import {
+  ERR_GAME_ALREADY_STARTED,
+  ERR_GAME_FULL,
+  ERR_GAME_NOT_FOUND,
+  LOBBY_STATUS_LOBBY,
+  OnlineRoomApiError,
+  buildGamePath,
+  buildShareableGameUrl,
+  clearOnlineSession,
+  createOnlineRoom,
+  extractGameIdFromPath,
+  fetchOnlineRoomLobby,
+  joinOnlineRoom,
+  loadOnlineSession,
+  parseGameCodeInput,
+  saveOnlineSession,
+  type LobbyState,
+} from "../src/rust";
+import {
+  JoinGame,
+  LobbyScreen,
+  MainMenu,
+  SETUP_MODE_CREATE_ONLINE,
+  SetupScreen,
+} from "../src/components/Setup";
+
+function createMemoryStorage(): Storage {
+  const store = new Map<string, string>();
+  return {
+    get length() {
+      return store.size;
+    },
+    clear() {
+      store.clear();
+    },
+    getItem(key: string) {
+      return store.get(key) ?? null;
+    },
+    key(index: number) {
+      return Array.from(store.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      store.delete(key);
+    },
+    setItem(key: string, value: string) {
+      store.set(key, value);
+    },
+  };
+}
+
+describe("online room URL and code helpers", () => {
+  it("extracts normalized game IDs from /game/<id> paths", () => {
+    expect(extractGameIdFromPath("/game/abc123")).toBe("ABC123");
+    expect(extractGameIdFromPath("/game/XYZ789/")).toBe("XYZ789");
+    expect(extractGameIdFromPath("/")).toBeNull();
+    expect(extractGameIdFromPath("/game/")).toBeNull();
+    expect(extractGameIdFromPath("/other/abc123")).toBeNull();
+  });
+
+  it("parses raw codes and shareable URLs", () => {
+    expect(parseGameCodeInput("abc123")).toBe("ABC123");
+    expect(parseGameCodeInput("  k9m2pq  ")).toBe("K9M2PQ");
+    expect(parseGameCodeInput("http://localhost:3000/game/ab34cd?serverUrl=ws://localhost:3030/ws")).toBe(
+      "AB34CD"
+    );
+    expect(parseGameCodeInput("/game/xyz123")).toBe("XYZ123");
+    expect(parseGameCodeInput("")).toBeNull();
+    expect(parseGameCodeInput("not a valid code!")).toBeNull();
+  });
+
+  it("builds game paths and shareable URLs preserving serverUrl overrides", () => {
+    expect(buildGamePath("abc123")).toBe("/game/ABC123");
+    expect(buildGamePath("abc123", "?serverUrl=ws%3A%2F%2F127.0.0.1%3A3031%2Fws")).toBe(
+      "/game/ABC123?serverUrl=ws%3A%2F%2F127.0.0.1%3A3031%2Fws"
+    );
+    expect(buildShareableGameUrl("abc123", "http://localhost:3000")).toBe(
+      "http://localhost:3000/game/ABC123"
+    );
+  });
+});
+
+describe("online session storage", () => {
+  it("saves, loads, and clears per-game session credentials", () => {
+    const storage = createMemoryStorage();
+    saveOnlineSession(
+      {
+        gameId: "abc123",
+        playerId: "player_0",
+        sessionToken: "secret_tok",
+      },
+      storage
+    );
+
+    expect(loadOnlineSession("ABC123", storage)).toEqual({
+      gameId: "ABC123",
+      playerId: "player_0",
+      sessionToken: "secret_tok",
+    });
+
+    clearOnlineSession("abc123", storage);
+    expect(loadOnlineSession("ABC123", storage)).toBeNull();
+  });
+});
+
+describe("online room HTTP API", () => {
+  const sampleLobby: LobbyState = {
+    gameId: "ABC123",
+    scenarioId: "full_conquest_2p",
+    playerCount: 2,
+    status: LOBBY_STATUS_LOBBY,
+    slots: [
+      { playerId: "player_0", heroId: "arythea", ready: true },
+      { playerId: null, heroId: null, ready: false },
+    ],
+  };
+
+  it("creates, fetches, and joins rooms via HTTP", async () => {
+    const calls: Array<{ url: string; method: string; body?: string }> = [];
+    const mockFetch: typeof fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = init?.method ?? "GET";
+      calls.push({
+        url,
+        method,
+        body: typeof init?.body === "string" ? init.body : undefined,
+      });
+
+      if (url.endsWith("/games") && method === "POST") {
+        return new Response(
+          JSON.stringify({
+            gameId: "ABC123",
+            playerId: "player_0",
+            sessionToken: "tok_0",
+            lobby: sampleLobby,
+          }),
+          { status: 201 }
+        );
+      }
+      if (url.endsWith("/games/ABC123") && method === "GET") {
+        return new Response(JSON.stringify({ lobby: sampleLobby }), { status: 200 });
+      }
+      if (url.endsWith("/games/ABC123/join") && method === "POST") {
+        return new Response(
+          JSON.stringify({
+            gameId: "ABC123",
+            playerId: "player_1",
+            sessionToken: "tok_1",
+            lobby: {
+              ...sampleLobby,
+              slots: [
+                { playerId: "player_0", heroId: "arythea", ready: true },
+                { playerId: "player_1", heroId: null, ready: false },
+              ],
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const created = await createOnlineRoom(
+      "ws://localhost:3030/ws",
+      { playerCount: 2, scenarioId: "full_conquest_2p", heroId: "arythea" },
+      mockFetch
+    );
+    expect(created.gameId).toBe("ABC123");
+    expect(created.playerId).toBe("player_0");
+
+    const lobby = await fetchOnlineRoomLobby("ws://localhost:3030/ws", "abc123", mockFetch);
+    expect(lobby.playerCount).toBe(2);
+
+    const joined = await joinOnlineRoom("ws://localhost:3030/ws", "abc123", {}, mockFetch);
+    expect(joined.playerId).toBe("player_1");
+    expect(joined.sessionToken).toBe("tok_1");
+
+    expect(calls[0]?.url).toBe("http://localhost:3030/games");
+    expect(calls[1]?.url).toBe("http://localhost:3030/games/ABC123");
+    expect(calls[2]?.url).toBe("http://localhost:3030/games/ABC123/join");
+  });
+
+  it("maps structured HTTP errors into OnlineRoomApiError", async () => {
+    const errorCodes = [
+      { status: 404, error: ERR_GAME_NOT_FOUND, message: "Game not found" },
+      { status: 409, error: ERR_GAME_FULL, message: "Room full" },
+      { status: 409, error: ERR_GAME_ALREADY_STARTED, message: "Started" },
+    ];
+
+    for (const entry of errorCodes) {
+      const mockFetch: typeof fetch = (async () =>
+        new Response(JSON.stringify({ error: entry.error, message: entry.message }), {
+          status: entry.status,
+        })) as typeof fetch;
+
+      let caught: unknown;
+      try {
+        await joinOnlineRoom("ws://localhost:3030/ws", "ABC123", {}, mockFetch);
+      } catch (err) {
+        caught = err;
+      }
+
+      expect(caught).toBeInstanceOf(OnlineRoomApiError);
+      expect((caught as OnlineRoomApiError).code).toBe(entry.error);
+    }
+  });
+});
+
+describe("online setup & lobby UI rendering", () => {
+  it("renders MainMenu with Solo Game, Create Game, and Join Game", () => {
+    const html = renderToStaticMarkup(
+      <MainMenu
+        onSelectSolo={() => {}}
+        onSelectCreate={() => {}}
+        onSelectJoin={() => {}}
+        onSelectHotseat={() => {}}
+      />
+    );
+
+    expect(html).toContain("Solo Game");
+    expect(html).toContain("Create Game");
+    expect(html).toContain("Join Game");
+  });
+
+  it("renders SetupScreen in create-online mode with multiplayer scenarios", () => {
+    const html = renderToStaticMarkup(
+      <SetupScreen
+        mode={SETUP_MODE_CREATE_ONLINE}
+        onBackToMenu={() => {}}
+        onCreateOnlineRoom={() => {}}
+      />
+    );
+
+    expect(html).toContain("Full Conquest");
+    expect(html).toContain("Blitz Conquest");
+    expect(html).not.toContain("First Reconnaissance");
+  });
+
+  it("renders JoinGame code entry screen when no lobby is loaded", () => {
+    const html = renderToStaticMarkup(
+      <JoinGame
+        serverUrl="ws://localhost:3030/ws"
+        onJoined={() => {}}
+        onBackToMenu={() => {}}
+      />
+    );
+
+    expect(html).toContain("Join Online Game");
+    expect(html).toContain("Room Code or Invite Link");
+    expect(html).toContain("Find Game");
+  });
+
+  it("renders JoinGame hero picker with taken hero disabled", () => {
+    const lobby: LobbyState = {
+      gameId: "ABC123",
+      scenarioId: "full_conquest_2p",
+      playerCount: 2,
+      status: LOBBY_STATUS_LOBBY,
+      slots: [
+        { playerId: "player_0", heroId: "arythea", ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      <JoinGame
+        serverUrl="ws://localhost:3030/ws"
+        initialLobby={lobby}
+        onJoined={() => {}}
+        onBackToMenu={() => {}}
+      />
+    );
+
+    expect(html).toContain("ABC123");
+    expect(html).toContain("Arythea");
+    expect(html).toContain("P1");
+    expect(html).toContain("is-disabled");
+  });
+
+  it("renders LobbyScreen with all player slots, waiting count, and copy link button", () => {
+    const lobby: LobbyState = {
+      gameId: "K9M2PQ",
+      scenarioId: "full_conquest_3p",
+      playerCount: 3,
+      status: LOBBY_STATUS_LOBBY,
+      slots: [
+        { playerId: "player_0", heroId: "arythea", ready: true },
+        { playerId: "player_1", heroId: null, ready: false },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      <LobbyScreen
+        lobby={lobby}
+        myPlayerId="player_0"
+        connectionStatus="connected"
+        errorMessage={null}
+        onSelectHero={() => {}}
+        onLeave={() => {}}
+      />
+    );
+
+    expect(html).toContain("K9M2PQ");
+    expect(html).toContain("Waiting for 1 more player...");
+    expect(html).toContain("Copy Link");
+    expect(html).toContain("/game/K9M2PQ");
+    expect(html).toContain("Arythea");
+    expect(html).toContain("Player 1");
+    expect(html).toContain("Player 2");
+    expect(html).toContain("Player 3");
+    expect(html).toContain("1 / 3 ready");
+  });
+});

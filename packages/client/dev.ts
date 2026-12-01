@@ -125,8 +125,10 @@ for (let offset = 0; offset < CLIENT_DEV_PORT_TRIES; offset++) {
       },
 
       routes: {
-        // Serve the app at root
+        // Serve the SPA at root and shareable online game URLs
         "/": homepage,
+        "/game/:gameId": homepage,
+        "/game/:gameId/": homepage,
       },
 
       // Handle API routes and static files

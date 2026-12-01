@@ -25,6 +25,7 @@ interface AdventureStepProps {
   readonly playerCount: number;
   readonly maxPlayers: number;
   readonly isLaunchable: boolean;
+  readonly nextLabel?: string;
   readonly onSelectScenario: (key: SetupScenarioKey) => void;
   readonly onPlayerCountChange: (count: number) => void;
   readonly onNext: () => void;
@@ -53,6 +54,7 @@ export function AdventureStep({
   playerCount,
   maxPlayers,
   isLaunchable,
+  nextLabel = "Take your seats →",
   onSelectScenario,
   onPlayerCountChange,
   onNext,
@@ -170,7 +172,7 @@ export function AdventureStep({
               disabled={!isLaunchable}
               onClick={onNext}
             >
-              Take your seats →
+              {nextLabel}
             </button>
           </div>
         </div>
