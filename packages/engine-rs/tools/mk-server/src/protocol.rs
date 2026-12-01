@@ -108,7 +108,7 @@ pub struct CreateGameRequest {
 }
 
 #[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct JoinGameRequest {
     #[serde(default)]
     pub session_token: Option<String>,

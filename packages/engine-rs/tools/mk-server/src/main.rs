@@ -334,20 +334,30 @@ async fn get_game_handler(
     Ok((StatusCode::OK, Json(RoomStateResponse { lobby })))
 }
 
+const MAX_JOIN_BODY_BYTES: usize = 4096;
+
 async fn join_game_handler(
     State(state): State<AppState>,
     Path(game_id): Path<String>,
     body: Bytes,
 ) -> HttpApiResult<RoomBootstrapResponse> {
-    let req: JoinGameRequest = if body.is_empty() {
-        JoinGameRequest::default()
+    let Json(req) = if body.is_empty() {
+        Json(JoinGameRequest::default())
+    } else if body.len() > MAX_JOIN_BODY_BYTES {
+        return Err((
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(HttpErrorResponse {
+                error: ERR_INVALID_PAYLOAD.to_string(),
+                message: format!("Request body exceeds {MAX_JOIN_BODY_BYTES} bytes."),
+            }),
+        ));
     } else {
-        serde_json::from_slice(&body).map_err(|e| {
+        Json::<JoinGameRequest>::from_bytes(&body).map_err(|e| {
             (
                 StatusCode::BAD_REQUEST,
                 Json(HttpErrorResponse {
                     error: ERR_INVALID_PAYLOAD.to_string(),
-                    message: format!("Invalid JSON: {e}"),
+                    message: format!("Invalid JSON: {}", e.body_text()),
                 }),
             )
         })?
@@ -1344,6 +1354,23 @@ mod tests {
         assert_eq!(bad_json_resp.status(), StatusCode::BAD_REQUEST);
         let bad_json_err: HttpErrorResponse = read_json_body(bad_json_resp).await;
         assert_eq!(bad_json_err.error, ERR_INVALID_PAYLOAD);
+
+        // POST /games/{game_id}/join with oversized body -> 413 Payload Too Large
+        let oversized = "x".repeat(MAX_JOIN_BODY_BYTES + 1);
+        let oversized_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/games/{}/join", p0.game_id))
+                    .body(Body::from(oversized))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(oversized_resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let oversized_err: HttpErrorResponse = read_json_body(oversized_resp).await;
+        assert_eq!(oversized_err.error, ERR_INVALID_PAYLOAD);
 
         // POST /games/{game_id}/join with empty body -> 200 OK as player_1
         let join_p1_resp = app
