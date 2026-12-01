@@ -193,9 +193,15 @@ pub(crate) fn resolve_pending_choice_with_undo(
         }
         ChoiceResolution::SecretWaysLake | ChoiceResolution::SongOfWindLake => {
             // Choice 1 = pay Blue mana for lake modifiers. Choice 0 = decline (Noop).
-            if choice_index == 1 && !super::utils::consume_blue_lake_mana(state, player_idx) {
-                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
-                return Err(ResolveChoiceError::InternalError("Lake payment is no longer available".into()));
+            if choice_index == 1 {
+                let Some(consumed_color) = super::utils::consume_blue_lake_mana(state, player_idx)
+                else {
+                    state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                    return Err(ResolveChoiceError::InternalError(
+                        "Lake payment is no longer available".into(),
+                    ));
+                };
+                crate::card_play::check_mana_enhancement_trigger(state, player_idx, consumed_color);
             }
         }
         ChoiceResolution::RegenerateMana { sources, bonus_color } => {

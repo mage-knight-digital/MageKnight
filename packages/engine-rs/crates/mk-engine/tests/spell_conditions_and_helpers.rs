@@ -4,16 +4,17 @@ use mk_engine::legal_actions::enumerate_legal_actions;
 use mk_engine::setup::{create_solo_game, create_two_player_game};
 use mk_engine::undo::UndoStack;
 use mk_types::enums::{
-    CombatPhase, Hero, ManaColor, RoundPhase, Terrain, TimeOfDay,
+    BasicManaColor, CombatPhase, Hero, ManaColor, RoundPhase, Terrain, TimeOfDay,
 };
 use mk_types::ids::{CardId, CombatInstanceId, EnemyId, ModifierId, SkillId, SourceDieId};
 use mk_types::legal_action::LegalAction;
 use mk_types::modifier::{
-    ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, TerrainOrAll,
+    ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, RuleOverride,
+    TerrainOrAll,
 };
 use mk_types::pending::{ActivePending, ChoiceResolution};
 use mk_types::state::{
-    CombatEnemy, CombatState, GameState, ManaToken, ManaTokenSource, SourceDie,
+    CombatEnemy, CombatState, GameState, ManaToken, ManaTokenSource, SourceDie, StoredManaDie,
 };
 
 const WINGS_OF_WIND: &str = "wings_of_wind";
@@ -35,7 +36,12 @@ const ENEMY_1: &str = "enemy_1";
 const MOD_BOW: &str = "bow_transform";
 const MOD_COLDFIRE: &str = "altem_coldfire";
 const MOD_SIEGE: &str = "altem_siege";
+const MOD_ALLOW_GOLD_AT_NIGHT: &str = "allow_gold_at_night";
 const DIE_BLUE: &str = "die_blue";
+const DIE_BLUE_STEAL: &str = "die_blue_steal";
+const DIE_GOLD: &str = "die_gold";
+const DIE_WHITE: &str = "die_white";
+const KRANG_MANA_ENHANCEMENT: &str = "krang_mana_enhancement";
 
 fn make_token(color: ManaColor, cannot_power_spells: bool) -> ManaToken {
     ManaToken {
@@ -555,6 +561,503 @@ fn song_of_wind_powered_lake_decline_accept_and_stale_rollback_end_to_end() {
         Some(ActivePending::Choice(ref c)) if matches!(c.resolution, ChoiceResolution::SongOfWindLake)
     ));
     assert!(!has_lake_zero_modifier(&stale_state));
+}
+
+#[test]
+fn lake_payment_gold_mana_source_priority_and_mana_enhancement_end_to_end() {
+    let has_lake_modifier = |state: &GameState, expected_cost: u32| {
+        state.active_modifiers.iter().any(|m| {
+            matches!(
+                &m.effect,
+                ModifierEffect::TerrainCost {
+                    terrain: TerrainOrAll::Specific(Terrain::Lake),
+                    replace_cost: Some(cost),
+                    ..
+                } if *cost == expected_cost
+            )
+        })
+    };
+
+    // 1. Gold token during Day pays for SongOfWindLake and SecretWaysLake.
+    // With White + Gold tokens, ManaSourceSelect prompts first (0 = White token, 1 = Gold token);
+    // choosing 0 spends White for Song of Wind and leaves Gold for SongOfWindLake.
+    let mut song_gold_token = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    song_gold_token.players[0].pure_mana = vec![
+        make_token(ManaColor::White, false),
+        make_token(ManaColor::Gold, false),
+    ];
+    let mut undo = UndoStack::new();
+    let play_song = find_powered_play(&song_gold_token, SONG_OF_WIND).unwrap();
+    apply_action(&mut song_gold_token, &mut undo, &play_song);
+    apply_action(&mut song_gold_token, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
+    assert!(matches!(
+        song_gold_token.players[0].pending.active,
+        Some(ActivePending::Choice(ref c)) if matches!(c.resolution, ChoiceResolution::SongOfWindLake)
+    ));
+    apply_action(&mut song_gold_token, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
+    assert!(song_gold_token.players[0].pure_mana.is_empty());
+    assert!(has_lake_modifier(&song_gold_token, 0));
+
+    let mut skill_gold_token = solo_turn_state(&[], TimeOfDay::Day);
+    skill_gold_token.players[0].skills = vec![SkillId::from(BRAEVALAR_LAKE_SKILL)];
+    skill_gold_token.players[0].pure_mana = vec![make_token(ManaColor::Gold, false)];
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut skill_gold_token,
+        &mut undo,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(BRAEVALAR_LAKE_SKILL),
+        },
+    );
+    assert!(matches!(
+        skill_gold_token.players[0].pending.active,
+        Some(ActivePending::Choice(ref c)) if matches!(c.resolution, ChoiceResolution::SecretWaysLake)
+    ));
+    apply_action(&mut skill_gold_token, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
+    assert!(skill_gold_token.players[0].pure_mana.is_empty());
+    assert!(has_lake_modifier(&skill_gold_token, 2));
+
+    // 2. Depleted Gold source die at Night with AllowGoldAtNight pays for SecretWaysLake
+    //    ahead of a permanent Blue crystal.
+    let mut night_override = solo_turn_state(&[], TimeOfDay::Night);
+    night_override.players[0].skills = vec![SkillId::from(BRAEVALAR_LAKE_SKILL)];
+    night_override.players[0].crystals.blue = 1;
+    night_override.source.dice.push(SourceDie {
+        id: SourceDieId::from(DIE_GOLD),
+        color: ManaColor::Gold,
+        is_depleted: true,
+        taken_by_player_id: None,
+    });
+    install_self_modifier(
+        &mut night_override,
+        MOD_ALLOW_GOLD_AT_NIGHT,
+        ModifierEffect::RuleOverride {
+            rule: RuleOverride::AllowGoldAtNight,
+        },
+    );
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut night_override,
+        &mut undo,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(BRAEVALAR_LAKE_SKILL),
+        },
+    );
+    apply_action(&mut night_override, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
+    assert_eq!(
+        night_override.players[0].crystals.blue, 1,
+        "permanent Blue crystal must not be burned ahead of available Gold source die"
+    );
+    assert!(night_override.players[0].used_die_ids.contains(&SourceDieId::from(DIE_GOLD)));
+    assert!(has_lake_modifier(&night_override, 2));
+
+    // 3. Blue source die is spent ahead of permanent Blue crystal, and triggers ManaEnhancement
+    //    after Song of Wind was powered with Gold mana.
+    let mut krang_state = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    krang_state.players[0].hero = Hero::Krang;
+    krang_state.players[0].skills = vec![SkillId::from(KRANG_MANA_ENHANCEMENT)];
+    krang_state.players[0].pure_mana = vec![make_token(ManaColor::Gold, false)];
+    krang_state.players[0].crystals.blue = 1;
+    krang_state.source.dice.push(SourceDie {
+        id: SourceDieId::from(DIE_BLUE),
+        color: ManaColor::Blue,
+        is_depleted: false,
+        taken_by_player_id: None,
+    });
+    let mut undo = UndoStack::new();
+    let play_song = find_powered_play(&krang_state, SONG_OF_WIND).unwrap();
+    apply_action(&mut krang_state, &mut undo, &play_song);
+    assert!(
+        krang_state.mana_enhancement_center.is_none(),
+        "Gold mana powering Song of Wind should not trigger ManaEnhancement"
+    );
+    apply_action(&mut krang_state, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
+    assert!(krang_state.players[0].used_die_ids.contains(&SourceDieId::from(DIE_BLUE)));
+    assert_eq!(
+        krang_state.players[0].crystals.blue, 2,
+        "Blue die spent instead of crystal (still 1) + 1 Blue crystal gained from ManaEnhancement"
+    );
+    assert_eq!(
+        krang_state.mana_enhancement_center.as_ref().map(|c| c.marked_color),
+        Some(BasicManaColor::Blue)
+    );
+}
+
+#[test]
+fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
+    // 1. At Night without AllowGoldAtNight, Gold tokens and Gold source dice are rejected
+    //    for both SongOfWindLake and SecretWaysLake.
+    let mut night_song = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Night);
+    night_song.players[0].pure_mana = vec![
+        make_token(ManaColor::White, false),
+        make_token(ManaColor::Gold, false),
+    ];
+    night_song.source.dice.push(SourceDie {
+        id: SourceDieId::from(DIE_GOLD),
+        color: ManaColor::Gold,
+        is_depleted: true,
+        taken_by_player_id: None,
+    });
+    let mut undo = UndoStack::new();
+    let play_song = find_powered_play(&night_song, SONG_OF_WIND).unwrap();
+    apply_action(&mut night_song, &mut undo, &play_song);
+    if matches!(
+        night_song.players[0].pending.active,
+        Some(ActivePending::Choice(ref c)) if matches!(c.resolution, ChoiceResolution::ManaSourceSelect { .. })
+    ) {
+        apply_action(&mut night_song, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
+    }
+    assert!(
+        night_song.players[0].pending.active.is_none(),
+        "Gold token/die must not offer SongOfWindLake at Night without AllowGoldAtNight"
+    );
+    assert_eq!(night_song.players[0].pure_mana.len(), 1);
+    assert_eq!(night_song.players[0].pure_mana[0].color, ManaColor::Gold);
+
+    // Dungeon/Tomb night_mana_rules during Day rejects Gold (both offer-time and resolution-time)
+    // unless AllowGoldAtNight is active, even when DIE_GOLD has is_depleted=false.
+    let mut dungeon_offer = solo_turn_state(&[], TimeOfDay::Day);
+    dungeon_offer.players[0].pure_mana = vec![make_token(ManaColor::Gold, false)];
+    dungeon_offer.source.dice.push(SourceDie {
+        id: SourceDieId::from(DIE_GOLD),
+        color: ManaColor::Gold,
+        is_depleted: false,
+        taken_by_player_id: None,
+    });
+    dungeon_offer.combat = Some(Box::new(CombatState {
+        night_mana_rules: true,
+        ..CombatState::default()
+    }));
+    let mut queue = mk_engine::effect_queue::EffectQueue::new();
+    queue.push(mk_types::effect::CardEffect::SongOfWindPowered, None);
+    assert!(
+        matches!(
+            queue.drain(&mut dungeon_offer, 0),
+            mk_engine::effect_queue::DrainResult::Complete
+        ),
+        "can_pay_blue_lake_mana must reject Gold token and undepleted Gold die under night_mana_rules"
+    );
+    install_self_modifier(
+        &mut dungeon_offer,
+        MOD_ALLOW_GOLD_AT_NIGHT,
+        ModifierEffect::RuleOverride {
+            rule: RuleOverride::AllowGoldAtNight,
+        },
+    );
+    let mut queue_with_override = mk_engine::effect_queue::EffectQueue::new();
+    queue_with_override.push(mk_types::effect::CardEffect::SongOfWindPowered, None);
+    assert!(
+        matches!(
+            queue_with_override.drain(&mut dungeon_offer, 0),
+            mk_engine::effect_queue::DrainResult::NeedsChoice {
+                resolution: ChoiceResolution::SongOfWindLake,
+                ..
+            }
+        ),
+        "AllowGoldAtNight should re-enable Gold payment under night_mana_rules"
+    );
+
+    // Resolution-time stale check if night_mana_rules activates after SecretWaysLake is offered.
+    let mut dungeon_day = solo_turn_state(&[], TimeOfDay::Day);
+    dungeon_day.players[0].skills = vec![SkillId::from(BRAEVALAR_LAKE_SKILL)];
+    dungeon_day.players[0].pure_mana = vec![make_token(ManaColor::Gold, false)];
+    dungeon_day.source.dice.push(SourceDie {
+        id: SourceDieId::from(DIE_GOLD),
+        color: ManaColor::Gold,
+        is_depleted: false,
+        taken_by_player_id: None,
+    });
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut dungeon_day,
+        &mut undo,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(BRAEVALAR_LAKE_SKILL),
+        },
+    );
+    dungeon_day.combat = Some(Box::new(CombatState {
+        night_mana_rules: true,
+        ..CombatState::default()
+    }));
+    assert!(
+        resolve_pending_choice(&mut dungeon_day, 0, 1).is_err(),
+        "Gold token/die must be rejected under night_mana_rules without AllowGoldAtNight"
+    );
+    assert!(matches!(
+        dungeon_day.players[0].pending.active,
+        Some(ActivePending::Choice(ref c)) if matches!(c.resolution, ChoiceResolution::SecretWaysLake)
+    ));
+
+    let mut night_skill = solo_turn_state(&[], TimeOfDay::Night);
+    night_skill.players[0].skills = vec![SkillId::from(BRAEVALAR_LAKE_SKILL)];
+    night_skill.players[0].pure_mana = vec![make_token(ManaColor::Gold, false)];
+    night_skill.source.dice.push(SourceDie {
+        id: SourceDieId::from(DIE_GOLD),
+        color: ManaColor::Gold,
+        is_depleted: false,
+        taken_by_player_id: None,
+    });
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut night_skill,
+        &mut undo,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(BRAEVALAR_LAKE_SKILL),
+        },
+    );
+    assert!(
+        night_skill.players[0].pending.active.is_none(),
+        "Gold token/die must not offer SecretWaysLake at Night without AllowGoldAtNight"
+    );
+    assert_eq!(night_skill.players[0].pure_mana.len(), 1);
+    assert!(night_skill.players[0].used_die_ids.is_empty());
+
+    // 2. Priority chain: restricted Blue token -> unrestricted Blue token -> Gold token
+    //    -> Blue source die -> Gold source die -> Blue crystal.
+    //    Verify restricted Blue token is spent before unrestricted Blue + Gold tokens.
+    let mut token_prio = solo_turn_state(&[], TimeOfDay::Day);
+    token_prio.players[0].skills = vec![SkillId::from(BRAEVALAR_LAKE_SKILL)];
+    token_prio.players[0].pure_mana = vec![
+        make_token(ManaColor::Gold, false),
+        make_token(ManaColor::Blue, false),
+        make_token(ManaColor::Blue, true),
+    ];
+    token_prio.players[0].crystals.blue = 1;
+    token_prio.source.dice.push(SourceDie {
+        id: SourceDieId::from(DIE_BLUE),
+        color: ManaColor::Blue,
+        is_depleted: false,
+        taken_by_player_id: None,
+    });
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut token_prio,
+        &mut undo,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(BRAEVALAR_LAKE_SKILL),
+        },
+    );
+    apply_action(&mut token_prio, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
+    assert_eq!(token_prio.players[0].pure_mana.len(), 2);
+    assert!(
+        token_prio.players[0].pure_mana.iter().all(|t| !t.cannot_power_spells),
+        "restricted Blue token should be spent ahead of unrestricted Blue and Gold tokens"
+    );
+    assert_eq!(token_prio.players[0].crystals.blue, 1);
+    assert!(token_prio.players[0].used_die_ids.is_empty());
+
+    //    Verify unrestricted Blue token is spent ahead of wild Gold token.
+    let mut blue_over_gold = solo_turn_state(&[], TimeOfDay::Day);
+    blue_over_gold.players[0].skills = vec![SkillId::from(BRAEVALAR_LAKE_SKILL)];
+    blue_over_gold.players[0].pure_mana = vec![
+        make_token(ManaColor::Gold, false),
+        make_token(ManaColor::Blue, false),
+    ];
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut blue_over_gold,
+        &mut undo,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(BRAEVALAR_LAKE_SKILL),
+        },
+    );
+    apply_action(&mut blue_over_gold, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
+    assert_eq!(blue_over_gold.players[0].pure_mana.len(), 1);
+    assert_eq!(blue_over_gold.players[0].pure_mana[0].color, ManaColor::Gold);
+
+    //    Verify shared Source die is spent ahead of round-persistent stored Mana Steal die
+    //    even when the stored Mana Steal die sits at index 0 in state.source.dice.
+    let mut steal_vs_shared = solo_turn_state(&[], TimeOfDay::Day);
+    let player_id = steal_vs_shared.players[0].id.clone();
+    steal_vs_shared.players[0].skills = vec![SkillId::from(BRAEVALAR_LAKE_SKILL)];
+    steal_vs_shared.players[0].tactic_state.stored_mana_die = Some(StoredManaDie {
+        die_id: SourceDieId::from(DIE_BLUE_STEAL),
+        color: ManaColor::Blue,
+    });
+    steal_vs_shared.source.dice = vec![
+        SourceDie {
+            id: SourceDieId::from(DIE_BLUE_STEAL),
+            color: ManaColor::Blue,
+            is_depleted: false,
+            taken_by_player_id: Some(player_id),
+        },
+        SourceDie {
+            id: SourceDieId::from(DIE_BLUE),
+            color: ManaColor::Blue,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+    ];
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut steal_vs_shared,
+        &mut undo,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(BRAEVALAR_LAKE_SKILL),
+        },
+    );
+    apply_action(&mut steal_vs_shared, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
+    assert_eq!(steal_vs_shared.players[0].used_die_ids, vec![SourceDieId::from(DIE_BLUE)]);
+    assert!(!steal_vs_shared.players[0].tactic_state.mana_steal_used_this_turn);
+
+    //    Verify normal Day Gold source die pays for SongOfWindLake ahead of Blue crystal.
+    let mut day_gold_die = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    day_gold_die.players[0].pure_mana = vec![make_token(ManaColor::White, false)];
+    day_gold_die.players[0].crystals.blue = 1;
+    day_gold_die.source.dice.push(SourceDie {
+        id: SourceDieId::from(DIE_GOLD),
+        color: ManaColor::Gold,
+        is_depleted: false,
+        taken_by_player_id: None,
+    });
+    let mut undo = UndoStack::new();
+    let play_song = find_powered_play(&day_gold_die, SONG_OF_WIND).unwrap();
+    apply_action(&mut day_gold_die, &mut undo, &play_song);
+    if matches!(
+        day_gold_die.players[0].pending.active,
+        Some(ActivePending::Choice(ref c)) if matches!(c.resolution, ChoiceResolution::ManaSourceSelect { .. })
+    ) {
+        apply_action(&mut day_gold_die, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
+    }
+    apply_action(&mut day_gold_die, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
+    assert_eq!(day_gold_die.players[0].used_die_ids, vec![SourceDieId::from(DIE_GOLD)]);
+    assert_eq!(day_gold_die.players[0].crystals.blue, 1);
+
+    //    Verify 1-per-turn Source die budget exhaustion: powering Song of Wind with a White
+    //    source die leaves no remaining Source die allowance for an untaken Blue/Gold die.
+    let mut die_exhausted = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    die_exhausted.source.dice = vec![
+        SourceDie {
+            id: SourceDieId::from(DIE_WHITE),
+            color: ManaColor::White,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+        SourceDie {
+            id: SourceDieId::from(DIE_BLUE),
+            color: ManaColor::Blue,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+    ];
+    let mut undo = UndoStack::new();
+    let play_song = find_powered_play(&die_exhausted, SONG_OF_WIND).unwrap();
+    apply_action(&mut die_exhausted, &mut undo, &play_song);
+    assert!(
+        die_exhausted.players[0].pending.active.is_none(),
+        "SongOfWindLake must not offer a second Source die without ExtraSourceDie/ManaSteal"
+    );
+    assert_eq!(die_exhausted.players[0].used_die_ids, vec![SourceDieId::from(DIE_WHITE)]);
+
+    //    Verify Blue source die is spent ahead of Gold source die and Blue crystal.
+    let mut die_prio = solo_turn_state(&[], TimeOfDay::Day);
+    die_prio.players[0].skills = vec![SkillId::from(BRAEVALAR_LAKE_SKILL)];
+    die_prio.players[0].crystals.blue = 1;
+    die_prio.source.dice = vec![
+        SourceDie {
+            id: SourceDieId::from(DIE_GOLD),
+            color: ManaColor::Gold,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+        SourceDie {
+            id: SourceDieId::from(DIE_BLUE),
+            color: ManaColor::Blue,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+    ];
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut die_prio,
+        &mut undo,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(BRAEVALAR_LAKE_SKILL),
+        },
+    );
+    apply_action(&mut die_prio, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
+    assert_eq!(die_prio.players[0].used_die_ids, vec![SourceDieId::from(DIE_BLUE)]);
+    assert_eq!(die_prio.players[0].crystals.blue, 1);
+
+    // 3. ManaEnhancement guards:
+    //    a) Paying Gold mana for SecretWaysLake does NOT trigger ManaEnhancement.
+    let mut gold_no_enhance = solo_turn_state(&[], TimeOfDay::Day);
+    gold_no_enhance.players[0].hero = Hero::Krang;
+    gold_no_enhance.players[0].skills = vec![
+        SkillId::from(BRAEVALAR_LAKE_SKILL),
+        SkillId::from(KRANG_MANA_ENHANCEMENT),
+    ];
+    gold_no_enhance.players[0].pure_mana = vec![make_token(ManaColor::Gold, false)];
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut gold_no_enhance,
+        &mut undo,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(BRAEVALAR_LAKE_SKILL),
+        },
+    );
+    apply_action(&mut gold_no_enhance, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
+    assert!(gold_no_enhance.mana_enhancement_center.is_none());
+    assert_eq!(gold_no_enhance.players[0].crystals, Default::default());
+
+    //    b) Powering Song of Wind with White triggers ManaEnhancement (White), and subsequent
+    //       Blue lake payment respects cooldown (does not grant a second crystal or overwrite center).
+    let mut white_then_blue = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    white_then_blue.players[0].hero = Hero::Krang;
+    white_then_blue.players[0].skills = vec![SkillId::from(KRANG_MANA_ENHANCEMENT)];
+    white_then_blue.players[0].pure_mana = vec![
+        make_token(ManaColor::White, false),
+        make_token(ManaColor::Blue, false),
+    ];
+    let mut undo = UndoStack::new();
+    let play_song = find_powered_play(&white_then_blue, SONG_OF_WIND).unwrap();
+    apply_action(&mut white_then_blue, &mut undo, &play_song);
+    assert_eq!(white_then_blue.players[0].crystals.white, 1);
+    assert_eq!(
+        white_then_blue.mana_enhancement_center.as_ref().map(|c| c.marked_color),
+        Some(BasicManaColor::White)
+    );
+    apply_action(&mut white_then_blue, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
+    assert_eq!(white_then_blue.players[0].crystals.white, 1);
+    assert_eq!(white_then_blue.players[0].crystals.blue, 0);
+    assert_eq!(
+        white_then_blue.mana_enhancement_center.as_ref().map(|c| c.marked_color),
+        Some(BasicManaColor::White)
+    );
+
+    //    c) SecretWaysLake paid via Blue crystal triggers ManaEnhancement and tracks spent crystal.
+    let mut secret_ways_crystal_enhance = solo_turn_state(&[], TimeOfDay::Day);
+    secret_ways_crystal_enhance.players[0].hero = Hero::Krang;
+    secret_ways_crystal_enhance.players[0].skills = vec![
+        SkillId::from(BRAEVALAR_LAKE_SKILL),
+        SkillId::from(KRANG_MANA_ENHANCEMENT),
+    ];
+    secret_ways_crystal_enhance.players[0].crystals.blue = 1;
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut secret_ways_crystal_enhance,
+        &mut undo,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(BRAEVALAR_LAKE_SKILL),
+        },
+    );
+    apply_action(
+        &mut secret_ways_crystal_enhance,
+        &mut undo,
+        &LegalAction::ResolveChoice { choice_index: 1 },
+    );
+    assert_eq!(secret_ways_crystal_enhance.players[0].spent_crystals_this_turn.blue, 1);
+    assert_eq!(
+        secret_ways_crystal_enhance.players[0].crystals.blue, 1,
+        "spent 1 Blue crystal and gained 1 Blue crystal from ManaEnhancement"
+    );
+    assert_eq!(
+        secret_ways_crystal_enhance
+            .mana_enhancement_center
+            .as_ref()
+            .map(|c| c.marked_color),
+        Some(BasicManaColor::Blue)
+    );
 }
 
 // =========================================================================

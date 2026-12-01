@@ -400,13 +400,8 @@ pub(super) fn apply_secret_ways(
     // Always grant Move 1
     state.players[player_idx].move_points += 1;
 
-    // Check if player can afford Blue mana (token > crystal > die)
-    let player = &state.players[player_idx];
-    let has_blue_token = player.pure_mana.iter().any(|t| t.color == ManaColor::Blue);
-    let has_blue_crystal = player.crystals.blue > 0;
-    let has_blue_die = crate::mana::exact_source_dice(state, player_idx).any(|die| die.color == ManaColor::Blue);
-
-    if has_blue_token || has_blue_crystal || has_blue_die {
+    // Check if player can afford Blue mana (token > die > crystal, including wild Gold when allowed)
+    if crate::effect_queue::can_pay_blue_lake_mana(state, player_idx) {
         // Present choice: Noop (decline) or Lake modifiers (pay blue mana)
         let options = vec![
             CardEffect::Noop,

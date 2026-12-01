@@ -82,7 +82,9 @@ pub(crate) use self::utils::{
     free_recruit_unit_indices, hand_card_effect_choices, select_colored_hand_card,
     ColoredHandCardScope, CrystalGainEligibility, HandCardDestination,
 };
-pub(crate) use self::utils::{gain_crystal_color, replenish_aa_offer, replenish_spell_offer};
+pub(crate) use self::utils::{
+    can_pay_blue_lake_mana, gain_crystal_color, replenish_aa_offer, replenish_spell_offer,
+};
 
 // =============================================================================
 // Constants
