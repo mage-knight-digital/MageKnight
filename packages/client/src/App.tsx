@@ -1,5 +1,5 @@
-import { useState, useCallback } from "react";
-import { GameProvider } from "./context/GameProvider";
+import { useState, useCallback, useEffect, useRef } from "react";
+import { GameProvider, type OnlineSessionParams } from "./context/GameProvider";
 import { ReplayProvider, type ArtifactData } from "./context/ReplayProvider";
 import { CardMenuPositionProvider } from "./context/CardMenuPositionContext";
 import { CardInteractionProvider } from "./components/CardInteraction";
@@ -13,7 +13,27 @@ import { TurnNotificationProvider } from "./contexts/TurnNotificationContext";
 import { GameView } from "./components/GameView";
 import { DebugPanel } from "./components/DebugPanel";
 import { ReplayLoadScreen } from "./components/Replay";
-import { SetupScreen } from "./components/Setup";
+import {
+  JoinGame,
+  MainMenu,
+  SETUP_FILTER_HOTSEAT,
+  SETUP_FILTER_SOLO,
+  SETUP_MODE_CREATE_ONLINE,
+  SETUP_MODE_LOCAL,
+  SetupScreen,
+  type CreateOnlineRoomParams,
+} from "./components/Setup";
+import {
+  OnlineRoomApiError,
+  buildGamePath,
+  buildRootPath,
+  clearOnlineSession,
+  createOnlineRoom,
+  extractGameIdFromPath,
+  formatOnlineError,
+  loadOnlineSession,
+  saveOnlineSession,
+} from "./rust";
 import { getRuntimeRustServerUrl } from "./runtime/rustServerUrl";
 import type { GameConfig } from "@mage-knight/shared";
 
@@ -29,6 +49,15 @@ interface RuntimeRustConfig {
   seed?: number;
   playerId?: string;
 }
+
+type AppView =
+  | { readonly kind: "menu" }
+  | { readonly kind: "solo" }
+  | { readonly kind: "hotseat" }
+  | { readonly kind: "create" }
+  | { readonly kind: "join"; readonly initialGameId?: string; readonly initialError?: string | null }
+  | { readonly kind: "local_game"; readonly config: GameConfig }
+  | { readonly kind: "online_game"; readonly session: OnlineSessionParams };
 
 function isReplayModeRequested(): boolean {
   const urlParams = new URLSearchParams(window.location.search);
@@ -52,21 +81,140 @@ function getRuntimeRustConfig(): RuntimeRustConfig {
   };
 }
 
+function resolveViewFromLocation(): AppView {
+  const routeGameId = extractGameIdFromPath(window.location.pathname);
+  if (routeGameId) {
+    const saved = loadOnlineSession(routeGameId);
+    if (saved) {
+      return {
+        kind: "online_game",
+        session: {
+          gameId: saved.gameId,
+          playerId: saved.playerId,
+          sessionToken: saved.sessionToken,
+        },
+      };
+    }
+    return { kind: "join", initialGameId: routeGameId };
+  }
+  return { kind: "menu" };
+}
+
 const RUNTIME_RUST_CONFIG = getRuntimeRustConfig();
 const REPLAY_MODE_REQUESTED = isReplayModeRequested();
 
 export function App() {
-  const [gameConfig, setGameConfig] = useState<GameConfig | null>(null);
+  const [view, setView] = useState<AppView>(() => resolveViewFromLocation());
+  const [isCreatingRoom, setIsCreatingRoom] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const onlineOpEpochRef = useRef(0);
 
   // Replay mode state
   const [replayArtifact, setReplayArtifact] = useState<ArtifactData | null>(null);
   const [replayPlayerId, setReplayPlayerId] = useState<string | null>(null);
   const [replayArtifactName, setReplayArtifactName] = useState<string | null>(null);
 
+  useEffect(() => {
+    const handlePopState = () => {
+      onlineOpEpochRef.current += 1;
+      setIsCreatingRoom(false);
+      setCreateError(null);
+      setView(resolveViewFromLocation());
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
+
   const handleReplayLoad = useCallback((artifact: ArtifactData, playerId: string, artifactName: string) => {
     setReplayArtifact(artifact);
     setReplayPlayerId(playerId);
     setReplayArtifactName(artifactName);
+  }, []);
+
+  const navigateToMenu = useCallback(() => {
+    onlineOpEpochRef.current += 1;
+    setIsCreatingRoom(false);
+    setCreateError(null);
+    if (extractGameIdFromPath(window.location.pathname)) {
+      window.history.pushState(null, "", buildRootPath(window.location.search));
+    }
+    setView({ kind: "menu" });
+  }, []);
+
+  const handleLocalSetupComplete = useCallback((config: GameConfig) => {
+    setView({ kind: "local_game", config });
+  }, []);
+
+  const handleCreateOnlineRoom = useCallback(async (params: CreateOnlineRoomParams) => {
+    const opEpoch = ++onlineOpEpochRef.current;
+    setIsCreatingRoom(true);
+    setCreateError(null);
+    try {
+      const resp = await createOnlineRoom(RUNTIME_RUST_CONFIG.serverUrl, {
+        playerCount: params.playerCount,
+        scenarioId: params.scenarioId,
+        seed: RUNTIME_RUST_CONFIG.seed,
+        heroId: params.heroId,
+      });
+      if (opEpoch !== onlineOpEpochRef.current) return;
+      saveOnlineSession({
+        gameId: resp.gameId,
+        playerId: resp.playerId,
+        sessionToken: resp.sessionToken,
+      });
+      window.history.pushState(null, "", buildGamePath(resp.gameId, window.location.search));
+      setView({
+        kind: "online_game",
+        session: {
+          gameId: resp.gameId,
+          playerId: resp.playerId,
+          sessionToken: resp.sessionToken,
+          initialLobby: resp.lobby,
+        },
+      });
+    } catch (err) {
+      if (opEpoch !== onlineOpEpochRef.current) return;
+      if (err instanceof OnlineRoomApiError) {
+        setCreateError(err.message);
+      } else {
+        setCreateError(formatOnlineError(undefined));
+      }
+    } finally {
+      if (opEpoch === onlineOpEpochRef.current) {
+        setIsCreatingRoom(false);
+      }
+    }
+  }, []);
+
+  const handleJoinedOnline = useCallback((session: OnlineSessionParams) => {
+    saveOnlineSession({
+      gameId: session.gameId,
+      playerId: session.playerId,
+      sessionToken: session.sessionToken,
+    });
+    const currentRouteId = extractGameIdFromPath(window.location.pathname);
+    if (currentRouteId !== session.gameId.toUpperCase()) {
+      window.history.pushState(null, "", buildGamePath(session.gameId, window.location.search));
+    }
+    setView({ kind: "online_game", session });
+  }, []);
+
+  const handleExitOnline = useCallback(() => {
+    if (view.kind === "online_game") {
+      clearOnlineSession(view.session.gameId);
+    }
+    window.history.pushState(null, "", buildRootPath(window.location.search));
+    setView({ kind: "menu" });
+  }, [view]);
+
+  const handleInvalidOnlineSession = useCallback((gameId: string) => {
+    clearOnlineSession(gameId);
+    setView({
+      kind: "join",
+      initialGameId: gameId,
+      initialError:
+        "Your previous session expired. Pick an open seat to rejoin if the lobby is still open.",
+    });
   }, []);
 
   const gameShell = (
@@ -104,19 +252,96 @@ export function App() {
     );
   }
 
-  if (!gameConfig) {
+  if (view.kind === "menu") {
     return (
       <div className="app">
-        <SetupScreen onComplete={setGameConfig} />
+        <MainMenu
+          onSelectSolo={() => setView({ kind: "solo" })}
+          onSelectCreate={() => {
+            setCreateError(null);
+            setView({ kind: "create" });
+          }}
+          onSelectJoin={() => setView({ kind: "join" })}
+          onSelectHotseat={() => setView({ kind: "hotseat" })}
+        />
       </div>
     );
   }
 
-  // Default: connect to Rust mk-server
+  if (view.kind === "solo") {
+    return (
+      <div className="app">
+        <SetupScreen
+          mode={SETUP_MODE_LOCAL}
+          scenarioFilter={SETUP_FILTER_SOLO}
+          onBackToMenu={navigateToMenu}
+          onComplete={handleLocalSetupComplete}
+        />
+      </div>
+    );
+  }
+
+  if (view.kind === "hotseat") {
+    return (
+      <div className="app">
+        <SetupScreen
+          mode={SETUP_MODE_LOCAL}
+          scenarioFilter={SETUP_FILTER_HOTSEAT}
+          onBackToMenu={navigateToMenu}
+          onComplete={handleLocalSetupComplete}
+        />
+      </div>
+    );
+  }
+
+  if (view.kind === "create") {
+    return (
+      <div className="app">
+        <SetupScreen
+          mode={SETUP_MODE_CREATE_ONLINE}
+          onBackToMenu={navigateToMenu}
+          onCreateOnlineRoom={handleCreateOnlineRoom}
+          isCreatingRoom={isCreatingRoom}
+          createError={createError}
+        />
+      </div>
+    );
+  }
+
+  if (view.kind === "join") {
+    return (
+      <div className="app">
+        <JoinGame
+          key={view.initialGameId ?? "manual"}
+          serverUrl={RUNTIME_RUST_CONFIG.serverUrl}
+          initialGameId={view.initialGameId}
+          initialError={view.initialError}
+          onJoined={handleJoinedOnline}
+          onBackToMenu={navigateToMenu}
+        />
+      </div>
+    );
+  }
+
+  if (view.kind === "online_game") {
+    return (
+      <GameProvider
+        key={`${view.session.gameId}:${view.session.sessionToken}`}
+        serverUrl={RUNTIME_RUST_CONFIG.serverUrl}
+        onlineSession={view.session}
+        onExitOnline={handleExitOnline}
+        onInvalidOnlineSession={handleInvalidOnlineSession}
+      >
+        {gameShell}
+      </GameProvider>
+    );
+  }
+
+  // Local Solo / Hotseat: connect to Rust mk-server
   return (
     <GameProvider
       serverUrl={RUNTIME_RUST_CONFIG.serverUrl}
-      gameConfig={gameConfig}
+      gameConfig={view.config}
       seed={RUNTIME_RUST_CONFIG.seed}
       playerId={RUNTIME_RUST_CONFIG.playerId}
     >

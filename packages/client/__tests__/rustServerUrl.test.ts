@@ -1,5 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { getRuntimeRustServerUrl } from "../src/runtime/rustServerUrl";
+import {
+  buildOnlineWsUrl,
+  getRuntimeRustServerUrl,
+  getRustServerHttpUrl,
+} from "../src/runtime/rustServerUrl";
 
 function locationFor(url: string): Location {
   return new URL(url) as unknown as Location;
@@ -28,5 +32,29 @@ describe("getRuntimeRustServerUrl", () => {
         locationFor("https://play.mageknightdigital.app")
       )
     ).toBe("ws://example.test/ws");
+  });
+});
+
+describe("getRustServerHttpUrl", () => {
+  it("converts local ws:// URLs to http:// base URLs", () => {
+    expect(getRustServerHttpUrl("ws://localhost:3030/ws")).toBe("http://localhost:3030");
+  });
+
+  it("converts production wss:// URLs to https:// base URLs", () => {
+    expect(getRustServerHttpUrl("wss://api.mageknightdigital.app/ws")).toBe(
+      "https://api.mageknightdigital.app"
+    );
+  });
+
+  it("strips trailing /ws even with nested prefix paths", () => {
+    expect(getRustServerHttpUrl("wss://example.test/api/ws")).toBe("https://example.test/api");
+  });
+});
+
+describe("buildOnlineWsUrl", () => {
+  it("appends gameId and sessionToken query parameters", () => {
+    expect(buildOnlineWsUrl("ws://localhost:3030/ws", "ABC123", "tok_xyz")).toBe(
+      "ws://localhost:3030/ws?gameId=ABC123&sessionToken=tok_xyz"
+    );
   });
 });

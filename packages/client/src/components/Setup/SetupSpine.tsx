@@ -5,16 +5,16 @@
  * steps are clickable to step back; future steps are locked.
  */
 
-const SETUP_STEP_ADVENTURE = "adventure" as const;
-const SETUP_STEP_PARTY = "party" as const;
-const SETUP_STEP_MARCH = "march" as const;
+export const SETUP_STEP_ADVENTURE = "adventure" as const;
+export const SETUP_STEP_PARTY = "party" as const;
+export const SETUP_STEP_MARCH = "march" as const;
 
 export type SetupStepKey =
   | typeof SETUP_STEP_ADVENTURE
   | typeof SETUP_STEP_PARTY
   | typeof SETUP_STEP_MARCH;
 
-interface SetupSpineStep {
+export interface SetupSpineStep {
   readonly key: SetupStepKey;
   readonly numeral: string;
   readonly label: string;
@@ -33,7 +33,11 @@ interface SetupSpineProps {
   readonly playerCount: number;
   readonly filledCount: number;
   readonly activeSeatIndex: number;
+  readonly steps?: readonly SetupSpineStep[];
+  readonly subtitle?: string;
+  readonly disableBackToMenu?: boolean;
   readonly onGoToStep: (index: number) => void;
+  readonly onBackToMenu?: () => void;
 }
 
 export function SetupSpine({
@@ -43,17 +47,21 @@ export function SetupSpine({
   playerCount,
   filledCount,
   activeSeatIndex,
+  steps = SETUP_SPINE_STEPS,
+  subtitle = "The Muster",
+  disableBackToMenu = false,
   onGoToStep,
+  onBackToMenu,
 }: SetupSpineProps) {
   return (
     <header className="setup-spine">
       <div className="setup-spine__brand">
         <b>Mage Knight</b>
-        <span>The Muster</span>
+        <span>{subtitle}</span>
       </div>
 
       <nav className="setup-spine__steps" aria-label="Setup progress">
-        {SETUP_SPINE_STEPS.map((spineStep, index) => {
+        {steps.map((spineStep, index) => {
           const state =
             index === stepIndex ? "is-active" : index < stepIndex ? "is-done" : "";
           const reachable = index <= maxStep;
@@ -103,6 +111,16 @@ export function SetupSpine({
               />
             ))}
           </span>
+        )}
+        {onBackToMenu && (
+          <button
+            type="button"
+            className="setup-button setup-button--ghost setup-button--compact"
+            disabled={disableBackToMenu}
+            onClick={onBackToMenu}
+          >
+            Main Menu
+          </button>
         )}
       </div>
     </header>

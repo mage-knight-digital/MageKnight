@@ -1,19 +1,15 @@
 /**
  * Pre-game setup — "The Muster".
  *
- * A single coherent lobby told as three beats, tied together by a persistent
- * progress spine:
- *   I.  Adventure  — choose the scenario AND how many players sit at the table
- *   II. Party      — take your seats: each seat fills with a hero, one by one
- *   III. March      — review the assembled party, then launch
+ * Supports local flows (Solo / Hotseat: I. Adventure → II. Party → III. March)
+ * and Online Room Creation (I. Adventure & player count → II. Your Hero → Lobby).
  *
  * IMPORTANT (do not change without updating tests):
  *   The exported pure helpers `createGameConfigForSetup` and
  *   `getSetupScenarioLaunchConfig`, the `SetupScenarioKey` union, and every
  *   entry in `SETUP_SCENARIOS` (keys, categories, min/max players,
  *   launchConfig / launchVariants → engine scenario ids) are load-bearing.
- *   `__tests__/hotseatSetup.test.tsx` imports them. The redesign is presentational:
- *   only the rendered JSX, copy, and CSS changed.
+ *   `__tests__/hotseatSetup.test.tsx` imports them.
  */
 
 import { useCallback, useMemo, useState } from "react";
@@ -33,7 +29,14 @@ import {
   SCENARIO_FULL_CONQUEST_4P,
   SCENARIO_SOLO_CONQUEST,
 } from "@mage-knight/shared";
-import { SetupSpine, type SetupStepKey } from "./SetupSpine";
+import {
+  SETUP_STEP_ADVENTURE,
+  SETUP_STEP_MARCH,
+  SETUP_STEP_PARTY,
+  SetupSpine,
+  type SetupSpineStep,
+  type SetupStepKey,
+} from "./SetupSpine";
 import { AdventureStep } from "./AdventureStep";
 import { MusterStep } from "./MusterStep";
 import { MarchReview } from "./MarchReview";
@@ -51,6 +54,18 @@ const SETUP_SCENARIO_EXPLORATION_TINY = "exploration_tiny" as const;
 const SETUP_CATEGORY_LEARNING = "learning" as const;
 const SETUP_CATEGORY_CONQUEST = "conquest" as const;
 const SETUP_CATEGORY_DRILLS = "drills" as const;
+
+export const SETUP_MODE_LOCAL = "local" as const;
+export const SETUP_MODE_CREATE_ONLINE = "create-online" as const;
+export type SetupMode = typeof SETUP_MODE_LOCAL | typeof SETUP_MODE_CREATE_ONLINE;
+
+export const SETUP_FILTER_ALL = "all" as const;
+export const SETUP_FILTER_SOLO = "solo" as const;
+export const SETUP_FILTER_HOTSEAT = "hotseat" as const;
+export type SetupScenarioFilter =
+  | typeof SETUP_FILTER_ALL
+  | typeof SETUP_FILTER_SOLO
+  | typeof SETUP_FILTER_HOTSEAT;
 
 export type SetupScenarioKey =
   | typeof SETUP_SCENARIO_STANDARD
@@ -277,39 +292,108 @@ export function createGameConfigForSetup(
   return { ...config, serverScenario: launchConfig.serverScenario };
 }
 
-interface SetupScreenProps {
-  /** Callback when setup is complete and game should start. */
-  onComplete: (config: GameConfig) => void;
+export interface CreateOnlineRoomParams {
+  readonly playerCount: number;
+  readonly scenarioId: GameConfig["scenarioId"];
+  readonly heroId: HeroId;
 }
 
-const STEP_ORDER: readonly SetupStepKey[] = ["adventure", "party", "march"];
+interface SetupScreenProps {
+  /** Callback when local setup is complete and game should start. */
+  readonly onComplete?: (config: GameConfig) => void;
+  /** Local (solo/hotseat) or online room creation flow. */
+  readonly mode?: SetupMode;
+  /** Filter available scenarios for Solo vs Hotseat flows. */
+  readonly scenarioFilter?: SetupScenarioFilter;
+  /** Optional callback to return to Main Menu. */
+  readonly onBackToMenu?: () => void;
+  /** Callback when online room creation is confirmed. */
+  readonly onCreateOnlineRoom?: (params: CreateOnlineRoomParams) => void | Promise<void>;
+  /** Whether an online room creation request is currently in flight. */
+  readonly isCreatingRoom?: boolean;
+  /** Inline error from online room creation. */
+  readonly createError?: string | null;
+}
 
-export function SetupScreen({ onComplete }: SetupScreenProps) {
-  const [step, setStep] = useState<SetupStepKey>("adventure");
+const STEP_ORDER: readonly SetupStepKey[] = [
+  SETUP_STEP_ADVENTURE,
+  SETUP_STEP_PARTY,
+  SETUP_STEP_MARCH,
+];
+
+const CREATE_ONLINE_STEPS: readonly SetupSpineStep[] = [
+  { key: SETUP_STEP_ADVENTURE, numeral: "I", label: "Adventure" },
+  { key: SETUP_STEP_PARTY, numeral: "II", label: "Your Hero" },
+];
+
+export function filterScenariosForSetup(
+  mode: SetupMode,
+  scenarioFilter: SetupScenarioFilter
+): readonly SetupScenarioOption[] {
+  if (mode === SETUP_MODE_CREATE_ONLINE || scenarioFilter === SETUP_FILTER_HOTSEAT) {
+    return SETUP_SCENARIOS.filter((scenario) => scenario.maxPlayers > 1);
+  }
+  if (scenarioFilter === SETUP_FILTER_SOLO) {
+    return SETUP_SCENARIOS.filter((scenario) => scenario.minPlayers === 1);
+  }
+  return SETUP_SCENARIOS;
+}
+
+export function SetupScreen({
+  onComplete,
+  mode = SETUP_MODE_LOCAL,
+  scenarioFilter = SETUP_FILTER_ALL,
+  onBackToMenu,
+  onCreateOnlineRoom,
+  isCreatingRoom = false,
+  createError = null,
+}: SetupScreenProps) {
+  const isOnlineCreate = mode === SETUP_MODE_CREATE_ONLINE;
+  const availableScenarios = useMemo(
+    () => filterScenariosForSetup(mode, scenarioFilter),
+    [mode, scenarioFilter]
+  );
+  const initialScenario = availableScenarios[0] ?? SETUP_SCENARIOS[0]!;
+  const initialCount = initialScenario.minPlayers;
+  const initialSeatCount = isOnlineCreate ? 1 : initialCount;
+
+  const [step, setStep] = useState<SetupStepKey>(SETUP_STEP_ADVENTURE);
   /** Highest step the player has unlocked — gates spine navigation. */
   const [maxStep, setMaxStep] = useState(0);
-  const [selectedScenarioKey, setSelectedScenarioKey] =
-    useState<SetupScenarioKey>(SETUP_SCENARIO_STANDARD);
-  const [playerCount, setPlayerCount] = useState(1);
-  const [selectedHeroes, setSelectedHeroes] = useState<(HeroId | null)[]>([null]);
+  const [selectedScenarioKey, setSelectedScenarioKey] = useState<SetupScenarioKey>(
+    initialScenario.key
+  );
+  const [playerCount, setPlayerCount] = useState(initialCount);
+  const [selectedHeroes, setSelectedHeroes] = useState<(HeroId | null)[]>(() =>
+    Array.from({ length: initialSeatCount }, () => null)
+  );
   /** Which seat the roster is currently filling (-1 = none / all full). */
   const [activeSeatIndex, setActiveSeatIndex] = useState(0);
 
   const scenario = getSetupScenario(selectedScenarioKey);
+  const requiredSeatCount = isOnlineCreate ? 1 : playerCount;
+  const stepOrder = isOnlineCreate ? CREATE_ONLINE_STEPS : undefined;
   const stepIndex = STEP_ORDER.indexOf(step);
+
   const allSelected = useMemo(
-    () => selectedHeroes.length === playerCount && selectedHeroes.every((h) => h !== null),
-    [selectedHeroes, playerCount]
+    () =>
+      selectedHeroes.length === requiredSeatCount &&
+      selectedHeroes.every((h) => h !== null),
+    [selectedHeroes, requiredSeatCount]
   );
   const filledCount = selectedHeroes.filter((h) => h !== null).length;
   const launchConfig = getLaunchConfig(scenario, playerCount);
   const isLaunchable = Boolean(launchConfig);
 
-  const resizeSeats = useCallback((count: number) => {
-    setSelectedHeroes((prev) =>
-      Array.from({ length: count }, (_, index) => prev[index] ?? null)
-    );
-  }, []);
+  const resizeSeats = useCallback(
+    (count: number) => {
+      const targetLength = isOnlineCreate ? 1 : count;
+      setSelectedHeroes((prev) =>
+        Array.from({ length: targetLength }, (_, index) => prev[index] ?? null)
+      );
+    },
+    [isOnlineCreate]
+  );
 
   const handleScenarioChange = useCallback(
     (key: SetupScenarioKey) => {
@@ -333,17 +417,17 @@ export function SetupScreen({ onComplete }: SetupScreenProps) {
     [scenario, resizeSeats]
   );
 
-  /** Advance from Adventure → Party, focusing the first open seat. */
+  /** Advance from Adventure → Party / Your Hero, focusing the first open seat. */
   const enterParty = useCallback(() => {
     resizeSeats(playerCount);
     setSelectedHeroes((seats) => {
       const firstFree = seats.findIndex((s) => s == null);
-      setActiveSeatIndex(firstFree >= 0 ? firstFree : 0);
+      setActiveSeatIndex(firstFree >= 0 ? firstFree : isOnlineCreate ? -1 : 0);
       return seats;
     });
-    setStep("party");
+    setStep(SETUP_STEP_PARTY);
     setMaxStep((m) => Math.max(m, 1));
-  }, [playerCount, resizeSeats]);
+  }, [isOnlineCreate, playerCount, resizeSeats]);
 
   const assignHero = useCallback(
     (hero: HeroId) => {
@@ -368,20 +452,33 @@ export function SetupScreen({ onComplete }: SetupScreenProps) {
     setActiveSeatIndex(index);
   }, []);
 
-  const enterMarch = useCallback(() => {
-    setStep("march");
+  const enterMarchOrCreate = useCallback(() => {
+    if (isOnlineCreate) {
+      const heroId = selectedHeroes[0];
+      if (!heroId || !launchConfig || !onCreateOnlineRoom) return;
+      void onCreateOnlineRoom({
+        playerCount,
+        scenarioId: launchConfig.scenarioId,
+        heroId,
+      });
+      return;
+    }
+
+    setStep(SETUP_STEP_MARCH);
     setMaxStep((m) => Math.max(m, 2));
-  }, []);
+  }, [isOnlineCreate, launchConfig, onCreateOnlineRoom, playerCount, selectedHeroes]);
 
   const goToStep = useCallback(
     (index: number) => {
-      if (index <= maxStep) setStep(STEP_ORDER[index]!);
+      if (index <= maxStep && (!isOnlineCreate || index < CREATE_ONLINE_STEPS.length)) {
+        setStep(STEP_ORDER[index]!);
+      }
     },
-    [maxStep]
+    [isOnlineCreate, maxStep]
   );
 
   const handleLaunch = useCallback(() => {
-    if (!allSelected || !launchConfig) return;
+    if (!allSelected || !launchConfig || !onComplete) return;
     const config = createGameConfigForSetup(playerCount, selectedHeroes, launchConfig);
     if (config) onComplete(config);
   }, [allSelected, launchConfig, playerCount, selectedHeroes, onComplete]);
@@ -392,47 +489,55 @@ export function SetupScreen({ onComplete }: SetupScreenProps) {
         stepIndex={stepIndex}
         maxStep={maxStep}
         scenarioTitle={scenario.title}
-        playerCount={playerCount}
+        playerCount={requiredSeatCount}
         filledCount={filledCount}
         activeSeatIndex={activeSeatIndex}
+        steps={stepOrder}
+        subtitle={isOnlineCreate ? "Create Online Game" : "The Muster"}
+        disableBackToMenu={isCreatingRoom}
         onGoToStep={goToStep}
+        onBackToMenu={onBackToMenu}
       />
 
-      {step === "adventure" && (
+      {step === SETUP_STEP_ADVENTURE && (
         <AdventureStep
-          scenarios={SETUP_SCENARIOS}
+          scenarios={availableScenarios}
           categoryLabels={SETUP_CATEGORY_LABELS}
           selectedScenarioKey={selectedScenarioKey}
           scenario={scenario}
           playerCount={playerCount}
           maxPlayers={SETUP_MAX_PLAYERS}
           isLaunchable={isLaunchable}
+          nextLabel={isOnlineCreate ? "Choose your hero →" : undefined}
           onSelectScenario={handleScenarioChange}
           onPlayerCountChange={handlePlayerCountChange}
           onNext={enterParty}
         />
       )}
 
-      {step === "party" && (
+      {step === SETUP_STEP_PARTY && (
         <MusterStep
           availableHeroes={ALL_HEROES}
           seats={selectedHeroes}
-          playerCount={playerCount}
+          playerCount={requiredSeatCount}
           activeSeatIndex={activeSeatIndex}
           allSelected={allSelected}
+          onlineRoomSize={isOnlineCreate ? playerCount : undefined}
+          isSubmitting={isCreatingRoom}
+          errorMessage={createError}
           onSelectSeat={setActiveSeatIndex}
           onAssignHero={assignHero}
           onClearSeat={clearSeat}
-          onNext={enterMarch}
+          onNext={enterMarchOrCreate}
         />
       )}
 
-      {step === "march" && (
+      {step === SETUP_STEP_MARCH && !isOnlineCreate && (
         <MarchReview
           scenario={scenario}
           seats={selectedHeroes}
           isLaunchable={isLaunchable}
-          onBack={() => setStep("party")}
+          onBack={() => setStep(SETUP_STEP_PARTY)}
           onLaunch={handleLaunch}
         />
       )}

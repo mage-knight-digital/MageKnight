@@ -9,65 +9,8 @@
 
 import { useMemo, useState } from "react";
 import type { HeroId } from "@mage-knight/shared";
-import { HERO_LORE, HERO_NAMES } from "@mage-knight/shared";
 import { getHeroTokenUrl } from "../../assets/assetPaths";
-
-type ManaAffinity = "red" | "blue" | "green" | "white";
-
-/**
- * Short title + mana affinity aren't tracked in @mage-knight/shared today
- * (HERO_LORE.title is a full display line, e.g. "Arythea, the Blood Cultist").
- * Kept local until the shared package grows a per-hero affinity export.
- */
-const HERO_SHORT_TITLE: Record<HeroId, string> = {
-  arythea: "the Blood Cultist",
-  tovak: "Head of the Ninth Circle",
-  goldyx: "Mightiest of the Draconum",
-  norowas: "Greatest of the Elf-Lords",
-  wolfhawk: "the Silent Blade",
-  krang: "the Reforged Shaman",
-  braevalar: "the Storm Druid",
-};
-
-const HERO_MANA: Record<HeroId, ManaAffinity> = {
-  arythea: "red",
-  tovak: "blue",
-  goldyx: "green",
-  norowas: "white",
-  wolfhawk: "red",
-  krang: "green",
-  braevalar: "blue",
-};
-
-const MANA_LABEL: Record<ManaAffinity, string> = {
-  red: "Red affinity",
-  blue: "Blue affinity",
-  green: "Green affinity",
-  white: "White affinity",
-};
-
-const MANA_COLOR: Record<ManaAffinity, string> = {
-  red: "var(--mk-mana-red, #d6483b)",
-  blue: "var(--mk-mana-blue, #4a7fd6)",
-  green: "var(--mk-mana-green, #4caf6a)",
-  white: "var(--mk-mana-white, #e8e2d0)",
-};
-
-interface HeroMeta {
-  readonly name: string;
-  readonly title: string;
-  readonly mana: ManaAffinity;
-  readonly flavor: string;
-}
-
-function metaFor(heroId: HeroId): HeroMeta {
-  return {
-    name: HERO_NAMES[heroId],
-    title: HERO_SHORT_TITLE[heroId],
-    mana: HERO_MANA[heroId],
-    flavor: HERO_LORE[heroId].flavorText,
-  };
-}
+import { MANA_COLOR, MANA_LABEL, metaFor } from "./heroMeta";
 
 interface MusterStepProps {
   readonly availableHeroes: readonly HeroId[];
@@ -75,6 +18,9 @@ interface MusterStepProps {
   readonly playerCount: number;
   readonly activeSeatIndex: number;
   readonly allSelected: boolean;
+  readonly onlineRoomSize?: number;
+  readonly isSubmitting?: boolean;
+  readonly errorMessage?: string | null;
   readonly onSelectSeat: (index: number) => void;
   readonly onAssignHero: (hero: HeroId) => void;
   readonly onClearSeat: (index: number) => void;
@@ -87,6 +33,9 @@ export function MusterStep({
   playerCount,
   activeSeatIndex,
   allSelected,
+  onlineRoomSize,
+  isSubmitting = false,
+  errorMessage = null,
   onSelectSeat,
   onAssignHero,
   onClearSeat,
@@ -126,11 +75,19 @@ export function MusterStep({
     onClearSeat(index);
   };
 
+  const isOnlineCreator = typeof onlineRoomSize === "number";
+
   return (
     <div
       className="setup-beat setup-beat--enter setup-muster"
       onMouseLeave={() => setPreviewHeroId(null)}
     >
+      {errorMessage && (
+        <div className="setup-alert" role="alert">
+          {errorMessage}
+        </div>
+      )}
+
       {/* seats */}
       <div className="setup-seats" aria-label="Player seats">
         {Array.from({ length: playerCount }, (_, index) => {
@@ -149,7 +106,9 @@ export function MusterStep({
               onFocus={() => heroId && setPreviewHeroId(heroId)}
               aria-label={`Seat ${index + 1}${meta ? `: ${meta.name}` : ": open"}`}
             >
-              <span className="setup-seat__no">Seat {index + 1}</span>
+              <span className="setup-seat__no">
+                {isOnlineCreator ? "Your Seat" : `Seat ${index + 1}`}
+              </span>
               <span className="setup-seat__art">
                 {heroId ? (
                   <img
@@ -167,7 +126,9 @@ export function MusterStep({
               <span className={`setup-seat__name ${heroId ? "" : "is-vacant"}`}>
                 {meta ? meta.name : "Open seat"}
               </span>
-              <span className="setup-seat__role">Player {index + 1}</span>
+              <span className="setup-seat__role">
+                {isOnlineCreator ? `Player 1 of ${onlineRoomSize}` : `Player ${index + 1}`}
+              </span>
               {heroId && (
                 <span
                   className="setup-seat__remove"
@@ -214,7 +175,12 @@ export function MusterStep({
           </div>
           <div className="setup-roster__detail" key={`detail-${spotlightId}`}>
             <span className="setup-roster__mana">
-              <i style={{ color: MANA_COLOR[spotlight.mana], background: MANA_COLOR[spotlight.mana] }} />
+              <i
+                style={{
+                  color: MANA_COLOR[spotlight.mana],
+                  background: MANA_COLOR[spotlight.mana],
+                }}
+              />
               <span>{MANA_LABEL[spotlight.mana]}</span>
             </span>
             <h2 className="setup-roster__name">{spotlight.name}</h2>
@@ -223,13 +189,15 @@ export function MusterStep({
             <div className="setup-roster__cta">
               {spotlightTaken ? (
                 <>
-                  <span className="setup-roster__taken">Seated — Player {spotlightSeat + 1}</span>
+                  <span className="setup-roster__taken">
+                    {isOnlineCreator ? "Your chosen hero" : `Seated — Player ${spotlightSeat + 1}`}
+                  </span>
                   <button
                     type="button"
                     className="setup-button setup-button--ghost"
                     onClick={() => clearSeat(spotlightSeat)}
                   >
-                    Open this seat
+                    {isOnlineCreator ? "Change hero" : "Open this seat"}
                   </button>
                 </>
               ) : activeSeatIndex >= 0 ? (
@@ -238,7 +206,9 @@ export function MusterStep({
                   className="setup-button setup-button--primary"
                   onClick={() => assignHero(spotlightId)}
                 >
-                  Seat as Player {activeSeatIndex + 1}
+                  {isOnlineCreator
+                    ? `Claim ${spotlight.name}`
+                    : `Seat as Player ${activeSeatIndex + 1}`}
                 </button>
               ) : (
                 <span className="setup-roster__taken setup-roster__taken--muted">
@@ -253,9 +223,20 @@ export function MusterStep({
       {/* status + advance bar */}
       <div className="setup-muster__bar">
         <span className="setup-muster__status">
-          {allSelected ? (
+          {isOnlineCreator ? (
+            allSelected ? (
+              <>
+                <b>Hero claimed.</b> Create your {onlineRoomSize}-player room to get an invite link.
+              </>
+            ) : (
+              <>
+                <b>Choose your hero.</b> Other players will pick theirs after joining your link.
+              </>
+            )
+          ) : allSelected ? (
             <>
-              <b>Party assembled.</b> {playerCount} {playerCount === 1 ? "knight" : "knights"} ready to march.
+              <b>Party assembled.</b> {playerCount} {playerCount === 1 ? "knight" : "knights"} ready
+              to march.
             </>
           ) : activeSeatIndex >= 0 ? (
             <>
@@ -268,10 +249,14 @@ export function MusterStep({
         <button
           type="button"
           className="setup-button setup-button--primary"
-          disabled={!allSelected}
+          disabled={!allSelected || isSubmitting}
           onClick={onNext}
         >
-          Review the muster →
+          {isOnlineCreator
+            ? isSubmitting
+              ? "Creating Room..."
+              : "Create Room & Get Link →"
+            : "Review the muster →"}
         </button>
       </div>
 
@@ -301,7 +286,11 @@ export function MusterStep({
                 <img src={getHeroTokenUrl(heroId)} alt="" />
                 <span className="setup-strip__name">{meta.name}</span>
               </span>
-              {taken && <span className="setup-strip__badge">P{seatOf + 1}</span>}
+              {taken && (
+                <span className="setup-strip__badge">
+                  {isOnlineCreator ? "You" : `P${seatOf + 1}`}
+                </span>
+              )}
             </button>
           );
         })}

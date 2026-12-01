@@ -30,3 +30,33 @@ export function getRuntimeRustServerUrl(searchParams: URLSearchParams, location:
 
   return getDefaultRustServerUrl(location);
 }
+
+/**
+ * Convert a WebSocket `mk-server` URL (e.g. `ws://localhost:3030/ws`) into its
+ * base HTTP URL (e.g. `http://localhost:3030`) for room bootstrap endpoints.
+ */
+export function getRustServerHttpUrl(wsServerUrl: string): string {
+  const parsed = new URL(wsServerUrl);
+  if (parsed.protocol === "wss:") {
+    parsed.protocol = "https:";
+  } else if (parsed.protocol === "ws:") {
+    parsed.protocol = "http:";
+  }
+  parsed.search = "";
+  parsed.hash = "";
+  const strippedPath = parsed.pathname.replace(/\/ws\/?$/, "");
+  parsed.pathname = strippedPath || "/";
+  const formatted = parsed.toString();
+  return formatted.endsWith("/") ? formatted.slice(0, -1) : formatted;
+}
+
+/**
+ * Append `gameId` and `sessionToken` query parameters to a WebSocket URL for
+ * automatic room attachment on connect.
+ */
+export function buildOnlineWsUrl(wsServerUrl: string, gameId: string, sessionToken: string): string {
+  const parsed = new URL(wsServerUrl);
+  parsed.searchParams.set("gameId", gameId);
+  parsed.searchParams.set("sessionToken", sessionToken);
+  return parsed.toString();
+}
