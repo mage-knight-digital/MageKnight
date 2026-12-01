@@ -1026,33 +1026,33 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
     );
 
     //    c) SecretWaysLake paid via Blue crystal triggers ManaEnhancement and tracks spent crystal.
-    let mut secret_ways_crystal_enhance = solo_turn_state(&[], TimeOfDay::Day);
-    secret_ways_crystal_enhance.players[0].hero = Hero::Krang;
-    secret_ways_crystal_enhance.players[0].skills = vec![
+    let mut lake_skill_crystal_enhance = solo_turn_state(&[], TimeOfDay::Day);
+    lake_skill_crystal_enhance.players[0].hero = Hero::Krang;
+    lake_skill_crystal_enhance.players[0].skills = vec![
         SkillId::from(BRAEVALAR_LAKE_SKILL),
         SkillId::from(KRANG_MANA_ENHANCEMENT),
     ];
-    secret_ways_crystal_enhance.players[0].crystals.blue = 1;
+    lake_skill_crystal_enhance.players[0].crystals.blue = 1;
     let mut undo = UndoStack::new();
     apply_action(
-        &mut secret_ways_crystal_enhance,
+        &mut lake_skill_crystal_enhance,
         &mut undo,
         &LegalAction::UseSkill {
             skill_id: SkillId::from(BRAEVALAR_LAKE_SKILL),
         },
     );
     apply_action(
-        &mut secret_ways_crystal_enhance,
+        &mut lake_skill_crystal_enhance,
         &mut undo,
         &LegalAction::ResolveChoice { choice_index: 1 },
     );
-    assert_eq!(secret_ways_crystal_enhance.players[0].spent_crystals_this_turn.blue, 1);
+    assert_eq!(lake_skill_crystal_enhance.players[0].spent_crystals_this_turn.blue, 1);
     assert_eq!(
-        secret_ways_crystal_enhance.players[0].crystals.blue, 1,
+        lake_skill_crystal_enhance.players[0].crystals.blue, 1,
         "spent 1 Blue crystal and gained 1 Blue crystal from ManaEnhancement"
     );
     assert_eq!(
-        secret_ways_crystal_enhance
+        lake_skill_crystal_enhance
             .mana_enhancement_center
             .as_ref()
             .map(|c| c.marked_color),
