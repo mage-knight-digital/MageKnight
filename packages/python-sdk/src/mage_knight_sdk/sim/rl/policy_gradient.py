@@ -40,6 +40,21 @@ CHECKPOINT_VOCABULARY_VERSION = 3
 CHECKPOINT_ENCODING_VERSION = 2
 
 
+def _verify_mk_python_encoding_version() -> None:
+    """Verify the installed mk_python extension matches CHECKPOINT_ENCODING_VERSION."""
+    try:
+        import mk_python
+    except ImportError:
+        return
+    ext_version = getattr(mk_python, "FEATURE_ENCODING_VERSION", 1)
+    if ext_version != CHECKPOINT_ENCODING_VERSION:
+        raise ValueError(
+            f"Installed mk_python FEATURE_ENCODING_VERSION ({ext_version!r}) does not match "
+            f"expected CHECKPOINT_ENCODING_VERSION ({CHECKPOINT_ENCODING_VERSION}); "
+            "rebuild mk_python"
+        )
+
+
 def _migrate_embedding_rows(old: torch.Tensor, new: torch.Tensor, old_names: tuple[str, ...], vocab: Vocabulary) -> torch.Tensor:
     """Keep the unknown row and copy known rows by name into initialized rows."""
     if old.shape != (len(old_names) + 1, *new.shape[1:]):
@@ -1680,6 +1695,7 @@ class ReinforcePolicy:
         metadata: dict[str, Any] | None = None,
         reward_normalizer_state: dict[str, float | int] | None = None,
     ) -> None:
+        _verify_mk_python_encoding_version()
         target = Path(path)
         target.parent.mkdir(parents=True, exist_ok=True)
         payload: dict[str, Any] = {
@@ -1703,6 +1719,7 @@ class ReinforcePolicy:
         device_override: str | None = None,
     ) -> tuple[ReinforcePolicy, dict[str, Any]]:
         """Load policy and optimizer from checkpoint. Returns (policy, metadata dict)."""
+        _verify_mk_python_encoding_version()
         payload = torch.load(Path(path), map_location="cpu", weights_only=True)
         config_dict = payload.get("config")
         if not isinstance(config_dict, dict):

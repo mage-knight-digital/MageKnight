@@ -1216,6 +1216,7 @@ fn get_vocab_sizes() -> std::collections::HashMap<String, usize> {
 #[pymodule]
 fn mk_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", "0.1.0")?;
+    m.add("FEATURE_ENCODING_VERSION", mk_features::FEATURE_ENCODING_VERSION)?;
     m.add("SEARCH_COMBAT_MODE_FULL_ORACLE", mk_env::SEARCH_COMBAT_MODE_FULL_ORACLE)?;
     m.add("SEARCH_COMBAT_MODE_CHEAP", mk_env::SEARCH_COMBAT_MODE_CHEAP)?;
     m.add("TERMINATION_CAUSE_ONGOING", mk_env::TERMINATION_CAUSE_ONGOING)?;

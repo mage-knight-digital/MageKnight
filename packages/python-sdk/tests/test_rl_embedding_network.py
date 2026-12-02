@@ -739,6 +739,26 @@ class LegacySourceCheckpointTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ReinforcePolicy.load_checkpoint(legacy_path, device_override="cpu")
 
+    def test_checkpoint_verifies_mk_python_encoding_version(self) -> None:
+        import sys
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import mk_python
+
+        self.assertEqual(getattr(mk_python, "FEATURE_ENCODING_VERSION", None), 2)
+
+        policy = ReinforcePolicy(PolicyGradientConfig(embedding_dim=8, hidden_size=64, device="cpu", d_model=32))
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "current.pt"
+            policy.save_checkpoint(path)
+
+            stale_ext = SimpleNamespace()  # Pre-#1211 extension has no FEATURE_ENCODING_VERSION
+            with patch.dict(sys.modules, {"mk_python": stale_ext}):
+                with self.assertRaises(ValueError):
+                    policy.save_checkpoint(Path(tmpdir) / "stale_save.pt")
+                with self.assertRaises(ValueError):
+                    ReinforcePolicy.load_checkpoint(path, device_override="cpu")
+
 class SourceVocabularyReferenceTest(unittest.TestCase):
     def test_source_ids_match_reference_v2(self) -> None:
         from mage_knight_sdk.sim.rl.vocabularies import SOURCE_VOCAB
