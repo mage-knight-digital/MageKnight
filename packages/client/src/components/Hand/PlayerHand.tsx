@@ -5,7 +5,7 @@ import "./PlayerHand.css";
 import { PixiUnitCarousel, type UnitClickInfo } from "./PixiUnitCarousel";
 import { PixiTacticCarousel } from "./PixiTacticCarousel";
 import { UnitAbilityMenu } from "./UnitAbilityMenu";
-import { type CardId, type UnitId, type ActivatableUnit } from "@mage-knight/shared";
+import { type CardId, type UnitId } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useIsMyTurn } from "../../hooks/useIsMyTurn";
@@ -18,7 +18,7 @@ import { isEditableHotkeyTarget, matchesHotkey } from "../../utils/hotkeys";
 type MenuState =
   | { type: "none" }
   | { type: "card-action"; cardIndex: number; sourceRect: DOMRect }
-  | { type: "unit-action"; unitIndex: number; unitInstanceId: string; unitId: UnitId; activatableInfo: ActivatableUnit; sourceRect: DOMRect };
+  | { type: "unit-action"; unitIndex: number; unitInstanceId: string; unitId: UnitId; sourceRect: DOMRect };
 
 const NO_MENU_STATE: MenuState = { type: "none" };
 
@@ -187,33 +187,22 @@ export function PlayerHand({ onOfferViewChange }: PlayerHandProps = {}) {
     [legalActions]
   );
 
-  // Get activatable units — convert unit activation map to ActivatableUnit-compatible shape
-  const activatableUnits = useMemo(() => {
-    const result: ActivatableUnit[] = [];
-    for (const [unitInstanceId, activations] of unitActions) {
-      result.push({
-        unitInstanceId,
-        abilities: activations.map((a: { abilityIndex: number; action: unknown }) => ({
-          abilityIndex: a.abilityIndex,
-          canActivate: true,
-          _rustAction: a.action,
-        })),
-      } as unknown as ActivatableUnit);
-    }
-    return result;
-  }, [unitActions]);
+  const activatableUnitIds = useMemo(
+    () => new Set(unitActions.keys()),
+    [unitActions]
+  );
+
+  const activeUnitActivations =
+    menuState.type === "unit-action"
+      ? (unitActions.get(menuState.unitInstanceId) ?? [])
+      : [];
 
   const cardMenuShouldClose =
     cardInteractionState.type === "idle" ||
     cardInteractionState.type === "completing" ||
     cardInteractionState.type === "effect-choice";
   const unitMenuIsStillAvailable =
-    menuState.type !== "unit-action" ||
-    activatableUnits.some(
-      (unit) =>
-        unit.unitInstanceId === menuState.unitInstanceId &&
-        unit.abilities.some((ability) => ability.canActivate)
-    );
+    menuState.type !== "unit-action" || activeUnitActivations.length > 0;
   const activeMenuState: MenuState =
     (cardMenuShouldClose && menuState.type === "card-action") ||
     !unitMenuIsStillAvailable
@@ -268,13 +257,8 @@ export function PlayerHand({ onOfferViewChange }: PlayerHandProps = {}) {
     const unit = player?.units[unitIndex];
     if (!unit) return;
 
-    // Find activatable info for this unit
-    const activatableInfo = activatableUnits.find(au => au.unitInstanceId === unitInstanceId);
-    if (!activatableInfo) return;
-
-    // Check if unit has any activatable abilities
-    const hasActivatable = activatableInfo.abilities.some(a => a.canActivate);
-    if (!hasActivatable) return;
+    const activations = unitActions.get(unitInstanceId);
+    if (!activations || activations.length === 0) return;
 
     if (activeMenuState.type === "unit-action" && activeMenuState.unitInstanceId === unitInstanceId) {
       // Clicking same unit again closes menu
@@ -286,11 +270,10 @@ export function PlayerHand({ onOfferViewChange }: PlayerHandProps = {}) {
         unitIndex,
         unitInstanceId,
         unitId: unit.unitId,
-        activatableInfo,
         sourceRect: rect,
       });
     }
-  }, [isMyTurn, player?.units, activatableUnits, activeMenuState]);
+  }, [isMyTurn, player?.units, unitActions, activeMenuState]);
 
   // Close unit menu callback
   const handleCloseUnitMenu = useCallback(() => {
@@ -329,7 +312,7 @@ export function PlayerHand({ onOfferViewChange }: PlayerHandProps = {}) {
         viewMode={handView === "offer" ? prevViewMode : handView}
         commandTokens={player.commandTokens}
         isActive={carouselPane === "units"}
-        activatableUnits={activatableUnits}
+        activatableUnitIds={activatableUnitIds}
         onUnitClick={handleUnitClick}
         selectedIndex={selectedUnitIndex}
       />
@@ -339,7 +322,7 @@ export function PlayerHand({ onOfferViewChange }: PlayerHandProps = {}) {
         <UnitAbilityMenu
           unitInstanceId={activeMenuState.unitInstanceId}
           unitId={activeMenuState.unitId}
-          activatableInfo={activeMenuState.activatableInfo}
+          activations={activeUnitActivations}
           sourceRect={activeMenuState.sourceRect}
           onClose={handleCloseUnitMenu}
         />

@@ -9,6 +9,12 @@
  * @module events/narrateRustEvent
  */
 
+import {
+  COMBAT_PHASE_ASSIGN_DAMAGE,
+  COMBAT_PHASE_ATTACK,
+  COMBAT_PHASE_BLOCK,
+  COMBAT_PHASE_RANGED_SIEGE,
+} from "../combatPhases.js";
 import type { ActivityMessage, NarrationPlayer } from "./narrateEvent.js";
 import { EVENT_CATEGORY } from "./categories.js";
 
@@ -184,20 +190,25 @@ function formatActionType(actionType: string): string {
   }
 }
 
+const PASCAL_PHASE_RANGED_SIEGE = "RangedSiege" as const;
+const PASCAL_PHASE_BLOCK = "Block" as const;
+const PASCAL_PHASE_ASSIGN_DAMAGE = "AssignDamage" as const;
+const PASCAL_PHASE_ATTACK = "Attack" as const;
+
 /** Format combat phase for display */
-function formatCombatPhase(phase: string): string {
+export function formatCombatPhase(phase: string): string {
   switch (phase) {
-    case "ranged_siege":
-    case "RangedSiege":
+    case COMBAT_PHASE_RANGED_SIEGE:
+    case PASCAL_PHASE_RANGED_SIEGE:
       return "Ranged & Siege";
-    case "block":
-    case "Block":
+    case COMBAT_PHASE_BLOCK:
+    case PASCAL_PHASE_BLOCK:
       return "Block";
-    case "assign_damage":
-    case "AssignDamage":
+    case COMBAT_PHASE_ASSIGN_DAMAGE:
+    case PASCAL_PHASE_ASSIGN_DAMAGE:
       return "Assign Damage";
-    case "attack":
-    case "Attack":
+    case COMBAT_PHASE_ATTACK:
+    case PASCAL_PHASE_ATTACK:
       return "Attack";
     default:
       return formatId(phase);

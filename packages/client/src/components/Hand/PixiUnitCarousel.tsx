@@ -23,7 +23,6 @@ import {
   UNIT_STATE_READY,
   type ClientPlayerUnit,
   type UnitId,
-  type ActivatableUnit,
 } from "@mage-knight/shared";
 import { getUnitTexture, getPlaceholderTexture } from "../../utils/pixiTextureLoader";
 import { loadAtlas } from "../../utils/cardAtlas";
@@ -77,8 +76,8 @@ interface PixiUnitCarouselProps {
   commandTokens: number;
   /** Whether this pane is active in the carousel (controls visibility) */
   isActive?: boolean;
-  /** Activatable unit data from validActions (undefined = no activation possible) */
-  activatableUnits?: readonly ActivatableUnit[];
+  /** Set of unit instance IDs that currently have at least one legal ActivateUnit action */
+  activatableUnitIds?: ReadonlySet<string>;
   /** Callback when a unit with activatable abilities is clicked */
   onUnitClick?: (info: UnitClickInfo) => void;
   /** Index of currently selected unit (for menu state) */
@@ -119,7 +118,7 @@ export function PixiUnitCarousel({
   viewMode,
   commandTokens,
   isActive = true,
-  activatableUnits,
+  activatableUnitIds,
   onUnitClick,
   selectedIndex: _selectedIndex = null, // Reserved for future selection highlight
 }: PixiUnitCarouselProps) {
@@ -190,17 +189,6 @@ export function PixiUnitCarousel({
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps -- positions only depend on count, not IDs
   }, [units.length, unitWidth, containerWidth, containerHeight]);
-
-  // Build a map of unit instance IDs to activatable info for quick lookup
-  const activatableMap = useMemo(() => {
-    const map = new Map<string, ActivatableUnit>();
-    if (activatableUnits) {
-      for (const au of activatableUnits) {
-        map.set(au.unitInstanceId, au);
-      }
-    }
-    return map;
-  }, [activatableUnits]);
 
   // Load atlas on mount
   useEffect(() => {
@@ -318,8 +306,7 @@ export function PixiUnitCarousel({
         const isWounded = unit.wounded;
 
         // Check if this unit has any activatable abilities
-        const activatableInfo = activatableMap.get(unit.instanceId);
-        const hasActivatableAbility = activatableInfo?.abilities.some(a => a.canActivate) ?? false;
+        const hasActivatableAbility = activatableUnitIds?.has(unit.instanceId) ?? false;
 
         // Determine glow color based on status
         // Priority: wounded > exhausted > activatable > ready
@@ -593,7 +580,7 @@ export function PixiUnitCarousel({
     hasNoUnits,
     nextLevel,
     commandTokens,
-    activatableMap,
+    activatableUnitIds,
   ]);
 
   // Handle hover detection using DOM events
@@ -652,8 +639,7 @@ export function PixiUnitCarousel({
         if (!unit) return;
 
         // Check if this unit has any activatable abilities
-        const activatableInfo = activatableMap.get(unit.instanceId);
-        const hasActivatableAbility = activatableInfo?.abilities.some(a => a.canActivate);
+        const hasActivatableAbility = activatableUnitIds?.has(unit.instanceId) ?? false;
 
         if (hasActivatableAbility) {
           e.stopPropagation();
@@ -685,7 +671,7 @@ export function PixiUnitCarousel({
 
     document.addEventListener("click", handleClick, true);
     return () => document.removeEventListener("click", handleClick, true);
-  }, [isAppReady, viewMode, findUnitAtPosition, isActive, units, activatableMap, onUnitClick, unitWidth, unitHeight]);
+  }, [isAppReady, viewMode, findUnitAtPosition, isActive, units, activatableUnitIds, onUnitClick, unitWidth, unitHeight]);
 
   // Track previous hovered index for animation
   const prevHoveredIndexRef = useRef<number | null>(null);

@@ -23,20 +23,27 @@ import { AnimationManager, Easing } from "../GameBoard/pixi/animations";
 import {
   UNITS,
   UNIT_TYPE_ELITE,
-  BUY_SPELL_ACTION,
-  SELECT_REWARD_ACTION,
-  LEARN_ADVANCED_ACTION_ACTION,
-  SITE_REWARD_SPELL,
-  SITE_REWARD_ADVANCED_ACTION,
-  type CardId,
+  type ClientGameState,
 } from "@mage-knight/shared";
-import { extractSiteActions } from "../../rust/legalActionUtils";
+import {
+  extractLevelUpAAOptions,
+  extractRewardSelectionActions,
+  extractSiteActions,
+} from "../../rust/legalActionUtils";
+import type { LegalAction } from "../../rust/types";
 
 // ============================================
 // Types
 // ============================================
 
-type OfferPane = "units" | "spells" | "advancedActions";
+export const OFFER_PANE_UNITS = "units" as const;
+export const OFFER_PANE_SPELLS = "spells" as const;
+export const OFFER_PANE_ADVANCED_ACTIONS = "advancedActions" as const;
+
+export type OfferPane =
+  | typeof OFFER_PANE_UNITS
+  | typeof OFFER_PANE_SPELLS
+  | typeof OFFER_PANE_ADVANCED_ACTIONS;
 
 interface PixiOfferViewProps {
   isVisible: boolean;
@@ -45,7 +52,7 @@ interface PixiOfferViewProps {
   initialTab?: OfferPane;
 }
 
-interface CardData {
+export interface OfferCardData {
   id: string;
   canAcquire: boolean;
   acquireLabel: string;
@@ -81,6 +88,190 @@ const COLORS = {
 
 const SPELL_PURCHASE_COST = 7;
 const MONASTERY_AA_COST = 6;
+const CITY_AA_COST = 6;
+
+/**
+ * Derive card display and Rust LegalAction handlers for an offer pane.
+ */
+export function buildOfferPaneCards(
+  pane: OfferPane,
+  state: ClientGameState,
+  legalActions: LegalAction[],
+  sendAction: (action: LegalAction) => void
+): OfferCardData[] {
+  const siteInfo = extractSiteActions(legalActions);
+  const rewardActions = extractRewardSelectionActions(legalActions);
+
+  if (pane === OFFER_PANE_UNITS) {
+    const unitCards: OfferCardData[] = state.offers.units.map((unitId, offerIndex) => {
+      const unit = UNITS[unitId];
+      const isElite = unit?.type === UNIT_TYPE_ELITE;
+
+      const unitRewardOpt =
+        rewardActions.cardOptions.find(
+          (opt) => opt.unitId !== null && opt.rewardIndex === offerIndex && opt.unitId === unitId
+        ) ??
+        rewardActions.cardOptions.find((opt) => opt.unitId === unitId);
+
+      if (unitRewardOpt) {
+        return {
+          id: unitId,
+          canAcquire: true,
+          acquireLabel: "Select",
+          isElite,
+          onAcquire: () => sendAction(unitRewardOpt.action),
+        };
+      }
+
+      const recruitInfo =
+        siteInfo.recruitActions.find(
+          (r) => r.offerIndex === offerIndex && r.unitId === unitId
+        ) ?? siteInfo.recruitActions.find((r) => r.unitId === unitId);
+
+      return {
+        id: unitId,
+        canAcquire: Boolean(recruitInfo),
+        acquireLabel: recruitInfo ? `Recruit (${recruitInfo.influenceCost})` : "",
+        isElite,
+        onAcquire: recruitInfo ? () => sendAction(recruitInfo.action) : undefined,
+      };
+    });
+
+    // Monastery AAs sit in the unit offer per game rules.
+    // Derive from state.offers.monasteryAdvancedActions when present, and always
+    // surface any purchasable LearnAdvancedAction entries from legalActions.
+    const stateMonasteryIds = state.offers.monasteryAdvancedActions ?? [];
+    const monasteryCards: OfferCardData[] = [];
+    const matchedLearnIndices = new Set<number>();
+
+    stateMonasteryIds.forEach((aaId, offerIndex) => {
+      const learnOpt =
+        siteInfo.learnAAActions.find(
+          (a) => a.offerIndex === offerIndex && a.cardId === aaId
+        ) ?? siteInfo.learnAAActions.find((a) => a.cardId === aaId);
+
+      if (learnOpt) {
+        matchedLearnIndices.add(learnOpt.offerIndex);
+        monasteryCards.push({
+          id: aaId,
+          canAcquire: true,
+          acquireLabel: `Buy (${MONASTERY_AA_COST})`,
+          onAcquire: () => sendAction(learnOpt.action),
+          cardType: "aa",
+        });
+      } else {
+        monasteryCards.push({
+          id: aaId,
+          canAcquire: false,
+          acquireLabel: "Monastery only",
+          cardType: "aa",
+        });
+      }
+    });
+
+    for (const learnOpt of siteInfo.learnAAActions) {
+      if (!matchedLearnIndices.has(learnOpt.offerIndex)) {
+        monasteryCards.push({
+          id: learnOpt.cardId,
+          canAcquire: true,
+          acquireLabel: `Buy (${MONASTERY_AA_COST})`,
+          onAcquire: () => sendAction(learnOpt.action),
+          cardType: "aa",
+        });
+      }
+    }
+
+    return [...unitCards, ...monasteryCards];
+  }
+
+  if (pane === OFFER_PANE_SPELLS) {
+    return state.offers.spells.map((spellId, offerIndex) => {
+      const rewardOpt =
+        rewardActions.cardOptions.find(
+          (opt) => opt.unitId === null && opt.rewardIndex === offerIndex && opt.cardId === spellId
+        ) ??
+        rewardActions.cardOptions.find(
+          (opt) => opt.unitId === null && opt.cardId === spellId
+        );
+
+      if (rewardOpt) {
+        return {
+          id: spellId,
+          canAcquire: true,
+          acquireLabel: "Select",
+          onAcquire: () => sendAction(rewardOpt.action),
+        };
+      }
+
+      const buySpellOpt =
+        siteInfo.buySpellActions.find(
+          (b) => b.offerIndex === offerIndex && b.cardId === spellId
+        ) ?? siteInfo.buySpellActions.find((b) => b.cardId === spellId);
+
+      if (buySpellOpt) {
+        return {
+          id: spellId,
+          canAcquire: true,
+          acquireLabel: `Buy (${SPELL_PURCHASE_COST})`,
+          onAcquire: () => sendAction(buySpellOpt.action),
+        };
+      }
+
+      return { id: spellId, canAcquire: false, acquireLabel: "" };
+    });
+  }
+
+  if (pane === OFFER_PANE_ADVANCED_ACTIONS) {
+    const levelUpAAs = extractLevelUpAAOptions(legalActions);
+
+    return state.offers.advancedActions.map((aaId, offerIndex) => {
+      const rewardOpt =
+        rewardActions.cardOptions.find(
+          (opt) => opt.unitId === null && opt.rewardIndex === offerIndex && opt.cardId === aaId
+        ) ??
+        rewardActions.cardOptions.find(
+          (opt) => opt.unitId === null && opt.cardId === aaId
+        );
+
+      if (rewardOpt) {
+        return {
+          id: aaId,
+          canAcquire: true,
+          acquireLabel: "Select",
+          onAcquire: () => sendAction(rewardOpt.action),
+        };
+      }
+
+      const levelUpOpt = levelUpAAs.find((opt) => opt.advancedActionId === aaId);
+      if (levelUpOpt) {
+        return {
+          id: aaId,
+          canAcquire: true,
+          acquireLabel: "Select",
+          onAcquire: () => sendAction(levelUpOpt.action),
+        };
+      }
+
+      const buyCityOpt =
+        siteInfo.buyCityAAActions.find(
+          (b) => b.offerIndex === offerIndex && b.cardId === aaId
+        ) ?? siteInfo.buyCityAAActions.find((b) => b.cardId === aaId);
+
+      if (buyCityOpt) {
+        return {
+          id: aaId,
+          canAcquire: true,
+          acquireLabel: `Buy (${CITY_AA_COST})`,
+          onAcquire: () => sendAction(buyCityOpt.action),
+        };
+      }
+
+      return { id: aaId, canAcquire: false, acquireLabel: "Level-up only" };
+    });
+  }
+
+  return [];
+}
 
 // Card dimensions
 const CARD_ASPECT = 0.714;
@@ -138,124 +329,20 @@ export function PixiOfferView({ isVisible, onClose, initialTab = "units" }: Pixi
   const trayPadding = 24;
 
   // Get card data for current pane
-  const getCardsForPane = useCallback((pane: OfferPane): CardData[] => {
+  const getCardsForPane = useCallback((pane: OfferPane): OfferCardData[] => {
     if (!state || !player) return [];
-
-    if (pane === "units") {
-      const siteInfo = extractSiteActions(legalActions);
-      const recruitableMap = new Map(siteInfo.recruitActions.map((r) => [r.unitId, r]));
-
-      const unitCards = state.offers.units.map((unitId) => {
-        const unit = UNITS[unitId];
-        const recruitInfo = recruitableMap.get(unitId);
-        const canRecruit = !!recruitInfo;
-        const isElite = unit?.type === UNIT_TYPE_ELITE;
-
-        return {
-          id: unitId,
-          canAcquire: canRecruit,
-          acquireLabel: recruitInfo
-            ? `Recruit (${recruitInfo.influenceCost})`
-            : "",
-          isElite,
-          onAcquire: recruitInfo
-            ? () => sendAction(recruitInfo.action)
-            : undefined,
-        };
-      });
-
-      // Add monastery AAs to unit pane (per game rules)
-      const playerPos = player.position;
-      const hexKey = playerPos ? `${playerPos.q},${playerPos.r}` : "";
-      const hex = hexKey ? state.map.hexes[hexKey] : null;
-      const canBuyFromMonastery = hex?.site?.siteType === "monastery" && !hex.site.isBurned;
-      const playerInfluence = player.influencePoints ?? 0;
-
-      const monasteryAAs = (state.offers.monasteryAdvancedActions ?? []).map((aaId) => {
-        let canAcquire = false;
-        let acquireLabel = "Monastery only";
-        let onAcquire: (() => void) | undefined;
-
-        if (canBuyFromMonastery) {
-          const canAfford = playerInfluence >= MONASTERY_AA_COST;
-          canAcquire = canAfford;
-          acquireLabel = canAfford ? `Buy (${MONASTERY_AA_COST})` : `Need ${MONASTERY_AA_COST}`;
-          onAcquire = () => sendAction({ type: LEARN_ADVANCED_ACTION_ACTION, cardId: aaId as CardId, fromMonastery: true });
-        }
-
-        return { id: aaId, canAcquire, acquireLabel, onAcquire, cardType: "aa" as const };
-      });
-
-      return [...unitCards, ...monasteryAAs];
-    }
-
-    if (pane === "spells") {
-      const pendingSpellReward = player.pendingRewards?.find((r) => r.type === SITE_REWARD_SPELL);
-      const pendingIndex = pendingSpellReward
-        ? player.pendingRewards?.indexOf(pendingSpellReward) ?? -1
-        : -1;
-
-      // Check if at conquered mage tower
-      const playerPos = player.position;
-      const hexKey = playerPos ? `${playerPos.q},${playerPos.r}` : "";
-      const hex = hexKey ? state.map.hexes[hexKey] : null;
-      const canBuySpells = hex?.site?.siteType === "mage_tower" && hex.site.isConquered;
-      const playerInfluence = player.influencePoints ?? 0;
-
-      return state.offers.spells.map((spellId) => {
-        let canAcquire = false;
-        let acquireLabel = "";
-        let onAcquire: (() => void) | undefined;
-
-        if (pendingSpellReward && pendingIndex >= 0) {
-          canAcquire = true;
-          acquireLabel = "Select";
-          onAcquire = () => sendAction({ type: SELECT_REWARD_ACTION, cardId: spellId as CardId, rewardIndex: pendingIndex });
-        } else if (canBuySpells) {
-          const canAfford = playerInfluence >= SPELL_PURCHASE_COST;
-          canAcquire = canAfford;
-          acquireLabel = canAfford ? `Buy (${SPELL_PURCHASE_COST})` : `Need ${SPELL_PURCHASE_COST}`;
-          onAcquire = () => sendAction({ type: BUY_SPELL_ACTION, cardId: spellId as CardId });
-        }
-
-        return { id: spellId, canAcquire, acquireLabel, onAcquire };
-      });
-    }
-
-    if (pane === "advancedActions") {
-      const pendingAAReward = player.pendingRewards?.find((r) => r.type === SITE_REWARD_ADVANCED_ACTION);
-      const pendingIndex = pendingAAReward
-        ? player.pendingRewards?.indexOf(pendingAAReward) ?? -1
-        : -1;
-
-      // Regular AAs only (monastery AAs are in the units pane per game rules)
-      return state.offers.advancedActions.map((aaId) => {
-        let canAcquire = false;
-        let acquireLabel = "Level-up only";
-        let onAcquire: (() => void) | undefined;
-
-        if (pendingAAReward && pendingIndex >= 0) {
-          canAcquire = true;
-          acquireLabel = "Select";
-          onAcquire = () => sendAction({ type: SELECT_REWARD_ACTION, cardId: aaId as CardId, rewardIndex: pendingIndex });
-        }
-
-        return { id: aaId, canAcquire, acquireLabel, onAcquire };
-      });
-    }
-
-    return [];
+    return buildOfferPaneCards(pane, state, legalActions, sendAction);
   }, [state, player, sendAction, legalActions]);
 
   // Get border color for card type
   const getBorderColor = useCallback((pane: OfferPane, isElite?: boolean): number => {
-    if (pane === "units") return isElite ? COLORS.BORDER_UNIT_ELITE : COLORS.BORDER_UNIT;
-    if (pane === "spells") return COLORS.BORDER_SPELL;
+    if (pane === OFFER_PANE_UNITS) return isElite ? COLORS.BORDER_UNIT_ELITE : COLORS.BORDER_UNIT;
+    if (pane === OFFER_PANE_SPELLS) return COLORS.BORDER_SPELL;
     return COLORS.BORDER_AA;
   }, []);
 
   // Show acquire button
-  const showAcquireButton = useCallback((cardContainer: Container, card: CardData) => {
+  const showAcquireButton = useCallback((cardContainer: Container, card: OfferCardData) => {
     if (!card.onAcquire || !acquireButtonRef.current) return;
 
     const btn = acquireButtonRef.current;
