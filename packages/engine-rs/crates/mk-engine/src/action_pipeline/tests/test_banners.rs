@@ -1210,8 +1210,8 @@ fn unit_destroyed_in_combat_orphans_banner_attachment() {
     use mk_types::ids::UnitInstanceId;
 
     let unit_iid = UnitInstanceId::from("unit_0");
-    // Use diggers: armor 3, attack 2 Melee Physical
-    let mut state = setup_combat_game(&["diggers"]);
+    // Use prowlers: attack 4 Melee Physical (> Peasants armor 3)
+    let mut state = setup_combat_game(&["prowlers"]);
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
 
     // Add a level-1 already-wounded unit (next wound = destruction)
@@ -1234,7 +1234,7 @@ fn unit_destroyed_in_combat_orphans_banner_attachment() {
         is_used_this_round: false,
     });
 
-    // Assign lethal damage to the unit (diggers attack 2 vs level 1 wounded → destroyed)
+    // Assign lethal damage to the unit (prowlers attack 4 vs Peasants armor 3 wounded → destroyed)
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -1326,7 +1326,7 @@ fn fortitude_cannot_prevent_destruction_of_already_wounded_unit() {
     use mk_types::ids::UnitInstanceId;
 
     let unit_iid = UnitInstanceId::from("unit_0");
-    let mut state = setup_combat_game(&["diggers"]); // attack 2 Melee Physical
+    let mut state = setup_combat_game(&["prowlers"]); // attack 4 Melee Physical (> Peasants armor 3)
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
 
     // Level-1 already-wounded unit with banner of fortitude attached
@@ -1376,9 +1376,9 @@ fn fortitude_cannot_prevent_destruction_of_already_wounded_unit() {
 
 #[test]
 fn fortitude_negates_poison_wounds() {
-    // Cursed Hags: Attack 3 Physical, Poison.
+    // Mummy: Attack 4 Physical, Poison (> Peasants armor 3).
     // Official FAQ: Banner of Fortitude ignores the wound AND the Poison effect.
-    let (state, is_wounded) = fortitude_damage_test("cursed_hags", 0);
+    let (state, is_wounded) = fortitude_damage_test("mummy", 0);
     assert!(!is_wounded);
     assert_eq!(state.players[0].units.len(), 1);
     assert!(!state.players[0].units[0].poisoned);

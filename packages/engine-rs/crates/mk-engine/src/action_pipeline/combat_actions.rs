@@ -470,7 +470,8 @@ pub(super) fn apply_declare_attack_inner(
             if !has_arcane_immune {
                 let (armor_change, armor_min) = combat_resolution::get_enemy_armor_modifier(
                     &state.active_modifiers,
-                    enemy.instance_id.as_str(),
+                    &enemy.instance_id,
+                    &enemy.enemy_id,
                 );
                 if armor_change != 0 {
                     let base_for_phase = combat_resolution::get_enemy_armor_for_phase(def, combat.phase, enemy.is_blocked);
@@ -984,10 +985,6 @@ pub(super) fn apply_end_combat_phase(
                         .get(enemy.instance_id.as_str())
                         .copied()
                         .unwrap_or(0);
-                    let (atk_change, atk_min) = combat_resolution::get_enemy_attack_modifier(
-                        &state.active_modifiers,
-                        enemy.instance_id.as_str(),
-                    );
                     for (i, &is_blk) in enemy.attacks_blocked.iter().enumerate() {
                         if enemy.attacks_cancelled.get(i).copied().unwrap_or(false) {
                             continue;
@@ -995,6 +992,12 @@ pub(super) fn apply_end_combat_phase(
                         if is_blk {
                             blocked = true;
                         } else if let Some(d) = def {
+                            let (atk_change, atk_min) = combat_resolution::get_enemy_attack_modifier(
+                                &state.active_modifiers,
+                                &enemy.instance_id,
+                                &enemy.enemy_id,
+                                i,
+                            );
                             let (base_dmg, _, _) =
                                 combat_resolution::get_enemy_attack_info_with_city(d, i, city_color);
                             let mod_dmg = if atk_change != 0 {
@@ -1225,10 +1228,6 @@ pub(super) fn apply_auto_damage(
 
         let num_attacks = attack_count(def);
 
-        // Get attack modifier for this enemy (from weaken, taunt, etc.)
-        let (atk_change, atk_minimum) =
-            combat_resolution::get_enemy_attack_modifier(active_modifiers, enemy.instance_id.as_str());
-
         for attack_index in 0..num_attacks {
             // Skip blocked, cancelled, or already-assigned attacks
             if enemy.attacks_blocked.get(attack_index).copied().unwrap_or(false) {
@@ -1240,6 +1239,14 @@ pub(super) fn apply_auto_damage(
             if enemy.attacks_damage_assigned.get(attack_index).copied().unwrap_or(false) {
                 continue;
             }
+
+            // Get attack modifier for this specific enemy attack (from weaken, curse, taunt, etc.)
+            let (atk_change, atk_minimum) = combat_resolution::get_enemy_attack_modifier(
+                active_modifiers,
+                &enemy.instance_id,
+                &enemy.enemy_id,
+                attack_index,
+            );
 
             // Apply cumbersome reduction to damage
             let cumbersome_reduction = combat
@@ -1315,7 +1322,6 @@ pub(super) fn apply_auto_damage(
             };
 
             let num_attacks = attack_count(def);
-            let cc = combat_resolution::effective_city_color_for_enemy(combat, enemy);
             let all_reduced_to_zero = (0..num_attacks).all(|i| {
                 if enemy.attacks_blocked.get(i).copied().unwrap_or(false) {
                     return true;
@@ -1323,8 +1329,13 @@ pub(super) fn apply_auto_damage(
                 if enemy.attacks_cancelled.get(i).copied().unwrap_or(false) {
                     return true;
                 }
-                let (dmg, _, _) = combat_resolution::get_enemy_attack_info_with_city(def, i, cc);
-                dmg == 0 || dmg.saturating_sub(cumbersome_reduction) == 0
+                combat_resolution::effective_enemy_attack_damage(
+                    combat,
+                    enemy,
+                    def,
+                    i,
+                    &state.active_modifiers,
+                ) == 0
             });
 
             if all_reduced_to_zero {
@@ -1453,7 +1464,6 @@ pub(super) fn has_unassigned_damage(state: &GameState) -> bool {
             Some(d) => d,
             None => continue,
         };
-        let enemy_city = combat_resolution::effective_city_color_for_enemy(combat, enemy);
         let num_attacks = attack_count(def);
         for i in 0..num_attacks {
             if enemy.attacks_blocked.get(i).copied().unwrap_or(false) {
@@ -1465,7 +1475,13 @@ pub(super) fn has_unassigned_damage(state: &GameState) -> bool {
             if enemy.attacks_damage_assigned.get(i).copied().unwrap_or(true) {
                 continue;
             }
-            let (dmg, _, _) = combat_resolution::get_enemy_attack_info_with_city(def, i, enemy_city);
+            let dmg = combat_resolution::effective_enemy_attack_damage(
+                combat,
+                enemy,
+                def,
+                i,
+                &state.active_modifiers,
+            );
             if dmg > 0 {
                 return true;
             }
@@ -1497,9 +1513,13 @@ pub(super) fn apply_assign_damage_to_hero(
 
     let hero_armor = state.players[player_idx].armor;
 
-    // Get attack modifier for this enemy
-    let (atk_change, atk_minimum) =
-        combat_resolution::get_enemy_attack_modifier(&state.active_modifiers, enemy.instance_id.as_str());
+    // Get attack modifier for this enemy attack
+    let (atk_change, atk_minimum) = combat_resolution::get_enemy_attack_modifier(
+        &state.active_modifiers,
+        &enemy.instance_id,
+        &enemy.enemy_id,
+        attack_index,
+    );
 
     // Apply cumbersome reduction
     let cumbersome_reduction = combat
@@ -1621,9 +1641,13 @@ pub(super) fn apply_assign_damage_to_unit(
         ApplyError::InternalError(format!("AssignDamageToUnit: unknown enemy '{}'", enemy.enemy_id.as_str()))
     })?;
 
-    // Get attack modifier for this enemy
-    let (atk_change, atk_minimum) =
-        combat_resolution::get_enemy_attack_modifier(&state.active_modifiers, enemy.instance_id.as_str());
+    // Get attack modifier for this enemy attack
+    let (atk_change, atk_minimum) = combat_resolution::get_enemy_attack_modifier(
+        &state.active_modifiers,
+        &enemy.instance_id,
+        &enemy.enemy_id,
+        attack_index,
+    );
 
     // Apply cumbersome reduction
     let cumbersome_reduction = combat
@@ -1664,18 +1688,26 @@ pub(super) fn apply_assign_damage_to_unit(
 
     let unit = &state.players[player_idx].units[unit_idx];
     let unit_id = unit.unit_id.clone();
-    let _unit_def = mk_data::units::get_unit(unit_id.as_str()).ok_or_else(|| {
+    let unit_def = mk_data::units::get_unit(unit_id.as_str()).ok_or_else(|| {
         ApplyError::InternalError(format!("AssignDamageToUnit: unknown unit def '{}'", unit_id.as_str()))
     })?;
 
-    // Collect unit's resistances: base from definition + granted by modifiers
+    // Collect unit's resistances: granted by modifiers (AllUnits, SelfScope, or OneUnit for this unit)
     let unit_resistances: Vec<ResistanceElement> = {
         let mut resistances = Vec::new();
-        // Check for GrantResistances modifiers (e.g., from Altem Guardians)
+        let player_id = &state.players[player_idx].id;
+        // Check for GrantResistances modifiers (e.g., from Altem Guardians, Force of Nature, Mist Form)
         for m in &state.active_modifiers {
             if let mk_types::modifier::ModifierEffect::GrantResistances { resistances: granted } = &m.effect {
-                let scope_matches = matches!(&m.scope, mk_types::modifier::ModifierScope::AllUnits)
-                    || matches!(&m.scope, mk_types::modifier::ModifierScope::SelfScope);
+                let scope_matches = m.created_by_player_id == *player_id
+                    && match &m.scope {
+                        mk_types::modifier::ModifierScope::AllUnits
+                        | mk_types::modifier::ModifierScope::SelfScope => true,
+                        mk_types::modifier::ModifierScope::OneUnit { unit_index } => {
+                            *unit_index as usize == unit_idx
+                        }
+                        _ => false,
+                    };
                 if scope_matches {
                     for r in granted {
                         if !resistances.contains(r) {
@@ -1693,7 +1725,7 @@ pub(super) fn apply_assign_damage_to_unit(
         attack_element,
         is_poison,
         is_paralyze,
-        unit.level,
+        unit_def.armor,
         unit.wounded,
         unit.used_resistance_this_combat,
         &unit_resistances,
@@ -1712,6 +1744,22 @@ pub(super) fn apply_assign_damage_to_unit(
             && sites::try_negate_wound_with_fortitude(state, player_idx, unit_instance_id);
         if !negated {
             state.players[player_idx].units.remove(unit_idx);
+            // Keep OneUnit modifier indices aligned after removing a unit
+            let destroyed_owner = state.players[player_idx].id.clone();
+            state.active_modifiers.retain_mut(|m| {
+                if m.created_by_player_id == destroyed_owner {
+                    if let mk_types::modifier::ModifierScope::OneUnit { ref mut unit_index } = m.scope {
+                        let idx = *unit_index as usize;
+                        if idx == unit_idx {
+                            return false;
+                        }
+                        if idx > unit_idx {
+                            *unit_index -= 1;
+                        }
+                    }
+                }
+                true
+            });
             actually_destroyed = true;
         } else if damage_result.resistance_used {
             state.players[player_idx].units[unit_idx].used_resistance_this_combat = true;

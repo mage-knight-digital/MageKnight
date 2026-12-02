@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use mk_data::enemies::{get_enemy, EnemyDefinition};
 use mk_types::enums::*;
-use mk_types::ids::CombatInstanceId;
+use mk_types::ids::{CombatInstanceId, EnemyId};
 use mk_types::state::{CombatEnemy, CombatState, ElementalValues};
 
 // =============================================================================
@@ -661,7 +661,7 @@ pub struct UnitDamageResult {
 
 /// Calculate result of assigning an enemy attack to a unit.
 ///
-/// - Unit armor = unit level
+/// - Unit armor = `unit_armor` (from `UnitDefinition.armor`)
 /// - If unit has matching resistance and hasn't used it: halve damage (ceiling)
 /// - If effective_damage <= armor → fully absorbed (no wound, Poison/Paralyze do not trigger)
 /// - Otherwise (unit would be wounded):
@@ -674,13 +674,11 @@ pub fn calculate_unit_damage(
     attack_element: Element,
     is_poison: bool,
     is_paralyze: bool,
-    unit_level: u8,
+    unit_armor: u32,
     unit_wounded: bool,
     used_resistance_this_combat: bool,
     unit_resistances: &[ResistanceElement],
 ) -> UnitDamageResult {
-    let armor = unit_level as u32;
-
     // Check if unit has matching resistance and can use it
     let can_resist = !used_resistance_this_combat
         && is_attack_resisted(attack_element, unit_resistances);
@@ -691,7 +689,7 @@ pub fn calculate_unit_damage(
         attack_damage
     };
 
-    if effective_damage <= armor {
+    if effective_damage <= unit_armor {
         return UnitDamageResult {
             unit_destroyed: false,
             unit_wounded: false,
@@ -752,18 +750,29 @@ pub fn is_enemy_attacks_skipped(modifiers: &[ActiveModifier], enemy_id: &str) ->
 }
 
 /// Get armor adjustment from EnemyStat(Armor) modifiers. Returns (total_change, max_minimum).
-pub fn get_enemy_armor_modifier(modifiers: &[ActiveModifier], enemy_id: &str) -> (i32, u32) {
+pub fn get_enemy_armor_modifier(
+    modifiers: &[ActiveModifier],
+    instance_id: &CombatInstanceId,
+    enemy_id: &EnemyId,
+) -> (i32, u32) {
     let mut total_change = 0i32;
     let mut max_minimum = 0u32;
     for m in modifiers {
-        if let ModifierEffect::EnemyStat { stat: ModEnemyStat::Armor, amount, minimum, exclude_resistance, .. } = &m.effect {
+        if let ModifierEffect::EnemyStat {
+            stat: ModEnemyStat::Armor,
+            amount,
+            minimum,
+            exclude_resistance,
+            ..
+        } = &m.effect
+        {
             // Skip modifier if enemy has the excluded resistance
             if let Some(resist) = exclude_resistance {
-                if enemy_has_resistance(enemy_id, *resist) {
+                if enemy_has_resistance(modifiers, instance_id, enemy_id, *resist) {
                     continue;
                 }
             }
-            if matches!(&m.scope, ModifierScope::OneEnemy { enemy_id: id } if id == enemy_id)
+            if matches!(&m.scope, ModifierScope::OneEnemy { enemy_id: id } if id == instance_id.as_str())
                 || matches!(&m.scope, ModifierScope::AllEnemies)
             {
                 total_change += amount;
@@ -776,19 +785,39 @@ pub fn get_enemy_armor_modifier(modifiers: &[ActiveModifier], enemy_id: &str) ->
     (total_change, max_minimum)
 }
 
-/// Get attack adjustment from EnemyStat(Attack) modifiers. Returns (total_change, max_minimum).
-pub fn get_enemy_attack_modifier(modifiers: &[ActiveModifier], enemy_id: &str) -> (i32, u32) {
+/// Get attack adjustment from EnemyStat(Attack) modifiers for a specific attack index.
+/// Returns (total_change, max_minimum).
+pub fn get_enemy_attack_modifier(
+    modifiers: &[ActiveModifier],
+    instance_id: &CombatInstanceId,
+    enemy_id: &EnemyId,
+    attack_index: usize,
+) -> (i32, u32) {
     let mut total_change = 0i32;
     let mut max_minimum = 0u32;
     for m in modifiers {
-        if let ModifierEffect::EnemyStat { stat: ModEnemyStat::Attack, amount, minimum, exclude_resistance, .. } = &m.effect {
-            // Skip modifier if enemy has the excluded resistance
-            if let Some(resist) = exclude_resistance {
-                if enemy_has_resistance(enemy_id, *resist) {
+        if let ModifierEffect::EnemyStat {
+            stat: ModEnemyStat::Attack,
+            amount,
+            minimum,
+            attack_index: mod_attack_index,
+            exclude_resistance,
+            ..
+        } = &m.effect
+        {
+            // Skip modifier if targeted at a different attack index
+            if let Some(target_idx) = mod_attack_index {
+                if *target_idx as usize != attack_index {
                     continue;
                 }
             }
-            if matches!(&m.scope, ModifierScope::OneEnemy { enemy_id: id } if id == enemy_id)
+            // Skip modifier if enemy has the excluded resistance
+            if let Some(resist) = exclude_resistance {
+                if enemy_has_resistance(modifiers, instance_id, enemy_id, *resist) {
+                    continue;
+                }
+            }
+            if matches!(&m.scope, ModifierScope::OneEnemy { enemy_id: id } if id == instance_id.as_str())
                 || matches!(&m.scope, ModifierScope::AllEnemies)
             {
                 total_change += amount;
@@ -801,11 +830,64 @@ pub fn get_enemy_attack_modifier(modifiers: &[ActiveModifier], enemy_id: &str) -
     (total_change, max_minimum)
 }
 
-/// Check if an enemy has a specific resistance element.
-fn enemy_has_resistance(enemy_id: &str, resist: mk_types::enums::ResistanceElement) -> bool {
-    mk_data::enemies::get_enemy(enemy_id)
+/// Compute effective enemy attack damage after city bonus, `EnemyStat(Attack)` modifiers,
+/// and cumbersome reductions.
+pub fn effective_enemy_attack_damage(
+    combat: &CombatState,
+    enemy: &CombatEnemy,
+    def: &EnemyDefinition,
+    attack_index: usize,
+    modifiers: &[ActiveModifier],
+) -> u32 {
+    let city_color = effective_city_color_for_enemy(combat, enemy);
+    let (base_damage, _, _) = get_enemy_attack_info_with_city(def, attack_index, city_color);
+    let (atk_change, atk_minimum) =
+        get_enemy_attack_modifier(modifiers, &enemy.instance_id, &enemy.enemy_id, attack_index);
+    let modified_damage = if atk_change != 0 {
+        (base_damage as i32 + atk_change).max(atk_minimum as i32) as u32
+    } else {
+        base_damage
+    };
+    let cumbersome_reduction = combat
+        .cumbersome_reductions
+        .get(enemy.instance_id.as_str())
+        .copied()
+        .unwrap_or(0);
+    modified_damage.saturating_sub(cumbersome_reduction)
+}
+
+/// Check if an enemy effectively has a specific resistance element,
+/// accounting for runtime resistance-removal modifiers (`RemoveResistances`,
+/// `RemovePhysicalResistance`, `RemoveFireResistance`, `RemoveIceResistance`).
+fn enemy_has_resistance(
+    modifiers: &[ActiveModifier],
+    instance_id: &CombatInstanceId,
+    enemy_id: &EnemyId,
+    resist: ResistanceElement,
+) -> bool {
+    let has_base_resist = mk_data::enemies::get_enemy(enemy_id.as_str())
         .map(|def| def.resistances.contains(&resist))
-        .unwrap_or(false)
+        .unwrap_or(false);
+    if !has_base_resist {
+        return false;
+    }
+
+    let stripped = modifiers.iter().any(|m| {
+        let scope_matches = matches!(&m.scope, ModifierScope::OneEnemy { enemy_id: id } if id == instance_id.as_str())
+            || matches!(&m.scope, ModifierScope::AllEnemies);
+        if !scope_matches {
+            return false;
+        }
+        match &m.effect {
+            ModifierEffect::RemoveResistances => true,
+            ModifierEffect::RemovePhysicalResistance => resist == ResistanceElement::Physical,
+            ModifierEffect::RemoveFireResistance => resist == ResistanceElement::Fire,
+            ModifierEffect::RemoveIceResistance => resist == ResistanceElement::Ice,
+            _ => false,
+        }
+    });
+
+    !stripped
 }
 
 /// Check if enemy's fortification is nullified (AbilityNullifier).

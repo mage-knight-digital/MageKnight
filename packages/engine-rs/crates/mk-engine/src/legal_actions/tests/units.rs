@@ -2067,10 +2067,10 @@ fn assign_damage_to_hero_adds_wound_cards() {
 
 #[test]
 fn assign_damage_poison_gives_unit_two_wounds() {
-    // Cursed Hags: 3 physical attack, Poison.
-    // Peasants level 1, armor = level = 1.
+    // Mummy: 4 physical attack, Poison.
+    // Peasants: level 1, armor 3 (4 > 3 → wounded).
     // Official rulebook §6a: Poison gives the unit 2 Wound cards instead of 1 (NOT destruction).
-    let (mut state, mut undo) = setup_damage_assignment_combat("peasants", "unit_p", &["cursed_hags"]);
+    let (mut state, mut undo) = setup_damage_assignment_combat("peasants", "unit_p", &["mummy"]);
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let action = legal.actions.iter().find(|a| matches!(a,
@@ -2087,8 +2087,8 @@ fn assign_damage_poison_gives_unit_two_wounds() {
 
 #[test]
 fn assign_damage_unit_absorbs_within_armor() {
-    // Altem Guardians: level 4, armor = 4. Diggers: 3 attack.
-    // 3 <= 4 → fully absorbed, no wound.
+    // Altem Guardians: level 4, armor 7. Diggers: 3 attack.
+    // 3 <= 7 → fully absorbed, no wound.
     let (mut state, mut undo) = setup_damage_assignment_combat("altem_guardians", "unit_ag", &["diggers"]);
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -2103,8 +2103,8 @@ fn assign_damage_unit_absorbs_within_armor() {
 
 #[test]
 fn assign_damage_unit_wounded_when_damage_exceeds_armor() {
-    // Prowlers: 4 physical attack. Peasants: level 1, armor = 1.
-    // 4 > 1 → unit wounded (first wound).
+    // Prowlers: 4 physical attack. Peasants: level 1, armor 3.
+    // 4 > 3 → unit wounded (first wound).
     let (mut state, mut undo) = setup_damage_assignment_combat("peasants", "unit_p", &["prowlers"]);
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);

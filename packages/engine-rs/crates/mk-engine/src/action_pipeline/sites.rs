@@ -409,7 +409,12 @@ pub(super) fn apply_interact_site(
     player.wounds_healed_from_hand_this_turn += healed;
 
     // Hook: Golden Grail powered — draw 1 card per wound healed from hand this turn
-    if healed > 0 && crate::effect_queue::has_golden_grail_draw_on_heal(&state.active_modifiers) {
+    if healed > 0
+        && crate::effect_queue::has_golden_grail_draw_on_heal(
+            &state.active_modifiers,
+            &state.players[player_idx].id,
+        )
+    {
         let player = &mut state.players[player_idx];
         let draw_count = (healed as usize).min(player.deck.len());
         let drawn: Vec<CardId> = player.deck.drain(..draw_count).collect();
