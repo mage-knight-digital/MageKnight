@@ -155,8 +155,12 @@ describe("issue #1212 client runtime bug fixes", () => {
       { abilityIndex: 2, action: activateAction },
     ]);
     expect(items).toHaveLength(3);
+    expect(items[0]?.name).toBe("Attack");
     expect(items[0]?.canActivate).toBe(false);
+    expect(items[1]?.name).toBe("Block");
     expect(items[1]?.canActivate).toBe(false);
+    expect(items[2]?.name).toBe("Ranged Attack");
+    expect(items[2]?.value).toBe(2);
     expect(items[2]?.canActivate).toBe(true);
     expect(items[2]?.action).toEqual(activateAction);
 
@@ -190,8 +194,15 @@ describe("issue #1212 client runtime bug fixes", () => {
     );
 
     expect(html).toContain("Utem Crossbowmen");
-    expect(html).toContain("Ranged Attack 2");
-    expect(html).toContain("unit-ability-menu__ability--activatable");
+    const abilityButtons = html.match(/<button class="unit-ability-menu__ability[\s\S]*?<\/button>/g) ?? [];
+    expect(abilityButtons).toHaveLength(3);
+    expect(abilityButtons[0]).toContain("unit-ability-menu__ability--disabled");
+    expect(abilityButtons[0]).toContain("Attack 3");
+    expect(abilityButtons[1]).toContain("unit-ability-menu__ability--disabled");
+    expect(abilityButtons[1]).toContain("Block 3");
+    expect(abilityButtons[2]).toContain("unit-ability-menu__ability--activatable");
+    expect(abilityButtons[2]).not.toContain("disabled");
+    expect(abilityButtons[2]).toContain("Ranged Attack 2");
   });
 
   it("derives PixiOfferView eligibility from legalActions and dispatches Rust LegalActions", () => {
@@ -370,7 +381,7 @@ describe("issue #1212 client runtime bug fixes", () => {
   });
 
   it("renders actual Unicode arrows and warning symbols instead of raw escape text in CombatOverlay", () => {
-    const prevWindow = globalThis.window;
+    const prevWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
     Object.defineProperty(globalThis, "window", {
       value: {
         innerWidth: 1280,
@@ -463,10 +474,11 @@ describe("issue #1212 client runtime bug fixes", () => {
       expect(htmlFortified).not.toContain("\\u2192");
       expect(htmlFortified).toContain("→1");
     } finally {
-      Object.defineProperty(globalThis, "window", {
-        value: prevWindow,
-        configurable: true,
-      });
+      if (prevWindowDescriptor) {
+        Object.defineProperty(globalThis, "window", prevWindowDescriptor);
+      } else {
+        Reflect.deleteProperty(globalThis, "window");
+      }
     }
   });
 });
