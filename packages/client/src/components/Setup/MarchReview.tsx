@@ -5,8 +5,8 @@
  * backdrop, the run's facts, and the launch CTA. "Adjust the party" steps back.
  */
 
-import type { HeroId } from "@mage-knight/shared";
-import { HERO_NAMES } from "@mage-knight/shared";
+import type { ExpansionId, HeroId } from "@mage-knight/shared";
+import { EXPANSION_DISPLAY_NAMES, HERO_NAMES } from "@mage-knight/shared";
 import { assetUrl, getHeroTokenUrl } from "../../assets/assetPaths";
 import type { SetupScenarioOption } from "./SetupScreen";
 
@@ -20,6 +20,7 @@ const SETUP_SCENARIO_ART: Record<string, string> = {
 interface MarchReviewProps {
   readonly scenario: SetupScenarioOption;
   readonly seats: readonly (HeroId | null)[];
+  readonly enabledExpansions?: readonly ExpansionId[];
   readonly isLaunchable: boolean;
   readonly onBack: () => void;
   readonly onLaunch: () => void;
@@ -28,12 +29,17 @@ interface MarchReviewProps {
 export function MarchReview({
   scenario,
   seats,
+  enabledExpansions = [],
   isLaunchable,
   onBack,
   onLaunch,
 }: MarchReviewProps) {
   const party = seats.filter((s): s is HeroId => s !== null);
   const art = SETUP_SCENARIO_ART[scenario.category];
+  const expansionsLabel =
+    enabledExpansions.length === 0
+      ? "Base game"
+      : enabledExpansions.map((id) => EXPANSION_DISPLAY_NAMES[id]).join(", ");
 
   return (
     <div className="setup-beat setup-beat--enter setup-march">
@@ -67,6 +73,7 @@ export function MarchReview({
         <Plate k="Party" v={`${party.length} ${party.length === 1 ? "knight" : "knights"}`} />
         <Plate k="Length" v={scenario.rounds} />
         <Plate k="Objective" v={scenario.objective} />
+        <Plate k="Expansions" v={expansionsLabel} />
       </div>
 
       <div className="setup-march__foot">

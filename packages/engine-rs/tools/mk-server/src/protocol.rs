@@ -4,6 +4,7 @@ use mk_types::client_state::ClientGameState;
 use mk_types::enums::Hero;
 use mk_types::events::GameEvent;
 use mk_types::legal_action::LegalAction;
+use mk_types::scoring::ExpansionId;
 use serde::{Deserialize, Serialize};
 
 // =============================================================================
@@ -33,6 +34,7 @@ pub const ERR_GAME_FULL: &str = "game_full";
 pub const ERR_INVALID_SESSION: &str = "invalid_session";
 pub const ERR_SESSION_SUPERSEDED: &str = "session_superseded";
 pub const ERR_HERO_ALREADY_TAKEN: &str = "hero_already_taken";
+pub const ERR_HERO_NOT_AVAILABLE: &str = "hero_not_available";
 pub const ERR_NOT_IN_LOBBY: &str = "not_in_lobby";
 pub const ERR_NOT_IN_ROOM: &str = "not_in_room";
 pub const ERR_ACTION_NOT_LEGAL: &str = "action_not_legal";
@@ -157,6 +159,8 @@ pub enum ClientMessage {
         scenario_id: Option<String>,
         #[serde(default)]
         players: Option<Vec<NewGamePlayer>>,
+        #[serde(default, rename = "enabledExpansions")]
+        enabled_expansions: Option<Vec<ExpansionId>>,
     },
     Action {
         action: LegalAction,

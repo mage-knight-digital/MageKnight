@@ -6,14 +6,23 @@
  * for the setup screen without creating a core → client dependency.
  */
 
+import {
+  EXPANSION_KRANG,
+  EXPANSION_LOST_LEGION,
+  EXPANSION_SHADES_OF_TEZLA,
+  type ExpansionId,
+} from "./scenarios.js";
+
 // Base game heroes
 export const HERO_ARYTHEA = "arythea" as const;
 export const HERO_TOVAK = "tovak" as const;
 export const HERO_GOLDYX = "goldyx" as const;
 export const HERO_NOROWAS = "norowas" as const;
 
-// Lost Legion expansion heroes
+// Lost Legion expansion hero
 export const HERO_WOLFHAWK = "wolfhawk" as const;
+
+// Krang expansion hero
 export const HERO_KRANG = "krang" as const;
 
 // Shades of Tezla expansion hero
@@ -59,6 +68,38 @@ export const ALL_HEROES: readonly HeroId[] = [
   ...KRANG_HEROES,
   ...SHADES_OF_TEZLA_HEROES,
 ] as const;
+
+/** Expansion required for each hero, or null for base-game heroes. */
+export const HERO_EXPANSION: Record<HeroId, ExpansionId | null> = {
+  [HERO_ARYTHEA]: null,
+  [HERO_TOVAK]: null,
+  [HERO_GOLDYX]: null,
+  [HERO_NOROWAS]: null,
+  [HERO_WOLFHAWK]: EXPANSION_LOST_LEGION,
+  [HERO_KRANG]: EXPANSION_KRANG,
+  [HERO_BRAEVALAR]: EXPANSION_SHADES_OF_TEZLA,
+};
+
+/** Return the expansion required for a hero, or null for base-game heroes. */
+export function getHeroExpansion(heroId: HeroId): ExpansionId | null {
+  return HERO_EXPANSION[heroId];
+}
+
+/** Return whether a hero is available when the given expansions are enabled. */
+export function isHeroAvailable(
+  heroId: HeroId,
+  enabledExpansions: readonly ExpansionId[]
+): boolean {
+  const required = HERO_EXPANSION[heroId];
+  return required === null || enabledExpansions.includes(required);
+}
+
+/** Return all heroes available when the given expansions are enabled. */
+export function getAvailableHeroes(
+  enabledExpansions: readonly ExpansionId[]
+): readonly HeroId[] {
+  return ALL_HEROES.filter((heroId) => isHeroAvailable(heroId, enabledExpansions));
+}
 
 /** Display names for heroes (for UI) */
 export const HERO_NAMES: Record<HeroId, string> = {

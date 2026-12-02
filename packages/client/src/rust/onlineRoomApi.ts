@@ -32,6 +32,7 @@ export const ERR_GAME_FULL = "game_full" as const;
 export const ERR_INVALID_SESSION = "invalid_session" as const;
 export const ERR_SESSION_SUPERSEDED = "session_superseded" as const;
 export const ERR_HERO_ALREADY_TAKEN = "hero_already_taken" as const;
+export const ERR_HERO_NOT_AVAILABLE = "hero_not_available" as const;
 export const ERR_NOT_IN_LOBBY = "not_in_lobby" as const;
 export const ERR_SERVER_AT_CAPACITY = "server_at_capacity" as const;
 export const ERR_NETWORK = "network_error" as const;
@@ -77,6 +78,8 @@ export function formatOnlineError(code: string | undefined, fallbackMessage?: st
       return "This game room is already full.";
     case ERR_HERO_ALREADY_TAKEN:
       return "That hero was just claimed by another player. Choose another hero.";
+    case ERR_HERO_NOT_AVAILABLE:
+      return "That hero belongs to an expansion not enabled for this room.";
     case ERR_INVALID_SESSION:
       return "Your session expired or is invalid. Try rejoining the room.";
     case ERR_SESSION_SUPERSEDED:

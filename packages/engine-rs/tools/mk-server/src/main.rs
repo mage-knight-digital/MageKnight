@@ -27,14 +27,18 @@ use std::sync::Arc;
 use tokio::sync::{mpsc, Mutex};
 use tower_http::cors::CorsLayer;
 
+use mk_data::heroes::validate_hero_available;
 use mk_engine::action_pipeline::{apply_legal_action, initial_events, ApplyError};
-use mk_engine::setup::{create_multiplayer_game, create_solo_game_with_scenario, place_initial_tiles};
+use mk_engine::setup::{
+    place_initial_tiles, try_create_multiplayer_game, try_create_solo_game_with_scenario,
+};
 use mk_engine::undo::UndoStack;
-use mk_env::training_scenario::{create_training_game, TrainingScenario};
+use mk_env::training_scenario::{create_training_game_with_expansions, TrainingScenario};
 use mk_types::enums::{Hero, RoundPhase};
 use mk_types::events::GameEvent;
 use mk_types::ids::PlayerId;
 use mk_types::legal_action::LegalAction;
+use mk_types::scoring::ExpansionId;
 use mk_types::state::GameState;
 
 use lobby::{
@@ -108,9 +112,23 @@ enum SessionView {
     Hotseat,
 }
 
+fn merge_enabled_expansions(target: &mut Vec<ExpansionId>, extra: &[ExpansionId]) {
+    for &exp in extra {
+        if !target.contains(&exp) {
+            target.push(exp);
+        }
+    }
+}
+
 impl GameSession {
-    fn new_solo(seed: u32, hero: Hero, scenario: &TrainingScenario) -> Self {
-        let result = create_training_game(seed, hero, scenario);
+    fn new_solo(
+        seed: u32,
+        hero: Hero,
+        scenario: &TrainingScenario,
+        enabled_expansions: &[ExpansionId],
+    ) -> Self {
+        let result =
+            create_training_game_with_expansions(seed, hero, scenario, enabled_expansions);
         let events = initial_events(&result.state, seed, hero);
         Self {
             state: result.state,
@@ -123,8 +141,13 @@ impl GameSession {
     }
 
     /// Solo game for a named engine scenario (e.g. `solo_conquest`).
-    fn new_solo_scenario(seed: u32, hero: Hero, scenario_id: &str) -> Result<Self, String> {
-        let scenario_config = mk_data::scenarios::get_scenario(scenario_id)
+    fn new_solo_scenario(
+        seed: u32,
+        hero: Hero,
+        scenario_id: &str,
+        enabled_expansions: &[ExpansionId],
+    ) -> Result<Self, String> {
+        let mut scenario_config = mk_data::scenarios::get_scenario(scenario_id)
             .ok_or_else(|| format!("Unknown scenarioId '{scenario_id}'."))?;
         if scenario_config.min_players > 1 {
             return Err(format!(
@@ -133,7 +156,10 @@ impl GameSession {
             ));
         }
 
-        let mut state = create_solo_game_with_scenario(seed, hero, scenario_config, scenario_id);
+        merge_enabled_expansions(&mut scenario_config.enabled_expansions, enabled_expansions);
+        let mut state =
+            try_create_solo_game_with_scenario(seed, hero, scenario_config, scenario_id)
+                .map_err(|e| e.to_string())?;
         place_initial_tiles(&mut state);
         let events = initial_events(&state, seed, hero);
         Ok(Self {
@@ -150,6 +176,7 @@ impl GameSession {
         seed: u32,
         scenario_id: &str,
         players: &[NewGamePlayer],
+        enabled_expansions: &[ExpansionId],
     ) -> Result<Self, String> {
         let player_count = players.len();
         if !(MIN_ONLINE_PLAYERS..=MAX_ONLINE_PLAYERS).contains(&player_count) {
@@ -169,11 +196,13 @@ impl GameSession {
             }
         }
 
-        let scenario_config =
+        let mut scenario_config =
             validate_multiplayer_scenario(player_count, scenario_id).map_err(|e| e.message())?;
 
+        merge_enabled_expansions(&mut scenario_config.enabled_expansions, enabled_expansions);
         let heroes: Vec<Hero> = players.iter().map(|player| player.hero).collect();
-        let state = create_multiplayer_game(seed, &heroes, scenario_config, scenario_id);
+        let state = try_create_multiplayer_game(seed, &heroes, scenario_config, scenario_id)
+            .map_err(|e| e.to_string())?;
         let first_hero = heroes
             .first()
             .copied()
@@ -269,8 +298,10 @@ fn create_session_from_new_game(
     launch_mode: Option<LaunchMode>,
     scenario_id: Option<String>,
     players: Option<Vec<NewGamePlayer>>,
+    enabled_expansions: Option<Vec<ExpansionId>>,
 ) -> Result<GameSession, String> {
     let seed = resolve_seed(seed);
+    let enabled_expansions = enabled_expansions.unwrap_or_default();
     match launch_mode.unwrap_or(LaunchMode::Solo) {
         LaunchMode::Solo => {
             let hero = hero.ok_or_else(|| "Solo new_game requires hero.".to_string())?;
@@ -278,11 +309,25 @@ fn create_session_from_new_game(
             // engine scenario; otherwise the default full game.
             match (scenario.as_deref(), scenario_id.as_deref()) {
                 (Some(s), _) if !s.is_empty() => {
+                    validate_hero_available(hero, &enabled_expansions)
+                        .map_err(|e| e.to_string())?;
                     let training_scenario = parse_scenario_string(s)?;
-                    Ok(GameSession::new_solo(seed, hero, &training_scenario))
+                    Ok(GameSession::new_solo(
+                        seed,
+                        hero,
+                        &training_scenario,
+                        &enabled_expansions,
+                    ))
                 }
-                (_, Some(id)) if !id.is_empty() => GameSession::new_solo_scenario(seed, hero, id),
-                _ => Ok(GameSession::new_solo(seed, hero, &TrainingScenario::FullGame)),
+                (_, Some(id)) if !id.is_empty() => {
+                    GameSession::new_solo_scenario(seed, hero, id, &enabled_expansions)
+                }
+                _ => GameSession::new_solo_scenario(
+                    seed,
+                    hero,
+                    mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+                    &enabled_expansions,
+                ),
             }
         }
         LaunchMode::Hotseat => {
@@ -290,7 +335,7 @@ fn create_session_from_new_game(
                 scenario_id.ok_or_else(|| "Hotseat new_game requires scenarioId.".to_string())?;
             let players =
                 players.ok_or_else(|| "Hotseat new_game requires players.".to_string())?;
-            GameSession::new_hotseat(seed, &scenario_id, &players)
+            GameSession::new_hotseat(seed, &scenario_id, &players, &enabled_expansions)
         }
         LaunchMode::Online => {
             Err("Online launch mode uses POST /games or create_room / join_game.".into())
@@ -571,6 +616,7 @@ async fn handle_socket(mut socket: WebSocket, registry: SharedRegistry, query: W
                         launch_mode,
                         scenario_id,
                         players,
+                        enabled_expansions,
                     } => {
                         match create_session_from_new_game(
                             hero,
@@ -579,6 +625,7 @@ async fn handle_socket(mut socket: WebSocket, registry: SharedRegistry, query: W
                             launch_mode,
                             scenario_id,
                             players,
+                            enabled_expansions,
                         ) {
                             Ok(mut s) => {
                                 detach_room(&registry, &mut room_binding, &mut room_rx).await;
@@ -922,6 +969,7 @@ mod tests {
             Some(LaunchMode::Solo),
             Some(mk_data::scenarios::SCENARIO_SOLO_CONQUEST.to_string()),
             None,
+            None,
         )
         .unwrap();
 
@@ -945,6 +993,7 @@ mod tests {
             None,
             None,
             None,
+            None,
         )
         .unwrap();
 
@@ -963,6 +1012,7 @@ mod tests {
             Some(LaunchMode::Solo),
             Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
             None,
+            None,
         );
 
         assert!(result.unwrap_err().contains("requires 2-2 players"));
@@ -976,6 +1026,7 @@ mod tests {
             None,
             Some(LaunchMode::Solo),
             Some("unknown".to_string()),
+            None,
             None,
         );
 
@@ -1000,6 +1051,7 @@ mod tests {
                     hero: Hero::Tovak,
                 },
             ]),
+            None,
         );
 
         assert!(result.unwrap_err().contains("Unknown scenarioId"));
@@ -1023,6 +1075,7 @@ mod tests {
                     hero: Hero::Tovak,
                 },
             ]),
+            None,
         );
 
         assert!(result.unwrap_err().contains("requires 3-3 players"));
@@ -1046,6 +1099,7 @@ mod tests {
                     hero: Hero::Tovak,
                 },
             ]),
+            None,
         )
         .unwrap();
 
@@ -1072,6 +1126,7 @@ mod tests {
                     hero: Hero::Tovak,
                 },
             ]),
+            None,
         )
         .unwrap();
 
@@ -1098,6 +1153,7 @@ mod tests {
                     hero: Hero::Tovak,
                 },
             ]),
+            None,
         )
         .unwrap();
 
@@ -1131,6 +1187,174 @@ mod tests {
             .unwrap();
 
         assert_eq!(session.view_player_idx(), 0);
+    }
+
+    #[test]
+    fn new_game_deserializes_enabled_expansions() {
+        let msg: ClientMessage = serde_json::from_str(
+            r#"{"type":"new_game","hero":"wolfhawk","enabledExpansions":["lost_legion"]}"#,
+        )
+        .unwrap();
+
+        match msg {
+            ClientMessage::NewGame {
+                hero,
+                enabled_expansions,
+                ..
+            } => {
+                assert_eq!(hero, Some(Hero::Wolfhawk));
+                assert_eq!(enabled_expansions, Some(vec![ExpansionId::LostLegion]));
+            }
+            _ => panic!("expected new_game"),
+        }
+    }
+
+    #[test]
+    fn solo_new_game_validates_hero_expansion_and_wires_deck() {
+        const MANA_DRAW: &str = "mana_draw";
+        const MANA_PULL: &str = "arythea_mana_pull";
+
+        let err = create_session_from_new_game(
+            Some(Hero::Wolfhawk),
+            Some(42),
+            None,
+            Some(LaunchMode::Solo),
+            None,
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("LostLegion"));
+
+        let ok = create_session_from_new_game(
+            Some(Hero::Wolfhawk),
+            Some(42),
+            None,
+            Some(LaunchMode::Solo),
+            None,
+            None,
+            Some(vec![ExpansionId::LostLegion]),
+        )
+        .unwrap();
+        assert_eq!(ok.state.players[0].hero, Hero::Wolfhawk);
+
+        let base_arythea = create_session_from_new_game(
+            Some(Hero::Arythea),
+            Some(42),
+            None,
+            Some(LaunchMode::Solo),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(base_arythea.state.players[0]
+            .hand
+            .iter()
+            .chain(base_arythea.state.players[0].deck.iter())
+            .any(|c| c.as_str() == MANA_DRAW));
+        assert!(!base_arythea.state.players[0]
+            .hand
+            .iter()
+            .chain(base_arythea.state.players[0].deck.iter())
+            .any(|c| c.as_str() == MANA_PULL));
+
+        let ll_arythea = create_session_from_new_game(
+            Some(Hero::Arythea),
+            Some(42),
+            None,
+            Some(LaunchMode::Solo),
+            None,
+            None,
+            Some(vec![ExpansionId::LostLegion]),
+        )
+        .unwrap();
+        assert!(ll_arythea.state.players[0]
+            .hand
+            .iter()
+            .chain(ll_arythea.state.players[0].deck.iter())
+            .any(|c| c.as_str() == MANA_PULL));
+        assert!(!ll_arythea.state.players[0]
+            .hand
+            .iter()
+            .chain(ll_arythea.state.players[0].deck.iter())
+            .any(|c| c.as_str() == MANA_DRAW));
+    }
+
+    #[test]
+    fn hotseat_new_game_validates_hero_expansion() {
+        let err = create_session_from_new_game(
+            None,
+            Some(42),
+            None,
+            Some(LaunchMode::Hotseat),
+            Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            Some(vec![
+                NewGamePlayer {
+                    player_id: DEFAULT_PLAYER_ID.to_string(),
+                    hero: Hero::Arythea,
+                },
+                NewGamePlayer {
+                    player_id: TEST_PLAYER_1.to_string(),
+                    hero: Hero::Krang,
+                },
+            ]),
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("Krang"));
+
+        let ok = create_session_from_new_game(
+            None,
+            Some(42),
+            None,
+            Some(LaunchMode::Hotseat),
+            Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+            Some(vec![
+                NewGamePlayer {
+                    player_id: DEFAULT_PLAYER_ID.to_string(),
+                    hero: Hero::Arythea,
+                },
+                NewGamePlayer {
+                    player_id: TEST_PLAYER_1.to_string(),
+                    hero: Hero::Krang,
+                },
+            ]),
+            Some(vec![ExpansionId::Krang]),
+        )
+        .unwrap();
+        assert_eq!(ok.state.players[1].hero, Hero::Krang);
+    }
+
+    #[test]
+    fn solo_drill_propagates_enabled_expansions() {
+        let err = create_session_from_new_game(
+            Some(Hero::Wolfhawk),
+            Some(42),
+            Some("exploration".to_string()),
+            Some(LaunchMode::Solo),
+            None,
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("LostLegion"));
+
+        let ok = create_session_from_new_game(
+            Some(Hero::Wolfhawk),
+            Some(42),
+            Some("exploration".to_string()),
+            Some(LaunchMode::Solo),
+            None,
+            None,
+            Some(vec![ExpansionId::LostLegion]),
+        )
+        .unwrap();
+        assert_eq!(ok.state.players[0].hero, Hero::Wolfhawk);
+        assert_eq!(
+            ok.state.scenario_config.enabled_expansions,
+            vec![ExpansionId::LostLegion]
+        );
     }
 
     #[test]

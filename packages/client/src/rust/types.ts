@@ -207,7 +207,16 @@ export interface HttpErrorResponse {
 
 /** Messages the client sends to the server. */
 export type ClientMessage =
-  | { type: "new_game"; hero?: string; seed?: number; scenario?: string; launchMode?: string; scenarioId?: string; players?: readonly NewGamePlayer[] }
+  | {
+      type: "new_game";
+      hero?: string;
+      seed?: number;
+      scenario?: string;
+      launchMode?: string;
+      scenarioId?: string;
+      players?: readonly NewGamePlayer[];
+      enabledExpansions?: readonly string[];
+    }
   | { type: "create_room"; playerCount: number; scenarioId?: string; seed?: number; heroId?: string }
   | { type: "join_game"; gameId: string; sessionToken?: string }
   | { type: "select_hero"; heroId: string }

@@ -267,6 +267,10 @@
 }
 .setup-count__button.is-on .setup-count__u { color: oklch(0.22 0.04 52); }
 
+.setup-expansions { flex-wrap: wrap; }
+.setup-expansions__button { min-width: auto; height: auto; padding: 0.5rem 0.85rem; }
+.setup-expansions__name { font-family: var(--s-font-display); font-weight: 600; font-size: 0.88rem; line-height: 1.2; }
+
 /* ============================================================
    BEAT II — TAKE YOUR SEATS
    ============================================================ */

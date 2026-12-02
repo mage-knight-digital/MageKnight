@@ -7,6 +7,8 @@
  * are one logical moment that flows into taking seats.
  */
 
+import type { ExpansionId } from "@mage-knight/shared";
+import { ALL_EXPANSIONS, EXPANSION_DISPLAY_NAMES } from "@mage-knight/shared";
 import { assetUrl } from "../../assets/assetPaths";
 import type { SetupScenarioKey, SetupScenarioOption } from "./SetupScreen";
 
@@ -26,6 +28,8 @@ interface AdventureStepProps {
   readonly maxPlayers: number;
   readonly isLaunchable: boolean;
   readonly nextLabel?: string;
+  readonly enabledExpansions?: readonly ExpansionId[];
+  readonly onToggleExpansion?: (expansionId: ExpansionId) => void;
   readonly onSelectScenario: (key: SetupScenarioKey) => void;
   readonly onPlayerCountChange: (count: number) => void;
   readonly onNext: () => void;
@@ -55,6 +59,8 @@ export function AdventureStep({
   maxPlayers,
   isLaunchable,
   nextLabel = "Take your seats →",
+  enabledExpansions,
+  onToggleExpansion,
   onSelectScenario,
   onPlayerCountChange,
   onNext,
@@ -164,6 +170,37 @@ export function AdventureStep({
               })}
             </div>
           </div>
+
+          {enabledExpansions && onToggleExpansion && (
+            <div className="setup-feature__seats">
+              <div className="setup-feature__seats-head">
+                <span className="setup-feature__seats-label">Expansions</span>
+                <span className="setup-feature__seats-hint">
+                  {enabledExpansions.length === 0
+                    ? "Base game only."
+                    : `${enabledExpansions.length} enabled.`}
+                </span>
+              </div>
+              <div className="setup-count setup-expansions" role="group" aria-label="Expansions">
+                {ALL_EXPANSIONS.map((expansionId) => {
+                  const enabled = enabledExpansions.includes(expansionId);
+                  return (
+                    <button
+                      key={expansionId}
+                      type="button"
+                      className={`setup-count__button setup-expansions__button ${enabled ? "is-on" : ""}`}
+                      onClick={() => onToggleExpansion(expansionId)}
+                      aria-pressed={enabled}
+                    >
+                      <span className="setup-expansions__name">
+                        {EXPANSION_DISPLAY_NAMES[expansionId]}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <div className="setup-feature__foot">
             <button

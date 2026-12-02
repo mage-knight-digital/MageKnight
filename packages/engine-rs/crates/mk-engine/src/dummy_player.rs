@@ -10,10 +10,13 @@
 //! - `packages/core/src/engine/commands/endRound/dummyOfferGains.ts`
 
 use mk_data::cards::{get_card_color, get_spell_color};
-use mk_data::heroes::{build_starting_deck, hero_starting_crystals};
+use mk_data::heroes::{
+    available_heroes, build_starting_deck_for_expansions, hero_starting_crystals, ALL_EXPANSIONS,
+};
 use mk_types::enums::{BasicManaColor, Hero};
 use mk_types::ids::CardId;
 use mk_types::rng::RngState;
+use mk_types::scoring::ExpansionId;
 use mk_types::state::{DummyPlayer, PrecomputedDummyTurn};
 
 /// The dummy player's ID in turn_order.
@@ -27,28 +30,37 @@ pub fn is_dummy_player(id: &str) -> bool {
     id == DUMMY_PLAYER_ID
 }
 
-/// Select a random hero not already in use.
-pub fn select_dummy_hero(used_heroes: &[Hero], rng: &mut RngState) -> Hero {
-    let all = [
-        Hero::Arythea,
-        Hero::Tovak,
-        Hero::Goldyx,
-        Hero::Norowas,
-        Hero::Wolfhawk,
-        Hero::Krang,
-        Hero::Braevalar,
-    ];
-    let available: Vec<Hero> = all.iter().copied().filter(|h| !used_heroes.contains(h)).collect();
-    let idx = rng.random_index(available.len()).expect("No available heroes for dummy player");
+/// Select a random hero not already in use from the heroes unlocked by `enabled_expansions`.
+pub fn select_dummy_hero_for_expansions(
+    used_heroes: &[Hero],
+    enabled_expansions: &[ExpansionId],
+    rng: &mut RngState,
+) -> Hero {
+    let available: Vec<Hero> = available_heroes(enabled_expansions)
+        .into_iter()
+        .filter(|h| !used_heroes.contains(h))
+        .collect();
+    let idx = rng
+        .random_index(available.len())
+        .expect("No available heroes for dummy player");
     available[idx]
 }
 
-/// Create a fresh dummy player from a hero.
+/// Select a random hero not already in use (across all expansions).
+pub fn select_dummy_hero(used_heroes: &[Hero], rng: &mut RngState) -> Hero {
+    select_dummy_hero_for_expansions(used_heroes, &ALL_EXPANSIONS, rng)
+}
+
+/// Create a fresh dummy player from a hero and enabled expansions.
 ///
 /// Builds the starting deck, shuffles it, sets initial crystals from hero data,
 /// and pre-computes turns for the first round.
-pub fn create_dummy_player(hero: Hero, rng: &mut RngState) -> DummyPlayer {
-    let mut deck = build_starting_deck(hero);
+pub fn create_dummy_player_for_expansions(
+    hero: Hero,
+    enabled_expansions: &[ExpansionId],
+    rng: &mut RngState,
+) -> DummyPlayer {
+    let mut deck = build_starting_deck_for_expansions(hero, enabled_expansions);
     rng.shuffle(&mut deck);
 
     let crystals = hero_starting_crystals(hero);
@@ -64,6 +76,11 @@ pub fn create_dummy_player(hero: Hero, rng: &mut RngState) -> DummyPlayer {
 
     dummy.precomputed_turns = precompute_dummy_turns(&dummy);
     dummy
+}
+
+/// Create a fresh dummy player from a hero (base-game deck).
+pub fn create_dummy_player(hero: Hero, rng: &mut RngState) -> DummyPlayer {
+    create_dummy_player_for_expansions(hero, &[], rng)
 }
 
 /// Simulate all dummy turns for a round (deterministic once deck is shuffled).
@@ -438,6 +455,59 @@ mod tests {
         ];
         let hero = select_dummy_hero(&used, &mut rng);
         assert_eq!(hero, Hero::Braevalar, "Only Braevalar should be available");
+    }
+
+    #[test]
+    fn select_hero_for_expansions_excludes_disabled_expansion_heroes() {
+        for seed in 0..100 {
+            let mut rng = RngState::new(seed);
+            let hero = select_dummy_hero_for_expansions(&[Hero::Arythea], &[], &mut rng);
+            assert!(
+                matches!(hero, Hero::Tovak | Hero::Goldyx | Hero::Norowas),
+                "Base game dummy should only pick base heroes, got {hero:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn select_hero_for_expansions_can_pick_wolfhawk_with_lost_legion() {
+        let mut picked_wolfhawk = false;
+        for seed in 0..100 {
+            let mut rng = RngState::new(seed);
+            let hero = select_dummy_hero_for_expansions(
+                &[Hero::Arythea],
+                &[ExpansionId::LostLegion],
+                &mut rng,
+            );
+            assert!(
+                !matches!(hero, Hero::Krang | Hero::Braevalar),
+                "Only Lost Legion should be unlocked, got {hero:?}"
+            );
+            if hero == Hero::Wolfhawk {
+                picked_wolfhawk = true;
+            }
+        }
+        assert!(picked_wolfhawk, "Wolfhawk should be selectable when Lost Legion is enabled");
+    }
+
+    #[test]
+    fn create_dummy_player_for_expansions_respects_lost_legion() {
+        const MANA_DRAW: &str = "mana_draw";
+        const MANA_PULL: &str = "arythea_mana_pull";
+
+        let mut rng = RngState::new(42);
+        let base_dummy = create_dummy_player_for_expansions(Hero::Arythea, &[], &mut rng);
+        assert!(base_dummy.deck.iter().any(|c| c.as_str() == MANA_DRAW));
+        assert!(!base_dummy.deck.iter().any(|c| c.as_str() == MANA_PULL));
+
+        let mut rng = RngState::new(42);
+        let ll_dummy = create_dummy_player_for_expansions(
+            Hero::Arythea,
+            &[ExpansionId::LostLegion],
+            &mut rng,
+        );
+        assert!(ll_dummy.deck.iter().any(|c| c.as_str() == MANA_PULL));
+        assert!(!ll_dummy.deck.iter().any(|c| c.as_str() == MANA_DRAW));
     }
 
     // =========================================================================

@@ -4,6 +4,7 @@ import {
   ERR_GAME_ALREADY_STARTED,
   ERR_GAME_FULL,
   ERR_GAME_NOT_FOUND,
+  ERR_HERO_NOT_AVAILABLE,
   LOBBY_STATUS_LOBBY,
   OnlineRoomApiError,
   buildGamePath,
@@ -12,6 +13,7 @@ import {
   createOnlineRoom,
   extractGameIdFromPath,
   fetchOnlineRoomLobby,
+  formatOnlineError,
   joinOnlineRoom,
   loadOnlineSession,
   parseGameCodeInput,
@@ -186,6 +188,7 @@ describe("online room HTTP API", () => {
       { status: 404, error: ERR_GAME_NOT_FOUND, message: "Game not found" },
       { status: 409, error: ERR_GAME_FULL, message: "Room full" },
       { status: 409, error: ERR_GAME_ALREADY_STARTED, message: "Started" },
+      { status: 400, error: ERR_HERO_NOT_AVAILABLE, message: "Hero requires expansion" },
     ];
 
     for (const entry of errorCodes) {
@@ -203,6 +206,7 @@ describe("online room HTTP API", () => {
 
       expect(caught).toBeInstanceOf(OnlineRoomApiError);
       expect((caught as OnlineRoomApiError).code).toBe(entry.error);
+      expect((caught as OnlineRoomApiError).message).toBe(formatOnlineError(entry.error));
     }
   });
 });

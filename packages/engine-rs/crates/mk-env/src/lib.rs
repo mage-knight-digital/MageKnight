@@ -2116,7 +2116,7 @@ mod tests {
             {"SelectTactic":{"tactic_id":"great_start"}},
             {"PlayCardPowered":{"card_id":"march","hand_index":5,"mana_color":"green"}},
             {"Move":{"cost":3,"target":{"q":1,"r":-1}}},
-            {"PlayCardSideways":{"card_id":"arythea_mana_pull","hand_index":4,"sideways_as":"move"}},
+            {"PlayCardSideways":{"card_id":"mana_draw","hand_index":4,"sideways_as":"move"}},
             {"Move":{"cost":2,"target":{"q":1,"r":-2}}},
             {"PlayCardSideways":{"card_id":"tranquility","hand_index":3,"sideways_as":"move"}},
             {"PlayCardBasic":{"card_id":"stamina","hand_index":0}},

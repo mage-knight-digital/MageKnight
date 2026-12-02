@@ -13,9 +13,9 @@
  */
 
 import { useCallback, useMemo, useState } from "react";
-import type { GameConfig, HeroId } from "@mage-knight/shared";
+import type { ExpansionId, GameConfig, HeroId } from "@mage-knight/shared";
 import {
-  ALL_HEROES,
+  ALL_EXPANSIONS,
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
   GAME_SEAT_CONTROLLER_LOCAL,
@@ -28,6 +28,8 @@ import {
   SCENARIO_FULL_CONQUEST_3P,
   SCENARIO_FULL_CONQUEST_4P,
   SCENARIO_SOLO_CONQUEST,
+  getAvailableHeroes,
+  isHeroAvailable,
 } from "@mage-knight/shared";
 import {
   SETUP_STEP_ADVENTURE,
@@ -263,10 +265,14 @@ function getLaunchConfig(
 export function createGameConfigForSetup(
   playerCount: number,
   selectedHeroes: readonly (HeroId | null)[],
-  launchConfig: SetupScenarioLaunchConfig
+  launchConfig: SetupScenarioLaunchConfig,
+  enabledExpansions: readonly ExpansionId[] = []
 ): GameConfig | null {
   const heroIds = selectedHeroes.slice(0, playerCount);
-  if (heroIds.length !== playerCount || heroIds.some((hero) => hero == null)) {
+  if (
+    heroIds.length !== playerCount ||
+    heroIds.some((hero) => hero == null || !isHeroAvailable(hero, enabledExpansions))
+  ) {
     return null;
   }
 
@@ -280,16 +286,15 @@ export function createGameConfigForSetup(
     controller: GAME_SEAT_CONTROLLER_LOCAL,
   }));
 
-  const config: GameConfig = {
+  return {
     launchMode: playerCount > 1 ? GAME_LAUNCH_MODE_HOTSEAT : GAME_LAUNCH_MODE_SOLO,
     playerIds,
     heroIds: heroIds as HeroId[],
     seats,
     scenarioId: launchConfig.scenarioId,
+    ...(launchConfig.serverScenario ? { serverScenario: launchConfig.serverScenario } : {}),
+    ...(enabledExpansions.length > 0 ? { enabledExpansions } : {}),
   };
-
-  if (!launchConfig.serverScenario) return config;
-  return { ...config, serverScenario: launchConfig.serverScenario };
 }
 
 export interface CreateOnlineRoomParams {
@@ -367,8 +372,18 @@ export function SetupScreen({
   const [selectedHeroes, setSelectedHeroes] = useState<(HeroId | null)[]>(() =>
     Array.from({ length: initialSeatCount }, () => null)
   );
+  const [enabledExpansions, setEnabledExpansions] = useState<ExpansionId[]>([]);
   /** Which seat the roster is currently filling (-1 = none / all full). */
   const [activeSeatIndex, setActiveSeatIndex] = useState(0);
+
+  const effectiveExpansions = useMemo(
+    () => (isOnlineCreate ? [] : enabledExpansions),
+    [isOnlineCreate, enabledExpansions]
+  );
+  const availableHeroes = useMemo(
+    () => getAvailableHeroes(effectiveExpansions),
+    [effectiveExpansions]
+  );
 
   const scenario = getSetupScenario(selectedScenarioKey);
   const requiredSeatCount = isOnlineCreate ? 1 : playerCount;
@@ -471,17 +486,52 @@ export function SetupScreen({
   const goToStep = useCallback(
     (index: number) => {
       if (index <= maxStep && (!isOnlineCreate || index < CREATE_ONLINE_STEPS.length)) {
+        if (STEP_ORDER[index] === SETUP_STEP_PARTY && activeSeatIndex < 0) {
+          const firstFree = selectedHeroes.findIndex((s) => s === null);
+          if (firstFree >= 0) setActiveSeatIndex(firstFree);
+        }
         setStep(STEP_ORDER[index]!);
       }
     },
-    [isOnlineCreate, maxStep]
+    [activeSeatIndex, isOnlineCreate, maxStep, selectedHeroes]
+  );
+
+  const toggleExpansion = useCallback(
+    (expansionId: ExpansionId) => {
+      const nextSet = new Set(enabledExpansions);
+      if (nextSet.has(expansionId)) {
+        nextSet.delete(expansionId);
+      } else {
+        nextSet.add(expansionId);
+      }
+      const nextExpansions = ALL_EXPANSIONS.filter((exp) => nextSet.has(exp));
+      const nextAvailable = getAvailableHeroes(nextExpansions);
+      const hasDisallowed = selectedHeroes.some(
+        (hero) => hero !== null && !nextAvailable.includes(hero)
+      );
+      setEnabledExpansions(nextExpansions);
+      if (hasDisallowed) {
+        const nextSeats = selectedHeroes.map((hero) =>
+          hero && !nextAvailable.includes(hero) ? null : hero
+        );
+        setSelectedHeroes(nextSeats);
+        setActiveSeatIndex(nextSeats.findIndex((s) => s === null));
+        setMaxStep((m) => Math.min(m, 1));
+      }
+    },
+    [enabledExpansions, selectedHeroes]
   );
 
   const handleLaunch = useCallback(() => {
     if (!allSelected || !launchConfig || !onComplete) return;
-    const config = createGameConfigForSetup(playerCount, selectedHeroes, launchConfig);
+    const config = createGameConfigForSetup(
+      playerCount,
+      selectedHeroes,
+      launchConfig,
+      enabledExpansions
+    );
     if (config) onComplete(config);
-  }, [allSelected, launchConfig, playerCount, selectedHeroes, onComplete]);
+  }, [allSelected, enabledExpansions, launchConfig, playerCount, selectedHeroes, onComplete]);
 
   return (
     <div className="setup-screen">
@@ -509,6 +559,8 @@ export function SetupScreen({
           maxPlayers={SETUP_MAX_PLAYERS}
           isLaunchable={isLaunchable}
           nextLabel={isOnlineCreate ? "Choose your hero →" : undefined}
+          enabledExpansions={!isOnlineCreate ? enabledExpansions : undefined}
+          onToggleExpansion={!isOnlineCreate ? toggleExpansion : undefined}
           onSelectScenario={handleScenarioChange}
           onPlayerCountChange={handlePlayerCountChange}
           onNext={enterParty}
@@ -517,7 +569,7 @@ export function SetupScreen({
 
       {step === SETUP_STEP_PARTY && (
         <MusterStep
-          availableHeroes={ALL_HEROES}
+          availableHeroes={availableHeroes}
           seats={selectedHeroes}
           playerCount={requiredSeatCount}
           activeSeatIndex={activeSeatIndex}
@@ -536,6 +588,7 @@ export function SetupScreen({
         <MarchReview
           scenario={scenario}
           seats={selectedHeroes}
+          enabledExpansions={enabledExpansions}
           isLaunchable={isLaunchable}
           onBack={() => setStep(SETUP_STEP_PARTY)}
           onLaunch={handleLaunch}

@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { HeroId } from "@mage-knight/shared";
-import { ALL_HEROES } from "@mage-knight/shared";
+import { getAvailableHeroes } from "@mage-knight/shared";
 import { assetUrl, getHeroTokenUrl } from "../../assets/assetPaths";
 import type { LobbyState, OnlineSessionParams } from "../../rust";
 import {
@@ -234,11 +234,13 @@ export function JoinGame({
     return lobby.slots.findIndex((slot) => slot.playerId === null);
   }, [lobby]);
 
+  const availableHeroes = useMemo(() => getAvailableHeroes([]), []);
+
   const defaultSpotlightId = useMemo<HeroId>(() => {
     if (selectedHero && !takenHeroMap.has(selectedHero)) return selectedHero;
-    const free = ALL_HEROES.find((heroId) => !takenHeroMap.has(heroId));
-    return free ?? ALL_HEROES[0]!;
-  }, [selectedHero, takenHeroMap]);
+    const free = availableHeroes.find((heroId) => !takenHeroMap.has(heroId));
+    return free ?? availableHeroes[0]!;
+  }, [availableHeroes, selectedHero, takenHeroMap]);
 
   const spotlightId = previewHeroId ?? defaultSpotlightId;
   const spotlight = metaFor(spotlightId);
@@ -569,7 +571,7 @@ export function JoinGame({
         </div>
 
         <div className="setup-strip" role="listbox" aria-label="Available heroes">
-          {ALL_HEROES.map((heroId) => {
+          {availableHeroes.map((heroId) => {
             const meta = metaFor(heroId);
             const takenSlot = takenHeroMap.get(heroId);
             const taken = takenSlot !== undefined;

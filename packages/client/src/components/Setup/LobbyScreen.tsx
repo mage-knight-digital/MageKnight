@@ -8,7 +8,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { HeroId } from "@mage-knight/shared";
-import { ALL_HEROES } from "@mage-knight/shared";
+import { getAvailableHeroes } from "@mage-knight/shared";
 import { assetUrl, getHeroTokenUrl } from "../../assets/assetPaths";
 import type { ConnectionStatus, LobbySlot, LobbyState } from "../../rust";
 import { buildShareableGameUrl } from "../../rust";
@@ -266,7 +266,7 @@ export function LobbyScreen({
           </div>
 
           <div className="setup-strip" role="listbox" aria-label="Available heroes">
-            {ALL_HEROES.map((heroId) => {
+            {getAvailableHeroes([]).map((heroId) => {
               const meta = metaFor(heroId);
               const takenSlotIdx = lobby.slots.findIndex((slot) => slot.heroId === heroId);
               const takenByOther = takenSlotIdx >= 0 && takenSlotIdx !== mySlotIndex;

@@ -7,12 +7,15 @@
 use mk_engine::action_pipeline::push_passive_skill_modifiers;
 use mk_engine::combat::{execute_enter_combat, EnterCombatOptions};
 use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
-use mk_engine::setup::{create_solo_game, generate_tile_slots, place_initial_tiles};
+use mk_engine::setup::{
+    create_solo_game_with_scenario, generate_tile_slots, place_initial_tiles,
+};
 use mk_engine::undo::UndoStack;
 use mk_types::enums::{Hero, RoundPhase, ScenarioEndTrigger, UnitState};
 use mk_types::ids::{EnemyTokenId, SkillId, UnitId, UnitInstanceId};
 use mk_types::legal_action::LegalActionSet;
 use mk_types::pending::MAX_UNITS;
+use mk_types::scoring::ExpansionId;
 use mk_types::state::{Crystals, GameState, PlayerUnit, TileDeck};
 use serde::{Deserialize, Serialize};
 
@@ -102,14 +105,24 @@ pub struct ScenarioSetupResult {
 // Game creation
 // =============================================================================
 
-/// Create a game state configured for the given training scenario.
+/// Create a game state configured for the given training scenario (base game).
 pub fn create_training_game(
     seed: u32,
     hero: Hero,
     scenario: &TrainingScenario,
 ) -> ScenarioSetupResult {
+    create_training_game_with_expansions(seed, hero, scenario, &[])
+}
+
+/// Create a game state configured for the given training scenario and enabled expansions.
+pub fn create_training_game_with_expansions(
+    seed: u32,
+    hero: Hero,
+    scenario: &TrainingScenario,
+    enabled_expansions: &[ExpansionId],
+) -> ScenarioSetupResult {
     match scenario {
-        TrainingScenario::FullGame => setup_full_game(seed, hero),
+        TrainingScenario::FullGame => setup_full_game(seed, hero, enabled_expansions),
         TrainingScenario::CombatDrill {
             enemy_tokens,
             is_fortified,
@@ -128,7 +141,7 @@ pub fn create_training_game(
                 skills: skills.as_deref(),
                 crystals: crystals.as_ref(),
             };
-            setup_combat_drill(seed, hero, &config)
+            setup_combat_drill(seed, hero, &config, enabled_expansions)
         }
         TrainingScenario::ExplorationDrill {
             countryside_count,
@@ -136,20 +149,40 @@ pub fn create_training_game(
             hand_override,
             extra_cards,
             starting_move_points,
-        } => setup_exploration_drill(
-            seed,
-            hero,
-            countryside_count.unwrap_or(4),
-            core_tile_count.unwrap_or(0),
-            hand_override.as_deref(),
-            extra_cards.as_deref(),
-            *starting_move_points,
-        ),
+        } => {
+            let config = ExplorationDrillConfig {
+                countryside_count: countryside_count.unwrap_or(4),
+                core_tile_count: core_tile_count.unwrap_or(0),
+                hand_override: hand_override.as_deref(),
+                extra_cards: extra_cards.as_deref(),
+                starting_move_points: *starting_move_points,
+            };
+            setup_exploration_drill(seed, hero, &config, enabled_expansions)
+        }
     }
 }
 
-fn setup_full_game(seed: u32, hero: Hero) -> ScenarioSetupResult {
-    let mut state = create_solo_game(seed, hero);
+fn create_solo_game_for_expansions(
+    seed: u32,
+    hero: Hero,
+    enabled_expansions: &[ExpansionId],
+) -> GameState {
+    let mut config = mk_data::scenarios::first_reconnaissance();
+    config.enabled_expansions = enabled_expansions.to_vec();
+    create_solo_game_with_scenario(
+        seed,
+        hero,
+        config,
+        mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+    )
+}
+
+fn setup_full_game(
+    seed: u32,
+    hero: Hero,
+    enabled_expansions: &[ExpansionId],
+) -> ScenarioSetupResult {
+    let mut state = create_solo_game_for_expansions(seed, hero, enabled_expansions);
     place_initial_tiles(&mut state);
     let undo_stack = UndoStack::new();
     let action_set = filter_undo(enumerate_legal_actions_with_undo(&state, 0, &undo_stack));
@@ -170,8 +203,13 @@ struct CombatDrillConfig<'a> {
     crystals: Option<&'a Crystals>,
 }
 
-fn setup_combat_drill(seed: u32, hero: Hero, config: &CombatDrillConfig<'_>) -> ScenarioSetupResult {
-    let mut state = create_solo_game(seed, hero);
+fn setup_combat_drill(
+    seed: u32,
+    hero: Hero,
+    config: &CombatDrillConfig<'_>,
+    enabled_expansions: &[ExpansionId],
+) -> ScenarioSetupResult {
+    let mut state = create_solo_game_for_expansions(seed, hero, enabled_expansions);
     // Don't place initial tiles — no exploration in combat drills.
 
     // Extra cards: return hand to deck, add extras, reshuffle, redraw 5.
@@ -297,27 +335,33 @@ fn setup_combat_drill(seed: u32, hero: Hero, config: &CombatDrillConfig<'_>) -> 
 // Exploration drill
 // =============================================================================
 
+struct ExplorationDrillConfig<'a> {
+    countryside_count: u32,
+    core_tile_count: u32,
+    hand_override: Option<&'a [String]>,
+    extra_cards: Option<&'a [String]>,
+    starting_move_points: Option<u32>,
+}
+
 fn setup_exploration_drill(
     seed: u32,
     hero: Hero,
-    countryside_count: u32,
-    core_tile_count: u32,
-    hand_override: Option<&[String]>,
-    extra_cards: Option<&[String]>,
-    starting_move_points: Option<u32>,
+    config: &ExplorationDrillConfig<'_>,
+    enabled_expansions: &[ExpansionId],
 ) -> ScenarioSetupResult {
-    let mut state = create_solo_game(seed, hero);
+    let mut state = create_solo_game_for_expansions(seed, hero, enabled_expansions);
 
     // Override scenario config for a smaller exploration-only map.
-    state.scenario_config.countryside_tile_count = countryside_count;
-    state.scenario_config.core_tile_count = core_tile_count;
+    state.scenario_config.countryside_tile_count = config.countryside_count;
+    state.scenario_config.core_tile_count = config.core_tile_count;
     state.scenario_config.city_tile_count = 1;
     state.scenario_config.end_trigger = ScenarioEndTrigger::CityRevealed;
 
     // Rebuild tile deck + slots for the reduced map.
     state.map.tile_deck =
         mk_data::tiles::create_tile_deck(&state.scenario_config, &mut state.rng);
-    let total_tiles = 1 + countryside_count + core_tile_count + 1; // starting + countryside + core + city
+    let total_tiles =
+        1 + config.countryside_count + config.core_tile_count + 1; // starting + countryside + core + city
     state.map.tile_slots =
         generate_tile_slots(state.scenario_config.map_shape, total_tiles);
 
@@ -327,7 +371,7 @@ fn setup_exploration_drill(
         Some(mk_types::ids::TacticId::from(mk_data::tactics::DAY_TACTIC_IDS[0]));
 
     // Grant starting move points if configured.
-    if let Some(mp) = starting_move_points {
+    if let Some(mp) = config.starting_move_points {
         state.players[0].move_points = mp;
     }
 
@@ -350,7 +394,7 @@ fn setup_exploration_drill(
     place_initial_tiles(&mut state);
 
     // Extra cards: return hand → add extras → reshuffle → redraw 5.
-    if let Some(card_names) = extra_cards {
+    if let Some(card_names) = config.extra_cards {
         let player = &mut state.players[0];
         player.deck.append(&mut player.hand);
         for name in card_names {
@@ -366,7 +410,7 @@ fn setup_exploration_drill(
     }
 
     // Hand override: pull specific cards from deck into hand.
-    if let Some(card_names) = hand_override {
+    if let Some(card_names) = config.hand_override {
         let player = &mut state.players[0];
         player.deck.append(&mut player.hand);
         for name in card_names {
