@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 
 use arrayvec::ArrayVec;
 use mk_data::heroes::{
-    build_starting_deck, LEVEL_1_ARMOR, LEVEL_1_COMMAND_TOKENS, LEVEL_1_HAND_LIMIT,
+    build_starting_deck_for_expansions, validate_hero_available, validate_heroes_available,
+    HeroSelectionError, LEVEL_1_ARMOR, LEVEL_1_COMMAND_TOKENS, LEVEL_1_HAND_LIMIT,
     STARTING_HAND_SIZE,
 };
 use mk_data::enemy_piles::create_enemy_token_piles;
@@ -17,6 +18,7 @@ use mk_types::enums::*;
 use mk_types::hex::{HexCoord, HexDirection, TILE_PLACEMENT_OFFSETS};
 use mk_types::ids::*;
 use mk_types::rng::RngState;
+use mk_types::scoring::ExpansionId;
 use mk_types::state::*;
 
 use crate::dummy_player;
@@ -129,10 +131,11 @@ fn create_player(
     position: HexCoord,
     starting_fame: u32,
     starting_reputation: i8,
+    enabled_expansions: &[ExpansionId],
     rng: &mut RngState,
 ) -> PlayerState {
     // Build and shuffle the 16-card starting deck
-    let mut deck = build_starting_deck(hero);
+    let mut deck = build_starting_deck_for_expansions(hero, enabled_expansions);
     rng.shuffle(&mut deck);
 
     // Draw starting hand (first 5 cards)
@@ -301,6 +304,23 @@ fn apply_scenario_skill_removals(player: &mut PlayerState, config: &ScenarioConf
     }
 }
 
+/// Create a solo game (1 player + Dummy player) for an arbitrary solo scenario,
+/// validating that the chosen hero is unlocked by `scenario_config.enabled_expansions`.
+pub fn try_create_solo_game_with_scenario(
+    seed: u32,
+    hero: Hero,
+    scenario_config: ScenarioConfig,
+    scenario_id: &str,
+) -> Result<GameState, HeroSelectionError> {
+    validate_hero_available(hero, &scenario_config.enabled_expansions)?;
+    Ok(create_solo_game_with_scenario(
+        seed,
+        hero,
+        scenario_config,
+        scenario_id,
+    ))
+}
+
 /// Create a solo game (1 player + Dummy player) for an arbitrary solo scenario.
 ///
 /// Note: Does NOT place initial countryside tiles. Call `place_initial_tiles()`
@@ -336,6 +356,7 @@ pub fn create_solo_game_with_scenario(
         player_pos,
         scenario_config.starting_fame,
         scenario_config.starting_reputation,
+        &scenario_config.enabled_expansions,
         &mut rng,
     );
     apply_scenario_skill_removals(&mut player, &scenario_config);
@@ -354,8 +375,16 @@ pub fn create_solo_game_with_scenario(
         create_unit_deck_and_offer(&mut rng, 1 + scenario_config.extra_unit_offer_slots as usize, scenario_config.elite_units_enabled, scenario_config.guarantee_village_unit_in_offer);
 
     // Create dummy player for solo mode
-    let dummy_hero = dummy_player::select_dummy_hero(&[hero], &mut rng);
-    let dummy = dummy_player::create_dummy_player(dummy_hero, &mut rng);
+    let dummy_hero = dummy_player::select_dummy_hero_for_expansions(
+        &[hero],
+        &scenario_config.enabled_expansions,
+        &mut rng,
+    );
+    let dummy = dummy_player::create_dummy_player_for_expansions(
+        dummy_hero,
+        &scenario_config.enabled_expansions,
+        &mut rng,
+    );
 
     // Day tactics
     let available_tactics: Vec<TacticId> =
@@ -433,6 +462,23 @@ pub fn create_solo_game_with_scenario(
     }
 }
 
+/// Create a multiplayer game (2-4 players), validating that all chosen heroes
+/// are unlocked by `scenario_config.enabled_expansions`.
+pub fn try_create_multiplayer_game(
+    seed: u32,
+    heroes: &[Hero],
+    scenario_config: ScenarioConfig,
+    scenario_id: &str,
+) -> Result<GameState, HeroSelectionError> {
+    validate_heroes_available(heroes, &scenario_config.enabled_expansions)?;
+    Ok(create_multiplayer_game(
+        seed,
+        heroes,
+        scenario_config,
+        scenario_id,
+    ))
+}
+
 /// Create a multiplayer game (2-4 players) with the given seed, heroes, and scenario.
 ///
 /// Key differences from solo:
@@ -483,6 +529,7 @@ pub fn create_multiplayer_game(
             player_pos,
             scenario_config.starting_fame,
             scenario_config.starting_reputation,
+            &scenario_config.enabled_expansions,
             &mut rng,
         );
         apply_scenario_skill_removals(&mut player, &scenario_config);
@@ -1266,5 +1313,166 @@ mod tests {
             state.scenario_id.as_str(),
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE
         );
+    }
+
+    // =========================================================================
+    // Expansion hero availability & deck wiring
+    // =========================================================================
+
+    fn player_has_card(player: &PlayerState, card_id: &str) -> bool {
+        player
+            .hand
+            .iter()
+            .chain(player.deck.iter())
+            .any(|c| c.as_str() == card_id)
+    }
+
+    #[test]
+    fn try_create_solo_game_validates_hero_expansions() {
+        let base_config = mk_data::scenarios::first_reconnaissance();
+        for (hero, expected_exp) in [
+            (Hero::Wolfhawk, ExpansionId::LostLegion),
+            (Hero::Krang, ExpansionId::Krang),
+            (Hero::Braevalar, ExpansionId::ShadesOfTezla),
+        ] {
+            let err = try_create_solo_game_with_scenario(
+                42,
+                hero,
+                base_config.clone(),
+                mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+            )
+            .unwrap_err();
+            assert_eq!(
+                err,
+                HeroSelectionError::ExpansionNotEnabled {
+                    hero,
+                    required_expansion: expected_exp,
+                }
+            );
+
+            let mut enabled_config = base_config.clone();
+            enabled_config.enabled_expansions = vec![expected_exp];
+            let state = try_create_solo_game_with_scenario(
+                42,
+                hero,
+                enabled_config,
+                mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+            )
+            .unwrap();
+            assert_eq!(state.players[0].hero, hero);
+        }
+    }
+
+    #[test]
+    fn try_create_multiplayer_game_validates_all_seats() {
+        let base_config = mk_data::scenarios::full_conquest_2p();
+        let err = try_create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Krang],
+            base_config.clone(),
+            "full_conquest_2p",
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            HeroSelectionError::ExpansionNotEnabled {
+                hero: Hero::Krang,
+                required_expansion: ExpansionId::Krang,
+            }
+        );
+
+        let mut enabled_config = base_config;
+        enabled_config.enabled_expansions = vec![ExpansionId::Krang];
+        let state = try_create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Krang],
+            enabled_config,
+            "full_conquest_2p",
+        )
+        .unwrap();
+        assert_eq!(state.players.len(), 2);
+        assert_eq!(state.players[1].hero, Hero::Krang);
+    }
+
+    #[test]
+    fn solo_and_multiplayer_decks_reflect_enabled_expansions() {
+        const MANA_DRAW: &str = "mana_draw";
+        const MANA_PULL: &str = "arythea_mana_pull";
+        const IMPROVISATION: &str = "improvisation";
+        const INSTINCT: &str = "tovak_instinct";
+
+        let solo_base = create_solo_game(42, Hero::Arythea);
+        assert!(player_has_card(&solo_base.players[0], MANA_DRAW));
+        assert!(!player_has_card(&solo_base.players[0], MANA_PULL));
+
+        let mut ll_solo_cfg = mk_data::scenarios::first_reconnaissance();
+        ll_solo_cfg.enabled_expansions = vec![ExpansionId::LostLegion];
+        let solo_ll = create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            ll_solo_cfg,
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+        );
+        assert!(player_has_card(&solo_ll.players[0], MANA_PULL));
+        assert!(!player_has_card(&solo_ll.players[0], MANA_DRAW));
+
+        let mp_base = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        assert!(player_has_card(&mp_base.players[0], MANA_DRAW));
+        assert!(player_has_card(&mp_base.players[1], IMPROVISATION));
+
+        let mut ll_mp_cfg = mk_data::scenarios::first_reconnaissance_2p();
+        ll_mp_cfg.enabled_expansions = vec![ExpansionId::LostLegion];
+        let mp_ll = create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak],
+            ll_mp_cfg,
+            "first_reconnaissance_2p",
+        );
+        assert!(player_has_card(&mp_ll.players[0], MANA_PULL));
+        assert!(player_has_card(&mp_ll.players[1], INSTINCT));
+    }
+
+    #[test]
+    fn solo_dummy_hero_and_deck_respect_enabled_expansions() {
+        const MANA_DRAW: &str = "mana_draw";
+        const MANA_PULL: &str = "arythea_mana_pull";
+
+        for seed in 0..50 {
+            let state = create_solo_game(seed, Hero::Tovak);
+            let dummy = state.dummy_player.as_ref().unwrap();
+            assert!(
+                matches!(dummy.hero, Hero::Arythea | Hero::Goldyx | Hero::Norowas),
+                "Base game dummy must be base hero, got {:?}",
+                dummy.hero
+            );
+            if dummy.hero == Hero::Arythea {
+                assert!(dummy.deck.iter().any(|c| c.as_str() == MANA_DRAW));
+                assert!(!dummy.deck.iter().any(|c| c.as_str() == MANA_PULL));
+            }
+        }
+
+        let mut ll_cfg = mk_data::scenarios::first_reconnaissance();
+        ll_cfg.enabled_expansions = vec![ExpansionId::LostLegion];
+        let mut saw_wolfhawk = false;
+        let mut saw_arythea_ll = false;
+        for seed in 0..80 {
+            let state = create_solo_game_with_scenario(
+                seed,
+                Hero::Tovak,
+                ll_cfg.clone(),
+                mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+            );
+            let dummy = state.dummy_player.as_ref().unwrap();
+            assert!(!matches!(dummy.hero, Hero::Krang | Hero::Braevalar));
+            if dummy.hero == Hero::Wolfhawk {
+                saw_wolfhawk = true;
+            }
+            if dummy.hero == Hero::Arythea {
+                assert!(dummy.deck.iter().any(|c| c.as_str() == MANA_PULL));
+                saw_arythea_ll = true;
+            }
+        }
+        assert!(saw_wolfhawk, "Dummy should be able to pick Wolfhawk with Lost Legion");
+        assert!(saw_arythea_ll, "Dummy Arythea should get Mana Pull with Lost Legion");
     }
 }

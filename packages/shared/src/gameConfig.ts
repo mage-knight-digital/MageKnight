@@ -6,7 +6,7 @@
  */
 
 import type { HeroId } from "./hero.js";
-import type { ScenarioId } from "./scenarios.js";
+import type { ExpansionId, ScenarioId } from "./scenarios.js";
 
 export const GAME_LAUNCH_MODE_SOLO = "solo" as const;
 export const GAME_LAUNCH_MODE_HOTSEAT = "hotseat" as const;
@@ -52,4 +52,7 @@ export interface GameConfig {
 
   /** Optional city level override (1-11). Defaults to scenario's defaultCityLevel. */
   readonly cityLevel?: number;
+
+  /** Enabled expansions for this game (defaults to base game only). */
+  readonly enabledExpansions?: readonly ExpansionId[];
 }

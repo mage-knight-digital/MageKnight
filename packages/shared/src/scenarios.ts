@@ -144,6 +144,18 @@ export type ExpansionId =
   | typeof EXPANSION_KRANG
   | typeof EXPANSION_SHADES_OF_TEZLA;
 
+export const ALL_EXPANSIONS: readonly ExpansionId[] = [
+  EXPANSION_LOST_LEGION,
+  EXPANSION_KRANG,
+  EXPANSION_SHADES_OF_TEZLA,
+] as const;
+
+export const EXPANSION_DISPLAY_NAMES: Record<ExpansionId, string> = {
+  [EXPANSION_LOST_LEGION]: "The Lost Legion",
+  [EXPANSION_KRANG]: "Krang",
+  [EXPANSION_SHADES_OF_TEZLA]: "Shades of Tezla",
+};
+
 // === End Trigger Types ===
 export const END_TRIGGER_CITY_REVEALED = "city_revealed" as const;
 export const END_TRIGGER_CITY_CONQUERED = "city_conquered" as const;

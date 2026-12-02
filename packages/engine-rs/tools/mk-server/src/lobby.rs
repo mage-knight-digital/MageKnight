@@ -19,11 +19,11 @@ use tokio::sync::mpsc;
 use crate::protocol::{
     default_multiplayer_scenario_id, LobbySlot, LobbyState, LobbyStatus, RoomBootstrapResponse,
     ServerMessage, DEFAULT_PLAYER_ID, ERR_ACTION_NOT_LEGAL, ERR_GAME_ALREADY_STARTED,
-    ERR_GAME_FULL, ERR_GAME_NOT_FOUND, ERR_GAME_NOT_STARTED, ERR_HERO_ALREADY_TAKEN, ERR_INTERNAL,
-    ERR_INVALID_PLAYER_COUNT, ERR_INVALID_SCENARIO, ERR_INVALID_SESSION, ERR_NOTHING_TO_UNDO,
-    ERR_NOT_IN_LOBBY, ERR_NOT_IN_ROOM, ERR_SERVER_AT_CAPACITY, ERR_SESSION_SUPERSEDED,
-    ERR_STALE_EPOCH, MAX_ONLINE_PLAYERS, MIN_ONLINE_PLAYERS, PLAYER_ID_PREFIX,
-    REDACTED_ONLINE_SEED,
+    ERR_GAME_FULL, ERR_GAME_NOT_FOUND, ERR_GAME_NOT_STARTED, ERR_HERO_ALREADY_TAKEN,
+    ERR_HERO_NOT_AVAILABLE, ERR_INTERNAL, ERR_INVALID_PLAYER_COUNT, ERR_INVALID_SCENARIO,
+    ERR_INVALID_SESSION, ERR_NOTHING_TO_UNDO, ERR_NOT_IN_LOBBY, ERR_NOT_IN_ROOM,
+    ERR_SERVER_AT_CAPACITY, ERR_SESSION_SUPERSEDED, ERR_STALE_EPOCH, MAX_ONLINE_PLAYERS,
+    MIN_ONLINE_PLAYERS, PLAYER_ID_PREFIX, REDACTED_ONLINE_SEED,
 };
 
 const GAME_ID_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -134,6 +134,7 @@ pub enum LobbyError {
     InvalidSession,
     SessionSuperseded,
     HeroAlreadyTaken(Hero),
+    HeroNotAvailable(mk_data::heroes::HeroSelectionError),
     NotInLobby,
     PlayerNotInRoom,
     StaleEpoch { expected: u64, got: u64 },
@@ -155,6 +156,7 @@ impl LobbyError {
             Self::InvalidSession => ERR_INVALID_SESSION,
             Self::SessionSuperseded => ERR_SESSION_SUPERSEDED,
             Self::HeroAlreadyTaken(_) => ERR_HERO_ALREADY_TAKEN,
+            Self::HeroNotAvailable(_) => ERR_HERO_NOT_AVAILABLE,
             Self::NotInLobby => ERR_NOT_IN_LOBBY,
             Self::PlayerNotInRoom => ERR_NOT_IN_ROOM,
             Self::StaleEpoch { .. } => ERR_STALE_EPOCH,
@@ -186,6 +188,7 @@ impl LobbyError {
                 "Session has been superseded by a newer connection.".to_string()
             }
             Self::HeroAlreadyTaken(hero) => format!("Hero '{hero:?}' is already taken."),
+            Self::HeroNotAvailable(err) => err.to_string(),
             Self::NotInLobby => "Room is no longer in the lobby phase.".to_string(),
             Self::PlayerNotInRoom => "Player is not part of this room.".to_string(),
             Self::StaleEpoch { expected, got } => {
@@ -203,6 +206,7 @@ impl LobbyError {
             Self::InvalidPlayerCount(_)
             | Self::InvalidScenario(_)
             | Self::HeroAlreadyTaken(_)
+            | Self::HeroNotAvailable(_)
             | Self::NotInLobby
             | Self::ActionNotLegal => StatusCode::BAD_REQUEST,
             Self::InvalidSession => StatusCode::UNAUTHORIZED,
@@ -457,6 +461,12 @@ impl RoomRegistry {
         hero_id: Option<Hero>,
     ) -> Result<RoomBootstrapResponse, LobbyError> {
         let scenario_id = GameRoom::resolve_scenario_id(player_count, scenario_id.as_deref())?;
+        let scenario_config = mk_data::scenarios::get_scenario(&scenario_id)
+            .expect("validated scenario must exist");
+        if let Some(hero) = hero_id {
+            mk_data::heroes::validate_hero_available(hero, &scenario_config.enabled_expansions)
+                .map_err(LobbyError::HeroNotAvailable)?;
+        }
 
         if self.rooms.len() >= self.max_rooms {
             self.rooms.retain(|_, entry| {
@@ -676,6 +686,11 @@ impl RoomRegistry {
         if entry.room.status != LobbyStatus::Lobby {
             return Err(LobbyError::NotInLobby);
         }
+
+        let scenario_config = mk_data::scenarios::get_scenario(&entry.room.scenario_id)
+            .expect("validated scenario must exist");
+        mk_data::heroes::validate_hero_available(hero_id, &scenario_config.enabled_expansions)
+            .map_err(LobbyError::HeroNotAvailable)?;
 
         let slot_idx = entry
             .room
@@ -1555,6 +1570,38 @@ mod tests {
                 assert!(!state.players[idx].hand.is_empty());
             }
         }
+    }
+
+    #[test]
+    fn online_room_rejects_unavailable_expansion_heroes() {
+        let mut reg = RoomRegistry::new();
+        let err = reg
+            .create_room(
+                2,
+                Some(crate::protocol::SCENARIO_FULL_CONQUEST_2P.to_string()),
+                Some(42),
+                Some(Hero::Wolfhawk),
+            )
+            .unwrap_err();
+        assert!(matches!(err, LobbyError::HeroNotAvailable(_)));
+        assert_eq!(err.code(), ERR_HERO_NOT_AVAILABLE);
+
+        let p0 = reg
+            .create_room(
+                2,
+                Some(crate::protocol::SCENARIO_FULL_CONQUEST_2P.to_string()),
+                Some(42),
+                Some(Hero::Arythea),
+            )
+            .unwrap();
+        let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+        let (c1, _) = connect_player(&mut reg, &p0.game_id, &p1.session_token);
+
+        let select_err = reg
+            .select_hero(&p0.game_id, &p1.player_id, c1.conn_id, Hero::Wolfhawk)
+            .unwrap_err();
+        assert!(matches!(select_err, LobbyError::HeroNotAvailable(_)));
+        assert_eq!(select_err.code(), ERR_HERO_NOT_AVAILABLE);
     }
 
     // Silence unused-import warning when TacticId is only used in match arms or future tests.

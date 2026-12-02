@@ -204,6 +204,11 @@ export class RustGameConnection {
 }
 
 function buildNewGameMessage(config: GameConfig, seed?: number): NewGameMessage {
+  const enabledExpansions =
+    config.enabledExpansions && config.enabledExpansions.length > 0
+      ? config.enabledExpansions
+      : undefined;
+
   if (config.launchMode === GAME_LAUNCH_MODE_HOTSEAT) {
     return {
       type: CLIENT_MSG_NEW_GAME,
@@ -214,6 +219,7 @@ function buildNewGameMessage(config: GameConfig, seed?: number): NewGameMessage 
         playerId: seat.playerId,
         hero: seat.heroId,
       })),
+      ...(enabledExpansions ? { enabledExpansions } : {}),
     };
   }
 
@@ -223,5 +229,6 @@ function buildNewGameMessage(config: GameConfig, seed?: number): NewGameMessage 
     seed,
     scenario: config.serverScenario,
     scenarioId: config.scenarioId,
+    ...(enabledExpansions ? { enabledExpansions } : {}),
   };
 }
