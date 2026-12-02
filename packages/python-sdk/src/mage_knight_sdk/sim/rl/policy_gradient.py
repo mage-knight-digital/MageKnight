@@ -34,7 +34,10 @@ from .vocabularies import (
 )
 
 
-CHECKPOINT_VOCABULARY_VERSION = 2
+# v3: bumps past pre-#1211 v1/v2 checkpoints (which encoded revealed map enemies as <UNK>)
+# so both forward loading and rollback enforce matching feature encodings.
+CHECKPOINT_VOCABULARY_VERSION = 3
+CHECKPOINT_ENCODING_VERSION = 2
 
 
 def _migrate_embedding_rows(old: torch.Tensor, new: torch.Tensor, old_names: tuple[str, ...], vocab: Vocabulary) -> torch.Tensor:
@@ -1681,6 +1684,7 @@ class ReinforcePolicy:
         target.parent.mkdir(parents=True, exist_ok=True)
         payload: dict[str, Any] = {
             "vocabulary_version": CHECKPOINT_VOCABULARY_VERSION,
+            "encoding_version": CHECKPOINT_ENCODING_VERSION,
             "config": asdict(self.config),
             "model_state_dict": self._network.state_dict(),
             "optimizer_state_dict": self._optimizer.state_dict(),
@@ -1706,14 +1710,21 @@ class ReinforcePolicy:
         config = PolicyGradientConfig(**{k: v for k, v in config_dict.items() if k in PolicyGradientConfig.__dataclass_fields__})
         device = device_override if device_override is not None else config.device
         policy = cls(config=PolicyGradientConfig(**{**asdict(config), "device": device}))
+        encoding_version = payload.get("encoding_version")
+        if encoding_version != CHECKPOINT_ENCODING_VERSION:
+            raise ValueError(
+                f"Unsupported checkpoint encoding_version: {encoding_version!r} "
+                f"(expected {CHECKPOINT_ENCODING_VERSION}; pre-#1211 checkpoints encoded "
+                "revealed map enemies as <UNK>)"
+            )
         # Unversioned checkpoints exist in both formats. The source row count
         # distinguishes them; action vocabularies have the same size in both.
         model = payload["model_state_dict"]
         rows = model["source_emb.weight"].shape[0]
         version = payload.get("vocabulary_version")
         if version is None:
-            version = 1 if rows == len(SOURCE_V1) + 1 else 2 if rows == SOURCE_VOCAB.size else None
-        if version not in (1, 2):
+            version = 1 if rows == len(SOURCE_V1) + 1 else CHECKPOINT_VOCABULARY_VERSION if rows == SOURCE_VOCAB.size else None
+        if version not in (1, CHECKPOINT_VOCABULARY_VERSION):
             raise ValueError(f"Unsupported checkpoint vocabulary version or source row count: {version}, {rows}")
         migrations = (
             ("source_emb.weight", SOURCE_V1, SOURCE_VOCAB),
