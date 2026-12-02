@@ -10,9 +10,10 @@
 pub struct Vocabulary {
     /// Name for debugging.
     pub name: &'static str,
-    /// Sorted entries for binary search. Index in this array + 1 = vocab index.
+    /// Sorted entries for binary search and index → string lookup. Index in this array + 1 = vocab index.
     entries: &'static [&'static str],
-    /// Original (insertion-order) entries for index → string lookup.
+    /// Original (insertion-order) entries, retained for parity tests.
+    #[cfg(test)]
     ordered: &'static [&'static str],
 }
 
@@ -23,9 +24,12 @@ impl Vocabulary {
         sorted: &'static [&'static str],
         ordered: &'static [&'static str],
     ) -> Self {
+        #[cfg(not(test))]
+        let _ = ordered;
         Self {
             name,
             entries: sorted,
+            #[cfg(test)]
             ordered,
         }
     }
@@ -51,10 +55,10 @@ impl Vocabulary {
 
     /// Get the string for a given index, or None if out of range or UNK.
     pub fn decode(&self, index: u16) -> Option<&'static str> {
-        if index == 0 || index as usize > self.ordered.len() {
+        if index == 0 || index as usize > self.entries.len() {
             None
         } else {
-            Some(self.ordered[index as usize - 1])
+            Some(self.entries[index as usize - 1])
         }
     }
 }
@@ -1034,6 +1038,41 @@ mod tests {
                 "source_derivation emits '{}' but it maps to UNK (index 0) in SOURCE_VOCAB",
                 s,
             );
+        }
+    }
+
+    #[test]
+    fn decode_round_trips_with_encode_for_all_vocabs() {
+        let vocabs: [&Vocabulary; 9] = [
+            &CARD_VOCAB,
+            &UNIT_VOCAB,
+            &ENEMY_VOCAB,
+            &ACTION_TYPE_VOCAB,
+            &MODE_VOCAB,
+            &SOURCE_VOCAB,
+            &SITE_VOCAB,
+            &TERRAIN_VOCAB,
+            &SKILL_VOCAB,
+        ];
+        for vocab in vocabs {
+            assert_eq!(vocab.decode(0), None, "{}: index 0 should decode to None", vocab.name);
+            assert_eq!(
+                vocab.decode(vocab.size() as u16),
+                None,
+                "{}: out-of-range index should decode to None",
+                vocab.name,
+            );
+            for &entry in vocab.entries {
+                let idx = vocab.encode(entry);
+                assert!(idx > 0, "{}: '{}' encoded to UNK", vocab.name, entry);
+                assert_eq!(
+                    vocab.decode(idx),
+                    Some(entry),
+                    "{}: decode(encode('{}')) mismatch",
+                    vocab.name,
+                    entry,
+                );
+            }
         }
     }
 }

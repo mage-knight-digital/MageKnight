@@ -711,6 +711,54 @@ class LegacySourceCheckpointTest(unittest.TestCase):
             self.assertTrue(torch.equal(loaded._network.source_emb.weight, policy._network.source_emb.weight))
             self.assertTrue(torch.equal(loaded._network.action_type_emb.weight, policy._network.action_type_emb.weight))
 
+    def test_load_checkpoint_rejects_pre_fix_checkpoint_and_bumps_version(self) -> None:
+        policy = ReinforcePolicy(PolicyGradientConfig(embedding_dim=8, hidden_size=64, device="cpu", d_model=32))
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "current.pt"
+            policy.save_checkpoint(path)
+            payload = torch.load(path, map_location="cpu", weights_only=True)
+            # Head must bump vocabulary_version beyond (1, 2) so rollback to base rejects it
+            self.assertGreater(payload.get("vocabulary_version", 0), 2)
+            self.assertEqual(payload.get("encoding_version"), 2)
+
+            # A base v2 checkpoint without encoding_version must be rejected
+            base_v2_path = Path(tmpdir) / "base_v2.pt"
+            base_v2_payload = dict(payload)
+            base_v2_payload["vocabulary_version"] = 2
+            base_v2_payload.pop("encoding_version", None)
+            torch.save(base_v2_payload, base_v2_path)
+            with self.assertRaises(ValueError):
+                ReinforcePolicy.load_checkpoint(base_v2_path, device_override="cpu")
+
+            # An unversioned legacy checkpoint without encoding_version must be rejected
+            legacy_path = Path(tmpdir) / "legacy_no_enc.pt"
+            legacy_payload = dict(payload)
+            legacy_payload.pop("vocabulary_version", None)
+            legacy_payload.pop("encoding_version", None)
+            torch.save(legacy_payload, legacy_path)
+            with self.assertRaises(ValueError):
+                ReinforcePolicy.load_checkpoint(legacy_path, device_override="cpu")
+
+    def test_checkpoint_verifies_mk_python_encoding_version(self) -> None:
+        import sys
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import mk_python
+
+        self.assertEqual(getattr(mk_python, "FEATURE_ENCODING_VERSION", None), 2)
+
+        policy = ReinforcePolicy(PolicyGradientConfig(embedding_dim=8, hidden_size=64, device="cpu", d_model=32))
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "current.pt"
+            policy.save_checkpoint(path)
+
+            stale_ext = SimpleNamespace()  # Pre-#1211 extension has no FEATURE_ENCODING_VERSION
+            with patch.dict(sys.modules, {"mk_python": stale_ext}):
+                with self.assertRaises(ValueError):
+                    policy.save_checkpoint(Path(tmpdir) / "stale_save.pt")
+                with self.assertRaises(ValueError):
+                    ReinforcePolicy.load_checkpoint(path, device_override="cpu")
+
 class SourceVocabularyReferenceTest(unittest.TestCase):
     def test_source_ids_match_reference_v2(self) -> None:
         from mage_knight_sdk.sim.rl.vocabularies import SOURCE_VOCAB

@@ -29,6 +29,12 @@ pub use vocab::{
     SOURCE_VOCAB, TERRAIN_VOCAB, UNIT_VOCAB,
 };
 
+/// Monotonic version of the RL feature encoding semantics.
+///
+/// - v1: legacy encoding (revealed map enemies accidentally encoded suffixed token_ids as `<UNK>`)
+/// - v2: revealed map enemies strip token suffix via `enemy_id_from_token` (#1211)
+pub const FEATURE_ENCODING_VERSION: u32 = 2;
+
 use mk_types::legal_action::LegalActionSet;
 use mk_types::state::GameState;
 

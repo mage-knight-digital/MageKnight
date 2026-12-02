@@ -4,6 +4,7 @@
 
 use mk_data::cards::{get_card_color, CardCategory};
 use mk_data::enemies::{get_enemy, EnemyDefinition};
+use mk_data::enemy_piles::enemy_id_from_token;
 use mk_engine::movement::evaluate_move_entry;
 use mk_types::enums::{
     BasicManaColor, CombatPhase, Element, EnemyAbilityType, EnemyColor, ManaColor,
@@ -809,7 +810,8 @@ fn extract_map_enemies(
             let color_oh = enemy_color_one_hot(enemy.color);
             let is_revealed = if enemy.is_revealed { 1.0 } else { 0.0 };
             let eid = if enemy.is_revealed {
-                ENEMY_VOCAB.encode(enemy.token_id.as_str())
+                let enemy_id = enemy_id_from_token(&enemy.token_id);
+                ENEMY_VOCAB.encode(&enemy_id)
             } else {
                 0
             };
@@ -1008,5 +1010,45 @@ mod tests {
     fn site_type_str_round_trip() {
         assert!(site_type_str(SiteType::Village) > 0);
         assert!(site_type_str(SiteType::City) > 0);
+    }
+
+    #[test]
+    fn extract_map_enemies_encodes_revealed_enemy_token_id_non_unk() {
+        use mk_types::ids::EnemyTokenId;
+        use mk_types::state::HexEnemy;
+
+        let mut state = create_solo_game(42, Hero::Arythea);
+        place_initial_tiles(&mut state);
+
+        // Clear any existing enemies and place one revealed and one unrevealed enemy
+        for hex in state.map.hexes.values_mut() {
+            hex.enemies.clear();
+            hex.rampaging_enemies.clear();
+        }
+        let target_coord = HexCoord::new(0, 0);
+        let hex = state.map.hexes.get_mut(&target_coord.key()).unwrap();
+        hex.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from("prowlers_1"),
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+        hex.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from("diggers_2"),
+            color: EnemyColor::Green,
+            is_revealed: false,
+        });
+
+        let features = encode_state(&state, 0);
+        assert_eq!(features.map_enemy_ids.len(), 2);
+        let expected_prowlers = ENEMY_VOCAB.encode("prowlers");
+        assert!(expected_prowlers > 0);
+        assert_eq!(
+            features.map_enemy_ids[0], expected_prowlers,
+            "Revealed enemy token 'prowlers_1' should encode to ENEMY_VOCAB('prowlers'), not UNK (0)"
+        );
+        assert_eq!(
+            features.map_enemy_ids[1], 0,
+            "Unrevealed enemy should still encode as UNK (0)"
+        );
     }
 }

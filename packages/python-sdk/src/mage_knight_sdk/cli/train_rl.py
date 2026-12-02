@@ -1221,7 +1221,6 @@ def _train_curriculum(
                         wounds_per_combat=wounds_per_combat,
                     )
                     tb.log_achievement_score(global_ep, meta.total_achievement_delta)
-                    tb.log_game_score(global_ep, meta.game_score)
                     if meta.achievement_breakdown is not None:
                         tb.log_achievement_breakdown(global_ep, meta.achievement_breakdown)
 

@@ -34,7 +34,25 @@ from .vocabularies import (
 )
 
 
-CHECKPOINT_VOCABULARY_VERSION = 2
+# v3: bumps past pre-#1211 v1/v2 checkpoints (which encoded revealed map enemies as <UNK>)
+# so both forward loading and rollback enforce matching feature encodings.
+CHECKPOINT_VOCABULARY_VERSION = 3
+CHECKPOINT_ENCODING_VERSION = 2
+
+
+def _verify_mk_python_encoding_version() -> None:
+    """Verify the installed mk_python extension matches CHECKPOINT_ENCODING_VERSION."""
+    try:
+        import mk_python
+    except ImportError:
+        return
+    ext_version = getattr(mk_python, "FEATURE_ENCODING_VERSION", 1)
+    if ext_version != CHECKPOINT_ENCODING_VERSION:
+        raise ValueError(
+            f"Installed mk_python FEATURE_ENCODING_VERSION ({ext_version!r}) does not match "
+            f"expected CHECKPOINT_ENCODING_VERSION ({CHECKPOINT_ENCODING_VERSION}); "
+            "rebuild mk_python"
+        )
 
 
 def _migrate_embedding_rows(old: torch.Tensor, new: torch.Tensor, old_names: tuple[str, ...], vocab: Vocabulary) -> torch.Tensor:
@@ -1233,12 +1251,22 @@ class ReinforcePolicy:
                 print(f"  raw logits:  {logits[i][finite_mask[i]]}")
                 print(f"  probs:       {probs[i][finite_mask[i]]}")
                 print(f"  values:      {values[i]}")
-                n_actions = batch_dict["num_actions"][i] if "num_actions" in batch_dict else "?"
-                print(f"  num_actions: {n_actions}")
+                n_actions = int(batch_dict["action_counts"][i]) if "action_counts" in batch_dict else "?"
+                print(f"  action_counts: {n_actions}")
                 if "action_scalars" in batch_dict:
-                    scalars = batch_dict["action_scalars"][i]
-                    if hasattr(scalars, 'shape') and len(scalars.shape) == 2:
-                        for j in range(min(int(n_actions) if isinstance(n_actions, (int, float)) else 5, scalars.shape[0])):
+                    raw_scalars = batch_dict["action_scalars"]
+                    scalars = None
+                    if hasattr(raw_scalars, "shape"):
+                        if (
+                            len(raw_scalars.shape) == 2
+                            and raw_scalars.shape[0] == logits.shape[0] * logits.shape[1]
+                        ):
+                            scalars = raw_scalars.reshape(logits.shape[0], logits.shape[1], -1)[i]
+                        elif len(raw_scalars.shape) == 3:
+                            scalars = raw_scalars[i]
+                    if scalars is not None:
+                        limit = n_actions if isinstance(n_actions, int) else 5
+                        for j in range(min(limit, scalars.shape[0])):
                             print(f"  action[{j}] scalars: {scalars[j]}")
         selected = torch.multinomial(probs, 1).squeeze(-1)  # (N,)
 
@@ -1667,10 +1695,12 @@ class ReinforcePolicy:
         metadata: dict[str, Any] | None = None,
         reward_normalizer_state: dict[str, float | int] | None = None,
     ) -> None:
+        _verify_mk_python_encoding_version()
         target = Path(path)
         target.parent.mkdir(parents=True, exist_ok=True)
         payload: dict[str, Any] = {
             "vocabulary_version": CHECKPOINT_VOCABULARY_VERSION,
+            "encoding_version": CHECKPOINT_ENCODING_VERSION,
             "config": asdict(self.config),
             "model_state_dict": self._network.state_dict(),
             "optimizer_state_dict": self._optimizer.state_dict(),
@@ -1689,6 +1719,7 @@ class ReinforcePolicy:
         device_override: str | None = None,
     ) -> tuple[ReinforcePolicy, dict[str, Any]]:
         """Load policy and optimizer from checkpoint. Returns (policy, metadata dict)."""
+        _verify_mk_python_encoding_version()
         payload = torch.load(Path(path), map_location="cpu", weights_only=True)
         config_dict = payload.get("config")
         if not isinstance(config_dict, dict):
@@ -1696,14 +1727,21 @@ class ReinforcePolicy:
         config = PolicyGradientConfig(**{k: v for k, v in config_dict.items() if k in PolicyGradientConfig.__dataclass_fields__})
         device = device_override if device_override is not None else config.device
         policy = cls(config=PolicyGradientConfig(**{**asdict(config), "device": device}))
+        encoding_version = payload.get("encoding_version")
+        if encoding_version != CHECKPOINT_ENCODING_VERSION:
+            raise ValueError(
+                f"Unsupported checkpoint encoding_version: {encoding_version!r} "
+                f"(expected {CHECKPOINT_ENCODING_VERSION}; pre-#1211 checkpoints encoded "
+                "revealed map enemies as <UNK>)"
+            )
         # Unversioned checkpoints exist in both formats. The source row count
         # distinguishes them; action vocabularies have the same size in both.
         model = payload["model_state_dict"]
         rows = model["source_emb.weight"].shape[0]
         version = payload.get("vocabulary_version")
         if version is None:
-            version = 1 if rows == len(SOURCE_V1) + 1 else 2 if rows == SOURCE_VOCAB.size else None
-        if version not in (1, 2):
+            version = 1 if rows == len(SOURCE_V1) + 1 else CHECKPOINT_VOCABULARY_VERSION if rows == SOURCE_VOCAB.size else None
+        if version not in (1, CHECKPOINT_VOCABULARY_VERSION):
             raise ValueError(f"Unsupported checkpoint vocabulary version or source row count: {version}, {rows}")
         migrations = (
             ("source_emb.weight", SOURCE_V1, SOURCE_VOCAB),
