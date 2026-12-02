@@ -129,6 +129,12 @@ pub(super) fn consume_mana_for_unit(
     };
     if *crystal > 0 {
         *crystal -= 1;
+        match color {
+            BasicManaColor::Red => player.spent_crystals_this_turn.red += 1,
+            BasicManaColor::Blue => player.spent_crystals_this_turn.blue += 1,
+            BasicManaColor::Green => player.spent_crystals_this_turn.green += 1,
+            BasicManaColor::White => player.spent_crystals_this_turn.white += 1,
+        }
         return Ok(target_mana);
     }
 
@@ -204,6 +210,7 @@ pub(super) fn apply_activate_unit(
     player_idx: usize,
     unit_instance_id: &mk_types::ids::UnitInstanceId,
     ability_index: usize,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     // Find the unit
     let unit_idx = state.players[player_idx]
@@ -310,12 +317,12 @@ pub(super) fn apply_activate_unit(
             let wound_count = player
                 .hand
                 .iter()
-                .filter(|c| c.as_str() == "wound")
+                .filter(|c| c.as_str() == crate::effect_queue::WOUND_CARD_ID)
                 .count() as u32;
             let to_heal = value.min(wound_count);
             let mut healed = 0u32;
             player.hand.retain(|c| {
-                if healed < to_heal && c.as_str() == "wound" {
+                if healed < to_heal && c.as_str() == crate::effect_queue::WOUND_CARD_ID {
                     healed += 1;
                     false
                 } else {
@@ -324,6 +331,22 @@ pub(super) fn apply_activate_unit(
             });
             player.healing_points += value.saturating_sub(to_heal);
             player.wounds_healed_from_hand_this_turn += healed;
+
+            // Hook: Golden Grail powered — draw 1 card per wound healed from hand this turn
+            if healed > 0
+                && crate::effect_queue::has_golden_grail_draw_on_heal(
+                    &state.active_modifiers,
+                    &state.players[player_idx].id,
+                )
+            {
+                let player = &mut state.players[player_idx];
+                let draw_count = (healed as usize).min(player.deck.len());
+                let drawn: Vec<mk_types::ids::CardId> = player.deck.drain(..draw_count).collect();
+                player.hand.extend(drawn);
+                if draw_count > 0 {
+                    undo_stack.set_checkpoint();
+                }
+            }
         }
         UnitAbility::GainMana { color } => {
             state.players[player_idx].pure_mana.push(ManaToken {
@@ -358,8 +381,6 @@ pub(super) fn apply_activate_unit(
         }
         UnitAbility::MoveOrInfluence { value } => {
             use mk_types::pending::{ActivePending, UnitAbilityChoiceOption};
-            // Mark unit spent first, then create pending choice
-            state.players[player_idx].units[unit_idx].state = UnitState::Spent;
             state.players[player_idx].pending.active =
                 Some(ActivePending::UnitAbilityChoice {
                     unit_instance_id: unit_instance_id.clone(),
@@ -370,17 +391,9 @@ pub(super) fn apply_activate_unit(
                     wound_self: false,
                     remaining_choices: 0,
                 });
-            // Return early — unit already marked spent
-            return Ok(ApplyResult {
-                needs_reenumeration: true,
-                game_ended: false,
-                events: Vec::new(),
-            });
         }
         UnitAbility::AttackOrBlockWoundSelf { value, element } => {
             use mk_types::pending::{ActivePending, UnitAbilityChoiceOption};
-            // Mark unit spent first, then create pending choice
-            state.players[player_idx].units[unit_idx].state = UnitState::Spent;
             state.players[player_idx].pending.active =
                 Some(ActivePending::UnitAbilityChoice {
                     unit_instance_id: unit_instance_id.clone(),
@@ -391,12 +404,6 @@ pub(super) fn apply_activate_unit(
                     wound_self: true,
                     remaining_choices: 0,
                 });
-            // Return early — unit already marked spent
-            return Ok(ApplyResult {
-                needs_reenumeration: true,
-                game_ended: false,
-                events: Vec::new(),
-            });
         }
         UnitAbility::ReadyUnit { max_level } => {
             let eligible = ready_unit_target_indices(&state.players[player_idx].units, max_level);
@@ -433,9 +440,9 @@ pub(super) fn apply_activate_unit(
             }
         }
         UnitAbility::SelectCombatEnemy(template) => {
-            return apply_select_combat_enemy_activation(
-                state, player_idx, unit_idx, unit_instance_id, template,
-            );
+            apply_select_combat_enemy_activation(
+                state, player_idx, unit_instance_id, template,
+            )?;
         }
         UnitAbility::CoordinatedFire { ranged_value, element, unit_attack_bonus } => {
             // Add ranged attack to accumulator (respects modifiers)
@@ -560,7 +567,6 @@ pub(super) fn apply_activate_unit(
         }
         UnitAbility::GainManaChoose { count } => {
             use mk_types::pending::UnitAbilityChoiceOption;
-            state.players[player_idx].units[unit_idx].state = UnitState::Spent;
             let options = vec![
                 UnitAbilityChoiceOption::GainManaToken { color: BasicManaColor::Red },
                 UnitAbilityChoiceOption::GainManaToken { color: BasicManaColor::Blue },
@@ -574,15 +580,9 @@ pub(super) fn apply_activate_unit(
                     wound_self: false,
                     remaining_choices: count.saturating_sub(1),
                 });
-            return Ok(ApplyResult {
-                needs_reenumeration: true,
-                game_ended: false,
-                events: Vec::new(),
-            });
         }
         UnitAbility::AltemMagesColdFire { base, blue_value, red_value, both_value } => {
             use mk_types::pending::{UnitAbilityChoiceOption, AltemMagesManaScaling};
-            state.players[player_idx].units[unit_idx].state = UnitState::Spent;
 
             let player = &state.players[player_idx];
             let can_blue = can_afford_basic_mana(player, BasicManaColor::Blue);
@@ -615,17 +615,11 @@ pub(super) fn apply_activate_unit(
                     wound_self: false,
                     remaining_choices: 0,
                 });
-            return Ok(ApplyResult {
-                needs_reenumeration: true,
-                game_ended: false,
-                events: Vec::new(),
-            });
         }
         UnitAbility::AltemMagesAttackModifier => {
             use mk_types::pending::UnitAbilityChoiceOption;
             // Consume black mana first
             consume_black_mana(state, player_idx)?;
-            state.players[player_idx].units[unit_idx].state = UnitState::Spent;
 
             let options = vec![
                 UnitAbilityChoiceOption::TransformAttacksToColdFire,
@@ -638,14 +632,8 @@ pub(super) fn apply_activate_unit(
                     wound_self: false,
                     remaining_choices: 0,
                 });
-            return Ok(ApplyResult {
-                needs_reenumeration: true,
-                game_ended: false,
-                events: Vec::new(),
-            });
         }
         UnitAbility::ScoutPeek { distance, fame_bonus } => {
-            state.players[player_idx].units[unit_idx].state = UnitState::Spent;
             let options = collect_scout_peek_targets(state, player_idx, distance, fame_bonus);
             if options.is_empty() {
                 return Err(ApplyError::InternalError(
@@ -659,11 +647,6 @@ pub(super) fn apply_activate_unit(
                     wound_self: false,
                     remaining_choices: 0,
                 });
-            return Ok(ApplyResult {
-                needs_reenumeration: true,
-                game_ended: false,
-                events: Vec::new(),
-            });
         }
         UnitAbility::Other { .. } => {
             return Err(ApplyError::InternalError(
@@ -873,13 +856,9 @@ pub(super) fn describe_unit_choice(option: &mk_types::pending::UnitAbilityChoice
 pub(super) fn apply_select_combat_enemy_activation(
     state: &mut GameState,
     player_idx: usize,
-    unit_idx: usize,
     unit_instance_id: &mk_types::ids::UnitInstanceId,
     template: mk_types::pending::SelectEnemyTemplate,
-) -> Result<ApplyResult, ApplyError> {
-    // Mark unit spent first
-    state.players[player_idx].units[unit_idx].state = UnitState::Spent;
-
+) -> Result<(), ApplyError> {
     let combat = state
         .combat
         .as_ref()
@@ -952,11 +931,7 @@ pub(super) fn apply_select_combat_enemy_activation(
         }
     }
 
-    Ok(ApplyResult {
-        needs_reenumeration: true,
-        game_ended: false,
-        events: Vec::new(),
-    })
+    Ok(())
 }
 
 

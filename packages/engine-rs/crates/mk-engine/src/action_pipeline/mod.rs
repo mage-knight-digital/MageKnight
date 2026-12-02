@@ -477,7 +477,13 @@ pub fn apply_legal_action(
                 .and_then(|uid| mk_data::units::get_unit(uid.as_str()))
                 .and_then(|def| def.abilities.get(*ability_index))
                 .map(|slot| slot.ability.describe());
-            let mut result = units::apply_activate_unit(state, player_idx, unit_instance_id, *ability_index)?;
+            let mut result = units::apply_activate_unit(
+                state,
+                player_idx,
+                unit_instance_id,
+                *ability_index,
+                undo_stack,
+            )?;
             // Always emit activation event so the log shows which unit was activated.
             // Choice-based abilities will additionally emit a ChoiceResolved event
             // when the player picks an option.

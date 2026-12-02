@@ -3019,3 +3019,1071 @@ fn card_played_sideways_includes_boosted_value_and_powered_includes_mana_color()
     )));
 }
 
+// =========================================================================
+// Issue #1209: Combat & unit correctness bug regressions
+// =========================================================================
+
+#[test]
+fn issue_1209_assign_damage_uses_unit_armor_not_level() {
+    // Diggers: 3 Physical attack. Peasants: level 1, armor 3.
+    // 3 <= 3 -> damage should be fully absorbed without wounding Peasants.
+    let mut state = setup_combat_game(&["diggers"]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    state.players[0].units.push(PlayerUnit {
+        unit_id: UnitId::from("peasants"),
+        instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    });
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(
+        !state.players[0].units[0].wounded,
+        "Peasants (armor 3) should absorb 3 damage without being wounded"
+    );
+}
+
+#[test]
+fn issue_1209_assign_damage_respects_one_unit_resistance() {
+    // Prowlers: 4 Physical attack. Peasants: level 1, armor 3.
+    // Force of Nature basic grants Physical resistance via ModifierScope::OneUnit { unit_index: 0 }.
+    // With resistance: ceil(4 / 2) = 2 <= armor 3 -> not wounded and resistance marked used.
+    let mut state = setup_combat_game(&["prowlers"]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    state.players[0].units.push(PlayerUnit {
+        unit_id: UnitId::from("peasants"),
+        instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    });
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("select_unit_mod_unit_0"),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from("force_of_nature"),
+            player_id: state.players[0].id.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Combat,
+        scope: mk_types::modifier::ModifierScope::OneUnit { unit_index: 0 },
+        effect: mk_types::modifier::ModifierEffect::GrantResistances {
+            resistances: vec![ResistanceElement::Physical],
+        },
+        created_at_round: 1,
+        created_by_player_id: state.players[0].id.clone(),
+    });
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(
+        !state.players[0].units[0].wounded,
+        "Unit with OneUnit Physical resistance should halve 4 -> 2 <= armor 3"
+    );
+    assert!(
+        state.players[0].units[0].used_resistance_this_combat,
+        "OneUnit resistance should be marked used"
+    );
+}
+
+#[test]
+fn issue_1209_enemy_stat_exclude_resistance_checks_enemy_id() {
+    // Fire Elemental: armor 6, attack 7 Physical, Fire resistant.
+    // Modifiers with exclude_resistance: Some(Fire) (e.g. Demolish) must NOT apply to it.
+    let mut state = setup_combat_game(&["fire_elemental"]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    state.players[0].armor = 2;
+
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("demolish_armor"),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from("demolish"),
+            player_id: state.players[0].id.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Combat,
+        scope: mk_types::modifier::ModifierScope::AllEnemies,
+        effect: mk_types::modifier::ModifierEffect::EnemyStat {
+            stat: mk_types::modifier::EnemyStat::Armor,
+            amount: -1,
+            minimum: 1,
+            attack_index: None,
+            per_resistance: false,
+            fortified_amount: None,
+            exclude_resistance: Some(ResistanceElement::Fire),
+        },
+        created_at_round: 1,
+        created_by_player_id: state.players[0].id.clone(),
+    });
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("fire_weaken_attack"),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from("demolish"),
+            player_id: state.players[0].id.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Combat,
+        scope: mk_types::modifier::ModifierScope::AllEnemies,
+        effect: mk_types::modifier::ModifierEffect::EnemyStat {
+            stat: mk_types::modifier::EnemyStat::Attack,
+            amount: -3,
+            minimum: 0,
+            attack_index: None,
+            per_resistance: false,
+            fortified_amount: None,
+            exclude_resistance: Some(ResistanceElement::Fire),
+        },
+        created_at_round: 1,
+        created_by_player_id: state.players[0].id.clone(),
+    });
+
+    // Check armor via compute_total_target_armor: must stay 6, not 5
+    let combat = state.combat.as_ref().unwrap();
+    let total_armor = crate::legal_actions::combat::compute_total_target_armor(
+        combat,
+        &[CombatInstanceId::from("enemy_0")],
+        &state.active_modifiers,
+        None,
+    );
+    assert_eq!(
+        total_armor, 6,
+        "Fire-resistant Fire Elemental should not have armor reduced by Fire-excluded modifier"
+    );
+
+    // Also verify actual ResolveAttack execution uses armor 6 (5 Ice attack must NOT defeat it)
+    let mut attack_state = state.clone();
+    attack_state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    attack_state.combat.as_mut().unwrap().declared_attack_targets =
+        Some(vec![CombatInstanceId::from("enemy_0")]);
+    attack_state.combat.as_mut().unwrap().declared_attack_type = Some(CombatType::Melee);
+    attack_state.players[0].combat_accumulator.attack.normal = 5;
+    attack_state.players[0].combat_accumulator.attack.normal_elements.ice = 5;
+    let mut attack_undo = UndoStack::new();
+    let attack_epoch = attack_state.action_epoch;
+    apply_legal_action(
+        &mut attack_state,
+        &mut attack_undo,
+        0,
+        &LegalAction::ResolveAttack,
+        attack_epoch,
+    )
+    .unwrap();
+    assert!(
+        !attack_state.combat.as_ref().unwrap().enemies[0].is_defeated,
+        "5 Ice attack must fail against Fire Elemental armor 6 (Demolish must not reduce it to 5)"
+    );
+
+    // Check attack damage via AssignDamageToHero: 7 damage vs armor 2 = ceil(7/2) = 4 wounds
+    // (if -3 incorrectly applied, 4 damage vs armor 2 = 2 wounds)
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    let wounds = state.players[0]
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == crate::effect_queue::WOUND_CARD_ID)
+        .count();
+    assert_eq!(
+        wounds, 4,
+        "Fire-resistant Fire Elemental should deal full 7 damage (4 wounds), not reduced"
+    );
+}
+
+#[test]
+fn issue_1209_curse_attack_index_applies_only_to_targeted_attack() {
+    // Hydra: 3 Physical attacks of damage 2 each. Hero armor = 2.
+    // Curse targets attack_index = 0 with -2 attack (min 0).
+    // Attack 0 -> 0 damage (0 wounds), Attack 1 -> 2 damage (1 wound).
+    let mut state = setup_combat_game(&["hydra"]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    state.players[0].armor = 2;
+
+    execute_curse_attack_index(
+        &mut state,
+        0,
+        &mk_types::ids::SkillId::from("krang_curse"),
+        "enemy_0",
+        0,
+    );
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    let wounds_after_0 = state.players[0]
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == crate::effect_queue::WOUND_CARD_ID)
+        .count();
+    assert_eq!(wounds_after_0, 0, "Cursed attack 0 should deal 0 damage");
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 1,
+        },
+        epoch,
+    )
+    .unwrap();
+    let wounds_after_1 = state.players[0]
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == crate::effect_queue::WOUND_CARD_ID)
+        .count();
+    assert_eq!(
+        wounds_after_1, 1,
+        "Uncursed attack 1 must still deal full 2 damage (1 wound)"
+    );
+}
+
+#[test]
+fn issue_1209_consume_mana_for_unit_tracks_spent_crystals() {
+    // Herbalist ability 0: Heal 2, costs Green mana.
+    // Spending a Green crystal must increment spent_crystals_this_turn.green.
+    let mut state = setup_playing_game(vec!["march", crate::effect_queue::WOUND_CARD_ID]);
+    state.players[0].pure_mana.clear();
+    state.players[0].crystals.green = 1;
+    state.players[0].units.push(PlayerUnit {
+        unit_id: UnitId::from("herbalist"),
+        instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    });
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+            ability_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.players[0].crystals.green, 0);
+    assert_eq!(
+        state.players[0].spent_crystals_this_turn.green, 1,
+        "Spending a crystal to activate a unit must increment spent_crystals_this_turn"
+    );
+}
+
+#[test]
+fn issue_1209_unit_heal_triggers_golden_grail_draw_on_heal() {
+    // Herbalist ability 0: Heal 2 (costs Green).
+    // With GoldenGrailDrawOnHeal active and 2 wounds in hand, healing must draw 2 cards.
+    let mut state = setup_playing_game(vec![
+        crate::effect_queue::WOUND_CARD_ID,
+        crate::effect_queue::WOUND_CARD_ID,
+    ]);
+    state.players[0].deck = vec![
+        CardId::from("march"),
+        CardId::from("rage"),
+        CardId::from("stamina"),
+    ];
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.players[0].units.push(PlayerUnit {
+        unit_id: UnitId::from("herbalist"),
+        instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    });
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("golden_grail_draw"),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from("golden_grail"),
+            player_id: state.players[0].id.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Turn,
+        scope: mk_types::modifier::ModifierScope::SelfScope,
+        effect: mk_types::modifier::ModifierEffect::GoldenGrailDrawOnHeal,
+        created_at_round: 1,
+        created_by_player_id: state.players[0].id.clone(),
+    });
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+            ability_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.players[0].wounds_healed_from_hand_this_turn, 2);
+    assert_eq!(
+        state.players[0].hand.len(),
+        2,
+        "GoldenGrailDrawOnHeal should draw 2 cards when unit heals 2 wounds"
+    );
+    assert_eq!(state.players[0].deck.len(), 1);
+    assert!(
+        !undo.can_undo(),
+        "Drawing cards via Golden Grail during unit heal should set an undo checkpoint"
+    );
+}
+
+#[test]
+fn issue_1209_early_return_unit_abilities_mark_dueling_involvement() {
+    // Test early-returning combat unit abilities all set DuelingTarget.unit_involved = true:
+    // - AttackOrBlockWoundSelf (utem_swordsmen ability 2)
+    // - SelectCombatEnemy (illusionists ability 1, costs White)
+    // - GainManaChoose (altem_mages ability 0)
+    // - AltemMagesColdFire (altem_mages ability 1)
+    // - AltemMagesAttackModifier (altem_mages ability 2, costs Black)
+    let cases: &[(&str, usize, Option<ManaColor>)] = &[
+        ("utem_swordsmen", 2, None),
+        ("illusionists", 1, Some(ManaColor::White)),
+        ("altem_mages", 0, None),
+        ("altem_mages", 1, None),
+        ("altem_mages", 2, Some(ManaColor::Black)),
+    ];
+
+    for &(unit_id, ability_index, mana) in cases {
+        let mut state = setup_combat_game(&["prowlers"]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+        if let Some(color) = mana {
+            state.players[0].pure_mana.push(ManaToken {
+                color,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            });
+        }
+        state.players[0].units.push(PlayerUnit {
+            unit_id: UnitId::from(unit_id),
+            instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+            level: 2,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: vec![],
+            mana_token: None,
+        });
+        state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+            id: mk_types::ids::ModifierId::from("dueling_target"),
+            source: mk_types::modifier::ModifierSource::Skill {
+                skill_id: mk_types::ids::SkillId::from("wolfhawk_dueling"),
+                player_id: state.players[0].id.clone(),
+            },
+            duration: mk_types::modifier::ModifierDuration::Combat,
+            scope: mk_types::modifier::ModifierScope::SelfScope,
+            effect: mk_types::modifier::ModifierEffect::DuelingTarget {
+                enemy_instance_id: "enemy_0".to_string(),
+                attack_applied: false,
+                unit_involved: false,
+            },
+            created_at_round: 1,
+            created_by_player_id: state.players[0].id.clone(),
+        });
+
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ActivateUnit {
+                unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+                ability_index,
+            },
+            epoch,
+        )
+        .unwrap();
+
+        assert_eq!(
+            state.players[0].units[0].state,
+            UnitState::Spent,
+            "Unit '{}' ability {} must be marked Spent",
+            unit_id, ability_index
+        );
+        let unit_involved = state.active_modifiers.iter().any(|m| {
+            matches!(
+                &m.effect,
+                mk_types::modifier::ModifierEffect::DuelingTarget {
+                    unit_involved: true,
+                    ..
+                }
+            )
+        });
+        assert!(
+            unit_involved,
+            "Unit '{}' ability {} must mark Dueling unit_involved = true",
+            unit_id, ability_index
+        );
+    }
+}
+
+#[test]
+fn issue_1209_one_unit_resistance_scoped_and_survives_earlier_unit_destruction() {
+    // Two units: unit_0 (Herbalist, armor 2, no resistance) and unit_1 (Peasants, armor 3,
+    // OneUnit Physical resistance).
+    // 1) First Prowlers (4 Physical) hits unit_0: if OneUnit { unit_index: 1 } leaked to unit_0,
+    //    ceil(4/2) = 2 <= 2 would absorb; instead 4 > 2 wounds unit_0 without using resistance.
+    // 2) Second Prowlers (4 Physical) hits wounded unit_0 -> destroys unit_0, shifting unit_1 to index 0.
+    // 3) Third Prowlers (4 Physical) hits unit_1 -> still has OneUnit Physical resistance:
+    //    ceil(4/2) = 2 <= armor 3 -> unwounded and resistance marked used.
+    let mut state = setup_combat_game(&["prowlers", "prowlers", "prowlers"]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    state.players[0].units.push(PlayerUnit {
+        unit_id: UnitId::from("herbalist"),
+        instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    });
+    state.players[0].units.push(PlayerUnit {
+        unit_id: UnitId::from("peasants"),
+        instance_id: mk_types::ids::UnitInstanceId::from("unit_1"),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    });
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("select_unit_mod_unit_1"),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from("force_of_nature"),
+            player_id: state.players[0].id.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Combat,
+        scope: mk_types::modifier::ModifierScope::OneUnit { unit_index: 1 },
+        effect: mk_types::modifier::ModifierEffect::GrantResistances {
+            resistances: vec![ResistanceElement::Physical],
+        },
+        created_at_round: 1,
+        created_by_player_id: state.players[0].id.clone(),
+    });
+
+    let mut undo = UndoStack::new();
+    // 1) Verify no leakage onto unit_0
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(
+        state.players[0].units[0].wounded,
+        "unit_0 must NOT receive unit_1's OneUnit Physical resistance (4 > armor 2 -> wounded)"
+    );
+    assert!(!state.players[0].units[0].used_resistance_this_combat);
+
+    // 2) Second attack destroys already-wounded unit_0
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 1,
+            attack_index: 0,
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].units.len(), 1, "unit_0 should be destroyed on second wound");
+    assert_eq!(state.players[0].units[0].instance_id.as_str(), "unit_1");
+
+    // 3) Shifted unit_1 retains its OneUnit Physical resistance
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 2,
+            attack_index: 0,
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_1"),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(
+        !state.players[0].units[0].wounded,
+        "Surviving unit_1 should retain OneUnit resistance after unit_0 destruction"
+    );
+    assert!(state.players[0].units[0].used_resistance_this_combat);
+}
+
+#[test]
+fn issue_1209_destroyed_one_unit_modifier_does_not_transfer_to_next_unit() {
+    // unit_0 (wounded Herbalist) owns OneUnit { unit_index: 0 } Physical resistance;
+    // unit_1 (Peasants, armor 3) has NO resistance.
+    // Medusa (6 Physical Paralyze) destroys unit_0 (ceil(6/2) = 3 > armor 2 -> Paralyze destroys).
+    // Its OneUnit { unit_index: 0 } modifier must be removed and NOT transfer to shifted unit_1.
+    let mut state = setup_combat_game(&["medusa", "prowlers"]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    state.players[0].units.push(PlayerUnit {
+        unit_id: UnitId::from("herbalist"),
+        instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    });
+    state.players[0].units.push(PlayerUnit {
+        unit_id: UnitId::from("peasants"),
+        instance_id: mk_types::ids::UnitInstanceId::from("unit_1"),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    });
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("select_unit_mod_unit_0"),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from("force_of_nature"),
+            player_id: state.players[0].id.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Combat,
+        scope: mk_types::modifier::ModifierScope::OneUnit { unit_index: 0 },
+        effect: mk_types::modifier::ModifierEffect::GrantResistances {
+            resistances: vec![ResistanceElement::Physical],
+        },
+        created_at_round: 1,
+        created_by_player_id: state.players[0].id.clone(),
+    });
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].units.len(), 1);
+    assert_eq!(state.players[0].units[0].instance_id.as_str(), "unit_1");
+
+    // Prowlers (4 Physical) vs unit_1 (Peasants armor 3) must wound unit_1 (no inherited resistance)
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 1,
+            attack_index: 0,
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_1"),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(
+        state.players[0].units[0].wounded,
+        "Destroyed unit_0's OneUnit resistance must NOT transfer to unit_1"
+    );
+    assert!(!state.players[0].units[0].used_resistance_this_combat);
+}
+
+#[test]
+fn issue_1209_curse_attack_index_auto_assign_hero_only_reduces_targeted_attack() {
+    // Hydra: 3 attacks of damage 2 each. Hero armor = 2. No units -> auto-assign on Block->AssignDamage.
+    // Curse targets attack_index = 1 (-2 attack, min 0).
+    // Auto-assign should deal 1 wound (attack 0) + 0 wounds (attack 1) + 1 wound (attack 2) = 2 wounds.
+    let mut state = setup_combat_game(&["hydra"]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.players[0].armor = 2;
+    state.players[0].units.clear();
+
+    execute_curse_attack_index(
+        &mut state,
+        0,
+        &mk_types::ids::SkillId::from("krang_curse"),
+        "enemy_0",
+        1,
+    );
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    let wounds = state.players[0]
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == crate::effect_queue::WOUND_CARD_ID)
+        .count();
+    assert_eq!(
+        wounds, 2,
+        "Auto-assigning Hydra with attack 1 cursed should deal 2 wounds (attacks 0 and 2)"
+    );
+}
+
+#[test]
+fn issue_1209_curse_attack_index_skips_zeroed_attack_in_enumeration_and_unit_assign() {
+    // Hydra: 3 attacks of damage 2 each. With a unit present, AssignDamage is interactive.
+    // Curse reduces attack_index = 0 from 2 -> 0.
+    // Enumeration should skip attack 0 and offer attack 1 first.
+    let mut state = setup_combat_game(&["hydra"]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    state.players[0].units.push(PlayerUnit {
+        unit_id: UnitId::from("herbalist"),
+        instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    });
+
+    execute_curse_attack_index(
+        &mut state,
+        0,
+        &mk_types::ids::SkillId::from("krang_curse"),
+        "enemy_0",
+        0,
+    );
+
+    let undo = UndoStack::new();
+    let legal = crate::legal_actions::enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::AssignDamageToHero {
+                enemy_index: 0,
+                attack_index: 1
+            }
+        )),
+        "AssignDamage enumeration should skip Curse-zeroed attack 0 and offer attack 1"
+    );
+    assert!(
+        !legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::AssignDamageToHero {
+                enemy_index: 0,
+                attack_index: 0
+            }
+        )),
+        "Curse-zeroed attack 0 should not be offered for damage assignment"
+    );
+
+    // Also verify AssignDamageToUnit respects Curse attack_index:
+    // Add +1 attack to all enemies so Hydra's attacks become:
+    // - attack 0 (cursed -2): max(0, 2 + 1 - 2) = 1 <= Herbalist armor 2 (unwounded)
+    // - attack 1 (uncursed):  2 + 1 = 3 > Herbalist armor 2 (wounded)
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("test_atk_plus_1"),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from("test"),
+            player_id: state.players[0].id.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Combat,
+        scope: mk_types::modifier::ModifierScope::AllEnemies,
+        effect: mk_types::modifier::ModifierEffect::EnemyStat {
+            stat: mk_types::modifier::EnemyStat::Attack,
+            amount: 1,
+            minimum: 0,
+            attack_index: None,
+            per_resistance: false,
+            fortified_amount: None,
+            exclude_resistance: None,
+        },
+        created_at_round: 1,
+        created_by_player_id: state.players[0].id.clone(),
+    });
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(
+        !state.players[0].units[0].wounded,
+        "Cursed attack 0 (2 + 1 - 2 = 1 <= armor 2) should not wound Herbalist"
+    );
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 1,
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(
+        state.players[0].units[0].wounded,
+        "Uncursed attack 1 (2 + 1 = 3 > armor 2) must wound Herbalist"
+    );
+}
+
+#[test]
+fn issue_1209_arcane_immune_enemy_ignores_all_enemies_armor_modifier() {
+    // Shadow: ArcaneImmunity + Elusive (armor 8 unblocked / 4 blocked), no resistances.
+    // Demolish AllEnemies Armor -1 (exclude_resistance: Fire) must NOT reduce Shadow's armor
+    // in either compute_total_target_armor or ResolveAttack.
+    let mut state = setup_combat_game(&["shadow"]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("demolish_armor"),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from("demolish"),
+            player_id: state.players[0].id.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Combat,
+        scope: mk_types::modifier::ModifierScope::AllEnemies,
+        effect: mk_types::modifier::ModifierEffect::EnemyStat {
+            stat: mk_types::modifier::EnemyStat::Armor,
+            amount: -1,
+            minimum: 1,
+            attack_index: None,
+            per_resistance: false,
+            fortified_amount: None,
+            exclude_resistance: Some(ResistanceElement::Fire),
+        },
+        created_at_round: 1,
+        created_by_player_id: state.players[0].id.clone(),
+    });
+
+    let combat = state.combat.as_ref().unwrap();
+    let total_armor = crate::legal_actions::combat::compute_total_target_armor(
+        combat,
+        &[CombatInstanceId::from("enemy_0")],
+        &state.active_modifiers,
+        None,
+    );
+    assert_eq!(
+        total_armor, 8,
+        "Arcane Immune unblocked Shadow must keep elusive armor 8 under AllEnemies armor modifier"
+    );
+
+    // With 7 Physical attack, ResolveAttack must NOT be offered as sufficient
+    state.combat.as_mut().unwrap().declared_attack_targets =
+        Some(vec![CombatInstanceId::from("enemy_0")]);
+    state.combat.as_mut().unwrap().declared_attack_type = Some(CombatType::Melee);
+    state.players[0].combat_accumulator.attack.normal = 7;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 7;
+    let undo = UndoStack::new();
+    let legal = crate::legal_actions::enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::ResolveAttack)),
+        "7 Physical attack must NOT be considered sufficient against Arcane Immune Shadow (armor 8)"
+    );
+}
+
+#[test]
+fn issue_1209_removed_resistance_allows_exclude_resistance_modifier() {
+    // Fire Elemental: armor 6, Fire resistant.
+    // After RemoveFireResistance strips its Fire resistance, Demolish (exclude_resistance: Fire)
+    // should reduce its armor from 6 to 5.
+    let mut state = setup_combat_game(&["fire_elemental"]);
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("remove_fire"),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from("chill"),
+            player_id: state.players[0].id.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Combat,
+        scope: mk_types::modifier::ModifierScope::OneEnemy {
+            enemy_id: "enemy_0".to_string(),
+        },
+        effect: mk_types::modifier::ModifierEffect::RemoveFireResistance,
+        created_at_round: 1,
+        created_by_player_id: state.players[0].id.clone(),
+    });
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("demolish_armor"),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from("demolish"),
+            player_id: state.players[0].id.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Combat,
+        scope: mk_types::modifier::ModifierScope::AllEnemies,
+        effect: mk_types::modifier::ModifierEffect::EnemyStat {
+            stat: mk_types::modifier::EnemyStat::Armor,
+            amount: -1,
+            minimum: 1,
+            attack_index: None,
+            per_resistance: false,
+            fortified_amount: None,
+            exclude_resistance: Some(ResistanceElement::Fire),
+        },
+        created_at_round: 1,
+        created_by_player_id: state.players[0].id.clone(),
+    });
+
+    let combat = state.combat.as_ref().unwrap();
+    let total_armor = crate::legal_actions::combat::compute_total_target_armor(
+        combat,
+        &[CombatInstanceId::from("enemy_0")],
+        &state.active_modifiers,
+        None,
+    );
+    assert_eq!(
+        total_armor, 5,
+        "Fire Elemental with stripped Fire resistance should be affected by Demolish (6 -> 5)"
+    );
+}
+
+#[test]
+fn issue_1209_unit_heal_golden_grail_empty_deck_and_player_scoping() {
+    // 1) Empty deck with GoldenGrailDrawOnHeal active -> heals wound, draws 0, undo still allowed.
+    let mut state = setup_playing_game(vec![crate::effect_queue::WOUND_CARD_ID]);
+    state.players[0].deck.clear();
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.players[0].units.push(PlayerUnit {
+        unit_id: UnitId::from("herbalist"),
+        instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    });
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("golden_grail_draw"),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from("golden_grail"),
+            player_id: state.players[0].id.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Turn,
+        scope: mk_types::modifier::ModifierScope::SelfScope,
+        effect: mk_types::modifier::ModifierEffect::GoldenGrailDrawOnHeal,
+        created_at_round: 1,
+        created_by_player_id: state.players[0].id.clone(),
+    });
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+            ability_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].wounds_healed_from_hand_this_turn, 1);
+    assert!(state.players[0].hand.is_empty());
+    assert!(
+        undo.can_undo(),
+        "No cards drawn from empty deck -> undo checkpoint should NOT be set"
+    );
+
+    // 2) Another player's GoldenGrailDrawOnHeal modifier must NOT draw cards for player 0.
+    let mut state2 = setup_playing_game(vec![crate::effect_queue::WOUND_CARD_ID]);
+    state2.players[0].deck = vec![CardId::from("march")];
+    state2.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state2.players[0].units.push(PlayerUnit {
+        unit_id: UnitId::from("herbalist"),
+        instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    });
+    state2.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("other_player_gg"),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from("golden_grail"),
+            player_id: mk_types::ids::PlayerId::from("other_player"),
+        },
+        duration: mk_types::modifier::ModifierDuration::Turn,
+        scope: mk_types::modifier::ModifierScope::SelfScope,
+        effect: mk_types::modifier::ModifierEffect::GoldenGrailDrawOnHeal,
+        created_at_round: 1,
+        created_by_player_id: mk_types::ids::PlayerId::from("other_player"),
+    });
+    let mut undo2 = UndoStack::new();
+    let epoch2 = state2.action_epoch;
+    apply_legal_action(
+        &mut state2,
+        &mut undo2,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+            ability_index: 0,
+        },
+        epoch2,
+    )
+    .unwrap();
+    assert_eq!(
+        state2.players[0].deck.len(),
+        1,
+        "Another player's GoldenGrailDrawOnHeal must not draw cards for player 0"
+    );
+}
+
+#[test]
+fn issue_1209_enemy_stat_exclude_resistance_still_applies_to_non_resistant_enemy() {
+    // Prowlers (armor 3, no Fire resistance) vs Fire Elemental (armor 6, Fire resistant).
+    // Demolish-style AllEnemies Armor -1 (min 1, exclude_resistance: Fire) should reduce Prowlers
+    // to 2 while leaving Fire Elemental at 6.
+    let mut state = setup_combat_game(&["prowlers", "fire_elemental"]);
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("demolish_armor"),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from("demolish"),
+            player_id: state.players[0].id.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Combat,
+        scope: mk_types::modifier::ModifierScope::AllEnemies,
+        effect: mk_types::modifier::ModifierEffect::EnemyStat {
+            stat: mk_types::modifier::EnemyStat::Armor,
+            amount: -1,
+            minimum: 1,
+            attack_index: None,
+            per_resistance: false,
+            fortified_amount: None,
+            exclude_resistance: Some(ResistanceElement::Fire),
+        },
+        created_at_round: 1,
+        created_by_player_id: state.players[0].id.clone(),
+    });
+
+    let combat = state.combat.as_ref().unwrap();
+    let prowlers_armor = crate::legal_actions::combat::compute_total_target_armor(
+        combat,
+        &[CombatInstanceId::from("enemy_0")],
+        &state.active_modifiers,
+        None,
+    );
+    let fire_elem_armor = crate::legal_actions::combat::compute_total_target_armor(
+        combat,
+        &[CombatInstanceId::from("enemy_1")],
+        &state.active_modifiers,
+        None,
+    );
+    assert_eq!(prowlers_armor, 2, "Non-Fire-resistant Prowlers should drop from 3 to 2");
+    assert_eq!(fire_elem_armor, 6, "Fire-resistant Fire Elemental should remain at 6");
+}
+
+
+

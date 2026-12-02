@@ -191,7 +191,7 @@ pub(super) fn apply_gain_healing(state: &mut GameState, player_idx: usize, amoun
         }
 
         // GoldenGrailDrawOnHeal: draw 1 card per wound healed
-        if has_golden_grail_draw_on_heal(&state.active_modifiers) {
+        if has_golden_grail_draw_on_heal(&state.active_modifiers, &state.players[player_idx].id) {
             return ResolveResult::Decomposed(vec![CardEffect::DrawCards { count: healed }]);
         }
     }
@@ -227,10 +227,14 @@ pub(crate) fn consume_golden_grail_fame(
     fame_awarded
 }
 
-/// Check if GoldenGrailDrawOnHeal modifier is active.
-pub(crate) fn has_golden_grail_draw_on_heal(modifiers: &[ActiveModifier]) -> bool {
+/// Check if GoldenGrailDrawOnHeal modifier is active for the given player.
+pub(crate) fn has_golden_grail_draw_on_heal(
+    modifiers: &[ActiveModifier],
+    player_id: &mk_types::ids::PlayerId,
+) -> bool {
     modifiers.iter().any(|m| {
-        matches!(&m.effect, ModifierEffect::GoldenGrailDrawOnHeal)
+        m.created_by_player_id == *player_id
+            && matches!(&m.effect, ModifierEffect::GoldenGrailDrawOnHeal)
     })
 }
 

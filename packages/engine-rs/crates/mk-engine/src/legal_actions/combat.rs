@@ -462,16 +462,18 @@ pub(crate) fn compute_total_target_armor(
                 enemy_city_color,
                 enemy.is_blocked,
             );
-            let (armor_change, armor_min) =
-                crate::combat_resolution::get_enemy_armor_modifier(
-                    modifiers,
-                    enemy.instance_id.as_str(),
-                );
-            if armor_change != 0 {
-                Some((base as i32 + armor_change).max(armor_min as i32) as u32)
-            } else {
-                Some(base)
+            if !has_ability(def, EnemyAbilityType::ArcaneImmunity) {
+                let (armor_change, armor_min) =
+                    crate::combat_resolution::get_enemy_armor_modifier(
+                        modifiers,
+                        &enemy.instance_id,
+                        &enemy.enemy_id,
+                    );
+                if armor_change != 0 {
+                    return Some((base as i32 + armor_change).max(armor_min as i32) as u32);
+                }
             }
+            Some(base)
         })
         .sum()
 }
@@ -662,10 +664,15 @@ pub(super) fn enumerate_damage_assignments(
                 continue;
             }
 
-            // Check damage > 0 (zero-damage attacks skip assignment)
-            let enemy_city_color = effective_city_color_for_enemy(combat, enemy);
-            let (base_damage, _, _) = crate::combat_resolution::get_enemy_attack_info_with_city(def, attack_idx, enemy_city_color);
-            if base_damage == 0 {
+            // Check effective damage > 0 (zero-damage attacks skip assignment)
+            let effective_damage = crate::combat_resolution::effective_enemy_attack_damage(
+                combat,
+                enemy,
+                def,
+                attack_idx,
+                &state.active_modifiers,
+            );
+            if effective_damage == 0 {
                 continue;
             }
 
@@ -742,9 +749,14 @@ pub(super) fn all_damage_assigned(combat: &CombatState, player_id: &str, modifie
             if enemy.attacks_cancelled.get(attack_idx).copied().unwrap_or(false) {
                 continue;
             }
-            let enemy_city_color = effective_city_color_for_enemy(combat, enemy);
-            let (base_damage, _, _) = crate::combat_resolution::get_enemy_attack_info_with_city(def, attack_idx, enemy_city_color);
-            if base_damage == 0 {
+            let effective_damage = crate::combat_resolution::effective_enemy_attack_damage(
+                combat,
+                enemy,
+                def,
+                attack_idx,
+                modifiers,
+            );
+            if effective_damage == 0 {
                 continue;
             }
             return false; // Found an unassigned attack with damage
