@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import type { Container } from "pixi.js";
 import {
   makeInvisiblePointerHitTarget,
   makePointerPassthrough,
@@ -6,8 +7,8 @@ import {
 
 describe("pie menu hit testing", () => {
   it("makes labels ignore pointer hits so clicks reach the wedge underneath", () => {
-    const label = {
-      eventMode: "static" as const,
+    const label: Pick<Container, "eventMode" | "cursor"> = {
+      eventMode: "static",
       cursor: "pointer",
     };
 
@@ -18,8 +19,8 @@ describe("pie menu hit testing", () => {
   });
 
   it("creates an invisible pointer target for text-covered wedge areas", () => {
-    const hitTarget = {
-      eventMode: "none" as const,
+    const hitTarget: Pick<Container, "eventMode" | "cursor" | "alpha"> = {
+      eventMode: "none",
       cursor: "default",
       alpha: 1,
     };

@@ -5,13 +5,23 @@ import "./PlayerHand.css";
 import { PixiUnitCarousel, type UnitClickInfo } from "./PixiUnitCarousel";
 import { PixiTacticCarousel } from "./PixiTacticCarousel";
 import { UnitAbilityMenu } from "./UnitAbilityMenu";
-import { type CardId, type UnitId } from "@mage-knight/shared";
+import {
+  type CardId,
+  type UnitId,
+  type ManaColor,
+  type PlayableCard,
+  type SidewaysAs,
+} from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useIsMyTurn } from "../../hooks/useIsMyTurn";
 import { useCardInteraction } from "../CardInteraction";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
-import { groupCardActions, extractTacticOptions, extractUnitActions } from "../../rust/legalActionUtils";
+import {
+  groupCardActions,
+  extractTacticOptions,
+  extractUnitActions,
+} from "../../rust/legalActionUtils";
 import { isEditableHotkeyTarget, matchesHotkey } from "../../utils/hotkeys";
 
 // Menu state types
@@ -152,24 +162,25 @@ export function PlayerHand({ onOfferViewChange }: PlayerHandProps = {}) {
     [legalActions]
   );
 
-  // Get playable cards — convert CardActionGroup to a PlayableCard-compatible shape
+  // Get playable cards — convert CardActionGroup to a strictly typed PlayableCard map
   const playableCardMap = useMemo(() => {
-    const map = new Map();
+    const map = new Map<CardId, PlayableCard>();
     for (const [cardId, group] of cardActions) {
-      map.set(cardId, {
-        cardId,
-        handIndex: group.handIndex,
+      const typedCardId = cardId as CardId;
+      map.set(typedCardId, {
+        cardId: typedCardId,
+        name: cardId,
         canPlayBasic: !!group.basic,
         canPlayPowered: group.powered.length > 0,
-        requiredMana: group.powered[0]?.manaColor ?? null,
+        requiredMana: group.powered[0]?.manaColor as ManaColor | undefined,
+        basicEffectDescription: "",
+        poweredEffectDescription: "",
         isSpell: false, // Rust doesn't distinguish — not needed for action dispatch
         canPlaySideways: group.sideways.length > 0,
-        sidewaysOptions: group.sideways.map((s: { sidewaysAs: string }) => ({
-          as: s.sidewaysAs,
+        sidewaysOptions: group.sideways.map((s) => ({
+          as: s.sidewaysAs as SidewaysAs,
           value: 1,
         })),
-        // Carry the action group for UnifiedCardMenu to use
-        _rustActions: group,
       });
     }
     return map;
@@ -225,9 +236,10 @@ export function PlayerHand({ onOfferViewChange }: PlayerHandProps = {}) {
     if (!cardId) return;
 
     const playability = playableCardMap.get(cardId);
+    const actions = cardActions.get(cardId);
 
     // Don't allow selecting non-playable cards
-    if (!playability) {
+    if (!playability || !actions) {
       return;
     }
 
@@ -243,10 +255,11 @@ export function PlayerHand({ onOfferViewChange }: PlayerHandProps = {}) {
         cardId,
         cardIndex: index,
         playability,
+        cardActions: actions,
         sourceRect: rect,
       });
     }
-  }, [isMyTurn, handArray, playableCardMap, activeMenuState, cardInteractionDispatch]);
+  }, [isMyTurn, handArray, playableCardMap, cardActions, activeMenuState, cardInteractionDispatch]);
 
   // Handle unit click - show ability selection menu
   const handleUnitClick = useCallback((info: UnitClickInfo) => {
@@ -257,6 +270,7 @@ export function PlayerHand({ onOfferViewChange }: PlayerHandProps = {}) {
     const unit = player?.units[unitIndex];
     if (!unit) return;
 
+    // Find legal activations for this unit
     const activations = unitActions.get(unitInstanceId);
     if (!activations || activations.length === 0) return;
 

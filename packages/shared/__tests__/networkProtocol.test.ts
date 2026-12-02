@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -99,10 +99,10 @@ describe("network protocol schemas", () => {
 
 describe("card end-turn protocol compatibility", () => {
   it("uses a new version and rejects the previous wire contract", () => {
-    expect(NETWORK_PROTOCOL_VERSION).toBe("1.2.8");
+    expect(NETWORK_PROTOCOL_VERSION).toBe("1.2.9");
     const action = { type: RESOLVE_CARD_END_TURN_EFFECT_ACTION, decision: { type: "accept" } };
     expect(parseClientMessage({ protocolVersion: NETWORK_PROTOCOL_VERSION, type: CLIENT_MESSAGE_ACTION, action }).ok).toBe(true);
-    const old = parseClientMessage({ protocolVersion: "1.2.7", type: CLIENT_MESSAGE_ACTION, action });
+    const old = parseClientMessage({ protocolVersion: "1.2.8", type: CLIENT_MESSAGE_ACTION, action });
     expect(old.ok).toBe(false);
     if (!old.ok) expect(old.error.code).toBe(PROTOCOL_PARSE_ERROR_UNSUPPORTED_VERSION);
   });

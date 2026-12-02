@@ -10,6 +10,7 @@
     "import-tb": "packages/python-sdk/scripts/run-import-tb",
     "train-rl": "packages/python-sdk/scripts/run-train-rl",
     "build": "bun run --filter '*' build",
+    "typecheck": "bun run --filter @mage-knight/shared typecheck && bun run --filter @mage-knight/client typecheck",
     "test": "cd packages/engine-rs && cargo test --workspace --exclude mk-python",
     "test:fast": "cd packages/engine-rs && cargo test --profile dev-opt --workspace --exclude mk-python",
     "lint": "oxlint -c .oxlintrc.json --deny-warnings packages/*/src",

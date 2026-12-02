@@ -292,7 +292,7 @@ export function GameProvider(props: GameProviderProps) {
     }
 
     if (rustConnectionRef.current) {
-      rustConnectionRef.current.sendAction(action as LegalAction, epochRef.current);
+      rustConnectionRef.current.sendAction(action, epochRef.current);
     }
   }, []);
 

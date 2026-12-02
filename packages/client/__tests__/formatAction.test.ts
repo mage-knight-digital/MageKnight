@@ -1,0 +1,37 @@
+import { describe, expect, it } from "bun:test";
+import { formatAction } from "../src/utils/formatAction";
+
+describe("formatAction", () => {
+  it("formats card play variants using typed fields", () => {
+    expect(formatAction({ PlayCardBasic: { hand_index: 0, card_id: "march" } })).toBe(
+      "Play March (basic)"
+    );
+    expect(
+      formatAction({ PlayCardPowered: { hand_index: 1, card_id: "swiftness", mana_color: "white" } })
+    ).toBe("Play Swiftness (white powered)");
+    expect(
+      formatAction({ PlayCardSideways: { hand_index: 2, card_id: "rage", sideways_as: "move" } })
+    ).toBe("Rage sideways → Move");
+  });
+
+  it("formats BuySpell and LearnAdvancedAction using card_id", () => {
+    expect(
+      formatAction({ BuySpell: { card_id: "fireball", offer_index: 0, mana_color: "red" } })
+    ).toBe("Buy spell: Fireball");
+    expect(
+      formatAction({ LearnAdvancedAction: { card_id: "ice_bolt", offer_index: 1 } })
+    ).toBe("Learn AA: Ice Bolt");
+  });
+
+  it("formats movement, level-up, unit variants, and fallback variants", () => {
+    expect(formatAction({ Move: { target: { q: 2, r: -1 }, cost: 2 } })).toBe("Move to (2,-1)");
+    expect(
+      formatAction({ ChooseLevelUpSkill: { skill_index: 0, from_common_pool: true } })
+    ).toBe("Level skill #0 (common)");
+    expect(formatAction("EndTurn")).toBe("End Turn");
+    expect(formatAction("BurnMonastery")).toBe("Burn Monastery");
+    expect(formatAction({ SelectArtifact: { card_id: "banner_of_glory" } })).toBe(
+      "Select Artifact: Banner Of Glory"
+    );
+  });
+});

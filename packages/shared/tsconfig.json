@@ -1,6 +1,7 @@
 {
   "extends": "../../tsconfig.json",
   "compilerOptions": {
+    "types": ["bun"],
     "rootDir": ".",
     "outDir": "./dist"
   },

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import type { NarrationPlayer } from "../src/events/narrateEvent.js";
 import { formatCombatPhase, narrateRustEvent } from "../src/events/narrateRustEvent.js";
 

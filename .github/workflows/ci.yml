@@ -54,6 +54,9 @@ jobs:
       - name: bun run build (all packages)
         run: bun run build
 
+      - name: tsc --noEmit (shared + client)
+        run: bun run typecheck
+
       - name: check production client server URLs
         env:
           VITE_RUST_SERVER_URL: wss://api.mageknightdigital.app/ws

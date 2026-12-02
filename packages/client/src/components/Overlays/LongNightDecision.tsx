@@ -33,6 +33,7 @@ export function LongNightDecision() {
     return null;
   }
 
+  const handCount = Array.isArray(player.hand) ? player.hand.length : player.hand;
   const drawLimitStr = player.pending?.options?.[0];
   const drawLimit = drawLimitStr
     ? parseInt(drawLimitStr, 10) || player.handLimit
@@ -52,7 +53,7 @@ export function LongNightDecision() {
       <div className="overlay__content choice-selection">
         <h2 className="choice-selection__title">Long Night</h2>
         <p style={{ color: "#999", marginBottom: "1rem", textAlign: "center" }}>
-          Your Deed deck emptied while drawing up to your hand limit ({player.handCount} / {drawLimit}).
+          Your Deed deck emptied while drawing up to your hand limit ({handCount} / {drawLimit}).
           Activate Long Night to shuffle your discard pile, put {refillCount} card{refillCount === 1 ? "" : "s"} into your deck, and continue drawing?
         </p>
 
@@ -98,7 +99,7 @@ export function LongNightDecision() {
             >
               Skip
               <div style={{ fontSize: "0.7rem", fontWeight: 400, marginTop: "0.25rem" }}>
-                Stop drawing ({player.handCount} card{player.handCount === 1 ? "" : "s"} in hand)
+                Stop drawing ({handCount} card{handCount === 1 ? "" : "s"} in hand)
               </div>
             </button>
           )}

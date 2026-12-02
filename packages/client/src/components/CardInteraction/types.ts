@@ -16,6 +16,7 @@ import type {
   ClientPendingInfo,
   SidewaysAs,
 } from "@mage-knight/shared";
+import type { CardActionGroup } from "../../rust/legalActionUtils";
 
 /**
  * Pending info from the Rust engine's ClientPlayer.pending field.
@@ -35,8 +36,10 @@ interface CardInteractionBase {
   readonly cardId: CardId;
   /** Index of the card in hand (for positioning) */
   readonly cardIndex: number;
-  /** Playability info from validActions */
+  /** Playability info for wedge configuration */
   readonly playability: PlayableCard;
+  /** Typed Rust LegalActions grouped for this card */
+  readonly cardActions: CardActionGroup;
   /** Source rect for animation positioning */
   readonly sourceRect: DOMRect;
 }
@@ -131,6 +134,7 @@ interface OpenMenuAction {
   readonly cardId: CardId;
   readonly cardIndex: number;
   readonly playability: PlayableCard;
+  readonly cardActions: CardActionGroup;
   readonly sourceRect: DOMRect;
 }
 

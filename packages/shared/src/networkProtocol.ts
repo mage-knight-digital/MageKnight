@@ -11,7 +11,8 @@ export const NETWORK_PROTOCOL_VERSION_5 = "1.2.5" as const;
 export const NETWORK_PROTOCOL_VERSION_6 = "1.2.6" as const;
 export const NETWORK_PROTOCOL_VERSION_7 = "1.2.7" as const;
 export const NETWORK_PROTOCOL_VERSION_8 = "1.2.8" as const;
-export const NETWORK_PROTOCOL_VERSION = NETWORK_PROTOCOL_VERSION_8;
+export const NETWORK_PROTOCOL_VERSION_9 = "1.2.9" as const;
+export const NETWORK_PROTOCOL_VERSION = NETWORK_PROTOCOL_VERSION_9;
 
 export type NetworkProtocolVersion = typeof NETWORK_PROTOCOL_VERSION;
 
@@ -191,6 +192,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+function isPlayerActionRecord(value: Record<string, unknown>): value is PlayerAction & Record<string, unknown> {
+  const actionType = value["type"];
+  return typeof actionType === "string" && KNOWN_ACTION_TYPES.has(actionType);
+}
+
+function isClientGameStateRecord(value: unknown): value is ClientGameState {
+  return isRecord(value);
+}
+
+function isStringArray(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string" && item.length > 0);
+}
+
 function invalid(code: ProtocolParseErrorCode, message: string): ParseResult<never> {
   return { ok: false, error: { code, message } };
 }
@@ -200,15 +214,16 @@ function validateEnvelope(value: unknown): ParseResult<Record<string, unknown>> 
     return invalid(PROTOCOL_PARSE_ERROR_INVALID_ENVELOPE, "Message must be a JSON object.");
   }
 
-  const type = value.type;
+  const type = value["type"];
   if (typeof type !== "string" || type.length === 0) {
     return invalid(PROTOCOL_PARSE_ERROR_INVALID_ENVELOPE, "Message type must be a non-empty string.");
   }
 
-  if (value.protocolVersion !== NETWORK_PROTOCOL_VERSION) {
+  const protocolVersion = value["protocolVersion"];
+  if (protocolVersion !== NETWORK_PROTOCOL_VERSION) {
     return invalid(
       PROTOCOL_PARSE_ERROR_UNSUPPORTED_VERSION,
-      `Unsupported protocol version: ${String(value.protocolVersion)}.`
+      `Unsupported protocol version: ${String(protocolVersion)}.`
     );
   }
 
@@ -221,29 +236,37 @@ export function parseClientMessage(value: unknown): ParseResult<ClientMessage> {
     return envelope;
   }
 
-  switch (envelope.message.type) {
+  const messageType = envelope.message["type"];
+  switch (messageType) {
     case CLIENT_MESSAGE_ACTION: {
-      const action = envelope.message.action;
-      if (!isRecord(action) || typeof action.type !== "string" || action.type.length === 0) {
+      const action = envelope.message["action"];
+      if (!isRecord(action) || typeof action["type"] !== "string" || action["type"].length === 0) {
         return invalid(
           PROTOCOL_PARSE_ERROR_INVALID_PAYLOAD,
           "Action message payload must include a non-empty action.type string."
         );
       }
 
-      if (!KNOWN_ACTION_TYPES.has(action.type)) {
+      if (!isPlayerActionRecord(action)) {
         return invalid(
           PROTOCOL_PARSE_ERROR_INVALID_PAYLOAD,
-          `Unknown action type: ${action.type}.`
+          `Unknown action type: ${action["type"]}.`
         );
       }
 
-      return { ok: true, message: envelope.message as ClientActionMessage };
+      return {
+        ok: true,
+        message: {
+          protocolVersion: NETWORK_PROTOCOL_VERSION,
+          type: CLIENT_MESSAGE_ACTION,
+          action,
+        },
+      };
     }
     case CLIENT_MESSAGE_LOBBY_SUBSCRIBE: {
-      const gameId = envelope.message.gameId;
-      const playerId = envelope.message.playerId;
-      const sessionToken = envelope.message.sessionToken;
+      const gameId = envelope.message["gameId"];
+      const playerId = envelope.message["playerId"];
+      const sessionToken = envelope.message["sessionToken"];
 
       if (typeof gameId !== "string" || gameId.length === 0) {
         return invalid(PROTOCOL_PARSE_ERROR_INVALID_PAYLOAD, "lobby_subscribe requires gameId.");
@@ -260,12 +283,21 @@ export function parseClientMessage(value: unknown): ParseResult<ClientMessage> {
         );
       }
 
-      return { ok: true, message: envelope.message as ClientLobbySubscribeMessage };
+      return {
+        ok: true,
+        message: {
+          protocolVersion: NETWORK_PROTOCOL_VERSION,
+          type: CLIENT_MESSAGE_LOBBY_SUBSCRIBE,
+          gameId,
+          playerId,
+          ...(sessionToken !== undefined ? { sessionToken } : {}),
+        },
+      };
     }
     default:
       return invalid(
         PROTOCOL_PARSE_ERROR_UNKNOWN_MESSAGE_TYPE,
-        `Unknown client message type: ${String(envelope.message.type)}.`
+        `Unknown client message type: ${String(messageType)}.`
       );
   }
 }
@@ -276,24 +308,33 @@ export function parseServerMessage(value: unknown): ParseResult<ServerMessage> {
     return envelope;
   }
 
-  switch (envelope.message.type) {
+  const messageType = envelope.message["type"];
+  switch (messageType) {
     case SERVER_MESSAGE_STATE_UPDATE: {
-      const events = envelope.message.events;
-      const state = envelope.message.state;
+      const events = envelope.message["events"];
+      const state = envelope.message["state"];
 
       // TODO(protocol): parse nested GameEvent[] and ClientGameState shapes once deep schemas are available.
-      if (!Array.isArray(events) || !isRecord(state)) {
+      if (!Array.isArray(events) || !isClientGameStateRecord(state)) {
         return invalid(
           PROTOCOL_PARSE_ERROR_INVALID_PAYLOAD,
           "state_update requires events[] and state object."
         );
       }
 
-      return { ok: true, message: envelope.message as StateUpdateMessage };
+      return {
+        ok: true,
+        message: {
+          protocolVersion: NETWORK_PROTOCOL_VERSION,
+          type: SERVER_MESSAGE_STATE_UPDATE,
+          events: events as GameEvent[],
+          state,
+        },
+      };
     }
     case SERVER_MESSAGE_ERROR: {
-      const message = envelope.message.message;
-      const errorCode = envelope.message.errorCode;
+      const message = envelope.message["message"];
+      const errorCode = envelope.message["errorCode"];
       if (typeof message !== "string" || message.length === 0) {
         return invalid(PROTOCOL_PARSE_ERROR_INVALID_PAYLOAD, "error requires a non-empty message.");
       }
@@ -305,10 +346,21 @@ export function parseServerMessage(value: unknown): ParseResult<ServerMessage> {
         );
       }
 
-      return { ok: true, message: envelope.message as ErrorMessage };
+      return {
+        ok: true,
+        message: {
+          protocolVersion: NETWORK_PROTOCOL_VERSION,
+          type: SERVER_MESSAGE_ERROR,
+          message,
+          ...(errorCode !== undefined ? { errorCode } : {}),
+        },
+      };
     }
     case SERVER_MESSAGE_LOBBY_STATE: {
-      const { gameId, status, playerIds, maxPlayers } = envelope.message;
+      const gameId = envelope.message["gameId"];
+      const status = envelope.message["status"];
+      const playerIds = envelope.message["playerIds"];
+      const maxPlayers = envelope.message["maxPlayers"];
       if (typeof gameId !== "string" || gameId.length === 0) {
         return invalid(PROTOCOL_PARSE_ERROR_INVALID_PAYLOAD, "lobby_state requires gameId.");
       }
@@ -317,7 +369,7 @@ export function parseServerMessage(value: unknown): ParseResult<ServerMessage> {
         return invalid(PROTOCOL_PARSE_ERROR_INVALID_PAYLOAD, "lobby_state status must be lobby or started.");
       }
 
-      if (!Array.isArray(playerIds) || playerIds.some((id) => typeof id !== "string" || id.length === 0)) {
+      if (!Array.isArray(playerIds) || !isStringArray(playerIds)) {
         return invalid(PROTOCOL_PARSE_ERROR_INVALID_PAYLOAD, "lobby_state requires playerIds[] of strings.");
       }
 
@@ -325,12 +377,22 @@ export function parseServerMessage(value: unknown): ParseResult<ServerMessage> {
         return invalid(PROTOCOL_PARSE_ERROR_INVALID_PAYLOAD, "lobby_state requires maxPlayers integer > 0.");
       }
 
-      return { ok: true, message: envelope.message as LobbyStateMessage };
+      return {
+        ok: true,
+        message: {
+          protocolVersion: NETWORK_PROTOCOL_VERSION,
+          type: SERVER_MESSAGE_LOBBY_STATE,
+          gameId,
+          status,
+          playerIds,
+          maxPlayers,
+        },
+      };
     }
     default:
       return invalid(
         PROTOCOL_PARSE_ERROR_UNKNOWN_MESSAGE_TYPE,
-        `Unknown server message type: ${String(envelope.message.type)}.`
+        `Unknown server message type: ${String(messageType)}.`
       );
   }
 }

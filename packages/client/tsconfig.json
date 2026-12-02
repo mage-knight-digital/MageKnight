@@ -2,6 +2,7 @@
   "extends": "../../tsconfig.json",
   "compilerOptions": {
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["bun"],
     "jsx": "react-jsx",
     "noEmit": true,
     "isolatedModules": true,
@@ -9,7 +10,7 @@
     "allowImportingTsExtensions": true,
     "exactOptionalPropertyTypes": false
   },
-  "include": ["src"],
+  "include": ["src", "__tests__"],
   "references": [
     { "path": "./tsconfig.node.json" }
   ]

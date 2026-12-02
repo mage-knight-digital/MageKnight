@@ -17,61 +17,78 @@ function humanizeVariant(name: string): string {
 
 /** Format a LegalAction into a concise human-readable label. */
 export function formatAction(action: LegalAction): string {
-  const type = actionType(action);
-  const data = actionData(action);
-
-  switch (type) {
-    case "PlayCardBasic":
-      return `Play ${humanizeId(data?.card_id as string)} (basic)`;
-    case "PlayCardPowered":
-      return `Play ${humanizeId(data?.card_id as string)} (${data?.mana_color} powered)`;
-    case "PlayCardSideways": {
-      const sideways = data?.sideways_as as string | undefined;
-      const suffix = sideways ? ` → ${humanizeId(sideways)}` : "";
-      return `${humanizeId(data?.card_id as string)} sideways${suffix}`;
-    }
-    case "SelectTactic":
-      return `Tactic: ${humanizeId(data?.tactic_id as string)}`;
-    case "Move": {
-      const t = data?.target as { q: number; r: number } | undefined;
-      return t ? `Move to (${t.q},${t.r})` : "Move";
-    }
-    case "Explore":
-      return "Explore";
-    case "EndTurn":
-      return "End Turn";
-    case "BeginInteraction":
-      return "Begin Interaction";
-    case "DeclareRest":
-      return "Declare Rest";
-    case "ForfeitTurn":
-      return "Forfeit Turn";
-    case "ResolveChoice":
-      return `Choose option ${data?.choice_index}`;
-    case "ChallengeRampaging":
-      return "Challenge rampaging";
-    case "UseSkill":
-      return `Skill: ${humanizeId(data?.skill_id as string)}`;
-    case "RecruitUnit":
-      return `Recruit ${humanizeId(data?.unit_id as string)}`;
-    case "ActivateUnit":
-      return `Activate unit`;
-    case "BuySpell":
-      return `Buy spell: ${humanizeId(data?.spell_id as string ?? "?")}`;
-    case "LearnAdvancedAction":
-      return `Learn AA: ${humanizeId(data?.advanced_action_id as string ?? "?")}`;
-    case "ChooseLevelUpSkill":
-      return `Level skill #${data?.skill_index ?? "?"}${data?.from_common_pool ? " (common)" : ""}`;
-    case "ChooseLevelUpAdvancedAction":
-      return `Level AA: ${humanizeId(data?.advanced_action_id as string ?? "?")}`;
-    default: {
-      // Fallback: humanize variant name + first string field value
-      const label = humanizeVariant(type);
-      if (data) {
-        const firstVal = Object.values(data).find((v) => typeof v === "string");
-        if (firstVal) return `${label}: ${humanizeId(firstVal as string)}`;
-      }
-      return label;
+  if (typeof action === "string") {
+    switch (action) {
+      case "EndTurn":
+        return "End Turn";
+      case "BeginInteraction":
+        return "Begin Interaction";
+      case "DeclareRest":
+        return "Declare Rest";
+      case "ForfeitTurn":
+        return "Forfeit Turn";
+      default:
+        return humanizeVariant(action);
     }
   }
+
+  if ("PlayCardBasic" in action) {
+    return `Play ${humanizeId(action.PlayCardBasic.card_id)} (basic)`;
+  }
+  if ("PlayCardPowered" in action) {
+    return `Play ${humanizeId(action.PlayCardPowered.card_id)} (${action.PlayCardPowered.mana_color} powered)`;
+  }
+  if ("PlayCardSideways" in action) {
+    const sideways = action.PlayCardSideways.sideways_as;
+    const suffix = sideways ? ` → ${humanizeId(sideways)}` : "";
+    return `${humanizeId(action.PlayCardSideways.card_id)} sideways${suffix}`;
+  }
+  if ("SelectTactic" in action) {
+    return `Tactic: ${humanizeId(action.SelectTactic.tactic_id)}`;
+  }
+  if ("Move" in action) {
+    const t = action.Move.target;
+    return `Move to (${t.q},${t.r})`;
+  }
+  if ("Explore" in action) {
+    return "Explore";
+  }
+  if ("ResolveChoice" in action) {
+    return `Choose option ${action.ResolveChoice.choice_index}`;
+  }
+  if ("ChallengeRampaging" in action) {
+    return "Challenge rampaging";
+  }
+  if ("UseSkill" in action) {
+    return `Skill: ${humanizeId(action.UseSkill.skill_id)}`;
+  }
+  if ("RecruitUnit" in action) {
+    return `Recruit ${humanizeId(action.RecruitUnit.unit_id)}`;
+  }
+  if ("ActivateUnit" in action) {
+    return "Activate unit";
+  }
+  if ("BuySpell" in action) {
+    return `Buy spell: ${humanizeId(action.BuySpell.card_id)}`;
+  }
+  if ("LearnAdvancedAction" in action) {
+    return `Learn AA: ${humanizeId(action.LearnAdvancedAction.card_id)}`;
+  }
+  if ("ChooseLevelUpSkill" in action) {
+    const { skill_index, from_common_pool } = action.ChooseLevelUpSkill;
+    return `Level skill #${skill_index}${from_common_pool ? " (common)" : ""}`;
+  }
+  if ("ChooseLevelUpAdvancedAction" in action) {
+    return `Level AA: ${humanizeId(action.ChooseLevelUpAdvancedAction.advanced_action_id)}`;
+  }
+
+  // Fallback: humanize variant name + first string field value
+  const type = actionType(action);
+  const data = actionData(action);
+  const label = humanizeVariant(type);
+  if (data) {
+    const firstVal = Object.values(data).find((v) => typeof v === "string");
+    if (firstVal) return `${label}: ${humanizeId(firstVal)}`;
+  }
+  return label;
 }
