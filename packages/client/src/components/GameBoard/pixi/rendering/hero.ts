@@ -18,6 +18,9 @@ import { HEX_SIZE, HERO_TOKEN_RADIUS } from "../types";
 /** Offset radius when multiple heroes share a hex */
 const SAME_HEX_OFFSET = HEX_SIZE * 0.35;
 
+/** Monotonic render token per hero container to prevent stale async texture loads from duplicating sprites */
+const heroRenderTokens = new WeakMap<Container, number>();
+
 /**
  * Calculate pixel offsets for heroes sharing the same hex.
  * Heroes are evenly spaced in a circle around the hex center.
@@ -60,9 +63,14 @@ export async function renderHeroIntoContainer(
   options: HeroRenderOptions,
   onRightClick?: () => void
 ): Promise<void> {
-  container.removeChildren();
+  const renderToken = (heroRenderTokens.get(container) ?? 0) + 1;
+  heroRenderTokens.set(container, renderToken);
 
-  if (!position || !heroId) return;
+  if (!position || !heroId) {
+    container.removeChildren();
+    container.eventMode = "none";
+    return;
+  }
 
   const { isLocal, heroName, indexInHex, totalInHex } = options;
   const offset = getHeroOffset(indexInHex, totalInHex);
@@ -70,6 +78,11 @@ export async function renderHeroIntoContainer(
   try {
     const tokenUrl = getHeroTokenUrl(heroId);
     const texture = await Assets.load(tokenUrl);
+    if (heroRenderTokens.get(container) !== renderToken || container.destroyed) {
+      return;
+    }
+
+    container.removeChildren();
     const sprite = new Sprite(texture);
     sprite.label = "hero-token";
 
@@ -148,6 +161,10 @@ export async function renderHeroIntoContainer(
       container.eventMode = "none";
     }
   } catch (error) {
+    if (heroRenderTokens.get(container) !== renderToken || container.destroyed) {
+      return;
+    }
+    container.removeChildren();
     // Fallback to simple circle if sprite fails to load
     console.error(`Failed to load hero token for ${heroId}:`, error);
     const heroGraphics = new Graphics();

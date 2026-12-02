@@ -319,8 +319,9 @@ export function PixiHexGrid({
     resetRenderer,
   } = useGameBoardRenderer({
     isInitialized,
-    state,
-    player,
+    map: state?.map ?? null,
+    players: state?.players ?? null,
+    timeOfDay: state?.timeOfDay ?? null,
     myPlayerId,
     exploreTargets,
     appRef,
@@ -341,7 +342,9 @@ export function PixiHexGrid({
     onHeroRightClick: handleHeroRightClick,
   });
 
-  resetRendererRef.current = resetRenderer;
+  useEffect(() => {
+    resetRendererRef.current = resetRenderer;
+  }, [resetRenderer]);
 
   // Hide world and background when in combat (so hand overlay shows through transparent canvas)
   const inCombat = state?.combat !== null;
@@ -409,8 +412,9 @@ export function PixiHexGrid({
 
 
   // Interactive layer updates
+  const mapHexes = state?.map.hexes ?? null;
   useEffect(() => {
-    if (!isInitialized || !state || !layersRef.current) return;
+    if (!isInitialized || !mapHexes || !layersRef.current) return;
 
     const layers = layersRef.current;
 
@@ -426,7 +430,7 @@ export function PixiHexGrid({
 
     renderHexOverlays(
       layers,
-      state.map.hexes,
+      mapHexes,
       getMoveHighlight,
       hoveredHex,
       handleHexClick,
@@ -444,7 +448,7 @@ export function PixiHexGrid({
   }, [
     isInitialized,
     isIntroComplete,
-    state,
+    mapHexes,
     hoveredHex,
     pathPreview,
     isPathTerminal,
