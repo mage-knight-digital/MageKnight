@@ -7,7 +7,7 @@ for 10-50x throughput compared to serial per-step inference.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -72,6 +72,7 @@ class VecTransition:
     # Action: numpy arrays (trimmed to actual count)
     action_ids: np.ndarray             # (A, 6) int32
     action_scalars: np.ndarray         # (A, 34) float32
+    action_target_enemy_ids: tuple[tuple[int, ...], ...]  # (A,) ENEMY_VOCAB target IDs per action
 
     # PPO scalars
     action_index: int
@@ -130,6 +131,17 @@ def _extract_vec_transition(
     action_ids_3d = batch_dict["action_ids"].reshape(n, max_m, 6)
     action_scalars_3d = batch_dict["action_scalars"].reshape(n, max_m, -1)
 
+    target_offsets = batch_dict.get("action_target_offsets")
+    target_ids_np = batch_dict.get("action_target_ids")
+    if target_offsets is not None and target_ids_np is not None:
+        base = i * (max_m + 1)
+        action_target_enemy_ids = tuple(
+            tuple(int(tid) for tid in target_ids_np[int(target_offsets[base + j]):int(target_offsets[base + j + 1])])
+            for j in range(ac)
+        )
+    else:
+        action_target_enemy_ids = tuple(() for _ in range(ac))
+
     return VecTransition(
         state_scalars=batch_dict["state_scalars"][i].copy(),
         state_ids=batch_dict["state_ids"][i].copy(),
@@ -149,6 +161,7 @@ def _extract_vec_transition(
         revealed_hex_scalars=rh_scalars_3d[i, :rhc].copy(),
         action_ids=action_ids_3d[i, :ac].copy(),
         action_scalars=action_scalars_3d[i, :ac].copy(),
+        action_target_enemy_ids=action_target_enemy_ids,
         action_index=action_index,
         log_prob=log_prob,
         value=value,
@@ -190,7 +203,7 @@ def vec_transition_to_transition(vt: VecTransition) -> Transition:
             unit_id=int(ids[3]),
             enemy_id=int(ids[4]),
             skill_id=int(ids[5]),
-            target_enemy_ids=[],
+            target_enemy_ids=list(vt.action_target_enemy_ids[j]),
             scalars=vt.action_scalars[j].tolist(),
         ))
     step = EncodedStep(state=sf, actions=actions)
@@ -585,28 +598,8 @@ def collect_vecenv_rollout(
                 episode_buffers.reward_terminal_fame[i] += terminal_fame
                 episode_buffers.reward_cards_remaining[i] += cards_bonus
                 last = episode[-1]
-                episode[-1] = VecTransition(
-                    state_scalars=last.state_scalars,
-                    state_ids=last.state_ids,
-                    hand_card_ids=last.hand_card_ids,
-                    deck_card_ids=last.deck_card_ids,
-                    discard_card_ids=last.discard_card_ids,
-                    unit_ids=last.unit_ids,
-                    unit_scalars=last.unit_scalars,
-                    combat_enemy_ids=last.combat_enemy_ids,
-                    combat_enemy_scalars=last.combat_enemy_scalars,
-                    skill_ids=last.skill_ids,
-                    visible_site_ids=last.visible_site_ids,
-                    visible_site_scalars=last.visible_site_scalars,
-                    map_enemy_ids=last.map_enemy_ids,
-                    map_enemy_scalars=last.map_enemy_scalars,
-                    revealed_hex_terrain_ids=last.revealed_hex_terrain_ids,
-                    revealed_hex_scalars=last.revealed_hex_scalars,
-                    action_ids=last.action_ids,
-                    action_scalars=last.action_scalars,
-                    action_index=last.action_index,
-                    log_prob=last.log_prob,
-                    value=last.value,
+                episode[-1] = replace(
+                    last,
                     reward=last.reward + terminal,
                     bootstrap_value=(
                         bootstrap_values_by_env.get(i) if is_truncated else None

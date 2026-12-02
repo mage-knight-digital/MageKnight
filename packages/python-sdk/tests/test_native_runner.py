@@ -84,6 +84,92 @@ class TestGameEngine(unittest.TestCase):
         self.assertIsInstance(actions, list)
         self.assertGreater(len(actions), 0)
 
+    def test_game_engine_undo_preserves_rl_mode(self) -> None:
+        from mk_python import GameEngine
+        import json
+
+        engine = GameEngine(seed=42, hero="arythea")
+        engine.set_rl_mode(True)
+
+        # Select a tactic to enter normal turn
+        actions = json.loads(engine.legal_actions_json())
+        tactic_idx = next(i for i, a in enumerate(actions) if isinstance(a, dict) and "SelectTactic" in a)
+        engine.apply_action(tactic_idx)
+
+        # Apply three actions (first may checkpoint, next two push reversible snapshots
+        # so undo stack still has >= 1 entry after one undo()).
+        for _ in range(3):
+            actions = json.loads(engine.legal_actions_json())
+            self.assertNotIn("Undo", actions)
+            play_idx = next(
+                (i for i, a in enumerate(actions) if isinstance(a, dict) and (
+                    "PlayCardBasic" in a or "PlayCardSideways" in a or "TakeManaDie" in a
+                )),
+                None,
+            )
+            self.assertIsNotNone(play_idx, f"Expected a reversible action in {actions}")
+            engine.apply_action(play_idx)
+
+        self.assertTrue(engine.undo())
+        actions_after_undo = json.loads(engine.legal_actions_json())
+        self.assertNotIn(
+            "Undo",
+            actions_after_undo,
+            "GameEngine.undo() must retain rl_mode filtering of Undo actions",
+        )
+
+    def test_game_engine_auto_resolve_commerce_updates_accounting_and_rl_mode(self) -> None:
+        from mk_python import GameEngine
+        import json
+        import random
+
+        # Walk deterministic games until we reach a BeginInteraction action at a site.
+        engine = None
+        for seed in range(1, 50):
+            cand = GameEngine(seed=seed, hero="arythea")
+            cand.set_rl_mode(True)
+            rng = random.Random(seed)
+            for _ in range(400):
+                if cand.is_game_ended():
+                    break
+                actions = json.loads(cand.legal_actions_json())
+                begin_idx = next(
+                    (i for i, a in enumerate(actions) if a == "BeginInteraction"),
+                    None,
+                )
+                if begin_idx is not None:
+                    cand.apply_action(begin_idx)
+                    if cand.is_interacting():
+                        engine = cand
+                        break
+                cand.apply_action(rng.randint(0, len(actions) - 1))
+            if engine is not None:
+                break
+
+        self.assertIsNotNone(engine, "Failed to reach a site interaction state in seeds 1..50")
+        assert engine is not None
+        steps_before = engine.step_count()
+        events_before = engine.events_json()
+
+        indices = engine.auto_resolve_commerce()
+        self.assertGreater(len(indices), 0, "auto_resolve_commerce should apply at least one action")
+        self.assertEqual(
+            engine.step_count(),
+            steps_before + len(indices),
+            "auto_resolve_commerce must increment step_count for every applied action",
+        )
+        self.assertNotEqual(
+            engine.events_json(),
+            events_before,
+            "auto_resolve_commerce must update last_events",
+        )
+        actions_after = json.loads(engine.legal_actions_json())
+        self.assertNotIn(
+            "Undo",
+            actions_after,
+            "auto_resolve_commerce must retain rl_mode filtering of Undo actions",
+        )
+
 
 class TestNativeRunner(unittest.TestCase):
     """Test the Python-level native runner."""
@@ -114,6 +200,17 @@ class TestNativeRunner(unittest.TestCase):
         self.assertEqual(len(results), 5)
         self.assertEqual(summary.total_runs, 5)
         self.assertEqual(summary.ended, 5)
+
+    def test_no_undo_filters_undo_actions(self) -> None:
+        result = run_native_game(
+            42, max_steps=300, allow_undo=False, record_artifact=True,
+        )
+        undo_actions = [entry for entry in result.action_trace if entry.action == "Undo"]
+        self.assertEqual(
+            undo_actions,
+            [],
+            f"Expected no Undo actions when allow_undo=False, found {len(undo_actions)}",
+        )
 
 
 if __name__ == "__main__":

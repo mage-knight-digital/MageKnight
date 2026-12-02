@@ -254,6 +254,21 @@ struct GameEngine {
     rl_mode: bool,
 }
 
+impl GameEngine {
+    fn refresh_action_set(&mut self) {
+        self.action_set = enumerate_legal_actions_with_undo(
+            &self.state,
+            self.player_idx,
+            &self.undo_stack,
+        );
+        if self.rl_mode {
+            self.action_set
+                .actions
+                .retain(|a| !matches!(a, LegalAction::Undo));
+        }
+    }
+}
+
 #[pymethods]
 impl GameEngine {
     /// Create a new solo game.
@@ -286,11 +301,7 @@ impl GameEngine {
     /// Enable RL mode: filters Undo from legal actions.
     fn set_rl_mode(&mut self, enabled: bool) {
         self.rl_mode = enabled;
-        if enabled {
-            self.action_set
-                .actions
-                .retain(|a| !matches!(a, LegalAction::Undo));
-        }
+        self.refresh_action_set();
     }
 
     /// Number of legal actions available in the current state.
@@ -344,16 +355,7 @@ impl GameEngine {
                 self.step_count += 1;
                 self.last_events = apply_result.events;
                 // Re-enumerate legal actions after state change.
-                self.action_set = enumerate_legal_actions_with_undo(
-                    &self.state,
-                    self.player_idx,
-                    &self.undo_stack,
-                );
-                if self.rl_mode {
-                    self.action_set
-                        .actions
-                        .retain(|a| !matches!(a, LegalAction::Undo));
-                }
+                self.refresh_action_set();
                 Ok(apply_result.game_ended)
             }
             Ok(Err(ApplyError::StaleActionSet { expected, got })) => {
@@ -451,11 +453,7 @@ impl GameEngine {
             self.last_events = vec![GameEvent::Undone {
                 player_id: self.state.players[self.player_idx].id.clone(),
             }];
-            self.action_set = enumerate_legal_actions_with_undo(
-                &self.state,
-                self.player_idx,
-                &self.undo_stack,
-            );
+            self.refresh_action_set();
             true
         } else {
             false
@@ -504,16 +502,7 @@ impl GameEngine {
                     Ok(apply_result) => {
                         self.step_count += 1;
                         self.last_events = apply_result.events;
-                        self.action_set = enumerate_legal_actions_with_undo(
-                            &self.state,
-                            self.player_idx,
-                            &self.undo_stack,
-                        );
-                        if self.rl_mode {
-                            self.action_set
-                                .actions
-                                .retain(|a| !matches!(a, LegalAction::Undo));
-                        }
+                        self.refresh_action_set();
                     }
                     Err(_) => break,
                 }
@@ -554,16 +543,7 @@ impl GameEngine {
                 Ok(apply_result) => {
                     self.step_count += 1;
                     self.last_events = apply_result.events;
-                    self.action_set = enumerate_legal_actions_with_undo(
-                        &self.state,
-                        self.player_idx,
-                        &self.undo_stack,
-                    );
-                    if self.rl_mode {
-                        self.action_set
-                            .actions
-                            .retain(|a| !matches!(a, LegalAction::Undo));
-                    }
+                    self.refresh_action_set();
                 }
                 Err(_) => break,
             }
@@ -612,7 +592,7 @@ impl GameEngine {
 
     /// Whether the player is currently interacting at a site (commerce mode).
     fn is_interacting(&self) -> bool {
-        self.state.players[0]
+        self.state.players[self.player_idx]
             .flags
             .contains(mk_types::state::PlayerFlags::IS_INTERACTING)
     }
@@ -635,9 +615,7 @@ impl GameEngine {
         let mut action_indices = Vec::new();
 
         for action in &result.actions {
-            if !self.state.players[0]
-                .flags
-                .contains(mk_types::state::PlayerFlags::IS_INTERACTING)
+            if !self.is_interacting()
                 || self.state.game_ended
                 || self.state.combat.is_some()
             {
@@ -645,14 +623,18 @@ impl GameEngine {
             }
             if let Some(idx) = self.action_set.actions.iter().position(|a| a == action) {
                 let epoch = self.action_set.epoch;
-                match apply_legal_action(&mut self.state, &mut self.undo_stack, 0, action, epoch) {
-                    Ok(_) => {
+                match apply_legal_action(
+                    &mut self.state,
+                    &mut self.undo_stack,
+                    self.player_idx,
+                    action,
+                    epoch,
+                ) {
+                    Ok(apply_result) => {
                         action_indices.push(idx as i32);
-                        self.action_set = enumerate_legal_actions_with_undo(
-                            &self.state,
-                            0,
-                            &self.undo_stack,
-                        );
+                        self.step_count += 1;
+                        self.last_events = apply_result.events;
+                        self.refresh_action_set();
                     }
                     Err(_) => break,
                 }
@@ -662,11 +644,7 @@ impl GameEngine {
         }
 
         // Fallback: EndTurn if still interacting
-        if self.state.players[0]
-            .flags
-            .contains(mk_types::state::PlayerFlags::IS_INTERACTING)
-            && !self.state.game_ended
-        {
+        if self.is_interacting() && !self.state.game_ended {
             if let Some(end_idx) = self
                 .action_set
                 .actions
@@ -675,15 +653,17 @@ impl GameEngine {
             {
                 let action = self.action_set.actions[end_idx].clone();
                 let epoch = self.action_set.epoch;
-                if apply_legal_action(&mut self.state, &mut self.undo_stack, 0, &action, epoch)
-                    .is_ok()
-                {
+                if let Ok(apply_result) = apply_legal_action(
+                    &mut self.state,
+                    &mut self.undo_stack,
+                    self.player_idx,
+                    &action,
+                    epoch,
+                ) {
                     action_indices.push(end_idx as i32);
-                    self.action_set = enumerate_legal_actions_with_undo(
-                        &self.state,
-                        0,
-                        &self.undo_stack,
-                    );
+                    self.step_count += 1;
+                    self.last_events = apply_result.events;
+                    self.refresh_action_set();
                 }
             }
         }

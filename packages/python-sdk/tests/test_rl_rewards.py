@@ -248,3 +248,100 @@ class TensorBoardFameMetricTest(unittest.TestCase):
         self.assertEqual(capture.scalars["reward/fame"], 0)
         self.assertEqual(capture.scalars["episode/fame_binary"], 0.0)
         self.assertEqual(capture.scalars["episode/game_score"], 12)
+
+    def test_train_curriculum_logs_game_score_once_per_episode(self) -> None:
+        import tempfile
+        from argparse import Namespace
+        from pathlib import Path
+        from mage_knight_sdk.cli.train_rl import _train_curriculum
+        from mage_knight_sdk.sim.rl.curriculum import (
+            CurriculumPhase,
+            CurriculumSchedule,
+            TrainingScenario,
+        )
+        from mage_knight_sdk.sim.rl.policy_gradient import (
+            PolicyGradientConfig,
+            ReinforcePolicy,
+        )
+        from mage_knight_sdk.sim.rl.rewards import RewardConfig
+
+        class RecordingWriter:
+            def __init__(self) -> None:
+                self.calls: list[tuple[str, float, int]] = []
+
+            def add_scalar(self, tag: str, value: float, step: int) -> None:
+                self.calls.append((tag, value, step))
+
+            def add_text(self, _tag: str, _text: str, _step: int) -> None:
+                pass
+
+        recorder = RecordingWriter()
+        tb = _TBWriter.__new__(_TBWriter)
+        tb._writer = recorder
+        tb._max_fame = 0.0
+        tb._wrote_guide = True
+
+        schedule = CurriculumSchedule(
+            hero="arythea",
+            phases=[
+                CurriculumPhase(
+                    name="p1",
+                    scenario=TrainingScenario.full_game(),
+                    reward_config=RewardConfig(),
+                    episodes=1,
+                    max_steps=5,
+                ),
+            ],
+        )
+        policy = ReinforcePolicy(PolicyGradientConfig(
+            hidden_size=32, embedding_dim=8, device="cpu",
+        ))
+        args = Namespace(
+            curriculum="test_single_ep",
+            hero="arythea",
+            batch_episodes=1,
+            seed=42,
+            combat_oracle=False,
+            commerce_oracle=False,
+            early_term_fame_step=0,
+            checkpoint_every=0,
+            ppo_epochs=1,
+            clip_epsilon=0.2,
+            value_loss_coef=0.5,
+            entropy_coef=0.01,
+            entropy_coef_end=None,
+            max_grad_norm=0.5,
+            gae_lambda=0.95,
+            gamma=0.99,
+            mini_batch_size=32,
+            target_kl=None,
+            lr_schedule="constant",
+            lr_end=0.0,
+            total_episodes=1,
+            eval_every=0,
+            eval_seeds=0,
+            eval_suite=None,
+            save_best_eval=False,
+            save_replays=0,
+            replay_dir=None,
+            max_steps=5,
+            no_final_checkpoint=True,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            _train_curriculum(
+                args=args,
+                policy=policy,
+                checkpoint_dir=tmp_path / "ckpts",
+                metrics_path=tmp_path / "metrics.ndjson",
+                tb=tb,
+                resolved_schedule=schedule,
+            )
+
+        game_score_calls = [c for c in recorder.calls if c[0] == "episode/game_score"]
+        self.assertEqual(
+            len(game_score_calls),
+            1,
+            f"Expected episode/game_score to be logged once per episode, got {game_score_calls}",
+        )

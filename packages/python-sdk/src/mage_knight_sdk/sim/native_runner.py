@@ -92,6 +92,8 @@ def run_native_game(
         rng = random.Random(seed)
 
     engine = GameEngine(seed=seed, hero=hero)
+    if not allow_undo:
+        engine.set_rl_mode(True)
     game_id = f"native-{seed}"
     player_id = "player_0"
     step = 0
@@ -121,12 +123,7 @@ def run_native_game(
                 record_artifact, artifacts_dir, git_sha,
             )
 
-        # Filter out undo if disabled — undo is always the last action
-        # when present (index n-1), and the engine enumerates it as such.
-        if not allow_undo and n > 1:
-            action_index = rng.randint(0, n - 1)
-        else:
-            action_index = rng.randint(0, n - 1)
+        action_index = rng.randint(0, n - 1)
 
         # Record action trace before applying
         if record_artifact:

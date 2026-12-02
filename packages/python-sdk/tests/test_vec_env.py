@@ -548,6 +548,107 @@ class TestVecEnvRunner(unittest.TestCase):
         self.assertGreater(len(t.encoded_step.actions), 0)
         self.assertIsInstance(t.reward, float)
 
+    def test_vec_transition_preserves_target_enemy_ids(self) -> None:
+        """VecTransition must preserve action_target_enemy_ids for PPO parity."""
+        from mk_python import PyVecEnv
+        import torch
+        from mage_knight_sdk.sim.rl.policy_gradient import (
+            PolicyGradientConfig,
+            ReinforcePolicy,
+        )
+        from mage_knight_sdk.sim.rl.vec_env_runner import (
+            _extract_vec_transition,
+            vec_transition_to_transition,
+        )
+
+        # Build a realistic 2-env batch from PyVecEnv, then inject multi-target enemy IDs.
+        env = PyVecEnv(num_envs=2, base_seed=42, max_steps=20)
+        batch = env.encode_batch()
+        n = 2
+        max_m = int(batch["max_actions"])
+        ac0 = int(batch["action_counts"][0])
+        ac1 = int(batch["action_counts"][1])
+        self.assertGreaterEqual(ac0, 2)
+        self.assertGreaterEqual(ac1, 2)
+
+        # Construct CSR offsets: env 0 action 1 targets [12, 34]; env 1 action 0 targets [56]
+        target_ids: list[int] = []
+        offsets = np.zeros(n * (max_m + 1), dtype=np.int32)
+        for env_i in range(n):
+            base = env_i * (max_m + 1)
+            for j in range(max_m):
+                offsets[base + j] = len(target_ids)
+                if env_i == 0 and j == 1:
+                    target_ids.extend([12, 34])
+                elif env_i == 1 and j == 0:
+                    target_ids.extend([56])
+            offsets[base + max_m] = len(target_ids)
+
+        batch["action_target_offsets"] = offsets
+        batch["action_target_ids"] = np.array(target_ids, dtype=np.int32)
+
+        vt0 = _extract_vec_transition(batch, 0, action_index=1, log_prob=-0.5, value=0.1, reward=0.0)
+        vt1 = _extract_vec_transition(batch, 1, action_index=0, log_prob=-0.3, value=0.2, reward=0.0)
+        t0 = vec_transition_to_transition(vt0)
+        t1 = vec_transition_to_transition(vt1)
+
+        self.assertEqual(t0.encoded_step.actions[0].target_enemy_ids, [])
+        self.assertEqual(t0.encoded_step.actions[1].target_enemy_ids, [12, 34])
+        self.assertEqual(t1.encoded_step.actions[0].target_enemy_ids, [56])
+        self.assertEqual(t1.encoded_step.actions[1].target_enemy_ids, [])
+
+        # Rollout forward_batch and PPO single-step forward must produce identical logits.
+        policy = ReinforcePolicy(PolicyGradientConfig(
+            hidden_size=32, embedding_dim=8, device="cpu",
+        ))
+        policy._network.eval()
+        with torch.no_grad():
+            batch_logits, _ = policy._network.forward_batch(batch, torch.device("cpu"))
+            logits0, _ = policy._network.forward(t0.encoded_step, torch.device("cpu"))
+            logits1, _ = policy._network.forward(t1.encoded_step, torch.device("cpu"))
+        np.testing.assert_allclose(
+            batch_logits[0, :ac0].numpy(), logits0.numpy(), atol=1e-5, rtol=1e-5,
+        )
+        np.testing.assert_allclose(
+            batch_logits[1, :ac1].numpy(), logits1.numpy(), atol=1e-5, rtol=1e-5,
+        )
+
+    def test_choose_actions_batch_nan_debug_uses_action_counts(self) -> None:
+        """NaN debug block must read batch_dict['action_counts'] and log scalars."""
+        import io
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+        from mk_python import PyVecEnv
+        import torch
+        from mage_knight_sdk.sim.rl.policy_gradient import (
+            PolicyGradientConfig,
+            ReinforcePolicy,
+        )
+
+        env = PyVecEnv(num_envs=2, base_seed=42, max_steps=20)
+        batch = env.encode_batch()
+        max_m = int(batch["max_actions"])
+        expected_count = int(batch["action_counts"][0])
+
+        policy = ReinforcePolicy(PolicyGradientConfig(
+            hidden_size=32, embedding_dim=8, device="cpu",
+        ))
+        nan_logits = torch.full((2, max_m), float("nan"))
+        values = torch.zeros(2)
+
+        buf = io.StringIO()
+        with (
+            patch.object(policy._network, "forward_batch", return_value=(nan_logits, values)),
+            redirect_stdout(buf),
+        ):
+            with self.assertRaises(RuntimeError):
+                policy.choose_actions_batch(batch)
+
+        output = buf.getvalue()
+        self.assertNotIn("num_actions: ?", output)
+        self.assertIn(f"action_counts: {expected_count}", output)
+        self.assertIn("action[0] scalars:", output)
+
 
 if __name__ == "__main__":
     unittest.main()

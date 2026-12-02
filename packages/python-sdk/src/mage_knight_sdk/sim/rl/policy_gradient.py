@@ -1233,12 +1233,22 @@ class ReinforcePolicy:
                 print(f"  raw logits:  {logits[i][finite_mask[i]]}")
                 print(f"  probs:       {probs[i][finite_mask[i]]}")
                 print(f"  values:      {values[i]}")
-                n_actions = batch_dict["num_actions"][i] if "num_actions" in batch_dict else "?"
-                print(f"  num_actions: {n_actions}")
+                n_actions = int(batch_dict["action_counts"][i]) if "action_counts" in batch_dict else "?"
+                print(f"  action_counts: {n_actions}")
                 if "action_scalars" in batch_dict:
-                    scalars = batch_dict["action_scalars"][i]
-                    if hasattr(scalars, 'shape') and len(scalars.shape) == 2:
-                        for j in range(min(int(n_actions) if isinstance(n_actions, (int, float)) else 5, scalars.shape[0])):
+                    raw_scalars = batch_dict["action_scalars"]
+                    scalars = None
+                    if hasattr(raw_scalars, "shape"):
+                        if (
+                            len(raw_scalars.shape) == 2
+                            and raw_scalars.shape[0] == logits.shape[0] * logits.shape[1]
+                        ):
+                            scalars = raw_scalars.reshape(logits.shape[0], logits.shape[1], -1)[i]
+                        elif len(raw_scalars.shape) == 3:
+                            scalars = raw_scalars[i]
+                    if scalars is not None:
+                        limit = n_actions if isinstance(n_actions, int) else 5
+                        for j in range(min(limit, scalars.shape[0])):
                             print(f"  action[{j}] scalars: {scalars[j]}")
         selected = torch.multinomial(probs, 1).squeeze(-1)  # (N,)
 
