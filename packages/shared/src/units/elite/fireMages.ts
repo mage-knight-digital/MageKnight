@@ -14,14 +14,14 @@ import {
   UNIT_TYPE_ELITE,
   RECRUIT_SITE_MAGE_TOWER,
   RECRUIT_SITE_MONASTERY,
+  UNIT_ABILITY_ATTACK,
+  UNIT_ABILITY_BLOCK,
   UNIT_ABILITY_RANGED_ATTACK,
   UNIT_ABILITY_EFFECT,
 } from "../constants.js";
 import { UNIT_FIRE_MAGES } from "../ids.js";
 import { MANA_RED } from "../../ids.js";
 
-// Effect IDs reference effects defined in core/src/data/unitAbilityEffects.ts
-const FIRE_MAGES_ATTACK_OR_BLOCK = "fire_mages_attack_or_block";
 const FIRE_MAGES_GAIN_MANA_CRYSTAL = "fire_mages_gain_mana_crystal";
 
 export const FIRE_MAGES: UnitDefinition = {
@@ -36,13 +36,8 @@ export const FIRE_MAGES: UnitDefinition = {
   abilities: [
     // Basic: Ranged Fire Attack 3 (no mana cost)
     { type: UNIT_ABILITY_RANGED_ATTACK, value: 3, element: ELEMENT_FIRE },
-    // Red mana: Fire Attack 6 OR Fire Block 6
-    {
-      type: UNIT_ABILITY_EFFECT,
-      effectId: FIRE_MAGES_ATTACK_OR_BLOCK,
-      displayName: "Fire Attack 6 OR Fire Block 6",
-      manaCost: MANA_RED,
-    },
+    { type: UNIT_ABILITY_ATTACK, value: 6, element: ELEMENT_FIRE, manaCost: MANA_RED },
+    { type: UNIT_ABILITY_BLOCK, value: 6, element: ELEMENT_FIRE, manaCost: MANA_RED },
     // Resource generation: Gain red mana + red crystal (no mana cost, no combat required)
     {
       type: UNIT_ABILITY_EFFECT,

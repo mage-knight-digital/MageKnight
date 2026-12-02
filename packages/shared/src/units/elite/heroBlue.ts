@@ -10,6 +10,7 @@
  * - (Blue Mana) Cold Fire Block 8 - unique mana-powered ability
  */
 
+import { ELEMENT_PHYSICAL } from "../../elements.js";
 import { RESIST_ICE } from "../../enemies/index.js";
 import type { UnitDefinition } from "../types.js";
 import {
@@ -17,13 +18,13 @@ import {
   RECRUIT_SITE_VILLAGE,
   RECRUIT_SITE_KEEP,
   RECRUIT_SITE_CITY,
+  UNIT_ABILITY_ATTACK,
+  UNIT_ABILITY_BLOCK,
   UNIT_ABILITY_EFFECT,
 } from "../constants.js";
 import { UNIT_HERO_BLUE } from "../ids.js";
 import { MANA_BLUE } from "../../ids.js";
 
-// Effect IDs reference effects defined in core/src/data/unitAbilityEffects.ts
-const HERO_BLUE_ATTACK_OR_BLOCK = "hero_blue_attack_or_block";
 const HERO_BLUE_INFLUENCE_REP = "hero_blue_influence_rep";
 const HERO_BLUE_COLD_FIRE_BLOCK = "hero_blue_cold_fire_block";
 
@@ -37,12 +38,8 @@ export const HERO_BLUE: UnitDefinition = {
   resistances: [RESIST_ICE],
   recruitSites: [RECRUIT_SITE_VILLAGE, RECRUIT_SITE_KEEP, RECRUIT_SITE_CITY],
   abilities: [
-    // Attack OR Block 5 (choice, shared with all Heroes)
-    {
-      type: UNIT_ABILITY_EFFECT,
-      effectId: HERO_BLUE_ATTACK_OR_BLOCK,
-      displayName: "Attack 5 OR Block 5",
-    },
+    { type: UNIT_ABILITY_ATTACK, value: 5, element: ELEMENT_PHYSICAL },
+    { type: UNIT_ABILITY_BLOCK, value: 5, element: ELEMENT_PHYSICAL },
     // Influence 5 with +1 Reputation when used in interaction
     {
       type: UNIT_ABILITY_EFFECT,

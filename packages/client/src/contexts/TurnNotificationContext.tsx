@@ -3,7 +3,7 @@
  *
  * Provides turn change notifications by listening to game events.
  * Displays toast-style notifications when:
- * - A turn starts (e.g., "Your turn" or "Player 2's turn")
+ * - A turn starts (e.g., "Your turn" or "Arythea's turn")
  * - A round ends
  */
 
@@ -17,8 +17,8 @@ import {
   useRef,
   type ReactNode,
 } from "react";
+import { TURN_ENDED, type ClientGameState } from "@mage-knight/shared";
 import { useGame } from "../hooks/useGame";
-import { TURN_ENDED } from "@mage-knight/shared";
 import "./TurnNotificationToast.css";
 
 /** Duration in ms before toast auto-dismisses */
@@ -29,9 +29,20 @@ export const NOTIFICATION_TURN_CHANGE = "turn-change" as const;
 /** Notification type for round endings */
 export const NOTIFICATION_ROUND_END = "round-end" as const;
 
+/** Rust engine lifecycle event discriminators */
+export const RUST_EVENT_GAME_STARTED = "gameStarted" as const;
+export const RUST_EVENT_TURN_STARTED = "turnStarted" as const;
+export const RUST_EVENT_TURN_ENDED = "turnEnded" as const;
+export const RUST_EVENT_ROUND_ENDED = "roundEnded" as const;
+
 export type NotificationType =
   | typeof NOTIFICATION_TURN_CHANGE
   | typeof NOTIFICATION_ROUND_END;
+
+export interface DerivedTurnNotification {
+  readonly message: string;
+  readonly type: NotificationType;
+}
 
 interface TurnNotification {
   /** Unique ID for the notification */
@@ -63,6 +74,115 @@ function capitalize(str: string): string {
   return str.charAt(0).toUpperCase() + str.slice(1);
 }
 
+function asEventRecord(event: unknown): Record<string, unknown> | null {
+  if (typeof event !== "object" || event === null) return null;
+  return event as Record<string, unknown>;
+}
+
+function readStringField(
+  record: Record<string, unknown>,
+  snakeKey: string,
+  camelKey: string
+): string | undefined {
+  const value = record[snakeKey] ?? record[camelKey];
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function formatTurnChangeMessage(
+  targetPlayerId: string,
+  state: ClientGameState,
+  myPlayerId: string
+): string {
+  if (targetPlayerId === myPlayerId) {
+    return "Your turn";
+  }
+  const nextPlayer = state.players.find((p) => p.id === targetPlayerId);
+  const heroName = nextPlayer?.hero ? capitalize(nextPlayer.hero) : targetPlayerId;
+  return `${heroName}'s turn`;
+}
+
+/**
+ * Derive a toast notification from a batch of newly arrived Rust (or legacy) events.
+ */
+export function deriveTurnNotification(
+  newEvents: readonly unknown[],
+  state: ClientGameState,
+  myPlayerId: string
+): DerivedTurnNotification | null {
+  if (newEvents.length === 0) {
+    return null;
+  }
+
+  // Skip initial game boot event batch so we don't overlap the opening intro sequence
+  for (const raw of newEvents) {
+    const rec = asEventRecord(raw);
+    if (rec?.["type"] === RUST_EVENT_GAME_STARTED) {
+      return null;
+    }
+  }
+
+  // Prefer explicit Rust "turnStarted" (latest in batch wins, e.g. after dummy player turn)
+  for (let i = newEvents.length - 1; i >= 0; i--) {
+    const rec = asEventRecord(newEvents[i]);
+    if (!rec) continue;
+    if (rec["type"] === RUST_EVENT_TURN_STARTED) {
+      const nextPlayerId = readStringField(rec, "player_id", "playerId");
+      if (nextPlayerId) {
+        return {
+          message: formatTurnChangeMessage(nextPlayerId, state, myPlayerId),
+          type: NOTIFICATION_TURN_CHANGE,
+        };
+      }
+    }
+  }
+
+  // Fallback to Rust "turnEnded" (or legacy TURN_ENDED) when turn has transitioned
+  for (let i = newEvents.length - 1; i >= 0; i--) {
+    const rec = asEventRecord(newEvents[i]);
+    if (!rec) continue;
+    const eventType = rec["type"];
+
+    if (eventType === RUST_EVENT_TURN_ENDED) {
+      const endedPlayerId = readStringField(rec, "player_id", "playerId");
+      const endingPlayer = endedPlayerId
+        ? state.players.find((p) => p.id === endedPlayerId)
+        : undefined;
+      if (state.currentPlayerId === endedPlayerId && endingPlayer?.pending != null) {
+        return null;
+      }
+      if (state.currentPlayerId) {
+        return {
+          message: formatTurnChangeMessage(state.currentPlayerId, state, myPlayerId),
+          type: NOTIFICATION_TURN_CHANGE,
+        };
+      }
+    } else if (eventType === TURN_ENDED) {
+      const nextPlayerId = readStringField(rec, "next_player_id", "nextPlayerId");
+      if (nextPlayerId) {
+        return {
+          message: formatTurnChangeMessage(nextPlayerId, state, myPlayerId),
+          type: NOTIFICATION_TURN_CHANGE,
+        };
+      }
+    }
+  }
+
+  // Round-end notification when no turnStarted accompanied roundEnded
+  for (let i = newEvents.length - 1; i >= 0; i--) {
+    const rec = asEventRecord(newEvents[i]);
+    if (!rec) continue;
+    if (rec["type"] === RUST_EVENT_ROUND_ENDED) {
+      const round = rec["round"];
+      return {
+        message: typeof round === "number" ? `Round ${round} ended` : "Round ended",
+        type: NOTIFICATION_ROUND_END,
+      };
+    }
+  }
+
+  return null;
+}
+
 export function TurnNotificationProvider({ children }: { children: ReactNode }) {
   const { state, events, myPlayerId } = useGame();
   const [notification, setNotification] = useState<TurnNotification | null>(
@@ -82,54 +202,38 @@ export function TurnNotificationProvider({ children }: { children: ReactNode }) 
 
   // Process new events to show turn notifications
   useEffect(() => {
+    if (events.length < lastProcessedEventCount.current) {
+      lastProcessedEventCount.current = 0;
+    }
     if (!state || events.length === lastProcessedEventCount.current) {
       return;
     }
 
-    // Get only new events since last check
     const newEvents = events.slice(lastProcessedEventCount.current);
     lastProcessedEventCount.current = events.length;
 
-    // Look for TURN_ENDED events (which indicate a turn change)
-    for (const event of newEvents) {
-      if (event.type === TURN_ENDED && event.nextPlayerId) {
-        const isMyTurn = event.nextPlayerId === myPlayerId;
-
-        // Find the next player's hero
-        const nextPlayer = state.players.find(
-          (p) => p.id === event.nextPlayerId
-        );
-        // Use capitalized heroId for display (e.g., "arythea" -> "Arythea")
-        const heroName = nextPlayer?.hero
-          ? capitalize(nextPlayer.hero)
-          : event.nextPlayerId;
-
-        const message = isMyTurn ? "Your turn" : `${heroName}'s turn`;
-
-        // Clear any existing timeout
-        if (dismissTimeoutRef.current !== null) {
-          clearTimeout(dismissTimeoutRef.current);
-        }
-
-        // Set new notification
-        const newNotification: TurnNotification = {
-          id: ++notificationId,
-          message,
-          type: NOTIFICATION_TURN_CHANGE,
-        };
-        setNotification(newNotification);
-
-        // Auto-dismiss after duration
-        dismissTimeoutRef.current = window.setTimeout(() => {
-          setNotification((current) =>
-            current?.id === newNotification.id ? null : current
-          );
-          dismissTimeoutRef.current = null;
-        }, TOAST_DURATION);
-
-        break; // Only show one notification per batch
-      }
+    const derived = deriveTurnNotification(newEvents, state, myPlayerId);
+    if (!derived) {
+      return;
     }
+
+    if (dismissTimeoutRef.current !== null) {
+      clearTimeout(dismissTimeoutRef.current);
+    }
+
+    const newNotification: TurnNotification = {
+      id: ++notificationId,
+      message: derived.message,
+      type: derived.type,
+    };
+    setNotification(newNotification);
+
+    dismissTimeoutRef.current = window.setTimeout(() => {
+      setNotification((current) =>
+        current?.id === newNotification.id ? null : current
+      );
+      dismissTimeoutRef.current = null;
+    }, TOAST_DURATION);
   }, [events, state, myPlayerId]);
 
   // Cleanup timeout on unmount

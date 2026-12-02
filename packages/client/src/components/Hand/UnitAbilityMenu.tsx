@@ -2,35 +2,141 @@
  * UnitAbilityMenu - Popup menu for selecting unit abilities
  *
  * Displays available abilities for a unit, showing which can be activated
- * in the current game phase and providing reasons for disabled abilities.
+ * in the current game phase based on Rust LegalAction::ActivateUnit entries.
  */
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import {
   UNITS,
-  ACTIVATE_UNIT_ACTION,
-  type ActivatableUnit,
-  type UnitId,
-  type Element,
+  UNIT_ABILITY_ATTACK,
+  UNIT_ABILITY_BLOCK,
+  UNIT_ABILITY_BRUTAL,
+  UNIT_ABILITY_HEAL,
+  UNIT_ABILITY_INFLUENCE,
+  UNIT_ABILITY_MOVE,
+  UNIT_ABILITY_PARALYZE,
+  UNIT_ABILITY_POISON,
+  UNIT_ABILITY_RANGED_ATTACK,
+  UNIT_ABILITY_SIEGE_ATTACK,
+  UNIT_ABILITY_SWIFT,
   ELEMENT_FIRE,
   ELEMENT_ICE,
   ELEMENT_COLD_FIRE,
+  type Element,
+  type ManaColor,
+  type UnitAbility,
+  type UnitAbilityType,
+  type UnitId,
 } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
+import type { UnitActivation } from "../../rust/legalActionUtils";
+import type { LegalAction } from "../../rust/types";
 import { playSound } from "../../utils/audioManager";
 import "./UnitAbilityMenu.css";
+
+export interface UnitAbilityItem {
+  readonly index: number;
+  readonly name: string;
+  readonly value?: number;
+  readonly element?: Element;
+  readonly manaCost?: ManaColor;
+  readonly canActivate: boolean;
+  readonly action?: LegalAction;
+}
 
 export interface UnitAbilityMenuProps {
   /** The unit being acted on */
   unitInstanceId: string;
   /** Unit ID for definition lookup */
   unitId: UnitId;
-  /** Activatable abilities info from validActions */
-  activatableInfo: ActivatableUnit;
+  /** Legal ActivateUnit actions available for this unit */
+  activations: readonly UnitActivation[];
   /** Position for menu placement (unit's bounding rect) */
   sourceRect: DOMRect;
   /** Callback when menu should close */
   onClose: () => void;
+}
+
+function formatAbilityTypeName(type: UnitAbilityType): string {
+  switch (type) {
+    case UNIT_ABILITY_ATTACK:
+      return "Attack";
+    case UNIT_ABILITY_BLOCK:
+      return "Block";
+    case UNIT_ABILITY_RANGED_ATTACK:
+      return "Ranged Attack";
+    case UNIT_ABILITY_SIEGE_ATTACK:
+      return "Siege Attack";
+    case UNIT_ABILITY_MOVE:
+      return "Move";
+    case UNIT_ABILITY_INFLUENCE:
+      return "Influence";
+    case UNIT_ABILITY_HEAL:
+      return "Heal";
+    case UNIT_ABILITY_SWIFT:
+      return "Swift";
+    case UNIT_ABILITY_BRUTAL:
+      return "Brutal";
+    case UNIT_ABILITY_POISON:
+      return "Poison";
+    case UNIT_ABILITY_PARALYZE:
+      return "Paralyze";
+    default:
+      return "Ability";
+  }
+}
+
+function formatAbilityLabel(abilityDef: UnitAbility): { name: string; value?: number } {
+  if (abilityDef.displayName) {
+    return { name: abilityDef.displayName };
+  }
+  return {
+    name: formatAbilityTypeName(abilityDef.type),
+    ...(abilityDef.value !== undefined ? { value: abilityDef.value } : {}),
+  };
+}
+
+/**
+ * Build display items for all abilities on a unit paired with legal ActivateUnit actions.
+ */
+export function buildUnitAbilityItems(
+  unitId: UnitId,
+  activations: readonly UnitActivation[]
+): UnitAbilityItem[] {
+  const unitDef = UNITS[unitId];
+  const byIndex = new Map<number, LegalAction>();
+  for (const activation of activations) {
+    byIndex.set(activation.abilityIndex, activation.action);
+  }
+
+  const definedAbilities = unitDef?.abilities ?? [];
+  const items: UnitAbilityItem[] = definedAbilities.map((abilityDef, index) => {
+    const action = byIndex.get(index);
+    const { name, value } = formatAbilityLabel(abilityDef);
+    return {
+      index,
+      name,
+      ...(value !== undefined ? { value } : {}),
+      ...(abilityDef.element !== undefined ? { element: abilityDef.element } : {}),
+      ...(abilityDef.manaCost !== undefined ? { manaCost: abilityDef.manaCost } : {}),
+      canActivate: action !== undefined,
+      ...(action !== undefined ? { action } : {}),
+    };
+  });
+
+  // Defensive fallback if the engine exposes an ability slot beyond static TS definitions
+  for (const activation of activations) {
+    if (activation.abilityIndex >= definedAbilities.length) {
+      items.push({
+        index: activation.abilityIndex,
+        name: `Ability ${activation.abilityIndex + 1}`,
+        canActivate: true,
+        action: activation.action,
+      });
+    }
+  }
+
+  return items;
 }
 
 /**
@@ -53,15 +159,18 @@ function formatElement(element: Element | undefined): string | null {
 export function UnitAbilityMenu({
   unitInstanceId,
   unitId,
-  activatableInfo,
+  activations,
   sourceRect,
   onClose,
 }: UnitAbilityMenuProps) {
   const { sendAction } = useGame();
   const menuRef = useRef<HTMLDivElement>(null);
 
-  // Get unit definition for ability details
   const unitDef = UNITS[unitId];
+  const abilityItems = useMemo(
+    () => buildUnitAbilityItems(unitId, activations),
+    [unitId, activations]
+  );
 
   // Handle clicking outside to close
   useEffect(() => {
@@ -88,21 +197,14 @@ export function UnitAbilityMenu({
   }, [onClose]);
 
   const handleAbilityClick = useCallback(
-    (abilityIndex: number, canActivate: boolean) => {
-      if (!canActivate) return;
+    (ability: UnitAbilityItem) => {
+      if (!ability.canActivate || !ability.action) return;
 
       playSound("cardPlay");
-
-      // Dispatch the ACTIVATE_UNIT action
-      sendAction({
-        type: ACTIVATE_UNIT_ACTION,
-        unitInstanceId,
-        abilityIndex,
-      });
-
+      sendAction(ability.action);
       onClose();
     },
-    [sendAction, unitInstanceId, onClose]
+    [sendAction, onClose]
   );
 
   // Calculate menu position - center above the unit
@@ -119,7 +221,12 @@ export function UnitAbilityMenu({
   }
 
   return (
-    <div ref={menuRef} className="unit-ability-menu" style={menuStyle}>
+    <div
+      ref={menuRef}
+      className="unit-ability-menu"
+      style={menuStyle}
+      data-unit-instance-id={unitInstanceId}
+    >
       <div className="unit-ability-menu__header">
         <span className="unit-ability-menu__title">{unitDef.name}</span>
         <button
@@ -131,12 +238,10 @@ export function UnitAbilityMenu({
         </button>
       </div>
       <div className="unit-ability-menu__abilities">
-        {activatableInfo.abilities.map((ability) => {
-          const abilityDef = unitDef.abilities[ability.index];
-          if (!abilityDef) return null;
-
-          const elementIcon = formatElement(abilityDef.element);
-          const valueText = abilityDef.value !== undefined ? ` ${abilityDef.value}` : "";
+        {abilityItems.map((ability) => {
+          const elementIcon = formatElement(ability.element);
+          const valueText = ability.value !== undefined ? ` ${ability.value}` : "";
+          const manaSuffix = ability.manaCost ? ` (${ability.manaCost})` : "";
 
           return (
             <button
@@ -146,24 +251,19 @@ export function UnitAbilityMenu({
                   ? "unit-ability-menu__ability--activatable"
                   : "unit-ability-menu__ability--disabled"
               }`}
-              onClick={() => handleAbilityClick(ability.index, ability.canActivate)}
+              onClick={() => handleAbilityClick(ability)}
               disabled={!ability.canActivate}
-              title={ability.reason}
             >
               <span className="unit-ability-menu__ability-name">
                 {ability.name}
                 {valueText}
+                {manaSuffix}
                 {elementIcon && (
                   <span className="unit-ability-menu__ability-element">
                     {elementIcon}
                   </span>
                 )}
               </span>
-              {!ability.canActivate && ability.reason && (
-                <span className="unit-ability-menu__ability-reason">
-                  {ability.reason}
-                </span>
-              )}
             </button>
           );
         })}

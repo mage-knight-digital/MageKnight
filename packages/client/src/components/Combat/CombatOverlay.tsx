@@ -214,13 +214,13 @@ function AccumulatorDisplay() {
               {elements.fire > 0 && (
                 <span className={`combat-hud__element combat-hud__element--fire ${hasFireResistantEnemy ? "combat-hud__element--halved" : ""}`}>
                   {ELEMENT_ICONS["fire"]} {elements.fire}
-                  {hasFireResistantEnemy && <span className="combat-hud__halved-note">\u2192{Math.floor(elements.fire / 2)}</span>}
+                  {hasFireResistantEnemy && <span className="combat-hud__halved-note">→{Math.floor(elements.fire / 2)}</span>}
                 </span>
               )}
               {elements.ice > 0 && (
                 <span className={`combat-hud__element combat-hud__element--ice ${hasIceResistantEnemy ? "combat-hud__element--halved" : ""}`}>
                   {ELEMENT_ICONS["ice"]} {elements.ice}
-                  {hasIceResistantEnemy && <span className="combat-hud__halved-note">\u2192{Math.floor(elements.ice / 2)}</span>}
+                  {hasIceResistantEnemy && <span className="combat-hud__halved-note">→{Math.floor(elements.ice / 2)}</span>}
                 </span>
               )}
             </div>
@@ -261,19 +261,19 @@ function AccumulatorDisplay() {
             {elements.fire > 0 && (
               <span className={`combat-hud__element combat-hud__element--fire ${hasFireResistantEnemy ? "combat-hud__element--halved" : ""}`}>
                 {ELEMENT_ICONS["fire"]} {elements.fire}
-                {hasFireResistantEnemy && <span className="combat-hud__halved-note">\u2192{Math.floor(elements.fire / 2)}</span>}
+                {hasFireResistantEnemy && <span className="combat-hud__halved-note">→{Math.floor(elements.fire / 2)}</span>}
               </span>
             )}
             {elements.ice > 0 && (
               <span className={`combat-hud__element combat-hud__element--ice ${hasIceResistantEnemy ? "combat-hud__element--halved" : ""}`}>
                 {ELEMENT_ICONS["ice"]} {elements.ice}
-                {hasIceResistantEnemy && <span className="combat-hud__halved-note">\u2192{Math.floor(elements.ice / 2)}</span>}
+                {hasIceResistantEnemy && <span className="combat-hud__halved-note">→{Math.floor(elements.ice / 2)}</span>}
               </span>
             )}
             {elements.coldFire > 0 && (
               <span className={`combat-hud__element combat-hud__element--coldFire ${hasFireResistantEnemy && hasIceResistantEnemy ? "combat-hud__element--halved" : ""}`}>
                 {ELEMENT_ICONS["coldFire"]} {elements.coldFire}
-                {hasFireResistantEnemy && hasIceResistantEnemy && <span className="combat-hud__halved-note">\u2192{Math.floor(elements.coldFire / 2)}</span>}
+                {hasFireResistantEnemy && hasIceResistantEnemy && <span className="combat-hud__halved-note">→{Math.floor(elements.coldFire / 2)}</span>}
               </span>
             )}
           </div>
@@ -282,7 +282,7 @@ function AccumulatorDisplay() {
         {/* Resistance warning */}
         {(hasFireResistantEnemy && elements.fire > 0) || (hasIceResistantEnemy && elements.ice > 0) ? (
           <div className="combat-hud__resistance-warning">
-            \u26A0\uFE0F Some enemies resist elemental attacks
+            ⚠️ Some enemies resist elemental attacks
           </div>
         ) : null}
       </div>
@@ -604,7 +604,7 @@ function CombatOverlayInner({ combat }: CombatOverlayProps) {
                   onClick={() => sendAction(opt.action)}
                   type="button"
                 >
-                  Convert {opt.movePoints} Move \u2192 {opt.attackType === "ranged" ? "Ranged" : opt.attackType === "siege" ? "Siege" : "Attack"}
+                  Convert {opt.movePoints} Move → {opt.attackType === "ranged" ? "Ranged" : opt.attackType === "siege" ? "Siege" : "Attack"}
                 </button>
               ))}
             </div>
@@ -642,7 +642,7 @@ function CombatOverlayInner({ combat }: CombatOverlayProps) {
                   onClick={() => sendAction(opt.action)}
                   type="button"
                 >
-                  Convert {opt.influencePoints} influence \u2192 block
+                  Convert {opt.influencePoints} influence → block
                 </button>
               ))}
             </div>

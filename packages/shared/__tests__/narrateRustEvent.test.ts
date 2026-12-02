@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { NarrationPlayer } from "../src/events/narrateEvent.js";
-import { narrateRustEvent } from "../src/events/narrateRustEvent.js";
+import { formatCombatPhase, narrateRustEvent } from "../src/events/narrateRustEvent.js";
 
 const PLAYERS: readonly NarrationPlayer[] = [
   { id: "player_0", hero: "krang" },
@@ -339,6 +339,13 @@ describe("narrateRustEvent", () => {
         PLAYERS,
       )?.text,
     ).toBe("— Ranged & Siege Phase —");
+  });
+
+  it("exposes formatCombatPhase handling all snake_case Rust CombatPhase values", () => {
+    expect(formatCombatPhase("ranged_siege")).toBe("Ranged & Siege");
+    expect(formatCombatPhase("block")).toBe("Block");
+    expect(formatCombatPhase("assign_damage")).toBe("Assign Damage");
+    expect(formatCombatPhase("attack")).toBe("Attack");
   });
 
   it("formats enemyDefeated with positive or zero fame", () => {
