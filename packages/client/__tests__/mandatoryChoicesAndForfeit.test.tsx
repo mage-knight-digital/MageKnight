@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { act, type ReactNode } from "react";
+import { act, useContext, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import {
@@ -79,14 +79,33 @@ function mountInDom(initialNode: ReactNode): MountedDom {
     IS_REACT_ACT_ENVIRONMENT: true,
   });
 
-  const container = happyWindow.document.createElement("div");
-  happyWindow.document.body.appendChild(container);
-  let root: Root | null = null;
+  const restoreGlobals = (): void => {
+    try {
+      void happyWindow.close();
+    } finally {
+      Object.assign(globalThis, prevGlobals);
+    }
+  };
 
-  act(() => {
-    root = createRoot(container as unknown as Element);
-    root.render(initialNode);
-  });
+  let root: Root | null = null;
+  let container: ReturnType<Window["document"]["createElement"]>;
+  try {
+    container = happyWindow.document.createElement("div");
+    happyWindow.document.body.appendChild(container);
+    act(() => {
+      root = createRoot(container as unknown as Element);
+      root.render(initialNode);
+    });
+  } catch (err) {
+    try {
+      act(() => {
+        root?.unmount();
+      });
+    } finally {
+      restoreGlobals();
+    }
+    throw err;
+  }
 
   return {
     container: container as unknown as HTMLElement,
@@ -111,11 +130,13 @@ function mountInDom(initialNode: ReactNode): MountedDom {
       });
     },
     unmount() {
-      act(() => {
-        root?.unmount();
-      });
-      void happyWindow.close();
-      Object.assign(globalThis, prevGlobals);
+      try {
+        act(() => {
+          root?.unmount();
+        });
+      } finally {
+        restoreGlobals();
+      }
     },
   };
 }
@@ -357,19 +378,6 @@ function mountGameProviderWithFakeSocket(options: {
   const originalWebSocket = globalThis.WebSocket;
   (globalThis as unknown as { WebSocket: unknown }).WebSocket = FakeWebSocket;
 
-  const dom = mountInDom(
-    <GameProvider
-      serverUrl="ws://localhost:3030/ws"
-      gameConfig={options.gameConfig ?? SOLO_CONFIG}
-    >
-      <AnimationDispatcherProvider>
-        <GameIntroProvider initialComplete>
-          <OverlayProvider>{options.children}</OverlayProvider>
-        </GameIntroProvider>
-      </AnimationDispatcherProvider>
-    </GameProvider>
-  );
-
   const flush = (): void => {
     act(() => {
       while (queuedDeliveries.length > 0) {
@@ -379,8 +387,35 @@ function mountGameProviderWithFakeSocket(options: {
     });
   };
 
-  // Deliver initial state_update from server
-  flush();
+  let dom: MountedDom | null = null;
+  const dispose = (): void => {
+    try {
+      dom?.unmount();
+    } finally {
+      (globalThis as unknown as { WebSocket: unknown }).WebSocket = originalWebSocket;
+    }
+  };
+
+  try {
+    dom = mountInDom(
+      <GameProvider
+        serverUrl="ws://localhost:3030/ws"
+        gameConfig={options.gameConfig ?? SOLO_CONFIG}
+      >
+        <AnimationDispatcherProvider>
+          <GameIntroProvider initialComplete>
+            <OverlayProvider>{options.children}</OverlayProvider>
+          </GameIntroProvider>
+        </AnimationDispatcherProvider>
+      </GameProvider>
+    );
+
+    // Deliver initial state_update from server
+    flush();
+  } catch (err) {
+    dispose();
+    throw err;
+  }
 
   return {
     dom,
@@ -399,10 +434,7 @@ function mountGameProviderWithFakeSocket(options: {
         });
       });
     },
-    dispose(): void {
-      dom.unmount();
-      (globalThis as unknown as { WebSocket: unknown }).WebSocket = originalWebSocket;
-    },
+    dispose,
   };
 }
 
@@ -527,7 +559,7 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
   });
 
   it("clicks through Training Phase 1 (sparse hand index) and Phase 2 (offer choice) via GameProvider", () => {
-    const selectMarch: LegalAction = { ResolveTraining: { selection_index: 1 } };
+    const selectRage: LegalAction = { ResolveTraining: { selection_index: 1 } };
     const selectSwiftness: LegalAction = { ResolveTraining: { selection_index: 2 } };
     const pickOffer0: LegalAction = { ResolveTraining: { selection_index: 0 } };
     const pickOffer1: LegalAction = { ResolveTraining: { selection_index: 1 } };
@@ -535,16 +567,16 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
     const mounted = mountGameProviderWithFakeSocket({
       initialSnapshot: {
         epoch: 20,
-        legalActions: [selectMarch, selectSwiftness, "Undo"],
+        legalActions: [selectRage, selectSwiftness, "Undo"],
         state: makeState({
           players: [
             makePlayer({
-              hand: [CARD_WOUND, "march" as CardId, "swiftness" as CardId],
+              hand: [CARD_WOUND, "rage" as CardId, "swiftness" as CardId],
               pending: {
                 kind: PENDING_KIND_TRAINING,
                 label: "Training: Choose a card to throw away",
-                options: ["Throw away Wound", "Throw away March", "Throw away Swiftness"],
-                cardIds: [CARD_WOUND, "march" as CardId, "swiftness" as CardId],
+                options: ["Throw away Wound", "Throw away Rage", "Throw away Swiftness"],
+                cardIds: [CARD_WOUND, "rage" as CardId, "swiftness" as CardId],
               },
             }),
           ],
@@ -594,7 +626,7 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
     try {
       expect(mounted.dom.container.textContent).toContain("Training: Choose a card to throw away");
       expect(mounted.dom.queryButton("training-option-0")).toBeNull();
-      expect(mounted.dom.container.textContent).toContain("Throw away March");
+      expect(mounted.dom.container.textContent).toContain("Throw away Rage");
       expect(mounted.dom.container.textContent).toContain("Throw away Swiftness");
 
       mounted.dom.clickButton("training-option-1");
@@ -1333,6 +1365,13 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
     const removeAction: LegalAction = { ResolveBannerProtection: { remove_all: true } };
     const keepAction: LegalAction = { ResolveBannerProtection: { remove_all: false } };
     let rejectFirstRequest = true;
+    let providerSendAction: GameContextValue["sendAction"] | null = null;
+
+    function SendActionProbe() {
+      const ctx = useContext(GameContext);
+      providerSendAction = ctx?.sendAction ?? null;
+      return null;
+    }
 
     const mounted = mountGameProviderWithFakeSocket({
       initialSnapshot: {
@@ -1362,9 +1401,21 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
             state: makeState({ players: [makePlayer({ pending: null })] }),
           };
         }
+        if (cur.epoch === 101 && action === "EndTurn") {
+          return {
+            epoch: cur.epoch + 1,
+            legalActions: [],
+            state: makeState({ players: [makePlayer({ pending: null })] }),
+          };
+        }
         return null;
       },
-      children: <BannerProtectionDecision />,
+      children: (
+        <>
+          <BannerProtectionDecision />
+          <SendActionProbe />
+        </>
+      ),
     });
 
     try {
@@ -1392,6 +1443,26 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
       // 5. Server accepts and advances epoch to 101 -> overlay unmounts
       mounted.flush();
       expect(mounted.dom.queryButton("banner-protection-remove-btn")).toBeNull();
+
+      // 6. Submitting the retained stale epoch-100 action through the mounted GameProvider
+      //    must be dropped without sending any new WebSocket frame
+      expect(providerSendAction).not.toBeNull();
+      act(() => {
+        providerSendAction?.(keepAction, 100);
+      });
+      expect(mounted.sentActions).toHaveLength(2);
+
+      // 7. Submitting a legal epoch-101 action through the mounted GameProvider succeeds
+      act(() => {
+        providerSendAction?.("EndTurn", 101);
+      });
+      expect(mounted.sentActions).toHaveLength(3);
+      expect(mounted.sentActions[2]).toEqual({
+        type: "action",
+        action: "EndTurn",
+        epoch: 101,
+      });
+      mounted.flush();
     } finally {
       mounted.dispose();
     }

@@ -23,5 +23,7 @@ metrics-exporter-prometheus = "0.18"
 getrandom = "0.3"
 
 [dev-dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 http-body-util = "0.1"
+tokio-tungstenite = "0.29"
 tower = { version = "0.5", features = ["util"] }

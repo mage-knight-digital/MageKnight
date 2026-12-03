@@ -668,193 +668,17 @@ async fn handle_socket(mut socket: WebSocket, registry: SharedRegistry, query: W
                     _ => continue, // ignore binary/ping/pong
                 };
 
-                let client_msg: ClientMessage = match serde_json::from_str(&text) {
-                    Ok(m) => m,
-                    Err(e) => {
-                        if send_json(
-                            &mut socket,
-                            &ServerMessage::error_with_code(
-                                format!("Invalid JSON: {e}"),
-                                ERR_INVALID_PAYLOAD,
-                            ),
-                        )
-                        .await
-                        .is_err()
-                        {
-                            break;
-                        }
-                        continue;
-                    }
-                };
+                let outcome = handle_ws_text_frame(
+                    &text,
+                    &registry,
+                    &mut session,
+                    &mut room_binding,
+                    &mut room_rx,
+                )
+                .await;
 
-                let mut close_after_error = false;
-                let direct_response: Option<ServerMessage> = match client_msg {
-                    ClientMessage::NewGame {
-                        hero,
-                        seed,
-                        scenario,
-                        launch_mode,
-                        scenario_id,
-                        players,
-                        enabled_expansions,
-                    } => {
-                        match create_session_from_new_game(
-                            hero,
-                            seed,
-                            scenario,
-                            launch_mode,
-                            scenario_id,
-                            players,
-                            enabled_expansions,
-                        ) {
-                            Ok(mut s) => {
-                                detach_room(&registry, &mut room_binding, &mut room_rx).await;
-                                let update = s.make_update();
-                                session = Some(s);
-                                Some(update)
-                            }
-                            Err(e) => Some(ServerMessage::error_with_code(
-                                format!("Invalid new_game: {e}"),
-                                ERR_INVALID_PAYLOAD,
-                            )),
-                        }
-                    }
-
-                    ClientMessage::CreateRoom {
-                        player_count,
-                        scenario_id,
-                        seed,
-                        hero_id,
-                    } => {
-                        let res = attach_room_socket(
-                            &registry,
-                            &mut session,
-                            &mut room_binding,
-                            &mut room_rx,
-                            |reg| reg.create_room(player_count, scenario_id, seed, hero_id),
-                        )
-                        .await;
-                        res.err().map(lobby_ws_error)
-                    }
-
-                    ClientMessage::JoinGame {
-                        game_id,
-                        session_token,
-                    } => {
-                        let res = attach_room_socket(
-                            &registry,
-                            &mut session,
-                            &mut room_binding,
-                            &mut room_rx,
-                            |reg| {
-                                reg.join_or_rejoin_room(&game_id, session_token.as_deref())
-                                    .map(|(bootstrap, _)| bootstrap)
-                            },
-                        )
-                        .await;
-                        res.err().map(lobby_ws_error)
-                    }
-
-                    ClientMessage::SelectHero { hero_id } => match room_binding.as_ref() {
-                        None => Some(ServerMessage::error_with_code(
-                            "Not in an online room. Create or join a room first.",
-                            ERR_NOT_IN_ROOM,
-                        )),
-                        Some(binding) => {
-                            let res = {
-                                let mut reg = registry.lock().await;
-                                reg.select_hero(
-                                    &binding.game_id,
-                                    &binding.player_id,
-                                    binding.conn_id,
-                                    hero_id,
-                                )
-                            };
-                            if matches!(res, Err(LobbyError::SessionSuperseded)) {
-                                close_after_error = true;
-                            }
-                            res.err().map(lobby_ws_error)
-                        }
-                    },
-
-                    ClientMessage::Action { action, epoch } => {
-                        if let Some(binding) = room_binding.as_ref() {
-                            let res = {
-                                let mut reg = registry.lock().await;
-                                reg.apply_action(
-                                    &binding.game_id,
-                                    &binding.player_id,
-                                    binding.conn_id,
-                                    &action,
-                                    epoch,
-                                )
-                            };
-                            if matches!(res, Err(LobbyError::SessionSuperseded)) {
-                                close_after_error = true;
-                            }
-                            res.err().map(lobby_ws_error)
-                        } else {
-                            let msg = match session.as_mut() {
-                                None => ServerMessage::error(
-                                    "No active game. Send new_game first.",
-                                ),
-                                Some(s) => match s.apply_action(&action, epoch) {
-                                    Ok(()) => s.make_update(),
-                                    Err(SessionActionError::StaleEpoch { expected, got }) => {
-                                        ServerMessage::error_with_code(
-                                            format!(
-                                                "Stale epoch: state is at {expected}, you sent {got}. Re-fetch actions."
-                                            ),
-                                            ERR_STALE_EPOCH,
-                                        )
-                                    }
-                                    Err(SessionActionError::ActionNotLegal) => {
-                                        ServerMessage::error_with_code(
-                                            "Action is not legal in the current state.",
-                                            ERR_ACTION_NOT_LEGAL,
-                                        )
-                                    }
-                                    Err(SessionActionError::Internal(msg)) => {
-                                        ServerMessage::error(format!("Internal error: {msg}"))
-                                    }
-                                },
-                            };
-                            Some(msg)
-                        }
-                    }
-
-                    ClientMessage::Ping => Some(ServerMessage::Pong),
-
-                    ClientMessage::Undo => {
-                        if let Some(binding) = room_binding.as_ref() {
-                            let res = {
-                                let mut reg = registry.lock().await;
-                                reg.undo(&binding.game_id, &binding.player_id, binding.conn_id)
-                            };
-                            if matches!(res, Err(LobbyError::SessionSuperseded)) {
-                                close_after_error = true;
-                            }
-                            res.err().map(lobby_ws_error)
-                        } else {
-                            let msg = match session.as_mut() {
-                                None => ServerMessage::error(
-                                    "No active game. Send new_game first.",
-                                ),
-                                Some(s) => {
-                                    if s.undo() {
-                                        s.make_update()
-                                    } else {
-                                        ServerMessage::error("Nothing to undo.")
-                                    }
-                                }
-                            };
-                            Some(msg)
-                        }
-                    }
-                };
-
-                if let Some(resp) = direct_response {
-                    if close_after_error {
+                if let Some(resp) = outcome.direct_response {
+                    if outcome.close_after_error {
                         room_rx = None;
                         room_binding = None;
                         send_error_and_close(
@@ -875,6 +699,189 @@ async fn handle_socket(mut socket: WebSocket, registry: SharedRegistry, query: W
     }
 
     detach_room(&registry, &mut room_binding, &mut room_rx).await;
+}
+
+struct WsFrameOutcome {
+    direct_response: Option<ServerMessage>,
+    close_after_error: bool,
+}
+
+async fn handle_ws_text_frame(
+    text: &str,
+    registry: &SharedRegistry,
+    session: &mut Option<GameSession>,
+    room_binding: &mut Option<AttachedConnection>,
+    room_rx: &mut Option<mpsc::Receiver<ServerMessage>>,
+) -> WsFrameOutcome {
+    let client_msg: ClientMessage = match serde_json::from_str(text) {
+        Ok(m) => m,
+        Err(e) => {
+            return WsFrameOutcome {
+                direct_response: Some(ServerMessage::error_with_code(
+                    format!("Invalid JSON: {e}"),
+                    ERR_INVALID_PAYLOAD,
+                )),
+                close_after_error: false,
+            };
+        }
+    };
+
+    let mut close_after_error = false;
+    let direct_response: Option<ServerMessage> = match client_msg {
+        ClientMessage::NewGame {
+            hero,
+            seed,
+            scenario,
+            launch_mode,
+            scenario_id,
+            players,
+            enabled_expansions,
+        } => {
+            match create_session_from_new_game(
+                hero,
+                seed,
+                scenario,
+                launch_mode,
+                scenario_id,
+                players,
+                enabled_expansions,
+            ) {
+                Ok(mut s) => {
+                    detach_room(registry, room_binding, room_rx).await;
+                    let update = s.make_update();
+                    *session = Some(s);
+                    Some(update)
+                }
+                Err(e) => Some(ServerMessage::error_with_code(
+                    format!("Invalid new_game: {e}"),
+                    ERR_INVALID_PAYLOAD,
+                )),
+            }
+        }
+
+        ClientMessage::CreateRoom {
+            player_count,
+            scenario_id,
+            seed,
+            hero_id,
+        } => {
+            let res = attach_room_socket(registry, session, room_binding, room_rx, |reg| {
+                reg.create_room(player_count, scenario_id, seed, hero_id)
+            })
+            .await;
+            res.err().map(lobby_ws_error)
+        }
+
+        ClientMessage::JoinGame {
+            game_id,
+            session_token,
+        } => {
+            let res = attach_room_socket(registry, session, room_binding, room_rx, |reg| {
+                reg.join_or_rejoin_room(&game_id, session_token.as_deref())
+                    .map(|(bootstrap, _)| bootstrap)
+            })
+            .await;
+            res.err().map(lobby_ws_error)
+        }
+
+        ClientMessage::SelectHero { hero_id } => match room_binding.as_ref() {
+            None => Some(ServerMessage::error_with_code(
+                "Not in an online room. Create or join a room first.",
+                ERR_NOT_IN_ROOM,
+            )),
+            Some(binding) => {
+                let res = {
+                    let mut reg = registry.lock().await;
+                    reg.select_hero(
+                        &binding.game_id,
+                        &binding.player_id,
+                        binding.conn_id,
+                        hero_id,
+                    )
+                };
+                if matches!(res, Err(LobbyError::SessionSuperseded)) {
+                    close_after_error = true;
+                }
+                res.err().map(lobby_ws_error)
+            }
+        },
+
+        ClientMessage::Action { action, epoch } => {
+            if let Some(binding) = room_binding.as_ref() {
+                let res = {
+                    let mut reg = registry.lock().await;
+                    reg.apply_action(
+                        &binding.game_id,
+                        &binding.player_id,
+                        binding.conn_id,
+                        &action,
+                        epoch,
+                    )
+                };
+                if matches!(res, Err(LobbyError::SessionSuperseded)) {
+                    close_after_error = true;
+                }
+                res.err().map(lobby_ws_error)
+            } else {
+                let msg = match session.as_mut() {
+                    None => ServerMessage::error("No active game. Send new_game first."),
+                    Some(s) => match s.apply_action(&action, epoch) {
+                        Ok(()) => s.make_update(),
+                        Err(SessionActionError::StaleEpoch { expected, got }) => {
+                            ServerMessage::error_with_code(
+                                format!(
+                                    "Stale epoch: state is at {expected}, you sent {got}. Re-fetch actions."
+                                ),
+                                ERR_STALE_EPOCH,
+                            )
+                        }
+                        Err(SessionActionError::ActionNotLegal) => {
+                            ServerMessage::error_with_code(
+                                "Action is not legal in the current state.",
+                                ERR_ACTION_NOT_LEGAL,
+                            )
+                        }
+                        Err(SessionActionError::Internal(msg)) => {
+                            ServerMessage::error(format!("Internal error: {msg}"))
+                        }
+                    },
+                };
+                Some(msg)
+            }
+        }
+
+        ClientMessage::Ping => Some(ServerMessage::Pong),
+
+        ClientMessage::Undo => {
+            if let Some(binding) = room_binding.as_ref() {
+                let res = {
+                    let mut reg = registry.lock().await;
+                    reg.undo(&binding.game_id, &binding.player_id, binding.conn_id)
+                };
+                if matches!(res, Err(LobbyError::SessionSuperseded)) {
+                    close_after_error = true;
+                }
+                res.err().map(lobby_ws_error)
+            } else {
+                let msg = match session.as_mut() {
+                    None => ServerMessage::error("No active game. Send new_game first."),
+                    Some(s) => {
+                        if s.undo() {
+                            s.make_update()
+                        } else {
+                            ServerMessage::error("Nothing to undo.")
+                        }
+                    }
+                };
+                Some(msg)
+            }
+        }
+    };
+
+    WsFrameOutcome {
+        direct_response,
+        close_after_error,
+    }
 }
 
 async fn send_json(socket: &mut WebSocket, msg: &ServerMessage) -> Result<(), axum::Error> {
@@ -2507,5 +2514,604 @@ mod tests {
             "Active player must NOT be able to Undo another player's resolved choice"
         );
         assert!(!session.undo_stack.can_undo());
+    }
+
+    async fn ws_send_json(
+        ws: &mut tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+        payload: serde_json::Value,
+    ) {
+        use futures_util::SinkExt;
+        use tokio_tungstenite::tungstenite::Message as WsMessage;
+        let text = serde_json::to_string(&payload).expect("client payload must serialize");
+        ws.send(WsMessage::Text(text.into()))
+            .await
+            .expect("websocket send must succeed");
+    }
+
+    async fn ws_recv_json(
+        ws: &mut tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+    ) -> serde_json::Value {
+        use futures_util::StreamExt;
+        use tokio_tungstenite::tungstenite::Message as WsMessage;
+        let msg = tokio::time::timeout(std::time::Duration::from_secs(5), ws.next())
+            .await
+            .expect("timed out waiting for websocket frame")
+            .expect("websocket stream ended unexpectedly")
+            .expect("websocket recv error");
+        match msg {
+            WsMessage::Text(text) => {
+                serde_json::from_str(&text).expect("server frame must be valid JSON")
+            }
+            other => panic!("expected text frame from mk-server, got {other:?}"),
+        }
+    }
+
+    async fn ws_recv_state_update(
+        ws: &mut tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+    ) -> serde_json::Value {
+        loop {
+            let frame = ws_recv_json(ws).await;
+            if frame["type"] == "error" {
+                panic!("received unexpected error frame while waiting for state_update: {frame}");
+            }
+            if frame["type"] == "state_update" {
+                return frame;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn issue_1242_live_websocket_round_trips_all_mandatory_choices_and_forfeit() {
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let app = build_router(registry.clone(), None);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        // ---------------------------------------------------------------------
+        // 1. Solo live /ws: unmodified new_game -> SelectTactic(early_bird)
+        //    -> stale_epoch rejection over real TCP WebSocket
+        // ---------------------------------------------------------------------
+        let (mut solo_ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
+            .await
+            .expect("connect solo /ws");
+
+        ws_send_json(
+            &mut solo_ws,
+            serde_json::json!({
+                "type": "new_game",
+                "hero": "arythea",
+                "seed": 42
+            }),
+        )
+        .await;
+        let snap0 = ws_recv_state_update(&mut solo_ws).await;
+        let epoch0 = snap0["epoch"].as_u64().unwrap();
+        assert_eq!(snap0["state"]["roundPhase"], "tactics_selection");
+
+        ws_send_json(
+            &mut solo_ws,
+            serde_json::json!({
+                "type": "action",
+                "action": { "SelectTactic": { "tactic_id": "early_bird" } },
+                "epoch": epoch0
+            }),
+        )
+        .await;
+        let snap1 = ws_recv_state_update(&mut solo_ws).await;
+        let epoch1 = snap1["epoch"].as_u64().unwrap();
+        assert_eq!(epoch1, epoch0 + 1);
+        assert_eq!(snap1["state"]["roundPhase"], "player_turns");
+
+        // Stale epoch over live /ws returns structured stale_epoch error
+        ws_send_json(
+            &mut solo_ws,
+            serde_json::json!({
+                "type": "action",
+                "action": { "SelectTactic": { "tactic_id": "early_bird" } },
+                "epoch": epoch0
+            }),
+        )
+        .await;
+        let stale_err = ws_recv_json(&mut solo_ws).await;
+        assert_eq!(stale_err["type"], "error");
+        assert_eq!(stale_err["errorCode"], ERR_STALE_EPOCH);
+
+        // ---------------------------------------------------------------------
+        // 2. Solo ForfeitTurn through the exact handle_ws_text_frame dispatcher
+        // ---------------------------------------------------------------------
+        {
+            let mut solo_session = Some(
+                GameSession::new_solo_scenario(
+                    42,
+                    Hero::Arythea,
+                    mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+                    &[],
+                )
+                .unwrap(),
+            );
+            {
+                let s = solo_session.as_mut().unwrap();
+                s.state.round_phase = RoundPhase::PlayerTurns;
+                s.state.players[0].selected_tactic =
+                    Some(mk_types::ids::TacticId::from("early_bird"));
+                s.state.players[0].hand.clear();
+                s.state.players[0].deck.clear();
+            }
+            let solo_init = serde_json::to_value(solo_session.as_mut().unwrap().make_update()).unwrap();
+            let solo_epoch = solo_init["epoch"].as_u64().unwrap();
+            let mut room_binding = None;
+            let mut room_rx = None;
+            let forfeit_frame = serde_json::json!({
+                "type": "action",
+                "action": "ForfeitTurn",
+                "epoch": solo_epoch
+            })
+            .to_string();
+            let outcome = handle_ws_text_frame(
+                &forfeit_frame,
+                &registry,
+                &mut solo_session,
+                &mut room_binding,
+                &mut room_rx,
+            )
+            .await;
+            let next_solo = serde_json::to_value(outcome.direct_response.unwrap()).unwrap();
+            assert_eq!(next_solo["type"], "state_update");
+            assert_eq!(next_solo["epoch"].as_u64().unwrap(), solo_epoch + 1);
+            assert_eq!(next_solo["state"]["round"], 2);
+            assert_eq!(next_solo["state"]["roundPhase"], "tactics_selection");
+        }
+
+        // ---------------------------------------------------------------------
+        // 3. Online 2-player Room over real live /ws connections:
+        //    Banner (remove_all + keep + stale), Training (2 phases),
+        //    Book of Wisdom (2 phases), and multiplayer Announce + ForfeitTurn
+        // ---------------------------------------------------------------------
+        let (p0_boot, p1_boot) = {
+            let mut reg = registry.lock().await;
+            let p0 = reg
+                .create_room(2, Some(SCENARIO_FULL_CONQUEST_2P.to_string()), Some(42), None)
+                .unwrap();
+            let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+            (p0, p1)
+        };
+        let game_id = p0_boot.game_id.clone();
+
+        let (mut p0_ws, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?gameId={}&sessionToken={}",
+            game_id, p0_boot.session_token
+        ))
+        .await
+        .expect("connect p0 /ws");
+        let (mut p1_ws, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?gameId={}&sessionToken={}",
+            game_id, p1_boot.session_token
+        ))
+        .await
+        .expect("connect p1 /ws");
+
+        ws_send_json(
+            &mut p0_ws,
+            serde_json::json!({ "type": "select_hero", "heroId": "arythea" }),
+        )
+        .await;
+        ws_send_json(
+            &mut p1_ws,
+            serde_json::json!({ "type": "select_hero", "heroId": "tovak" }),
+        )
+        .await;
+        let _ = ws_recv_state_update(&mut p0_ws).await;
+        let _ = ws_recv_state_update(&mut p1_ws).await;
+
+        // 3a. Banner of Protection remove_all: true + stale keep rejection
+        registry
+            .lock()
+            .await
+            .mutate_room_game_and_broadcast(&game_id, |state, _| {
+                state.round_phase = RoundPhase::PlayerTurns;
+                state.turn_order = vec![PlayerId::from("player_0"), PlayerId::from("player_1")];
+                state.current_player_index = 0;
+                state.players[0].selected_tactic =
+                    Some(mk_types::ids::TacticId::from("early_bird"));
+                state.players[1].selected_tactic = Some(mk_types::ids::TacticId::from("rethink"));
+                state.players[0].hand = vec![
+                    mk_types::ids::CardId::from("wound"),
+                    mk_types::ids::CardId::from("march"),
+                ];
+                state.players[0].play_area =
+                    vec![mk_types::ids::CardId::from("banner_of_protection")];
+                state.players[0]
+                    .flags
+                    .insert(mk_types::state::PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+                state.players[0].wounds_received_this_turn.hand = 1;
+                state.players[0].pending.active =
+                    Some(mk_types::pending::ActivePending::BannerProtectionChoice);
+            });
+        let p0_bp = ws_recv_state_update(&mut p0_ws).await;
+        let p1_bp = ws_recv_state_update(&mut p1_ws).await;
+        let bp_epoch = p0_bp["epoch"].as_u64().unwrap();
+        assert_eq!(p0_bp["state"]["players"][0]["pending"]["kind"], "banner_protection");
+        assert_eq!(p1_bp["state"]["players"][0]["pending"]["options"], serde_json::json!([]));
+
+        ws_send_json(
+            &mut p0_ws,
+            serde_json::json!({
+                "type": "action",
+                "action": { "ResolveBannerProtection": { "remove_all": true } },
+                "epoch": bp_epoch
+            }),
+        )
+        .await;
+        let p0_after_bp = ws_recv_state_update(&mut p0_ws).await;
+        let _ = ws_recv_state_update(&mut p1_ws).await;
+        assert_eq!(p0_after_bp["epoch"].as_u64().unwrap(), bp_epoch + 1);
+        assert!(p0_after_bp["state"]["players"][0]["pending"].is_null());
+        assert!(registry.lock().await.inspect_room_game(&game_id, |s| {
+            s.players[0]
+                .removed_cards
+                .iter()
+                .any(|c| c.as_str() == "banner_of_protection")
+        }));
+
+        // Stale epoch on room /ws returns stale_epoch
+        ws_send_json(
+            &mut p0_ws,
+            serde_json::json!({
+                "type": "action",
+                "action": { "ResolveBannerProtection": { "remove_all": false } },
+                "epoch": bp_epoch
+            }),
+        )
+        .await;
+        let bp_stale = ws_recv_json(&mut p0_ws).await;
+        assert_eq!(bp_stale["type"], "error");
+        assert_eq!(bp_stale["errorCode"], ERR_STALE_EPOCH);
+
+        // 3b. Banner of Protection keep (remove_all: false)
+        registry
+            .lock()
+            .await
+            .mutate_room_game_and_broadcast(&game_id, |state, _| {
+                state.current_player_index = 0;
+                state.players[0].removed_cards.clear();
+                state.players[0].discard.clear();
+                state.players[0].hand = vec![
+                    mk_types::ids::CardId::from("wound"),
+                    mk_types::ids::CardId::from("march"),
+                ];
+                state.players[0].play_area =
+                    vec![mk_types::ids::CardId::from("banner_of_protection")];
+                state.players[0]
+                    .flags
+                    .insert(mk_types::state::PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+                state.players[0].wounds_received_this_turn.hand = 1;
+                state.players[0].pending.active =
+                    Some(mk_types::pending::ActivePending::BannerProtectionChoice);
+            });
+        let p0_keep = ws_recv_state_update(&mut p0_ws).await;
+        let _ = ws_recv_state_update(&mut p1_ws).await;
+        let keep_epoch = p0_keep["epoch"].as_u64().unwrap();
+
+        ws_send_json(
+            &mut p0_ws,
+            serde_json::json!({
+                "type": "action",
+                "action": { "ResolveBannerProtection": { "remove_all": false } },
+                "epoch": keep_epoch
+            }),
+        )
+        .await;
+        let p0_after_keep = ws_recv_state_update(&mut p0_ws).await;
+        let _ = ws_recv_state_update(&mut p1_ws).await;
+        assert_eq!(p0_after_keep["epoch"].as_u64().unwrap(), keep_epoch + 1);
+        assert!(p0_after_keep["state"]["players"][0]["pending"].is_null());
+        assert!(registry.lock().await.inspect_room_game(&game_id, |s| {
+            !s.players[0]
+                .removed_cards
+                .iter()
+                .any(|c| c.as_str() == "banner_of_protection")
+                && s.players[0]
+                    .hand
+                    .iter()
+                    .chain(s.players[0].discard.iter())
+                    .any(|c| c.as_str() == "wound")
+        }));
+
+        // 3c. Training 2-phase over live /ws
+        registry
+            .lock()
+            .await
+            .mutate_room_game_and_broadcast(&game_id, |state, _| {
+                state.current_player_index = 0;
+                state.players[0].removed_cards.clear();
+                state.players[0].discard.clear();
+                state.players[0].hand = vec![
+                    mk_types::ids::CardId::from("wound"),
+                    mk_types::ids::CardId::from("rage"),
+                    mk_types::ids::CardId::from("march"),
+                ];
+                state.offers.advanced_actions = vec![
+                    mk_types::ids::CardId::from("blood_rage"),
+                    mk_types::ids::CardId::from("fire_bolt"),
+                ];
+                state.players[0].pending.active = Some(mk_types::pending::ActivePending::Training(
+                    mk_types::pending::PendingTraining {
+                        source_card_id: mk_types::ids::CardId::from("training"),
+                        mode: mk_types::pending::EffectMode::Basic,
+                        phase: mk_types::pending::BookOfWisdomPhase::SelectCard,
+                        thrown_card_color: None,
+                        available_offer_cards: Default::default(),
+                    },
+                ));
+            });
+        let p0_tr1 = ws_recv_state_update(&mut p0_ws).await;
+        let _ = ws_recv_state_update(&mut p1_ws).await;
+        let tr_epoch1 = p0_tr1["epoch"].as_u64().unwrap();
+        assert_eq!(p0_tr1["state"]["players"][0]["pending"]["kind"], "training");
+
+        ws_send_json(
+            &mut p0_ws,
+            serde_json::json!({
+                "type": "action",
+                "action": { "ResolveTraining": { "selection_index": 1 } },
+                "epoch": tr_epoch1
+            }),
+        )
+        .await;
+        let p0_tr2 = ws_recv_state_update(&mut p0_ws).await;
+        let _ = ws_recv_state_update(&mut p1_ws).await;
+        let tr_epoch2 = p0_tr2["epoch"].as_u64().unwrap();
+        assert_eq!(tr_epoch2, tr_epoch1 + 1);
+        assert_eq!(
+            p0_tr2["state"]["players"][0]["pending"]["cardIds"],
+            serde_json::json!(["blood_rage", "fire_bolt"])
+        );
+
+        ws_send_json(
+            &mut p0_ws,
+            serde_json::json!({
+                "type": "action",
+                "action": { "ResolveTraining": { "selection_index": 0 } },
+                "epoch": tr_epoch2
+            }),
+        )
+        .await;
+        let p0_tr3 = ws_recv_state_update(&mut p0_ws).await;
+        let _ = ws_recv_state_update(&mut p1_ws).await;
+        assert_eq!(p0_tr3["epoch"].as_u64().unwrap(), tr_epoch2 + 1);
+        assert!(p0_tr3["state"]["players"][0]["pending"].is_null());
+
+        // 3d. Book of Wisdom 2-phase over live /ws
+        registry
+            .lock()
+            .await
+            .mutate_room_game_and_broadcast(&game_id, |state, _| {
+                state.current_player_index = 0;
+                state.players[0].hand = vec![
+                    mk_types::ids::CardId::from("wound"),
+                    mk_types::ids::CardId::from("book_of_wisdom"),
+                    mk_types::ids::CardId::from("rage"),
+                ];
+                state.offers.spells = vec![
+                    mk_types::ids::CardId::from("fireball"),
+                    mk_types::ids::CardId::from("flame_wall"),
+                ];
+                state.players[0].pending.active =
+                    Some(mk_types::pending::ActivePending::BookOfWisdom(
+                        mk_types::pending::PendingBookOfWisdom {
+                            source_card_id: mk_types::ids::CardId::from("book_of_wisdom"),
+                            mode: mk_types::pending::EffectMode::Powered,
+                            phase: mk_types::pending::BookOfWisdomPhase::SelectCard,
+                            thrown_card_color: None,
+                            available_offer_cards: Default::default(),
+                        },
+                    ));
+            });
+        let p0_bow1 = ws_recv_state_update(&mut p0_ws).await;
+        let _ = ws_recv_state_update(&mut p1_ws).await;
+        let bow_epoch1 = p0_bow1["epoch"].as_u64().unwrap();
+
+        ws_send_json(
+            &mut p0_ws,
+            serde_json::json!({
+                "type": "action",
+                "action": { "ResolveBookOfWisdom": { "selection_index": 2 } },
+                "epoch": bow_epoch1
+            }),
+        )
+        .await;
+        let p0_bow2 = ws_recv_state_update(&mut p0_ws).await;
+        let _ = ws_recv_state_update(&mut p1_ws).await;
+        let bow_epoch2 = p0_bow2["epoch"].as_u64().unwrap();
+        assert_eq!(bow_epoch2, bow_epoch1 + 1);
+        assert_eq!(
+            p0_bow2["state"]["players"][0]["pending"]["cardIds"],
+            serde_json::json!(["fireball", "flame_wall"])
+        );
+
+        ws_send_json(
+            &mut p0_ws,
+            serde_json::json!({
+                "type": "action",
+                "action": { "ResolveBookOfWisdom": { "selection_index": 1 } },
+                "epoch": bow_epoch2
+            }),
+        )
+        .await;
+        let p0_bow3 = ws_recv_state_update(&mut p0_ws).await;
+        let _ = ws_recv_state_update(&mut p1_ws).await;
+        assert_eq!(p0_bow3["epoch"].as_u64().unwrap(), bow_epoch2 + 1);
+        assert!(p0_bow3["state"]["players"][0]["pending"].is_null());
+
+        // 3e. Mana Search (InitiateManaSearch -> SubsetSelect -> SubsetConfirm) over live /ws
+        registry
+            .lock()
+            .await
+            .mutate_room_game_and_broadcast(&game_id, |state, _| {
+                state.current_player_index = 0;
+                state.players[0].selected_tactic =
+                    Some(mk_types::ids::TacticId::from("mana_search"));
+                state.players[0].tactic_state.mana_search_used_this_turn = false;
+                state.source.dice[0].taken_by_player_id = Some(PlayerId::from("player_0"));
+            });
+        let p0_ms0 = ws_recv_state_update(&mut p0_ws).await;
+        let _ = ws_recv_state_update(&mut p1_ws).await;
+        let ms_epoch0 = p0_ms0["epoch"].as_u64().unwrap();
+        assert!(p0_ms0["legal_actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| *a == serde_json::json!("InitiateManaSearch")));
+
+        ws_send_json(
+            &mut p0_ws,
+            serde_json::json!({
+                "type": "action",
+                "action": "InitiateManaSearch",
+                "epoch": ms_epoch0
+            }),
+        )
+        .await;
+        let p0_ms1 = ws_recv_state_update(&mut p0_ws).await;
+        let p1_ms1 = ws_recv_state_update(&mut p1_ws).await;
+        let ms_epoch1 = p0_ms1["epoch"].as_u64().unwrap();
+        assert_eq!(ms_epoch1, ms_epoch0 + 1);
+        assert_eq!(p0_ms1["state"]["players"][0]["pending"]["kind"], "mana_search");
+        assert_eq!(p1_ms1["state"]["players"][0]["pending"]["options"], serde_json::json!([]));
+        assert!(
+            !p0_ms1["legal_actions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|a| *a == serde_json::json!("SubsetConfirm"))
+        );
+
+        ws_send_json(
+            &mut p0_ws,
+            serde_json::json!({
+                "type": "action",
+                "action": { "SubsetSelect": { "index": 0 } },
+                "epoch": ms_epoch1
+            }),
+        )
+        .await;
+        let p0_ms2 = ws_recv_state_update(&mut p0_ws).await;
+        let _ = ws_recv_state_update(&mut p1_ws).await;
+        let ms_epoch2 = p0_ms2["epoch"].as_u64().unwrap();
+        assert_eq!(ms_epoch2, ms_epoch1 + 1);
+        assert_eq!(
+            p0_ms2["state"]["players"][0]["pending"]["selected"],
+            serde_json::json!([0])
+        );
+        assert!(p0_ms2["legal_actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| *a == serde_json::json!("SubsetConfirm")));
+
+        ws_send_json(
+            &mut p0_ws,
+            serde_json::json!({
+                "type": "action",
+                "action": "SubsetConfirm",
+                "epoch": ms_epoch2
+            }),
+        )
+        .await;
+        let p0_ms3 = ws_recv_state_update(&mut p0_ws).await;
+        let _ = ws_recv_state_update(&mut p1_ws).await;
+        assert_eq!(p0_ms3["epoch"].as_u64().unwrap(), ms_epoch2 + 1);
+        assert!(p0_ms3["state"]["players"][0]["pending"].is_null());
+
+        // 3f. Multiplayer AnnounceEndOfRound -> P0 ForfeitTurn -> P1 ForfeitTurn -> Round 2
+        registry
+            .lock()
+            .await
+            .mutate_room_game_and_broadcast(&game_id, |state, _| {
+                state.current_player_index = 0;
+                state.players[0].selected_tactic =
+                    Some(mk_types::ids::TacticId::from("early_bird"));
+                state.end_of_round_announced_by = None;
+                state.players[0].hand.clear();
+                state.players[0].deck.clear();
+                state.players[0].flags.remove(
+                    mk_types::state::PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN
+                        | mk_types::state::PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN
+                        | mk_types::state::PlayerFlags::HAS_MOVED_THIS_TURN,
+                );
+                state.players[1].hand.clear();
+                state.players[1].deck.clear();
+            });
+        let p0_ff0 = ws_recv_state_update(&mut p0_ws).await;
+        let _ = ws_recv_state_update(&mut p1_ws).await;
+        let ff_epoch0 = p0_ff0["epoch"].as_u64().unwrap();
+
+        ws_send_json(
+            &mut p0_ws,
+            serde_json::json!({
+                "type": "action",
+                "action": "AnnounceEndOfRound",
+                "epoch": ff_epoch0
+            }),
+        )
+        .await;
+        let p0_ff1 = ws_recv_state_update(&mut p0_ws).await;
+        let _ = ws_recv_state_update(&mut p1_ws).await;
+        let ff_epoch1 = p0_ff1["epoch"].as_u64().unwrap();
+        assert_eq!(ff_epoch1, ff_epoch0 + 1);
+        assert!(p0_ff1["legal_actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| *a == serde_json::json!("ForfeitTurn")));
+
+        ws_send_json(
+            &mut p0_ws,
+            serde_json::json!({
+                "type": "action",
+                "action": "ForfeitTurn",
+                "epoch": ff_epoch1
+            }),
+        )
+        .await;
+        let _ = ws_recv_state_update(&mut p0_ws).await;
+        let p1_ff = ws_recv_state_update(&mut p1_ws).await;
+        let ff_epoch2 = p1_ff["epoch"].as_u64().unwrap();
+        assert_eq!(ff_epoch2, ff_epoch1 + 1);
+        assert_eq!(p1_ff["state"]["currentPlayerId"], "player_1");
+        assert!(p1_ff["legal_actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| *a == serde_json::json!("ForfeitTurn")));
+
+        ws_send_json(
+            &mut p1_ws,
+            serde_json::json!({
+                "type": "action",
+                "action": "ForfeitTurn",
+                "epoch": ff_epoch2
+            }),
+        )
+        .await;
+        let p0_round2 = ws_recv_state_update(&mut p0_ws).await;
+        let p1_round2 = ws_recv_state_update(&mut p1_ws).await;
+        assert_eq!(p0_round2["state"]["round"], 2);
+        assert_eq!(p0_round2["state"]["roundPhase"], "tactics_selection");
+        assert_eq!(p1_round2["state"]["round"], 2);
+        assert_eq!(p1_round2["state"]["roundPhase"], "tactics_selection");
+
+        server_task.abort();
     }
 }
