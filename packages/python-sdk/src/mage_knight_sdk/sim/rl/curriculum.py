@@ -219,44 +219,7 @@ def default_combat_curriculum() -> CurriculumSchedule:
     learns strategic decisions (movement, when to fight, site interactions)
     while combat tactics are handled by the oracle.
     """
-    # Combat drill phases commented out — oracle handles combat now.
-    # fame_only = RewardConfig(
-    #     fame_delta_scale=5.0,
-    # )
-    # fame_efficient = RewardConfig(
-    #     fame_delta_scale=5.0,
-    #     wound_penalty=-2.0,
-    #     cards_remaining_bonus=0.3,
-    # )
     return CurriculumSchedule(phases=[
-        # CurriculumPhase(
-        #     name="combat_warmup",
-        #     scenario=TrainingScenario.combat_drill(
-        #         enemy_tokens=["diggers_1"],
-        #         hand_override=["rage", "arythea_battle_versatility", "determination", "stamina", "concentration"],
-        #     ),
-        #     reward_config=fame_only,
-        #     episodes=5000,
-        #     max_steps=200,
-        # ),
-        # CurriculumPhase(
-        #     name="combat_random",
-        #     scenario=TrainingScenario.combat_drill(
-        #         enemy_tokens=["diggers_1"],
-        #     ),
-        #     reward_config=fame_efficient,
-        #     episodes=20000,
-        #     max_steps=200,
-        # ),
-        # CurriculumPhase(
-        #     name="combat_refined",
-        #     scenario=TrainingScenario.combat_drill(
-        #         enemy_tokens=["diggers_1"],
-        #     ),
-        #     reward_config=fame_efficient,
-        #     episodes=25000,
-        #     max_steps=200,
-        # ),
         CurriculumPhase(
             name="full_game",
             scenario=TrainingScenario.full_game(),
@@ -435,21 +398,6 @@ def combat_to_full_game_curriculum() -> CurriculumSchedule:
     )
 
     return CurriculumSchedule(phases=[
-        # Combat refresh phase commented out — oracle handles combat now.
-        # CurriculumPhase(
-        #     name="combat_refresh",
-        #     scenario=TrainingScenario.combat_drill(
-        #         enemy_tokens=["prowlers_1", "prowlers_2"],
-        #         units=["peasants"],
-        #         crystals={"red": 3, "blue": 0, "green": 0, "white": 0},
-        #     ),
-        #     reward_config=RewardConfig(
-        #         fame_delta_scale=5.0,
-        #         cards_remaining_bonus=0.3,
-        #     ),
-        #     episodes=5000,
-        #     max_steps=300,
-        # ),
         # Phase 1: full game, short horizon — learn to move and explore
         CurriculumPhase(
             name="explore_short",

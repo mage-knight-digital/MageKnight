@@ -9,8 +9,6 @@ from typing import Any
 
 OUTCOME_ENDED = "ended"
 OUTCOME_MAX_STEPS = "max_steps"
-OUTCOME_DISCONNECT = "disconnect"
-OUTCOME_PROTOCOL_ERROR = "protocol_error"
 OUTCOME_INVARIANT_FAILURE = "invariant_failure"
 
 
@@ -31,48 +29,6 @@ class MessageLogEntry:
     payload: dict[str, Any]
 
 
-@dataclass
-class StepTimings:
-    """Accumulated wall-clock nanoseconds across all steps in a game."""
-
-    enumerate_ns: int = 0
-    sort_ns: int = 0
-    policy_ns: int = 0
-    server_ns: int = 0
-    hooks_ns: int = 0
-    overhead_ns: int = 0
-    step_count: int = 0
-
-    def total_ns(self) -> int:
-        return (
-            self.enumerate_ns
-            + self.sort_ns
-            + self.policy_ns
-            + self.server_ns
-            + self.hooks_ns
-            + self.overhead_ns
-        )
-
-    def summary(self) -> dict[str, Any]:
-        """Return human-readable summary with ms values and percentages."""
-        total = self.total_ns()
-        rows: dict[str, Any] = {}
-        for name in ("enumerate", "sort", "policy", "server", "hooks", "overhead"):
-            ns = getattr(self, f"{name}_ns")
-            rows[name] = {
-                "total_ms": ns / 1_000_000,
-                "per_step_ms": (ns / self.step_count / 1_000_000) if self.step_count else 0,
-                "pct": (ns / total * 100) if total else 0,
-            }
-        rows["total"] = {
-            "total_ms": total / 1_000_000,
-            "per_step_ms": (total / self.step_count / 1_000_000) if self.step_count else 0,
-            "pct": 100.0 if total else 0,
-        }
-        rows["step_count"] = self.step_count
-        return rows
-
-
 @dataclass(frozen=True)
 class RunResult:
     run_index: int
@@ -83,7 +39,6 @@ class RunResult:
     reason: str | None = None
     timeout_debug: dict[str, Any] | None = None
     failure_artifact_path: str | None = None
-    step_timings: StepTimings | None = None
 
 
 @dataclass(frozen=True)
@@ -91,8 +46,6 @@ class RunSummary:
     total_runs: int
     ended: int
     max_steps: int
-    disconnect: int
-    protocol_error: int
     invariant_failure: int
 
 
@@ -100,8 +53,6 @@ def summarize(results: list[RunResult]) -> RunSummary:
     counts = {
         OUTCOME_ENDED: 0,
         OUTCOME_MAX_STEPS: 0,
-        OUTCOME_DISCONNECT: 0,
-        OUTCOME_PROTOCOL_ERROR: 0,
         OUTCOME_INVARIANT_FAILURE: 0,
     }
     for result in results:
@@ -111,8 +62,6 @@ def summarize(results: list[RunResult]) -> RunSummary:
         total_runs=len(results),
         ended=counts[OUTCOME_ENDED],
         max_steps=counts[OUTCOME_MAX_STEPS],
-        disconnect=counts[OUTCOME_DISCONNECT],
-        protocol_error=counts[OUTCOME_PROTOCOL_ERROR],
         invariant_failure=counts[OUTCOME_INVARIANT_FAILURE],
     )
 

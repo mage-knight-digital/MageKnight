@@ -137,9 +137,6 @@ Training automatically logs to TensorBoard when installed (included in `.[rl]` e
 ./scripts/run-tensorboard
 # Or manually:
 tensorboard --logdir training/runs
-
-# Import existing NDJSON logs into TensorBoard:
-mage-knight-import-tb training/runs/baseline/training_log.ndjson
 ```
 
 ## Artifact Viewer

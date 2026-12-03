@@ -7,9 +7,14 @@ import unittest
 from pathlib import Path
 
 from mage_knight_sdk.sim.reporting import (
+    OUTCOME_ENDED,
+    OUTCOME_INVARIANT_FAILURE,
+    OUTCOME_MAX_STEPS,
     MessageLogEntry,
     RunResult,
+    RunSummary,
     build_run_summary_record,
+    summarize,
     write_run_summary,
 )
 
@@ -137,6 +142,29 @@ class ReportingTest(unittest.TestCase):
             records = [json.loads(line) for line in lines]
             self.assertEqual(records[0]["seed"], 46)
             self.assertEqual(records[1]["seed"], 47)
+
+    def test_summarize_counts_outcomes(self) -> None:
+        """Test that summarize aggregates native runner outcomes."""
+        results = [
+            RunResult(run_index=0, seed=1, outcome=OUTCOME_ENDED, steps=10, game_id="g1"),
+            RunResult(run_index=1, seed=2, outcome=OUTCOME_MAX_STEPS, steps=100, game_id="g2"),
+            RunResult(run_index=2, seed=3, outcome=OUTCOME_ENDED, steps=20, game_id="g3"),
+            RunResult(
+                run_index=3,
+                seed=4,
+                outcome=OUTCOME_INVARIANT_FAILURE,
+                steps=5,
+                game_id="g4",
+                reason="boom",
+            ),
+        ]
+
+        summary = summarize(results)
+
+        self.assertEqual(
+            summary,
+            RunSummary(total_runs=4, ended=2, max_steps=1, invariant_failure=1),
+        )
 
 
 if __name__ == "__main__":

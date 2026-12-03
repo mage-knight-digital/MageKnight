@@ -79,7 +79,6 @@ class PolicyGradientConfig:
     embedding_dim: int = 16
     num_hidden_layers: int = 1
     d_model: int = 64
-    goal_dim: int = 0  # HRL: extra dims for goal conditioning (0 = disabled)
 
 
 @dataclass(frozen=True)
@@ -151,154 +150,6 @@ class Transition:
     value: float
     reward: float
     bootstrap_value: float | None = None
-
-
-@dataclass(frozen=True)
-class TensorizedTransition:
-    """Transition with numpy arrays for efficient pickling across processes.
-
-    Numpy arrays pickle as contiguous byte buffers — 10-100x more efficient
-    than the nested Python lists in EncodedStep.
-    """
-
-    # State features
-    state_scalars: np.ndarray            # (STATE_SCALAR_DIM,) float32
-    state_mode_id: int
-    state_hand_card_ids: np.ndarray      # (H,) int32
-    state_deck_card_ids: np.ndarray     # (D,) int32
-    state_discard_card_ids: np.ndarray  # (DC,) int32
-    state_unit_ids: np.ndarray           # (U,) int32
-    state_terrain_id: int
-    state_site_type_id: int
-    state_combat_enemy_ids: np.ndarray   # (CE,) int32
-    state_combat_enemy_scalars: np.ndarray  # (CE, COMBAT_ENEMY_SCALAR_DIM) float32
-    state_skill_ids: np.ndarray          # (S,) int32
-    state_visible_site_ids: np.ndarray   # (VS,) int32
-    state_visible_site_scalars: np.ndarray  # (VS, SITE_SCALAR_DIM) float32
-    state_map_enemy_ids: np.ndarray      # (ME,) int32
-    state_map_enemy_scalars: np.ndarray  # (ME, MAP_ENEMY_SCALAR_DIM) float32
-    state_revealed_hex_terrain_ids: np.ndarray  # (RH,) int32
-    state_revealed_hex_scalars: np.ndarray      # (RH, HEX_SCALAR_DIM) float32
-
-    # Action features (per-action, packed)
-    action_ids: np.ndarray               # (A, 6) int32  [type, source, card, unit, enemy, skill]
-    action_scalars: np.ndarray           # (A, ACTION_SCALAR_DIM) float32
-    action_target_enemy_ids: list[np.ndarray]  # list of (T,) int32 per action
-
-    # PPO scalars
-    action_index: int
-    log_prob: float
-    value: float
-    reward: float
-    bootstrap_value: float | None = None
-
-
-def tensorize_transition(t: Transition) -> TensorizedTransition:
-    """Convert a Transition to numpy-backed form for efficient IPC."""
-    sf = t.encoded_step.state
-    actions = t.encoded_step.actions
-    n_actions = len(actions)
-
-    return TensorizedTransition(
-        state_scalars=np.array(sf.scalars, dtype=np.float32),
-        state_mode_id=sf.mode_id,
-        state_hand_card_ids=np.array(sf.hand_card_ids, dtype=np.int32),
-        state_deck_card_ids=np.array(sf.deck_card_ids, dtype=np.int32),
-        state_discard_card_ids=np.array(sf.discard_card_ids, dtype=np.int32),
-        state_unit_ids=np.array(sf.unit_ids, dtype=np.int32),
-        state_terrain_id=sf.current_terrain_id,
-        state_site_type_id=sf.current_site_type_id,
-        state_combat_enemy_ids=np.array(sf.combat_enemy_ids, dtype=np.int32),
-        state_combat_enemy_scalars=np.array(sf.combat_enemy_scalars, dtype=np.float32).reshape(-1, COMBAT_ENEMY_SCALAR_DIM) if sf.combat_enemy_scalars else np.empty((0, COMBAT_ENEMY_SCALAR_DIM), dtype=np.float32),
-        state_skill_ids=np.array(sf.skill_ids, dtype=np.int32),
-        state_visible_site_ids=np.array(sf.visible_site_ids, dtype=np.int32),
-        state_visible_site_scalars=np.array(sf.visible_site_scalars, dtype=np.float32).reshape(-1, SITE_SCALAR_DIM) if sf.visible_site_scalars else np.empty((0, SITE_SCALAR_DIM), dtype=np.float32),
-        state_map_enemy_ids=np.array(sf.map_enemy_ids, dtype=np.int32),
-        state_map_enemy_scalars=np.array(sf.map_enemy_scalars, dtype=np.float32).reshape(-1, MAP_ENEMY_SCALAR_DIM) if sf.map_enemy_scalars else np.empty((0, MAP_ENEMY_SCALAR_DIM), dtype=np.float32),
-        state_revealed_hex_terrain_ids=np.array(sf.revealed_hex_terrain_ids, dtype=np.int32),
-        state_revealed_hex_scalars=np.array(sf.revealed_hex_scalars, dtype=np.float32).reshape(-1, HEX_SCALAR_DIM) if sf.revealed_hex_scalars else np.empty((0, HEX_SCALAR_DIM), dtype=np.float32),
-        action_ids=np.array(
-            [[a.action_type_id, a.source_id, a.card_id, a.unit_id, a.enemy_id, a.skill_id] for a in actions],
-            dtype=np.int32,
-        ) if n_actions > 0 else np.empty((0, 6), dtype=np.int32),
-        action_scalars=np.array(
-            [a.scalars for a in actions], dtype=np.float32,
-        ) if n_actions > 0 else np.empty((0, ACTION_SCALAR_DIM), dtype=np.float32),
-        action_target_enemy_ids=[np.array(a.target_enemy_ids, dtype=np.int32) for a in actions],
-        action_index=t.action_index,
-        log_prob=t.log_prob,
-        value=t.value,
-        reward=t.reward,
-        bootstrap_value=t.bootstrap_value,
-    )
-
-
-def detensorize_transition(tt: TensorizedTransition) -> Transition:
-    """Convert a TensorizedTransition back to a normal Transition."""
-    from .features import ActionFeatures
-
-    sf = StateFeatures(
-        scalars=tt.state_scalars.tolist(),
-        mode_id=tt.state_mode_id,
-        hand_card_ids=tt.state_hand_card_ids.tolist(),
-        deck_card_ids=tt.state_deck_card_ids.tolist(),
-        discard_card_ids=tt.state_discard_card_ids.tolist(),
-        unit_ids=tt.state_unit_ids.tolist(),
-        current_terrain_id=tt.state_terrain_id,
-        current_site_type_id=tt.state_site_type_id,
-        combat_enemy_ids=tt.state_combat_enemy_ids.tolist(),
-        combat_enemy_scalars=tt.state_combat_enemy_scalars.tolist(),
-        skill_ids=tt.state_skill_ids.tolist(),
-        visible_site_ids=tt.state_visible_site_ids.tolist(),
-        visible_site_scalars=tt.state_visible_site_scalars.tolist(),
-        map_enemy_ids=tt.state_map_enemy_ids.tolist(),
-        map_enemy_scalars=tt.state_map_enemy_scalars.tolist(),
-        revealed_hex_terrain_ids=tt.state_revealed_hex_terrain_ids.tolist(),
-        revealed_hex_scalars=tt.state_revealed_hex_scalars.tolist(),
-    )
-    n_actions = tt.action_ids.shape[0]
-    actions = []
-    for i in range(n_actions):
-        ids = tt.action_ids[i]
-        actions.append(ActionFeatures(
-            action_type_id=int(ids[0]),
-            source_id=int(ids[1]),
-            card_id=int(ids[2]),
-            unit_id=int(ids[3]),
-            enemy_id=int(ids[4]),
-            skill_id=int(ids[5]),
-            target_enemy_ids=tt.action_target_enemy_ids[i].tolist(),
-            scalars=tt.action_scalars[i].tolist(),
-        ))
-    step = EncodedStep(state=sf, actions=actions)
-    return Transition(
-        encoded_step=step,
-        action_index=tt.action_index,
-        log_prob=tt.log_prob,
-        value=tt.value,
-        reward=tt.reward,
-        bootstrap_value=tt.bootstrap_value,
-    )
-
-
-def tensorize_episodes(
-    episodes: list[list[Transition]],
-) -> list[list[TensorizedTransition]]:
-    """Convert all transitions in episode lists to tensorized form."""
-    return [
-        [tensorize_transition(t) for t in episode]
-        for episode in episodes
-    ]
-
-
-def detensorize_episodes(
-    episodes: list[list[TensorizedTransition]],
-) -> list[list[Transition]]:
-    """Convert all tensorized transitions back to normal transitions."""
-    return [
-        [detensorize_transition(tt) for tt in episode]
-        for episode in episodes
-    ]
 
 
 def _build_encoder(input_dim: int, hidden_size: int, num_layers: int) -> nn.Sequential:
@@ -439,12 +290,10 @@ class _EmbeddingActionScoringNetwork(nn.Module):
     def __init__(
         self, hidden_size: int, emb_dim: int,
         num_hidden_layers: int = 1, d_model: int = 64,
-        goal_dim: int = 0,
     ) -> None:
         super().__init__()
         self.emb_dim = emb_dim
         self.d_model = d_model
-        self.goal_dim = goal_dim
 
         # Embedding tables (unchanged)
         self.card_emb = nn.Embedding(CARD_VOCAB.size, emb_dim)
@@ -473,8 +322,8 @@ class _EmbeddingActionScoringNetwork(nn.Module):
         # Entity type embeddings (added to per-entity vectors for cross-attention)
         self.entity_type_emb = nn.Embedding(9, d_model)
 
-        # State encoder: scalars + goal conditioning + 3 fixed embs (mode, terrain, site) + 9 pool summaries
-        state_input_dim = STATE_SCALAR_DIM + goal_dim + 3 * emb_dim + 9 * d_model
+        # State encoder: scalars + 3 fixed embs (mode, terrain, site) + 9 pool summaries
+        state_input_dim = STATE_SCALAR_DIM + 3 * emb_dim + 9 * d_model
         self.state_encoder = _build_encoder(state_input_dim, hidden_size, num_hidden_layers)
 
         # Action encoder (unchanged)
@@ -1172,7 +1021,6 @@ class ReinforcePolicy:
         self._network = _EmbeddingActionScoringNetwork(
             self.config.hidden_size, self.config.embedding_dim,
             self.config.num_hidden_layers, self.config.d_model,
-            goal_dim=self.config.goal_dim,
         ).to(self._device)
         self._optimizer = torch.optim.Adam(self._network.parameters(), lr=self.config.learning_rate)
 
@@ -1654,34 +1502,6 @@ class ReinforcePolicy:
             approx_kl=epoch_kl,
             effective_entropy_coef=effective_ent_coef,
         )
-
-    def extract_gradients(self) -> dict[str, torch.Tensor]:
-        """Return a dict of parameter gradients (after backward). Used by workers."""
-        return {
-            name: p.grad.clone()
-            for name, p in self._network.named_parameters()
-            if p.grad is not None
-        }
-
-    def apply_averaged_gradients(self, gradient_dicts: list[dict[str, torch.Tensor]]) -> None:
-        """Average gradients from N workers and apply a single optimizer step."""
-        n = len(gradient_dicts)
-        self._optimizer.zero_grad(set_to_none=True)
-        for name, param in self._network.named_parameters():
-            grads_for_param = [gd[name] for gd in gradient_dicts if name in gd]
-            if not grads_for_param:
-                continue
-            avg_grad = sum(grads_for_param) / n
-            param.grad = avg_grad
-        self._optimizer.step()
-
-    def get_weights(self) -> dict[str, torch.Tensor]:
-        """Return network state_dict (for broadcasting to workers)."""
-        return {k: v.cpu() for k, v in self._network.state_dict().items()}
-
-    def set_weights(self, state_dict: dict[str, torch.Tensor]) -> None:
-        """Load weights (from main process broadcast)."""
-        self._network.load_state_dict(state_dict)
 
     def update_learning_rate(self, progress_remaining: float) -> None:
         """Linearly decay learning rate. progress_remaining goes from 1.0 → 0.0."""

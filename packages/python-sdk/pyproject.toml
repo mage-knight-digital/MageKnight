@@ -31,7 +31,9 @@ classifiers = [
   "Topic :: Games/Entertainment :: Turn Based Strategy",
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
-dependencies = []
+dependencies = [
+  "numpy>=1.26",
+]
 
 [project.urls]
 Homepage = "https://github.com/mage-knight-digital/MageKnight"
@@ -43,7 +45,6 @@ Documentation = "https://github.com/mage-knight-digital/MageKnight/blob/main/pac
 mage-knight-viewer = "mage_knight_sdk.viewer.__main__:main"
 mage-knight-run-native = "mage_knight_sdk.cli.run_native:main"
 mage-knight-train-rl = "mage_knight_sdk.cli.train_rl:main"
-mage-knight-import-tb = "mage_knight_sdk.tools.import_tensorboard:main"
 mage-knight-evaluate = "mage_knight_sdk.cli.evaluate:main"
 
 [project.optional-dependencies]
