@@ -32,6 +32,7 @@ pub const ERR_GAME_ALREADY_STARTED: &str = "game_already_started";
 pub const ERR_GAME_NOT_STARTED: &str = "game_not_started";
 pub const ERR_GAME_FULL: &str = "game_full";
 pub const ERR_INVALID_SESSION: &str = "invalid_session";
+pub const ERR_LOCAL_SESSION_NOT_FOUND: &str = "local_session_not_found";
 pub const ERR_SESSION_SUPERSEDED: &str = "session_superseded";
 pub const ERR_HERO_ALREADY_TAKEN: &str = "hero_already_taken";
 pub const ERR_HERO_NOT_AVAILABLE: &str = "hero_not_available";
@@ -188,6 +189,12 @@ pub enum ClientMessage {
         #[serde(rename = "heroId")]
         hero_id: Hero,
     },
+    ResumeLocalGame {
+        #[serde(rename = "sessionId")]
+        session_id: String,
+        #[serde(rename = "sessionToken")]
+        session_token: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -198,6 +205,12 @@ pub enum ServerMessage {
         events: Vec<GameEvent>,
         legal_actions: Vec<LegalAction>,
         epoch: u64,
+    },
+    LocalSessionCreated {
+        #[serde(rename = "sessionId")]
+        session_id: String,
+        #[serde(rename = "sessionToken")]
+        session_token: String,
     },
     Error {
         message: String,

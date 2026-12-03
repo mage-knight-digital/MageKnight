@@ -344,6 +344,7 @@ export function App() {
       gameConfig={view.config}
       seed={RUNTIME_RUST_CONFIG.seed}
       playerId={RUNTIME_RUST_CONFIG.playerId}
+      onExitLocal={navigateToMenu}
     >
       {gameShell}
     </GameProvider>
