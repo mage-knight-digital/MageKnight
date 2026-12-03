@@ -96,25 +96,30 @@ export function buildActionSelectConfig(
     weight: 1,
   });
 
-  // Powered effect (bottom) — AnyBasic cards (e.g. Crystal Joy) may have multiple affordable mana colors
-  if (playability.canPlayPowered && poweredVariants && poweredVariants.length > 1) {
-    for (const variant of poweredVariants) {
-      const manaColors = getManaColors(variant.manaColor as ManaColor);
+  // Powered effect (bottom) — AnyBasic cards (e.g. Crystal Joy) may have multiple affordable mana colors.
+  // Deduplicate by manaColor so multiple copies of the same card in hand don't emit duplicate wedges.
+  const distinctPoweredColors = poweredVariants
+    ? [...new Set(poweredVariants.map((variant) => variant.manaColor))]
+    : [];
+
+  if (playability.canPlayPowered && distinctPoweredColors.length > 1) {
+    for (const color of distinctPoweredColors) {
+      const manaColors = getManaColors(color as ManaColor);
       wedges.push({
-        id: `powered-${variant.manaColor}`,
+        id: `powered-${color}`,
         label: "Powered",
-        sublabel: `${capitalize(variant.manaColor)} Mana`,
+        sublabel: `${capitalize(color)} Mana`,
         actionType: "powered",
-        manaColor: variant.manaColor,
+        manaColor: color,
         disabled: false,
         color: manaColors.fill,
         hoverColor: manaColors.hover,
         strokeColor: manaColors.stroke,
-        weight: 2 / poweredVariants.length,
+        weight: 2 / distinctPoweredColors.length,
       });
     }
   } else {
-    const singleManaColor = poweredVariants?.[0]?.manaColor;
+    const singleManaColor = distinctPoweredColors[0];
     const poweredColors = getActionColors("powered", !playability.canPlayPowered);
     wedges.push({
       id: "powered",

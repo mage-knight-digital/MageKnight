@@ -43,6 +43,32 @@ describe("buildActionSelectConfig", () => {
     expect(poweredWedges[0]?.disabled).toBe(false);
   });
 
+  it("deduplicates same-color powered variants when holding multiple copies of a card", () => {
+    const marchConfig = buildActionSelectConfig(
+      makePlayableCard({ cardId: "march" as CardId, name: "March" }),
+      false,
+      [{ manaColor: "green" }, { manaColor: "green" }]
+    );
+
+    const marchPowered = marchConfig.wedges.filter((w) => w.actionType === "powered");
+    expect(marchPowered).toHaveLength(1);
+    expect(marchPowered[0]?.id).toBe("powered");
+    expect(marchPowered[0]?.manaColor).toBe("green");
+
+    const crystalJoyConfig = buildActionSelectConfig(makePlayableCard(), false, [
+      { manaColor: "red" },
+      { manaColor: "blue" },
+      { manaColor: "red" },
+      { manaColor: "blue" },
+    ]);
+
+    const crystalJoyPowered = crystalJoyConfig.wedges.filter((w) => w.actionType === "powered");
+    expect(crystalJoyPowered.map((w) => ({ id: w.id, weight: w.weight }))).toEqual([
+      { id: "powered-red", weight: 1 },
+      { id: "powered-blue", weight: 1 },
+    ]);
+  });
+
   it("creates a single disabled powered wedge when powered play is unavailable", () => {
     const config = buildActionSelectConfig(
       makePlayableCard({ canPlayPowered: false }),
