@@ -17,8 +17,6 @@ import {
   getEnemy,
   getUnit,
   UNIT_STATE_READY,
-  DEBUG_ADD_FAME_ACTION,
-  DEBUG_TRIGGER_LEVEL_UP_ACTION,
   LEVEL_THRESHOLDS,
   LEVEL_STATS,
   ALL_SPELL_IDS,
@@ -34,7 +32,7 @@ import {
   UNITS,
 } from "./debugPanelData";
 
-export function GameplayTab({ state, saveGame, loadGame, sendAction }: DebugTabProps) {
+export function GameplayTab({ state, saveGame, loadGame, sendAction: _sendAction }: DebugTabProps) {
   const [selectedEnemy, setSelectedEnemy] = useState<EnemyId>("diggers" as EnemyId);
   const [selectedUnit, setSelectedUnit] = useState<UnitId>("peasants" as UnitId);
   const [cardSearch, setCardSearch] = useState("");
@@ -274,14 +272,6 @@ export function GameplayTab({ state, saveGame, loadGame, sendAction }: DebugTabP
     alert(`Added ${unitDef.name} to your units!`);
   };
 
-  const handleAddFame = (amount: number) => {
-    sendAction({ type: DEBUG_ADD_FAME_ACTION, amount });
-  };
-
-  const handleTriggerLevelUp = () => {
-    sendAction({ type: DEBUG_TRIGGER_LEVEL_UP_ACTION });
-  };
-
   // Legacy level set - still uses JSON for quick testing
   const handleSetLevel = (targetLevel: number) => {
     const json = saveGame();
@@ -370,15 +360,14 @@ export function GameplayTab({ state, saveGame, loadGame, sendAction }: DebugTabP
       <section className="debug-panel__section">
         <h4>Level {state.players[0]?.level ?? 1} <span className="debug-panel__stats-inline">Fame: {state.players[0]?.fame ?? 0}</span></h4>
         <div className="debug-panel__row debug-panel__compact-row">
-          <button type="button" onClick={() => handleAddFame(3)} title="Add 3 fame">+3</button>
-          <button type="button" onClick={() => handleAddFame(5)} title="Add 5 fame">+5</button>
-          <button type="button" onClick={() => handleAddFame(10)} title="Add 10 fame">+10</button>
-          <button type="button" onClick={() => handleAddFame(20)} title="Add 20 fame">+20</button>
+          <button type="button" disabled title="Debug fame actions are not supported in Rust mode">+3</button>
+          <button type="button" disabled title="Debug fame actions are not supported in Rust mode">+5</button>
+          <button type="button" disabled title="Debug fame actions are not supported in Rust mode">+10</button>
+          <button type="button" disabled title="Debug fame actions are not supported in Rust mode">+20</button>
           <button
             type="button"
-            onClick={handleTriggerLevelUp}
-            disabled={(state.players[0]?.pendingLevelUps?.length ?? 0) === 0}
-            title="Process pending level ups"
+            disabled
+            title="Debug level-up trigger is not supported in Rust mode"
           >
             Level Up ({state.players[0]?.pendingLevelUps?.length ?? 0})
           </button>

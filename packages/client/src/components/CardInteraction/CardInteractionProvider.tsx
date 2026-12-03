@@ -42,6 +42,7 @@ function cardInteractionReducer(
         cardId: action.cardId,
         cardIndex: action.cardIndex,
         playability: action.playability,
+        cardActions: action.cardActions,
         sourceRect: action.sourceRect,
       };
     }
@@ -60,6 +61,7 @@ function cardInteractionReducer(
         cardId: state.cardId,
         cardIndex: state.cardIndex,
         playability: state.playability,
+        cardActions: state.cardActions,
         sourceRect: state.sourceRect,
       };
     }
@@ -80,6 +82,7 @@ function cardInteractionReducer(
           cardId: state.cardId,
           cardIndex: state.cardIndex,
           playability: state.playability,
+          cardActions: state.cardActions,
           sourceRect: state.sourceRect,
           requiredColor: MANA_BLACK,
           availableSources: action.blackSources,
@@ -94,6 +97,7 @@ function cardInteractionReducer(
           cardId: state.cardId,
           cardIndex: state.cardIndex,
           playability: state.playability,
+          cardActions: state.cardActions,
           sourceRect: state.sourceRect,
         };
       }
@@ -106,6 +110,7 @@ function cardInteractionReducer(
           cardId: state.cardId,
           cardIndex: state.cardIndex,
           playability: state.playability,
+          cardActions: state.cardActions,
           sourceRect: state.sourceRect,
         };
       }
@@ -116,6 +121,7 @@ function cardInteractionReducer(
         cardId: state.cardId,
         cardIndex: state.cardIndex,
         playability: state.playability,
+        cardActions: state.cardActions,
         sourceRect: state.sourceRect,
         requiredColor: requiredMana as ManaColor,
         availableSources: action.availableSources,
@@ -132,6 +138,7 @@ function cardInteractionReducer(
         cardId: state.cardId,
         cardIndex: state.cardIndex,
         playability: state.playability,
+        cardActions: state.cardActions,
         sourceRect: state.sourceRect,
       };
     }
@@ -152,6 +159,7 @@ function cardInteractionReducer(
           cardId: state.cardId,
           cardIndex: state.cardIndex,
           playability: state.playability,
+          cardActions: state.cardActions,
           sourceRect: state.sourceRect,
           requiredColor: state.playability.requiredMana as ManaColor,
           availableSources: [], // Will be populated by component
@@ -166,6 +174,7 @@ function cardInteractionReducer(
         cardId: state.cardId,
         cardIndex: state.cardIndex,
         playability: state.playability,
+        cardActions: state.cardActions,
         sourceRect: state.sourceRect,
       };
     }
@@ -183,6 +192,7 @@ function cardInteractionReducer(
           cardId: state.cardId,
           cardIndex: state.cardIndex,
           playability: state.playability,
+          cardActions: state.cardActions,
           sourceRect: state.sourceRect,
           requiredColor: MANA_BLACK,
           availableSources: [], // Will be populated by component
@@ -196,6 +206,7 @@ function cardInteractionReducer(
         cardId: state.cardId,
         cardIndex: state.cardIndex,
         playability: state.playability,
+        cardActions: state.cardActions,
         sourceRect: state.sourceRect,
       };
     }
@@ -222,6 +233,7 @@ function cardInteractionReducer(
         cardId: state.cardId,
         cardIndex: state.cardIndex,
         playability: state.playability,
+        cardActions: state.cardActions,
         sourceRect: state.sourceRect,
         pendingChoice: action.pendingChoice,
       };

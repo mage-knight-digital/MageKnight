@@ -192,10 +192,13 @@ describe("online room HTTP API", () => {
     ];
 
     for (const entry of errorCodes) {
-      const mockFetch: typeof fetch = (async () =>
-        new Response(JSON.stringify({ error: entry.error, message: entry.message }), {
-          status: entry.status,
-        })) as typeof fetch;
+      const mockFetch: typeof fetch = Object.assign(
+        async () =>
+          new Response(JSON.stringify({ error: entry.error, message: entry.message }), {
+            status: entry.status,
+          }),
+        { preconnect: fetch.preconnect }
+      );
 
       let caught: unknown;
       try {

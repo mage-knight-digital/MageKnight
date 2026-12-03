@@ -243,6 +243,7 @@ export interface RustClientUnitFields {
 }
 
 export interface RustClientPlayerFields {
+  readonly handCount?: number;
   readonly isInteracting?: boolean;
   readonly reputationBonusAppliedThisTurn?: boolean;
 }

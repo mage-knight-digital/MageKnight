@@ -5,7 +5,7 @@
  * Basic (top) → Attack → Block → Powered (bottom) → Influence → Move
  */
 
-import type { PlayableCard, SidewaysAs } from "@mage-knight/shared";
+import type { ManaColor, PlayableCard, SidewaysAs } from "@mage-knight/shared";
 import {
   PLAY_SIDEWAYS_AS_MOVE,
   PLAY_SIDEWAYS_AS_INFLUENCE,
@@ -13,7 +13,7 @@ import {
   PLAY_SIDEWAYS_AS_BLOCK,
 } from "@mage-knight/shared";
 import type { PieMenuWedge } from "../PieMenuRenderer";
-import { getActionColors } from "../utils/colorHelpers";
+import { capitalize, getActionColors, getManaColors } from "../utils/colorHelpers";
 
 // ============================================================================
 // Types
@@ -45,7 +45,8 @@ export interface ActionSelectConfig {
  */
 export function buildActionSelectConfig(
   playability: PlayableCard,
-  isInCombat: boolean
+  isInCombat: boolean,
+  poweredVariants?: readonly { readonly manaColor: string }[]
 ): ActionSelectConfig {
   const wedges: ActionSelectWedge[] = [];
 
@@ -95,17 +96,42 @@ export function buildActionSelectConfig(
     weight: 1,
   });
 
-  // Powered effect (bottom)
-  const poweredColors = getActionColors("powered", !playability.canPlayPowered);
-  wedges.push({
-    id: "powered",
-    label: "Powered",
-    actionType: "powered",
-    disabled: !playability.canPlayPowered,
-    color: poweredColors.fill,
-    hoverColor: poweredColors.hover,
-    weight: 2,
-  });
+  // Powered effect (bottom) — AnyBasic cards (e.g. Crystal Joy) may have multiple affordable mana colors.
+  // Deduplicate by manaColor so multiple copies of the same card in hand don't emit duplicate wedges.
+  const distinctPoweredColors = poweredVariants
+    ? [...new Set(poweredVariants.map((variant) => variant.manaColor))]
+    : [];
+
+  if (playability.canPlayPowered && distinctPoweredColors.length > 1) {
+    for (const color of distinctPoweredColors) {
+      const manaColors = getManaColors(color as ManaColor);
+      wedges.push({
+        id: `powered-${color}`,
+        label: "Powered",
+        sublabel: `${capitalize(color)} Mana`,
+        actionType: "powered",
+        manaColor: color,
+        disabled: false,
+        color: manaColors.fill,
+        hoverColor: manaColors.hover,
+        strokeColor: manaColors.stroke,
+        weight: 2 / distinctPoweredColors.length,
+      });
+    }
+  } else {
+    const singleManaColor = distinctPoweredColors[0];
+    const poweredColors = getActionColors("powered", !playability.canPlayPowered);
+    wedges.push({
+      id: "powered",
+      label: "Powered",
+      actionType: "powered",
+      ...(singleManaColor ? { manaColor: singleManaColor } : {}),
+      disabled: !playability.canPlayPowered,
+      color: poweredColors.fill,
+      hoverColor: poweredColors.hover,
+      weight: 2,
+    });
+  }
 
   // Influence sideways (left-bottom)
   const influenceOption = playability.sidewaysOptions?.find(

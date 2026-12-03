@@ -8,7 +8,7 @@
  * 4. Branded types are serialized as plain strings
  * 5. A full state_update message validates against composed schemas (like an external client would)
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -159,6 +159,7 @@ const minimalClientPlayer = {
   knockedOut: false,
   selectedTactic: null,
   tacticFlipped: false,
+  pending: null,
   pendingChoice: null,
   combatAccumulator: {
     attack: ZERO_ACCUMULATED_ATTACK,
@@ -195,8 +196,8 @@ const minimalClientGameState = {
   },
   offers: {
     units: [],
-    advancedActions: { cards: [] },
-    spells: { cards: [] },
+    advancedActions: [],
+    spells: [],
     commonSkills: [],
     monasteryAdvancedActions: [],
   },
@@ -371,7 +372,7 @@ describe("deep schema contract", () => {
 
     it("protocol.json lists all schema files", () => {
       const protocol = loadSchema("protocol.json");
-      const files = protocol.files as string[];
+      const files = protocol["files"] as string[];
       expect(files).toContain("player-action.schema.json");
       expect(files).toContain("game-event.schema.json");
       expect(files).toContain("client-game-state.schema.json");

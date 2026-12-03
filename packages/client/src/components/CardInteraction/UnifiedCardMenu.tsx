@@ -10,16 +10,10 @@
  * interaction experience.
  */
 
-import { useCallback, useMemo, useEffect, useRef } from "react";
-import {
-  PLAY_CARD_ACTION,
-  type ManaSourceInfo,
-  type ManaColor,
-} from "@mage-knight/shared";
+import { useCallback, useMemo, useEffect } from "react";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { hasAction, extractChoiceOptions } from "../../rust/legalActionUtils";
-import type { CardActionGroup } from "../../rust/legalActionUtils";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { useCardMenuPosition } from "../../context/CardMenuPositionContext";
 import { playSound } from "../../utils/audioManager";
@@ -27,13 +21,10 @@ import { useCardInteraction } from "./useCardInteraction";
 import { PieMenuRenderer } from "./PieMenuRenderer";
 import {
   buildActionSelectConfig,
-  buildManaSelectConfig,
   buildEffectChoiceConfig,
   type ActionSelectWedge,
-  type ManaSelectWedge,
   type EffectChoiceWedge,
 } from "./wedgeConfigs";
-import { getAvailableManaSources } from "./utils/manaSourceHelpers";
 
 // ============================================================================
 // Constants - must match PixiFloatingHand calculations
@@ -56,42 +47,6 @@ export function UnifiedCardMenu() {
   // Register as overlay when menu is open
   const isMenuOpen = interactionState.type !== "idle";
   useRegisterOverlay(isMenuOpen);
-
-  // Track mana source selection for sending action
-  // This is needed because reducer transitions to "completing" but we need
-  // the source to send the action
-  const lastManaSourceRef = useRef<ManaSourceInfo | null>(null);
-  const lastBlackSourceRef = useRef<ManaSourceInfo | null>(null);
-
-  // Get available mana sources for current state
-  const manaSources = useMemo(() => {
-    if (
-      interactionState.type !== "action-select" &&
-      interactionState.type !== "mana-select"
-    ) {
-      return [];
-    }
-    if (!gameState || !player) return [];
-
-    const playability = interactionState.playability;
-    if (!playability.requiredMana) return [];
-
-    // In mana-select state, use the required color from state
-    if (interactionState.type === "mana-select") {
-      return getAvailableManaSources(
-        gameState,
-        player,
-        interactionState.requiredColor
-      );
-    }
-
-    // In action-select, compute for powered effect
-    return getAvailableManaSources(
-      gameState,
-      player,
-      playability.requiredMana as ManaColor
-    );
-  }, [interactionState, gameState, player]);
 
   // Determine if we're in combat
   const isInCombat = gameState?.combat !== null;
@@ -147,43 +102,34 @@ export function UnifiedCardMenu() {
 
   // Handle action selection
   const handleActionSelect = useCallback(
-    (wedgeId: string, wedge: ActionSelectWedge) => {
+    (_wedgeId: string, wedge: ActionSelectWedge) => {
       if (interactionState.type !== "action-select") return;
 
       playSound("cardPlay");
 
-      // Look up the pre-computed LegalAction from the _rustActions group
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const rustActions: CardActionGroup | undefined =
-        interactionState.playability
-          ? (interactionState.playability as any)["_rustActions"] as CardActionGroup | undefined
-          : undefined;
+      const { cardActions } = interactionState;
 
       if (wedge.actionType === "basic") {
-        if (rustActions?.basic) {
-          sendAction(rustActions.basic);
+        if (cardActions.basic) {
+          sendAction(cardActions.basic);
         }
         dispatch({ type: "SELECT_BASIC" });
       } else if (wedge.actionType === "powered") {
-        if (rustActions) {
-          // Each powered variant is a separate LegalAction with mana pre-selected.
-          // If there's only one powered option, send it directly.
-          // If multiple, we use the wedge's manaColor to find the right one.
-          const manaColor = wedge.manaColor;
-          const match = manaColor
-            ? rustActions.powered.find(p => p.manaColor === manaColor)
-            : rustActions.powered[0];
-          if (match) {
-            sendAction(match.action);
-            dispatch({ type: "SELECT_BASIC" }); // Skip mana-select, go straight to completing
-          }
+        // Each powered variant is a separate LegalAction with mana pre-selected.
+        // If there's only one powered option, send it directly.
+        // If multiple, we use the wedge's manaColor to find the right one.
+        const manaColor = wedge.manaColor;
+        const match = manaColor
+          ? cardActions.powered.find(p => p.manaColor === manaColor)
+          : cardActions.powered[0];
+        if (match) {
+          sendAction(match.action);
+          dispatch({ type: "SELECT_BASIC" }); // Skip mana-select, go straight to completing
         }
       } else if (wedge.actionType === "sideways" && wedge.sidewaysAs) {
-        if (rustActions) {
-          const match = rustActions.sideways.find(s => s.sidewaysAs === wedge.sidewaysAs);
-          if (match) {
-            sendAction(match.action);
-          }
+        const match = cardActions.sideways.find(s => s.sidewaysAs === wedge.sidewaysAs);
+        if (match) {
+          sendAction(match.action);
         }
         dispatch({ type: "SELECT_SIDEWAYS", as: wedge.sidewaysAs });
       }
@@ -191,50 +137,9 @@ export function UnifiedCardMenu() {
     [interactionState, dispatch, sendAction]
   );
 
-  // Handle mana source selection
-  const handleManaSelect = useCallback(
-    (wedgeId: string, wedge: ManaSelectWedge) => {
-      if (interactionState.type !== "mana-select") return;
-
-      playSound("cardPlay");
-
-      const source = wedge.source;
-
-      if (interactionState.spellStep === "black") {
-        // Save black source and transition to color step
-        lastBlackSourceRef.current = source;
-        dispatch({ type: "SELECT_MANA_SOURCE", source });
-      } else if (interactionState.spellStep === "color") {
-        // Spell complete: send action with both sources
-        const blackSource = interactionState.blackSource ?? lastBlackSourceRef.current;
-        if (blackSource) {
-          sendAction({
-            type: PLAY_CARD_ACTION,
-            cardId: interactionState.cardId,
-            powered: true,
-            manaSources: [blackSource, source],
-          });
-        }
-        lastManaSourceRef.current = source;
-        dispatch({ type: "SELECT_MANA_SOURCE", source });
-      } else {
-        // Action card: send action with single source
-        sendAction({
-          type: PLAY_CARD_ACTION,
-          cardId: interactionState.cardId,
-          powered: true,
-          manaSource: source,
-        });
-        lastManaSourceRef.current = source;
-        dispatch({ type: "SELECT_MANA_SOURCE", source });
-      }
-    },
-    [interactionState, dispatch, sendAction, lastBlackSourceRef, lastManaSourceRef]
-  );
-
   // Handle effect choice selection — send the actual LegalAction from legalActions
   const handleChoiceSelect = useCallback(
-    (wedgeId: string, wedge: EffectChoiceWedge) => {
+    (_wedgeId: string, wedge: EffectChoiceWedge) => {
       if (interactionState.type !== "effect-choice") return;
 
       playSound("cardPlay");
@@ -254,20 +159,11 @@ export function UnifiedCardMenu() {
     if (interactionState.type === "action-select") {
       return {
         type: "action" as const,
-        config: buildActionSelectConfig(interactionState.playability, isInCombat),
-      };
-    }
-
-    if (interactionState.type === "mana-select") {
-      // Use sources from state if available, otherwise compute from game state
-      const sources =
-        interactionState.availableSources.length > 0
-          ? interactionState.availableSources
-          : manaSources;
-      const isBlackStep = interactionState.spellStep === "black";
-      return {
-        type: "mana" as const,
-        config: buildManaSelectConfig(sources, isBlackStep),
+        config: buildActionSelectConfig(
+          interactionState.playability,
+          isInCombat,
+          interactionState.cardActions.powered
+        ),
       };
     }
 
@@ -279,7 +175,7 @@ export function UnifiedCardMenu() {
     }
 
     return null;
-  }, [interactionState, isInCombat, manaSources, canUndo]);
+  }, [interactionState, isInCombat, canUndo]);
 
   // Handle wedge selection
   const handleSelect = useCallback(
@@ -291,11 +187,6 @@ export function UnifiedCardMenu() {
         if (wedge && !wedge.disabled) {
           handleActionSelect(id, wedge);
         }
-      } else if (menuConfig.type === "mana") {
-        const wedge = menuConfig.config.wedges.find((w) => w.id === id);
-        if (wedge) {
-          handleManaSelect(id, wedge);
-        }
       } else if (menuConfig.type === "choice") {
         const wedge = menuConfig.config.wedges.find((w) => w.id === id);
         if (wedge) {
@@ -303,7 +194,7 @@ export function UnifiedCardMenu() {
         }
       }
     },
-    [menuConfig, handleActionSelect, handleManaSelect, handleChoiceSelect]
+    [menuConfig, handleActionSelect, handleChoiceSelect]
   );
 
   // Menu position: screen center (card animates to center when menu opens)
@@ -362,9 +253,7 @@ export function UnifiedCardMenu() {
       sublabelFontSize={sizes.sublabelFontSize}
       overlayOpacity={isInCombat ? 0.4 : 0.7}
       centerLabel={
-        menuConfig.type === "mana"
-          ? menuConfig.config.centerLabel
-          : menuConfig.type === "choice"
+        menuConfig.type === "choice"
           ? menuConfig.config.centerLabel
           : undefined
       }
