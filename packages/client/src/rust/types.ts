@@ -221,11 +221,13 @@ export type ClientMessage =
       scenarioId?: string;
       players?: readonly NewGamePlayer[];
       enabledExpansions?: readonly string[];
+      abandonSessionId?: string;
+      abandonSessionToken?: string;
     }
   | { type: "create_room"; playerCount: number; scenarioId?: string; seed?: number; heroId?: string }
   | { type: "join_game"; gameId: string; sessionToken?: string }
   | { type: "select_hero"; heroId: string }
-  | { type: "resume_local_game"; sessionId: string; sessionToken: string }
+  | { type: "resume_local_game"; sessionId: string; sessionToken: string; lastEpoch?: number }
   | { type: "action"; action: LegalAction; epoch: number }
   | { type: "ping" }
   | { type: "undo" };

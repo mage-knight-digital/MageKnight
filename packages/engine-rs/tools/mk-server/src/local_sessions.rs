@@ -1,6 +1,6 @@
 //! Persistent local (solo & hotseat) game sessions and reconnect recovery.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
@@ -32,6 +32,7 @@ use crate::protocol::{
 pub const DEFAULT_MAX_LOCAL_SESSIONS: usize = 1024;
 pub const DEFAULT_MAX_LOCAL_SESSIONS_PER_CALLER: usize = 8;
 pub const DEFAULT_DISCONNECTED_TTL: Duration = Duration::from_secs(15 * 60);
+const MAX_RETAINED_EVENT_BATCHES: usize = 64;
 
 /// Parse a scenario string: either a named preset or raw JSON.
 fn parse_scenario_string(s: &str) -> Result<TrainingScenario, String> {
@@ -83,6 +84,8 @@ pub(crate) struct GameSession {
     view: SessionView,
     /// Pending events from the last action, consumed by `make_update`.
     pending_events: Vec<GameEvent>,
+    /// Bounded history of committed `(epoch, events)` batches for disconnect recovery.
+    retained_event_batches: VecDeque<(u64, Vec<GameEvent>)>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -115,6 +118,7 @@ impl GameSession {
                 player_id: PlayerId::from(DEFAULT_PLAYER_ID),
             },
             pending_events: events,
+            retained_event_batches: VecDeque::new(),
         }
     }
 
@@ -147,6 +151,7 @@ impl GameSession {
                 player_id: PlayerId::from(DEFAULT_PLAYER_ID),
             },
             pending_events: events,
+            retained_event_batches: VecDeque::new(),
         })
     }
 
@@ -193,20 +198,46 @@ impl GameSession {
             undo_stack: UndoStack::new(),
             view: SessionView::Hotseat,
             pending_events: events,
+            retained_event_batches: VecDeque::new(),
         })
+    }
+
+    fn push_retained_events(&mut self, epoch: u64, events: Vec<GameEvent>) {
+        if events.is_empty() {
+            return;
+        }
+        self.retained_event_batches.push_back((epoch, events));
+        while self.retained_event_batches.len() > MAX_RETAINED_EVENT_BATCHES {
+            self.retained_event_batches.pop_front();
+        }
     }
 
     pub(crate) fn make_update(&mut self) -> ServerMessage {
         let player_idx = self.view_player_idx();
         let events = std::mem::take(&mut self.pending_events);
+        self.push_retained_events(self.state.action_epoch, events.clone());
         make_player_state_update(&self.state, &self.undo_stack, player_idx, events)
     }
 
-    /// Authoritative snapshot for reconnecting clients without re-emitting
-    /// historical events that the client already recorded before disconnecting.
-    pub(crate) fn make_snapshot_update(&self) -> ServerMessage {
+    /// Authoritative snapshot for reconnecting clients, replaying only committed
+    /// events newer than `last_observed_epoch` (or empty if already up-to-date).
+    pub(crate) fn make_snapshot_update(&self, last_observed_epoch: Option<u64>) -> ServerMessage {
         let player_idx = self.view_player_idx();
-        make_player_state_update(&self.state, &self.undo_stack, player_idx, Vec::new())
+        let missed_events: Vec<GameEvent> = match last_observed_epoch {
+            Some(seen) if seen >= self.state.action_epoch => Vec::new(),
+            Some(seen) => self
+                .retained_event_batches
+                .iter()
+                .filter(|(epoch, _)| *epoch > seen)
+                .flat_map(|(_, batch)| batch.iter().cloned())
+                .collect(),
+            None => self
+                .retained_event_batches
+                .iter()
+                .flat_map(|(_, batch)| batch.iter().cloned())
+                .collect(),
+        };
+        make_player_state_update(&self.state, &self.undo_stack, player_idx, missed_events)
     }
 
     pub(crate) fn apply_action(
@@ -495,6 +526,12 @@ impl Default for LocalSessionRegistry {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct AbandonTarget<'a> {
+    pub(crate) session_id: &'a str,
+    pub(crate) session_token: &'a str,
+}
+
 impl LocalSessionRegistry {
     pub(crate) fn new() -> Self {
         Self::default()
@@ -526,49 +563,43 @@ impl LocalSessionRegistry {
         });
     }
 
-    fn reusable_session_id<'a>(
+    fn resolve_reusable_session_id(
         &self,
-        replacing: Option<&'a AttachedLocalSession>,
-    ) -> Option<&'a str> {
-        replacing.and_then(|binding| {
-            self.sessions
+        replacing: Option<&AttachedLocalSession>,
+        abandon: Option<AbandonTarget<'_>>,
+    ) -> Result<Option<String>, LocalSessionError> {
+        if let Some(binding) = replacing {
+            let still_owned = self
+                .sessions
                 .get(&binding.session_id)
-                .filter(|entry| entry.active_conn_id == Some(binding.conn_id))
-                .map(|_| binding.session_id.as_str())
-        })
+                .is_some_and(|entry| entry.active_conn_id == Some(binding.conn_id));
+            if !still_owned {
+                return Err(LocalSessionError::SessionSuperseded);
+            }
+            return Ok(Some(binding.session_id.clone()));
+        }
+
+        if let Some(target) = abandon {
+            if let Some(entry) = self.sessions.get(target.session_id) {
+                if constant_time_eq(&entry.session_token, target.session_token) {
+                    return Ok(Some(target.session_id.to_string()));
+                }
+            }
+        }
+
+        Ok(None)
     }
 
     pub(crate) fn can_admit(
         &mut self,
         owner_key: &str,
         replacing: Option<&AttachedLocalSession>,
+        abandon: Option<AbandonTarget<'_>>,
         now: Instant,
     ) -> Result<(), LocalSessionError> {
         self.prune_expired(now);
 
-        let reusable_id = self
-            .reusable_session_id(replacing)
-            .map(ToOwned::to_owned);
-        let active_total = self
-            .sessions
-            .keys()
-            .filter(|id| reusable_id.as_deref() != Some(id.as_str()))
-            .count();
-
-        if active_total >= self.max_sessions {
-            self.sessions.retain(|id, entry| {
-                reusable_id.as_deref() == Some(id.as_str())
-                    || !(entry.active_conn_id.is_none() && entry.session.state.game_ended)
-            });
-            let remaining_total = self
-                .sessions
-                .keys()
-                .filter(|id| reusable_id.as_deref() != Some(id.as_str()))
-                .count();
-            if remaining_total >= self.max_sessions {
-                return Err(LocalSessionError::ServerAtCapacity);
-            }
-        }
+        let reusable_id = self.resolve_reusable_session_id(replacing, abandon)?;
 
         let caller_count = self
             .sessions
@@ -579,6 +610,26 @@ impl LocalSessionRegistry {
             .count();
         if caller_count >= self.max_sessions_per_caller {
             return Err(LocalSessionError::ServerAtCapacity);
+        }
+
+        let active_total = self
+            .sessions
+            .keys()
+            .filter(|id| reusable_id.as_deref() != Some(id.as_str()))
+            .count();
+        if active_total >= self.max_sessions {
+            let reclaimable_ended = self
+                .sessions
+                .iter()
+                .filter(|(id, entry)| {
+                    reusable_id.as_deref() != Some(id.as_str())
+                        && entry.active_conn_id.is_none()
+                        && entry.session.state.game_ended
+                })
+                .count();
+            if active_total.saturating_sub(reclaimable_ended) >= self.max_sessions {
+                return Err(LocalSessionError::ServerAtCapacity);
+            }
         }
 
         Ok(())
@@ -610,7 +661,7 @@ impl LocalSessionRegistry {
         ),
         LocalSessionError,
     > {
-        self.create_session_for_owner(session, "test", None, now)
+        self.create_session_for_owner(session, "test", None, None, now)
     }
 
     pub(crate) fn create_session_for_owner(
@@ -618,6 +669,7 @@ impl LocalSessionRegistry {
         mut session: GameSession,
         owner_key: impl Into<String>,
         replacing: Option<&AttachedLocalSession>,
+        abandon: Option<AbandonTarget<'_>>,
         now: Instant,
     ) -> Result<
         (
@@ -629,7 +681,8 @@ impl LocalSessionRegistry {
         LocalSessionError,
     > {
         let owner_key = owner_key.into();
-        self.can_admit(&owner_key, replacing, now)?;
+        self.can_admit(&owner_key, replacing, abandon, now)?;
+        let reusable_id = self.resolve_reusable_session_id(replacing, abandon)?;
 
         let session_id = self.generate_unique_session_id()?;
         let session_token = generate_opaque_token().map_err(LocalSessionError::Internal)?;
@@ -638,11 +691,20 @@ impl LocalSessionRegistry {
         let update = session.make_update();
         let (supersede_tx, supersede_rx) = oneshot::channel();
 
-        if let Some(old_id) = self
-            .reusable_session_id(replacing)
-            .map(ToOwned::to_owned)
-        {
-            self.sessions.remove(&old_id);
+        if let Some(old_id) = reusable_id {
+            if let Some(mut old_entry) = self.sessions.remove(&old_id) {
+                if replacing.is_none_or(|r| r.session_id != old_id) {
+                    if let Some(tx) = old_entry.supersede_tx.take() {
+                        let _ = tx.send(());
+                    }
+                }
+            }
+        }
+
+        if self.sessions.len() >= self.max_sessions {
+            self.sessions.retain(|_, entry| {
+                !(entry.active_conn_id.is_none() && entry.session.state.game_ended)
+            });
         }
 
         self.sessions.insert(
@@ -672,6 +734,7 @@ impl LocalSessionRegistry {
         &mut self,
         session_id: &str,
         session_token: &str,
+        last_observed_epoch: Option<u64>,
         now: Instant,
     ) -> Result<(AttachedLocalSession, oneshot::Receiver<()>, ServerMessage), LocalSessionError>
     {
@@ -695,7 +758,7 @@ impl LocalSessionRegistry {
             let _ = previous_tx.send(());
         }
 
-        let snapshot = entry.session.make_snapshot_update();
+        let snapshot = entry.session.make_snapshot_update(last_observed_epoch);
         Ok((
             AttachedLocalSession {
                 session_id: session_id.to_string(),

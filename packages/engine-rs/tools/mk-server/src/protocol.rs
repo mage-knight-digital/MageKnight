@@ -162,6 +162,10 @@ pub enum ClientMessage {
         players: Option<Vec<NewGamePlayer>>,
         #[serde(default, rename = "enabledExpansions")]
         enabled_expansions: Option<Vec<ExpansionId>>,
+        #[serde(default, rename = "abandonSessionId")]
+        abandon_session_id: Option<String>,
+        #[serde(default, rename = "abandonSessionToken")]
+        abandon_session_token: Option<String>,
     },
     Action {
         action: LegalAction,
@@ -194,6 +198,8 @@ pub enum ClientMessage {
         session_id: String,
         #[serde(rename = "sessionToken")]
         session_token: String,
+        #[serde(default, rename = "lastEpoch")]
+        last_epoch: Option<u64>,
     },
 }
 

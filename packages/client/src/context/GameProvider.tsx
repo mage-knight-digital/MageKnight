@@ -18,6 +18,7 @@ import {
   ERR_GAME_NOT_FOUND,
   ERR_INVALID_SESSION,
   ERR_LOCAL_SESSION_NOT_FOUND,
+  ERR_SERVER_AT_CAPACITY,
   ERR_SESSION_SUPERSEDED,
   LOBBY_STATUS_LOBBY,
   RustGameConnection,
@@ -120,6 +121,8 @@ function formatLocalSessionError(errorCode: string | undefined, fallbackMessage?
       return "This local game session was resumed in another tab or window.";
     case ERR_LOCAL_SESSION_NOT_FOUND:
       return "Your previous local game session expired or is no longer available on the server.";
+    case ERR_SERVER_AT_CAPACITY:
+      return "The game server is currently at local session capacity. Please try again in a moment.";
     default:
       return fallbackMessage?.trim() || "The connection to your local game was lost.";
   }
@@ -337,8 +340,21 @@ export function GameProvider(props: GameProviderProps) {
           incomingPlayerId !== visiblePlayerIdRef.current
         ) {
           inFlightEpochRef.current = null;
-          pendingHotseatUpdateRef.current = update;
-          setPendingHotseatUpdate(update);
+          const previousPending = pendingHotseatUpdateRef.current;
+          const mergedEvents =
+            previousPending == null
+              ? update.events
+              : previousPending.epoch === update.epoch
+                ? update.events.length > 0
+                  ? update.events
+                  : previousPending.events
+                : [...previousPending.events, ...update.events];
+          const nextPendingUpdate: GameUpdatePayload = {
+            ...update,
+            events: mergedEvents,
+          };
+          pendingHotseatUpdateRef.current = nextPendingUpdate;
+          setPendingHotseatUpdate(nextPendingUpdate);
           return;
         }
 
@@ -393,6 +409,12 @@ export function GameProvider(props: GameProviderProps) {
         lastErrorCodeRef.current = errorCode;
         if (onlineSession) {
           setOnlineError(formatOnlineError(errorCode, message));
+        } else if (!stateRef.current) {
+          const formatted = formatLocalSessionError(errorCode, message);
+          localSessionLostRef.current = formatted;
+          setLocalSessionLostMessage(formatted);
+          setCanRetryLocalReconnect(connection.hasResumableLocalSession());
+          syncSessionReadiness();
         }
       },
       onStatusChange: (status) => {
@@ -506,8 +528,10 @@ export function GameProvider(props: GameProviderProps) {
     if (isOnline || !rustConnectionRef.current) {
       return;
     }
+    localSessionLostRef.current = null;
     awaitingAuthoritativeSnapshotRef.current = true;
     isSessionReadyRef.current = false;
+    setLocalSessionLostMessage(null);
     setAwaitingAuthoritativeSnapshot(true);
     setCanRetryLocalReconnect(false);
     rustConnectionRef.current.retryReconnect();
@@ -612,17 +636,31 @@ export function GameProvider(props: GameProviderProps) {
     );
   }
 
-  // Local session lost before any snapshot arrived
+  // Local session lost (or rejected before first snapshot)
   if (!state && !isOnline && localSessionLostMessage) {
     return (
       <div className="loading-screen error" data-testid="session-lost-overlay">
         <p>Session Lost</p>
         <p className="error-message">{localSessionLostMessage}</p>
         <div className="online-reconnect-overlay__actions">
-          {gameConfig && (
+          {canRetryLocalReconnect && (
             <button
               type="button"
               className="setup-button setup-button--primary"
+              data-testid="retry-local-reconnect-button"
+              onClick={handleRetryLocalReconnect}
+            >
+              Retry Connection
+            </button>
+          )}
+          {gameConfig && (
+            <button
+              type="button"
+              className={
+                canRetryLocalReconnect
+                  ? "setup-button setup-button--ghost"
+                  : "setup-button setup-button--primary"
+              }
               data-testid="restart-local-game-button"
               onClick={handleRestartLocalGame}
             >
@@ -691,10 +729,24 @@ export function GameProvider(props: GameProviderProps) {
           Make sure mk-server is running: <code>cargo run --release -p mk-server</code>
         </p>
         <div className="online-reconnect-overlay__actions">
-          {!isOnline && gameConfig && (
+          {!isOnline && canRetryLocalReconnect && (
             <button
               type="button"
               className="setup-button setup-button--primary"
+              data-testid="retry-local-reconnect-button"
+              onClick={handleRetryLocalReconnect}
+            >
+              Retry Connection
+            </button>
+          )}
+          {!isOnline && gameConfig && (
+            <button
+              type="button"
+              className={
+                canRetryLocalReconnect
+                  ? "setup-button setup-button--ghost"
+                  : "setup-button setup-button--primary"
+              }
               data-testid="restart-local-game-button"
               onClick={handleRestartLocalGame}
             >

@@ -22,6 +22,7 @@ import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { TurnActions } from "../src/components/TurnActions/TurnActions";
 import {
   ERR_LOCAL_SESSION_NOT_FOUND,
+  ERR_SERVER_AT_CAPACITY,
   LOBBY_STATUS_STARTED,
   type ClientMessage,
   type LegalAction,
@@ -477,6 +478,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
           type: "resume_local_game",
           sessionId: "sess_solo_1",
           sessionToken: "tok_solo_1",
+          lastEpoch: 1,
         },
       ]);
 
@@ -825,6 +827,329 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       expect(harness.getCtx()?.epoch).toBe(3);
       expect(harness.getCtx()?.state?.round).toBe(3);
       expect(harness.getCtx()?.events).toEqual([sampleEvent("game_started")]);
+    } finally {
+      harness.dispose();
+    }
+  });
+
+  it("caps local reconnect retries when replacement sockets open then close before delivering state_update", async () => {
+    const harness = mountRecoveryHarness({
+      gameConfig: SOLO_CONFIG,
+      onConnect: () => {},
+      onClientMessage: (msg, ctx) => {
+        if (msg.type === "new_game") {
+          ctx.deliver({
+            type: "local_session_created",
+            sessionId: "local_cap_1",
+            sessionToken: "tok_cap_1",
+          });
+          ctx.deliver({
+            type: "state_update",
+            state: makeState() as unknown as Record<string, unknown>,
+            legal_actions: ["EndTurn"],
+            epoch: 1,
+            events: [sampleEvent("start_1")],
+          });
+        } else if (msg.type === "resume_local_game" && ctx.connectionIndex === 7) {
+          ctx.deliver({
+            type: "state_update",
+            state: makeState({ round: 2 }) as unknown as Record<string, unknown>,
+            legal_actions: ["EndTurn"],
+            epoch: 1,
+            events: [],
+          });
+        }
+      },
+    });
+
+    try {
+      harness.sockets[0]!.open();
+      expect(harness.dom.queryButton("end-turn-btn")?.disabled).toBe(false);
+
+      // Drop initial socket, then open-and-close all 5 reconnect attempts without sending state_update
+      harness.sockets[0]!.closeFromServer();
+      for (let attempt = 1; attempt <= 5; attempt++) {
+        await waitForSocketCount(harness.sockets, attempt + 1);
+        const sock = harness.sockets[attempt]!;
+        sock.open();
+        sock.closeFromServer();
+      }
+
+      // Give any stray timer a brief window to confirm no 7th socket is created
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(harness.sockets).toHaveLength(6);
+
+      const overlay = harness.dom.query('[data-testid="session-lost-overlay"]');
+      expect(overlay).not.toBeNull();
+      expect(overlay?.textContent).toContain("Connection Lost");
+      expect(harness.dom.queryButton("retry-local-reconnect-button")).not.toBeNull();
+      expect(harness.dom.queryButton("restart-local-game-button")).not.toBeNull();
+      expect(harness.dom.queryButton("end-turn-btn")?.disabled).toBe(true);
+
+      // Clicking Retry Connection opens socket #7, sends resume_local_game (never new_game), and recovers
+      harness.dom.clickButton("retry-local-reconnect-button");
+      await waitForSocketCount(harness.sockets, 7);
+      harness.sockets[6]!.open();
+
+      expect(harness.sentFrames.filter((f) => f.type === "new_game")).toHaveLength(1);
+      expect(harness.sentFrames[harness.sentFrames.length - 1]).toEqual({
+        type: "resume_local_game",
+        sessionId: "local_cap_1",
+        sessionToken: "tok_cap_1",
+        lastEpoch: 1,
+      });
+      expect(harness.dom.query('[data-testid="session-lost-overlay"]')).toBeNull();
+      expect(harness.getCtx()?.state?.round).toBe(2);
+      expect(harness.dom.queryButton("end-turn-btn")?.disabled).toBe(false);
+    } finally {
+      harness.dispose();
+    }
+  });
+
+  it("sends lastEpoch on local resume, replays missed events, and preserves unapplied pendingHotseatUpdate events", async () => {
+    const players = [makePlayer({ id: "player_0" }), makePlayer({ id: "player_1", hero: "tovak" })];
+    const p0State = makeState({
+      turnOrder: ["player_0", "player_1"],
+      currentPlayerId: "player_0",
+      viewerPlayerId: "player_0",
+      players,
+    });
+    const p1State = (round = 1) =>
+      makeState({
+        round,
+        turnOrder: ["player_0", "player_1"],
+        currentPlayerId: "player_1",
+        viewerPlayerId: "player_1",
+        players,
+      });
+
+    const harness = mountRecoveryHarness({
+      gameConfig: HOTSEAT_CONFIG,
+      onConnect: () => {},
+      onClientMessage: (msg, ctx) => {
+        if (msg.type === "new_game") {
+          ctx.deliver({
+            type: "local_session_created",
+            sessionId: "local_hotseat_epoch",
+            sessionToken: "tok_hotseat_epoch",
+          });
+          ctx.deliver({
+            type: "state_update",
+            state: p0State as unknown as Record<string, unknown>,
+            legal_actions: ["EndTurn"],
+            epoch: 1,
+            events: [sampleEvent("p0_turn_start")],
+          });
+        } else if (msg.type === "action") {
+          ctx.deliver({
+            type: "state_update",
+            state: p1State(1) as unknown as Record<string, unknown>,
+            legal_actions: ["EndTurn"],
+            epoch: 2,
+            events: [sampleEvent("p0_ended", "player_0")],
+          });
+        } else if (msg.type === "resume_local_game") {
+          if (ctx.connectionIndex === 2) {
+            // Same-epoch resume with empty events must preserve pendingHotseatUpdate events
+            ctx.deliver({
+              type: "state_update",
+              state: p1State(1) as unknown as Record<string, unknown>,
+              legal_actions: ["EndTurn"],
+              epoch: 2,
+              events: [],
+            });
+          } else if (ctx.connectionIndex === 3) {
+            // Newer-epoch resume replays missed events since lastEpoch
+            ctx.deliver({
+              type: "state_update",
+              state: p1State(2) as unknown as Record<string, unknown>,
+              legal_actions: ["EndTurn"],
+              epoch: 3,
+              events: [sampleEvent("missed_event", "player_1")],
+            });
+          }
+        }
+      },
+    });
+
+    try {
+      harness.sockets[0]!.open();
+      harness.dom.clickButton("end-turn-btn");
+
+      // Handoff screen is visible for player_1 before revealing turn
+      expect(harness.dom.query(".hotseat-pass")).not.toBeNull();
+
+      // Drop socket and reconnect at epoch 2 with empty events
+      harness.sockets[0]!.closeFromServer();
+      await waitForSocketCount(harness.sockets, 2);
+      harness.sockets[1]!.open();
+
+      expect(harness.sentFrames[harness.sentFrames.length - 1]).toEqual({
+        type: "resume_local_game",
+        sessionId: "local_hotseat_epoch",
+        sessionToken: "tok_hotseat_epoch",
+        lastEpoch: 2,
+      });
+
+      // Drop again and reconnect at epoch 3 delivering missed event
+      harness.sockets[1]!.closeFromServer();
+      await waitForSocketCount(harness.sockets, 3);
+      harness.sockets[2]!.open();
+
+      expect(harness.sentFrames[harness.sentFrames.length - 1]).toEqual({
+        type: "resume_local_game",
+        sessionId: "local_hotseat_epoch",
+        sessionToken: "tok_hotseat_epoch",
+        lastEpoch: 2,
+      });
+
+      // Reveal turn: both prior pending event and missed event must be present
+      harness.dom.clickSelector(".hotseat-pass__button");
+      expect(harness.dom.query(".hotseat-pass")).toBeNull();
+      expect(harness.getCtx()?.epoch).toBe(3);
+      expect(harness.getCtx()?.events).toEqual([
+        sampleEvent("p0_turn_start"),
+        sampleEvent("p0_ended", "player_0"),
+        sampleEvent("missed_event", "player_1"),
+      ]);
+    } finally {
+      harness.dispose();
+    }
+  });
+
+  it("recovers cleanly when an initial new_game is rejected before the first snapshot", async () => {
+    let newGameAttempts = 0;
+    const harness = mountRecoveryHarness({
+      gameConfig: SOLO_CONFIG,
+      onConnect: () => {},
+      onClientMessage: (msg, ctx) => {
+        if (msg.type === "new_game") {
+          newGameAttempts++;
+          if (newGameAttempts === 1) {
+            ctx.deliver({
+              type: "error",
+              message: "Server is at capacity.",
+              errorCode: ERR_SERVER_AT_CAPACITY,
+            });
+          } else {
+            ctx.deliver({
+              type: "local_session_created",
+              sessionId: "local_retry_start",
+              sessionToken: "tok_retry_start",
+            });
+            ctx.deliver({
+              type: "state_update",
+              state: makeState() as unknown as Record<string, unknown>,
+              legal_actions: ["EndTurn"],
+              epoch: 1,
+              events: [sampleEvent("started_after_retry")],
+            });
+          }
+        }
+      },
+    });
+
+    try {
+      harness.sockets[0]!.open();
+
+      const lostOverlay = harness.dom.query('[data-testid="session-lost-overlay"]');
+      expect(lostOverlay).not.toBeNull();
+      expect(harness.dom.container.textContent).not.toContain("Initializing game...");
+      expect(harness.dom.queryButton("retry-local-reconnect-button")).toBeNull();
+      expect(harness.dom.queryButton("restart-local-game-button")).not.toBeNull();
+
+      harness.dom.clickButton("restart-local-game-button");
+      expect(harness.dom.query('[data-testid="session-lost-overlay"]')).toBeNull();
+      expect(harness.getCtx()?.events).toEqual([sampleEvent("started_after_retry")]);
+      expect(harness.dom.queryButton("end-turn-btn")?.disabled).toBe(false);
+    } finally {
+      harness.dispose();
+    }
+  });
+
+  it("sends abandonSessionId on restart and rolls back to prior resumable session when restart is rejected", async () => {
+    const harness = mountRecoveryHarness({
+      gameConfig: SOLO_CONFIG,
+      onConnect: () => {},
+      onClientMessage: (msg, ctx) => {
+        if (msg.type === "new_game") {
+          if (ctx.connectionIndex === 1) {
+            ctx.deliver({
+              type: "local_session_created",
+              sessionId: "local_prev_1",
+              sessionToken: "tok_prev_1",
+            });
+            ctx.deliver({
+              type: "state_update",
+              state: makeState() as unknown as Record<string, unknown>,
+              legal_actions: ["EndTurn"],
+              epoch: 1,
+              events: [sampleEvent("prev_game_event")],
+            });
+          } else {
+            ctx.deliver({
+              type: "error",
+              message: "Server is at capacity.",
+              errorCode: ERR_SERVER_AT_CAPACITY,
+            });
+          }
+        } else if (msg.type === "resume_local_game" && ctx.connectionIndex >= 6) {
+          ctx.deliver({
+            type: "state_update",
+            state: makeState({ round: 4 }) as unknown as Record<string, unknown>,
+            legal_actions: ["EndTurn"],
+            epoch: 1,
+            events: [],
+          });
+        }
+      },
+    });
+
+    try {
+      harness.sockets[0]!.open();
+      expect(harness.getCtx()?.epoch).toBe(1);
+
+      // Exhaust reconnect attempts to reach the Connection Lost screen over a disconnected socket,
+      // then click Start New Game -> opens socket #7 when sending new_game, or first reconnect then open.
+      harness.sockets[0]!.closeFromServer();
+      for (let attempt = 1; attempt <= 5; attempt++) {
+        await waitForSocketCount(harness.sockets, attempt + 1);
+        harness.sockets[attempt]!.closeFromServer();
+      }
+      await new Promise((resolve) => setTimeout(resolve, 40));
+
+      expect(harness.dom.query('[data-testid="session-lost-overlay"]')).not.toBeNull();
+      expect(harness.dom.queryButton("retry-local-reconnect-button")).not.toBeNull();
+
+      // Explicit restart sends abandonSessionId/abandonSessionToken for previous local session
+      harness.dom.clickButton("restart-local-game-button");
+      await waitForSocketCount(harness.sockets, 7);
+      harness.sockets[6]!.open();
+
+      const restartFrame = harness.sentFrames[harness.sentFrames.length - 1];
+      expect(restartFrame?.type).toBe("new_game");
+      expect(restartFrame).toMatchObject({
+        type: "new_game",
+        abandonSessionId: "local_prev_1",
+        abandonSessionToken: "tok_prev_1",
+      });
+
+      // Restart rejected -> rolls back previousLocalSession so Retry Connection is offered
+      expect(harness.dom.query('[data-testid="session-lost-overlay"]')).not.toBeNull();
+      expect(harness.dom.queryButton("retry-local-reconnect-button")).not.toBeNull();
+      expect(harness.dom.queryButton("restart-local-game-button")).not.toBeNull();
+
+      // Clicking Retry Connection over the already-open socket #7 resumes the prior session
+      harness.dom.clickButton("retry-local-reconnect-button");
+      expect(harness.sentFrames[harness.sentFrames.length - 1]).toEqual({
+        type: "resume_local_game",
+        sessionId: "local_prev_1",
+        sessionToken: "tok_prev_1",
+        lastEpoch: 1,
+      });
+      expect(harness.dom.query('[data-testid="session-lost-overlay"]')).toBeNull();
+      expect(harness.getCtx()?.state?.round).toBe(4);
+      expect(harness.dom.queryButton("end-turn-btn")?.disabled).toBe(false);
     } finally {
       harness.dispose();
     }
