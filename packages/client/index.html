@@ -3,10 +3,110 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Mage Knight</title>
+    <title>Mage Knight Digital — Open-Source Board Game Engine &amp; Web Client</title>
+    <meta
+      name="description"
+      content="Play Mage Knight solo or cooperatively in the browser. Open-source, non-commercial digital implementation powered by a deterministic Rust rules engine, React, and PixiJS."
+    />
+    <meta
+      name="keywords"
+      content="Mage Knight, Mage Knight Digital, board game, solo board game, deck-building, strategy game, hex grid, Rust game engine, reinforcement learning, open source"
+    />
+    <meta name="author" content="Mage Knight Digital Contributors" />
+    <meta name="robots" content="index, follow" />
+    <meta name="theme-color" content="#201c18" />
+    <meta name="color-scheme" content="dark" />
+
+    <!-- Open Graph / Social Sharing -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Mage Knight Digital" />
+    <meta
+      property="og:title"
+      content="Mage Knight Digital — Open-Source Board Game Engine &amp; Web Client"
+    />
+    <meta
+      property="og:description"
+      content="Faithful, non-commercial digital adaptation of the Mage Knight board game — canonical Rust rules engine, tactile React + PixiJS hex client, and Python/PyO3 RL environment."
+    />
+    <meta
+      property="og:image"
+      content="https://raw.githubusercontent.com/mage-knight-digital/MageKnight/main/docs/assets/social-preview.png"
+    />
+    <meta property="og:image:width" content="1280" />
+    <meta property="og:image:height" content="640" />
+    <meta
+      property="og:image:alt"
+      content="Mage Knight Digital — Open-source Rust rules engine, React and PixiJS hex-map web client, and Python reinforcement learning environment"
+    />
+    <meta property="og:locale" content="en_US" />
+
+    <!-- Twitter / X Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta
+      name="twitter:title"
+      content="Mage Knight Digital — Open-Source Board Game Engine &amp; Web Client"
+    />
+    <meta
+      name="twitter:description"
+      content="Open-source, non-commercial digital implementation of the Mage Knight board game — Rust rules engine, React + PixiJS client, and Python/PyO3 RL SDK."
+    />
+    <meta
+      name="twitter:image"
+      content="https://raw.githubusercontent.com/mage-knight-digital/MageKnight/main/docs/assets/social-preview.png"
+    />
+    <meta
+      name="twitter:image:alt"
+      content="Mage Knight Digital — Open-source Rust rules engine, React and PixiJS hex-map web client, and Python reinforcement learning environment"
+    />
+
+    <!-- Inline SVG Hex-Spire Favicon -->
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%231b1714'/%3E%3Cpolygon points='32,6 54.5,19 54.5,45 32,58 9.5,45 9.5,19' fill='%2327221c' stroke='%23d4a574' stroke-width='2.5'/%3E%3Cpath d='M23 41V29l4-3.5L32 17l5 8.5L41 29v12z' fill='%23e8c476' fill-opacity='.22' stroke='%23f0e6d2' stroke-width='2.2' stroke-linejoin='round'/%3E%3C/svg%3E"
+    />
+
+    <!-- Structured Data (Schema.org) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Mage Knight Digital",
+        "applicationCategory": "GameApplication",
+        "applicationSubCategory": "Strategy Board Game",
+        "operatingSystem": "Web Browser, macOS, Linux, Windows",
+        "isAccessibleForFree": true,
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "description": "Open-source, non-commercial digital implementation and reinforcement learning research environment for the Mage Knight board game, powered by a Rust rules engine and React + PixiJS web client.",
+        "license": "https://opensource.org/licenses/MIT",
+        "url": "https://github.com/mage-knight-digital/MageKnight",
+        "downloadUrl": "https://github.com/mage-knight-digital/MageKnight"
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>
+    <noscript>
+      <main>
+        <h1>Mage Knight Digital</h1>
+        <p>
+          Open-source, non-commercial digital implementation of the Mage Knight board game,
+          built with a canonical Rust rules engine, React + PixiJS hex-map client, and
+          Python/PyO3 reinforcement learning SDK. JavaScript is required to run the interactive
+          board client.
+        </p>
+        <p>
+          Source code &amp; documentation:
+          <a href="https://github.com/mage-knight-digital/MageKnight">
+            github.com/mage-knight-digital/MageKnight
+          </a>
+        </p>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

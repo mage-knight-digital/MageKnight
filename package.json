@@ -2,6 +2,32 @@
   "name": "mage-knight",
   "version": "0.0.1",
   "private": true,
+  "description": "Open-source, non-commercial digital implementation of the Mage Knight board game — Rust rules engine, React + PixiJS hex client, and Python/PyO3 RL environment.",
+  "license": "MIT",
+  "homepage": "https://github.com/mage-knight-digital/MageKnight",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mage-knight-digital/MageKnight.git"
+  },
+  "bugs": {
+    "url": "https://github.com/mage-knight-digital/MageKnight/issues"
+  },
+  "keywords": [
+    "mage-knight",
+    "board-game",
+    "tabletop",
+    "deck-building",
+    "strategy-game",
+    "solo-board-game",
+    "hex-grid",
+    "rust",
+    "game-engine",
+    "react",
+    "pixijs",
+    "reinforcement-learning",
+    "pyo3",
+    "game-ai"
+  ],
   "type": "module",
   "workspaces": ["packages/*"],
   "scripts": {

@@ -18,6 +18,10 @@ members = [
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
+repository = "https://github.com/mage-knight-digital/MageKnight"
+homepage = "https://github.com/mage-knight-digital/MageKnight"
+keywords = ["mage-knight", "board-game", "game-engine", "game-ai", "tabletop"]
+categories = ["games", "game-engines", "simulation"]
 
 [workspace.dependencies]
 mk-types = { path = "crates/mk-types" }
