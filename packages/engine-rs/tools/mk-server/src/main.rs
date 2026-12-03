@@ -1961,6 +1961,57 @@ mod tests {
         let illegal_err =
             apply_wire_action_json(&mut session, &keep_action, epoch + 1).unwrap_err();
         assert_eq!(illegal_err, SessionActionError::ActionNotLegal);
+
+        // Keep path (`remove_all: false`): keeps wounds and Banner of Protection, advances turn
+        let mut keep_session = GameSession::new_solo_scenario(
+            42,
+            Hero::Arythea,
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+            &[],
+        )
+        .unwrap();
+        keep_session.state.round_phase = RoundPhase::PlayerTurns;
+        keep_session.state.players[0].selected_tactic =
+            Some(mk_types::ids::TacticId::from("early_bird"));
+        keep_session.state.players[0].hand = vec![
+            mk_types::ids::CardId::from("wound"),
+            mk_types::ids::CardId::from("march"),
+        ];
+        keep_session.state.players[0].play_area =
+            vec![mk_types::ids::CardId::from("banner_of_protection")];
+        keep_session.state.players[0]
+            .flags
+            .insert(mk_types::state::PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        keep_session.state.players[0].wounds_received_this_turn.hand = 1;
+        keep_session.state.players[0].pending.active =
+            Some(mk_types::pending::ActivePending::BannerProtectionChoice);
+
+        let keep_update = serde_json::to_value(keep_session.make_update()).unwrap();
+        let keep_epoch = keep_update["epoch"].as_u64().unwrap();
+        let wire_keep = keep_update["legal_actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["ResolveBannerProtection"]["remove_all"] == false)
+            .expect("must offer ResolveBannerProtection { remove_all: false }")
+            .clone();
+        let after_keep = apply_wire_action_json(&mut keep_session, &wire_keep, keep_epoch).unwrap();
+        assert_eq!(after_keep["epoch"].as_u64().unwrap(), keep_epoch + 1);
+        assert!(keep_session.state.players[0].pending.active.is_none());
+        assert!(
+            !keep_session.state.players[0]
+                .removed_cards
+                .iter()
+                .any(|c| c.as_str() == "banner_of_protection"),
+            "Banner of Protection must NOT be destroyed when remove_all is false"
+        );
+        let kept_wounds = keep_session.state.players[0]
+            .hand
+            .iter()
+            .chain(keep_session.state.players[0].discard.iter())
+            .filter(|c| c.as_str() == "wound")
+            .count();
+        assert_eq!(kept_wounds, 1, "Wound must remain when remove_all is false");
     }
 
     #[test]
@@ -2358,5 +2409,103 @@ mod tests {
         assert_eq!(coop_update["state"]["currentPlayerId"], "player_0");
         assert_eq!(coop_update["state"]["viewerPlayerId"], "player_1");
         assert_eq!(coop_update["state"]["players"][1]["hand"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn issue_1242_cross_player_resolve_choice_cannot_be_undone_by_active_player() {
+        let players = vec![
+            NewGamePlayer {
+                player_id: "player_0".to_string(),
+                hero: Hero::Arythea,
+            },
+            NewGamePlayer {
+                player_id: "player_1".to_string(),
+                hero: Hero::Tovak,
+            },
+        ];
+        let mut session = GameSession::new_hotseat(42, "full_conquest_2p", &players, &[]).unwrap();
+        session.state.round_phase = RoundPhase::PlayerTurns;
+        session.state.turn_order = vec![PlayerId::from("player_0"), PlayerId::from("player_1")];
+        session.state.current_player_index = 0;
+
+        // 1. Same-player ResolveChoice remains undoable by the active player
+        session.state.players[0].pending.active = Some(mk_types::pending::ActivePending::Choice(
+            mk_types::pending::PendingChoice {
+                card_id: Some(mk_types::ids::CardId::from("crystallize")),
+                skill_id: None,
+                unit_instance_id: None,
+                options: vec![
+                    mk_types::effect::CardEffect::GainMove { amount: 2 },
+                    mk_types::effect::CardEffect::GainMove { amount: 1 },
+                ],
+                continuation: Vec::new(),
+                movement_bonus_applied: false,
+                resolution: mk_types::pending::ChoiceResolution::Standard,
+            },
+        ));
+        let same_snap = serde_json::to_value(session.make_update()).unwrap();
+        let same_epoch = same_snap["epoch"].as_u64().unwrap();
+        let same_choice = same_snap["legal_actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["ResolveChoice"]["choice_index"] == 0)
+            .cloned()
+            .unwrap();
+        let after_same = apply_wire_action_json(&mut session, &same_choice, same_epoch).unwrap();
+        assert!(
+            after_same["legal_actions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|a| *a == serde_json::json!("Undo")),
+            "Same-player ResolveChoice must remain undoable"
+        );
+
+        // 2. Non-active player (player_1) resolving an out-of-turn Choice must NOT be
+        // undoable by either player_1 during the choice or player_0 afterward
+        session.state.players[1].pending.active = Some(mk_types::pending::ActivePending::Choice(
+            mk_types::pending::PendingChoice {
+                card_id: None,
+                skill_id: Some(mk_types::ids::SkillId::from("braevalar_natures_vengeance")),
+                unit_instance_id: None,
+                options: vec![
+                    mk_types::effect::CardEffect::GainMove { amount: 1 },
+                    mk_types::effect::CardEffect::GainMove { amount: 2 },
+                ],
+                continuation: Vec::new(),
+                movement_bonus_applied: false,
+                resolution: mk_types::pending::ChoiceResolution::Standard,
+            },
+        ));
+        let cross_snap = serde_json::to_value(session.make_update()).unwrap();
+        let cross_epoch = cross_snap["epoch"].as_u64().unwrap();
+        assert_eq!(cross_snap["state"]["viewerPlayerId"], "player_1");
+        assert!(
+            !cross_snap["legal_actions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|a| *a == serde_json::json!("Undo")),
+            "Non-active pending owner must not receive the active player's Undo"
+        );
+        let cross_choice = cross_snap["legal_actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["ResolveChoice"]["choice_index"] == 0)
+            .cloned()
+            .unwrap();
+        let after_cross = apply_wire_action_json(&mut session, &cross_choice, cross_epoch).unwrap();
+        assert_eq!(after_cross["state"]["viewerPlayerId"], "player_0");
+        assert!(
+            !after_cross["legal_actions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|a| *a == serde_json::json!("Undo")),
+            "Active player must NOT be able to Undo another player's resolved choice"
+        );
+        assert!(!session.undo_stack.can_undo());
     }
 }

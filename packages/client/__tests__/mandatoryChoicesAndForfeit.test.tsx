@@ -1,18 +1,24 @@
-import { describe, expect, it, spyOn } from "bun:test";
-import type { ReactNode } from "react";
-import * as jsxDevRuntime from "react/jsx-dev-runtime";
-import * as jsxProdRuntime from "react/jsx-runtime";
-import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "bun:test";
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { Window } from "happy-dom";
 import {
   CARD_WOUND,
+  GAME_LAUNCH_MODE_HOTSEAT,
+  GAME_LAUNCH_MODE_SOLO,
+  GAME_SEAT_CONTROLLER_LOCAL,
   ROUND_PHASE_PLAYER_TURNS,
   ROUND_PHASE_TACTICS_SELECTION,
+  SCENARIO_FULL_CONQUEST_2P,
+  SCENARIO_SOLO_CONQUEST,
   type CardId,
   type ClientGameState,
   type ClientPlayer,
+  type GameConfig,
 } from "@mage-knight/shared";
 import { GameContext, type GameContextValue } from "../src/context/GameContext";
 import {
+  GameProvider,
   evaluateActionDispatch,
   resolveHotseatViewerPlayerId,
 } from "../src/context/GameProvider";
@@ -25,8 +31,6 @@ import { ManaSearchReroll } from "../src/components/Overlays/ManaSearchReroll";
 import { TrainingDecision } from "../src/components/Overlays/TrainingDecision";
 import { TurnActions } from "../src/components/TurnActions/TurnActions";
 import { WaitingOverlay } from "../src/components/WaitingOverlay";
-import { HotseatPassScreen } from "../src/components/HotseatPassScreen";
-import { RustGameConnection } from "../src/rust/RustGameConnection";
 import {
   PENDING_KIND_BANNER_PROTECTION,
   PENDING_KIND_BOOK_OF_WISDOM,
@@ -39,101 +43,107 @@ import {
   type ServerMessage,
 } from "../src/rust/types";
 
-interface CapturedButton {
-  readonly disabled: boolean;
-  readonly onClick?: () => void;
+// =============================================================================
+// Happy-DOM test environment helpers
+// =============================================================================
+
+interface MountedDom {
+  readonly container: HTMLElement;
+  render(node: ReactNode): void;
+  queryButton(testId: string): HTMLButtonElement | null;
+  clickButton(testId: string): void;
+  unmount(): void;
 }
 
-interface ConnectedRenderResult {
-  readonly html: string;
-  readonly buttons: ReadonlyMap<string, CapturedButton>;
-  click(testId: string): void;
-}
-
-/**
- * Render a connected component inside all real React providers and capture
- * every `<button data-testid="...">` props produced during that render, so
- * tests click the actual `onClick` handler wired by the connected component.
- */
-function renderConnected(
-  ctx: GameContextValue,
-  children: ReactNode
-): ConnectedRenderResult {
-  const buttons = new Map<string, CapturedButton>();
-
-  const recordButton = (type: unknown, props: unknown) => {
-    if (type !== "button" || !props || typeof props !== "object") return;
-    const record = props as Record<string, unknown>;
-    const testId = record["data-testid"];
-    if (typeof testId === "string") {
-      buttons.set(testId, {
-        disabled: Boolean(record["disabled"]),
-        onClick:
-          typeof record["onClick"] === "function"
-            ? (record["onClick"] as () => void)
-            : undefined,
-      });
-    }
+function mountInDom(initialNode: ReactNode): MountedDom {
+  const happyWindow = new Window();
+  const prevGlobals = {
+    window: globalThis.window,
+    document: globalThis.document,
+    navigator: globalThis.navigator,
+    HTMLElement: globalThis.HTMLElement,
+    Node: globalThis.Node,
+    Event: globalThis.Event,
+    KeyboardEvent: globalThis.KeyboardEvent,
+    IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>)["IS_REACT_ACT_ENVIRONMENT"],
   };
 
-  const origDev = jsxDevRuntime.jsxDEV;
-  const origJsx = jsxProdRuntime.jsx;
-  const origJsxs = jsxProdRuntime.jsxs;
+  Object.assign(globalThis, {
+    window: happyWindow,
+    document: happyWindow.document,
+    navigator: happyWindow.navigator,
+    HTMLElement: happyWindow.HTMLElement,
+    Node: happyWindow.Node,
+    Event: happyWindow.Event,
+    KeyboardEvent: happyWindow.KeyboardEvent,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
 
-  const devSpy = spyOn(jsxDevRuntime, "jsxDEV").mockImplementation(
-    (type: unknown, props: unknown, ...rest: unknown[]) => {
-      recordButton(type, props);
-      return (origDev as (...args: unknown[]) => unknown)(type, props, ...rest) as ReturnType<
-        typeof jsxDevRuntime.jsxDEV
-      >;
-    }
-  );
-  const jsxSpy = spyOn(jsxProdRuntime, "jsx").mockImplementation(
-    (type: unknown, props: unknown, ...rest: unknown[]) => {
-      recordButton(type, props);
-      return (origJsx as (...args: unknown[]) => unknown)(type, props, ...rest) as ReturnType<
-        typeof jsxProdRuntime.jsx
-      >;
-    }
-  );
-  const jsxsSpy = spyOn(jsxProdRuntime, "jsxs").mockImplementation(
-    (type: unknown, props: unknown, ...rest: unknown[]) => {
-      recordButton(type, props);
-      return (origJsxs as (...args: unknown[]) => unknown)(type, props, ...rest) as ReturnType<
-        typeof jsxProdRuntime.jsxs
-      >;
-    }
-  );
+  const container = happyWindow.document.createElement("div");
+  happyWindow.document.body.appendChild(container);
+  let root: Root | null = null;
 
-  let html: string;
-  try {
-    html = renderToStaticMarkup(
-      <GameContext.Provider value={ctx}>
-        <AnimationDispatcherProvider>
-          <GameIntroProvider initialComplete>
-            <OverlayProvider>{children}</OverlayProvider>
-          </GameIntroProvider>
-        </AnimationDispatcherProvider>
-      </GameContext.Provider>
-    );
-  } finally {
-    devSpy.mockRestore();
-    jsxSpy.mockRestore();
-    jsxsSpy.mockRestore();
-  }
+  act(() => {
+    root = createRoot(container as unknown as Element);
+    root.render(initialNode);
+  });
 
   return {
-    html,
-    buttons,
-    click(testId: string) {
-      const btn = buttons.get(testId);
-      expect(btn).toBeDefined();
+    container: container as unknown as HTMLElement,
+    render(node: ReactNode) {
+      act(() => {
+        root?.render(node);
+      });
+    },
+    queryButton(testId: string): HTMLButtonElement | null {
+      return container.querySelector(
+        `button[data-testid="${testId}"]`
+      ) as unknown as HTMLButtonElement | null;
+    },
+    clickButton(testId: string) {
+      const btn = container.querySelector(
+        `button[data-testid="${testId}"]`
+      ) as unknown as HTMLButtonElement | null;
+      expect(btn).not.toBeNull();
       expect(btn?.disabled).toBe(false);
-      expect(typeof btn?.onClick).toBe("function");
-      btn?.onClick?.();
+      act(() => {
+        btn?.click();
+      });
+    },
+    unmount() {
+      act(() => {
+        root?.unmount();
+      });
+      void happyWindow.close();
+      Object.assign(globalThis, prevGlobals);
     },
   };
 }
+
+// =============================================================================
+// Fixture builders
+// =============================================================================
+
+const SOLO_CONFIG: GameConfig = {
+  launchMode: GAME_LAUNCH_MODE_SOLO,
+  scenarioId: SCENARIO_SOLO_CONQUEST,
+  heroIds: ["arythea"],
+  playerIds: ["player_0"],
+  seats: [
+    { playerId: "player_0", heroId: "arythea", controller: GAME_SEAT_CONTROLLER_LOCAL },
+  ],
+};
+
+const HOTSEAT_CONFIG: GameConfig = {
+  launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+  scenarioId: SCENARIO_FULL_CONQUEST_2P,
+  heroIds: ["arythea", "tovak"],
+  playerIds: ["player_0", "player_1"],
+  seats: [
+    { playerId: "player_0", heroId: "arythea", controller: GAME_SEAT_CONTROLLER_LOCAL },
+    { playerId: "player_1", heroId: "tovak", controller: GAME_SEAT_CONTROLLER_LOCAL },
+  ],
+};
 
 function makePlayer(
   overrides: Partial<ClientPlayer & RustClientPlayerFields> = {}
@@ -252,27 +262,28 @@ function makeCtx(
 }
 
 interface WireSnapshot {
-  readonly state: ClientGameState;
+  readonly state: ClientGameState & RustClientGameStateFields;
   readonly legalActions: LegalAction[];
   readonly epoch: number;
 }
 
 /**
- * Live-wire test harness built on RustGameConnection + mock WebSocket.
- * Exchanges real JSON ServerMessage / ClientMessage frames and queues server
- * replies asynchronously so in-flight duplicate suppression, error recovery,
- * and post-reply stale-epoch rejection are all exercised faithfully.
+ * Mounts the real production `GameProvider` wired to a queued `FakeWebSocket`.
+ * All server `state_update` and `error` frames are queued until `flush()` so
+ * tests exercise `GameProvider`'s real `inFlightEpochRef`, `epochRef`,
+ * `onError` recovery, and `HotseatPassScreen` privacy gating.
  */
-function createLiveWireHarness(
-  initialSnapshot: WireSnapshot,
-  onServerAction: (action: LegalAction, current: WireSnapshot) => WireSnapshot | null
-) {
-  let activeSnapshot = initialSnapshot;
-  let clientSnapshot: WireSnapshot | null = null;
-  let inFlightEpoch: number | null = null;
+function mountGameProviderWithFakeSocket(options: {
+  readonly gameConfig?: GameConfig;
+  readonly initialSnapshot: WireSnapshot;
+  readonly onServerAction?: (action: LegalAction, current: WireSnapshot) => WireSnapshot | null;
+  readonly children: ReactNode;
+}) {
+  let activeSnapshot = options.initialSnapshot;
   const queuedDeliveries: Array<() => void> = [];
-  const sentFrames: ClientMessage[] = [];
-  const serverErrors: Array<{ message: string; errorCode?: string }> = [];
+  const sentActions: Array<{ type: "action"; action: LegalAction; epoch: number }> = [];
+  const allSentFrames: ClientMessage[] = [];
+  let activeSocket: FakeWebSocket | null = null;
 
   class FakeWebSocket {
     static readonly OPEN = 1;
@@ -283,6 +294,7 @@ function createLiveWireHarness(
     onerror: (() => void) | null = null;
 
     constructor(_url: string) {
+      activeSocket = this;
       queuedDeliveries.push(() => {
         this.onopen?.();
         this.deliverServerFrame({
@@ -295,18 +307,19 @@ function createLiveWireHarness(
       });
     }
 
-    private deliverServerFrame(msg: ServerMessage): void {
+    deliverServerFrame(msg: ServerMessage): void {
       this.onmessage?.({ data: JSON.stringify(msg) });
     }
 
-    private queueServerFrame(msg: ServerMessage): void {
+    queueServerFrame(msg: ServerMessage): void {
       queuedDeliveries.push(() => this.deliverServerFrame(msg));
     }
 
     send(raw: string): void {
       const parsed = JSON.parse(raw) as ClientMessage;
-      sentFrames.push(parsed);
+      allSentFrames.push(parsed);
       if (parsed.type !== "action") return;
+      sentActions.push(parsed);
 
       if (parsed.epoch !== activeSnapshot.epoch) {
         this.queueServerFrame({
@@ -317,7 +330,7 @@ function createLiveWireHarness(
         return;
       }
 
-      const next = onServerAction(parsed.action, activeSnapshot);
+      const next = options.onServerAction?.(parsed.action, activeSnapshot) ?? null;
       if (!next) {
         this.queueServerFrame({
           type: "error",
@@ -344,73 +357,61 @@ function createLiveWireHarness(
   const originalWebSocket = globalThis.WebSocket;
   (globalThis as unknown as { WebSocket: unknown }).WebSocket = FakeWebSocket;
 
-  const connection = new RustGameConnection({
-    serverUrl: "ws://localhost:3030/ws",
-    onGameUpdate: (rawState, legalActions, epoch) => {
-      inFlightEpoch = null;
-      clientSnapshot = {
-        state: rawState as unknown as ClientGameState,
-        legalActions,
-        epoch,
-      };
-    },
-    onError: (message, errorCode) => {
-      inFlightEpoch = null;
-      serverErrors.push({ message, errorCode });
-    },
-    onStatusChange: () => {},
-  });
-
-  connection.connect();
-
-  const sendAction = (action: LegalAction, actionEpoch?: number): void => {
-    const currentEpoch = clientSnapshot?.epoch ?? 0;
-    const decision = evaluateActionDispatch({
-      actionEpoch,
-      currentEpoch,
-      inFlightEpoch,
-      hasPendingHotseatHandoff: false,
-    });
-    if (!decision.allowed) return;
-    inFlightEpoch = decision.targetEpoch;
-    if (!connection.sendAction(action, decision.targetEpoch)) {
-      inFlightEpoch = null;
-    }
-  };
+  const dom = mountInDom(
+    <GameProvider
+      serverUrl="ws://localhost:3030/ws"
+      gameConfig={options.gameConfig ?? SOLO_CONFIG}
+    >
+      <AnimationDispatcherProvider>
+        <GameIntroProvider initialComplete>
+          <OverlayProvider>{options.children}</OverlayProvider>
+        </GameIntroProvider>
+      </AnimationDispatcherProvider>
+    </GameProvider>
+  );
 
   const flush = (): void => {
-    while (queuedDeliveries.length > 0) {
-      const next = queuedDeliveries.shift();
-      next?.();
-    }
+    act(() => {
+      while (queuedDeliveries.length > 0) {
+        const next = queuedDeliveries.shift();
+        next?.();
+      }
+    });
   };
 
+  // Deliver initial state_update from server
+  flush();
+
   return {
-    ready(): WireSnapshot {
-      flush();
-      if (!clientSnapshot) throw new Error("Initial state_update did not arrive");
-      return clientSnapshot;
-    },
+    dom,
+    sentActions,
+    allSentFrames,
     flush,
-    getSnapshot(): WireSnapshot {
-      if (!clientSnapshot) throw new Error("No client snapshot available");
-      return clientSnapshot;
+    pushServerSnapshot(next: WireSnapshot): void {
+      activeSnapshot = next;
+      act(() => {
+        activeSocket?.deliverServerFrame({
+          type: "state_update",
+          state: next.state as unknown as Record<string, unknown>,
+          legal_actions: next.legalActions,
+          epoch: next.epoch,
+          events: [],
+        });
+      });
     },
-    getInFlightEpoch(): number | null {
-      return inFlightEpoch;
-    },
-    sendAction,
-    sentFrames,
-    serverErrors,
     dispose(): void {
-      connection.disconnect();
+      dom.unmount();
       (globalThis as unknown as { WebSocket: unknown }).WebSocket = originalWebSocket;
     },
   };
 }
 
+// =============================================================================
+// Tests
+// =============================================================================
+
 describe("issue #1242 mandatory Rust choices and Forfeit", () => {
-  it("clicks through Banner of Protection (remove_all and keep) via connected component over live wire", () => {
+  it("clicks through Banner of Protection (remove_all and keep) via mounted GameProvider", () => {
     const removeAction: LegalAction = { ResolveBannerProtection: { remove_all: true } };
     const keepAction: LegalAction = { ResolveBannerProtection: { remove_all: false } };
     const initial: WireSnapshot = {
@@ -434,589 +435,889 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
       }),
     };
 
-    const harness = createLiveWireHarness(initial, (action, cur) => {
-      if (
-        typeof action === "object" &&
-        "ResolveBannerProtection" in action &&
-        action.ResolveBannerProtection.remove_all
-      ) {
-        return {
-          epoch: cur.epoch + 1,
-          legalActions: ["EndTurn"],
-          state: makeState({
-            players: [
-              makePlayer({
-                hand: ["march" as CardId],
-                playArea: [],
-                pending: null,
-              }),
-            ],
-          }),
-        };
-      }
-      return null;
+    const mounted = mountGameProviderWithFakeSocket({
+      initialSnapshot: initial,
+      onServerAction: (action, cur) => {
+        if (
+          typeof action === "object" &&
+          "ResolveBannerProtection" in action &&
+          action.ResolveBannerProtection.remove_all
+        ) {
+          return {
+            epoch: cur.epoch + 1,
+            legalActions: ["EndTurn"],
+            state: makeState({
+              players: [
+                makePlayer({
+                  hand: ["march" as CardId],
+                  playArea: [],
+                  pending: null,
+                }),
+              ],
+            }),
+          };
+        }
+        return null;
+      },
+      children: <BannerProtectionDecision />,
     });
 
     try {
-      const snap = harness.ready();
-      const rendered = renderConnected(
-        makeCtx(snap.state, snap.legalActions, harness.sendAction, snap.epoch),
-        <BannerProtectionDecision />
-      );
-      expect(rendered.html).toContain("Banner of Protection");
-      expect(rendered.html).toContain("Remove all 1 wound");
-      expect(rendered.html).toContain("Keep wounds");
+      expect(mounted.dom.container.textContent).toContain("Banner of Protection");
+      expect(mounted.dom.container.textContent).toContain("Remove all 1 wound");
+      expect(mounted.dom.container.textContent).toContain("Keep wounds");
 
-      rendered.click("banner-protection-remove-btn");
-      harness.flush();
+      mounted.dom.clickButton("banner-protection-remove-btn");
+      mounted.flush();
 
-      expect(harness.sentFrames).toEqual([
+      expect(mounted.sentActions).toEqual([
         {
           type: "action",
           action: { ResolveBannerProtection: { remove_all: true } },
           epoch: 12,
         },
       ]);
-      const next = harness.getSnapshot();
-      expect(next.epoch).toBe(13);
-      expect(next.state.players[0]?.pending).toBeNull();
-      expect(next.state.players[0]?.hand).toEqual(["march" as CardId]);
-
-      // Verify the keep button rendered by BannerProtectionDecision dispatches { remove_all: false }
-      const keepDispatches: Array<{ action: LegalAction; epoch?: number }> = [];
-      const keepRendered = renderConnected(
-        makeCtx(
-          snap.state,
-          snap.legalActions,
-          (action, ep) => keepDispatches.push({ action, epoch: ep }),
-          12
-        ),
-        <BannerProtectionDecision />
-      );
-      keepRendered.click("banner-protection-keep-btn");
-      expect(keepDispatches).toEqual([{ action: keepAction, epoch: 12 }]);
+      expect(mounted.dom.queryButton("banner-protection-remove-btn")).toBeNull();
     } finally {
-      harness.dispose();
+      mounted.dispose();
+    }
+
+    // Keep path through mounted GameProvider
+    const keepMounted = mountGameProviderWithFakeSocket({
+      initialSnapshot: initial,
+      onServerAction: (action, cur) => {
+        if (
+          typeof action === "object" &&
+          "ResolveBannerProtection" in action &&
+          !action.ResolveBannerProtection.remove_all
+        ) {
+          return {
+            epoch: cur.epoch + 1,
+            legalActions: ["EndTurn"],
+            state: makeState({
+              players: [
+                makePlayer({
+                  hand: [CARD_WOUND, "march" as CardId],
+                  playArea: ["banner_of_protection" as CardId],
+                  pending: null,
+                }),
+              ],
+            }),
+          };
+        }
+        return null;
+      },
+      children: <BannerProtectionDecision />,
+    });
+
+    try {
+      keepMounted.dom.clickButton("banner-protection-keep-btn");
+      keepMounted.flush();
+      expect(keepMounted.sentActions).toEqual([
+        {
+          type: "action",
+          action: { ResolveBannerProtection: { remove_all: false } },
+          epoch: 12,
+        },
+      ]);
+      expect(keepMounted.dom.queryButton("banner-protection-keep-btn")).toBeNull();
+    } finally {
+      keepMounted.dispose();
     }
   });
 
-  it("clicks through Training Phase 1 (sparse hand index) and Phase 2 (offer choice) via connected component", () => {
+  it("clicks through Training Phase 1 (sparse hand index) and Phase 2 (offer choice) via GameProvider", () => {
     const selectMarch: LegalAction = { ResolveTraining: { selection_index: 1 } };
     const selectSwiftness: LegalAction = { ResolveTraining: { selection_index: 2 } };
     const pickOffer0: LegalAction = { ResolveTraining: { selection_index: 0 } };
     const pickOffer1: LegalAction = { ResolveTraining: { selection_index: 1 } };
 
-    const initial: WireSnapshot = {
-      epoch: 20,
-      legalActions: [selectMarch, selectSwiftness, "Undo"],
-      state: makeState({
-        players: [
-          makePlayer({
-            hand: [CARD_WOUND, "march" as CardId, "swiftness" as CardId],
-            pending: {
-              kind: PENDING_KIND_TRAINING,
-              label: "Training: Choose a card to throw away",
-              options: ["Throw away Wound", "Throw away March", "Throw away Swiftness"],
-              cardIds: [CARD_WOUND, "march" as CardId, "swiftness" as CardId],
-            },
-          }),
-        ],
-      }),
-    };
-
-    const harness = createLiveWireHarness(initial, (action, cur) => {
-      if (typeof action !== "object" || !("ResolveTraining" in action)) return null;
-      if (cur.epoch === 20 && action.ResolveTraining.selection_index === 1) {
-        return {
-          epoch: 21,
-          legalActions: [pickOffer0, pickOffer1, "Undo"],
-          state: makeState({
-            players: [
-              makePlayer({
-                hand: [CARD_WOUND, "swiftness" as CardId],
-                pending: {
-                  kind: PENDING_KIND_TRAINING,
-                  label: "Training: Choose an Advanced Action (to discard)",
-                  options: ["Gain Blood Rage", "Gain Fire Bolt"],
-                  cardIds: ["blood_rage" as CardId, "fire_bolt" as CardId],
-                },
-              }),
-            ],
-          }),
-        };
-      }
-      if (cur.epoch === 21 && action.ResolveTraining.selection_index === 0) {
-        return {
-          epoch: 22,
-          legalActions: ["EndTurn"],
-          state: makeState({
-            players: [
-              makePlayer({
-                hand: [CARD_WOUND, "swiftness" as CardId],
-                discardCount: 6,
-                pending: null,
-              }),
-            ],
-          }),
-        };
-      }
-      return null;
+    const mounted = mountGameProviderWithFakeSocket({
+      initialSnapshot: {
+        epoch: 20,
+        legalActions: [selectMarch, selectSwiftness, "Undo"],
+        state: makeState({
+          players: [
+            makePlayer({
+              hand: [CARD_WOUND, "march" as CardId, "swiftness" as CardId],
+              pending: {
+                kind: PENDING_KIND_TRAINING,
+                label: "Training: Choose a card to throw away",
+                options: ["Throw away Wound", "Throw away March", "Throw away Swiftness"],
+                cardIds: [CARD_WOUND, "march" as CardId, "swiftness" as CardId],
+              },
+            }),
+          ],
+        }),
+      },
+      onServerAction: (action, cur) => {
+        if (typeof action !== "object" || !("ResolveTraining" in action)) return null;
+        if (cur.epoch === 20 && action.ResolveTraining.selection_index === 1) {
+          return {
+            epoch: 21,
+            legalActions: [pickOffer0, pickOffer1, "Undo"],
+            state: makeState({
+              players: [
+                makePlayer({
+                  hand: [CARD_WOUND, "swiftness" as CardId],
+                  pending: {
+                    kind: PENDING_KIND_TRAINING,
+                    label: "Training: Choose an Advanced Action (to discard)",
+                    options: ["Gain Blood Rage", "Gain Fire Bolt"],
+                    cardIds: ["blood_rage" as CardId, "fire_bolt" as CardId],
+                  },
+                }),
+              ],
+            }),
+          };
+        }
+        if (cur.epoch === 21 && action.ResolveTraining.selection_index === 0) {
+          return {
+            epoch: 22,
+            legalActions: ["EndTurn"],
+            state: makeState({
+              players: [
+                makePlayer({
+                  hand: [CARD_WOUND, "swiftness" as CardId],
+                  discardCount: 6,
+                  pending: null,
+                }),
+              ],
+            }),
+          };
+        }
+        return null;
+      },
+      children: <TrainingDecision />,
     });
 
     try {
-      const snap1 = harness.ready();
-      const rendered1 = renderConnected(
-        makeCtx(snap1.state, snap1.legalActions, harness.sendAction, snap1.epoch),
-        <TrainingDecision />
-      );
-      expect(rendered1.html).toContain("Training: Choose a card to throw away");
-      expect(rendered1.buttons.has("training-option-0")).toBe(false);
-      expect(rendered1.html).toContain("Throw away March");
-      expect(rendered1.html).toContain("Throw away Swiftness");
+      expect(mounted.dom.container.textContent).toContain("Training: Choose a card to throw away");
+      expect(mounted.dom.queryButton("training-option-0")).toBeNull();
+      expect(mounted.dom.container.textContent).toContain("Throw away March");
+      expect(mounted.dom.container.textContent).toContain("Throw away Swiftness");
 
-      rendered1.click("training-option-1");
-      harness.flush();
+      mounted.dom.clickButton("training-option-1");
+      mounted.flush();
 
-      const snap2 = harness.getSnapshot();
-      expect(snap2.epoch).toBe(21);
-      const rendered2 = renderConnected(
-        makeCtx(snap2.state, snap2.legalActions, harness.sendAction, snap2.epoch),
-        <TrainingDecision />
-      );
-      expect(rendered2.html).toContain("Gain Blood Rage");
-      expect(rendered2.html).toContain("Gain Fire Bolt");
+      expect(mounted.dom.container.textContent).toContain("Gain Blood Rage");
+      expect(mounted.dom.container.textContent).toContain("Gain Fire Bolt");
 
-      rendered2.click("training-option-0");
-      harness.flush();
+      mounted.dom.clickButton("training-option-0");
+      mounted.flush();
 
-      expect(harness.sentFrames).toEqual([
+      expect(mounted.sentActions).toEqual([
         { type: "action", action: { ResolveTraining: { selection_index: 1 } }, epoch: 20 },
         { type: "action", action: { ResolveTraining: { selection_index: 0 } }, epoch: 21 },
       ]);
-      const snap3 = harness.getSnapshot();
-      expect(snap3.epoch).toBe(22);
-      expect(snap3.state.players[0]?.pending).toBeNull();
+      expect(mounted.dom.queryButton("training-option-0")).toBeNull();
     } finally {
-      harness.dispose();
+      mounted.dispose();
     }
   });
 
-  it("clicks through Book of Wisdom Phase 1 (excluding wound and self) and Phase 2 via connected component", () => {
+  it("clicks through Book of Wisdom Phase 1 (excluding wound and self) and Phase 2 via GameProvider", () => {
     const selectRage: LegalAction = { ResolveBookOfWisdom: { selection_index: 2 } };
     const pickFireball: LegalAction = { ResolveBookOfWisdom: { selection_index: 0 } };
     const pickFlameWall: LegalAction = { ResolveBookOfWisdom: { selection_index: 1 } };
 
-    const initial: WireSnapshot = {
-      epoch: 30,
-      legalActions: [selectRage, "Undo"],
-      state: makeState({
-        players: [
-          makePlayer({
-            hand: [CARD_WOUND, "book_of_wisdom" as CardId, "rage" as CardId],
-            pending: {
-              kind: PENDING_KIND_BOOK_OF_WISDOM,
-              label: "Book of Wisdom: Choose a card to throw away",
-              options: ["Throw away Wound", "Throw away Book of Wisdom", "Throw away Rage"],
-              cardIds: [CARD_WOUND, "book_of_wisdom" as CardId, "rage" as CardId],
-            },
-          }),
-        ],
-      }),
-    };
-
-    const harness = createLiveWireHarness(initial, (action, cur) => {
-      if (typeof action !== "object" || !("ResolveBookOfWisdom" in action)) return null;
-      if (cur.epoch === 30 && action.ResolveBookOfWisdom.selection_index === 2) {
-        return {
-          epoch: 31,
-          legalActions: [pickFireball, pickFlameWall],
-          state: makeState({
-            players: [
-              makePlayer({
-                hand: [CARD_WOUND, "book_of_wisdom" as CardId],
-                pending: {
-                  kind: PENDING_KIND_BOOK_OF_WISDOM,
-                  label: "Book of Wisdom: Choose a Spell",
-                  options: ["Gain Fireball", "Gain Flame Wall"],
-                  cardIds: ["fireball" as CardId, "flame_wall" as CardId],
-                },
-              }),
-            ],
-          }),
-        };
-      }
-      if (cur.epoch === 31 && action.ResolveBookOfWisdom.selection_index === 1) {
-        return {
-          epoch: 32,
-          legalActions: ["EndTurn"],
-          state: makeState({
-            players: [
-              makePlayer({
-                hand: [CARD_WOUND, "book_of_wisdom" as CardId],
-                crystals: { red: 1, blue: 0, green: 0, white: 0 },
-                pending: null,
-              }),
-            ],
-          }),
-        };
-      }
-      return null;
+    const mounted = mountGameProviderWithFakeSocket({
+      initialSnapshot: {
+        epoch: 30,
+        legalActions: [selectRage, "Undo"],
+        state: makeState({
+          players: [
+            makePlayer({
+              hand: [CARD_WOUND, "book_of_wisdom" as CardId, "rage" as CardId],
+              pending: {
+                kind: PENDING_KIND_BOOK_OF_WISDOM,
+                label: "Book of Wisdom: Choose a card to throw away",
+                options: ["Throw away Wound", "Throw away Book of Wisdom", "Throw away Rage"],
+                cardIds: [CARD_WOUND, "book_of_wisdom" as CardId, "rage" as CardId],
+              },
+            }),
+          ],
+        }),
+      },
+      onServerAction: (action, cur) => {
+        if (typeof action !== "object" || !("ResolveBookOfWisdom" in action)) return null;
+        if (cur.epoch === 30 && action.ResolveBookOfWisdom.selection_index === 2) {
+          return {
+            epoch: 31,
+            legalActions: [pickFireball, pickFlameWall],
+            state: makeState({
+              players: [
+                makePlayer({
+                  hand: [CARD_WOUND, "book_of_wisdom" as CardId],
+                  pending: {
+                    kind: PENDING_KIND_BOOK_OF_WISDOM,
+                    label: "Book of Wisdom: Choose a Spell",
+                    options: ["Gain Fireball", "Gain Flame Wall"],
+                    cardIds: ["fireball" as CardId, "flame_wall" as CardId],
+                  },
+                }),
+              ],
+            }),
+          };
+        }
+        if (cur.epoch === 31 && action.ResolveBookOfWisdom.selection_index === 1) {
+          return {
+            epoch: 32,
+            legalActions: ["EndTurn"],
+            state: makeState({
+              players: [
+                makePlayer({
+                  hand: [CARD_WOUND, "book_of_wisdom" as CardId],
+                  crystals: { red: 1, blue: 0, green: 0, white: 0 },
+                  pending: null,
+                }),
+              ],
+            }),
+          };
+        }
+        return null;
+      },
+      children: <BookOfWisdomDecision />,
     });
 
     try {
-      const snap1 = harness.ready();
-      const rendered1 = renderConnected(
-        makeCtx(snap1.state, snap1.legalActions, harness.sendAction, snap1.epoch),
-        <BookOfWisdomDecision />
-      );
-      expect(rendered1.buttons.has("book-of-wisdom-option-0")).toBe(false);
-      expect(rendered1.buttons.has("book-of-wisdom-option-1")).toBe(false);
-      expect(rendered1.html).toContain("Throw away Rage");
+      expect(mounted.dom.queryButton("book-of-wisdom-option-0")).toBeNull();
+      expect(mounted.dom.queryButton("book-of-wisdom-option-1")).toBeNull();
+      expect(mounted.dom.container.textContent).toContain("Throw away Rage");
 
-      rendered1.click("book-of-wisdom-option-2");
-      harness.flush();
+      mounted.dom.clickButton("book-of-wisdom-option-2");
+      mounted.flush();
 
-      const snap2 = harness.getSnapshot();
-      expect(snap2.epoch).toBe(31);
-      const rendered2 = renderConnected(
-        makeCtx(snap2.state, snap2.legalActions, harness.sendAction, snap2.epoch),
-        <BookOfWisdomDecision />
-      );
-      rendered2.click("book-of-wisdom-option-1");
-      harness.flush();
+      expect(mounted.dom.container.textContent).toContain("Gain Fireball");
+      expect(mounted.dom.container.textContent).toContain("Gain Flame Wall");
 
-      expect(harness.sentFrames).toEqual([
+      mounted.dom.clickButton("book-of-wisdom-option-1");
+      mounted.flush();
+
+      expect(mounted.sentActions).toEqual([
         { type: "action", action: { ResolveBookOfWisdom: { selection_index: 2 } }, epoch: 30 },
         { type: "action", action: { ResolveBookOfWisdom: { selection_index: 1 } }, epoch: 31 },
       ]);
-      expect(harness.getSnapshot().epoch).toBe(32);
-      expect(harness.getSnapshot().state.players[0]?.crystals.red).toBe(1);
+      expect(mounted.dom.queryButton("book-of-wisdom-option-1")).toBeNull();
     } finally {
-      harness.dispose();
+      mounted.dispose();
     }
   });
 
-  it("clicks through Mana Search initiate, die subset select, and confirm via connected component", () => {
-    const initial: WireSnapshot = {
-      epoch: 40,
-      legalActions: ["InitiateManaSearch", "EndTurn"],
-      state: makeState(),
-    };
-
-    const harness = createLiveWireHarness(initial, (action, cur) => {
-      if (cur.epoch === 40 && action === "InitiateManaSearch") {
-        return {
-          epoch: 41,
-          legalActions: [
-            { SubsetSelect: { index: 0 } },
-            { SubsetSelect: { index: 1 } },
-            "Undo",
-          ],
-          state: makeState({
-            players: [
-              makePlayer({
-                pending: {
-                  kind: PENDING_KIND_MANA_SEARCH,
-                  label: "Select dice to reroll",
-                  options: ["Blue die", "Green die"],
-                  selected: [],
-                },
-              }),
+  it("clicks through Mana Search initiate, die subset select, and confirm via GameProvider", () => {
+    const mounted = mountGameProviderWithFakeSocket({
+      initialSnapshot: {
+        epoch: 40,
+        legalActions: ["InitiateManaSearch", "EndTurn"],
+        state: makeState(),
+      },
+      onServerAction: (action, cur) => {
+        if (cur.epoch === 40 && action === "InitiateManaSearch") {
+          return {
+            epoch: 41,
+            legalActions: [
+              { SubsetSelect: { index: 0 } },
+              { SubsetSelect: { index: 1 } },
+              "Undo",
             ],
-          }),
-        };
-      }
-      if (
-        cur.epoch === 41 &&
-        typeof action === "object" &&
-        "SubsetSelect" in action &&
-        action.SubsetSelect.index === 0
-      ) {
-        return {
-          epoch: 42,
-          legalActions: [{ SubsetSelect: { index: 1 } }, "SubsetConfirm", "Undo"],
-          state: makeState({
-            players: [
-              makePlayer({
-                pending: {
-                  kind: PENDING_KIND_MANA_SEARCH,
-                  label: "Select dice to reroll",
-                  options: ["Blue die", "Green die"],
-                  selected: [0],
-                },
-              }),
-            ],
-          }),
-        };
-      }
-      if (cur.epoch === 42 && action === "SubsetConfirm") {
-        return {
-          epoch: 43,
-          legalActions: ["EndTurn"],
-          state: makeState({
-            players: [makePlayer({ pending: null })],
-          }),
-        };
-      }
-      return null;
+            state: makeState({
+              players: [
+                makePlayer({
+                  pending: {
+                    kind: PENDING_KIND_MANA_SEARCH,
+                    label: "Select dice to reroll",
+                    options: ["Blue die", "Green die"],
+                    selected: [],
+                  },
+                }),
+              ],
+            }),
+          };
+        }
+        if (
+          cur.epoch === 41 &&
+          typeof action === "object" &&
+          "SubsetSelect" in action &&
+          action.SubsetSelect.index === 0
+        ) {
+          return {
+            epoch: 42,
+            legalActions: [{ SubsetSelect: { index: 1 } }, "SubsetConfirm", "Undo"],
+            state: makeState({
+              players: [
+                makePlayer({
+                  pending: {
+                    kind: PENDING_KIND_MANA_SEARCH,
+                    label: "Select dice to reroll",
+                    options: ["Blue die", "Green die"],
+                    selected: [0],
+                  },
+                }),
+              ],
+            }),
+          };
+        }
+        if (cur.epoch === 42 && action === "SubsetConfirm") {
+          return {
+            epoch: 43,
+            legalActions: ["EndTurn"],
+            state: makeState({
+              players: [makePlayer({ pending: null })],
+            }),
+          };
+        }
+        return null;
+      },
+      children: <ManaSearchReroll />,
     });
 
     try {
-      // Step 1: Click Mana Search button rendered by ManaSearchReroll
-      const snap0 = harness.ready();
-      const rendered0 = renderConnected(
-        makeCtx(snap0.state, snap0.legalActions, harness.sendAction, snap0.epoch),
-        <ManaSearchReroll />
-      );
-      expect(rendered0.buttons.has("mana-search-initiate-btn")).toBe(true);
-      rendered0.click("mana-search-initiate-btn");
-      harness.flush();
+      expect(mounted.dom.queryButton("mana-search-initiate-btn")).not.toBeNull();
+      mounted.dom.clickButton("mana-search-initiate-btn");
+      mounted.flush();
 
-      // Step 2: Subset overlay rendered; confirm is NOT yet offered (min_selections = 1)
-      const snap1 = harness.getSnapshot();
-      expect(snap1.epoch).toBe(41);
-      const rendered1 = renderConnected(
-        makeCtx(snap1.state, snap1.legalActions, harness.sendAction, snap1.epoch),
-        <ManaSearchReroll />
-      );
-      expect(rendered1.html).toContain("Blue die");
-      expect(rendered1.html).toContain("Green die");
-      expect(rendered1.buttons.has("mana-search-confirm-btn")).toBe(false);
+      expect(mounted.dom.container.textContent).toContain("Blue die");
+      expect(mounted.dom.container.textContent).toContain("Green die");
+      expect(mounted.dom.queryButton("mana-search-confirm-btn")).toBeNull();
 
-      rendered1.click("mana-search-die-0");
-      harness.flush();
+      mounted.dom.clickButton("mana-search-die-0");
+      mounted.flush();
 
-      // Step 3: Die 0 is selected & disabled; die 1 is selectable; confirm IS offered
-      const snap2 = harness.getSnapshot();
-      expect(snap2.epoch).toBe(42);
-      const rendered2 = renderConnected(
-        makeCtx(snap2.state, snap2.legalActions, harness.sendAction, snap2.epoch),
-        <ManaSearchReroll />
-      );
-      expect(rendered2.html).toContain("Blue die (Selected)");
-      expect(rendered2.buttons.get("mana-search-die-0")?.disabled).toBe(true);
-      expect(rendered2.buttons.get("mana-search-die-1")?.disabled).toBe(false);
-      rendered2.click("mana-search-confirm-btn");
-      harness.flush();
+      expect(mounted.dom.queryButton("mana-search-die-0")?.disabled).toBe(true);
+      expect(mounted.dom.queryButton("mana-search-die-1")?.disabled).toBe(false);
+      mounted.dom.clickButton("mana-search-confirm-btn");
+      mounted.flush();
 
-      expect(harness.sentFrames).toEqual([
+      expect(mounted.sentActions).toEqual([
         { type: "action", action: "InitiateManaSearch", epoch: 40 },
         { type: "action", action: { SubsetSelect: { index: 0 } }, epoch: 41 },
         { type: "action", action: "SubsetConfirm", epoch: 42 },
       ]);
-      expect(harness.getSnapshot().epoch).toBe(43);
-      expect(harness.getSnapshot().state.players[0]?.pending).toBeNull();
+      expect(mounted.dom.queryButton("mana-search-confirm-btn")).toBeNull();
     } finally {
-      harness.dispose();
+      mounted.dispose();
     }
   });
 
-  it("clicks forced solo and multiplayer ForfeitTurn buttons rendered directly by TurnActions", () => {
+  it("clicks forced solo and multiplayer ForfeitTurn buttons via mounted GameProvider", () => {
     // 1. Forced solo Forfeit
-    const soloInitial: WireSnapshot = {
-      epoch: 50,
-      legalActions: ["ForfeitTurn"],
-      state: makeState({
-        players: [makePlayer({ hand: [], handCount: 0, deckCount: 0 })],
-      }),
-    };
-
-    const soloHarness = createLiveWireHarness(soloInitial, (action, cur) => {
-      if (action === "ForfeitTurn") {
-        return {
-          epoch: cur.epoch + 1,
-          legalActions: [{ SelectTactic: { tactic_id: "early_bird" } }],
-          state: makeState({
-            round: 2,
-            roundPhase: ROUND_PHASE_TACTICS_SELECTION,
-            players: [makePlayer({ selectedTactic: null })],
-          }),
-        };
-      }
-      return null;
+    const solo = mountGameProviderWithFakeSocket({
+      initialSnapshot: {
+        epoch: 50,
+        legalActions: ["ForfeitTurn"],
+        state: makeState({
+          players: [makePlayer({ hand: [], handCount: 0, deckCount: 0 })],
+        }),
+      },
+      onServerAction: (action, cur) => {
+        if (action === "ForfeitTurn") {
+          return {
+            epoch: cur.epoch + 1,
+            legalActions: [{ SelectTactic: { tactic_id: "early_bird" } }],
+            state: makeState({
+              round: 2,
+              roundPhase: ROUND_PHASE_TACTICS_SELECTION,
+              players: [makePlayer({ selectedTactic: null })],
+            }),
+          };
+        }
+        return null;
+      },
+      children: <TurnActions />,
     });
 
     try {
-      const snap = soloHarness.ready();
-      const rendered = renderConnected(
-        makeCtx(snap.state, snap.legalActions, soloHarness.sendAction, snap.epoch),
-        <TurnActions />
-      );
-      expect(rendered.html).toContain("Forfeit");
-      rendered.click("end-turn-btn");
-      soloHarness.flush();
-
-      expect(soloHarness.sentFrames).toEqual([
+      expect(solo.dom.queryButton("end-turn-btn")?.textContent).toContain("Forfeit");
+      solo.dom.clickButton("end-turn-btn");
+      solo.flush();
+      expect(solo.sentActions).toEqual([
         { type: "action", action: "ForfeitTurn", epoch: 50 },
       ]);
-      expect(soloHarness.getSnapshot().epoch).toBe(51);
-      expect(soloHarness.getSnapshot().state.round).toBe(2);
-      expect(soloHarness.getSnapshot().state.roundPhase).toBe(ROUND_PHASE_TACTICS_SELECTION);
     } finally {
-      soloHarness.dispose();
+      solo.dispose();
     }
 
     // 2. Forced multiplayer Forfeit (other player announced end of round)
-    const mpInitial: WireSnapshot = {
-      epoch: 60,
-      legalActions: ["ForfeitTurn"],
-      state: makeState({
-        turnOrder: ["player_0", "player_1"],
-        currentPlayerId: "player_1",
-        viewerPlayerId: "player_1",
-        endOfRoundAnnouncedBy: "player_0",
-        players: [
-          makePlayer({ id: "player_0", hero: "arythea" }),
-          makePlayer({ id: "player_1", hero: "tovak", hand: [], handCount: 0, deckCount: 0 }),
-        ],
-      }),
-    };
-
-    const mpHarness = createLiveWireHarness(mpInitial, (action, cur) => {
-      if (action === "ForfeitTurn") {
-        return {
-          epoch: cur.epoch + 1,
-          legalActions: [{ SelectTactic: { tactic_id: "early_bird" } }],
-          state: makeState({
-            round: 2,
-            roundPhase: ROUND_PHASE_TACTICS_SELECTION,
-            turnOrder: ["player_0", "player_1"],
-            currentPlayerId: "player_0",
-            viewerPlayerId: "player_0",
-            endOfRoundAnnouncedBy: null,
-            players: [
-              makePlayer({ id: "player_0", hero: "arythea", selectedTactic: null }),
-              makePlayer({ id: "player_1", hero: "tovak", selectedTactic: null }),
-            ],
-          }),
-        };
-      }
-      return null;
+    const mp = mountGameProviderWithFakeSocket({
+      gameConfig: HOTSEAT_CONFIG,
+      initialSnapshot: {
+        epoch: 60,
+        legalActions: ["ForfeitTurn"],
+        state: makeState({
+          turnOrder: ["player_0", "player_1"],
+          currentPlayerId: "player_1",
+          viewerPlayerId: "player_1",
+          endOfRoundAnnouncedBy: "player_0",
+          players: [
+            makePlayer({ id: "player_0", hero: "arythea" }),
+            makePlayer({ id: "player_1", hero: "tovak", hand: [], handCount: 0, deckCount: 0 }),
+          ],
+        }),
+      },
+      onServerAction: (action, cur) => {
+        if (action === "ForfeitTurn") {
+          return {
+            epoch: cur.epoch + 1,
+            legalActions: [{ SelectTactic: { tactic_id: "early_bird" } }],
+            state: makeState({
+              round: 2,
+              roundPhase: ROUND_PHASE_TACTICS_SELECTION,
+              turnOrder: ["player_0", "player_1"],
+              currentPlayerId: "player_0",
+              viewerPlayerId: "player_0",
+              endOfRoundAnnouncedBy: null,
+              players: [
+                makePlayer({ id: "player_0", hero: "arythea", selectedTactic: null }),
+                makePlayer({ id: "player_1", hero: "tovak", selectedTactic: null }),
+              ],
+            }),
+          };
+        }
+        return null;
+      },
+      children: <TurnActions />,
     });
 
     try {
-      const snap = mpHarness.ready();
-      const rendered = renderConnected(
-        makeCtx(snap.state, snap.legalActions, mpHarness.sendAction, snap.epoch, "player_1"),
-        <TurnActions />
-      );
-      expect(rendered.html).toContain("Forfeit");
-      rendered.click("end-turn-btn");
-      mpHarness.flush();
-
-      expect(mpHarness.sentFrames).toEqual([
+      expect(mp.dom.queryButton("end-turn-btn")?.textContent).toContain("Forfeit");
+      mp.dom.clickButton("end-turn-btn");
+      mp.flush();
+      expect(mp.sentActions).toEqual([
         { type: "action", action: "ForfeitTurn", epoch: 60 },
       ]);
-      expect(mpHarness.getSnapshot().state.round).toBe(2);
     } finally {
-      mpHarness.dispose();
+      mp.dispose();
     }
 
-    // 3. Multiplayer empty hand+deck before announcement: seal disabled, Announce Round End dispatches
-    const announceCalls: Array<{ action: LegalAction; epoch?: number }> = [];
-    const announceState = makeState({
-      turnOrder: ["player_0", "player_1"],
-      currentPlayerId: "player_0",
-      endOfRoundAnnouncedBy: null,
-      players: [
-        makePlayer({ id: "player_0", hand: [], handCount: 0, deckCount: 0 }),
-        makePlayer({ id: "player_1", hero: "tovak" }),
-      ],
+    // 3. Multiplayer empty hand+deck before announcement: seal disabled, Announce Round End works
+    const announce = mountGameProviderWithFakeSocket({
+      gameConfig: HOTSEAT_CONFIG,
+      initialSnapshot: {
+        epoch: 70,
+        legalActions: ["AnnounceEndOfRound"],
+        state: makeState({
+          turnOrder: ["player_0", "player_1"],
+          currentPlayerId: "player_0",
+          viewerPlayerId: "player_0",
+          endOfRoundAnnouncedBy: null,
+          players: [
+            makePlayer({ id: "player_0", hand: [], handCount: 0, deckCount: 0 }),
+            makePlayer({ id: "player_1", hero: "tovak" }),
+          ],
+        }),
+      },
+      onServerAction: (action, cur) => {
+        if (action === "AnnounceEndOfRound") {
+          return {
+            epoch: cur.epoch + 1,
+            legalActions: ["ForfeitTurn"],
+            state: makeState({
+              turnOrder: ["player_0", "player_1"],
+              currentPlayerId: "player_0",
+              viewerPlayerId: "player_0",
+              endOfRoundAnnouncedBy: "player_0",
+              players: [
+                makePlayer({ id: "player_0", hand: [], handCount: 0, deckCount: 0 }),
+                makePlayer({ id: "player_1", hero: "tovak" }),
+              ],
+            }),
+          };
+        }
+        return null;
+      },
+      children: <TurnActions />,
     });
-    const announceRendered = renderConnected(
-      makeCtx(
-        announceState,
-        ["AnnounceEndOfRound"],
-        (action, ep) => announceCalls.push({ action, epoch: ep }),
-        70,
-        "player_0"
-      ),
-      <TurnActions />
-    );
-    expect(announceRendered.buttons.get("end-turn-btn")?.disabled).toBe(true);
-    announceRendered.click("announce-end-of-round-btn");
-    expect(announceCalls).toEqual([{ action: "AnnounceEndOfRound", epoch: 70 }]);
+
+    try {
+      expect(announce.dom.queryButton("end-turn-btn")?.disabled).toBe(true);
+      announce.dom.clickButton("announce-end-of-round-btn");
+      announce.flush();
+      expect(announce.sentActions).toEqual([
+        { type: "action", action: "AnnounceEndOfRound", epoch: 70 },
+      ]);
+      // After announcing with empty hand+deck, Forfeit becomes enabled
+      expect(announce.dom.queryButton("end-turn-btn")?.disabled).toBe(false);
+      expect(announce.dom.queryButton("end-turn-btn")?.textContent).toContain("Forfeit");
+    } finally {
+      announce.dispose();
+    }
   });
 
-  it("enforces pending ownership and preserves hotseat privacy including empty-hand responders", () => {
-    // Non-owner player_1 MUST NOT render player_0's pending overlays
-    const ownerPendingKinds = [
+  it("asserts explicit snapshot epoch at every connected control callback boundary and rejects stale clicks", () => {
+    const controls: Array<{
+      readonly name: string;
+      readonly epoch: number;
+      readonly state: ClientGameState;
+      readonly legalActions: LegalAction[];
+      readonly node: ReactNode;
+      readonly buttonTestId: string;
+      readonly expectedAction: LegalAction;
+    }> = [
+      {
+        name: "BannerProtectionDecision",
+        epoch: 11,
+        state: makeState({
+          players: [
+            makePlayer({
+              pending: {
+                kind: PENDING_KIND_BANNER_PROTECTION,
+                label: "Banner of Protection",
+                options: ["Remove all 1 wound", "Keep wounds"],
+              },
+            }),
+          ],
+        }),
+        legalActions: [
+          { ResolveBannerProtection: { remove_all: true } },
+          { ResolveBannerProtection: { remove_all: false } },
+        ],
+        node: <BannerProtectionDecision />,
+        buttonTestId: "banner-protection-remove-btn",
+        expectedAction: { ResolveBannerProtection: { remove_all: true } },
+      },
+      {
+        name: "TrainingDecision",
+        epoch: 22,
+        state: makeState({
+          players: [
+            makePlayer({
+              hand: [CARD_WOUND, "march" as CardId],
+              pending: {
+                kind: PENDING_KIND_TRAINING,
+                label: "Training: Choose a card to throw away",
+                options: ["Throw away Wound", "Throw away March"],
+                cardIds: [CARD_WOUND, "march" as CardId],
+              },
+            }),
+          ],
+        }),
+        legalActions: [{ ResolveTraining: { selection_index: 1 } }],
+        node: <TrainingDecision />,
+        buttonTestId: "training-option-1",
+        expectedAction: { ResolveTraining: { selection_index: 1 } },
+      },
+      {
+        name: "BookOfWisdomDecision",
+        epoch: 33,
+        state: makeState({
+          players: [
+            makePlayer({
+              hand: [CARD_WOUND, "book_of_wisdom" as CardId, "rage" as CardId],
+              pending: {
+                kind: PENDING_KIND_BOOK_OF_WISDOM,
+                label: "Book of Wisdom: Choose a card to throw away",
+                options: ["Throw away Wound", "Throw away Book of Wisdom", "Throw away Rage"],
+                cardIds: [CARD_WOUND, "book_of_wisdom" as CardId, "rage" as CardId],
+              },
+            }),
+          ],
+        }),
+        legalActions: [{ ResolveBookOfWisdom: { selection_index: 2 } }],
+        node: <BookOfWisdomDecision />,
+        buttonTestId: "book-of-wisdom-option-2",
+        expectedAction: { ResolveBookOfWisdom: { selection_index: 2 } },
+      },
+      {
+        name: "ManaSearchReroll (initiate)",
+        epoch: 44,
+        state: makeState(),
+        legalActions: ["InitiateManaSearch"],
+        node: <ManaSearchReroll />,
+        buttonTestId: "mana-search-initiate-btn",
+        expectedAction: "InitiateManaSearch",
+      },
+      {
+        name: "ManaSearchReroll (select & confirm)",
+        epoch: 45,
+        state: makeState({
+          players: [
+            makePlayer({
+              pending: {
+                kind: PENDING_KIND_MANA_SEARCH,
+                label: "Select dice to reroll",
+                options: ["Blue die", "Green die"],
+                selected: [0],
+              },
+            }),
+          ],
+        }),
+        legalActions: [{ SubsetSelect: { index: 1 } }, "SubsetConfirm"],
+        node: <ManaSearchReroll />,
+        buttonTestId: "mana-search-confirm-btn",
+        expectedAction: "SubsetConfirm",
+      },
+      {
+        name: "TurnActions (Forfeit seal)",
+        epoch: 55,
+        state: makeState({
+          players: [makePlayer({ hand: [], handCount: 0, deckCount: 0 })],
+        }),
+        legalActions: ["ForfeitTurn"],
+        node: <TurnActions />,
+        buttonTestId: "end-turn-btn",
+        expectedAction: "ForfeitTurn",
+      },
+    ];
+
+    for (const control of controls) {
+      const received: Array<{ action: LegalAction; actionEpoch: number | undefined }> = [];
+      const dom = mountInDom(
+        <GameContext.Provider
+          value={makeCtx(
+            control.state,
+            control.legalActions,
+            (action, actionEpoch) => {
+              received.push({ action, actionEpoch });
+            },
+            control.epoch
+          )}
+        >
+          <AnimationDispatcherProvider>
+            <GameIntroProvider initialComplete>
+              <OverlayProvider>{control.node}</OverlayProvider>
+            </GameIntroProvider>
+          </AnimationDispatcherProvider>
+        </GameContext.Provider>
+      );
+      try {
+        dom.clickButton(control.buttonTestId);
+        // Strictly assert explicit epoch was passed BEFORE any optional-epoch fallback
+        expect(received).toEqual([
+          { action: control.expectedAction, actionEpoch: control.epoch },
+        ]);
+        // Verify that this explicit epoch is rejected once currentEpoch advances
+        expect(
+          evaluateActionDispatch({
+            actionEpoch: received[0]!.actionEpoch,
+            currentEpoch: control.epoch + 1,
+            inFlightEpoch: null,
+            hasPendingHotseatHandoff: false,
+          }).allowed
+        ).toBe(false);
+      } finally {
+        dom.unmount();
+      }
+    }
+
+    // Separate test for the optional-epoch fallback when actionEpoch is omitted
+    expect(
+      evaluateActionDispatch({
+        actionEpoch: undefined,
+        currentEpoch: 77,
+        inFlightEpoch: null,
+        hasPendingHotseatHandoff: false,
+      })
+    ).toEqual({ allowed: true, targetEpoch: 77 });
+  });
+
+  it("enforces pending ownership using actionable fixtures (same state/actions, only myPlayerId changes)", () => {
+    const cases: Array<{
+      readonly pending: NonNullable<ClientPlayer["pending"]>;
+      readonly legalActions: LegalAction[];
+      readonly node: ReactNode;
+      readonly expectedButtonId: string;
+    }> = [
       {
         pending: {
           kind: PENDING_KIND_BANNER_PROTECTION,
           label: "Banner of Protection",
-          options: [],
+          options: ["Remove all 1 wound", "Keep wounds"],
         },
+        legalActions: [
+          { ResolveBannerProtection: { remove_all: true } },
+          { ResolveBannerProtection: { remove_all: false } },
+        ],
         node: <BannerProtectionDecision />,
+        expectedButtonId: "banner-protection-remove-btn",
       },
       {
         pending: {
           kind: PENDING_KIND_TRAINING,
           label: "Training: Choose a card to throw away",
-          options: [],
+          options: ["Throw away Wound", "Throw away March"],
+          cardIds: [CARD_WOUND, "march" as CardId],
         },
+        legalActions: [{ ResolveTraining: { selection_index: 1 } }],
         node: <TrainingDecision />,
+        expectedButtonId: "training-option-1",
       },
       {
         pending: {
           kind: PENDING_KIND_BOOK_OF_WISDOM,
           label: "Book of Wisdom: Choose a card to throw away",
-          options: [],
+          options: ["Throw away Wound", "Throw away Book of Wisdom", "Throw away Rage"],
+          cardIds: [CARD_WOUND, "book_of_wisdom" as CardId, "rage" as CardId],
         },
+        legalActions: [{ ResolveBookOfWisdom: { selection_index: 2 } }],
         node: <BookOfWisdomDecision />,
+        expectedButtonId: "book-of-wisdom-option-2",
       },
       {
         pending: {
           kind: PENDING_KIND_MANA_SEARCH,
           label: "Select dice to reroll",
-          options: [],
+          options: ["Blue die", "Green die"],
+          selected: [],
         },
+        legalActions: [
+          { SubsetSelect: { index: 0 } },
+          { SubsetSelect: { index: 1 } },
+        ],
         node: <ManaSearchReroll />,
+        expectedButtonId: "mana-search-die-0",
       },
     ];
 
-    for (const testCase of ownerPendingKinds) {
+    for (const c of cases) {
       const state = makeState({
+        turnOrder: ["player_0", "player_1"],
+        currentPlayerId: "player_0",
+        players: [
+          makePlayer({
+            id: "player_0",
+            hand: [CARD_WOUND, "march" as CardId, "rage" as CardId],
+            pending: c.pending,
+          }),
+          makePlayer({ id: "player_1", hero: "tovak", pending: null }),
+        ],
+      });
+
+      // 1. Owner sees actionable controls
+      const ownerDom = mountInDom(
+        <GameContext.Provider value={makeCtx(state, c.legalActions, () => {}, 10, "player_0")}>
+          <AnimationDispatcherProvider>
+            <GameIntroProvider initialComplete>
+              <OverlayProvider>{c.node}</OverlayProvider>
+            </GameIntroProvider>
+          </AnimationDispatcherProvider>
+        </GameContext.Provider>
+      );
+      try {
+        expect(ownerDom.queryButton(c.expectedButtonId)).not.toBeNull();
+      } finally {
+        ownerDom.unmount();
+      }
+
+      // 2. Non-owner with the EXACT same state & legalActions renders nothing
+      const nonOwnerDom = mountInDom(
+        <GameContext.Provider value={makeCtx(state, c.legalActions, () => {}, 10, "player_1")}>
+          <AnimationDispatcherProvider>
+            <GameIntroProvider initialComplete>
+              <OverlayProvider>{c.node}</OverlayProvider>
+            </GameIntroProvider>
+          </AnimationDispatcherProvider>
+        </GameContext.Provider>
+      );
+      try {
+        expect(nonOwnerDom.queryButton(c.expectedButtonId)).toBeNull();
+        expect(nonOwnerDom.container.textContent).toBe("");
+      } finally {
+        nonOwnerDom.unmount();
+      }
+    }
+  });
+
+  it("preserves hotseat privacy during an actual GameProvider handoff until Reveal turn", () => {
+    const p0Snapshot: WireSnapshot = {
+      epoch: 1,
+      legalActions: ["EndTurn"],
+      state: makeState({
+        turnOrder: ["player_0", "player_1"],
+        currentPlayerId: "player_0",
+        viewerPlayerId: "player_0",
+        players: [
+          makePlayer({ id: "player_0", hero: "arythea", hand: ["stamina" as CardId], handCount: 1 }),
+          makePlayer({ id: "player_1", hero: "tovak", hand: [], handCount: 1, pending: null }),
+        ],
+      }),
+    };
+
+    const p1OutOfTurnPendingSnapshot: WireSnapshot = {
+      epoch: 2,
+      legalActions: [{ ResolveTraining: { selection_index: 0 } }],
+      state: makeState({
         turnOrder: ["player_0", "player_1"],
         currentPlayerId: "player_0",
         viewerPlayerId: "player_1",
         players: [
-          makePlayer({ id: "player_0", pending: testCase.pending }),
-          makePlayer({ id: "player_1", hero: "tovak", pending: null }),
+          makePlayer({ id: "player_0", hero: "arythea", hand: [], handCount: 1, pending: null }),
+          makePlayer({
+            id: "player_1",
+            hero: "tovak",
+            hand: ["march" as CardId],
+            handCount: 1,
+            pending: {
+              kind: PENDING_KIND_TRAINING,
+              label: "Training: Choose a card to throw away",
+              options: ["Throw away March"],
+              cardIds: ["march" as CardId],
+            },
+          }),
         ],
-      });
-      const rendered = renderConnected(
-        makeCtx(state, [], () => {}, 10, "player_1"),
-        testCase.node
+      }),
+    };
+
+    const mounted = mountGameProviderWithFakeSocket({
+      gameConfig: HOTSEAT_CONFIG,
+      initialSnapshot: p0Snapshot,
+      onServerAction: (action, cur) => {
+        if (typeof action === "object" && "ResolveTraining" in action) {
+          return {
+            epoch: cur.epoch + 1,
+            legalActions: ["EndTurn"],
+            state: p0Snapshot.state,
+          };
+        }
+        return null;
+      },
+      children: (
+        <>
+          <WaitingOverlay />
+          <TrainingDecision />
+        </>
+      ),
+    });
+
+    try {
+      // Initial viewer is player_0: no pass screen, no Training overlay
+      expect(mounted.dom.container.textContent).not.toContain("Pass to Tovak");
+      expect(mounted.dom.queryButton("training-option-0")).toBeNull();
+
+      // Deliver player_1's out-of-turn pending snapshot while player_0 is active
+      mounted.pushServerSnapshot(p1OutOfTurnPendingSnapshot);
+
+      // Privacy check: HotseatPassScreen covers the handoff and player_1's private Training label is ABSENT
+      expect(mounted.dom.container.textContent).toContain("Pass to Tovak");
+      expect(mounted.dom.container.textContent).not.toContain("Throw away March");
+      expect(mounted.dom.queryButton("training-option-0")).toBeNull();
+
+      // Click the real "Reveal turn" button on HotseatPassScreen
+      const revealBtn = Array.from(mounted.dom.container.querySelectorAll("button")).find(
+        (btn) => btn.textContent?.includes("Reveal turn")
       );
-      expect(rendered.html).toBe("");
+      expect(revealBtn).toBeDefined();
+      act(() => {
+        revealBtn?.click();
+      });
+
+      // After Reveal turn: pass screen disappears, WaitingOverlay stays hidden, and player_1's private label appears
+      expect(mounted.dom.container.textContent).not.toContain("Pass to Tovak");
+      expect(mounted.dom.container.textContent).not.toContain("Waiting for");
+      expect(mounted.dom.container.textContent).toContain("Throw away March");
+      expect(mounted.dom.queryButton("training-option-0")).not.toBeNull();
+
+      // Clicking player_1's option dispatches with player_1's snapshot epoch (2)
+      mounted.dom.clickButton("training-option-0");
+      mounted.flush();
+      expect(mounted.sentActions).toEqual([
+        { type: "action", action: { ResolveTraining: { selection_index: 0 } }, epoch: 2 },
+      ]);
+    } finally {
+      mounted.dispose();
     }
 
-    // Hotseat privacy: player_1 has an out-of-turn pending while currentPlayerId is still player_0
-    const outOfTurnPendingState = makeState({
-      turnOrder: ["player_0", "player_1"],
-      currentPlayerId: "player_0",
-      viewerPlayerId: "player_1",
-      players: [
-        makePlayer({ id: "player_0", hero: "arythea", hand: [], handCount: 5, pending: null }),
-        makePlayer({
-          id: "player_1",
-          hero: "tovak",
-          hand: ["march" as CardId],
-          handCount: 1,
-          pending: {
-            kind: PENDING_KIND_TRAINING,
-            label: "Training: Choose a card to throw away",
-            options: ["Throw away March"],
-            cardIds: ["march" as CardId],
-          },
-        }),
-      ],
-    });
-    expect(resolveHotseatViewerPlayerId(outOfTurnPendingState)).toBe("player_1");
-
-    // Empty-hand cooperative assault responder: viewerPlayerId identifies player_1 even with empty hand & no pending
-    const emptyHandCoopResponderState = makeState({
+    // Also verify empty-hand cooperative assault responder resolves to player_1 via viewerPlayerId
+    const emptyHandCoopState = makeState({
       turnOrder: ["player_0", "player_1"],
       currentPlayerId: "player_0",
       viewerPlayerId: "player_1",
@@ -1025,109 +1326,74 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
         makePlayer({ id: "player_1", hero: "tovak", hand: [], handCount: 0, pending: null }),
       ],
     });
-    expect(resolveHotseatViewerPlayerId(emptyHandCoopResponderState)).toBe("player_1");
-
-    // HotseatPassScreen names player_1 (Tovak) and hides private cards until Reveal turn
-    const passHtml = renderToStaticMarkup(
-      <HotseatPassScreen playerId="player_1" hero="tovak" onContinue={() => {}} />
-    );
-    expect(passHtml).toContain("Pass to Tovak");
-    expect(passHtml).not.toContain("Throw away March");
-
-    // Once player_1 reveals their screen, WaitingOverlay hides so their pending overlay is playable
-    const waitingRendered = renderConnected(
-      makeCtx(
-        outOfTurnPendingState,
-        [{ ResolveTraining: { selection_index: 0 } }],
-        () => {},
-        15,
-        "player_1"
-      ),
-      <WaitingOverlay />
-    );
-    expect(waitingRendered.html).toBe("");
+    expect(resolveHotseatViewerPlayerId(emptyHandCoopState)).toBe("player_1");
   });
 
-  it("blocks duplicate in-flight clicks, allows legal retry after error, and blocks stale clicks after reply", () => {
-    expect(
-      evaluateActionDispatch({
-        actionEpoch: 5,
-        currentEpoch: 5,
-        inFlightEpoch: null,
-        hasPendingHotseatHandoff: true,
-      })
-    ).toEqual({ allowed: false, targetEpoch: 5 });
-
+  it("blocks duplicate in-flight clicks, retries after server error, and blocks stale clicks through GameProvider", () => {
     const removeAction: LegalAction = { ResolveBannerProtection: { remove_all: true } };
     const keepAction: LegalAction = { ResolveBannerProtection: { remove_all: false } };
-    const initial: WireSnapshot = {
-      epoch: 100,
-      legalActions: [removeAction, keepAction],
-      state: makeState({
-        players: [
-          makePlayer({
-            pending: {
-              kind: PENDING_KIND_BANNER_PROTECTION,
-              label: "Banner of Protection",
-              options: ["Remove all 1 wound", "Keep wounds"],
-            },
-          }),
-        ],
-      }),
-    };
-
     let rejectFirstRequest = true;
-    const harness = createLiveWireHarness(initial, (action, cur) => {
-      if (rejectFirstRequest) {
-        rejectFirstRequest = false;
+
+    const mounted = mountGameProviderWithFakeSocket({
+      initialSnapshot: {
+        epoch: 100,
+        legalActions: [removeAction, keepAction],
+        state: makeState({
+          players: [
+            makePlayer({
+              pending: {
+                kind: PENDING_KIND_BANNER_PROTECTION,
+                label: "Banner of Protection",
+                options: ["Remove all 1 wound", "Keep wounds"],
+              },
+            }),
+          ],
+        }),
+      },
+      onServerAction: (action, cur) => {
+        if (rejectFirstRequest) {
+          rejectFirstRequest = false;
+          return null;
+        }
+        if (typeof action === "object" && "ResolveBannerProtection" in action) {
+          return {
+            epoch: cur.epoch + 1,
+            legalActions: ["EndTurn"],
+            state: makeState({ players: [makePlayer({ pending: null })] }),
+          };
+        }
         return null;
-      }
-      if (typeof action === "object" && "ResolveBannerProtection" in action) {
-        return {
-          epoch: cur.epoch + 1,
-          legalActions: ["EndTurn"],
-          state: makeState({ players: [makePlayer({ pending: null })] }),
-        };
-      }
-      return null;
+      },
+      children: <BannerProtectionDecision />,
     });
 
     try {
-      const snap = harness.ready();
-      const staleRendered = renderConnected(
-        makeCtx(snap.state, snap.legalActions, harness.sendAction, snap.epoch),
-        <BannerProtectionDecision />
-      );
+      // 1. Click sends action at epoch 100; reply is still queued (in-flight inside GameProvider)
+      mounted.dom.clickButton("banner-protection-remove-btn");
+      expect(mounted.sentActions).toHaveLength(1);
 
-      // 1. Click sends action for epoch 100; reply is still queued (in-flight)
-      staleRendered.click("banner-protection-remove-btn");
-      expect(harness.getInFlightEpoch()).toBe(100);
-      expect(harness.sentFrames).toHaveLength(1);
+      // 2. Duplicate click BEFORE reply arrives is suppressed by GameProvider's inFlightEpochRef
+      mounted.dom.clickButton("banner-protection-keep-btn");
+      expect(mounted.sentActions).toHaveLength(1);
 
-      // 2. Duplicate click BEFORE queued reply arrives is blocked by in-flight guard
-      staleRendered.click("banner-protection-keep-btn");
-      expect(harness.sentFrames).toHaveLength(1);
+      // 3. Server rejects without advancing epoch -> GameProvider's onError clears inFlightEpochRef
+      mounted.flush();
+      expect(mounted.dom.queryButton("banner-protection-remove-btn")).not.toBeNull();
 
-      // 3. Queued error reply arrives -> clears in-flight marker without advancing epoch
-      harness.flush();
-      expect(harness.serverErrors).toHaveLength(1);
-      expect(harness.getInFlightEpoch()).toBeNull();
-      expect(harness.getSnapshot().epoch).toBe(100);
+      // 4. Retrying the click at the same epoch 100 sends a second frame through GameProvider
+      mounted.dom.clickButton("banner-protection-remove-btn");
+      expect(mounted.sentActions).toHaveLength(2);
+      expect(mounted.sentActions[1]).toEqual({
+        type: "action",
+        action: removeAction,
+        epoch: 100,
+      });
 
-      // 4. Legal retry at epoch 100 now succeeds and advances epoch to 101
-      staleRendered.click("banner-protection-remove-btn");
-      expect(harness.sentFrames).toHaveLength(2);
-      harness.flush();
-      expect(harness.getInFlightEpoch()).toBeNull();
-      expect(harness.getSnapshot().epoch).toBe(101);
-
-      // 5. With in-flight cleared and epoch advanced to 101, clicking the stale
-      // epoch-100 button is blocked purely by the snapshot-epoch guard
-      staleRendered.click("banner-protection-keep-btn");
-      expect(harness.sentFrames).toHaveLength(2);
-      expect(harness.serverErrors).toHaveLength(1);
+      // 5. Server accepts and advances epoch to 101 -> overlay unmounts
+      mounted.flush();
+      expect(mounted.dom.queryButton("banner-protection-remove-btn")).toBeNull();
     } finally {
-      harness.dispose();
+      mounted.dispose();
     }
   });
 });

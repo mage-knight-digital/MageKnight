@@ -111,7 +111,13 @@ pub fn enumerate_legal_actions_with_undo(
     if state.round_phase == RoundPhase::PlayerTurns {
         if let Some(ref active) = state.players[player_idx].pending.active {
             if !is_turn_start_tactic_pending(active) {
-                enumerate_pending(active, state, player_idx, undo, &mut actions);
+                let empty_undo = UndoStack::new();
+                let effective_undo = if is_active_player(state, player_idx) {
+                    undo
+                } else {
+                    &empty_undo
+                };
+                enumerate_pending(active, state, player_idx, effective_undo, &mut actions);
                 return LegalActionSet {
                     epoch,
                     player_idx,
@@ -319,7 +325,7 @@ fn is_turn_start_tactic_pending(active: &mk_types::pending::ActivePending) -> bo
     )
 }
 
-fn is_active_player(state: &GameState, player_idx: usize) -> bool {
+pub(crate) fn is_active_player(state: &GameState, player_idx: usize) -> bool {
     match state.round_phase {
         RoundPhase::TacticsSelection => state
             .current_tactic_selector

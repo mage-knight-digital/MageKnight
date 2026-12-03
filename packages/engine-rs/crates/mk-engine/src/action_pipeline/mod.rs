@@ -107,7 +107,8 @@ pub fn apply_legal_action(
         });
     }
 
-    // Capture pre-action state for event generation
+    // Capture pre-action state for event generation and cross-player undo boundary checks
+    let is_cross_player_action = !crate::legal_actions::is_active_player(state, player_idx);
     let player_id = state.players[player_idx].id.clone();
     let pre_position = state.players[player_idx].position;
     let pre_fame = state.players[player_idx].fame;
@@ -241,8 +242,13 @@ pub fn apply_legal_action(
         }
 
         LegalAction::ResolveChoice { choice_index } => {
-            // Reversible: save snapshot
-            undo_stack.save(state);
+            // Reversible for the active player; cross-player resolutions (e.g., out-of-turn
+            // interactive skill returns) must not be rolled back by the active player's Undo.
+            if is_cross_player_action {
+                undo_stack.set_checkpoint();
+            } else {
+                undo_stack.save(state);
+            }
             // Extract source context from the pending choice before it's consumed
             let (source_card, source_skill, chosen_desc) = match &state.players[player_idx].pending.active {
                 Some(mk_types::pending::ActivePending::Choice(pc)) => {
@@ -977,6 +983,12 @@ pub fn apply_legal_action(
             sites::apply_disband_unit_for_reward(state, player_idx, unit_instance_id, reward_unit_id)?
         }
     };
+
+    // Cross-player boundary: any action executed by a non-active player must not
+    // be undoable by the active player.
+    if is_cross_player_action {
+        undo_stack.set_checkpoint();
+    }
 
     // Post-action event generation based on state deltas
     let mut delta_events = Vec::new();
