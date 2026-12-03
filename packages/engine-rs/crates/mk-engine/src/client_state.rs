@@ -22,6 +22,7 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
         time_of_day: state.time_of_day,
         round: state.round,
         current_player_id,
+        viewer_player_id: Some(for_player_id.clone()),
         turn_order: state.turn_order.clone(),
         end_of_round_announced_by: state.end_of_round_announced_by.clone(),
 
@@ -238,6 +239,18 @@ fn pending_card_ids(active: &ActivePending, player: &PlayerState, is_self: bool)
             // Expose hand card IDs (already visible to self, but included for consistency)
             player.hand.clone()
         }
+        ActivePending::Training(t) if is_self => match t.phase {
+            mk_types::pending::BookOfWisdomPhase::SelectCard => player.hand.clone(),
+            mk_types::pending::BookOfWisdomPhase::SelectFromOffer => {
+                t.available_offer_cards.to_vec()
+            }
+        },
+        ActivePending::BookOfWisdom(bow) if is_self => match bow.phase {
+            mk_types::pending::BookOfWisdomPhase::SelectCard => player.hand.clone(),
+            mk_types::pending::BookOfWisdomPhase::SelectFromOffer => {
+                bow.available_offer_cards.to_vec()
+            }
+        },
         ActivePending::ArtifactSelection(sel) if is_self => sel.choices.to_vec(),
         _ => Vec::new(),
     }
@@ -298,13 +311,35 @@ fn pending_label(active: &ActivePending) -> &'static str {
         ActivePending::DiscardForCrystal(_) => "Discard for crystal",
         ActivePending::Decompose(_) => "Decompose a card",
         ActivePending::MaximalEffect(_) => "Maximal effect choice",
-        ActivePending::BookOfWisdom(_) => "Book of Wisdom",
-        ActivePending::Training(_) => "Training",
+        ActivePending::BookOfWisdom(bow) => match bow.phase {
+            mk_types::pending::BookOfWisdomPhase::SelectCard => {
+                "Book of Wisdom: Choose a card to throw away"
+            }
+            mk_types::pending::BookOfWisdomPhase::SelectFromOffer => match bow.mode {
+                mk_types::pending::EffectMode::Basic => {
+                    "Book of Wisdom: Choose an Advanced Action"
+                }
+                mk_types::pending::EffectMode::Powered => "Book of Wisdom: Choose a Spell",
+            },
+        },
+        ActivePending::Training(t) => match t.phase {
+            mk_types::pending::BookOfWisdomPhase::SelectCard => {
+                "Training: Choose a card to throw away"
+            }
+            mk_types::pending::BookOfWisdomPhase::SelectFromOffer => match t.mode {
+                mk_types::pending::EffectMode::Basic => {
+                    "Training: Choose an Advanced Action (to discard)"
+                }
+                mk_types::pending::EffectMode::Powered => {
+                    "Training: Choose an Advanced Action (to hand)"
+                }
+            },
+        },
         ActivePending::TacticDecision(_) => "Tactic decision",
         ActivePending::LevelUpReward(_) => "Level-up reward",
         ActivePending::DeepMineChoice { .. } => "Deep mine crystal",
         ActivePending::GladeWoundChoice => "Glade wound location",
-        ActivePending::BannerProtectionChoice => "Banner protection",
+        ActivePending::BannerProtectionChoice => "Banner of Protection",
         ActivePending::SourceOpeningReroll { .. } => "Source opening reroll",
         ActivePending::Meditation(_) => "Meditation",
         ActivePending::PlunderDecision => "Plunder decision",
@@ -679,8 +714,72 @@ fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameSta
         }) => {
             vec![draw_limit.to_string()]
         }
+        ActivePending::BannerProtectionChoice => {
+            let wounds = player.wounds_received_this_turn;
+            let total = wounds.hand + wounds.discard;
+            vec![
+                format!(
+                    "Remove all {} wound{} (destroy Banner of Protection)",
+                    total,
+                    if total == 1 { "" } else { "s" }
+                ),
+                "Keep wounds (keep Banner of Protection)".to_string(),
+            ]
+        }
+        ActivePending::Training(t) => match t.phase {
+            mk_types::pending::BookOfWisdomPhase::SelectCard => player
+                .hand
+                .iter()
+                .map(|cid| format!("Throw away {}", card_display_name(cid)))
+                .collect(),
+            mk_types::pending::BookOfWisdomPhase::SelectFromOffer => t
+                .available_offer_cards
+                .iter()
+                .map(|cid| format!("Gain {}", card_display_name(cid)))
+                .collect(),
+        },
+        ActivePending::BookOfWisdom(bow) => match bow.phase {
+            mk_types::pending::BookOfWisdomPhase::SelectCard => player
+                .hand
+                .iter()
+                .map(|cid| format!("Throw away {}", card_display_name(cid)))
+                .collect(),
+            mk_types::pending::BookOfWisdomPhase::SelectFromOffer => bow
+                .available_offer_cards
+                .iter()
+                .map(|cid| format!("Gain {}", card_display_name(cid)))
+                .collect(),
+        },
+        ActivePending::SubsetSelection(ss) => match &ss.kind {
+            mk_types::pending::SubsetSelectionKind::ManaSearch {
+                rerollable_die_indices,
+            } => rerollable_die_indices
+                .iter()
+                .map(|&die_idx| {
+                    state
+                        .source
+                        .dice
+                        .get(die_idx)
+                        .map(|die| {
+                            if die.is_depleted {
+                                format!("{:?} die (depleted)", die.color)
+                            } else {
+                                format!("{:?} die", die.color)
+                            }
+                        })
+                        .unwrap_or_else(|| format!("Die {}", die_idx + 1))
+                })
+                .collect(),
+            _ => Vec::new(),
+        },
         _ => Vec::new(),
     }
+}
+
+fn card_display_name(card_id: &CardId) -> String {
+    mk_data::cards::get_card(card_id.as_str())
+        .map(|def| def.name.to_string())
+        .unwrap_or_else(|| card_id.to_string())
 }
 
 fn enemy_name_from_instance(instance_id: &str, state: &GameState) -> String {
@@ -1144,5 +1243,91 @@ mod tests {
         let other_crystal_pending = other_crystal.players[0].pending.as_ref().unwrap();
         assert!(other_crystal_pending.card_ids.is_empty());
         assert!(other_crystal_pending.options.is_empty());
+    }
+
+    #[test]
+    fn mandatory_pending_choices_expose_owner_options_and_redact_for_opponent() {
+        let mut state = create_solo_game(42, Hero::Arythea);
+        let self_id = state.players[0].id.clone();
+        let other_id = PlayerId::from("other_player");
+
+        // 1. Banner of Protection
+        state.players[0].wounds_received_this_turn.hand = 2;
+        state.players[0].pending.active = Some(ActivePending::BannerProtectionChoice);
+        let self_view = to_client_state(&state, &self_id);
+        let self_pending = self_view.players[0].pending.as_ref().unwrap();
+        assert_eq!(self_pending.kind, "banner_protection");
+        assert_eq!(self_pending.options.len(), 2);
+        let other_view = to_client_state(&state, &other_id);
+        assert!(other_view.players[0].pending.as_ref().unwrap().options.is_empty());
+
+        // 2. Training (SelectCard + SelectFromOffer)
+        state.players[0].hand = vec![CardId::from("wound"), CardId::from("march")];
+        state.players[0].pending.active = Some(ActivePending::Training(
+            mk_types::pending::PendingTraining {
+                source_card_id: CardId::from("training"),
+                mode: mk_types::pending::EffectMode::Basic,
+                phase: mk_types::pending::BookOfWisdomPhase::SelectCard,
+                thrown_card_color: None,
+                available_offer_cards: arrayvec::ArrayVec::new(),
+            },
+        ));
+        let self_view = to_client_state(&state, &self_id);
+        let self_pending = self_view.players[0].pending.as_ref().unwrap();
+        assert_eq!(self_pending.kind, "training");
+        assert_eq!(self_pending.card_ids, vec![CardId::from("wound"), CardId::from("march")]);
+        assert_eq!(self_pending.options.len(), 2);
+        let other_view = to_client_state(&state, &other_id);
+        let other_pending = other_view.players[0].pending.as_ref().unwrap();
+        assert!(other_pending.card_ids.is_empty());
+        assert!(other_pending.options.is_empty());
+
+        // 3. Book of Wisdom (SelectFromOffer)
+        let mut offer_cards = arrayvec::ArrayVec::new();
+        offer_cards.push(CardId::from("fireball"));
+        offer_cards.push(CardId::from("flame_wall"));
+        state.players[0].pending.active = Some(ActivePending::BookOfWisdom(
+            mk_types::pending::PendingBookOfWisdom {
+                source_card_id: CardId::from("book_of_wisdom"),
+                mode: mk_types::pending::EffectMode::Powered,
+                phase: mk_types::pending::BookOfWisdomPhase::SelectFromOffer,
+                thrown_card_color: Some(BasicManaColor::Red),
+                available_offer_cards: offer_cards,
+            },
+        ));
+        let self_view = to_client_state(&state, &self_id);
+        let self_pending = self_view.players[0].pending.as_ref().unwrap();
+        assert_eq!(self_pending.kind, "book_of_wisdom");
+        assert_eq!(
+            self_pending.card_ids,
+            vec![CardId::from("fireball"), CardId::from("flame_wall")]
+        );
+        assert_eq!(self_pending.options.len(), 2);
+        let other_view = to_client_state(&state, &other_id);
+        let other_pending = other_view.players[0].pending.as_ref().unwrap();
+        assert!(other_pending.card_ids.is_empty());
+        assert!(other_pending.options.is_empty());
+
+        // 4. Mana Search subset selection
+        state.players[0].pending.active = Some(ActivePending::SubsetSelection(
+            mk_types::pending::SubsetSelectionState {
+                kind: mk_types::pending::SubsetSelectionKind::ManaSearch {
+                    rerollable_die_indices: vec![0, 2],
+                },
+                pool_size: 2,
+                max_selections: 2,
+                min_selections: 1,
+                selected: vec![0],
+            },
+        ));
+        let self_view = to_client_state(&state, &self_id);
+        let self_pending = self_view.players[0].pending.as_ref().unwrap();
+        assert_eq!(self_pending.kind, "mana_search");
+        assert_eq!(self_pending.options.len(), 2);
+        assert_eq!(self_pending.selected, vec![0]);
+        let other_view = to_client_state(&state, &other_id);
+        let other_pending = other_view.players[0].pending.as_ref().unwrap();
+        assert!(other_pending.options.is_empty());
+        assert!(other_pending.selected.is_empty());
     }
 }

@@ -148,11 +148,15 @@ export function extractTacticOptions(actions: LegalAction[]): TacticOption[] {
 
 export interface TurnOptions {
   canEndTurn: boolean;
+  canForfeitTurn: boolean;
+  canAnnounceEndOfRound: boolean;
   canDeclareRest: boolean;
   canUndo: boolean;
   canActivateTactic: boolean;
   canEndCombatPhase: boolean;
   endTurnAction?: LegalAction;
+  forfeitTurnAction?: LegalAction;
+  announceEndOfRoundAction?: LegalAction;
   declareRestAction?: LegalAction;
   undoAction?: LegalAction;
   activateTacticAction?: LegalAction;
@@ -162,6 +166,8 @@ export interface TurnOptions {
 export function extractTurnOptions(actions: LegalAction[]): TurnOptions {
   const result: TurnOptions = {
     canEndTurn: false,
+    canForfeitTurn: false,
+    canAnnounceEndOfRound: false,
     canDeclareRest: false,
     canUndo: false,
     canActivateTactic: false,
@@ -173,6 +179,12 @@ export function extractTurnOptions(actions: LegalAction[]): TurnOptions {
     if (type === "EndTurn") {
       result.canEndTurn = true;
       result.endTurnAction = action;
+    } else if (type === "ForfeitTurn") {
+      result.canForfeitTurn = true;
+      result.forfeitTurnAction = action;
+    } else if (type === "AnnounceEndOfRound") {
+      result.canAnnounceEndOfRound = true;
+      result.announceEndOfRoundAction = action;
     } else if (type === "DeclareRest") {
       result.canDeclareRest = true;
       result.declareRestAction = action;
@@ -209,6 +221,96 @@ export function extractChoiceOptions(actions: LegalAction[]): ChoiceOption[] {
       choiceIndex: data["choice_index"] as number,
       action,
     });
+  }
+  return result;
+}
+
+// =============================================================================
+// Mandatory pending resolutions: Banner of Protection, Training, Book of Wisdom,
+// and Mana Search subset selection
+// =============================================================================
+
+export interface BannerProtectionOptions {
+  removeAllAction?: LegalAction;
+  keepAction?: LegalAction;
+  undoAction?: LegalAction;
+}
+
+export function extractBannerProtectionOptions(actions: LegalAction[]): BannerProtectionOptions {
+  const result: BannerProtectionOptions = {};
+  for (const action of actions) {
+    const type = actionType(action);
+    if (type === "ResolveBannerProtection") {
+      const data = actionData(action);
+      if (data?.["remove_all"] === true) {
+        result.removeAllAction = action;
+      } else if (data?.["remove_all"] === false) {
+        result.keepAction = action;
+      }
+    } else if (type === "Undo") {
+      result.undoAction = action;
+    }
+  }
+  return result;
+}
+
+export interface IndexedSelectionOption {
+  selectionIndex: number;
+  action: LegalAction;
+}
+
+export function extractTrainingOptions(actions: LegalAction[]): IndexedSelectionOption[] {
+  const result: IndexedSelectionOption[] = [];
+  for (const action of actions) {
+    if (actionType(action) !== "ResolveTraining") continue;
+    const data = actionData(action);
+    const selectionIndex = data?.["selection_index"];
+    if (typeof selectionIndex === "number") {
+      result.push({ selectionIndex, action });
+    }
+  }
+  return result;
+}
+
+export function extractBookOfWisdomOptions(actions: LegalAction[]): IndexedSelectionOption[] {
+  const result: IndexedSelectionOption[] = [];
+  for (const action of actions) {
+    if (actionType(action) !== "ResolveBookOfWisdom") continue;
+    const data = actionData(action);
+    const selectionIndex = data?.["selection_index"];
+    if (typeof selectionIndex === "number") {
+      result.push({ selectionIndex, action });
+    }
+  }
+  return result;
+}
+
+export interface ManaSearchOptions {
+  initiateAction?: LegalAction;
+  selectOptions: SubsetSelectOption[];
+  confirmAction?: LegalAction;
+  undoAction?: LegalAction;
+}
+
+export function extractManaSearchOptions(actions: LegalAction[]): ManaSearchOptions {
+  const result: ManaSearchOptions = {
+    selectOptions: [],
+  };
+  for (const action of actions) {
+    const type = actionType(action);
+    if (type === "InitiateManaSearch") {
+      result.initiateAction = action;
+    } else if (type === "SubsetSelect") {
+      const data = actionData(action);
+      const index = data?.["index"];
+      if (typeof index === "number") {
+        result.selectOptions.push({ index, action });
+      }
+    } else if (type === "SubsetConfirm") {
+      result.confirmAction = action;
+    } else if (type === "Undo") {
+      result.undoAction = action;
+    }
   }
   return result;
 }

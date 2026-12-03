@@ -14,9 +14,9 @@ import {
 import {
   extractSiteActions,
   extractTurnOptions,
-  hasAction,
   type TurnOptions,
 } from "../../rust/legalActionUtils";
+import type { LegalAction } from "../../rust/types";
 import "./TurnActions.css";
 
 export interface TurnActionsProps {
@@ -24,8 +24,66 @@ export interface TurnActionsProps {
   onOpenHealing?: () => void;
 }
 
+export interface TurnSealState {
+  readonly action?: LegalAction;
+  readonly label: "Forfeit" | "End Turn";
+  readonly title: string;
+  readonly disabled: boolean;
+}
+
+/**
+ * Derive the primary turn-ending seal button state from legal actions.
+ * Routes forced ForfeitTurn when present and otherwise EndTurn.
+ */
+export function resolveTurnSealState(
+  turnOptions: TurnOptions,
+  isMyTurn: boolean,
+  hasTactic: boolean
+): TurnSealState {
+  const isForfeit = turnOptions.canForfeitTurn && turnOptions.forfeitTurnAction != null;
+  const action = isForfeit ? turnOptions.forfeitTurnAction : turnOptions.endTurnAction;
+  return {
+    action,
+    label: isForfeit ? "Forfeit" : "End Turn",
+    title: isForfeit ? "Forfeit your turn" : "End your turn",
+    disabled: !isMyTurn || !hasTactic || action == null,
+  };
+}
+
+export interface TurnSealButtonProps {
+  readonly sealState: TurnSealState;
+  readonly epoch: number;
+  readonly className?: string;
+  readonly onDispatch: (action: LegalAction, actionEpoch: number) => void;
+}
+
+export function TurnSealButton({
+  sealState,
+  epoch,
+  className = "end-turn-seal",
+  onDispatch,
+}: TurnSealButtonProps) {
+  return (
+    <button
+      className={className}
+      onClick={() => {
+        if (!sealState.disabled && sealState.action) {
+          onDispatch(sealState.action, epoch);
+        }
+      }}
+      disabled={sealState.disabled}
+      type="button"
+      data-testid="end-turn-btn"
+      title={sealState.title}
+    >
+      <span className="end-turn-seal__icon">⚔</span>
+      <span className="end-turn-seal__text">{sealState.label}</span>
+    </button>
+  );
+}
+
 export function TurnActions({ onOpenHealing }: TurnActionsProps = {}) {
-  const { state, sendAction, legalActions } = useGame();
+  const { state, sendAction, legalActions, epoch } = useGame();
   const player = useMyPlayer();
   const { isIntroComplete } = useGameIntro();
 
@@ -98,52 +156,48 @@ export function TurnActions({ onOpenHealing }: TurnActionsProps = {}) {
     turnOptions.canActivateTactic && player?.selectedTactic === TACTIC_MIDNIGHT_MEDITATION;
 
   const canDeclareRest = turnOptions.canDeclareRest;
-  const canAnnounceEndOfRound = hasAction(legalActions, "AnnounceEndOfRound");
-  const canForfeitTurn = hasAction(legalActions, "ForfeitTurn");
+  const canAnnounceEndOfRound = turnOptions.canAnnounceEndOfRound;
+  const sealState = resolveTurnSealState(turnOptions, isMyTurn, hasTactic);
 
   // Ctrl+Z / Cmd+Z keyboard shortcut for undo
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "z") {
         e.preventDefault();
-        if (canUndo && isMyTurn) {
-          sendAction("Undo");
+        if (canUndo && isMyTurn && turnOptions.undoAction) {
+          sendAction(turnOptions.undoAction, epoch);
         }
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [canUndo, isMyTurn, sendAction]);
+  }, [canUndo, isMyTurn, sendAction, turnOptions.undoAction, epoch]);
 
   if (!state || !player) return null;
 
-  const handleEndTurn = () => {
-    if (turnOptions.endTurnAction) {
-      sendAction(turnOptions.endTurnAction);
-    }
-  };
-
   const handleUndo = () => {
     if (turnOptions.undoAction) {
-      sendAction(turnOptions.undoAction);
+      sendAction(turnOptions.undoAction, epoch);
     }
   };
 
   const handleActivateTactic = () => {
     if (turnOptions.activateTacticAction) {
-      sendAction(turnOptions.activateTacticAction);
+      sendAction(turnOptions.activateTacticAction, epoch);
     }
   };
 
   const handleDeclareRest = () => {
     if (turnOptions.declareRestAction) {
-      sendAction(turnOptions.declareRestAction);
+      sendAction(turnOptions.declareRestAction, epoch);
     }
   };
 
   const handleAnnounceEndOfRound = () => {
-    sendAction("AnnounceEndOfRound");
+    if (turnOptions.announceEndOfRoundAction) {
+      sendAction(turnOptions.announceEndOfRoundAction, epoch);
+    }
   };
 
   // Build seal class names based on intro animation state
@@ -159,22 +213,15 @@ export function TurnActions({ onOpenHealing }: TurnActionsProps = {}) {
 
   return (
     <>
-      {/* End Turn - fixed bottom left, styled like a seal/sigil */}
+      {/* End Turn / Forfeit - fixed bottom left, styled like a seal/sigil */}
       {/* Only render after tactic is selected */}
       {showSeal && (
-        <button
+        <TurnSealButton
+          sealState={sealState}
+          epoch={epoch}
           className={sealClassNames}
-          onClick={handleEndTurn}
-          disabled={!isMyTurn || !hasTactic}
-          type="button"
-          data-testid="end-turn-btn"
-          title={canForfeitTurn ? "Forfeit your turn" : "End your turn"}
-        >
-          <span className="end-turn-seal__icon">⚔</span>
-          <span className="end-turn-seal__text">
-            {canForfeitTurn ? "Forfeit" : "End Turn"}
-          </span>
-        </button>
+          onDispatch={sendAction}
+        />
       )}
 
       {/* Other actions - right side - only show after tactic selected */}
@@ -244,6 +291,7 @@ export function TurnActions({ onOpenHealing }: TurnActionsProps = {}) {
               className="turn-actions__btn turn-actions__btn--announce"
               onClick={handleAnnounceEndOfRound}
               type="button"
+              data-testid="announce-end-of-round-btn"
               title="Announce end of round and pass"
             >
               Announce Round End

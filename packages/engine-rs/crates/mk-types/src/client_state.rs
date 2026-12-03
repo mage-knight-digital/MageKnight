@@ -27,6 +27,9 @@ pub struct ClientGameState {
     pub time_of_day: TimeOfDay,
     pub round: u32,
     pub current_player_id: PlayerId,
+    /// The player whose private view this filtered snapshot was built for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewer_player_id: Option<PlayerId>,
     pub turn_order: Vec<PlayerId>,
     pub end_of_round_announced_by: Option<PlayerId>,
 

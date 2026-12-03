@@ -655,6 +655,15 @@ pub(super) fn apply_resolve_banner_protection(
     player_idx: usize,
     remove_all: bool,
 ) -> Result<ApplyResult, ApplyError> {
+    if !matches!(
+        state.players[player_idx].pending.active,
+        Some(ActivePending::BannerProtectionChoice)
+    ) {
+        return Err(ApplyError::InternalError(
+            "ResolveBannerProtection: no active BannerProtectionChoice pending".to_string(),
+        ));
+    }
+
     // Clear pending
     state.players[player_idx].pending.active = None;
 
