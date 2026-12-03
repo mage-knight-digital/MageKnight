@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+title: "Mage Knight Digital: Open-Source Rust Rules Engine, Web Client, and Reinforcement Learning Environment"
+message: "If you use this rules engine or reinforcement learning environment in your research, please cite this repository."
+type: software
+authors:
+  - name: "Mage Knight Digital Contributors"
+repository-code: "https://github.com/mage-knight-digital/MageKnight"
+url: "https://github.com/mage-knight-digital/MageKnight"
+license: MIT
+abstract: >-
+  An open-source, non-commercial digital implementation and AI research
+  environment for the Mage Knight board game. Includes a deterministic Rust
+  rules engine with exhaustive DFS combat search, a React and PixiJS hex-map
+  web client, and a Rayon-parallelized Python reinforcement learning SDK via
+  PyO3.
+keywords:
+  - mage-knight
+  - board-game
+  - game-engine
+  - rust
+  - reinforcement-learning
+  - pyo3
+  - ppo
+  - deck-building
+  - combinatorial-planning
+  - game-ai

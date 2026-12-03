@@ -21,6 +21,8 @@ async function clean() {
 }
 
 async function copyPublicAssets() {
+  await cp(join(ROOT, "robots.txt"), join(DIST, "robots.txt"));
+
   // Copy public folder contents to dist. The large gitignored asset pack is
   // CDN-hosted by default; bundle it only for explicit offline/local builds.
   try {

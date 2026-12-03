@@ -1,13 +1,43 @@
 [project]
 name = "mage-knight-sdk"
 version = "0.2.0"
-description = "Python SDK for Mage Knight RL training with native Rust engine"
+description = "Open-source Python SDK and reinforcement learning environment for the Mage Knight board game, powered by a native Rust engine via PyO3"
 readme = "README.md"
 requires-python = ">=3.11"
-authors = [{ name = "Mage Knight Digital" }]
+authors = [{ name = "Mage Knight Digital Contributors" }]
 license = { text = "MIT" }
-keywords = ["mage-knight", "sdk", "reinforcement-learning"]
+keywords = [
+  "mage-knight",
+  "board-game",
+  "tabletop",
+  "deck-building",
+  "reinforcement-learning",
+  "ppo",
+  "game-ai",
+  "rust",
+  "pyo3",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Rust",
+  "Topic :: Games/Entertainment :: Board Games",
+  "Topic :: Games/Entertainment :: Turn Based Strategy",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/mage-knight-digital/MageKnight"
+Repository = "https://github.com/mage-knight-digital/MageKnight"
+Issues = "https://github.com/mage-knight-digital/MageKnight/issues"
+Documentation = "https://github.com/mage-knight-digital/MageKnight/blob/main/packages/python-sdk/README.md"
 
 [project.scripts]
 mage-knight-viewer = "mage_knight_sdk.viewer.__main__:main"
