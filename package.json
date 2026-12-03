@@ -33,7 +33,6 @@
   "scripts": {
     "viewer": "packages/python-sdk/scripts/run-viewer",
     "tensorboard": "packages/python-sdk/scripts/run-tensorboard",
-    "import-tb": "packages/python-sdk/scripts/run-import-tb",
     "train-rl": "packages/python-sdk/scripts/run-train-rl",
     "build": "bun run --filter '*' build",
     "typecheck": "bun run --filter @mage-knight/shared build && bun run --filter @mage-knight/shared typecheck && bun run --filter @mage-knight/client typecheck",

@@ -62,9 +62,6 @@ mage-knight-run-native --start-seed 1 --count 100
 
 # TensorBoard
 ./scripts/run-tensorboard
-
-# Import existing NDJSON logs into TensorBoard
-mage-knight-import-tb training/runs/baseline/training_log.ndjson
 ```
 
 ## Architecture
@@ -89,11 +86,8 @@ mage-knight-import-tb training/runs/baseline/training_log.ndjson
 │  sim/reporting.py (RunResult, summary)  │
 ├─────────────────────────────────────────┤
 │  Native Engine (PyO3)                   │
-│  mage_knight_engine (Rust → Python)     │
-│  GameEngine, encode_step(), etc.        │
-├─────────────────────────────────────────┤
-│  Tools                                  │
-│  tools/import_tensorboard.py            │
+│  mk_python (Rust → Python)              │
+│  GameEngine, PyVecEnv, encode_step()    │
 ├─────────────────────────────────────────┤
 │  Viewer (optional Flask app)            │
 │  viewer/server.py                       │
@@ -163,9 +157,6 @@ Training automatically logs to TensorBoard when `tensorboard` is installed (incl
 ./scripts/run-tensorboard
 # Or manually:
 tensorboard --logdir training/runs
-
-# Import existing NDJSON training logs:
-mage-knight-import-tb training/runs/baseline/training_log.ndjson
 ```
 
 ### Viewer (`viewer/`)
@@ -180,11 +171,11 @@ Flask web app for inspecting simulation artifacts. Optional dependency (`pip ins
 ### Rust Engine Must Be Built
 - RL training and native game running require the Rust engine via PyO3
 - Build with: `cd packages/engine-rs && maturin develop --release`
-- If you see `ModuleNotFoundError: mage_knight_engine`, rebuild the Rust engine
+- If you see `ModuleNotFoundError: mk_python`, rebuild the Rust engine
 
 ### Feature Encoding
 - State/action encoding happens in Rust (`mk-features` crate) for performance
-- Python wraps this via `encode_step()` from the `mage_knight_engine` module
+- Python wraps this via `encode_step()` from the `mk_python` module
 - Vocabularies for entity IDs are defined in Rust (`mk-features/src/vocab.rs`)
 
 ### Run Directory Resolution
@@ -215,7 +206,6 @@ Flask web app for inspecting simulation artifacts. Optional dependency (`pip ins
 | `src/mage_knight_sdk/sim/rl/features.py` | State/action feature encoding |
 | `src/mage_knight_sdk/sim/rl/rewards.py` | Reward configuration |
 | `src/mage_knight_sdk/sim/rl/vocabularies.py` | Entity ID vocabularies for embeddings |
-| `src/mage_knight_sdk/tools/import_tensorboard.py` | NDJSON → TensorBoard importer |
 | `src/mage_knight_sdk/viewer/` | Artifact viewer (Flask app) |
 | `scripts/train` | Training session manager (start/stop/status/list) |
 | `scripts/run-tensorboard` | TensorBoard launcher |

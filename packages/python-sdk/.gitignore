@@ -1,5 +1,6 @@
 # Training artifacts
 training/
+eval_replays/
 
 # Legacy
 sim-artifacts/
