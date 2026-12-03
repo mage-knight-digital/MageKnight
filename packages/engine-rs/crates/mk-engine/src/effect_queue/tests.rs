@@ -7639,3 +7639,109 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             other => panic!("Expected Free Recruit choice, got {:?}", other),
         }
     }
+
+    #[test]
+    fn issue_1210_draw_one_card_draws_from_top_of_deck() {
+        let mut state = test_state();
+        state.players[0].hand.clear();
+        state.players[0].deck = vec![CardId::from("top_card"), CardId::from("bottom_card")];
+
+        assert!(super::utils::draw_one_card(&mut state.players[0]));
+        assert_eq!(
+            state.players[0].hand,
+            vec![CardId::from("top_card")],
+            "draw_one_card must draw from index 0 (top of deck)"
+        );
+    }
+
+    #[test]
+    fn issue_1210_blood_of_ancients_single_mana_multi_aa_presents_choice() {
+        let mut state = test_state();
+        state.offers.advanced_actions = vec![
+            CardId::from("blood_rage"),   // Red
+            CardId::from("intimidate"),   // Red
+        ];
+        state.players[0].pure_mana.clear();
+        state.players[0].crystals = Crystals {
+            red: 1,
+            blue: 0,
+            green: 0,
+            white: 0,
+        };
+
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::BloodOfAncientsBasic, None);
+        match queue.drain(&mut state, 0) {
+            DrainResult::NeedsChoice {
+                options,
+                resolution,
+                ..
+            } => {
+                assert_eq!(options.len(), 2);
+                assert!(matches!(
+                    resolution,
+                    ChoiceResolution::BloodBasicAaSelect {
+                        color: BasicManaColor::Red
+                    }
+                ));
+            }
+            other => panic!(
+                "Expected BloodBasicAaSelect choice for 1 mana option + 2 matching AAs, got {:?}",
+                other
+            ),
+        }
+    }
+
+    #[test]
+    fn issue_1210_has_cumbersome_enemy_checks_granted_ability_modifier() {
+        let mut state = test_state();
+        let enemy = make_combat_enemy("enemy_0", "prowlers", false);
+        state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::Block,
+            enemies: vec![enemy],
+            ..CombatState::default()
+        }));
+        state.active_modifiers.push(ActiveModifier {
+            id: mk_types::ids::ModifierId::from("m_cumb"),
+            source: ModifierSource::Skill {
+                skill_id: mk_types::ids::SkillId::from("braevalar_natures_vengeance"),
+                player_id: state.players[0].id.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::OneEnemy {
+                enemy_id: "enemy_0".to_string(),
+            },
+            effect: ModifierEffect::GrantEnemyAbility {
+                ability: EnemyAbilityType::Cumbersome,
+            },
+            created_at_round: 1,
+            created_by_player_id: state.players[0].id.clone(),
+        });
+
+        let mut queue = EffectQueue::new();
+        queue.push(
+            CardEffect::Choice {
+                options: vec![
+                    CardEffect::GainMove { amount: 2 },
+                    CardEffect::GainBlock {
+                        amount: 2,
+                        element: Element::Physical,
+                    },
+                ],
+            },
+            None,
+        );
+        match queue.drain(&mut state, 0) {
+            DrainResult::NeedsChoice { options, .. } => {
+                assert_eq!(
+                    options.len(),
+                    2,
+                    "GainMove must remain usable in Block phase when enemy has granted Cumbersome"
+                );
+            }
+            other => panic!(
+                "Expected NeedsChoice with both GainMove and GainBlock, got {:?}",
+                other
+            ),
+        }
+    }

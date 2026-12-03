@@ -448,9 +448,9 @@ pub fn apply_legal_action(
         }
 
         LegalAction::ResolveGladeWound { choice } => {
-            // Reversible: removes wound from hand or discard
+            // Reversible when standalone; sets checkpoint internally if resuming end_turn.
             undo_stack.save(state);
-            sites::apply_resolve_glade_wound(state, player_idx, choice)?
+            sites::apply_resolve_glade_wound(state, player_idx, choice, undo_stack)?
         }
 
         LegalAction::RecruitUnit {

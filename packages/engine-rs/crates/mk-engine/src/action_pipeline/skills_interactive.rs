@@ -555,12 +555,12 @@ pub(super) fn apply_source_opening(
         });
         place_skill_in_center(state, player_idx, skill_id);
     } else {
-        // Build options: one per die + one "skip" (last index)
-        let mut options = Vec::new();
+        // Build options: index 0 = "Skip", indices 1..=die_ids.len() = die_ids[i - 1]
+        let mut options = Vec::with_capacity(die_ids.len() + 1);
+        options.push(CardEffect::Noop); // skip option (index 0)
         for _ in &die_ids {
             options.push(CardEffect::Noop);
         }
-        options.push(CardEffect::Noop); // skip option
 
         state.players[player_idx].pending.active = Some(ActivePending::Choice(
             mk_types::pending::PendingChoice {
@@ -591,13 +591,16 @@ pub(crate) fn execute_source_opening_die_select(
 ) {
     let skill_id = SkillId::from(GOLDYX_SOURCE_OPENING_SKILL_ID);
 
-    if let Some(die_id) = die_ids.get(choice_index).filter(|id| {
-        state.source.dice.iter().any(|die| die.id == **id
-            && !die.is_depleted && crate::mana::is_in_source(state, die))
-    }) {
-        crate::mana::reroll_die(&mut state.source, die_id, state.time_of_day, &mut state.rng);
-        if let Some(stack) = undo {
-            stack.set_checkpoint();
+    // Index 0 is Skip; indices 1..=die_ids.len() correspond to die_ids[choice_index - 1].
+    if choice_index > 0 {
+        if let Some(die_id) = die_ids.get(choice_index - 1).filter(|id| {
+            state.source.dice.iter().any(|die| die.id == **id
+                && !die.is_depleted && crate::mana::is_in_source(state, die))
+        }) {
+            crate::mana::reroll_die(&mut state.source, die_id, state.time_of_day, &mut state.rng);
+            if let Some(stack) = undo {
+                stack.set_checkpoint();
+            }
         }
     }
 

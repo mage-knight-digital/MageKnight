@@ -240,7 +240,10 @@ fn feral_allies_passive_explore_cost_reduction() {
     // Push passive modifiers (simulating skill acquisition)
     push_passive_skill_modifiers(&mut state, 0, &mk_types::ids::SkillId::from("braevalar_feral_allies"));
     // Should have ExploreCostReduction modifier
-    let cost = crate::movement::get_effective_explore_cost(&state.active_modifiers);
+    let cost = crate::movement::get_effective_explore_cost(
+        &state.active_modifiers,
+        &state.players[0].id,
+    );
     assert_eq!(cost, 1, "Explore cost should be reduced to 1 by Feral Allies");
 }
 
@@ -346,6 +349,7 @@ fn secret_ways_passive_mountain_cost() {
     let result = crate::movement::find_replace_cost_for_terrain(
         mk_types::enums::Terrain::Mountain,
         &state.active_modifiers,
+        &state.players[0].id,
     );
     assert_eq!(result, Some(5), "Secret Ways should make mountains cost 5");
 }

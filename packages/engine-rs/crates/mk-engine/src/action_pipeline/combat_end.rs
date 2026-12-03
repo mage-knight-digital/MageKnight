@@ -50,10 +50,19 @@ pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
         let site_conquered = !is_burn
             && ((has_any_required && all_required_defeated) || (!has_any_required && all_defeated));
 
-        // If combat has a hex coordinate, remove defeated enemies from that hex
+        // Collect all hexes whose enemies participated in this combat (primary combat hex
+        // plus any additional provoked rampaging hexes).
+        let mut hexes_to_clean: Vec<mk_types::hex::HexCoord> = Vec::new();
         if let Some(hex_coord) = combat.combat_hex_coord {
-            let hex_key = hex_coord.key();
+            hexes_to_clean.push(hex_coord);
+        }
+        for &prov_coord in &combat.provoked_hex_coords {
+            if !hexes_to_clean.contains(&prov_coord) {
+                hexes_to_clean.push(prov_coord);
+            }
+        }
 
+        if !hexes_to_clean.is_empty() {
             // Collect defeated non-summoned enemy IDs to match one-for-one against hex enemies
             let mut remaining_defeated_ids: Vec<String> = combat
                 .enemies
@@ -62,82 +71,87 @@ pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
                 .map(|e| e.enemy_id.as_str().to_string())
                 .collect();
 
-            if let Some(hex) = state.map.hexes.get_mut(&hex_key) {
-                // Remove enemies whose base ID matches a defeated enemy (one-for-one so duplicate
-                // enemy types on the same hex do not remove undefeated copies)
-                // and discard their tokens to the appropriate color pile
-                let mut to_remove: Vec<(EnemyTokenId, EnemyColor)> = Vec::new();
+            for hex_coord in hexes_to_clean {
+                let hex_key = hex_coord.key();
+                if let Some(hex) = state.map.hexes.get_mut(&hex_key) {
+                    // Remove enemies whose base ID matches a defeated enemy (one-for-one so duplicate
+                    // enemy types on the same hex do not remove undefeated copies)
+                    // and discard their tokens to the appropriate color pile
+                    let mut to_remove: Vec<(EnemyTokenId, EnemyColor)> = Vec::new();
 
-                hex.enemies.retain(|enemy| {
-                    let base_id = enemy_id_from_token(&enemy.token_id);
-                    if let Some(pos) = remaining_defeated_ids.iter().position(|id| id == &base_id) {
-                        remaining_defeated_ids.swap_remove(pos);
-                        to_remove.push((enemy.token_id.clone(), enemy.color));
-                        false
-                    } else {
-                        true
+                    hex.enemies.retain(|enemy| {
+                        let base_id = enemy_id_from_token(&enemy.token_id);
+                        if let Some(pos) =
+                            remaining_defeated_ids.iter().position(|id| id == &base_id)
+                        {
+                            remaining_defeated_ids.swap_remove(pos);
+                            to_remove.push((enemy.token_id.clone(), enemy.color));
+                            false
+                        } else {
+                            true
+                        }
+                    });
+
+                    // Discard tokens to color piles
+                    for (token_id, color) in &to_remove {
+                        discard_enemy_token(&mut state.enemy_tokens, token_id, *color);
                     }
-                });
 
-                // Discard tokens to color piles
-                for (token_id, color) in &to_remove {
-                    discard_enemy_token(&mut state.enemy_tokens, token_id, *color);
-                }
-
-                // Spawning Grounds failed combat: undefeated enemies remain on the site and
-                // each defeated enemy is replaced by a newly drawn enemy token (face up).
-                if !site_conquered && !to_remove.is_empty() {
-                    if let Some(replacement_color) = hex
-                        .site
-                        .as_ref()
-                        .filter(|s| {
-                            !s.is_conquered && replaces_defeated_enemies_on_failure(s.site_type)
-                        })
-                        .and_then(|s| adventure_site_enemies(s.site_type))
-                        .map(|cfg| cfg.color)
-                    {
-                        for _ in 0..to_remove.len() {
-                            if hex.enemies.is_full() {
-                                break;
-                            }
-                            if let Some(token) = draw_enemy_token(
-                                &mut state.enemy_tokens,
-                                replacement_color,
-                                &mut state.rng,
-                            ) {
-                                let enemy_id_str = enemy_id_from_token(&token);
-                                let color = mk_data::enemies::get_enemy(&enemy_id_str)
-                                    .map(|def| def.color)
-                                    .unwrap_or(replacement_color);
-                                hex.enemies.push(HexEnemy {
-                                    token_id: token,
-                                    color,
-                                    is_revealed: true,
-                                });
+                    // Spawning Grounds failed combat: undefeated enemies remain on the site and
+                    // each defeated enemy is replaced by a newly drawn enemy token (face up).
+                    if !site_conquered && !to_remove.is_empty() {
+                        if let Some(replacement_color) = hex
+                            .site
+                            .as_ref()
+                            .filter(|s| {
+                                !s.is_conquered && replaces_defeated_enemies_on_failure(s.site_type)
+                            })
+                            .and_then(|s| adventure_site_enemies(s.site_type))
+                            .map(|cfg| cfg.color)
+                        {
+                            for _ in 0..to_remove.len() {
+                                if hex.enemies.is_full() {
+                                    break;
+                                }
+                                if let Some(token) = draw_enemy_token(
+                                    &mut state.enemy_tokens,
+                                    replacement_color,
+                                    &mut state.rng,
+                                ) {
+                                    let enemy_id_str = enemy_id_from_token(&token);
+                                    let color = mk_data::enemies::get_enemy(&enemy_id_str)
+                                        .map(|def| def.color)
+                                        .unwrap_or(replacement_color);
+                                    hex.enemies.push(HexEnemy {
+                                        token_id: token,
+                                        color,
+                                        is_revealed: true,
+                                    });
+                                }
                             }
                         }
                     }
-                }
 
-                // Clear rampaging enemy type slots whose tokens have all been defeated,
-                // and accumulate reputation bonus for each cleared rampaging encounter.
-                // Draconum: +2 rep, Marauding Orcs: +1 rep per token defeated.
-                let mut rampaging_rep_delta: i32 = 0;
-                let remaining_colors: Vec<EnemyColor> =
-                    hex.enemies.iter().map(|e| e.color).collect();
-                hex.rampaging_enemies.retain(|rampaging_type| {
-                    let color = rampaging_enemy_color(*rampaging_type);
-                    if remaining_colors.contains(&color) {
-                        true // matching-color enemies still on hex, keep slot
-                    } else {
-                        rampaging_rep_delta += rampaging_reputation_bonus(*rampaging_type);
-                        false // all enemies of this color defeated, clear slot
+                    // Clear rampaging enemy type slots whose tokens have all been defeated,
+                    // and accumulate reputation bonus for each cleared rampaging encounter.
+                    // Draconum: +2 rep, Marauding Orcs: +1 rep per token defeated.
+                    let mut rampaging_rep_delta: i32 = 0;
+                    let remaining_colors: Vec<EnemyColor> =
+                        hex.enemies.iter().map(|e| e.color).collect();
+                    hex.rampaging_enemies.retain(|rampaging_type| {
+                        let color = rampaging_enemy_color(*rampaging_type);
+                        if remaining_colors.contains(&color) {
+                            true // matching-color enemies still on hex, keep slot
+                        } else {
+                            rampaging_rep_delta += rampaging_reputation_bonus(*rampaging_type);
+                            false // all enemies of this color defeated, clear slot
+                        }
+                    });
+                    if rampaging_rep_delta > 0 {
+                        state.players[player_idx].reputation =
+                            (state.players[player_idx].reputation as i32 + rampaging_rep_delta)
+                                .clamp(-7, 7) as i8;
                     }
-                });
-                if rampaging_rep_delta > 0 {
-                    state.players[player_idx].reputation =
-                        (state.players[player_idx].reputation as i32 + rampaging_rep_delta)
-                            .clamp(-7, 7) as i8;
                 }
             }
         }

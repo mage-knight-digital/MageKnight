@@ -151,6 +151,7 @@ fn apply_terrain_cost_modifiers(
     base_cost: u32,
     terrain: Terrain,
     modifiers: &[mk_types::modifier::ActiveModifier],
+    player_id: &mk_types::ids::PlayerId,
 ) -> u32 {
     use mk_types::modifier::{ModifierEffect, TerrainOrAll};
 
@@ -158,6 +159,9 @@ fn apply_terrain_cost_modifiers(
     let mut min_floor = 0i32;
 
     for m in modifiers {
+        if !crate::card_play::modifier_applies_to_player(m, player_id) {
+            continue;
+        }
         if let ModifierEffect::TerrainCost { terrain: t, amount, minimum, replace_cost } = &m.effect {
             let matches = match t {
                 TerrainOrAll::All => true,
@@ -182,10 +186,14 @@ fn apply_terrain_cost_modifiers(
 pub fn find_replace_cost_for_terrain(
     terrain: Terrain,
     modifiers: &[mk_types::modifier::ActiveModifier],
+    player_id: &mk_types::ids::PlayerId,
 ) -> Option<u32> {
     use mk_types::modifier::{ModifierEffect, TerrainOrAll};
 
     let has_replace = modifiers.iter().any(|m| {
+        if !crate::card_play::modifier_applies_to_player(m, player_id) {
+            return false;
+        }
         if let ModifierEffect::TerrainCost { terrain: t, replace_cost: Some(_), .. } = &m.effect {
             match t {
                 TerrainOrAll::All => true,
@@ -198,7 +206,7 @@ pub fn find_replace_cost_for_terrain(
 
     if has_replace {
         // Use 0 as base — replace_cost will override it
-        Some(apply_terrain_cost_modifiers(0, terrain, modifiers))
+        Some(apply_terrain_cost_modifiers(0, terrain, modifiers, player_id))
     } else {
         None
     }
@@ -207,11 +215,15 @@ pub fn find_replace_cost_for_terrain(
 /// Get the effective explore cost after applying ExploreCostReduction modifiers.
 pub fn get_effective_explore_cost(
     modifiers: &[mk_types::modifier::ActiveModifier],
+    player_id: &mk_types::ids::PlayerId,
 ) -> u32 {
     use mk_types::modifier::ModifierEffect;
 
     let mut cost = EXPLORE_BASE_COST as i32;
     for m in modifiers {
+        if !crate::card_play::modifier_applies_to_player(m, player_id) {
+            continue;
+        }
         if let ModifierEffect::ExploreCostReduction { amount } = &m.effect {
             cost -= amount;
         }
@@ -241,15 +253,17 @@ pub fn evaluate_move_entry(
         None => return MoveEntryResult::blocked(MoveBlockReason::HexMissing),
     };
 
+    let player_id = &state.players[player_idx].id;
+
     // 2. Check terrain passability
     let base_cost = get_terrain_cost(hex.terrain, state.time_of_day);
     let cost = if let Some(c) = base_cost {
         // Normal passable terrain — apply modifiers
-        apply_terrain_cost_modifiers(c, hex.terrain, &state.active_modifiers)
+        apply_terrain_cost_modifiers(c, hex.terrain, &state.active_modifiers, player_id)
     } else {
         // Normally impassable — check if a modifier provides a replacement cost
         // (e.g., Secret Ways makes mountains cost 5)
-        match find_replace_cost_for_terrain(hex.terrain, &state.active_modifiers) {
+        match find_replace_cost_for_terrain(hex.terrain, &state.active_modifiers, player_id) {
             Some(c) => c,
             None => return MoveEntryResult::blocked(MoveBlockReason::Impassable),
         }
@@ -275,6 +289,9 @@ pub fn evaluate_move_entry(
     // Terrain prohibition modifiers (e.g., Mist Form prohibits Hills/Mountain)
     use mk_types::modifier::ModifierEffect;
     for modifier in &state.active_modifiers {
+        if !crate::card_play::modifier_applies_to_player(modifier, player_id) {
+            continue;
+        }
         if let ModifierEffect::TerrainProhibition {
             prohibited_terrains,
         } = &modifier.effect
@@ -517,6 +534,7 @@ pub(crate) fn enter_assault_combat(
         night_mana_rules: false,
         assault_origin: Some(assault_origin),
         combat_hex_coord: Some(combat_hex),
+        provoked_hex_coords: Vec::new(),
         all_damage_blocked_this_phase: false,
         discard_enemies_on_failure: false,
         combat_context: CombatContext::Standard,
@@ -777,6 +795,13 @@ pub fn execute_move(
             )
             .map_err(MoveError::CombatFailed)?;
 
+            // Track provoked rampaging hexes so combat end cleans up their tokens too
+            if let Some(ref prov) = provocation {
+                if let Some(combat) = state.combat.as_mut() {
+                    combat.provoked_hex_coords = prov.provoked_hexes.clone();
+                }
+            }
+
             // Set OtherPlayerKeep combat context + discard enemy on retreat
             if info.is_other_player_keep {
                 let combat = state.combat.as_mut().unwrap();
@@ -787,24 +812,40 @@ pub fn execute_move(
             // Rule 4a: Entering an unconquered fortified site immediately ends movement.
             state.players[player_idx].move_points = 0;
         }
-    } else if let Some(provoked_hex) = provocation.as_ref().and_then(|p| p.provoked_hexes.first())
-    {
-        // No assault — just rampaging enemy provocation
-        let hex = state.map.hexes.get(&provoked_hex.key()).unwrap();
-        let enemy_tokens: Vec<EnemyTokenId> =
-            hex.enemies.iter().map(|e| e.token_id.clone()).collect();
-        combat::execute_enter_combat(
-            state,
-            player_idx,
-            &enemy_tokens,
-            false,
-            Some(*provoked_hex),
-            Default::default(),
-        )
-        .map_err(MoveError::CombatFailed)?;
+    } else if let Some(ref prov) = provocation {
+        // No assault — rampaging enemy provocation (collect enemies from ALL provoked hexes)
+        let enemy_tokens: Vec<EnemyTokenId> = prov
+            .provoked_hexes
+            .iter()
+            .flat_map(|hex_coord| {
+                state
+                    .map
+                    .hexes
+                    .get(&hex_coord.key())
+                    .map(|h| h.enemies.iter().map(|e| e.token_id.clone()).collect::<Vec<_>>())
+                    .unwrap_or_default()
+            })
+            .collect();
+        if !enemy_tokens.is_empty() {
+            combat::execute_enter_combat(
+                state,
+                player_idx,
+                &enemy_tokens,
+                false,
+                prov.provoked_hexes.first().copied(),
+                Default::default(),
+            )
+            .map_err(MoveError::CombatFailed)?;
 
-        // Rule 4c: Provocation immediately ends movement.
-        state.players[player_idx].move_points = 0;
+            if prov.provoked_hexes.len() > 1 {
+                if let Some(combat) = state.combat.as_mut() {
+                    combat.provoked_hex_coords = prov.provoked_hexes[1..].to_vec();
+                }
+            }
+
+            // Rule 4c: Provocation immediately ends movement.
+            state.players[player_idx].move_points = 0;
+        }
     }
 
     // During daytime, reveal face-down enemies at newly adjacent fortified sites
@@ -1046,7 +1087,8 @@ pub fn execute_explore(
         .position
         .ok_or(ExploreError::NoPosition)?;
 
-    let explore_cost = get_effective_explore_cost(&state.active_modifiers);
+    let explore_cost =
+        get_effective_explore_cost(&state.active_modifiers, &state.players[player_idx].id);
     if state.players[player_idx].move_points < explore_cost {
         return Err(ExploreError::InsufficientMovePoints);
     }
@@ -2768,6 +2810,175 @@ mod tests {
         assert_eq!(
             total_explore_positions, 6,
             "6 hexes on row 1 tiles should have explore actions"
+        );
+    }
+
+    #[test]
+    fn issue_1210_terrain_and_explore_modifiers_scoped_to_owner() {
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.time_of_day = TimeOfDay::Day;
+
+        let forest_coord = HexCoord::new(1, 0);
+        state.map.hexes.insert(
+            forest_coord.key(),
+            HexState {
+                coord: forest_coord,
+                terrain: Terrain::Forest,
+                tile_id: TileId::StartingA,
+                site: None,
+                rampaging_enemies: ArrayVec::new(),
+                enemies: ArrayVec::new(),
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+
+        let p0_id = state.players[0].id.clone();
+        // Add SelfScope modifiers owned by player 0:
+        // 1) TerrainCost -2 on Forest
+        // 2) ExploreCostReduction -1
+        // 3) TerrainProhibition on Plains
+        state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+            id: mk_types::ids::ModifierId::from("m_forest"),
+            source: mk_types::modifier::ModifierSource::Card {
+                card_id: CardId::from("pathfinding"),
+                player_id: p0_id.clone(),
+            },
+            duration: mk_types::modifier::ModifierDuration::Turn,
+            scope: mk_types::modifier::ModifierScope::SelfScope,
+            effect: mk_types::modifier::ModifierEffect::TerrainCost {
+                terrain: mk_types::modifier::TerrainOrAll::Specific(Terrain::Forest),
+                amount: -2,
+                minimum: 1,
+                replace_cost: None,
+            },
+            created_at_round: 1,
+            created_by_player_id: p0_id.clone(),
+        });
+        state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+            id: mk_types::ids::ModifierId::from("m_explore"),
+            source: mk_types::modifier::ModifierSource::Card {
+                card_id: CardId::from("pathfinding"),
+                player_id: p0_id.clone(),
+            },
+            duration: mk_types::modifier::ModifierDuration::Turn,
+            scope: mk_types::modifier::ModifierScope::SelfScope,
+            effect: mk_types::modifier::ModifierEffect::ExploreCostReduction { amount: 1 },
+            created_at_round: 1,
+            created_by_player_id: p0_id.clone(),
+        });
+
+        // Player 0 gets forest reduction (3 -> 1)
+        let p0_entry = evaluate_move_entry(&state, 0, forest_coord);
+        assert_eq!(p0_entry.cost, Some(1));
+
+        // Player 1 must NOT receive player 0's SelfScope forest reduction (stays 3)
+        let p1_entry = evaluate_move_entry(&state, 1, forest_coord);
+        assert_eq!(
+            p1_entry.cost,
+            Some(3),
+            "Player 0's SelfScope TerrainCost modifier must not leak to Player 1"
+        );
+    }
+
+    #[test]
+    fn issue_1210_dual_provocation_enters_combat_with_all_provoked_hexes() {
+        let mut state = create_solo_game(42, Hero::Arythea);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.time_of_day = TimeOfDay::Day;
+
+        // Player moves from (0,0) -> (1,0).
+        // Common neighbors of (0,0) and (1,0) are (1,-1) and (0,1).
+        let from = HexCoord::new(0, 0);
+        let to = HexCoord::new(1, 0);
+        let ramp1 = HexCoord::new(1, -1);
+        let ramp2 = HexCoord::new(0, 1);
+
+        for coord in [from, to] {
+            state.map.hexes.insert(
+                coord.key(),
+                HexState {
+                    coord,
+                    terrain: Terrain::Plains,
+                    tile_id: TileId::StartingA,
+                    site: None,
+                    rampaging_enemies: ArrayVec::new(),
+                    enemies: ArrayVec::new(),
+                    ruins_token: None,
+                    shield_tokens: Vec::new(),
+                },
+            );
+        }
+
+        for (coord, token) in [(ramp1, "prowlers_1"), (ramp2, "diggers_1")] {
+            let mut ramp = ArrayVec::new();
+            ramp.push(RampagingEnemyType::OrcMarauder);
+            let mut enemies = ArrayVec::new();
+            enemies.push(HexEnemy {
+                token_id: EnemyTokenId::from(token),
+                color: EnemyColor::Green,
+                is_revealed: true,
+            });
+            state.map.hexes.insert(
+                coord.key(),
+                HexState {
+                    coord,
+                    terrain: Terrain::Plains,
+                    tile_id: TileId::StartingA,
+                    site: None,
+                    rampaging_enemies: ramp,
+                    enemies,
+                    ruins_token: None,
+                    shield_tokens: Vec::new(),
+                },
+            );
+        }
+
+        state.players[0].position = Some(from);
+        state.players[0].move_points = 5;
+
+        execute_move(&mut state, 0, to).unwrap();
+        let combat = state.combat.as_mut().expect("Should enter combat");
+        assert_eq!(
+            combat.enemies.len(),
+            2,
+            "Dual provocation must include enemies from BOTH provoked hexes"
+        );
+        // Defeat both enemies and end combat — BOTH provoked hexes must be cleared!
+        for enemy in &mut combat.enemies {
+            enemy.is_defeated = true;
+        }
+        combat.phase = CombatPhase::Attack;
+        let rep_before = state.players[0].reputation;
+        let epoch = state.action_epoch;
+        let mut undo = crate::undo::UndoStack::new();
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &mk_types::legal_action::LegalAction::EndCombatPhase,
+            epoch,
+        )
+        .unwrap();
+        assert!(state.combat.is_none(), "Combat should have ended");
+        assert!(
+            state.map.hexes.get(&ramp1.key()).unwrap().enemies.is_empty(),
+            "First provoked hex enemy token must be removed on defeat"
+        );
+        assert!(
+            state.map.hexes.get(&ramp2.key()).unwrap().enemies.is_empty(),
+            "Second provoked hex enemy token must be removed on defeat"
+        );
+        assert!(
+            state.map.hexes.get(&ramp1.key()).unwrap().rampaging_enemies.is_empty()
+                && state.map.hexes.get(&ramp2.key()).unwrap().rampaging_enemies.is_empty(),
+            "Both provoked hex rampaging slots must be cleared"
+        );
+        assert_eq!(
+            state.players[0].reputation,
+            rep_before + 2,
+            "Defeating both provoked Marauding Orcs should grant +2 reputation"
         );
     }
 }

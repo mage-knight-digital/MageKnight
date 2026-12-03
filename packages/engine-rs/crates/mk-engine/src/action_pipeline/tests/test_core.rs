@@ -581,3 +581,86 @@ fn blood_powered_choice_events_have_descriptions() {
     }
 }
 
+#[test]
+fn issue_1210_meditation_places_cards_on_top_and_bottom_of_deck() {
+    let mut state = setup_playing_game(vec!["march"]);
+    state.players[0].deck = vec![CardId::from("stamina")];
+    state.players[0].discard = vec![CardId::from("rage"), CardId::from("swiftness")];
+    state.players[0].pending.active = Some(ActivePending::Meditation(
+        mk_types::pending::PendingMeditation {
+            version: EffectMode::Powered,
+            phase: mk_types::pending::MeditationPhase::PlaceCards,
+            selected_card_ids: vec![CardId::from("rage"), CardId::from("swiftness")],
+        },
+    ));
+
+    let mut undo = UndoStack::new();
+    // Place "rage" on TOP of deck -> index 0
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveMeditation {
+            selection_index: 0,
+            place_on_top: Some(true),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(
+        state.players[0].deck.first().map(|c| c.as_str()),
+        Some("rage"),
+        "place_on_top = true must place card at deck[0]"
+    );
+
+    // Place "swiftness" on BOTTOM of deck -> back of Vec
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveMeditation {
+            selection_index: 0,
+            place_on_top: Some(false),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(
+        state.players[0].deck.last().map(|c| c.as_str()),
+        Some("swiftness"),
+        "place_on_top = false must place card at back of deck"
+    );
+}
+
+#[test]
+fn issue_1210_finish_level_up_preserves_events() {
+    let mut state = setup_playing_game(vec!["march"]);
+    state.players[0].flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    let skill_id = SkillId::from("arythea_dark_paths");
+    state.offers.common_skills = vec![skill_id.clone()];
+    state.offers.advanced_actions = vec![CardId::from("blood_rage")];
+    state.players[0].pending.active = Some(ActivePending::LevelUpReward(
+        mk_types::pending::PendingLevelUpReward {
+            level: 2,
+            drawn_skills: arrayvec::ArrayVec::new(),
+            phase: mk_types::pending::LevelUpRewardPhase::SelectSkill,
+        },
+    ));
+
+    let pid = state.players[0].id.clone();
+    let res = crate::action_pipeline::choices::finish_level_up(
+        &mut state,
+        0,
+        vec![GameEvent::TurnEnded { player_id: pid }],
+    )
+    .unwrap();
+    assert!(
+        res.events
+            .iter()
+            .any(|e| matches!(e, GameEvent::TurnEnded { .. })),
+        "finish_level_up must preserve passed events instead of returning Vec::new()"
+    );
+}
+

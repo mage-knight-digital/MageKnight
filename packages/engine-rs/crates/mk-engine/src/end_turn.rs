@@ -103,10 +103,14 @@ pub fn end_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnResul
 
     // Step 1: Magical Glade wound + Mine/Deep Mine
     if step < 1 {
-        apply_magical_glade_wound(state, player_idx);
+        if apply_magical_glade_wound(state, player_idx) {
+            state.players[player_idx].end_turn_step = 1;
+            return Ok(EndTurnResult::AwaitingEndTurnChoice);
+        }
         apply_mine_crystal(state, player_idx);
         if apply_deep_mine_choice(state, player_idx) {
-            // Deep mine pending — blocks enumeration until resolved
+            state.players[player_idx].end_turn_step = 1;
+            return Ok(EndTurnResult::AwaitingEndTurnChoice);
         }
         state.players[player_idx].end_turn_step = 1;
     }
@@ -5068,5 +5072,66 @@ mod tests {
         );
 
         assert_eq!(count_unburned_monasteries(&state.map.hexes), 1);
+    }
+
+    #[test]
+    fn issue_1210_deep_mine_pauses_end_turn_before_scheduled_effects() {
+        let mut state = setup_playing_game(vec!["march"]);
+        place_on_site(&mut state, SiteType::DeepMine);
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        state.players[0].scheduled_card_effects.push(
+            mk_types::effect::ScheduledCardEffect {
+                source_card_id: CardId::from("march"),
+                effect: mk_types::effect::CardEndTurnEffect::OfferDeckPlacement {
+                    destination: mk_types::effect::CardDeckPosition::Top,
+                    requires_non_empty_deck: false,
+                },
+            },
+        );
+
+        let res = end_turn(&mut state, 0).unwrap();
+        assert!(
+            matches!(res, EndTurnResult::AwaitingEndTurnChoice),
+            "end_turn must pause on DeepMineChoice, got {:?}",
+            res
+        );
+        assert!(
+            matches!(
+                state.players[0].pending.active,
+                Some(ActivePending::DeepMineChoice { .. })
+            ),
+            "DeepMineChoice must not be overwritten by Step 2 scheduled_card_effects"
+        );
+    }
+
+    #[test]
+    fn issue_1210_glade_wound_pauses_end_turn_before_scheduled_effects() {
+        let mut state = setup_playing_game(vec!["wound", "march"]);
+        place_on_site(&mut state, SiteType::MagicalGlade);
+        state.players[0].discard.push(CardId::from("wound"));
+        play_card_sideways(&mut state, 0, 1, SidewaysAs::Move).unwrap();
+        state.players[0].scheduled_card_effects.push(
+            mk_types::effect::ScheduledCardEffect {
+                source_card_id: CardId::from("march"),
+                effect: mk_types::effect::CardEndTurnEffect::OfferDeckPlacement {
+                    destination: mk_types::effect::CardDeckPosition::Top,
+                    requires_non_empty_deck: false,
+                },
+            },
+        );
+
+        let res = end_turn(&mut state, 0).unwrap();
+        assert!(
+            matches!(res, EndTurnResult::AwaitingEndTurnChoice),
+            "end_turn must pause on GladeWoundChoice, got {:?}",
+            res
+        );
+        assert!(
+            matches!(
+                state.players[0].pending.active,
+                Some(ActivePending::GladeWoundChoice)
+            ),
+            "GladeWoundChoice must not be overwritten by Step 2 scheduled_card_effects"
+        );
     }
 }

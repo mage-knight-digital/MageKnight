@@ -413,6 +413,27 @@ pub struct PlayerState {
     pub pending: PendingQueue,
 }
 
+impl PlayerState {
+    /// Draw and return the top card of the player's deed deck (index 0).
+    pub fn draw_top(&mut self) -> Option<CardId> {
+        if self.deck.is_empty() {
+            None
+        } else {
+            Some(self.deck.remove(0))
+        }
+    }
+
+    /// Place a card on the top of the player's deed deck (index 0).
+    pub fn put_on_deck_top(&mut self, card: CardId) {
+        self.deck.insert(0, card);
+    }
+
+    /// Place a card on the bottom of the player's deed deck (back).
+    pub fn put_on_deck_bottom(&mut self, card: CardId) {
+        self.deck.push(card);
+    }
+}
+
 // =============================================================================
 // Combat Types
 // =============================================================================
@@ -456,6 +477,9 @@ pub struct CombatState {
     pub night_mana_rules: bool,
     pub assault_origin: Option<HexCoord>,
     pub combat_hex_coord: Option<HexCoord>,
+    /// Additional provoked rampaging hexes participating in this combat beyond `combat_hex_coord`.
+    #[serde(default)]
+    pub provoked_hex_coords: Vec<HexCoord>,
     pub all_damage_blocked_this_phase: bool,
     pub discard_enemies_on_failure: bool,
     pub combat_context: CombatContext,
@@ -509,6 +533,7 @@ impl Default for CombatState {
             night_mana_rules: false,
             assault_origin: None,
             combat_hex_coord: None,
+            provoked_hex_coords: Vec::new(),
             all_damage_blocked_this_phase: false,
             discard_enemies_on_failure: false,
             combat_context: CombatContext::Standard,

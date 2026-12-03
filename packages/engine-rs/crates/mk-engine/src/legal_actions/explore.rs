@@ -15,7 +15,8 @@ pub(super) fn enumerate_explores(
 ) {
     let player = &state.players[player_idx];
 
-    let explore_cost = crate::movement::get_effective_explore_cost(&state.active_modifiers);
+    let explore_cost =
+        crate::movement::get_effective_explore_cost(&state.active_modifiers, &player.id);
 
     // NoExploration modifier blocks all exploration.
     if is_rule_active(state, player_idx, RuleOverride::NoExploration) {

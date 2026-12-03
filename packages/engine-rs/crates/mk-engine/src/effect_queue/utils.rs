@@ -202,7 +202,7 @@ pub(super) fn discard_eligible_cards(
 }
 
 pub(super) fn draw_one_card(player: &mut PlayerState) -> bool {
-    if let Some(card_id) = player.deck.pop() {
+    if let Some(card_id) = player.draw_top() {
         player.hand.push(card_id);
         true
     } else {

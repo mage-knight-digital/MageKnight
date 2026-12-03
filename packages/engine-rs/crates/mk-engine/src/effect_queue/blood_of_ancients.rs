@@ -95,8 +95,13 @@ pub(super) fn apply_blood_of_ancients_basic(
                 }
             }
             state.players[player_idx].hand.push(aa_id);
+        } else if matching.len() > 1 {
+            let options: Vec<CardEffect> = matching.iter().map(|_| CardEffect::Noop).collect();
+            return ResolveResult::NeedsChoiceWith(
+                options,
+                ChoiceResolution::BloodBasicAaSelect { color: aa_color },
+            );
         }
-        // Preserve the legacy behavior: with multiple matches, mana is spent but no AA is gained.
         return ResolveResult::Applied;
     }
 

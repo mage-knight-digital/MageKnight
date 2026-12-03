@@ -562,7 +562,7 @@ fn rng_die_rolls_and_basic_meditation_clear_undo_stack() {
         &mut state,
         &mut undo,
         0,
-        &LegalAction::ResolveChoice { choice_index: 0 },
+        &LegalAction::ResolveChoice { choice_index: 1 },
         epoch,
     )
     .unwrap();
@@ -739,7 +739,7 @@ fn non_revealing_actions_remain_reversible() {
     assert!(state.players[0].hand.is_empty());
     assert_undo_allowed(&state, &undo, "Regenerate without bonus draw");
 
-    // 2. Source Opening choosing Skip (last option) does not reroll any die
+    // 2. Source Opening choosing Skip (index 0) does not reroll any die
     let mut state = base_playing_state(Hero::Goldyx);
     state.players[0]
         .skills
@@ -767,7 +767,7 @@ fn non_revealing_actions_remain_reversible() {
         &mut state,
         &mut undo,
         0,
-        &LegalAction::ResolveChoice { choice_index: 1 },
+        &LegalAction::ResolveChoice { choice_index: 0 },
         epoch,
     )
     .unwrap();

@@ -276,14 +276,10 @@ fn source_opening_creates_die_select() {
 fn source_opening_skip_reroll_sets_center() {
     let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, "goldyx_source_opening");
     activate_skill(&mut state, &mut undo, "goldyx_source_opening");
-    // Choose skip (last option)
-    let skip_idx = match &state.players[0].pending.active {
-        Some(mk_types::pending::ActivePending::Choice(c)) => c.options.len() - 1,
-        _ => panic!("Expected choice"),
-    };
+    // Choose skip (index 0)
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
-        &LegalAction::ResolveChoice { choice_index: skip_idx }, epoch).unwrap();
+        &LegalAction::ResolveChoice { choice_index: 0 }, epoch).unwrap();
     // Center should be set
     assert!(state.source_opening_center.is_some());
     let center = state.source_opening_center.as_ref().unwrap();
@@ -295,10 +291,10 @@ fn source_opening_reroll_die_sets_center() {
     let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, "goldyx_source_opening");
     let initial_rng_counter = state.rng.counter;
     activate_skill(&mut state, &mut undo, "goldyx_source_opening");
-    // Choose first die (index 0)
+    // Choose first die (index 1, since index 0 is Skip)
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
-        &LegalAction::ResolveChoice { choice_index: 0 }, epoch).unwrap();
+        &LegalAction::ResolveChoice { choice_index: 1 }, epoch).unwrap();
     // Center should be set
     assert!(state.source_opening_center.is_some());
     // RNG should have been consumed (reroll)
@@ -309,14 +305,10 @@ fn source_opening_reroll_die_sets_center() {
 fn source_opening_return_grants_extra_die() {
     let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, "goldyx_source_opening");
     activate_skill(&mut state, &mut undo, "goldyx_source_opening");
-    // Skip reroll
-    let skip_idx = match &state.players[0].pending.active {
-        Some(mk_types::pending::ActivePending::Choice(c)) => c.options.len() - 1,
-        _ => panic!("Expected choice"),
-    };
+    // Skip reroll (index 0)
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
-        &LegalAction::ResolveChoice { choice_index: skip_idx }, epoch).unwrap();
+        &LegalAction::ResolveChoice { choice_index: 0 }, epoch).unwrap();
 
     // Player 1 returns the skill
     switch_to_player_1(&mut state);
@@ -671,10 +663,7 @@ fn source_opening_no_crystal_when_no_extra_die_used() {
     // If returning player doesn't use the extra die, no crystal is granted
     let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, "goldyx_source_opening");
     activate_skill(&mut state, &mut undo, "goldyx_source_opening");
-    let skip_idx = match &state.players[0].pending.active {
-        Some(mk_types::pending::ActivePending::Choice(c)) => c.options.len() - 1,
-        _ => panic!("Expected choice"),
-    };
+    let skip_idx = 0;
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: skip_idx }, epoch).unwrap();
@@ -718,10 +707,7 @@ fn source_opening_no_crystal_when_gold_die_used() {
         },
     ];
     activate_skill(&mut state, &mut undo, "goldyx_source_opening");
-    let skip_idx = match &state.players[0].pending.active {
-        Some(mk_types::pending::ActivePending::Choice(c)) => c.options.len() - 1,
-        _ => panic!("Expected choice"),
-    };
+    let skip_idx = 0;
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: skip_idx }, epoch).unwrap();
@@ -758,10 +744,7 @@ fn source_opening_no_crystal_when_only_normal_die_used() {
     // and uses no additional die after return, no crystal is granted.
     let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, "goldyx_source_opening");
     activate_skill(&mut state, &mut undo, "goldyx_source_opening");
-    let skip_idx = match &state.players[0].pending.active {
-        Some(mk_types::pending::ActivePending::Choice(c)) => c.options.len() - 1,
-        _ => panic!("Expected choice"),
-    };
+    let skip_idx = 0;
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: skip_idx }, epoch).unwrap();
@@ -806,10 +789,7 @@ fn source_opening_crystal_capped_at_max() {
         },
     ];
     activate_skill(&mut state, &mut undo, "goldyx_source_opening");
-    let skip_idx = match &state.players[0].pending.active {
-        Some(mk_types::pending::ActivePending::Choice(c)) => c.options.len() - 1,
-        _ => panic!("Expected choice"),
-    };
+    let skip_idx = 0;
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: skip_idx }, epoch).unwrap();
@@ -839,10 +819,7 @@ fn source_opening_center_cleared_after_end_turn_no_extra_die() {
     // If returning player doesn't use extra die, center is cleared at end of turn
     let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, "goldyx_source_opening");
     activate_skill(&mut state, &mut undo, "goldyx_source_opening");
-    let skip_idx = match &state.players[0].pending.active {
-        Some(mk_types::pending::ActivePending::Choice(c)) => c.options.len() - 1,
-        _ => panic!("Expected choice"),
-    };
+    let skip_idx = 0;
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: skip_idx }, epoch).unwrap();
@@ -865,10 +842,7 @@ fn source_opening_center_cleared_after_end_turn_no_extra_die() {
 fn source_opening_return_tracks_returning_player() {
     let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, "goldyx_source_opening");
     activate_skill(&mut state, &mut undo, "goldyx_source_opening");
-    let skip_idx = match &state.players[0].pending.active {
-        Some(mk_types::pending::ActivePending::Choice(c)) => c.options.len() - 1,
-        _ => panic!("Expected choice"),
-    };
+    let skip_idx = 0;
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: skip_idx }, epoch).unwrap();
@@ -889,10 +863,7 @@ fn source_opening_return_tracks_returning_player() {
 fn source_opening_skill_flipped_on_owner() {
     let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, "goldyx_source_opening");
     activate_skill(&mut state, &mut undo, "goldyx_source_opening");
-    let skip_idx = match &state.players[0].pending.active {
-        Some(mk_types::pending::ActivePending::Choice(c)) => c.options.len() - 1,
-        _ => panic!("Expected choice"),
-    };
+    let skip_idx = 0;
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: skip_idx }, epoch).unwrap();
@@ -1044,5 +1015,32 @@ fn effect_has_block_negative_for_gain_mana() {
     assert!(!crate::card_play::effect_has_attack(&mana));
     assert!(!crate::card_play::effect_has_block(&mana));
     assert!(!crate::card_play::effect_has_influence(&mana));
+}
+
+#[test]
+fn issue_1210_source_opening_skip_is_index_0_matching_labels() {
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, "goldyx_source_opening");
+    activate_skill(&mut state, &mut undo, "goldyx_source_opening");
+
+    // Verify client_state labels index 0 as "Skip"
+    let client = crate::client_state::to_client_state(&state, &state.players[0].id);
+    let pending = client.players[0].pending.as_ref().expect("pending choice");
+    assert_eq!(pending.options[0], "Skip");
+
+    // Choosing index 0 must skip without consuming RNG
+    let rng_before = state.rng.counter;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(
+        state.rng.counter, rng_before,
+        "Choice index 0 (Skip) must not reroll a die"
+    );
 }
 
