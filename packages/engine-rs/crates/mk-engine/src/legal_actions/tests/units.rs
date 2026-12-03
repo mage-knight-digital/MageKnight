@@ -1883,9 +1883,9 @@ fn foresters_terrain_cost_forest_reduced() {
         },
         duration: ModifierDuration::Turn,
         scope: ModifierScope::SelfScope,
-        source: ModifierSource::Unit { unit_index: 0, player_id: mk_types::ids::PlayerId::from("p0") },
+        source: ModifierSource::Unit { unit_index: 0, player_id: mk_types::ids::PlayerId::from("player_0") },
         created_at_round: 0,
-        created_by_player_id: mk_types::ids::PlayerId::from("p0"),
+        created_by_player_id: mk_types::ids::PlayerId::from("player_0"),
     }];
 
     // We test via full movement evaluation — set up state with forest hex

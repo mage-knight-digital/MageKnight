@@ -201,8 +201,9 @@ impl GameSession {
 
         merge_enabled_expansions(&mut scenario_config.enabled_expansions, enabled_expansions);
         let heroes: Vec<Hero> = players.iter().map(|player| player.hero).collect();
-        let state = try_create_multiplayer_game(seed, &heroes, scenario_config, scenario_id)
+        let mut state = try_create_multiplayer_game(seed, &heroes, scenario_config, scenario_id)
             .map_err(|e| e.to_string())?;
+        place_initial_tiles(&mut state);
         let first_hero = heroes
             .first()
             .copied()
@@ -224,7 +225,30 @@ impl GameSession {
     }
 
     fn apply_action(&mut self, action: &LegalAction, epoch: u64) -> Result<(), ApplyError> {
-        let player_idx = self.view_player_idx();
+        let mut player_idx = self.view_player_idx();
+        if matches!(self.view, SessionView::Hotseat)
+            && matches!(action, LegalAction::ReturnInteractiveSkill { .. })
+        {
+            let active_actions = mk_engine::legal_actions::enumerate_legal_actions_with_undo(
+                &self.state,
+                player_idx,
+                &self.undo_stack,
+            );
+            if !active_actions.actions.contains(action) {
+                if let Some(other_idx) = (0..self.state.players.len()).find(|&idx| {
+                    idx != player_idx
+                        && mk_engine::legal_actions::enumerate_legal_actions_with_undo(
+                            &self.state,
+                            idx,
+                            &self.undo_stack,
+                        )
+                        .actions
+                        .contains(action)
+                }) {
+                    player_idx = other_idx;
+                }
+            }
+        }
         let result = apply_legal_action(
             &mut self.state,
             &mut self.undo_stack,
@@ -272,6 +296,25 @@ impl GameSession {
                 .clone()
                 .unwrap_or_else(|| self.first_player_id()),
             RoundPhase::PlayerTurns => {
+                // Any player with an active blocking pending choice (e.g., from returning an
+                // interactive skill out-of-turn) must resolve it before play continues.
+                if let Some(pending_player) =
+                    self.state.players.iter().find(|p| p.pending.has_active())
+                {
+                    return pending_player.id.clone();
+                }
+                // Invited players must respond to a pending cooperative assault proposal.
+                if let Some(ref proposal) = self.state.pending_cooperative_assault {
+                    if let Some(&responder_idx) = proposal
+                        .invited_player_idxs
+                        .iter()
+                        .find(|idx| !proposal.accepted_player_idxs.contains(idx))
+                    {
+                        if let Some(player) = self.state.players.get(responder_idx) {
+                            return player.id.clone();
+                        }
+                    }
+                }
                 let idx = self.state.current_player_index as usize;
                 self.state
                     .turn_order
@@ -1710,5 +1753,68 @@ mod tests {
         let p1_rejoined: RoomBootstrapResponse = read_json_body(mid_rejoin_resp).await;
         assert_eq!(p1_rejoined.player_id, TEST_PLAYER_1);
         assert_eq!(p1_rejoined.lobby.status, LobbyStatus::Started);
+    }
+
+    #[test]
+    fn issue_1210_hotseat_places_initial_tiles() {
+        let players = vec![
+            NewGamePlayer {
+                player_id: "player_0".to_string(),
+                hero: Hero::Arythea,
+            },
+            NewGamePlayer {
+                player_id: "player_1".to_string(),
+                hero: Hero::Tovak,
+            },
+        ];
+        let session = GameSession::new_hotseat(
+            42,
+            "full_conquest_2p",
+            &players,
+            &[],
+        )
+        .expect("hotseat session should initialize");
+        assert!(
+            session.state.map.hexes.len() > 7,
+            "new_hotseat must call place_initial_tiles (got {} hexes)",
+            session.state.map.hexes.len()
+        );
+    }
+
+    #[test]
+    fn issue_1210_hotseat_active_player_switches_for_coop_response() {
+        let players = vec![
+            NewGamePlayer {
+                player_id: "player_0".to_string(),
+                hero: Hero::Arythea,
+            },
+            NewGamePlayer {
+                player_id: "player_1".to_string(),
+                hero: Hero::Tovak,
+            },
+        ];
+        let mut session = GameSession::new_hotseat(
+            42,
+            "full_conquest_2p",
+            &players,
+            &[],
+        )
+        .unwrap();
+        session.state.round_phase = RoundPhase::PlayerTurns;
+        session.state.current_player_index = 0;
+        session.state.pending_cooperative_assault =
+            Some(mk_types::state::CooperativeAssaultProposal {
+                proposer_idx: 0,
+                hex_coord: mk_types::hex::HexCoord::new(1, 0),
+                invited_player_idxs: vec![1],
+                accepted_player_idxs: vec![],
+                distribution: vec![(0, 1), (1, 1)],
+            });
+
+        assert_eq!(
+            session.hotseat_active_player_id(),
+            PlayerId::from("player_1"),
+            "hotseat_active_player_id must switch to invited responder for pending_cooperative_assault"
+        );
     }
 }

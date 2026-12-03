@@ -108,19 +108,57 @@ fn empty_powered() -> Value {
 }
 #[test]
 fn blood_matches_main_baseline() {
-    let actual = json!({
-      "basic_none": play_trace(&[RAGE], &[], 0, false, &[]),
-      "basic_single": play_trace(&[RAGE], &[ManaColor::Red], 0, false, &[]),
-      "basic_single_multiple_aa": play_trace(&[RAGE, INTIMIDATE], &[ManaColor::Red], 0, false, &[]),
-      "basic_multi_mana_and_aa": play_trace(&[RAGE, INTIMIDATE, BOLT], &[ManaColor::Red, ManaColor::Blue], 0, false, &[0, 1]),
-      "basic_crystal": play_trace(&[RAGE, BOLT], &[ManaColor::Red], 1, false, &[1]),
-      "powered_hand_nested": play_trace(&[RITUAL, BOLT], &[ManaColor::Red], 0, true, &[0, 0, 0, 0, 0]),
-      "powered_discard_second": play_trace(&[RAGE, BOLT], &[ManaColor::Red], 0, true, &[1, 1]),
-      "powered_empty": empty_powered()
-    });
     let expected: Value =
         serde_json::from_str(include_str!("fixtures/blood_of_ancients_main.json")).unwrap();
-    assert_eq!(actual, expected);
+    for (key, actual) in [
+        ("basic_none", Value::Array(play_trace(&[RAGE], &[], 0, false, &[]))),
+        (
+            "basic_single",
+            Value::Array(play_trace(&[RAGE], &[ManaColor::Red], 0, false, &[])),
+        ),
+        (
+            "basic_multi_mana_and_aa",
+            Value::Array(play_trace(
+                &[RAGE, INTIMIDATE, BOLT],
+                &[ManaColor::Red, ManaColor::Blue],
+                0,
+                false,
+                &[0, 1],
+            )),
+        ),
+        (
+            "basic_crystal",
+            Value::Array(play_trace(&[RAGE, BOLT], &[ManaColor::Red], 1, false, &[1])),
+        ),
+        (
+            "powered_hand_nested",
+            Value::Array(play_trace(&[RITUAL, BOLT], &[ManaColor::Red], 0, true, &[0, 0, 0, 0, 0])),
+        ),
+        (
+            "powered_discard_second",
+            Value::Array(play_trace(&[RAGE, BOLT], &[ManaColor::Red], 0, true, &[1, 1])),
+        ),
+        ("powered_empty", empty_powered()),
+    ] {
+        assert_eq!(actual, expected[key], "scenario {key} diverged from baseline");
+    }
+
+    // Issue #1210 fixed `basic_single_multiple_aa`: with 1 mana option and multiple matching AAs,
+    // Blood of Ancients now presents BloodBasicAaSelect instead of spending mana and granting nothing.
+    let arr = play_trace(&[RAGE, INTIMIDATE], &[ManaColor::Red], 0, false, &[1]);
+    assert_eq!(arr.len(), 3, "initial + BloodBasicAaSelect pause + resolved");
+    assert_eq!(
+        arr[1]["state"]["players"][0]["pending"]["active"]["resolution"],
+        json!({"BloodBasicAaSelect": {"color": "red"}})
+    );
+    assert!(
+        arr[2]["state"]["players"][0]["hand"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c == INTIMIDATE),
+        "resolving choice 1 should add intimidate to hand"
+    );
 }
 
 #[test]

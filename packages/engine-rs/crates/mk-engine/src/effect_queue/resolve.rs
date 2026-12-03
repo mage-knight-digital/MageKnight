@@ -344,7 +344,8 @@ fn is_useful_in_current_combat_phase(
     }
 }
 
-/// Check if any undefeated enemy in combat has the Cumbersome ability.
+/// Check if any undefeated enemy in combat has the Cumbersome ability
+/// (either natively or via an active `GrantEnemyAbility` modifier).
 fn has_cumbersome_enemy_in_combat(state: &GameState) -> bool {
     let combat = match &state.combat {
         Some(c) => c,
@@ -354,9 +355,24 @@ fn has_cumbersome_enemy_in_combat(state: &GameState) -> bool {
         if enemy.is_defeated {
             return false;
         }
-        mk_data::enemies::get_enemy(enemy.enemy_id.as_str()).is_some_and(|def| {
+        let has_base = mk_data::enemies::get_enemy(enemy.enemy_id.as_str()).is_some_and(|def| {
             crate::combat_resolution::has_ability(def, EnemyAbilityType::Cumbersome)
-        })
+        });
+        let has_granted = state.active_modifiers.iter().any(|m| {
+            matches!(
+                &m.effect,
+                mk_types::modifier::ModifierEffect::GrantEnemyAbility {
+                    ability: EnemyAbilityType::Cumbersome,
+                }
+            ) && match &m.scope {
+                mk_types::modifier::ModifierScope::AllEnemies => true,
+                mk_types::modifier::ModifierScope::OneEnemy { enemy_id } => {
+                    enemy_id == enemy.instance_id.as_str()
+                }
+                _ => false,
+            }
+        });
+        has_base || has_granted
     })
 }
 

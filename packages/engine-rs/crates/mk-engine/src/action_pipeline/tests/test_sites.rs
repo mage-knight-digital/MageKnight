@@ -6590,3 +6590,83 @@ fn single_wound_heal_effect_only_removes_one_wound_from_poisoned_unit() {
     assert!(!state.players[0].units[0].poisoned);
     assert_eq!(state.players[0].units[0].wound_count(), 0);
 }
+
+// --- Issue #1210 regression tests ---
+
+#[test]
+fn issue_1210_burn_monastery_reachable_without_manual_flags() {
+    let mut state = setup_playing_game(vec!["march"]);
+    place_player_on_site(&mut state, SiteType::Monastery);
+    state.enemy_tokens.violet_draw = vec![EnemyTokenId::from("monks_1")];
+
+    // Normal gameplay: player has NOT called BeginInteraction and has NO manual flags set.
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+    assert!(
+        actions.actions.contains(&LegalAction::BurnMonastery),
+        "BurnMonastery must be reachable at an unburned Monastery without manually setting IS_INTERACTING"
+    );
+
+    let epoch = state.action_epoch;
+    let mut undo = UndoStack::new();
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BurnMonastery, epoch).unwrap();
+    assert!(state.combat.is_some());
+}
+
+#[test]
+fn issue_1210_blue_city_buy_spell_respects_negative_reputation() {
+    let mut state = setup_playing_game(vec!["march"]);
+    let coord = place_player_on_site(&mut state, SiteType::City);
+    let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
+    let site = hex.site.as_mut().unwrap();
+    site.is_conquered = true;
+    site.city_color = Some(BasicManaColor::Blue);
+
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.players[0].reputation = -6; // -5 influence penalty
+    state.players[0].influence_points = 7; // effective = 2 (< 7 spell cost)
+    state.players[0].crystals.red = 1;
+    state.offers.spells = vec![CardId::from("fireball")];
+
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+    let buy_spells: Vec<_> = actions
+        .actions
+        .iter()
+        .filter(|a| matches!(a, LegalAction::BuySpell { .. }))
+        .collect();
+    assert!(
+        buy_spells.is_empty(),
+        "Blue City BuySpell must not be enumerated when negative reputation reduces effective influence below 7"
+    );
+}
+
+#[test]
+fn issue_1210_green_city_buy_aa_respects_reputation_and_shields() {
+    let mut state = setup_playing_game(vec!["march"]);
+    let coord = place_player_on_site(&mut state, SiteType::City);
+    let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
+    let site = hex.site.as_mut().unwrap();
+    site.is_conquered = true;
+    site.city_color = Some(BasicManaColor::Green);
+
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.players[0].reputation = 4; // +2 influence bonus
+    state.players[0].influence_points = 4; // effective = 6 (== CITY_AA_PURCHASE_COST)
+    state.offers.advanced_actions = vec![CardId::from("blood_rage")];
+
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+    let buy_aa = actions
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::BuyCityAdvancedAction { .. }))
+        .cloned();
+    assert!(
+        buy_aa.is_some(),
+        "Green City BuyCityAdvancedAction should be enumerated with positive reputation bonus"
+    );
+
+    let epoch = state.action_epoch;
+    let mut undo = UndoStack::new();
+    apply_legal_action(&mut state, &mut undo, 0, &buy_aa.unwrap(), epoch)
+        .expect("Applying enumerated BuyCityAdvancedAction must succeed with reputation bonus");
+    assert_eq!(state.players[0].influence_points, 0);
+}

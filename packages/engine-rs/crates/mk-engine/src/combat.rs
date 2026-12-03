@@ -100,6 +100,7 @@ pub fn execute_enter_combat(
         night_mana_rules: options.night_mana_rules,
         assault_origin: None,
         combat_hex_coord,
+        provoked_hex_coords: Vec::new(),
         all_damage_blocked_this_phase: false,
         discard_enemies_on_failure: false,
         combat_context: CombatContext::Standard,

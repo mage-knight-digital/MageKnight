@@ -125,6 +125,23 @@ pub(super) fn enumerate_site_actions(
         }
     }
 
+    // BurnMonastery — combat action at non-burned Monastery (not an inhabited-site
+    // interaction, so it does not require BeginInteraction and is not blocked by X-space).
+    if site.site_type == SiteType::Monastery
+        && !site.is_burned
+        && !player
+            .flags
+            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
+        && !player
+            .flags
+            .contains(PlayerFlags::HAS_COMBATTED_THIS_TURN)
+    {
+        // Must have violet tokens to draw
+        if pile_has_tokens(state, mk_types::enums::EnemyColor::Violet, 1) {
+            actions.push(LegalAction::BurnMonastery);
+        }
+    }
+
     // === Inhabited site interactions below — blocked by X-space (rep -7) ===
     if player.reputation == -7 {
         return;
@@ -246,22 +263,6 @@ pub(super) fn enumerate_site_actions(
         }
     }
 
-    // BurnMonastery — at non-burned Monastery
-    if site.site_type == SiteType::Monastery
-        && !site.is_burned
-        && !player
-            .flags
-            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
-        && !player
-            .flags
-            .contains(PlayerFlags::HAS_COMBATTED_THIS_TURN)
-    {
-        // Must have violet tokens to draw
-        if pile_has_tokens(state, mk_types::enums::EnemyColor::Violet, 1) {
-            actions.push(LegalAction::BurnMonastery);
-        }
-    }
-
     // City commerce — per-color interactions at conquered cities
     if site.site_type == SiteType::City
         && site.is_conquered
@@ -269,17 +270,6 @@ pub(super) fn enumerate_site_actions(
             .flags
             .contains(PlayerFlags::HAS_COMBATTED_THIS_TURN)
     {
-        // Shield token influence bonus: +1 per shield on this city, once per turn
-        let shield_bonus = if !player
-            .flags
-            .contains(PlayerFlags::REPUTATION_BONUS_APPLIED_THIS_TURN)
-        {
-            city_shield_influence(hex_state, &player.id)
-        } else {
-            0
-        };
-        let effective_influence = player.influence_points + shield_bonus;
-
         match site.city_color {
             // Same as MageTower: BuySpell for each spell in offer, requires 7 influence + matching mana
             Some(BasicManaColor::Blue) if effective_influence >= SPELL_PURCHASE_COST => {
@@ -533,11 +523,6 @@ fn collect_altar_mana_sources(
     }
 
     sources
-}
-
-/// Count shield tokens placed by this player on the given hex's city.
-fn city_shield_influence(hex: &mk_types::state::HexState, player_id: &mk_types::ids::PlayerId) -> u32 {
-    hex.shield_tokens.iter().filter(|id| *id == player_id).count() as u32
 }
 
 /// Check if a player has mana of a given basic color (token, gold token, or crystal).

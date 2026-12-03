@@ -35,6 +35,13 @@ pub(super) fn apply_resolve_choice(
         let color = colors[choice_index];
         state.players[player_idx].pending.active = None;
         mana::gain_crystal(&mut state.players[player_idx], color);
+        if state.players[player_idx].end_turn_step > 0 {
+            undo_stack.set_checkpoint();
+            return turn_flow::end_turn_result_to_apply(
+                end_turn::end_turn(state, player_idx),
+                state,
+            );
+        }
         return Ok(ApplyResult {
             needs_reenumeration: true,
             game_ended: false,
@@ -287,9 +294,9 @@ pub(super) fn apply_resolve_meditation(
 
             // Place on deck
             if on_top {
-                player.deck.push(card_id);
+                player.put_on_deck_top(card_id);
             } else {
-                player.deck.insert(0, card_id);
+                player.put_on_deck_bottom(card_id);
             }
 
             // If more cards to place, keep pending
@@ -523,7 +530,7 @@ pub(super) fn apply_choose_level_up_advanced_action(
 }
 
 /// Shared finish: check for more level-up rewards or advance turn.
-fn finish_level_up(
+pub(super) fn finish_level_up(
     state: &mut GameState,
     player_idx: usize,
     events: Vec<mk_types::events::GameEvent>,
@@ -549,7 +556,7 @@ fn finish_level_up(
     Ok(ApplyResult {
         needs_reenumeration: true,
         game_ended,
-        events: Vec::new(),
+        events,
     })
 }
 

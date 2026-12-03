@@ -1091,8 +1091,8 @@ pub(super) fn apply_buy_artifact(
     state: &mut GameState,
     player_idx: usize,
 ) -> Result<ApplyResult, ApplyError> {
-    // Apply shield influence bonus if needed
-    apply_shield_influence_if_needed(state, player_idx, CITY_ARTIFACT_PURCHASE_COST)?;
+    // Apply blanket reputation + shield bonus (once per turn)
+    apply_interaction_bonus_if_needed(state, player_idx);
 
     let player = &mut state.players[player_idx];
 
@@ -1137,8 +1137,8 @@ pub(super) fn apply_buy_city_advanced_action(
     player_idx: usize,
     card_id: &CardId,
 ) -> Result<ApplyResult, ApplyError> {
-    // Apply shield influence bonus if needed
-    apply_shield_influence_if_needed(state, player_idx, CITY_AA_PURCHASE_COST)?;
+    // Apply blanket reputation + shield bonus (once per turn)
+    apply_interaction_bonus_if_needed(state, player_idx);
 
     let player = &mut state.players[player_idx];
 
@@ -1175,8 +1175,8 @@ pub(super) fn apply_buy_city_aa_from_deck(
     state: &mut GameState,
     player_idx: usize,
 ) -> Result<ApplyResult, ApplyError> {
-    // Apply shield influence bonus if needed
-    apply_shield_influence_if_needed(state, player_idx, CITY_AA_PURCHASE_COST)?;
+    // Apply blanket reputation + shield bonus (once per turn)
+    apply_interaction_bonus_if_needed(state, player_idx);
 
     let player = &mut state.players[player_idx];
 
@@ -1212,8 +1212,8 @@ pub(super) fn apply_add_elite_to_offer(
     state: &mut GameState,
     player_idx: usize,
 ) -> Result<ApplyResult, ApplyError> {
-    // Apply shield influence bonus if needed
-    apply_shield_influence_if_needed(state, player_idx, CITY_ELITE_UNIT_COST)?;
+    // Apply blanket reputation + shield bonus (once per turn)
+    apply_interaction_bonus_if_needed(state, player_idx);
 
     let player = &mut state.players[player_idx];
 
@@ -1236,67 +1236,6 @@ pub(super) fn apply_add_elite_to_offer(
         game_ended: false,
         events: vec![],
     })
-}
-
-
-// =============================================================================
-// Shield influence + mana consumption helpers
-// =============================================================================
-
-/// Apply shield token influence bonus if the player is at a conquered city
-/// and hasn't claimed it this turn. Only grants enough to cover the shortfall.
-fn apply_shield_influence_if_needed(
-    state: &mut GameState,
-    player_idx: usize,
-    cost: u32,
-) -> Result<(), ApplyError> {
-    let player = &mut state.players[player_idx];
-    if player
-        .flags
-        .contains(PlayerFlags::REPUTATION_BONUS_APPLIED_THIS_TURN)
-    {
-        return Ok(());
-    }
-    if player.influence_points >= cost {
-        return Ok(());
-    }
-
-    // Find current hex and city shield bonus
-    let pos = match player.position {
-        Some(p) => p,
-        None => return Ok(()),
-    };
-    let hex = match state.map.hexes.get(&pos.key()) {
-        Some(h) => h,
-        None => return Ok(()),
-    };
-    let is_conquered_city = hex
-        .site
-        .as_ref()
-        .is_some_and(|s| s.site_type == SiteType::City && s.is_conquered);
-    if !is_conquered_city {
-        return Ok(());
-    }
-
-    let player_id = state.players[player_idx].id.clone();
-    let shield_count = hex
-        .shield_tokens
-        .iter()
-        .filter(|id| **id == player_id)
-        .count() as u32;
-    if shield_count == 0 {
-        return Ok(());
-    }
-
-    // Grant just enough to cover shortfall (up to shield_count)
-    let shortfall = cost - state.players[player_idx].influence_points;
-    let bonus = shortfall.min(shield_count);
-    state.players[player_idx].influence_points += bonus;
-    state.players[player_idx]
-        .flags
-        .insert(PlayerFlags::REPUTATION_BONUS_APPLIED_THIS_TURN);
-
-    Ok(())
 }
 
 pub(super) fn apply_select_reward(
@@ -1790,6 +1729,7 @@ pub(super) fn apply_resolve_glade_wound(
     state: &mut GameState,
     player_idx: usize,
     choice: &GladeWoundChoice,
+    undo_stack: &mut crate::undo::UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let player = &mut state.players[player_idx];
 
@@ -1811,6 +1751,14 @@ pub(super) fn apply_resolve_glade_wound(
 
     // Clear pending
     player.pending.active = None;
+
+    if state.players[player_idx].end_turn_step > 0 {
+        undo_stack.set_checkpoint();
+        return super::turn_flow::end_turn_result_to_apply(
+            crate::end_turn::end_turn(state, player_idx),
+            state,
+        );
+    }
 
     Ok(ApplyResult {
         needs_reenumeration: true,
