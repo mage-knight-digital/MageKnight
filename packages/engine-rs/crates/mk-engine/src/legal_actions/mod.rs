@@ -103,6 +103,44 @@ pub fn enumerate_legal_actions_with_undo(
         };
     }
 
+    // Immediate out-of-turn pending ownership during PlayerTurns:
+    // Start-of-turn tactic pendings (ManaSteal, Preparation, Rethink) wait until
+    // that player's own turn. Any other active pending on a player (such as an
+    // out-of-turn interactive skill return choice) must be resolved by its owner
+    // before other players continue.
+    if state.round_phase == RoundPhase::PlayerTurns {
+        if let Some(ref active) = state.players[player_idx].pending.active {
+            if !is_turn_start_tactic_pending(active) {
+                let empty_undo = UndoStack::new();
+                let effective_undo = if is_active_player(state, player_idx) {
+                    undo
+                } else {
+                    &empty_undo
+                };
+                enumerate_pending(active, state, player_idx, effective_undo, &mut actions);
+                return LegalActionSet {
+                    epoch,
+                    player_idx,
+                    actions,
+                };
+            }
+        }
+        if state.players.iter().enumerate().any(|(idx, other)| {
+            idx != player_idx
+                && other
+                    .pending
+                    .active
+                    .as_ref()
+                    .is_some_and(|a| !is_turn_start_tactic_pending(a))
+        }) {
+            return LegalActionSet {
+                epoch,
+                player_idx,
+                actions,
+            };
+        }
+    }
+
     // Out-of-turn interactive skill returns: non-active players can return skills.
     if !is_active_player(state, player_idx) {
         if state.round_phase == RoundPhase::PlayerTurns {
@@ -204,8 +242,8 @@ pub fn enumerate_legal_actions_with_undo(
         } else if state.end_of_round_announced_by.is_none() {
             // Multiplayer: must announce end of round
             actions.push(LegalAction::AnnounceEndOfRound);
-        } else if state.end_of_round_announced_by.as_ref().is_some_and(|id| *id != player.id) {
-            // Multiplayer: end already announced by someone else, must forfeit
+        } else {
+            // Multiplayer: end already announced (by self or another player), must forfeit
             actions.push(LegalAction::ForfeitTurn);
         }
         if undo.can_undo() {
@@ -274,7 +312,20 @@ fn can_activate_tactic_in_combat(state: &GameState, player_idx: usize) -> bool {
         && state.end_of_round_announced_by.is_none()
 }
 
-fn is_active_player(state: &GameState, player_idx: usize) -> bool {
+fn is_turn_start_tactic_pending(active: &mk_types::pending::ActivePending) -> bool {
+    matches!(
+        active,
+        mk_types::pending::ActivePending::TacticDecision(_)
+            | mk_types::pending::ActivePending::SubsetSelection(
+                mk_types::pending::SubsetSelectionState {
+                    kind: mk_types::pending::SubsetSelectionKind::Rethink,
+                    ..
+                }
+            )
+    )
+}
+
+pub(crate) fn is_active_player(state: &GameState, player_idx: usize) -> bool {
     match state.round_phase {
         RoundPhase::TacticsSelection => state
             .current_tactic_selector

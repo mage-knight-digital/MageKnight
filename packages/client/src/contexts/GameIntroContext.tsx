@@ -91,10 +91,17 @@ const UI_SETTLE_TOTAL_MS =
   UI_REVEAL_TIMING.deckDiscard.duration +
   UI_REVEAL_TIMING.holdDuration;
 
-export function GameIntroProvider({ children }: { children: ReactNode }) {
+export function GameIntroProvider({
+  children,
+  initialComplete = false,
+}: {
+  children: ReactNode;
+  initialComplete?: boolean;
+}) {
   const isReplay = useContext(ReplayContext) !== null;
-  const [phase, setPhase] = useState<IntroPhase>(isReplay ? "complete" : "idle");
-  const hasStarted = useRef(isReplay);
+  const startComplete = isReplay || initialComplete;
+  const [phase, setPhase] = useState<IntroPhase>(startComplete ? "complete" : "idle");
+  const hasStarted = useRef(startComplete);
   const { on: onAnimationEvent, emit: emitAnimationEvent } =
     useAnimationDispatcher();
 

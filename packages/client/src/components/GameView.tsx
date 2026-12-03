@@ -22,6 +22,9 @@ import { SparingPowerDecision } from "./Overlays/SparingPowerDecision";
 import { LongNightDecision } from "./Overlays/LongNightDecision";
 import { ManaSearchReroll } from "./Overlays/ManaSearchReroll";
 import { GladeWoundDecision } from "./Overlays/GladeWoundDecision";
+import { BannerProtectionDecision } from "./Overlays/BannerProtectionDecision";
+import { TrainingDecision } from "./Overlays/TrainingDecision";
+import { BookOfWisdomDecision } from "./Overlays/BookOfWisdomDecision";
 import { CrystalJoyReclaimDecision } from "./Overlays/CrystalJoyReclaimDecision";
 import { MeditationDecision } from "./Overlays/MeditationDecision";
 import { RestCompletionOverlay } from "./Overlays/RestCompletionOverlay";
@@ -122,6 +125,9 @@ export function GameView() {
       <SparingPowerDecision />
       <LongNightDecision />
       <ManaSearchReroll />
+      <BannerProtectionDecision />
+      <TrainingDecision />
+      <BookOfWisdomDecision />
       <GladeWoundDecision />
       <CrystalJoyReclaimDecision />
       <MeditationDecision />

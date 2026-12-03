@@ -16,14 +16,15 @@
     "@mage-knight/shared": "workspace:*",
     "@pixi/layout": "^3.2.0",
     "pixi.js": "^8.15.0",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@types/bun": "latest",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^6.0.1",
+    "happy-dom": "^21.0.4",
     "typescript": "~6.0.3",
     "vite": "^8.0.10"
   }

@@ -13,6 +13,11 @@
 export const TACTIC_DECISION_DATA_LONG_NIGHT_ACTIVATE = "long_night_activate" as const;
 export const TACTIC_DECISION_DATA_LONG_NIGHT_SKIP = "long_night_skip" as const;
 
+export const PENDING_KIND_BANNER_PROTECTION = "banner_protection" as const;
+export const PENDING_KIND_TRAINING = "training" as const;
+export const PENDING_KIND_BOOK_OF_WISDOM = "book_of_wisdom" as const;
+export const PENDING_KIND_MANA_SEARCH = "mana_search" as const;
+
 export type TacticDecisionData =
   | { type: "mana_steal"; die_index: number }
   | { type: "preparation"; deck_card_index: number }
@@ -86,7 +91,7 @@ export type LegalAction =
   // Rest
   | { CompleteRest: { discard_hand_index: number | null } }
   // Mana & source operations
-  | { InitiateManaSearch: Record<string, never> }
+  | "InitiateManaSearch"
   | { ResolveSourceOpeningReroll: { reroll: boolean } }
   | { ResolveCrystalRollColor: { color: string } }
   | { ResolveCardEndTurnEffect: { decision: CardEndTurnDecisionWire } }
@@ -246,4 +251,8 @@ export interface RustClientPlayerFields {
   readonly handCount?: number;
   readonly isInteracting?: boolean;
   readonly reputationBonusAppliedThisTurn?: boolean;
+}
+
+export interface RustClientGameStateFields {
+  readonly viewerPlayerId?: string;
 }

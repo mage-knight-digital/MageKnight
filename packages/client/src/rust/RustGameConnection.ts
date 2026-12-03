@@ -158,18 +158,20 @@ export class RustGameConnection {
     this.pendingHeroSelection = heroId;
   }
 
-  sendAction(action: LegalAction, epoch: number): void {
-    this.sendRaw({ type: CLIENT_MSG_ACTION, action, epoch });
+  sendAction(action: LegalAction, epoch: number): boolean {
+    return this.sendRaw({ type: CLIENT_MSG_ACTION, action, epoch });
   }
 
   sendUndo(): void {
     this.sendRaw({ type: CLIENT_MSG_UNDO });
   }
 
-  private sendRaw(msg: unknown): void {
+  private sendRaw(msg: unknown): boolean {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(msg));
+      return true;
     }
+    return false;
   }
 
   private startHeartbeat(): void {

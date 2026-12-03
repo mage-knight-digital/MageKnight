@@ -835,6 +835,47 @@ impl RoomRegistry {
         broadcast_state_updates(&entry.room, &mut entry.connections, &events);
         Ok(())
     }
+
+    #[cfg(test)]
+    pub(crate) fn mutate_room_game_and_broadcast(
+        &mut self,
+        game_id: &str,
+        mutate: impl FnOnce(&mut GameState, &mut UndoStack),
+    ) {
+        let key = normalize_game_id(game_id);
+        let entry = self
+            .rooms
+            .get_mut(&key)
+            .expect("test room must exist in registry");
+        {
+            let game = entry
+                .room
+                .started_game
+                .as_mut()
+                .expect("test room game must be started");
+            mutate(&mut game.state, &mut game.undo_stack);
+        }
+        broadcast_state_updates(&entry.room, &mut entry.connections, &[]);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn inspect_room_game<T>(
+        &self,
+        game_id: &str,
+        inspect: impl FnOnce(&GameState) -> T,
+    ) -> T {
+        let key = normalize_game_id(game_id);
+        let entry = self
+            .rooms
+            .get(&key)
+            .expect("test room must exist in registry");
+        let game = entry
+            .room
+            .started_game
+            .as_ref()
+            .expect("test room game must be started");
+        inspect(&game.state)
+    }
 }
 
 fn verify_active_connection(

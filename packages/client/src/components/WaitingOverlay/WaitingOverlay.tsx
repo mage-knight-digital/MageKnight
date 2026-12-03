@@ -1,5 +1,6 @@
 import { useGame } from "../../hooks/useGame";
 import { useIsMyTurn } from "../../hooks/useIsMyTurn";
+import { useMyPlayer } from "../../hooks/useMyPlayer";
 import "./WaitingOverlay.css";
 
 /**
@@ -9,11 +10,13 @@ import "./WaitingOverlay.css";
  * Uses pointer-events: none to allow viewing the game state without interaction.
  */
 export function WaitingOverlay() {
-  const { state } = useGame();
+  const { state, legalActions } = useGame();
   const isMyTurn = useIsMyTurn();
+  const myPlayer = useMyPlayer();
 
-  // Don't show overlay if it's my turn or no state loaded
-  if (isMyTurn || !state) return null;
+  // Don't show overlay if it's my turn, if I own an active pending choice, or if no state is loaded
+  const hasOwnPending = myPlayer?.pending != null && legalActions.length > 0;
+  if (isMyTurn || hasOwnPending || !state) return null;
 
   // Find current player's hero name
   const currentPlayer = state.players.find(

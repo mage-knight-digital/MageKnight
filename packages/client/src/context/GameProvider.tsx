@@ -7,6 +7,7 @@ import {
 } from "react";
 import {
   GAME_LAUNCH_MODE_HOTSEAT,
+  ROUND_PHASE_PLAYER_TURNS,
   type ClientGameState,
   type GameConfig,
   type GameEvent,
@@ -26,6 +27,7 @@ import {
   type LegalAction,
   type LobbyState,
   type OnlineSessionParams,
+  type RustClientGameStateFields,
 } from "../rust";
 import { buildOnlineWsUrl } from "../runtime/rustServerUrl";
 import { HotseatPassScreen } from "../components/HotseatPassScreen";
@@ -53,6 +55,82 @@ interface GameUpdatePayload {
 
 let nextLogId = 1;
 const DEFAULT_PLAYER_ID = "player_0" as const;
+
+function hasUnredactedPending(player: ClientGameState["players"][number]): boolean {
+  const pending = player.pending;
+  if (!pending) return false;
+  return (
+    pending.options.length > 0 ||
+    (pending.cardIds?.length ?? 0) > 0 ||
+    (pending.selected?.length ?? 0) > 0 ||
+    pending.levelUpData != null
+  );
+}
+
+/**
+ * Determine which player owns the hotseat view for a server snapshot.
+ * Prefers the authoritative `viewerPlayerId` sent by `mk-server` (which covers
+ * turns, tactic selection, out-of-turn pending choices, and empty-hand
+ * cooperative assault responders). Falls back to unredacted state inspection
+ * and `currentPlayerId` when `viewerPlayerId` is absent.
+ */
+export function resolveHotseatViewerPlayerId(
+  state: ClientGameState & RustClientGameStateFields
+): string {
+  if (state.viewerPlayerId && state.viewerPlayerId.length > 0) {
+    return state.viewerPlayerId;
+  }
+
+  if (state.roundPhase === ROUND_PHASE_PLAYER_TURNS) {
+    const revealedOtherPlayer = state.players.find(
+      (player) =>
+        player.id !== state.currentPlayerId &&
+        (hasUnredactedPending(player) ||
+          (Array.isArray(player.hand) && player.hand.length > 0))
+    );
+    if (revealedOtherPlayer) {
+      return revealedOtherPlayer.id;
+    }
+  }
+
+  return state.currentPlayerId || state.players[0]?.id || DEFAULT_PLAYER_ID;
+}
+
+export interface ActionDispatchCheck {
+  readonly actionEpoch?: number;
+  readonly currentEpoch: number;
+  readonly inFlightEpoch: number | null;
+  readonly hasPendingHotseatHandoff: boolean;
+}
+
+export interface ActionDispatchDecision {
+  readonly allowed: boolean;
+  readonly targetEpoch: number;
+}
+
+/**
+ * Validate whether a UI action dispatch belongs to the live authoritative
+ * snapshot and is not stale, duplicate-in-flight, or blocked by a hotseat
+ * privacy pass screen.
+ */
+export function evaluateActionDispatch({
+  actionEpoch,
+  currentEpoch,
+  inFlightEpoch,
+  hasPendingHotseatHandoff,
+}: ActionDispatchCheck): ActionDispatchDecision {
+  const targetEpoch = actionEpoch ?? currentEpoch;
+  if (hasPendingHotseatHandoff) {
+    return { allowed: false, targetEpoch };
+  }
+  if (targetEpoch !== currentEpoch) {
+    return { allowed: false, targetEpoch };
+  }
+  if (inFlightEpoch !== null && inFlightEpoch === targetEpoch) {
+    return { allowed: false, targetEpoch };
+  }
+  return { allowed: true, targetEpoch };
+}
 
 export function GameProvider(props: GameProviderProps) {
   const {
@@ -93,6 +171,8 @@ export function GameProvider(props: GameProviderProps) {
   const rustConnectionRef = useRef<RustGameConnection | null>(null);
   const isActionLogEnabledRef = useRef(isActionLogEnabled);
   const epochRef = useRef(0);
+  const inFlightEpochRef = useRef<number | null>(null);
+  const pendingHotseatUpdateRef = useRef<GameUpdatePayload | null>(null);
   const stateRef = useRef<ClientGameState | null>(null);
   const visiblePlayerIdRef = useRef(visiblePlayerId);
   const lastErrorCodeRef = useRef<string | undefined>(undefined);
@@ -121,14 +201,16 @@ export function GameProvider(props: GameProviderProps) {
   const applyGameUpdate = useCallback(
     (update: GameUpdatePayload) => {
       stateRef.current = update.state;
+      inFlightEpochRef.current = null;
       setState(update.state);
       setLegalActions([...update.legalActions]);
       setEpoch(update.epoch);
       epochRef.current = update.epoch;
 
       if (!isOnline) {
-        const nextPlayerId =
-          update.state.currentPlayerId || update.state.players[0]?.id || DEFAULT_PLAYER_ID;
+        const nextPlayerId = isHotseat
+          ? resolveHotseatViewerPlayerId(update.state)
+          : update.state.currentPlayerId || update.state.players[0]?.id || DEFAULT_PLAYER_ID;
         visiblePlayerIdRef.current = nextPlayerId;
         setVisiblePlayerId(nextPlayerId);
       }
@@ -142,13 +224,15 @@ export function GameProvider(props: GameProviderProps) {
           __MAGE_KNIGHT_STATE__ = update.state;
       }
     },
-    [isOnline]
+    [isHotseat, isOnline]
   );
 
   const handleHotseatContinue = useCallback(() => {
-    if (!pendingHotseatUpdate) return;
-    applyGameUpdate(pendingHotseatUpdate);
+    const nextUpdate = pendingHotseatUpdateRef.current ?? pendingHotseatUpdate;
+    if (!nextUpdate) return;
+    pendingHotseatUpdateRef.current = null;
     setPendingHotseatUpdate(null);
+    applyGameUpdate(nextUpdate);
   }, [applyGameUpdate, pendingHotseatUpdate]);
 
   // Connect via WebSocket to mk-server (local or online room session)
@@ -174,18 +258,23 @@ export function GameProvider(props: GameProviderProps) {
           epoch: newEpoch,
           events: rawEvents as GameEvent[],
         };
-        const incomingPlayerId =
-          gameState.currentPlayerId || gameState.players[0]?.id || DEFAULT_PLAYER_ID;
+        const incomingPlayerId = isHotseat
+          ? resolveHotseatViewerPlayerId(gameState)
+          : gameState.currentPlayerId || gameState.players[0]?.id || DEFAULT_PLAYER_ID;
 
         if (
           isHotseat &&
           stateRef.current != null &&
           incomingPlayerId !== visiblePlayerIdRef.current
         ) {
+          inFlightEpochRef.current = null;
+          pendingHotseatUpdateRef.current = update;
           setPendingHotseatUpdate(update);
           return;
         }
 
+        pendingHotseatUpdateRef.current = null;
+        setPendingHotseatUpdate(null);
         applyGameUpdate(update);
 
         if (import.meta.env.DEV) {
@@ -221,6 +310,7 @@ export function GameProvider(props: GameProviderProps) {
       },
       onError: (message, errorCode) => {
         console.error("[mk-server]", message, errorCode ?? "");
+        inFlightEpochRef.current = null;
         lastErrorCodeRef.current = errorCode;
         if (onlineSession) {
           setOnlineError(formatOnlineError(errorCode, message));
@@ -228,6 +318,9 @@ export function GameProvider(props: GameProviderProps) {
       },
       onStatusChange: (status) => {
         setRustConnectionStatus(status);
+        if (status !== "connected") {
+          inFlightEpochRef.current = null;
+        }
         if (status === "connected") {
           setTerminalError(null);
         }
@@ -278,7 +371,17 @@ export function GameProvider(props: GameProviderProps) {
     rustConnectionRef.current?.sendSelectHero(heroId);
   }, []);
 
-  const sendAction = useCallback((action: GameAction) => {
+  const sendAction = useCallback((action: GameAction, actionEpoch?: number) => {
+    const decision = evaluateActionDispatch({
+      actionEpoch,
+      currentEpoch: epochRef.current,
+      inFlightEpoch: inFlightEpochRef.current,
+      hasPendingHotseatHandoff: pendingHotseatUpdateRef.current != null,
+    });
+    if (!decision.allowed) {
+      return;
+    }
+
     if (isActionLogEnabledRef.current) {
       setActionLog((prev) => [
         ...prev,
@@ -292,7 +395,10 @@ export function GameProvider(props: GameProviderProps) {
     }
 
     if (rustConnectionRef.current) {
-      rustConnectionRef.current.sendAction(action, epochRef.current);
+      inFlightEpochRef.current = decision.targetEpoch;
+      if (!rustConnectionRef.current.sendAction(action, decision.targetEpoch)) {
+        inFlightEpochRef.current = null;
+      }
     }
   }, []);
 
@@ -323,9 +429,14 @@ export function GameProvider(props: GameProviderProps) {
     epoch,
   };
 
-  const pendingPlayer = pendingHotseatUpdate?.state.players.find(
-    (candidate) => candidate.id === pendingHotseatUpdate.state.currentPlayerId
-  );
+  const pendingHotseatPlayerId = pendingHotseatUpdate
+    ? resolveHotseatViewerPlayerId(pendingHotseatUpdate.state)
+    : null;
+  const pendingPlayer = pendingHotseatPlayerId
+    ? pendingHotseatUpdate?.state.players.find(
+        (candidate) => candidate.id === pendingHotseatPlayerId
+      )
+    : undefined;
 
   // Terminal online session errors (superseded, expired, or missing room)
   if (isOnline && terminalError) {
@@ -443,9 +554,9 @@ export function GameProvider(props: GameProviderProps) {
           </div>
         </div>
       )}
-      {pendingHotseatUpdate && (
+      {pendingHotseatUpdate && pendingHotseatPlayerId && (
         <HotseatPassScreen
-          playerId={pendingHotseatUpdate.state.currentPlayerId}
+          playerId={pendingHotseatPlayerId}
           hero={pendingPlayer?.hero}
           onContinue={handleHotseatContinue}
         />
