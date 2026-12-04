@@ -186,10 +186,10 @@ def run_native_rl_game(
     start_pos = engine.player_position()
     if start_pos is not None:
         visited_hexes.add(start_pos)
-    py_encoded = engine.encode_step()
-    hexes_count = len(py_encoded.revealed_hex_terrain_ids())
 
     try:
+        py_encoded = engine.encode_step()
+        hexes_count = len(py_encoded.revealed_hex_terrain_ids())
         while step < max_steps and not engine.is_game_ended():
             encoded_step = py_encoded_to_encoded_step(py_encoded)
 
@@ -299,10 +299,10 @@ def run_native_rl_game_ppo(
     start_pos = engine.player_position()
     if start_pos is not None:
         visited_hexes.add(start_pos)
-    py_encoded = engine.encode_step()
-    hexes_count = len(py_encoded.revealed_hex_terrain_ids())
 
     try:
+        py_encoded = engine.encode_step()
+        hexes_count = len(py_encoded.revealed_hex_terrain_ids())
         while step < max_steps and not engine.is_game_ended():
             encoded_step = py_encoded_to_encoded_step(py_encoded)
 

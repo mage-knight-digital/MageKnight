@@ -6,6 +6,7 @@ import unittest
 import json
 import tempfile
 from pathlib import Path
+from typing import Any
 
 from mage_knight_sdk.cli.train_rl import (
     _TBWriter,

@@ -137,6 +137,8 @@ class EpisodeRewardAccumulator:
             reward += hex_bonus
             self.new_hex_bonus += hex_bonus
 
+        # Intentional net hand-wound tracking (gains and healing/discards) so
+        # cycling an existing wound out of and back into hand stays net-zero.
         if signals.wound_delta != 0:
             self.total_wounds += int(signals.wound_delta)
             if reward_config.wound_penalty != 0.0:
