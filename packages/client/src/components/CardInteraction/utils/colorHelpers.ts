@@ -2,7 +2,6 @@
  * Color Helpers for Card Interaction Menus
  *
  * Centralized color definitions and utilities for pie menu wedges.
- * Extracted from PixiCardActionMenu and ChoiceSelection.
  */
 
 import type { ManaColor } from "@mage-knight/shared";

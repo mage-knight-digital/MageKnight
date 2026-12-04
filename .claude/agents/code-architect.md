@@ -20,25 +20,25 @@ Specify every file to create or modify, component responsibilities, integration 
 
 ## MageKnight-Specific Context
 
-This is a TypeScript monorepo with strict patterns:
+This monorepo uses a Rust engine and a TypeScript client.
 
 **Package Structure:**
-- `core/` - Pure game engine (never import from client)
-- `shared/` - Types only (PlayerAction, GameEvent, ClientGameState)
-- `server/` - Connects engine to clients
-- `client/` - React UI
+- `packages/engine-rs/crates/mk-engine/` contains gameplay rules and the action pipeline
+- `packages/engine-rs/tools/mk-server/` connects the engine to clients over WebSocket
+- `packages/shared/` contains TypeScript types and data shared by the client and tooling
+- `packages/client/` contains the React UI
 
 **Key Patterns:**
-- Effects are discriminated unions in `core/src/types/effectTypes.ts`
-- Commands implement `execute()` and `undo()` with reversibility
-- Validators return `ValidationResult` with specific codes
+- Effects are Rust enums in `mk-types` and resolve through the engine's effect queue
+- The action pipeline validates and executes actions, then computes the legal actions
+- Undo restores an engine snapshot
 - Cards use exported constants (no magic strings)
 - RNG must thread through `RngState`
 
 **CLAUDE.md Rules:**
 - No magic strings - use exported constants
 - Branded ID types (CardId, UnitId, etc.)
-- Pre-push: `pnpm build && pnpm lint && pnpm test`
+- Before pushing, run `cargo test && cargo clippy` in `packages/engine-rs`. For client or shared changes, also run `bun run build && bun run lint` from the repository root.
 
 ## Output Guidance
 

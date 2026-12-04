@@ -21,8 +21,6 @@ export interface GameContextValue {
   events: readonly GameEvent[];
   sendAction: (action: LegalAction, actionEpoch?: number) => void;
   myPlayerId: string;
-  saveGame: () => string | null;
-  loadGame: (json: string) => void;
   /** Debug action/event log */
   actionLog: ActionLogEntry[];
   clearActionLog: () => void;

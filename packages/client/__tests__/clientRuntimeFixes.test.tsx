@@ -127,8 +127,6 @@ function createMockGameContext(
     events: [],
     sendAction: sendAction as GameContextValue["sendAction"],
     myPlayerId: "player_0",
-    saveGame: () => null,
-    loadGame: () => {},
     actionLog: [],
     clearActionLog: () => {},
     isActionLogEnabled: false,

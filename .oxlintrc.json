@@ -18,15 +18,8 @@
     "mage-knight/no-magic-validation-codes": "error",
     "mage-knight/no-magic-mana-any": "error",
     "mage-knight/no-magic-discriminator-comparison": "error",
-    "mage-knight/no-magic-action-comparison": "error",
-    "mage-knight/no-hardcoded-starting-values": "error",
-    "mage-knight/no-double-cast": "error",
-    "mage-knight/no-magic-checkpoint-reason": "error",
     "mage-knight/no-magic-test-assertions": "error",
-    "mage-knight/no-magic-tile-types": "error",
-    "mage-knight/no-hardcoded-sentinel-literals": "error",
-    "mage-knight/no-hardcoded-hand-limit": "error",
-    "mage-knight/no-magic-modifier-discriminators": "error"
+    "mage-knight/no-magic-tile-types": "error"
   },
   "ignorePatterns": [
     "**/dist/**",

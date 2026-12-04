@@ -49,6 +49,3 @@ export {
 
 // Unified Card Menu
 export { UnifiedCardMenu } from "./UnifiedCardMenu";
-
-// Utilities
-export { getAvailableManaSources } from "./utils/manaSourceHelpers";

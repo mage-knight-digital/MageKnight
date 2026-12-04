@@ -5,7 +5,7 @@
  * Uses the shared PixiJS Application from PixiAppContext instead of creating
  * its own Application, avoiding WebGL context conflicts.
  *
- * Used by PixiCardActionMenu, spell mana selection, and choice overlays.
+ * Used by choice and terrain-cost overlays.
  *
  * Architecture: Separates app lifecycle from content lifecycle.
  * - App created once on mount, destroyed on unmount

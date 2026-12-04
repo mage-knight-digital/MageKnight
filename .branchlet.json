@@ -8,7 +8,7 @@
   ],
   "worktreePathTemplate": "/Users/erishaff/.claude-worktrees/$BASE_PATH/$BRANCH_NAME",
   "postCreateCmd": [
-    "pnpm install",
+    "bun install --frozen-lockfile",
     "claude --dangerously-skip-permissions"
   ],
   "terminalCommand": "",

@@ -34,7 +34,7 @@ import { shouldIgnoreHandClick } from "./handPointerGuards";
 const HOVER_LIFT_DURATION_MS = CARD_FAN_HOVER.durationSec * 1000; // ~265ms synced to audio
 const CARD_TO_MENU_DURATION_MS = 300; // Duration for card to animate to menu center
 const CARD_RETURN_DURATION_MS = 300; // Duration for card to animate back to hand
-const MENU_CARD_SCALE = 1.4; // Card scales up 40% when in menu (must match PixiCardActionMenu)
+const MENU_CARD_SCALE = 1.4; // Card scales up 40% when in the menu.
 
 // Use shared view mode offsets for hand (same as units)
 const VIEW_MODE_OFFSETS = STANDARD_VIEW_MODE_OFFSETS;
