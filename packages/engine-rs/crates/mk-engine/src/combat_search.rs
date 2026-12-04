@@ -240,7 +240,11 @@ fn search_combat_impl(
         })
         .unwrap_or(0);
 
-    let mut stats = DfsStats::new(total_possible_fame, use_transpositions);
+    let mut stats = DfsStats::new(
+        total_possible_fame,
+        use_transpositions,
+        DEFAULT_MAX_TRANSPOSITION_ENTRIES,
+    );
 
     let weights = &config.eval_weights;
 
@@ -1179,147 +1183,418 @@ pub fn combat_resolution_cache_hash(state: &GameState) -> Result<u64, GreedyComb
 // Transposition table
 // =============================================================================
 
-/// Sound, equality-checked transposition key for single-player (`players[0]`) DFS.
+/// Default cap on stored transposition entries so DFS memory stays bounded
+/// regardless of `node_limit` (e.g., 10M-node searches).
+pub const DEFAULT_MAX_TRANSPOSITION_ENTRIES: usize = 500_000;
+
+/// Bounded, exact-equality transposition table for combat DFS.
+pub struct TranspositionTable {
+    seen: HashSet<CombatTranspositionKey>,
+    max_entries: usize,
+}
+
+impl TranspositionTable {
+    /// Create a bounded transposition table holding at most `max_entries` keys.
+    pub fn new(max_entries: usize) -> Self {
+        Self {
+            seen: HashSet::new(),
+            max_entries,
+        }
+    }
+
+    /// Record a visited state. Returns `true` if the caller should explore it
+    /// (not previously seen), or `false` if an equal canonical state was already seen.
+    ///
+    /// Once `max_entries` is reached, new distinct keys are no longer inserted so
+    /// memory stays bounded, while existing entries continue to be hit via `contains`.
+    pub fn record_visit(&mut self, key: CombatTranspositionKey) -> bool {
+        if self.seen.len() < self.max_entries {
+            self.seen.insert(key)
+        } else {
+            !self.seen.contains(&key)
+        }
+    }
+
+    /// Number of unique canonical states currently stored in the table.
+    pub fn len(&self) -> usize {
+        self.seen.len()
+    }
+
+    /// Whether the table is empty.
+    pub fn is_empty(&self) -> bool {
+        self.seen.is_empty()
+    }
+}
+
+/// Sound, compact, equality-checked transposition key for single-player (`players[0]`) DFS.
 ///
 /// Unlike [`combat_resolution_cache_hash`], which hashes the complete serialized
-/// `GameState` for exact action-replay caching, `CombatTranspositionKey` canonicalizes
-/// only field orderings that preserve all legal future actions, scoring, and replay
-/// legality. Using a typed key inside `HashSet<CombatTranspositionKey>` also enforces
-/// full `Eq` equality on hash collisions rather than trusting a 64-bit hash alone.
+/// `GameState` for exact action-replay caching, `CombatTranspositionKey` packs the
+/// canonical combat-relevant state into a single compact `Box<[u8]>` buffer and
+/// canonicalizes only field orderings that preserve all legal future actions,
+/// scoring, and replay legality. Comparing keys checks exact byte equality (`Eq`)
+/// rather than trusting a 64-bit hash alone.
 ///
 /// Note: single-player `players[0]` scope matches `search_combat`; nonzero-player
 /// and cooperative search are out of scope here.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct CombatTranspositionKey {
-    player: CanonicalPlayerKey,
-    combat: Option<Box<CanonicalCombatKey>>,
-    source_dice: Vec<mk_types::state::SourceDie>,
-    active_modifiers: Vec<Vec<u8>>,
-    rng: mk_types::rng::RngState,
-    wound_pile_count: Option<u32>,
-    game_ended: bool,
-    mana_overload_center: Option<mk_types::state::ManaOverloadCenter>,
-    mana_enhancement_center: Option<mk_types::state::ManaEnhancementCenter>,
-    source_opening_center: Option<mk_types::state::SourceOpeningCenter>,
-    shared_resources: Option<Box<SharedCombatResourcesKey>>,
+pub struct CombatTranspositionKey(Box<[u8]>);
+
+impl CombatTranspositionKey {
+    /// Byte length of the packed canonical key (useful for memory diagnostics).
+    pub fn encoded_len(&self) -> usize {
+        self.0.len()
+    }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct HexTokensKey {
-    coord_key: String,
-    enemies: arrayvec::ArrayVec<mk_types::state::HexEnemy, { mk_types::state::MAX_HEX_ENEMIES }>,
-    ruins_token: Option<(mk_types::ids::RuinsTokenId, bool)>,
+struct KeyEncoder {
+    buf: Vec<u8>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct SharedCombatResourcesKey {
-    enemy_tokens: mk_types::state::EnemyTokenPiles,
-    decks: mk_types::state::GameDecks,
-    offers: mk_types::state::GameOffers,
-    hex_tokens: Vec<HexTokensKey>,
-}
+impl KeyEncoder {
+    fn new() -> Self {
+        Self {
+            buf: Vec::with_capacity(256),
+        }
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct CanonicalPlayerKey {
-    fame: u32,
-    level: u32,
-    reputation: i8,
-    armor: u32,
-    hand_limit: u32,
-    command_tokens: u32,
-    hand: Vec<mk_types::ids::CardId>,
-    deck: Vec<mk_types::ids::CardId>,
-    discard: Vec<mk_types::ids::CardId>,
-    play_area: Vec<mk_types::ids::CardId>,
-    removed_cards: Vec<mk_types::ids::CardId>,
-    units: Vec<mk_types::state::PlayerUnit>,
-    bonds_of_loyalty_unit_instance_id: Option<mk_types::ids::UnitInstanceId>,
-    attached_banners: arrayvec::ArrayVec<
-        mk_types::state::BannerAttachment,
-        { mk_types::state::MAX_BANNERS },
-    >,
-    skills: Vec<mk_types::ids::SkillId>,
-    skill_cooldowns: CanonicalSkillCooldownsKey,
-    skill_flip_state: CanonicalSkillFlipKey,
-    remaining_hero_skills: Vec<mk_types::ids::SkillId>,
-    master_of_chaos_state: Option<mk_types::state::MasterOfChaosState>,
-    kept_enemy_tokens: arrayvec::ArrayVec<
-        mk_types::state::KeptEnemyToken,
-        { mk_types::state::MAX_KEPT_ENEMIES },
-    >,
-    crystals: mk_types::state::Crystals,
-    spent_crystals_this_turn: mk_types::state::Crystals,
-    selected_tactic: Option<mk_types::ids::TacticId>,
-    tactic_state: mk_types::state::TacticState,
-    pure_mana: Vec<mk_types::state::ManaToken>,
-    used_die_ids: Vec<mk_types::ids::SourceDieId>,
-    mana_draw_die_ids: Vec<mk_types::ids::SourceDieId>,
-    mana_used_this_turn: Vec<mk_types::enums::ManaColor>,
-    combat_accumulator: mk_types::state::CombatAccumulator,
-    move_points: u32,
-    influence_points: u32,
-    healing_points: u32,
-    enemies_defeated_this_turn: u32,
-    cards_played_this_turn: u8,
-    wounds_healed_from_hand_this_turn: u32,
-    units_healed_this_turn: Vec<mk_types::ids::UnitInstanceId>,
-    units_recruited_this_interaction: Vec<mk_types::ids::UnitId>,
-    spell_colors_cast_this_turn: Vec<mk_types::enums::ManaColor>,
-    spells_cast_by_color_this_turn: std::collections::BTreeMap<mk_types::enums::ManaColor, u32>,
-    meditation_hand_limit_bonus: u32,
-    wounds_received_this_turn: mk_types::state::WoundsReceived,
-    time_bending_set_aside_cards: Vec<mk_types::ids::CardId>,
-    mysterious_box_state: Option<mk_types::state::MysteriousBoxState>,
-    end_turn_step: mk_types::state::EndTurnStage,
-    scheduled_card_effects: Vec<u8>,
-    flags: mk_types::state::PlayerFlags,
-    pending_active: Vec<u8>,
-    pending_deferred: Vec<u8>,
-}
+    fn finish(self) -> CombatTranspositionKey {
+        CombatTranspositionKey(self.buf.into_boxed_slice())
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct CanonicalSkillCooldownsKey {
-    used_this_round: Vec<mk_types::ids::SkillId>,
-    used_this_turn: Vec<mk_types::ids::SkillId>,
-    used_this_combat: Vec<mk_types::ids::SkillId>,
-    active_until_next_turn: Vec<mk_types::ids::SkillId>,
-}
+    fn write_u8(&mut self, v: u8) {
+        self.buf.push(v);
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct CanonicalSkillFlipKey {
-    flipped_skills: Vec<mk_types::ids::SkillId>,
-    placement_turn: u32,
-}
+    fn write_bool(&mut self, v: bool) {
+        self.buf.push(u8::from(v));
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct CanonicalCombatKey {
-    phase: CombatPhase,
-    enemies: Vec<mk_types::state::CombatEnemy>,
-    wounds_this_combat: u32,
-    wounds_added_to_hand_this_combat: bool,
-    fame_gained: u32,
-    is_at_fortified_site: bool,
-    units_allowed: bool,
-    night_mana_rules: bool,
-    assault_origin: Option<mk_types::hex::HexCoord>,
-    combat_hex_coord: Option<mk_types::hex::HexCoord>,
-    all_damage_blocked_this_phase: bool,
-    discard_enemies_on_failure: bool,
-    combat_context: mk_types::enums::CombatContext,
-    per_enemy_attack: std::collections::BTreeMap<String, mk_types::state::AccumulatedAttack>,
-    cumbersome_reductions: std::collections::BTreeMap<String, u32>,
-    used_defend: std::collections::BTreeMap<String, String>,
-    defend_bonuses: std::collections::BTreeMap<String, u32>,
-    vampiric_armor_bonus: std::collections::BTreeMap<String, u32>,
-    paid_thugs_damage_influence: std::collections::BTreeMap<String, bool>,
-    damage_redirects: std::collections::BTreeMap<String, String>,
-    enemy_assignments: Option<std::collections::BTreeMap<String, Vec<String>>>,
-    paid_heroes_assault_influence: bool,
-    declared_attack_targets: Option<Vec<mk_types::ids::CombatInstanceId>>,
-    declared_attack_type: Option<CombatType>,
-    has_paralyze_damage_to_hero: bool,
-    ranged_siege_defeats: u32,
-    city_color: Option<mk_types::enums::BasicManaColor>,
+    fn write_i8(&mut self, v: i8) {
+        self.buf.push(v as u8);
+    }
+
+    fn write_i32(&mut self, v: i32) {
+        self.buf.extend_from_slice(&v.to_le_bytes());
+    }
+
+    fn write_u32(&mut self, v: u32) {
+        self.write_u64(u64::from(v));
+    }
+
+    fn write_usize(&mut self, v: usize) {
+        self.write_u64(v as u64);
+    }
+
+    fn write_u64(&mut self, mut v: u64) {
+        loop {
+            let byte = (v & 0x7f) as u8;
+            v >>= 7;
+            if v == 0 {
+                self.buf.push(byte);
+                break;
+            }
+            self.buf.push(byte | 0x80);
+        }
+    }
+
+    fn write_bytes(&mut self, bytes: &[u8]) {
+        self.write_usize(bytes.len());
+        self.buf.extend_from_slice(bytes);
+    }
+
+    fn write_str(&mut self, s: &str) {
+        self.write_bytes(s.as_bytes());
+    }
+
+    fn write_option<T, F>(&mut self, opt: &Option<T>, f: F)
+    where
+        F: FnOnce(&mut Self, &T),
+    {
+        match opt {
+            None => self.write_u8(0),
+            Some(val) => {
+                self.write_u8(1);
+                f(self, val);
+            }
+        }
+    }
+
+    fn write_slice<T, F>(&mut self, items: &[T], mut f: F)
+    where
+        F: FnMut(&mut Self, &T),
+    {
+        self.write_usize(items.len());
+        for item in items {
+            f(self, item);
+        }
+    }
+
+    fn write_if_changed<F>(&mut self, same_as_root: bool, f: F)
+    where
+        F: FnOnce(&mut Self),
+    {
+        if same_as_root {
+            self.write_u8(0);
+        } else {
+            self.write_u8(1);
+            f(self);
+        }
+    }
+
+    fn write_mana_color(&mut self, c: mk_types::enums::ManaColor) {
+        use mk_types::enums::ManaColor;
+        self.write_u8(match c {
+            ManaColor::Red => 0,
+            ManaColor::Blue => 1,
+            ManaColor::Green => 2,
+            ManaColor::White => 3,
+            ManaColor::Gold => 4,
+            ManaColor::Black => 5,
+        });
+    }
+
+    fn write_basic_mana_color(&mut self, c: mk_types::enums::BasicManaColor) {
+        use mk_types::enums::BasicManaColor;
+        self.write_u8(match c {
+            BasicManaColor::Red => 0,
+            BasicManaColor::Blue => 1,
+            BasicManaColor::Green => 2,
+            BasicManaColor::White => 3,
+        });
+    }
+
+    fn write_element(&mut self, e: Element) {
+        self.write_u8(match e {
+            Element::Physical => 0,
+            Element::Fire => 1,
+            Element::Ice => 2,
+            Element::ColdFire => 3,
+        });
+    }
+
+    fn write_hex_coord(&mut self, h: mk_types::hex::HexCoord) {
+        self.write_i32(h.q);
+        self.write_i32(h.r);
+    }
+
+    fn write_crystals(&mut self, c: mk_types::state::Crystals) {
+        let mk_types::state::Crystals {
+            red,
+            blue,
+            green,
+            white,
+        } = c;
+        self.write_u8(red);
+        self.write_u8(blue);
+        self.write_u8(green);
+        self.write_u8(white);
+    }
+
+    fn write_elemental_values(&mut self, ev: &ElementalValues) {
+        let ElementalValues {
+            physical,
+            fire,
+            ice,
+            cold_fire,
+        } = *ev;
+        self.write_u32(physical);
+        self.write_u32(fire);
+        self.write_u32(ice);
+        self.write_u32(cold_fire);
+    }
+
+    fn write_accumulated_attack(&mut self, atk: &mk_types::state::AccumulatedAttack) {
+        let mk_types::state::AccumulatedAttack {
+            normal,
+            ranged,
+            siege,
+            normal_elements,
+            ranged_elements,
+            siege_elements,
+        } = atk;
+        self.write_u32(*normal);
+        self.write_u32(*ranged);
+        self.write_u32(*siege);
+        self.write_elemental_values(normal_elements);
+        self.write_elemental_values(ranged_elements);
+        self.write_elemental_values(siege_elements);
+    }
+
+    fn write_mana_token(&mut self, token: &mk_types::state::ManaToken) {
+        let mk_types::state::ManaToken {
+            color,
+            source,
+            cannot_power_spells,
+        } = *token;
+        self.write_mana_color(color);
+        self.write_u8(match source {
+            mk_types::state::ManaTokenSource::Die => 0,
+            mk_types::state::ManaTokenSource::Crystal => 1,
+            mk_types::state::ManaTokenSource::Effect => 2,
+        });
+        self.write_bool(cannot_power_spells);
+    }
+
+    fn write_unit(&mut self, unit: &mk_types::state::PlayerUnit) {
+        use mk_types::enums::UnitState;
+        let mk_types::state::PlayerUnit {
+            instance_id,
+            unit_id,
+            level,
+            state,
+            wounded,
+            poisoned,
+            used_resistance_this_combat,
+            used_ability_indices,
+            mana_token,
+        } = unit;
+        self.write_str(instance_id.as_str());
+        self.write_str(unit_id.as_str());
+        self.write_u8(*level);
+        self.write_u8(match state {
+            UnitState::Ready => 0,
+            UnitState::Spent => 1,
+        });
+        self.write_bool(*wounded);
+        self.write_bool(*poisoned);
+        self.write_bool(*used_resistance_this_combat);
+        let sorted_abilities = sorted_unstable_copy(used_ability_indices);
+        self.write_slice(&sorted_abilities, |e, idx| e.write_u32(*idx));
+        self.write_option(mana_token, |e, tok| e.write_mana_token(tok));
+    }
+
+    fn write_enemy(&mut self, enemy: &mk_types::state::CombatEnemy) {
+        use mk_types::enums::EnemyColor;
+        use mk_types::state::CombatEnemyOrigin;
+        let mk_types::state::CombatEnemy {
+            instance_id,
+            enemy_id,
+            is_blocked,
+            is_defeated,
+            damage_assigned,
+            is_required_for_conquest,
+            summoned_by_instance_id,
+            is_summoner_hidden,
+            attacks_blocked,
+            attacks_damage_assigned,
+            attacks_cancelled,
+            origin,
+        } = enemy;
+        self.write_str(instance_id.as_str());
+        self.write_str(enemy_id.as_str());
+        self.write_bool(*is_blocked);
+        self.write_bool(*is_defeated);
+        self.write_bool(*damage_assigned);
+        self.write_bool(*is_required_for_conquest);
+        self.write_option(summoned_by_instance_id, |e, id| e.write_str(id.as_str()));
+        self.write_bool(*is_summoner_hidden);
+        self.write_slice(attacks_blocked, |e, b| e.write_bool(*b));
+        self.write_slice(attacks_damage_assigned, |e, b| e.write_bool(*b));
+        self.write_slice(attacks_cancelled, |e, b| e.write_bool(*b));
+        match origin {
+            CombatEnemyOrigin::MapToken {
+                hex_coord,
+                token_id,
+            } => {
+                self.write_u8(0);
+                self.write_hex_coord(*hex_coord);
+                self.write_str(token_id.as_str());
+            }
+            CombatEnemyOrigin::Summoned { token_id, color } => {
+                self.write_u8(1);
+                self.write_str(token_id.as_str());
+                self.write_u8(match color {
+                    EnemyColor::Green => 0,
+                    EnemyColor::Red => 1,
+                    EnemyColor::Brown => 2,
+                    EnemyColor::Violet => 3,
+                    EnemyColor::Gray => 4,
+                    EnemyColor::White => 5,
+                });
+            }
+            CombatEnemyOrigin::SummonedReturned => self.write_u8(2),
+            CombatEnemyOrigin::EncounterOnly => self.write_u8(3),
+        }
+    }
+
+    fn write_source_die(&mut self, die: &mk_types::state::SourceDie) {
+        let mk_types::state::SourceDie {
+            id,
+            color,
+            is_depleted,
+            taken_by_player_id,
+        } = die;
+        self.write_str(id.as_str());
+        self.write_mana_color(*color);
+        self.write_bool(*is_depleted);
+        self.write_option(taken_by_player_id, |e, pid| e.write_str(pid.as_str()));
+    }
+
+    fn write_enemy_token_piles(&mut self, piles: &mk_types::state::EnemyTokenPiles) {
+        let mk_types::state::EnemyTokenPiles {
+            green_draw,
+            green_discard,
+            red_draw,
+            red_discard,
+            brown_draw,
+            brown_discard,
+            violet_draw,
+            violet_discard,
+            gray_draw,
+            gray_discard,
+            white_draw,
+            white_discard,
+        } = piles;
+        for list in [
+            green_draw,
+            green_discard,
+            red_draw,
+            red_discard,
+            brown_draw,
+            brown_discard,
+            violet_draw,
+            violet_discard,
+            gray_draw,
+            gray_discard,
+            white_draw,
+            white_discard,
+        ] {
+            self.write_slice(list, |e, id| e.write_str(id.as_str()));
+        }
+    }
+
+    fn write_game_decks(&mut self, decks: &mk_types::state::GameDecks) {
+        let mk_types::state::GameDecks {
+            spell_deck,
+            advanced_action_deck,
+            artifact_deck,
+            unit_deck,
+            elite_unit_deck,
+        } = decks;
+        self.write_slice(spell_deck, |e, id| e.write_str(id.as_str()));
+        self.write_slice(advanced_action_deck, |e, id| e.write_str(id.as_str()));
+        self.write_slice(artifact_deck, |e, id| e.write_str(id.as_str()));
+        self.write_slice(unit_deck, |e, id| e.write_str(id.as_str()));
+        self.write_slice(elite_unit_deck, |e, id| e.write_str(id.as_str()));
+    }
+
+    fn write_game_offers(&mut self, offers: &mk_types::state::GameOffers) {
+        let mk_types::state::GameOffers {
+            spells,
+            advanced_actions,
+            units,
+            artifacts,
+            common_skills,
+            monastery_advanced_actions,
+        } = offers;
+        self.write_slice(spells, |e, id| e.write_str(id.as_str()));
+        self.write_slice(advanced_actions, |e, id| e.write_str(id.as_str()));
+        self.write_slice(units, |e, id| e.write_str(id.as_str()));
+        self.write_slice(artifacts, |e, id| e.write_str(id.as_str()));
+        self.write_slice(common_skills, |e, id| e.write_str(id.as_str()));
+        self.write_slice(monastery_advanced_actions, |e, id| e.write_str(id.as_str()));
+    }
 }
 
 #[derive(serde::Serialize)]
@@ -1344,98 +1619,12 @@ fn sorted_unstable_copy<T: Copy + Ord>(items: &[T]) -> Vec<T> {
     out
 }
 
-fn canonicalize_units(units: &[mk_types::state::PlayerUnit]) -> Vec<mk_types::state::PlayerUnit> {
-    units
-        .iter()
-        .map(|unit| {
-            let mk_types::state::PlayerUnit {
-                instance_id,
-                unit_id,
-                level,
-                state,
-                wounded,
-                poisoned,
-                used_resistance_this_combat,
-                used_ability_indices,
-                mana_token,
-            } = unit;
-            mk_types::state::PlayerUnit {
-                instance_id: instance_id.clone(),
-                unit_id: unit_id.clone(),
-                level: *level,
-                state: *state,
-                wounded: *wounded,
-                poisoned: *poisoned,
-                used_resistance_this_combat: *used_resistance_this_combat,
-                used_ability_indices: sorted_unstable_copy(used_ability_indices),
-                mana_token: mana_token.clone(),
-            }
-        })
-        .collect()
-}
-
-fn canonicalize_enemies(
-    enemies: &[mk_types::state::CombatEnemy],
-) -> Vec<mk_types::state::CombatEnemy> {
-    enemies
-        .iter()
-        .map(|enemy| {
-            let mk_types::state::CombatEnemy {
-                instance_id,
-                enemy_id,
-                is_blocked,
-                is_defeated,
-                damage_assigned,
-                is_required_for_conquest,
-                summoned_by_instance_id,
-                is_summoner_hidden,
-                attacks_blocked,
-                attacks_damage_assigned,
-                attacks_cancelled,
-                origin,
-            } = enemy;
-            mk_types::state::CombatEnemy {
-                instance_id: instance_id.clone(),
-                enemy_id: enemy_id.clone(),
-                is_blocked: *is_blocked,
-                is_defeated: *is_defeated,
-                damage_assigned: *damage_assigned,
-                is_required_for_conquest: *is_required_for_conquest,
-                summoned_by_instance_id: summoned_by_instance_id.clone(),
-                is_summoner_hidden: *is_summoner_hidden,
-                attacks_blocked: attacks_blocked.clone(),
-                attacks_damage_assigned: attacks_damage_assigned.clone(),
-                attacks_cancelled: attacks_cancelled.clone(),
-                origin: origin.clone(),
-            }
-        })
-        .collect()
-}
-
-fn canonicalize_source_dice(dice: &[mk_types::state::SourceDie]) -> Vec<mk_types::state::SourceDie> {
-    dice.iter()
-        .map(|die| {
-            let mk_types::state::SourceDie {
-                id,
-                color,
-                is_depleted,
-                taken_by_player_id,
-            } = die;
-            mk_types::state::SourceDie {
-                id: id.clone(),
-                color: *color,
-                is_depleted: *is_depleted,
-                taken_by_player_id: taken_by_player_id.clone(),
-            }
-        })
-        .collect()
-}
-
-fn canonicalize_modifiers(modifiers: &[mk_types::modifier::ActiveModifier]) -> Vec<Vec<u8>> {
+fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[mk_types::modifier::ActiveModifier]) {
     use mk_types::modifier::{ActiveModifier, ModifierEffect};
 
     if modifiers.is_empty() {
-        return Vec::new();
+        enc.write_usize(0);
+        return;
     }
 
     let mut movement_bonus_count = 0usize;
@@ -1483,21 +1672,7 @@ fn canonicalize_modifiers(modifiers: &[mk_types::modifier::ActiveModifier]) -> V
         encoded.sort_unstable();
     }
 
-    encoded
-}
-
-fn map_hex_tokens(map: &mk_types::state::MapState) -> Vec<HexTokensKey> {
-    map.hexes
-        .iter()
-        .map(|(coord_key, hex)| HexTokensKey {
-            coord_key: coord_key.clone(),
-            enemies: hex.enemies.clone(),
-            ruins_token: hex
-                .ruins_token
-                .as_ref()
-                .map(|ruins| (ruins.token_id.clone(), ruins.is_revealed)),
-        })
-        .collect()
+    enc.write_slice(&encoded, |e, bytes| e.write_bytes(bytes));
 }
 
 fn hex_tokens_match(
@@ -1525,6 +1700,8 @@ fn build_combat_transposition_key(
     state: &GameState,
     root: Option<&GameState>,
 ) -> CombatTranspositionKey {
+    let mut enc = KeyEncoder::new();
+
     let GameState {
         // Constant single-player-combat metadata (explicitly omitted).
         phase: _,
@@ -1574,6 +1751,7 @@ fn build_combat_transposition_key(
     } = state;
 
     let player = &players[0];
+    let root_player = root.map(|r| &r.players[0]);
     let mk_types::state::PlayerState {
         id: _,
         hero: _,
@@ -1639,39 +1817,66 @@ fn build_combat_transposition_key(
     // because non-spell payments consume the first matching-color token via `.position(...)`.
     let has_active_pending = pending_active_opt.is_some();
     let has_restricted_mana = pure_mana.iter().any(|token| token.cannot_power_spells);
-    let canonical_hand = if has_active_pending {
-        hand.clone()
-    } else {
-        sorted_clone(hand)
-    };
-    let canonical_play_area = if has_active_pending {
-        play_area.clone()
-    } else {
-        sorted_clone(play_area)
-    };
-    let canonical_pure_mana = if has_active_pending || has_restricted_mana {
-        pure_mana.clone()
-    } else {
-        sorted_clone(pure_mana)
-    };
 
-    let pending_active = match pending_active_opt {
-        Some(active) => serde_json::to_vec(active)
-            .expect("ActivePending serialization must be infallible"),
-        None => Vec::new(),
-    };
-    let pending_deferred = if pending_deferred_arr.is_empty() {
-        Vec::new()
+    enc.write_u32(*fame);
+    enc.write_u32(*level);
+    enc.write_i8(*reputation);
+    enc.write_u32(*armor);
+    enc.write_u32(*hand_limit);
+    enc.write_u32(*command_tokens);
+
+    if has_active_pending {
+        enc.write_slice(hand, |e, c| e.write_str(c.as_str()));
+        enc.write_slice(play_area, |e, c| e.write_str(c.as_str()));
     } else {
-        serde_json::to_vec(pending_deferred_arr)
-            .expect("DeferredPending serialization must be infallible")
-    };
-    let canonical_scheduled = if scheduled_card_effects.is_empty() {
-        Vec::new()
+        let sorted_hand = sorted_clone(hand);
+        enc.write_slice(&sorted_hand, |e, c| e.write_str(c.as_str()));
+        let sorted_play = sorted_clone(play_area);
+        enc.write_slice(&sorted_play, |e, c| e.write_str(c.as_str()));
+    }
+
+    if has_active_pending || has_restricted_mana {
+        enc.write_slice(pure_mana, |e, t| e.write_mana_token(t));
     } else {
-        serde_json::to_vec(scheduled_card_effects)
-            .expect("ScheduledCardEffect serialization must be infallible")
-    };
+        let sorted_mana = sorted_clone(pure_mana);
+        enc.write_slice(&sorted_mana, |e, t| e.write_mana_token(t));
+    }
+
+    // Rarely-mutated player fields are elided to a 1-byte tag when equal to `root`.
+    enc.write_if_changed(root_player.is_some_and(|rp| *deck == rp.deck), |e| {
+        e.write_slice(deck, |e, c| e.write_str(c.as_str()));
+    });
+    enc.write_if_changed(root_player.is_some_and(|rp| *discard == rp.discard), |e| {
+        e.write_slice(discard, |e, c| e.write_str(c.as_str()));
+    });
+    let sorted_removed = sorted_clone(removed_cards);
+    enc.write_slice(&sorted_removed, |e, c| e.write_str(c.as_str()));
+
+    enc.write_slice(units, |e, u| e.write_unit(u));
+    enc.write_if_changed(
+        root_player.is_some_and(|rp| {
+            *bonds_of_loyalty_unit_instance_id == rp.bonds_of_loyalty_unit_instance_id
+        }),
+        |e| e.write_option(bonds_of_loyalty_unit_instance_id, |e, id| e.write_str(id.as_str())),
+    );
+    enc.write_if_changed(
+        root_player.is_some_and(|rp| *attached_banners == rp.attached_banners),
+        |e| {
+            e.write_slice(attached_banners, |e, b| {
+                let mk_types::state::BannerAttachment {
+                    banner_id,
+                    unit_instance_id,
+                    is_used_this_round,
+                } = b;
+                e.write_str(banner_id.as_str());
+                e.write_str(unit_instance_id.as_str());
+                e.write_bool(*is_used_this_round);
+            });
+        },
+    );
+    enc.write_if_changed(root_player.is_some_and(|rp| *skills == rp.skills), |e| {
+        e.write_slice(skills, |e, s| e.write_str(s.as_str()));
+    });
 
     let mk_types::state::SkillCooldowns {
         used_this_round,
@@ -1679,72 +1884,206 @@ fn build_combat_transposition_key(
         used_this_combat,
         active_until_next_turn,
     } = skill_cooldowns;
+    for list in [
+        used_this_round,
+        used_this_turn,
+        used_this_combat,
+        active_until_next_turn,
+    ] {
+        let sorted = sorted_clone(list);
+        enc.write_slice(&sorted, |e, s| e.write_str(s.as_str()));
+    }
 
     let mk_types::state::SkillFlipState {
         flipped_skills,
         placement_turn,
     } = skill_flip_state;
+    let sorted_flipped = sorted_clone(flipped_skills);
+    enc.write_slice(&sorted_flipped, |e, s| e.write_str(s.as_str()));
+    enc.write_u32(*placement_turn);
 
-    let player_key = CanonicalPlayerKey {
-        fame: *fame,
-        level: *level,
-        reputation: *reputation,
-        armor: *armor,
-        hand_limit: *hand_limit,
-        command_tokens: *command_tokens,
-        hand: canonical_hand,
-        deck: deck.clone(),
-        discard: discard.clone(),
-        play_area: canonical_play_area,
-        removed_cards: sorted_clone(removed_cards),
-        units: canonicalize_units(units),
-        bonds_of_loyalty_unit_instance_id: bonds_of_loyalty_unit_instance_id.clone(),
-        attached_banners: attached_banners.clone(),
-        skills: skills.clone(),
-        skill_cooldowns: CanonicalSkillCooldownsKey {
-            used_this_round: sorted_clone(used_this_round),
-            used_this_turn: sorted_clone(used_this_turn),
-            used_this_combat: sorted_clone(used_this_combat),
-            active_until_next_turn: sorted_clone(active_until_next_turn),
+    enc.write_if_changed(
+        root_player.is_some_and(|rp| *remaining_hero_skills == rp.remaining_hero_skills),
+        |e| e.write_slice(remaining_hero_skills, |e, s| e.write_str(s.as_str())),
+    );
+    enc.write_if_changed(
+        root_player.is_some_and(|rp| *master_of_chaos_state == rp.master_of_chaos_state),
+        |e| {
+            e.write_option(master_of_chaos_state, |e, m| {
+                let mk_types::state::MasterOfChaosState {
+                    position,
+                    free_rotate_available,
+                } = m;
+                e.write_mana_color(*position);
+                e.write_bool(*free_rotate_available);
+            });
         },
-        skill_flip_state: CanonicalSkillFlipKey {
-            flipped_skills: sorted_clone(flipped_skills),
-            placement_turn: *placement_turn,
+    );
+    enc.write_if_changed(
+        root_player.is_some_and(|rp| *kept_enemy_tokens == rp.kept_enemy_tokens),
+        |e| {
+            e.write_slice(kept_enemy_tokens, |e, k| {
+                let mk_types::state::KeptEnemyToken {
+                    enemy_id,
+                    name,
+                    attack,
+                    attack_element,
+                    armor,
+                } = k;
+                e.write_str(enemy_id.as_str());
+                e.write_str(name);
+                e.write_u32(*attack);
+                e.write_element(*attack_element);
+                e.write_u32(*armor);
+            });
         },
-        remaining_hero_skills: remaining_hero_skills.clone(),
-        master_of_chaos_state: master_of_chaos_state.clone(),
-        kept_enemy_tokens: kept_enemy_tokens.clone(),
-        crystals: *crystals,
-        spent_crystals_this_turn: *spent_crystals_this_turn,
-        selected_tactic: selected_tactic.clone(),
-        tactic_state: tactic_state.clone(),
-        pure_mana: canonical_pure_mana,
-        used_die_ids: sorted_clone(used_die_ids),
-        mana_draw_die_ids: sorted_clone(mana_draw_die_ids),
-        mana_used_this_turn: sorted_unstable_copy(mana_used_this_turn),
-        combat_accumulator: combat_accumulator.clone(),
-        move_points: *move_points,
-        influence_points: *influence_points,
-        healing_points: *healing_points,
-        enemies_defeated_this_turn: *enemies_defeated_this_turn,
-        cards_played_this_turn: *cards_played_this_turn,
-        wounds_healed_from_hand_this_turn: *wounds_healed_from_hand_this_turn,
-        units_healed_this_turn: sorted_clone(units_healed_this_turn),
-        units_recruited_this_interaction: sorted_clone(units_recruited_this_interaction),
-        spell_colors_cast_this_turn: sorted_unstable_copy(spell_colors_cast_this_turn),
-        spells_cast_by_color_this_turn: spells_cast_by_color_this_turn.clone(),
-        meditation_hand_limit_bonus: *meditation_hand_limit_bonus,
-        wounds_received_this_turn: *wounds_received_this_turn,
-        time_bending_set_aside_cards: time_bending_set_aside_cards.clone(),
-        mysterious_box_state: mysterious_box_state.clone(),
-        end_turn_step: *end_turn_step,
-        scheduled_card_effects: canonical_scheduled,
-        flags: *flags,
-        pending_active,
-        pending_deferred,
-    };
+    );
 
-    let combat_key = combat.as_deref().map(|combat_state| {
+    enc.write_crystals(*crystals);
+    enc.write_crystals(*spent_crystals_this_turn);
+    enc.write_if_changed(
+        root_player.is_some_and(|rp| *selected_tactic == rp.selected_tactic),
+        |e| e.write_option(selected_tactic, |e, t| e.write_str(t.as_str())),
+    );
+    enc.write_if_changed(
+        root_player.is_some_and(|rp| *tactic_state == rp.tactic_state),
+        |e| {
+            let mk_types::state::TacticState {
+                stored_mana_die,
+                mana_steal_used_this_turn,
+                sparing_power_stored,
+                extra_turn_pending,
+                mana_search_used_this_turn,
+            } = tactic_state;
+            e.write_option(stored_mana_die, |e, d| {
+                e.write_str(d.die_id.as_str());
+                e.write_mana_color(d.color);
+            });
+            e.write_bool(*mana_steal_used_this_turn);
+            e.write_slice(sparing_power_stored, |e, c| e.write_str(c.as_str()));
+            e.write_bool(*extra_turn_pending);
+            e.write_bool(*mana_search_used_this_turn);
+        },
+    );
+
+    let sorted_used_dice = sorted_clone(used_die_ids);
+    enc.write_slice(&sorted_used_dice, |e, id| e.write_str(id.as_str()));
+    let sorted_draw_dice = sorted_clone(mana_draw_die_ids);
+    enc.write_slice(&sorted_draw_dice, |e, id| e.write_str(id.as_str()));
+    let sorted_mana_used = sorted_unstable_copy(mana_used_this_turn);
+    enc.write_slice(&sorted_mana_used, |e, c| e.write_mana_color(*c));
+
+    let mk_types::state::CombatAccumulator {
+        attack,
+        assigned_attack,
+        block,
+        block_elements,
+        swift_block_elements,
+        assigned_block,
+        assigned_block_elements,
+    } = combat_accumulator;
+    enc.write_accumulated_attack(attack);
+    enc.write_accumulated_attack(assigned_attack);
+    enc.write_u32(*block);
+    enc.write_elemental_values(block_elements);
+    enc.write_elemental_values(swift_block_elements);
+    enc.write_u32(*assigned_block);
+    enc.write_elemental_values(assigned_block_elements);
+
+    enc.write_u32(*move_points);
+    enc.write_u32(*influence_points);
+    enc.write_u32(*healing_points);
+    enc.write_u32(*enemies_defeated_this_turn);
+    enc.write_u8(*cards_played_this_turn);
+    enc.write_u32(*wounds_healed_from_hand_this_turn);
+
+    let sorted_units_healed = sorted_clone(units_healed_this_turn);
+    enc.write_slice(&sorted_units_healed, |e, id| e.write_str(id.as_str()));
+    let sorted_units_recruited = sorted_clone(units_recruited_this_interaction);
+    enc.write_slice(&sorted_units_recruited, |e, id| e.write_str(id.as_str()));
+    let sorted_spell_colors = sorted_unstable_copy(spell_colors_cast_this_turn);
+    enc.write_slice(&sorted_spell_colors, |e, c| e.write_mana_color(*c));
+    enc.write_usize(spells_cast_by_color_this_turn.len());
+    for (color, count) in spells_cast_by_color_this_turn {
+        enc.write_mana_color(*color);
+        enc.write_u32(*count);
+    }
+    enc.write_u32(*meditation_hand_limit_bonus);
+
+    let mk_types::state::WoundsReceived { hand: wh, discard: wd } = *wounds_received_this_turn;
+    enc.write_u32(wh);
+    enc.write_u32(wd);
+
+    enc.write_if_changed(
+        root_player.is_some_and(|rp| *time_bending_set_aside_cards == rp.time_bending_set_aside_cards),
+        |e| e.write_slice(time_bending_set_aside_cards, |e, c| e.write_str(c.as_str())),
+    );
+    enc.write_if_changed(
+        root_player.is_some_and(|rp| *mysterious_box_state == rp.mysterious_box_state),
+        |e| {
+            e.write_option(mysterious_box_state, |e, mb| {
+                use mk_types::state::MysteriousBoxUsage;
+                let mk_types::state::MysteriousBoxState {
+                    revealed_artifact_id,
+                    used_as,
+                    played_card_from_hand_before_play,
+                } = mb;
+                e.write_str(revealed_artifact_id.as_str());
+                e.write_u8(match used_as {
+                    MysteriousBoxUsage::Unused => 0,
+                    MysteriousBoxUsage::Basic => 1,
+                    MysteriousBoxUsage::Powered => 2,
+                    MysteriousBoxUsage::Banner => 3,
+                });
+                e.write_bool(*played_card_from_hand_before_play);
+            });
+        },
+    );
+
+    enc.write_u8({
+        use mk_types::state::EndTurnStage;
+        match end_turn_step {
+            EndTurnStage::Start => 0,
+            EndTurnStage::ScheduledEffects => 1,
+            EndTurnStage::BannerProtection => 2,
+            EndTurnStage::SourceOpening => 3,
+            EndTurnStage::PrepareLevelUps => 4,
+            EndTurnStage::LevelUpRewards => 5,
+            EndTurnStage::AfterLongNight => 6,
+        }
+    });
+
+    if scheduled_card_effects.is_empty() {
+        enc.write_u8(0);
+    } else {
+        enc.write_u8(1);
+        let bytes = serde_json::to_vec(scheduled_card_effects)
+            .expect("ScheduledCardEffect serialization must be infallible");
+        enc.write_bytes(&bytes);
+    }
+
+    enc.write_u32(flags.bits());
+
+    match pending_active_opt {
+        None => enc.write_u8(0),
+        Some(active) => {
+            enc.write_u8(1);
+            let bytes =
+                serde_json::to_vec(active).expect("ActivePending serialization must be infallible");
+            enc.write_bytes(&bytes);
+        }
+    }
+    if pending_deferred_arr.is_empty() {
+        enc.write_u8(0);
+    } else {
+        enc.write_u8(1);
+        let bytes = serde_json::to_vec(pending_deferred_arr)
+            .expect("DeferredPending serialization must be infallible");
+        enc.write_bytes(&bytes);
+    }
+
+    enc.write_option(combat, |e, combat_state| {
+        use mk_types::enums::CombatContext;
         let mk_types::state::CombatState {
             phase,
             enemies,
@@ -1773,80 +2112,179 @@ fn build_combat_transposition_key(
             has_paralyze_damage_to_hero,
             ranged_siege_defeats,
             city_color,
-        } = combat_state;
+        } = combat_state.as_ref();
 
-        Box::new(CanonicalCombatKey {
-            phase: *phase,
-            enemies: canonicalize_enemies(enemies),
-            wounds_this_combat: *wounds_this_combat,
-            wounds_added_to_hand_this_combat: *wounds_added_to_hand_this_combat,
-            fame_gained: *fame_gained,
-            is_at_fortified_site: *is_at_fortified_site,
-            units_allowed: *units_allowed,
-            night_mana_rules: *night_mana_rules,
-            assault_origin: *assault_origin,
-            combat_hex_coord: *combat_hex_coord,
-            all_damage_blocked_this_phase: *all_damage_blocked_this_phase,
-            discard_enemies_on_failure: *discard_enemies_on_failure,
-            combat_context: *combat_context,
-            per_enemy_attack: per_enemy_attack.clone(),
-            cumbersome_reductions: cumbersome_reductions.clone(),
-            used_defend: used_defend.clone(),
-            defend_bonuses: defend_bonuses.clone(),
-            vampiric_armor_bonus: vampiric_armor_bonus.clone(),
-            paid_thugs_damage_influence: paid_thugs_damage_influence.clone(),
-            damage_redirects: damage_redirects.clone(),
-            enemy_assignments: enemy_assignments.clone(),
-            paid_heroes_assault_influence: *paid_heroes_assault_influence,
-            declared_attack_targets: declared_attack_targets
-                .as_ref()
-                .map(|targets| sorted_clone(targets)),
-            declared_attack_type: *declared_attack_type,
-            has_paralyze_damage_to_hero: *has_paralyze_damage_to_hero,
-            ranged_siege_defeats: *ranged_siege_defeats,
-            city_color: *city_color,
-        })
+        e.write_u8(match phase {
+            CombatPhase::RangedSiege => 0,
+            CombatPhase::Block => 1,
+            CombatPhase::AssignDamage => 2,
+            CombatPhase::Attack => 3,
+        });
+        e.write_slice(enemies, |e, enemy| e.write_enemy(enemy));
+        e.write_u32(*wounds_this_combat);
+        e.write_bool(*wounds_added_to_hand_this_combat);
+        e.write_u32(*fame_gained);
+        e.write_bool(*is_at_fortified_site);
+        e.write_bool(*units_allowed);
+        e.write_bool(*night_mana_rules);
+        e.write_option(assault_origin, |e, h| e.write_hex_coord(*h));
+        e.write_option(combat_hex_coord, |e, h| e.write_hex_coord(*h));
+        e.write_bool(*all_damage_blocked_this_phase);
+        e.write_bool(*discard_enemies_on_failure);
+        e.write_u8(match combat_context {
+            CombatContext::Standard => 0,
+            CombatContext::BurnMonastery => 1,
+            CombatContext::CooperativeAssault => 2,
+            CombatContext::AncientRuins => 3,
+            CombatContext::OtherPlayerKeep => 4,
+        });
+
+        e.write_usize(per_enemy_attack.len());
+        for (k, v) in per_enemy_attack {
+            e.write_str(k);
+            e.write_accumulated_attack(v);
+        }
+        for map_u32 in [cumbersome_reductions, defend_bonuses, vampiric_armor_bonus] {
+            e.write_usize(map_u32.len());
+            for (k, v) in map_u32 {
+                e.write_str(k);
+                e.write_u32(*v);
+            }
+        }
+        for map_str in [used_defend, damage_redirects] {
+            e.write_usize(map_str.len());
+            for (k, v) in map_str {
+                e.write_str(k);
+                e.write_str(v);
+            }
+        }
+        e.write_usize(paid_thugs_damage_influence.len());
+        for (k, v) in paid_thugs_damage_influence {
+            e.write_str(k);
+            e.write_bool(*v);
+        }
+        e.write_option(enemy_assignments, |e, assignments| {
+            e.write_usize(assignments.len());
+            for (k, list) in assignments {
+                e.write_str(k);
+                e.write_slice(list, |e, s| e.write_str(s));
+            }
+        });
+        e.write_bool(*paid_heroes_assault_influence);
+        e.write_option(declared_attack_targets, |e, targets| {
+            let sorted = sorted_clone(targets);
+            e.write_slice(&sorted, |e, id| e.write_str(id.as_str()));
+        });
+        e.write_option(declared_attack_type, |e, at| {
+            e.write_u8(match at {
+                CombatType::Melee => 0,
+                CombatType::Ranged => 1,
+                CombatType::Siege => 2,
+            });
+        });
+        e.write_bool(*has_paralyze_damage_to_hero);
+        e.write_u32(*ranged_siege_defeats);
+        e.write_option(city_color, |e, c| e.write_basic_mana_color(*c));
     });
 
-    let shared_resources = match root {
-        Some(root_state)
-            if *enemy_tokens == root_state.enemy_tokens
-                && *decks == root_state.decks
-                && *offers == root_state.offers
-                && hex_tokens_match(map, &root_state.map) =>
-        {
-            None
-        }
-        _ => Some(Box::new(SharedCombatResourcesKey {
-            enemy_tokens: enemy_tokens.clone(),
-            decks: decks.clone(),
-            offers: offers.clone(),
-            hex_tokens: map_hex_tokens(map),
-        })),
-    };
+    enc.write_slice(&source.dice, |e, die| e.write_source_die(die));
+    encode_modifiers(&mut enc, active_modifiers);
+    enc.write_u32(rng.seed);
+    enc.write_u32(rng.counter);
+    enc.write_option(wound_pile_count, |e, c| e.write_u32(*c));
+    enc.write_bool(*game_ended);
 
-    CombatTranspositionKey {
-        player: player_key,
-        combat: combat_key,
-        source_dice: canonicalize_source_dice(&source.dice),
-        active_modifiers: canonicalize_modifiers(active_modifiers),
-        rng: *rng,
-        wound_pile_count: *wound_pile_count,
-        game_ended: *game_ended,
-        mana_overload_center: mana_overload_center.clone(),
-        mana_enhancement_center: mana_enhancement_center.clone(),
-        source_opening_center: source_opening_center.clone(),
-        shared_resources,
-    }
+    enc.write_if_changed(
+        root.is_some_and(|r| *mana_overload_center == r.mana_overload_center),
+        |e| {
+            e.write_option(mana_overload_center, |e, c| {
+                e.write_mana_color(c.marked_color);
+                e.write_str(c.owner_id.as_str());
+                e.write_str(c.skill_id.as_str());
+            });
+        },
+    );
+    enc.write_if_changed(
+        root.is_some_and(|r| *mana_enhancement_center == r.mana_enhancement_center),
+        |e| {
+            e.write_option(mana_enhancement_center, |e, c| {
+                e.write_basic_mana_color(c.marked_color);
+                e.write_str(c.owner_id.as_str());
+                e.write_str(c.skill_id.as_str());
+                e.write_u32(c.placement_turn);
+            });
+        },
+    );
+    enc.write_if_changed(
+        root.is_some_and(|r| *source_opening_center == r.source_opening_center),
+        |e| {
+            e.write_option(source_opening_center, |e, c| {
+                e.write_str(c.owner_id.as_str());
+                e.write_str(c.skill_id.as_str());
+                e.write_option(&c.returning_player_id, |e, pid| e.write_str(pid.as_str()));
+                e.write_u32(c.used_die_count_at_return);
+            });
+        },
+    );
+
+    let shared_same = root.is_some_and(|r| {
+        *enemy_tokens == r.enemy_tokens
+            && *decks == r.decks
+            && *offers == r.offers
+            && hex_tokens_match(map, &r.map)
+    });
+    enc.write_if_changed(shared_same, |e| {
+        e.write_enemy_token_piles(enemy_tokens);
+        e.write_game_decks(decks);
+        e.write_game_offers(offers);
+        e.write_usize(map.hexes.len());
+        for (coord_key, hex) in &map.hexes {
+            e.write_str(coord_key);
+            e.write_slice(&hex.enemies, |e, he| {
+                use mk_types::enums::EnemyColor;
+                let mk_types::state::HexEnemy {
+                    token_id,
+                    color,
+                    is_revealed,
+                } = he;
+                e.write_str(token_id.as_str());
+                e.write_u8(match color {
+                    EnemyColor::Green => 0,
+                    EnemyColor::Red => 1,
+                    EnemyColor::Brown => 2,
+                    EnemyColor::Violet => 3,
+                    EnemyColor::Gray => 4,
+                    EnemyColor::White => 5,
+                });
+                e.write_bool(*is_revealed);
+            });
+            e.write_option(&hex.ruins_token, |e, r| {
+                e.write_str(r.token_id.as_str());
+                e.write_bool(r.is_revealed);
+            });
+        }
+    });
+
+    enc.finish()
 }
 
-/// Build a sound DFS transposition key for a single-player combat `GameState`.
+/// Build a standalone sound DFS transposition key for a single-player combat `GameState`.
+///
+/// Unlike [`combat_transposition_key_with_root`], this encodes all shared piles
+/// and rarely-mutated player fields directly, so keys produced from different states
+/// or roots can be compared arbitrarily.
 pub fn combat_transposition_key(state: &GameState) -> CombatTranspositionKey {
     build_combat_transposition_key(state, None)
 }
 
-/// Build a sound DFS transposition key, omitting large unchanged shared piles
-/// (`enemy_tokens`, `decks`, `offers`, hex tokens) relative to the search `root`.
+/// Build a compact sound DFS transposition key relative to a fixed search `root`.
+///
+/// Shared piles (`enemy_tokens`, `decks`, `offers`, hex tokens) and rarely-mutated
+/// player fields that still match `root` are elided to a 1-byte tag.
+///
+/// **Important:** Root-relative keys are comparable **only** when generated against
+/// the same `root`. Callers comparing states across different roots (such as shared
+/// enemy piles or decks) must use [`combat_transposition_key`] instead.
 pub fn combat_transposition_key_with_root(
     state: &GameState,
     root: &GameState,
@@ -2291,11 +2729,11 @@ struct DfsStats {
     best_path: Vec<LegalAction>,
     total_possible_fame: u32,
     use_transpositions: bool,
-    seen: HashSet<CombatTranspositionKey>,
+    seen: TranspositionTable,
 }
 
 impl DfsStats {
-    fn new(total_possible_fame: u32, use_transpositions: bool) -> Self {
+    fn new(total_possible_fame: u32, use_transpositions: bool, max_transpositions: usize) -> Self {
         Self {
             nodes_visited: 0,
             nodes_pruned: 0,
@@ -2304,7 +2742,7 @@ impl DfsStats {
             best_path: Vec::new(),
             total_possible_fame,
             use_transpositions,
-            seen: HashSet::new(),
+            seen: TranspositionTable::new(max_transpositions),
         }
     }
 }
@@ -2348,7 +2786,7 @@ fn dfs(
     // Transposition check.
     if stats.use_transpositions {
         let key = combat_transposition_key_with_root(state, ctx.root);
-        if !stats.seen.insert(key) {
+        if !stats.seen.record_visit(key) {
             stats.transpositions += 1;
             return;
         }
@@ -3392,5 +3830,32 @@ mod tests {
                 opt.unique_states,
             );
         }
+    }
+
+    #[test]
+    fn transposition_table_bounds_memory_while_preserving_exact_equality() {
+        let s1 = setup_combat_state(&[TEST_DIGGERS], vec![TEST_RAGE, TEST_DETERMINATION]);
+        let mut s2 = s1.clone();
+        s2.players[0].move_points = 1;
+        let mut s3 = s1.clone();
+        s3.players[0].move_points = 2;
+
+        let k1 = combat_transposition_key_with_root(&s1, &s1);
+        assert!(
+            k1.encoded_len() <= 256,
+            "root-relative key should be compact, got {} bytes",
+            k1.encoded_len()
+        );
+
+        let mut table = TranspositionTable::new(1);
+        assert!(table.record_visit(k1.clone()));
+        assert_eq!(table.len(), 1);
+        // Existing entry still hits even at capacity.
+        assert!(!table.record_visit(k1));
+        // New entry is explored without growing past max_entries.
+        assert!(table.record_visit(combat_transposition_key_with_root(&s2, &s1)));
+        assert_eq!(table.len(), 1);
+        assert!(table.record_visit(combat_transposition_key_with_root(&s3, &s1)));
+        assert_eq!(table.len(), 1);
     }
 }

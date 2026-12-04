@@ -3,11 +3,12 @@
 //! Usage: mk-combat-search [node_limit]
 //!   node_limit defaults to 10_000_000
 
-use std::collections::HashSet;
 use std::time::Instant;
 
 use mk_engine::action_pipeline::{apply_legal_action, ApplyResult};
-use mk_engine::combat_search::{combat_transposition_key_with_root, CombatTranspositionKey};
+use mk_engine::combat_search::{
+    combat_transposition_key_with_root, TranspositionTable, DEFAULT_MAX_TRANSPOSITION_ENTRIES,
+};
 use mk_engine::legal_actions::enumerate_legal_actions;
 use mk_engine::undo::UndoStack;
 use mk_env::training_scenario::{create_training_game, TrainingScenario};
@@ -156,7 +157,7 @@ struct DfsStats {
     /// Total fame from killing ALL enemies (precomputed upper bound on fame)
     total_possible_fame: u32,
     /// Transposition table: states we've already fully explored
-    seen: HashSet<CombatTranspositionKey>,
+    seen: TranspositionTable,
 }
 
 impl DfsStats {
@@ -168,7 +169,7 @@ impl DfsStats {
             best_score: None, best_path: Vec::new(),
             score_sum: 0.0, score_count: 0,
             total_possible_fame,
-            seen: HashSet::new(),
+            seen: TranspositionTable::new(DEFAULT_MAX_TRANSPOSITION_ENTRIES),
         }
     }
 
@@ -358,7 +359,7 @@ fn dfs(
 
     // Transposition check: skip states we've already fully explored.
     let key = combat_transposition_key_with_root(state, ctx.root);
-    if !stats.seen.insert(key) {
+    if !stats.seen.record_visit(key) {
         stats.transpositions += 1;
         return;
     }
