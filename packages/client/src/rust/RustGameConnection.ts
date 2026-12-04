@@ -132,7 +132,6 @@ export class RustGameConnection {
       return;
     }
     this.awaitingNewGameStart = false;
-    this.replacementPendingReset = false;
     if (this.ws?.readyState === WebSocket.OPEN) {
       if (this.sessionMode === SESSION_MODE_LOCAL && this.localSession) {
         this.awaitingLocalResume = true;

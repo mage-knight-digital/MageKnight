@@ -373,9 +373,19 @@ export function GameProvider(props: GameProviderProps) {
           return;
         }
 
+        const carriedEvents = isFreshLocalGame
+          ? []
+          : (pendingHotseatUpdateRef.current?.events ?? []);
         pendingHotseatUpdateRef.current = null;
         setPendingHotseatUpdate(null);
-        applyGameUpdate(update, Boolean(isFreshLocalGame));
+        applyGameUpdate(
+          {
+            ...update,
+            events:
+              carriedEvents.length > 0 ? [...carriedEvents, ...update.events] : update.events,
+          },
+          Boolean(isFreshLocalGame)
+        );
 
         if (import.meta.env.DEV) {
           const player = gameState.players?.[0];

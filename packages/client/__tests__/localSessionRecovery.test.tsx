@@ -1174,18 +1174,23 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
   });
 
   it("preserves hotseat pass-screen handoff when an explicit restart is rejected and Retry resumes", async () => {
-    const players = [makePlayer({ id: "player_0" }), makePlayer({ id: "player_1", hero: "tovak" })];
     const p0State = makeState({
       turnOrder: ["player_0", "player_1"],
       currentPlayerId: "player_0",
       viewerPlayerId: "player_0",
-      players,
+      players: [
+        makePlayer({ id: "player_0", hero: "arythea" }),
+        makePlayer({ id: "player_1", hero: "tovak", hand: [] }),
+      ],
     });
     const p1State = makeState({
       turnOrder: ["player_0", "player_1"],
       currentPlayerId: "player_1",
       viewerPlayerId: "player_1",
-      players,
+      players: [
+        makePlayer({ id: "player_0", hero: "arythea", hand: [] }),
+        makePlayer({ id: "player_1", hero: "tovak", hand: ["swiftness" as CardId] }),
+      ],
     });
 
     const harness = mountRecoveryHarness({
@@ -1238,6 +1243,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       harness.dom.clickButton("end-turn-btn");
       expect(harness.dom.query(".hotseat-pass")).not.toBeNull();
       expect(harness.getCtx()?.myPlayerId).toBe("player_0");
+      expect(harness.getCtx()?.state?.players[1]?.hand).toEqual([]);
 
       // Drop socket while pass screen is active and exhaust reconnects
       harness.sockets[0]!.closeFromServer();
@@ -1253,15 +1259,17 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       harness.sockets[6]!.open();
       expect(harness.dom.queryButton("retry-local-reconnect-button")).not.toBeNull();
 
-      // Retry resumes old game -> pass screen MUST still gate player_1 until confirmed
+      // Retry resumes old game -> pass screen MUST still hide player_1's hand until confirmed
       harness.dom.clickButton("retry-local-reconnect-button");
       expect(harness.dom.query('[data-testid="session-lost-overlay"]')).toBeNull();
       expect(harness.dom.query(".hotseat-pass")).not.toBeNull();
       expect(harness.getCtx()?.myPlayerId).toBe("player_0");
+      expect(harness.getCtx()?.state?.players[1]?.hand).toEqual([]);
 
       harness.dom.clickSelector(".hotseat-pass__button");
       expect(harness.dom.query(".hotseat-pass")).toBeNull();
       expect(harness.getCtx()?.myPlayerId).toBe("player_1");
+      expect(harness.getCtx()?.state?.players[1]?.hand).toEqual(["swiftness" as CardId]);
       expect(harness.getCtx()?.events).toEqual([
         sampleEvent("hs_start"),
         sampleEvent("hs_p0_ended", "player_0"),
@@ -1339,6 +1347,180 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       expect(harness.getCtx()?.state?.round).toBe(3);
       expect(harness.getCtx()?.events).toEqual([sampleEvent("before_drop")]);
       expect(harness.dom.queryButton("end-turn-btn")?.disabled).toBe(false);
+    } finally {
+      harness.dispose();
+    }
+  });
+
+  it("keeps replacementPendingReset across manual Retry when replacement B created before first snapshot", async () => {
+    const harness = mountRecoveryHarness({
+      gameConfig: SOLO_CONFIG,
+      onConnect: () => {},
+      onClientMessage: (msg, ctx) => {
+        if (msg.type === "new_game") {
+          if (ctx.connectionIndex === 1) {
+            ctx.deliver({
+              type: "local_session_created",
+              sessionId: "game_a",
+              sessionToken: "tok_a",
+            });
+            ctx.deliver({
+              type: "state_update",
+              state: makeState() as unknown as Record<string, unknown>,
+              legal_actions: ["EndTurn"],
+              epoch: 1,
+              events: [sampleEvent("game_a_start")],
+            });
+          } else {
+            // Game B created, then socket closes BEFORE B's first state_update arrives
+            ctx.deliver({
+              type: "local_session_created",
+              sessionId: "game_b",
+              sessionToken: "tok_b",
+            });
+            ctx.closeFromServer();
+          }
+        } else if (msg.type === "resume_local_game" && ctx.connectionIndex === 13) {
+          ctx.deliver({
+            type: "state_update",
+            state: makeState({ round: 1 }) as unknown as Record<string, unknown>,
+            legal_actions: ["EndTurn"],
+            epoch: 1,
+            events: [sampleEvent("game_b_start")],
+          });
+        }
+      },
+    });
+
+    try {
+      harness.sockets[0]!.open();
+      harness.dom.clickButton("end-turn-btn");
+      harness.sockets[0]!.ctx.deliver({
+        type: "state_update",
+        state: makeState({ round: 2 }) as unknown as Record<string, unknown>,
+        legal_actions: ["EndTurn"],
+        epoch: 2,
+        events: [sampleEvent("game_a_turn")],
+      });
+      expect(harness.getCtx()?.actionLog).toHaveLength(1);
+
+      harness.sockets[0]!.closeFromServer();
+      for (let attempt = 1; attempt <= 5; attempt++) {
+        await waitForSocketCount(harness.sockets, attempt + 1);
+        harness.sockets[attempt]!.closeFromServer();
+      }
+      await new Promise((resolve) => setTimeout(resolve, 40));
+
+      // Trigger restart -> socket #7 creates game B then drops before B's first state_update
+      harness.dom.clickButton("restart-local-game-button");
+      await waitForSocketCount(harness.sockets, 7);
+      harness.sockets[6]!.open();
+
+      // Exhaust auto-reconnect attempts (sockets #8..#12) for game B
+      for (let idx = 7; idx <= 11; idx++) {
+        await waitForSocketCount(harness.sockets, idx + 1);
+        harness.sockets[idx]!.closeFromServer();
+      }
+      await new Promise((resolve) => setTimeout(resolve, 40));
+
+      expect(harness.dom.query('[data-testid="session-lost-overlay"]')).not.toBeNull();
+      expect(harness.dom.queryButton("retry-local-reconnect-button")).not.toBeNull();
+
+      // Manual Retry Connection resumes game B and must still reset game A's history and actionLog
+      harness.dom.clickButton("retry-local-reconnect-button");
+      await waitForSocketCount(harness.sockets, 13);
+      harness.sockets[12]!.open();
+
+      expect(harness.sentFrames[harness.sentFrames.length - 1]).toEqual({
+        type: "resume_local_game",
+        sessionId: "game_b",
+        sessionToken: "tok_b",
+      });
+      expect(harness.dom.query('[data-testid="session-lost-overlay"]')).toBeNull();
+      expect(harness.getCtx()?.events).toEqual([sampleEvent("game_b_start")]);
+      expect(harness.getCtx()?.actionLog).toEqual([]);
+      expect(harness.getCtx()?.state?.round).toBe(1);
+    } finally {
+      harness.dispose();
+    }
+  });
+
+  it("carries held hotseat events into activity log when takeover advances back to visible viewer", async () => {
+    const p0State = (round = 1) =>
+      makeState({
+        round,
+        turnOrder: ["player_0", "player_1"],
+        currentPlayerId: "player_0",
+        viewerPlayerId: "player_0",
+        players: [
+          makePlayer({ id: "player_0", hero: "arythea" }),
+          makePlayer({ id: "player_1", hero: "tovak", hand: [] }),
+        ],
+      });
+    const p1State = makeState({
+      turnOrder: ["player_0", "player_1"],
+      currentPlayerId: "player_1",
+      viewerPlayerId: "player_1",
+      players: [
+        makePlayer({ id: "player_0", hero: "arythea", hand: [] }),
+        makePlayer({ id: "player_1", hero: "tovak", hand: ["march" as CardId] }),
+      ],
+    });
+
+    const harness = mountRecoveryHarness({
+      gameConfig: HOTSEAT_CONFIG,
+      onConnect: () => {},
+      onClientMessage: (msg, ctx) => {
+        if (msg.type === "new_game") {
+          ctx.deliver({
+            type: "local_session_created",
+            sessionId: "hs_takeover_1",
+            sessionToken: "hs_tok_takeover_1",
+          });
+          ctx.deliver({
+            type: "state_update",
+            state: p0State(1) as unknown as Record<string, unknown>,
+            legal_actions: ["EndTurn"],
+            epoch: 1,
+            events: [sampleEvent("hs_start")],
+          });
+        } else if (msg.type === "action") {
+          ctx.deliver({
+            type: "state_update",
+            state: p1State as unknown as Record<string, unknown>,
+            legal_actions: ["EndTurn"],
+            epoch: 2,
+            events: [sampleEvent("p0_ended", "player_0")],
+          });
+        } else if (msg.type === "resume_local_game") {
+          // A second viewer took over player_1's turn and returned control to player_0 at epoch 3
+          ctx.deliver({
+            type: "state_update",
+            state: p0State(2) as unknown as Record<string, unknown>,
+            legal_actions: ["EndTurn"],
+            epoch: 3,
+            events: [sampleEvent("p1_ended", "player_1")],
+          });
+        }
+      },
+    });
+
+    try {
+      harness.sockets[0]!.open();
+      harness.dom.clickButton("end-turn-btn");
+      expect(harness.dom.query(".hotseat-pass")).not.toBeNull();
+
+      harness.sockets[0]!.closeFromServer();
+      await waitForSocketCount(harness.sockets, 2);
+      harness.sockets[1]!.open();
+
+      expect(harness.dom.query(".hotseat-pass")).toBeNull();
+      expect(harness.getCtx()?.epoch).toBe(3);
+      expect(harness.getCtx()?.events).toEqual([
+        sampleEvent("hs_start"),
+        sampleEvent("p0_ended", "player_0"),
+        sampleEvent("p1_ended", "player_1"),
+      ]);
     } finally {
       harness.dispose();
     }
