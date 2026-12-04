@@ -12,7 +12,16 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 
 from .policy_gradient import ReinforcePolicy, Transition
-from .rewards import RewardConfig
+from .rewards import (
+    TERMINATION_EARLY_ZERO_FAME,
+    TERMINATION_ENGINE_FAILURE,
+    TERMINATION_HARD_LIMIT,
+    TERMINATION_NATURAL_END,
+    EpisodeRewardAccumulator,
+    RewardBreakdown,
+    RewardConfig,
+    StepRewardSignals,
+)
 from .features import EncodedStep, StateFeatures, ActionFeatures
 
 logger = logging.getLogger(__name__)
@@ -22,11 +31,6 @@ TERMINATION_CAUSE_NATURAL_END = 1
 TERMINATION_CAUSE_EARLY_ZERO_FAME = 2
 TERMINATION_CAUSE_HARD_LIMIT = 3
 TERMINATION_CAUSE_ENGINE_FAILURE = 4
-
-TERMINATION_NATURAL_END = "natural_end"
-TERMINATION_EARLY_ZERO_FAME = "early_zero_fame"
-TERMINATION_HARD_LIMIT = "hard_limit"
-TERMINATION_ENGINE_FAILURE = "engine_failure"
 
 _TERMINATION_CAUSE_NAMES = {
     TERMINATION_CAUSE_NATURAL_END: TERMINATION_NATURAL_END,
@@ -218,24 +222,6 @@ def vec_transition_to_transition(vt: VecTransition) -> Transition:
 
 
 @dataclass(frozen=True)
-class RewardBreakdown:
-    """Per-component reward totals for a completed episode."""
-    fame: float = 0.0
-    wound_penalty: float = 0.0
-    cards_remaining_bonus: float = 0.0
-    new_hex_bonus: float = 0.0
-    step_penalty: float = 0.0
-    terminal_bonus: float = 0.0
-    terminal_fame: float = 0.0
-    scenario_trigger_bonus: float = 0.0
-    wasted_move_penalty: float = 0.0
-    backtrack_penalty: float = 0.0
-    wound_shaping: float = 0.0
-    achievement: float = 0.0
-    tile_explore: float = 0.0
-
-
-@dataclass(frozen=True)
 class CompletedEpisodeMeta:
     """Metadata for a completed episode: seed and action indices for replay."""
     seed: int
@@ -260,26 +246,7 @@ class EpisodeBuffers:
     buffers: list[list[VecTransition]] = field(default_factory=list)
     seeds: list[int] = field(default_factory=list)
     action_indices: list[list[int]] = field(default_factory=list)
-    scenario_end_triggered: list[bool] = field(default_factory=list)
-    fame_deltas: list[int] = field(default_factory=list)
-    # Per-component reward accumulators
-    reward_fame: list[float] = field(default_factory=list)
-    reward_wound_penalty: list[float] = field(default_factory=list)
-    reward_cards_remaining: list[float] = field(default_factory=list)
-    reward_new_hex: list[float] = field(default_factory=list)
-    reward_step_penalty: list[float] = field(default_factory=list)
-    reward_terminal: list[float] = field(default_factory=list)
-    reward_terminal_fame: list[float] = field(default_factory=list)
-    reward_scenario_trigger: list[float] = field(default_factory=list)
-    reward_wasted_move: list[float] = field(default_factory=list)
-    reward_backtrack: list[float] = field(default_factory=list)
-    reward_wound_shaping: list[float] = field(default_factory=list)
-    reward_achievement: list[float] = field(default_factory=list)
-    reward_tile_explore: list[float] = field(default_factory=list)
-    total_achievement_delta: list[int] = field(default_factory=list)
-    tiles_explored: list[int] = field(default_factory=list)
-    prev_wound_potential: list[float] = field(default_factory=list)
-    total_wounds: list[int] = field(default_factory=list)
+    reward_accumulators: list[EpisodeRewardAccumulator] = field(default_factory=list)
     combats_entered: list[int] = field(default_factory=list)
     prev_in_combat: list[bool] = field(default_factory=list)
     turns_resting: list[int] = field(default_factory=list)
@@ -291,33 +258,23 @@ class EpisodeBuffers:
             self.seeds.append(0)
         while len(self.action_indices) < num_envs:
             self.action_indices.append([])
-        while len(self.scenario_end_triggered) < num_envs:
-            self.scenario_end_triggered.append(False)
-        while len(self.fame_deltas) < num_envs:
-            self.fame_deltas.append(0)
-        for lst in (self.reward_fame, self.reward_wound_penalty,
-                    self.reward_cards_remaining, self.reward_new_hex,
-                    self.reward_step_penalty, self.reward_terminal,
-                    self.reward_terminal_fame,
-                    self.reward_scenario_trigger, self.reward_wasted_move,
-                    self.reward_backtrack, self.reward_wound_shaping,
-                    self.reward_achievement, self.reward_tile_explore):
-            while len(lst) < num_envs:
-                lst.append(0.0)
-        while len(self.total_achievement_delta) < num_envs:
-            self.total_achievement_delta.append(0)
-        while len(self.tiles_explored) < num_envs:
-            self.tiles_explored.append(0)
-        while len(self.prev_wound_potential) < num_envs:
-            self.prev_wound_potential.append(0.0)
-        while len(self.total_wounds) < num_envs:
-            self.total_wounds.append(0)
+        while len(self.reward_accumulators) < num_envs:
+            self.reward_accumulators.append(EpisodeRewardAccumulator())
         while len(self.combats_entered) < num_envs:
             self.combats_entered.append(0)
         while len(self.prev_in_combat) < num_envs:
             self.prev_in_combat.append(False)
         while len(self.turns_resting) < num_envs:
             self.turns_resting.append(0)
+
+    def reset_env(self, env_idx: int) -> None:
+        """Reset per-episode tracking for one environment slot."""
+        self.buffers[env_idx] = []
+        self.action_indices[env_idx] = []
+        self.reward_accumulators[env_idx].reset()
+        self.combats_entered[env_idx] = 0
+        self.prev_in_combat[env_idx] = False
+        self.turns_resting[env_idx] = 0
 
 
 @dataclass
@@ -374,8 +331,7 @@ def collect_vecenv_rollout(
         if not bufs[i]:
             episode_buffers.seeds[i] = int(current_seeds[i])
             episode_buffers.action_indices[i] = []
-            episode_buffers.scenario_end_triggered[i] = False
-            episode_buffers.fame_deltas[i] = 0
+            episode_buffers.reward_accumulators[i].reset()
 
     while steps_collected < total_steps:
         # 1. Encode all envs → batched numpy dict
@@ -434,72 +390,23 @@ def collect_vecenv_rollout(
 
         # 4. Process each env
         for i in range(num_envs):
-            fame_delta = float(fame_deltas[i])
-            fame_reward = reward_config.fame_delta_scale * fame_delta
-            reward = fame_reward + reward_config.step_penalty
-
-            episode_buffers.reward_fame[i] += fame_reward
-            episode_buffers.reward_step_penalty[i] += reward_config.step_penalty
-
-            # Exploration bonus for visiting new hexes
-            if new_hexes[i] > 0 and reward_config.new_hex_bonus != 0.0:
-                hex_bonus = reward_config.new_hex_bonus * float(new_hexes[i])
-                reward += hex_bonus
-                episode_buffers.reward_new_hex[i] += hex_bonus
-
-            # Wound penalty/reward for gaining/healing wounds
-            if wound_deltas[i] != 0 and reward_config.wound_penalty != 0.0:
-                wound_pen = reward_config.wound_penalty * float(wound_deltas[i])
-                reward += wound_pen
-                episode_buffers.reward_wound_penalty[i] += wound_pen
-
-            # Quadratic penalty for wasted move points at end of turn
-            wasted = int(wasted_move_pts[i])
-            if wasted > 0 and reward_config.wasted_move_penalty != 0.0:
-                wasted_pen = reward_config.wasted_move_penalty * float(wasted * wasted)
-                reward += wasted_pen
-                episode_buffers.reward_wasted_move[i] += wasted_pen
-
-            # Backtracking penalty for revisiting hexes within same turn
-            if backtrack[i] > 0 and reward_config.backtrack_penalty != 0.0:
-                bt_pen = reward_config.backtrack_penalty
-                reward += bt_pen
-                episode_buffers.reward_backtrack[i] += bt_pen
-
-            # Potential-based wound shaping: γ·φ(s') - φ(s)
-            if reward_config.wound_shaping_k != 0.0:
-                tc = max(int(total_card_counts[i]), 1)
-                ratio = int(wound_counts[i]) / tc
-                phi_new = -reward_config.wound_shaping_k * (ratio * ratio)
-                phi_old = episode_buffers.prev_wound_potential[i]
-                shaping = policy.config.gamma * phi_new - phi_old
-                reward += shaping
-                episode_buffers.reward_wound_shaping[i] += shaping
-                episode_buffers.prev_wound_potential[i] = phi_new
-
-            # Achievement-based reward (spell/AA/artifact/crystal/unit/site acquisition)
-            ach_delta = int(achievement_deltas[i])
-            if ach_delta != 0:
-                episode_buffers.total_achievement_delta[i] += ach_delta
-                if reward_config.achievement_reward_scale != 0.0:
-                    ach_reward = reward_config.achievement_reward_scale * float(ach_delta)
-                    reward += ach_reward
-                    episode_buffers.reward_achievement[i] += ach_reward
-
-            # Track tiles explored + progressive tile exploration bonus
-            if new_tiles[i] > 0:
-                tiles_before = episode_buffers.tiles_explored[i]
-                episode_buffers.tiles_explored[i] += int(new_tiles[i])
-                if reward_config.tile_explore_bonus != 0.0:
-                    # Nth tile explored gives N * tile_explore_bonus
-                    tile_num = tiles_before + 1
-                    tile_reward = reward_config.tile_explore_bonus * float(tile_num)
-                    reward += tile_reward
-                    episode_buffers.reward_tile_explore[i] += tile_reward
-
-            # Track wound changes (gains and healing)
-            if wound_deltas[i] != 0:
-                episode_buffers.total_wounds[i] += int(wound_deltas[i])
+            acc = episode_buffers.reward_accumulators[i]
+            reward = acc.record_step(
+                reward_config,
+                policy.config.gamma,
+                StepRewardSignals(
+                    fame_delta=int(fame_deltas[i]),
+                    new_hexes=int(new_hexes[i]),
+                    wound_delta=int(wound_deltas[i]),
+                    wasted_move_points=int(wasted_move_pts[i]),
+                    backtrack_moves=int(backtrack[i]),
+                    full_deck_wound_count=int(wound_counts[i]),
+                    full_deck_card_count=int(total_card_counts[i]),
+                    achievement_delta=int(achievement_deltas[i]),
+                    new_tiles=int(new_tiles[i]),
+                    scenario_end_triggered=bool(scenario_flags[i]),
+                ),
+            )
 
             # Track combat entries (transition from not-in-combat to in-combat)
             currently_in_combat = bool(in_combat_flags[i])
@@ -511,18 +418,10 @@ def collect_vecenv_rollout(
             if rested_turns_step[i] > 0:
                 episode_buffers.turns_resting[i] += int(rested_turns_step[i])
 
-            episode_buffers.fame_deltas[i] += int(fame_deltas[i])
-
             # Record the actual clamped action index (what the engine applied),
             # not the raw policy output, so replays are faithful.
             applied_idx = int(applied_actions[i])
             episode_buffers.action_indices[i].append(applied_idx)
-
-            # One-time scenario trigger bonus (on first detection)
-            if scenario_flags[i] and not episode_buffers.scenario_end_triggered[i]:
-                reward += reward_config.scenario_trigger_bonus
-                episode_buffers.reward_scenario_trigger[i] += reward_config.scenario_trigger_bonus
-                episode_buffers.scenario_end_triggered[i] = True
 
             # Use raw policy action for gradient computation (matches log_prob)
             action_idx = int(actions[i])
@@ -547,31 +446,7 @@ def collect_vecenv_rollout(
                         truncated=False,
                         termination_cause=termination_cause,
                     ))
-                    bufs[i] = []
-                    episode_buffers.buffers[i] = bufs[i]
-                    episode_buffers.action_indices[i] = []
-                    episode_buffers.scenario_end_triggered[i] = False
-                    episode_buffers.fame_deltas[i] = 0
-                    episode_buffers.tiles_explored[i] = 0
-                    episode_buffers.reward_fame[i] = 0.0
-                    episode_buffers.reward_wound_penalty[i] = 0.0
-                    episode_buffers.reward_cards_remaining[i] = 0.0
-                    episode_buffers.reward_new_hex[i] = 0.0
-                    episode_buffers.reward_step_penalty[i] = 0.0
-                    episode_buffers.reward_terminal[i] = 0.0
-                    episode_buffers.reward_terminal_fame[i] = 0.0
-                    episode_buffers.reward_scenario_trigger[i] = 0.0
-                    episode_buffers.reward_wasted_move[i] = 0.0
-                    episode_buffers.reward_backtrack[i] = 0.0
-                    episode_buffers.reward_wound_shaping[i] = 0.0
-                    episode_buffers.reward_achievement[i] = 0.0
-                    episode_buffers.reward_tile_explore[i] = 0.0
-                    episode_buffers.total_achievement_delta[i] = 0
-                    episode_buffers.prev_wound_potential[i] = 0.0
-                    episode_buffers.total_wounds[i] = 0
-                    episode_buffers.combats_entered[i] = 0
-                    episode_buffers.prev_in_combat[i] = False
-                    episode_buffers.turns_resting[i] = 0
+                    episode_buffers.reset_env(i)
                     # Snapshot seed for the new (reset) episode
                     new_seeds = vec_env.seeds()
                     episode_buffers.seeds[i] = int(new_seeds[i])
@@ -580,23 +455,12 @@ def collect_vecenv_rollout(
                 # Normal completion — add terminal reward
                 episode = bufs[i]
                 is_truncated = bool(truncated_flags[i])
-                is_hard_limit = int(termination_causes[i]) == TERMINATION_CAUSE_HARD_LIMIT
-                if is_hard_limit:
-                    terminal_base = reward_config.terminal_max_steps_penalty
-                elif is_truncated:
-                    terminal_base = 0.0
-                else:
-                    terminal_base = reward_config.terminal_end_bonus
-                terminal_fame = 0.0
-                if not is_truncated:
-                    terminal_fame = reward_config.terminal_fame_scale * float(final_fames[i])
-                cards_bonus = 0.0
-                if reward_config.cards_remaining_bonus != 0.0:
-                    cards_bonus = reward_config.cards_remaining_bonus * float(non_wound_hand_sizes[i])
-                terminal = terminal_base + terminal_fame + cards_bonus
-                episode_buffers.reward_terminal[i] += terminal_base
-                episode_buffers.reward_terminal_fame[i] += terminal_fame
-                episode_buffers.reward_cards_remaining[i] += cards_bonus
+                terminal = acc.record_terminal(
+                    reward_config,
+                    termination_cause,
+                    final_fame=int(final_fames[i]),
+                    non_wound_hand_size=int(non_wound_hand_sizes[i]),
+                )
                 last = episode[-1]
                 episode[-1] = replace(
                     last,
@@ -605,35 +469,21 @@ def collect_vecenv_rollout(
                         bootstrap_values_by_env.get(i) if is_truncated else None
                     ),
                 )
-                breakdown = RewardBreakdown(
-                    fame=episode_buffers.reward_fame[i],
-                    wound_penalty=episode_buffers.reward_wound_penalty[i],
-                    cards_remaining_bonus=episode_buffers.reward_cards_remaining[i],
-                    new_hex_bonus=episode_buffers.reward_new_hex[i],
-                    step_penalty=episode_buffers.reward_step_penalty[i],
-                    terminal_bonus=episode_buffers.reward_terminal[i],
-                    terminal_fame=episode_buffers.reward_terminal_fame[i],
-                    scenario_trigger_bonus=episode_buffers.reward_scenario_trigger[i],
-                    wasted_move_penalty=episode_buffers.reward_wasted_move[i],
-                    backtrack_penalty=episode_buffers.reward_backtrack[i],
-                    wound_shaping=episode_buffers.reward_wound_shaping[i],
-                    achievement=episode_buffers.reward_achievement[i],
-                    tile_explore=episode_buffers.reward_tile_explore[i],
-                )
+                breakdown = acc.breakdown()
                 completed_episodes.append(episode)
                 completed_metas.append(CompletedEpisodeMeta(
                     seed=episode_buffers.seeds[i],
                     action_indices=list(episode_buffers.action_indices[i]),
-                    truncated=bool(truncated_flags[i]),
+                    truncated=is_truncated,
                     termination_cause=termination_cause,
-                    scenario_end_triggered=episode_buffers.scenario_end_triggered[i],
-                    total_fame_delta=episode_buffers.fame_deltas[i],
-                    tiles_explored=episode_buffers.tiles_explored[i],
+                    scenario_end_triggered=acc.scenario_end_triggered,
+                    total_fame_delta=acc.total_fame_delta,
+                    tiles_explored=acc.tiles_explored,
                     reward_breakdown=breakdown,
-                    total_wounds=episode_buffers.total_wounds[i],
+                    total_wounds=acc.total_wounds,
                     combats_entered=episode_buffers.combats_entered[i],
                     turns_resting=episode_buffers.turns_resting[i],
-                    total_achievement_delta=episode_buffers.total_achievement_delta[i],
+                    total_achievement_delta=acc.total_achievement_delta,
                     game_score=int(game_scores[i]),
                     achievement_breakdown={
                         "knowledge": int(achievement_categories[i][0]),
@@ -644,31 +494,7 @@ def collect_vecenv_rollout(
                         "beating": int(achievement_categories[i][5]),
                     },
                 ))
-                bufs[i] = []
-                episode_buffers.buffers[i] = bufs[i]
-                episode_buffers.action_indices[i] = []
-                episode_buffers.scenario_end_triggered[i] = False
-                episode_buffers.fame_deltas[i] = 0
-                episode_buffers.tiles_explored[i] = 0
-                episode_buffers.reward_fame[i] = 0.0
-                episode_buffers.reward_wound_penalty[i] = 0.0
-                episode_buffers.reward_cards_remaining[i] = 0.0
-                episode_buffers.reward_new_hex[i] = 0.0
-                episode_buffers.reward_step_penalty[i] = 0.0
-                episode_buffers.reward_terminal[i] = 0.0
-                episode_buffers.reward_terminal_fame[i] = 0.0
-                episode_buffers.reward_scenario_trigger[i] = 0.0
-                episode_buffers.reward_wasted_move[i] = 0.0
-                episode_buffers.reward_backtrack[i] = 0.0
-                episode_buffers.reward_wound_shaping[i] = 0.0
-                episode_buffers.reward_achievement[i] = 0.0
-                episode_buffers.reward_tile_explore[i] = 0.0
-                episode_buffers.total_achievement_delta[i] = 0
-                episode_buffers.prev_wound_potential[i] = 0.0
-                episode_buffers.total_wounds[i] = 0
-                episode_buffers.combats_entered[i] = 0
-                episode_buffers.prev_in_combat[i] = False
-                episode_buffers.turns_resting[i] = 0
+                episode_buffers.reset_env(i)
                 # Snapshot seed for the new (reset) episode
                 new_seeds = vec_env.seeds()
                 episode_buffers.seeds[i] = int(new_seeds[i])
