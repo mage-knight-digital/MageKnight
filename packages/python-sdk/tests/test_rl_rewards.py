@@ -828,3 +828,33 @@ class CliRewardOverrideAndManifestTest(unittest.TestCase):
             sum(t.reward for t in transitions),
             places=6,
         )
+
+    def test_ppo_bootstrap_error_does_not_leak_terminal_reward_into_breakdown(self) -> None:
+        from dataclasses import asdict
+        from mage_knight_sdk.sim.rl.native_rl_runner import run_native_rl_game_ppo
+
+        class _FailingBootstrapPolicy(_DeterministicTestPolicy):
+            def evaluate_encoded_value(self, _encoded_step) -> float:
+                raise RuntimeError("simulated bootstrap evaluation failure")
+
+        cfg = RewardConfig(
+            step_penalty=-0.1,
+            terminal_max_steps_penalty=-0.5,
+            terminal_failure_penalty=-1.5,
+        )
+        result, transitions, terminated = run_native_rl_game_ppo(
+            seed=42,
+            hero="arythea",
+            policy=_FailingBootstrapPolicy(action_seed=7),  # type: ignore[arg-type]
+            reward_config=cfg,
+            max_steps=1,
+        )
+        self.assertEqual(result.outcome, "engine_error")
+        self.assertFalse(terminated)
+        self.assertEqual(len(transitions), 1)
+        self.assertAlmostEqual(result.reward_breakdown.terminal_bonus, -1.5, places=6)
+        self.assertAlmostEqual(
+            sum(asdict(result.reward_breakdown).values()),
+            sum(t.reward for t in transitions),
+            places=6,
+        )

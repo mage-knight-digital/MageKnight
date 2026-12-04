@@ -358,6 +358,11 @@ def run_native_rl_game_ppo(
                 break
 
         if transitions and encoded_step is not None:
+            bootstrap_value = (
+                policy.evaluate_encoded_value(encoded_step)
+                if outcome != "ended"
+                else None
+            )
             terminal = _compute_native_terminal_reward(
                 engine=engine,
                 encoded_step=encoded_step,
@@ -366,9 +371,6 @@ def run_native_rl_game_ppo(
                 outcome=outcome,
             )
             last = transitions[-1]
-            bootstrap_value = None
-            if outcome != "ended":
-                bootstrap_value = policy.evaluate_encoded_value(encoded_step)
             transitions[-1] = Transition(
                 encoded_step=last.encoded_step,
                 action_index=last.action_index,
