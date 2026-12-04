@@ -347,21 +347,22 @@ class TensorBoardFameMetricTest(unittest.TestCase):
         )
 
 
-class _DeterministicTestPolicy:
-    """Deterministic stub policy that drives native and VecEnv collectors identically."""
+class _DeterministicTestPolicy(ReinforcePolicy):
+    """Deterministic ReinforcePolicy subclass for cross-collector testing."""
 
-    def __init__(self, action_selector=None) -> None:
-        self.config = PolicyGradientConfig(
+    def __init__(self, action_selector: Any = None) -> None:
+        super().__init__(PolicyGradientConfig(
             hidden_size=32,
             embedding_dim=8,
             gamma=0.95,
             device="cpu",
-        )
+        ))
         self.last_step_info = None
         self._selector = action_selector or (lambda n_actions, _step_idx: n_actions - 1)
         self._step_idx = 0
 
-    def choose_action_from_encoded(self, encoded_step, _rng=None) -> int:
+    def choose_action_from_encoded(self, encoded_step: Any, rng: Any = None) -> int:
+        del rng
         from mage_knight_sdk.sim.rl.policy_gradient import StepInfo
 
         idx = self._selector(len(encoded_step.actions), self._step_idx)
@@ -374,7 +375,7 @@ class _DeterministicTestPolicy:
         )
         return idx
 
-    def choose_actions_batch(self, batch_dict):
+    def choose_actions_batch(self, batch_dict: dict[str, Any]) -> tuple[Any, Any, Any]:
         import numpy as np
 
         n = int(batch_dict["action_counts"].shape[0])
@@ -387,20 +388,21 @@ class _DeterministicTestPolicy:
         values = np.full(n, 1.0, dtype=np.float32)
         return actions, log_probs, values
 
-    def evaluate_encoded_value(self, _encoded_step) -> float:
+    def evaluate_encoded_value(self, encoded_step: Any) -> float:
+        del encoded_step
         return 2.5
 
-    def evaluate_values_batch(self, batch_dict):
+    def evaluate_values_batch(self, batch_dict: dict[str, Any]) -> Any:
         import numpy as np
 
         n = int(batch_dict["action_counts"].shape[0])
         return np.full(n, 2.5, dtype=np.float32)
 
-    def record_step_reward(self, _reward: float) -> None:
-        pass
+    def record_step_reward(self, reward: float) -> None:
+        del reward
 
-    def add_terminal_reward(self, _reward: float) -> None:
-        pass
+    def add_terminal_reward(self, reward: float) -> None:
+        del reward
 
     def optimize_episode(self) -> OptimizationStats:
         return OptimizationStats(
@@ -457,14 +459,14 @@ class CrossCollectorRewardConsistencyTest(unittest.TestCase):
         native_result, native_transitions, native_terminated = run_native_rl_game_ppo(
             seed=13,
             hero="arythea",
-            policy=_DeterministicTestPolicy(make_selector()),  # type: ignore[arg-type]
+            policy=_DeterministicTestPolicy(make_selector()),
             reward_config=shared_rewards,
             max_steps=120,
         )
         native_zero_result, native_zero_transitions, _ = run_native_rl_game_ppo(
             seed=13,
             hero="arythea",
-            policy=_DeterministicTestPolicy(make_selector()),  # type: ignore[arg-type]
+            policy=_DeterministicTestPolicy(make_selector()),
             reward_config=zero_cards_rewards,
             max_steps=120,
         )
@@ -480,7 +482,7 @@ class CrossCollectorRewardConsistencyTest(unittest.TestCase):
         )
         vec_collection = collect_vecenv_rollout(
             vec_env,
-            _DeterministicTestPolicy(make_selector()),  # type: ignore[arg-type]
+            _DeterministicTestPolicy(make_selector()),
             shared_rewards,
             total_steps=120,
         )
@@ -538,14 +540,14 @@ class CrossCollectorRewardConsistencyTest(unittest.TestCase):
         reinforce_result, reinforce_stats = run_native_rl_game(
             seed=20,
             hero="arythea",
-            policy=_DeterministicTestPolicy(make_selector()),  # type: ignore[arg-type]
+            policy=_DeterministicTestPolicy(make_selector()),
             reward_config=rewards,
             max_steps=1000,
         )
         native_result, native_transitions, native_terminated = run_native_rl_game_ppo(
             seed=20,
             hero="arythea",
-            policy=_DeterministicTestPolicy(make_selector()),  # type: ignore[arg-type]
+            policy=_DeterministicTestPolicy(make_selector()),
             reward_config=rewards,
             max_steps=1000,
         )
@@ -560,7 +562,7 @@ class CrossCollectorRewardConsistencyTest(unittest.TestCase):
         )
         vec_collection = collect_vecenv_rollout(
             vec_env,
-            _DeterministicTestPolicy(make_selector()),  # type: ignore[arg-type]
+            _DeterministicTestPolicy(make_selector()),
             rewards,
             total_steps=reinforce_result.steps,
         )
@@ -653,7 +655,7 @@ class NativeRewardValidationAndCliTest(unittest.TestCase):
                 run_native_rl_game_ppo(
                     seed=42,
                     hero="arythea",
-                    policy=_DeterministicTestPolicy(),  # type: ignore[arg-type]
+                    policy=_DeterministicTestPolicy(),
                     reward_config=bad_config,
                     max_steps=5,
                 )
@@ -661,10 +663,34 @@ class NativeRewardValidationAndCliTest(unittest.TestCase):
                 run_native_rl_game(
                     seed=42,
                     hero="arythea",
-                    policy=_DeterministicTestPolicy(),  # type: ignore[arg-type]
+                    policy=_DeterministicTestPolicy(),
                     reward_config=bad_config,
                     max_steps=5,
                 )
+
+    def test_cli_help_works_without_torch(self) -> None:
+        import os
+        import subprocess
+        import sys
+
+        env = os.environ.copy()
+        repo_src = str(Path(__file__).resolve().parents[1] / "src")
+        env["PYTHONPATH"] = repo_src
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.modules['torch'] = None; "
+                "from mage_knight_sdk.cli.train_rl import main; "
+                "raise SystemExit(main(['--help']))",
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        self.assertIn("--cards-remaining-bonus", proc.stdout)
 
     def test_cli_rejects_unsupported_native_rewards_before_creating_run_dir(self) -> None:
         from mage_knight_sdk.cli.train_rl import main
@@ -687,19 +713,19 @@ class NativeRewardValidationAndCliTest(unittest.TestCase):
         from unittest.mock import patch
         from mage_knight_sdk.cli.train_rl import main
 
-        captured: dict[str, object] = {}
+        captured: list[CurriculumSchedule | None] = []
 
         def fake_train_curriculum(
-            _args,
-            _policy,
-            _checkpoint_dir,
-            _metrics_path,
-            _tb=None,
-            _resume_offset=0,
-            _resume_norm=None,
-            resolved_schedule=None,
+            _args: argparse.Namespace,
+            _policy: ReinforcePolicy,
+            _checkpoint_dir: Path,
+            _metrics_path: Path,
+            _tb: _TBWriter | None = None,
+            _resume_offset: int = 0,
+            _resume_norm: dict[str, object] | None = None,
+            resolved_schedule: CurriculumSchedule | None = None,
         ) -> int:
-            captured["schedule"] = resolved_schedule
+            captured.append(resolved_schedule)
             return 0
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -723,9 +749,10 @@ class NativeRewardValidationAndCliTest(unittest.TestCase):
             self.assertEqual(exit_code, 0)
             manifest = json.loads((run_dir / "run_config.json").read_text(encoding="utf-8"))
 
-        schedule = captured["schedule"]
+        self.assertEqual(len(captured), 1)
+        schedule = captured[0]
         assert schedule is not None
-        for phase in schedule.phases:  # type: ignore[attr-defined]
+        for phase in schedule.phases:
             self.assertEqual(phase.reward_config.tile_explore_bonus, 0.0)
             self.assertEqual(phase.reward_config.new_hex_bonus, 0.0)
             self.assertEqual(phase.reward_config.wasted_move_penalty, 0.0)

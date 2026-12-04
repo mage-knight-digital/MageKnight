@@ -15,12 +15,6 @@ import sys
 from typing import Any
 
 from mage_knight_sdk.sim.hero_selection import resolve_hero
-from mage_knight_sdk.sim.rl.rewards import (
-    RewardConfig,
-    validate_reward_config_for_native,
-)
-
-_REWARD_FIELD_NAMES: tuple[str, ...] = tuple(f.name for f in fields(RewardConfig))
 
 
 class RunningMeanStd:
@@ -253,15 +247,19 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def _extract_explicit_reward_overrides(args: argparse.Namespace) -> dict[str, float]:
     """Return reward fields explicitly supplied on the CLI (including explicit zeros)."""
+    from mage_knight_sdk.sim.rl.rewards import RewardConfig
+
     return {
-        field_name: getattr(args, field_name)
-        for field_name in _REWARD_FIELD_NAMES
-        if getattr(args, field_name, None) is not None
+        f.name: getattr(args, f.name)
+        for f in fields(RewardConfig)
+        if getattr(args, f.name, None) is not None
     }
 
 
-def _resolve_reward_config(explicit_overrides: dict[str, float]) -> RewardConfig:
+def _resolve_reward_config(explicit_overrides: dict[str, float]) -> Any:
     """Build a RewardConfig starting from defaults and applying explicit CLI values."""
+    from mage_knight_sdk.sim.rl.rewards import RewardConfig
+
     return replace(RewardConfig(), **explicit_overrides)
 
 
@@ -287,6 +285,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.episodes < 1:
         print("--episodes must be >= 1", file=sys.stderr)
         return 2
+
+    components = _load_rl_components()
+    if components is None:
+        return 2
+
+    PolicyGradientConfig = components["PolicyGradientConfig"]
+    ReinforcePolicy = components["ReinforcePolicy"]
+    validate_reward_config_for_native = components["validate_reward_config_for_native"]
 
     explicit_reward_overrides = _extract_explicit_reward_overrides(args)
     reward_config = _resolve_reward_config(explicit_reward_overrides)
@@ -337,13 +343,6 @@ def main(argv: list[str] | None = None) -> int:
             schedule,
             explicit_reward_overrides,
         )
-
-    components = _load_rl_components()
-    if components is None:
-        return 2
-
-    PolicyGradientConfig = components["PolicyGradientConfig"]
-    ReinforcePolicy = components["ReinforcePolicy"]
 
     resume_episode_offset = 0
     resume_reward_normalizer_state: dict[str, Any] | None = None
@@ -1145,7 +1144,10 @@ def _load_rl_components() -> dict[str, Any] | None:
             PolicyGradientConfig,
             ReinforcePolicy,
         )
-        from mage_knight_sdk.sim.rl.rewards import RewardConfig
+        from mage_knight_sdk.sim.rl.rewards import (
+            RewardConfig,
+            validate_reward_config_for_native,
+        )
     except ModuleNotFoundError as error:
         if error.name == "torch":
             print(
@@ -1160,6 +1162,7 @@ def _load_rl_components() -> dict[str, Any] | None:
         "PolicyGradientConfig": PolicyGradientConfig,
         "ReinforcePolicy": ReinforcePolicy,
         "RewardConfig": RewardConfig,
+        "validate_reward_config_for_native": validate_reward_config_for_native,
     }
 
 
