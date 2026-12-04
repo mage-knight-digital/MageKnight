@@ -226,6 +226,7 @@ export function GameProvider(props: GameProviderProps) {
   const lastErrorCodeRef = useRef<string | undefined>(undefined);
   const initialHeroSentRef = useRef(false);
   const onInvalidOnlineSessionRef = useRef(onInvalidOnlineSession);
+  const defaultLocalPlayerIdRef = useRef(playerId ?? DEFAULT_PLAYER_ID);
 
   const myPlayerId = isOnline
     ? onlinePlayerId
@@ -246,8 +247,12 @@ export function GameProvider(props: GameProviderProps) {
     onInvalidOnlineSessionRef.current = onInvalidOnlineSession;
   }, [onInvalidOnlineSession]);
 
+  useEffect(() => {
+    defaultLocalPlayerIdRef.current = playerId ?? DEFAULT_PLAYER_ID;
+  }, [playerId]);
+
   const applyGameUpdate = useCallback(
-    (update: GameUpdatePayload) => {
+    (update: GameUpdatePayload, replaceEvents = false) => {
       stateRef.current = update.state;
       inFlightEpochRef.current = null;
       setState(update.state);
@@ -263,7 +268,9 @@ export function GameProvider(props: GameProviderProps) {
         setVisiblePlayerId(nextPlayerId);
       }
 
-      if (update.events.length > 0) {
+      if (replaceEvents) {
+        setEvents([...update.events]);
+      } else if (update.events.length > 0) {
         setEvents((prev) => [...prev, ...update.events]);
       }
 
@@ -315,7 +322,7 @@ export function GameProvider(props: GameProviderProps) {
       serverUrl: targetUrl,
       sessionMode: onlineSession ? SESSION_MODE_ONLINE : SESSION_MODE_LOCAL,
       reconnectBaseDelayMs,
-      onGameUpdate: (rawState, actions, newEpoch, rawEvents) => {
+      onGameUpdate: (rawState, actions, newEpoch, rawEvents, isFreshLocalGame) => {
         awaitingAuthoritativeSnapshotRef.current = false;
         localSessionLostRef.current = null;
         setAwaitingAuthoritativeSnapshot(false);
@@ -330,6 +337,14 @@ export function GameProvider(props: GameProviderProps) {
           epoch: newEpoch,
           events: rawEvents as GameEvent[],
         };
+        if (isFreshLocalGame) {
+          stateRef.current = null;
+          pendingHotseatUpdateRef.current = null;
+          setPendingHotseatUpdate(null);
+          setActionLog([]);
+          visiblePlayerIdRef.current = defaultLocalPlayerIdRef.current;
+          setVisiblePlayerId(defaultLocalPlayerIdRef.current);
+        }
         const incomingPlayerId = isHotseat
           ? resolveHotseatViewerPlayerId(gameState)
           : gameState.currentPlayerId || gameState.players[0]?.id || DEFAULT_PLAYER_ID;
@@ -360,7 +375,7 @@ export function GameProvider(props: GameProviderProps) {
 
         pendingHotseatUpdateRef.current = null;
         setPendingHotseatUpdate(null);
-        applyGameUpdate(update);
+        applyGameUpdate(update, Boolean(isFreshLocalGame));
 
         if (import.meta.env.DEV) {
           const player = gameState.players?.[0];
@@ -409,7 +424,7 @@ export function GameProvider(props: GameProviderProps) {
         lastErrorCodeRef.current = errorCode;
         if (onlineSession) {
           setOnlineError(formatOnlineError(errorCode, message));
-        } else if (!stateRef.current) {
+        } else if (!stateRef.current || awaitingAuthoritativeSnapshotRef.current) {
           const formatted = formatLocalSessionError(errorCode, message);
           localSessionLostRef.current = formatted;
           setLocalSessionLostMessage(formatted);
@@ -500,29 +515,17 @@ export function GameProvider(props: GameProviderProps) {
       return;
     }
 
-    stateRef.current = null;
     inFlightEpochRef.current = null;
-    epochRef.current = 0;
-    pendingHotseatUpdateRef.current = null;
-    const initialPlayerId = playerId ?? DEFAULT_PLAYER_ID;
-    visiblePlayerIdRef.current = initialPlayerId;
     localSessionLostRef.current = null;
     awaitingAuthoritativeSnapshotRef.current = true;
     isSessionReadyRef.current = false;
 
-    setState(null);
-    setEvents([]);
-    setActionLog([]);
-    setLegalActions([]);
-    setEpoch(0);
-    setPendingHotseatUpdate(null);
-    setVisiblePlayerId(initialPlayerId);
     setLocalSessionLostMessage(null);
     setCanRetryLocalReconnect(false);
     setAwaitingAuthoritativeSnapshot(true);
 
     rustConnectionRef.current.sendNewGame(gameConfig, seed);
-  }, [gameConfig, isOnline, playerId, seed]);
+  }, [gameConfig, isOnline, seed]);
 
   const handleRetryLocalReconnect = useCallback(() => {
     if (isOnline || !rustConnectionRef.current) {
@@ -831,13 +834,27 @@ export function GameProvider(props: GameProviderProps) {
           role="alert"
         >
           <div className="online-reconnect-overlay__card">
-            <p>Session Lost</p>
+            <p>{canRetryLocalReconnect ? "Could Not Start New Game" : "Session Lost"}</p>
             <p className="error-message">{localSessionLostMessage}</p>
             <div className="online-reconnect-overlay__actions">
-              {gameConfig && (
+              {canRetryLocalReconnect && (
                 <button
                   type="button"
                   className="setup-button setup-button--primary"
+                  data-testid="retry-local-reconnect-button"
+                  onClick={handleRetryLocalReconnect}
+                >
+                  Retry Connection
+                </button>
+              )}
+              {gameConfig && (
+                <button
+                  type="button"
+                  className={
+                    canRetryLocalReconnect
+                      ? "setup-button setup-button--ghost"
+                      : "setup-button setup-button--primary"
+                  }
                   data-testid="restart-local-game-button"
                   onClick={handleRestartLocalGame}
                 >

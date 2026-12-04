@@ -31,7 +31,13 @@ export interface RustGameConnectionOptions {
   sessionMode?: SessionMode;
   reconnectBaseDelayMs?: number;
   maxReconnectAttempts?: number;
-  onGameUpdate: (state: Record<string, unknown>, legalActions: LegalAction[], epoch: number, events: unknown[]) => void;
+  onGameUpdate: (
+    state: Record<string, unknown>,
+    legalActions: LegalAction[],
+    epoch: number,
+    events: unknown[],
+    isFreshLocalGame?: boolean
+  ) => void;
   onError: (message: string, errorCode?: string) => void;
   onStatusChange: (status: ConnectionStatus) => void;
   onLocalSessionCreated?: (sessionId: string, sessionToken: string) => void;
@@ -93,6 +99,7 @@ export class RustGameConnection {
   private previousLocalSession: LocalSessionCredentials | null = null;
   private previousLocalEpoch: number | null = null;
   private awaitingNewGameStart = false;
+  private replacementPendingReset = false;
   private hasEstablishedLocalGame = false;
   private awaitingLocalResume = false;
   private localSessionLost = false;
@@ -108,10 +115,24 @@ export class RustGameConnection {
     return this.localSession !== null && !this.localSessionLost;
   }
 
+  private restorePreviousLocalSession(): boolean {
+    if (!this.previousLocalSession) {
+      return false;
+    }
+    this.localSession = this.previousLocalSession;
+    this.lastLocalEpoch = this.previousLocalEpoch;
+    this.hasEstablishedLocalGame = true;
+    this.previousLocalSession = null;
+    this.previousLocalEpoch = null;
+    return true;
+  }
+
   retryReconnect(): void {
     if (this.localSessionLost) {
       return;
     }
+    this.awaitingNewGameStart = false;
+    this.replacementPendingReset = false;
     if (this.ws?.readyState === WebSocket.OPEN) {
       if (this.sessionMode === SESSION_MODE_LOCAL && this.localSession) {
         this.awaitingLocalResume = true;
@@ -194,12 +215,18 @@ export class RustGameConnection {
           this.localSession = { sessionId: msg.sessionId, sessionToken: msg.sessionToken };
           this.previousLocalSession = null;
           this.previousLocalEpoch = null;
-          this.awaitingNewGameStart = false;
+          if (this.awaitingNewGameStart) {
+            this.replacementPendingReset = true;
+            this.awaitingNewGameStart = false;
+          }
           this.hasEstablishedLocalGame = true;
           this.options.onLocalSessionCreated?.(msg.sessionId, msg.sessionToken);
           break;
-        case SERVER_MSG_STATE_UPDATE:
+        case SERVER_MSG_STATE_UPDATE: {
+          let isFreshLocalGame = false;
           if (this.sessionMode === SESSION_MODE_LOCAL) {
+            isFreshLocalGame = this.replacementPendingReset || this.awaitingNewGameStart;
+            this.replacementPendingReset = false;
             this.hasEstablishedLocalGame = true;
             this.awaitingLocalResume = false;
             this.awaitingNewGameStart = false;
@@ -208,8 +235,15 @@ export class RustGameConnection {
             this.lastLocalEpoch = msg.epoch;
             this.reconnectAttempts = 0;
           }
-          this.options.onGameUpdate(msg.state, msg.legal_actions, msg.epoch, msg.events);
+          this.options.onGameUpdate(
+            msg.state,
+            msg.legal_actions,
+            msg.epoch,
+            msg.events,
+            isFreshLocalGame
+          );
           break;
+        }
         case SERVER_MSG_SESSION_JOINED:
           this.options.onSessionJoined?.(msg.gameId, msg.playerId, msg.sessionToken, msg.lobby);
           break;
@@ -222,13 +256,8 @@ export class RustGameConnection {
         case SERVER_MSG_ERROR:
           if (this.sessionMode === SESSION_MODE_LOCAL && this.awaitingNewGameStart) {
             this.awaitingNewGameStart = false;
-            if (this.previousLocalSession) {
-              this.localSession = this.previousLocalSession;
-              this.lastLocalEpoch = this.previousLocalEpoch;
-              this.hasEstablishedLocalGame = true;
-              this.previousLocalSession = null;
-              this.previousLocalEpoch = null;
-            }
+            this.replacementPendingReset = false;
+            this.restorePreviousLocalSession();
           }
           if (
             this.sessionMode === SESSION_MODE_LOCAL &&
@@ -288,6 +317,16 @@ export class RustGameConnection {
           return;
         }
         if (!this.hasEstablishedLocalGame && !this.pendingNewGame) {
+          this.awaitingNewGameStart = false;
+          this.replacementPendingReset = false;
+          if (this.restorePreviousLocalSession()) {
+            this.localSessionLost = false;
+            this.options.onError(
+              "Connection closed before new game response arrived. Retry Connection to resume your previous game, or Start New Game again."
+            );
+            this.options.onStatusChange("error");
+            return;
+          }
           this.localSessionLost = true;
           this.options.onStatusChange("error");
           this.options.onLocalSessionLost?.(
@@ -341,6 +380,7 @@ export class RustGameConnection {
     this.awaitingLocalResume = false;
     this.localSessionLost = false;
     this.awaitingNewGameStart = true;
+    this.replacementPendingReset = false;
     this.reconnectAttempts = 0;
 
     const message = buildNewGameMessage(config, seed, abandonCredentials ?? undefined);
@@ -396,6 +436,12 @@ export class RustGameConnection {
 
   private tryReconnect(): void {
     if (this.reconnectAttempts >= this.maxReconnectAttempts) {
+      if (this.sessionMode === SESSION_MODE_LOCAL && this.awaitingNewGameStart) {
+        this.awaitingNewGameStart = false;
+        this.replacementPendingReset = false;
+        this.pendingNewGame = null;
+        this.restorePreviousLocalSession();
+      }
       this.options.onStatusChange("error");
       return;
     }
