@@ -292,7 +292,7 @@ pub(super) fn apply_resolve_tactic_decision(
             player.flags.remove(PlayerFlags::BEFORE_TURN_TACTIC_PENDING);
         }
 
-        TacticDecisionData::LongNightActivate => {
+        TacticDecisionData::LongNightActivate | TacticDecisionData::LongNightSkip => {
             let draw_limit = match state.players[player_idx].pending.active.take() {
                 Some(ActivePending::TacticDecision(PendingTacticDecision::LongNight {
                     draw_limit,
@@ -300,32 +300,18 @@ pub(super) fn apply_resolve_tactic_decision(
                 other => {
                     state.players[player_idx].pending.active = other;
                     return Err(ApplyError::InternalError(
-                        "LongNightActivate: no Long Night mid-draw decision pending".into(),
+                        "No Long Night mid-draw decision pending".into(),
                     ));
                 }
             };
-            end_turn::execute_long_night(state, player_idx);
-            end_turn::draw_up_to_limit(&mut state.players[player_idx], draw_limit);
-            return turn_flow::end_turn_result_to_apply(
-                Ok(end_turn::advance_turn_pub(state, player_idx)),
-                state,
-            );
-        }
-
-        TacticDecisionData::LongNightSkip => {
-            match state.players[player_idx].pending.active.take() {
-                Some(ActivePending::TacticDecision(PendingTacticDecision::LongNight { .. })) => {}
-                other => {
-                    state.players[player_idx].pending.active = other;
-                    return Err(ApplyError::InternalError(
-                        "LongNightSkip: no Long Night mid-draw decision pending".into(),
-                    ));
-                }
+            if matches!(data, TacticDecisionData::LongNightActivate) {
+                end_turn::execute_long_night(state, player_idx);
+                end_turn::draw_up_to_limit(&mut state.players[player_idx], draw_limit);
             }
-            return turn_flow::end_turn_result_to_apply(
-                Ok(end_turn::advance_turn_pub(state, player_idx)),
-                state,
-            );
+            // The pending tactic guarantees draw and cleanup have already run.
+            // This also resumes game states saved before Long Night had a stage.
+            state.players[player_idx].end_turn_step = EndTurnStage::AfterLongNight;
+            return turn_flow::apply_end_turn(state, player_idx);
         }
     }
 

@@ -130,7 +130,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             wounds_received_this_turn: Default::default(),
             time_bending_set_aside_cards: vec![],
             mysterious_box_state: None,
-            end_turn_step: 0,
+            end_turn_step: EndTurnStage::Start,
             scheduled_card_effects: vec![],
             flags: PlayerFlags::empty(),
             pending: PendingQueue::new(),

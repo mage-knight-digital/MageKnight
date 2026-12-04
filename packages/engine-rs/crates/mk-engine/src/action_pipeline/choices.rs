@@ -35,7 +35,7 @@ pub(super) fn apply_resolve_choice(
         let color = colors[choice_index];
         state.players[player_idx].pending.active = None;
         mana::gain_crystal(&mut state.players[player_idx], color);
-        if state.players[player_idx].end_turn_step > 0 {
+        if state.players[player_idx].end_turn_step != EndTurnStage::Start {
             undo_stack.set_checkpoint();
             return turn_flow::end_turn_result_to_apply(
                 end_turn::end_turn(state, player_idx),
@@ -530,34 +530,16 @@ pub(super) fn apply_choose_level_up_advanced_action(
 }
 
 /// Shared finish: check for more level-up rewards or advance turn.
-pub(super) fn finish_level_up(
+fn finish_level_up(
     state: &mut GameState,
     player_idx: usize,
-    events: Vec<mk_types::events::GameEvent>,
+    mut events: Vec<mk_types::events::GameEvent>,
 ) -> Result<ApplyResult, ApplyError> {
-    if end_turn::promote_level_up_reward_pub(state, player_idx) {
-        return Ok(ApplyResult {
-            needs_reenumeration: true,
-            game_ended: false,
-            events,
-        });
-    }
-
-    if end_turn::process_card_flow_pub(state, player_idx) {
-        return Ok(ApplyResult {
-            needs_reenumeration: true,
-            game_ended: false,
-            events,
-        });
-    }
-    let turn_result = end_turn::advance_turn_pub(state, player_idx);
-
-    let game_ended = matches!(turn_result, end_turn::EndTurnResult::GameEnded);
-    Ok(ApplyResult {
-        needs_reenumeration: true,
-        game_ended,
-        events,
-    })
+    let turn_result = end_turn::finish_end_turn_after_level_ups(state, player_idx);
+    let mut result = turn_flow::end_turn_result_to_apply(Ok(turn_result), state)?;
+    events.append(&mut result.events);
+    result.events = events;
+    Ok(result)
 }
 
 

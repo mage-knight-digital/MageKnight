@@ -635,32 +635,220 @@ fn issue_1210_meditation_places_cards_on_top_and_bottom_of_deck() {
 }
 
 #[test]
-fn issue_1210_finish_level_up_preserves_events() {
-    let mut state = setup_playing_game(vec!["march"]);
-    state.players[0].flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
-    let skill_id = SkillId::from("arythea_dark_paths");
-    state.offers.common_skills = vec![skill_id.clone()];
-    state.offers.advanced_actions = vec![CardId::from("blood_rage")];
-    state.players[0].pending.active = Some(ActivePending::LevelUpReward(
-        mk_types::pending::PendingLevelUpReward {
-            level: 2,
-            drawn_skills: arrayvec::ArrayVec::new(),
-            phase: mk_types::pending::LevelUpRewardPhase::SelectSkill,
-        },
-    ));
+fn time_bending_extra_turn_survives_end_turn_level_up() {
+    const SPACE_BENDING: &str = "space_bending";
+    const MARCH: &str = "march";
+    let mut initial = setup_playing_game(vec![MARCH, SPACE_BENDING]);
+    initial.time_of_day = TimeOfDay::Night;
+    initial.source.dice.clear();
+    initial.players[0].crystals.blue = 1;
+    initial.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Black,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
 
-    let pid = state.players[0].id.clone();
-    let res = crate::action_pipeline::choices::finish_level_up(
-        &mut state,
-        0,
-        vec![GameEvent::TurnEnded { player_id: pid }],
-    )
-    .unwrap();
-    assert!(
-        res.events
-            .iter()
-            .any(|e| matches!(e, GameEvent::TurnEnded { .. })),
-        "finish_level_up must preserve passed events instead of returning Vec::new()"
-    );
+    for level_up in [false, true] {
+        let mut state = initial.clone();
+        let mut undo = UndoStack::new();
+        if level_up {
+            state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[1];
+        }
+        apply_enumerated(
+            &mut state,
+            &mut undo,
+            |action| matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MARCH),
+        );
+        apply_enumerated(
+            &mut state,
+            &mut undo,
+            |action| matches!(action, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == SPACE_BENDING),
+        );
+        let mut events = apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(action, LegalAction::EndTurn)
+        })
+        .events;
+        if level_up {
+            assert!(matches!(
+                state.players[0].pending.active,
+                Some(ActivePending::LevelUpReward(_))
+            ));
+            let saved = serde_json::to_value(&state).unwrap();
+            state = serde_json::from_value(saved).unwrap();
+            events.extend(choose_drawn_level_up_skill(&mut state, &mut undo).events);
+            events.extend(
+                apply_enumerated(&mut state, &mut undo, |action| {
+                    matches!(action, LegalAction::ChooseLevelUpAdvancedAction { .. })
+                })
+                .events,
+            );
+        }
+
+        let player = &state.players[0];
+        assert!(
+            player.flags.contains(PlayerFlags::IS_TIME_BENT_TURN),
+            "level_up={level_up}"
+        );
+        assert_eq!(player.hand, [CardId::from(MARCH)]);
+        assert_eq!(
+            player.time_bending_set_aside_cards,
+            [CardId::from(SPACE_BENDING)]
+        );
+        assert_eq!(events.iter().filter(|event| matches!(event, GameEvent::TurnStarted { player_id, .. } if player_id == &player.id)).count(), 1);
+    }
 }
 
+#[test]
+fn mountain_lore_draw_bonus_survives_end_turn_level_up() {
+    const MOUNTAIN_LORE: &str = "mountain_lore";
+    let mut initial = setup_playing_game(vec![MOUNTAIN_LORE]);
+    let coord = initial.players[0].position.unwrap();
+    initial.map.hexes.get_mut(&coord.key()).unwrap().terrain = Terrain::Hills;
+
+    for level_up in [false, true] {
+        let mut state = initial.clone();
+        let mut undo = UndoStack::new();
+        if level_up {
+            state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[1];
+        }
+        apply_enumerated(
+            &mut state,
+            &mut undo,
+            |action| matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MOUNTAIN_LORE),
+        );
+        let end_turn = apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(action, LegalAction::EndTurn)
+        });
+        let completed = if level_up {
+            assert!(matches!(
+                end_turn.events.as_slice(),
+                [GameEvent::TurnEnded { .. }, GameEvent::LevelUp { .. }]
+            ));
+            choose_drawn_level_up_skill(&mut state, &mut undo);
+            apply_enumerated(&mut state, &mut undo, |action| {
+                matches!(action, LegalAction::ChooseLevelUpAdvancedAction { .. })
+            })
+        } else {
+            end_turn
+        };
+
+        assert_eq!(state.players[0].hand.len(), 6, "level_up={level_up}");
+        assert_eq!(state.players[0].meditation_hand_limit_bonus, 0);
+        assert!(matches!(
+            completed.events.last(),
+            Some(GameEvent::TurnStarted { .. })
+        ));
+    }
+}
+
+fn choose_drawn_level_up_skill(state: &mut GameState, undo: &mut UndoStack) -> ApplyResult {
+    apply_enumerated(state, undo, |action| {
+        matches!(
+            action,
+            LegalAction::ChooseLevelUpSkill {
+                from_common_pool: false,
+                ..
+            }
+        )
+    })
+}
+
+#[test]
+fn final_level_up_reward_precedes_round_transition_events() {
+    const MARCH: &str = "march";
+    const DARK_PATHS: &str = "arythea_dark_paths";
+    let mut state = setup_playing_game(vec![MARCH]);
+    let player_id = state.players[0].id.clone();
+    let round = state.round;
+    state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[3];
+    state.offers.common_skills.push(SkillId::from(DARK_PATHS));
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::PlayCardBasic { .. })
+    });
+    state.end_of_round_announced_by = Some(player_id.clone());
+
+    let end_turn = apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::EndTurn)
+    });
+    assert!(matches!(
+        end_turn.events.as_slice(),
+        [GameEvent::TurnEnded { .. }, GameEvent::LevelUp { .. }]
+    ));
+    choose_drawn_level_up_skill(&mut state, &mut undo);
+    let first_reward = apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::ChooseLevelUpAdvancedAction { .. })
+    });
+    assert!(matches!(
+        first_reward.events.as_slice(),
+        [GameEvent::CardGained { .. }]
+    ));
+    assert_eq!(state.round, round);
+    assert!(undo.is_checkpoint_active());
+    assert!(!undo.can_undo());
+
+    let last_reward = apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::ChooseLevelUpSkill {
+                from_common_pool: true,
+                ..
+            }
+        )
+    });
+    assert!(matches!(last_reward.events.as_slice(), [
+        GameEvent::CardGained { .. },
+        GameEvent::SkillGained { .. },
+        GameEvent::RoundEnded { round: ended_round },
+        GameEvent::TurnStarted { player_id: starting_player, round: new_round, .. },
+    ] if *ended_round == round && starting_player == &player_id && *new_round == round + 1));
+    assert_eq!(state.round, round + 1);
+    assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+    assert!(undo.is_checkpoint_active());
+    assert!(!undo.can_undo());
+}
+
+#[test]
+fn resuming_a_legacy_level_up_does_not_reset_the_turn_twice() {
+    const MARCH: &str = "march";
+    const MASTER_OF_CHAOS: &str = "krang_master_of_chaos";
+    let mut state = setup_playing_game(vec![MARCH]);
+    state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[1];
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::PlayCardBasic { .. })
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::EndTurn)
+    });
+
+    // Older engines reset before pausing, clearing the used skill record.
+    let player = &mut state.players[0];
+    player.master_of_chaos_state = Some(MasterOfChaosState {
+        position: ManaColor::Green,
+        free_rotate_available: false,
+    });
+    player
+        .skill_cooldowns
+        .used_this_turn
+        .push(SkillId::from(MASTER_OF_CHAOS));
+    crate::end_turn::reset_player_turn(&mut state, 0);
+    let saved = serde_json::to_value(&state).unwrap();
+    state = serde_json::from_value(saved).unwrap();
+
+    choose_drawn_level_up_skill(&mut state, &mut undo);
+    let completed = apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::ChooseLevelUpAdvancedAction { .. })
+    });
+    assert!(matches!(
+        completed.events.last(),
+        Some(GameEvent::TurnStarted { .. })
+    ));
+    assert!(
+        !state.players[0]
+            .master_of_chaos_state
+            .as_ref()
+            .unwrap()
+            .free_rotate_available
+    );
+}

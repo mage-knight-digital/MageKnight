@@ -203,7 +203,7 @@ fn create_player(
         wounds_received_this_turn: WoundsReceived::default(),
         time_bending_set_aside_cards: Vec::new(),
         mysterious_box_state: None,
-        end_turn_step: 0,
+        end_turn_step: EndTurnStage::Start,
         scheduled_card_effects: Vec::new(),
 
         flags: PlayerFlags::empty(),

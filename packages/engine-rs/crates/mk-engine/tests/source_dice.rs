@@ -6,7 +6,7 @@ use mk_types::enums::{Hero, ManaColor, RoundPhase, TimeOfDay};
 use mk_types::ids::{CardId, SourceDieId};
 use mk_types::legal_action::LegalAction;
 use mk_types::rng::RngState;
-use mk_types::state::{GameState, SourceDie};
+use mk_types::state::{EndTurnStage, GameState, SourceDie};
 
 const MANA_STORM: &str = "mana_storm";
 const WINGS_OF_WIND: &str = "wings_of_wind";
@@ -313,7 +313,7 @@ fn source_opening_does_not_reroll_its_die_again_at_turn_end() {
             .dice
             .push(source_die(GREEN_DIE, ManaColor::Green));
         powered(&mut state, &mut undo, MARCH);
-        state.players[0].end_turn_step = 4;
+        state.players[0].end_turn_step = EndTurnStage::PrepareLevelUps;
         state.players[0].pending.active = Some(ActivePending::SourceOpeningReroll {
             die_id: SourceDieId::from(GREEN_DIE),
         });
@@ -355,6 +355,18 @@ fn end_turn_returns_dice_before_pausing_for_level_up_rewards() {
     ));
     assert!(state.source.dice[0].taken_by_player_id.is_none());
     assert!(state.players[0].used_die_ids.is_empty());
+
+    let rng_after_return = state.rng.counter;
+    let color_after_return = state.source.dice[0].color;
+    apply(&mut state, &mut undo, 0, |action| {
+        matches!(action, LegalAction::ChooseLevelUpSkill { from_common_pool: false, .. })
+    });
+    apply(&mut state, &mut undo, 0, |action| {
+        matches!(action, LegalAction::ChooseLevelUpAdvancedAction { .. })
+    });
+    assert_eq!(state.rng.counter, rng_after_return);
+    assert_eq!(state.source.dice[0].color, color_after_return);
+    assert!(state.source.dice[0].taken_by_player_id.is_none());
 }
 
 #[test]

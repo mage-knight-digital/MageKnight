@@ -1761,7 +1761,7 @@ pub(super) fn apply_resolve_glade_wound(
     // Clear pending
     player.pending.active = None;
 
-    if state.players[player_idx].end_turn_step > 0 {
+    if state.players[player_idx].end_turn_step != EndTurnStage::Start {
         undo_stack.set_checkpoint();
         return super::turn_flow::end_turn_result_to_apply(
             crate::end_turn::end_turn(state, player_idx),

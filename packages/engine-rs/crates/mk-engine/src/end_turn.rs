@@ -60,121 +60,113 @@ pub enum EndTurnError {
 // End turn — main entry point
 // =============================================================================
 
-/// End the current player's turn.
-///
-/// Re-entrant: uses `end_turn_step` on the player to track progress through
-/// end-turn phases. When an artifact step creates a pending choice, we return
-/// `AwaitingEndTurnChoice` and the handler re-calls this function after
-/// resolving. Completed steps are skipped on re-entry.
-///
-/// Steps:
-///   0 — Minimum turn requirement (only on first entry)
-///   1 — Magical Glade wound + Mine/Deep Mine
-///   2 — Scheduled card lifecycle effects (may create pending)
-///   3 — Banner of Protection wound removal (may create pending)
-///   4 — Source Opening crystal grant + reroll (may create pending)
-///   5+ — Automated: Mysterious Box, Crystal Mastery, Ring fame, level-ups,
-///         Mountain Lore, card flow, reset, advance
+/// End the current player's turn, or resume at the stage saved before a choice.
 pub fn end_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnResult, EndTurnError> {
     if player_idx >= state.players.len() {
         return Err(EndTurnError::InvalidPlayerIndex);
     }
 
-    let step = state.players[player_idx].end_turn_step;
+    loop {
+        let player = &mut state.players[player_idx];
+        let next_stage = match player.end_turn_step {
+            EndTurnStage::Start => {
+                // Rule 5a: an empty hand with cards in the deck meets the minimum requirement.
+                let rule_5a_exception = player.hand.is_empty() && !player.deck.is_empty();
+                if !rule_5a_exception
+                    && !player.flags.intersects(
+                        PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN
+                            | PlayerFlags::HAS_RESTED_THIS_TURN
+                            | PlayerFlags::HAS_COMBATTED_THIS_TURN
+                            | PlayerFlags::DISCARDED_CARD_THIS_TURN,
+                    )
+                {
+                    return Err(EndTurnError::MinimumTurnRequirementNotMet);
+                }
 
-    // Step 0: Minimum turn requirement (only on first entry)
-    if step == 0 {
-        let player = &state.players[player_idx];
-        // Rule 5a exception: empty hand with cards in deck satisfies minimum turn requirement.
-        let rule_5a_exception = player.hand.is_empty() && !player.deck.is_empty();
-        if !rule_5a_exception
-            && !player
-                .flags
-                .contains(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN)
-            && !player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN)
-            && !player.flags.contains(PlayerFlags::HAS_COMBATTED_THIS_TURN)
-            && !player
-                .flags
-                .contains(PlayerFlags::DISCARDED_CARD_THIS_TURN)
-        {
-            return Err(EndTurnError::MinimumTurnRequirementNotMet);
-        }
-    }
-
-    // Step 1: Magical Glade wound + Mine/Deep Mine
-    if step < 1 {
-        if apply_magical_glade_wound(state, player_idx) {
-            state.players[player_idx].end_turn_step = 1;
-            return Ok(EndTurnResult::AwaitingEndTurnChoice);
-        }
-        apply_mine_crystal(state, player_idx);
-        if apply_deep_mine_choice(state, player_idx) {
-            state.players[player_idx].end_turn_step = 1;
-            return Ok(EndTurnResult::AwaitingEndTurnChoice);
-        }
-        state.players[player_idx].end_turn_step = 1;
-    }
-
-    // Step 2: Scheduled card lifecycle effects
-    if step < 2 {
-        while !state.players[player_idx].scheduled_card_effects.is_empty() {
-            let scheduled = state.players[player_idx].scheduled_card_effects.remove(0);
-            if matches!(scheduled.effect, mk_types::effect::CardEndTurnEffect::OfferDeckPlacement { .. })
-                && !state.players[player_idx].play_area.contains(&scheduled.source_card_id)
-            {
-                continue;
+                player.end_turn_step = EndTurnStage::ScheduledEffects;
+                if apply_magical_glade_wound(state, player_idx) {
+                    return Ok(EndTurnResult::AwaitingEndTurnChoice);
+                }
+                apply_mine_crystal(state, player_idx);
+                if apply_deep_mine_choice(state, player_idx) {
+                    return Ok(EndTurnResult::AwaitingEndTurnChoice);
+                }
+                EndTurnStage::ScheduledEffects
             }
-            state.players[player_idx].pending.active = Some(ActivePending::CardEndTurnEffect(
-                mk_types::pending::PendingCardEndTurnEffect {
-                    source_card_id: scheduled.source_card_id,
-                    effect: scheduled.effect,
-                },
-            ));
-            // Leave the step at 1 so re-entry processes the next scheduled effect.
-            return Ok(EndTurnResult::AwaitingEndTurnChoice);
-        }
-        state.players[player_idx].end_turn_step = 2;
+            EndTurnStage::ScheduledEffects => {
+                while !player.scheduled_card_effects.is_empty() {
+                    let scheduled = player.scheduled_card_effects.remove(0);
+                    if matches!(
+                        scheduled.effect,
+                        mk_types::effect::CardEndTurnEffect::OfferDeckPlacement { .. }
+                    ) && !player.play_area.contains(&scheduled.source_card_id)
+                    {
+                        continue;
+                    }
+                    player.pending.active = Some(ActivePending::CardEndTurnEffect(
+                        mk_types::pending::PendingCardEndTurnEffect {
+                            source_card_id: scheduled.source_card_id,
+                            effect: scheduled.effect,
+                        },
+                    ));
+                    return Ok(EndTurnResult::AwaitingEndTurnChoice);
+                }
+                EndTurnStage::BannerProtection
+            }
+            EndTurnStage::BannerProtection => {
+                player.end_turn_step = EndTurnStage::SourceOpening;
+                if apply_banner_protection_choice(state, player_idx) {
+                    return Ok(EndTurnResult::AwaitingEndTurnChoice);
+                }
+                EndTurnStage::SourceOpening
+            }
+            EndTurnStage::SourceOpening => {
+                player.end_turn_step = EndTurnStage::PrepareLevelUps;
+                if check_source_opening_crystal(state, player_idx) {
+                    return Ok(EndTurnResult::AwaitingEndTurnChoice);
+                }
+                EndTurnStage::PrepareLevelUps
+            }
+            EndTurnStage::PrepareLevelUps => {
+                apply_mysterious_box_cleanup(state, player_idx);
+                apply_crystal_mastery_return(state, player_idx);
+                apply_ring_fame_bonus(state, player_idx);
+                process_level_ups(state, player_idx);
+
+                // Return the Source dice before reward selection, retaining turn effects for draw.
+                return_player_dice(state, player_idx);
+                reset_player_turn_mana(&mut state.players[player_idx]);
+                EndTurnStage::LevelUpRewards
+            }
+            EndTurnStage::LevelUpRewards => {
+                return Ok(finish_end_turn_after_level_ups(state, player_idx));
+            }
+            EndTurnStage::AfterLongNight => {
+                player.end_turn_step = EndTurnStage::Start;
+                return Ok(advance_turn(state, player_idx, false));
+            }
+        };
+        state.players[player_idx].end_turn_step = next_stage;
     }
+}
 
-    // Step 3: Banner of Protection wound removal
-    if step < 3 {
-        if apply_banner_protection_choice(state, player_idx) {
-            state.players[player_idx].end_turn_step = 3;
-            return Ok(EndTurnResult::AwaitingEndTurnChoice);
-        }
-        state.players[player_idx].end_turn_step = 3;
-    }
-
-    // Step 4: Source Opening crystal grant + reroll
-    if step < 4 {
-        if check_source_opening_crystal(state, player_idx) {
-            state.players[player_idx].end_turn_step = 4;
-            return Ok(EndTurnResult::AwaitingEndTurnChoice);
-        }
-        state.players[player_idx].end_turn_step = 4;
-    }
-
-    // Step 6+: All automated (no pending)
-    apply_mysterious_box_cleanup(state, player_idx);
-    apply_crystal_mastery_return(state, player_idx);
-    apply_ring_fame_bonus(state, player_idx);
-
-    // Level-ups
-    process_level_ups(state, player_idx);
+/// Promote the next reward or finish the draw and advance once all rewards are resolved.
+pub(crate) fn finish_end_turn_after_level_ups(
+    state: &mut GameState,
+    player_idx: usize,
+) -> EndTurnResult {
     if promote_level_up_reward(state, player_idx) {
-        cleanup_end_turn_mana(state, player_idx);
-        reset_player_turn_inner(&mut state.players[player_idx]);
-        return Ok(EndTurnResult::AwaitingLevelUpRewards);
+        return EndTurnResult::AwaitingLevelUpRewards;
     }
 
-    // Mountain Lore hand limit bonus (before card draw)
-    apply_mountain_lore_bonus(state, player_idx);
-
-    // Check Time Bending BEFORE modifiers expire (TimeBendingActive has Turn duration)
-    let is_time_bending = is_rule_active(state, player_idx, RuleOverride::TimeBendingActive);
-
-    // Card flow: play area → discard, draw up to hand limit
-    // (Time Bending: return played cards to hand, skip draw)
+    // A legacy level-up snapshot has stage Start because the old flow already reset the turn.
+    let needs_turn_reset = state.players[player_idx].end_turn_step == EndTurnStage::LevelUpRewards;
+    let is_time_bending = if needs_turn_reset {
+        apply_mountain_lore_bonus(state, player_idx);
+        is_rule_active(state, player_idx, RuleOverride::TimeBendingActive)
+    } else {
+        false
+    };
     let awaiting_long_night = if is_time_bending {
         process_time_bending_card_flow(state, player_idx);
         false
@@ -182,18 +174,17 @@ pub fn end_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnResul
         process_card_flow(state, player_idx)
     };
 
-    // Return dice while the spent and reserved die records are still available.
-    cleanup_end_turn_mana(state, player_idx);
-    reset_player_turn_inner(&mut state.players[player_idx]);
-
-    if awaiting_long_night {
-        return Ok(EndTurnResult::AwaitingEndTurnChoice);
+    if needs_turn_reset {
+        let player_id = &state.players[player_idx].id;
+        crate::action_pipeline::expire_modifiers_turn_end(&mut state.active_modifiers, player_id);
+        reset_player_turn_inner(&mut state.players[player_idx]);
     }
 
-    // Determine next player or round end
-    let result = advance_turn(state, player_idx, is_time_bending);
-
-    Ok(result)
+    if awaiting_long_night {
+        state.players[player_idx].end_turn_step = EndTurnStage::AfterLongNight;
+        return EndTurnResult::AwaitingEndTurnChoice;
+    }
+    advance_turn(state, player_idx, is_time_bending)
 }
 
 // =============================================================================
@@ -415,15 +406,7 @@ pub fn process_level_ups_pub(state: &mut GameState, player_idx: usize) {
     process_level_ups(state, player_idx);
 }
 
-/// Public wrapper for process_card_flow (used by action_pipeline after level-up rewards).
-/// Returns true if Long Night mid-draw choice is now pending.
-pub fn process_card_flow_pub(state: &mut GameState, player_idx: usize) -> bool {
-    process_card_flow(state, player_idx)
-}
-
-/// Public wrapper for advance_turn (used by action_pipeline after level-up rewards).
-/// Note: Time Bending is always false here because modifiers were already expired
-/// before level-up reward resolution.
+/// Advance after a turn whose card flow and cleanup are complete.
 pub fn advance_turn_pub(state: &mut GameState, player_idx: usize) -> EndTurnResult {
     advance_turn(state, player_idx, false)
 }
@@ -442,7 +425,7 @@ pub fn forfeit_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnR
     return_player_dice(state, player_idx);
 
     // Minimal turn reset (clear flags, mana, etc.) — no site benefits
-    reset_player_turn_inner(&mut state.players[player_idx]);
+    reset_player_turn(state, player_idx);
 
     // Advance to next player
     Ok(advance_turn(state, player_idx, false))
@@ -545,20 +528,6 @@ fn promote_level_up_reward(state: &mut GameState, player_idx: usize) -> bool {
 
     player.pending.active = Some(ActivePending::LevelUpReward(reward));
     true
-}
-
-/// Public wrapper for promote_level_up_reward (used by action_pipeline after final reward).
-pub fn promote_level_up_reward_pub(state: &mut GameState, player_idx: usize) -> bool {
-    promote_level_up_reward(state, player_idx)
-}
-
-/// Return held dice and expire the player's turn-duration modifiers.
-fn cleanup_end_turn_mana(state: &mut GameState, player_idx: usize) {
-    return_player_dice(state, player_idx);
-
-    // Expire turn-duration modifiers
-    let player_id = state.players[player_idx].id.clone();
-    crate::action_pipeline::expire_modifiers_turn_end(&mut state.active_modifiers, &player_id);
 }
 
 // =============================================================================
@@ -736,14 +705,22 @@ fn process_time_bending_card_flow(state: &mut GameState, player_idx: usize) {
 // Player turn reset
 // =============================================================================
 
+fn reset_player_turn_mana(player: &mut PlayerState) {
+    player.pure_mana.clear();
+    player.used_die_ids.clear();
+    player.mana_draw_die_ids.clear();
+    player.mana_used_this_turn.clear();
+}
+
 /// Reset all turn-specific state on a player.
 ///
 /// Matches TS `createResetPlayer()` in `playerReset.ts`.
 /// Fields that persist across turns (fame, level, crystals, skills, units, etc.)
 /// are left unchanged.
-#[cfg(test)]
 pub(crate) fn reset_player_turn(state: &mut GameState, player_idx: usize) {
-    reset_player_turn_inner(&mut state.players[player_idx]);
+    let player = &mut state.players[player_idx];
+    reset_player_turn_mana(player);
+    reset_player_turn_inner(player);
 }
 
 fn reset_player_turn_inner(player: &mut PlayerState) {
@@ -786,12 +763,6 @@ fn reset_player_turn_inner(player: &mut PlayerState) {
         .flags
         .remove(PlayerFlags::DISCARDED_CARD_THIS_TURN);
 
-    // Clear mana state (crystals persist, tokens don't)
-    player.pure_mana.clear();
-    player.used_die_ids.clear();
-    player.mana_draw_die_ids.clear();
-    player.mana_used_this_turn.clear();
-
     // Clear combat accumulator
     player.combat_accumulator = CombatAccumulator::default();
 
@@ -825,7 +796,7 @@ fn reset_player_turn_inner(player: &mut PlayerState) {
     player.skill_cooldowns.used_this_turn.clear();
 
     player.mysterious_box_state = None;
-    player.end_turn_step = 0;
+    player.end_turn_step = EndTurnStage::Start;
     player.scheduled_card_effects.clear();
 }
 
@@ -948,7 +919,7 @@ fn advance_turn(state: &mut GameState, current_player_idx: usize, is_time_bendin
                     expire_interactive_skills_for_player(state, &state.players[pidx].id.clone());
 
                     // 3. Reset turn state for the skipped turn
-                    reset_player_turn_inner(&mut state.players[pidx]);
+                    reset_player_turn(state, pidx);
 
                     // 4. Remove from players_with_final_turn if present
                     let pid = state.players[pidx].id.clone();
@@ -4101,7 +4072,7 @@ mod tests {
         // First end_turn: should stop at Crystal Joy's scheduled reclaim.
         let result = end_turn(&mut state, 0).unwrap();
         assert!(matches!(result, EndTurnResult::AwaitingEndTurnChoice));
-        assert_eq!(state.players[0].end_turn_step, 1);
+        assert_eq!(state.players[0].end_turn_step, EndTurnStage::ScheduledEffects);
         assert!(matches!(
             state.players[0].pending.active,
             Some(ActivePending::CardEndTurnEffect(_))
@@ -4116,7 +4087,7 @@ mod tests {
         apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).unwrap();
 
         // After resolve, end_turn resumes at the scheduled lifecycle effect.
-        assert_eq!(state.players[0].end_turn_step, 1);
+        assert_eq!(state.players[0].end_turn_step, EndTurnStage::ScheduledEffects);
         assert!(matches!(
             state.players[0].pending.active,
             Some(ActivePending::CardEndTurnEffect(_))
@@ -4129,7 +4100,7 @@ mod tests {
 
         // Turn should complete normally now
         assert!(!state.players[0].pending.has_active());
-        assert_eq!(state.players[0].end_turn_step, 0, "Step should reset after turn ends");
+        assert_eq!(state.players[0].end_turn_step, EndTurnStage::Start, "Step should reset after turn ends");
     }
 
     // =========================================================================
@@ -4484,7 +4455,7 @@ mod tests {
         // Step 1: end_turn stops at Crystal Joy's scheduled reclaim.
         let result1 = end_turn(&mut state, 0).unwrap();
         assert!(matches!(result1, EndTurnResult::AwaitingEndTurnChoice));
-        assert_eq!(state.players[0].end_turn_step, 1);
+        assert_eq!(state.players[0].end_turn_step, EndTurnStage::ScheduledEffects);
         assert!(matches!(
             state.players[0].pending.active,
             Some(ActivePending::CardEndTurnEffect(_))
@@ -4500,7 +4471,7 @@ mod tests {
         ).unwrap();
 
         // The following scheduled card effect is pending at the same lifecycle step.
-        assert_eq!(state.players[0].end_turn_step, 1);
+        assert_eq!(state.players[0].end_turn_step, EndTurnStage::ScheduledEffects);
         assert!(matches!(
             state.players[0].pending.active,
             Some(ActivePending::CardEndTurnEffect(_))
@@ -4515,7 +4486,7 @@ mod tests {
         ).unwrap();
 
         // Turn should complete — step resets to 0
-        assert_eq!(state.players[0].end_turn_step, 0);
+        assert_eq!(state.players[0].end_turn_step, EndTurnStage::Start);
         assert!(!state.players[0].pending.has_active());
     }
 
@@ -4538,7 +4509,7 @@ mod tests {
         // First call: stops at Crystal Joy
         let result = end_turn(&mut state, 0).unwrap();
         assert!(matches!(result, EndTurnResult::AwaitingEndTurnChoice));
-        assert_eq!(state.players[0].end_turn_step, 1);
+        assert_eq!(state.players[0].end_turn_step, EndTurnStage::ScheduledEffects);
 
         // Resolve Crystal Joy
         let legal = enumerate_legal_actions(&state, 0);
@@ -4550,7 +4521,7 @@ mod tests {
         ).unwrap();
 
         // Turn completes — Crystal Joy NOT re-triggered (step >= 2 skips it)
-        assert_eq!(state.players[0].end_turn_step, 0, "Step should reset after turn ends");
+        assert_eq!(state.players[0].end_turn_step, EndTurnStage::Start, "Step should reset after turn ends");
     }
 
     /// Banner protection step skipped when flag set but zero wounds.
@@ -4603,7 +4574,7 @@ mod tests {
         ).unwrap();
 
         // Turn should complete — banner protection step was skipped (no wounds)
-        assert_eq!(state.players[0].end_turn_step, 0);
+        assert_eq!(state.players[0].end_turn_step, EndTurnStage::Start);
         assert!(!state.players[0].pending.has_active());
     }
 

@@ -1834,92 +1834,107 @@ fn long_night_mid_draw_respects_hand_limit_bonuses() {
 }
 
 #[test]
-fn long_night_mid_draw_after_even_level_up() {
-    let mut state = setup_playing_game(vec!["march"]);
+fn long_night_mid_draw_after_scheduled_effect_and_level_up() {
+    use mk_types::effect::{CardEndTurnEffect, ScheduledCardEffect};
+    use mk_types::legal_action::CardEndTurnDecision;
+
+    const MARCH: &str = "march";
+    const STAMINA: &str = "stamina";
+    const SWIFTNESS: &str = "swiftness";
+    const RAGE: &str = "rage";
+    const CRYSTAL_JOY: &str = "crystal_joy";
+
+    let mut state = setup_playing_game(vec![MARCH]);
     state.time_of_day = TimeOfDay::Night;
-    state.players[0].selected_tactic =
-        Some(mk_types::ids::TacticId::from(mk_data::tactics::TACTIC_LONG_NIGHT));
-    state.players[0].fame = 3; // crosses level 2 at end of turn
-    state.players[0].deck.clear();
+    state.players[0].selected_tactic = Some(TacticId::from(mk_data::tactics::TACTIC_LONG_NIGHT));
+    state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[1];
+    state.players[0].deck = vec![CardId::from(STAMINA)];
     state.players[0].discard = vec![
-        CardId::from("stamina"),
-        CardId::from("swiftness"),
-        CardId::from("rage"),
+        CardId::from(STAMINA),
+        CardId::from(SWIFTNESS),
+        CardId::from(RAGE),
     ];
+    state.players[0].play_area.push(CardId::from(CRYSTAL_JOY));
+    state.players[0]
+        .scheduled_card_effects
+        .push(ScheduledCardEffect {
+            source_card_id: CardId::from(CRYSTAL_JOY),
+            effect: CardEndTurnEffect::OfferDiscardReclaim { allow_wounds: true },
+        });
 
     let mut undo = UndoStack::new();
-    let epoch = state.action_epoch;
-    apply_legal_action(
-        &mut state,
-        &mut undo,
-        0,
-        &LegalAction::PlayCardSideways {
-            hand_index: 0,
-            card_id: CardId::from("march"),
-            sideways_as: SidewaysAs::Move,
-        },
-        epoch,
-    )
-    .unwrap();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::PlayCardBasic { .. })
+    });
+    assert!(undo.can_undo());
 
-    let epoch = state.action_epoch;
-    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    let end_turn = apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::EndTurn)
+    });
+    assert!(matches!(
+        end_turn.events.as_slice(),
+        [GameEvent::TurnEnded { .. }]
+    ));
+    assert!(undo.is_checkpoint_active());
+    assert!(!undo.can_undo());
+
+    let reclaim = apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::ResolveCardEndTurnEffect {
+                decision: CardEndTurnDecision::SelectDiscard {
+                    discard_index: Some(0)
+                }
+            }
+        )
+    });
+    assert!(matches!(
+        reclaim.events.as_slice(),
+        [GameEvent::LevelUp { .. }]
+    ));
+    assert_eq!(state.players[0].hand, [CardId::from(STAMINA)]);
+    assert!(state.players[0].scheduled_card_effects.is_empty());
+
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::ChooseLevelUpSkill {
+                from_common_pool: false,
+                ..
+            }
+        )
+    });
+    let reward = apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::ChooseLevelUpAdvancedAction { .. })
+    });
+    assert!(matches!(
+        reward.events.as_slice(),
+        [GameEvent::CardGained { .. }]
+    ));
     assert!(matches!(
         state.players[0].pending.active,
-        Some(ActivePending::LevelUpReward(_))
+        Some(ActivePending::TacticDecision(
+            PendingTacticDecision::LongNight { draw_limit: 5 }
+        ))
     ));
+    assert_eq!(state.players[0].hand.len(), 3);
 
-    // Step 1: pick drawn skill 0
-    let epoch = state.action_epoch;
-    apply_legal_action(
-        &mut state,
-        &mut undo,
-        0,
-        &LegalAction::ChooseLevelUpSkill {
-            skill_index: 0,
-            from_common_pool: false,
-        },
-        epoch,
-    )
-    .unwrap();
-
-    // Step 2: pick first AA from offer (placed on top of empty deck, then drawn → hand=1 < 5)
-    let aa_id = state.offers.advanced_actions[0].clone();
-    let epoch = state.action_epoch;
-    apply_legal_action(
-        &mut state,
-        &mut undo,
-        0,
-        &LegalAction::ChooseLevelUpAdvancedAction {
-            advanced_action_id: aa_id,
-        },
-        epoch,
-    )
-    .unwrap();
-
+    let long_night = apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::ResolveTacticDecision {
+                data: TacticDecisionData::LongNightActivate,
+            }
+        )
+    });
     assert!(matches!(
-        state.players[0].pending.active,
-        Some(ActivePending::TacticDecision(PendingTacticDecision::LongNight {
-            draw_limit: 5,
-        }))
+        long_night.events.as_slice(),
+        [GameEvent::TurnStarted { .. }]
     ));
-    assert_eq!(state.players[0].hand.len(), 1);
-
-    let epoch = state.action_epoch;
-    apply_legal_action(
-        &mut state,
-        &mut undo,
-        0,
-        &LegalAction::ResolveTacticDecision {
-            data: TacticDecisionData::LongNightActivate,
-        },
-        epoch,
-    )
-    .unwrap();
-
     assert!(!state.players[0].pending.has_active());
-    assert_eq!(state.players[0].hand.len(), 4);
+    assert_eq!(state.players[0].hand.len(), 5);
+    assert_eq!(state.players[0].discard.len(), 1);
     assert!(state.players[0].flags.contains(PlayerFlags::TACTIC_FLIPPED));
+    assert!(undo.is_checkpoint_active());
+    assert!(!undo.can_undo());
 }
-
-
