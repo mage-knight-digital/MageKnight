@@ -451,7 +451,7 @@ pub fn search_combat_greedy(
         nodes_visited,
         nodes_pruned: 0,
         transpositions: 0,
-        retained_transpositions: seen.len(),
+        retained_transpositions: 0,
         transposition_table_capped: false,
         complete: true,
     })
@@ -1720,7 +1720,6 @@ fn build_combat_transposition_key(
     let GameState {
         // Constant single-player-combat metadata (explicitly omitted).
         phase: _,
-        time_of_day: _,
         round: _,
         turn_order: _,
         current_player_index: _,
@@ -1748,6 +1747,7 @@ fn build_combat_transposition_key(
         next_instance_counter: _,
         event_buffer: _,
         // Combat-relevant state.
+        time_of_day,
         players,
         map,
         combat,
@@ -1832,6 +1832,13 @@ fn build_combat_transposition_key(
     // because non-spell payments consume the first matching-color token via `.position(...)`.
     let has_active_pending = pending_active_opt.is_some();
     let has_restricted_mana = pure_mana.iter().any(|token| token.cannot_power_spells);
+
+    enc.write_if_changed(root.is_some_and(|r| *time_of_day == r.time_of_day), |e| {
+        e.write_u8(match time_of_day {
+            mk_types::enums::TimeOfDay::Day => 0,
+            mk_types::enums::TimeOfDay::Night => 1,
+        });
+    });
 
     enc.write_u32(*fame);
     enc.write_u32(*level);
@@ -2972,6 +2979,8 @@ mod tests {
         let result = search_combat_greedy(&state, &config).unwrap();
         let replay = replay_combat(&state, &result.actions);
 
+        assert_eq!(result.retained_transpositions, 0);
+        assert!(!result.transposition_table_capped);
         assert!(result.nodes_visited <= config.node_limit);
         assert!(replay.combat.is_none(), "greedy path must finish combat");
         assert!(
@@ -3542,6 +3551,14 @@ mod tests {
         assert_ne!(
             combat_transposition_key(&base),
             combat_transposition_key(&with_rng)
+        );
+
+        let mut at_night = base.clone();
+        at_night.time_of_day = mk_types::enums::TimeOfDay::Night;
+        assert_ne!(
+            combat_transposition_key(&base),
+            combat_transposition_key(&at_night),
+            "standalone transposition key must distinguish Day vs Night mana rules"
         );
 
         let mut with_tokens_mutated = base.clone();
