@@ -977,6 +977,10 @@ pub fn apply_legal_action(
         }
     };
 
+    if let Some(combat) = &mut state.combat {
+        combat_actions::prune_defeated_attack_targets(combat);
+    }
+
     // Cross-player boundary: any action executed by a non-active player must not
     // be undoable by the active player.
     if is_cross_player_action {

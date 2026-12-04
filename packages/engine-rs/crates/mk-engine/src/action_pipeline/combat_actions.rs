@@ -68,16 +68,16 @@ pub(super) fn apply_declare_block(
     if block_result.success {
         let all_blocked = (0..attack_count(def)).all(|index| {
             index == attack_index
-                || combat_resolution::attack_is_prevented(enemy, index)
-                || combat_resolution::effective_enemy_attack(
-                    combat,
-                    enemy,
-                    def,
-                    index,
-                    &state.active_modifiers,
-                )
-                .damage
-                    == 0
+                || enemy.attacks_blocked.get(index).copied().unwrap_or(false)
+                || (!enemy.attacks_cancelled.get(index).copied().unwrap_or(false)
+                    && combat_resolution::effective_enemy_attack(
+                        combat,
+                        enemy,
+                        def,
+                        index,
+                        &state.active_modifiers,
+                    )
+                    .reduced_to_zero)
         });
         let enemy = &mut state.combat.as_mut().unwrap().enemies[enemy_idx];
         enemy.attacks_blocked[attack_index] = true;
@@ -765,22 +765,17 @@ pub(super) fn apply_end_combat_phase(
             });
         }
         CombatPhase::Block => {
+            record_zeroed_attacks_as_blocked(state, &player_id);
+
             // Check whether player skipped blocking (unblocked attacks exist and nothing was blocked)
             let (any_attack_blocked, any_unblocked_attack) = {
                 let c = state.combat.as_ref().unwrap();
                 let mut blocked = false;
                 let mut unblocked = false;
                 for enemy in &c.enemies {
-                    if enemy.is_defeated
-                        || enemy.is_summoner_hidden
-                        || combat_resolution::is_enemy_attacks_skipped(
-                            &state.active_modifiers,
-                            enemy.instance_id.as_str(),
-                        )
-                    {
-                        continue;
-                    }
-                    if !combat_resolution::player_faces_enemy(c, player_id.as_str(), enemy) {
+                    if !combat_resolution::can_attack_player(
+                        c, enemy, player_id.as_str(), &state.active_modifiers,
+                    ) {
                         continue;
                     }
                     let def = get_enemy(enemy.enemy_id.as_str());
@@ -823,15 +818,7 @@ pub(super) fn apply_end_combat_phase(
                     ) {
                         continue;
                     }
-                    // Check if ALL attacks are blocked
-                    let all_blocked = enemy
-                        .attacks_blocked
-                        .iter()
-                        .enumerate()
-                        .all(|(i, blocked)| {
-                            *blocked || enemy.attacks_cancelled.get(i).copied().unwrap_or(false)
-                        });
-                    if all_blocked && !enemy.attacks_blocked.is_empty() {
+                    if !enemy.attacks_blocked.is_empty() && enemy.attacks_blocked.iter().all(|&blocked| blocked) {
                         defeat_indices.push(idx);
                     }
                 }
@@ -862,10 +849,9 @@ pub(super) fn apply_end_combat_phase(
             // Set all_damage_blocked_this_phase for conditional effects (e.g. BlockedSuccessfully)
             let all_blocked = {
                 let combat = state.combat.as_ref().unwrap();
-                let undefeated: Vec<&CombatEnemy> =
-                    combat.enemies.iter().filter(|e| !e.is_defeated).collect();
-                undefeated.is_empty()
-                    || undefeated.iter().all(|e| e.is_blocked)
+                combat.enemies.iter().filter(|enemy| {
+                    !enemy.is_defeated && combat_resolution::player_faces_enemy(combat, player_id.as_str(), enemy)
+                }).all(|enemy| enemy.is_blocked)
             };
             state.combat.as_mut().unwrap().all_damage_blocked_this_phase = all_blocked;
 
@@ -978,6 +964,62 @@ pub(super) fn apply_end_combat_phase(
 }
 
 
+/// Zeroing an attack during Block is a successful block, including for Elusive.
+fn record_zeroed_attacks_as_blocked(state: &mut GameState, player_id: &PlayerId) {
+    let combat = state.combat.as_ref().unwrap();
+    let mut newly_blocked = Vec::new();
+    for (enemy_index, enemy) in combat.enemies.iter().enumerate() {
+        if !combat_resolution::can_attack_player(
+            combat,
+            enemy,
+            player_id.as_str(),
+            &state.active_modifiers,
+        ) {
+            continue;
+        }
+        let Some(def) = get_enemy(enemy.enemy_id.as_str()) else {
+            continue;
+        };
+        for attack_index in 0..attack_count(def) {
+            if !combat_resolution::attack_is_prevented(enemy, attack_index)
+                && combat_resolution::effective_enemy_attack(
+                    combat,
+                    enemy,
+                    def,
+                    attack_index,
+                    &state.active_modifiers,
+                )
+                .reduced_to_zero
+            {
+                newly_blocked.push((enemy_index, attack_index));
+            }
+        }
+    }
+
+    let combat = state.combat.as_mut().unwrap();
+    for (enemy_index, attack_index) in newly_blocked {
+        let enemy = &mut combat.enemies[enemy_index];
+        enemy.attacks_blocked[attack_index] = true;
+        enemy.is_blocked = enemy.attacks_blocked.iter().all(|&blocked| blocked);
+    }
+}
+
+/// Keep the declaration usable after an effect defeats one of its targets.
+pub(super) fn prune_defeated_attack_targets(combat: &mut CombatState) {
+    if let Some(targets) = &mut combat.declared_attack_targets {
+        targets.retain(|id| {
+            combat
+                .enemies
+                .iter()
+                .any(|enemy| enemy.instance_id == *id && !enemy.is_defeated)
+        });
+        if targets.is_empty() {
+            combat.declared_attack_targets = None;
+            combat.declared_attack_type = None;
+        }
+    }
+}
+
 /// Auto-process damage from unblocked enemy attacks during Block→AssignDamage transition.
 ///
 /// For each undefeated enemy with unblocked attacks:
@@ -1041,67 +1083,6 @@ pub(super) fn apply_auto_damage(
         }
     })
     .collect();
-
-    // Check if cumbersome reductions make enemies count as fully blocked
-    // (important for Elusive: blocked enemies use lower armor)
-    {
-        let combat = state.combat.as_ref().unwrap();
-        let mut cumbersome_blocked: Vec<usize> = Vec::new();
-
-        for (enemy_idx, enemy) in combat.enemies.iter().enumerate() {
-            if enemy.is_blocked
-                || !combat_resolution::can_attack_player(
-                    combat,
-                    enemy,
-                    state.players[player_idx].id.as_str(),
-                    &state.active_modifiers,
-                )
-            {
-                continue;
-            }
-            let cumbersome_reduction = combat
-                .cumbersome_reductions
-                .get(enemy.instance_id.as_str())
-                .copied()
-                .unwrap_or(0);
-            if cumbersome_reduction == 0 {
-                continue;
-            }
-
-            let def = match get_enemy(enemy.enemy_id.as_str()) {
-                Some(d) => d,
-                None => continue,
-            };
-
-            let num_attacks = attack_count(def);
-            let all_reduced_to_zero = (0..num_attacks).all(|i| {
-                if enemy.attacks_blocked.get(i).copied().unwrap_or(false) {
-                    return true;
-                }
-                if enemy.attacks_cancelled.get(i).copied().unwrap_or(false) {
-                    return true;
-                }
-                combat_resolution::effective_enemy_attack(
-                    combat,
-                    enemy,
-                    def,
-                    i,
-                    &state.active_modifiers,
-                )
-                .damage
-                    == 0
-            });
-
-            if all_reduced_to_zero {
-                cumbersome_blocked.push(enemy_idx);
-            }
-        }
-
-        let combat = state.combat.as_mut().unwrap();
-        for idx in cumbersome_blocked {
-            combat.enemies[idx].is_blocked = true;
-        }
-    }
 
     // Apply damage
     let mut total_wounds_to_hand = 0u32;

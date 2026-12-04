@@ -40,41 +40,30 @@ pub fn calculate_effective_attack(
     attack_elements: &ElementalValues,
     resistances: &[ResistanceElement],
 ) -> u32 {
-    let mut total = 0u32;
+    effective_attack_against_group(
+        attack_elements,
+        resistances,
+        is_attack_resisted(Element::ColdFire, resistances),
+    )
+}
 
-    if attack_elements.physical > 0 {
-        if is_attack_resisted(Element::Physical, resistances) {
-            total += attack_elements.physical / 2;
-        } else {
-            total += attack_elements.physical;
-        }
-    }
-
-    if attack_elements.fire > 0 {
-        if is_attack_resisted(Element::Fire, resistances) {
-            total += attack_elements.fire / 2;
-        } else {
-            total += attack_elements.fire;
-        }
-    }
-
-    if attack_elements.ice > 0 {
-        if is_attack_resisted(Element::Ice, resistances) {
-            total += attack_elements.ice / 2;
-        } else {
-            total += attack_elements.ice;
-        }
-    }
-
-    if attack_elements.cold_fire > 0 {
-        if is_attack_resisted(Element::ColdFire, resistances) {
-            total += attack_elements.cold_fire / 2;
-        } else {
-            total += attack_elements.cold_fire;
-        }
-    }
-
-    total
+fn effective_attack_against_group(
+    attack: &ElementalValues,
+    resistances: &[ResistanceElement],
+    cold_fire_resisted: bool,
+) -> u32 {
+    [
+        (
+            attack.physical,
+            resistances.contains(&ResistanceElement::Physical),
+        ),
+        (attack.fire, resistances.contains(&ResistanceElement::Fire)),
+        (attack.ice, resistances.contains(&ResistanceElement::Ice)),
+        (attack.cold_fire, cold_fire_resisted),
+    ]
+    .into_iter()
+    .map(|(value, resisted)| if resisted { value / 2 } else { value })
+    .sum()
 }
 
 /// Combine resistances from all target enemies (union).
@@ -482,6 +471,11 @@ pub fn resolve_attack_with_city(
     // Collect definitions for resistance combination
     let defs: Vec<&EnemyDefinition> = targets.iter().map(|(_, def)| *def).collect();
     let mut combined_resistances = combine_resistances(&defs);
+    let cold_fire_resisted = !removed_resistances.contains(&ResistanceElement::Fire)
+        && !removed_resistances.contains(&ResistanceElement::Ice)
+        && defs
+            .iter()
+            .any(|def| is_attack_resisted(Element::ColdFire, def.resistances));
 
     // Filter out removed resistances
     combined_resistances.retain(|r| !removed_resistances.contains(r));
@@ -494,12 +488,19 @@ pub fn resolve_attack_with_city(
                 .get(enemy.instance_id.as_str())
                 .copied()
                 .unwrap_or(0);
-            (get_enemy_armor_for_phase(def, phase, enemy.is_blocked) as i32 + bonus + city_armor as i32).max(0) as u32
+            (get_enemy_armor_for_phase(def, phase, enemy.is_blocked) as i32
+                + bonus
+                + city_armor as i32)
+                .max(0) as u32
         })
         .sum();
 
     finish_attack(
-        calculate_effective_attack(available_elements, &combined_resistances),
+        effective_attack_against_group(
+            available_elements,
+            &combined_resistances,
+            cold_fire_resisted,
+        ),
         total_armor,
         targets,
     )
@@ -630,20 +631,27 @@ pub(crate) fn evaluate_attack(
         &combat.defend_bonuses,
     );
     let mut resistances = Vec::new();
+    let mut cold_fire_resisted = false;
     let mut total_armor = 0;
     for (enemy, def) in &targets {
         if let Some(bonus) = combat.per_enemy_attack.get(enemy.instance_id.as_str()) {
             available = add_elements(&available, &select_pool(bonus));
         }
-        for &resist in def.resistances {
-            if !resistances.contains(&resist)
-                && !modifiers.iter().any(|modifier| {
-                    resistance_removed(modifier, &enemy.instance_id, resist, Some(&player.id))
-                })
-            {
+        let target_resistances = def.resistances.iter().copied().filter(|&resist| {
+            !modifiers.iter().any(|modifier| {
+                resistance_removed(modifier, &enemy.instance_id, resist, Some(&player.id))
+            })
+        });
+        let mut has_fire = false;
+        let mut has_ice = false;
+        for resist in target_resistances {
+            has_fire |= resist == ResistanceElement::Fire;
+            has_ice |= resist == ResistanceElement::Ice;
+            if !resistances.contains(&resist) {
                 resistances.push(resist);
             }
         }
+        cold_fire_resisted |= has_fire && has_ice;
         let new_defend = defend
             .iter()
             .find(|assignment| assignment.target == enemy.instance_id)
@@ -652,7 +660,7 @@ pub(crate) fn evaluate_attack(
     }
 
     let result = finish_attack(
-        calculate_effective_attack(&available, &resistances),
+        effective_attack_against_group(&available, &resistances, cold_fire_resisted),
         total_armor,
         &targets,
     );
@@ -999,6 +1007,7 @@ pub(crate) fn player_faces_enemy(
 
 pub(crate) struct EffectiveEnemyAttack {
     pub damage: u32,
+    pub reduced_to_zero: bool,
     pub element: Element,
     pub is_swift: bool,
     pub city_color: Option<BasicManaColor>,
@@ -1027,8 +1036,10 @@ pub(crate) fn effective_enemy_attack(
         .copied()
         .unwrap_or(0);
 
+    let damage = modified_damage.saturating_sub(reduction);
     EffectiveEnemyAttack {
-        damage: modified_damage.saturating_sub(reduction),
+        damage,
+        reduced_to_zero: damage == 0 && modified_damage.max(base_damage) > 0,
         element,
         is_swift,
         city_color,
@@ -1769,7 +1780,14 @@ mod tests {
         let used = BTreeMap::new();
 
         let result = plan_defend(enemies.iter(), &target_ids, &used, &BTreeMap::new());
-        assert_eq!(result[0].bonus, 1);
+        assert_eq!(
+            result[0],
+            DefendAssignment {
+                defender: enemies[0].instance_id.clone(),
+                target: target_ids[0].clone(),
+                bonus: 1,
+            },
+        );
     }
 
     #[test]
@@ -1821,7 +1839,14 @@ mod tests {
         let used = BTreeMap::new();
 
         let result = plan_defend(enemies.iter(), &target_ids, &used, &BTreeMap::new());
-        assert_eq!(result[0].bonus, 2);
+        assert_eq!(
+            result[0],
+            DefendAssignment {
+                defender: enemies[0].instance_id.clone(),
+                target: target_ids[0].clone(),
+                bonus: 2,
+            },
+        );
     }
 
     #[test]
@@ -1880,13 +1905,22 @@ mod tests {
 
         let result = plan_defend(enemies.iter(), &target_ids, &used, &BTreeMap::new());
         // First defender (corrupted_priests, defend=1) protects enemy_1
-        assert_eq!(result[0].bonus, 1);
-        // Second defender (elven_protectors, defend=2) protects enemy_2
-        // But wait — elven_protectors IS enemy_1, so it's also a target. But it hasn't been used as defender.
-        // Actually enemy_1 IS the elven_protectors. The defender logic assigns:
-        // - For target enemy_1: first available = enemy_0 (corrupted_priests, defend=1) → +1
-        // - For target enemy_2: first available = enemy_1 (elven_protectors, defend=2) → +2
-        assert_eq!(result[1].bonus, 2);
+        assert_eq!(
+            result[0],
+            DefendAssignment {
+                defender: enemies[0].instance_id.clone(),
+                target: target_ids[0].clone(),
+                bonus: 1,
+            },
+        );
+        assert_eq!(
+            result[1],
+            DefendAssignment {
+                defender: enemies[1].instance_id.clone(),
+                target: target_ids[1].clone(),
+                bonus: 2,
+            },
+        );
     }
 
     #[test]

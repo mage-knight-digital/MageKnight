@@ -340,6 +340,190 @@ fn cooperative_damage_assignment_respects_each_owner() {
 }
 
 #[test]
+fn whirlwind_keeps_the_surviving_declared_target_resolvable() {
+    const PROWLERS: &str = "prowlers";
+    const WHIRLWIND: &str = "whirlwind";
+    let mut state = setup_combat_game(&[PROWLERS, PROWLERS]);
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::Attack;
+    let survivor = combat.enemies[1].instance_id.clone();
+    combat.declared_attack_targets = Some(
+        combat
+            .enemies
+            .iter()
+            .map(|enemy| enemy.instance_id.clone())
+            .collect(),
+    );
+    combat.declared_attack_type = Some(CombatType::Melee);
+    state.time_of_day = TimeOfDay::Night;
+    state.source.dice.clear();
+    state.players[0].hand = vec![WHIRLWIND.into()];
+    state.players[0].pure_mana = [ManaColor::White, ManaColor::Black]
+        .into_iter()
+        .map(|color| ManaToken {
+            color,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        })
+        .collect();
+    state.players[0]
+        .combat_accumulator
+        .attack
+        .normal_elements
+        .physical = 3;
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::PlayCardPowered { .. })
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::ResolveChoice { choice_index: 0 })
+    });
+    let combat = state.combat.as_ref().unwrap();
+    assert_eq!(
+        combat.declared_attack_targets.as_deref(),
+        Some([survivor].as_slice())
+    );
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::ResolveAttack)
+    });
+    assert!(state
+        .combat
+        .as_ref()
+        .unwrap()
+        .enemies
+        .iter()
+        .all(|enemy| enemy.is_defeated));
+}
+
+#[test]
+fn zeroed_elusive_attack_is_blocked_before_interactive_damage() {
+    const AIR_ELEMENTAL: &str = "air_elemental";
+    const PROWLERS: &str = "prowlers";
+    const SHOCKTROOPS: &str = "shocktroops";
+    const SHOCKTROOPS_INSTANCE: &str = "shocktroops_0";
+    const TAUNT: usize = 2;
+    let mut state = setup_combat_game(&[AIR_ELEMENTAL, PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.players[0].units.push(PlayerUnit {
+        unit_id: SHOCKTROOPS.into(),
+        instance_id: SHOCKTROOPS_INSTANCE.into(),
+        level: 2,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::ActivateUnit {
+                ability_index: TAUNT,
+                ..
+            }
+        )
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::ResolveChoice { choice_index: 0 })
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::EndCombatPhase)
+    });
+    let enemy = &state.combat.as_ref().unwrap().enemies[0];
+    assert!(enemy.attacks_blocked[0]);
+    assert!(enemy.is_blocked);
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::AssignDamageToHero {
+                enemy_index: 1,
+                attack_index: 0
+            }
+        )
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::EndCombatPhase)
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::SubsetSelect { index: 0 })
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::SubsetConfirm)
+    });
+    state.players[0]
+        .combat_accumulator
+        .attack
+        .normal_elements
+        .cold_fire = 8;
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::ResolveAttack)
+    });
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+}
+
+#[test]
+fn cold_fire_is_full_strength_against_separately_resistant_targets() {
+    const FIRE_GOLEMS: &str = "fire_golems";
+    const ICE_GOLEMS: &str = "ice_golems";
+    let mut state = setup_combat_game(&[FIRE_GOLEMS, ICE_GOLEMS]);
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::Attack;
+    combat.declared_attack_targets = Some(
+        combat
+            .enemies
+            .iter()
+            .map(|enemy| enemy.instance_id.clone())
+            .collect(),
+    );
+    combat.declared_attack_type = Some(CombatType::Melee);
+    state.players[0]
+        .combat_accumulator
+        .attack
+        .normal_elements
+        .cold_fire = 8;
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::ResolveAttack)
+    });
+    assert!(state
+        .combat
+        .as_ref()
+        .unwrap()
+        .enemies
+        .iter()
+        .all(|enemy| enemy.is_defeated));
+}
+
+#[test]
+fn cancelling_an_elusive_attack_keeps_the_higher_armor() {
+    const AIR_ELEMENTAL: &str = "air_elemental";
+    let mut state = setup_combat_game(&[AIR_ELEMENTAL]);
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::Block;
+    combat.enemies[0].attacks_cancelled[0] = true;
+    let target = combat.enemies[0].instance_id.clone();
+
+    let mut undo = UndoStack::new();
+    for _ in 0..2 {
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(action, LegalAction::EndCombatPhase)
+        });
+    }
+    let evaluation = crate::combat_resolution::evaluate_attack(
+        &state,
+        &state.players[0],
+        &[target],
+        CombatType::Melee,
+    )
+    .unwrap();
+    assert_eq!(evaluation.result.total_armor, 8);
+}
+
+#[test]
 fn declare_block_marks_attack_blocked() {
     let mut state = setup_combat_game(&["prowlers"]); // 4 physical
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
