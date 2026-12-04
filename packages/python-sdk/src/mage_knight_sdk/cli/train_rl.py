@@ -573,6 +573,7 @@ def _train_ppo_native(
         batch_terminated: list[bool] = []
         batch_stats: list[EpisodeTrainingStats] = []
         batch_results: list[Any] = []
+        batch_discarded: list[bool] = []
 
         for i in range(batch_size):
             seed = args.seed if args.fixed_seed else args.seed + resume_episode_offset + episode_num + i
@@ -600,6 +601,7 @@ def _train_ppo_native(
                     scenario_triggered=result.scenario_end_triggered,
                 ))
                 batch_results.append(result)
+                batch_discarded.append(True)
                 continue
 
             episode_total_reward = sum(t.reward for t in transitions)
@@ -617,6 +619,7 @@ def _train_ppo_native(
                 scenario_triggered=result.scenario_end_triggered,
             ))
             batch_results.append(result)
+            batch_discarded.append(False)
 
         # PPO optimization
         if episodes_data:
@@ -670,8 +673,13 @@ def _train_ppo_native(
             global_ep = resume_episode_offset + episode_num + i + 1
             seed = args.seed if args.fixed_seed else args.seed + resume_episode_offset + episode_num + i
             ep_result = batch_results[i]
-            normalized_terminal_fame = reward_normalizer.normalize_component(
-                ep_result.reward_breakdown.terminal_fame,
+            is_discarded = batch_discarded[i]
+            reward_breakdown = None if is_discarded else ep_result.reward_breakdown
+            tiles_explored = 0 if is_discarded else ep_result.tiles_explored
+            normalized_terminal_fame = (
+                0.0
+                if reward_breakdown is None
+                else reward_normalizer.normalize_component(reward_breakdown.terminal_fame)
             )
 
             logged_stats = _with_opt(stats, opt_stats)
@@ -681,8 +689,8 @@ def _train_ppo_native(
                 seed=seed,
                 stats=logged_stats,
                 fame=ep_result.fame,
-                tiles_explored=ep_result.tiles_explored,
-                reward_breakdown=ep_result.reward_breakdown,
+                tiles_explored=tiles_explored,
+                reward_breakdown=reward_breakdown,
                 normalized_terminal_fame=normalized_terminal_fame,
             )
 
@@ -697,7 +705,7 @@ def _train_ppo_native(
                     global_ep,
                     logged_stats,
                     fame=ep_result.fame,
-                    reward_breakdown=ep_result.reward_breakdown,
+                    reward_breakdown=reward_breakdown,
                     normalized_terminal_fame=normalized_terminal_fame,
                 )
 

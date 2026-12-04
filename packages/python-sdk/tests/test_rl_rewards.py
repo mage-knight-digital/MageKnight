@@ -824,3 +824,117 @@ class NativeRewardValidationAndCliTest(unittest.TestCase):
 
             self.assertEqual(exit_code, 0)
             self.assertTrue((run_dir / "run_config.json").exists())
+
+    def test_hard_limit_bootstrap_failure_keeps_breakdown_matching_transitions(self) -> None:
+        from mage_knight_sdk.sim.rl.native_rl_runner import run_native_rl_game_ppo
+
+        class FailingBootstrapPolicy(_DeterministicTestPolicy):
+            def evaluate_encoded_value(self, encoded_step: Any) -> float:
+                del encoded_step
+                raise RuntimeError("bootstrap failed")
+
+        rewards = RewardConfig(
+            step_penalty=-0.02,
+            terminal_max_steps_penalty=-0.5,
+            terminal_failure_penalty=-1.0,
+            cards_remaining_bonus=10.0,
+        )
+        result, transitions, terminated = run_native_rl_game_ppo(
+            seed=42,
+            hero="arythea",
+            policy=FailingBootstrapPolicy(),
+            reward_config=rewards,
+            max_steps=3,
+        )
+
+        self.assertEqual(result.outcome, "engine_error")
+        self.assertFalse(terminated)
+        self.assertEqual(len(transitions), 3)
+        self.assertAlmostEqual(result.reward_breakdown.terminal_bonus, -1.0)
+        self.assertAlmostEqual(result.reward_breakdown.cards_remaining_bonus, 0.0)
+        self.assertAlmostEqual(result.reward_breakdown.step_penalty, -0.06)
+        self.assertAlmostEqual(sum(t.reward for t in transitions), -1.06)
+
+    def test_train_ppo_native_omits_breakdown_for_discarded_error_episodes(self) -> None:
+        from argparse import Namespace
+        from unittest.mock import patch
+        from mage_knight_sdk.cli.train_rl import _train_ppo_native
+        from mage_knight_sdk.sim.rl.native_rl_runner import NativeRunResult
+
+        class RecordingTB(_TBWriter):
+            def __init__(self) -> None:
+                super().__init__(log_dir=None)
+                self.logged: list[tuple[int, float, object | None]] = []
+
+            def log_episode(
+                self,
+                episode: int,
+                stats: Any,
+                fame: float,
+                game_score: int | None = None,
+                reward_breakdown: Any = None,
+                normalized_terminal_fame: float = 0.0,
+            ) -> None:
+                del fame, game_score, normalized_terminal_fame
+                self.logged.append((episode, stats.total_reward, reward_breakdown))
+
+            def log_explained_variance(
+                self,
+                episode: int,
+                returns: list[float],
+                values: list[float],
+            ) -> None:
+                del episode, returns, values
+
+        fake_result = NativeRunResult(
+            seed=1,
+            outcome="engine_error",
+            steps=1,
+            fame=0,
+            level=1,
+            round=1,
+            reason="boom",
+            tiles_explored=2,
+            reward_breakdown=RewardBreakdown(step_penalty=-0.02, terminal_bonus=-1.0),
+        )
+        tb = RecordingTB()
+        args = Namespace(
+            episodes=1,
+            batch_episodes=1,
+            seed=1,
+            fixed_seed=True,
+            hero="arythea",
+            max_steps=5,
+            gamma=0.99,
+            gae_lambda=0.95,
+            clip_epsilon=0.2,
+            ppo_epochs=1,
+            max_grad_norm=0.5,
+            mini_batch_size=32,
+            checkpoint_every=0,
+            no_final_checkpoint=True,
+        )
+        policy = _DeterministicTestPolicy()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            metrics_path = tmp_path / "training_log.ndjson"
+            with patch(
+                "mage_knight_sdk.sim.rl.native_rl_runner.run_native_rl_game_ppo",
+                return_value=(fake_result, [], False),
+            ):
+                exit_code = _train_ppo_native(
+                    args=args,
+                    policy=policy,
+                    reward_config=RewardConfig(),
+                    checkpoint_dir=tmp_path,
+                    metrics_path=metrics_path,
+                    tb=tb,
+                )
+            record = json.loads(metrics_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(record["total_reward"], 0.0)
+        self.assertEqual(record["tiles_explored"], 0)
+        self.assertNotIn("reward_breakdown", record)
+        self.assertEqual(tb.logged, [(1, 0.0, None)])

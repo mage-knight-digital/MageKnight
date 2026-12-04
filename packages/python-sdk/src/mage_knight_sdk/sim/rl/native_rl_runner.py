@@ -345,6 +345,10 @@ def run_native_rl_game_ppo(
             termination_cause = (
                 TERMINATION_NATURAL_END if outcome == "ended" else TERMINATION_HARD_LIMIT
             )
+            bootstrap_value = None
+            if outcome != "ended":
+                final_encoded = py_encoded_to_encoded_step(py_encoded)
+                bootstrap_value = policy.evaluate_encoded_value(final_encoded)
             terminal = accumulator.record_terminal(
                 reward_config,
                 termination_cause,
@@ -352,10 +356,6 @@ def run_native_rl_game_ppo(
                 non_wound_hand_size=_non_wound_hand_size(engine, py_encoded),
             )
             last = transitions[-1]
-            bootstrap_value = None
-            if outcome != "ended":
-                final_encoded = py_encoded_to_encoded_step(py_encoded)
-                bootstrap_value = policy.evaluate_encoded_value(final_encoded)
             transitions[-1] = Transition(
                 encoded_step=last.encoded_step,
                 action_index=last.action_index,
