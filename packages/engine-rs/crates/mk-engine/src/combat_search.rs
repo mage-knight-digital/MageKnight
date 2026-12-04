@@ -23,7 +23,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
-use mk_data::enemies::{attack_count, get_enemy};
+use mk_data::enemies::get_enemy;
 use mk_types::enums::{CombatPhase, CombatType, Element, ResistanceElement, SidewaysAs};
 use mk_types::legal_action::{LegalAction, LegalActionSet};
 use mk_types::state::{ElementalValues, GameState};
@@ -523,7 +523,7 @@ fn greedy_state_value(
         CombatPhase::Attack => projected_attack_fame(state)? * weights.fame,
         CombatPhase::Block => {
             projected_future_attack_fame(state)? * weights.fame
-                - (projected_incoming_wounds(state)? - projected_avoided_wounds(state)?)
+                - (projected_incoming_wounds(state) - projected_avoided_wounds(state))
                     * weights.wound
         }
         CombatPhase::AssignDamage => projected_future_attack_fame(state)? * weights.fame,
@@ -794,20 +794,16 @@ fn projected_future_attack_fame(state: &GameState) -> Result<f64, GreedyCombatEr
             get_enemy(enemy.enemy_id.as_str()).ok_or_else(|| GreedyCombatError::UnknownEnemy {
                 enemy_id: enemy.enemy_id.as_str().to_owned(),
             })?;
-        let target_ids = vec![enemy.instance_id.clone()];
-        let defend = crate::combat_resolution::auto_assign_defend(
-            &combat.enemies,
-            &target_ids,
-            &combat.used_defend,
-            &combat.defend_bonuses,
-        );
-        let armor = crate::legal_actions::combat::compute_total_target_armor(
-            combat,
-            &target_ids,
-            &state.active_modifiers,
-            Some(&defend),
-        );
-        let physical_cost = if definition
+        let Some(evaluation) = crate::combat_resolution::evaluate_attack(
+            state,
+            &state.players[0],
+            std::slice::from_ref(&enemy.instance_id),
+            CombatType::Melee,
+        ) else {
+            continue;
+        };
+        let armor = evaluation.result.total_armor;
+        let physical_cost = if evaluation
             .resistances
             .contains(&ResistanceElement::Physical)
         {
@@ -879,7 +875,6 @@ fn projected_attack_fame(state: &GameState) -> Result<f64, GreedyCombatError> {
         });
     }
 
-    let accumulator = &player.combat_accumulator;
     let mut best = 0.0f64;
     for instance_id in candidate_ids {
         let enemy = combat
@@ -891,44 +886,16 @@ fn projected_attack_fame(state: &GameState) -> Result<f64, GreedyCombatError> {
             get_enemy(enemy.enemy_id.as_str()).ok_or_else(|| GreedyCombatError::UnknownEnemy {
                 enemy_id: enemy.enemy_id.as_str().to_owned(),
             })?;
-        let fortified = crate::combat_resolution::is_effectively_fortified(
-            definition,
-            enemy.instance_id.as_str(),
-            combat.is_at_fortified_site,
-            &state.active_modifiers,
-        );
-        let available = match combat.phase {
-            CombatPhase::RangedSiege => {
-                let siege = crate::combat_resolution::subtract_elements(
-                    &accumulator.attack.siege_elements,
-                    &accumulator.assigned_attack.siege_elements,
-                );
-                if fortified {
-                    siege
-                } else {
-                    let ranged = crate::combat_resolution::subtract_elements(
-                        &accumulator.attack.ranged_elements,
-                        &accumulator.assigned_attack.ranged_elements,
-                    );
-                    crate::combat_resolution::add_elements(&siege, &ranged)
-                }
-            }
-            CombatPhase::Attack => crate::combat_resolution::subtract_elements(
-                &accumulator.attack.normal_elements,
-                &accumulator.assigned_attack.normal_elements,
-            ),
-            _ => unreachable!(),
-        };
-        let effective_attack = crate::combat_resolution::calculate_effective_attack(
-            &available,
-            definition.resistances,
-        );
-        let armor = crate::legal_actions::combat::compute_total_target_armor(
-            combat,
+        let Some(evaluation) = crate::combat_resolution::evaluate_attack(
+            state,
+            player,
             std::slice::from_ref(&enemy.instance_id),
-            &state.active_modifiers,
-            None,
-        );
+            attack_type,
+        ) else {
+            continue;
+        };
+        let effective_attack = evaluation.result.effective_attack;
+        let armor = evaluation.result.total_armor;
         let progress = if armor == 0 {
             1.0
         } else {
@@ -940,109 +907,57 @@ fn projected_attack_fame(state: &GameState) -> Result<f64, GreedyCombatError> {
 }
 
 /// Estimate wounds avoided by block already accumulated or committed.
-fn projected_avoided_wounds(state: &GameState) -> Result<f64, GreedyCombatError> {
+fn projected_avoided_wounds(state: &GameState) -> f64 {
     let combat = state.combat.as_ref().unwrap();
     let player = &state.players[0];
     let mut best_avoided = 0.0f64;
-
-    for enemy in combat.enemies.iter().filter(|enemy| !enemy.is_defeated) {
-        let definition =
-            get_enemy(enemy.enemy_id.as_str()).ok_or_else(|| GreedyCombatError::UnknownEnemy {
-                enemy_id: enemy.enemy_id.as_str().to_owned(),
-            })?;
-        let city_color = crate::combat_resolution::effective_city_color_for_enemy(combat, enemy);
-        for attack_index in 0..attack_count(definition) {
-            if enemy
-                .attacks_cancelled
-                .get(attack_index)
-                .copied()
-                .unwrap_or(false)
-            {
-                continue;
-            }
-            let (damage, element, is_swift) =
-                crate::combat_resolution::get_enemy_attack_info_with_city(
-                    definition,
-                    attack_index,
-                    city_color,
-                );
-            if damage == 0 {
-                continue;
-            }
+    for (_, attack_index, definition, attack) in crate::combat_resolution::unassigned_attacks(
+        combat,
+        player.id.as_str(),
+        &state.active_modifiers,
+    ) {
+        let block = crate::combat_resolution::evaluate_block(
+            &player.combat_accumulator.block_elements,
+            attack.damage,
+            attack.element,
+            attack.is_swift,
+        );
+        if block.success {
             let (wounds, is_poison) =
                 crate::combat_resolution::calculate_hero_wounds_with_damage_and_city(
                     definition,
                     attack_index,
                     player.armor,
-                    damage,
-                    city_color,
+                    attack.damage,
+                    attack.city_color,
                 );
-            let wounds_if_unblocked = wounds + u32::from(is_poison);
-            let already_blocked = enemy
-                .attacks_blocked
-                .get(attack_index)
-                .copied()
-                .unwrap_or(false);
-            if already_blocked {
-                continue;
-            }
-            let required = if is_swift {
-                damage.saturating_mul(2)
-            } else {
-                damage
-            };
-            let effective = crate::combat_resolution::calculate_effective_block(
-                &player.combat_accumulator.block_elements,
-                element,
-            );
-            let progress = if effective >= required { 1.0 } else { 0.0 };
-            best_avoided = best_avoided.max(progress * f64::from(wounds_if_unblocked));
+            best_avoided = best_avoided.max(f64::from(wounds + u32::from(is_poison)));
         }
     }
-    Ok(best_avoided)
+    best_avoided
 }
 
-fn projected_incoming_wounds(state: &GameState) -> Result<f64, GreedyCombatError> {
+fn projected_incoming_wounds(state: &GameState) -> f64 {
     let combat = state.combat.as_ref().unwrap();
     let player = &state.players[0];
-    let mut incoming = 0u32;
-    for enemy in combat.enemies.iter().filter(|enemy| !enemy.is_defeated) {
-        let definition =
-            get_enemy(enemy.enemy_id.as_str()).ok_or_else(|| GreedyCombatError::UnknownEnemy {
-                enemy_id: enemy.enemy_id.as_str().to_owned(),
-            })?;
-        let city_color = crate::combat_resolution::effective_city_color_for_enemy(combat, enemy);
-        for attack_index in 0..attack_count(definition) {
-            let prevented = enemy
-                .attacks_blocked
-                .get(attack_index)
-                .copied()
-                .unwrap_or(false)
-                || enemy
-                    .attacks_cancelled
-                    .get(attack_index)
-                    .copied()
-                    .unwrap_or(false);
-            if prevented {
-                continue;
-            }
-            let (damage, _, _) = crate::combat_resolution::get_enemy_attack_info_with_city(
+    let incoming = crate::combat_resolution::unassigned_attacks(
+        combat,
+        player.id.as_str(),
+        &state.active_modifiers,
+    )
+    .map(|(_, attack_index, definition, attack)| {
+        let (wounds, is_poison) =
+            crate::combat_resolution::calculate_hero_wounds_with_damage_and_city(
                 definition,
                 attack_index,
-                city_color,
+                player.armor,
+                attack.damage,
+                attack.city_color,
             );
-            let (wounds, is_poison) =
-                crate::combat_resolution::calculate_hero_wounds_with_damage_and_city(
-                    definition,
-                    attack_index,
-                    player.armor,
-                    damage,
-                    city_color,
-                );
-            incoming += wounds + u32::from(is_poison);
-        }
-    }
-    Ok(f64::from(incoming))
+        wounds + u32::from(is_poison)
+    })
+    .sum::<u32>();
+    f64::from(incoming)
 }
 
 /// Estimate the best branch of a just-created card choice. Card play and its

@@ -21,7 +21,7 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
         round_phase: state.round_phase,
         time_of_day: state.time_of_day,
         round: state.round,
-        current_player_id,
+        current_player_id: current_player_id.clone(),
         viewer_player_id: Some(for_player_id.clone()),
         turn_order: state.turn_order.clone(),
         end_of_round_announced_by: state.end_of_round_announced_by.clone(),
@@ -36,7 +36,7 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
         source: to_client_source(&state.source, &state.players),
         offers: to_client_offers(&state.offers),
         deck_counts: to_client_deck_counts(&state.decks),
-        combat: state.combat.as_ref().map(|c| to_client_combat(c, state)),
+        combat: state.combat.as_ref().map(|c| to_client_combat(c, state, &current_player_id)),
 
         wound_pile_count: state.wound_pile_count,
         scenario_end_triggered: state.scenario_end_triggered,
@@ -945,21 +945,18 @@ fn to_client_deck_counts(decks: &GameDecks) -> ClientDeckCounts {
 fn to_client_combat(
     combat: &CombatState,
     state: &GameState,
+    current_player_id: &PlayerId,
 ) -> ClientCombatState {
-    let declared_attack_armor_needed = combat.declared_attack_targets.as_ref().map(|targets| {
-        let defend_assignments = crate::combat_resolution::auto_assign_defend(
-            &combat.enemies,
-            targets,
-            &combat.used_defend,
-            &combat.defend_bonuses,
-        );
-        crate::legal_actions::combat::compute_total_target_armor(
-            combat,
-            targets,
-            &state.active_modifiers,
-            Some(&defend_assignments),
-        )
-    });
+    let declared_attack_armor_needed =
+        combat.declared_attack_targets.as_ref().and_then(|targets| {
+            let attack_type = combat.declared_attack_type?;
+            let player = state
+                .players
+                .iter()
+                .find(|player| player.id == *current_player_id)?;
+            crate::combat_resolution::evaluate_attack(state, player, targets, attack_type)
+                .map(|evaluation| evaluation.result.total_armor)
+        });
 
     ClientCombatState {
         phase: combat.phase,

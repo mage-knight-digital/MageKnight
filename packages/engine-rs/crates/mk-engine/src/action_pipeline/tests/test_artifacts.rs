@@ -305,6 +305,35 @@ fn add_double_physical_modifier(state: &mut GameState, player_idx: usize) {
 }
 
 #[test]
+fn powered_sword_of_justice_offers_and_resolves_attack_against_gargoyle() {
+    const GARGOYLE: &str = "gargoyle";
+    const SWORD_OF_JUSTICE: &str = "sword_of_justice";
+
+    let mut state = setup_combat_game(&[GARGOYLE]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].hand = vec![CardId::from(SWORD_OF_JUSTICE)];
+    state.players[0].combat_accumulator.attack.normal = 2;
+    state.players[0]
+        .combat_accumulator
+        .attack
+        .normal_elements
+        .physical = 2;
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::PlayCardPowered { .. })
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::SubsetSelect { index: 0 })
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::ResolveAttack)
+    });
+
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+}
+
+#[test]
 fn double_physical_doubles_melee_physical_attack() {
     let mut state = setup_combat_game(&["prowlers"]); // armor 3
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
