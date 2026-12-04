@@ -1699,6 +1699,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             attacks_blocked: Vec::new(),
             attacks_damage_assigned: Vec::new(),
             attacks_cancelled: Vec::new(),
+            origin: CombatEnemyOrigin::EncounterOnly,
         }
     }
 

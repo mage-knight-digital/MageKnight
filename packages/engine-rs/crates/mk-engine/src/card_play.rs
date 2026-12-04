@@ -1236,6 +1236,7 @@ mod tests {
             attacks_blocked: vec![false],
             attacks_damage_assigned: vec![false],
             attacks_cancelled: vec![false],
+            origin: mk_types::state::CombatEnemyOrigin::EncounterOnly,
         });
         state.combat = Some(Box::new(combat));
 
@@ -1512,6 +1513,7 @@ mod tests {
                 attacks_blocked: vec![false],
                 attacks_damage_assigned: vec![false],
                 attacks_cancelled: vec![false],
+                origin: CombatEnemyOrigin::EncounterOnly,
             })
             .collect();
         state.combat = Some(Box::new(CombatState {

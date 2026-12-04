@@ -113,11 +113,21 @@ pub(super) fn apply_challenge_rampaging(
         .get(&hex.key())
         .ok_or_else(|| ApplyError::InternalError("ChallengeRampaging: hex not found".into()))?;
 
-    let enemy_tokens: Vec<mk_types::ids::EnemyTokenId> =
-        hex_state.enemies.iter().map(|e| e.token_id.clone()).collect();
+    let entries: Vec<combat::CombatEnemyEntry> = hex_state
+        .enemies
+        .iter()
+        .map(|e| combat::CombatEnemyEntry::map_token(hex, e.token_id.clone(), false))
+        .collect();
 
-    combat::execute_enter_combat(state, player_idx, &enemy_tokens, false, Some(hex), Default::default())
-        .map_err(|e| ApplyError::InternalError(format!("enter_combat failed: {:?}", e)))?;
+    combat::execute_enter_combat_entries(
+        state,
+        player_idx,
+        &entries,
+        false,
+        Some(hex),
+        Default::default(),
+    )
+    .map_err(|e| ApplyError::InternalError(format!("enter_combat failed: {:?}", e)))?;
 
     Ok(ApplyResult {
         needs_reenumeration: true,

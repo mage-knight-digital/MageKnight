@@ -804,6 +804,8 @@ pub(super) fn resolve_summons(state: &mut GameState) -> Result<(), ApplyError> {
     struct SummonedEnemy {
         instance_id: String,
         enemy_id: String,
+        token_id: mk_types::ids::EnemyTokenId,
+        color: EnemyColor,
         num_attacks: usize,
         summoner_instance_id: String,
     }
@@ -837,6 +839,8 @@ pub(super) fn resolve_summons(state: &mut GameState) -> Result<(), ApplyError> {
             summoned_enemies.push(SummonedEnemy {
                 instance_id,
                 enemy_id: enemy_id_str,
+                token_id,
+                color: summoned_def.color,
                 num_attacks,
                 summoner_instance_id: request.summoner_instance_id.clone(),
             });
@@ -867,6 +871,10 @@ pub(super) fn resolve_summons(state: &mut GameState) -> Result<(), ApplyError> {
             attacks_blocked: vec![false; summoned.num_attacks],
             attacks_damage_assigned: vec![false; summoned.num_attacks],
             attacks_cancelled: vec![false; summoned.num_attacks],
+            origin: CombatEnemyOrigin::Summoned {
+                token_id: summoned.token_id,
+                color: summoned.color,
+            },
         });
     }
 
@@ -1131,17 +1139,37 @@ pub(super) fn apply_end_combat_phase(
             }
 
             // Remove undefeated summoned enemies (they don't persist to Attack phase)
-            let combat = state.combat.as_mut().unwrap();
-            combat.enemies.retain(|e| {
-                e.summoned_by_instance_id.is_none() || e.is_defeated
-            });
+            // and return all summon tokens (defeated or undefeated) to their color discard pile.
+            let mut discarded_summons = Vec::new();
+            {
+                let combat = state.combat.as_mut().unwrap();
+                combat.enemies.retain_mut(|e| {
+                    if e.is_summoned() {
+                        if let CombatEnemyOrigin::Summoned {
+                            ref token_id,
+                            color,
+                        } = e.origin
+                        {
+                            discarded_summons.push((token_id.clone(), color));
+                            e.origin = CombatEnemyOrigin::SummonedReturned;
+                        }
+                        e.is_defeated
+                    } else {
+                        true
+                    }
+                });
 
-            // Unhide summoners
-            for enemy in &mut combat.enemies {
-                enemy.is_summoner_hidden = false;
+                // Unhide summoners
+                for enemy in &mut combat.enemies {
+                    enemy.is_summoner_hidden = false;
+                }
+
+                combat.phase = CombatPhase::Attack;
             }
 
-            combat.phase = CombatPhase::Attack;
+            for (token_id, color) in &discarded_summons {
+                mk_data::enemy_piles::discard_enemy_token(&mut state.enemy_tokens, token_id, *color);
+            }
 
             // Dueling: grant Attack 1 Physical at Block→Attack transition
             skills_complex::apply_dueling_attack_bonus(state, player_idx);

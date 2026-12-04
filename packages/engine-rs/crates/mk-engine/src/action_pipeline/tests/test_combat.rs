@@ -4085,5 +4085,897 @@ fn issue_1209_enemy_stat_exclude_resistance_still_applies_to_non_resistant_enemy
     assert_eq!(fire_elem_armor, 6, "Fire-resistant Fire Elemental should remain at 6");
 }
 
+// =========================================================================
+// Issue #1245: Remove defeated map token by encounter identity
+// =========================================================================
+
+#[test]
+fn provoked_duplicate_enemies_on_separate_hexes_removes_exact_defeated_token() {
+    use mk_types::hex::HexCoord;
+
+    let mut state = setup_playing_game(vec!["march"]);
+    let origin = HexCoord::new(0, 0);
+    let target = HexCoord::new(1, 0);
+    let hex_a = HexCoord::new(1, -1); // NE of (0,0) -> provoked first (enemy_0)
+    let hex_b = HexCoord::new(0, 1);  // SE of (0,0) -> provoked second (enemy_1)
+
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 10;
+    let initial_rep = state.players[0].reputation;
+
+    // Ensure origin and target are clean Plains with no sites/enemies.
+    for coord in [origin, target] {
+        let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
+        hex.terrain = Terrain::Plains;
+        hex.site = None;
+        hex.rampaging_enemies.clear();
+        hex.enemies.clear();
+    }
+
+    // Place identical printed enemy type ("diggers") on two provoked hexes.
+    for (coord, token_name) in [(hex_a, "diggers_1"), (hex_b, "diggers_2")] {
+        let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
+        hex.terrain = Terrain::Plains;
+        hex.site = None;
+        hex.rampaging_enemies.clear();
+        hex.enemies.clear();
+        hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+        hex.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(token_name),
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+    }
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::Move { target, cost: 2 },
+        epoch,
+    )
+    .unwrap();
+
+    let combat = state.combat.as_ref().expect("Move should provoke combat");
+    assert_eq!(combat.enemies.len(), 2);
+    assert_eq!(combat.enemies[0].enemy_id.as_str(), "diggers");
+    assert_eq!(combat.enemies[1].enemy_id.as_str(), "diggers");
+
+    // Advance RangedSiege -> Block -> AssignDamage -> Attack
+    for _ in 0..3 {
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    }
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Attack);
+
+    // Defeat ONLY enemy_1 (diggers_2 from hex_b), leaving enemy_0 (diggers_1 from hex_a) alive.
+    state.players[0].combat_accumulator.attack.normal = 10;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 10;
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SubsetSelect { index: 1 },
+        epoch,
+    )
+    .unwrap();
+    if state.players[0].pending.has_active() {
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::SubsetConfirm, epoch).unwrap();
+    }
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch).unwrap();
+
+    let combat = state.combat.as_ref().unwrap();
+    assert!(!combat.enemies[0].is_defeated, "enemy_0 should remain undefeated");
+    assert!(combat.enemies[1].is_defeated, "enemy_1 should be defeated");
+
+    // End Attack phase to trigger end_combat
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert!(state.combat.is_none());
+
+    // hex_b (diggers_2) must be cleared; hex_a (diggers_1) must stay intact.
+    let hex_a_after = state.map.hexes.get(&hex_a.key()).unwrap();
+    let hex_b_after = state.map.hexes.get(&hex_b.key()).unwrap();
+    assert_eq!(
+        hex_a_after.enemies.len(),
+        1,
+        "Undefeated diggers_1 on hex_a must remain on the map"
+    );
+    assert_eq!(hex_a_after.enemies[0].token_id.as_str(), "diggers_1");
+    assert_eq!(
+        hex_a_after.rampaging_enemies.len(),
+        1,
+        "hex_a rampaging slot must remain while diggers_1 survives"
+    );
+
+    assert!(
+        hex_b_after.enemies.is_empty(),
+        "Defeated diggers_2 on hex_b must be removed"
+    );
+    assert!(
+        hex_b_after.rampaging_enemies.is_empty(),
+        "hex_b rampaging slot must be cleared"
+    );
+
+    assert!(
+        state
+            .enemy_tokens
+            .green_discard
+            .iter()
+            .any(|t| t.as_str() == "diggers_2"),
+        "diggers_2 should be discarded"
+    );
+    assert!(
+        !state
+            .enemy_tokens
+            .green_discard
+            .iter()
+            .any(|t| t.as_str() == "diggers_1"),
+        "diggers_1 must NOT be discarded"
+    );
+    assert_eq!(
+        state.players[0].reputation,
+        (initial_rep as i32 + 1) as i8,
+        "Clearing only hex_b should grant +1 reputation"
+    );
+}
+
+fn clear_hex_for_plains(state: &mut GameState, coord: mk_types::hex::HexCoord) {
+    let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
+    hex.terrain = Terrain::Plains;
+    hex.site = None;
+    hex.rampaging_enemies.clear();
+    hex.enemies.clear();
+    hex.ruins_token = None;
+    hex.shield_tokens.clear();
+}
+
+fn clear_all_hexes_for_plains(state: &mut GameState) {
+    for hex in state.map.hexes.values_mut() {
+        hex.terrain = Terrain::Plains;
+        hex.site = None;
+        hex.rampaging_enemies.clear();
+        hex.enemies.clear();
+        hex.ruins_token = None;
+        hex.shield_tokens.clear();
+    }
+}
+
+fn defeat_enemy_by_index_in_attack(state: &mut GameState, undo: &mut UndoStack, index: usize) {
+    state.players[0].combat_accumulator.attack.normal += 20;
+    state.players[0].combat_accumulator.attack.normal_elements.physical += 20;
+    let epoch = state.action_epoch;
+    apply_legal_action(state, undo, 0, &LegalAction::SubsetSelect { index }, epoch).unwrap();
+    if state.players[0].pending.has_active() {
+        let epoch = state.action_epoch;
+        apply_legal_action(state, undo, 0, &LegalAction::SubsetConfirm, epoch).unwrap();
+    }
+    let epoch = state.action_epoch;
+    apply_legal_action(state, undo, 0, &LegalAction::ResolveAttack, epoch).unwrap();
+}
+
+#[test]
+fn duplicate_enemies_on_single_hex_removes_exact_defeated_token() {
+    use mk_types::hex::HexCoord;
+
+    let mut state = setup_playing_game(vec!["march"]);
+    let hex_a = HexCoord::new(1, -1);
+    clear_hex_for_plains(&mut state, hex_a);
+    let hex = state.map.hexes.get_mut(&hex_a.key()).unwrap();
+    hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+    hex.enemies.push(HexEnemy {
+        token_id: EnemyTokenId::from("diggers_1"),
+        color: EnemyColor::Green,
+        is_revealed: true,
+    });
+    hex.enemies.push(HexEnemy {
+        token_id: EnemyTokenId::from("diggers_2"),
+        color: EnemyColor::Green,
+        is_revealed: true,
+    });
+    state.players[0].position = Some(HexCoord::new(0, 0));
+    let initial_rep = state.players[0].reputation;
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ChallengeRampaging { hex: hex_a },
+        epoch,
+    )
+    .unwrap();
+
+    for _ in 0..3 {
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    }
+
+    // Defeat ONLY enemy_1 (diggers_2), leaving enemy_0 (diggers_1) alive.
+    defeat_enemy_by_index_in_attack(&mut state, &mut undo, 1);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    let hex_after = state.map.hexes.get(&hex_a.key()).unwrap();
+    assert_eq!(hex_after.enemies.len(), 1);
+    assert_eq!(hex_after.enemies[0].token_id.as_str(), "diggers_1");
+    assert_eq!(hex_after.rampaging_enemies.len(), 1);
+    assert!(state.enemy_tokens.green_discard.contains(&EnemyTokenId::from("diggers_2")));
+    assert!(!state.enemy_tokens.green_discard.contains(&EnemyTokenId::from("diggers_1")));
+    assert_eq!(state.players[0].reputation, initial_rep);
+}
+
+#[test]
+fn summoned_enemy_kept_distinct_from_matching_map_token() {
+    use mk_types::hex::HexCoord;
+
+    // Part A: Undefeated summon matching a map token on the same combat hex is discarded
+    // at AssignDamage -> Attack without removing the map token.
+    let mut state = setup_playing_game(vec!["march"]);
+    let hex_a = HexCoord::new(1, -1);
+    clear_hex_for_plains(&mut state, hex_a);
+    {
+        let hex = state.map.hexes.get_mut(&hex_a.key()).unwrap();
+        hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+        hex.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from("shrouded_necromancers_1"),
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+        hex.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from("diggers_1"),
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+    }
+    // Stack green draw pile so Shrouded Necromancers summons diggers_2.
+    state.enemy_tokens.green_draw.retain(|t| t.as_str() != "diggers_2");
+    state.enemy_tokens.green_draw.insert(0, EnemyTokenId::from("diggers_2"));
+    state.players[0].position = Some(HexCoord::new(0, 0));
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ChallengeRampaging { hex: hex_a },
+        epoch,
+    )
+    .unwrap();
+
+    // RangedSiege -> Block (summons diggers_2)
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().enemies.len(), 3);
+    assert!(matches!(
+        &state.combat.as_ref().unwrap().enemies[2].origin,
+        CombatEnemyOrigin::Summoned { token_id, color: EnemyColor::Green } if token_id.as_str() == "diggers_2"
+    ));
+
+    // Block -> AssignDamage -> Attack (undefeated summon discarded, map diggers_1 untouched)
+    for _ in 0..2 {
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    }
+    assert!(state.enemy_tokens.green_discard.contains(&EnemyTokenId::from("diggers_2")));
+    assert!(!state.enemy_tokens.green_discard.contains(&EnemyTokenId::from("diggers_1")));
+
+    // End Attack without defeating diggers_1 -> diggers_1 remains on hex_a
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    let hex_after = state.map.hexes.get(&hex_a.key()).unwrap();
+    assert_eq!(hex_after.enemies.len(), 2);
+    assert!(hex_after.enemies.iter().any(|e| e.token_id.as_str() == "diggers_1"));
+
+    // Part B: Defeated summon matching a map token on a City hex does not remove the
+    // map token and does not grant an extra city shield.
+    let mut city_state = setup_playing_game(vec!["march"]);
+    let city_hex = HexCoord::new(1, 0);
+    clear_hex_for_plains(&mut city_state, city_hex);
+    {
+        let hex = city_state.map.hexes.get_mut(&city_hex.key()).unwrap();
+        hex.site = Some(Site {
+            site_type: SiteType::City,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            city_color: Some(BasicManaColor::Green),
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+        hex.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from("shrouded_necromancers_1"),
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+        hex.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from("diggers_1"),
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+    }
+    city_state.enemy_tokens.green_draw.retain(|t| t.as_str() != "diggers_2");
+    city_state.enemy_tokens.green_draw.insert(0, EnemyTokenId::from("diggers_2"));
+    let entries = vec![
+        crate::combat::CombatEnemyEntry::map_token(
+            city_hex,
+            EnemyTokenId::from("shrouded_necromancers_1"),
+            true,
+        ),
+        crate::combat::CombatEnemyEntry::map_token(
+            city_hex,
+            EnemyTokenId::from("diggers_1"),
+            true,
+        ),
+    ];
+    crate::combat::execute_enter_combat_entries(
+        &mut city_state,
+        0,
+        &entries,
+        true,
+        Some(city_hex),
+        Default::default(),
+    )
+    .unwrap();
+
+    let mut city_undo = UndoStack::new();
+    // RangedSiege -> Block (summons diggers_2)
+    let epoch = city_state.action_epoch;
+    apply_legal_action(&mut city_state, &mut city_undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    // Mark ONLY the summoned enemy defeated (site defenders remain undefeated)
+    city_state.combat.as_mut().unwrap().enemies[2].is_defeated = true;
+    // Block -> AssignDamage -> Attack (defeated summon token returned immediately)
+    for _ in 0..2 {
+        let epoch = city_state.action_epoch;
+        apply_legal_action(&mut city_state, &mut city_undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    }
+    assert_eq!(
+        city_state
+            .enemy_tokens
+            .green_discard
+            .iter()
+            .filter(|t| t.as_str() == "diggers_2")
+            .count(),
+        1,
+        "Defeated summon token should be returned at AssignDamage -> Attack"
+    );
+
+    // Attack -> end_combat (must not double-discard or remove city diggers_1)
+    let epoch = city_state.action_epoch;
+    apply_legal_action(&mut city_state, &mut city_undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    let city_after = city_state.map.hexes.get(&city_hex.key()).unwrap();
+    assert!(!city_after.site.as_ref().unwrap().is_conquered);
+    assert!(city_after.shield_tokens.is_empty());
+    assert_eq!(city_after.enemies.len(), 2);
+    assert!(city_after.enemies.iter().any(|e| e.token_id.as_str() == "diggers_1"));
+    assert_eq!(
+        city_state
+            .enemy_tokens
+            .green_discard
+            .iter()
+            .filter(|t| t.as_str() == "diggers_2")
+            .count(),
+        1,
+        "Summoned token must not be discarded twice"
+    );
+    assert!(!city_state.enemy_tokens.green_discard.contains(&EnemyTokenId::from("diggers_1")));
+}
+
+#[test]
+fn encounter_only_enemy_does_not_remove_matching_map_token() {
+    use mk_types::hex::HexCoord;
+
+    let mut state = setup_playing_game(vec!["march"]);
+    let hex_a = HexCoord::new(1, -1);
+    clear_hex_for_plains(&mut state, hex_a);
+    state.map.hexes.get_mut(&hex_a.key()).unwrap().enemies.push(HexEnemy {
+        token_id: EnemyTokenId::from("diggers_1"),
+        color: EnemyColor::Green,
+        is_revealed: true,
+    });
+
+    // diggers_2 is not on hex_a, so execute_enter_combat tags it EncounterOnly.
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[EnemyTokenId::from("diggers_2")],
+        false,
+        Some(hex_a),
+        Default::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        state.combat.as_ref().unwrap().enemies[0].origin,
+        CombatEnemyOrigin::EncounterOnly
+    );
+
+    let mut undo = UndoStack::new();
+    for _ in 0..3 {
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    }
+    defeat_enemy_by_index_in_attack(&mut state, &mut undo, 0);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    let hex_after = state.map.hexes.get(&hex_a.key()).unwrap();
+    assert_eq!(hex_after.enemies.len(), 1);
+    assert_eq!(hex_after.enemies[0].token_id.as_str(), "diggers_1");
+    assert!(state.enemy_tokens.green_discard.is_empty());
+}
+
+#[test]
+fn fortified_assault_and_provocation_partial_conquest_and_retreat() {
+    use mk_types::hex::HexCoord;
+
+    let origin = HexCoord::new(0, 0);
+    let keep_hex = HexCoord::new(1, 0);
+    let prov_hex = HexCoord::new(1, -1);
+
+    // Helper closure to build a Keep assault + provoked rampaging hex with duplicate "diggers".
+    let setup_assault = |defender_token: &str, provoked_token: &str| {
+        let mut state = setup_playing_game(vec!["march"]);
+        clear_all_hexes_for_plains(&mut state);
+        state.players[0].position = Some(origin);
+        state.players[0].move_points = 10;
+
+        let keep = state.map.hexes.get_mut(&keep_hex.key()).unwrap();
+        keep.site = Some(Site {
+            site_type: SiteType::Keep,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+        keep.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(defender_token),
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+
+        let prov = state.map.hexes.get_mut(&prov_hex.key()).unwrap();
+        prov.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+        prov.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(provoked_token),
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::Move {
+                target: keep_hex,
+                cost: 2,
+            },
+            epoch,
+        )
+        .unwrap();
+        for _ in 0..3 {
+            let epoch = state.action_epoch;
+            apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+        }
+        (state, undo)
+    };
+
+    // Case 1: Defeat ONLY site defender (diggers_1); provoked diggers_2 stays intact & Keep conquered.
+    {
+        let (mut state, mut undo) = setup_assault("diggers_1", "diggers_2");
+        defeat_enemy_by_index_in_attack(&mut state, &mut undo, 0);
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+        let keep_after = state.map.hexes.get(&keep_hex.key()).unwrap();
+        let prov_after = state.map.hexes.get(&prov_hex.key()).unwrap();
+        assert!(keep_after.site.as_ref().unwrap().is_conquered);
+        assert!(keep_after.enemies.is_empty());
+        assert_eq!(prov_after.enemies.len(), 1);
+        assert_eq!(prov_after.enemies[0].token_id.as_str(), "diggers_2");
+        assert_eq!(state.players[0].position, Some(keep_hex));
+        assert!(state.enemy_tokens.green_discard.contains(&EnemyTokenId::from("diggers_1")));
+        assert!(!state.enemy_tokens.green_discard.contains(&EnemyTokenId::from("diggers_2")));
+    }
+
+    // Case 2: Defeat ONLY provoked enemy (diggers_2); Keep stays unconquered with diggers_1, player withdraws.
+    {
+        let (mut state, mut undo) = setup_assault("diggers_1", "diggers_2");
+        defeat_enemy_by_index_in_attack(&mut state, &mut undo, 1);
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+        let keep_after = state.map.hexes.get(&keep_hex.key()).unwrap();
+        let prov_after = state.map.hexes.get(&prov_hex.key()).unwrap();
+        assert!(!keep_after.site.as_ref().unwrap().is_conquered);
+        assert_eq!(keep_after.enemies.len(), 1);
+        assert_eq!(keep_after.enemies[0].token_id.as_str(), "diggers_1");
+        assert!(prov_after.enemies.is_empty());
+        assert!(prov_after.rampaging_enemies.is_empty());
+        assert_eq!(state.players[0].position, Some(origin));
+        assert!(state.enemy_tokens.green_discard.contains(&EnemyTokenId::from("diggers_2")));
+        assert!(!state.enemy_tokens.green_discard.contains(&EnemyTokenId::from("diggers_1")));
+    }
+
+    // Case 3: OtherPlayerKeep retreat with provoked rampaging enemy discards ONLY temporary keep garrison.
+    {
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.round_phase = RoundPhase::PlayerTurns;
+        clear_all_hexes_for_plains(&mut state);
+        state.players[0].position = Some(origin);
+        state.players[0].move_points = 10;
+        state.players[1].position = Some(HexCoord::new(-1, 0));
+
+        let keep = state.map.hexes.get_mut(&keep_hex.key()).unwrap();
+        keep.site = Some(Site {
+            site_type: SiteType::Keep,
+            owner: Some(state.players[1].id.clone()),
+            is_conquered: true,
+            is_burned: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+        keep.shield_tokens.push(state.players[1].id.clone());
+
+        let prov = state.map.hexes.get_mut(&prov_hex.key()).unwrap();
+        prov.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+        prov.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from("diggers_2"),
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::Move {
+                target: keep_hex,
+                cost: 2,
+            },
+            epoch,
+        )
+        .unwrap();
+        let drawn_garrison = state.map.hexes.get(&keep_hex.key()).unwrap().enemies[0]
+            .token_id
+            .clone();
+
+        // Retreat through all combat phases without defeating anyone
+        for _ in 0..4 {
+            let epoch = state.action_epoch;
+            apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+        }
+
+        let keep_after = state.map.hexes.get(&keep_hex.key()).unwrap();
+        let prov_after = state.map.hexes.get(&prov_hex.key()).unwrap();
+        assert!(keep_after.enemies.is_empty());
+        assert!(state.enemy_tokens.gray_discard.contains(&drawn_garrison));
+        assert_eq!(prov_after.enemies.len(), 1);
+        assert_eq!(prov_after.enemies[0].token_id.as_str(), "diggers_2");
+        assert_eq!(prov_after.rampaging_enemies.len(), 1);
+        assert!(!state.enemy_tokens.green_discard.contains(&EnemyTokenId::from("diggers_2")));
+        assert_eq!(state.players[0].position, Some(origin));
+    }
+
+    // Case 4: OtherPlayerKeep conquest with provoked rampaging enemies halves ONLY Keep garrison fame.
+    {
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.round_phase = RoundPhase::PlayerTurns;
+        clear_all_hexes_for_plains(&mut state);
+        state.players[0].position = Some(origin);
+        state.players[0].move_points = 10;
+        state.players[1].position = Some(HexCoord::new(-1, 0));
+
+        // Stack gray draw pile so Keep garrison is Guardsmen (fame = 3).
+        state.enemy_tokens.gray_draw.retain(|t| t.as_str() != "guardsmen_1");
+        state.enemy_tokens.gray_draw.insert(0, EnemyTokenId::from("guardsmen_1"));
+
+        let keep = state.map.hexes.get_mut(&keep_hex.key()).unwrap();
+        keep.site = Some(Site {
+            site_type: SiteType::Keep,
+            owner: Some(state.players[1].id.clone()),
+            is_conquered: true,
+            is_burned: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+        keep.shield_tokens.push(state.players[1].id.clone());
+
+        let prov = state.map.hexes.get_mut(&prov_hex.key()).unwrap();
+        prov.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+        prov.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from("prowlers_1"), // fame = 2
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+        prov.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from("diggers_2"), // left undefeated
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::Move {
+                target: keep_hex,
+                cost: 2,
+            },
+            epoch,
+        )
+        .unwrap();
+        for _ in 0..3 {
+            let epoch = state.action_epoch;
+            apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+        }
+
+        let fame_before = state.players[0].fame;
+        // Defeat Guardsmen (eligible index 0, fame 3) and Prowlers (now eligible index 0, fame 2), leave Diggers alive.
+        defeat_enemy_by_index_in_attack(&mut state, &mut undo, 0);
+        defeat_enemy_by_index_in_attack(&mut state, &mut undo, 0);
+
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+        let keep_after = state.map.hexes.get(&keep_hex.key()).unwrap();
+        let prov_after = state.map.hexes.get(&prov_hex.key()).unwrap();
+        assert_eq!(keep_after.site.as_ref().unwrap().owner, Some(state.players[0].id.clone()));
+        assert_eq!(keep_after.shield_tokens, vec![state.players[0].id.clone()]);
+        assert_eq!(prov_after.enemies.len(), 1);
+        assert_eq!(prov_after.enemies[0].token_id.as_str(), "diggers_2");
+        // Guardsmen (3 fame -> ceil(3/2)=2) + Prowlers (2 fame, unhalved) = 4 total fame.
+        assert_eq!(state.players[0].fame - fame_before, 4);
+    }
+}
+
+#[test]
+fn spawning_grounds_partial_defeat_of_second_duplicate_keeps_first_copy() {
+    use mk_types::hex::HexCoord;
+
+    let mut state = setup_playing_game(vec!["march"]);
+    let coord = HexCoord::new(1, 0);
+    clear_hex_for_plains(&mut state, coord);
+    state.players[0].position = Some(coord);
+    {
+        let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
+        hex.site = Some(Site {
+            site_type: SiteType::SpawningGrounds,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+        hex.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from("crypt_worm_1"),
+            color: EnemyColor::Brown,
+            is_revealed: true,
+        });
+        hex.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from("crypt_worm_2"),
+            color: EnemyColor::Brown,
+            is_revealed: true,
+        });
+    }
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch).unwrap();
+
+    let brown_draw_before = state.enemy_tokens.brown_draw.len();
+    for _ in 0..3 {
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    }
+    defeat_enemy_by_index_in_attack(&mut state, &mut undo, 1);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    let hex_after = state.map.hexes.get(&coord.key()).unwrap();
+    assert!(!hex_after.site.as_ref().unwrap().is_conquered);
+    assert_eq!(hex_after.enemies.len(), 2);
+    assert_eq!(hex_after.enemies[0].token_id.as_str(), "crypt_worm_1");
+    assert_ne!(hex_after.enemies[1].token_id.as_str(), "crypt_worm_2");
+    assert!(hex_after.enemies[1].is_revealed);
+    assert_eq!(state.enemy_tokens.brown_draw.len(), brown_draw_before - 1);
+    assert!(state.enemy_tokens.brown_discard.contains(&EnemyTokenId::from("crypt_worm_2")));
+    assert!(!state.enemy_tokens.brown_discard.contains(&EnemyTokenId::from("crypt_worm_1")));
+}
+
+#[test]
+fn client_state_hides_token_identity_and_unrevealed_garrison() {
+    use mk_types::hex::HexCoord;
+
+    let mut state = setup_playing_game(vec!["march"]);
+    let origin = HexCoord::new(0, 0);
+    let target = HexCoord::new(1, 0);
+    let hex_a = HexCoord::new(1, -1);
+    let hex_b = HexCoord::new(0, 1);
+    let keep_hex = HexCoord::new(-1, 0);
+
+    clear_all_hexes_for_plains(&mut state);
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 10;
+
+    for (coord, token_name) in [(hex_a, "diggers_1"), (hex_b, "diggers_2")] {
+        let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
+        hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+        hex.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(token_name),
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+    }
+    let keep = state.map.hexes.get_mut(&keep_hex.key()).unwrap();
+    keep.site = Some(Site {
+        site_type: SiteType::Keep,
+        owner: None,
+        is_conquered: false,
+        is_burned: false,
+        city_color: None,
+        mine_color: None,
+        deep_mine_colors: None,
+    });
+    keep.enemies.push(HexEnemy {
+        token_id: EnemyTokenId::from("guardsmen_1"),
+        color: EnemyColor::Gray,
+        is_revealed: false,
+    });
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::Move { target, cost: 2 },
+        epoch,
+    )
+    .unwrap();
+
+    let client = crate::client_state::to_client_state(&state, &state.players[0].id);
+    let combat_json = serde_json::to_string(&client.combat).unwrap();
+    assert!(!combat_json.contains("diggers_1"));
+    assert!(!combat_json.contains("diggers_2"));
+    assert!(!combat_json.contains("origin"));
+    assert!(!combat_json.contains("tokenId"));
+    assert!(!combat_json.contains("hexCoord"));
+    assert!(combat_json.contains("enemy_0"));
+    assert!(combat_json.contains("enemy_1"));
+    assert!(combat_json.contains("diggers"));
+
+    let client_keep = client.map.hexes.get(&keep_hex.key()).unwrap();
+    assert_eq!(client_keep.enemies[0].token_id, None);
+}
+
+#[test]
+fn undo_restores_provoked_encounter_and_in_combat_origin() {
+    use mk_types::hex::HexCoord;
+
+    let mut state = setup_playing_game(vec!["march", "rage"]);
+    let origin = HexCoord::new(0, 0);
+    let target = HexCoord::new(1, 0);
+    let hex_a = HexCoord::new(1, -1);
+    let hex_b = HexCoord::new(0, 1);
+
+    clear_all_hexes_for_plains(&mut state);
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 10;
+
+    for (coord, token_name) in [(hex_a, "diggers_1"), (hex_b, "diggers_2")] {
+        let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
+        hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+        hex.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(token_name),
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+    }
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::Move { target, cost: 2 },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.combat.is_some());
+
+    // Undo the reversible Move provocation -> restores pre-combat state.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert!(state.combat.is_none());
+    assert_eq!(state.players[0].position, Some(origin));
+    assert_eq!(
+        state.map.hexes.get(&hex_a.key()).unwrap().enemies[0].token_id.as_str(),
+        "diggers_1"
+    );
+    assert_eq!(
+        state.map.hexes.get(&hex_b.key()).unwrap().enemies[0].token_id.as_str(),
+        "diggers_2"
+    );
+
+    // Re-enter combat via Move, advance to Attack, play a reversible card, then Undo.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::Move { target, cost: 2 },
+        epoch,
+    )
+    .unwrap();
+    for _ in 0..3 {
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    }
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from("march"),
+            sideways_as: SidewaysAs::Attack,
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+
+    let combat = state.combat.as_ref().unwrap();
+    assert_eq!(
+        combat.enemies[0].origin,
+        CombatEnemyOrigin::MapToken {
+            hex_coord: hex_a,
+            token_id: EnemyTokenId::from("diggers_1"),
+        }
+    );
+    assert_eq!(
+        combat.enemies[1].origin,
+        CombatEnemyOrigin::MapToken {
+            hex_coord: hex_b,
+            token_id: EnemyTokenId::from("diggers_2"),
+        }
+    );
+
+    defeat_enemy_by_index_in_attack(&mut state, &mut undo, 1);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    assert_eq!(
+        state.map.hexes.get(&hex_a.key()).unwrap().enemies[0].token_id.as_str(),
+        "diggers_1"
+    );
+    assert!(state.map.hexes.get(&hex_b.key()).unwrap().enemies.is_empty());
+}
+
+
 
 

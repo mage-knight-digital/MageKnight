@@ -8,6 +8,7 @@ use mk_data::sites::{
     adventure_site_enemies, conquest_reward, replaces_defeated_enemies_on_failure,
 };
 use mk_types::enums::*;
+use mk_types::hex::HexCoord;
 use mk_types::ids::EnemyTokenId;
 use mk_types::pending::SiteReward;
 use mk_types::state::*;
@@ -16,6 +17,37 @@ use mk_types::state::*;
 use super::sites;
 use super::skills_complex;
 
+
+/// Insert `token_id` into the bucket for `hex_coord`, preserving first-seen hex order.
+fn push_to_hex_bucket(
+    buckets: &mut Vec<(HexCoord, Vec<EnemyTokenId>)>,
+    hex_coord: HexCoord,
+    token_id: EnemyTokenId,
+) {
+    if let Some((_, tokens)) = buckets.iter_mut().find(|(coord, _)| *coord == hex_coord) {
+        tokens.push(token_id);
+    } else {
+        buckets.push((hex_coord, vec![token_id]));
+    }
+}
+
+/// Remove `tokens_to_remove` from `hex.enemies` one-for-one by exact `EnemyTokenId`
+/// and discard each removed token to its color discard pile.
+fn remove_and_discard_hex_tokens(
+    hex: &mut HexState,
+    enemy_tokens: &mut EnemyTokenPiles,
+    tokens_to_remove: &[EnemyTokenId],
+) -> Vec<(EnemyTokenId, EnemyColor)> {
+    let mut removed_tokens = Vec::new();
+    for token_id in tokens_to_remove {
+        if let Some(pos) = hex.enemies.iter().position(|he| he.token_id == *token_id) {
+            let removed = hex.enemies.remove(pos);
+            discard_enemy_token(enemy_tokens, &removed.token_id, removed.color);
+            removed_tokens.push((removed.token_id, removed.color));
+        }
+    }
+    removed_tokens
+}
 
 /// Number of turn ends (counting the current turn) before the game ends once
 /// all cities are conquered.
@@ -35,106 +67,172 @@ fn final_turns_after_all_cities_conquered(state: &GameState) -> u32 {
 
 /// End combat: remove defeated enemies from map hex, discard tokens, clean up state.
 pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
-    if let Some(ref combat) = state.combat {
+    struct CombatEndSummary {
+        site_conquered: bool,
+        has_any_required: bool,
+        all_non_summoned_defeated: bool,
+        defeated_count_for_city: usize,
+        combat_hex_coord: Option<HexCoord>,
+        combat_context: CombatContext,
+        fame_gained: u32,
+        defeated_garrison_fame: u32,
+        is_at_fortified_site: bool,
+        assault_origin: Option<HexCoord>,
+        defeated_map_tokens_by_hex: Vec<(HexCoord, Vec<EnemyTokenId>)>,
+        failure_discard_tokens_by_hex: Vec<(HexCoord, Vec<EnemyTokenId>)>,
+        summoned_tokens_to_discard: Vec<(EnemyTokenId, EnemyColor)>,
+    }
+
+    let summary = state.combat.as_ref().map(|combat| {
+        let has_any_required = combat
+            .enemies
+            .iter()
+            .any(|e| e.is_required_for_conquest);
         let all_required_defeated = combat
             .enemies
             .iter()
             .filter(|e| e.is_required_for_conquest)
             .all(|e| e.is_defeated);
-        let has_any_required = combat
-            .enemies
-            .iter()
-            .any(|e| e.is_required_for_conquest);
-        let all_defeated = combat.enemies.iter().all(|e| e.is_defeated);
+        let non_summoned_count = combat.enemies.iter().filter(|e| !e.is_summoned()).count();
+        let all_non_summoned_defeated = non_summoned_count > 0
+            && combat
+                .enemies
+                .iter()
+                .filter(|e| !e.is_summoned())
+                .all(|e| e.is_defeated);
         let is_burn = combat.combat_context == CombatContext::BurnMonastery;
         let site_conquered = !is_burn
-            && ((has_any_required && all_required_defeated) || (!has_any_required && all_defeated));
+            && ((has_any_required && all_required_defeated)
+                || (!has_any_required && all_non_summoned_defeated));
 
-        // Collect all hexes whose enemies participated in this combat (primary combat hex
-        // plus any additional provoked rampaging hexes).
-        let mut hexes_to_clean: Vec<mk_types::hex::HexCoord> = Vec::new();
-        if let Some(hex_coord) = combat.combat_hex_coord {
-            hexes_to_clean.push(hex_coord);
-        }
-        for &prov_coord in &combat.provoked_hex_coords {
-            if !hexes_to_clean.contains(&prov_coord) {
-                hexes_to_clean.push(prov_coord);
+        let defeated_count_for_city = if has_any_required {
+            combat
+                .enemies
+                .iter()
+                .filter(|e| e.is_required_for_conquest && e.is_defeated)
+                .count()
+        } else {
+            combat
+                .enemies
+                .iter()
+                .filter(|e| !e.is_summoned() && e.is_defeated)
+                .count()
+        };
+
+        let mut defeated_map_tokens_by_hex: Vec<(HexCoord, Vec<EnemyTokenId>)> = Vec::new();
+        let mut failure_discard_tokens_by_hex: Vec<(HexCoord, Vec<EnemyTokenId>)> = Vec::new();
+        let mut summoned_tokens_to_discard: Vec<(EnemyTokenId, EnemyColor)> = Vec::new();
+
+        for enemy in &combat.enemies {
+            match &enemy.origin {
+                CombatEnemyOrigin::MapToken {
+                    hex_coord,
+                    token_id,
+                } => {
+                    if enemy.is_defeated {
+                        push_to_hex_bucket(
+                            &mut defeated_map_tokens_by_hex,
+                            *hex_coord,
+                            token_id.clone(),
+                        );
+                    } else if combat.discard_enemies_on_failure
+                        && Some(*hex_coord) == combat.combat_hex_coord
+                    {
+                        push_to_hex_bucket(
+                            &mut failure_discard_tokens_by_hex,
+                            *hex_coord,
+                            token_id.clone(),
+                        );
+                    }
+                }
+                CombatEnemyOrigin::Summoned { token_id, color } => {
+                    summoned_tokens_to_discard.push((token_id.clone(), *color));
+                }
+                CombatEnemyOrigin::EncounterOnly | CombatEnemyOrigin::SummonedReturned => {}
             }
         }
 
-        if !hexes_to_clean.is_empty() {
-            // Collect defeated non-summoned enemy IDs to match one-for-one against hex enemies
-            let mut remaining_defeated_ids: Vec<String> = combat
-                .enemies
-                .iter()
-                .filter(|e| e.is_defeated && e.summoned_by_instance_id.is_none())
-                .map(|e| e.enemy_id.as_str().to_string())
-                .collect();
+        let defeated_garrison_fame: u32 = combat
+            .enemies
+            .iter()
+            .filter(|e| e.is_required_for_conquest && e.is_defeated && !e.is_summoned())
+            .filter_map(|e| mk_data::enemies::get_enemy(e.enemy_id.as_str()))
+            .map(|def| def.fame)
+            .sum();
 
-            for hex_coord in hexes_to_clean {
-                let hex_key = hex_coord.key();
-                if let Some(hex) = state.map.hexes.get_mut(&hex_key) {
-                    // Remove enemies whose base ID matches a defeated enemy (one-for-one so duplicate
-                    // enemy types on the same hex do not remove undefeated copies)
-                    // and discard their tokens to the appropriate color pile
-                    let mut to_remove: Vec<(EnemyTokenId, EnemyColor)> = Vec::new();
+        CombatEndSummary {
+            site_conquered,
+            has_any_required,
+            all_non_summoned_defeated,
+            defeated_count_for_city,
+            combat_hex_coord: combat.combat_hex_coord,
+            combat_context: combat.combat_context,
+            fame_gained: combat.fame_gained,
+            defeated_garrison_fame,
+            is_at_fortified_site: combat.is_at_fortified_site,
+            assault_origin: combat.assault_origin,
+            defeated_map_tokens_by_hex,
+            failure_discard_tokens_by_hex,
+            summoned_tokens_to_discard,
+        }
+    });
 
-                    hex.enemies.retain(|enemy| {
-                        let base_id = enemy_id_from_token(&enemy.token_id);
-                        if let Some(pos) =
-                            remaining_defeated_ids.iter().position(|id| id == &base_id)
-                        {
-                            remaining_defeated_ids.swap_remove(pos);
-                            to_remove.push((enemy.token_id.clone(), enemy.color));
-                            false
-                        } else {
-                            true
-                        }
-                    });
+    let mut conquered_site_type: Option<SiteType> = None;
+    let mut burn_monastery_reward = false;
+    let mut ruins_reward: Option<SiteReward> = None;
+    let mut withdraw_to: Option<HexCoord> = None;
 
-                    // Discard tokens to color piles
-                    for (token_id, color) in &to_remove {
-                        discard_enemy_token(&mut state.enemy_tokens, token_id, *color);
-                    }
+    if let Some(summary) = summary {
+        // 1. Remove defeated map-linked tokens from their exact source hexes, discard them,
+        //    handle Spawning Grounds partial-defeat replacements, and update rampaging slots.
+        for (hex_coord, defeated_tokens) in &summary.defeated_map_tokens_by_hex {
+            let hex_key = hex_coord.key();
+            if let Some(hex) = state.map.hexes.get_mut(&hex_key) {
+                let to_remove = remove_and_discard_hex_tokens(
+                    hex,
+                    &mut state.enemy_tokens,
+                    defeated_tokens,
+                );
 
-                    // Spawning Grounds failed combat: undefeated enemies remain on the site and
-                    // each defeated enemy is replaced by a newly drawn enemy token (face up).
-                    if !site_conquered && !to_remove.is_empty() {
-                        if let Some(replacement_color) = hex
-                            .site
-                            .as_ref()
-                            .filter(|s| {
-                                !s.is_conquered && replaces_defeated_enemies_on_failure(s.site_type)
-                            })
-                            .and_then(|s| adventure_site_enemies(s.site_type))
-                            .map(|cfg| cfg.color)
-                        {
-                            for _ in 0..to_remove.len() {
-                                if hex.enemies.is_full() {
-                                    break;
-                                }
-                                if let Some(token) = draw_enemy_token(
-                                    &mut state.enemy_tokens,
-                                    replacement_color,
-                                    &mut state.rng,
-                                ) {
-                                    let enemy_id_str = enemy_id_from_token(&token);
-                                    let color = mk_data::enemies::get_enemy(&enemy_id_str)
-                                        .map(|def| def.color)
-                                        .unwrap_or(replacement_color);
-                                    hex.enemies.push(HexEnemy {
-                                        token_id: token,
-                                        color,
-                                        is_revealed: true,
-                                    });
-                                }
+                // Spawning Grounds failed combat: undefeated enemies remain on the site and
+                // each defeated enemy is replaced by a newly drawn enemy token (face up).
+                if !summary.site_conquered && !to_remove.is_empty() {
+                    if let Some(replacement_color) = hex
+                        .site
+                        .as_ref()
+                        .filter(|s| {
+                            !s.is_conquered && replaces_defeated_enemies_on_failure(s.site_type)
+                        })
+                        .and_then(|s| adventure_site_enemies(s.site_type))
+                        .map(|cfg| cfg.color)
+                    {
+                        for _ in 0..to_remove.len() {
+                            if hex.enemies.is_full() {
+                                break;
+                            }
+                            if let Some(token) = draw_enemy_token(
+                                &mut state.enemy_tokens,
+                                replacement_color,
+                                &mut state.rng,
+                            ) {
+                                let enemy_id_str = enemy_id_from_token(&token);
+                                let color = mk_data::enemies::get_enemy(&enemy_id_str)
+                                    .map(|def| def.color)
+                                    .unwrap_or(replacement_color);
+                                hex.enemies.push(HexEnemy {
+                                    token_id: token,
+                                    color,
+                                    is_revealed: true,
+                                });
                             }
                         }
                     }
+                }
 
-                    // Clear rampaging enemy type slots whose tokens have all been defeated,
-                    // and accumulate reputation bonus for each cleared rampaging encounter.
-                    // Draconum: +2 rep, Marauding Orcs: +1 rep per token defeated.
+                // Clear rampaging enemy type slots whose tokens have all been defeated,
+                // and accumulate reputation bonus for each cleared rampaging encounter.
+                // Draconum: +2 rep, Marauding Orcs: +1 rep per token defeated.
+                if !to_remove.is_empty() {
                     let mut rampaging_rep_delta: i32 = 0;
                     let remaining_colors: Vec<EnemyColor> =
                         hex.enemies.iter().map(|e| e.color).collect();
@@ -156,55 +254,33 @@ pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
             }
         }
 
-        // If discard_enemies_on_failure is set, remove and discard any non-defeated enemies
-        // from the hex on combat failure (e.g., BurnMonastery draws a temporary enemy).
-        if combat.discard_enemies_on_failure {
-            let all_defeated = combat.enemies.iter().all(|e| e.is_defeated);
-            if !all_defeated {
-                if let Some(hex_coord) = combat.combat_hex_coord {
-                    if let Some(hex) = state.map.hexes.get_mut(&hex_coord.key()) {
-                        let remaining: Vec<(EnemyTokenId, EnemyColor)> = hex
-                            .enemies
-                            .iter()
-                            .map(|e| (e.token_id.clone(), e.color))
-                            .collect();
-                        hex.enemies.clear();
-                        for (token_id, color) in &remaining {
-                            discard_enemy_token(&mut state.enemy_tokens, token_id, *color);
-                        }
-                    }
-                }
+        // 2. If discard_enemies_on_failure is set, remove and discard any undefeated
+        //    map-linked enemies from the primary combat hex (e.g., Dungeon/Tomb/BurnMonastery/
+        //    OtherPlayerKeep temporary garrison), without touching other hexes or triggering
+        //    Spawning Grounds replacement or rampaging reputation bonuses.
+        for (hex_coord, discard_tokens) in &summary.failure_discard_tokens_by_hex {
+            if let Some(hex) = state.map.hexes.get_mut(&hex_coord.key()) {
+                remove_and_discard_hex_tokens(hex, &mut state.enemy_tokens, discard_tokens);
             }
         }
-    }
 
-    // Conquest marking: if all required-for-conquest enemies defeated and hex has an unconquered site.
-    // Rampaging enemies provoked during an assault have is_required_for_conquest=false,
-    // so they don't need to be defeated for the site to be conquered.
-    let mut conquered_site_type: Option<SiteType> = None;
-    let mut burn_monastery_reward = false;
-    let mut ruins_reward: Option<SiteReward> = None;
-    if let Some(ref combat) = state.combat {
-        let all_required_defeated = combat
-            .enemies
-            .iter()
-            .filter(|e| e.is_required_for_conquest)
-            .all(|e| e.is_defeated);
-        let has_any_required = combat
-            .enemies
-            .iter()
-            .any(|e| e.is_required_for_conquest);
-        let all_defeated = combat.enemies.iter().all(|e| e.is_defeated);
-        // Conquest if: (1) all required enemies defeated (when there are required enemies), OR
-        // (2) all enemies defeated (fallback for non-assault combats with no required markers)
-        // BurnMonastery has its own conquest + shield logic below, skip the general path.
-        let is_burn = combat.combat_context == CombatContext::BurnMonastery;
-        if !is_burn && ((has_any_required && all_required_defeated) || (!has_any_required && all_defeated)) {
-            // Count defeated enemies for per-enemy shield placement at cities
-            let defeated_count = combat.enemies.iter().filter(|e| e.is_defeated).count();
-            if let Some(hex_coord) = combat.combat_hex_coord {
+        // 3. Discard any summoned enemy tokens still in combat (defeated or remaining)
+        //    without touching map hexes.
+        for (token_id, color) in &summary.summoned_tokens_to_discard {
+            discard_enemy_token(&mut state.enemy_tokens, token_id, *color);
+        }
+
+        // 4. Conquest marking: if all required-for-conquest enemies defeated (or all
+        //    non-summoned enemies when no required markers) and hex has an unconquered site.
+        //    BurnMonastery has its own conquest + shield logic below.
+        if summary.site_conquered {
+            if let Some(hex_coord) = summary.combat_hex_coord {
                 if let Some(hex) = state.map.hexes.get_mut(&hex_coord.key()) {
-                    let is_city = hex.site.as_ref().map(|s| s.site_type == SiteType::City).unwrap_or(false);
+                    let is_city = hex
+                        .site
+                        .as_ref()
+                        .map(|s| s.site_type == SiteType::City)
+                        .unwrap_or(false);
                     if let Some(ref mut site) = hex.site {
                         if !site.is_conquered {
                             site.is_conquered = true;
@@ -213,12 +289,15 @@ pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
                         }
                     }
                     // Place shield tokens: cities get 1 per defeated enemy, other sites get 1
-                    let token_count = if is_city { defeated_count } else { 1 };
+                    let token_count = if is_city {
+                        summary.defeated_count_for_city
+                    } else {
+                        1
+                    };
                     for _ in 0..token_count {
-                        hex.shield_tokens.push(state.players[player_idx].id.clone());
+                        hex.shield_tokens
+                            .push(state.players[player_idx].id.clone());
                     }
-                    // Clear remaining enemies from hex (all defeated)
-                    hex.enemies.clear();
                 }
             }
         }
@@ -245,9 +324,11 @@ pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
             }
         }
 
-        // BurnMonastery victory: if combat_context == BurnMonastery and all enemies defeated
-        if combat.combat_context == CombatContext::BurnMonastery && all_defeated {
-            if let Some(hex_coord) = combat.combat_hex_coord {
+        // BurnMonastery victory: if combat_context == BurnMonastery and all non-summoned enemies defeated
+        if summary.combat_context == CombatContext::BurnMonastery
+            && summary.all_non_summoned_defeated
+        {
+            if let Some(hex_coord) = summary.combat_hex_coord {
                 if let Some(hex) = state.map.hexes.get_mut(&hex_coord.key()) {
                     if let Some(ref mut site) = hex.site {
                         site.is_burned = true;
@@ -255,14 +336,17 @@ pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
                         site.owner = Some(state.players[player_idx].id.clone());
                     }
                     // Place shield token
-                    hex.shield_tokens.push(state.players[player_idx].id.clone());
+                    hex.shield_tokens
+                        .push(state.players[player_idx].id.clone());
                 }
             }
         }
 
         // AncientRuins victory: collect data for reward queueing
-        if combat.combat_context == CombatContext::AncientRuins && all_defeated {
-            if let Some(hex_coord) = combat.combat_hex_coord {
+        if summary.combat_context == CombatContext::AncientRuins
+            && summary.all_non_summoned_defeated
+        {
+            if let Some(hex_coord) = summary.combat_hex_coord {
                 if let Some(hex) = state.map.hexes.get_mut(&hex_coord.key()) {
                     // Remove ruins token from hex and discard to pile
                     if let Some(ruins_token) = hex.ruins_token.take() {
@@ -270,7 +354,8 @@ pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
                         if let Some(mk_data::ruins_tokens::RuinsTokenDef::Enemy(enemy_token)) =
                             mk_data::ruins_tokens::get_ruins_token(ruins_token.token_id.as_str())
                         {
-                            ruins_reward = Some(mk_data::ruins_tokens::get_enemy_token_reward(enemy_token));
+                            ruins_reward =
+                                Some(mk_data::ruins_tokens::get_enemy_token_reward(enemy_token));
                         }
                         state.ruins_tokens.discard.push(ruins_token.token_id.clone());
                     }
@@ -283,14 +368,20 @@ pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
                         }
                     }
                     // Place shield token
-                    hex.shield_tokens.push(state.players[player_idx].id.clone());
+                    hex.shield_tokens
+                        .push(state.players[player_idx].id.clone());
                 }
             }
         }
 
         // OtherPlayerKeep victory: replace shield token, transfer ownership, halve fame
-        if combat.combat_context == CombatContext::OtherPlayerKeep && all_defeated {
-            if let Some(hex_coord) = combat.combat_hex_coord {
+        let other_keep_conquered = if summary.has_any_required {
+            summary.site_conquered
+        } else {
+            summary.all_non_summoned_defeated
+        };
+        if summary.combat_context == CombatContext::OtherPlayerKeep && other_keep_conquered {
+            if let Some(hex_coord) = summary.combat_hex_coord {
                 if let Some(hex) = state.map.hexes.get_mut(&hex_coord.key()) {
                     let attacker_id = state.players[player_idx].id.clone();
                     // Transfer ownership
@@ -302,11 +393,16 @@ pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
                     hex.shield_tokens.push(attacker_id);
                 }
             }
-            // Half fame (rounded up): fame was added incrementally during attacks,
-            // subtract the excess so the player keeps only ceil(fame/2).
-            let full_fame = combat.fame_gained;
-            let half_fame = full_fame.div_ceil(2);
-            let reduction = full_fame - half_fame;
+            // Half fame (rounded up) for the Keep garrison only: fame was added incrementally
+            // during attacks, so subtract the excess for defeated garrison enemies while leaving
+            // any provoked rampaging enemy fame intact.
+            let garrison_fame = if summary.has_any_required {
+                summary.defeated_garrison_fame.min(summary.fame_gained)
+            } else {
+                summary.fame_gained
+            };
+            let half_fame = garrison_fame.div_ceil(2);
+            let reduction = garrison_fame - half_fame;
             if reduction > 0 {
                 state.players[player_idx].fame =
                     state.players[player_idx].fame.saturating_sub(reduction);
@@ -314,15 +410,21 @@ pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
         }
 
         // Track BurnMonastery victory for reward queueing after borrow ends
-        burn_monastery_reward = combat.combat_context == CombatContext::BurnMonastery && all_defeated;
+        burn_monastery_reward = summary.combat_context == CombatContext::BurnMonastery
+            && summary.all_non_summoned_defeated;
+
+        // Failed fortified assault: withdraw player to assault origin.
+        if summary.is_at_fortified_site && !summary.site_conquered {
+            withdraw_to = summary.assault_origin;
+        }
     }
 
-    // Queue burn monastery reward (outside the combat borrow)
+    // Queue burn monastery reward
     if burn_monastery_reward {
         sites::queue_site_reward(state, player_idx, SiteReward::Artifact { count: 1 });
     }
 
-    // Queue ruins reward (outside the combat borrow)
+    // Queue ruins reward
     if let Some(reward) = ruins_reward {
         sites::queue_site_reward(state, player_idx, reward);
     }
@@ -336,30 +438,6 @@ pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
 
     // Dueling: award fame bonus if target defeated without unit involvement
     skills_complex::resolve_dueling_fame_bonus(state, player_idx);
-
-    // Failed fortified assault: withdraw player to assault origin.
-    // Must extract data before clearing combat state.
-    let withdraw_to = if let Some(ref combat) = state.combat {
-        let is_fortified = combat.is_at_fortified_site;
-        let assault_origin = combat.assault_origin;
-        let all_required_defeated = combat
-            .enemies
-            .iter()
-            .filter(|e| e.is_required_for_conquest)
-            .all(|e| e.is_defeated);
-        let has_any_required = combat.enemies.iter().any(|e| e.is_required_for_conquest);
-        let all_defeated = combat.enemies.iter().all(|e| e.is_defeated);
-        let site_conquered = (has_any_required && all_required_defeated)
-            || (!has_any_required && all_defeated);
-
-        if is_fortified && !site_conquered {
-            assault_origin
-        } else {
-            None
-        }
-    } else {
-        None
-    };
 
     // Expire combat-duration modifiers
     expire_modifiers_combat(&mut state.active_modifiers);

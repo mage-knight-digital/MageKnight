@@ -4955,6 +4955,7 @@ fn city_conquest_places_shield_per_defeated_enemy() {
                 attacks_blocked: vec![],
                 attacks_damage_assigned: vec![],
                 attacks_cancelled: vec![],
+                origin: CombatEnemyOrigin::EncounterOnly,
             },
             CombatEnemy {
                 instance_id: CombatInstanceId::from("enemy_1"),
@@ -4968,6 +4969,7 @@ fn city_conquest_places_shield_per_defeated_enemy() {
                 attacks_blocked: vec![],
                 attacks_damage_assigned: vec![],
                 attacks_cancelled: vec![],
+                origin: CombatEnemyOrigin::EncounterOnly,
             },
             CombatEnemy {
                 instance_id: CombatInstanceId::from("enemy_2"),
@@ -4981,6 +4983,7 @@ fn city_conquest_places_shield_per_defeated_enemy() {
                 attacks_blocked: vec![],
                 attacks_damage_assigned: vec![],
                 attacks_cancelled: vec![],
+                origin: CombatEnemyOrigin::EncounterOnly,
             },
         ],
         ..CombatState::default()
@@ -5043,6 +5046,7 @@ fn keep_conquest_places_single_shield() {
                 attacks_blocked: vec![],
                 attacks_damage_assigned: vec![],
                 attacks_cancelled: vec![],
+                origin: CombatEnemyOrigin::EncounterOnly,
             },
             CombatEnemy {
                 instance_id: CombatInstanceId::from("enemy_1"),
@@ -5056,6 +5060,7 @@ fn keep_conquest_places_single_shield() {
                 attacks_blocked: vec![],
                 attacks_damage_assigned: vec![],
                 attacks_cancelled: vec![],
+                origin: CombatEnemyOrigin::EncounterOnly,
             },
         ],
         ..CombatState::default()
@@ -5371,17 +5376,21 @@ fn setup_fortified_assault(
     );
 
     // Enter assault combat directly
-    let token_ids: Vec<EnemyTokenId> = enemy_ids
+    let entries: Vec<crate::combat::CombatEnemyEntry> = enemy_ids
         .iter()
         .enumerate()
-        .map(|(i, id)| EnemyTokenId::from(format!("{}_{}", id, i)))
+        .map(|(i, id)| {
+            crate::combat::CombatEnemyEntry::map_token(
+                target,
+                EnemyTokenId::from(format!("{}_{}", id, i)),
+                true,
+            )
+        })
         .collect();
-    let site_defender_count = token_ids.len();
     crate::movement::enter_assault_combat(
         &mut state,
         0,
-        &token_ids,
-        site_defender_count,
+        &entries,
         origin,
         target,
         None,
@@ -5525,6 +5534,7 @@ fn fortified_assault_rampaging_enemy_not_required_for_conquest() {
         attacks_blocked: vec![false],
         attacks_damage_assigned: vec![false],
         attacks_cancelled: vec![false],
+        origin: CombatEnemyOrigin::EncounterOnly,
     });
 
     // Skip to Attack phase
@@ -5574,6 +5584,7 @@ fn setup_city_combat(state: &mut GameState, coord: HexCoord) {
             attacks_blocked: vec![false],
             attacks_damage_assigned: vec![false],
             attacks_cancelled: vec![false],
+            origin: CombatEnemyOrigin::EncounterOnly,
         }],
         combat_hex_coord: Some(coord),
         is_at_fortified_site: true,
@@ -5652,6 +5663,7 @@ fn city_conquest_no_trigger_for_non_city_sites() {
             attacks_blocked: vec![false],
             attacks_damage_assigned: vec![false],
             attacks_cancelled: vec![false],
+            origin: CombatEnemyOrigin::EncounterOnly,
         }],
         combat_hex_coord: Some(coord),
         ..CombatState::default()
