@@ -1230,8 +1230,7 @@ pub(super) fn apply_select_enemy_effects(
         let (fame_gain, rep_bonus) = {
             let combat = state.combat.as_ref().unwrap();
             if let Some(enemy) = combat.enemies.iter().find(|e| e.instance_id.as_str() == enemy_instance_id) {
-                let is_summoned = enemy.summoned_by_instance_id.is_some();
-                if !is_summoned {
+                if !enemy.is_summoned() && !enemy.is_defeated {
                     if let Some(def) = get_enemy(enemy.enemy_id.as_str()) {
                         (def.fame, def.reputation_bonus.map(|b| b as i8).unwrap_or(0))
                     } else {
@@ -1249,6 +1248,7 @@ pub(super) fn apply_select_enemy_effects(
             if let Some(enemy) = combat.enemies.iter_mut().find(|e| e.instance_id.as_str() == enemy_instance_id) {
                 enemy.is_defeated = true;
             }
+            combat.fame_gained += fame_gain;
         }
 
         state.players[player_idx].fame += fame_gain;

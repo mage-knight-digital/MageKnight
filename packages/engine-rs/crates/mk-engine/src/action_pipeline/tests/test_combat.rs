@@ -4468,6 +4468,78 @@ fn summoned_enemy_kept_distinct_from_matching_map_token() {
         "Summoned token must not be discarded twice"
     );
     assert!(!city_state.enemy_tokens.green_discard.contains(&EnemyTokenId::from("diggers_1")));
+
+    // Part C: City victory with a defeated summon places shields ONLY for the 2 defenders.
+    let mut win_city = setup_playing_game(vec!["march"]);
+    clear_all_hexes_for_plains(&mut win_city);
+    {
+        let hex = win_city.map.hexes.get_mut(&city_hex.key()).unwrap();
+        hex.site = Some(Site {
+            site_type: SiteType::City,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            city_color: Some(BasicManaColor::Green),
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+        hex.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from("shrouded_necromancers_1"),
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+        hex.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from("diggers_1"),
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+    }
+    win_city.enemy_tokens.green_draw.retain(|t| t.as_str() != "diggers_2");
+    win_city.enemy_tokens.green_draw.insert(0, EnemyTokenId::from("diggers_2"));
+    crate::combat::execute_enter_combat_entries(
+        &mut win_city,
+        0,
+        &entries,
+        true,
+        Some(city_hex),
+        Default::default(),
+    )
+    .unwrap();
+
+    let mut win_undo = UndoStack::new();
+    // RangedSiege -> Block (summons diggers_2)
+    let epoch = win_city.action_epoch;
+    apply_legal_action(&mut win_city, &mut win_undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    // Mark the summoned enemy defeated before AssignDamage -> Attack
+    win_city.combat.as_mut().unwrap().enemies[2].is_defeated = true;
+    for _ in 0..2 {
+        let epoch = win_city.action_epoch;
+        apply_legal_action(&mut win_city, &mut win_undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    }
+    // Defeat both City defenders in Attack phase (leaving the defeated summon record in combat)
+    defeat_enemy_by_index_in_attack(&mut win_city, &mut win_undo, 0);
+    defeat_enemy_by_index_in_attack(&mut win_city, &mut win_undo, 0);
+
+    let epoch = win_city.action_epoch;
+    apply_legal_action(&mut win_city, &mut win_undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    let win_city_after = win_city.map.hexes.get(&city_hex.key()).unwrap();
+    assert!(win_city_after.site.as_ref().unwrap().is_conquered);
+    assert_eq!(
+        win_city_after.shield_tokens.len(),
+        2,
+        "City conquest must place 1 shield per City defender (2), excluding the defeated summon"
+    );
+    assert!(win_city_after.enemies.is_empty());
+    assert_eq!(
+        win_city
+            .enemy_tokens
+            .green_discard
+            .iter()
+            .filter(|t| t.as_str() == "diggers_2")
+            .count(),
+        1
+    );
 }
 
 #[test]
@@ -4743,6 +4815,93 @@ fn fortified_assault_and_provocation_partial_conquest_and_retreat() {
         assert_eq!(prov_after.enemies.len(), 1);
         assert_eq!(prov_after.enemies[0].token_id.as_str(), "diggers_2");
         // Guardsmen (3 fame -> ceil(3/2)=2) + Prowlers (2 fame, unhalved) = 4 total fame.
+        assert_eq!(state.players[0].fame - fame_before, 4);
+    }
+
+    // Case 5: OtherPlayerKeep conquest via SelectCombatEnemy defeat (e.g. powered Demolish)
+    // updates combat.fame_gained so Keep garrison fame is still halved while provoked fame stays intact.
+    {
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.round_phase = RoundPhase::PlayerTurns;
+        clear_all_hexes_for_plains(&mut state);
+        state.players[0].position = Some(origin);
+        state.players[0].move_points = 10;
+        state.players[1].position = Some(HexCoord::new(-1, 0));
+
+        // Stack gray draw pile so Keep garrison is Swordsmen (fame = 4).
+        state.enemy_tokens.gray_draw.retain(|t| t.as_str() != "swordsmen_1");
+        state.enemy_tokens.gray_draw.insert(0, EnemyTokenId::from("swordsmen_1"));
+
+        let keep = state.map.hexes.get_mut(&keep_hex.key()).unwrap();
+        keep.site = Some(Site {
+            site_type: SiteType::Keep,
+            owner: Some(state.players[1].id.clone()),
+            is_conquered: true,
+            is_burned: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+        keep.shield_tokens.push(state.players[1].id.clone());
+
+        let prov = state.map.hexes.get_mut(&prov_hex.key()).unwrap();
+        prov.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+        prov.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from("prowlers_1"), // fame = 2
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+        prov.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from("diggers_2"), // left undefeated
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::Move {
+                target: keep_hex,
+                cost: 2,
+            },
+            epoch,
+        )
+        .unwrap();
+
+        let fame_before = state.players[0].fame;
+        // Defeat Swordsmen directly via SelectCombatEnemy template (same path as powered Demolish).
+        let swordsmen_id = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+        crate::action_pipeline::apply_select_enemy_effects_pub(
+            &mut state,
+            0,
+            &None,
+            swordsmen_id.as_str(),
+            &mk_types::pending::SelectEnemyTemplate {
+                defeat: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        for _ in 0..3 {
+            let epoch = state.action_epoch;
+            apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+        }
+        // Defeat Prowlers via normal attack, leave Diggers alive.
+        defeat_enemy_by_index_in_attack(&mut state, &mut undo, 0);
+
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+        let keep_after = state.map.hexes.get(&keep_hex.key()).unwrap();
+        let prov_after = state.map.hexes.get(&prov_hex.key()).unwrap();
+        assert_eq!(keep_after.site.as_ref().unwrap().owner, Some(state.players[0].id.clone()));
+        assert_eq!(prov_after.enemies.len(), 1);
+        assert_eq!(prov_after.enemies[0].token_id.as_str(), "diggers_2");
+        // Swordsmen (4 fame -> ceil(4/2)=2) + Prowlers (2 fame, unhalved) = 4 total fame.
         assert_eq!(state.players[0].fame - fame_before, 4);
     }
 }
