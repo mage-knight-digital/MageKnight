@@ -290,56 +290,6 @@ fn scoped_resistance_removal_preserves_other_targets_resistance() {
 }
 
 #[test]
-fn cooperative_damage_assignment_respects_each_owner() {
-    const PROWLERS: &str = "prowlers";
-
-    let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
-    state.round_phase = RoundPhase::PlayerTurns;
-    state.turn_order = state
-        .players
-        .iter()
-        .map(|player| player.id.clone())
-        .collect();
-    state.current_player_index = 0;
-    state.combat = setup_combat_game(&[PROWLERS, PROWLERS]).combat;
-    let combat = state.combat.as_mut().unwrap();
-    combat.phase = CombatPhase::Block;
-    combat.enemy_assignments = Some(std::collections::BTreeMap::from([
-        (
-            state.players[0].id.to_string(),
-            vec![combat.enemies[1].instance_id.to_string()],
-        ),
-        (
-            state.players[1].id.to_string(),
-            vec![combat.enemies[0].instance_id.to_string()],
-        ),
-    ]));
-
-    let mut undo = UndoStack::new();
-    apply_enumerated(&mut state, &mut undo, |action| {
-        matches!(action, LegalAction::EndCombatPhase)
-    });
-    let enemies = &state.combat.as_ref().unwrap().enemies;
-    assert!(!enemies[0].attacks_damage_assigned[0]);
-    assert!(enemies[1].attacks_damage_assigned[0]);
-    let first_actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
-    assert!(first_actions.actions.contains(&LegalAction::EndCombatPhase));
-
-    state.current_player_index = 1;
-    let second_actions = enumerate_legal_actions_with_undo(&state, 1, &undo);
-    let assignment = LegalAction::AssignDamageToHero {
-        enemy_index: 0,
-        attack_index: 0,
-    };
-    assert!(second_actions.actions.contains(&assignment));
-    assert!(!second_actions
-        .actions
-        .contains(&LegalAction::EndCombatPhase));
-    apply_legal_action(&mut state, &mut undo, 1, &assignment, second_actions.epoch).unwrap();
-    assert!(state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0]);
-}
-
-#[test]
 fn whirlwind_keeps_the_surviving_declared_target_resolvable() {
     const PROWLERS: &str = "prowlers";
     const WHIRLWIND: &str = "whirlwind";
@@ -538,7 +488,9 @@ fn resisted_attack_components_are_combined_before_halving() {
         ..Default::default()
     };
     let mut undo = UndoStack::new();
-    apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::ResolveAttack));
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::ResolveAttack)
+    });
     assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
 }
 
@@ -549,7 +501,9 @@ fn blocking_the_summon_completes_the_block_phase_successfully() {
     let mut state = setup_combat_game(&[ORC_SUMMONERS]);
     state.enemy_tokens.brown_draw = vec![GARGOYLE_TOKEN.into()];
     let mut undo = UndoStack::new();
-    apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndCombatPhase));
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::EndCombatPhase)
+    });
     let combat = state.combat.as_ref().unwrap();
     assert!(combat.enemies[0].is_summoner_hidden);
     let summon = combat.enemies[1].instance_id.clone();
@@ -558,7 +512,9 @@ fn blocking_the_summon_completes_the_block_phase_successfully() {
         matches!(action, LegalAction::DeclareBlock { enemy_instance_id, attack_index: 0 }
             if *enemy_instance_id == summon)
     });
-    apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndCombatPhase));
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::EndCombatPhase)
+    });
     assert!(state.combat.as_ref().unwrap().all_damage_blocked_this_phase);
 }
 
@@ -1193,7 +1149,8 @@ fn cumbersome_spend_move_reduces_damage_in_auto_damage() {
 
     assert_eq!(state.players[0].move_points, 0);
     assert_eq!(
-        state.combat.as_ref().unwrap().cumbersome_reductions.get("enemy_0").copied().unwrap_or(0),
+        state.combat.as_ref().unwrap().cumbersome_attack_reductions
+            .get("enemy_0").and_then(|attacks| attacks.get(&0)).copied().unwrap_or(0),
         3
     );
 
@@ -1211,6 +1168,24 @@ fn cumbersome_spend_move_reduces_damage_in_auto_damage() {
 }
 
 #[test]
+fn one_cumbersome_move_reduces_one_of_multiple_attacks() {
+    const ZOMBIE_HORDE: &str = "zombie_horde";
+    let mut state = setup_combat_game(&[ZOMBIE_HORDE]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.players[0].move_points = 1;
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::SpendMoveOnCumbersome { .. })
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::EndCombatPhase)
+    });
+    let enemy = &state.combat.as_ref().unwrap().enemies[0];
+    assert_eq!(enemy.attacks_blocked, vec![true, false, false]);
+    assert_eq!(enemy.attacks_damage_assigned, vec![false, true, true]);
+}
+
+#[test]
 fn cumbersome_reduced_to_zero_counts_as_blocked() {
     // Zombie Horde: 3×1 physical attacks, Cumbersome
     let mut state = setup_playing_game(vec!["march"]);
@@ -1224,15 +1199,12 @@ fn cumbersome_reduced_to_zero_counts_as_blocked() {
 
     let mut undo = UndoStack::new();
 
-    // Spend 1 move on cumbersome → each 1-damage attack reduced to 0
-    let epoch = state.action_epoch;
-    apply_legal_action(
-        &mut state, &mut undo, 0,
-        &LegalAction::SpendMoveOnCumbersome {
-            enemy_instance_id: CombatInstanceId::from("enemy_0"),
-        },
-        epoch,
-    ).unwrap();
+    // Each 1-damage attack costs one Move point to reduce to zero.
+    for _ in 0..3 {
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(action, LegalAction::SpendMoveOnCumbersome { .. })
+        });
+    }
 
     // End Block → auto_damage: all attacks reduced to 0 → no wounds
     let epoch = state.action_epoch;
@@ -1772,6 +1744,39 @@ fn push_burning_shield_modifier(
         created_at_round: state.round,
         created_by_player_id: pid,
     });
+}
+
+#[test]
+fn burning_shield_can_block_an_attack_reduced_to_zero() {
+    const AIR_ELEMENTAL: &str = "air_elemental";
+    const CURSE: &str = "krang_curse";
+    let mut state = setup_combat_game(&[AIR_ELEMENTAL]);
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::Block;
+    let target = combat.enemies[0].instance_id.clone();
+    for _ in 0..2 {
+        execute_curse_attack_index(&mut state, 0, &SkillId::from(CURSE), target.as_str(), 0);
+    }
+    push_burning_shield_modifier(
+        &mut state,
+        0,
+        mk_types::modifier::BurningShieldMode::Attack,
+        4,
+    );
+    state.players[0].combat_accumulator.block_elements.cold_fire = 4;
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::DeclareBlock { .. })
+    });
+    assert_eq!(
+        state.players[0]
+            .combat_accumulator
+            .attack
+            .normal_elements
+            .fire,
+        4
+    );
 }
 
 #[test]

@@ -1036,12 +1036,21 @@ pub(crate) fn effective_enemy_attack(
     } else {
         base_damage
     };
-    let reduction = combat
-        .cumbersome_reductions
-        .get(enemy.instance_id.as_str())
+    let id = enemy.instance_id.as_str();
+    let mut reduction = combat
+        .cumbersome_attack_reductions
+        .get(id)
+        .and_then(|attacks| attacks.get(&attack_index))
         .copied()
         .unwrap_or(0);
-
+    if let Some(&legacy_total) = combat.cumbersome_reductions.get(id) {
+        // Distribute old aggregate totals in attack order using the printed strengths.
+        let earlier_damage = (0..attack_index)
+            .map(|index| get_enemy_attack_info_with_city(def, index, city_color).0)
+            .sum();
+        reduction =
+            reduction.saturating_add(legacy_total.saturating_sub(earlier_damage).min(base_damage));
+    }
     let damage = modified_damage.saturating_sub(reduction);
     EffectiveEnemyAttack {
         damage,
@@ -1050,6 +1059,31 @@ pub(crate) fn effective_enemy_attack(
         is_swift,
         city_color,
     }
+}
+
+/// The enemy-level Spend Move action reduces the first remaining attack.
+pub(crate) fn next_cumbersome_attack(
+    combat: &CombatState,
+    enemy: &CombatEnemy,
+    modifiers: &[ActiveModifier],
+) -> Option<usize> {
+    let def = get_enemy(enemy.enemy_id.as_str())?;
+    let granted = modifiers.iter().any(|modifier| {
+        matches!(
+            modifier.effect,
+            ModifierEffect::GrantEnemyAbility {
+                ability: EnemyAbilityType::Cumbersome
+            }
+        ) && matches!(&modifier.scope, ModifierScope::OneEnemy { enemy_id }
+                if enemy_id == enemy.instance_id.as_str())
+    });
+    if !has_ability(def, EnemyAbilityType::Cumbersome) && !granted {
+        return None;
+    }
+    (0..attack_count(def)).find(|&index| {
+        !attack_is_prevented(enemy, index)
+            && effective_enemy_attack(combat, enemy, def, index, modifiers).damage > 0
+    })
 }
 
 pub(crate) fn can_attack_player(

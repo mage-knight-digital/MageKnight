@@ -5,10 +5,7 @@ use mk_types::enums::*;
 use mk_types::legal_action::LegalAction;
 use mk_types::state::*;
 
-use crate::combat_resolution::{
-    self, attack_is_prevented, can_attack_player, effective_city_color_for_enemy, has_ability,
-    player_faces_enemy,
-};
+use crate::combat_resolution::{self, attack_is_prevented, can_attack_player, has_ability, player_faces_enemy};
 
 // =============================================================================
 // Block enumeration
@@ -64,7 +61,7 @@ pub(super) fn enumerate_block_declarations(
                 attack.element,
                 attack.is_swift,
             );
-            if attack.damage > 0 && block.success {
+            if (attack.damage > 0 || attack.reduced_to_zero) && block.success {
                 actions.push(LegalAction::DeclareBlock {
                     enemy_instance_id: enemy.instance_id.clone(),
                     attack_index,
@@ -165,61 +162,11 @@ pub(super) fn enumerate_cumbersome_actions(
         return;
     }
 
-    let player_id = player.id.as_str();
-
     for enemy in &combat.enemies {
-        if enemy.is_defeated {
-            continue;
-        }
-
-        // Filter by cooperative assault assignments
-        if !crate::cooperative_assault::is_enemy_assigned_to_player(
-            &combat.enemy_assignments,
-            player_id,
-            enemy.instance_id.as_str(),
-        ) {
-            continue;
-        }
-
-        let def = match get_enemy(enemy.enemy_id.as_str()) {
-            Some(d) => d,
-            None => continue,
-        };
-
-        let has_granted_cumbersome = state.active_modifiers.iter().any(|m| {
-            matches!(&m.effect, mk_types::modifier::ModifierEffect::GrantEnemyAbility { ability }
-                if *ability == EnemyAbilityType::Cumbersome)
-            && matches!(&m.scope, mk_types::modifier::ModifierScope::OneEnemy { enemy_id }
-                if enemy_id == enemy.instance_id.as_str())
-        });
-        if !has_ability(def, EnemyAbilityType::Cumbersome) && !has_granted_cumbersome {
-            continue;
-        }
-
-        // Calculate total reducible attack damage for this enemy
-        let num_attacks = attack_count(def);
-        let mut total_damage = 0u32;
-        for attack_index in 0..num_attacks {
-            // Skip already-blocked or cancelled attacks
-            if enemy.attacks_blocked.get(attack_index).copied().unwrap_or(false) {
-                continue;
-            }
-            if enemy.attacks_cancelled.get(attack_index).copied().unwrap_or(false) {
-                continue;
-            }
-            let enemy_city_color = effective_city_color_for_enemy(combat, enemy);
-            let (damage, _, _) = crate::combat_resolution::get_enemy_attack_info_with_city(def, attack_index, enemy_city_color);
-            total_damage += damage;
-        }
-
-        let current_reduction = combat
-            .cumbersome_reductions
-            .get(enemy.instance_id.as_str())
-            .copied()
-            .unwrap_or(0);
-
-        // Can still reduce if current reduction hasn't zeroed out all attacks
-        if current_reduction < total_damage {
+        if can_attack_player(combat, enemy, player.id.as_str(), &state.active_modifiers)
+            && combat_resolution::next_cumbersome_attack(combat, enemy, &state.active_modifiers)
+                .is_some()
+        {
             actions.push(LegalAction::SpendMoveOnCumbersome {
                 enemy_instance_id: enemy.instance_id.clone(),
             });

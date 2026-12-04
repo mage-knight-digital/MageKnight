@@ -57,6 +57,9 @@ fn resolve_current_player_id(state: &GameState) -> PlayerId {
             .clone()
             .unwrap_or_else(|| PlayerId::from("")),
         RoundPhase::PlayerTurns => {
+            if let Some(assignee) = crate::cooperative_assault::cooperative_damage_assignee(state) {
+                return state.players[assignee].id.clone();
+            }
             let idx = state.current_player_index as usize;
             state
                 .turn_order

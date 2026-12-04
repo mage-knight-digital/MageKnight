@@ -365,6 +365,9 @@ impl GameSession {
                         }
                     }
                 }
+                if let Some(assignee) = mk_engine::cooperative_assault::cooperative_damage_assignee(&self.state) {
+                    return self.state.players[assignee].id.clone();
+                }
                 let idx = self.state.current_player_index as usize;
                 self.state
                     .turn_order

@@ -574,7 +574,10 @@ pub struct CombatState {
     pub per_enemy_attack: BTreeMap<String, AccumulatedAttack>,
 
     // Maps keyed by enemy instance ID
+    /// Legacy saves recorded a total reduction for each enemy.
     pub cumbersome_reductions: BTreeMap<String, u32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub cumbersome_attack_reductions: BTreeMap<String, BTreeMap<usize, u32>>,
     pub used_defend: BTreeMap<String, String>,
     pub defend_bonuses: BTreeMap<String, u32>,
     pub vampiric_armor_bonus: BTreeMap<String, u32>,
@@ -617,6 +620,7 @@ impl Default for CombatState {
             combat_context: CombatContext::Standard,
             per_enemy_attack: BTreeMap::new(),
             cumbersome_reductions: BTreeMap::new(),
+            cumbersome_attack_reductions: BTreeMap::new(),
             used_defend: BTreeMap::new(),
             defend_bonuses: BTreeMap::new(),
             vampiric_armor_bonus: BTreeMap::new(),

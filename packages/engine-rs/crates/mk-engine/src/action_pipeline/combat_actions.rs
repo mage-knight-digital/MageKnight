@@ -463,25 +463,44 @@ pub(super) fn apply_spend_move_on_cumbersome(
     player_idx: usize,
     enemy_instance_id: &CombatInstanceId,
 ) -> Result<ApplyResult, ApplyError> {
-    // Decrement move points
-    let player = &mut state.players[player_idx];
+    let player = &state.players[player_idx];
     if player.move_points == 0 {
         return Err(ApplyError::InternalError(
             "SpendMoveOnCumbersome: no move points".into(),
         ));
     }
-    player.move_points -= 1;
-
-    // Increment cumbersome reduction
     let combat = state
         .combat
-        .as_mut()
-        .ok_or_else(|| ApplyError::InternalError("SpendMoveOnCumbersome: no combat".into()))?;
+        .as_ref()
+        .filter(|combat| combat.phase == CombatPhase::Block)
+        .ok_or_else(|| ApplyError::InternalError("SpendMoveOnCumbersome: outside Block".into()))?;
+    let target = combat
+        .enemies
+        .iter()
+        .find(|enemy| {
+            enemy.instance_id == *enemy_instance_id
+                && combat_resolution::can_attack_player(
+                    combat,
+                    enemy,
+                    player.id.as_str(),
+                    &state.active_modifiers,
+                )
+        })
+        .and_then(|enemy| {
+            combat_resolution::next_cumbersome_attack(combat, enemy, &state.active_modifiers)
+        })
+        .ok_or_else(|| {
+            ApplyError::InternalError("SpendMoveOnCumbersome: no reducible attack".into())
+        })?;
 
+    state.players[player_idx].move_points -= 1;
+    let combat = state.combat.as_mut().unwrap();
     *combat
-        .cumbersome_reductions
-        .entry(enemy_instance_id.as_str().to_string())
-        .or_insert(0) += 1;
+        .cumbersome_attack_reductions
+        .entry(enemy_instance_id.to_string())
+        .or_default()
+        .entry(target)
+        .or_default() += 1;
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -687,6 +706,11 @@ pub(super) fn apply_end_combat_phase(
     let player_id = state.players[player_idx].id.clone();
     let mut phase_events: Vec<GameEvent> = Vec::new();
 
+    if crate::cooperative_assault::cooperative_damage_assignee(state).is_some() {
+        return Err(ApplyError::InternalError(
+            "EndCombatPhase: cooperative damage still unresolved".into(),
+        ));
+    }
     let combat = state
         .combat
         .as_mut()
@@ -899,15 +923,7 @@ pub(super) fn apply_end_combat_phase(
             // discard all non-wound cards from hand
             let combat = state.combat.as_ref().unwrap();
             if combat.has_paralyze_damage_to_hero {
-                let player = &mut state.players[player_idx];
-                let non_wounds: Vec<CardId> = player
-                    .hand
-                    .iter()
-                    .filter(|c| c.as_str() != "wound")
-                    .cloned()
-                    .collect();
-                player.hand.retain(|c| c.as_str() == "wound");
-                player.discard.extend(non_wounds);
+                discard_paralyzed_hand(&mut state.players[player_idx]);
             }
 
             // Remove undefeated summoned enemies (they don't persist to Attack phase)
@@ -1126,7 +1142,9 @@ pub(super) fn apply_auto_damage(
     // Update vampiric armor bonus: each Vampiric enemy gains +1 armor per wound to hand
     if total_wounds_to_hand > 0 {
         for enemy in &combat.enemies {
-            if enemy.is_defeated {
+            if enemy.is_defeated || !combat_resolution::player_faces_enemy(
+                combat, state.players[player_idx].id.as_str(), enemy,
+            ) {
                 continue;
             }
             let def = match get_enemy(enemy.enemy_id.as_str()) {
@@ -1154,15 +1172,7 @@ pub(super) fn apply_auto_damage(
     // Paralyze: if any unblocked Paralyze attack dealt wounds, discard all non-wound cards from hand
     let has_paralyze_damage = damage_entries.iter().any(|e| e.is_paralyze && e.wounds > 0);
     if has_paralyze_damage {
-        let player = &mut state.players[player_idx];
-        let non_wounds: Vec<CardId> = player
-            .hand
-            .iter()
-            .filter(|c| c.as_str() != "wound")
-            .cloned()
-            .collect();
-        player.hand.retain(|c| c.as_str() == "wound");
-        player.discard.extend(non_wounds);
+        discard_paralyzed_hand(&mut state.players[player_idx]);
     }
 
     let player_id = state.players[player_idx].id.clone();
@@ -1184,6 +1194,19 @@ pub(super) fn apply_auto_damage(
     Ok(damage_events)
 }
 
+
+fn discard_paralyzed_hand(player: &mut PlayerState) {
+    let non_wounds: Vec<_> = player
+        .hand
+        .iter()
+        .filter(|card| card.as_str() != crate::effect_queue::WOUND_CARD_ID)
+        .cloned()
+        .collect();
+    player
+        .hand
+        .retain(|card| card.as_str() == crate::effect_queue::WOUND_CARD_ID);
+    player.discard.extend(non_wounds);
+}
 
 /// Assign a specific enemy attack's damage to the hero.
 pub(super) fn apply_assign_damage_to_hero(
@@ -1212,6 +1235,7 @@ pub(super) fn apply_assign_damage_to_hero(
         ))
     })?;
 
+    let is_turn_player = crate::legal_actions::is_active_player(state, player_idx);
     let hero_armor = state.players[player_idx].armor;
 
     if !combat_resolution::player_faces_enemy(combat, state.players[player_idx].id.as_str(), enemy)
@@ -1273,7 +1297,9 @@ pub(super) fn apply_assign_damage_to_hero(
     // Update vampiric armor bonus
     if wounds > 0 {
         for enemy in &combat.enemies {
-            if enemy.is_defeated {
+            if enemy.is_defeated || !combat_resolution::player_faces_enemy(
+                combat, state.players[player_idx].id.as_str(), enemy,
+            ) {
                 continue;
             }
             let edef = match get_enemy(enemy.enemy_id.as_str()) {
@@ -1291,9 +1317,13 @@ pub(super) fn apply_assign_damage_to_hero(
     combat.enemies[enemy_index].attacks_damage_assigned[attack_index] = true;
     combat.enemies[enemy_index].damage_assigned = true;
 
-    // Track paralyze for end of assignment
     if is_paralyze && wounds > 0 {
-        combat.has_paralyze_damage_to_hero = true;
+        if is_turn_player || combat.enemy_assignments.is_none() {
+            combat.has_paralyze_damage_to_hero = true;
+        } else {
+            // Invitees finish their own damage assignment without ending the proposer's phase.
+            discard_paralyzed_hand(&mut state.players[player_idx]);
+        }
     }
 
     let player_id = state.players[player_idx].id.clone();

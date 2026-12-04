@@ -141,6 +141,17 @@ pub fn enumerate_legal_actions_with_undo(
         }
     }
 
+    if let Some(assignee) = crate::cooperative_assault::cooperative_damage_assignee(state) {
+        if player_idx == assignee {
+            enumerate_damage_assignments(state, player_idx, &mut actions);
+            enumerate_thugs_damage_payment(state, player_idx, &mut actions);
+            if is_active_player(state, player_idx) && undo.can_undo() {
+                actions.push(LegalAction::Undo);
+            }
+        }
+        return LegalActionSet { epoch, player_idx, actions };
+    }
+
     // Out-of-turn interactive skill returns: non-active players can return skills.
     if !is_active_player(state, player_idx) {
         if state.round_phase == RoundPhase::PlayerTurns {
