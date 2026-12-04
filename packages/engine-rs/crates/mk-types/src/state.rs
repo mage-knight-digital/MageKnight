@@ -447,6 +447,27 @@ pub struct PendingElementalDamage {
     pub cold_fire: u32,
 }
 
+/// Provenance of a combat enemy — keeps map-linked tokens, summoned tokens,
+/// and encounter-only enemies distinct during combat cleanup.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum CombatEnemyOrigin {
+    /// Linked to a specific enemy token on a specific map hex.
+    MapToken {
+        hex_coord: HexCoord,
+        token_id: EnemyTokenId,
+    },
+    /// Summoned during combat from the enemy token piles (never placed on a map hex).
+    Summoned {
+        token_id: EnemyTokenId,
+        color: EnemyColor,
+    },
+    /// Defeated summoned enemy whose token has already been returned to its discard pile.
+    SummonedReturned,
+    /// Encounter-only enemy not linked to any map hex (e.g., synthetic/training combat).
+    #[default]
+    EncounterOnly,
+}
+
 /// Enemy instance in combat.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CombatEnemy {
@@ -461,6 +482,19 @@ pub struct CombatEnemy {
     pub attacks_blocked: Vec<bool>,
     pub attacks_damage_assigned: Vec<bool>,
     pub attacks_cancelled: Vec<bool>,
+    #[serde(default)]
+    pub origin: CombatEnemyOrigin,
+}
+
+impl CombatEnemy {
+    /// Whether this enemy was summoned during combat rather than originating on a hex/encounter.
+    pub fn is_summoned(&self) -> bool {
+        self.summoned_by_instance_id.is_some()
+            || matches!(
+                self.origin,
+                CombatEnemyOrigin::Summoned { .. } | CombatEnemyOrigin::SummonedReturned
+            )
+    }
 }
 
 /// Full combat state.
@@ -477,9 +511,6 @@ pub struct CombatState {
     pub night_mana_rules: bool,
     pub assault_origin: Option<HexCoord>,
     pub combat_hex_coord: Option<HexCoord>,
-    /// Additional provoked rampaging hexes participating in this combat beyond `combat_hex_coord`.
-    #[serde(default)]
-    pub provoked_hex_coords: Vec<HexCoord>,
     pub all_damage_blocked_this_phase: bool,
     pub discard_enemies_on_failure: bool,
     pub combat_context: CombatContext,
@@ -533,7 +564,6 @@ impl Default for CombatState {
             night_mana_rules: false,
             assault_origin: None,
             combat_hex_coord: None,
-            provoked_hex_coords: Vec::new(),
             all_damage_blocked_this_phase: false,
             discard_enemies_on_failure: false,
             combat_context: CombatContext::Standard,

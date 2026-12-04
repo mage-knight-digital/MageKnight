@@ -8,25 +8,20 @@
 //! - Rampaging enemies block direct entry but provoke combat when skirted past.
 //! - Explore places a new tile adjacent to the player's current tile.
 
-use std::collections::BTreeMap;
-
 use arrayvec::ArrayVec;
 use mk_data::city_garrison::get_city_garrison;
-use mk_data::enemies::{attack_count, get_enemy};
 use mk_data::enemy_piles::{
-    draw_enemy_token, enemy_id_from_token, is_site_enemy_revealed, rampaging_enemy_color,
-    site_defender_config,
+    draw_enemy_token, is_site_enemy_revealed, rampaging_enemy_color, site_defender_config,
 };
 use mk_data::sites::get_site_properties;
 use mk_data::tiles::get_tile_hexes;
 use mk_types::enums::*;
 use mk_types::hex::{HexCoord, HexDirection, TILE_HEX_OFFSETS, TILE_PLACEMENT_OFFSETS};
-use mk_types::ids::*;
 use mk_types::state::*;
 
 use crate::card_play::is_rule_active;
 use crate::combat;
-use crate::combat::CombatError;
+use crate::combat::{CombatEnemyEntry, CombatError};
 
 // =============================================================================
 // Error / result types
@@ -482,86 +477,29 @@ fn draw_city_defenders(
 
 /// Enter combat for a fortified site assault.
 ///
-/// Creates combat with `is_fortified=true`, sets `assault_origin`, and marks
-/// site defenders as `is_required_for_conquest=true` while provoked rampaging
-/// enemies get `is_required_for_conquest=false`.
+/// Creates combat with `is_fortified=true`, sets `assault_origin`, and preserves
+/// per-entry provenance (`is_required_for_conquest` and `origin`).
 pub(crate) fn enter_assault_combat(
     state: &mut GameState,
     player_idx: usize,
-    all_token_ids: &[EnemyTokenId],
-    site_defender_count: usize,
+    entries: &[CombatEnemyEntry],
     assault_origin: HexCoord,
     combat_hex: HexCoord,
     city_color: Option<BasicManaColor>,
 ) -> Result<(), CombatError> {
-    if all_token_ids.is_empty() {
-        return Err(CombatError::NoEnemies);
+    combat::execute_enter_combat_entries(
+        state,
+        player_idx,
+        entries,
+        true,
+        Some(combat_hex),
+        Default::default(),
+    )?;
+
+    if let Some(ref mut combat) = state.combat {
+        combat.assault_origin = Some(assault_origin);
+        combat.city_color = city_color;
     }
-
-    let mut enemies = Vec::with_capacity(all_token_ids.len());
-
-    for (i, token_id) in all_token_ids.iter().enumerate() {
-        let enemy_id_str = enemy_id_from_token(token_id);
-        let def = get_enemy(&enemy_id_str)
-            .ok_or_else(|| CombatError::UnknownEnemy(enemy_id_str.clone()))?;
-
-        let num_attacks = attack_count(def);
-
-        enemies.push(CombatEnemy {
-            instance_id: CombatInstanceId::from(format!("enemy_{}", i)),
-            enemy_id: EnemyId::from(enemy_id_str),
-            is_blocked: false,
-            is_defeated: false,
-            damage_assigned: false,
-            is_required_for_conquest: i < site_defender_count,
-            summoned_by_instance_id: None,
-            is_summoner_hidden: false,
-            attacks_blocked: vec![false; num_attacks],
-            attacks_damage_assigned: vec![false; num_attacks],
-            attacks_cancelled: vec![false; num_attacks],
-        });
-    }
-
-    let combat = CombatState {
-        phase: CombatPhase::RangedSiege,
-        enemies,
-        wounds_this_combat: 0,
-        wounds_added_to_hand_this_combat: false,
-        attacks_this_phase: 0,
-        fame_gained: 0,
-        is_at_fortified_site: true,
-        units_allowed: true,
-        night_mana_rules: false,
-        assault_origin: Some(assault_origin),
-        combat_hex_coord: Some(combat_hex),
-        provoked_hex_coords: Vec::new(),
-        all_damage_blocked_this_phase: false,
-        discard_enemies_on_failure: false,
-        combat_context: CombatContext::Standard,
-        per_enemy_attack: BTreeMap::new(),
-        pending_damage: BTreeMap::new(),
-        pending_block: BTreeMap::new(),
-        pending_swift_block: BTreeMap::new(),
-        cumbersome_reductions: BTreeMap::new(),
-        used_defend: BTreeMap::new(),
-        defend_bonuses: BTreeMap::new(),
-        vampiric_armor_bonus: BTreeMap::new(),
-        paid_thugs_damage_influence: BTreeMap::new(),
-        damage_redirects: BTreeMap::new(),
-        enemy_assignments: None,
-        paid_heroes_assault_influence: false,
-        declared_attack_targets: None,
-        declared_attack_type: None,
-        declared_block_target: None,
-        declared_block_attack_index: None,
-        has_paralyze_damage_to_hero: false,
-        ranged_siege_defeats: 0,
-        city_color,
-    };
-
-    // Clear healing points
-    state.players[player_idx].healing_points = 0;
-    state.combat = Some(Box::new(combat));
 
     Ok(())
 }
@@ -750,26 +688,42 @@ pub fn execute_move(
         let player = &mut state.players[player_idx];
         player.reputation = (player.reputation - 1).max(-7);
 
-        // Collect site defender tokens (these are the enemies on the target hex)
-        let site_tokens: Vec<EnemyTokenId> = state
+        // Collect site defender entries (required for conquest, linked to target hex)
+        let site_entries: Vec<CombatEnemyEntry> = state
             .map
             .hexes
             .get(&target.key())
-            .map(|h| h.enemies.iter().map(|e| e.token_id.clone()).collect())
+            .map(|h| {
+                h.enemies
+                    .iter()
+                    .map(|e| CombatEnemyEntry::map_token(target, e.token_id.clone(), true))
+                    .collect()
+            })
             .unwrap_or_default();
 
-        // Collect provoked rampaging enemy tokens
-        let provoked_tokens: Vec<EnemyTokenId> = provocation
+        // Collect provoked rampaging enemy entries (linked to each provoked hex)
+        let provoked_entries: Vec<CombatEnemyEntry> = provocation
             .as_ref()
             .map(|p| {
                 p.provoked_hexes
                     .iter()
-                    .flat_map(|hex_coord| {
+                    .flat_map(|&hex_coord| {
                         state
                             .map
                             .hexes
                             .get(&hex_coord.key())
-                            .map(|h| h.enemies.iter().map(|e| e.token_id.clone()).collect::<Vec<_>>())
+                            .map(|h| {
+                                h.enemies
+                                    .iter()
+                                    .map(|e| {
+                                        CombatEnemyEntry::map_token(
+                                            hex_coord,
+                                            e.token_id.clone(),
+                                            false,
+                                        )
+                                    })
+                                    .collect::<Vec<_>>()
+                            })
                             .unwrap_or_default()
                     })
                     .collect()
@@ -777,30 +731,21 @@ pub fn execute_move(
             .unwrap_or_default();
 
         // Enter assault combat with merged enemies
-        let all_tokens: Vec<EnemyTokenId> = site_tokens
-            .iter()
-            .chain(provoked_tokens.iter())
-            .cloned()
+        let all_entries: Vec<CombatEnemyEntry> = site_entries
+            .into_iter()
+            .chain(provoked_entries)
             .collect();
 
-        if !all_tokens.is_empty() {
+        if !all_entries.is_empty() {
             enter_assault_combat(
                 state,
                 player_idx,
-                &all_tokens,
-                site_tokens.len(),
+                &all_entries,
                 from,
                 target,
                 info.city_color,
             )
             .map_err(MoveError::CombatFailed)?;
-
-            // Track provoked rampaging hexes so combat end cleans up their tokens too
-            if let Some(ref prov) = provocation {
-                if let Some(combat) = state.combat.as_mut() {
-                    combat.provoked_hex_coords = prov.provoked_hexes.clone();
-                }
-            }
 
             // Set OtherPlayerKeep combat context + discard enemy on retreat
             if info.is_other_player_keep {
@@ -814,34 +759,35 @@ pub fn execute_move(
         }
     } else if let Some(ref prov) = provocation {
         // No assault — rampaging enemy provocation (collect enemies from ALL provoked hexes)
-        let enemy_tokens: Vec<EnemyTokenId> = prov
+        let entries: Vec<CombatEnemyEntry> = prov
             .provoked_hexes
             .iter()
-            .flat_map(|hex_coord| {
+            .flat_map(|&hex_coord| {
                 state
                     .map
                     .hexes
                     .get(&hex_coord.key())
-                    .map(|h| h.enemies.iter().map(|e| e.token_id.clone()).collect::<Vec<_>>())
+                    .map(|h| {
+                        h.enemies
+                            .iter()
+                            .map(|e| {
+                                CombatEnemyEntry::map_token(hex_coord, e.token_id.clone(), false)
+                            })
+                            .collect::<Vec<_>>()
+                    })
                     .unwrap_or_default()
             })
             .collect();
-        if !enemy_tokens.is_empty() {
-            combat::execute_enter_combat(
+        if !entries.is_empty() {
+            combat::execute_enter_combat_entries(
                 state,
                 player_idx,
-                &enemy_tokens,
+                &entries,
                 false,
                 prov.provoked_hexes.first().copied(),
                 Default::default(),
             )
             .map_err(MoveError::CombatFailed)?;
-
-            if prov.provoked_hexes.len() > 1 {
-                if let Some(combat) = state.combat.as_mut() {
-                    combat.provoked_hex_coords = prov.provoked_hexes[1..].to_vec();
-                }
-            }
 
             // Rule 4c: Provocation immediately ends movement.
             state.players[player_idx].move_points = 0;
@@ -1187,6 +1133,7 @@ pub fn execute_explore(
 mod tests {
     use super::*;
     use crate::setup::create_solo_game;
+    use mk_types::ids::*;
 
     /// Helper: create a solo game with specified move points.
     /// Resets map to just the starting tile and clears the tile deck,

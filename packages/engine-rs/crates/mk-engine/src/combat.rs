@@ -40,34 +40,69 @@ impl Default for EnterCombatOptions {
     }
 }
 
+/// A single enemy participant entering combat with explicit provenance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CombatEnemyEntry {
+    pub token_id: EnemyTokenId,
+    pub origin: CombatEnemyOrigin,
+    pub is_required_for_conquest: bool,
+}
+
+impl CombatEnemyEntry {
+    /// Construct an entry linked to a specific map hex and token ID.
+    pub fn map_token(
+        hex_coord: HexCoord,
+        token_id: EnemyTokenId,
+        is_required_for_conquest: bool,
+    ) -> Self {
+        Self {
+            origin: CombatEnemyOrigin::MapToken {
+                hex_coord,
+                token_id: token_id.clone(),
+            },
+            token_id,
+            is_required_for_conquest,
+        }
+    }
+
+    /// Construct an encounter-only entry not linked to any map hex.
+    pub fn encounter_only(token_id: EnemyTokenId, is_required_for_conquest: bool) -> Self {
+        Self {
+            token_id,
+            origin: CombatEnemyOrigin::EncounterOnly,
+            is_required_for_conquest,
+        }
+    }
+}
+
 // =============================================================================
 // Enter combat
 // =============================================================================
 
-/// Enter combat with the given enemy tokens.
+/// Enter combat with explicit per-enemy provenance entries.
 ///
 /// Steps:
-/// 1. Look up each token's enemy definition via `enemy_id_from_token()` + `get_enemy()`
+/// 1. Look up each entry's enemy definition via `enemy_id_from_token()` + `get_enemy()`
 /// 2. Create `CombatEnemy` instances with instance IDs `"enemy_0"`, `"enemy_1"`, etc.
-/// 3. Initialize multi-attack tracking vectors
+/// 3. Initialize multi-attack tracking vectors and encounter origin
 /// 4. Clear player healing points (rulebook: unspent healing disappears)
 /// 5. Set `state.combat = Some(Box::new(combat_state))`
-pub fn execute_enter_combat(
+pub fn execute_enter_combat_entries(
     state: &mut GameState,
     player_idx: usize,
-    enemy_token_ids: &[EnemyTokenId],
+    entries: &[CombatEnemyEntry],
     is_fortified: bool,
     combat_hex_coord: Option<HexCoord>,
     options: EnterCombatOptions,
 ) -> Result<(), CombatError> {
-    if enemy_token_ids.is_empty() {
+    if entries.is_empty() {
         return Err(CombatError::NoEnemies);
     }
 
-    let mut enemies = Vec::with_capacity(enemy_token_ids.len());
+    let mut enemies = Vec::with_capacity(entries.len());
 
-    for (i, token_id) in enemy_token_ids.iter().enumerate() {
-        let enemy_id_str = enemy_id_from_token(token_id);
+    for (i, entry) in entries.iter().enumerate() {
+        let enemy_id_str = enemy_id_from_token(&entry.token_id);
         let def = get_enemy(&enemy_id_str)
             .ok_or_else(|| CombatError::UnknownEnemy(enemy_id_str.clone()))?;
 
@@ -79,12 +114,13 @@ pub fn execute_enter_combat(
             is_blocked: false,
             is_defeated: false,
             damage_assigned: false,
-            is_required_for_conquest: false,
+            is_required_for_conquest: entry.is_required_for_conquest,
             summoned_by_instance_id: None,
             is_summoner_hidden: false,
             attacks_blocked: vec![false; num_attacks],
             attacks_damage_assigned: vec![false; num_attacks],
             attacks_cancelled: vec![false; num_attacks],
+            origin: entry.origin.clone(),
         });
     }
 
@@ -100,7 +136,6 @@ pub fn execute_enter_combat(
         night_mana_rules: options.night_mana_rules,
         assault_origin: None,
         combat_hex_coord,
-        provoked_hex_coords: Vec::new(),
         all_damage_blocked_this_phase: false,
         discard_enemies_on_failure: false,
         combat_context: CombatContext::Standard,
@@ -131,6 +166,59 @@ pub fn execute_enter_combat(
     state.combat = Some(Box::new(combat));
 
     Ok(())
+}
+
+/// Enter combat with the given enemy tokens.
+///
+/// When `combat_hex_coord` is provided and matching tokens exist on that hex,
+/// those participants are linked via `CombatEnemyOrigin::MapToken` (1-to-1);
+/// otherwise participants are marked `CombatEnemyOrigin::EncounterOnly`.
+pub fn execute_enter_combat(
+    state: &mut GameState,
+    player_idx: usize,
+    enemy_token_ids: &[EnemyTokenId],
+    is_fortified: bool,
+    combat_hex_coord: Option<HexCoord>,
+    options: EnterCombatOptions,
+) -> Result<(), CombatError> {
+    let entries: Vec<CombatEnemyEntry> = if let Some(hex_coord) = combat_hex_coord {
+        let hex_enemies = state
+            .map
+            .hexes
+            .get(&hex_coord.key())
+            .map(|h| h.enemies.as_slice())
+            .unwrap_or(&[]);
+        let mut claimed = vec![false; hex_enemies.len()];
+        enemy_token_ids
+            .iter()
+            .map(|token_id| {
+                if let Some(pos) = hex_enemies
+                    .iter()
+                    .enumerate()
+                    .position(|(idx, he)| !claimed[idx] && he.token_id == *token_id)
+                {
+                    claimed[pos] = true;
+                    CombatEnemyEntry::map_token(hex_coord, token_id.clone(), false)
+                } else {
+                    CombatEnemyEntry::encounter_only(token_id.clone(), false)
+                }
+            })
+            .collect()
+    } else {
+        enemy_token_ids
+            .iter()
+            .map(|token_id| CombatEnemyEntry::encounter_only(token_id.clone(), false))
+            .collect()
+    };
+
+    execute_enter_combat_entries(
+        state,
+        player_idx,
+        &entries,
+        is_fortified,
+        combat_hex_coord,
+        options,
+    )
 }
 
 // =============================================================================

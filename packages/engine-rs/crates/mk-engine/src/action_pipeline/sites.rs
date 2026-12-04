@@ -175,10 +175,14 @@ pub(super) fn apply_enter_site(
         }
 
         // Enter combat (ruins: units allowed, no fortification, no night mana rules)
-        combat::execute_enter_combat(
+        let entries: Vec<combat::CombatEnemyEntry> = enemy_tokens
+            .iter()
+            .map(|token| combat::CombatEnemyEntry::map_token(player_pos, token.clone(), false))
+            .collect();
+        combat::execute_enter_combat_entries(
             state,
             player_idx,
-            &enemy_tokens,
+            &entries,
             false,
             Some(player_pos),
             Default::default(),
@@ -281,10 +285,14 @@ pub(super) fn apply_enter_site(
     let is_fortified = mk_data::sites::is_fortified(site_type);
 
     // Enter combat
-    combat::execute_enter_combat(
+    let entries: Vec<combat::CombatEnemyEntry> = enemy_tokens
+        .iter()
+        .map(|token| combat::CombatEnemyEntry::map_token(player_pos, token.clone(), false))
+        .collect();
+    combat::execute_enter_combat_entries(
         state,
         player_idx,
-        &enemy_tokens,
+        &entries,
         is_fortified,
         Some(player_pos),
         options,
@@ -794,10 +802,11 @@ pub(super) fn apply_burn_monastery(
         night_mana_rules: false,
     };
 
-    combat::execute_enter_combat(
+    let entries = [combat::CombatEnemyEntry::map_token(player_pos, token, false)];
+    combat::execute_enter_combat_entries(
         state,
         player_idx,
-        &[token],
+        &entries,
         false, // not fortified
         Some(player_pos),
         options,

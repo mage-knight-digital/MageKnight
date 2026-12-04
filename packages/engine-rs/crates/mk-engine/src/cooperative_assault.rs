@@ -231,12 +231,15 @@ fn execute_agreement(
     }
 
     // 4. Enter fortified combat for the proposer (initiator)
-    let all_tokens: Vec<EnemyTokenId> = enemy_tokens;
+    let entries: Vec<combat::CombatEnemyEntry> = enemy_tokens
+        .iter()
+        .map(|token| combat::CombatEnemyEntry::map_token(proposal.hex_coord, token.clone(), false))
+        .collect();
 
-    combat::execute_enter_combat(
+    combat::execute_enter_combat_entries(
         state,
         proposal.proposer_idx,
-        &all_tokens,
+        &entries,
         true, // fortified
         Some(proposal.hex_coord),
         Default::default(),
