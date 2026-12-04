@@ -345,3 +345,452 @@ class TensorBoardFameMetricTest(unittest.TestCase):
             1,
             f"Expected episode/game_score to be logged once per episode, got {game_score_calls}",
         )
+
+
+class _DeterministicTestPolicy:
+    """Minimal deterministic policy compatible with sequential and VecEnv collectors."""
+
+    def __init__(self, action_seed: int = 12345, gamma: float = 0.95) -> None:
+        import random
+        from types import SimpleNamespace
+
+        self.config = SimpleNamespace(gamma=gamma)
+        self._rng = random.Random(action_seed)
+        self.last_step_info = None
+        self._step_rewards: list[float] = []
+        self._terminal_added = 0.0
+
+    def choose_action_from_encoded(self, encoded_step, _rng=None) -> int:
+        from mage_knight_sdk.sim.rl.policy_gradient import StepInfo
+
+        n = len(encoded_step.actions)
+        idx = self._rng.randrange(n) if n > 0 else 0
+        self.last_step_info = StepInfo(
+            encoded_step=encoded_step,
+            action_index=idx,
+            log_prob=-0.5,
+            value=1.25,
+        )
+        self._step_rewards.append(0.0)
+        return idx
+
+    def choose_actions_batch(self, batch_dict):
+        import numpy as np
+
+        counts = batch_dict["action_counts"]
+        actions = []
+        for count in counts:
+            n = int(count)
+            actions.append(self._rng.randrange(n) if n > 0 else 0)
+        n_envs = len(actions)
+        return (
+            np.array(actions, dtype=np.int32),
+            np.full(n_envs, -0.5, dtype=np.float32),
+            np.full(n_envs, 1.25, dtype=np.float32),
+        )
+
+    def evaluate_encoded_value(self, _encoded_step) -> float:
+        return 2.5
+
+    def evaluate_values_batch(self, batch_dict):
+        import numpy as np
+
+        return np.full(len(batch_dict["action_counts"]), 2.5, dtype=np.float32)
+
+    def record_step_reward(self, reward: float) -> None:
+        if self._step_rewards:
+            self._step_rewards[-1] = reward
+
+    def add_terminal_reward(self, reward: float) -> None:
+        self._terminal_added += reward
+        if self._step_rewards:
+            self._step_rewards[-1] += reward
+
+    def optimize_episode(self) -> OptimizationStats:
+        total = sum(self._step_rewards)
+        count = len(self._step_rewards)
+        self._reset_episode_buffers()
+        return OptimizationStats(
+            loss=0.0,
+            total_reward=total,
+            mean_reward=total / max(count, 1),
+            entropy=0.0,
+            action_count=count,
+        )
+
+    def _reset_episode_buffers(self) -> None:
+        self._step_rewards = []
+        self._terminal_added = 0.0
+        self.last_step_info = None
+
+
+class CollectorRewardParityTest(unittest.TestCase):
+    def test_seeded_truncated_trajectory_matches_across_sequential_and_vecenv(self) -> None:
+        from mk_python import PyVecEnv
+        from mage_knight_sdk.sim.rl.native_rl_runner import run_native_rl_game_ppo
+        from mage_knight_sdk.sim.rl.vec_env_runner import collect_vecenv_rollout
+
+        reward_config = RewardConfig(
+            fame_delta_scale=1.5,
+            step_penalty=-0.03,
+            terminal_end_bonus=5.0,
+            terminal_fame_scale=0.5,
+            terminal_max_steps_penalty=-1.5,
+            new_hex_bonus=0.25,
+            wound_penalty=-0.4,
+            cards_remaining_bonus=10.0,
+            wound_shaping_k=4.0,
+            scenario_trigger_bonus=2.5,
+            tile_explore_bonus=0.75,
+        )
+
+        seq_policy = _DeterministicTestPolicy(action_seed=777, gamma=0.95)
+        seq_result, seq_transitions, seq_terminated = run_native_rl_game_ppo(
+            seed=42,
+            hero="arythea",
+            policy=seq_policy,  # type: ignore[arg-type]
+            reward_config=reward_config,
+            max_steps=80,
+        )
+
+        vec_policy = _DeterministicTestPolicy(action_seed=777, gamma=0.95)
+        vec_env = PyVecEnv(
+            num_envs=1,
+            base_seed=42,
+            hero="arythea",
+            max_steps=80,
+            combat_oracle=False,
+            commerce_oracle=False,
+            early_term_fame_step=0,
+        )
+        vec_result = collect_vecenv_rollout(
+            vec_env,
+            vec_policy,  # type: ignore[arg-type]
+            reward_config,
+            total_steps=80,
+        )
+
+        self.assertFalse(seq_terminated)
+        self.assertEqual(vec_result.total_episodes, 1)
+        vec_ep = vec_result.episodes[0]
+        vec_meta = vec_result.episode_metas[0]
+        self.assertEqual(len(seq_transitions), len(vec_ep))
+
+        for step_idx, (seq_t, vec_t) in enumerate(zip(seq_transitions, vec_ep)):
+            self.assertAlmostEqual(
+                seq_t.reward,
+                vec_t.reward,
+                places=6,
+                msg=f"Step {step_idx} reward mismatch",
+            )
+
+        self.assertEqual(seq_result.reward_breakdown, vec_meta.reward_breakdown)
+        self.assertGreater(vec_meta.reward_breakdown.cards_remaining_bonus, 0.0)
+
+    def test_cards_remaining_bonus_changes_terminal_reward_in_all_collectors(self) -> None:
+        from mk_python import PyVecEnv
+        from mage_knight_sdk.sim.rl.native_rl_runner import (
+            run_native_rl_game,
+            run_native_rl_game_ppo,
+        )
+        from mage_knight_sdk.sim.rl.vec_env_runner import collect_vecenv_rollout
+
+        cfg_zero = RewardConfig(cards_remaining_bonus=0.0)
+        cfg_ten = RewardConfig(cards_remaining_bonus=10.0)
+
+        # Natural-end trajectory (seed=10 completes in 180 steps with non-wound cards in hand)
+        _, trans_zero, term_zero = run_native_rl_game_ppo(
+            seed=10,
+            hero="arythea",
+            policy=_DeterministicTestPolicy(action_seed=11),  # type: ignore[arg-type]
+            reward_config=cfg_zero,
+            max_steps=5000,
+        )
+        res_ten, trans_ten, term_ten = run_native_rl_game_ppo(
+            seed=10,
+            hero="arythea",
+            policy=_DeterministicTestPolicy(action_seed=11),  # type: ignore[arg-type]
+            reward_config=cfg_ten,
+            max_steps=5000,
+        )
+        self.assertTrue(term_zero)
+        self.assertTrue(term_ten)
+
+        _, stats_zero = run_native_rl_game(
+            seed=10,
+            hero="arythea",
+            policy=_DeterministicTestPolicy(action_seed=11),  # type: ignore[arg-type]
+            reward_config=cfg_zero,
+            max_steps=5000,
+        )
+        _, stats_ten = run_native_rl_game(
+            seed=10,
+            hero="arythea",
+            policy=_DeterministicTestPolicy(action_seed=11),  # type: ignore[arg-type]
+            reward_config=cfg_ten,
+            max_steps=5000,
+        )
+
+        vec_env_zero = PyVecEnv(
+            num_envs=1, base_seed=10, hero="arythea", max_steps=5000,
+            combat_oracle=False, commerce_oracle=False, early_term_fame_step=0,
+        )
+        vec_zero = collect_vecenv_rollout(
+            vec_env_zero,
+            _DeterministicTestPolicy(action_seed=11),  # type: ignore[arg-type]
+            cfg_zero,
+            total_steps=len(trans_zero),
+        )
+        vec_env_ten = PyVecEnv(
+            num_envs=1, base_seed=10, hero="arythea", max_steps=5000,
+            combat_oracle=False, commerce_oracle=False, early_term_fame_step=0,
+        )
+        vec_ten = collect_vecenv_rollout(
+            vec_env_ten,
+            _DeterministicTestPolicy(action_seed=11),  # type: ignore[arg-type]
+            cfg_ten,
+            total_steps=len(trans_ten),
+        )
+
+        ppo_diff = sum(t.reward for t in trans_ten) - sum(t.reward for t in trans_zero)
+        reinforce_diff = stats_ten.total_reward - stats_zero.total_reward
+        vec_diff = (
+            sum(t.reward for t in vec_ten.episodes[0])
+            - sum(t.reward for t in vec_zero.episodes[0])
+        )
+
+        self.assertAlmostEqual(vec_diff, 30.0, places=6)
+        self.assertAlmostEqual(ppo_diff, vec_diff, places=6)
+        self.assertAlmostEqual(reinforce_diff, vec_diff, places=6)
+        self.assertAlmostEqual(res_ten.reward_breakdown.cards_remaining_bonus, vec_diff, places=6)
+        self.assertEqual(res_ten.reward_breakdown, vec_ten.episode_metas[0].reward_breakdown)
+
+    def test_unsupported_sequential_reward_terms_are_rejected(self) -> None:
+        from mage_knight_sdk.cli import train_rl
+        from mage_knight_sdk.sim.rl.native_rl_runner import (
+            run_native_rl_game,
+            run_native_rl_game_ppo,
+        )
+
+        unsupported_configs = [
+            ("wasted_move_penalty", "--wasted-move-penalty", "-0.02", RewardConfig(wasted_move_penalty=-0.02)),
+            ("backtrack_penalty", "--backtrack-penalty", "-0.3", RewardConfig(backtrack_penalty=-0.3)),
+            ("achievement_reward_scale", "--achievement-reward-scale", "0.5", RewardConfig(achievement_reward_scale=0.5)),
+        ]
+        for field_name, cli_flag, cli_val, cfg in unsupported_configs:
+            with self.subTest(field=field_name):
+                with self.assertRaisesRegex(ValueError, field_name):
+                    run_native_rl_game_ppo(
+                        seed=1,
+                        hero="arythea",
+                        policy=_DeterministicTestPolicy(),  # type: ignore[arg-type]
+                        reward_config=cfg,
+                        max_steps=5,
+                    )
+                with self.assertRaisesRegex(ValueError, field_name):
+                    run_native_rl_game(
+                        seed=1,
+                        hero="arythea",
+                        policy=_DeterministicTestPolicy(),  # type: ignore[arg-type]
+                        reward_config=cfg,
+                        max_steps=5,
+                    )
+
+                with tempfile.TemporaryDirectory() as tmp:
+                    run_dir = Path(tmp) / "rejected_run"
+                    rc = train_rl.main([
+                        "--ppo",
+                        "--episodes", "1",
+                        "--max-steps", "5",
+                        "--checkpoint-dir", str(run_dir),
+                        "--no-final-checkpoint",
+                        cli_flag, cli_val,
+                    ])
+                    self.assertEqual(rc, 2)
+                    self.assertFalse((run_dir / "run_config.json").exists())
+
+
+class CliRewardOverrideAndManifestTest(unittest.TestCase):
+    def test_curriculum_explicit_zero_and_default_matching_overrides(self) -> None:
+        from unittest.mock import patch
+        from mage_knight_sdk.cli import train_rl
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "zero_override_run"
+            with patch("mage_knight_sdk.cli.train_rl._train_curriculum", return_value=0) as mock_train:
+                rc = train_rl.main([
+                    "--curriculum", "default",
+                    "--checkpoint-dir", str(run_dir),
+                    "--no-final-checkpoint",
+                    "--wound-penalty", "0",
+                    "--wasted-move-penalty", "0",
+                    "--achievement-reward-scale", "0",
+                    "--wound-shaping-k", "0",
+                    "--scenario-trigger-bonus", "0",
+                ])
+            self.assertEqual(rc, 0)
+            resolved_schedule = mock_train.call_args.args[7]
+            phase_rc = resolved_schedule.phases[0].reward_config
+            self.assertEqual(phase_rc.wound_penalty, 0.0)
+            self.assertEqual(phase_rc.wasted_move_penalty, 0.0)
+            self.assertEqual(phase_rc.achievement_reward_scale, 0.0)
+            self.assertEqual(phase_rc.wound_shaping_k, 0.0)
+            self.assertEqual(phase_rc.scenario_trigger_bonus, 0.0)
+            # Non-overridden field keeps curriculum default
+            self.assertEqual(phase_rc.fame_delta_scale, 1.0)
+
+            manifest = json.loads((run_dir / "run_config.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["curriculum"]["phases"][0]["reward_config"]["wound_penalty"], 0.0)
+            self.assertEqual(manifest["curriculum"]["phases"][0]["reward_config"]["wasted_move_penalty"], 0.0)
+            self.assertEqual(manifest["curriculum"]["phases"][0]["reward_config"]["achievement_reward_scale"], 0.0)
+            self.assertEqual(manifest["reward"]["wound_penalty"], 0.0)
+            self.assertEqual(manifest["reward"]["wasted_move_penalty"], 0.0)
+            self.assertEqual(manifest["reward"]["achievement_reward_scale"], 0.0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "guardsmen_override_run"
+            with patch("mage_knight_sdk.cli.train_rl._train_curriculum", return_value=0) as mock_train:
+                rc = train_rl.main([
+                    "--curriculum", "guardsmen",
+                    "--checkpoint-dir", str(run_dir),
+                    "--no-final-checkpoint",
+                    "--fame-delta-scale", "1.0",
+                ])
+            self.assertEqual(rc, 0)
+            resolved_schedule = mock_train.call_args.args[7]
+            for phase in resolved_schedule.phases:
+                self.assertEqual(phase.reward_config.fame_delta_scale, 1.0)
+                self.assertEqual(phase.reward_config.wound_penalty, -4.0)
+            manifest = json.loads((run_dir / "run_config.json").read_text(encoding="utf-8"))
+            self.assertIsNone(manifest["reward"])
+            self.assertEqual(
+                manifest["curriculum"]["cli_reward_overrides"],
+                {"fame_delta_scale": 1.0},
+            )
+
+    def test_sequential_ppo_manifest_records_effective_rewards(self) -> None:
+        from unittest.mock import patch
+        from mage_knight_sdk.cli import train_rl
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "seq_ppo_run"
+            with patch("mage_knight_sdk.cli.train_rl._train_ppo_native", return_value=0):
+                rc = train_rl.main([
+                    "--ppo",
+                    "--episodes", "1",
+                    "--max-steps", "5",
+                    "--checkpoint-dir", str(run_dir),
+                    "--no-final-checkpoint",
+                    "--cards-remaining-bonus", "10",
+                    "--tile-explore-bonus", "2.5",
+                    "--scenario-trigger-bonus", "3.0",
+                ])
+            self.assertEqual(rc, 0)
+            manifest = json.loads((run_dir / "run_config.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["reward"]["cards_remaining_bonus"], 10.0)
+            self.assertEqual(manifest["reward"]["tile_explore_bonus"], 2.5)
+            self.assertEqual(manifest["reward"]["scenario_trigger_bonus"], 3.0)
+
+    def test_reinforce_also_rejects_unsupported_reward_flags(self) -> None:
+        from mage_knight_sdk.cli import train_rl
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "rejected_reinforce"
+            rc = train_rl.main([
+                "--episodes", "1",
+                "--max-steps", "5",
+                "--checkpoint-dir", str(run_dir),
+                "--no-final-checkpoint",
+                "--achievement-reward-scale", "0.5",
+            ])
+            self.assertEqual(rc, 2)
+            self.assertFalse((run_dir / "run_config.json").exists())
+
+    def test_missing_curriculum_plan_returns_exit_code_2(self) -> None:
+        from mage_knight_sdk.cli import train_rl
+
+        with tempfile.TemporaryDirectory() as tmp:
+            missing_plan = Path(tmp) / "does_not_exist.json"
+            run_dir = Path(tmp) / "missing_plan_run"
+            rc = train_rl.main([
+                "--curriculum-plan", str(missing_plan),
+                "--checkpoint-dir", str(run_dir),
+            ])
+            self.assertEqual(rc, 2)
+            self.assertFalse((run_dir / "run_config.json").exists())
+
+    def test_shared_tracker_movement_achievement_and_empty_episode(self) -> None:
+        from mage_knight_sdk.sim.rl.native_rl_runner import (
+            run_native_rl_game,
+            run_native_rl_game_ppo,
+        )
+        from mage_knight_sdk.sim.rl.rewards import (
+            EpisodeRewardTracker,
+            StepRewardSignals,
+            TerminalRewardSignals,
+        )
+
+        tracker = EpisodeRewardTracker()
+        cfg = RewardConfig(
+            fame_delta_scale=2.0,
+            wasted_move_penalty=-0.1,
+            backtrack_penalty=-0.3,
+            achievement_reward_scale=0.5,
+            tile_explore_bonus=1.5,
+            scenario_trigger_bonus=4.0,
+        )
+        r1 = tracker.compute_step_reward(
+            StepRewardSignals(
+                fame_delta=3,
+                wasted_move_points=3,
+                backtrack_moves=1,
+                achievement_delta=4,
+                new_tiles=2,
+                scenario_end_triggered=True,
+            ),
+            cfg,
+            gamma=0.99,
+        )
+        # 2*3 - 0.1*9 - 0.3 + 0.5*4 + 1.5*(1+2) + 4.0 = 6 - 0.9 - 0.3 + 2.0 + 4.5 + 4.0 = 15.3
+        self.assertAlmostEqual(r1, 15.3, places=6)
+        r2 = tracker.compute_step_reward(
+            StepRewardSignals(scenario_end_triggered=True),
+            cfg,
+            gamma=0.99,
+        )
+        # Scenario bonus is one-time only
+        self.assertAlmostEqual(r2, 0.0, places=6)
+        rt = tracker.compute_terminal_reward(
+            TerminalRewardSignals(final_fame=3, non_wound_hand_size=2),
+            RewardConfig(terminal_end_bonus=5.0, terminal_fame_scale=1.0, cards_remaining_bonus=0.5),
+        )
+        self.assertAlmostEqual(rt, 9.0, places=6)
+        bd = tracker.breakdown()
+        self.assertAlmostEqual(bd.wasted_move_penalty, -0.9, places=6)
+        self.assertAlmostEqual(bd.backtrack_penalty, -0.3, places=6)
+        self.assertAlmostEqual(bd.achievement, 2.0, places=6)
+        self.assertAlmostEqual(bd.tile_explore, 4.5, places=6)
+        self.assertAlmostEqual(bd.scenario_trigger_bonus, 4.0, places=6)
+        self.assertAlmostEqual(bd.cards_remaining_bonus, 1.0, places=6)
+
+        # max_steps=0 produces empty trajectory with zeroed breakdown
+        res_ppo, trans_ppo, term_ppo = run_native_rl_game_ppo(
+            seed=1, hero="arythea",
+            policy=_DeterministicTestPolicy(),  # type: ignore[arg-type]
+            reward_config=RewardConfig(cards_remaining_bonus=10.0),
+            max_steps=0,
+        )
+        self.assertEqual(trans_ppo, [])
+        self.assertFalse(term_ppo)
+        self.assertEqual(res_ppo.reward_breakdown, RewardBreakdown())
+
+        res_reinf, stats_reinf = run_native_rl_game(
+            seed=1, hero="arythea",
+            policy=_DeterministicTestPolicy(),  # type: ignore[arg-type]
+            reward_config=RewardConfig(cards_remaining_bonus=10.0),
+            max_steps=0,
+        )
+        self.assertIsNotNone(stats_reinf)
+        assert stats_reinf is not None
+        self.assertEqual(stats_reinf.total_reward, 0.0)
+        self.assertEqual(res_reinf.reward_breakdown, RewardBreakdown())

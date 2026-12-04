@@ -8,13 +8,120 @@ import json
 import subprocess
 
 import numpy as np
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
 import sys
 from typing import Any
 
 from mage_knight_sdk.sim.hero_selection import resolve_hero
+from mage_knight_sdk.sim.rl.rewards import (
+    RewardConfig as _DefaultRewardConfig,
+    validate_sequential_reward_config,
+)
+
+_CLI_REWARD_OVERRIDES: dict[str, str] = {
+    "fame_delta_scale": "fame_delta_scale",
+    "step_penalty": "step_penalty",
+    "terminal_end_bonus": "terminal_end_bonus",
+    "terminal_fame_scale": "terminal_fame_scale",
+    "terminal_max_steps_penalty": "terminal_max_steps_penalty",
+    "terminal_failure_penalty": "terminal_failure_penalty",
+    "scenario_trigger_bonus": "scenario_trigger_bonus",
+    "new_hex_bonus": "new_hex_bonus",
+    "wound_penalty": "wound_penalty",
+    "cards_remaining_bonus": "cards_remaining_bonus",
+    "wasted_move_penalty": "wasted_move_penalty",
+    "backtrack_penalty": "backtrack_penalty",
+    "wound_shaping_k": "wound_shaping_k",
+    "achievement_reward_scale": "achievement_reward_scale",
+    "tile_explore_bonus": "tile_explore_bonus",
+}
+
+
+def _resolve_cli_rewards(
+    args: argparse.Namespace,
+    reward_config_cls: type[Any],
+) -> tuple[Any, dict[str, float]]:
+    """Resolve CLI reward arguments onto defaults, preserving explicit zero overrides."""
+    explicit_overrides = {
+        field_name: float(getattr(args, cli_name))
+        for cli_name, field_name in _CLI_REWARD_OVERRIDES.items()
+        if getattr(args, cli_name) is not None
+    }
+    reward_config = replace(reward_config_cls(), **explicit_overrides)
+    return reward_config, explicit_overrides
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    defaults = _DefaultRewardConfig()
+    parser = argparse.ArgumentParser(description="Train a policy-gradient agent using the native Rust engine")
+    parser.add_argument("--episodes", type=int, default=100, help="Number of episodes to train")
+    parser.add_argument("--seed", type=int, default=1, help="Base seed for game creation")
+    parser.add_argument("--fixed-seed", action="store_true", help="Use the same seed every episode (for memorization tests)")
+    parser.add_argument("--max-steps", type=int, default=10000, help="Max steps per episode")
+    parser.add_argument("--hero", default="random", help="Hero to play, or 'random' for seeded rotation (default: random)")
+
+    parser.add_argument("--learning-rate", type=float, default=3e-4, help="Adam learning rate")
+    parser.add_argument("--gamma", type=float, default=0.99, help="Discount factor")
+    parser.add_argument("--entropy-coef", type=float, default=0.03, help="Entropy regularization coefficient")
+    parser.add_argument("--critic-coef", type=float, default=0.5, help="Critic (value) loss coefficient")
+    parser.add_argument("--hidden-size", type=int, default=128, help="Hidden size for action scoring network")
+    parser.add_argument("--device", default="auto", help="Torch device (auto, cpu, cuda, mps)")
+    parser.add_argument("--embedding-dim", type=int, default=16, help="Embedding dimension for entity IDs (default: 16)")
+    parser.add_argument("--num-hidden-layers", type=int, default=1, help="Number of hidden layers in state/action encoders (default: 1)")
+    parser.add_argument("--d-model", type=int, default=64, help="Attention dimension for entity pool encoders (default: 64)")
+
+    parser.add_argument("--fame-delta-scale", type=float, default=None, help=f"Reward multiplier for fame deltas (default: {defaults.fame_delta_scale})")
+    parser.add_argument("--step-penalty", type=float, default=None, help=f"Per-step reward penalty (default: {defaults.step_penalty})")
+    parser.add_argument("--terminal-end-bonus", type=float, default=None, help=f"Bonus when game ends normally (default: {defaults.terminal_end_bonus})")
+    parser.add_argument("--terminal-fame-scale", type=float, default=None, help=f"Final-fame multiplier applied only when a game ends naturally (default: {defaults.terminal_fame_scale})")
+    parser.add_argument("--terminal-max-steps-penalty", type=float, default=None, help=f"Penalty when episode hits max steps (default: {defaults.terminal_max_steps_penalty})")
+    parser.add_argument("--terminal-failure-penalty", type=float, default=None, help=f"Penalty for engine failures (default: {defaults.terminal_failure_penalty})")
+    parser.add_argument("--scenario-trigger-bonus", type=float, default=None, help=f"One-time bonus when scenario end condition triggers (default: {defaults.scenario_trigger_bonus})")
+    parser.add_argument("--new-hex-bonus", type=float, default=None, help=f"One-time bonus for each new hex visited (default: {defaults.new_hex_bonus})")
+    parser.add_argument("--wound-penalty", type=float, default=None, help=f"Penalty per wound gained (negative = penalty, default: {defaults.wound_penalty})")
+    parser.add_argument("--cards-remaining-bonus", type=float, default=None, help=f"Terminal bonus per non-wound card remaining in hand (default: {defaults.cards_remaining_bonus})")
+    parser.add_argument("--wasted-move-penalty", type=float, default=None, help=f"Quadratic penalty per wasted move point at end of turn (VecEnv/curriculum only, default: {defaults.wasted_move_penalty})")
+    parser.add_argument("--backtrack-penalty", type=float, default=None, help=f"Penalty for moving to a hex already visited this turn (VecEnv/curriculum only, default: {defaults.backtrack_penalty})")
+    parser.add_argument("--wound-shaping-k", type=float, default=None, help=f"Potential-based wound shaping coefficient (default: {defaults.wound_shaping_k})")
+    parser.add_argument("--achievement-reward-scale", type=float, default=None, help=f"Reward scale for achievement deltas (VecEnv/curriculum only, default: {defaults.achievement_reward_scale})")
+    parser.add_argument("--tile-explore-bonus", type=float, default=None, help=f"Progressive tile exploration bonus: Nth tile gives N * this value (default: {defaults.tile_explore_bonus})")
+
+    parser.add_argument("--checkpoint-dir", default=None, help="Run directory for checkpoints + logs (default: auto-generated under training/runs/)")
+    parser.add_argument("--checkpoint-every", type=int, default=25, help="Save checkpoint every N episodes")
+    parser.add_argument("--no-final-checkpoint", action="store_true", help="Do not save a final checkpoint at the end")
+    parser.add_argument("--resume", metavar="PATH", help="Resume from checkpoint (load policy + optimizer); run --episodes more from here")
+
+    # PPO flags
+    parser.add_argument("--ppo", action="store_true", help="Use PPO instead of REINFORCE")
+    parser.add_argument("--batch-episodes", type=int, default=64, help="Episodes per PPO update batch (default: 64)")
+    parser.add_argument("--ppo-epochs", type=int, default=4, help="PPO optimization epochs per batch (default: 4)")
+    parser.add_argument("--clip-epsilon", type=float, default=0.2, help="PPO clip ratio (default: 0.2)")
+    parser.add_argument("--gae-lambda", type=float, default=0.95, help="GAE lambda (default: 0.95)")
+    parser.add_argument("--max-grad-norm", type=float, default=0.5, help="Gradient clipping max norm (default: 0.5)")
+    parser.add_argument("--mini-batch-size", type=int, default=256, help="PPO mini-batch size (default: 256)")
+    parser.add_argument("--target-kl", type=float, default=None, help="KL divergence target for PPO early stopping (default: None = disabled, recommended: 0.02)")
+    parser.add_argument("--lr-decay", action="store_true", help="Linearly decay learning rate to 0 over training")
+    parser.add_argument("--entropy-floor", type=float, default=0.0, help="Minimum entropy threshold; entropy_coef is boosted when entropy drops below this (default: 0 = disabled, recommended: 0.6)")
+    parser.add_argument("--max-critic-loss", type=float, default=0.0, help="Cap per-sample critic loss to prevent gradient spikes (default: 0 = disabled, recommended: 2.0)")
+
+    # Curriculum learning
+    curriculum_source = parser.add_mutually_exclusive_group()
+    curriculum_source.add_argument("--curriculum", default=None, help="Built-in curriculum schedule name (e.g. 'default'). Overrides --episodes, reward args, and --max-steps with per-phase values.")
+    curriculum_source.add_argument("--curriculum-plan", default=None, help="Evaluation-derived adaptive curriculum JSON plan")
+
+    # Combat oracle
+    parser.add_argument("--combat-oracle", action="store_true", default=True, help="Auto-resolve combat via exhaustive search oracle (agent skips combat actions)")
+    parser.add_argument("--no-combat-oracle", dest="combat_oracle", action="store_false", help="Disable combat oracle — agent handles combat actions")
+
+    # Commerce oracle
+    parser.add_argument("--commerce-oracle", action="store_true", default=True, help="Auto-resolve commerce interactions via search oracle (agent skips influence/purchase actions)")
+    parser.add_argument("--no-commerce-oracle", dest="commerce_oracle", action="store_false", help="Disable commerce oracle")
+
+    # Early termination
+    parser.add_argument("--early-term-fame-step", type=int, default=60, help="Fallback zero-fame cutoff for curriculum phases without their own setting (0 to disable)")
+    return parser
 
 
 class RunningMeanStd:
@@ -175,74 +282,9 @@ class _TBWriter:
             self._writer.close()
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Train a policy-gradient agent using the native Rust engine")
-    parser.add_argument("--episodes", type=int, default=100, help="Number of episodes to train")
-    parser.add_argument("--seed", type=int, default=1, help="Base seed for game creation")
-    parser.add_argument("--fixed-seed", action="store_true", help="Use the same seed every episode (for memorization tests)")
-    parser.add_argument("--max-steps", type=int, default=10000, help="Max steps per episode")
-    parser.add_argument("--hero", default="random", help="Hero to play, or 'random' for seeded rotation (default: random)")
-
-    parser.add_argument("--learning-rate", type=float, default=3e-4, help="Adam learning rate")
-    parser.add_argument("--gamma", type=float, default=0.99, help="Discount factor")
-    parser.add_argument("--entropy-coef", type=float, default=0.03, help="Entropy regularization coefficient")
-    parser.add_argument("--critic-coef", type=float, default=0.5, help="Critic (value) loss coefficient")
-    parser.add_argument("--hidden-size", type=int, default=128, help="Hidden size for action scoring network")
-    parser.add_argument("--device", default="auto", help="Torch device (auto, cpu, cuda, mps)")
-    parser.add_argument("--embedding-dim", type=int, default=16, help="Embedding dimension for entity IDs (default: 16)")
-    parser.add_argument("--num-hidden-layers", type=int, default=1, help="Number of hidden layers in state/action encoders (default: 1)")
-    parser.add_argument("--d-model", type=int, default=64, help="Attention dimension for entity pool encoders (default: 64)")
-
-    parser.add_argument("--fame-delta-scale", type=float, default=1.0, help="Reward multiplier for fame deltas (1.0 = match game scoring)")
-    parser.add_argument("--step-penalty", type=float, default=0.0, help="Per-step reward penalty")
-    parser.add_argument("--terminal-end-bonus", type=float, default=0.0, help="Bonus when game ends normally")
-    parser.add_argument("--terminal-fame-scale", type=float, default=0.0, help="Final-fame multiplier applied only when a game ends naturally")
-    parser.add_argument("--terminal-max-steps-penalty", type=float, default=-0.5, help="Penalty when episode hits max steps")
-    parser.add_argument("--terminal-failure-penalty", type=float, default=-1.0, help="Penalty for engine failures")
-    parser.add_argument("--new-hex-bonus", type=float, default=0.0, help="One-time bonus for each new hex visited")
-    parser.add_argument("--wound-penalty", type=float, default=0.0, help="Penalty per wound gained (negative = penalty, e.g. -0.5)")
-    parser.add_argument("--cards-remaining-bonus", type=float, default=0.0, help="Terminal bonus per non-wound card remaining in hand")
-    parser.add_argument("--wasted-move-penalty", type=float, default=0.0, help="Quadratic penalty per wasted move point at end of turn (e.g. -0.02)")
-    parser.add_argument("--backtrack-penalty", type=float, default=0.0, help="Penalty for moving to a hex already visited this turn (e.g. -0.3)")
-    parser.add_argument("--wound-shaping-k", type=float, default=0.0, help="Potential-based wound shaping coefficient (e.g. 10.0). Applies continuous penalty proportional to (wounds/deck_size)^2")
-    parser.add_argument("--achievement-reward-scale", type=float, default=0.0, help="Reward scale for achievement deltas (spell/AA/artifact/crystal/unit/site). 0 = disabled, 0.5 = recommended.")
-    parser.add_argument("--tile-explore-bonus", type=float, default=0.0, help="Progressive tile exploration bonus: Nth tile gives N * this value. 0.0 = disabled (explore fame already in fame_delta).")
-
-    parser.add_argument("--checkpoint-dir", default=None, help="Run directory for checkpoints + logs (default: auto-generated under training/runs/)")
-    parser.add_argument("--checkpoint-every", type=int, default=25, help="Save checkpoint every N episodes")
-    parser.add_argument("--no-final-checkpoint", action="store_true", help="Do not save a final checkpoint at the end")
-    parser.add_argument("--resume", metavar="PATH", help="Resume from checkpoint (load policy + optimizer); run --episodes more from here")
-
-    # PPO flags
-    parser.add_argument("--ppo", action="store_true", help="Use PPO instead of REINFORCE")
-    parser.add_argument("--batch-episodes", type=int, default=64, help="Episodes per PPO update batch (default: 64)")
-    parser.add_argument("--ppo-epochs", type=int, default=4, help="PPO optimization epochs per batch (default: 4)")
-    parser.add_argument("--clip-epsilon", type=float, default=0.2, help="PPO clip ratio (default: 0.2)")
-    parser.add_argument("--gae-lambda", type=float, default=0.95, help="GAE lambda (default: 0.95)")
-    parser.add_argument("--max-grad-norm", type=float, default=0.5, help="Gradient clipping max norm (default: 0.5)")
-    parser.add_argument("--mini-batch-size", type=int, default=256, help="PPO mini-batch size (default: 256)")
-    parser.add_argument("--target-kl", type=float, default=None, help="KL divergence target for PPO early stopping (default: None = disabled, recommended: 0.02)")
-    parser.add_argument("--lr-decay", action="store_true", help="Linearly decay learning rate to 0 over training")
-    parser.add_argument("--entropy-floor", type=float, default=0.0, help="Minimum entropy threshold; entropy_coef is boosted when entropy drops below this (default: 0 = disabled, recommended: 0.6)")
-    parser.add_argument("--max-critic-loss", type=float, default=0.0, help="Cap per-sample critic loss to prevent gradient spikes (default: 0 = disabled, recommended: 2.0)")
-
-    # Curriculum learning
-    curriculum_source = parser.add_mutually_exclusive_group()
-    curriculum_source.add_argument("--curriculum", default=None, help="Built-in curriculum schedule name (e.g. 'default'). Overrides --episodes, reward args, and --max-steps with per-phase values.")
-    curriculum_source.add_argument("--curriculum-plan", default=None, help="Evaluation-derived adaptive curriculum JSON plan")
-
-    # Combat oracle
-    parser.add_argument("--combat-oracle", action="store_true", default=True, help="Auto-resolve combat via exhaustive search oracle (agent skips combat actions)")
-    parser.add_argument("--no-combat-oracle", dest="combat_oracle", action="store_false", help="Disable combat oracle — agent handles combat actions")
-
-    # Commerce oracle
-    parser.add_argument("--commerce-oracle", action="store_true", default=True, help="Auto-resolve commerce interactions via search oracle (agent skips influence/purchase actions)")
-    parser.add_argument("--no-commerce-oracle", dest="commerce_oracle", action="store_false", help="Disable commerce oracle")
-
-    # Early termination
-    parser.add_argument("--early-term-fame-step", type=int, default=60, help="Fallback zero-fame cutoff for curriculum phases without their own setting (0 to disable)")
-
-    args = parser.parse_args()
+def main(argv: list[str] | None = None) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(argv)
     if args.episodes < 1:
         print("--episodes must be >= 1", file=sys.stderr)
         return 2
@@ -254,6 +296,55 @@ def main() -> int:
     PolicyGradientConfig = components["PolicyGradientConfig"]
     ReinforcePolicy = components["ReinforcePolicy"]
     RewardConfig = components["RewardConfig"]
+
+    reward_config, explicit_overrides = _resolve_cli_rewards(args, RewardConfig)
+
+    resolved_schedule: Any | None = None
+    curriculum_label: str | None = None
+    if args.curriculum or args.curriculum_plan:
+        from mage_knight_sdk.sim.rl.curriculum import (
+            CURRICULA,
+            load_adaptive_curriculum_plan,
+        )
+        if args.curriculum_plan:
+            try:
+                schedule = load_adaptive_curriculum_plan(args.curriculum_plan)
+            except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
+                print(f"Invalid curriculum plan: {error}", file=sys.stderr)
+                return 2
+            if args.hero.lower() != "random" and args.hero.lower() != schedule.hero:
+                print(
+                    f"--hero {args.hero!r} conflicts with adaptive plan hero "
+                    f"{schedule.hero!r}",
+                    file=sys.stderr,
+                )
+                return 2
+            requirements = schedule.source.get("requirements", {})
+            if "combat_oracle" in requirements:
+                args.combat_oracle = bool(requirements["combat_oracle"])
+            if "commerce_oracle" in requirements:
+                args.commerce_oracle = bool(requirements["commerce_oracle"])
+            curriculum_label = f"adaptive:{Path(args.curriculum_plan).resolve()}"
+        else:
+            schedule_factory = CURRICULA.get(args.curriculum)
+            if schedule_factory is None:
+                print(f"Unknown curriculum: {args.curriculum!r}. Available: {', '.join(CURRICULA)}", file=sys.stderr)
+                return 2
+            schedule = schedule_factory()
+            curriculum_label = args.curriculum
+
+        if explicit_overrides:
+            schedule = replace(schedule, phases=[
+                replace(phase, reward_config=replace(phase.reward_config, **explicit_overrides))
+                for phase in schedule.phases
+            ])
+        resolved_schedule = schedule
+    else:
+        try:
+            validate_sequential_reward_config(reward_config)
+        except ValueError as error:
+            print(f"Unsupported sequential reward configuration: {error}", file=sys.stderr)
+            return 2
 
     resume_episode_offset = 0
     resume_reward_normalizer_state: dict[str, Any] | None = None
@@ -281,23 +372,6 @@ def main() -> int:
         )
         policy = ReinforcePolicy(policy_config)
 
-    reward_config = RewardConfig(
-        fame_delta_scale=args.fame_delta_scale,
-        step_penalty=args.step_penalty,
-        terminal_end_bonus=args.terminal_end_bonus,
-        terminal_fame_scale=args.terminal_fame_scale,
-        terminal_max_steps_penalty=args.terminal_max_steps_penalty,
-        terminal_failure_penalty=args.terminal_failure_penalty,
-        new_hex_bonus=args.new_hex_bonus,
-        wound_penalty=args.wound_penalty,
-        cards_remaining_bonus=args.cards_remaining_bonus,
-        wasted_move_penalty=args.wasted_move_penalty,
-        backtrack_penalty=args.backtrack_penalty,
-        wound_shaping_k=args.wound_shaping_k,
-        achievement_reward_scale=args.achievement_reward_scale,
-        tile_explore_bonus=args.tile_explore_bonus,
-    )
-
     run_dir = _resolve_run_dir(args.checkpoint_dir, args.resume)
     run_dir.mkdir(parents=True, exist_ok=True)
     checkpoint_dir = run_dir / "checkpoints"
@@ -308,97 +382,34 @@ def main() -> int:
     hero_display = args.hero if args.hero.lower() != "random" else "random (seeded rotation)"
     seed_display = f"{args.seed} (FIXED)" if args.fixed_seed else str(args.seed)
     print(f"Training episodes={args.episodes} seed={seed_display} max_steps={args.max_steps} algorithm={algo} hero={hero_display}")
-    print(
-        "Rewards: "
-        f"fame_delta_scale={args.fame_delta_scale} "
-        f"step_penalty={args.step_penalty} "
-        f"end_bonus={args.terminal_end_bonus} "
-        f"terminal_fame_scale={args.terminal_fame_scale} "
-        f"max_steps_penalty={args.terminal_max_steps_penalty} "
-        f"failure_penalty={args.terminal_failure_penalty}"
-    )
 
-    if args.ppo:
-        print(f"PPO: batch_episodes={args.batch_episodes} ppo_epochs={args.ppo_epochs} clip={args.clip_epsilon} gae_lambda={args.gae_lambda}")
-
-    resolved_schedule: Any | None = None
-    curriculum_label: str | None = None
-    if args.curriculum or args.curriculum_plan:
-        from dataclasses import replace
-
-        from mage_knight_sdk.sim.rl.curriculum import (
-            CURRICULA,
-            load_adaptive_curriculum_plan,
-        )
+    if resolved_schedule is not None:
         if args.curriculum_plan:
-            try:
-                schedule = load_adaptive_curriculum_plan(args.curriculum_plan)
-            except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
-                print(f"Invalid curriculum plan: {error}", file=sys.stderr)
-                return 2
-            if args.hero.lower() != "random" and args.hero.lower() != schedule.hero:
-                print(
-                    f"--hero {args.hero!r} conflicts with adaptive plan hero "
-                    f"{schedule.hero!r}",
-                    file=sys.stderr,
-                )
-                return 2
-            requirements = schedule.source.get("requirements", {})
-            if "combat_oracle" in requirements:
-                args.combat_oracle = bool(requirements["combat_oracle"])
-            if "commerce_oracle" in requirements:
-                args.commerce_oracle = bool(requirements["commerce_oracle"])
             print(
                 "  Adaptive plan engine requirements: "
                 f"combat_oracle={args.combat_oracle} "
                 f"commerce_oracle={args.commerce_oracle}"
             )
-            curriculum_label = f"adaptive:{Path(args.curriculum_plan).resolve()}"
-        else:
-            schedule_factory = CURRICULA.get(args.curriculum)
-            if schedule_factory is None:
-                print(f"Unknown curriculum: {args.curriculum!r}. Available: {', '.join(CURRICULA)}", file=sys.stderr)
-                return 2
-            schedule = schedule_factory()
-            curriculum_label = args.curriculum
-
-        # CLI reward args override curriculum phase defaults.
-        # Map CLI arg names to RewardConfig field names.
-        _CLI_REWARD_OVERRIDES = {
-            "fame_delta_scale": "fame_delta_scale",
-            "step_penalty": "step_penalty",
-            "terminal_end_bonus": "terminal_end_bonus",
-            "terminal_fame_scale": "terminal_fame_scale",
-            "terminal_max_steps_penalty": "terminal_max_steps_penalty",
-            "terminal_failure_penalty": "terminal_failure_penalty",
-            "new_hex_bonus": "new_hex_bonus",
-            "wound_penalty": "wound_penalty",
-            "cards_remaining_bonus": "cards_remaining_bonus",
-            "wasted_move_penalty": "wasted_move_penalty",
-            "backtrack_penalty": "backtrack_penalty",
-            "wound_shaping_k": "wound_shaping_k",
-            "achievement_reward_scale": "achievement_reward_scale",
-            "tile_explore_bonus": "tile_explore_bonus",
-        }
-        # Detect which CLI args were explicitly set by comparing to parser defaults
-        explicit_overrides = {}
-        for cli_name, field_name in _CLI_REWARD_OVERRIDES.items():
-            default_val = parser.get_default(cli_name)
-            actual_val = getattr(args, cli_name)
-            if actual_val != default_val:
-                explicit_overrides[field_name] = actual_val
         if explicit_overrides:
             print(f"  CLI reward overrides: {explicit_overrides}")
-            schedule = replace(schedule, phases=[
-                replace(phase, reward_config=replace(phase.reward_config, **explicit_overrides))
-                for phase in schedule.phases
-            ])
-
-        total_episodes = sum(p.episodes for p in schedule.phases)
-        phase_names = [p.name for p in schedule.phases]
-        print(f"Curriculum: {curriculum_label} ({len(schedule.phases)} phases, {total_episodes} total episodes)")
+        total_episodes = sum(p.episodes for p in resolved_schedule.phases)
+        phase_names = [p.name for p in resolved_schedule.phases]
+        print(f"Curriculum: {curriculum_label} ({len(resolved_schedule.phases)} phases, {total_episodes} total episodes)")
         print(f"  Phases: {' → '.join(phase_names)}")
-        resolved_schedule = schedule
+    else:
+        print(
+            "Rewards: "
+            f"fame_delta_scale={reward_config.fame_delta_scale} "
+            f"step_penalty={reward_config.step_penalty} "
+            f"end_bonus={reward_config.terminal_end_bonus} "
+            f"terminal_fame_scale={reward_config.terminal_fame_scale} "
+            f"max_steps_penalty={reward_config.terminal_max_steps_penalty} "
+            f"failure_penalty={reward_config.terminal_failure_penalty} "
+            f"cards_remaining_bonus={reward_config.cards_remaining_bonus}"
+        )
+
+    if args.ppo:
+        print(f"PPO: batch_episodes={args.batch_episodes} ppo_epochs={args.ppo_epochs} clip={args.clip_epsilon} gae_lambda={args.gae_lambda}")
 
     if not args.resume:
         _write_run_manifest(
@@ -408,6 +419,7 @@ def main() -> int:
             reward_config,
             curriculum_name=curriculum_label,
             curriculum_schedule=resolved_schedule,
+            explicit_reward_overrides=explicit_overrides,
         )
 
     # Recover running max fame from existing NDJSON so fame_max doesn't reset on resume.
@@ -484,6 +496,8 @@ def _train_native_sequential(
             seed=seed,
             stats=stats,
             fame=result.fame,
+            tiles_explored=result.tiles_explored,
+            reward_breakdown=result.reward_breakdown,
         )
 
         print(
@@ -493,7 +507,12 @@ def _train_native_sequential(
         )
 
         if tb is not None:
-            tb.log_episode(global_ep, stats, fame=result.fame)
+            tb.log_episode(
+                global_ep,
+                stats,
+                fame=result.fame,
+                reward_breakdown=result.reward_breakdown,
+            )
 
         if args.checkpoint_every > 0 and global_ep % args.checkpoint_every == 0:
             checkpoint_path = checkpoint_dir / f"policy_ep_{global_ep:06d}.pt"
@@ -555,6 +574,8 @@ def _train_ppo_native(
         batch_terminated: list[bool] = []
         batch_stats: list[EpisodeTrainingStats] = []
         batch_fames: list[int] = []
+        batch_tiles: list[int] = []
+        batch_breakdowns: list[Any] = []
 
         for i in range(batch_size):
             seed = args.seed if args.fixed_seed else args.seed + resume_episode_offset + episode_num + i
@@ -580,8 +601,11 @@ def _train_ppo_native(
                         entropy=0.0, action_count=0,
                     ),
                     scenario_triggered=result.scenario_end_triggered,
+                    reward_breakdown=result.reward_breakdown,
                 ))
                 batch_fames.append(result.fame)
+                batch_tiles.append(result.tiles_explored)
+                batch_breakdowns.append(result.reward_breakdown)
                 continue
 
             episode_total_reward = sum(t.reward for t in transitions)
@@ -597,8 +621,11 @@ def _train_ppo_native(
                     entropy=0.0, action_count=len(transitions),
                 ),
                 scenario_triggered=result.scenario_end_triggered,
+                reward_breakdown=result.reward_breakdown,
             ))
             batch_fames.append(result.fame)
+            batch_tiles.append(result.tiles_explored)
+            batch_breakdowns.append(result.reward_breakdown)
 
         # PPO optimization
         if episodes_data:
@@ -654,8 +681,13 @@ def _train_ppo_native(
 
             logged_stats = _with_opt(stats, opt_stats)
             _append_metrics_log(
-                path=metrics_path, episode=global_ep - 1, seed=seed,
-                stats=logged_stats, fame=batch_fames[i],
+                path=metrics_path,
+                episode=global_ep - 1,
+                seed=seed,
+                stats=logged_stats,
+                fame=batch_fames[i],
+                tiles_explored=batch_tiles[i],
+                reward_breakdown=batch_breakdowns[i],
             )
 
             print(
@@ -665,7 +697,12 @@ def _train_ppo_native(
             )
 
             if tb is not None:
-                tb.log_episode(global_ep, logged_stats, fame=batch_fames[i])
+                tb.log_episode(
+                    global_ep,
+                    logged_stats,
+                    fame=batch_fames[i],
+                    reward_breakdown=batch_breakdowns[i],
+                )
 
         # Log explained variance for the batch
         if tb is not None and episodes_data:
@@ -1010,6 +1047,7 @@ def _with_opt(stats: Any, opt: Any) -> Any:
         optimization=opt,
         scenario_triggered=getattr(stats, "scenario_triggered", False),
         achievement_bonus=getattr(stats, "achievement_bonus", 0.0),
+        reward_breakdown=getattr(stats, "reward_breakdown", None),
     )
 
 
@@ -1064,28 +1102,14 @@ def _write_run_manifest(
     reward_config: Any,
     curriculum_name: str | None = None,
     curriculum_schedule: Any | None = None,
+    explicit_reward_overrides: dict[str, float] | None = None,
 ) -> None:
     """Write run_config.json with policy/reward config and CLI args for reproducibility."""
     manifest: dict[str, Any] = {
         "started_at": datetime.now(UTC).isoformat(),
         "git": _get_git_info(),
         "policy_config": asdict(policy.config),
-        "reward": {
-            "fame_delta_scale": reward_config.fame_delta_scale,
-            "step_penalty": reward_config.step_penalty,
-            "terminal_end_bonus": reward_config.terminal_end_bonus,
-            "terminal_fame_scale": reward_config.terminal_fame_scale,
-            "terminal_max_steps_penalty": reward_config.terminal_max_steps_penalty,
-            "terminal_failure_penalty": reward_config.terminal_failure_penalty,
-            "new_hex_bonus": reward_config.new_hex_bonus,
-            "wound_penalty": reward_config.wound_penalty,
-            "cards_remaining_bonus": reward_config.cards_remaining_bonus,
-            "wasted_move_penalty": reward_config.wasted_move_penalty,
-            "backtrack_penalty": reward_config.backtrack_penalty,
-            "wound_shaping_k": reward_config.wound_shaping_k,
-            "achievement_reward_scale": reward_config.achievement_reward_scale,
-            "tile_explore_bonus": reward_config.tile_explore_bonus,
-        },
+        "reward": asdict(reward_config),
         "cli": vars(args),
     }
     if curriculum_name:
@@ -1099,6 +1123,7 @@ def _write_run_manifest(
                 "name": curriculum_name,
                 "hero": schedule.hero,
                 "source": schedule.source,
+                "cli_reward_overrides": dict(explicit_reward_overrides or {}),
                 "phases": [
                     {
                         "name": p.name,
@@ -1113,6 +1138,11 @@ def _write_run_manifest(
                     for p in schedule.phases
                 ],
             }
+            manifest["reward"] = (
+                asdict(schedule.phases[0].reward_config)
+                if len(schedule.phases) == 1
+                else None
+            )
     path = checkpoint_dir / "run_config.json"
     path.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
 

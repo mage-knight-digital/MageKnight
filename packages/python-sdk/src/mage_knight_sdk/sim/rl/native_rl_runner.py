@@ -8,12 +8,19 @@ from __future__ import annotations
 
 import logging
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from .features import ActionFeatures, EncodedStep, StateFeatures
 from .policy_gradient import OptimizationStats, ReinforcePolicy, Transition
-from .rewards import RewardConfig
+from .rewards import (
+    EpisodeRewardTracker,
+    RewardBreakdown,
+    RewardConfig,
+    StepRewardSignals,
+    TerminalRewardSignals,
+    validate_sequential_reward_config,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +33,7 @@ class EpisodeTrainingStats:
     optimization: OptimizationStats
     scenario_triggered: bool = False
     achievement_bonus: float = 0.0
+    reward_breakdown: RewardBreakdown | None = None
 
 
 # Lazy-import mk_python to avoid import errors when Rust module isn't built.
@@ -52,6 +60,8 @@ class NativeRunResult:
     round: int
     scenario_end_triggered: bool = False
     reason: str | None = None
+    reward_breakdown: RewardBreakdown = field(default_factory=RewardBreakdown)
+    tiles_explored: int = 0
 
 
 def py_encoded_to_encoded_step(py_encoded: Any) -> EncodedStep:
@@ -100,6 +110,59 @@ def py_encoded_to_encoded_step(py_encoded: Any) -> EncodedStep:
     return EncodedStep(state=state, actions=actions)
 
 
+def _compute_native_step_reward(
+    engine: Any,
+    reward_tracker: EpisodeRewardTracker,
+    visited_hexes: set[tuple[int, int]],
+    fame_before: int,
+    wounds_before: int,
+    hexes_before: int,
+    hexes_after: int,
+    reward_config: RewardConfig,
+    gamma: float,
+) -> float:
+    """Extract post-step signals from GameEngine and compute shared step reward."""
+    pos = engine.player_position()
+    new_hexes = 0
+    if pos is not None and pos not in visited_hexes:
+        visited_hexes.add(pos)
+        new_hexes = 1
+
+    signals = StepRewardSignals(
+        fame_delta=int(engine.fame()) - int(fame_before),
+        new_hexes=new_hexes,
+        wound_delta=int(engine.wound_count()) - int(wounds_before),
+        full_deck_wound_count=int(engine.full_deck_wound_count()),
+        full_deck_card_count=int(engine.full_deck_card_count()),
+        new_tiles=1 if hexes_after > hexes_before else 0,
+        scenario_end_triggered=bool(engine.scenario_end_triggered()),
+    )
+    return reward_tracker.compute_step_reward(signals, reward_config, gamma=gamma)
+
+
+def _compute_native_terminal_reward(
+    engine: Any,
+    encoded_step: EncodedStep,
+    reward_tracker: EpisodeRewardTracker,
+    reward_config: RewardConfig,
+    outcome: str,
+) -> float:
+    """Compute shared terminal reward from the final GameEngine state."""
+    non_wound_hand_size = max(
+        0, len(encoded_step.state.hand_card_ids) - int(engine.wound_count()),
+    )
+    is_truncated = outcome != "ended"
+    return reward_tracker.compute_terminal_reward(
+        TerminalRewardSignals(
+            final_fame=int(engine.fame()),
+            non_wound_hand_size=non_wound_hand_size,
+            is_truncated=is_truncated,
+            is_hard_limit=is_truncated,
+        ),
+        reward_config,
+    )
+
+
 def run_native_rl_game(
     seed: int,
     hero: str,
@@ -114,6 +177,7 @@ def run_native_rl_game(
     """
     if reward_config is None:
         reward_config = RewardConfig()
+    validate_sequential_reward_config(reward_config)
     if rng is None:
         rng = random.Random(seed)
 
@@ -130,80 +194,68 @@ def run_native_rl_game(
     start_pos = engine.player_position()
     if start_pos is not None:
         visited_hexes.add(start_pos)
-    prev_wound_potential = 0.0
+    reward_tracker = EpisodeRewardTracker()
+    encoded_step: EncodedStep | None = None
 
     try:
-        while step < max_steps and not engine.is_game_ended():
-            # Encode from Rust (no JSON, no Python dict-crawling)
-            py_encoded = engine.encode_step()
-            encoded_step = py_encoded_to_encoded_step(py_encoded)
+        if step < max_steps and not engine.is_game_ended():
+            encoded_step = py_encoded_to_encoded_step(engine.encode_step())
 
+        while step < max_steps and not engine.is_game_ended():
+            assert encoded_step is not None
             fame_before = engine.fame()
             wounds_before = engine.wound_count()
+            hexes_before = len(encoded_step.state.revealed_hex_terrain_ids)
 
             # Policy forward pass (takes EncodedStep directly)
             action_index = policy.choose_action_from_encoded(encoded_step, rng)
 
             # Apply action in Rust engine
             game_ended = engine.apply_action(action_index)
+            next_encoded_step = py_encoded_to_encoded_step(engine.encode_step())
 
-            fame_after = engine.fame()
-
-            # Compute reward
-            fame_delta = float(fame_after - fame_before)
-            reward = reward_config.fame_delta_scale * fame_delta + reward_config.step_penalty
-
-            # Exploration bonus for new hexes
-            pos = engine.player_position()
-            if pos is not None and pos not in visited_hexes and reward_config.new_hex_bonus != 0.0:
-                reward += reward_config.new_hex_bonus
-                visited_hexes.add(pos)
-
-            # Wound penalty
-            wound_delta = engine.wound_count() - wounds_before
-            if wound_delta != 0 and reward_config.wound_penalty != 0.0:
-                reward += reward_config.wound_penalty * float(wound_delta)
-
-            # Potential-based wound shaping: γ·φ(s') - φ(s)
-            if reward_config.wound_shaping_k != 0.0:
-                tc = max(engine.full_deck_card_count(), 1)
-                ratio = engine.full_deck_wound_count() / tc
-                phi_new = -reward_config.wound_shaping_k * (ratio * ratio)
-                shaping = policy.config.gamma * phi_new - prev_wound_potential
-                reward += shaping
-                prev_wound_potential = phi_new
+            reward = _compute_native_step_reward(
+                engine=engine,
+                reward_tracker=reward_tracker,
+                visited_hexes=visited_hexes,
+                fame_before=fame_before,
+                wounds_before=wounds_before,
+                hexes_before=hexes_before,
+                hexes_after=len(next_encoded_step.state.revealed_hex_terrain_ids),
+                reward_config=reward_config,
+                gamma=policy.config.gamma,
+            )
 
             policy.record_step_reward(reward)
             episode_total_reward += reward
-
+            encoded_step = next_encoded_step
             step += 1
 
             if game_ended:
                 outcome = "ended"
                 break
 
-        # Terminal reward
-        if outcome == "ended":
-            terminal = (
-                reward_config.terminal_end_bonus
-                + reward_config.terminal_fame_scale * float(engine.fame())
+        if step > 0 and encoded_step is not None:
+            terminal = _compute_native_terminal_reward(
+                engine=engine,
+                encoded_step=encoded_step,
+                reward_tracker=reward_tracker,
+                reward_config=reward_config,
+                outcome=outcome,
             )
-        else:
-            terminal = reward_config.terminal_max_steps_penalty
-        # Scenario trigger bonus (e.g. city revealed)
-        if engine.scenario_end_triggered():
-            terminal += reward_config.scenario_trigger_bonus
-        policy.add_terminal_reward(terminal)
-        episode_total_reward += terminal
+            policy.add_terminal_reward(terminal)
+            episode_total_reward += terminal
 
         # Optimize episode
         optimization = policy.optimize_episode()
+        breakdown = reward_tracker.breakdown()
         stats = EpisodeTrainingStats(
             outcome=outcome,
             steps=step,
             total_reward=episode_total_reward,
             optimization=optimization,
             scenario_triggered=engine.scenario_end_triggered(),
+            reward_breakdown=breakdown,
         )
 
     except Exception as e:
@@ -221,6 +273,8 @@ def run_native_rl_game(
         round=engine.round(),
         scenario_end_triggered=engine.scenario_end_triggered(),
         reason=reason,
+        reward_breakdown=reward_tracker.breakdown(),
+        tiles_explored=reward_tracker.tiles_explored,
     )
     return result, stats
 
@@ -240,6 +294,7 @@ def run_native_rl_game_ppo(
     """
     if reward_config is None:
         reward_config = RewardConfig()
+    validate_sequential_reward_config(reward_config)
     if rng is None:
         rng = random.Random(seed)
 
@@ -255,44 +310,36 @@ def run_native_rl_game_ppo(
     start_pos = engine.player_position()
     if start_pos is not None:
         visited_hexes.add(start_pos)
-    prev_wound_potential = 0.0
+    reward_tracker = EpisodeRewardTracker()
+    encoded_step: EncodedStep | None = None
 
     try:
-        while step < max_steps and not engine.is_game_ended():
-            py_encoded = engine.encode_step()
-            encoded_step = py_encoded_to_encoded_step(py_encoded)
+        if step < max_steps and not engine.is_game_ended():
+            encoded_step = py_encoded_to_encoded_step(engine.encode_step())
 
+        while step < max_steps and not engine.is_game_ended():
+            assert encoded_step is not None
             fame_before = engine.fame()
             wounds_before = engine.wound_count()
+            hexes_before = len(encoded_step.state.revealed_hex_terrain_ids)
 
             action_index = policy.choose_action_from_encoded(encoded_step, rng)
             step_info = policy.last_step_info
 
             game_ended = engine.apply_action(action_index)
+            next_encoded_step = py_encoded_to_encoded_step(engine.encode_step())
 
-            fame_after = engine.fame()
-            fame_delta = float(fame_after - fame_before)
-            reward = reward_config.fame_delta_scale * fame_delta + reward_config.step_penalty
-
-            # Exploration bonus for new hexes
-            pos = engine.player_position()
-            if pos is not None and pos not in visited_hexes and reward_config.new_hex_bonus != 0.0:
-                reward += reward_config.new_hex_bonus
-                visited_hexes.add(pos)
-
-            # Wound penalty
-            wound_delta = engine.wound_count() - wounds_before
-            if wound_delta != 0 and reward_config.wound_penalty != 0.0:
-                reward += reward_config.wound_penalty * float(wound_delta)
-
-            # Potential-based wound shaping: γ·φ(s') - φ(s)
-            if reward_config.wound_shaping_k != 0.0:
-                tc = max(engine.full_deck_card_count(), 1)
-                ratio = engine.full_deck_wound_count() / tc
-                phi_new = -reward_config.wound_shaping_k * (ratio * ratio)
-                shaping = policy.config.gamma * phi_new - prev_wound_potential
-                reward += shaping
-                prev_wound_potential = phi_new
+            reward = _compute_native_step_reward(
+                engine=engine,
+                reward_tracker=reward_tracker,
+                visited_hexes=visited_hexes,
+                fame_before=fame_before,
+                wounds_before=wounds_before,
+                hexes_before=hexes_before,
+                hexes_after=len(next_encoded_step.state.revealed_hex_terrain_ids),
+                reward_config=reward_config,
+                gamma=policy.config.gamma,
+            )
 
             if step_info is not None:
                 transitions.append(Transition(
@@ -303,29 +350,25 @@ def run_native_rl_game_ppo(
                     reward=reward,
                 ))
 
+            encoded_step = next_encoded_step
             step += 1
 
             if game_ended:
                 outcome = "ended"
                 break
 
-        # Terminal reward added to last transition
-        if outcome == "ended":
-            terminal = (
-                reward_config.terminal_end_bonus
-                + reward_config.terminal_fame_scale * float(engine.fame())
+        if transitions and encoded_step is not None:
+            terminal = _compute_native_terminal_reward(
+                engine=engine,
+                encoded_step=encoded_step,
+                reward_tracker=reward_tracker,
+                reward_config=reward_config,
+                outcome=outcome,
             )
-        else:
-            terminal = reward_config.terminal_max_steps_penalty
-        # Scenario trigger bonus
-        if engine.scenario_end_triggered():
-            terminal += reward_config.scenario_trigger_bonus
-        if transitions:
             last = transitions[-1]
             bootstrap_value = None
             if outcome != "ended":
-                final_encoded = py_encoded_to_encoded_step(engine.encode_step())
-                bootstrap_value = policy.evaluate_encoded_value(final_encoded)
+                bootstrap_value = policy.evaluate_encoded_value(encoded_step)
             transitions[-1] = Transition(
                 encoded_step=last.encoded_step,
                 action_index=last.action_index,
@@ -363,5 +406,7 @@ def run_native_rl_game_ppo(
         round=engine.round(),
         scenario_end_triggered=engine.scenario_end_triggered(),
         reason=reason,
+        reward_breakdown=reward_tracker.breakdown(),
+        tiles_explored=reward_tracker.tiles_explored,
     )
     return result, transitions, terminated
