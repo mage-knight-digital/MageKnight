@@ -12,7 +12,6 @@ docs/
 ├── rules/                    # Rulebook and rules references
 ├── tickets/                  # Implementation tickets and tasks
 ├── rendering-architecture-analysis.md
-├── status.md
 └── README.md
 ```
 
@@ -44,5 +43,4 @@ docs/
 - `plans/` - Proposals and early drafts for features
 - `tickets/` - Implementation tasks and open issues
 
-### Status
-- `status.md` - Project status tracking
+Track current work on the [GitHub project board](https://github.com/users/eshaffer321/projects/1).

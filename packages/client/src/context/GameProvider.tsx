@@ -587,14 +587,6 @@ export function GameProvider(props: GameProviderProps) {
     }
   }, []);
 
-  const saveGame = useCallback((): string | null => {
-    return null;
-  }, []);
-
-  const loadGame = useCallback((_json: string): void => {
-    // Save/load not supported in rust mode
-  }, []);
-
   const clearActionLog = useCallback(() => {
     setActionLog([]);
   }, []);
@@ -611,8 +603,6 @@ export function GameProvider(props: GameProviderProps) {
     events,
     sendAction,
     myPlayerId,
-    saveGame,
-    loadGame,
     actionLog,
     clearActionLog,
     isActionLogEnabled,

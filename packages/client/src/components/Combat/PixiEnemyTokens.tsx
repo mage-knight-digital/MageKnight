@@ -10,14 +10,12 @@
  * - Health bar indicator
  * - Click handling to show detail panel
  * - "Can defeat" crack/glow effect
- * - Drop target highlighting for drag-and-drop
  */
 
 import { useEffect, useRef, useId, useCallback, useState } from "react";
 import { Container, Graphics, Sprite, Texture, Assets } from "pixi.js";
 import type { ClientCombatEnemy } from "@mage-knight/shared";
 import { usePixiApp } from "../../contexts/PixiAppContext";
-import { useCombatDragOptional } from "../../contexts/CombatDragContext";
 import { AnimationManager, Easing } from "../GameBoard/pixi/animations";
 import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
 import { getEnemyImageUrl } from "../../assets/assetPaths";
@@ -34,7 +32,6 @@ const COLORS = {
   HEALTH_FILL: 0xb87333, // Bronze
   CAN_DEFEAT_GLOW: 0x5a8a70,
   TARGETED_GLOW: 0xd4a574, // Antique gold
-  DROP_HIGHLIGHT: 0xffd700, // Gold for drop target
 };
 
 interface EnemyTokenData {
@@ -51,12 +48,8 @@ interface PixiEnemyTokensProps {
 export function PixiEnemyTokens({ enemies, onEnemyClick }: PixiEnemyTokensProps) {
   const uniqueId = useId();
   const { app, overlayLayer } = usePixiApp();
-  const combatDrag = useCombatDragOptional();
-
   const rootContainerRef = useRef<Container | null>(null);
   const animManagerRef = useRef<AnimationManager | null>(null);
-  const tokenContainersRef = useRef<Map<string, Container>>(new Map());
-  const dropHighlightsRef = useRef<Map<string, Graphics>>(new Map());
   const isDestroyedRef = useRef(false);
   const textureKey = enemies.map((enemy) => enemy.enemy.enemyId).join("|");
   const [loadedTextureKey, setLoadedTextureKey] = useState<string | null>(null);
@@ -136,9 +129,7 @@ export function PixiEnemyTokens({ enemies, onEnemyClick }: PixiEnemyTokensProps)
     const tokenSize = getTokenSize();
     const positions = getTokenPositions(tokenSize, enemies.length);
 
-    // Capture refs for cleanup
-    const tokenContainers = tokenContainersRef.current;
-    const dropHighlights = dropHighlightsRef.current;
+    const tokenContainers = new Map<string, Container>();
 
     // Create root container
     const rootContainer = new Container();
@@ -345,17 +336,7 @@ export function PixiEnemyTokens({ enemies, onEnemyClick }: PixiEnemyTokensProps)
       }
 
       rootContainer.addChild(tokenContainer);
-      tokenContainersRef.current.set(enemy.instanceId, tokenContainer);
-
-      // Register bounds with drag context for hit-testing
-      if (combatDrag && !enemy.isDefeated) {
-        combatDrag.registerEnemyBounds({
-          instanceId: enemy.instanceId,
-          x: pos.x,
-          y: pos.y,
-          radius: radius,
-        });
-      }
+      tokenContainers.set(enemy.instanceId, tokenContainer);
     });
 
     // Handle resize
@@ -366,7 +347,7 @@ export function PixiEnemyTokens({ enemies, onEnemyClick }: PixiEnemyTokensProps)
       const newPositions = getTokenPositions(newTokenSize, enemies.length);
 
       enemies.forEach((data, index) => {
-        const container = tokenContainersRef.current.get(data.enemy.instanceId);
+        const container = tokenContainers.get(data.enemy.instanceId);
         const pos = newPositions[index];
         if (container && pos) {
           container.x = pos.x;
@@ -381,13 +362,6 @@ export function PixiEnemyTokens({ enemies, onEnemyClick }: PixiEnemyTokensProps)
     return () => {
       isDestroyedRef.current = true;
       window.removeEventListener("resize", handleResize);
-
-      // Unregister enemy bounds from drag context
-      if (combatDrag) {
-        enemies.forEach((data) => {
-          combatDrag.unregisterEnemyBounds(data.enemy.instanceId);
-        });
-      }
 
       if (animManagerRef.current) {
         animManagerRef.current.cancelAll();
@@ -404,61 +378,8 @@ export function PixiEnemyTokens({ enemies, onEnemyClick }: PixiEnemyTokensProps)
       }
 
       tokenContainers.clear();
-      dropHighlights.clear();
     };
-  }, [app, overlayLayer, uniqueId, enemies, texturesLoaded, getTokenSize, getTokenPositions, combatDrag]);
-
-  // Handle drop target highlighting based on drag state
-  useEffect(() => {
-    if (!combatDrag || !animManagerRef.current) return;
-
-    const { dragState } = combatDrag;
-    const animManager = animManagerRef.current;
-    const tokenSize = getTokenSize();
-    const radius = tokenSize / 2;
-
-    enemies.forEach((data) => {
-      const { enemy } = data;
-      if (enemy.isDefeated) return;
-
-      const container = tokenContainersRef.current.get(enemy.instanceId);
-      if (!container) return;
-
-      const isHovered = dragState.isDragging && dragState.hoveredEnemyId === enemy.instanceId;
-      const existingHighlight = dropHighlightsRef.current.get(enemy.instanceId);
-
-      if (isHovered && !existingHighlight) {
-        // Add drop highlight ring
-        const highlight = new Graphics();
-        highlight.label = "drop-highlight";
-        highlight.circle(0, 0, radius + 12);
-        highlight.stroke({ color: COLORS.DROP_HIGHLIGHT, width: 4, alpha: 0.8 });
-        highlight.zIndex = -2;
-        container.addChildAt(highlight, 0);
-        container.sortChildren();
-        dropHighlightsRef.current.set(enemy.instanceId, highlight);
-
-        // Scale up the token
-        animManager.animate(`drop-hover-${enemy.instanceId}`, container, {
-          endScale: 1.1,
-          duration: 100,
-          easing: Easing.easeOutQuad,
-        });
-      } else if (!isHovered && existingHighlight) {
-        // Remove highlight
-        container.removeChild(existingHighlight);
-        existingHighlight.destroy();
-        dropHighlightsRef.current.delete(enemy.instanceId);
-
-        // Scale back down
-        animManager.animate(`drop-hover-${enemy.instanceId}`, container, {
-          endScale: 1,
-          duration: 100,
-          easing: Easing.easeOutQuad,
-        });
-      }
-    });
-  }, [combatDrag, combatDrag?.dragState.hoveredEnemyId, combatDrag?.dragState.isDragging, enemies, getTokenSize]);
+  }, [app, overlayLayer, uniqueId, enemies, texturesLoaded, getTokenSize, getTokenPositions]);
 
   return null;
 }

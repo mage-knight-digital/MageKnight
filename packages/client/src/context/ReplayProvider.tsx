@@ -115,8 +115,6 @@ const BASE_INTERVAL_MS = 1000;
 
 // No-op functions for the GameContext
 const NOOP_SEND_ACTION = () => {};
-const NOOP_SAVE_GAME = () => null;
-const NOOP_LOAD_GAME = () => {};
 const NOOP_CLEAR_LOG = () => {};
 
 interface ReplayProviderProps {
@@ -257,8 +255,6 @@ export function ReplayProvider({ artifact, playerId, artifactName, children }: R
       events: accumulatedEvents,
       sendAction: NOOP_SEND_ACTION,
       myPlayerId: playerId,
-      saveGame: NOOP_SAVE_GAME,
-      loadGame: NOOP_LOAD_GAME,
       actionLog: [],
       clearActionLog: NOOP_CLEAR_LOG,
       isActionLogEnabled: false,

@@ -323,7 +323,7 @@ Test all scenarios:
 ### Step 10: Build and Test
 
 ```bash
-pnpm build && pnpm lint && pnpm test
+bun run build && bun run lint && bun run test
 ```
 
 ## Complete Integration Point Checklist
@@ -342,7 +342,7 @@ Use this checklist when adding ANY new effect type:
 [ ] 9. describeEffect.ts - Add description case
 [ ] 10. Card definition file - Use effect in actual card
 [ ] 11. Tests - Write comprehensive tests
-[ ] 12. Build - Run pnpm build && pnpm lint && pnpm test
+[ ] 12. Build - Run bun run build && bun run lint && bun run test
 ```
 
 ## Multi-Step Effects (Choice Chains)

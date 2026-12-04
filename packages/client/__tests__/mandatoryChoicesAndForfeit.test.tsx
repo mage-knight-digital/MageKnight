@@ -271,8 +271,6 @@ function makeCtx(
     events: [],
     sendAction,
     myPlayerId,
-    saveGame: () => null,
-    loadGame: () => {},
     actionLog: [],
     clearActionLog: () => {},
     isActionLogEnabled: false,
