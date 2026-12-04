@@ -156,7 +156,7 @@ struct DfsStats {
     score_count: u64,
     /// Total fame from killing ALL enemies (precomputed upper bound on fame)
     total_possible_fame: u32,
-    /// Transposition table: states we've already fully explored
+    /// Bounded transposition table: retained canonical states already explored
     seen: TranspositionTable,
 }
 
@@ -328,9 +328,16 @@ fn dfs(
 
     if stats.nodes_visited.is_multiple_of(500_000) {
         let best = stats.best_score.map(|s| s.total).unwrap_or(f64::NEG_INFINITY);
-        eprint!("\r  [DFS] nodes: {}k, pruned: {}k, transpos: {}k, unique: {}k, best: {:.0}    ",
-            stats.nodes_visited / 1000, stats.nodes_pruned / 1000,
-            stats.transpositions / 1000, stats.seen.len() / 1000, best);
+        let cap_tag = if stats.seen.reached_capacity() { " (capped)" } else { "" };
+        eprint!(
+            "\r  [DFS] nodes: {}k, pruned: {}k, transpos: {}k, stored: {}k{}, best: {:.0}    ",
+            stats.nodes_visited / 1000,
+            stats.nodes_pruned / 1000,
+            stats.transpositions / 1000,
+            stats.seen.len() / 1000,
+            cap_tag,
+            best
+        );
     }
 
     let num_actions = action_set.actions.len();
@@ -1711,7 +1718,15 @@ fn run_scenario(name: &str, scenario: TrainingScenario, seed: u32, dfs_node_limi
     println!("  Nodes:         {}", dfs_stats.nodes_visited);
     println!("  Pruned:        {}", dfs_stats.nodes_pruned);
     println!("  Transpositions:{}", dfs_stats.transpositions);
-    println!("  Unique states: {}", dfs_stats.seen.len());
+    println!(
+        "  Stored entries:{}{}",
+        dfs_stats.seen.len(),
+        if dfs_stats.seen.reached_capacity() {
+            " (table capacity reached)"
+        } else {
+            ""
+        }
+    );
     println!("  Leaves:        {}", dfs_stats.leaves);
     println!("  Avg branching: {:.2}", dfs_stats.avg_branching());
     println!("  Status:        {}", if dfs_complete { "COMPLETE" } else { "HIT LIMIT" });

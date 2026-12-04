@@ -188,8 +188,10 @@ pub struct CombatSearchResult {
     pub nodes_pruned: u64,
     /// Number of transposition hits (permutation duplicates skipped).
     pub transpositions: u64,
-    /// Number of unique states explored.
-    pub unique_states: usize,
+    /// Number of transposition keys retained in the bounded table.
+    pub retained_transpositions: usize,
+    /// Whether the transposition table reached its entry capacity during search.
+    pub transposition_table_capped: bool,
     /// Whether the search exhausted the full tree (vs hitting node limit).
     pub complete: bool,
 }
@@ -283,7 +285,8 @@ fn search_combat_impl(
             nodes_visited: stats.nodes_visited,
             nodes_pruned: stats.nodes_pruned,
             transpositions: stats.transpositions,
-            unique_states: stats.seen.len(),
+            retained_transpositions: stats.seen.len(),
+            transposition_table_capped: stats.seen.reached_capacity(),
             complete,
         },
         None => CombatSearchResult {
@@ -298,7 +301,8 @@ fn search_combat_impl(
             nodes_visited: stats.nodes_visited,
             nodes_pruned: stats.nodes_pruned,
             transpositions: stats.transpositions,
-            unique_states: stats.seen.len(),
+            retained_transpositions: stats.seen.len(),
+            transposition_table_capped: stats.seen.reached_capacity(),
             complete,
         },
     }
@@ -447,7 +451,8 @@ pub fn search_combat_greedy(
         nodes_visited,
         nodes_pruned: 0,
         transpositions: 0,
-        unique_states: seen.len(),
+        retained_transpositions: seen.len(),
+        transposition_table_capped: false,
         complete: true,
     })
 }
@@ -1191,6 +1196,7 @@ pub const DEFAULT_MAX_TRANSPOSITION_ENTRIES: usize = 500_000;
 pub struct TranspositionTable {
     seen: HashSet<CombatTranspositionKey>,
     max_entries: usize,
+    hit_capacity: bool,
 }
 
 impl TranspositionTable {
@@ -1199,6 +1205,7 @@ impl TranspositionTable {
         Self {
             seen: HashSet::new(),
             max_entries,
+            hit_capacity: false,
         }
     }
 
@@ -1210,12 +1217,15 @@ impl TranspositionTable {
     pub fn record_visit(&mut self, key: CombatTranspositionKey) -> bool {
         if self.seen.len() < self.max_entries {
             self.seen.insert(key)
+        } else if self.seen.contains(&key) {
+            false
         } else {
-            !self.seen.contains(&key)
+            self.hit_capacity = true;
+            true
         }
     }
 
-    /// Number of unique canonical states currently stored in the table.
+    /// Number of transposition keys currently retained in the table.
     pub fn len(&self) -> usize {
         self.seen.len()
     }
@@ -1223,6 +1233,11 @@ impl TranspositionTable {
     /// Whether the table is empty.
     pub fn is_empty(&self) -> bool {
         self.seen.is_empty()
+    }
+
+    /// Whether the table reached `max_entries` and skipped retaining additional keys.
+    pub fn reached_capacity(&self) -> bool {
+        self.hit_capacity || self.seen.len() >= self.max_entries
     }
 }
 
@@ -2171,9 +2186,10 @@ fn build_combat_transposition_key(
             }
         });
         e.write_bool(*paid_heroes_assault_influence);
+        // Preserve declared target order: `auto_assign_defend` assigns Defend bonuses
+        // greedily in the declared target slice's order.
         e.write_option(declared_attack_targets, |e, targets| {
-            let sorted = sorted_clone(targets);
-            e.write_slice(&sorted, |e, id| e.write_str(id.as_str()));
+            e.write_slice(targets, |e, id| e.write_str(id.as_str()));
         });
         e.write_option(declared_attack_type, |e, at| {
             e.write_u8(match at {
@@ -3544,7 +3560,7 @@ mod tests {
     }
 
     #[test]
-    fn transposition_key_canonicalizes_target_sets_and_independent_modifiers() {
+    fn transposition_key_preserves_target_order_and_canonicalizes_independent_modifiers() {
         use mk_types::ids::ModifierId;
         use mk_types::modifier::{
             ActiveModifier, EnemyStat, ModifierDuration, ModifierEffect, ModifierScope,
@@ -3561,10 +3577,10 @@ mod tests {
             mk_types::ids::CombatInstanceId::from(TEST_ENEMY_ONE),
             mk_types::ids::CombatInstanceId::from(TEST_ENEMY_ZERO),
         ]);
-        assert_eq!(
+        assert_ne!(
             combat_transposition_key(&t1),
             combat_transposition_key(&t2),
-            "target subset ordering must canonicalize"
+            "declared target order must be preserved because auto_assign_defend is order-sensitive"
         );
 
         let base = setup_combat_state(&[TEST_DIGGERS, TEST_PROWLERS], vec![TEST_RAGE]);
@@ -3822,12 +3838,13 @@ mod tests {
             );
 
             eprintln!(
-                "[{name}] score={:.0} | base_nodes={} ({base_elapsed:?}) | trans_nodes={} (hits={}, unique={}, {opt_elapsed:?})",
+                "[{name}] score={:.0} | base_nodes={} ({base_elapsed:?}) | trans_nodes={} (hits={}, retained={}, capped={}, {opt_elapsed:?})",
                 opt.score,
                 base.nodes_visited,
                 opt.nodes_visited,
                 opt.transpositions,
-                opt.unique_states,
+                opt.retained_transpositions,
+                opt.transposition_table_capped,
             );
         }
     }
@@ -3850,11 +3867,13 @@ mod tests {
         let mut table = TranspositionTable::new(1);
         assert!(table.record_visit(k1.clone()));
         assert_eq!(table.len(), 1);
+        assert!(table.reached_capacity());
         // Existing entry still hits even at capacity.
         assert!(!table.record_visit(k1));
         // New entry is explored without growing past max_entries.
         assert!(table.record_visit(combat_transposition_key_with_root(&s2, &s1)));
         assert_eq!(table.len(), 1);
+        assert!(table.reached_capacity());
         assert!(table.record_visit(combat_transposition_key_with_root(&s3, &s1)));
         assert_eq!(table.len(), 1);
     }
