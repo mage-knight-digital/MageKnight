@@ -66,22 +66,9 @@ pub(super) fn apply_declare_block(
     );
 
     if block_result.success {
-        let all_blocked = (0..attack_count(def)).all(|index| {
-            index == attack_index
-                || enemy.attacks_blocked.get(index).copied().unwrap_or(false)
-                || (!enemy.attacks_cancelled.get(index).copied().unwrap_or(false)
-                    && combat_resolution::effective_enemy_attack(
-                        combat,
-                        enemy,
-                        def,
-                        index,
-                        &state.active_modifiers,
-                    )
-                    .reduced_to_zero)
-        });
         let enemy = &mut state.combat.as_mut().unwrap().enemies[enemy_idx];
         enemy.attacks_blocked[attack_index] = true;
-        enemy.is_blocked = all_blocked;
+        enemy.is_blocked = enemy.attacks_blocked.iter().all(|&blocked| blocked);
 
         apply_burning_shield_on_block(state, player_idx, enemy_instance_id);
         let excess = block_result.effective_block.saturating_sub(attack.damage);
@@ -1022,7 +1009,10 @@ fn record_zeroed_attacks_as_blocked(state: &mut GameState, player_id: &PlayerId)
     for (enemy_index, attack_index) in newly_blocked {
         let enemy = &mut combat.enemies[enemy_index];
         enemy.attacks_blocked[attack_index] = true;
-        enemy.is_blocked = enemy.attacks_blocked.iter().all(|&blocked| blocked);
+    }
+    for enemy in &mut combat.enemies {
+        enemy.is_blocked = !enemy.attacks_blocked.is_empty()
+            && enemy.attacks_blocked.iter().all(|&blocked| blocked);
     }
 }
 
@@ -1184,7 +1174,7 @@ pub(super) fn apply_auto_damage(
             attack_index: entry.attack_index,
             damage: entry.effective_damage,
             target_unit_id: None,
-            wounds: entry.wounds + if entry.is_poison { entry.wounds } else { 0 },
+            wounds: combat_resolution::total_hero_wounds(entry.wounds, entry.is_poison),
             unit_destroyed: false,
             poison: entry.is_poison,
             paralyze: entry.is_paralyze && entry.wounds > 0,
@@ -1289,7 +1279,8 @@ pub(super) fn apply_assign_damage_to_hero(
 
     // Update combat state
     let combat = state.combat.as_mut().unwrap();
-    combat.wounds_this_combat += wounds + if is_poison { wounds } else { 0 };
+    let total_wounds = combat_resolution::total_hero_wounds(wounds, is_poison);
+    combat.wounds_this_combat += total_wounds;
     if wounds > 0 {
         combat.wounds_added_to_hand_this_combat = true;
     }
@@ -1327,7 +1318,6 @@ pub(super) fn apply_assign_damage_to_hero(
     }
 
     let player_id = state.players[player_idx].id.clone();
-    let total_wounds = wounds + if is_poison { wounds } else { 0 };
 
     Ok(ApplyResult {
         needs_reenumeration: true,

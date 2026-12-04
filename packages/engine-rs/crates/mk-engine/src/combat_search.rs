@@ -931,7 +931,9 @@ fn projected_avoided_wounds(state: &GameState) -> f64 {
                     attack.damage,
                     attack.city_color,
                 );
-            best_avoided = best_avoided.max(f64::from(wounds + u32::from(is_poison)));
+            best_avoided = best_avoided.max(f64::from(
+                crate::combat_resolution::total_hero_wounds(wounds, is_poison),
+            ));
         }
     }
     best_avoided
@@ -954,7 +956,7 @@ fn projected_incoming_wounds(state: &GameState) -> f64 {
                 attack.damage,
                 attack.city_color,
             );
-        wounds + u32::from(is_poison)
+        crate::combat_resolution::total_hero_wounds(wounds, is_poison)
     })
     .sum::<u32>();
     f64::from(incoming)
@@ -1861,6 +1863,21 @@ mod tests {
             search_combat_greedy(&state, &GreedyCombatConfig::default()),
             Err(GreedyCombatError::UnknownEnemy { .. })
         ));
+    }
+
+    #[test]
+    fn poison_projection_counts_each_discard_wound() {
+        const CURSED_HAGS_TOKEN: &str = "cursed_hags_1";
+        let mut state = advance_to_block(setup_combat_state(&[CURSED_HAGS_TOKEN], Vec::new()));
+        state.players[0].armor = 2;
+        state.players[0].combat_accumulator.block_elements.physical = 3;
+
+        let resolved = replay_combat(&state, &[LegalAction::EndCombatPhase]);
+        let wounds = &resolved.players[0].wounds_received_this_turn;
+        let total = f64::from(wounds.hand + wounds.discard);
+        assert_eq!(total, 4.0);
+        assert_eq!(projected_incoming_wounds(&state), total);
+        assert_eq!(projected_avoided_wounds(&state), total);
     }
 
     #[test]

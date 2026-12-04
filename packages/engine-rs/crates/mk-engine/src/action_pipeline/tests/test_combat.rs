@@ -519,6 +519,36 @@ fn blocking_the_summon_completes_the_block_phase_successfully() {
 }
 
 #[test]
+fn cancelling_a_zeroed_attack_keeps_a_partially_blocked_enemy_elusive() {
+    const CRYSTAL_SPRITES: &str = "crystal_sprites";
+    const CURSE: &str = "krang_curse";
+    let mut state = setup_combat_game(&[CRYSTAL_SPRITES]);
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::Block;
+    let target = combat.enemies[0].instance_id.clone();
+    execute_curse_attack_index(&mut state, 0, &SkillId::from(CURSE), target.as_str(), 0);
+    state.players[0].combat_accumulator.block_elements.fire = 1;
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::DeclareBlock {
+                attack_index: 1,
+                ..
+            }
+        )
+    });
+    state.combat.as_mut().unwrap().enemies[0].attacks_cancelled[0] = true;
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::EndCombatPhase)
+    });
+    let enemy = &state.combat.as_ref().unwrap().enemies[0];
+    assert_eq!(enemy.attacks_blocked, vec![false, true]);
+    assert!(!enemy.is_blocked);
+}
+
+#[test]
 fn declare_block_marks_attack_blocked() {
     let mut state = setup_combat_game(&["prowlers"]); // 4 physical
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;

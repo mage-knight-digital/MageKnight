@@ -367,6 +367,11 @@ pub fn calculate_hero_wounds_with_damage_and_city(
     (wounds, is_poison)
 }
 
+/// Poison adds one discard wound for every wound dealt to the hero's hand.
+pub(crate) fn total_hero_wounds(hand_wounds: u32, poison: bool) -> u32 {
+    hand_wounds + if poison { hand_wounds } else { 0 }
+}
+
 // =============================================================================
 // Block resolution
 // =============================================================================
