@@ -382,15 +382,18 @@ def run_native_rl_game_ppo(
         outcome = "engine_error"
         reason = str(e)
         logger.warning("Engine error in seed %d at step %d: %s", seed, step, e)
-        # Apply failure penalty to last transition
+        # Apply failure penalty to last transition and record in breakdown
         if transitions:
+            failure_penalty = reward_tracker.record_failure_penalty(
+                reward_config.terminal_failure_penalty,
+            )
             last = transitions[-1]
             transitions[-1] = Transition(
                 encoded_step=last.encoded_step,
                 action_index=last.action_index,
                 log_prob=last.log_prob,
                 value=last.value,
-                reward=last.reward + reward_config.terminal_failure_penalty,
+                reward=last.reward + failure_penalty,
             )
 
     # Reset policy buffers (PPO doesn't optimize per-episode)

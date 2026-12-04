@@ -794,3 +794,37 @@ class CliRewardOverrideAndManifestTest(unittest.TestCase):
         assert stats_reinf is not None
         self.assertEqual(stats_reinf.total_reward, 0.0)
         self.assertEqual(res_reinf.reward_breakdown, RewardBreakdown())
+
+    def test_ppo_engine_error_records_failure_penalty_in_breakdown(self) -> None:
+        from dataclasses import asdict
+        from mage_knight_sdk.sim.rl.native_rl_runner import run_native_rl_game_ppo
+
+        class _FailingAfterOneStepPolicy(_DeterministicTestPolicy):
+            def __init__(self) -> None:
+                super().__init__(action_seed=7)
+                self._calls = 0
+
+            def choose_action_from_encoded(self, encoded_step, _rng=None) -> int:
+                self._calls += 1
+                if self._calls >= 2:
+                    raise RuntimeError("simulated mid-episode error")
+                return super().choose_action_from_encoded(encoded_step, _rng)
+
+        cfg = RewardConfig(step_penalty=-0.1, terminal_failure_penalty=-1.5)
+        result, transitions, terminated = run_native_rl_game_ppo(
+            seed=42,
+            hero="arythea",
+            policy=_FailingAfterOneStepPolicy(),  # type: ignore[arg-type]
+            reward_config=cfg,
+            max_steps=10,
+        )
+        self.assertEqual(result.outcome, "engine_error")
+        self.assertFalse(terminated)
+        self.assertEqual(len(transitions), 1)
+        self.assertAlmostEqual(result.reward_breakdown.terminal_bonus, -1.5, places=6)
+        breakdown_total = sum(asdict(result.reward_breakdown).values())
+        self.assertAlmostEqual(
+            breakdown_total,
+            sum(t.reward for t in transitions),
+            places=6,
+        )

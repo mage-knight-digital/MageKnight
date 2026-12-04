@@ -217,6 +217,11 @@ class EpisodeRewardTracker:
         self._cards_remaining_bonus += cards_bonus
         return terminal_base + terminal_fame + cards_bonus
 
+    def record_failure_penalty(self, penalty: float) -> float:
+        """Record a terminal failure penalty applied on engine error."""
+        self._terminal_bonus += penalty
+        return penalty
+
     def breakdown(self) -> RewardBreakdown:
         return RewardBreakdown(
             fame=self._fame,

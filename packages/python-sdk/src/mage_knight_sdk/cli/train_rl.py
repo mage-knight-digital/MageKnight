@@ -591,7 +591,8 @@ def _train_ppo_native(
 
             if result.outcome == "engine_error" or not transitions:
                 print(f"  seed={seed} hero={hero} ERROR: {result.reason}", file=sys.stderr)
-                # Still count toward episode_num to avoid infinite loop
+                # Still count toward episode_num to avoid infinite loop; omit reward_breakdown
+                # since failed transitions are excluded from training and logged with total_reward=0.0.
                 batch_stats.append(EpisodeTrainingStats(
                     outcome=result.outcome,
                     steps=result.steps,
@@ -601,11 +602,11 @@ def _train_ppo_native(
                         entropy=0.0, action_count=0,
                     ),
                     scenario_triggered=result.scenario_end_triggered,
-                    reward_breakdown=result.reward_breakdown,
+                    reward_breakdown=None,
                 ))
                 batch_fames.append(result.fame)
                 batch_tiles.append(result.tiles_explored)
-                batch_breakdowns.append(result.reward_breakdown)
+                batch_breakdowns.append(None)
                 continue
 
             episode_total_reward = sum(t.reward for t in transitions)
