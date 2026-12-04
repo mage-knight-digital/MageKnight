@@ -17,9 +17,13 @@ import { GameContext, type ActionLogEntry, type GameAction, type GameContextValu
 import {
   ERR_GAME_NOT_FOUND,
   ERR_INVALID_SESSION,
+  ERR_LOCAL_SESSION_NOT_FOUND,
+  ERR_SERVER_AT_CAPACITY,
   ERR_SESSION_SUPERSEDED,
   LOBBY_STATUS_LOBBY,
   RustGameConnection,
+  SESSION_MODE_LOCAL,
+  SESSION_MODE_ONLINE,
   WS_CLOSE_SESSION_SUPERSEDED,
   clearOnlineSession,
   formatOnlineError,
@@ -42,7 +46,9 @@ interface GameProviderProps {
   onlineSession?: OnlineSessionParams;
   seed?: number;
   playerId?: string;
+  reconnectBaseDelayMs?: number;
   onExitOnline?: () => void;
+  onExitLocal?: () => void;
   onInvalidOnlineSession?: (gameId: string) => void;
 }
 
@@ -101,6 +107,7 @@ export interface ActionDispatchCheck {
   readonly currentEpoch: number;
   readonly inFlightEpoch: number | null;
   readonly hasPendingHotseatHandoff: boolean;
+  readonly isSessionReady?: boolean;
 }
 
 export interface ActionDispatchDecision {
@@ -108,18 +115,49 @@ export interface ActionDispatchDecision {
   readonly targetEpoch: number;
 }
 
+function formatLocalSessionError(errorCode: string | undefined, fallbackMessage?: string): string {
+  switch (errorCode) {
+    case ERR_SESSION_SUPERSEDED:
+      return "This local game session was resumed in another tab or window.";
+    case ERR_LOCAL_SESSION_NOT_FOUND:
+      return "Your previous local game session expired or is no longer available on the server.";
+    case ERR_SERVER_AT_CAPACITY:
+      return "The game server is currently at local session capacity. Please try again in a moment.";
+    default:
+      return fallbackMessage?.trim() || "The connection to your local game was lost.";
+  }
+}
+
+function computeSessionReady(
+  status: ConnectionStatus | null,
+  awaitingSnapshot: boolean,
+  localLostMessage: string | null,
+  onlineTerminalError: string | null
+): boolean {
+  return (
+    status === "connected" &&
+    !awaitingSnapshot &&
+    localLostMessage === null &&
+    onlineTerminalError === null
+  );
+}
+
 /**
  * Validate whether a UI action dispatch belongs to the live authoritative
- * snapshot and is not stale, duplicate-in-flight, or blocked by a hotseat
- * privacy pass screen.
+ * snapshot and is not stale, duplicate-in-flight, blocked by a hotseat
+ * privacy pass screen, or dispatched while the session is disconnected/recovering.
  */
 export function evaluateActionDispatch({
   actionEpoch,
   currentEpoch,
   inFlightEpoch,
   hasPendingHotseatHandoff,
+  isSessionReady = true,
 }: ActionDispatchCheck): ActionDispatchDecision {
   const targetEpoch = actionEpoch ?? currentEpoch;
+  if (!isSessionReady) {
+    return { allowed: false, targetEpoch };
+  }
   if (hasPendingHotseatHandoff) {
     return { allowed: false, targetEpoch };
   }
@@ -140,7 +178,9 @@ export function GameProvider(props: GameProviderProps) {
     onlineSession,
     seed,
     playerId,
+    reconnectBaseDelayMs,
     onExitOnline,
+    onExitLocal,
     onInvalidOnlineSession,
   } = props;
 
@@ -157,6 +197,9 @@ export function GameProvider(props: GameProviderProps) {
   const [pendingHotseatUpdate, setPendingHotseatUpdate] =
     useState<GameUpdatePayload | null>(null);
   const [rustConnectionStatus, setRustConnectionStatus] = useState<ConnectionStatus | null>(null);
+  const [awaitingAuthoritativeSnapshot, setAwaitingAuthoritativeSnapshot] = useState(true);
+  const [localSessionLostMessage, setLocalSessionLostMessage] = useState<string | null>(null);
+  const [canRetryLocalReconnect, setCanRetryLocalReconnect] = useState(false);
 
   // Online lobby + error state
   const [lobbyState, setLobbyState] = useState<LobbyState | null>(
@@ -175,9 +218,15 @@ export function GameProvider(props: GameProviderProps) {
   const pendingHotseatUpdateRef = useRef<GameUpdatePayload | null>(null);
   const stateRef = useRef<ClientGameState | null>(null);
   const visiblePlayerIdRef = useRef(visiblePlayerId);
+  const rustConnectionStatusRef = useRef<ConnectionStatus | null>(null);
+  const awaitingAuthoritativeSnapshotRef = useRef(true);
+  const localSessionLostRef = useRef<string | null>(null);
+  const terminalErrorRef = useRef<string | null>(null);
+  const isSessionReadyRef = useRef(false);
   const lastErrorCodeRef = useRef<string | undefined>(undefined);
   const initialHeroSentRef = useRef(false);
   const onInvalidOnlineSessionRef = useRef(onInvalidOnlineSession);
+  const defaultLocalPlayerIdRef = useRef(playerId ?? DEFAULT_PLAYER_ID);
 
   const myPlayerId = isOnline
     ? onlinePlayerId
@@ -198,8 +247,12 @@ export function GameProvider(props: GameProviderProps) {
     onInvalidOnlineSessionRef.current = onInvalidOnlineSession;
   }, [onInvalidOnlineSession]);
 
+  useEffect(() => {
+    defaultLocalPlayerIdRef.current = playerId ?? DEFAULT_PLAYER_ID;
+  }, [playerId]);
+
   const applyGameUpdate = useCallback(
-    (update: GameUpdatePayload) => {
+    (update: GameUpdatePayload, replaceEvents = false) => {
       stateRef.current = update.state;
       inFlightEpochRef.current = null;
       setState(update.state);
@@ -215,7 +268,9 @@ export function GameProvider(props: GameProviderProps) {
         setVisiblePlayerId(nextPlayerId);
       }
 
-      if (update.events.length > 0) {
+      if (replaceEvents) {
+        setEvents([...update.events]);
+      } else if (update.events.length > 0) {
         setEvents((prev) => [...prev, ...update.events]);
       }
 
@@ -228,6 +283,7 @@ export function GameProvider(props: GameProviderProps) {
   );
 
   const handleHotseatContinue = useCallback(() => {
+    if (!isSessionReadyRef.current) return;
     const nextUpdate = pendingHotseatUpdateRef.current ?? pendingHotseatUpdate;
     if (!nextUpdate) return;
     pendingHotseatUpdateRef.current = null;
@@ -243,14 +299,37 @@ export function GameProvider(props: GameProviderProps) {
 
     initialHeroSentRef.current = false;
     lastErrorCodeRef.current = undefined;
+    rustConnectionStatusRef.current = null;
+    awaitingAuthoritativeSnapshotRef.current = true;
+    localSessionLostRef.current = null;
+    terminalErrorRef.current = null;
+    isSessionReadyRef.current = false;
 
     const targetUrl = onlineSession
       ? buildOnlineWsUrl(serverUrl, onlineSession.gameId, onlineSession.sessionToken)
       : serverUrl;
 
+    const syncSessionReadiness = () => {
+      isSessionReadyRef.current = computeSessionReady(
+        rustConnectionStatusRef.current,
+        awaitingAuthoritativeSnapshotRef.current,
+        localSessionLostRef.current,
+        terminalErrorRef.current
+      );
+    };
+
     const connection = new RustGameConnection({
       serverUrl: targetUrl,
-      onGameUpdate: (rawState, actions, newEpoch, rawEvents) => {
+      sessionMode: onlineSession ? SESSION_MODE_ONLINE : SESSION_MODE_LOCAL,
+      reconnectBaseDelayMs,
+      onGameUpdate: (rawState, actions, newEpoch, rawEvents, isFreshLocalGame) => {
+        awaitingAuthoritativeSnapshotRef.current = false;
+        localSessionLostRef.current = null;
+        setAwaitingAuthoritativeSnapshot(false);
+        setLocalSessionLostMessage(null);
+        setCanRetryLocalReconnect(false);
+        syncSessionReadiness();
+
         const gameState = rawState as unknown as ClientGameState;
         const update: GameUpdatePayload = {
           state: gameState,
@@ -258,6 +337,14 @@ export function GameProvider(props: GameProviderProps) {
           epoch: newEpoch,
           events: rawEvents as GameEvent[],
         };
+        if (isFreshLocalGame) {
+          stateRef.current = null;
+          pendingHotseatUpdateRef.current = null;
+          setPendingHotseatUpdate(null);
+          setActionLog([]);
+          visiblePlayerIdRef.current = defaultLocalPlayerIdRef.current;
+          setVisiblePlayerId(defaultLocalPlayerIdRef.current);
+        }
         const incomingPlayerId = isHotseat
           ? resolveHotseatViewerPlayerId(gameState)
           : gameState.currentPlayerId || gameState.players[0]?.id || DEFAULT_PLAYER_ID;
@@ -268,14 +355,37 @@ export function GameProvider(props: GameProviderProps) {
           incomingPlayerId !== visiblePlayerIdRef.current
         ) {
           inFlightEpochRef.current = null;
-          pendingHotseatUpdateRef.current = update;
-          setPendingHotseatUpdate(update);
+          const previousPending = pendingHotseatUpdateRef.current;
+          const mergedEvents =
+            previousPending == null
+              ? update.events
+              : previousPending.epoch === update.epoch
+                ? update.events.length > 0
+                  ? update.events
+                  : previousPending.events
+                : [...previousPending.events, ...update.events];
+          const nextPendingUpdate: GameUpdatePayload = {
+            ...update,
+            events: mergedEvents,
+          };
+          pendingHotseatUpdateRef.current = nextPendingUpdate;
+          setPendingHotseatUpdate(nextPendingUpdate);
           return;
         }
 
+        const carriedEvents = isFreshLocalGame
+          ? []
+          : (pendingHotseatUpdateRef.current?.events ?? []);
         pendingHotseatUpdateRef.current = null;
         setPendingHotseatUpdate(null);
-        applyGameUpdate(update);
+        applyGameUpdate(
+          {
+            ...update,
+            events:
+              carriedEvents.length > 0 ? [...carriedEvents, ...update.events] : update.events,
+          },
+          Boolean(isFreshLocalGame)
+        );
 
         if (import.meta.env.DEV) {
           const player = gameState.players?.[0];
@@ -289,6 +399,16 @@ export function GameProvider(props: GameProviderProps) {
           console.log("[Rust State]", gameState);
           console.log("[Rust LegalActions]", actions);
         }
+      },
+      onLocalSessionLost: (message, errorCode) => {
+        inFlightEpochRef.current = null;
+        awaitingAuthoritativeSnapshotRef.current = true;
+        setAwaitingAuthoritativeSnapshot(true);
+        const formatted = formatLocalSessionError(errorCode, message);
+        localSessionLostRef.current = formatted;
+        setLocalSessionLostMessage(formatted);
+        setCanRetryLocalReconnect(false);
+        syncSessionReadiness();
       },
       onSessionJoined: (_gameId, joinedPlayerId, _token, lobby) => {
         setOnlinePlayerId(joinedPlayerId);
@@ -314,23 +434,48 @@ export function GameProvider(props: GameProviderProps) {
         lastErrorCodeRef.current = errorCode;
         if (onlineSession) {
           setOnlineError(formatOnlineError(errorCode, message));
+        } else if (!stateRef.current || awaitingAuthoritativeSnapshotRef.current) {
+          const formatted = formatLocalSessionError(errorCode, message);
+          localSessionLostRef.current = formatted;
+          setLocalSessionLostMessage(formatted);
+          setCanRetryLocalReconnect(connection.hasResumableLocalSession());
+          syncSessionReadiness();
         }
       },
       onStatusChange: (status) => {
+        rustConnectionStatusRef.current = status;
         setRustConnectionStatus(status);
+        if (status === "connecting") {
+          localSessionLostRef.current = null;
+          terminalErrorRef.current = null;
+          setLocalSessionLostMessage(null);
+          setTerminalError(null);
+          setCanRetryLocalReconnect(false);
+        }
         if (status !== "connected") {
           inFlightEpochRef.current = null;
+          awaitingAuthoritativeSnapshotRef.current = true;
+          setAwaitingAuthoritativeSnapshot(true);
+          setCanRetryLocalReconnect(
+            !onlineSession && status === "error" && connection.hasResumableLocalSession()
+          );
         }
         if (status === "connected") {
+          terminalErrorRef.current = null;
           setTerminalError(null);
+          setCanRetryLocalReconnect(false);
         }
+        syncSessionReadiness();
       },
       onTerminalClose: (code, reason) => {
         if (!onlineSession) return;
         const lastCode = lastErrorCodeRef.current;
 
         if (code === WS_CLOSE_SESSION_SUPERSEDED || lastCode === ERR_SESSION_SUPERSEDED) {
-          setTerminalError(formatOnlineError(ERR_SESSION_SUPERSEDED));
+          const msg = formatOnlineError(ERR_SESSION_SUPERSEDED);
+          terminalErrorRef.current = msg;
+          setTerminalError(msg);
+          syncSessionReadiness();
           return;
         }
 
@@ -340,17 +485,26 @@ export function GameProvider(props: GameProviderProps) {
             onInvalidOnlineSessionRef.current(onlineSession.gameId);
             return;
           }
-          setTerminalError(formatOnlineError(ERR_INVALID_SESSION));
+          const msg = formatOnlineError(ERR_INVALID_SESSION);
+          terminalErrorRef.current = msg;
+          setTerminalError(msg);
+          syncSessionReadiness();
           return;
         }
 
         if (lastCode === ERR_GAME_NOT_FOUND) {
           clearOnlineSession(onlineSession.gameId);
-          setTerminalError("This game room no longer exists or has expired.");
+          const msg = "This game room no longer exists or has expired.";
+          terminalErrorRef.current = msg;
+          setTerminalError(msg);
+          syncSessionReadiness();
           return;
         }
 
-        setTerminalError(formatOnlineError(lastCode, reason));
+        const msg = formatOnlineError(lastCode, reason);
+        terminalErrorRef.current = msg;
+        setTerminalError(msg);
+        syncSessionReadiness();
       },
     });
 
@@ -364,7 +518,37 @@ export function GameProvider(props: GameProviderProps) {
       connection.disconnect();
       rustConnectionRef.current = null;
     };
-  }, [serverUrl, gameConfig, onlineSession, seed, isHotseat, applyGameUpdate]);
+  }, [serverUrl, gameConfig, onlineSession, seed, isHotseat, reconnectBaseDelayMs, applyGameUpdate]);
+
+  const handleRestartLocalGame = useCallback(() => {
+    if (isOnline || !gameConfig || !rustConnectionRef.current) {
+      return;
+    }
+
+    inFlightEpochRef.current = null;
+    localSessionLostRef.current = null;
+    awaitingAuthoritativeSnapshotRef.current = true;
+    isSessionReadyRef.current = false;
+
+    setLocalSessionLostMessage(null);
+    setCanRetryLocalReconnect(false);
+    setAwaitingAuthoritativeSnapshot(true);
+
+    rustConnectionRef.current.sendNewGame(gameConfig, seed);
+  }, [gameConfig, isOnline, seed]);
+
+  const handleRetryLocalReconnect = useCallback(() => {
+    if (isOnline || !rustConnectionRef.current) {
+      return;
+    }
+    localSessionLostRef.current = null;
+    awaitingAuthoritativeSnapshotRef.current = true;
+    isSessionReadyRef.current = false;
+    setLocalSessionLostMessage(null);
+    setAwaitingAuthoritativeSnapshot(true);
+    setCanRetryLocalReconnect(false);
+    rustConnectionRef.current.retryReconnect();
+  }, [isOnline]);
 
   const handleSelectLobbyHero = useCallback((heroId: HeroId) => {
     setOnlineError(null);
@@ -377,6 +561,7 @@ export function GameProvider(props: GameProviderProps) {
       currentEpoch: epochRef.current,
       inFlightEpoch: inFlightEpochRef.current,
       hasPendingHotseatHandoff: pendingHotseatUpdateRef.current != null,
+      isSessionReady: isSessionReadyRef.current,
     });
     if (!decision.allowed) {
       return;
@@ -414,6 +599,13 @@ export function GameProvider(props: GameProviderProps) {
     setActionLog([]);
   }, []);
 
+  const isSessionReady = computeSessionReady(
+    rustConnectionStatus,
+    awaitingAuthoritativeSnapshot,
+    localSessionLostMessage,
+    terminalError
+  );
+
   const value: GameContextValue = {
     state,
     events,
@@ -425,7 +617,7 @@ export function GameProvider(props: GameProviderProps) {
     clearActionLog,
     isActionLogEnabled,
     setActionLogEnabled,
-    legalActions,
+    legalActions: isSessionReady ? legalActions : [],
     epoch,
   };
 
@@ -453,6 +645,52 @@ export function GameProvider(props: GameProviderProps) {
             Return to Main Menu
           </button>
         )}
+      </div>
+    );
+  }
+
+  // Local session lost (or rejected before first snapshot)
+  if (!state && !isOnline && localSessionLostMessage) {
+    return (
+      <div className="loading-screen error" data-testid="session-lost-overlay">
+        <p>Session Lost</p>
+        <p className="error-message">{localSessionLostMessage}</p>
+        <div className="online-reconnect-overlay__actions">
+          {canRetryLocalReconnect && (
+            <button
+              type="button"
+              className="setup-button setup-button--primary"
+              data-testid="retry-local-reconnect-button"
+              onClick={handleRetryLocalReconnect}
+            >
+              Retry Connection
+            </button>
+          )}
+          {gameConfig && (
+            <button
+              type="button"
+              className={
+                canRetryLocalReconnect
+                  ? "setup-button setup-button--ghost"
+                  : "setup-button setup-button--primary"
+              }
+              data-testid="restart-local-game-button"
+              onClick={handleRestartLocalGame}
+            >
+              Start New Game
+            </button>
+          )}
+          {onExitLocal && (
+            <button
+              type="button"
+              className="setup-button setup-button--ghost"
+              data-testid="return-to-menu-button"
+              onClick={onExitLocal}
+            >
+              Return to Main Menu
+            </button>
+          )}
+        </div>
       </div>
     );
   }
@@ -503,15 +741,51 @@ export function GameProvider(props: GameProviderProps) {
         <p className="error-hint">
           Make sure mk-server is running: <code>cargo run --release -p mk-server</code>
         </p>
-        {isOnline && onExitOnline && (
-          <button
-            type="button"
-            className="setup-button setup-button--ghost"
-            onClick={onExitOnline}
-          >
-            Return to Main Menu
-          </button>
-        )}
+        <div className="online-reconnect-overlay__actions">
+          {!isOnline && canRetryLocalReconnect && (
+            <button
+              type="button"
+              className="setup-button setup-button--primary"
+              data-testid="retry-local-reconnect-button"
+              onClick={handleRetryLocalReconnect}
+            >
+              Retry Connection
+            </button>
+          )}
+          {!isOnline && gameConfig && (
+            <button
+              type="button"
+              className={
+                canRetryLocalReconnect
+                  ? "setup-button setup-button--ghost"
+                  : "setup-button setup-button--primary"
+              }
+              data-testid="restart-local-game-button"
+              onClick={handleRestartLocalGame}
+            >
+              Start New Game
+            </button>
+          )}
+          {isOnline && onExitOnline && (
+            <button
+              type="button"
+              className="setup-button setup-button--ghost"
+              onClick={onExitOnline}
+            >
+              Return to Main Menu
+            </button>
+          )}
+          {!isOnline && onExitLocal && (
+            <button
+              type="button"
+              className="setup-button setup-button--ghost"
+              data-testid="return-to-menu-button"
+              onClick={onExitLocal}
+            >
+              Return to Main Menu
+            </button>
+          )}
+        </div>
       </div>
     );
   }
@@ -525,13 +799,137 @@ export function GameProvider(props: GameProviderProps) {
     );
   }
 
+  const showReconnectingOverlay =
+    (isOnline &&
+      (rustConnectionStatus === "reconnecting" ||
+        (rustConnectionStatus === "connected" && awaitingAuthoritativeSnapshot))) ||
+    (!isOnline &&
+      localSessionLostMessage === null &&
+      (rustConnectionStatus === "reconnecting" ||
+        rustConnectionStatus === "connecting" ||
+        (rustConnectionStatus === "connected" && awaitingAuthoritativeSnapshot)));
+
   return (
     <GameContext.Provider value={value}>
       {children}
-      {isOnline && rustConnectionStatus === "reconnecting" && (
-        <div className="online-reconnect-overlay" role="status" aria-live="polite">
+      {pendingHotseatUpdate && pendingHotseatPlayerId && (
+        <HotseatPassScreen
+          playerId={pendingHotseatPlayerId}
+          hero={pendingPlayer?.hero}
+          onContinue={handleHotseatContinue}
+        />
+      )}
+      {showReconnectingOverlay && (
+        <div
+          className="online-reconnect-overlay"
+          data-testid="session-reconnecting-overlay"
+          role="status"
+          aria-live="polite"
+        >
           <div className="online-reconnect-overlay__card">
-            <p>Reconnecting to game server...</p>
+            <p>
+              {rustConnectionStatus === "connected"
+                ? isOnline
+                  ? "Syncing game state..."
+                  : "Restoring game session..."
+                : "Reconnecting to game server..."}
+            </p>
+          </div>
+        </div>
+      )}
+      {!isOnline && localSessionLostMessage !== null && (
+        <div
+          className="online-reconnect-overlay"
+          data-testid="session-lost-overlay"
+          role="alert"
+        >
+          <div className="online-reconnect-overlay__card">
+            <p>{canRetryLocalReconnect ? "Could Not Start New Game" : "Session Lost"}</p>
+            <p className="error-message">{localSessionLostMessage}</p>
+            <div className="online-reconnect-overlay__actions">
+              {canRetryLocalReconnect && (
+                <button
+                  type="button"
+                  className="setup-button setup-button--primary"
+                  data-testid="retry-local-reconnect-button"
+                  onClick={handleRetryLocalReconnect}
+                >
+                  Retry Connection
+                </button>
+              )}
+              {gameConfig && (
+                <button
+                  type="button"
+                  className={
+                    canRetryLocalReconnect
+                      ? "setup-button setup-button--ghost"
+                      : "setup-button setup-button--primary"
+                  }
+                  data-testid="restart-local-game-button"
+                  onClick={handleRestartLocalGame}
+                >
+                  Start New Game
+                </button>
+              )}
+              {onExitLocal && (
+                <button
+                  type="button"
+                  className="setup-button setup-button--ghost"
+                  data-testid="return-to-menu-button"
+                  onClick={onExitLocal}
+                >
+                  Return to Main Menu
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+      {!isOnline && localSessionLostMessage === null && rustConnectionStatus === "error" && (
+        <div
+          className="online-reconnect-overlay"
+          data-testid="session-lost-overlay"
+          role="alert"
+        >
+          <div className="online-reconnect-overlay__card">
+            <p>Connection Lost</p>
+            <p className="error-message">Unable to reconnect to the game server.</p>
+            <div className="online-reconnect-overlay__actions">
+              {canRetryLocalReconnect && (
+                <button
+                  type="button"
+                  className="setup-button setup-button--primary"
+                  data-testid="retry-local-reconnect-button"
+                  onClick={handleRetryLocalReconnect}
+                >
+                  Retry Connection
+                </button>
+              )}
+              {gameConfig && (
+                <button
+                  type="button"
+                  className={
+                    canRetryLocalReconnect
+                      ? "setup-button setup-button--ghost"
+                      : "setup-button setup-button--primary"
+                  }
+                  data-testid="restart-local-game-button"
+                  onClick={handleRestartLocalGame}
+                >
+                  Start New Game
+                </button>
+              )}
+              {onExitLocal && (
+                <button
+                  type="button"
+                  className="setup-button setup-button--ghost"
+                  data-testid="return-to-menu-button"
+                  onClick={onExitLocal}
+                >
+                  Return to Main Menu
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -553,13 +951,6 @@ export function GameProvider(props: GameProviderProps) {
             )}
           </div>
         </div>
-      )}
-      {pendingHotseatUpdate && pendingHotseatPlayerId && (
-        <HotseatPassScreen
-          playerId={pendingHotseatPlayerId}
-          hero={pendingPlayer?.hero}
-          onContinue={handleHotseatContinue}
-        />
       )}
     </GameContext.Provider>
   );

@@ -8,419 +8,47 @@
 //!   - Or connect directly via `/ws?gameId=...&sessionToken=...`
 
 mod lobby;
+mod local_sessions;
 mod protocol;
 
 use axum::{
     body::Bytes,
     extract::{
         ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
-        Path, Query, State,
+        ConnectInfo, Extension, Path, Query, State,
     },
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{Html, IntoResponse},
     routing::{get, post},
     Json, Router,
 };
 use metrics_exporter_prometheus::PrometheusHandle;
 use serde::Deserialize;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
-use tokio::sync::{mpsc, Mutex};
+use std::time::Instant;
+use tokio::sync::{mpsc, oneshot, Mutex};
 use tower_http::cors::CorsLayer;
 
-use mk_data::heroes::validate_hero_available;
-use mk_engine::action_pipeline::{apply_legal_action, initial_events, ApplyError};
-use mk_engine::setup::{
-    place_initial_tiles, try_create_multiplayer_game, try_create_solo_game_with_scenario,
-};
-use mk_engine::undo::UndoStack;
-use mk_env::training_scenario::{create_training_game_with_expansions, TrainingScenario};
-use mk_types::enums::{Hero, RoundPhase};
-use mk_types::events::GameEvent;
-use mk_types::ids::PlayerId;
-use mk_types::legal_action::LegalAction;
-use mk_types::scoring::ExpansionId;
-use mk_types::state::GameState;
-
-use lobby::{
-    build_multiplayer_initial_events, make_player_state_update, resolve_seed,
-    validate_multiplayer_scenario, AttachedConnection, LobbyError, RoomRegistry,
-    CONNECTION_QUEUE_CAPACITY,
+use lobby::{AttachedConnection, LobbyError, RoomRegistry, CONNECTION_QUEUE_CAPACITY};
+use local_sessions::{
+    create_session_from_new_game, AbandonTarget, AttachedLocalSession, LocalSessionError,
+    LocalSessionRegistry,
 };
 use protocol::{
-    ClientMessage, CreateGameRequest, HttpErrorResponse, JoinGameRequest, LaunchMode,
-    NewGamePlayer, RoomBootstrapResponse, RoomStateResponse, ServerMessage, DEFAULT_PLAYER_ID,
-    ERR_ACTION_NOT_LEGAL, ERR_INVALID_PAYLOAD, ERR_NOT_IN_ROOM, ERR_SESSION_SUPERSEDED,
-    ERR_STALE_EPOCH, MAX_ONLINE_PLAYERS, MIN_ONLINE_PLAYERS, PLAYER_ID_PREFIX,
-    WS_CLOSE_POLICY_VIOLATION, WS_CLOSE_SESSION_SUPERSEDED,
+    ClientMessage, CreateGameRequest, HttpErrorResponse, JoinGameRequest, RoomBootstrapResponse,
+    RoomStateResponse, ServerMessage, ERR_INVALID_PAYLOAD, ERR_NOT_IN_ROOM,
+    ERR_SESSION_SUPERSEDED, WS_CLOSE_POLICY_VIOLATION, WS_CLOSE_SESSION_SUPERSEDED,
 };
 
 type SharedRegistry = Arc<Mutex<RoomRegistry>>;
+type SharedLocalSessions = Arc<Mutex<LocalSessionRegistry>>;
 
 #[derive(Clone)]
 struct AppState {
     registry: SharedRegistry,
+    local_sessions: SharedLocalSessions,
     prometheus_handle: Option<PrometheusHandle>,
-}
-
-/// Parse a scenario string: either a named preset or raw JSON.
-fn parse_scenario_string(s: &str) -> Result<TrainingScenario, String> {
-    match s {
-        "exploration" => Ok(TrainingScenario::ExplorationDrill {
-            countryside_count: Some(4),
-            core_tile_count: None,
-            hand_override: None,
-            extra_cards: None,
-            starting_move_points: None,
-        }),
-        "exploration_tiny" => Ok(TrainingScenario::ExplorationDrill {
-            countryside_count: Some(2),
-            core_tile_count: None,
-            hand_override: None,
-            extra_cards: None,
-            starting_move_points: None,
-        }),
-        // First Recon layout (8 countryside + 2 core + 1 city), no enemies,
-        // march deck for unlimited movement, 100 starting move points.
-        "recon_explore" => Ok(TrainingScenario::ExplorationDrill {
-            countryside_count: Some(8),
-            core_tile_count: Some(2),
-            hand_override: Some(vec!["march".into(); 5]),
-            extra_cards: Some(vec!["march".into(); 20]),
-            starting_move_points: Some(1000),
-        }),
-        _ => serde_json::from_str(s)
-            .map_err(|e| format!("Unknown preset '{s}' and invalid JSON: {e}")),
-    }
-}
-
-// =============================================================================
-// Solo / Hotseat game session
-// =============================================================================
-
-#[derive(Debug)]
-struct GameSession {
-    state: GameState,
-    undo_stack: UndoStack,
-    view: SessionView,
-    /// Pending events from the last action, consumed by `make_update`.
-    pending_events: Vec<GameEvent>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum SessionActionError {
-    StaleEpoch { expected: u64, got: u64 },
-    ActionNotLegal,
-    Internal(String),
-}
-
-#[derive(Debug)]
-enum SessionView {
-    Solo { player_id: PlayerId },
-    Hotseat,
-}
-
-fn merge_enabled_expansions(target: &mut Vec<ExpansionId>, extra: &[ExpansionId]) {
-    for &exp in extra {
-        if !target.contains(&exp) {
-            target.push(exp);
-        }
-    }
-}
-
-impl GameSession {
-    fn new_solo(
-        seed: u32,
-        hero: Hero,
-        scenario: &TrainingScenario,
-        enabled_expansions: &[ExpansionId],
-    ) -> Self {
-        let result =
-            create_training_game_with_expansions(seed, hero, scenario, enabled_expansions);
-        let events = initial_events(&result.state, seed, hero);
-        Self {
-            state: result.state,
-            undo_stack: result.undo_stack,
-            view: SessionView::Solo {
-                player_id: PlayerId::from(DEFAULT_PLAYER_ID),
-            },
-            pending_events: events,
-        }
-    }
-
-    /// Solo game for a named engine scenario (e.g. `solo_conquest`).
-    fn new_solo_scenario(
-        seed: u32,
-        hero: Hero,
-        scenario_id: &str,
-        enabled_expansions: &[ExpansionId],
-    ) -> Result<Self, String> {
-        let mut scenario_config = mk_data::scenarios::get_scenario(scenario_id)
-            .ok_or_else(|| format!("Unknown scenarioId '{scenario_id}'."))?;
-        if scenario_config.min_players > 1 {
-            return Err(format!(
-                "Scenario '{scenario_id}' requires {}-{} players, got 1.",
-                scenario_config.min_players, scenario_config.max_players
-            ));
-        }
-
-        merge_enabled_expansions(&mut scenario_config.enabled_expansions, enabled_expansions);
-        let mut state =
-            try_create_solo_game_with_scenario(seed, hero, scenario_config, scenario_id)
-                .map_err(|e| e.to_string())?;
-        place_initial_tiles(&mut state);
-        let events = initial_events(&state, seed, hero);
-        Ok(Self {
-            state,
-            undo_stack: UndoStack::new(),
-            view: SessionView::Solo {
-                player_id: PlayerId::from(DEFAULT_PLAYER_ID),
-            },
-            pending_events: events,
-        })
-    }
-
-    fn new_hotseat(
-        seed: u32,
-        scenario_id: &str,
-        players: &[NewGamePlayer],
-        enabled_expansions: &[ExpansionId],
-    ) -> Result<Self, String> {
-        let player_count = players.len();
-        if !(MIN_ONLINE_PLAYERS..=MAX_ONLINE_PLAYERS).contains(&player_count) {
-            return Err(format!(
-                "Hotseat requires {MIN_ONLINE_PLAYERS}-{MAX_ONLINE_PLAYERS} players, got {player_count}."
-            ));
-        }
-
-        for (index, player) in players.iter().enumerate() {
-            let expected_player_id = format!("{PLAYER_ID_PREFIX}{index}");
-            if player.player_id != expected_player_id {
-                return Err(format!(
-                    "Hotseat player at seat {} must use playerId '{}'.",
-                    index + 1,
-                    expected_player_id
-                ));
-            }
-        }
-
-        let mut scenario_config =
-            validate_multiplayer_scenario(player_count, scenario_id).map_err(|e| e.message())?;
-
-        merge_enabled_expansions(&mut scenario_config.enabled_expansions, enabled_expansions);
-        let heroes: Vec<Hero> = players.iter().map(|player| player.hero).collect();
-        let mut state = try_create_multiplayer_game(seed, &heroes, scenario_config, scenario_id)
-            .map_err(|e| e.to_string())?;
-        place_initial_tiles(&mut state);
-        let first_hero = heroes
-            .first()
-            .copied()
-            .ok_or_else(|| "Hotseat requires at least one hero.".to_string())?;
-        let events = build_multiplayer_initial_events(&state, seed, first_hero);
-
-        Ok(Self {
-            state,
-            undo_stack: UndoStack::new(),
-            view: SessionView::Hotseat,
-            pending_events: events,
-        })
-    }
-
-    fn make_update(&mut self) -> ServerMessage {
-        let player_idx = self.view_player_idx();
-        let events = std::mem::take(&mut self.pending_events);
-        make_player_state_update(&self.state, &self.undo_stack, player_idx, events)
-    }
-
-    fn apply_action(&mut self, action: &LegalAction, epoch: u64) -> Result<(), SessionActionError> {
-        if self.state.action_epoch != epoch {
-            return Err(SessionActionError::StaleEpoch {
-                expected: self.state.action_epoch,
-                got: epoch,
-            });
-        }
-
-        let mut player_idx = self.view_player_idx();
-        let active_actions = mk_engine::legal_actions::enumerate_legal_actions_with_undo(
-            &self.state,
-            player_idx,
-            &self.undo_stack,
-        );
-        if !active_actions.actions.contains(action) {
-            if matches!(self.view, SessionView::Hotseat)
-                && matches!(action, LegalAction::ReturnInteractiveSkill { .. })
-            {
-                if let Some(other_idx) = (0..self.state.players.len()).find(|&idx| {
-                    idx != player_idx
-                        && mk_engine::legal_actions::enumerate_legal_actions_with_undo(
-                            &self.state,
-                            idx,
-                            &self.undo_stack,
-                        )
-                        .actions
-                        .contains(action)
-                }) {
-                    player_idx = other_idx;
-                } else {
-                    return Err(SessionActionError::ActionNotLegal);
-                }
-            } else {
-                return Err(SessionActionError::ActionNotLegal);
-            }
-        }
-        let result = apply_legal_action(
-            &mut self.state,
-            &mut self.undo_stack,
-            player_idx,
-            action,
-            epoch,
-        )
-        .map_err(|err| match err {
-            ApplyError::StaleActionSet { expected, got } => {
-                SessionActionError::StaleEpoch { expected, got }
-            }
-            ApplyError::InternalError(msg) => SessionActionError::Internal(msg),
-        })?;
-        self.pending_events = result.events;
-        Ok(())
-    }
-
-    fn undo(&mut self) -> bool {
-        let next_epoch = self.state.action_epoch + 1;
-        if let Some(mut restored) = self.undo_stack.undo() {
-            restored.action_epoch = next_epoch;
-            self.state = restored;
-            let player_idx = self.view_player_idx();
-            self.pending_events = vec![GameEvent::Undone {
-                player_id: self.state.players[player_idx].id.clone(),
-            }];
-            true
-        } else {
-            false
-        }
-    }
-
-    fn view_player_idx(&self) -> usize {
-        let player_id = match &self.view {
-            SessionView::Solo { player_id } => player_id.clone(),
-            SessionView::Hotseat => self.hotseat_active_player_id(),
-        };
-
-        self.state
-            .players
-            .iter()
-            .position(|player| player.id == player_id)
-            .unwrap_or(0)
-    }
-
-    fn hotseat_active_player_id(&self) -> PlayerId {
-        match self.state.round_phase {
-            RoundPhase::TacticsSelection => self
-                .state
-                .current_tactic_selector
-                .clone()
-                .unwrap_or_else(|| self.first_player_id()),
-            RoundPhase::PlayerTurns => {
-                // Any player with an immediate out-of-turn blocking pending choice (e.g., from
-                // returning an interactive skill out-of-turn) must resolve it before play continues.
-                // Start-of-turn tactic pendings (ManaSteal, Preparation, Rethink) wait until that
-                // player's own turn.
-                if let Some(pending_player) = self.state.players.iter().find(|p| {
-                    p.pending.active.as_ref().is_some_and(|active| {
-                        !matches!(
-                            active,
-                            mk_types::pending::ActivePending::TacticDecision(_)
-                                | mk_types::pending::ActivePending::SubsetSelection(
-                                    mk_types::pending::SubsetSelectionState {
-                                        kind: mk_types::pending::SubsetSelectionKind::Rethink,
-                                        ..
-                                    }
-                                )
-                        )
-                    })
-                }) {
-                    return pending_player.id.clone();
-                }
-                // Invited players must respond to a pending cooperative assault proposal.
-                if let Some(ref proposal) = self.state.pending_cooperative_assault {
-                    if let Some(&responder_idx) = proposal
-                        .invited_player_idxs
-                        .iter()
-                        .find(|idx| !proposal.accepted_player_idxs.contains(idx))
-                    {
-                        if let Some(player) = self.state.players.get(responder_idx) {
-                            return player.id.clone();
-                        }
-                    }
-                }
-                let idx = self.state.current_player_index as usize;
-                self.state
-                    .turn_order
-                    .get(idx)
-                    .cloned()
-                    .unwrap_or_else(|| self.first_player_id())
-            }
-        }
-    }
-
-    fn first_player_id(&self) -> PlayerId {
-        self.state
-            .players
-            .first()
-            .map(|player| player.id.clone())
-            .unwrap_or_else(|| PlayerId::from(DEFAULT_PLAYER_ID))
-    }
-}
-
-fn create_session_from_new_game(
-    hero: Option<Hero>,
-    seed: Option<u32>,
-    scenario: Option<String>,
-    launch_mode: Option<LaunchMode>,
-    scenario_id: Option<String>,
-    players: Option<Vec<NewGamePlayer>>,
-    enabled_expansions: Option<Vec<ExpansionId>>,
-) -> Result<GameSession, String> {
-    let seed = resolve_seed(seed);
-    let enabled_expansions = enabled_expansions.unwrap_or_default();
-    match launch_mode.unwrap_or(LaunchMode::Solo) {
-        LaunchMode::Solo => {
-            let hero = hero.ok_or_else(|| "Solo new_game requires hero.".to_string())?;
-            // A training preset (drills) takes precedence; otherwise a named
-            // engine scenario; otherwise the default full game.
-            match (scenario.as_deref(), scenario_id.as_deref()) {
-                (Some(s), _) if !s.is_empty() => {
-                    validate_hero_available(hero, &enabled_expansions)
-                        .map_err(|e| e.to_string())?;
-                    let training_scenario = parse_scenario_string(s)?;
-                    Ok(GameSession::new_solo(
-                        seed,
-                        hero,
-                        &training_scenario,
-                        &enabled_expansions,
-                    ))
-                }
-                (_, Some(id)) if !id.is_empty() => {
-                    GameSession::new_solo_scenario(seed, hero, id, &enabled_expansions)
-                }
-                _ => GameSession::new_solo_scenario(
-                    seed,
-                    hero,
-                    mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
-                    &enabled_expansions,
-                ),
-            }
-        }
-        LaunchMode::Hotseat => {
-            let scenario_id =
-                scenario_id.ok_or_else(|| "Hotseat new_game requires scenarioId.".to_string())?;
-            let players =
-                players.ok_or_else(|| "Hotseat new_game requires players.".to_string())?;
-            GameSession::new_hotseat(seed, &scenario_id, &players, &enabled_expansions)
-        }
-        LaunchMode::Online => {
-            Err("Online launch mode uses POST /games or create_room / join_game.".into())
-        }
-    }
 }
 
 // =============================================================================
@@ -505,12 +133,49 @@ struct WsQueryParams {
     session_token: Option<String>,
 }
 
+fn extract_ws_caller_key(
+    headers: &HeaderMap,
+    connect_info: Option<&ConnectInfo<SocketAddr>>,
+) -> String {
+    if let Some(ConnectInfo(addr)) = connect_info {
+        let ip = addr.ip();
+        let is_trusted_proxy = match ip {
+            IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+            IpAddr::V6(v6) => v6.is_loopback(),
+        };
+        if is_trusted_proxy {
+            if let Some(forwarded) = headers
+                .get("x-forwarded-for")
+                .and_then(|value| value.to_str().ok())
+                .and_then(|raw| raw.rsplit(',').next())
+                .map(str::trim)
+                .filter(|entry| !entry.is_empty())
+            {
+                return forwarded.to_string();
+            }
+        }
+        return ip.to_string();
+    }
+    "direct".to_string()
+}
+
 async fn ws_handler(
     ws: WebSocketUpgrade,
     Query(query): Query<WsQueryParams>,
+    headers: HeaderMap,
+    connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     State(state): State<AppState>,
 ) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_socket(socket, state.registry, query))
+    let caller_key = extract_ws_caller_key(&headers, connect_info.as_ref().map(|ext| &ext.0));
+    ws.on_upgrade(move |socket| {
+        handle_socket(
+            socket,
+            state.registry,
+            state.local_sessions,
+            query,
+            caller_key,
+        )
+    })
 }
 
 fn lobby_ws_error(err: LobbyError) -> ServerMessage {
@@ -531,11 +196,51 @@ async fn detach_room(
     }
 }
 
+async fn detach_local_session(
+    local_sessions: &SharedLocalSessions,
+    local_binding: &mut Option<AttachedLocalSession>,
+) {
+    if let Some(binding) = local_binding.take() {
+        local_sessions
+            .lock()
+            .await
+            .detach_connection(&binding, Instant::now());
+    }
+}
+
+async fn abandon_local_session(
+    local_sessions: &SharedLocalSessions,
+    local_binding: &mut Option<AttachedLocalSession>,
+) {
+    if let Some(binding) = local_binding.take() {
+        local_sessions.lock().await.abandon_session(&binding);
+    }
+}
+
+struct SocketSessionSlot {
+    caller_key: String,
+    local_binding: Option<AttachedLocalSession>,
+    local_superseded_rx: Option<oneshot::Receiver<()>>,
+    room_binding: Option<AttachedConnection>,
+    room_rx: Option<mpsc::Receiver<ServerMessage>>,
+}
+
+impl SocketSessionSlot {
+    fn new(caller_key: String) -> Self {
+        Self {
+            caller_key,
+            local_binding: None,
+            local_superseded_rx: None,
+            room_binding: None,
+            room_rx: None,
+        }
+    }
+}
+
 async fn attach_room_socket<F>(
     registry: &SharedRegistry,
-    session: &mut Option<GameSession>,
-    room_binding: &mut Option<AttachedConnection>,
-    room_rx: &mut Option<mpsc::Receiver<ServerMessage>>,
+    local_sessions: &SharedLocalSessions,
+    slot: &mut SocketSessionSlot,
     bootstrap_fn: F,
 ) -> Result<(), LobbyError>
 where
@@ -547,7 +252,7 @@ where
         let bootstrap = bootstrap_fn(&mut reg)?;
         let new_binding =
             reg.attach_connection(&bootstrap.game_id, &bootstrap.session_token, tx)?;
-        if let Some(old_binding) = room_binding.replace(new_binding) {
+        if let Some(old_binding) = slot.room_binding.replace(new_binding) {
             reg.detach_connection(
                 &old_binding.game_id,
                 &old_binding.player_id,
@@ -555,8 +260,9 @@ where
             );
         }
     }
-    *session = None;
-    *room_rx = Some(rx);
+    slot.local_superseded_rx = None;
+    abandon_local_session(local_sessions, &mut slot.local_binding).await;
+    slot.room_rx = Some(rx);
     Ok(())
 }
 
@@ -565,6 +271,13 @@ async fn recv_room_msg(
 ) -> Option<ServerMessage> {
     match rx.as_mut() {
         Some(receiver) => receiver.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn recv_local_superseded(rx: &mut Option<oneshot::Receiver<()>>) -> Option<()> {
+    match rx.as_mut() {
+        Some(receiver) => receiver.await.ok(),
         None => std::future::pending().await,
     }
 }
@@ -584,10 +297,14 @@ async fn send_error_and_close(
         .await;
 }
 
-async fn handle_socket(mut socket: WebSocket, registry: SharedRegistry, query: WsQueryParams) {
-    let mut session: Option<GameSession> = None;
-    let mut room_binding: Option<AttachedConnection> = None;
-    let mut room_rx: Option<mpsc::Receiver<ServerMessage>> = None;
+async fn handle_socket(
+    mut socket: WebSocket,
+    registry: SharedRegistry,
+    local_sessions: SharedLocalSessions,
+    query: WsQueryParams,
+    caller_key: String,
+) {
+    let mut slot = SocketSessionSlot::new(caller_key);
 
     match (query.game_id, query.session_token) {
         (Some(game_id), Some(session_token)) => {
@@ -598,8 +315,8 @@ async fn handle_socket(mut socket: WebSocket, registry: SharedRegistry, query: W
             };
             match attach_result {
                 Ok(binding) => {
-                    room_binding = Some(binding);
-                    room_rx = Some(rx);
+                    slot.room_binding = Some(binding);
+                    slot.room_rx = Some(rx);
                 }
                 Err(err) => {
                     send_error_and_close(
@@ -629,9 +346,9 @@ async fn handle_socket(mut socket: WebSocket, registry: SharedRegistry, query: W
         (None, None) => {}
     }
 
-    loop {
+    'ws_loop: loop {
         tokio::select! {
-            maybe_outbound = recv_room_msg(&mut room_rx) => {
+            maybe_outbound = recv_room_msg(&mut slot.room_rx) => {
                 match maybe_outbound {
                     Some(out_msg) => {
                         if send_json(&mut socket, &out_msg).await.is_err() {
@@ -640,8 +357,8 @@ async fn handle_socket(mut socket: WebSocket, registry: SharedRegistry, query: W
                     }
                     None => {
                         // Channel closed (superseded by a reconnecting socket or dropped).
-                        room_rx = None;
-                        room_binding = None;
+                        slot.room_rx = None;
+                        slot.room_binding = None;
                         send_error_and_close(
                             &mut socket,
                             &ServerMessage::error_with_code(
@@ -654,6 +371,20 @@ async fn handle_socket(mut socket: WebSocket, registry: SharedRegistry, query: W
                         .await;
                         break;
                     }
+                }
+            }
+            maybe_superseded = recv_local_superseded(&mut slot.local_superseded_rx) => {
+                slot.local_superseded_rx = None;
+                if maybe_superseded.is_some() {
+                    slot.local_binding = None;
+                    send_error_and_close(
+                        &mut socket,
+                        &LocalSessionError::SessionSuperseded.to_server_error(),
+                        WS_CLOSE_SESSION_SUPERSEDED,
+                        ERR_SESSION_SUPERSEDED,
+                    )
+                    .await;
+                    break;
                 }
             }
             maybe_inbound = socket.recv() => {
@@ -671,16 +402,17 @@ async fn handle_socket(mut socket: WebSocket, registry: SharedRegistry, query: W
                 let outcome = handle_ws_text_frame(
                     &text,
                     &registry,
-                    &mut session,
-                    &mut room_binding,
-                    &mut room_rx,
+                    &local_sessions,
+                    &mut slot,
                 )
                 .await;
 
-                if let Some(resp) = outcome.direct_response {
+                for resp in outcome.direct_responses {
                     if outcome.close_after_error {
-                        room_rx = None;
-                        room_binding = None;
+                        slot.room_rx = None;
+                        slot.room_binding = None;
+                        slot.local_superseded_rx = None;
+                        slot.local_binding = None;
                         send_error_and_close(
                             &mut socket,
                             &resp,
@@ -688,46 +420,46 @@ async fn handle_socket(mut socket: WebSocket, registry: SharedRegistry, query: W
                             ERR_SESSION_SUPERSEDED,
                         )
                         .await;
-                        break;
+                        break 'ws_loop;
                     }
                     if send_json(&mut socket, &resp).await.is_err() {
-                        break;
+                        break 'ws_loop;
                     }
                 }
             }
         }
     }
 
-    detach_room(&registry, &mut room_binding, &mut room_rx).await;
+    detach_room(&registry, &mut slot.room_binding, &mut slot.room_rx).await;
+    detach_local_session(&local_sessions, &mut slot.local_binding).await;
 }
 
 struct WsFrameOutcome {
-    direct_response: Option<ServerMessage>,
+    direct_responses: Vec<ServerMessage>,
     close_after_error: bool,
 }
 
 async fn handle_ws_text_frame(
     text: &str,
     registry: &SharedRegistry,
-    session: &mut Option<GameSession>,
-    room_binding: &mut Option<AttachedConnection>,
-    room_rx: &mut Option<mpsc::Receiver<ServerMessage>>,
+    local_sessions: &SharedLocalSessions,
+    slot: &mut SocketSessionSlot,
 ) -> WsFrameOutcome {
     let client_msg: ClientMessage = match serde_json::from_str(text) {
         Ok(m) => m,
         Err(e) => {
             return WsFrameOutcome {
-                direct_response: Some(ServerMessage::error_with_code(
+                direct_responses: vec![ServerMessage::error_with_code(
                     format!("Invalid JSON: {e}"),
                     ERR_INVALID_PAYLOAD,
-                )),
+                )],
                 close_after_error: false,
             };
         }
     };
 
     let mut close_after_error = false;
-    let direct_response: Option<ServerMessage> = match client_msg {
+    let direct_responses: Vec<ServerMessage> = match client_msg {
         ClientMessage::NewGame {
             hero,
             seed,
@@ -736,26 +468,129 @@ async fn handle_ws_text_frame(
             scenario_id,
             players,
             enabled_expansions,
+            abandon_session_id,
+            abandon_session_token,
         } => {
-            match create_session_from_new_game(
-                hero,
-                seed,
-                scenario,
-                launch_mode,
-                scenario_id,
-                players,
-                enabled_expansions,
-            ) {
-                Ok(mut s) => {
-                    detach_room(registry, room_binding, room_rx).await;
-                    let update = s.make_update();
-                    *session = Some(s);
-                    Some(update)
+            if let Some(rx) = slot.local_superseded_rx.as_mut() {
+                if matches!(rx.try_recv(), Ok(())) {
+                    slot.local_superseded_rx = None;
+                    slot.local_binding = None;
+                    return WsFrameOutcome {
+                        direct_responses: vec![LocalSessionError::SessionSuperseded.to_server_error()],
+                        close_after_error: true,
+                    };
                 }
-                Err(e) => Some(ServerMessage::error_with_code(
-                    format!("Invalid new_game: {e}"),
-                    ERR_INVALID_PAYLOAD,
-                )),
+            }
+
+            let abandon = match (
+                slot.local_binding.is_none(),
+                abandon_session_id.as_deref(),
+                abandon_session_token.as_deref(),
+            ) {
+                (true, Some(session_id), Some(session_token)) => Some(AbandonTarget {
+                    session_id,
+                    session_token,
+                }),
+                _ => None,
+            };
+
+            let admission_res = local_sessions.lock().await.can_admit(
+                &slot.caller_key,
+                slot.local_binding.as_ref(),
+                abandon,
+                Instant::now(),
+            );
+            match admission_res {
+                Err(err) => {
+                    if matches!(err, LocalSessionError::SessionSuperseded) {
+                        slot.local_superseded_rx = None;
+                        slot.local_binding = None;
+                        close_after_error = true;
+                    }
+                    vec![err.to_server_error()]
+                }
+                Ok(()) => {
+                    match create_session_from_new_game(
+                        hero,
+                        seed,
+                        scenario,
+                        launch_mode,
+                        scenario_id,
+                        players,
+                        enabled_expansions,
+                    ) {
+                        Ok(s) => {
+                            let create_res = local_sessions.lock().await.create_session_for_owner(
+                                s,
+                                &slot.caller_key,
+                                slot.local_binding.as_ref(),
+                                abandon,
+                                Instant::now(),
+                            );
+                            match create_res {
+                                Ok((binding, session_token, superseded_rx, update)) => {
+                                    let session_id = binding.session_id.clone();
+                                    slot.local_binding = Some(binding);
+                                    slot.local_superseded_rx = Some(superseded_rx);
+                                    detach_room(registry, &mut slot.room_binding, &mut slot.room_rx)
+                                        .await;
+                                    vec![
+                                        ServerMessage::LocalSessionCreated {
+                                            session_id,
+                                            session_token,
+                                        },
+                                        update,
+                                    ]
+                                }
+                                Err(err) => {
+                                    if matches!(err, LocalSessionError::SessionSuperseded) {
+                                        slot.local_superseded_rx = None;
+                                        slot.local_binding = None;
+                                        close_after_error = true;
+                                    }
+                                    vec![err.to_server_error()]
+                                }
+                            }
+                        }
+                        Err(e) => vec![ServerMessage::error_with_code(
+                            format!("Invalid new_game: {e}"),
+                            ERR_INVALID_PAYLOAD,
+                        )],
+                    }
+                }
+            }
+        }
+
+        ClientMessage::ResumeLocalGame {
+            session_id,
+            session_token,
+            last_epoch,
+        } => {
+            let resume_res = {
+                let mut reg = local_sessions.lock().await;
+                let res = reg.resume_session(
+                    &session_id,
+                    &session_token,
+                    last_epoch,
+                    Instant::now(),
+                );
+                if let Ok((ref new_binding, _, _)) = res {
+                    if let Some(old_binding) = slot.local_binding.take() {
+                        if old_binding.session_id != new_binding.session_id {
+                            reg.detach_connection(&old_binding, Instant::now());
+                        }
+                    }
+                }
+                res
+            };
+            match resume_res {
+                Ok((new_binding, new_superseded_rx, snapshot)) => {
+                    detach_room(registry, &mut slot.room_binding, &mut slot.room_rx).await;
+                    slot.local_binding = Some(new_binding);
+                    slot.local_superseded_rx = Some(new_superseded_rx);
+                    vec![snapshot]
+                }
+                Err(err) => vec![err.to_server_error()],
             }
         }
 
@@ -765,30 +600,30 @@ async fn handle_ws_text_frame(
             seed,
             hero_id,
         } => {
-            let res = attach_room_socket(registry, session, room_binding, room_rx, |reg| {
+            let res = attach_room_socket(registry, local_sessions, slot, |reg| {
                 reg.create_room(player_count, scenario_id, seed, hero_id)
             })
             .await;
-            res.err().map(lobby_ws_error)
+            res.err().map(lobby_ws_error).into_iter().collect()
         }
 
         ClientMessage::JoinGame {
             game_id,
             session_token,
         } => {
-            let res = attach_room_socket(registry, session, room_binding, room_rx, |reg| {
+            let res = attach_room_socket(registry, local_sessions, slot, |reg| {
                 reg.join_or_rejoin_room(&game_id, session_token.as_deref())
                     .map(|(bootstrap, _)| bootstrap)
             })
             .await;
-            res.err().map(lobby_ws_error)
+            res.err().map(lobby_ws_error).into_iter().collect()
         }
 
-        ClientMessage::SelectHero { hero_id } => match room_binding.as_ref() {
-            None => Some(ServerMessage::error_with_code(
+        ClientMessage::SelectHero { hero_id } => match slot.room_binding.as_ref() {
+            None => vec![ServerMessage::error_with_code(
                 "Not in an online room. Create or join a room first.",
                 ERR_NOT_IN_ROOM,
-            )),
+            )],
             Some(binding) => {
                 let res = {
                     let mut reg = registry.lock().await;
@@ -802,12 +637,12 @@ async fn handle_ws_text_frame(
                 if matches!(res, Err(LobbyError::SessionSuperseded)) {
                     close_after_error = true;
                 }
-                res.err().map(lobby_ws_error)
+                res.err().map(lobby_ws_error).into_iter().collect()
             }
         },
 
         ClientMessage::Action { action, epoch } => {
-            if let Some(binding) = room_binding.as_ref() {
+            if let Some(binding) = slot.room_binding.as_ref() {
                 let res = {
                     let mut reg = registry.lock().await;
                     reg.apply_action(
@@ -821,39 +656,36 @@ async fn handle_ws_text_frame(
                 if matches!(res, Err(LobbyError::SessionSuperseded)) {
                     close_after_error = true;
                 }
-                res.err().map(lobby_ws_error)
+                res.err().map(lobby_ws_error).into_iter().collect()
             } else {
-                let msg = match session.as_mut() {
+                let msg = match slot.local_binding.as_ref() {
                     None => ServerMessage::error("No active game. Send new_game first."),
-                    Some(s) => match s.apply_action(&action, epoch) {
-                        Ok(()) => s.make_update(),
-                        Err(SessionActionError::StaleEpoch { expected, got }) => {
-                            ServerMessage::error_with_code(
-                                format!(
-                                    "Stale epoch: state is at {expected}, you sent {got}. Re-fetch actions."
-                                ),
-                                ERR_STALE_EPOCH,
-                            )
+                    Some(binding) => {
+                        let res = local_sessions.lock().await.apply_action(
+                            binding,
+                            &action,
+                            epoch,
+                            Instant::now(),
+                        );
+                        match res {
+                            Ok(update) => update,
+                            Err(err) => {
+                                if matches!(err, LocalSessionError::SessionSuperseded) {
+                                    close_after_error = true;
+                                }
+                                err.to_server_error()
+                            }
                         }
-                        Err(SessionActionError::ActionNotLegal) => {
-                            ServerMessage::error_with_code(
-                                "Action is not legal in the current state.",
-                                ERR_ACTION_NOT_LEGAL,
-                            )
-                        }
-                        Err(SessionActionError::Internal(msg)) => {
-                            ServerMessage::error(format!("Internal error: {msg}"))
-                        }
-                    },
+                    }
                 };
-                Some(msg)
+                vec![msg]
             }
         }
 
-        ClientMessage::Ping => Some(ServerMessage::Pong),
+        ClientMessage::Ping => vec![ServerMessage::Pong],
 
         ClientMessage::Undo => {
-            if let Some(binding) = room_binding.as_ref() {
+            if let Some(binding) = slot.room_binding.as_ref() {
                 let res = {
                     let mut reg = registry.lock().await;
                     reg.undo(&binding.game_id, &binding.player_id, binding.conn_id)
@@ -861,25 +693,30 @@ async fn handle_ws_text_frame(
                 if matches!(res, Err(LobbyError::SessionSuperseded)) {
                     close_after_error = true;
                 }
-                res.err().map(lobby_ws_error)
+                res.err().map(lobby_ws_error).into_iter().collect()
             } else {
-                let msg = match session.as_mut() {
+                let msg = match slot.local_binding.as_ref() {
                     None => ServerMessage::error("No active game. Send new_game first."),
-                    Some(s) => {
-                        if s.undo() {
-                            s.make_update()
-                        } else {
-                            ServerMessage::error("Nothing to undo.")
+                    Some(binding) => {
+                        let res = local_sessions.lock().await.undo(binding, Instant::now());
+                        match res {
+                            Ok(update) => update,
+                            Err(err) => {
+                                if matches!(err, LocalSessionError::SessionSuperseded) {
+                                    close_after_error = true;
+                                }
+                                err.to_server_error()
+                            }
                         }
                     }
                 };
-                Some(msg)
+                vec![msg]
             }
         }
     };
 
     WsFrameOutcome {
-        direct_response,
+        direct_responses,
         close_after_error,
     }
 }
@@ -921,9 +758,14 @@ ws.onopen = () => ws.send(JSON.stringify({ type: "new_game", hero: "arythea", se
     )
 }
 
-fn build_router(registry: SharedRegistry, prometheus_handle: Option<PrometheusHandle>) -> Router {
+fn build_router(
+    registry: SharedRegistry,
+    local_sessions: SharedLocalSessions,
+    prometheus_handle: Option<PrometheusHandle>,
+) -> Router {
     let app_state = AppState {
         registry,
+        local_sessions,
         prometheus_handle,
     };
 
@@ -959,7 +801,15 @@ async fn main() {
     });
 
     let registry = Arc::new(Mutex::new(RoomRegistry::new()));
-    let app = build_router(registry, Some(prometheus_handle));
+    let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+    let prune_sessions = local_sessions.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            prune_sessions.lock().await.prune_expired(Instant::now());
+        }
+    });
+    let app = build_router(registry, local_sessions, Some(prometheus_handle));
 
     let addr = format!("0.0.0.0:{port}");
 
@@ -971,18 +821,30 @@ async fn main() {
             std::process::exit(1);
         });
     println!("mk-server listening on {addr}");
-    axum::serve(listener, app).await.unwrap();
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
+    .unwrap();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lobby::{make_player_state_update, resolve_seed};
+    use crate::local_sessions::{GameSession, SessionActionError};
     use crate::protocol::{
-        LobbySlot, LobbyState, LobbyStatus, ERR_GAME_ALREADY_STARTED, ERR_GAME_FULL,
-        ERR_INVALID_PLAYER_COUNT, ERR_INVALID_SCENARIO, ERR_INVALID_SESSION,
+        LaunchMode, LobbySlot, LobbyState, LobbyStatus, NewGamePlayer, DEFAULT_PLAYER_ID,
+        ERR_GAME_ALREADY_STARTED, ERR_GAME_FULL, ERR_INVALID_PLAYER_COUNT, ERR_INVALID_SCENARIO,
+        ERR_INVALID_SESSION, ERR_LOCAL_SESSION_NOT_FOUND, ERR_STALE_EPOCH,
         SCENARIO_FULL_CONQUEST_2P, SCENARIO_FULL_CONQUEST_3P,
     };
-    use mk_types::ids::TacticId;
+    use mk_types::enums::{Hero, RoundPhase};
+    use mk_types::ids::{PlayerId, TacticId};
+    use mk_types::legal_action::LegalAction;
+    use mk_types::scoring::ExpansionId;
+    use std::time::Duration;
 
     const TEST_PLAYER_1: &str = "player_1";
 
@@ -1570,7 +1432,8 @@ mod tests {
         use tower::ServiceExt;
 
         let registry = Arc::new(Mutex::new(RoomRegistry::new()));
-        let app = build_router(registry.clone(), None);
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let app = build_router(registry.clone(), local_sessions.clone(), None);
 
         // Invalid playerCount -> 400 Bad Request
         let bad_resp = app
@@ -2569,7 +2432,8 @@ mod tests {
     #[tokio::test]
     async fn issue_1242_live_websocket_round_trips_all_mandatory_choices_and_forfeit() {
         let registry = Arc::new(Mutex::new(RoomRegistry::new()));
-        let app = build_router(registry.clone(), None);
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let app = build_router(registry.clone(), local_sessions.clone(), None);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind ephemeral port");
@@ -2631,27 +2495,27 @@ mod tests {
         // 2. Solo ForfeitTurn through the exact handle_ws_text_frame dispatcher
         // ---------------------------------------------------------------------
         {
-            let mut solo_session = Some(
-                GameSession::new_solo_scenario(
-                    42,
-                    Hero::Arythea,
-                    mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
-                    &[],
-                )
-                .unwrap(),
-            );
-            {
-                let s = solo_session.as_mut().unwrap();
-                s.state.round_phase = RoundPhase::PlayerTurns;
-                s.state.players[0].selected_tactic =
-                    Some(mk_types::ids::TacticId::from("early_bird"));
-                s.state.players[0].hand.clear();
-                s.state.players[0].deck.clear();
-            }
-            let solo_init = serde_json::to_value(solo_session.as_mut().unwrap().make_update()).unwrap();
+            let mut solo_session = GameSession::new_solo_scenario(
+                42,
+                Hero::Arythea,
+                mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+                &[],
+            )
+            .unwrap();
+            solo_session.state.round_phase = RoundPhase::PlayerTurns;
+            solo_session.state.players[0].selected_tactic =
+                Some(mk_types::ids::TacticId::from("early_bird"));
+            solo_session.state.players[0].hand.clear();
+            solo_session.state.players[0].deck.clear();
+            let (solo_binding, _solo_superseded_rx, _, solo_update) = local_sessions
+                .lock()
+                .await
+                .create_session(solo_session, Instant::now())
+                .unwrap();
+            let mut slot = SocketSessionSlot::new("test".to_string());
+            slot.local_binding = Some(solo_binding);
+            let solo_init = serde_json::to_value(solo_update).unwrap();
             let solo_epoch = solo_init["epoch"].as_u64().unwrap();
-            let mut room_binding = None;
-            let mut room_rx = None;
             let forfeit_frame = serde_json::json!({
                 "type": "action",
                 "action": "ForfeitTurn",
@@ -2661,12 +2525,11 @@ mod tests {
             let outcome = handle_ws_text_frame(
                 &forfeit_frame,
                 &registry,
-                &mut solo_session,
-                &mut room_binding,
-                &mut room_rx,
+                &local_sessions,
+                &mut slot,
             )
             .await;
-            let next_solo = serde_json::to_value(outcome.direct_response.unwrap()).unwrap();
+            let next_solo = serde_json::to_value(outcome.direct_responses.into_iter().next().unwrap()).unwrap();
             assert_eq!(next_solo["type"], "state_update");
             assert_eq!(next_solo["epoch"].as_u64().unwrap(), solo_epoch + 1);
             assert_eq!(next_solo["state"]["round"], 2);
@@ -3113,5 +2976,884 @@ mod tests {
         assert_eq!(p1_round2["state"]["roundPhase"], "tactics_selection");
 
         server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn issue_1243_solo_disconnect_and_resume_preserves_state_and_epoch() {
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let mut slot1 = SocketSessionSlot::new("caller_1".to_string());
+
+        let new_game_outcome = handle_ws_text_frame(
+            r#"{"type":"new_game","hero":"arythea","seed":42}"#,
+            &registry,
+            &local_sessions,
+            &mut slot1,
+        )
+        .await;
+        assert!(!new_game_outcome.close_after_error);
+        assert_eq!(new_game_outcome.direct_responses.len(), 2);
+
+        let (session_id, session_token) = match &new_game_outcome.direct_responses[0] {
+            ServerMessage::LocalSessionCreated {
+                session_id,
+                session_token,
+            } => (session_id.clone(), session_token.clone()),
+            other => panic!("expected LocalSessionCreated, got {other:?}"),
+        };
+        let epoch0 = match &new_game_outcome.direct_responses[1] {
+            ServerMessage::StateUpdate { epoch, events, .. } => {
+                assert!(!events.is_empty());
+                *epoch
+            }
+            other => panic!("expected StateUpdate, got {other:?}"),
+        };
+
+        let action_outcome = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "action",
+                "action": { "SelectTactic": { "tactic_id": "early_bird" } },
+                "epoch": epoch0,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot1,
+        )
+        .await;
+        let epoch1 = match &action_outcome.direct_responses[0] {
+            ServerMessage::StateUpdate { state, epoch, .. } => {
+                assert_eq!(state.round_phase, RoundPhase::PlayerTurns);
+                assert_eq!(*epoch, epoch0 + 1);
+                *epoch
+            }
+            other => panic!("expected StateUpdate, got {other:?}"),
+        };
+
+        // Simulate socket disconnect — session stays preserved for resume.
+        detach_local_session(&local_sessions, &mut slot1.local_binding).await;
+        assert!(slot1.local_binding.is_none());
+
+        // Fresh socket resumes with stored credentials and last observed epoch.
+        let mut slot2 = SocketSessionSlot::new("caller_1".to_string());
+        let resume_outcome = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "resume_local_game",
+                "sessionId": session_id,
+                "sessionToken": session_token,
+                "lastEpoch": epoch1,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot2,
+        )
+        .await;
+        assert!(!resume_outcome.close_after_error);
+        assert_eq!(resume_outcome.direct_responses.len(), 1);
+        let resumed_action = match &resume_outcome.direct_responses[0] {
+            ServerMessage::StateUpdate {
+                state,
+                events,
+                legal_actions,
+                epoch,
+            } => {
+                assert!(events.is_empty(), "resume snapshot must not duplicate events");
+                assert_eq!(*epoch, epoch1);
+                assert_eq!(state.round_phase, RoundPhase::PlayerTurns);
+                assert_eq!(
+                    state.players[0].selected_tactic.as_ref().map(|t| t.as_str()),
+                    Some("early_bird")
+                );
+                legal_actions
+                    .iter()
+                    .find(|a| matches!(a, LegalAction::PlayCardBasic { .. } | LegalAction::PlayCardSideways { .. }))
+                    .cloned()
+                    .expect("resumed turn should offer a playable card action")
+            }
+            other => panic!("expected StateUpdate on resume, got {other:?}"),
+        };
+
+        // Subsequent action on resumed socket succeeds and advances epoch.
+        let post_resume_outcome = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "action",
+                "action": resumed_action,
+                "epoch": epoch1,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot2,
+        )
+        .await;
+        match &post_resume_outcome.direct_responses[0] {
+            ServerMessage::StateUpdate { epoch, .. } => assert_eq!(*epoch, epoch1 + 1),
+            other => panic!("expected StateUpdate after post-resume action, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn issue_1243_hotseat_disconnect_and_resume_preserves_active_viewer_and_state() {
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let mut slot1 = SocketSessionSlot::new("caller_1".to_string());
+
+        let new_game_outcome = handle_ws_text_frame(
+            r#"{
+                "type": "new_game",
+                "launchMode": "hotseat",
+                "scenarioId": "full_conquest_2p",
+                "seed": 42,
+                "players": [
+                    { "playerId": "player_0", "hero": "arythea" },
+                    { "playerId": "player_1", "hero": "tovak" }
+                ]
+            }"#,
+            &registry,
+            &local_sessions,
+            &mut slot1,
+        )
+        .await;
+        let (session_id, session_token) = match &new_game_outcome.direct_responses[0] {
+            ServerMessage::LocalSessionCreated {
+                session_id,
+                session_token,
+            } => (session_id.clone(), session_token.clone()),
+            other => panic!("expected LocalSessionCreated, got {other:?}"),
+        };
+        let epoch0 = match &new_game_outcome.direct_responses[1] {
+            ServerMessage::StateUpdate { state, epoch, .. } => {
+                assert_eq!(
+                    state.viewer_player_id.as_ref().map(|id| id.as_str()),
+                    Some("player_1")
+                );
+                *epoch
+            }
+            other => panic!("expected StateUpdate, got {other:?}"),
+        };
+
+        // player_1 selects a tactic -> hotseat viewer switches to player_0.
+        let action_outcome = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "action",
+                "action": { "SelectTactic": { "tactic_id": "early_bird" } },
+                "epoch": epoch0,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot1,
+        )
+        .await;
+        let epoch1 = match &action_outcome.direct_responses[0] {
+            ServerMessage::StateUpdate { state, epoch, .. } => {
+                assert_eq!(
+                    state.viewer_player_id.as_ref().map(|id| id.as_str()),
+                    Some("player_0")
+                );
+                *epoch
+            }
+            other => panic!("expected StateUpdate, got {other:?}"),
+        };
+
+        detach_local_session(&local_sessions, &mut slot1.local_binding).await;
+
+        let mut slot2 = SocketSessionSlot::new("caller_1".to_string());
+        let resume_outcome = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "resume_local_game",
+                "sessionId": session_id,
+                "sessionToken": session_token,
+                "lastEpoch": epoch1,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot2,
+        )
+        .await;
+        match &resume_outcome.direct_responses[0] {
+            ServerMessage::StateUpdate {
+                state,
+                events,
+                epoch,
+                ..
+            } => {
+                assert!(events.is_empty());
+                assert_eq!(*epoch, epoch1);
+                assert_eq!(
+                    state.viewer_player_id.as_ref().map(|id| id.as_str()),
+                    Some("player_0")
+                );
+                // Opponent's private hand must remain redacted for the active hotseat viewer.
+                assert!(state.players[1].hand.is_empty());
+                assert!(!state.players[0].hand.is_empty());
+            }
+            other => panic!("expected StateUpdate, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn issue_1243_resume_rejects_unknown_token_and_expired_session() {
+        let mut reg = LocalSessionRegistry::with_config(8, 8, Duration::from_secs(60));
+        let t0 = Instant::now();
+        let session = GameSession::new_solo_scenario(
+            42,
+            Hero::Arythea,
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+            &[],
+        )
+        .unwrap();
+
+        let (binding, token, _superseded_rx, _) = reg.create_session(session, t0).unwrap();
+
+        let bad_token = reg
+            .resume_session(&binding.session_id, "wrong_token", None, t0)
+            .unwrap_err();
+        assert_eq!(bad_token, LocalSessionError::InvalidSession);
+        assert_eq!(bad_token.code(), ERR_INVALID_SESSION);
+
+        let unknown_id = reg.resume_session("missing_id", &token, None, t0).unwrap_err();
+        assert_eq!(unknown_id, LocalSessionError::NotFound);
+        assert_eq!(unknown_id.code(), ERR_LOCAL_SESSION_NOT_FOUND);
+
+        // Detach and advance past TTL -> expired session returns NotFound.
+        reg.detach_connection(&binding, t0);
+        let expired = reg
+            .resume_session(&binding.session_id, &token, None, t0 + Duration::from_secs(61))
+            .unwrap_err();
+        assert_eq!(expired, LocalSessionError::NotFound);
+        assert_eq!(expired.code(), ERR_LOCAL_SESSION_NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn issue_1243_superseded_local_socket_closes_and_explicit_new_game_abandons_old() {
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let mut slot1 = SocketSessionSlot::new("caller_1".to_string());
+
+        let created = handle_ws_text_frame(
+            r#"{"type":"new_game","hero":"arythea","seed":42}"#,
+            &registry,
+            &local_sessions,
+            &mut slot1,
+        )
+        .await;
+        let (session_id, session_token) = match &created.direct_responses[0] {
+            ServerMessage::LocalSessionCreated {
+                session_id,
+                session_token,
+            } => (session_id.clone(), session_token.clone()),
+            other => panic!("expected LocalSessionCreated, got {other:?}"),
+        };
+        let epoch0 = match &created.direct_responses[1] {
+            ServerMessage::StateUpdate { epoch, .. } => *epoch,
+            other => panic!("expected StateUpdate, got {other:?}"),
+        };
+
+        // Another socket resumes the same session -> notifies socket 1 immediately and supersedes it.
+        let mut slot2 = SocketSessionSlot::new("caller_1".to_string());
+        let resumed = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "resume_local_game",
+                "sessionId": session_id,
+                "sessionToken": session_token,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot2,
+        )
+        .await;
+        assert!(matches!(
+            resumed.direct_responses.first(),
+            Some(ServerMessage::StateUpdate { .. })
+        ));
+        assert_eq!(
+            slot1
+                .local_superseded_rx
+                .as_mut()
+                .expect("socket 1 should have supersession receiver")
+                .try_recv(),
+            Ok(())
+        );
+
+        // Socket 1 trying to act is also rejected with ERR_SESSION_SUPERSEDED and closed.
+        let stale_socket_action = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "action",
+                "action": { "SelectTactic": { "tactic_id": "early_bird" } },
+                "epoch": epoch0,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot1,
+        )
+        .await;
+        assert!(stale_socket_action.close_after_error);
+        match &stale_socket_action.direct_responses[0] {
+            ServerMessage::Error { error_code, .. } => {
+                assert_eq!(error_code.as_deref(), Some(ERR_SESSION_SUPERSEDED));
+            }
+            other => panic!("expected Error, got {other:?}"),
+        }
+
+        // Socket 2 explicitly starts a new game -> old session is abandoned and cannot resume.
+        let restarted = handle_ws_text_frame(
+            r#"{"type":"new_game","hero":"tovak","seed":99}"#,
+            &registry,
+            &local_sessions,
+            &mut slot2,
+        )
+        .await;
+        assert!(matches!(
+            restarted.direct_responses.first(),
+            Some(ServerMessage::LocalSessionCreated { .. })
+        ));
+
+        let mut slot3 = SocketSessionSlot::new("caller_1".to_string());
+        let resume_abandoned = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "resume_local_game",
+                "sessionId": session_id,
+                "sessionToken": session_token,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot3,
+        )
+        .await;
+        match &resume_abandoned.direct_responses[0] {
+            ServerMessage::Error { error_code, .. } => {
+                assert_eq!(error_code.as_deref(), Some(ERR_LOCAL_SESSION_NOT_FOUND));
+            }
+            other => panic!("expected ERR_LOCAL_SESSION_NOT_FOUND, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn issue_1243_per_caller_limit_and_failed_new_game_preserve_attached_bindings() {
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::with_config(
+            10,
+            2,
+            Duration::from_secs(60),
+        )));
+
+        // Caller A creates 2 sessions (reaching per-caller limit 2).
+        let mut a1 = SocketSessionSlot::new("caller_a".to_string());
+        let res_a1 = handle_ws_text_frame(
+            r#"{"type":"new_game","hero":"arythea","seed":1}"#,
+            &registry,
+            &local_sessions,
+            &mut a1,
+        )
+        .await;
+        assert!(matches!(
+            res_a1.direct_responses.first(),
+            Some(ServerMessage::LocalSessionCreated { .. })
+        ));
+
+        let mut a2 = SocketSessionSlot::new("caller_a".to_string());
+        let res_a2 = handle_ws_text_frame(
+            r#"{"type":"new_game","hero":"tovak","seed":2}"#,
+            &registry,
+            &local_sessions,
+            &mut a2,
+        )
+        .await;
+        assert!(matches!(
+            res_a2.direct_responses.first(),
+            Some(ServerMessage::LocalSessionCreated { .. })
+        ));
+
+        // Caller A opening a 3rd distinct socket is rejected with server_at_capacity.
+        let mut a3 = SocketSessionSlot::new("caller_a".to_string());
+        let res_a3 = handle_ws_text_frame(
+            r#"{"type":"new_game","hero":"goldyx","seed":3}"#,
+            &registry,
+            &local_sessions,
+            &mut a3,
+        )
+        .await;
+        match &res_a3.direct_responses[0] {
+            ServerMessage::Error { error_code, .. } => {
+                assert_eq!(
+                    error_code.as_deref(),
+                    Some(crate::protocol::ERR_SERVER_AT_CAPACITY)
+                );
+            }
+            other => panic!("expected server_at_capacity, got {other:?}"),
+        }
+
+        // Caller A replacing its OWN session on socket a2 succeeds (reuses its slot).
+        let old_a2_id = a2.local_binding.as_ref().unwrap().session_id.clone();
+        let res_a2_replace = handle_ws_text_frame(
+            r#"{"type":"new_game","hero":"norowas","seed":4}"#,
+            &registry,
+            &local_sessions,
+            &mut a2,
+        )
+        .await;
+        assert!(matches!(
+            res_a2_replace.direct_responses.first(),
+            Some(ServerMessage::LocalSessionCreated { .. })
+        ));
+        assert_ne!(
+            a2.local_binding.as_ref().unwrap().session_id,
+            old_a2_id
+        );
+
+        // Caller B is unaffected by Caller A hitting its per-caller cap.
+        let mut b1 = SocketSessionSlot::new("caller_b".to_string());
+        let res_b1 = handle_ws_text_frame(
+            r#"{"type":"new_game","hero":"arythea","seed":5}"#,
+            &registry,
+            &local_sessions,
+            &mut b1,
+        )
+        .await;
+        assert!(matches!(
+            res_b1.direct_responses.first(),
+            Some(ServerMessage::LocalSessionCreated { .. })
+        ));
+
+        // Caller A currently attached to an online room: failed new_game keeps room attached!
+        let mut a_room = SocketSessionSlot::new("caller_a".to_string());
+        let created_room = handle_ws_text_frame(
+            r#"{"type":"create_room","playerCount":2,"heroId":"arythea"}"#,
+            &registry,
+            &local_sessions,
+            &mut a_room,
+        )
+        .await;
+        assert!(created_room.direct_responses.is_empty());
+        let bound_room_id = a_room.room_binding.as_ref().unwrap().game_id.clone();
+
+        let failed_new_game = handle_ws_text_frame(
+            r#"{"type":"new_game","hero":"arythea","seed":6}"#,
+            &registry,
+            &local_sessions,
+            &mut a_room,
+        )
+        .await;
+        match &failed_new_game.direct_responses[0] {
+            ServerMessage::Error { error_code, .. } => {
+                assert_eq!(
+                    error_code.as_deref(),
+                    Some(crate::protocol::ERR_SERVER_AT_CAPACITY)
+                );
+            }
+            other => panic!("expected server_at_capacity, got {other:?}"),
+        }
+        assert_eq!(
+            a_room.room_binding.as_ref().map(|b| b.game_id.as_str()),
+            Some(bound_room_id.as_str()),
+            "failed new_game must preserve the attached online room binding"
+        );
+        assert!(a_room.room_rx.is_some());
+    }
+
+    #[tokio::test]
+    async fn issue_1243_live_websocket_resume_notifies_and_closes_previous_socket() {
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let app = build_router(registry, local_sessions, None);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let (mut ws1, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
+            .await
+            .expect("connect ws1");
+        ws_send_json(
+            &mut ws1,
+            serde_json::json!({ "type": "new_game", "hero": "arythea", "seed": 42 }),
+        )
+        .await;
+        let created = ws_recv_json(&mut ws1).await;
+        assert_eq!(created["type"], "local_session_created");
+        let session_id = created["sessionId"].as_str().unwrap().to_string();
+        let session_token = created["sessionToken"].as_str().unwrap().to_string();
+        let initial = ws_recv_state_update(&mut ws1).await;
+
+        // Second socket resumes the same local session.
+        let (mut ws2, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
+            .await
+            .expect("connect ws2");
+        ws_send_json(
+            &mut ws2,
+            serde_json::json!({
+                "type": "resume_local_game",
+                "sessionId": session_id,
+                "sessionToken": session_token,
+                "lastEpoch": initial["epoch"],
+            }),
+        )
+        .await;
+        let resumed = ws_recv_state_update(&mut ws2).await;
+        assert_eq!(resumed["events"], serde_json::json!([]));
+
+        // First socket immediately receives session_superseded error + close frame without sending anything.
+        let err_msg = ws_recv_json(&mut ws1).await;
+        assert_eq!(err_msg["type"], "error");
+        assert_eq!(err_msg["errorCode"], ERR_SESSION_SUPERSEDED);
+
+        use futures_util::StreamExt;
+        let next_frame = tokio::time::timeout(Duration::from_secs(2), ws1.next())
+            .await
+            .expect("superseded socket should receive close frame promptly");
+        match next_frame {
+            Some(Ok(tokio_tungstenite::tungstenite::Message::Close(Some(frame)))) => {
+                assert_eq!(u16::from(frame.code), WS_CLOSE_SESSION_SUPERSEDED);
+            }
+            other => panic!("expected Close(4001), got {other:?}"),
+        }
+
+        server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn issue_1243_resume_replays_only_missed_events_after_last_observed_epoch() {
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let mut slot1 = SocketSessionSlot::new("caller_1".to_string());
+
+        let created = handle_ws_text_frame(
+            r#"{"type":"new_game","hero":"arythea","seed":42}"#,
+            &registry,
+            &local_sessions,
+            &mut slot1,
+        )
+        .await;
+        let (session_id, session_token) = match &created.direct_responses[0] {
+            ServerMessage::LocalSessionCreated {
+                session_id,
+                session_token,
+            } => (session_id.clone(), session_token.clone()),
+            other => panic!("expected LocalSessionCreated, got {other:?}"),
+        };
+        let epoch0 = match &created.direct_responses[1] {
+            ServerMessage::StateUpdate { epoch, .. } => *epoch,
+            other => panic!("expected StateUpdate, got {other:?}"),
+        };
+
+        // Server commits action -> epoch1, but simulate client dropping before receiving epoch1!
+        let action_outcome = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "action",
+                "action": { "SelectTactic": { "tactic_id": "early_bird" } },
+                "epoch": epoch0,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot1,
+        )
+        .await;
+        let (epoch1, committed_events) = match &action_outcome.direct_responses[0] {
+            ServerMessage::StateUpdate { epoch, events, .. } => (*epoch, events.clone()),
+            other => panic!("expected StateUpdate, got {other:?}"),
+        };
+        assert!(!committed_events.is_empty());
+
+        detach_local_session(&local_sessions, &mut slot1.local_binding).await;
+
+        // Reconnect reporting lastEpoch = epoch0 -> receives missed epoch1 events (without epoch0 duplicates).
+        let mut slot2 = SocketSessionSlot::new("caller_1".to_string());
+        let resume_missed = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "resume_local_game",
+                "sessionId": session_id,
+                "sessionToken": session_token,
+                "lastEpoch": epoch0,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot2,
+        )
+        .await;
+        match &resume_missed.direct_responses[0] {
+            ServerMessage::StateUpdate { epoch, events, .. } => {
+                assert_eq!(*epoch, epoch1);
+                assert_eq!(events, &committed_events);
+            }
+            other => panic!("expected StateUpdate, got {other:?}"),
+        }
+
+        // Resuming again with lastEpoch = epoch1 receives empty events.
+        detach_local_session(&local_sessions, &mut slot2.local_binding).await;
+        let mut slot3 = SocketSessionSlot::new("caller_1".to_string());
+        let resume_current = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "resume_local_game",
+                "sessionId": session_id,
+                "sessionToken": session_token,
+                "lastEpoch": epoch1,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot3,
+        )
+        .await;
+        match &resume_current.direct_responses[0] {
+            ServerMessage::StateUpdate { epoch, events, .. } => {
+                assert_eq!(*epoch, epoch1);
+                assert!(events.is_empty());
+            }
+            other => panic!("expected StateUpdate, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn issue_1243_rejected_start_does_not_evict_other_callers_ended_game_and_abandon_reuses_quota() {
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::with_config(
+            2,
+            1,
+            Duration::from_secs(60),
+        )));
+
+        // Caller B has a completed, disconnected game in slot 1.
+        let mut b_session = GameSession::new_solo_scenario(
+            42,
+            Hero::Arythea,
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+            &[],
+        )
+        .unwrap();
+        b_session.state.game_ended = true;
+        let (b_binding, b_token, _b_rx, _) = local_sessions
+            .lock()
+            .await
+            .create_session_for_owner(b_session, "caller_b", None, None, Instant::now())
+            .unwrap();
+        local_sessions
+            .lock()
+            .await
+            .detach_connection(&b_binding, Instant::now());
+
+        // Caller A takes slot 2 (reaches A's per-caller quota of 1, and global cap of 2).
+        let mut a1 = SocketSessionSlot::new("caller_a".to_string());
+        let a1_res = handle_ws_text_frame(
+            r#"{"type":"new_game","hero":"arythea","seed":1}"#,
+            &registry,
+            &local_sessions,
+            &mut a1,
+        )
+        .await;
+        let (a1_id, a1_token) = match &a1_res.direct_responses[0] {
+            ServerMessage::LocalSessionCreated {
+                session_id,
+                session_token,
+            } => (session_id.clone(), session_token.clone()),
+            other => panic!("expected LocalSessionCreated, got {other:?}"),
+        };
+
+        // Caller A opens a distinct socket and fails at A's per-caller quota -> MUST NOT evict B's ended game!
+        let mut a2 = SocketSessionSlot::new("caller_a".to_string());
+        let rejected = handle_ws_text_frame(
+            r#"{"type":"new_game","hero":"tovak","seed":2}"#,
+            &registry,
+            &local_sessions,
+            &mut a2,
+        )
+        .await;
+        match &rejected.direct_responses[0] {
+            ServerMessage::Error { error_code, .. } => {
+                assert_eq!(
+                    error_code.as_deref(),
+                    Some(crate::protocol::ERR_SERVER_AT_CAPACITY)
+                );
+            }
+            other => panic!("expected server_at_capacity, got {other:?}"),
+        }
+        // B's ended game is still intact and resumable!
+        assert!(local_sessions
+            .lock()
+            .await
+            .resume_session(&b_binding.session_id, &b_token, None, Instant::now())
+            .is_ok());
+
+        // Caller A disconnects a1, then explicitly restarts on a new socket passing abandonSessionId/Token -> succeeds!
+        detach_local_session(&local_sessions, &mut a1.local_binding).await;
+        let mut a_restart = SocketSessionSlot::new("caller_a".to_string());
+        let restart_res = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "new_game",
+                "hero": "tovak",
+                "seed": 3,
+                "abandonSessionId": a1_id,
+                "abandonSessionToken": a1_token,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut a_restart,
+        )
+        .await;
+        assert!(matches!(
+            restart_res.direct_responses.first(),
+            Some(ServerMessage::LocalSessionCreated { .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn issue_1243_stale_socket_new_game_after_supersession_closes_socket() {
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let mut slot1 = SocketSessionSlot::new("caller_1".to_string());
+
+        let created = handle_ws_text_frame(
+            r#"{"type":"new_game","hero":"arythea","seed":42}"#,
+            &registry,
+            &local_sessions,
+            &mut slot1,
+        )
+        .await;
+        let (session_id, session_token) = match &created.direct_responses[0] {
+            ServerMessage::LocalSessionCreated {
+                session_id,
+                session_token,
+            } => (session_id.clone(), session_token.clone()),
+            other => panic!("expected LocalSessionCreated, got {other:?}"),
+        };
+
+        // Socket 2 resumes -> supersedes socket 1.
+        let mut slot2 = SocketSessionSlot::new("caller_1".to_string());
+        let _ = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "resume_local_game",
+                "sessionId": session_id,
+                "sessionToken": session_token,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot2,
+        )
+        .await;
+
+        // Socket 1 sends new_game before polling superseded receiver -> must get session_superseded and close!
+        let stale_new_game = handle_ws_text_frame(
+            r#"{"type":"new_game","hero":"tovak","seed":99}"#,
+            &registry,
+            &local_sessions,
+            &mut slot1,
+        )
+        .await;
+        assert!(stale_new_game.close_after_error);
+        match &stale_new_game.direct_responses[0] {
+            ServerMessage::Error { error_code, .. } => {
+                assert_eq!(error_code.as_deref(), Some(ERR_SESSION_SUPERSEDED));
+            }
+            other => panic!("expected ERR_SESSION_SUPERSEDED, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn issue_1243_abandoning_attached_session_signals_superseded_socket() {
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let mut slot1 = SocketSessionSlot::new("caller_1".to_string());
+
+        let created = handle_ws_text_frame(
+            r#"{"type":"new_game","hero":"arythea","seed":42}"#,
+            &registry,
+            &local_sessions,
+            &mut slot1,
+        )
+        .await;
+        let (session_id, session_token) = match &created.direct_responses[0] {
+            ServerMessage::LocalSessionCreated {
+                session_id,
+                session_token,
+            } => (session_id.clone(), session_token.clone()),
+            other => panic!("expected LocalSessionCreated, got {other:?}"),
+        };
+
+        // Socket 2 explicitly abandons the still-attached session on socket 1.
+        let mut slot2 = SocketSessionSlot::new("caller_1".to_string());
+        let restart_res = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "new_game",
+                "hero": "tovak",
+                "seed": 99,
+                "abandonSessionId": session_id,
+                "abandonSessionToken": session_token,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot2,
+        )
+        .await;
+        assert!(matches!(
+            restart_res.direct_responses.first(),
+            Some(ServerMessage::LocalSessionCreated { .. })
+        ));
+
+        // Attached socket 1 must be signaled on local_superseded_rx.
+        assert!(matches!(
+            slot1.local_superseded_rx.as_mut().unwrap().try_recv(),
+            Ok(())
+        ));
+    }
+
+    #[tokio::test]
+    async fn issue_1243_online_room_reattach_preserves_game_and_state() {
+        let mut reg = RoomRegistry::new();
+        let p0 = reg
+            .create_room(
+                2,
+                Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
+                Some(42),
+                Some(Hero::Arythea),
+            )
+            .unwrap();
+        let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+
+        let (tx0, mut rx0) = mpsc::channel(CONNECTION_QUEUE_CAPACITY);
+        let b0 = reg.attach_connection(&p0.game_id, &p0.session_token, tx0).unwrap();
+        let (tx1, mut rx1) = mpsc::channel(CONNECTION_QUEUE_CAPACITY);
+        let _b1 = reg.attach_connection(&p0.game_id, &p1.session_token, tx1).unwrap();
+        reg.select_hero(&p0.game_id, &p1.player_id, _b1.conn_id, Hero::Tovak)
+            .unwrap();
+
+        // Drain initial frames on p0.
+        while rx0.try_recv().is_ok() {}
+        while rx1.try_recv().is_ok() {}
+
+        // Detach p0 and reattach -> receives SessionJoined, GameStarted, and StateUpdate with empty events.
+        reg.detach_connection(&b0.game_id, &p0.player_id, b0.conn_id);
+        let (tx0_re, mut rx0_re) = mpsc::channel(CONNECTION_QUEUE_CAPACITY);
+        let _b0_re = reg
+            .attach_connection(&p0.game_id, &p0.session_token, tx0_re)
+            .unwrap();
+
+        assert!(matches!(
+            rx0_re.try_recv(),
+            Ok(ServerMessage::SessionJoined { .. })
+        ));
+        assert!(matches!(
+            rx0_re.try_recv(),
+            Ok(ServerMessage::GameStarted { .. })
+        ));
+        match rx0_re.try_recv() {
+            Ok(ServerMessage::StateUpdate { events, state, .. }) => {
+                assert!(events.is_empty());
+                assert_eq!(state.players.len(), 2);
+            }
+            other => panic!("expected StateUpdate on reattach, got {other:?}"),
+        }
     }
 }

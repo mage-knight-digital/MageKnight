@@ -30,10 +30,12 @@ export const ERR_GAME_ALREADY_STARTED = "game_already_started" as const;
 export const ERR_GAME_NOT_STARTED = "game_not_started" as const;
 export const ERR_GAME_FULL = "game_full" as const;
 export const ERR_INVALID_SESSION = "invalid_session" as const;
+export const ERR_LOCAL_SESSION_NOT_FOUND = "local_session_not_found" as const;
 export const ERR_SESSION_SUPERSEDED = "session_superseded" as const;
 export const ERR_HERO_ALREADY_TAKEN = "hero_already_taken" as const;
 export const ERR_HERO_NOT_AVAILABLE = "hero_not_available" as const;
 export const ERR_NOT_IN_LOBBY = "not_in_lobby" as const;
+export const ERR_INVALID_PAYLOAD = "invalid_payload" as const;
 export const ERR_SERVER_AT_CAPACITY = "server_at_capacity" as const;
 export const ERR_NETWORK = "network_error" as const;
 

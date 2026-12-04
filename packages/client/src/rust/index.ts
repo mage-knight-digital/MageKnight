@@ -50,8 +50,11 @@ export {
 } from "./legalActionUtils";
 export {
   RustGameConnection,
+  SESSION_MODE_LOCAL,
+  SESSION_MODE_ONLINE,
   type ConnectionStatus,
   type RustGameConnectionOptions,
+  type SessionMode,
 } from "./RustGameConnection";
 export {
   LOBBY_STATUS_LOBBY,
@@ -65,10 +68,12 @@ export {
   ERR_GAME_NOT_STARTED,
   ERR_GAME_FULL,
   ERR_INVALID_SESSION,
+  ERR_LOCAL_SESSION_NOT_FOUND,
   ERR_SESSION_SUPERSEDED,
   ERR_HERO_ALREADY_TAKEN,
   ERR_HERO_NOT_AVAILABLE,
   ERR_NOT_IN_LOBBY,
+  ERR_INVALID_PAYLOAD,
   ERR_SERVER_AT_CAPACITY,
   ERR_NETWORK,
   OnlineRoomApiError,

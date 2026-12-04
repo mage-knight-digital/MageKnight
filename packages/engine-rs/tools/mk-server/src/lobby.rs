@@ -231,7 +231,7 @@ fn normalize_game_id(game_id: &str) -> String {
     game_id.trim().to_ascii_uppercase()
 }
 
-fn constant_time_eq(a: &str, b: &str) -> bool {
+pub(crate) fn constant_time_eq(a: &str, b: &str) -> bool {
     let a_bytes = a.as_bytes();
     let b_bytes = b.as_bytes();
     let max_len = a_bytes.len().max(b_bytes.len());
@@ -242,6 +242,17 @@ fn constant_time_eq(a: &str, b: &str) -> bool {
         diff |= usize::from(ab ^ bb);
     }
     diff == 0
+}
+
+pub(crate) fn generate_opaque_token() -> Result<String, String> {
+    let mut bytes = [0u8; SESSION_TOKEN_BYTES];
+    getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
+    let mut out = String::with_capacity(SESSION_TOKEN_BYTES * 2);
+    for byte in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    Ok(out)
 }
 
 fn generate_game_id(existing: &BTreeMap<String, RoomEntry>) -> Result<String, LobbyError> {
@@ -262,14 +273,7 @@ fn generate_game_id(existing: &BTreeMap<String, RoomEntry>) -> Result<String, Lo
 }
 
 fn generate_session_token() -> Result<String, LobbyError> {
-    let mut bytes = [0u8; SESSION_TOKEN_BYTES];
-    getrandom::fill(&mut bytes).map_err(|e| LobbyError::Internal(e.to_string()))?;
-    let mut out = String::with_capacity(SESSION_TOKEN_BYTES * 2);
-    for byte in bytes {
-        use std::fmt::Write;
-        let _ = write!(&mut out, "{byte:02x}");
-    }
-    Ok(out)
+    generate_opaque_token().map_err(LobbyError::Internal)
 }
 
 // =============================================================================

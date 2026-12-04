@@ -250,7 +250,7 @@ body {
 .online-reconnect-overlay {
   position: fixed;
   inset: 0;
-  z-index: 1200;
+  z-index: 11000;
   background: var(--scrim-overlay);
   display: flex;
   align-items: center;
@@ -277,6 +277,14 @@ body {
 .online-reconnect-overlay__card .error-message {
   font-size: 0.92rem;
   color: var(--text-secondary);
+}
+
+.online-reconnect-overlay__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.75rem;
+  margin-top: 0.25rem;
 }
 
 /* ============================================
