@@ -17,7 +17,14 @@ from .policy_gradient import (
     Transition,
     compute_gae,
 )
-from .rewards import RewardConfig
+from .rewards import (
+    EpisodeRewardAccumulator,
+    RewardBreakdown,
+    RewardConfig,
+    StepRewardSignals,
+    UNSUPPORTED_NATIVE_REWARD_FIELDS,
+    validate_reward_config_for_native,
+)
 from .vocabularies import (
     ACTION_TYPE_VOCAB,
     CARD_VOCAB,
@@ -38,6 +45,7 @@ __all__ = [
     "CARD_VOCAB",
     "ENEMY_VOCAB",
     "EncodedStep",
+    "EpisodeRewardAccumulator",
     "EpisodeTrainingStats",
     "MODE_VOCAB",
     "MCTSConfig",
@@ -48,18 +56,22 @@ __all__ = [
     "OptimizationStats",
     "PolicyGradientConfig",
     "ReinforcePolicy",
+    "RewardBreakdown",
     "RewardConfig",
     "SITE_VOCAB",
     "SKILL_VOCAB",
     "SOURCE_VOCAB",
     "StateFeatures",
+    "StepRewardSignals",
     "TERRAIN_VOCAB",
     "StepInfo",
     "Transition",
+    "UNSUPPORTED_NATIVE_REWARD_FIELDS",
     "UNIT_VOCAB",
     "Vocabulary",
     "compute_gae",
     "py_encoded_to_encoded_step",
     "run_native_rl_game",
     "run_native_rl_game_ppo",
+    "validate_reward_config_for_native",
 ]
