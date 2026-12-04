@@ -140,6 +140,7 @@ pub fn execute_enter_combat_entries(
         combat_context: CombatContext::Standard,
         per_enemy_attack: BTreeMap::new(),
         cumbersome_reductions: BTreeMap::new(),
+        cumbersome_attack_reductions: BTreeMap::new(),
         used_defend: BTreeMap::new(),
         defend_bonuses: BTreeMap::new(),
         vampiric_armor_bonus: BTreeMap::new(),

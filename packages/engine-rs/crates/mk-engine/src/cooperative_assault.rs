@@ -509,11 +509,33 @@ fn distribute_remaining(
     }
 }
 
-/// Check if an enemy instance is assigned to a specific player in cooperative combat.
-///
-/// Returns true if:
-/// - There are no assignments (non-cooperative / solo combat — all enemies visible)
-/// - The enemy instance is in the player's assignment list
+/// During cooperative damage assignment, resolve each owner in round order,
+/// starting with the proposer. The turn index continues to identify the proposer.
+pub fn cooperative_damage_assignee(state: &GameState) -> Option<usize> {
+    let combat = state.combat.as_ref()?;
+    if combat.phase != CombatPhase::AssignDamage {
+        return None;
+    }
+    let assignments = combat.enemy_assignments.as_ref()?;
+    state
+        .turn_order
+        .iter()
+        .cycle()
+        .skip(state.current_player_index as usize)
+        .take(state.turn_order.len())
+        .filter(|id| assignments.contains_key(id.as_str()))
+        .filter_map(|id| state.players.iter().position(|player| player.id == *id))
+        .find(|&index| {
+            crate::combat_resolution::unassigned_attacks(
+                combat,
+                state.players[index].id.as_str(),
+                &state.active_modifiers,
+            )
+            .next()
+            .is_some()
+        })
+}
+/// An enemy belongs to its assigned player, or to everyone in non-cooperative combat.
 pub fn is_enemy_assigned_to_player(
     assignments: &Option<BTreeMap<String, Vec<String>>>,
     player_id: &str,
@@ -794,6 +816,97 @@ mod tests {
         assert_eq!(p1_enemies.len(), 1);
         // No overlap
         assert_ne!(p0_enemies[0], p1_enemies[0]);
+    }
+
+    #[test]
+    fn accepted_assault_waits_for_each_owners_damage() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::undo::UndoStack;
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        let mut undo = UndoStack::new();
+        for _ in 0..2 {
+            let legal = enumerate_legal_actions(&state, 0);
+            assert!(legal.actions.contains(&LegalAction::EndCombatPhase));
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::EndCombatPhase,
+                legal.epoch,
+            )
+            .unwrap();
+        }
+        let legal = enumerate_legal_actions(&state, 0);
+        assert!(!legal.actions.contains(&LegalAction::EndCombatPhase));
+        let proposer_wounds = state.players[0].wounds_received_this_turn.hand;
+        assert!(proposer_wounds > 0);
+        let view = crate::client_state::to_client_state(&state, &state.players[0].id);
+        assert_eq!(view.current_player_id, state.players[1].id);
+
+        let legal = enumerate_legal_actions(&state, 1);
+        let damage = legal
+            .actions
+            .iter()
+            .find(|action| matches!(action, LegalAction::AssignDamageToHero { .. }))
+            .expect("invitee can take damage for their assigned enemy");
+        apply_legal_action(&mut state, &mut undo, 1, damage, legal.epoch).unwrap();
+        assert!(state.players[1].wounds_received_this_turn.hand > 0);
+        assert_eq!(
+            state.players[0].wounds_received_this_turn.hand,
+            proposer_wounds
+        );
+
+        let legal = enumerate_legal_actions(&state, 0);
+        assert!(legal.actions.contains(&LegalAction::EndCombatPhase));
+        let view = crate::client_state::to_client_state(&state, &state.players[0].id);
+        assert_eq!(view.current_player_id, state.players[0].id);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::EndCombatPhase,
+            legal.epoch,
+        )
+        .unwrap();
+        assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Attack);
+    }
+
+    #[test]
+    fn rejected_cooperative_phase_end_preserves_undo_history() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::undo::UndoStack;
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+        state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+
+        let mut undo = UndoStack::new();
+        undo.save(&state);
+        let epoch = state.action_epoch;
+        let result = apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::EndCombatPhase,
+            epoch,
+        );
+        assert!(result.is_err());
+        assert_eq!(state.action_epoch, epoch);
+        assert_eq!(
+            state.combat.as_ref().unwrap().phase,
+            CombatPhase::AssignDamage
+        );
+        assert_eq!(undo.depth(), 1);
     }
 
     #[test]
