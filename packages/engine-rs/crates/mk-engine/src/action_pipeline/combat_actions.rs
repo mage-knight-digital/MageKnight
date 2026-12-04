@@ -693,11 +693,6 @@ pub(super) fn apply_end_combat_phase(
     let player_id = state.players[player_idx].id.clone();
     let mut phase_events: Vec<GameEvent> = Vec::new();
 
-    if crate::cooperative_assault::cooperative_damage_assignee(state).is_some() {
-        return Err(ApplyError::InternalError(
-            "EndCombatPhase: cooperative damage still unresolved".into(),
-        ));
-    }
     let combat = state
         .combat
         .as_mut()

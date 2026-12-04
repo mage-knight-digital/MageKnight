@@ -879,6 +879,37 @@ mod tests {
     }
 
     #[test]
+    fn rejected_cooperative_phase_end_preserves_undo_history() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::undo::UndoStack;
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+        state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+
+        let mut undo = UndoStack::new();
+        undo.save(&state);
+        let epoch = state.action_epoch;
+        let result = apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::EndCombatPhase,
+            epoch,
+        );
+        assert!(result.is_err());
+        assert_eq!(state.action_epoch, epoch);
+        assert_eq!(
+            state.combat.as_ref().unwrap().phase,
+            CombatPhase::AssignDamage
+        );
+        assert_eq!(undo.depth(), 1);
+    }
+
+    #[test]
     fn non_invited_player_cannot_respond() {
         let city_pos = HexCoord::new(2, 0);
         let mut state = setup_coop_game(city_pos, 2);

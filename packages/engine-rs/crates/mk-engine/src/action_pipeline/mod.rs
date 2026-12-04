@@ -586,6 +586,11 @@ pub fn apply_legal_action(
         }
 
         LegalAction::EndCombatPhase => {
+            if crate::cooperative_assault::cooperative_damage_assignee(state).is_some() {
+                return Err(ApplyError::InternalError(
+                    "EndCombatPhase: cooperative damage still unresolved".into(),
+                ));
+            }
             // Irreversible: set checkpoint
             undo_stack.set_checkpoint();
             combat_actions::apply_end_combat_phase(state, player_idx)?

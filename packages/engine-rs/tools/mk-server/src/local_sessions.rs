@@ -298,6 +298,18 @@ impl GameSession {
     }
 
     pub(crate) fn undo(&mut self) -> bool {
+        if mk_engine::cooperative_assault::cooperative_damage_assignee(&self.state).is_some()
+            && !mk_engine::legal_actions::enumerate_legal_actions_with_undo(
+                &self.state,
+                self.view_player_idx(),
+                &self.undo_stack,
+            )
+            .actions
+            .contains(&LegalAction::Undo)
+        {
+            return false;
+        }
+
         let next_epoch = self.state.action_epoch + 1;
         if let Some(mut restored) = self.undo_stack.undo() {
             restored.action_epoch = next_epoch;
