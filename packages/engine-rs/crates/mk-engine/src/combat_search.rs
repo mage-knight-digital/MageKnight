@@ -1635,7 +1635,10 @@ fn build_combat_transposition_key(
     // Hand/play_area/pure_mana order is only permutation-invariant when no active
     // pending choice exists; pending choices can store hand indices (`DiscardThenContinue`,
     // `BoostTarget`), read `play_area.last()`, or store `token_index` (`PolarizationConvert`).
+    // Restricted mana tokens (`cannot_power_spells`) also make `pure_mana` order significant
+    // because non-spell payments consume the first matching-color token via `.position(...)`.
     let has_active_pending = pending_active_opt.is_some();
+    let has_restricted_mana = pure_mana.iter().any(|token| token.cannot_power_spells);
     let canonical_hand = if has_active_pending {
         hand.clone()
     } else {
@@ -1646,7 +1649,7 @@ fn build_combat_transposition_key(
     } else {
         sorted_clone(play_area)
     };
-    let canonical_pure_mana = if has_active_pending {
+    let canonical_pure_mana = if has_active_pending || has_restricted_mana {
         pure_mana.clone()
     } else {
         sorted_clone(pure_mana)
@@ -3057,6 +3060,27 @@ mod tests {
         assert_ne!(
             combat_transposition_key(&with_token_restriction),
             combat_transposition_key(&with_token_restricted)
+        );
+
+        let unrestricted_blue = mk_types::state::ManaToken {
+            color: mk_types::enums::ManaColor::Blue,
+            source: mk_types::state::ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        };
+        let restricted_blue = mk_types::state::ManaToken {
+            color: mk_types::enums::ManaColor::Blue,
+            source: mk_types::state::ManaTokenSource::Effect,
+            cannot_power_spells: true,
+        };
+        let mut restricted_first = base.clone();
+        restricted_first.players[0].pure_mana =
+            vec![restricted_blue.clone(), unrestricted_blue.clone()];
+        let mut unrestricted_first = base.clone();
+        unrestricted_first.players[0].pure_mana = vec![unrestricted_blue, restricted_blue];
+        assert_ne!(
+            combat_transposition_key(&restricted_first),
+            combat_transposition_key(&unrestricted_first),
+            "restricted token order affects which token a non-spell payment consumes first"
         );
 
         let mut with_rng = base.clone();
