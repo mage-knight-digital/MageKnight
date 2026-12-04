@@ -1177,17 +1177,14 @@ pub fn apply_legal_action(
         });
     }
 
-    // Merge events in chronological order:
-    // - EndTurn / ForfeitTurn: pre_events (TurnEnded) -> delta_events -> result.events (RoundEnded, TurnStarted)
-    // - All other actions: pre_events -> result.events (action-specific events) -> delta_events
+    // Emit choice rewards and state deltas before any turn or round transition.
     let mut merged = events;
-    if matches!(action, LegalAction::EndTurn | LegalAction::ForfeitTurn) {
-        merged.append(&mut delta_events);
-        merged.append(&mut result.events);
-    } else {
-        merged.append(&mut result.events);
-        merged.append(&mut delta_events);
-    }
+    let transition_start = result.events.iter()
+        .position(|event| matches!(event, GameEvent::RoundEnded { .. } | GameEvent::TurnStarted { .. }))
+        .unwrap_or(result.events.len());
+    merged.extend(result.events.drain(..transition_start));
+    merged.append(&mut delta_events);
+    merged.append(&mut result.events);
     result.events = merged;
 
     // Drain auto-resolved choice events from the effect queue event buffer

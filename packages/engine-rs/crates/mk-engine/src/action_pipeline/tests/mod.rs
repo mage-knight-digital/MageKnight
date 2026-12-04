@@ -25,6 +25,20 @@ pub(super) fn setup_playing_game(hand: Vec<&str>) -> GameState {
     state
 }
 
+pub(super) fn apply_enumerated(
+    state: &mut GameState,
+    undo: &mut UndoStack,
+    select: impl Fn(&LegalAction) -> bool,
+) -> ApplyResult {
+    let legal = enumerate_legal_actions_with_undo(state, 0, undo);
+    let action = legal
+        .actions
+        .iter()
+        .find(|action| select(action))
+        .unwrap_or_else(|| panic!("expected action missing from {:?}", legal.actions));
+    apply_legal_action(state, undo, 0, action, legal.epoch).unwrap()
+}
+
 pub(super) fn setup_combat_game(enemy_ids: &[&str]) -> GameState {
     let mut state = setup_playing_game(vec!["march"]);
     let tokens: Vec<mk_types::ids::EnemyTokenId> = enemy_ids

@@ -322,6 +322,45 @@ impl PlayerUnit {
 // PlayerState
 // =============================================================================
 
+/// Next stage of an end turn that may pause for a choice.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u8", into = "u8")]
+#[repr(u8)]
+pub enum EndTurnStage {
+    #[default]
+    Start = 0,
+    ScheduledEffects = 1,
+    BannerProtection = 2,
+    SourceOpening = 3,
+    PrepareLevelUps = 4,
+    LevelUpRewards = 5,
+    AfterLongNight = 6,
+}
+
+impl From<EndTurnStage> for u8 {
+    fn from(stage: EndTurnStage) -> Self {
+        stage as Self
+    }
+}
+
+impl TryFrom<u8> for EndTurnStage {
+    type Error = &'static str;
+
+    fn try_from(step: u8) -> Result<Self, Self::Error> {
+        // Preserve the numeric stages used by existing serialized game states.
+        match step {
+            0 => Ok(Self::Start),
+            1 => Ok(Self::ScheduledEffects),
+            2 => Ok(Self::BannerProtection),
+            3 => Ok(Self::SourceOpening),
+            4 => Ok(Self::PrepareLevelUps),
+            5 => Ok(Self::LevelUpRewards),
+            6 => Ok(Self::AfterLongNight),
+            _ => Err("invalid end-turn stage"),
+        }
+    }
+}
+
 /// Full player state. Uses `PendingQueue` instead of 20+ separate Option fields.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlayerState {
@@ -403,7 +442,7 @@ pub struct PlayerState {
     pub mysterious_box_state: Option<MysteriousBoxState>,
 
     // End-turn artifact tracking
-    pub end_turn_step: u8,
+    pub end_turn_step: EndTurnStage,
     pub scheduled_card_effects: Vec<crate::effect::ScheduledCardEffect>,
 
     // Packed boolean flags
