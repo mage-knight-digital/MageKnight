@@ -1,7 +1,7 @@
 //! Card mana costs and complete payments, shared by enumeration and execution.
 
 use mk_data::cards::{CardDefinition, PoweredBy};
-use mk_types::action::ManaSourceInfo;
+use mk_types::legal_action::ManaSourceInfo;
 use mk_types::enums::{
     BasicManaColor, DeedCardType, ManaColor, ManaSourceType, TimeOfDay, ALL_BASIC_MANA_COLORS,
 };

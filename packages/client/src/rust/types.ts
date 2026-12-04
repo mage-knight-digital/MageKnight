@@ -48,7 +48,6 @@ export type LegalAction =
   | { ResolveChoice: { choice_index: number } }
   | { ResolveDiscardForBonus: { choice_index: number; discard_count: number } }
   | { ResolveDecompose: { hand_index: number } }
-  | { ResolveDiscardForCrystal: { card_id: string | null } }
   // Combat
   | { ChallengeRampaging: { hex: { q: number; r: number } } }
   | { DeclareBlock: { enemy_instance_id: string; attack_index: number } }

@@ -2,8 +2,6 @@
  * CardSelectionOverlay - Reusable modal for selecting cards from hand
  *
  * Thin React wrapper that delegates all rendering to PixiCardSelectionOverlay.
- * Keeps the same props interface so consumers (DiscardCostOverlay,
- * RestCompletionOverlay, CrystalJoyReclaimDecision) need no changes.
  */
 
 import type { CardId } from "@mage-knight/shared";

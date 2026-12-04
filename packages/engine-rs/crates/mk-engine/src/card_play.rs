@@ -3,7 +3,7 @@
 //! Matches TS `playCardCommand.ts` and `playCardSidewaysCommand.ts`.
 
 use mk_data::cards::get_card;
-use mk_types::action::ManaSourceInfo;
+use mk_types::legal_action::ManaSourceInfo;
 use mk_types::enums::*;
 use mk_types::modifier::{
     ActiveModifier, ModifierEffect, ModifierScope, ModifierSource, RuleOverride,

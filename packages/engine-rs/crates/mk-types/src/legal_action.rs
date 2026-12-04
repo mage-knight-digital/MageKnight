@@ -5,11 +5,23 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::action::ManaSourceInfo;
-use crate::enums::{BasicManaColor, Element, GladeWoundChoice, SidewaysAs, Terrain};
+use crate::enums::{
+    BasicManaColor, Element, GladeWoundChoice, ManaColor, ManaSourceType, SidewaysAs, Terrain,
+};
 use crate::hex::HexCoord;
 use crate::ids::{CardId, CombatInstanceId, SkillId, TacticId, UnitId, UnitInstanceId};
 use crate::modifier::CombatValueType;
+
+/// Info about a mana source used to power a card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManaSourceInfo {
+    #[serde(rename = "type")]
+    pub source_type: ManaSourceType,
+    pub color: ManaColor,
+    /// Required when source_type is `Die`.
+    #[serde(rename = "dieId", skip_serializing_if = "Option::is_none")]
+    pub die_id: Option<String>,
+}
 
 /// Data for a tactic decision resolution.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,11 +93,6 @@ pub enum LegalAction {
     ResolveDecompose {
         /// Index of the hand card to decompose (must be BasicAction or AdvancedAction).
         hand_index: usize,
-    },
-    /// Discard a card from hand for a crystal (Offering basic), or skip if optional.
-    ResolveDiscardForCrystal {
-        /// None = skip (optional discard declined), Some(id) = discard that card.
-        card_id: Option<CardId>,
     },
     ChallengeRampaging {
         hex: HexCoord,

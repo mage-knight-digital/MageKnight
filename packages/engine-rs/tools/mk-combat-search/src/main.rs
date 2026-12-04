@@ -192,7 +192,6 @@ fn combat_state_hash(state: &GameState) -> u64 {
     // Combat state
     if let Some(ref c) = state.combat {
         std::mem::discriminant(&c.phase).hash(&mut h);
-        c.attacks_this_phase.hash(&mut h);
         for enemy in &c.enemies {
             enemy.is_blocked.hash(&mut h);
             enemy.is_defeated.hash(&mut h);
@@ -200,9 +199,6 @@ fn combat_state_hash(state: &GameState) -> u64 {
             enemy.attacks_blocked.hash(&mut h);
             enemy.attacks_damage_assigned.hash(&mut h);
         }
-        // Pending block/damage maps affect available actions
-        c.pending_block.len().hash(&mut h);
-        c.pending_damage.len().hash(&mut h);
         if let Some(ref targets) = c.declared_attack_targets {
             targets.len().hash(&mut h);
         }

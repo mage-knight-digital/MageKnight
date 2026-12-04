@@ -542,17 +542,6 @@ impl From<AttackElement> for Element {
 }
 
 // =============================================================================
-// Damage Target
-// =============================================================================
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DamageTarget {
-    Hero,
-    Unit,
-}
-
-// =============================================================================
 // Move-to-Attack Conversion Type
 // =============================================================================
 

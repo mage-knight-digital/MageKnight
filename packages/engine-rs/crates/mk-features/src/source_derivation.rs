@@ -117,9 +117,6 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
         }
         LegalAction::ResolveDiscardForBonus { .. } => "discard_for_bonus.choice",
         LegalAction::ResolveDecompose { .. } => "decompose.card",
-        LegalAction::ResolveDiscardForCrystal { card_id } => {
-            if card_id.is_some() { "discard_for_crystal.card" } else { "discard_for_crystal.skip" }
-        }
         LegalAction::ResolveSourceOpeningReroll { reroll } => {
             if *reroll { "source_opening.reroll" } else { "source_opening.keep" }
         }
@@ -369,7 +366,6 @@ mod tests {
             "normal.units.recruit", "combat.units.activate", "normal.units.activate",
             "combat.skills.activate", "normal.skills.activate", "normal.skills.return",
             "discard_for_bonus.choice", "decompose.card",
-            "discard_for_crystal.card", "discard_for_crystal.skip",
             "source_opening.reroll", "source_opening.keep",
             "training.card", "maximal_effect.card",
             "crystal_joy.card", "crystal_joy.skip",

@@ -4,7 +4,6 @@
 //! game state structures, player actions, effects, and modifiers.
 //! It has no game logic — just data definitions.
 
-pub mod action;
 pub mod client_state;
 pub mod effect;
 pub mod enums;
@@ -19,7 +18,6 @@ pub mod scoring;
 pub mod state;
 
 // Re-export commonly used types at crate root
-pub use action::PlayerAction;
 pub use enums::*;
 pub use events::GameEvent;
 pub use hex::{HexCoord, HexDirection};

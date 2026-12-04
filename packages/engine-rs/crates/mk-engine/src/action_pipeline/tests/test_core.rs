@@ -77,6 +77,39 @@ fn play_card_basic_works() {
 }
 
 #[test]
+fn offering_discards_for_a_crystal_through_the_legal_choice() {
+    const OFFERING: &str = "offering";
+    const MARCH: &str = "march";
+    let mut state = setup_playing_game(vec![OFFERING, MARCH]);
+    state.source.dice.clear();
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Red,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == OFFERING)
+    });
+
+    let self_id = state.players[0].id.clone();
+    let client = crate::client_state::to_client_state(&state, &self_id);
+    let pending = client.players[0].pending.as_ref().unwrap();
+    assert_eq!(
+        pending.options,
+        ["Skip".to_owned(), format!("Discard {MARCH}")]
+    );
+
+    apply_enumerated(&mut state, &mut undo, |action| {
+        *action == LegalAction::ResolveChoice { choice_index: 1 }
+    });
+    assert!(!state.players[0].pending.has_active());
+    assert!(state.players[0].hand.is_empty());
+    assert_eq!(state.players[0].discard, [CardId::from(MARCH)]);
+    assert_eq!(state.players[0].crystals.green, 1);
+}
+
+#[test]
 fn play_card_powered_works() {
     let mut state = setup_playing_game(vec!["march"]);
     state.source.dice.clear(); // control mana sources explicitly
