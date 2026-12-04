@@ -162,13 +162,12 @@ export class BackgroundAtmosphere {
   private createGradientSprite(): void {
     // Remove old sprite
     if (this.gradientSprite) {
-      this.container.removeChild(this.gradientSprite);
-      this.gradientSprite.destroy();
+      this.gradientSprite.destroy({ texture: true, textureSource: true });
     }
 
     const palette = this.getCurrentPalette();
     const canvas = createGradientCanvas(this.width, this.height, palette.center, palette.edge);
-    const texture = Texture.from(canvas);
+    const texture = Texture.from(canvas, true);
 
     this.gradientSprite = new Sprite(texture);
     this.gradientSprite.label = "gradient";
@@ -320,7 +319,8 @@ export class BackgroundAtmosphere {
   destroy(): void {
     this.dustMotes = [];
     if (this.gradientSprite) {
-      this.gradientSprite.destroy();
+      this.gradientSprite.destroy({ texture: true, textureSource: true });
+      this.gradientSprite = null;
     }
     this.container.destroy({ children: true });
   }

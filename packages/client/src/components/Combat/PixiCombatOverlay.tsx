@@ -111,7 +111,7 @@ function createCombatGradient(width: number, height: number): Texture {
   ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, width, height);
 
-  return Texture.from(canvas);
+  return Texture.from(canvas, true);
 }
 
 export function PixiCombatOverlay({ combat }: PixiCombatOverlayProps) {
@@ -192,6 +192,11 @@ export function PixiCombatOverlay({ combat }: PixiCombatOverlayProps) {
       app.screen.height
     );
     const gradientSprite = new Sprite(gradientTexture);
+    // The stage can destroy this sprite before the overlay effect cleans up.
+    gradientSprite.once("destroyed", () => {
+      const texture = gradientSprite.texture;
+      if (texture !== Texture.EMPTY) texture.destroy(true);
+    });
     gradientSprite.label = "combat-gradient";
     gradientSprite.eventMode = "none"; // Don't intercept clicks
     gradientSprite.zIndex = 0;
@@ -268,8 +273,9 @@ export function PixiCombatOverlay({ combat }: PixiCombatOverlayProps) {
           app.screen.width,
           app.screen.height
         );
-        gradientSpriteRef.current.texture.destroy(true);
+        const oldTexture = gradientSpriteRef.current.texture;
         gradientSpriteRef.current.texture = newTexture;
+        if (oldTexture !== Texture.EMPTY) oldTexture.destroy(true);
       }
 
       // Update backdrop position and size

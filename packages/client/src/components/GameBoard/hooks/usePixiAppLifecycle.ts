@@ -161,7 +161,8 @@ export function usePixiAppLifecycle({
         backgroundRef.current = null;
       }
       if (appRef.current) {
-        appRef.current.destroy(true, { children: true, texture: true });
+        // Descendants borrow shared textures. Their owners dispose generated textures.
+        appRef.current.destroy(true, { children: true });
         appRef.current = null;
         layersRef.current = null;
         worldRef.current = null;

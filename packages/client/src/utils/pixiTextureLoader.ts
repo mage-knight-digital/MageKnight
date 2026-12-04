@@ -8,13 +8,11 @@
  * - Atlas data loading and caching
  *
  * Usage:
- *   import { getCardTexture, getUnitTexture, disposeAllTextures } from './pixiTextureLoader';
+ *   import { getCardTexture } from './pixiTextureLoader';
  *
  *   // Load a texture (cached automatically)
  *   const texture = await getCardTexture(cardId);
- *
- *   // Clean up on unmount
- *   disposeAllTextures();
+ *   // Destroy the sprite on unmount. The cache owns its texture.
  */
 
 import { Texture, Rectangle, Assets } from "pixi.js";
@@ -357,13 +355,8 @@ export async function preloadAllSpriteSheets(): Promise<void> {
 // ============================================================================
 
 /**
- * Dispose all cached textures.
- * Call this when unmounting components that use PixiJS textures
- * to prevent VRAM leaks.
- *
- * Note: This destroys sub-textures but not base textures (sprite sheets).
- * Base textures are managed by PixiJS Assets and should be cleaned up
- * when the Application is destroyed.
+ * Reset the shared texture cache after all consumers have stopped using it.
+ * PixiJS Assets retains ownership of the base textures for sprite sheets.
  */
 export function disposeAllTextures(): void {
   // Dispose all cached sub-textures
