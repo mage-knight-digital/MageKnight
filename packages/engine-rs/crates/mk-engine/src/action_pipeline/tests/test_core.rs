@@ -807,3 +807,48 @@ fn final_level_up_reward_precedes_round_transition_events() {
     assert!(undo.is_checkpoint_active());
     assert!(!undo.can_undo());
 }
+
+#[test]
+fn resuming_a_legacy_level_up_does_not_reset_the_turn_twice() {
+    const MARCH: &str = "march";
+    const MASTER_OF_CHAOS: &str = "krang_master_of_chaos";
+    let mut state = setup_playing_game(vec![MARCH]);
+    state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[1];
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::PlayCardBasic { .. })
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::EndTurn)
+    });
+
+    // Older engines reset before pausing, clearing the used skill record.
+    let player = &mut state.players[0];
+    player.master_of_chaos_state = Some(MasterOfChaosState {
+        position: ManaColor::Green,
+        free_rotate_available: false,
+    });
+    player
+        .skill_cooldowns
+        .used_this_turn
+        .push(SkillId::from(MASTER_OF_CHAOS));
+    crate::end_turn::reset_player_turn(&mut state, 0);
+    let saved = serde_json::to_value(&state).unwrap();
+    state = serde_json::from_value(saved).unwrap();
+
+    choose_drawn_level_up_skill(&mut state, &mut undo);
+    let completed = apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::ChooseLevelUpAdvancedAction { .. })
+    });
+    assert!(matches!(
+        completed.events.last(),
+        Some(GameEvent::TurnStarted { .. })
+    ));
+    assert!(
+        !state.players[0]
+            .master_of_chaos_state
+            .as_ref()
+            .unwrap()
+            .free_rotate_available
+    );
+}

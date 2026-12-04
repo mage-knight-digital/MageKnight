@@ -324,39 +324,64 @@ impl PlayerUnit {
 
 /// Next stage of an end turn that may pause for a choice.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "u8", into = "u8")]
-#[repr(u8)]
+#[serde(try_from = "SerializedEndTurnStage", into = "SerializedEndTurnStage")]
 pub enum EndTurnStage {
     #[default]
-    Start = 0,
-    ScheduledEffects = 1,
-    BannerProtection = 2,
-    SourceOpening = 3,
-    PrepareLevelUps = 4,
-    LevelUpRewards = 5,
-    AfterLongNight = 6,
+    Start,
+    ScheduledEffects,
+    BannerProtection,
+    SourceOpening,
+    PrepareLevelUps,
+    LevelUpRewards,
+    AfterLongNight,
 }
 
-impl From<EndTurnStage> for u8 {
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum SerializedEndTurnStage {
+    LegacyStep(u8),
+    Continuation(EndTurnContinuation),
+}
+
+// Older readers accept any byte. A named continuation requires a reader that supports it.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum EndTurnContinuation {
+    LevelUpRewards,
+    AfterLongNight,
+}
+
+impl From<EndTurnStage> for SerializedEndTurnStage {
     fn from(stage: EndTurnStage) -> Self {
-        stage as Self
+        match stage {
+            EndTurnStage::Start => Self::LegacyStep(0),
+            EndTurnStage::ScheduledEffects => Self::LegacyStep(1),
+            EndTurnStage::BannerProtection => Self::LegacyStep(2),
+            EndTurnStage::SourceOpening => Self::LegacyStep(3),
+            EndTurnStage::PrepareLevelUps => Self::LegacyStep(4),
+            EndTurnStage::LevelUpRewards => Self::Continuation(EndTurnContinuation::LevelUpRewards),
+            EndTurnStage::AfterLongNight => Self::Continuation(EndTurnContinuation::AfterLongNight),
+        }
     }
 }
 
-impl TryFrom<u8> for EndTurnStage {
+impl TryFrom<SerializedEndTurnStage> for EndTurnStage {
     type Error = &'static str;
 
-    fn try_from(step: u8) -> Result<Self, Self::Error> {
-        // Preserve the numeric stages used by existing serialized game states.
-        match step {
-            0 => Ok(Self::Start),
-            1 => Ok(Self::ScheduledEffects),
-            2 => Ok(Self::BannerProtection),
-            3 => Ok(Self::SourceOpening),
-            4 => Ok(Self::PrepareLevelUps),
-            5 => Ok(Self::LevelUpRewards),
-            6 => Ok(Self::AfterLongNight),
-            _ => Err("invalid end-turn stage"),
+    fn try_from(stage: SerializedEndTurnStage) -> Result<Self, Self::Error> {
+        match stage {
+            SerializedEndTurnStage::LegacyStep(0) => Ok(Self::Start),
+            SerializedEndTurnStage::LegacyStep(1) => Ok(Self::ScheduledEffects),
+            SerializedEndTurnStage::LegacyStep(2) => Ok(Self::BannerProtection),
+            SerializedEndTurnStage::LegacyStep(3) => Ok(Self::SourceOpening),
+            SerializedEndTurnStage::LegacyStep(4) => Ok(Self::PrepareLevelUps),
+            SerializedEndTurnStage::LegacyStep(_) => Err("invalid end-turn stage"),
+            SerializedEndTurnStage::Continuation(EndTurnContinuation::LevelUpRewards) => {
+                Ok(Self::LevelUpRewards)
+            }
+            SerializedEndTurnStage::Continuation(EndTurnContinuation::AfterLongNight) => {
+                Ok(Self::AfterLongNight)
+            }
         }
     }
 }
@@ -994,6 +1019,16 @@ pub struct GameState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paused_level_up_requires_a_reader_that_can_finish_turn_cleanup() {
+        let serialized = serde_json::to_value(EndTurnStage::LevelUpRewards).unwrap();
+        assert!(serde_json::from_value::<u8>(serialized.clone()).is_err());
+        assert_eq!(
+            serde_json::from_value::<EndTurnStage>(serialized).unwrap(),
+            EndTurnStage::LevelUpRewards,
+        );
+    }
 
     #[test]
     fn player_flags_bitfield() {

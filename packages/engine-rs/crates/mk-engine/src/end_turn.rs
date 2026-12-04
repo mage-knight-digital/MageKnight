@@ -139,32 +139,7 @@ pub fn end_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnResul
                 EndTurnStage::LevelUpRewards
             }
             EndTurnStage::LevelUpRewards => {
-                if promote_level_up_reward(state, player_idx) {
-                    return Ok(EndTurnResult::AwaitingLevelUpRewards);
-                }
-
-                apply_mountain_lore_bonus(state, player_idx);
-                let is_time_bending =
-                    is_rule_active(state, player_idx, RuleOverride::TimeBendingActive);
-                let awaiting_long_night = if is_time_bending {
-                    process_time_bending_card_flow(state, player_idx);
-                    false
-                } else {
-                    process_card_flow(state, player_idx)
-                };
-
-                let player_id = state.players[player_idx].id.clone();
-                crate::action_pipeline::expire_modifiers_turn_end(
-                    &mut state.active_modifiers,
-                    &player_id,
-                );
-                reset_player_turn_inner(&mut state.players[player_idx]);
-
-                if awaiting_long_night {
-                    state.players[player_idx].end_turn_step = EndTurnStage::AfterLongNight;
-                    return Ok(EndTurnResult::AwaitingEndTurnChoice);
-                }
-                return Ok(advance_turn(state, player_idx, is_time_bending));
+                return Ok(finish_end_turn_after_level_ups(state, player_idx));
             }
             EndTurnStage::AfterLongNight => {
                 player.end_turn_step = EndTurnStage::Start;
@@ -173,6 +148,43 @@ pub fn end_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnResul
         };
         state.players[player_idx].end_turn_step = next_stage;
     }
+}
+
+/// Promote the next reward or finish the draw and advance once all rewards are resolved.
+pub(crate) fn finish_end_turn_after_level_ups(
+    state: &mut GameState,
+    player_idx: usize,
+) -> EndTurnResult {
+    if promote_level_up_reward(state, player_idx) {
+        return EndTurnResult::AwaitingLevelUpRewards;
+    }
+
+    // A legacy level-up snapshot has stage Start because the old flow already reset the turn.
+    let needs_turn_reset = state.players[player_idx].end_turn_step == EndTurnStage::LevelUpRewards;
+    let is_time_bending = if needs_turn_reset {
+        apply_mountain_lore_bonus(state, player_idx);
+        is_rule_active(state, player_idx, RuleOverride::TimeBendingActive)
+    } else {
+        false
+    };
+    let awaiting_long_night = if is_time_bending {
+        process_time_bending_card_flow(state, player_idx);
+        false
+    } else {
+        process_card_flow(state, player_idx)
+    };
+
+    if needs_turn_reset {
+        let player_id = &state.players[player_idx].id;
+        crate::action_pipeline::expire_modifiers_turn_end(&mut state.active_modifiers, player_id);
+        reset_player_turn_inner(&mut state.players[player_idx]);
+    }
+
+    if awaiting_long_night {
+        state.players[player_idx].end_turn_step = EndTurnStage::AfterLongNight;
+        return EndTurnResult::AwaitingEndTurnChoice;
+    }
+    advance_turn(state, player_idx, is_time_bending)
 }
 
 // =============================================================================
