@@ -10,6 +10,7 @@ import {
   GAME_LAUNCH_MODE_HOTSEAT,
   type GameConfig,
 } from "@mage-knight/shared";
+import { decodeServerMessage } from "./decodeServerMessage";
 import {
   ERR_INVALID_PAYLOAD,
   ERR_INVALID_SESSION,
@@ -18,7 +19,18 @@ import {
   WS_CLOSE_POLICY_VIOLATION,
   WS_CLOSE_SESSION_SUPERSEDED,
 } from "./onlineRoomApi";
-import type { ClientMessage, LegalAction, LobbyState, ServerMessage } from "./types";
+import {
+  SERVER_MSG_ERROR,
+  SERVER_MSG_GAME_STARTED,
+  SERVER_MSG_LOBBY_UPDATE,
+  SERVER_MSG_LOCAL_SESSION_CREATED,
+  SERVER_MSG_PONG,
+  SERVER_MSG_SESSION_JOINED,
+  SERVER_MSG_STATE_UPDATE,
+  type ClientMessage,
+  type LegalAction,
+  type LobbyState,
+} from "./types";
 
 export type ConnectionStatus = "connecting" | "connected" | "reconnecting" | "disconnected" | "error";
 
@@ -58,13 +70,6 @@ const CLIENT_MSG_SELECT_HERO = "select_hero" as const;
 const CLIENT_MSG_ACTION = "action" as const;
 const CLIENT_MSG_PING = "ping" as const;
 const CLIENT_MSG_UNDO = "undo" as const;
-
-const SERVER_MSG_STATE_UPDATE = "state_update" as const;
-const SERVER_MSG_LOCAL_SESSION_CREATED = "local_session_created" as const;
-const SERVER_MSG_SESSION_JOINED = "session_joined" as const;
-const SERVER_MSG_LOBBY_UPDATE = "lobby_update" as const;
-const SERVER_MSG_GAME_STARTED = "game_started" as const;
-const SERVER_MSG_ERROR = "error" as const;
 
 type NewGameMessage = Extract<ClientMessage, { type: "new_game" }>;
 
@@ -202,10 +207,8 @@ export class RustGameConnection {
 
     socket.onmessage = (event) => {
       if (this.ws !== socket) return;
-      let msg: ServerMessage;
-      try {
-        msg = JSON.parse(event.data as string) as ServerMessage;
-      } catch {
+      const msg = decodeServerMessage(event.data);
+      if (!msg) {
         this.options.onError("Received malformed message from server.");
         return;
       }
@@ -272,7 +275,7 @@ export class RustGameConnection {
           }
           this.options.onError(msg.message, msg.errorCode);
           break;
-        default:
+        case SERVER_MSG_PONG:
           break;
       }
     };

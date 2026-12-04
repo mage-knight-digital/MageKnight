@@ -156,6 +156,7 @@ jobs:
           filters: |
             rust:
               - 'packages/engine-rs/**'
+              - 'packages/client/src/rust/**'
               - '.github/workflows/ci.yml'
 
       - name: rustup stable + clippy + llvm-tools
@@ -183,7 +184,25 @@ jobs:
       - name: cargo llvm-cov — unit tests (mk-python excluded from coverage)
         if: steps.rust-changes.outputs.rust == 'true'
         working-directory: packages/engine-rs
+        env:
+          MK_WS_CONTRACT_FIXTURE: ${{ runner.temp }}/mk-websocket-contract.json
         run: cargo llvm-cov --workspace --exclude mk-python --lcov --output-path lcov.info
+
+      - name: Setup Bun for the WebSocket contract test
+        if: steps.rust-changes.outputs.rust == 'true'
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Verify live Rust WebSocket frames in the TypeScript client
+        if: steps.rust-changes.outputs.rust == 'true'
+        env:
+          MK_WS_CONTRACT_FIXTURE: ${{ runner.temp }}/mk-websocket-contract.json
+        run: |
+          bun install --frozen-lockfile
+          bun run --filter @mage-knight/shared build
+          cd packages/client
+          bun test src/rust/__tests__/RustGameConnection.test.ts
 
       - name: Upload lcov to Codecov
         if: steps.rust-changes.outputs.rust == 'true'

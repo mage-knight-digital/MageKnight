@@ -831,6 +831,8 @@ async fn main() {
 
 #[cfg(test)]
 mod tests {
+    mod ws_contract_fixture;
+
     use super::*;
     use crate::lobby::{make_player_state_update, resolve_seed};
     use crate::local_sessions::{GameSession, SessionActionError};
