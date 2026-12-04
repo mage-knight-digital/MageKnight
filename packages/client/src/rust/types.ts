@@ -232,15 +232,23 @@ export type ClientMessage =
   | { type: "ping" }
   | { type: "undo" };
 
+export const SERVER_MSG_STATE_UPDATE = "state_update";
+export const SERVER_MSG_LOCAL_SESSION_CREATED = "local_session_created";
+export const SERVER_MSG_SESSION_JOINED = "session_joined";
+export const SERVER_MSG_LOBBY_UPDATE = "lobby_update";
+export const SERVER_MSG_GAME_STARTED = "game_started";
+export const SERVER_MSG_ERROR = "error";
+export const SERVER_MSG_PONG = "pong";
+
 /** Messages the server sends to the client. */
 export type ServerMessage =
-  | { type: "state_update"; state: Record<string, unknown>; events: unknown[]; legal_actions: LegalAction[]; epoch: number }
-  | { type: "local_session_created"; sessionId: string; sessionToken: string }
-  | { type: "session_joined"; gameId: string; playerId: string; sessionToken: string; lobby: LobbyState }
-  | { type: "lobby_update"; lobby: LobbyState }
-  | { type: "game_started"; gameId: string }
-  | { type: "error"; message: string; errorCode?: string }
-  | { type: "pong" };
+  | { type: typeof SERVER_MSG_STATE_UPDATE; state: Record<string, unknown>; events: unknown[]; legal_actions: LegalAction[]; epoch: number }
+  | { type: typeof SERVER_MSG_LOCAL_SESSION_CREATED; sessionId: string; sessionToken: string }
+  | { type: typeof SERVER_MSG_SESSION_JOINED; gameId: string; playerId: string; sessionToken: string; lobby: LobbyState }
+  | { type: typeof SERVER_MSG_LOBBY_UPDATE; lobby: LobbyState }
+  | { type: typeof SERVER_MSG_GAME_STARTED; gameId: string }
+  | { type: typeof SERVER_MSG_ERROR; message: string; errorCode?: string }
+  | { type: typeof SERVER_MSG_PONG };
 
 // =============================================================================
 // Rust client state extensions (fields serialized by mk-server beyond legacy TS types)
