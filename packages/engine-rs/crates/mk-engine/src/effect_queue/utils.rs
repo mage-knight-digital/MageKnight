@@ -214,7 +214,7 @@ pub(super) fn draw_one_card(player: &mut PlayerState) -> bool {
 pub(super) fn consume_mana_source(
     state: &mut GameState,
     player_idx: usize,
-    source: &mk_types::action::ManaSourceInfo,
+    source: &mk_types::legal_action::ManaSourceInfo,
 ) {
     let player = &mut state.players[player_idx];
     match source.source_type {

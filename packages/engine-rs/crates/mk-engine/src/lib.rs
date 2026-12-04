@@ -1,4 +1,4 @@
-//! Game logic for Mage Knight — validate, execute, effects, valid_actions.
+//! Game logic for Mage Knight — validate, execute, effects, legal actions.
 //!
 //! All mutable game logic lives here. No Python dependency.
 
@@ -21,7 +21,3 @@ pub mod scoring;
 pub mod setup;
 pub mod undo;
 mod unit_eligibility;
-pub mod valid_actions;
-
-#[cfg(test)]
-mod parity_tests;

@@ -300,13 +300,6 @@ pub fn apply_legal_action(
             choices::apply_resolve_decompose(state, player_idx, *hand_index, undo_stack)?
         }
 
-        LegalAction::ResolveDiscardForCrystal { .. } => {
-            // Handled by ChoiceResolution::DiscardForCrystalSelect now
-            return Err(ApplyError::InternalError(
-                "ResolveDiscardForCrystal should use Choice path".to_string(),
-            ));
-        }
-
         LegalAction::SpendMoveOnCumbersome {
             enemy_instance_id,
         } => {
@@ -1233,7 +1226,6 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::ResolveChoice { .. } => "ResolveChoice".to_string(),
         LegalAction::ResolveDiscardForBonus { .. } => "ResolveDiscardForBonus".to_string(),
         LegalAction::ResolveDecompose { .. } => "ResolveDecompose".to_string(),
-        LegalAction::ResolveDiscardForCrystal { .. } => "ResolveDiscardForCrystal".to_string(),
         LegalAction::SpendMoveOnCumbersome { .. } => "SpendMoveOnCumbersome".to_string(),
         LegalAction::ResolveTacticDecision { data } => match data {
             TacticDecisionData::SparingPowerStash => "SparingPowerStash".to_string(),

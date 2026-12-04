@@ -7,10 +7,10 @@
 use arrayvec::ArrayVec;
 use serde::{Deserialize, Serialize};
 
-use crate::action::ManaSourceInfo;
 use crate::effect::{CardEndTurnEffect, CardEffect};
 use crate::enums::*;
 use crate::ids::*;
+use crate::legal_action::ManaSourceInfo;
 use crate::modifier::ShapeshiftTarget;
 
 // =============================================================================
@@ -426,7 +426,7 @@ pub enum ChoiceResolution {
     /// Blood of Ancients basic: pay mana → filter AAs by color.
     /// Each option index maps to a (mana_source, mana_color) pair.
     BloodBasicManaSelect {
-        mana_options: Vec<(crate::action::ManaSourceInfo, BasicManaColor)>,
+        mana_options: Vec<(ManaSourceInfo, BasicManaColor)>,
     },
     /// Blood of Ancients basic: select AA from offer (filtered by color).
     BloodBasicAaSelect {
@@ -516,19 +516,6 @@ fn default_choice_resolution() -> ChoiceResolution {
     ChoiceResolution::Standard
 }
 
-/// Pending discard cost resolution.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PendingDiscard {
-    pub source_card_id: CardId,
-    pub count: u32,
-    pub optional: bool,
-    pub filter_wounds: bool,
-    pub color_matters: bool,
-    pub allow_no_color: bool,
-    pub satisfies_minimum_turn_requirement_on_resolve: bool,
-    pub end_turn_after_resolve: bool,
-}
-
 /// Pending discard-for-bonus resolution (Stout Resolve).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PendingDiscardForBonus {
@@ -542,15 +529,6 @@ pub struct PendingDiscardForBonus {
 
 // DiscardForBonusFilter lives in enums.rs (shared with effect.rs without circular deps).
 pub use crate::enums::DiscardForBonusFilter;
-
-/// Pending discard-for-crystal resolution (Savage Harvesting).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PendingDiscardForCrystal {
-    pub source_card_id: CardId,
-    pub optional: bool,
-    pub discarded_card_id: Option<CardId>,
-    pub awaiting_color_choice: bool,
-}
 
 /// Pending decompose resolution.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -852,9 +830,7 @@ pub enum SiteReward {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ActivePending {
     Choice(PendingChoice),
-    Discard(PendingDiscard),
     DiscardForBonus(PendingDiscardForBonus),
-    DiscardForCrystal(PendingDiscardForCrystal),
     Decompose(PendingDecompose),
     MaximalEffect(PendingMaximalEffect),
     BookOfWisdom(PendingBookOfWisdom),

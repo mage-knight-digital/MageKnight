@@ -19,7 +19,7 @@ packages/engine-rs/
   crates/
     mk-types/             # Core types, zero deps beyond serde
     mk-data/              # Static card/enemy/unit/skill data
-    mk-engine/            # Game logic (validate, execute, effects, valid_actions)
+    mk-engine/            # Game logic (validate, execute, effects, legal actions)
     mk-features/          # RL feature extraction (state/action encoding)
     mk-env/               # Vectorized environment (Rayon parallelism)
     mk-python/            # PyO3 bindings (#[pymodule])
@@ -59,7 +59,7 @@ All core game systems are implemented:
 | `ids.rs` | 13 ID newtypes via `define_id!` macro (CardId, SkillId, UnitId, EnemyId, etc.) |
 | `enums.rs` | All game enums (ManaColor, Element, Terrain, GamePhase, CombatPhase, Hero, EnemyColor, SiteType, TileId, etc.) |
 | `hex.rs` | HexCoord {q,r}, HexDirection, tile placement offsets |
-| `action.rs` | PlayerAction enum (~70 variants), helper structs (ManaSourceInfo, BlockSource, etc.) |
+| `legal_action.rs` | Executable `LegalAction` enum and payload types, including `ManaSourceInfo` |
 | `state.rs` | GameState, PlayerState, CombatState, MapState, PlayerFlags bitfield (22 bools → u32) |
 | `pending.rs` | ActivePending (28 variants) + DeferredPending (4 variants) + PendingQueue |
 | `effect.rs` | EffectType enum (100+ discriminants), CardEffect enum, EffectCondition, ScalingFactor |

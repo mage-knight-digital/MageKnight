@@ -502,15 +502,6 @@ impl PlayerState {
 // Combat Types
 // =============================================================================
 
-/// Pending elemental damage values.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PendingElementalDamage {
-    pub physical: u32,
-    pub fire: u32,
-    pub ice: u32,
-    pub cold_fire: u32,
-}
-
 /// Provenance of a combat enemy — keeps map-linked tokens, summoned tokens,
 /// and encounter-only enemies distinct during combat cleanup.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -568,7 +559,6 @@ pub struct CombatState {
     pub enemies: Vec<CombatEnemy>,
     pub wounds_this_combat: u32,
     pub wounds_added_to_hand_this_combat: bool,
-    pub attacks_this_phase: u32,
     pub fame_gained: u32,
     pub is_at_fortified_site: bool,
     pub units_allowed: bool,
@@ -584,9 +574,6 @@ pub struct CombatState {
     pub per_enemy_attack: BTreeMap<String, AccumulatedAttack>,
 
     // Maps keyed by enemy instance ID
-    pub pending_damage: BTreeMap<String, PendingElementalDamage>,
-    pub pending_block: BTreeMap<String, PendingElementalDamage>,
-    pub pending_swift_block: BTreeMap<String, PendingElementalDamage>,
     pub cumbersome_reductions: BTreeMap<String, u32>,
     pub used_defend: BTreeMap<String, String>,
     pub defend_bonuses: BTreeMap<String, u32>,
@@ -601,8 +588,6 @@ pub struct CombatState {
     // Target declarations
     pub declared_attack_targets: Option<Vec<CombatInstanceId>>,
     pub declared_attack_type: Option<CombatType>,
-    pub declared_block_target: Option<CombatInstanceId>,
-    pub declared_block_attack_index: Option<u32>,
 
     // Damage assignment tracking
     pub has_paralyze_damage_to_hero: bool,
@@ -621,7 +606,6 @@ impl Default for CombatState {
             enemies: Vec::new(),
             wounds_this_combat: 0,
             wounds_added_to_hand_this_combat: false,
-            attacks_this_phase: 0,
             fame_gained: 0,
             is_at_fortified_site: false,
             units_allowed: true,
@@ -632,9 +616,6 @@ impl Default for CombatState {
             discard_enemies_on_failure: false,
             combat_context: CombatContext::Standard,
             per_enemy_attack: BTreeMap::new(),
-            pending_damage: BTreeMap::new(),
-            pending_block: BTreeMap::new(),
-            pending_swift_block: BTreeMap::new(),
             cumbersome_reductions: BTreeMap::new(),
             used_defend: BTreeMap::new(),
             defend_bonuses: BTreeMap::new(),
@@ -645,8 +626,6 @@ impl Default for CombatState {
             paid_heroes_assault_influence: false,
             declared_attack_targets: None,
             declared_attack_type: None,
-            declared_block_target: None,
-            declared_block_attack_index: None,
             has_paralyze_damage_to_hero: false,
             ranged_siege_defeats: 0,
             city_color: None,
@@ -806,7 +785,6 @@ pub struct GameDecks {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CityState {
     pub color: BasicManaColor,
-    pub leader_enemy_id: Option<EnemyId>,
     pub garrison: Vec<EnemyId>,
     /// Garrison level, fixed when the city tile is revealed.
     #[serde(default)]
@@ -1019,6 +997,45 @@ pub struct GameState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{json, Value};
+
+    #[test]
+    fn older_combat_and_city_snapshots_ignore_unused_fields() {
+        let combat = serde_json::to_value(CombatState {
+            phase: CombatPhase::Block,
+            wounds_this_combat: 2,
+            ..CombatState::default()
+        })
+        .unwrap();
+        let city = serde_json::to_value(CityState {
+            color: BasicManaColor::Red,
+            garrison: Vec::new(),
+            level: 3,
+        })
+        .unwrap();
+        let mut old_combat = combat.as_object().unwrap().clone();
+        old_combat.extend(
+            json!({
+                "attacks_this_phase": 1,
+                "pending_damage": {},
+                "pending_block": {},
+                "pending_swift_block": {},
+                "declared_block_target": null,
+                "declared_block_attack_index": 0,
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+        );
+        let mut old_city = city.clone();
+        old_city["leader_enemy_id"] = Value::Null;
+
+        let restored_combat: CombatState =
+            serde_json::from_value(Value::Object(old_combat)).unwrap();
+        let restored_city: CityState = serde_json::from_value(old_city).unwrap();
+        assert_eq!(serde_json::to_value(restored_combat).unwrap(), combat);
+        assert_eq!(serde_json::to_value(restored_city).unwrap(), city);
+    }
 
     #[test]
     fn paused_level_up_requires_a_reader_that_can_finish_turn_cleanup() {

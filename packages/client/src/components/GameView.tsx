@@ -28,7 +28,6 @@ import { BookOfWisdomDecision } from "./Overlays/BookOfWisdomDecision";
 import { CrystalJoyReclaimDecision } from "./Overlays/CrystalJoyReclaimDecision";
 import { MeditationDecision } from "./Overlays/MeditationDecision";
 import { RestCompletionOverlay } from "./Overlays/RestCompletionOverlay";
-import { DiscardCostOverlay } from "./Overlays/DiscardCostOverlay";
 import { HexCostReductionOverlay } from "./Overlays/HexCostReductionOverlay";
 import { TerrainCostReductionOverlay } from "./Overlays/TerrainCostReductionOverlay";
 import { PlunderDecisionOverlay } from "./Overlays/PlunderDecisionOverlay";
@@ -132,7 +131,6 @@ export function GameView() {
       <CrystalJoyReclaimDecision />
       <MeditationDecision />
       <RestCompletionOverlay />
-      <DiscardCostOverlay />
       <HexCostReductionOverlay />
       <TerrainCostReductionOverlay />
       <PlunderDecisionOverlay />

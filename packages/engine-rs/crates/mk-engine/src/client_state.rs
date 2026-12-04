@@ -235,10 +235,6 @@ fn pending_card_ids(active: &ActivePending, player: &PlayerState, is_self: bool)
                 _ => Vec::new(),
             }
         }
-        ActivePending::DiscardForCrystal(_) if is_self => {
-            // Expose hand card IDs (already visible to self, but included for consistency)
-            player.hand.clone()
-        }
         ActivePending::Training(t) if is_self => match t.phase {
             mk_types::pending::BookOfWisdomPhase::SelectCard => player.hand.clone(),
             mk_types::pending::BookOfWisdomPhase::SelectFromOffer => {
@@ -259,9 +255,7 @@ fn pending_card_ids(active: &ActivePending, player: &PlayerState, is_self: bool)
 fn pending_kind(active: &ActivePending) -> &'static str {
     match active {
         ActivePending::Choice(_) => "choice",
-        ActivePending::Discard(_) => "discard",
         ActivePending::DiscardForBonus(_) => "discard_for_bonus",
-        ActivePending::DiscardForCrystal(_) => "discard_for_crystal",
         ActivePending::Decompose(_) => "decompose",
         ActivePending::MaximalEffect(_) => "maximal_effect",
         ActivePending::BookOfWisdom(_) => "book_of_wisdom",
@@ -306,9 +300,7 @@ fn pending_label(active: &ActivePending) -> &'static str {
                 "Choose an option"
             }
         }
-        ActivePending::Discard(_) => "Discard cards",
         ActivePending::DiscardForBonus(_) => "Discard for bonus",
-        ActivePending::DiscardForCrystal(_) => "Discard for crystal",
         ActivePending::Decompose(_) => "Decompose a card",
         ActivePending::MaximalEffect(_) => "Maximal effect choice",
         ActivePending::BookOfWisdom(bow) => match bow.phase {
@@ -1195,7 +1187,7 @@ mod tests {
     }
 
     #[test]
-    fn pending_options_and_card_ids_redacted_for_opponent() {
+    fn pending_discard_options_redacted_for_opponent() {
         let mut state = create_solo_game(42, Hero::Arythea);
         state.players[0].pending.active = Some(ActivePending::Choice(
             mk_types::pending::PendingChoice {
@@ -1222,27 +1214,6 @@ mod tests {
             other_pending.options.is_empty(),
             "Opponent should not see private hand card names in pending.options"
         );
-
-        state.players[0].pending.active = Some(ActivePending::DiscardForCrystal(
-            mk_types::pending::PendingDiscardForCrystal {
-                source_card_id: CardId::from("crystallize"),
-                optional: false,
-                discarded_card_id: None,
-                awaiting_color_choice: false,
-            },
-        ));
-        let self_crystal = to_client_state(&state, &self_id);
-        assert!(!self_crystal.players[0]
-            .pending
-            .as_ref()
-            .unwrap()
-            .card_ids
-            .is_empty());
-
-        let other_crystal = to_client_state(&state, &PlayerId::from("other_player"));
-        let other_crystal_pending = other_crystal.players[0].pending.as_ref().unwrap();
-        assert!(other_crystal_pending.card_ids.is_empty());
-        assert!(other_crystal_pending.options.is_empty());
     }
 
     #[test]

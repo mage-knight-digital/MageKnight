@@ -430,7 +430,6 @@ fn register_revealed_cities(
             coord.key(),
             CityState {
                 color,
-                leader_enemy_id: None,
                 garrison: Vec::new(),
                 level,
             },
@@ -2061,7 +2060,6 @@ mod tests {
             HexCoord::new(1, 0).key(),
             CityState {
                 color: BasicManaColor::Blue,
-                leader_enemy_id: None,
                 garrison: Vec::new(),
                 level: 8,
             },
@@ -2127,7 +2125,6 @@ mod tests {
             legacy_coord.key(),
             CityState {
                 color: BasicManaColor::Red,
-                leader_enemy_id: None,
                 garrison: Vec::new(),
                 level: 0,
             },

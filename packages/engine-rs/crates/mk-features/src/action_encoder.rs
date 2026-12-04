@@ -67,7 +67,6 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::ResolveChoice { .. } => "RESOLVE_CHOICE",
         LegalAction::ResolveDiscardForBonus { .. } => "RESOLVE_DISCARD_FOR_BONUS",
         LegalAction::ResolveDecompose { .. } => "RESOLVE_DECOMPOSE",
-        LegalAction::ResolveDiscardForCrystal { .. } => "RESOLVE_DISCARD_FOR_CRYSTAL",
         LegalAction::ChallengeRampaging { .. } => "CHALLENGE_RAMPAGING",
         LegalAction::DeclareBlock { .. } => "DECLARE_BLOCK",
         LegalAction::ResolveAttack => "RESOLVE_ATTACK",
@@ -268,12 +267,6 @@ fn extract_entity_ids(
             if let Some(cid) = player.hand.get(*hand_index) {
                 card_id = CARD_VOCAB.encode(cid.as_str());
             }
-        }
-
-        LegalAction::ResolveDiscardForCrystal {
-            card_id: Some(cid),
-        } => {
-            card_id = CARD_VOCAB.encode(cid.as_str());
         }
 
         LegalAction::BuySpell { card_id: cid, .. }

@@ -28,9 +28,7 @@ pub fn derive_mode_str(state: &GameState, player_idx: usize) -> &'static str {
     if let Some(ref pending) = player.pending.active {
         return match pending {
             ActivePending::Choice(_) => "pending_choice",
-            ActivePending::Discard(_) => "pending_discard_cost",
             ActivePending::DiscardForBonus(_) => "pending_discard_for_bonus",
-            ActivePending::DiscardForCrystal(_) => "pending_discard_for_crystal",
             ActivePending::Decompose(_) => "pending_decompose",
             ActivePending::MaximalEffect(_) => "pending_maximal_effect",
             ActivePending::BookOfWisdom(_) => "pending_book_of_wisdom",
@@ -106,8 +104,7 @@ mod tests {
         let modes = [
             "cannot_act", "combat", "normal_turn",
             "pending_artifact_selection", "pending_choice", "pending_crystal_roll",
-            "pending_discard_cost",
-            "pending_discard_for_bonus", "pending_discard_for_crystal",
+            "pending_discard_for_bonus",
             "pending_decompose", "pending_maximal_effect", "pending_book_of_wisdom",
             "pending_training", "pending_tactic_decision", "pending_level_up",
             "pending_deep_mine", "pending_glade_wound", "pending_banner_protection",

@@ -998,12 +998,6 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
         LegalAction::ResolveSourceOpeningReroll { reroll } => {
             if *reroll { "Reroll extra die (Source Opening)".into() } else { "Skip reroll (Source Opening)".into() }
         }
-        LegalAction::ResolveDiscardForCrystal { card_id } => {
-            match card_id {
-                None => "Skip discard (Offering)".into(),
-                Some(cid) => format!("Discard {} for crystal (Offering)", cid.as_str()),
-            }
-        }
         LegalAction::ResolveTraining { selection_index } => {
             format!("Training: select card #{}", selection_index + 1)
         }
@@ -1317,9 +1311,7 @@ fn player_site_name(state: &GameState, player_idx: usize) -> String {
 fn pending_label(active: &ActivePending) -> &'static str {
     match active {
         ActivePending::Choice(_) => "Choose an option",
-        ActivePending::Discard(_) => "Discard cards",
         ActivePending::DiscardForBonus(_) => "Discard for bonus",
-        ActivePending::DiscardForCrystal(_) => "Discard for crystal",
         ActivePending::Decompose(_) => "Decompose a card",
         ActivePending::MaximalEffect(_) => "Maximal effect choice",
         ActivePending::BookOfWisdom(_) => "Book of Wisdom",

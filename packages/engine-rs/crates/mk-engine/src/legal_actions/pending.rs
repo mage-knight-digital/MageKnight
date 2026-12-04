@@ -417,10 +417,6 @@ pub(super) fn enumerate_pending(
                 });
             }
         }
-        ActivePending::Discard(_) | ActivePending::DiscardForCrystal(_) => {
-            // These pending states have dedicated handling through
-            // ResolveChoice/ResolveDiscardForCrystal actions, not via this function.
-        }
     }
 
     // Category 12: Undo.

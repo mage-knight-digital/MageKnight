@@ -447,8 +447,8 @@ fn collect_altar_mana_sources(
     state: &GameState,
     player_idx: usize,
     altar: &mk_data::ruins_tokens::AltarToken,
-) -> Vec<mk_types::action::ManaSourceInfo> {
-    use mk_types::action::ManaSourceInfo;
+) -> Vec<mk_types::legal_action::ManaSourceInfo> {
+    use mk_types::legal_action::ManaSourceInfo;
     use mk_types::enums::{ManaColor, ManaSourceType};
 
     let player = &state.players[player_idx];

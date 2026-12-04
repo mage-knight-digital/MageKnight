@@ -834,7 +834,7 @@ pub(super) fn apply_burn_monastery(
 pub(super) fn apply_altar_tribute(
     state: &mut GameState,
     player_idx: usize,
-    mana_sources: &[mk_types::action::ManaSourceInfo],
+    mana_sources: &[mk_types::legal_action::ManaSourceInfo],
 ) -> Result<ApplyResult, ApplyError> {
     let player_pos = state.players[player_idx]
         .position

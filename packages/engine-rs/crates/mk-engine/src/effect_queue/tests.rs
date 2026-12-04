@@ -331,7 +331,6 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             enemies: vec![],
             wounds_this_combat: 0,
             wounds_added_to_hand_this_combat: false,
-            attacks_this_phase: 0,
             fame_gained: 0,
             is_at_fortified_site: false,
             units_allowed: true,
@@ -341,9 +340,6 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             all_damage_blocked_this_phase: false,
             discard_enemies_on_failure: false,
             combat_context: CombatContext::Standard,
-            pending_damage: Default::default(),
-            pending_block: Default::default(),
-            pending_swift_block: Default::default(),
             cumbersome_reductions: Default::default(),
             used_defend: Default::default(),
             defend_bonuses: Default::default(),
@@ -354,8 +350,6 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             paid_heroes_assault_influence: false,
             declared_attack_targets: None,
             declared_attack_type: None,
-            declared_block_target: None,
-            declared_block_attack_index: None,
             ..Default::default()
         }));
 
@@ -5472,7 +5466,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             continuation: vec![],
             resolution: ChoiceResolution::BloodBasicManaSelect {
                 mana_options: vec![(
-                    mk_types::action::ManaSourceInfo {
+                    mk_types::legal_action::ManaSourceInfo {
                         source_type: ManaSourceType::Token,
                         color: ManaColor::Red,
                         die_id: None,

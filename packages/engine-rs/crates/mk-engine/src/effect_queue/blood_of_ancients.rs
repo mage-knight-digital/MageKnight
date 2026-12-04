@@ -31,7 +31,7 @@ pub(super) fn apply_blood_of_ancients_basic(
         mk_data::cards::get_card_color,
     );
     let player = &state.players[player_idx];
-    let mut mana_options: Vec<(mk_types::action::ManaSourceInfo, BasicManaColor)> = Vec::new();
+    let mut mana_options: Vec<(mk_types::legal_action::ManaSourceInfo, BasicManaColor)> = Vec::new();
 
     for &color in &[
         BasicManaColor::Red,
@@ -50,7 +50,7 @@ pub(super) fn apply_blood_of_ancients_basic(
         // Check token
         if player.pure_mana.iter().any(|t| t.color == target_mana) {
             mana_options.push((
-                mk_types::action::ManaSourceInfo {
+                mk_types::legal_action::ManaSourceInfo {
                     source_type: ManaSourceType::Token,
                     color: target_mana,
                     die_id: None,
@@ -61,7 +61,7 @@ pub(super) fn apply_blood_of_ancients_basic(
         // Check crystal
         if crystal_count(&player.crystals, color) > 0 {
             mana_options.push((
-                mk_types::action::ManaSourceInfo {
+                mk_types::legal_action::ManaSourceInfo {
                     source_type: ManaSourceType::Crystal,
                     color: target_mana,
                     die_id: None,
