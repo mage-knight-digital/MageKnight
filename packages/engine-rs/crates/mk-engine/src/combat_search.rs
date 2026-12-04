@@ -199,6 +199,29 @@ pub struct CombatSearchResult {
 /// The state must be in combat (`state.combat.is_some()`).
 /// Returns the best action sequence found within the node budget.
 pub fn search_combat(state: &GameState, config: &CombatSearchConfig) -> CombatSearchResult {
+    search_combat_impl(state, config, true)
+}
+
+#[cfg(test)]
+fn search_combat_without_transpositions(
+    state: &GameState,
+    config: &CombatSearchConfig,
+) -> CombatSearchResult {
+    search_combat_impl(state, config, false)
+}
+
+struct DfsContext<'a> {
+    root: &'a GameState,
+    node_limit: u64,
+    pre: &'a PreCombatSnapshot,
+    weights: &'a CombatEvalWeights,
+}
+
+fn search_combat_impl(
+    state: &GameState,
+    config: &CombatSearchConfig,
+    use_transpositions: bool,
+) -> CombatSearchResult {
     let pre = PreCombatSnapshot::from_state(state);
     let action_set = enumerate_legal_actions(state, 0);
 
@@ -217,7 +240,7 @@ pub fn search_combat(state: &GameState, config: &CombatSearchConfig) -> CombatSe
         })
         .unwrap_or(0);
 
-    let mut stats = DfsStats::new(total_possible_fame);
+    let mut stats = DfsStats::new(total_possible_fame, use_transpositions);
 
     let weights = &config.eval_weights;
 
@@ -232,16 +255,14 @@ pub fn search_combat(state: &GameState, config: &CombatSearchConfig) -> CombatSe
     }
 
     // Run exhaustive DFS.
-    let mut path = Vec::new();
-    dfs(
-        state,
-        &action_set,
-        &mut stats,
-        config.node_limit,
-        &pre,
-        &mut path,
+    let ctx = DfsContext {
+        root: state,
+        node_limit: config.node_limit,
+        pre: &pre,
         weights,
-    );
+    };
+    let mut path = Vec::new();
+    dfs(state, &action_set, &ctx, &mut stats, &mut path);
 
     let complete = stats.nodes_visited < config.node_limit;
 
@@ -1158,89 +1179,676 @@ pub fn combat_resolution_cache_hash(state: &GameState) -> Result<u64, GreedyComb
 // Transposition table
 // =============================================================================
 
-fn combat_state_hash(state: &GameState) -> u64 {
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    let p = &state.players[0];
+/// Sound, equality-checked transposition key for single-player (`players[0]`) DFS.
+///
+/// Unlike [`combat_resolution_cache_hash`], which hashes the complete serialized
+/// `GameState` for exact action-replay caching, `CombatTranspositionKey` canonicalizes
+/// only field orderings that preserve all legal future actions, scoring, and replay
+/// legality. Using a typed key inside `HashSet<CombatTranspositionKey>` also enforces
+/// full `Eq` equality on hash collisions rather than trusting a 64-bit hash alone.
+///
+/// Note: single-player `players[0]` scope matches `search_combat`; nonzero-player
+/// and cooperative search are out of scope here.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CombatTranspositionKey {
+    player: CanonicalPlayerKey,
+    combat: Option<Box<CanonicalCombatKey>>,
+    source_dice: Vec<mk_types::state::SourceDie>,
+    active_modifiers: Vec<Vec<u8>>,
+    rng: mk_types::rng::RngState,
+    wound_pile_count: Option<u32>,
+    game_ended: bool,
+    mana_overload_center: Option<mk_types::state::ManaOverloadCenter>,
+    mana_enhancement_center: Option<mk_types::state::ManaEnhancementCenter>,
+    source_opening_center: Option<mk_types::state::SourceOpeningCenter>,
+    shared_resources: Option<Box<SharedCombatResourcesKey>>,
+}
 
-    // Hand (sorted — order doesn't matter)
-    let mut hand: Vec<&str> = p.hand.iter().map(|c| c.as_str()).collect();
-    hand.sort_unstable();
-    for card in &hand {
-        card.hash(&mut h);
-    }
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct HexTokensKey {
+    coord_key: String,
+    enemies: arrayvec::ArrayVec<mk_types::state::HexEnemy, { mk_types::state::MAX_HEX_ENEMIES }>,
+    ruins_token: Option<(mk_types::ids::RuinsTokenId, bool)>,
+}
 
-    // Combat accumulator
-    let atk = &p.combat_accumulator.attack;
-    atk.normal.hash(&mut h);
-    atk.ranged.hash(&mut h);
-    atk.siege.hash(&mut h);
-    atk.normal_elements.fire.hash(&mut h);
-    atk.normal_elements.ice.hash(&mut h);
-    atk.normal_elements.cold_fire.hash(&mut h);
-    atk.ranged_elements.fire.hash(&mut h);
-    atk.ranged_elements.ice.hash(&mut h);
-    atk.siege_elements.fire.hash(&mut h);
-    atk.siege_elements.ice.hash(&mut h);
-    p.combat_accumulator.block.hash(&mut h);
-    p.combat_accumulator.block_elements.fire.hash(&mut h);
-    p.combat_accumulator.block_elements.ice.hash(&mut h);
-    p.combat_accumulator.assigned_block.hash(&mut h);
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct SharedCombatResourcesKey {
+    enemy_tokens: mk_types::state::EnemyTokenPiles,
+    decks: mk_types::state::GameDecks,
+    offers: mk_types::state::GameOffers,
+    hex_tokens: Vec<HexTokensKey>,
+}
 
-    // Wounds
-    p.wounds_received_this_turn.hand.hash(&mut h);
-    p.wounds_received_this_turn.discard.hash(&mut h);
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct CanonicalPlayerKey {
+    fame: u32,
+    level: u32,
+    reputation: i8,
+    armor: u32,
+    hand_limit: u32,
+    command_tokens: u32,
+    hand: Vec<mk_types::ids::CardId>,
+    deck: Vec<mk_types::ids::CardId>,
+    discard: Vec<mk_types::ids::CardId>,
+    play_area: Vec<mk_types::ids::CardId>,
+    removed_cards: Vec<mk_types::ids::CardId>,
+    units: Vec<mk_types::state::PlayerUnit>,
+    bonds_of_loyalty_unit_instance_id: Option<mk_types::ids::UnitInstanceId>,
+    attached_banners: arrayvec::ArrayVec<
+        mk_types::state::BannerAttachment,
+        { mk_types::state::MAX_BANNERS },
+    >,
+    skills: Vec<mk_types::ids::SkillId>,
+    skill_cooldowns: CanonicalSkillCooldownsKey,
+    skill_flip_state: CanonicalSkillFlipKey,
+    remaining_hero_skills: Vec<mk_types::ids::SkillId>,
+    master_of_chaos_state: Option<mk_types::state::MasterOfChaosState>,
+    kept_enemy_tokens: arrayvec::ArrayVec<
+        mk_types::state::KeptEnemyToken,
+        { mk_types::state::MAX_KEPT_ENEMIES },
+    >,
+    crystals: mk_types::state::Crystals,
+    spent_crystals_this_turn: mk_types::state::Crystals,
+    selected_tactic: Option<mk_types::ids::TacticId>,
+    tactic_state: mk_types::state::TacticState,
+    pure_mana: Vec<mk_types::state::ManaToken>,
+    used_die_ids: Vec<mk_types::ids::SourceDieId>,
+    mana_draw_die_ids: Vec<mk_types::ids::SourceDieId>,
+    mana_used_this_turn: Vec<mk_types::enums::ManaColor>,
+    combat_accumulator: mk_types::state::CombatAccumulator,
+    move_points: u32,
+    influence_points: u32,
+    healing_points: u32,
+    enemies_defeated_this_turn: u32,
+    cards_played_this_turn: u8,
+    wounds_healed_from_hand_this_turn: u32,
+    units_healed_this_turn: Vec<mk_types::ids::UnitInstanceId>,
+    units_recruited_this_interaction: Vec<mk_types::ids::UnitId>,
+    spell_colors_cast_this_turn: Vec<mk_types::enums::ManaColor>,
+    spells_cast_by_color_this_turn: std::collections::BTreeMap<mk_types::enums::ManaColor, u32>,
+    meditation_hand_limit_bonus: u32,
+    wounds_received_this_turn: mk_types::state::WoundsReceived,
+    time_bending_set_aside_cards: Vec<mk_types::ids::CardId>,
+    mysterious_box_state: Option<mk_types::state::MysteriousBoxState>,
+    end_turn_step: mk_types::state::EndTurnStage,
+    scheduled_card_effects: Vec<u8>,
+    flags: mk_types::state::PlayerFlags,
+    pending_active: Vec<u8>,
+    pending_deferred: Vec<u8>,
+}
 
-    // Crystals
-    p.crystals.red.hash(&mut h);
-    p.crystals.blue.hash(&mut h);
-    p.crystals.green.hash(&mut h);
-    p.crystals.white.hash(&mut h);
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct CanonicalSkillCooldownsKey {
+    used_this_round: Vec<mk_types::ids::SkillId>,
+    used_this_turn: Vec<mk_types::ids::SkillId>,
+    used_this_combat: Vec<mk_types::ids::SkillId>,
+    active_until_next_turn: Vec<mk_types::ids::SkillId>,
+}
 
-    // Mana tokens (sorted for order independence)
-    let mut tokens: Vec<(u8, u8)> = p
-        .pure_mana
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct CanonicalSkillFlipKey {
+    flipped_skills: Vec<mk_types::ids::SkillId>,
+    placement_turn: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct CanonicalCombatKey {
+    phase: CombatPhase,
+    enemies: Vec<mk_types::state::CombatEnemy>,
+    wounds_this_combat: u32,
+    wounds_added_to_hand_this_combat: bool,
+    fame_gained: u32,
+    is_at_fortified_site: bool,
+    units_allowed: bool,
+    night_mana_rules: bool,
+    assault_origin: Option<mk_types::hex::HexCoord>,
+    combat_hex_coord: Option<mk_types::hex::HexCoord>,
+    all_damage_blocked_this_phase: bool,
+    discard_enemies_on_failure: bool,
+    combat_context: mk_types::enums::CombatContext,
+    per_enemy_attack: std::collections::BTreeMap<String, mk_types::state::AccumulatedAttack>,
+    cumbersome_reductions: std::collections::BTreeMap<String, u32>,
+    used_defend: std::collections::BTreeMap<String, String>,
+    defend_bonuses: std::collections::BTreeMap<String, u32>,
+    vampiric_armor_bonus: std::collections::BTreeMap<String, u32>,
+    paid_thugs_damage_influence: std::collections::BTreeMap<String, bool>,
+    damage_redirects: std::collections::BTreeMap<String, String>,
+    enemy_assignments: Option<std::collections::BTreeMap<String, Vec<String>>>,
+    paid_heroes_assault_influence: bool,
+    declared_attack_targets: Option<Vec<mk_types::ids::CombatInstanceId>>,
+    declared_attack_type: Option<CombatType>,
+    has_paralyze_damage_to_hero: bool,
+    ranged_siege_defeats: u32,
+    city_color: Option<mk_types::enums::BasicManaColor>,
+}
+
+#[derive(serde::Serialize)]
+struct CanonicalModifierPayload<'a> {
+    source: &'a mk_types::modifier::ModifierSource,
+    duration: mk_types::modifier::ModifierDuration,
+    scope: &'a mk_types::modifier::ModifierScope,
+    effect: &'a mk_types::modifier::ModifierEffect,
+    created_at_round: u32,
+    created_by_player_id: &'a mk_types::ids::PlayerId,
+}
+
+fn sorted_clone<T: Clone + Ord>(items: &[T]) -> Vec<T> {
+    let mut out = items.to_vec();
+    out.sort();
+    out
+}
+
+fn sorted_unstable_copy<T: Copy + Ord>(items: &[T]) -> Vec<T> {
+    let mut out = items.to_vec();
+    out.sort_unstable();
+    out
+}
+
+fn canonicalize_units(units: &[mk_types::state::PlayerUnit]) -> Vec<mk_types::state::PlayerUnit> {
+    units
         .iter()
-        .map(|t| (t.color as u8, t.source as u8))
-        .collect();
-    tokens.sort_unstable();
-    tokens.hash(&mut h);
+        .map(|unit| {
+            let mk_types::state::PlayerUnit {
+                instance_id,
+                unit_id,
+                level,
+                state,
+                wounded,
+                poisoned,
+                used_resistance_this_combat,
+                used_ability_indices,
+                mana_token,
+            } = unit;
+            mk_types::state::PlayerUnit {
+                instance_id: instance_id.clone(),
+                unit_id: unit_id.clone(),
+                level: *level,
+                state: *state,
+                wounded: *wounded,
+                poisoned: *poisoned,
+                used_resistance_this_combat: *used_resistance_this_combat,
+                used_ability_indices: sorted_unstable_copy(used_ability_indices),
+                mana_token: mana_token.clone(),
+            }
+        })
+        .collect()
+}
 
-    // Source dice state
-    for die in &state.source.dice {
-        die.is_depleted.hash(&mut h);
-        die.taken_by_player_id.is_some().hash(&mut h);
+fn canonicalize_enemies(
+    enemies: &[mk_types::state::CombatEnemy],
+) -> Vec<mk_types::state::CombatEnemy> {
+    enemies
+        .iter()
+        .map(|enemy| {
+            let mk_types::state::CombatEnemy {
+                instance_id,
+                enemy_id,
+                is_blocked,
+                is_defeated,
+                damage_assigned,
+                is_required_for_conquest,
+                summoned_by_instance_id,
+                is_summoner_hidden,
+                attacks_blocked,
+                attacks_damage_assigned,
+                attacks_cancelled,
+                origin,
+            } = enemy;
+            mk_types::state::CombatEnemy {
+                instance_id: instance_id.clone(),
+                enemy_id: enemy_id.clone(),
+                is_blocked: *is_blocked,
+                is_defeated: *is_defeated,
+                damage_assigned: *damage_assigned,
+                is_required_for_conquest: *is_required_for_conquest,
+                summoned_by_instance_id: summoned_by_instance_id.clone(),
+                is_summoner_hidden: *is_summoner_hidden,
+                attacks_blocked: attacks_blocked.clone(),
+                attacks_damage_assigned: attacks_damage_assigned.clone(),
+                attacks_cancelled: attacks_cancelled.clone(),
+                origin: origin.clone(),
+            }
+        })
+        .collect()
+}
+
+fn canonicalize_source_dice(dice: &[mk_types::state::SourceDie]) -> Vec<mk_types::state::SourceDie> {
+    dice.iter()
+        .map(|die| {
+            let mk_types::state::SourceDie {
+                id,
+                color,
+                is_depleted,
+                taken_by_player_id,
+            } = die;
+            mk_types::state::SourceDie {
+                id: id.clone(),
+                color: *color,
+                is_depleted: *is_depleted,
+                taken_by_player_id: taken_by_player_id.clone(),
+            }
+        })
+        .collect()
+}
+
+fn canonicalize_modifiers(modifiers: &[mk_types::modifier::ActiveModifier]) -> Vec<Vec<u8>> {
+    use mk_types::modifier::{ActiveModifier, ModifierEffect};
+
+    if modifiers.is_empty() {
+        return Vec::new();
     }
 
-    // Combat state
-    if let Some(ref c) = state.combat {
-        std::mem::discriminant(&c.phase).hash(&mut h);
-        for enemy in &c.enemies {
-            enemy.is_blocked.hash(&mut h);
-            enemy.is_defeated.hash(&mut h);
-            enemy.damage_assigned.hash(&mut h);
-            enemy.attacks_blocked.hash(&mut h);
-            enemy.attacks_damage_assigned.hash(&mut h);
+    let mut movement_bonus_count = 0usize;
+    let mut attack_block_bonus_count = 0usize;
+    let mut soul_harvester_count = 0usize;
+    let mut encoded = Vec::with_capacity(modifiers.len());
+
+    for modifier in modifiers {
+        let ActiveModifier {
+            // Synthetic monotonic ID minted from `next_instance_counter`; stripped so
+            // permutation-equivalent modifier creation orders share a transposition key.
+            id: _,
+            source,
+            duration,
+            scope,
+            effect,
+            created_at_round,
+            created_by_player_id,
+        } = modifier;
+
+        match effect {
+            ModifierEffect::MovementCardBonus { .. } => movement_bonus_count += 1,
+            ModifierEffect::AttackBlockCardBonus { .. } => attack_block_bonus_count += 1,
+            ModifierEffect::SoulHarvesterCrystalTracking { .. } => soul_harvester_count += 1,
+            _ => {}
         }
-        if let Some(ref targets) = c.declared_attack_targets {
-            targets.len().hash(&mut h);
+
+        let payload = CanonicalModifierPayload {
+            source,
+            duration: *duration,
+            scope,
+            effect,
+            created_at_round: *created_at_round,
+            created_by_player_id,
+        };
+        encoded.push(
+            serde_json::to_vec(&payload)
+                .expect("ActiveModifier payload serialization must be infallible"),
+        );
+    }
+
+    // One-shot/tracking modifiers are consumed via `.iter().position(...)`, so order
+    // matters whenever multiple consumable modifiers of the same kind coexist.
+    if movement_bonus_count <= 1 && attack_block_bonus_count <= 1 && soul_harvester_count <= 1 {
+        encoded.sort_unstable();
+    }
+
+    encoded
+}
+
+fn map_hex_tokens(map: &mk_types::state::MapState) -> Vec<HexTokensKey> {
+    map.hexes
+        .iter()
+        .map(|(coord_key, hex)| HexTokensKey {
+            coord_key: coord_key.clone(),
+            enemies: hex.enemies.clone(),
+            ruins_token: hex
+                .ruins_token
+                .as_ref()
+                .map(|ruins| (ruins.token_id.clone(), ruins.is_revealed)),
+        })
+        .collect()
+}
+
+fn hex_tokens_match(
+    left: &mk_types::state::MapState,
+    right: &mk_types::state::MapState,
+) -> bool {
+    if left.hexes.len() != right.hexes.len() {
+        return false;
+    }
+    left.hexes.iter().zip(right.hexes.iter()).all(|((k1, h1), (k2, h2))| {
+        k1 == k2
+            && h1.enemies == h2.enemies
+            && h1
+                .ruins_token
+                .as_ref()
+                .map(|r| (&r.token_id, r.is_revealed))
+                == h2
+                    .ruins_token
+                    .as_ref()
+                    .map(|r| (&r.token_id, r.is_revealed))
+    })
+}
+
+fn build_combat_transposition_key(
+    state: &GameState,
+    root: Option<&GameState>,
+) -> CombatTranspositionKey {
+    let GameState {
+        // Constant single-player-combat metadata (explicitly omitted).
+        phase: _,
+        time_of_day: _,
+        round: _,
+        turn_order: _,
+        current_player_index: _,
+        end_of_round_announced_by: _,
+        players_with_final_turn: _,
+        round_phase: _,
+        available_tactics: _,
+        removed_tactics: _,
+        dummy_player_tactic: _,
+        tactics_selection_order: _,
+        current_tactic_selector: _,
+        city_level: _,
+        cities: _,
+        scenario_id: _,
+        scenario_config: _,
+        scenario_end_triggered: _,
+        final_turns_remaining: _,
+        winning_player_id: _,
+        pending_cooperative_assault: _,
+        final_score_result: _,
+        dummy_player: _,
+        turn_number: _,
+        // Monotonic counters/transient buffers (explicitly omitted).
+        action_epoch: _,
+        next_instance_counter: _,
+        event_buffer: _,
+        // Combat-relevant state.
+        players,
+        map,
+        combat,
+        source,
+        offers,
+        enemy_tokens,
+        ruins_tokens: _,
+        decks,
+        active_modifiers,
+        rng,
+        wound_pile_count,
+        game_ended,
+        mana_overload_center,
+        mana_enhancement_center,
+        source_opening_center,
+    } = state;
+
+    let player = &players[0];
+    let mk_types::state::PlayerState {
+        id: _,
+        hero: _,
+        position: _,
+        fame,
+        level,
+        reputation,
+        armor,
+        hand_limit,
+        command_tokens,
+        hand,
+        deck,
+        discard,
+        play_area,
+        removed_cards,
+        units,
+        bonds_of_loyalty_unit_instance_id,
+        attached_banners,
+        skills,
+        skill_cooldowns,
+        skill_flip_state,
+        remaining_hero_skills,
+        master_of_chaos_state,
+        kept_enemy_tokens,
+        crystals,
+        spent_crystals_this_turn,
+        selected_tactic,
+        tactic_state,
+        pure_mana,
+        used_die_ids,
+        mana_draw_die_ids,
+        mana_used_this_turn,
+        combat_accumulator,
+        move_points,
+        influence_points,
+        healing_points,
+        enemies_defeated_this_turn,
+        cards_played_this_turn,
+        wounds_healed_from_hand_this_turn,
+        units_healed_this_turn,
+        units_recruited_this_interaction,
+        spell_colors_cast_this_turn,
+        spells_cast_by_color_this_turn,
+        meditation_hand_limit_bonus,
+        wounds_received_this_turn,
+        time_bending_set_aside_cards,
+        mysterious_box_state,
+        end_turn_step,
+        scheduled_card_effects,
+        flags,
+        pending,
+    } = player;
+
+    let mk_types::pending::PendingQueue {
+        active: pending_active_opt,
+        deferred: pending_deferred_arr,
+    } = pending;
+
+    // Hand/play_area/pure_mana order is only permutation-invariant when no active
+    // pending choice exists; pending choices can store hand indices (`DiscardThenContinue`,
+    // `BoostTarget`), read `play_area.last()`, or store `token_index` (`PolarizationConvert`).
+    let has_active_pending = pending_active_opt.is_some();
+    let canonical_hand = if has_active_pending {
+        hand.clone()
+    } else {
+        sorted_clone(hand)
+    };
+    let canonical_play_area = if has_active_pending {
+        play_area.clone()
+    } else {
+        sorted_clone(play_area)
+    };
+    let canonical_pure_mana = if has_active_pending {
+        pure_mana.clone()
+    } else {
+        sorted_clone(pure_mana)
+    };
+
+    let pending_active = match pending_active_opt {
+        Some(active) => serde_json::to_vec(active)
+            .expect("ActivePending serialization must be infallible"),
+        None => Vec::new(),
+    };
+    let pending_deferred = if pending_deferred_arr.is_empty() {
+        Vec::new()
+    } else {
+        serde_json::to_vec(pending_deferred_arr)
+            .expect("DeferredPending serialization must be infallible")
+    };
+    let canonical_scheduled = if scheduled_card_effects.is_empty() {
+        Vec::new()
+    } else {
+        serde_json::to_vec(scheduled_card_effects)
+            .expect("ScheduledCardEffect serialization must be infallible")
+    };
+
+    let mk_types::state::SkillCooldowns {
+        used_this_round,
+        used_this_turn,
+        used_this_combat,
+        active_until_next_turn,
+    } = skill_cooldowns;
+
+    let mk_types::state::SkillFlipState {
+        flipped_skills,
+        placement_turn,
+    } = skill_flip_state;
+
+    let player_key = CanonicalPlayerKey {
+        fame: *fame,
+        level: *level,
+        reputation: *reputation,
+        armor: *armor,
+        hand_limit: *hand_limit,
+        command_tokens: *command_tokens,
+        hand: canonical_hand,
+        deck: deck.clone(),
+        discard: discard.clone(),
+        play_area: canonical_play_area,
+        removed_cards: sorted_clone(removed_cards),
+        units: canonicalize_units(units),
+        bonds_of_loyalty_unit_instance_id: bonds_of_loyalty_unit_instance_id.clone(),
+        attached_banners: attached_banners.clone(),
+        skills: skills.clone(),
+        skill_cooldowns: CanonicalSkillCooldownsKey {
+            used_this_round: sorted_clone(used_this_round),
+            used_this_turn: sorted_clone(used_this_turn),
+            used_this_combat: sorted_clone(used_this_combat),
+            active_until_next_turn: sorted_clone(active_until_next_turn),
+        },
+        skill_flip_state: CanonicalSkillFlipKey {
+            flipped_skills: sorted_clone(flipped_skills),
+            placement_turn: *placement_turn,
+        },
+        remaining_hero_skills: remaining_hero_skills.clone(),
+        master_of_chaos_state: master_of_chaos_state.clone(),
+        kept_enemy_tokens: kept_enemy_tokens.clone(),
+        crystals: *crystals,
+        spent_crystals_this_turn: *spent_crystals_this_turn,
+        selected_tactic: selected_tactic.clone(),
+        tactic_state: tactic_state.clone(),
+        pure_mana: canonical_pure_mana,
+        used_die_ids: sorted_clone(used_die_ids),
+        mana_draw_die_ids: sorted_clone(mana_draw_die_ids),
+        mana_used_this_turn: sorted_unstable_copy(mana_used_this_turn),
+        combat_accumulator: combat_accumulator.clone(),
+        move_points: *move_points,
+        influence_points: *influence_points,
+        healing_points: *healing_points,
+        enemies_defeated_this_turn: *enemies_defeated_this_turn,
+        cards_played_this_turn: *cards_played_this_turn,
+        wounds_healed_from_hand_this_turn: *wounds_healed_from_hand_this_turn,
+        units_healed_this_turn: sorted_clone(units_healed_this_turn),
+        units_recruited_this_interaction: sorted_clone(units_recruited_this_interaction),
+        spell_colors_cast_this_turn: sorted_unstable_copy(spell_colors_cast_this_turn),
+        spells_cast_by_color_this_turn: spells_cast_by_color_this_turn.clone(),
+        meditation_hand_limit_bonus: *meditation_hand_limit_bonus,
+        wounds_received_this_turn: *wounds_received_this_turn,
+        time_bending_set_aside_cards: time_bending_set_aside_cards.clone(),
+        mysterious_box_state: mysterious_box_state.clone(),
+        end_turn_step: *end_turn_step,
+        scheduled_card_effects: canonical_scheduled,
+        flags: *flags,
+        pending_active,
+        pending_deferred,
+    };
+
+    let combat_key = combat.as_deref().map(|combat_state| {
+        let mk_types::state::CombatState {
+            phase,
+            enemies,
+            wounds_this_combat,
+            wounds_added_to_hand_this_combat,
+            fame_gained,
+            is_at_fortified_site,
+            units_allowed,
+            night_mana_rules,
+            assault_origin,
+            combat_hex_coord,
+            all_damage_blocked_this_phase,
+            discard_enemies_on_failure,
+            combat_context,
+            per_enemy_attack,
+            cumbersome_reductions,
+            used_defend,
+            defend_bonuses,
+            vampiric_armor_bonus,
+            paid_thugs_damage_influence,
+            damage_redirects,
+            enemy_assignments,
+            paid_heroes_assault_influence,
+            declared_attack_targets,
+            declared_attack_type,
+            has_paralyze_damage_to_hero,
+            ranged_siege_defeats,
+            city_color,
+        } = combat_state;
+
+        Box::new(CanonicalCombatKey {
+            phase: *phase,
+            enemies: canonicalize_enemies(enemies),
+            wounds_this_combat: *wounds_this_combat,
+            wounds_added_to_hand_this_combat: *wounds_added_to_hand_this_combat,
+            fame_gained: *fame_gained,
+            is_at_fortified_site: *is_at_fortified_site,
+            units_allowed: *units_allowed,
+            night_mana_rules: *night_mana_rules,
+            assault_origin: *assault_origin,
+            combat_hex_coord: *combat_hex_coord,
+            all_damage_blocked_this_phase: *all_damage_blocked_this_phase,
+            discard_enemies_on_failure: *discard_enemies_on_failure,
+            combat_context: *combat_context,
+            per_enemy_attack: per_enemy_attack.clone(),
+            cumbersome_reductions: cumbersome_reductions.clone(),
+            used_defend: used_defend.clone(),
+            defend_bonuses: defend_bonuses.clone(),
+            vampiric_armor_bonus: vampiric_armor_bonus.clone(),
+            paid_thugs_damage_influence: paid_thugs_damage_influence.clone(),
+            damage_redirects: damage_redirects.clone(),
+            enemy_assignments: enemy_assignments.clone(),
+            paid_heroes_assault_influence: *paid_heroes_assault_influence,
+            declared_attack_targets: declared_attack_targets
+                .as_ref()
+                .map(|targets| sorted_clone(targets)),
+            declared_attack_type: *declared_attack_type,
+            has_paralyze_damage_to_hero: *has_paralyze_damage_to_hero,
+            ranged_siege_defeats: *ranged_siege_defeats,
+            city_color: *city_color,
+        })
+    });
+
+    let shared_resources = match root {
+        Some(root_state)
+            if *enemy_tokens == root_state.enemy_tokens
+                && *decks == root_state.decks
+                && *offers == root_state.offers
+                && hex_tokens_match(map, &root_state.map) =>
+        {
+            None
         }
+        _ => Some(Box::new(SharedCombatResourcesKey {
+            enemy_tokens: enemy_tokens.clone(),
+            decks: decks.clone(),
+            offers: offers.clone(),
+            hex_tokens: map_hex_tokens(map),
+        })),
+    };
+
+    CombatTranspositionKey {
+        player: player_key,
+        combat: combat_key,
+        source_dice: canonicalize_source_dice(&source.dice),
+        active_modifiers: canonicalize_modifiers(active_modifiers),
+        rng: *rng,
+        wound_pile_count: *wound_pile_count,
+        game_ended: *game_ended,
+        mana_overload_center: mana_overload_center.clone(),
+        mana_enhancement_center: mana_enhancement_center.clone(),
+        source_opening_center: source_opening_center.clone(),
+        shared_resources,
     }
+}
 
-    // Units
-    for unit in &p.units {
-        unit.wounded.hash(&mut h);
-        unit.poisoned.hash(&mut h);
-        unit.used_resistance_this_combat.hash(&mut h);
-        unit.used_ability_indices.hash(&mut h);
-    }
+/// Build a sound DFS transposition key for a single-player combat `GameState`.
+pub fn combat_transposition_key(state: &GameState) -> CombatTranspositionKey {
+    build_combat_transposition_key(state, None)
+}
 
-    // Pending choice
-    p.pending.has_active().hash(&mut h);
-
-    // Active modifiers count
-    state.active_modifiers.len().hash(&mut h);
-
-    h.finish()
+/// Build a sound DFS transposition key, omitting large unchanged shared piles
+/// (`enemy_tokens`, `decks`, `offers`, hex tokens) relative to the search `root`.
+pub fn combat_transposition_key_with_root(
+    state: &GameState,
+    root: &GameState,
+) -> CombatTranspositionKey {
+    build_combat_transposition_key(state, Some(root))
 }
 
 // =============================================================================
@@ -1679,11 +2287,12 @@ struct DfsStats {
     best_score: Option<CombatScore>,
     best_path: Vec<LegalAction>,
     total_possible_fame: u32,
-    seen: HashSet<u64>,
+    use_transpositions: bool,
+    seen: HashSet<CombatTranspositionKey>,
 }
 
 impl DfsStats {
-    fn new(total_possible_fame: u32) -> Self {
+    fn new(total_possible_fame: u32, use_transpositions: bool) -> Self {
         Self {
             nodes_visited: 0,
             nodes_pruned: 0,
@@ -1691,6 +2300,7 @@ impl DfsStats {
             best_score: None,
             best_path: Vec::new(),
             total_possible_fame,
+            use_transpositions,
             seen: HashSet::new(),
         }
     }
@@ -1699,13 +2309,11 @@ impl DfsStats {
 fn dfs(
     state: &GameState,
     action_set: &LegalActionSet,
+    ctx: &DfsContext<'_>,
     stats: &mut DfsStats,
-    node_limit: u64,
-    pre: &PreCombatSnapshot,
     path: &mut Vec<LegalAction>,
-    weights: &CombatEvalWeights,
 ) {
-    if stats.nodes_visited >= node_limit {
+    if stats.nodes_visited >= ctx.node_limit {
         return;
     }
     stats.nodes_visited += 1;
@@ -1713,7 +2321,7 @@ fn dfs(
     let num_actions = action_set.actions.len();
 
     if is_combat_terminal(state, num_actions) {
-        let score = CombatScore::evaluate(pre, state, weights);
+        let score = CombatScore::evaluate(ctx.pre, state, ctx.weights);
         let is_best = stats
             .best_score
             .map(|b| score.total > b.total)
@@ -1727,7 +2335,7 @@ fn dfs(
 
     // Upper-bound pruning.
     if let Some(ref best) = stats.best_score {
-        let ub = upper_bound(state, pre, stats.total_possible_fame, weights);
+        let ub = upper_bound(state, ctx.pre, stats.total_possible_fame, ctx.weights);
         if ub <= best.total {
             stats.nodes_pruned += 1;
             return;
@@ -1735,10 +2343,12 @@ fn dfs(
     }
 
     // Transposition check.
-    let state_hash = combat_state_hash(state);
-    if !stats.seen.insert(state_hash) {
-        stats.transpositions += 1;
-        return;
+    if stats.use_transpositions {
+        let key = combat_transposition_key_with_root(state, ctx.root);
+        if !stats.seen.insert(key) {
+            stats.transpositions += 1;
+            return;
+        }
     }
 
     // Sort actions: card plays first, EndCombatPhase last.
@@ -1746,20 +2356,12 @@ fn dfs(
     sorted_actions.sort_by_key(|a| action_priority(a));
 
     for action in sorted_actions {
-        if stats.nodes_visited >= node_limit {
+        if stats.nodes_visited >= ctx.node_limit {
             return;
         }
         if let Some((child_state, child_actions)) = step(state, action) {
             path.push(action.clone());
-            dfs(
-                &child_state,
-                &child_actions,
-                stats,
-                node_limit,
-                pre,
-                path,
-                weights,
-            );
+            dfs(&child_state, &child_actions, ctx, stats, path);
             path.pop();
         }
     }
@@ -1773,15 +2375,27 @@ mod tests {
     use mk_types::ids::{CardId, EnemyId, EnemyTokenId};
     use std::time::Instant;
 
+    const TEST_CHILL: &str = "chill";
     const TEST_DIGGERS: &str = "diggers_1";
+    const TEST_EXPOSE: &str = "expose";
     const TEST_FIRE_ELEMENTAL: &str = "fire_elemental_1";
     const TEST_PROWLERS: &str = "prowlers_1";
+    const TEST_TREMOR: &str = "tremor";
     const TEST_DETERMINATION: &str = "determination";
     const TEST_ICE_BOLT: &str = "ice_bolt";
+    const TEST_IMPROVISATION: &str = "improvisation";
     const TEST_MARCH: &str = "march";
     const TEST_RAGE: &str = "rage";
     const TEST_STAMINA: &str = "stamina";
     const TEST_SWIFTNESS: &str = "swiftness";
+    const TEST_PEASANTS: &str = "peasants";
+    const TEST_UNIT_INSTANCE: &str = "unit_0";
+    const TEST_ENEMY_ZERO: &str = "enemy_0";
+    const TEST_ENEMY_ONE: &str = "enemy_1";
+    const TEST_MOD_ONE: &str = "mod_1";
+    const TEST_MOD_TWO: &str = "mod_2";
+    const TEST_SKILL_SWIFT: &str = "arythea_dark_negotiation";
+    const TEST_SUMMONED_ORC: &str = "orc_skirmishers_1";
 
     fn setup_combat_state(enemy_ids: &[&str], hand: Vec<&str>) -> GameState {
         let mut state = create_solo_game(42, Hero::Arythea);
@@ -2137,5 +2751,622 @@ mod tests {
             "greedy-vs-oracle: action_matches={action_matches}/{}, mean_absolute_terminal_score_error={mean_absolute_score_error:.2}, oracle_elapsed={oracle_elapsed:?}, greedy_elapsed={greedy_elapsed:?}, speed_ratio={speed_ratio:.1}x",
             cases.len(),
         );
+    }
+
+    #[test]
+    fn transposition_key_distinguishes_equal_sized_target_subsets() {
+        let mut s1 = setup_combat_state(&[TEST_DIGGERS, TEST_PROWLERS], vec![TEST_RAGE]);
+        let mut s2 = s1.clone();
+        s1.combat.as_mut().unwrap().declared_attack_targets =
+            Some(vec![mk_types::ids::CombatInstanceId::from(TEST_ENEMY_ZERO)]);
+        s2.combat.as_mut().unwrap().declared_attack_targets =
+            Some(vec![mk_types::ids::CombatInstanceId::from(TEST_ENEMY_ONE)]);
+
+        assert_ne!(
+            combat_transposition_key(&s1),
+            combat_transposition_key(&s2),
+            "equal-sized target subsets targeting different enemies must have distinct keys"
+        );
+    }
+
+    #[test]
+    fn transposition_key_distinguishes_equal_sized_modifier_lists() {
+        use mk_types::ids::ModifierId;
+        use mk_types::modifier::{
+            ActiveModifier, EnemyStat, ModifierDuration, ModifierEffect, ModifierScope,
+            ModifierSource,
+        };
+
+        let mut s1 = setup_combat_state(&[TEST_DIGGERS, TEST_PROWLERS], vec![TEST_RAGE]);
+        let mut s2 = s1.clone();
+        let player_id = s1.players[0].id.clone();
+
+        s1.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(TEST_MOD_ONE),
+            source: ModifierSource::Card {
+                card_id: CardId::from(TEST_RAGE),
+                player_id: player_id.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::OneEnemy {
+                enemy_id: TEST_ENEMY_ZERO.to_string(),
+            },
+            effect: ModifierEffect::EnemyStat {
+                stat: EnemyStat::Armor,
+                amount: -1,
+                minimum: 1,
+                attack_index: None,
+                per_resistance: false,
+                fortified_amount: None,
+                exclude_resistance: None,
+            },
+            created_at_round: 1,
+            created_by_player_id: player_id.clone(),
+        });
+        s2.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(TEST_MOD_TWO),
+            source: ModifierSource::Card {
+                card_id: CardId::from(TEST_RAGE),
+                player_id: player_id.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::OneEnemy {
+                enemy_id: TEST_ENEMY_ONE.to_string(),
+            },
+            effect: ModifierEffect::EnemyStat {
+                stat: EnemyStat::Armor,
+                amount: -2,
+                minimum: 1,
+                attack_index: None,
+                per_resistance: false,
+                fortified_amount: None,
+                exclude_resistance: None,
+            },
+            created_at_round: 1,
+            created_by_player_id: player_id,
+        });
+
+        assert_ne!(
+            combat_transposition_key(&s1),
+            combat_transposition_key(&s2),
+            "equal-sized modifier lists with different scopes/effects must have distinct keys"
+        );
+    }
+
+    #[test]
+    fn transposition_key_distinguishes_pending_choices_and_hand_order() {
+        use mk_types::effect::CardEffect;
+        use mk_types::pending::{ActivePending, ChoiceResolution, PendingChoice};
+
+        let mut s1 = setup_combat_state(&[TEST_DIGGERS], vec![TEST_RAGE, TEST_MARCH]);
+        let mut s2 = setup_combat_state(&[TEST_DIGGERS], vec![TEST_MARCH, TEST_RAGE]);
+
+        s1.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: Some(CardId::from(TEST_IMPROVISATION)),
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![CardEffect::GainBlock {
+                amount: 3,
+                element: mk_types::enums::Element::Physical,
+            }],
+            continuation: Vec::new(),
+            resolution: ChoiceResolution::DiscardThenContinue {
+                eligible_indices: vec![0],
+            },
+            movement_bonus_applied: false,
+        }));
+        s2.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: Some(CardId::from(TEST_IMPROVISATION)),
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![CardEffect::GainBlock {
+                amount: 3,
+                element: mk_types::enums::Element::Physical,
+            }],
+            continuation: Vec::new(),
+            resolution: ChoiceResolution::DiscardThenContinue {
+                eligible_indices: vec![0],
+            },
+            movement_bonus_applied: false,
+        }));
+
+        assert_ne!(
+            combat_transposition_key(&s1),
+            combat_transposition_key(&s2),
+            "pending choice referencing hand_index 0 must preserve hand order"
+        );
+
+        let mut s3 = setup_combat_state(&[TEST_DIGGERS], vec![TEST_RAGE, TEST_MARCH]);
+        let mut s4 = s3.clone();
+        s3.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: Some(CardId::from(TEST_RAGE)),
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![CardEffect::GainAttack {
+                amount: 2,
+                combat_type: CombatType::Melee,
+                element: mk_types::enums::Element::Physical,
+            }],
+            continuation: Vec::new(),
+            resolution: ChoiceResolution::Standard,
+            movement_bonus_applied: false,
+        }));
+        s4.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: Some(CardId::from(TEST_DETERMINATION)),
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![CardEffect::GainBlock {
+                amount: 2,
+                element: mk_types::enums::Element::Physical,
+            }],
+            continuation: Vec::new(),
+            resolution: ChoiceResolution::Standard,
+            movement_bonus_applied: false,
+        }));
+
+        assert_ne!(
+            combat_transposition_key(&s3),
+            combat_transposition_key(&s4),
+            "different pending choices must have distinct keys"
+        );
+    }
+
+    #[test]
+    fn transposition_key_distinguishes_unit_readiness() {
+        use mk_types::enums::UnitState;
+        use mk_types::ids::{UnitId, UnitInstanceId};
+        use mk_types::state::PlayerUnit;
+
+        let mut s1 = setup_combat_state(&[TEST_DIGGERS], vec![TEST_RAGE]);
+        s1.players[0].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(TEST_UNIT_INSTANCE),
+            unit_id: UnitId::from(TEST_PEASANTS),
+            level: 1,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+        let mut s2 = s1.clone();
+        s2.players[0].units[0].state = UnitState::Spent;
+
+        assert_ne!(
+            combat_transposition_key(&s1),
+            combat_transposition_key(&s2),
+            "unit readiness (Ready vs Spent) must produce distinct keys"
+        );
+    }
+
+    #[test]
+    fn transposition_key_distinguishes_combat_pools_resources_and_cooldowns() {
+        let base = setup_combat_state(&[TEST_DIGGERS], vec![TEST_RAGE]);
+
+        let mut with_phys_attack = base.clone();
+        with_phys_attack.players[0]
+            .combat_accumulator
+            .attack
+            .normal_elements
+            .physical = 3;
+        assert_ne!(
+            combat_transposition_key(&base),
+            combat_transposition_key(&with_phys_attack)
+        );
+
+        let mut with_ranged_phys = base.clone();
+        with_ranged_phys.players[0]
+            .combat_accumulator
+            .attack
+            .ranged_elements
+            .physical = 2;
+        assert_ne!(
+            combat_transposition_key(&base),
+            combat_transposition_key(&with_ranged_phys)
+        );
+
+        let mut with_siege_cf = base.clone();
+        with_siege_cf.players[0]
+            .combat_accumulator
+            .attack
+            .siege_elements
+            .cold_fire = 2;
+        assert_ne!(
+            combat_transposition_key(&base),
+            combat_transposition_key(&with_siege_cf)
+        );
+
+        let mut with_block_phys = base.clone();
+        with_block_phys.players[0]
+            .combat_accumulator
+            .block_elements
+            .physical = 2;
+        assert_ne!(
+            combat_transposition_key(&base),
+            combat_transposition_key(&with_block_phys)
+        );
+
+        let mut with_swift_block = base.clone();
+        with_swift_block.players[0]
+            .combat_accumulator
+            .swift_block_elements
+            .ice = 2;
+        assert_ne!(
+            combat_transposition_key(&base),
+            combat_transposition_key(&with_swift_block)
+        );
+
+        let mut with_move = base.clone();
+        with_move.players[0].move_points = 2;
+        assert_ne!(
+            combat_transposition_key(&base),
+            combat_transposition_key(&with_move)
+        );
+
+        let mut with_influence = base.clone();
+        with_influence.players[0].influence_points = 2;
+        assert_ne!(
+            combat_transposition_key(&base),
+            combat_transposition_key(&with_influence)
+        );
+
+        let mut with_healing = base.clone();
+        with_healing.players[0].healing_points = 1;
+        assert_ne!(
+            combat_transposition_key(&base),
+            combat_transposition_key(&with_healing)
+        );
+
+        let mut with_cumbersome = base.clone();
+        with_cumbersome
+            .combat
+            .as_mut()
+            .unwrap()
+            .cumbersome_reductions
+            .insert(TEST_ENEMY_ZERO.to_string(), 1);
+        assert_ne!(
+            combat_transposition_key(&base),
+            combat_transposition_key(&with_cumbersome)
+        );
+
+        let mut with_cooldown = base.clone();
+        with_cooldown.players[0]
+            .skill_cooldowns
+            .used_this_combat
+            .push(mk_types::ids::SkillId::from(TEST_SKILL_SWIFT));
+        assert_ne!(
+            combat_transposition_key(&base),
+            combat_transposition_key(&with_cooldown)
+        );
+
+        let mut with_die_color = base.clone();
+        with_die_color.source.dice[0].color = mk_types::enums::ManaColor::White;
+        assert_ne!(
+            combat_transposition_key(&base),
+            combat_transposition_key(&with_die_color)
+        );
+
+        let mut with_token_restriction = base.clone();
+        with_token_restriction.players[0].pure_mana.push(mk_types::state::ManaToken {
+            color: mk_types::enums::ManaColor::Blue,
+            source: mk_types::state::ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        let mut with_token_restricted = with_token_restriction.clone();
+        with_token_restricted.players[0].pure_mana[0].cannot_power_spells = true;
+        assert_ne!(
+            combat_transposition_key(&with_token_restriction),
+            combat_transposition_key(&with_token_restricted)
+        );
+
+        let mut with_rng = base.clone();
+        with_rng.rng.counter += 1;
+        assert_ne!(
+            combat_transposition_key(&base),
+            combat_transposition_key(&with_rng)
+        );
+
+        let mut with_tokens_mutated = base.clone();
+        with_tokens_mutated
+            .enemy_tokens
+            .green_draw
+            .push(EnemyTokenId::from(TEST_SUMMONED_ORC));
+        assert_ne!(
+            combat_transposition_key(&base),
+            combat_transposition_key(&with_tokens_mutated)
+        );
+        assert_ne!(
+            combat_transposition_key_with_root(&base, &base),
+            combat_transposition_key_with_root(&with_tokens_mutated, &base)
+        );
+    }
+
+    #[test]
+    fn transposition_key_canonicalizes_target_sets_and_independent_modifiers() {
+        use mk_types::ids::ModifierId;
+        use mk_types::modifier::{
+            ActiveModifier, EnemyStat, ModifierDuration, ModifierEffect, ModifierScope,
+            ModifierSource,
+        };
+
+        let mut t1 = setup_combat_state(&[TEST_DIGGERS, TEST_PROWLERS], vec![TEST_RAGE]);
+        let mut t2 = t1.clone();
+        t1.combat.as_mut().unwrap().declared_attack_targets = Some(vec![
+            mk_types::ids::CombatInstanceId::from(TEST_ENEMY_ZERO),
+            mk_types::ids::CombatInstanceId::from(TEST_ENEMY_ONE),
+        ]);
+        t2.combat.as_mut().unwrap().declared_attack_targets = Some(vec![
+            mk_types::ids::CombatInstanceId::from(TEST_ENEMY_ONE),
+            mk_types::ids::CombatInstanceId::from(TEST_ENEMY_ZERO),
+        ]);
+        assert_eq!(
+            combat_transposition_key(&t1),
+            combat_transposition_key(&t2),
+            "target subset ordering must canonicalize"
+        );
+
+        let base = setup_combat_state(&[TEST_DIGGERS, TEST_PROWLERS], vec![TEST_RAGE]);
+        let player_id = base.players[0].id.clone();
+        let mod_a = ActiveModifier {
+            id: ModifierId::from(TEST_MOD_ONE),
+            source: ModifierSource::Card {
+                card_id: CardId::from(TEST_CHILL),
+                player_id: player_id.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::OneEnemy {
+                enemy_id: TEST_ENEMY_ZERO.to_string(),
+            },
+            effect: ModifierEffect::EnemyStat {
+                stat: EnemyStat::Armor,
+                amount: -1,
+                minimum: 1,
+                attack_index: None,
+                per_resistance: false,
+                fortified_amount: None,
+                exclude_resistance: None,
+            },
+            created_at_round: 1,
+            created_by_player_id: player_id.clone(),
+        };
+        let mod_b = ActiveModifier {
+            id: ModifierId::from(TEST_MOD_TWO),
+            source: ModifierSource::Card {
+                card_id: CardId::from(TEST_EXPOSE),
+                player_id: player_id.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::OneEnemy {
+                enemy_id: TEST_ENEMY_ONE.to_string(),
+            },
+            effect: ModifierEffect::RemoveFireResistance,
+            created_at_round: 1,
+            created_by_player_id: player_id.clone(),
+        };
+        let mut m1 = base.clone();
+        m1.active_modifiers.push(mod_a.clone());
+        m1.active_modifiers.push(mod_b.clone());
+        let mut m2 = base.clone();
+        m2.active_modifiers.push(mod_b);
+        m2.active_modifiers.push(mod_a);
+        assert_eq!(
+            combat_transposition_key(&m1),
+            combat_transposition_key(&m2),
+            "independent modifiers pushed in different order must share a transposition key"
+        );
+
+        let bonus_a = ActiveModifier {
+            id: ModifierId::from(TEST_MOD_ONE),
+            source: ModifierSource::Card {
+                card_id: CardId::from(TEST_RAGE),
+                player_id: player_id.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::AttackBlockCardBonus {
+                attack_bonus: 2,
+                block_bonus: 0,
+                ranged_siege_attack_bonus: None,
+            },
+            created_at_round: 1,
+            created_by_player_id: player_id.clone(),
+        };
+        let bonus_b = ActiveModifier {
+            id: ModifierId::from(TEST_MOD_TWO),
+            source: ModifierSource::Card {
+                card_id: CardId::from(TEST_DETERMINATION),
+                player_id: player_id.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::AttackBlockCardBonus {
+                attack_bonus: 4,
+                block_bonus: 0,
+                ranged_siege_attack_bonus: None,
+            },
+            created_at_round: 1,
+            created_by_player_id: player_id,
+        };
+        let mut c1 = base.clone();
+        c1.active_modifiers.push(bonus_a.clone());
+        c1.active_modifiers.push(bonus_b.clone());
+        let mut c2 = base;
+        c2.active_modifiers.push(bonus_b);
+        c2.active_modifiers.push(bonus_a);
+        assert_ne!(
+            combat_transposition_key(&c1),
+            combat_transposition_key(&c2),
+            "multiple consumable AttackBlockCardBonus modifiers depend on order"
+        );
+    }
+
+    #[test]
+    fn transposition_key_and_replay_cache_hash_serve_distinct_roles() {
+        let state = setup_combat_state(
+            &[TEST_DIGGERS],
+            vec![TEST_RAGE, TEST_DETERMINATION, TEST_MARCH],
+        );
+        let rage_first = replay_combat(
+            &state,
+            &[
+                LegalAction::PlayCardSideways {
+                    hand_index: 0,
+                    card_id: CardId::from(TEST_RAGE),
+                    sideways_as: SidewaysAs::Attack,
+                },
+                LegalAction::PlayCardSideways {
+                    hand_index: 0,
+                    card_id: CardId::from(TEST_DETERMINATION),
+                    sideways_as: SidewaysAs::Attack,
+                },
+            ],
+        );
+        let det_first = replay_combat(
+            &state,
+            &[
+                LegalAction::PlayCardSideways {
+                    hand_index: 1,
+                    card_id: CardId::from(TEST_DETERMINATION),
+                    sideways_as: SidewaysAs::Attack,
+                },
+                LegalAction::PlayCardSideways {
+                    hand_index: 0,
+                    card_id: CardId::from(TEST_RAGE),
+                    sideways_as: SidewaysAs::Attack,
+                },
+            ],
+        );
+
+        assert!(!rage_first.players[0].pending.has_active());
+        assert!(!det_first.players[0].pending.has_active());
+        assert_eq!(
+            combat_transposition_key_with_root(&rage_first, &state),
+            combat_transposition_key_with_root(&det_first, &state),
+            "permutation-equivalent card plays should collapse in the DFS transposition key"
+        );
+        assert_ne!(
+            combat_resolution_cache_hash(&rage_first).unwrap(),
+            combat_resolution_cache_hash(&det_first).unwrap(),
+            "replay-safe resolution cache hash must stay distinct when play_area order differs"
+        );
+
+        let reordered_hand = setup_combat_state(
+            &[TEST_DIGGERS],
+            vec![TEST_DETERMINATION, TEST_RAGE, TEST_MARCH],
+        );
+        assert_eq!(
+            combat_transposition_key(&state),
+            combat_transposition_key(&reordered_hand),
+            "hand order should canonicalize when no active pending choice exists"
+        );
+        assert_ne!(
+            combat_resolution_cache_hash(&state).unwrap(),
+            combat_resolution_cache_hash(&reordered_hand).unwrap(),
+            "replay-safe resolution cache hash must preserve hand index order"
+        );
+    }
+
+    #[test]
+    fn complete_search_with_transpositions_matches_no_transposition_baseline() {
+        use mk_types::enums::UnitState;
+        use mk_types::ids::{UnitId, UnitInstanceId};
+        use mk_types::state::PlayerUnit;
+
+        let config = CombatSearchConfig {
+            node_limit: 200_000,
+            seed_rollouts: 0,
+            ..CombatSearchConfig::default()
+        };
+
+        let simple = setup_combat_state(&[TEST_DIGGERS], vec![TEST_RAGE, TEST_DETERMINATION]);
+
+        let multi_enemy = advance_to_block(setup_combat_state(
+            &[TEST_DIGGERS, TEST_PROWLERS],
+            vec![TEST_RAGE, TEST_DETERMINATION, TEST_SWIFTNESS],
+        ));
+
+        let with_modifiers = setup_combat_state(
+            &[TEST_DIGGERS, TEST_PROWLERS],
+            vec![TEST_CHILL, TEST_TREMOR, TEST_RAGE],
+        );
+
+        let with_pending_choices = advance_to_block(setup_combat_state(
+            &[TEST_DIGGERS],
+            vec![TEST_IMPROVISATION, TEST_RAGE, TEST_DETERMINATION],
+        ));
+
+        let mut with_unit =
+            advance_to_block(setup_combat_state(&[TEST_DIGGERS], vec![TEST_RAGE, TEST_MARCH]));
+        with_unit.players[0].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(TEST_UNIT_INSTANCE),
+            unit_id: UnitId::from(TEST_PEASANTS),
+            level: 1,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+
+        let cases = [
+            ("simple", simple),
+            ("multi_enemy_target_subsets", multi_enemy),
+            ("modifier_cards", with_modifiers),
+            ("pending_choices", with_pending_choices),
+            ("unit_readiness", with_unit),
+        ];
+
+        for (name, state) in &cases {
+            let pre = PreCombatSnapshot::from_state(state);
+
+            let base_start = Instant::now();
+            let base = search_combat_without_transpositions(state, &config);
+            let base_elapsed = base_start.elapsed();
+
+            let opt_start = Instant::now();
+            let opt = search_combat(state, &config);
+            let opt_elapsed = opt_start.elapsed();
+
+            assert!(base.complete, "{name}: baseline search did not complete");
+            assert!(opt.complete, "{name}: transposition search did not complete");
+            assert_eq!(
+                opt.score, base.score,
+                "{name}: transposition score {} != baseline score {}",
+                opt.score, base.score
+            );
+            assert_eq!(opt.fame_gained, base.fame_gained, "{name}: fame mismatch");
+            assert_eq!(
+                opt.wounds_taken, base.wounds_taken,
+                "{name}: wounds mismatch"
+            );
+            assert!(
+                opt.transpositions > 0,
+                "{name}: expected transposition hits > 0"
+            );
+            assert!(
+                opt.nodes_visited <= base.nodes_visited,
+                "{name}: transposition visited {} > baseline {}",
+                opt.nodes_visited,
+                base.nodes_visited
+            );
+
+            let replayed = replay_combat(state, &opt.actions);
+            let replay_score =
+                CombatScore::evaluate(&pre, &replayed, &config.eval_weights);
+            assert_eq!(
+                replay_score.total, opt.score,
+                "{name}: replayed optimal action sequence score mismatch"
+            );
+
+            eprintln!(
+                "[{name}] score={:.0} | base_nodes={} ({base_elapsed:?}) | trans_nodes={} (hits={}, unique={}, {opt_elapsed:?})",
+                opt.score,
+                base.nodes_visited,
+                opt.nodes_visited,
+                opt.transpositions,
+                opt.unique_states,
+            );
+        }
     }
 }

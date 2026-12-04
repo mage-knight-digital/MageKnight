@@ -4,10 +4,10 @@
 //!   node_limit defaults to 10_000_000
 
 use std::collections::HashSet;
-use std::hash::{Hash, Hasher};
 use std::time::Instant;
 
 use mk_engine::action_pipeline::{apply_legal_action, ApplyResult};
+use mk_engine::combat_search::{combat_transposition_key_with_root, CombatTranspositionKey};
 use mk_engine::legal_actions::enumerate_legal_actions;
 use mk_engine::undo::UndoStack;
 use mk_env::training_scenario::{create_training_game, TrainingScenario};
@@ -132,97 +132,14 @@ fn step(state: &GameState, action: &LegalAction) -> Option<(GameState, LegalActi
 }
 
 // =============================================================================
-// Transposition table: hash combat-relevant state to detect equivalent positions
-// =============================================================================
-
-/// Hash the combat-relevant parts of GameState. Two states that hash the same
-/// will produce identical subtrees, so we only need to explore one.
-/// Hand is sorted so card order doesn't matter (the key symmetry-breaking).
-fn combat_state_hash(state: &GameState) -> u64 {
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    let p = &state.players[0];
-
-    // Hand (sorted — this is the key insight: order doesn't matter)
-    let mut hand: Vec<&str> = p.hand.iter().map(|c| c.as_str()).collect();
-    hand.sort_unstable();
-    for card in &hand {
-        card.hash(&mut h);
-    }
-
-    // Combat accumulator — all attack/block values
-    let atk = &p.combat_accumulator.attack;
-    atk.normal.hash(&mut h);
-    atk.ranged.hash(&mut h);
-    atk.siege.hash(&mut h);
-    atk.normal_elements.fire.hash(&mut h);
-    atk.normal_elements.ice.hash(&mut h);
-    atk.normal_elements.cold_fire.hash(&mut h);
-    atk.ranged_elements.fire.hash(&mut h);
-    atk.ranged_elements.ice.hash(&mut h);
-    atk.siege_elements.fire.hash(&mut h);
-    atk.siege_elements.ice.hash(&mut h);
-    p.combat_accumulator.block.hash(&mut h);
-    p.combat_accumulator.block_elements.fire.hash(&mut h);
-    p.combat_accumulator.block_elements.ice.hash(&mut h);
-    p.combat_accumulator.assigned_block.hash(&mut h);
-
-    // Wounds
-    p.wounds_received_this_turn.hand.hash(&mut h);
-    p.wounds_received_this_turn.discard.hash(&mut h);
-
-    // Crystals
-    p.crystals.red.hash(&mut h);
-    p.crystals.blue.hash(&mut h);
-    p.crystals.green.hash(&mut h);
-    p.crystals.white.hash(&mut h);
-
-    // Mana tokens (sorted for order independence)
-    let mut tokens: Vec<(u8, u8)> = p.pure_mana.iter()
-        .map(|t| (t.color as u8, t.source as u8))
-        .collect();
-    tokens.sort_unstable();
-    tokens.hash(&mut h);
-
-    // Source dice state
-    for die in &state.source.dice {
-        die.is_depleted.hash(&mut h);
-        die.taken_by_player_id.is_some().hash(&mut h);
-    }
-
-    // Combat state
-    if let Some(ref c) = state.combat {
-        std::mem::discriminant(&c.phase).hash(&mut h);
-        for enemy in &c.enemies {
-            enemy.is_blocked.hash(&mut h);
-            enemy.is_defeated.hash(&mut h);
-            enemy.damage_assigned.hash(&mut h);
-            enemy.attacks_blocked.hash(&mut h);
-            enemy.attacks_damage_assigned.hash(&mut h);
-        }
-        if let Some(ref targets) = c.declared_attack_targets {
-            targets.len().hash(&mut h);
-        }
-    }
-
-    // Units
-    for unit in &p.units {
-        unit.wounded.hash(&mut h);
-        unit.used_resistance_this_combat.hash(&mut h);
-        unit.used_ability_indices.hash(&mut h);
-    }
-
-    // Pending choice (variant matters — different choices = different subtrees)
-    p.pending.has_active().hash(&mut h);
-
-    // Active modifiers count (rough proxy — different modifiers = different state)
-    state.active_modifiers.len().hash(&mut h);
-
-    h.finish()
-}
-
-// =============================================================================
 // Exhaustive DFS
 // =============================================================================
+
+struct DfsContext<'a> {
+    root: &'a GameState,
+    node_limit: u64,
+    pre: &'a PreCombatSnapshot,
+}
 
 struct DfsStats {
     nodes_visited: u64,
@@ -239,7 +156,7 @@ struct DfsStats {
     /// Total fame from killing ALL enemies (precomputed upper bound on fame)
     total_possible_fame: u32,
     /// Transposition table: states we've already fully explored
-    seen: HashSet<u64>,
+    seen: HashSet<CombatTranspositionKey>,
 }
 
 impl DfsStats {
@@ -401,12 +318,11 @@ fn dfs(
     state: &GameState,
     action_set: &LegalActionSet,
     depth: u32,
+    ctx: &DfsContext<'_>,
     stats: &mut DfsStats,
-    node_limit: u64,
-    pre: &PreCombatSnapshot,
     path: &mut Vec<LegalAction>,
 ) {
-    if stats.nodes_visited >= node_limit { return; }
+    if stats.nodes_visited >= ctx.node_limit { return; }
     stats.nodes_visited += 1;
 
     if stats.nodes_visited.is_multiple_of(500_000) {
@@ -420,7 +336,7 @@ fn dfs(
 
     if is_combat_terminal(state, num_actions) {
         stats.leaves += 1;
-        let score = CombatScore::evaluate(pre, state);
+        let score = CombatScore::evaluate(ctx.pre, state);
         stats.score_sum += score.total;
         stats.score_count += 1;
         let is_best = stats.best_score.map(|b| score.total > b.total).unwrap_or(true);
@@ -433,7 +349,7 @@ fn dfs(
 
     // Pruning: if the best possible outcome from here can't beat our current best, skip.
     if let Some(ref best) = stats.best_score {
-        let ub = upper_bound(state, pre, stats.total_possible_fame);
+        let ub = upper_bound(state, ctx.pre, stats.total_possible_fame);
         if ub <= best.total {
             stats.nodes_pruned += 1;
             return;
@@ -441,8 +357,8 @@ fn dfs(
     }
 
     // Transposition check: skip states we've already fully explored.
-    let state_hash = combat_state_hash(state);
-    if !stats.seen.insert(state_hash) {
+    let key = combat_transposition_key_with_root(state, ctx.root);
+    if !stats.seen.insert(key) {
         stats.transpositions += 1;
         return;
     }
@@ -457,10 +373,10 @@ fn dfs(
     sorted_actions.sort_by_key(|a| action_priority(a));
 
     for action in sorted_actions {
-        if stats.nodes_visited >= node_limit { return; }
+        if stats.nodes_visited >= ctx.node_limit { return; }
         if let Some((child_state, child_actions)) = step(state, action) {
             path.push(action.clone());
-            dfs(&child_state, &child_actions, depth + 1, stats, node_limit, pre, path);
+            dfs(&child_state, &child_actions, depth + 1, ctx, stats, path);
             path.pop();
         }
     }
@@ -1778,9 +1694,14 @@ fn run_scenario(name: &str, scenario: TrainingScenario, seed: u32, dfs_node_limi
         dfs_stats.best_path = seed_path;
     }
 
+    let ctx = DfsContext {
+        root: &setup.state,
+        node_limit: dfs_node_limit,
+        pre: &pre,
+    };
     let mut path = Vec::new();
     let dfs_start = Instant::now();
-    dfs(&setup.state, &setup.action_set, 0, &mut dfs_stats, dfs_node_limit, &pre, &mut path);
+    dfs(&setup.state, &setup.action_set, 0, &ctx, &mut dfs_stats, &mut path);
     let dfs_elapsed = dfs_start.elapsed();
     eprintln!();
 
