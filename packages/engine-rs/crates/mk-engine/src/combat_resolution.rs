@@ -35,7 +35,7 @@ pub fn is_attack_resisted(element: Element, resistances: &[ResistanceElement]) -
 /// Calculate effective attack value after resistance halving.
 ///
 /// Each elemental component is checked against the combined resistance set.
-/// Resisted elements are halved (floor division). Non-resisted keep full value.
+/// The resisted subtotal is halved, rounding down.
 pub fn calculate_effective_attack(
     attack_elements: &ElementalValues,
     resistances: &[ResistanceElement],
@@ -52,7 +52,7 @@ fn effective_attack_against_group(
     resistances: &[ResistanceElement],
     cold_fire_resisted: bool,
 ) -> u32 {
-    [
+    let (efficient, inefficient) = [
         (
             attack.physical,
             resistances.contains(&ResistanceElement::Physical),
@@ -62,8 +62,14 @@ fn effective_attack_against_group(
         (attack.cold_fire, cold_fire_resisted),
     ]
     .into_iter()
-    .map(|(value, resisted)| if resisted { value / 2 } else { value })
-    .sum()
+    .fold((0, 0), |(efficient, inefficient), (value, resisted)| {
+        if resisted {
+            (efficient, inefficient + value)
+        } else {
+            (efficient + value, inefficient)
+        }
+    });
+    efficient + inefficient / 2
 }
 
 /// Combine resistances from all target enemies (union).
@@ -1275,8 +1281,7 @@ mod tests {
             ice: 4,
             cold_fire: 1,
         };
-        // Fire + Ice resistance: fire halved (1), ice halved (2), cold_fire halved (0)
-        // Physical: 3. Total = 3 + 1 + 2 + 0 = 6
+        // Physical contributes 3. Fire, Ice and Cold Fire contribute (2 + 4 + 1) / 2.
         assert_eq!(
             calculate_effective_attack(
                 &elements,

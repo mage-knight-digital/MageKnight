@@ -849,9 +849,15 @@ pub(super) fn apply_end_combat_phase(
             // Set all_damage_blocked_this_phase for conditional effects (e.g. BlockedSuccessfully)
             let all_blocked = {
                 let combat = state.combat.as_ref().unwrap();
-                combat.enemies.iter().filter(|enemy| {
-                    !enemy.is_defeated && combat_resolution::player_faces_enemy(combat, player_id.as_str(), enemy)
-                }).all(|enemy| enemy.is_blocked)
+                combat
+                    .enemies
+                    .iter()
+                    .filter(|enemy| {
+                        !enemy.is_defeated
+                            && !enemy.is_summoner_hidden
+                            && combat_resolution::player_faces_enemy(combat, player_id.as_str(), enemy)
+                    })
+                    .all(|enemy| enemy.is_blocked)
             };
             state.combat.as_mut().unwrap().all_damage_blocked_this_phase = all_blocked;
 

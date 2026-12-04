@@ -524,6 +524,45 @@ fn cancelling_an_elusive_attack_keeps_the_higher_armor() {
 }
 
 #[test]
+fn resisted_attack_components_are_combined_before_halving() {
+    const FIRE_GOLEMS: &str = "fire_golems";
+    let mut state = setup_combat_game(&[FIRE_GOLEMS]);
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::Attack;
+    combat.declared_attack_targets = Some(vec![combat.enemies[0].instance_id.clone()]);
+    combat.declared_attack_type = Some(CombatType::Melee);
+    state.players[0].combat_accumulator.attack.normal_elements = ElementalValues {
+        physical: 1,
+        fire: 1,
+        cold_fire: 3,
+        ..Default::default()
+    };
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::ResolveAttack));
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+}
+
+#[test]
+fn blocking_the_summon_completes_the_block_phase_successfully() {
+    const ORC_SUMMONERS: &str = "orc_summoners";
+    const GARGOYLE_TOKEN: &str = "gargoyle_1";
+    let mut state = setup_combat_game(&[ORC_SUMMONERS]);
+    state.enemy_tokens.brown_draw = vec![GARGOYLE_TOKEN.into()];
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndCombatPhase));
+    let combat = state.combat.as_ref().unwrap();
+    assert!(combat.enemies[0].is_summoner_hidden);
+    let summon = combat.enemies[1].instance_id.clone();
+    state.players[0].combat_accumulator.block_elements.physical = 5;
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::DeclareBlock { enemy_instance_id, attack_index: 0 }
+            if *enemy_instance_id == summon)
+    });
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndCombatPhase));
+    assert!(state.combat.as_ref().unwrap().all_damage_blocked_this_phase);
+}
+
+#[test]
 fn declare_block_marks_attack_blocked() {
     let mut state = setup_combat_game(&["prowlers"]); // 4 physical
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
