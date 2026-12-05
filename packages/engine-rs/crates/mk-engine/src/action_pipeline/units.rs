@@ -247,43 +247,9 @@ pub(super) fn apply_activate_unit(
         crate::card_play::check_mana_enhancement_trigger(state, player_idx, consumed_color);
     }
 
-    // Compute UnitCombatBonus and UnitBlockBonus from active modifiers
-    use mk_types::modifier::{ModifierEffect, ModifierScope};
-    let player_id = &state.players[player_idx].id;
-    let (unit_attack_bonus, unit_block_bonus): (i32, i32) = state
-        .active_modifiers
-        .iter()
-        .filter(|m| {
-            m.created_by_player_id == *player_id
-                && matches!(m.scope, ModifierScope::AllUnits)
-        })
-        .fold((0i32, 0i32), |(atk, blk), m| {
-            if let ModifierEffect::UnitCombatBonus {
-                attack_bonus,
-                block_bonus,
-            } = &m.effect
-            {
-                (atk + *attack_bonus, blk + *block_bonus)
-            } else {
-                (atk, blk)
-            }
-        });
-
-    let extra_block_bonus: i32 = state
-        .active_modifiers
-        .iter()
-        .filter(|m| {
-            m.created_by_player_id == *player_id
-                && matches!(m.scope, ModifierScope::AllUnits)
-        })
-        .filter_map(|m| {
-            if let ModifierEffect::UnitBlockBonus { amount } = &m.effect {
-                Some(*amount)
-            } else {
-                None
-            }
-        })
-        .sum();
+    // Compute UnitCombatBonus, UnitAttackBonus, and UnitBlockBonus from active modifiers
+    let (unit_attack_bonus, unit_block_bonus) =
+        compute_unit_combat_bonuses(state, player_idx, Some(unit_idx), unit_instance_id);
 
     // Apply the ability effect
     use mk_data::units::UnitAbility;
@@ -293,7 +259,7 @@ pub(super) fn apply_activate_unit(
             apply_attack_with_modifiers(state, player_idx, boosted, CombatType::Melee, element);
         }
         UnitAbility::Block { value, element } => {
-            let boosted = (value as i32 + unit_block_bonus + extra_block_bonus).max(0) as u32;
+            let boosted = (value as i32 + unit_block_bonus).max(0) as u32;
             let acc = &mut state.players[player_idx].combat_accumulator;
             acc.block += boosted;
             add_to_elemental(&mut acc.block_elements, element, boosted);
@@ -444,11 +410,12 @@ pub(super) fn apply_activate_unit(
                 state, player_idx, unit_instance_id, template,
             )?;
         }
-        UnitAbility::CoordinatedFire { ranged_value, element, unit_attack_bonus } => {
+        UnitAbility::CoordinatedFire { ranged_value, element, unit_attack_bonus: coordinated_bonus } => {
             // Add ranged attack to accumulator (respects modifiers)
-            apply_attack_with_modifiers(state, player_idx, ranged_value, CombatType::Ranged, element);
+            let boosted = (ranged_value as i32 + unit_attack_bonus).max(0) as u32;
+            apply_attack_with_modifiers(state, player_idx, boosted, CombatType::Ranged, element);
 
-            // Add UnitAttackBonus modifier
+            // Add UnitAttackBonus modifier for other units
             use mk_types::modifier::{
                 ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
             };
@@ -468,7 +435,8 @@ pub(super) fn apply_activate_unit(
                 duration: ModifierDuration::Combat,
                 scope: ModifierScope::AllUnits,
                 effect: ModifierEffect::UnitAttackBonus {
-                    amount: unit_attack_bonus,
+                    amount: coordinated_bonus,
+                    exclude_unit_instance_id: Some(unit_instance_id.clone()),
                 },
                 created_at_round: state.round,
                 created_by_player_id: player_id,
@@ -701,6 +669,12 @@ pub(super) fn apply_resolve_unit_ability_choice(
         }
 
         let chosen = options[choice_index];
+        let unit_idx = state.players[player_idx]
+            .units
+            .iter()
+            .position(|u| u.instance_id == unit_instance_id);
+        let (unit_attack_bonus, unit_block_bonus) =
+            compute_unit_combat_bonuses(state, player_idx, unit_idx, &unit_instance_id);
 
         // Apply the chosen option
         use mk_types::pending::UnitAbilityChoiceOption;
@@ -712,12 +686,14 @@ pub(super) fn apply_resolve_unit_ability_choice(
                 state.players[player_idx].influence_points += value;
             }
             UnitAbilityChoiceOption::GainAttack { value, element } => {
-                apply_attack_with_modifiers(state, player_idx, value, CombatType::Melee, element);
+                let boosted = (value as i32 + unit_attack_bonus).max(0) as u32;
+                apply_attack_with_modifiers(state, player_idx, boosted, CombatType::Melee, element);
             }
             UnitAbilityChoiceOption::GainBlock { value, element } => {
+                let boosted = (value as i32 + unit_block_bonus).max(0) as u32;
                 let acc = &mut state.players[player_idx].combat_accumulator;
-                acc.block += value;
-                add_to_elemental(&mut acc.block_elements, element, value);
+                acc.block += boosted;
+                add_to_elemental(&mut acc.block_elements, element, boosted);
             }
             UnitAbilityChoiceOption::GainManaToken { color } => {
                 state.players[player_idx].pure_mana.push(ManaToken {
@@ -748,13 +724,15 @@ pub(super) fn apply_resolve_unit_ability_choice(
             }
             UnitAbilityChoiceOption::GainColdFireAttack { value, mana_cost } => {
                 consume_altem_mana(state, player_idx, mana_cost)?;
-                apply_attack_with_modifiers(state, player_idx, value, CombatType::Melee, Element::ColdFire);
+                let boosted = (value as i32 + unit_attack_bonus).max(0) as u32;
+                apply_attack_with_modifiers(state, player_idx, boosted, CombatType::Melee, Element::ColdFire);
             }
             UnitAbilityChoiceOption::GainColdFireBlock { value, mana_cost } => {
                 consume_altem_mana(state, player_idx, mana_cost)?;
+                let boosted = (value as i32 + unit_block_bonus).max(0) as u32;
                 let acc = &mut state.players[player_idx].combat_accumulator;
-                acc.block += value;
-                add_to_elemental(&mut acc.block_elements, Element::ColdFire, value);
+                acc.block += boosted;
+                add_to_elemental(&mut acc.block_elements, Element::ColdFire, boosted);
             }
             UnitAbilityChoiceOption::TransformAttacksToColdFire => {
                 push_combat_modifier(state, player_idx, ModifierEffect::TransformAttacksColdFire);
@@ -1108,6 +1086,21 @@ pub(super) fn apply_select_enemy_effects(
             })
     };
 
+    let bundled_unit_attack_bonus = if template.bundled_ranged_attack > 0 {
+        unit_instance_id
+            .as_ref()
+            .map(|uid| {
+                let unit_idx = state.players[player_idx]
+                    .units
+                    .iter()
+                    .position(|u| u.instance_id == *uid);
+                compute_unit_combat_bonuses(state, player_idx, unit_idx, uid).0
+            })
+            .unwrap_or(0)
+    } else {
+        0
+    };
+
     let mut push_modifier = |effect: ModifierEffect| {
         let modifier_count = state.active_modifiers.len();
         let modifier_id = format!(
@@ -1213,6 +1206,8 @@ pub(super) fn apply_select_enemy_effects(
     // bundled_ranged_attack — NOT blocked by ArcaneImmunity (always resolves)
     // Attack is bound to the specific targeted enemy.
     if template.bundled_ranged_attack > 0 {
+        let boosted =
+            (template.bundled_ranged_attack as i32 + bundled_unit_attack_bonus).max(0) as u32;
         let combat = state.combat.as_mut().ok_or_else(|| {
             ApplyError::InternalError("SelectCombatEnemy: no combat for bundled ranged".into())
         })?;
@@ -1220,8 +1215,8 @@ pub(super) fn apply_select_enemy_effects(
             .per_enemy_attack
             .entry(enemy_instance_id.to_string())
             .or_default();
-        entry.ranged += template.bundled_ranged_attack;
-        entry.ranged_elements.physical += template.bundled_ranged_attack;
+        entry.ranged += boosted;
+        entry.ranged_elements.physical += boosted;
     }
 
     // remove_fire_resistance — blocked by ArcaneImmunity
@@ -1334,6 +1329,55 @@ fn push_combat_modifier(
         created_at_round: state.round,
         created_by_player_id: player_id,
     });
+}
+
+fn modifier_scope_matches_unit(
+    scope: &mk_types::modifier::ModifierScope,
+    unit_idx: Option<usize>,
+) -> bool {
+    use mk_types::modifier::ModifierScope;
+    match scope {
+        ModifierScope::AllUnits => true,
+        ModifierScope::OneUnit { unit_index } => {
+            unit_idx.is_some_and(|idx| *unit_index as usize == idx)
+        }
+        _ => false,
+    }
+}
+
+/// Compute `(attack_bonus, block_bonus)` from active modifiers applicable to `unit_instance_id`.
+fn compute_unit_combat_bonuses(
+    state: &GameState,
+    player_idx: usize,
+    unit_idx: Option<usize>,
+    unit_instance_id: &mk_types::ids::UnitInstanceId,
+) -> (i32, i32) {
+    let player_id = &state.players[player_idx].id;
+    state
+        .active_modifiers
+        .iter()
+        .filter(|m| {
+            m.created_by_player_id == *player_id
+                && modifier_scope_matches_unit(&m.scope, unit_idx)
+        })
+        .fold((0i32, 0i32), |(atk, blk), m| match &m.effect {
+            ModifierEffect::UnitCombatBonus {
+                attack_bonus,
+                block_bonus,
+            } => (atk + *attack_bonus, blk + *block_bonus),
+            ModifierEffect::UnitAttackBonus {
+                amount,
+                exclude_unit_instance_id,
+            } => {
+                if exclude_unit_instance_id.as_ref() == Some(unit_instance_id) {
+                    (atk, blk)
+                } else {
+                    (atk + *amount, blk)
+                }
+            }
+            ModifierEffect::UnitBlockBonus { amount } => (atk, blk + *amount),
+            _ => (atk, blk),
+        })
 }
 
 /// Apply attack to accumulator, respecting TransformAttacksColdFire and AddSiegeToAttacks modifiers.
