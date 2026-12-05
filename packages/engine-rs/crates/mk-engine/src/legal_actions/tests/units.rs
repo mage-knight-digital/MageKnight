@@ -1478,10 +1478,16 @@ fn shocktroops_coordinated_fire_adds_ranged_and_modifier() {
     // Should add ranged 1
     assert_eq!(state.players[0].combat_accumulator.attack.ranged, 1);
     assert_eq!(state.players[0].combat_accumulator.attack.ranged_elements.physical, 1);
-    // Should add UnitAttackBonus modifier
-    assert!(state.active_modifiers.iter().any(|m|
-        matches!(m.effect, mk_types::modifier::ModifierEffect::UnitAttackBonus { amount: 1 })
-    ));
+    // Should add UnitAttackBonus modifier excluding the source Shocktroops unit
+    assert!(state.active_modifiers.iter().any(|m| {
+        matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::UnitAttackBonus {
+                amount: 1,
+                exclude_unit_instance_id: Some(id),
+            } if id.as_str() == "unit_st"
+        )
+    }));
 }
 
 #[test]
@@ -1496,6 +1502,691 @@ fn coordinated_fire_only_in_ranged_phase() {
         if unit_instance_id.as_str() == "unit_st"
     ));
     assert!(action.is_none(), "CoordinatedFire should NOT be available in Attack phase");
+}
+
+#[test]
+fn coordinated_fire_bonus_enables_ranged_defeat_end_to_end() {
+    const SHOCKTROOPS_UNIT: &str = "shocktroops";
+    const SHOCKTROOPS_ID: &str = "unit_st";
+    const CROSSBOWMEN_UNIT: &str = "utem_crossbowmen";
+    const CROSSBOWMEN_ID: &str = "unit_xb";
+    const WOLF_RIDERS: &str = "wolf_riders";
+    const COORDINATED_FIRE_ABILITY: usize = 0;
+    const CROSSBOWMEN_RANGED_ABILITY: usize = 2;
+
+    let (mut state, mut undo) =
+        setup_select_enemy_combat(SHOCKTROOPS_UNIT, SHOCKTROOPS_ID, &[WOLF_RIDERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+    state.players[0].units.push(mk_types::state::PlayerUnit {
+        instance_id: UnitInstanceId::from(CROSSBOWMEN_ID),
+        unit_id: UnitId::from(CROSSBOWMEN_UNIT),
+        level: mk_data::units::get_unit(CROSSBOWMEN_UNIT).unwrap().level,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+
+    // 1. Activate Shocktroops Coordinated Fire (Ranged 1 Physical + UnitAttackBonus +1)
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let fire_action = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::ActivateUnit {
+                    unit_instance_id,
+                    ability_index: COORDINATED_FIRE_ABILITY,
+                } if unit_instance_id.as_str() == SHOCKTROOPS_ID
+            )
+        })
+        .expect("Coordinated Fire should be legal in RangedSiege")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &fire_action, legal.epoch).unwrap();
+
+    // 2. Activate Utem Crossbowmen Ranged 2 Physical -> boosted to 3 by Coordinated Fire -> total 4
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let xb_action = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::ActivateUnit {
+                    unit_instance_id,
+                    ability_index: CROSSBOWMEN_RANGED_ABILITY,
+                } if unit_instance_id.as_str() == CROSSBOWMEN_ID
+            )
+        })
+        .expect("Utem Crossbowmen Ranged should be legal in RangedSiege")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &xb_action, legal.epoch).unwrap();
+
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 4);
+    assert_eq!(
+        state.players[0]
+            .combat_accumulator
+            .attack
+            .ranged_elements
+            .physical,
+        4
+    );
+
+    // 3. Target Wolf Riders (armor 4) and verify ResolveAttack is legal and defeats it
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let select_target = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::SubsetSelect { index: 0 }))
+        .expect("SubsetSelect should be legal")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &select_target, legal.epoch).unwrap();
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let resolve_attack = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::ResolveAttack))
+        .expect("ResolveAttack should be legal with 4 ranged vs Wolf Riders armor 4")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &resolve_attack, legal.epoch).unwrap();
+
+    assert!(
+        state.combat.as_ref().unwrap().enemies[0].is_defeated,
+        "Wolf Riders should be defeated in RangedSiege"
+    );
+
+    // 4. Advance through remaining combat phases to completion
+    advance_combat_to_completion(&mut state, &mut undo, 0, false);
+}
+
+fn advance_combat_to_completion(
+    state: &mut GameState,
+    undo: &mut UndoStack,
+    player_idx: usize,
+    allow_hero_damage: bool,
+) {
+    const MAX_COMBAT_STEPS: usize = 10;
+    for _ in 0..MAX_COMBAT_STEPS {
+        if state.combat.is_none() {
+            return;
+        }
+        let legal = enumerate_legal_actions_with_undo(state, player_idx, undo);
+        let action = legal
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::EndCombatPhase))
+            .or_else(|| {
+                allow_hero_damage
+                    .then(|| {
+                        legal
+                            .actions
+                            .iter()
+                            .find(|a| matches!(a, LegalAction::AssignDamageToHero { .. }))
+                    })
+                    .flatten()
+            })
+            .unwrap_or_else(|| {
+                let phase = state.combat.as_ref().map(|c| c.phase);
+                panic!("Expected combat progression action, remaining phase: {:?}", phase);
+            })
+            .clone();
+        apply_legal_action(state, undo, player_idx, &action, legal.epoch).unwrap();
+    }
+    let remaining_phase = state.combat.as_ref().map(|c| c.phase);
+    panic!(
+        "Combat did not finish within {} steps; remaining phase: {:?}",
+        MAX_COMBAT_STEPS, remaining_phase
+    );
+}
+
+fn make_ready_unit(unit_id: &str, instance_id: &str) -> mk_types::state::PlayerUnit {
+    mk_types::state::PlayerUnit {
+        instance_id: UnitInstanceId::from(instance_id),
+        unit_id: UnitId::from(unit_id),
+        level: mk_data::units::get_unit(unit_id).unwrap().level,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    }
+}
+
+fn push_mana_token(state: &mut GameState, player_idx: usize, color: ManaColor) {
+    state.players[player_idx].pure_mana.push(mk_types::state::ManaToken {
+        color,
+        source: mk_types::state::ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+}
+
+fn activate_unit_ability(
+    state: &mut GameState,
+    undo: &mut UndoStack,
+    player_idx: usize,
+    unit_instance_id_str: &str,
+    target_ability_index: usize,
+) {
+    let legal = enumerate_legal_actions_with_undo(state, player_idx, undo);
+    let action = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::ActivateUnit {
+                    unit_instance_id,
+                    ability_index,
+                } if unit_instance_id.as_str() == unit_instance_id_str
+                    && *ability_index == target_ability_index
+            )
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "Expected ActivateUnit({}, ability {}) to be legal",
+                unit_instance_id_str, target_ability_index
+            )
+        })
+        .clone();
+    apply_legal_action(state, undo, player_idx, &action, legal.epoch).unwrap();
+}
+
+#[test]
+fn coordinated_fire_preserves_phase_combat_type_and_element() {
+    const SHOCKTROOPS_UNIT: &str = "shocktroops";
+    const SHOCKTROOPS_ID: &str = "unit_st";
+    const CATAPULTS_UNIT: &str = "catapults";
+    const CATAPULTS_ID: &str = "unit_cat";
+    const MONKS_UNIT: &str = "red_cape_monks";
+    const MONKS_ID: &str = "unit_rcm";
+    const PROWLERS: &str = "prowlers";
+    const COORDINATED_FIRE_ABILITY: usize = 0;
+    const CATAPULTS_ICE_SIEGE_ABILITY: usize = 2;
+    const MONKS_FIRE_ATTACK_ABILITY: usize = 2;
+
+    let (mut state, mut undo) =
+        setup_select_enemy_combat(SHOCKTROOPS_UNIT, SHOCKTROOPS_ID, &[PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+    state.players[0]
+        .units
+        .push(make_ready_unit(CATAPULTS_UNIT, CATAPULTS_ID));
+    state.players[0]
+        .units
+        .push(make_ready_unit(MONKS_UNIT, MONKS_ID));
+    push_mana_token(&mut state, 0, ManaColor::Blue);
+    push_mana_token(&mut state, 0, ManaColor::Red);
+
+    activate_unit_ability(&mut state, &mut undo, 0, SHOCKTROOPS_ID, COORDINATED_FIRE_ABILITY);
+
+    // Catapults Ice Siege (5 Ice + 1 Coordinated Fire = 6 Siege Ice)
+    activate_unit_ability(
+        &mut state,
+        &mut undo,
+        0,
+        CATAPULTS_ID,
+        CATAPULTS_ICE_SIEGE_ABILITY,
+    );
+    assert_eq!(state.players[0].combat_accumulator.attack.siege, 6);
+    assert_eq!(
+        state.players[0]
+            .combat_accumulator
+            .attack
+            .siege_elements
+            .ice,
+        6
+    );
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 1);
+
+    // Advance to Attack phase; Coordinated Fire bonus must still apply to Melee Fire
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    activate_unit_ability(&mut state, &mut undo, 0, MONKS_ID, MONKS_FIRE_ATTACK_ABILITY);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 5);
+    assert_eq!(
+        state.players[0]
+            .combat_accumulator
+            .attack
+            .normal_elements
+            .fire,
+        5
+    );
+}
+
+#[test]
+fn coordinated_fire_applies_to_choice_attacks_bundled_ranged_and_stacks() {
+    const SHOCKTROOPS_UNIT: &str = "shocktroops";
+    const SHOCKTROOPS_1_ID: &str = "unit_st_0";
+    const SHOCKTROOPS_2_ID: &str = "unit_st_1";
+    const SWORDSMEN_UNIT: &str = "utem_swordsmen";
+    const SWORDSMEN_ATK_ID: &str = "unit_us_atk";
+    const SWORDSMEN_BLK_ID: &str = "unit_us_blk";
+    const ALTEM_UNIT: &str = "altem_mages";
+    const ALTEM_ATK_ID: &str = "unit_am_atk";
+    const ALTEM_BLK_ID: &str = "unit_am_blk";
+    const SORCERERS_UNIT: &str = "sorcerers";
+    const SORCERERS_ID: &str = "unit_sorc";
+    const DIGGERS: &str = "diggers";
+    const ENEMY_0: &str = "enemy_0";
+    const COORDINATED_FIRE_ABILITY: usize = 0;
+    const SWORDSMEN_CHOICE_ABILITY: usize = 2;
+    const ALTEM_COLDFIRE_ABILITY: usize = 1;
+    const SORCERERS_STRIP_FORT_ABILITY: usize = 1;
+
+    // 1. Two Shocktroops stack (+1 + +1 = +2) and boost Sorcerers' bundled_ranged_attack (3 + 2 = 5)
+    let (mut state, mut undo) =
+        setup_select_enemy_combat(SHOCKTROOPS_UNIT, SHOCKTROOPS_1_ID, &[DIGGERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+    state.players[0]
+        .units
+        .push(make_ready_unit(SHOCKTROOPS_UNIT, SHOCKTROOPS_2_ID));
+    state.players[0]
+        .units
+        .push(make_ready_unit(SORCERERS_UNIT, SORCERERS_ID));
+    state.players[0]
+        .units
+        .push(make_ready_unit(SWORDSMEN_UNIT, SWORDSMEN_ATK_ID));
+    state.players[0]
+        .units
+        .push(make_ready_unit(SWORDSMEN_UNIT, SWORDSMEN_BLK_ID));
+    state.players[0]
+        .units
+        .push(make_ready_unit(ALTEM_UNIT, ALTEM_ATK_ID));
+    state.players[0]
+        .units
+        .push(make_ready_unit(ALTEM_UNIT, ALTEM_BLK_ID));
+    push_mana_token(&mut state, 0, ManaColor::White);
+
+    activate_unit_ability(&mut state, &mut undo, 0, SHOCKTROOPS_1_ID, COORDINATED_FIRE_ABILITY);
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 1);
+
+    // Second Shocktroops gets +1 from first Shocktroops -> 1 + 1 = 2 (total 3)
+    activate_unit_ability(&mut state, &mut undo, 0, SHOCKTROOPS_2_ID, COORDINATED_FIRE_ABILITY);
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 3);
+
+    // Sorcerers bundled_ranged_attack (3) + 2 = 5 on enemy_0
+    activate_unit_ability(
+        &mut state,
+        &mut undo,
+        0,
+        SORCERERS_ID,
+        SORCERERS_STRIP_FORT_ABILITY,
+    );
+    let per_enemy = state
+        .combat
+        .as_ref()
+        .unwrap()
+        .per_enemy_attack
+        .get(ENEMY_0)
+        .expect("Sorcerers should record per-enemy ranged attack");
+    assert_eq!(per_enemy.ranged, 5);
+    assert_eq!(per_enemy.ranged_elements.physical, 5);
+
+    // 2. Block phase: choice-based block options must NOT get UnitAttackBonus
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    activate_unit_ability(&mut state, &mut undo, 0, SWORDSMEN_BLK_ID, SWORDSMEN_CHOICE_ABILITY);
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let choose_blk = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::ResolveChoice { choice_index: 1 }))
+        .expect("GainBlock choice should be legal")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &choose_blk, legal.epoch).unwrap();
+    assert_eq!(state.players[0].combat_accumulator.block, 6);
+
+    activate_unit_ability(&mut state, &mut undo, 0, ALTEM_BLK_ID, ALTEM_COLDFIRE_ABILITY);
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let choose_cf_blk = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::ResolveChoice { choice_index: 1 }))
+        .expect("GainColdFireBlock choice should be legal")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &choose_cf_blk, legal.epoch).unwrap();
+    assert_eq!(state.players[0].combat_accumulator.block, 11);
+    assert_eq!(state.players[0].combat_accumulator.block_elements.cold_fire, 5);
+
+    // 3. Attack phase: choice-based attack options get +2 stacked UnitAttackBonus
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    activate_unit_ability(&mut state, &mut undo, 0, SWORDSMEN_ATK_ID, SWORDSMEN_CHOICE_ABILITY);
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let choose_atk = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::ResolveChoice { choice_index: 0 }))
+        .expect("GainAttack choice should be legal")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &choose_atk, legal.epoch).unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 8);
+    assert_eq!(
+        state.players[0]
+            .combat_accumulator
+            .attack
+            .normal_elements
+            .physical,
+        8
+    );
+
+    activate_unit_ability(&mut state, &mut undo, 0, ALTEM_ATK_ID, ALTEM_COLDFIRE_ABILITY);
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let choose_cf_atk = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::ResolveChoice { choice_index: 0 }))
+        .expect("GainColdFireAttack choice should be legal")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &choose_cf_atk, legal.epoch).unwrap();
+    // 8 + (5 base + 2 bonus) = 15
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 15);
+    assert_eq!(
+        state.players[0]
+            .combat_accumulator
+            .attack
+            .normal_elements
+            .cold_fire,
+        7
+    );
+}
+
+#[test]
+fn coordinated_fire_excludes_self_and_survives_unit_index_shift() {
+    const PEASANTS_UNIT: &str = "peasants";
+    const PEASANTS_ID: &str = "unit_p";
+    const SHOCKTROOPS_UNIT: &str = "shocktroops";
+    const SHOCKTROOPS_ID: &str = "unit_st";
+    const CROSSBOWMEN_UNIT: &str = "utem_crossbowmen";
+    const CROSSBOWMEN_ID: &str = "unit_xb";
+    const MEDUSA: &str = "medusa";
+    const COORDINATED_FIRE_ABILITY: usize = 0;
+    const CROSSBOWMEN_RANGED_ABILITY: usize = 2;
+
+    // Order: [peasants (0), shocktroops (1), utem_crossbowmen (2)]
+    let (mut state, mut undo) =
+        setup_select_enemy_combat(PEASANTS_UNIT, PEASANTS_ID, &[MEDUSA]);
+    state.players[0]
+        .units
+        .push(make_ready_unit(SHOCKTROOPS_UNIT, SHOCKTROOPS_ID));
+    state.players[0]
+        .units
+        .push(make_ready_unit(CROSSBOWMEN_UNIT, CROSSBOWMEN_ID));
+    state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+
+    // Activate Shocktroops (index 1): ranged = 1, pushes self-excluding UnitAttackBonus
+    activate_unit_ability(&mut state, &mut undo, 0, SHOCKTROOPS_ID, COORDINATED_FIRE_ABILITY);
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 1);
+
+    // Ready Shocktroops and reactivate in the same combat: must NOT buff itself
+    state.players[0].units[1].state = UnitState::Ready;
+    activate_unit_ability(&mut state, &mut undo, 0, SHOCKTROOPS_ID, COORDINATED_FIRE_ABILITY);
+    assert_eq!(
+        state.players[0].combat_accumulator.attack.ranged, 2,
+        "Shocktroops must exclude itself from its own Coordinated Fire bonus"
+    );
+
+    // Destroy Peasants (index 0) via Medusa's Paralyze attack so Shocktroops shifts to 0 and Crossbowmen shifts to 1
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let assign_peasant = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::AssignDamageToUnit {
+                    unit_instance_id,
+                    enemy_index: 0,
+                    attack_index: 0,
+                } if unit_instance_id.as_str() == PEASANTS_ID
+            )
+        })
+        .expect("AssignDamageToUnit for Peasants should be legal")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &assign_peasant, legal.epoch).unwrap();
+    assert_eq!(
+        state.players[0].units.len(),
+        2,
+        "Peasants should be destroyed by Paralyze"
+    );
+    assert_eq!(state.players[0].units[0].instance_id.as_str(), SHOCKTROOPS_ID);
+    assert_eq!(state.players[0].units[1].instance_id.as_str(), CROSSBOWMEN_ID);
+
+    // In Attack phase: Crossbowmen (now index 1) STILL gets +2 from both Coordinated Fire activations
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    activate_unit_ability(
+        &mut state,
+        &mut undo,
+        0,
+        CROSSBOWMEN_ID,
+        CROSSBOWMEN_RANGED_ABILITY,
+    );
+    // 2 (from two Coordinated Fire activations) + (2 base + 2 bonus) = 6
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 6);
+}
+
+#[test]
+fn unit_attack_bonus_respects_player_and_one_unit_scope_and_ignores_non_attack_abilities() {
+    use mk_types::ids::ModifierId;
+    use mk_types::modifier::{
+        ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+    };
+
+    const SHOCKTROOPS_UNIT: &str = "shocktroops";
+    const SHOCKTROOPS_ID: &str = "unit_st";
+    const PEASANTS_UNIT: &str = "peasants";
+    const PEASANTS_P0_ID: &str = "unit_p0";
+    const PEASANTS_P1_ID: &str = "unit_p1";
+    const CROSSBOWMEN_UNIT: &str = "utem_crossbowmen";
+    const CROSSBOWMEN_P1_ID: &str = "unit_xb1";
+    const COORDINATED_FIRE_ABILITY: usize = 0;
+    const PEASANTS_ATTACK_ABILITY: usize = 0;
+    const PEASANTS_BLOCK_ABILITY: usize = 1;
+    const PEASANTS_INFLUENCE_ABILITY: usize = 2;
+    const PEASANTS_MOVE_ABILITY: usize = 3;
+    const CROSSBOWMEN_RANGED_ABILITY: usize = 2;
+
+    // 1. Player scope: Player 0's UnitAttackBonus must not apply to Player 1's units
+    let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    for p in &mut state.players {
+        p.units.clear();
+    }
+    state.players[0]
+        .units
+        .push(make_ready_unit(SHOCKTROOPS_UNIT, SHOCKTROOPS_ID));
+    state.players[0]
+        .units
+        .push(make_ready_unit(PEASANTS_UNIT, PEASANTS_P0_ID));
+    state.players[1]
+        .units
+        .push(make_ready_unit(CROSSBOWMEN_UNIT, CROSSBOWMEN_P1_ID));
+    state.players[1]
+        .units
+        .push(make_ready_unit(PEASANTS_UNIT, PEASANTS_P1_ID));
+
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[EnemyTokenId::from("prowlers_1")],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+    let mut undo = UndoStack::new();
+
+    activate_unit_ability(&mut state, &mut undo, 0, SHOCKTROOPS_ID, COORDINATED_FIRE_ABILITY);
+
+    // Block ability of Player 0's Peasants must NOT receive UnitAttackBonus
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    activate_unit_ability(&mut state, &mut undo, 0, PEASANTS_P0_ID, PEASANTS_BLOCK_ABILITY);
+    assert_eq!(state.players[0].combat_accumulator.block, 2);
+
+    // Player 1 activating RangedAttack in RangedSiege must NOT receive Player 0's UnitAttackBonus
+    state.current_player_index = 1;
+    state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+    activate_unit_ability(
+        &mut state,
+        &mut undo,
+        1,
+        CROSSBOWMEN_P1_ID,
+        CROSSBOWMEN_RANGED_ABILITY,
+    );
+    assert_eq!(state.players[1].combat_accumulator.attack.ranged, 2);
+
+    // 2. ModifierScope::OneUnit boosts only the targeted unit index
+    let p1_id = state.players[1].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from("one_unit_atk_bonus"),
+        source: ModifierSource::Card {
+            card_id: CardId::from("march"),
+            player_id: p1_id.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::OneUnit { unit_index: 1 },
+        effect: ModifierEffect::UnitAttackBonus {
+            amount: 2,
+            exclude_unit_instance_id: None,
+        },
+        created_at_round: state.round,
+        created_by_player_id: p1_id,
+    });
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    activate_unit_ability(&mut state, &mut undo, 1, PEASANTS_P1_ID, PEASANTS_ATTACK_ABILITY);
+    assert_eq!(
+        state.players[1].combat_accumulator.attack.normal, 4,
+        "OneUnit {{ unit_index: 1 }} should boost Peasants (index 1) from 2 to 4"
+    );
+
+    // Non-targeted unit_index 0 (Crossbowmen, ready it to test) must NOT get OneUnit { unit_index: 1 }
+    state.players[1].units[0].state = UnitState::Ready;
+    activate_unit_ability(
+        &mut state,
+        &mut undo,
+        1,
+        CROSSBOWMEN_P1_ID,
+        CROSSBOWMEN_RANGED_ABILITY,
+    );
+    assert_eq!(
+        state.players[1].combat_accumulator.attack.ranged, 4,
+        "OneUnit {{ unit_index: 1 }} must NOT boost unit_index 0 (adds base 2 -> total 4)"
+    );
+
+    // 3. Non-combat Move / Influence abilities are unaffected even when UnitAttackBonus is active
+    state.combat = None;
+    state.players[1].units[1].state = UnitState::Ready;
+    state.players[1].move_points = 0;
+    state.players[1].influence_points = 0;
+    activate_unit_ability(&mut state, &mut undo, 1, PEASANTS_P1_ID, PEASANTS_MOVE_ABILITY);
+    assert_eq!(state.players[1].move_points, 2);
+    state.players[1].units[1].state = UnitState::Ready;
+    activate_unit_ability(&mut state, &mut undo, 1, PEASANTS_P1_ID, PEASANTS_INFLUENCE_ABILITY);
+    assert_eq!(state.players[1].influence_points, 2);
+}
+
+#[test]
+fn coordinated_fire_bonus_expires_on_combat_end_and_undo() {
+    const SHOCKTROOPS_UNIT: &str = "shocktroops";
+    const SHOCKTROOPS_ID: &str = "unit_st";
+    const CROSSBOWMEN_UNIT: &str = "utem_crossbowmen";
+    const CROSSBOWMEN_ID: &str = "unit_xb";
+    const PROWLERS: &str = "prowlers";
+    const COORDINATED_FIRE_ABILITY: usize = 0;
+    const CROSSBOWMEN_RANGED_ABILITY: usize = 2;
+
+    // Case 1: Undo removes UnitAttackBonus and subsequent unit attack gets base value
+    let (mut state, mut undo) =
+        setup_select_enemy_combat(SHOCKTROOPS_UNIT, SHOCKTROOPS_ID, &[PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+    state.players[0]
+        .units
+        .push(make_ready_unit(CROSSBOWMEN_UNIT, CROSSBOWMEN_ID));
+
+    activate_unit_ability(&mut state, &mut undo, 0, SHOCKTROOPS_ID, COORDINATED_FIRE_ABILITY);
+    assert!(state.active_modifiers.iter().any(|m| {
+        matches!(
+            m.effect,
+            mk_types::modifier::ModifierEffect::UnitAttackBonus { .. }
+        )
+    }));
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let undo_action = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::Undo))
+        .expect("Undo should be legal after Coordinated Fire")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &undo_action, legal.epoch).unwrap();
+
+    assert!(
+        state.active_modifiers.iter().all(|m| {
+            !matches!(
+                m.effect,
+                mk_types::modifier::ModifierEffect::UnitAttackBonus { .. }
+            )
+        }),
+        "Undo must remove UnitAttackBonus modifier"
+    );
+    activate_unit_ability(
+        &mut state,
+        &mut undo,
+        0,
+        CROSSBOWMEN_ID,
+        CROSSBOWMEN_RANGED_ABILITY,
+    );
+    assert_eq!(
+        state.players[0].combat_accumulator.attack.ranged, 2,
+        "Crossbowmen should get base 2 ranged after Coordinated Fire is undone"
+    );
+
+    // Case 2: Combat end expires UnitAttackBonus; a second combat gets base value only
+    let (mut state, mut undo) =
+        setup_select_enemy_combat(SHOCKTROOPS_UNIT, SHOCKTROOPS_ID, &[PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+    state.players[0]
+        .units
+        .push(make_ready_unit(CROSSBOWMEN_UNIT, CROSSBOWMEN_ID));
+
+    activate_unit_ability(&mut state, &mut undo, 0, SHOCKTROOPS_ID, COORDINATED_FIRE_ABILITY);
+    // Complete combat by advancing phases and assigning unblocked damage to hero
+    advance_combat_to_completion(&mut state, &mut undo, 0, true);
+    assert!(
+        state.active_modifiers.iter().all(|m| {
+            !matches!(
+                m.effect,
+                mk_types::modifier::ModifierEffect::UnitAttackBonus { .. }
+            )
+        }),
+        "Combat end must expire UnitAttackBonus modifier"
+    );
+
+    // Enter a fresh combat; Crossbowmen must only get base 2 ranged
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[EnemyTokenId::from("prowlers_1")],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+    activate_unit_ability(
+        &mut state,
+        &mut undo,
+        0,
+        CROSSBOWMEN_ID,
+        CROSSBOWMEN_RANGED_ABILITY,
+    );
+    assert_eq!(
+        state.players[0].combat_accumulator.attack.ranged, 2,
+        "Second combat must not inherit expired UnitAttackBonus"
+    );
 }
 
 #[test]

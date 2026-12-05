@@ -2634,7 +2634,7 @@ fn max_remaining_attack(state: &GameState) -> u32 {
         let mut active_unit_bonus = 0u32;
         for modifier in &state.active_modifiers {
             match &modifier.effect {
-                ModifierEffect::UnitAttackBonus { amount } if *amount > 0 => {
+                ModifierEffect::UnitAttackBonus { amount, .. } if *amount > 0 => {
                     active_unit_bonus += *amount as u32;
                 }
                 ModifierEffect::UnitCombatBonus { attack_bonus, .. } if *attack_bonus > 0 => {
