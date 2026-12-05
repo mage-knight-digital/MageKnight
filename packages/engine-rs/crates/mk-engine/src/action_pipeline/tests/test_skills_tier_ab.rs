@@ -1604,29 +1604,38 @@ fn know_your_prey_prevents_new_defend_bonus() {
 }
 
 #[test]
-fn know_your_prey_keeps_vampiric_armor_already_earned() {
+fn know_your_prey_stops_future_vampiric_growth_and_keeps_armor_already_earned() {
     const GHOULS: &str = "gibbering_ghouls_1";
-    let (mut state, mut undo) = setup_prey_combat(&[GHOULS]);
-    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
-    for _ in 0..2 {
-        apply_enumerated(&mut state, &mut undo, |action| {
-            *action == LegalAction::EndCombatPhase
-        });
+    for (apply_before_damage, expected_armor) in [(true, 4), (false, 6)] {
+        let (mut state, mut undo) = setup_prey_combat(&[GHOULS]);
+        let nullify_vampiric = |state: &mut GameState, undo: &mut UndoStack| {
+            choose_prey_option(state, undo, 0, |_| {
+                panic!("the only option, removing Vampiric, should apply automatically")
+            });
+        };
+        state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+        if apply_before_damage {
+            nullify_vampiric(&mut state, &mut undo);
+        }
+        for _ in 0..2 {
+            apply_enumerated(&mut state, &mut undo, |action| {
+                *action == LegalAction::EndCombatPhase
+            });
+        }
+        assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Attack);
+        if !apply_before_damage {
+            nullify_vampiric(&mut state, &mut undo);
+        }
+
+        let target = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+        state.players[0].combat_accumulator.attack.normal_elements.physical = expected_armor - 1;
+        assert!(!crate::legal_actions::combat::is_declared_attack_sufficient(
+            &state, 0, &[target], CombatType::Melee,
+        ));
+        state.players[0].combat_accumulator.attack.normal_elements.physical = expected_armor;
+        execute_attack(&mut state, &mut undo, CombatType::Melee, 1);
+        assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
     }
-    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Attack);
-
-    choose_prey_option(&mut state, &mut undo, 0, |_| {
-        panic!("the only option, removing Vampiric, should apply automatically")
-    });
-
-    let target = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
-    state.players[0].combat_accumulator.attack.normal_elements.physical = 4;
-    assert!(!crate::legal_actions::combat::is_declared_attack_sufficient(
-        &state, 0, &[target], CombatType::Melee,
-    ));
-    state.players[0].combat_accumulator.attack.normal_elements.physical = 6;
-    execute_attack(&mut state, &mut undo, CombatType::Melee, 1);
-    assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
 }
 
 #[test]
