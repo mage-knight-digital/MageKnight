@@ -2148,6 +2148,7 @@ fn build_combat_transposition_key(
             defend_bonuses,
             vampiric_armor_bonus,
             paid_thugs_damage_influence,
+            paid_thugs_damage_influence_by_player,
             damage_redirects,
             enemy_assignments,
             paid_heroes_assault_influence,
@@ -2212,7 +2213,12 @@ fn build_combat_transposition_key(
             }
         }
         e.write_usize(paid_thugs_damage_influence.len());
-        for (player_id, unit_ids) in paid_thugs_damage_influence {
+        for (k, v) in paid_thugs_damage_influence {
+            e.write_str(k);
+            e.write_bool(*v);
+        }
+        e.write_usize(paid_thugs_damage_influence_by_player.len());
+        for (player_id, unit_ids) in paid_thugs_damage_influence_by_player {
             e.write_str(player_id.as_str());
             e.write_usize(unit_ids.len());
             for unit_id in unit_ids {

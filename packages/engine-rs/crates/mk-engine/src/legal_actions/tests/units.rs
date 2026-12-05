@@ -4842,7 +4842,8 @@ fn issue_1262_all_hero_types_gated_and_enabled_in_block_and_attack_phases() {
             assert_eq!(state.players[0].influence_points, 0);
             assert!(state.combat.as_ref().unwrap().paid_heroes_assault_influence);
 
-            // Double-pay rejected while credit is unconsumed
+            // Double-pay rejected while credit is unconsumed (even with sufficient influence)
+            state.players[0].influence_points = 2;
             let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
             assert!(
                 !legal
@@ -4851,7 +4852,6 @@ fn issue_1262_all_hero_types_gated_and_enabled_in_block_and_attack_phases() {
                     .any(|a| matches!(a, LegalAction::PayHeroesAssaultInfluence)),
                 "{unit_id} in {phase:?}: double-pay must not be offered"
             );
-            state.players[0].influence_points = 2;
             assert!(
                 apply_legal_action(
                     &mut state,
@@ -5318,8 +5318,31 @@ fn issue_1262_multiple_heroes_and_payment_lifetime_across_actions() {
             .clone();
         apply_legal_action(&mut state, &mut undo, 0, &act_hero, legal.epoch).unwrap();
         assert!(!state.combat.as_ref().unwrap().paid_heroes_assault_influence);
+    }
 
-        // New assault combat starts unpaid
+    // 5. Ending an assault with an UNUSED Heroes credit must NOT leak into the next assault
+    {
+        let (mut state, mut undo) = setup_assault_combat_with_units(
+            vec![make_test_player_unit("unit_hb", HERO_BLUE_UNIT_ID, 3)],
+            4,
+            CombatPhase::Attack,
+        );
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PayHeroesAssaultInfluence, legal.epoch).unwrap();
+        assert!(state.combat.as_ref().unwrap().paid_heroes_assault_influence);
+
+        // End assault without activating the Hero
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let end_attack = legal
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::EndCombatPhase))
+            .unwrap()
+            .clone();
+        apply_legal_action(&mut state, &mut undo, 0, &end_attack, legal.epoch).unwrap();
+        assert!(state.combat.is_none());
+
+        // Start a fresh fortified assault: credit must be false and Hero must be gated
         let origin = state.players[0].position.unwrap();
         crate::combat::execute_enter_combat(
             &mut state,
@@ -5330,8 +5353,21 @@ fn issue_1262_multiple_heroes_and_payment_lifetime_across_actions() {
             Default::default(),
         )
         .unwrap();
-        state.combat.as_mut().unwrap().assault_origin = Some(origin);
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.assault_origin = Some(origin);
+            combat.phase = CombatPhase::Block;
+        }
         assert!(!state.combat.as_ref().unwrap().paid_heroes_assault_influence);
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(legal
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::PayHeroesAssaultInfluence)));
+        assert!(!legal
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::ActivateUnit { unit_instance_id, .. } if unit_instance_id.as_str() == "unit_hb")));
     }
 }
 

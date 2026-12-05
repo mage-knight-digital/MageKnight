@@ -145,6 +145,7 @@ pub fn execute_enter_combat_entries(
         defend_bonuses: BTreeMap::new(),
         vampiric_armor_bonus: BTreeMap::new(),
         paid_thugs_damage_influence: BTreeMap::new(),
+        paid_thugs_damage_influence_by_player: BTreeMap::new(),
         damage_redirects: BTreeMap::new(),
         enemy_assignments: None,
         paid_heroes_assault_influence: false,

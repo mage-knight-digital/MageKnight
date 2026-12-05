@@ -581,9 +581,12 @@ pub struct CombatState {
     pub used_defend: BTreeMap<String, String>,
     pub defend_bonuses: BTreeMap<String, u32>,
     pub vampiric_armor_bonus: BTreeMap<String, u32>,
-    /// Per-player Thugs unit instances whose 2-Influence damage absorption fee has been paid this combat.
+    /// Legacy saves recorded Thugs payment by unit instance ID only.
     #[serde(default)]
-    pub paid_thugs_damage_influence: BTreeMap<PlayerId, BTreeSet<UnitInstanceId>>,
+    pub paid_thugs_damage_influence: BTreeMap<String, bool>,
+    /// Per-player Thugs unit instances whose 2-Influence damage absorption fee has been paid this combat.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub paid_thugs_damage_influence_by_player: BTreeMap<PlayerId, BTreeSet<UnitInstanceId>>,
     pub damage_redirects: BTreeMap<String, String>,
 
     // Cooperative assault
@@ -629,6 +632,7 @@ impl Default for CombatState {
             defend_bonuses: BTreeMap::new(),
             vampiric_armor_bonus: BTreeMap::new(),
             paid_thugs_damage_influence: BTreeMap::new(),
+            paid_thugs_damage_influence_by_player: BTreeMap::new(),
             damage_redirects: BTreeMap::new(),
             enemy_assignments: None,
             paid_heroes_assault_influence: false,
@@ -649,9 +653,15 @@ impl CombatState {
         player_id: &PlayerId,
         unit_instance_id: &UnitInstanceId,
     ) -> bool {
-        self.paid_thugs_damage_influence
+        self.paid_thugs_damage_influence_by_player
             .get(player_id)
             .is_some_and(|units| units.contains(unit_instance_id))
+            || (self.enemy_assignments.is_none()
+                && self
+                    .paid_thugs_damage_influence
+                    .get(unit_instance_id.as_str())
+                    .copied()
+                    .unwrap_or(false))
     }
 
     /// Record that `player_id` has paid the damage absorption influence cost
@@ -661,7 +671,7 @@ impl CombatState {
         player_id: &PlayerId,
         unit_instance_id: &UnitInstanceId,
     ) {
-        self.paid_thugs_damage_influence
+        self.paid_thugs_damage_influence_by_player
             .entry(player_id.clone())
             .or_default()
             .insert(unit_instance_id.clone());
@@ -1136,5 +1146,31 @@ mod tests {
             std::mem::size_of::<Option<Box<CombatState>>>(),
             std::mem::size_of::<usize>()
         );
+    }
+
+    #[test]
+    fn legacy_paid_thugs_damage_influence_deserializes_and_scopes_safely() {
+        let mut raw = serde_json::to_value(CombatState::default()).unwrap();
+        let obj = raw.as_object_mut().unwrap();
+        obj.remove("paid_thugs_damage_influence_by_player");
+        obj.insert(
+            "paid_thugs_damage_influence".to_string(),
+            serde_json::json!({ "unit_thug": true }),
+        );
+
+        let mut restored: CombatState = serde_json::from_value(raw).unwrap();
+        let p0 = PlayerId::from("player_0");
+        let p1 = PlayerId::from("player_1");
+        let thug = UnitInstanceId::from("unit_thug");
+
+        // Non-cooperative combat honors legacy flat entry.
+        assert!(restored.has_paid_thugs_damage_influence(&p0, &thug));
+
+        // Cooperative combat ignores legacy flat entry so payments stay player-scoped.
+        restored.enemy_assignments = Some(BTreeMap::new());
+        assert!(!restored.has_paid_thugs_damage_influence(&p0, &thug));
+        restored.record_thugs_damage_influence_payment(&p0, &thug);
+        assert!(restored.has_paid_thugs_damage_influence(&p0, &thug));
+        assert!(!restored.has_paid_thugs_damage_influence(&p1, &thug));
     }
 }
