@@ -156,6 +156,7 @@ jobs:
           filters: |
             rust:
               - 'packages/engine-rs/**'
+              - 'packages/python-sdk/**'
               - 'packages/client/src/rust/**'
               - '.github/workflows/ci.yml'
 
@@ -203,6 +204,30 @@ jobs:
           bun run --filter @mage-knight/shared build
           cd packages/client
           bun test src/rust/__tests__/RustGameConnection.test.ts
+
+      - name: Setup Python for Rust feature contract verification
+        if: steps.rust-changes.outputs.rust == 'true'
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Build native module and verify the Python feature contract
+        if: steps.rust-changes.outputs.rust == 'true'
+        env:
+          PYTHON_VENV: ${{ runner.temp }}/mk-python-contract-venv
+        run: |
+          python -m venv "$PYTHON_VENV"
+          source "$PYTHON_VENV/bin/activate"
+          python -m pip install --upgrade pip
+          python -m pip install 'maturin>=1.0,<2.0' 'packages/python-sdk[rl]'
+          cd packages/engine-rs
+          maturin develop --release
+          cd ../..
+          python -m unittest discover -s packages/python-sdk/tests -p test_rl_features.py
+          python -m unittest discover -s packages/python-sdk/tests -p test_rl_rewards.py
+          python -m unittest discover -s packages/python-sdk/tests -p test_vec_env.py
+          python -m unittest discover -s packages/python-sdk/tests -p test_evaluation.py
+          python -m unittest discover -s packages/python-sdk/tests -p test_rl_embedding_network.py
 
       - name: Upload lcov to Codecov
         if: steps.rust-changes.outputs.rust == 'true'

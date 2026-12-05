@@ -64,7 +64,7 @@ fn parse_scenario(scenario: Option<&str>) -> PyResult<TrainingScenario> {
 /// Use accessor methods to extract data for tensor construction.
 ///
 ///     encoded = engine.encode_step()
-///     scalars = encoded.state_scalars()       # 76 floats
+///     scalars = encoded.state_scalars()       # 99 floats
 ///     mode = encoded.mode_id()                # u16
 ///     action_types = encoded.action_type_ids() # list[u16]
 #[pyclass]
@@ -76,7 +76,7 @@ struct PyEncodedStep {
 impl PyEncodedStep {
     // ── State features ──────────────────────────────────────────────
 
-    /// 85 state scalar features.
+    /// STATE_SCALAR_DIM state scalar features.
     fn state_scalars(&self) -> Vec<f32> {
         self.inner.state.scalars.clone()
     }
@@ -757,7 +757,7 @@ impl GameEngine {
     /// Encode the current state + legal actions into RL features.
     ///
     /// Returns a PyEncodedStep containing:
-    /// - State features (85 scalars, mode, entity pools with unit scalars)
+    /// - State features (99 scalars, mode, entity pools with unit scalars)
     /// - Per-action features (6 vocab IDs + 34 scalars each)
     ///
     /// This replaces the Python-side feature extraction pipeline,
@@ -1198,18 +1198,61 @@ impl PyVecEnv {
 fn get_vocab_sizes() -> std::collections::HashMap<String, usize> {
     use mk_features::vocab::*;
     [
-        ("card", CARD_VOCAB.size()),
-        ("unit", UNIT_VOCAB.size()),
-        ("enemy", ENEMY_VOCAB.size()),
-        ("action_type", ACTION_TYPE_VOCAB.size()),
-        ("mode", MODE_VOCAB.size()),
-        ("source", SOURCE_VOCAB.size()),
-        ("site", SITE_VOCAB.size()),
-        ("terrain", TERRAIN_VOCAB.size()),
-        ("skill", SKILL_VOCAB.size()),
+        (CARD_VOCAB_NAME, CARD_VOCAB.size()),
+        (UNIT_VOCAB_NAME, UNIT_VOCAB.size()),
+        (ENEMY_VOCAB_NAME, ENEMY_VOCAB.size()),
+        (ACTION_TYPE_VOCAB_NAME, ACTION_TYPE_VOCAB.size()),
+        (MODE_VOCAB_NAME, MODE_VOCAB.size()),
+        (SOURCE_VOCAB_NAME, SOURCE_VOCAB.size()),
+        (SITE_VOCAB_NAME, SITE_VOCAB.size()),
+        (TERRAIN_VOCAB_NAME, TERRAIN_VOCAB.size()),
+        (SKILL_VOCAB_NAME, SKILL_VOCAB.size()),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v))
+    .collect()
+}
+
+/// Return the ordered values for all vocabularies, keyed by vocabulary name.
+/// Each vector is in encoded index order, with `<UNK>` implicitly at index 0.
+#[pyfunction]
+fn get_vocabularies() -> std::collections::HashMap<String, Vec<String>> {
+    use mk_features::vocab::*;
+    [
+        (CARD_VOCAB_NAME, CARD_VOCAB.values()),
+        (UNIT_VOCAB_NAME, UNIT_VOCAB.values()),
+        (ENEMY_VOCAB_NAME, ENEMY_VOCAB.values()),
+        (ACTION_TYPE_VOCAB_NAME, ACTION_TYPE_VOCAB.values()),
+        (MODE_VOCAB_NAME, MODE_VOCAB.values()),
+        (SOURCE_VOCAB_NAME, SOURCE_VOCAB.values()),
+        (SITE_VOCAB_NAME, SITE_VOCAB.values()),
+        (TERRAIN_VOCAB_NAME, TERRAIN_VOCAB.values()),
+        (SKILL_VOCAB_NAME, SKILL_VOCAB.values()),
+    ]
+    .into_iter()
+    .map(|(name, values)| {
+        (
+            name.to_string(),
+            values.iter().map(|value| (*value).to_string()).collect(),
+        )
+    })
+    .collect()
+}
+
+/// Return feature scalar dimensions keyed by the feature pool name.
+#[pyfunction]
+fn get_feature_dimensions() -> std::collections::HashMap<String, usize> {
+    [
+        ("state", mk_features::STATE_SCALAR_DIM),
+        ("action", mk_features::ACTION_SCALAR_DIM),
+        ("unit", mk_features::UNIT_SCALAR_DIM),
+        ("combat_enemy", mk_features::COMBAT_ENEMY_SCALAR_DIM),
+        ("site", mk_features::SITE_SCALAR_DIM),
+        ("map_enemy", mk_features::MAP_ENEMY_SCALAR_DIM),
+        ("hex", mk_features::HEX_SCALAR_DIM),
+    ]
+    .into_iter()
+    .map(|(name, dimension)| (name.to_string(), dimension))
     .collect()
 }
 
@@ -1236,5 +1279,7 @@ fn mk_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyEncodedStep>()?;
     m.add_class::<PyVecEnv>()?;
     m.add_function(wrap_pyfunction!(get_vocab_sizes, m)?)?;
+    m.add_function(wrap_pyfunction!(get_vocabularies, m)?)?;
+    m.add_function(wrap_pyfunction!(get_feature_dimensions, m)?)?;
     Ok(())
 }

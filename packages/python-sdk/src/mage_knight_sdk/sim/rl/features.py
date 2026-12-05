@@ -30,7 +30,7 @@ HEX_SCALAR_DIM = 7   # per-hex scalars for revealed hex terrain pool
 class StateFeatures:
     """State features computed once per step (shared across all candidates)."""
 
-    scalars: list[float]                    # STATE_SCALAR_DIM floats (85)
+    scalars: list[float]                    # STATE_SCALAR_DIM floats (99)
     mode_id: int                            # MODE_VOCAB index
     hand_card_ids: list[int]                # variable-length CARD_VOCAB indices
     deck_card_ids: list[int]                # CARD_VOCAB indices (draw pile)
