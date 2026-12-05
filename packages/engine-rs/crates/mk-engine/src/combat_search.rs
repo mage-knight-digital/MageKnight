@@ -484,6 +484,28 @@ impl PreCombatSnapshot {
     }
 }
 
+/// Upper bound for combat scores relative to one search root.
+///
+/// Use nonnegative scoring weights and evaluate only states descended from the
+/// root. The bound may be infinite when effects make a tighter estimate unsafe.
+pub struct CombatScoreUpperBound {
+    pre: PreCombatSnapshot,
+    weights: CombatEvalWeights,
+}
+
+impl CombatScoreUpperBound {
+    pub fn new(root: &GameState, weights: CombatEvalWeights) -> Self {
+        Self {
+            pre: PreCombatSnapshot::from_state(root),
+            weights,
+        }
+    }
+
+    pub fn estimate(&self, state: &GameState) -> f64 {
+        upper_bound(state, &self.pre, 0, &self.weights)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct CombatScore {
     fame_gained: u32,
@@ -744,6 +766,17 @@ fn selects_infeasible_attack_targets(action: &LegalAction, state: &GameState) ->
         return false;
     }
 
+    // Scaling can depend on state changed by future actions. Until the optimistic
+    // estimate accounts for every scaling factor, do not rule out these hands.
+    if state.players[0]
+        .hand
+        .iter()
+        .filter_map(|id| mk_data::cards::get_card(id.as_str()))
+        .any(|card| contains_scaling(&card.basic_effect) || contains_scaling(&card.powered_effect))
+    {
+        return false;
+    }
+
     let selection = selected_attack_targets(state);
     let Some((target_ids, attack_type)) = selection else {
         return false;
@@ -781,6 +814,25 @@ fn selects_infeasible_attack_targets(action: &LegalAction, state: &GameState) ->
         &target_ids,
         attack_type,
     )
+}
+
+fn contains_scaling(effect: &mk_types::effect::CardEffect) -> bool {
+    use mk_types::effect::CardEffect;
+    match effect {
+        CardEffect::Scaling { .. } => true,
+        CardEffect::Compound { effects } | CardEffect::Choice { options: effects } => {
+            effects.iter().any(contains_scaling)
+        }
+        CardEffect::DiscardCost { then_effect, .. } => contains_scaling(then_effect),
+        CardEffect::Conditional {
+            then_effect,
+            else_effect,
+            ..
+        } => {
+            contains_scaling(then_effect) || else_effect.as_deref().is_some_and(contains_scaling)
+        }
+        _ => false,
+    }
 }
 
 fn selected_attack_targets(
@@ -1555,6 +1607,7 @@ fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[mk_types::modifier::Activ
     let mut soul_harvester_count = 0usize;
     let mut burning_shield_count = 0usize;
     let mut dueling_count = 0usize;
+    let mut attack_conversion_count = 0usize;
     let mut encoded = Vec::with_capacity(modifiers.len());
 
     for modifier in modifiers {
@@ -1576,6 +1629,7 @@ fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[mk_types::modifier::Activ
             ModifierEffect::SoulHarvesterCrystalTracking { .. } => soul_harvester_count += 1,
             ModifierEffect::BurningShieldActive { .. } => burning_shield_count += 1,
             ModifierEffect::DuelingTarget { .. } => dueling_count += 1,
+            ModifierEffect::ConvertAttackElement { .. } => attack_conversion_count += 1,
             _ => {}
         }
 
@@ -1593,13 +1647,14 @@ fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[mk_types::modifier::Activ
         );
     }
 
-    // One-shot/tracking modifiers are consumed via `.iter().position(...)`, so order
-    // matters whenever multiple consumable modifiers of the same kind coexist.
+    // One-shot/tracking modifiers and sequential element conversions can be
+    // order-sensitive when multiple modifiers of the same kind coexist.
     if movement_bonus_count <= 1
         && attack_block_bonus_count <= 1
         && soul_harvester_count <= 1
         && burning_shield_count <= 1
         && dueling_count <= 1
+        && attack_conversion_count <= 1
     {
         encoded.sort_unstable();
     }
@@ -1685,7 +1740,7 @@ fn build_combat_transposition_key(
     let player = &players[0];
     let root_player = root.map(|r| &r.players[0]);
     let mk_types::state::PlayerState {
-        id: _,
+        id,
         hero: _,
         position: _,
         fame,
@@ -1778,6 +1833,9 @@ fn build_combat_transposition_key(
         });
     });
 
+    enc.write_if_changed(root_player.is_some_and(|rp| *id == rp.id), |e| {
+        e.write_str(id.as_str());
+    });
     enc.write_u32(*fame);
     enc.write_u32(*level);
     enc.write_i8(*reputation);
@@ -2936,6 +2994,7 @@ fn upper_bound(
 
     let max_attack = max_remaining_attack(state);
 
+    let fame_gained_so_far = player.fame.saturating_sub(pre.fame);
     let max_fame = if let Some(ref combat) = state.combat {
         let remaining: Vec<(u32, u32)> = combat
             .enemies
@@ -2971,8 +3030,6 @@ fn upper_bound(
             })
             .collect();
 
-        let fame_gained_so_far = player.fame.saturating_sub(pre.fame);
-
         // Try all subsets of remaining enemies (max 2^N, N ≤ ~8).
         // If any card, unit, modifier, pending effect, or skill can reduce armor,
         // defeat enemies directly, or generate unmodeled attack, assume all
@@ -3000,7 +3057,7 @@ fn upper_bound(
 
         fame_gained_so_far + best_remaining_fame
     } else {
-        0
+        fame_gained_so_far
     };
 
     max_fame as f64 * w.fame - wounds_so_far as f64 * w.wound
@@ -3534,6 +3591,21 @@ mod tests {
             selects_infeasible_attack_targets(&action, &selected_state),
             "Fire 5 plus a possible Ice 3 has raw attack 8, but only 5 effective attack against the Fire-resistant armor-6 target"
         );
+    }
+
+    #[test]
+    fn greedy_target_guard_allows_counterattack_scaled_by_blocked_enemy() {
+        const TEST_COUNTERATTACK: &str = "counterattack";
+        let mut state = setup_combat_state(&[TEST_PROWLERS], vec![TEST_COUNTERATTACK]);
+        for die in &mut state.source.dice {
+            die.is_depleted = true;
+        }
+        let combat = state.combat.as_mut().unwrap();
+        combat.phase = CombatPhase::Attack;
+        combat.enemies[0].is_blocked = true;
+        combat.declared_attack_targets = Some(vec![TEST_ENEMY_ZERO.into()]);
+        combat.declared_attack_type = Some(CombatType::Melee);
+        assert!(!selects_infeasible_attack_targets(&LegalAction::SubsetConfirm, &state));
     }
 
     #[test]
@@ -4409,6 +4481,77 @@ mod tests {
         assert!(table.reached_capacity());
         assert!(table.record_visit(combat_transposition_key_with_root(&s3, &s1)));
         assert_eq!(table.len(), 1);
+    }
+
+    #[test]
+    fn transposition_keys_distinguish_player_identity() {
+        const OTHER_PLAYER: &str = "other_player";
+        let state = setup_combat_state(&[TEST_DIGGERS], vec![]);
+        let mut other = state.clone();
+        other.players[0].id = OTHER_PLAYER.into();
+        assert_ne!(combat_transposition_key(&state), combat_transposition_key(&other));
+        assert_ne!(
+            combat_transposition_key_with_root(&state, &state),
+            combat_transposition_key_with_root(&other, &state)
+        );
+    }
+
+    #[test]
+    fn transposition_key_preserves_order_of_attack_element_conversions() {
+        use mk_types::ids::ModifierId;
+        use mk_types::modifier::{
+            ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+        };
+
+        let mut state = setup_combat_state(&[TEST_DIGGERS], vec![]);
+        let player_id = state.players[0].id.clone();
+        let conversion = |id, from_element, to_element| ActiveModifier {
+            id: ModifierId::from(id),
+            source: ModifierSource::Card {
+                card_id: CardId::from(TEST_RAGE),
+                player_id: player_id.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::OneEnemy {
+                enemy_id: TEST_ENEMY_ZERO.to_string(),
+            },
+            effect: ModifierEffect::ConvertAttackElement {
+                from_element,
+                to_element,
+                attack_index: None,
+            },
+            created_at_round: 1,
+            created_by_player_id: player_id.clone(),
+        };
+        state.active_modifiers = vec![
+            conversion(TEST_MOD_ONE, Element::Physical, Element::Fire),
+            conversion(TEST_MOD_TWO, Element::Fire, Element::Ice),
+        ];
+        let mut reversed = state.clone();
+        reversed.active_modifiers.reverse();
+        let element = |s: &GameState| {
+            let combat = s.combat.as_ref().unwrap();
+            let enemy = &combat.enemies[0];
+            let def = mk_data::enemies::get_enemy(enemy.enemy_id.as_str()).unwrap();
+            crate::combat_resolution::effective_enemy_attack(
+                combat, enemy, def, 0, &s.active_modifiers, player_id.as_str(),
+            ).element
+        };
+        assert_eq!(element(&state), Element::Ice);
+        assert_eq!(element(&reversed), Element::Fire);
+        assert_ne!(
+            combat_transposition_key_with_root(&state, &state),
+            combat_transposition_key_with_root(&reversed, &state)
+        );
+    }
+
+    #[test]
+    fn combat_score_bound_preserves_fame_after_combat_ends() {
+        let mut state = setup_combat_state(&[TEST_DIGGERS], vec![]);
+        let bound = CombatScoreUpperBound::new(&state, CombatEvalWeights::default());
+        state.players[0].fame += 2;
+        state.combat = None;
+        assert!(bound.estimate(&state) >= 200.0);
     }
 
     #[test]

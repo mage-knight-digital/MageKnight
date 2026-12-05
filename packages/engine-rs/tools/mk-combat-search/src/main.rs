@@ -7,7 +7,8 @@ use std::time::Instant;
 
 use mk_engine::action_pipeline::{apply_legal_action, ApplyResult};
 use mk_engine::combat_search::{
-    combat_transposition_key_with_root, TranspositionTable, DEFAULT_MAX_TRANSPOSITION_ENTRIES,
+    combat_transposition_key_with_root, CombatEvalWeights, CombatScoreUpperBound,
+    TranspositionTable, DEFAULT_MAX_TRANSPOSITION_ENTRIES,
 };
 use mk_engine::legal_actions::enumerate_legal_actions;
 use mk_engine::undo::UndoStack;
@@ -19,16 +20,46 @@ use mk_types::state::GameState;
 type PhaseState = (GameState, LegalActionSet, Vec<LegalAction>);
 type TerminalState = (GameState, Vec<LegalAction>);
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dfs_bound_includes_sword_of_justice_bonus_fame() {
+        const TEST_DIGGERS: &str = "diggers_1";
+        const TEST_SWORD: &str = "sword_of_justice";
+        let scenario = TrainingScenario::CombatDrill {
+            enemy_tokens: vec![TEST_DIGGERS.into()],
+            is_fortified: false,
+            hand_override: None,
+            extra_cards: None,
+            units: None,
+            skills: None,
+            crystals: None,
+        };
+        let mut state = create_training_game(42, Hero::Arythea, &scenario).state;
+        state.players[0].hand = vec![TEST_SWORD.into()];
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        state.players[0].combat_accumulator.attack.normal_elements.physical = 3;
+        let pre = PreCombatSnapshot::from_state(&state);
+        let enemy = &state.combat.as_ref().unwrap().enemies[0];
+        let fame = mk_data::enemies::get_enemy(enemy.enemy_id.as_str()).unwrap().fame;
+
+        // The freely powered Sword adds one fame when the enemy is defeated.
+        assert!(upper_bound(&state, &pre, fame) >= (fame + 1) as f64 * 100.0);
+    }
+}
+
 // =============================================================================
 // Evaluation (shared by both search methods)
 // =============================================================================
 
-#[derive(Clone)]
 struct PreCombatSnapshot {
     fame: u32,
     hand_size: usize,
     crystals_total: u8,
     units_wounded: usize,
+    bound: CombatScoreUpperBound,
 }
 
 impl PreCombatSnapshot {
@@ -40,6 +71,7 @@ impl PreCombatSnapshot {
             crystals_total: player.crystals.red + player.crystals.blue
                 + player.crystals.green + player.crystals.white,
             units_wounded: player.units.iter().filter(|u| u.wounded).count(),
+            bound: CombatScoreUpperBound::new(state, CombatEvalWeights::default()),
         }
     }
 }
@@ -179,99 +211,9 @@ impl DfsStats {
     }
 }
 
-/// Compute maximum possible attack from remaining hand cards + accumulated attack.
-fn max_remaining_attack(state: &GameState) -> u32 {
-    let player = &state.players[0];
-    let acc = &player.combat_accumulator.attack;
-    let current_attack = acc.normal + acc.ranged + acc.siege
-        + acc.normal_elements.total()
-        + acc.ranged_elements.total()
-        + acc.siege_elements.total();
-
-    let mut max_from_hand = 0u32;
-    for card_id in &player.hand {
-        let card_str = card_id.as_str();
-        if card_str == "wound" { continue; }
-        if let Some(def) = mk_data::cards::get_card(card_str) {
-            let basic_atk = extract_max_attack(&def.basic_effect).unwrap_or(0);
-            let powered_atk = extract_max_attack(&def.powered_effect).unwrap_or(0);
-            let sideways = def.sideways_value;
-            max_from_hand += basic_atk.max(powered_atk).max(sideways);
-        }
-    }
-
-    // Include per-enemy attack bonuses (optimistic: assume all can be used)
-    let per_enemy_total = state
-        .combat
-        .as_ref()
-        .map(|c| {
-            c.per_enemy_attack.values().map(|a| {
-                a.normal_elements.total()
-                    + a.ranged_elements.total()
-                    + a.siege_elements.total()
-            }).sum::<u32>()
-        })
-        .unwrap_or(0);
-
-    current_attack + max_from_hand + per_enemy_total
-}
-
-/// Tight upper bound: compute max fame achievable given remaining attack potential.
-/// Instead of assuming all enemies can be killed, checks which subset of enemies
-/// is actually killable with the maximum possible attack from remaining cards.
+/// Conservative bound shared with the engine's combat search.
 fn upper_bound(state: &GameState, pre: &PreCombatSnapshot, _total_possible_fame: u32) -> f64 {
-    let player = &state.players[0];
-    let wounds_so_far = player.wounds_received_this_turn.hand
-        + player.wounds_received_this_turn.discard;
-    let cards_remaining = player.hand.len();
-    let crystals_now = player.crystals.red + player.crystals.blue
-        + player.crystals.green + player.crystals.white;
-    let crystals_spent = (pre.crystals_total as i32 - crystals_now as i32).max(0);
-    let units_wounded_now = player.units.iter().filter(|u| u.wounded).count();
-    let units_newly_wounded = (units_wounded_now as i32 - pre.units_wounded as i32).max(0);
-
-    let max_attack = max_remaining_attack(state);
-
-    // Find best achievable fame: try all subsets of remaining enemies
-    let max_fame = if let Some(ref combat) = state.combat {
-        let remaining: Vec<(u32, u32)> = combat.enemies.iter()
-            .filter(|e| !e.is_defeated)
-            .map(|e| {
-                let def = mk_data::enemies::get_enemy(e.enemy_id.as_str()).unwrap();
-                (def.armor, def.fame)
-            })
-            .collect();
-
-        // Fame already gained from defeated enemies (already in player.fame)
-        let fame_gained_so_far = player.fame.saturating_sub(pre.fame);
-
-        // Try all subsets of remaining enemies (max 2^4 = 16 for 4 enemies)
-        let n = remaining.len();
-        let mut best_remaining_fame = 0u32;
-        for mask in 0..(1u32 << n) {
-            let mut total_armor = 0u32;
-            let mut total_fame = 0u32;
-            for (i, &(armor, fame)) in remaining.iter().enumerate().take(n) {
-                if mask & (1 << i) != 0 {
-                    total_armor += armor;
-                    total_fame += fame;
-                }
-            }
-            if max_attack >= total_armor && total_fame > best_remaining_fame {
-                best_remaining_fame = total_fame;
-            }
-        }
-
-        fame_gained_so_far + best_remaining_fame
-    } else {
-        0
-    };
-
-    max_fame as f64 * 100.0
-        - wounds_so_far as f64 * 80.0
-        + cards_remaining as f64 * 15.0
-        - crystals_spent as f64 * 25.0
-        - units_newly_wounded as f64 * 40.0
+    pre.bound.estimate(state)
 }
 
 /// Action priority for DFS ordering. Lower = explored first.
