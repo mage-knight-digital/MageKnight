@@ -1195,7 +1195,7 @@ impl TranspositionTable {
         self.seen.is_empty()
     }
 
-    /// Whether the table reached `max_entries` and skipped retaining additional keys.
+    /// Whether the table is full, including immediately after its last slot is filled.
     pub fn reached_capacity(&self) -> bool {
         self.hit_capacity || self.seen.len() >= self.max_entries
     }
@@ -3820,6 +3820,11 @@ mod tests {
             combat_transposition_key(&s2),
             "pending choice referencing hand_index 0 must preserve hand order"
         );
+        assert_ne!(
+            combat_transposition_key_with_root(&s1, &s1),
+            combat_transposition_key_with_root(&s2, &s1),
+            "root-relative keys must preserve hand order for positional discards"
+        );
 
         let mut s3 = setup_combat_state(&[TEST_DIGGERS], vec![TEST_RAGE, TEST_MARCH]);
         let mut s4 = s3.clone();
@@ -4576,6 +4581,7 @@ mod tests {
     fn sword_of_justice_and_bow_transformation_keep_upper_bound_sound() {
         const TEST_SWORD_OF_JUSTICE: &str = "sword_of_justice";
         const TEST_BOW_MOD: &str = "bow_mod";
+        const TEST_CURSED_HAGS: &str = "cursed_hags_1";
 
         // Sword of Justice adds +1/+2 fame per defeated enemy on top of base enemy fame,
         // so upper_bound must not prune using base enemy fame alone.
@@ -4588,7 +4594,7 @@ mod tests {
         );
 
         // BowAttackTransformation can double Swiftness's Ranged Attack 3 to 6.
-        let mut bow_state = setup_combat_state(&[TEST_PROWLERS], vec![TEST_SWIFTNESS]);
+        let mut bow_state = setup_combat_state(&[TEST_CURSED_HAGS], vec![TEST_SWIFTNESS]);
         bow_state.active_modifiers.push(mk_types::modifier::ActiveModifier {
             id: mk_types::ids::ModifierId::from(TEST_BOW_MOD),
             source: mk_types::modifier::ModifierSource::Card {
@@ -4603,7 +4609,9 @@ mod tests {
         });
         assert!(state_has_special_defeat_or_armor_reduction(&bow_state));
         let enemy_id = bow_state.combat.as_ref().unwrap().enemies[0].enemy_id.as_str();
-        let enemy_fame = mk_data::enemies::get_enemy(enemy_id).unwrap().fame;
+        let enemy = mk_data::enemies::get_enemy(enemy_id).unwrap();
+        assert!((4..=6).contains(&enemy.armor));
+        let enemy_fame = enemy.fame;
         let pre_bow = PreCombatSnapshot::from_state(&bow_state);
         assert!(
             upper_bound(&bow_state, &pre_bow, enemy_fame, &weights)
