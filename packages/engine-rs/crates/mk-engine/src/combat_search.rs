@@ -2367,7 +2367,11 @@ fn extract_max_attack(effect: &mk_types::effect::CardEffect) -> Option<u32> {
             let best = then_atk.max(else_atk);
             (best > 0).then_some(best)
         }
-        CardEffect::Scaling { base_effect, .. } => extract_max_attack(base_effect),
+        CardEffect::Scaling {
+            base_effect,
+            maximum,
+            ..
+        } => extract_max_attack(base_effect).map(|base| base.saturating_add(maximum.unwrap_or(0))),
         CardEffect::AttackWithDefeatBonus { amount, .. }
         | CardEffect::GainAttackBowResolved { amount, .. } => Some(*amount),
         _ => None,
@@ -2735,6 +2739,7 @@ fn effect_has_special_defeat_or_armor_reduction(effect: &mk_types::effect::CardE
         }
         CardEffect::Scaling { base_effect, .. } => {
             effect_has_special_defeat_or_armor_reduction(base_effect)
+                || extract_max_attack(base_effect).is_some()
         }
         CardEffect::Disease
         | CardEffect::PossessEnemy
@@ -4270,5 +4275,23 @@ mod tests {
         assert!(table.reached_capacity());
         assert!(table.record_visit(combat_transposition_key_with_root(&s3, &s1)));
         assert_eq!(table.len(), 1);
+    }
+
+    #[test]
+    fn scaled_attack_card_keeps_upper_bound_conservative() {
+        const TEST_COUNTERATTACK: &str = "counterattack";
+        // Prowlers have armor 3; Counterattack basic has base attack 2
+        // (+2 per blocked enemy), so upper_bound must still credit full enemy fame.
+        let state = setup_combat_state(&[TEST_PROWLERS], vec![TEST_COUNTERATTACK]);
+        assert!(state_has_special_defeat_or_armor_reduction(&state));
+        let enemy_id = state.combat.as_ref().unwrap().enemies[0].enemy_id.as_str();
+        let enemy_fame = mk_data::enemies::get_enemy(enemy_id).unwrap().fame;
+        let pre = PreCombatSnapshot::from_state(&state);
+        let weights = CombatEvalWeights::default();
+        let bound = upper_bound(&state, &pre, enemy_fame, &weights);
+        assert!(
+            bound >= enemy_fame as f64 * weights.fame,
+            "expected upper_bound to credit prowlers fame (got {bound})"
+        );
     }
 }
