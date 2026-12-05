@@ -14,8 +14,11 @@ import {
   evaluateHealingAllocation,
   extractArtifactSelectionOptions,
   extractCrystalRollColorOptions,
+  extractDamageToHeroOptions,
+  extractDamageToUnitOptions,
   extractRewardSelectionActions,
   extractSiteActions,
+  getEnemyDamageAssignment,
   getSiteHealingCost,
   pickNextHealingAction,
   reputationInfluenceBonus,
@@ -349,5 +352,77 @@ describe("site & unit healing allocation helpers", () => {
 
     const done = pickNextHealingAction(step3!.remainingDraft, []);
     expect(done).toBeNull();
+  });
+});
+
+describe("getEnemyDamageAssignment", () => {
+  it("keeps forced unit-only Taunt redirects playable without hero option", () => {
+    const actions: LegalAction[] = [
+      { AssignDamageToUnit: { enemy_index: 0, attack_index: 0, unit_instance_id: "unit_st" } },
+    ];
+    const heroOptions = extractDamageToHeroOptions(actions);
+    const unitOptions = extractDamageToUnitOptions(actions);
+
+    const assignment = getEnemyDamageAssignment(0, heroOptions, unitOptions);
+    expect(assignment).toEqual({
+      enemyIndex: 0,
+      attackIndex: 0,
+      heroAction: undefined,
+      unitActions: [
+        {
+          unitInstanceId: "unit_st",
+          action: {
+            AssignDamageToUnit: {
+              enemy_index: 0,
+              attack_index: 0,
+              unit_instance_id: "unit_st",
+            },
+          },
+        },
+      ],
+    });
+  });
+
+  it("includes both hero and matching attack unit actions when both are legal", () => {
+    const actions: LegalAction[] = [
+      { AssignDamageToHero: { enemy_index: 1, attack_index: 1 } },
+      { AssignDamageToUnit: { enemy_index: 1, attack_index: 1, unit_instance_id: "unit_p" } },
+      { AssignDamageToUnit: { enemy_index: 1, attack_index: 0, unit_instance_id: "unit_old" } },
+    ];
+    const heroOptions = extractDamageToHeroOptions(actions);
+    const unitOptions = extractDamageToUnitOptions(actions);
+
+    const assignment = getEnemyDamageAssignment(1, heroOptions, unitOptions);
+    expect(assignment).toEqual({
+      enemyIndex: 1,
+      attackIndex: 1,
+      heroAction: { AssignDamageToHero: { enemy_index: 1, attack_index: 1 } },
+      unitActions: [
+        {
+          unitInstanceId: "unit_p",
+          action: {
+            AssignDamageToUnit: {
+              enemy_index: 1,
+              attack_index: 1,
+              unit_instance_id: "unit_p",
+            },
+          },
+        },
+      ],
+    });
+  });
+
+  it("returns hero-only assignment and null when enemy has no damage options", () => {
+    const actions: LegalAction[] = [{ AssignDamageToHero: { enemy_index: 0, attack_index: 0 } }];
+    const heroOptions = extractDamageToHeroOptions(actions);
+    const unitOptions = extractDamageToUnitOptions(actions);
+
+    expect(getEnemyDamageAssignment(0, heroOptions, unitOptions)).toEqual({
+      enemyIndex: 0,
+      attackIndex: 0,
+      heroAction: { AssignDamageToHero: { enemy_index: 0, attack_index: 0 } },
+      unitActions: [],
+    });
+    expect(getEnemyDamageAssignment(2, heroOptions, unitOptions)).toBeNull();
   });
 });

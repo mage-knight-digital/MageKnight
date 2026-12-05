@@ -873,25 +873,37 @@ pub(super) fn apply_end_combat_phase(
             };
             state.combat.as_mut().unwrap().all_damage_blocked_this_phase = all_blocked;
 
-            // Check if there are units available and unblocked damage exists
-            // If units present, enter interactive AssignDamage phase.
-            // Otherwise, auto-assign all to hero (existing behavior).
-            let has_eligible_units = state.combat.as_ref().unwrap().units_allowed
-                && state.players[player_idx]
-                    .units
-                    .iter()
-                    .any(|u| u.state == UnitState::Ready || u.state == UnitState::Spent);
+            // Check if any unassigned attack has an eligible unit damage option.
+            // If so, enter interactive AssignDamage phase.
+            // Otherwise, auto-assign remaining damage (hero fallback).
+            let has_unit_damage_option = {
+                let combat = state.combat.as_ref().unwrap();
+                let player = &state.players[player_idx];
+                combat_resolution::unassigned_attacks(
+                    combat,
+                    player_id.as_str(),
+                    &state.active_modifiers,
+                )
+                .any(|(enemy_idx, _, attack)| {
+                    !combat_resolution::damage_assignment_options(
+                        combat,
+                        player,
+                        &combat.enemies[enemy_idx],
+                        &attack,
+                    )
+                    .eligible_unit_ids
+                    .is_empty()
+                })
+            };
 
-            if has_eligible_units && combat_resolution::unassigned_attacks(
-                state.combat.as_ref().unwrap(), player_id.as_str(), &state.active_modifiers,
-            ).next().is_some() {
+            if has_unit_damage_option {
                 state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
                 phase_events.push(GameEvent::CombatPhaseChanged {
                     phase: CombatPhase::AssignDamage,
                     summary: None,
                 });
             } else {
-                // Auto-assign all damage to hero (no units to choose)
+                // Auto-assign all damage (no unit choices remain)
                 let auto_damage_events = apply_auto_damage(state, player_idx)?;
                 state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
                 let summary = if auto_damage_events.is_empty() {
@@ -1036,119 +1048,61 @@ pub(super) fn prune_defeated_attack_targets(combat: &mut CombatState) {
 
 /// Auto-process damage from unblocked enemy attacks during Block→AssignDamage transition.
 ///
-/// For each undefeated enemy with unblocked attacks:
-/// - Calculate wounds (ceil(damage / hero_armor), Brutal doubles)
-/// - Add wound cards to player hand
-/// - If Poison: also add wound to discard pile
-/// - Mark attacks as damage_assigned
-pub(super) fn apply_auto_damage(
+/// Sequentially assigns each remaining unblocked attack through the shared
+/// damage assignment handlers, honoring any active Taunt redirect target
+/// before falling back to the hero.
+pub(crate) fn apply_auto_damage(
     state: &mut GameState,
     player_idx: usize,
 ) -> Result<Vec<GameEvent>, ApplyError> {
-    let combat = state
+    if state.combat.is_none() {
+        return Err(ApplyError::InternalError(
+            "apply_auto_damage: no combat".into(),
+        ));
+    }
+
+    let mut damage_events = Vec::new();
+    loop {
+        let next_target = {
+            let combat = state.combat.as_ref().unwrap();
+            let player = &state.players[player_idx];
+            combat_resolution::unassigned_attacks(
+                combat,
+                player.id.as_str(),
+                &state.active_modifiers,
+            )
+            .next()
+            .map(|(enemy_idx, attack_index, attack)| {
+                let options = combat_resolution::damage_assignment_options(
+                    combat,
+                    player,
+                    &combat.enemies[enemy_idx],
+                    &attack,
+                );
+                (enemy_idx, attack_index, options.forced_unit_id)
+            })
+        };
+
+        let Some((enemy_idx, attack_index, forced_unit_id)) = next_target else {
+            break;
+        };
+
+        let result = if let Some(unit_id) = forced_unit_id {
+            apply_assign_damage_to_unit(state, player_idx, enemy_idx, attack_index, &unit_id)?
+        } else {
+            apply_assign_damage_to_hero(state, player_idx, enemy_idx, attack_index)?
+        };
+        damage_events.extend(result.events);
+    }
+
+    if state
         .combat
         .as_ref()
-        .ok_or_else(|| ApplyError::InternalError("apply_auto_damage: no combat".into()))?;
-
-    let hero_armor = state.players[player_idx].armor;
-
-    // Collect damage info before mutating
-    struct DamageInfo {
-        enemy_idx: usize,
-        enemy_id: EnemyId,
-        attack_index: usize,
-        effective_damage: u32,
-        wounds: u32,
-        vampiric_growth: u32,
-        is_poison: bool,
-        is_paralyze: bool,
-    }
-
-    let damage_entries: Vec<DamageInfo> = combat_resolution::unassigned_attacks(
-        combat,
-        state.players[player_idx].id.as_str(),
-        &state.active_modifiers,
-    )
-    .map(|(enemy_idx, attack_index, attack)| {
-        let wounds = attack.hero_wounds(hero_armor);
-        DamageInfo {
-            enemy_idx,
-            enemy_id: combat.enemies[enemy_idx].enemy_id.clone(),
-            attack_index,
-            effective_damage: attack.damage_to_target(),
-            wounds,
-            vampiric_growth: attack.vampiric_growth(wounds),
-            is_poison: attack.is_poison,
-            is_paralyze: attack.is_paralyze,
-        }
-    })
-    .collect();
-
-    // Apply damage
-    let mut total_wounds_to_hand = 0u32;
-    let mut total_wounds_to_discard = 0u32;
-
-    for entry in &damage_entries {
-        total_wounds_to_hand += entry.wounds;
-        if entry.is_poison {
-            // Poison: wounds also go to discard (one extra wound per attack)
-            total_wounds_to_discard += entry.wounds;
-        }
-    }
-
-    // Add wound cards to hand
-    let player = &mut state.players[player_idx];
-    for _ in 0..total_wounds_to_hand {
-        player.hand.push(CardId::from("wound"));
-    }
-
-    // Poison: add extra wounds to discard
-    for _ in 0..total_wounds_to_discard {
-        player.discard.push(CardId::from("wound"));
-    }
-
-    player.wounds_received_this_turn.hand += total_wounds_to_hand;
-    player.wounds_received_this_turn.discard += total_wounds_to_discard;
-
-    // Update combat state
-    let combat = state.combat.as_mut().unwrap();
-    combat.wounds_this_combat += total_wounds_to_hand + total_wounds_to_discard;
-    if total_wounds_to_hand > 0 {
-        combat.wounds_added_to_hand_this_combat = true;
-    }
-
-    // Mark attacks as damage assigned
-    for entry in &damage_entries {
-        record_vampiric_growth(combat, entry.enemy_idx, entry.vampiric_growth);
-        if let Some(enemy) = combat.enemies.get_mut(entry.enemy_idx) {
-            if entry.attack_index < enemy.attacks_damage_assigned.len() {
-                enemy.attacks_damage_assigned[entry.attack_index] = true;
-            }
-            enemy.damage_assigned = true;
-        }
-    }
-
-    // Paralyze: if any unblocked Paralyze attack dealt wounds, discard all non-wound cards from hand
-    let has_paralyze_damage = damage_entries.iter().any(|e| e.is_paralyze && e.wounds > 0);
-    if has_paralyze_damage {
+        .is_some_and(|c| c.has_paralyze_damage_to_hero)
+    {
         discard_paralyzed_hand(&mut state.players[player_idx]);
+        state.combat.as_mut().unwrap().has_paralyze_damage_to_hero = false;
     }
-
-    let player_id = state.players[player_idx].id.clone();
-    let damage_events = damage_entries
-        .iter()
-        .map(|entry| GameEvent::DamageAssigned {
-            player_id: player_id.clone(),
-            enemy_id: entry.enemy_id.clone(),
-            attack_index: entry.attack_index,
-            damage: entry.effective_damage,
-            target_unit_id: None,
-            wounds: combat_resolution::total_hero_wounds(entry.wounds, entry.is_poison),
-            unit_destroyed: false,
-            poison: entry.is_poison,
-            paralyze: entry.is_paralyze && entry.wounds > 0,
-        })
-        .collect();
 
     Ok(damage_events)
 }
@@ -1167,6 +1121,68 @@ fn discard_paralyzed_hand(player: &mut PlayerState) {
     player.discard.extend(non_wounds);
 }
 
+fn validate_damage_assignment_target<'a>(
+    state: &'a GameState,
+    player_idx: usize,
+    enemy_index: usize,
+    attack_index: usize,
+    action_name: &str,
+) -> Result<
+    (
+        &'a CombatState,
+        &'a CombatEnemy,
+        combat_resolution::EffectiveEnemyAttack,
+        combat_resolution::DamageAssignmentOptions,
+    ),
+    ApplyError,
+> {
+    let combat = state
+        .combat
+        .as_ref()
+        .ok_or_else(|| ApplyError::InternalError(format!("{action_name}: no combat")))?;
+
+    let enemy = combat.enemies.get(enemy_index).ok_or_else(|| {
+        ApplyError::InternalError(format!(
+            "{action_name}: enemy_index {enemy_index} out of range"
+        ))
+    })?;
+
+    let def = get_enemy(enemy.enemy_id.as_str()).ok_or_else(|| {
+        ApplyError::InternalError(format!(
+            "{action_name}: unknown enemy '{}'",
+            enemy.enemy_id.as_str()
+        ))
+    })?;
+
+    let player = &state.players[player_idx];
+    let player_id = player.id.as_str();
+    if !combat_resolution::player_faces_enemy(combat, player_id, enemy) {
+        return Err(ApplyError::InternalError(
+            "Damage assignment: enemy belongs to a different player".into(),
+        ));
+    }
+    if !combat_resolution::can_attack_player(combat, enemy, player_id, &state.active_modifiers)
+        || attack_index >= enemy.attacks_damage_assigned.len()
+        || combat_resolution::attack_is_prevented(enemy, attack_index)
+        || enemy.attacks_damage_assigned[attack_index]
+    {
+        return Err(ApplyError::InternalError(format!(
+            "{action_name}: enemy attack is not pending damage assignment"
+        )));
+    }
+
+    let attack = combat_resolution::effective_enemy_attack(
+        combat,
+        enemy,
+        def,
+        attack_index,
+        &state.active_modifiers,
+        player_id,
+    );
+    let options = combat_resolution::damage_assignment_options(combat, player, enemy, &attack);
+    Ok((combat, enemy, attack, options))
+}
+
 /// Assign a specific enemy attack's damage to the hero.
 pub(super) fn apply_assign_damage_to_hero(
     state: &mut GameState,
@@ -1174,43 +1190,24 @@ pub(super) fn apply_assign_damage_to_hero(
     enemy_index: usize,
     attack_index: usize,
 ) -> Result<ApplyResult, ApplyError> {
-    let combat = state
-        .combat
-        .as_ref()
-        .ok_or_else(|| ApplyError::InternalError("AssignDamageToHero: no combat".into()))?;
-
-    let enemy = combat.enemies.get(enemy_index).ok_or_else(|| {
-        ApplyError::InternalError(format!(
-            "AssignDamageToHero: enemy_index {} out of range",
-            enemy_index
-        ))
-    })?;
-    let enemy_id = enemy.enemy_id.clone();
-
-    let def = get_enemy(enemy.enemy_id.as_str()).ok_or_else(|| {
-        ApplyError::InternalError(format!(
-            "AssignDamageToHero: unknown enemy '{}'",
-            enemy.enemy_id.as_str()
-        ))
-    })?;
+    let (enemy_id, attack) = {
+        let (_combat, enemy, attack, options) = validate_damage_assignment_target(
+            state,
+            player_idx,
+            enemy_index,
+            attack_index,
+            "AssignDamageToHero",
+        )?;
+        if !options.hero_allowed {
+            return Err(ApplyError::InternalError(
+                "AssignDamageToHero: damage is redirected to a unit".into(),
+            ));
+        }
+        (enemy.enemy_id.clone(), attack)
+    };
 
     let is_turn_player = crate::legal_actions::is_active_player(state, player_idx);
     let hero_armor = state.players[player_idx].armor;
-
-    if !combat_resolution::player_faces_enemy(combat, state.players[player_idx].id.as_str(), enemy)
-    {
-        return Err(ApplyError::InternalError(
-            "Damage assignment: enemy belongs to a different player".into(),
-        ));
-    }
-    let attack = combat_resolution::effective_enemy_attack(
-        combat,
-        enemy,
-        def,
-        attack_index,
-        &state.active_modifiers,
-        state.players[player_idx].id.as_str(),
-    );
     let wounds = attack.hero_wounds(hero_armor);
     let is_poison = attack.is_poison;
     let is_paralyze = attack.is_paralyze;
@@ -1292,45 +1289,29 @@ pub(super) fn apply_assign_damage_to_unit(
     attack_index: usize,
     unit_instance_id: &mk_types::ids::UnitInstanceId,
 ) -> Result<ApplyResult, ApplyError> {
-    let combat = state
-        .combat
-        .as_ref()
-        .ok_or_else(|| ApplyError::InternalError("AssignDamageToUnit: no combat".into()))?;
-
-    let enemy = combat.enemies.get(enemy_index).ok_or_else(|| {
-        ApplyError::InternalError(format!(
-            "AssignDamageToUnit: enemy_index {} out of range",
-            enemy_index
-        ))
-    })?;
-    let enemy_id = enemy.enemy_id.clone();
-
-    let def = get_enemy(enemy.enemy_id.as_str()).ok_or_else(|| {
-        ApplyError::InternalError(format!(
-            "AssignDamageToUnit: unknown enemy '{}'",
-            enemy.enemy_id.as_str()
-        ))
-    })?;
-
-    if !combat_resolution::player_faces_enemy(combat, state.players[player_idx].id.as_str(), enemy)
-    {
-        return Err(ApplyError::InternalError(
-            "Damage assignment: enemy belongs to a different player".into(),
-        ));
-    }
-    let attack = combat_resolution::effective_enemy_attack(
-        combat,
-        enemy,
-        def,
-        attack_index,
-        &state.active_modifiers,
-        state.players[player_idx].id.as_str(),
-    );
-    if !attack.allows_unit_assignment(combat, &enemy.instance_id, unit_instance_id) {
-        return Err(ApplyError::InternalError(
-            "AssignDamageToUnit: Assassination requires hero assignment".into(),
-        ));
-    }
+    let (enemy_id, attack) = {
+        let (combat, enemy, attack, options) = validate_damage_assignment_target(
+            state,
+            player_idx,
+            enemy_index,
+            attack_index,
+            "AssignDamageToUnit",
+        )?;
+        if !options.eligible_unit_ids.contains(unit_instance_id) {
+            let message = if options.forced_unit_id.is_some() {
+                "AssignDamageToUnit: damage is redirected to another unit"
+            } else if !combat.units_allowed {
+                "AssignDamageToUnit: units are not allowed in this combat"
+            } else if !attack.allows_unit_assignment(combat, &enemy.instance_id, unit_instance_id)
+            {
+                "AssignDamageToUnit: Assassination requires hero assignment"
+            } else {
+                "AssignDamageToUnit: unit is not eligible to absorb damage"
+            };
+            return Err(ApplyError::InternalError(message.into()));
+        }
+        (enemy.enemy_id.clone(), attack)
+    };
     let attack_element = attack.element;
     let is_poison = attack.is_poison;
     let is_paralyze = attack.is_paralyze;

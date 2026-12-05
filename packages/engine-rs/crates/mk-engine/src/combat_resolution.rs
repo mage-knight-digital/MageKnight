@@ -8,7 +8,10 @@ use std::collections::BTreeMap;
 use mk_data::enemies::{attack_count, get_enemy, EnemyDefinition};
 use mk_types::enums::*;
 use mk_types::ids::{CombatInstanceId, EnemyId, PlayerId, UnitInstanceId};
-use mk_types::state::{AccumulatedAttack, CombatEnemy, CombatState, ElementalValues, GameState, PlayerState};
+use mk_types::state::{
+    AccumulatedAttack, CombatEnemy, CombatState, ElementalValues, GameState, PlayerState,
+    PlayerUnit,
+};
 
 // =============================================================================
 // Elemental attack math
@@ -1157,6 +1160,66 @@ fn effective_enemy_has_ability(
             .nullifiers(ability)
             .next()
             .is_none()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DamageAssignmentOptions {
+    pub hero_allowed: bool,
+    pub eligible_unit_ids: Vec<UnitInstanceId>,
+    pub forced_unit_id: Option<UnitInstanceId>,
+}
+
+fn unit_can_absorb_damage(combat: &CombatState, unit: &PlayerUnit) -> bool {
+    combat.units_allowed
+        && matches!(unit.state, UnitState::Ready | UnitState::Spent)
+        && !unit.wounded
+}
+
+/// Shared damage assignment legality for an unblocked enemy attack.
+///
+/// When an enemy has an active Taunt redirect (`combat.damage_redirects`) whose
+/// target unit exists on the defending player and can absorb damage, that unit
+/// is the sole legal target (overriding Assassination and excluding the hero
+/// and other units). Otherwise, falls back to normal hero + eligible-unit rules.
+pub(crate) fn damage_assignment_options(
+    combat: &CombatState,
+    player: &PlayerState,
+    enemy: &CombatEnemy,
+    attack: &EffectiveEnemyAttack,
+) -> DamageAssignmentOptions {
+    if let Some(redirected_unit) = combat
+        .damage_redirects
+        .get(enemy.instance_id.as_str())
+        .and_then(|redirected_id| {
+            player
+                .units
+                .iter()
+                .find(|unit| unit.instance_id.as_str() == redirected_id.as_str())
+        })
+        .filter(|unit| unit_can_absorb_damage(combat, unit))
+    {
+        return DamageAssignmentOptions {
+            hero_allowed: false,
+            eligible_unit_ids: vec![redirected_unit.instance_id.clone()],
+            forced_unit_id: Some(redirected_unit.instance_id.clone()),
+        };
+    }
+
+    let eligible_unit_ids = player
+        .units
+        .iter()
+        .filter(|unit| {
+            unit_can_absorb_damage(combat, unit)
+                && attack.allows_unit_assignment(combat, &enemy.instance_id, &unit.instance_id)
+        })
+        .map(|unit| unit.instance_id.clone())
+        .collect();
+
+    DamageAssignmentOptions {
+        hero_allowed: true,
+        eligible_unit_ids,
+        forced_unit_id: None,
+    }
 }
 
 pub(crate) struct EffectiveEnemyAttack {

@@ -20,7 +20,7 @@ interface DamageAssignmentPanelProps {
   enemyIndex: number;
   attackIndex: number;
   enemyName: string;
-  heroAction: LegalAction;
+  heroAction?: LegalAction;
   unitActions: { unitInstanceId: string; action: LegalAction }[];
   onSendAction: (action: LegalAction) => void;
   onCancel: () => void;
@@ -76,7 +76,9 @@ export function DamageAssignmentPanel({
                 Assign to Unit
               </span>
               <span className="damage-assignment-panel__section-hint">
-                Units absorb damage before your hero
+                {heroAction
+                  ? "Units absorb damage before your hero"
+                  : "Damage must be assigned to this unit"}
               </span>
             </div>
 
@@ -104,21 +106,23 @@ export function DamageAssignmentPanel({
         )}
 
         {/* Hero damage */}
-        <div className="damage-assignment-panel__hero-section">
-          <div className="damage-assignment-panel__hero-header">
-            <span className="damage-assignment-panel__hero-title">Hero Damage</span>
-          </div>
-          <div className="damage-assignment-panel__hero-breakdown">
-            <div className="damage-assignment-panel__hero-stat">
-              <span className="damage-assignment-panel__hero-label">
-                Hero armor:
-              </span>
-              <span className="damage-assignment-panel__hero-value">
-                {player?.armor ?? 2}
-              </span>
+        {heroAction && (
+          <div className="damage-assignment-panel__hero-section">
+            <div className="damage-assignment-panel__hero-header">
+              <span className="damage-assignment-panel__hero-title">Hero Damage</span>
+            </div>
+            <div className="damage-assignment-panel__hero-breakdown">
+              <div className="damage-assignment-panel__hero-stat">
+                <span className="damage-assignment-panel__hero-label">
+                  Hero armor:
+                </span>
+                <span className="damage-assignment-panel__hero-value">
+                  {player?.armor ?? 2}
+                </span>
+              </div>
             </div>
           </div>
-        </div>
+        )}
 
         {/* Actions */}
         <div className="damage-assignment-panel__actions">
@@ -130,14 +134,16 @@ export function DamageAssignmentPanel({
           >
             Cancel
           </button>
-          <button
-            type="button"
-            className="damage-assignment-panel__take-all-btn"
-            onClick={() => onSendAction(heroAction)}
-            data-testid="damage-take-all-btn"
-          >
-            Take Damage to Hero
-          </button>
+          {heroAction && (
+            <button
+              type="button"
+              className="damage-assignment-panel__take-all-btn"
+              onClick={() => onSendAction(heroAction)}
+              data-testid="damage-take-all-btn"
+            >
+              Take Damage to Hero
+            </button>
+          )}
         </div>
       </div>
     </div>,

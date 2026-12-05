@@ -3664,3 +3664,1040 @@ fn scouts_siege_still_works_in_combat() {
     ));
     assert!(has_siege, "Scouts Siege Attack (index 0) should be available in RangedSiege phase");
 }
+
+#[test]
+fn shocktroops_taunt_redirects_damage_through_combat_completion() {
+    const UNIT_SHOCKTROOPS: &str = "shocktroops";
+    const UNIT_PEASANTS: &str = "peasants";
+    const INST_SHOCKTROOPS: &str = "unit_st";
+    const INST_PEASANTS: &str = "unit_p";
+    const ENEMY_PROWLERS: &str = "prowlers";
+    const CARD_RAGE: &str = "rage";
+    const TAUNT_ABILITY_IDX: usize = 2;
+
+    let (mut state, mut undo) =
+        setup_select_enemy_combat(UNIT_SHOCKTROOPS, INST_SHOCKTROOPS, &[ENEMY_PROWLERS]);
+    state.source.dice.clear();
+    state.players[0].hand.push(CardId::from(CARD_RAGE));
+    state.players[0].pure_mana.push(mk_types::state::ManaToken {
+        color: ManaColor::Red,
+        source: mk_types::state::ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.players[0].units.push(mk_types::state::PlayerUnit {
+        instance_id: UnitInstanceId::from(INST_PEASANTS),
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    // Activate Taunt on Shocktroops
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let taunt = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::ActivateUnit { unit_instance_id, ability_index, .. }
+                if unit_instance_id.as_str() == INST_SHOCKTROOPS && *ability_index == TAUNT_ABILITY_IDX
+            )
+        })
+        .expect("Taunt should be available")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &taunt, legal.epoch).unwrap();
+
+    // Advance Block -> AssignDamage
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let end_block = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::EndCombatPhase))
+        .expect("EndCombatPhase should be available")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &end_block, legal.epoch).unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::AssignDamage);
+
+    // Only Shocktroops should be legal in AssignDamage; Hero and Peasants must be excluded
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let assign_redirect = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::AssignDamageToUnit { enemy_index: 0, attack_index: 0, unit_instance_id }
+                if unit_instance_id.as_str() == INST_SHOCKTROOPS
+            )
+        })
+        .expect("Redirect target Shocktroops must be offered")
+        .clone();
+    assert!(
+        !legal
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::AssignDamageToHero { .. })),
+        "Hero assignment must not be offered when Taunt redirect target is eligible"
+    );
+    assert!(
+        !legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::AssignDamageToUnit { unit_instance_id, .. }
+            if unit_instance_id.as_str() == INST_PEASANTS
+        )),
+        "Other unit must not be offered when Taunt redirect target is eligible"
+    );
+    assert!(
+        !legal
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::EndCombatPhase)),
+        "EndCombatPhase must wait for redirected damage assignment"
+    );
+
+    // Assign damage to Shocktroops (4 - 3 = 1 <= armor 3 -> absorbed without wound), then advance to Attack
+    apply_legal_action(&mut state, &mut undo, 0, &assign_redirect, legal.epoch).unwrap();
+    assert!(!state.players[0].units[0].wounded);
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let end_assign = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::EndCombatPhase))
+        .expect("EndCombatPhase should be available after damage assignment")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &end_assign, legal.epoch).unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Attack);
+
+    // Defeat enemy and complete combat
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let play_rage = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_RAGE))
+        .expect("Powered Rage should be playable in Attack phase")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &play_rage, legal.epoch).unwrap();
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let select = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::SubsetSelect { index: 0 }))
+        .expect("SubsetSelect should be offered")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &select, legal.epoch).unwrap();
+
+    if state.players[0].pending.has_active() {
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let confirm = legal
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::SubsetConfirm))
+            .expect("SubsetConfirm should be offered")
+            .clone();
+        apply_legal_action(&mut state, &mut undo, 0, &confirm, legal.epoch).unwrap();
+    }
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let resolve = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::ResolveAttack))
+        .expect("ResolveAttack should be offered")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &resolve, legal.epoch).unwrap();
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let end_attack = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::EndCombatPhase))
+        .expect("EndCombatPhase should complete combat")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &end_attack, legal.epoch).unwrap();
+    assert!(state.combat.is_none(), "Combat should complete cleanly");
+}
+
+#[test]
+fn shocktroops_taunt_overrides_assassination_and_falls_back_to_hero_only() {
+    const UNIT_SHOCKTROOPS: &str = "shocktroops";
+    const UNIT_PEASANTS: &str = "peasants";
+    const INST_SHOCKTROOPS: &str = "unit_st";
+    const INST_PEASANTS: &str = "unit_p";
+    const ENEMY_ORC_TRACKER: &str = "orc_tracker";
+    const TAUNT_ABILITY_IDX: usize = 2;
+
+    let (mut state, mut undo) =
+        setup_select_enemy_combat(UNIT_SHOCKTROOPS, INST_SHOCKTROOPS, &[ENEMY_ORC_TRACKER]);
+    state.players[0].units.push(mk_types::state::PlayerUnit {
+        instance_id: UnitInstanceId::from(INST_PEASANTS),
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let taunt = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::ActivateUnit { unit_instance_id, ability_index, .. }
+                if unit_instance_id.as_str() == INST_SHOCKTROOPS && *ability_index == TAUNT_ABILITY_IDX
+            )
+        })
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &taunt, legal.epoch).unwrap();
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let end_block = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::EndCombatPhase))
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &end_block, legal.epoch).unwrap();
+
+    // Taunt overrides Assassination: ONLY Shocktroops is legal
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let unit_actions: Vec<_> = legal
+        .actions
+        .iter()
+        .filter(|a| matches!(a, LegalAction::AssignDamageToUnit { .. }))
+        .collect();
+    assert_eq!(unit_actions.len(), 1);
+    assert!(matches!(
+        unit_actions[0],
+        LegalAction::AssignDamageToUnit { unit_instance_id, .. }
+        if unit_instance_id.as_str() == INST_SHOCKTROOPS
+    ));
+    assert!(!legal
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::AssignDamageToHero { .. })));
+
+    // If Shocktroops becomes wounded before assignment, fallback must STILL obey Assassination (Hero only)
+    state.players[0].units[0].wounded = true;
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::AssignDamageToHero { enemy_index: 0, attack_index: 0 })));
+    assert!(
+        !legal
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::AssignDamageToUnit { .. })),
+        "Assassination must still exclude non-redirected Peasants when redirect target is ineligible"
+    );
+}
+
+#[test]
+fn shocktroops_taunt_multi_attack_wounding_redirect_falls_back_for_second_attack() {
+    const UNIT_SHOCKTROOPS: &str = "shocktroops";
+    const UNIT_PEASANTS: &str = "peasants";
+    const INST_SHOCKTROOPS: &str = "unit_st";
+    const INST_PEASANTS: &str = "unit_p";
+    const ENEMY_HEROES: &str = "heroes";
+    const ENEMY_INST: &str = "enemy_0";
+    const MOD_ID: &str = "test_attack_boost";
+    const TAUNT_ABILITY_IDX: usize = 2;
+
+    // Heroes attacks: [5, 3]; +2 boost => [7, 5]; Taunt -3 => [4, 2]
+    let (mut state, mut undo) =
+        setup_select_enemy_combat(UNIT_SHOCKTROOPS, INST_SHOCKTROOPS, &[ENEMY_HEROES]);
+    state.players[0].units.push(mk_types::state::PlayerUnit {
+        instance_id: UnitInstanceId::from(INST_PEASANTS),
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    let pid = state.players[0].id.clone();
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from(MOD_ID),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from("march"),
+            player_id: pid.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Combat,
+        scope: ModifierScope::OneEnemy {
+            enemy_id: ENEMY_INST.to_string(),
+        },
+        effect: ModifierEffect::EnemyStat {
+            stat: ModEnemyStat::Attack,
+            amount: 2,
+            minimum: 0,
+            attack_index: None,
+            per_resistance: false,
+            fortified_amount: None,
+            exclude_resistance: None,
+        },
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let taunt = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::ActivateUnit { unit_instance_id, ability_index, .. }
+                if unit_instance_id.as_str() == INST_SHOCKTROOPS && *ability_index == TAUNT_ABILITY_IDX
+            )
+        })
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &taunt, legal.epoch).unwrap();
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let end_block = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::EndCombatPhase))
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &end_block, legal.epoch).unwrap();
+
+    // Attack 0 (damage 4 > armor 3): ONLY Shocktroops
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let attack0 = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::AssignDamageToUnit { enemy_index: 0, attack_index: 0, unit_instance_id }
+                if unit_instance_id.as_str() == INST_SHOCKTROOPS
+            )
+        })
+        .expect("Attack 0 should redirect to Shocktroops")
+        .clone();
+    assert!(!legal
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::AssignDamageToHero { .. })));
+    assert!(!legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::AssignDamageToUnit { unit_instance_id, .. }
+        if unit_instance_id.as_str() == INST_PEASANTS
+    )));
+    apply_legal_action(&mut state, &mut undo, 0, &attack0, legal.epoch).unwrap();
+    assert!(state.players[0].units[0].wounded, "4 damage should wound Shocktroops (armor 3)");
+
+    // Attack 1 (damage 2): Shocktroops is now wounded -> falls back to Hero + Peasants
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::AssignDamageToHero { enemy_index: 0, attack_index: 1 })));
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::AssignDamageToUnit { enemy_index: 0, attack_index: 1, unit_instance_id }
+        if unit_instance_id.as_str() == INST_PEASANTS
+    )));
+    assert!(!legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::AssignDamageToUnit { unit_instance_id, .. }
+        if unit_instance_id.as_str() == INST_SHOCKTROOPS
+    )));
+}
+
+#[test]
+fn shocktroops_taunt_multi_attack_non_wounding_and_blocked_first_attack() {
+    const UNIT_SHOCKTROOPS: &str = "shocktroops";
+    const UNIT_PEASANTS: &str = "peasants";
+    const INST_SHOCKTROOPS: &str = "unit_st";
+    const INST_PEASANTS: &str = "unit_p";
+    const ENEMY_ELEMENTAL_PRIESTS: &str = "elemental_priests";
+    const ENEMY_INST: &str = "enemy_0";
+    const TAUNT_ABILITY_IDX: usize = 2;
+
+    // Elemental Priests [3 Fire, 3 Ice] in Blue City => [5 Fire, 5 Ice]; Taunt -3 => [2 Fire, 2 Ice]
+    let (mut state, mut undo) =
+        setup_select_enemy_combat(UNIT_SHOCKTROOPS, INST_SHOCKTROOPS, &[ENEMY_ELEMENTAL_PRIESTS]);
+    state.players[0].units.push(mk_types::state::PlayerUnit {
+        instance_id: UnitInstanceId::from(INST_PEASANTS),
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    {
+        let combat = state.combat.as_mut().unwrap();
+        combat.city_color = Some(BasicManaColor::Blue);
+        combat.enemies[0].is_required_for_conquest = true;
+        combat.phase = CombatPhase::Block;
+    }
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let taunt = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::ActivateUnit { unit_instance_id, ability_index, .. }
+                if unit_instance_id.as_str() == INST_SHOCKTROOPS && *ability_index == TAUNT_ABILITY_IDX
+            )
+        })
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &taunt, legal.epoch).unwrap();
+
+    // Branch A: both attacks unblocked, neither wounds Shocktroops (2 <= armor 3) -> both forced to Shocktroops
+    let mut both_unblocked_state = state.clone();
+    let mut both_unblocked_undo = undo.clone();
+    let legal = enumerate_legal_actions_with_undo(&both_unblocked_state, 0, &both_unblocked_undo);
+    let end_block = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::EndCombatPhase))
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut both_unblocked_state, &mut both_unblocked_undo, 0, &end_block, legal.epoch).unwrap();
+
+    for expected_attack_idx in [0, 1] {
+        let legal = enumerate_legal_actions_with_undo(&both_unblocked_state, 0, &both_unblocked_undo);
+        assert!(!legal
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::AssignDamageToHero { .. })));
+        let assign = legal
+            .actions
+            .iter()
+            .find(|a| {
+                matches!(
+                    a,
+                    LegalAction::AssignDamageToUnit { enemy_index: 0, attack_index, unit_instance_id }
+                    if *attack_index == expected_attack_idx && unit_instance_id.as_str() == INST_SHOCKTROOPS
+                )
+            })
+            .expect("Both attacks must redirect to unwounded Shocktroops")
+            .clone();
+        apply_legal_action(&mut both_unblocked_state, &mut both_unblocked_undo, 0, &assign, legal.epoch).unwrap();
+        assert!(!both_unblocked_state.players[0].units[0].wounded);
+    }
+    let legal = enumerate_legal_actions_with_undo(&both_unblocked_state, 0, &both_unblocked_undo);
+    assert!(legal
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::EndCombatPhase)));
+
+    // Branch B: Attack 0 (Fire 2) blocked with Ice 2 in Block phase -> Attack 1 (Ice 2) still redirected to Shocktroops
+    state.players[0].combat_accumulator.block_elements.ice = 2;
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let block_attack0 = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::DeclareBlock { enemy_instance_id, attack_index: 0 }
+                if enemy_instance_id.as_str() == ENEMY_INST
+            )
+        })
+        .expect("Fire block 2 should block Attack 0")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &block_attack0, legal.epoch).unwrap();
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let end_block = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::EndCombatPhase))
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &end_block, legal.epoch).unwrap();
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::AssignDamageToUnit { enemy_index: 0, attack_index: 1, unit_instance_id }
+        if unit_instance_id.as_str() == INST_SHOCKTROOPS
+    )));
+    assert!(!legal
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::AssignDamageToHero { .. })));
+}
+
+#[test]
+fn shocktroops_taunt_wounded_or_destroyed_redirect_target_falls_back() {
+    const UNIT_SHOCKTROOPS: &str = "shocktroops";
+    const UNIT_PEASANTS: &str = "peasants";
+    const INST_SHOCKTROOPS: &str = "unit_st";
+    const INST_PEASANTS: &str = "unit_p";
+    const ENEMY_STONETHROWERS: &str = "orc_stonethrowers";
+    const ENEMY_MEDUSA: &str = "medusa";
+    const ENEMY_PROWLERS: &str = "prowlers";
+    const TAUNT_ABILITY_IDX: usize = 2;
+
+    // Subcase A: Shocktroops wounded by earlier enemy in AssignDamage -> redirected enemy falls back
+    let (mut state, mut undo) = setup_select_enemy_combat(
+        UNIT_SHOCKTROOPS,
+        INST_SHOCKTROOPS,
+        &[ENEMY_STONETHROWERS, ENEMY_PROWLERS],
+    );
+    state.players[0].units.push(mk_types::state::PlayerUnit {
+        instance_id: UnitInstanceId::from(INST_PEASANTS),
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let taunt = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::ActivateUnit { unit_instance_id, ability_index, .. }
+                if unit_instance_id.as_str() == INST_SHOCKTROOPS && *ability_index == TAUNT_ABILITY_IDX
+            )
+        })
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &taunt, legal.epoch).unwrap();
+
+    // Target prowlers (index 1)
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let pick_prowlers = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::ResolveChoice { choice_index: 1 }))
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &pick_prowlers, legal.epoch).unwrap();
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let end_block = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::EndCombatPhase))
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &end_block, legal.epoch).unwrap();
+
+    // Assign enemy 0 (Stonethrowers 7 dmg) to Shocktroops -> wounds Shocktroops
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let wound_st = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::AssignDamageToUnit { enemy_index: 0, attack_index: 0, unit_instance_id }
+                if unit_instance_id.as_str() == INST_SHOCKTROOPS
+            )
+        })
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &wound_st, legal.epoch).unwrap();
+    assert!(state.players[0].units[0].wounded);
+
+    // Now enemy 1 (Prowlers) falls back to Hero + Peasants
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::AssignDamageToHero { enemy_index: 1, attack_index: 0 })));
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::AssignDamageToUnit { enemy_index: 1, attack_index: 0, unit_instance_id }
+        if unit_instance_id.as_str() == INST_PEASANTS
+    )));
+
+    // Subcase B: Shocktroops destroyed by earlier Medusa Paralyze -> redirected enemy falls back
+    let (mut state_b, mut undo_b) = setup_select_enemy_combat(
+        UNIT_SHOCKTROOPS,
+        INST_SHOCKTROOPS,
+        &[ENEMY_MEDUSA, ENEMY_PROWLERS],
+    );
+    state_b.players[0].units.push(mk_types::state::PlayerUnit {
+        instance_id: UnitInstanceId::from(INST_PEASANTS),
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    state_b.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    let legal = enumerate_legal_actions_with_undo(&state_b, 0, &undo_b);
+    let taunt = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::ActivateUnit { unit_instance_id, ability_index, .. }
+                if unit_instance_id.as_str() == INST_SHOCKTROOPS && *ability_index == TAUNT_ABILITY_IDX
+            )
+        })
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state_b, &mut undo_b, 0, &taunt, legal.epoch).unwrap();
+    let legal = enumerate_legal_actions_with_undo(&state_b, 0, &undo_b);
+    let pick_prowlers = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::ResolveChoice { choice_index: 1 }))
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state_b, &mut undo_b, 0, &pick_prowlers, legal.epoch).unwrap();
+    let legal = enumerate_legal_actions_with_undo(&state_b, 0, &undo_b);
+    let end_block = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::EndCombatPhase))
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state_b, &mut undo_b, 0, &end_block, legal.epoch).unwrap();
+
+    let legal = enumerate_legal_actions_with_undo(&state_b, 0, &undo_b);
+    let destroy_st = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::AssignDamageToUnit { enemy_index: 0, attack_index: 0, unit_instance_id }
+                if unit_instance_id.as_str() == INST_SHOCKTROOPS
+            )
+        })
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state_b, &mut undo_b, 0, &destroy_st, legal.epoch).unwrap();
+    assert!(!state_b.players[0]
+        .units
+        .iter()
+        .any(|u| u.instance_id.as_str() == INST_SHOCKTROOPS));
+
+    let legal = enumerate_legal_actions_with_undo(&state_b, 0, &undo_b);
+    assert!(legal
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::AssignDamageToHero { enemy_index: 1, attack_index: 0 })));
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::AssignDamageToUnit { enemy_index: 1, attack_index: 0, unit_instance_id }
+        if unit_instance_id.as_str() == INST_PEASANTS
+    )));
+
+    // Subcase C: Only Shocktroops exists, wounded before Block ends -> auto-assigns to Hero
+    let (mut state_c, mut undo_c) =
+        setup_select_enemy_combat(UNIT_SHOCKTROOPS, INST_SHOCKTROOPS, &[ENEMY_PROWLERS]);
+    state_c.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let legal = enumerate_legal_actions_with_undo(&state_c, 0, &undo_c);
+    let taunt = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::ActivateUnit { unit_instance_id, ability_index, .. }
+                if unit_instance_id.as_str() == INST_SHOCKTROOPS && *ability_index == TAUNT_ABILITY_IDX
+            )
+        })
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state_c, &mut undo_c, 0, &taunt, legal.epoch).unwrap();
+    state_c.players[0].units[0].wounded = true;
+
+    let legal = enumerate_legal_actions_with_undo(&state_c, 0, &undo_c);
+    let end_block = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::EndCombatPhase))
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state_c, &mut undo_c, 0, &end_block, legal.epoch).unwrap();
+    assert_eq!(state_c.combat.as_ref().unwrap().wounds_this_combat, 1);
+    let legal = enumerate_legal_actions_with_undo(&state_c, 0, &undo_c);
+    assert!(legal
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::EndCombatPhase)));
+    assert!(!legal
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::AssignDamageToHero { .. } | LegalAction::AssignDamageToUnit { .. })));
+}
+
+#[test]
+fn shocktroops_taunt_rejects_unsupported_manual_assignments_and_coop_cross_player() {
+    use std::collections::BTreeMap;
+
+    const UNIT_SHOCKTROOPS: &str = "shocktroops";
+    const UNIT_PEASANTS: &str = "peasants";
+    const INST_SHOCKTROOPS: &str = "unit_st";
+    const INST_PEASANTS: &str = "unit_p";
+    const INST_P1_PEASANTS: &str = "p1_unit_p";
+    const ENEMY_PROWLERS: &str = "prowlers";
+    const TAUNT_ABILITY_IDX: usize = 2;
+
+    let (mut state, mut undo) =
+        setup_select_enemy_combat(UNIT_SHOCKTROOPS, INST_SHOCKTROOPS, &[ENEMY_PROWLERS]);
+    state.players[0].units.push(mk_types::state::PlayerUnit {
+        instance_id: UnitInstanceId::from(INST_PEASANTS),
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let taunt = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::ActivateUnit { unit_instance_id, ability_index, .. }
+                if unit_instance_id.as_str() == INST_SHOCKTROOPS && *ability_index == TAUNT_ABILITY_IDX
+            )
+        })
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &taunt, legal.epoch).unwrap();
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let end_block = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::EndCombatPhase))
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &end_block, legal.epoch).unwrap();
+
+    // 1) Manual AssignDamageToHero rejected while redirect target is eligible
+    let epoch = state.action_epoch;
+    let hero_err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    );
+    assert!(hero_err.is_err());
+
+    // 2) Manual AssignDamageToUnit to non-redirected Peasants rejected
+    let other_unit_err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: UnitInstanceId::from(INST_PEASANTS),
+        },
+        epoch,
+    );
+    assert!(other_unit_err.is_err());
+
+    // 3) Manual AssignDamageToUnit with !combat.units_allowed rejected
+    let mut no_units_state = state.clone();
+    no_units_state.combat.as_mut().unwrap().units_allowed = false;
+    let mut no_units_undo = UndoStack::new();
+    let no_units_epoch = no_units_state.action_epoch;
+    assert!(apply_legal_action(
+        &mut no_units_state,
+        &mut no_units_undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: UnitInstanceId::from(INST_SHOCKTROOPS),
+        },
+        no_units_epoch,
+    )
+    .is_err());
+
+    // 4) Manual AssignDamageToUnit with wounded unit rejected
+    let mut wounded_state = state.clone();
+    wounded_state.players[0].units[0].wounded = true;
+    wounded_state.players[0].units[1].wounded = true;
+    let mut wounded_undo = UndoStack::new();
+    let wounded_epoch = wounded_state.action_epoch;
+    assert!(apply_legal_action(
+        &mut wounded_state,
+        &mut wounded_undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: UnitInstanceId::from(INST_PEASANTS),
+        },
+        wounded_epoch,
+    )
+    .is_err());
+
+    // 5) Cooperative combat: player 0 cannot Taunt player 1's assigned enemy, and
+    // cross-player redirect entry falls back to normal legality for player 1.
+    let mut coop_state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    coop_state.round_phase = RoundPhase::PlayerTurns;
+    coop_state.players[0].units.push(mk_types::state::PlayerUnit {
+        instance_id: UnitInstanceId::from(INST_SHOCKTROOPS),
+        unit_id: UnitId::from(UNIT_SHOCKTROOPS),
+        level: 2,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    coop_state.players[1].units.push(mk_types::state::PlayerUnit {
+        instance_id: UnitInstanceId::from(INST_P1_PEASANTS),
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    let tokens = vec![
+        EnemyTokenId::from("prowlers_1"),
+        EnemyTokenId::from("prowlers_2"),
+    ];
+    crate::combat::execute_enter_combat(
+        &mut coop_state,
+        0,
+        &tokens,
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    {
+        let combat = coop_state.combat.as_mut().unwrap();
+        let mut assignments = BTreeMap::new();
+        assignments.insert(
+            coop_state.players[0].id.as_str().to_string(),
+            vec![combat.enemies[0].instance_id.as_str().to_string()],
+        );
+        assignments.insert(
+            coop_state.players[1].id.as_str().to_string(),
+            vec![combat.enemies[1].instance_id.as_str().to_string()],
+        );
+        combat.enemy_assignments = Some(assignments);
+        combat.phase = CombatPhase::Block;
+    }
+
+    let mut coop_undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&coop_state, 0, &coop_undo);
+    let taunt = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::ActivateUnit { unit_instance_id, ability_index, .. }
+                if unit_instance_id.as_str() == INST_SHOCKTROOPS && *ability_index == TAUNT_ABILITY_IDX
+            )
+        })
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut coop_state, &mut coop_undo, 0, &taunt, legal.epoch).unwrap();
+    assert!(!coop_state.players[0].pending.has_active(), "Should auto-resolve onto player 0's sole enemy");
+    assert!(coop_state
+        .combat
+        .as_ref()
+        .unwrap()
+        .damage_redirects
+        .contains_key("enemy_0"));
+    assert!(!coop_state
+        .combat
+        .as_ref()
+        .unwrap()
+        .damage_redirects
+        .contains_key("enemy_1"));
+
+    // Even if a redirect points enemy_1 to player 0's unit, player 1 falls back to normal legality
+    {
+        let combat = coop_state.combat.as_mut().unwrap();
+        combat
+            .damage_redirects
+            .insert("enemy_1".to_string(), INST_SHOCKTROOPS.to_string());
+        combat.enemies[0].attacks_damage_assigned[0] = true;
+        combat.phase = CombatPhase::AssignDamage;
+    }
+    let p1_legal = enumerate_legal_actions_with_undo(&coop_state, 1, &coop_undo);
+    assert!(p1_legal
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::AssignDamageToHero { enemy_index: 1, attack_index: 0 })));
+    assert!(p1_legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::AssignDamageToUnit { enemy_index: 1, attack_index: 0, unit_instance_id }
+        if unit_instance_id.as_str() == INST_P1_PEASANTS
+    )));
+}
+
+#[test]
+fn shocktroops_taunt_undo_restores_redirect_and_clears_redirect() {
+    const UNIT_SHOCKTROOPS: &str = "shocktroops";
+    const UNIT_PEASANTS: &str = "peasants";
+    const INST_SHOCKTROOPS: &str = "unit_st";
+    const INST_PEASANTS: &str = "unit_p";
+    const ENEMY_STONETHROWERS: &str = "orc_stonethrowers";
+    const TAUNT_ABILITY_IDX: usize = 2;
+
+    let (mut state, mut undo) =
+        setup_select_enemy_combat(UNIT_SHOCKTROOPS, INST_SHOCKTROOPS, &[ENEMY_STONETHROWERS]);
+    state.players[0].units.push(mk_types::state::PlayerUnit {
+        instance_id: UnitInstanceId::from(INST_PEASANTS),
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    // Activate Taunt then Undo -> clears damage_redirects
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let taunt = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::ActivateUnit { unit_instance_id, ability_index, .. }
+                if unit_instance_id.as_str() == INST_SHOCKTROOPS && *ability_index == TAUNT_ABILITY_IDX
+            )
+        })
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &taunt, legal.epoch).unwrap();
+    assert!(state
+        .combat
+        .as_ref()
+        .unwrap()
+        .damage_redirects
+        .contains_key("enemy_0"));
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let undo_act = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::Undo))
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &undo_act, legal.epoch).unwrap();
+    assert!(state.combat.as_ref().unwrap().damage_redirects.is_empty());
+
+    // Re-apply Taunt, enter AssignDamage, assign to Shocktroops (wounding it), then Undo
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let taunt = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::ActivateUnit { unit_instance_id, ability_index, .. }
+                if unit_instance_id.as_str() == INST_SHOCKTROOPS && *ability_index == TAUNT_ABILITY_IDX
+            )
+        })
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &taunt, legal.epoch).unwrap();
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let end_block = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::EndCombatPhase))
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &end_block, legal.epoch).unwrap();
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let assign_st = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::AssignDamageToUnit { enemy_index: 0, attack_index: 0, unit_instance_id }
+                if unit_instance_id.as_str() == INST_SHOCKTROOPS
+            )
+        })
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &assign_st, legal.epoch).unwrap();
+    assert!(state.players[0].units[0].wounded);
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let undo_assign = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::Undo))
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &undo_assign, legal.epoch).unwrap();
+
+    assert!(!state.players[0].units[0].wounded);
+    assert!(!state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0]);
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::AssignDamageToUnit { enemy_index: 0, attack_index: 0, unit_instance_id }
+        if unit_instance_id.as_str() == INST_SHOCKTROOPS
+    )));
+    assert!(!legal
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::AssignDamageToHero { .. })));
+}

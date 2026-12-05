@@ -421,7 +421,11 @@ export function PixiEnemyCard({
       // ========================================
       // Damage Phase: "Take N Damage" button
       // ========================================
-      if (data.isDamagePhase && data.damageToHeroAction && !enemy.isDefeated) {
+      if (
+        data.isDamagePhase &&
+        !enemy.isDefeated &&
+        (Boolean(data.damageToHeroAction) || data.damageToUnitActions.length > 0)
+      ) {
         const damageBtn = createButton({
           label: "Take Damage",
           width: CARD_WIDTH,

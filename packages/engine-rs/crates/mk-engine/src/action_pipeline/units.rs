@@ -844,8 +844,12 @@ pub(super) fn apply_select_combat_enemy_activation(
 
     // Filter eligible enemies
     let mut eligible_ids: Vec<String> = Vec::new();
+    let player_id = state.players[player_idx].id.as_str();
     for enemy in &combat.enemies {
-        if enemy.is_defeated || enemy.is_summoner_hidden {
+        if enemy.is_defeated
+            || enemy.is_summoner_hidden
+            || !combat_resolution::player_faces_enemy(combat, player_id, enemy)
+        {
             continue;
         }
 
