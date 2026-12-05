@@ -2059,6 +2059,7 @@ fn build_combat_transposition_key(
             combat_context,
             per_enemy_attack,
             cumbersome_reductions,
+            cumbersome_attack_reductions,
             used_defend,
             defend_bonuses,
             vampiric_armor_bonus,
@@ -2108,6 +2109,15 @@ fn build_combat_transposition_key(
             for (k, v) in map_u32 {
                 e.write_str(k);
                 e.write_u32(*v);
+            }
+        }
+        e.write_usize(cumbersome_attack_reductions.len());
+        for (enemy_id, per_attack) in cumbersome_attack_reductions {
+            e.write_str(enemy_id);
+            e.write_usize(per_attack.len());
+            for (&attack_idx, &reduction) in per_attack {
+                e.write_usize(attack_idx);
+                e.write_u32(reduction);
             }
         }
         for map_str in [used_defend, damage_redirects] {
@@ -2789,11 +2799,12 @@ fn upper_bound(
             .filter(|e| !e.is_defeated)
             .map(|e| {
                 let def = mk_data::enemies::get_enemy(e.enemy_id.as_str()).unwrap();
-                let effective_armor = crate::legal_actions::combat::compute_total_target_armor(
+                let effective_armor = crate::combat_resolution::effective_enemy_armor(
                     combat,
-                    std::slice::from_ref(&e.instance_id),
+                    e,
+                    def,
                     &state.active_modifiers,
-                    None,
+                    0,
                 );
                 (effective_armor.min(def.armor), def.fame)
             })
@@ -3728,6 +3739,20 @@ mod tests {
         assert_ne!(
             combat_transposition_key(&base),
             combat_transposition_key(&with_cumbersome)
+        );
+
+        let mut with_cumbersome_per_attack = base.clone();
+        with_cumbersome_per_attack
+            .combat
+            .as_mut()
+            .unwrap()
+            .cumbersome_attack_reductions
+            .entry(TEST_ENEMY_ZERO.to_string())
+            .or_default()
+            .insert(0, 1);
+        assert_ne!(
+            combat_transposition_key(&base),
+            combat_transposition_key(&with_cumbersome_per_attack)
         );
 
         let mut with_cooldown = base.clone();
