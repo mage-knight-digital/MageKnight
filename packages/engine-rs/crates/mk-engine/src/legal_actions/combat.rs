@@ -374,16 +374,20 @@ pub(super) fn enumerate_conversion_actions(
 
     // Move-to-Attack conversions
     if player.move_points > 0 {
+        let mut seen_attack_types = Vec::new();
         for modifier in crate::modifiers::modifiers_for(
             &state.active_modifiers,
             crate::modifiers::ModifierTarget::Player(player_id),
         ) {
             if let mk_types::modifier::ModifierEffect::MoveToAttackConversion {
-                cost_per_point,
-                attack_type,
+                attack_type, ..
             } = &modifier.effect
             {
-                // Check correct combat phase
+                if seen_attack_types.contains(attack_type) {
+                    continue;
+                }
+                seen_attack_types.push(*attack_type);
+
                 let in_correct_phase = match attack_type {
                     mk_types::modifier::CombatValueType::Attack => {
                         combat.phase == CombatPhase::Attack
@@ -397,6 +401,14 @@ pub(super) fn enumerate_conversion_actions(
                     continue;
                 }
 
+                let Some(cost_per_point) = crate::action_pipeline::effective_move_to_attack_cost(
+                    &state.active_modifiers,
+                    player_id,
+                    *attack_type,
+                    None,
+                ) else {
+                    continue;
+                };
                 let max_points = player.move_points / cost_per_point;
                 for amount in 1..=max_points {
                     actions.push(LegalAction::ConvertMoveToAttack {
@@ -410,15 +422,30 @@ pub(super) fn enumerate_conversion_actions(
 
     // Influence-to-Block conversions
     if player.influence_points > 0 && combat.phase == CombatPhase::Block {
+        let mut seen_elements = Vec::new();
         for modifier in crate::modifiers::modifiers_for(
             &state.active_modifiers,
             crate::modifiers::ModifierTarget::Player(player_id),
         ) {
             if let mk_types::modifier::ModifierEffect::InfluenceToBlockConversion {
-                cost_per_point,
-                element,
+                element, ..
             } = &modifier.effect
             {
+                if seen_elements.contains(element) {
+                    continue;
+                }
+                seen_elements.push(*element);
+
+                let Some(cost_per_point) =
+                    crate::action_pipeline::effective_influence_to_block_cost(
+                        &state.active_modifiers,
+                        player_id,
+                        *element,
+                        None,
+                    )
+                else {
+                    continue;
+                };
                 let max_points = player.influence_points / cost_per_point;
                 for amount in 1..=max_points {
                     actions.push(LegalAction::ConvertInfluenceToBlock {

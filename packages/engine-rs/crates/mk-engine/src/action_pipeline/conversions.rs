@@ -7,49 +7,80 @@ use mk_types::state::*;
 
 use super::{ApplyError, ApplyResult};
 
+/// Best (lowest) non-zero move-to-attack conversion rate for `attack_type`,
+/// optionally constrained to rates dividing `spend`.
+pub(crate) fn effective_move_to_attack_cost(
+    modifiers: &[mk_types::modifier::ActiveModifier],
+    player_id: &mk_types::ids::PlayerId,
+    attack_type: mk_types::modifier::CombatValueType,
+    spend: Option<u32>,
+) -> Option<u32> {
+    crate::modifiers::modifiers_for(modifiers, crate::modifiers::ModifierTarget::Player(player_id))
+        .filter_map(|m| match &m.effect {
+            mk_types::modifier::ModifierEffect::MoveToAttackConversion {
+                cost_per_point,
+                attack_type: at,
+            } if *at == attack_type
+                && *cost_per_point > 0
+                && spend.is_none_or(|points| points > 0 && points.is_multiple_of(*cost_per_point)) =>
+            {
+                Some(*cost_per_point)
+            }
+            _ => None,
+        })
+        .min()
+}
+
+/// Best (lowest) non-zero influence-to-block conversion rate for `element`,
+/// optionally constrained to rates dividing `spend`.
+pub(crate) fn effective_influence_to_block_cost(
+    modifiers: &[mk_types::modifier::ActiveModifier],
+    player_id: &mk_types::ids::PlayerId,
+    element: Option<Element>,
+    spend: Option<u32>,
+) -> Option<u32> {
+    crate::modifiers::modifiers_for(modifiers, crate::modifiers::ModifierTarget::Player(player_id))
+        .filter_map(|m| match &m.effect {
+            mk_types::modifier::ModifierEffect::InfluenceToBlockConversion {
+                cost_per_point,
+                element: el,
+            } if *el == element
+                && *cost_per_point > 0
+                && spend.is_none_or(|points| points > 0 && points.is_multiple_of(*cost_per_point)) =>
+            {
+                Some(*cost_per_point)
+            }
+            _ => None,
+        })
+        .min()
+}
+
 pub(super) fn apply_convert_move_to_attack(
     state: &mut GameState,
     player_idx: usize,
     move_points: u32,
     attack_type: mk_types::modifier::CombatValueType,
 ) -> Result<ApplyResult, ApplyError> {
-    let player = &mut state.players[player_idx];
-
-    if player.move_points < move_points {
+    if state.players[player_idx].move_points < move_points {
         return Err(ApplyError::InternalError(format!(
             "ConvertMoveToAttack: need {} move points, have {}",
-            move_points, player.move_points
+            move_points, state.players[player_idx].move_points
         )));
     }
 
-    // Deduct move points
-    player.move_points -= move_points;
-
-    // Convert: 1 attack point per cost_per_point move points consumed
-    // The LegalAction already carries the total move_points to spend.
-    // We need to find the conversion ratio from the modifier.
-    let player_id = player.id.clone();
-    let cost_per_point = crate::modifiers::modifiers_for(
+    let cost_per_point = effective_move_to_attack_cost(
         &state.active_modifiers,
-        crate::modifiers::ModifierTarget::Player(&player_id),
+        &state.players[player_idx].id,
+        attack_type,
+        Some(move_points),
     )
-    .find_map(|m| {
-        if let mk_types::modifier::ModifierEffect::MoveToAttackConversion {
-            cost_per_point: cpp,
-            attack_type: at,
-        } = &m.effect
-        {
-            if *at == attack_type {
-                return Some(*cpp);
-            }
-        }
-        None
-    })
-    .ok_or_else(|| ApplyError::InternalError("ConvertMoveToAttack: no matching modifier".into()))?;
+    .ok_or_else(|| {
+        ApplyError::InternalError("ConvertMoveToAttack: no matching modifier for amount".into())
+    })?;
 
     let attack_points = move_points / cost_per_point;
-
     let player = &mut state.players[player_idx];
+    player.move_points -= move_points;
     match attack_type {
         mk_types::modifier::CombatValueType::Attack => {
             player.combat_accumulator.attack.normal += attack_points;
@@ -80,43 +111,29 @@ pub(super) fn apply_convert_influence_to_block(
     influence_points: u32,
     element: Option<Element>,
 ) -> Result<ApplyResult, ApplyError> {
-    let player = &mut state.players[player_idx];
-
-    if player.influence_points < influence_points {
+    if state.players[player_idx].influence_points < influence_points {
         return Err(ApplyError::InternalError(format!(
             "ConvertInfluenceToBlock: need {} influence, have {}",
-            influence_points, player.influence_points
+            influence_points, state.players[player_idx].influence_points
         )));
     }
 
-    // Deduct influence
-    player.influence_points -= influence_points;
-
-    // Find cost_per_point from modifier
-    let player_id = player.id.clone();
-    let cost_per_point = crate::modifiers::modifiers_for(
+    let cost_per_point = effective_influence_to_block_cost(
         &state.active_modifiers,
-        crate::modifiers::ModifierTarget::Player(&player_id),
+        &state.players[player_idx].id,
+        element,
+        Some(influence_points),
     )
-    .find_map(|m| {
-        if let mk_types::modifier::ModifierEffect::InfluenceToBlockConversion {
-            cost_per_point: cpp,
-            element: el,
-        } = &m.effect
-        {
-            if *el == element {
-                return Some(*cpp);
-            }
-        }
-        None
-    })
     .ok_or_else(|| {
-        ApplyError::InternalError("ConvertInfluenceToBlock: no matching modifier".into())
+        ApplyError::InternalError(
+            "ConvertInfluenceToBlock: no matching modifier for amount".into(),
+        )
     })?;
 
     let block_points = influence_points / cost_per_point;
 
     let player = &mut state.players[player_idx];
+    player.influence_points -= influence_points;
     player.combat_accumulator.block += block_points;
     match element {
         None | Some(Element::Physical) => {

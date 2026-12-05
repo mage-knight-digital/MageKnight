@@ -5870,6 +5870,81 @@ fn combat_actions_without_active_combat_return_err() {
     .is_err());
 }
 
+#[test]
+fn convert_influence_to_block_uses_best_matching_rate_and_rejects_partial_spend() {
+    use mk_types::modifier::*;
+
+    const ENEMY_PROWLERS: &str = "prowlers";
+    const CARD_DIPLOMACY: &str = "diplomacy";
+    const MOD_RATE_4: &str = "conv_rate_4";
+    const MOD_RATE_2: &str = "conv_rate_2";
+
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+    let pid = state.players[0].id.clone();
+    state.players[0].influence_points = 4;
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    for (mod_id, cost_per_point) in [(MOD_RATE_4, 4), (MOD_RATE_2, 2)] {
+        state.active_modifiers.push(ActiveModifier {
+            id: mk_types::ids::ModifierId::from(mod_id),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_DIPLOMACY),
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::InfluenceToBlockConversion {
+                cost_per_point,
+                element: Some(Element::Fire),
+            },
+            created_at_round: 1,
+            created_by_player_id: pid.clone(),
+        });
+    }
+
+    // Enumeration uses the best rate (2) and avoids duplicates for 4 influence.
+    let legal = crate::legal_actions::enumerate_legal_actions(&state, 0);
+    let conv_actions: Vec<u32> = legal
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::ConvertInfluenceToBlock {
+                influence_points,
+                element: Some(Element::Fire),
+            } => Some(*influence_points),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(conv_actions, vec![2, 4]);
+
+    // Spending 2 influence grants 1 Fire block even though rate-4 appears earlier.
+    let mut undo = UndoStack::new();
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ConvertInfluenceToBlock {
+            influence_points: 2,
+            element: Some(Element::Fire),
+        },
+        legal.epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].influence_points, 2);
+    assert_eq!(state.players[0].combat_accumulator.block, 1);
+    assert_eq!(state.players[0].combat_accumulator.block_elements.fire, 1);
+
+    // Invalid partial spend (1 influence when best rate is 2) returns Err without spending.
+    assert!(super::conversions::apply_convert_influence_to_block(
+        &mut state,
+        0,
+        1,
+        Some(Element::Fire),
+    )
+    .is_err());
+    assert_eq!(state.players[0].influence_points, 2);
+}
+
 
 
 

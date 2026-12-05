@@ -39,6 +39,7 @@ pub use skills::{
 pub use skills_interactive::place_skill_in_center_pub;
 
 // Crate-internal re-exports (used by other modules within this crate)
+pub(crate) use conversions::{effective_influence_to_block_cost, effective_move_to_attack_cost};
 pub(crate) use skills::push_universal_power_modifiers;
 pub(crate) use skills_complex::{
     has_shapeshift_eligible_cards, know_your_prey_targets,
