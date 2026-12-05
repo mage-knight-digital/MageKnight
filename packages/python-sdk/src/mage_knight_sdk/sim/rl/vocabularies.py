@@ -15,11 +15,18 @@ class Vocabulary:
 
     name: str
     _str_to_idx: dict[str, int]
+    _idx_to_str: tuple[str, ...]
     size: int  # len(values) + 1 for <UNK> at index 0
 
     def encode(self, value: str) -> int:
         """Return the integer index for *value*, or 0 (<UNK>) if unknown."""
         return self._str_to_idx.get(value, 0)
+
+    def decode(self, index: int) -> str | None:
+        """Return the value at *index*, or None for <UNK> and invalid indices."""
+        if index <= 0 or index >= self.size:
+            return None
+        return self._idx_to_str[index - 1]
 
     def __contains__(self, value: str) -> bool:
         return value in self._str_to_idx
@@ -33,7 +40,12 @@ def _build_vocab(name: str, values: tuple[str, ...]) -> Vocabulary:
     """
     sorted_values = sorted(values)
     mapping = {v: i + 1 for i, v in enumerate(sorted_values)}
-    return Vocabulary(name=name, _str_to_idx=mapping, size=len(values) + 1)
+    return Vocabulary(
+        name=name,
+        _str_to_idx=mapping,
+        _idx_to_str=tuple(sorted_values),
+        size=len(values) + 1,
+    )
 
 
 # ---------------------------------------------------------------------------

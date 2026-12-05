@@ -590,13 +590,7 @@ fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameSta
                     .collect();
             }
             if let ChoiceResolution::KnowYourPreyOption { options, .. } = &choice.resolution {
-                return options.iter()
-                    .map(|opt| match opt {
-                        mk_types::pending::KnowYourPreyApplyOption::NullifyAbility { ability } => format!("Nullify {:?}", ability),
-                        mk_types::pending::KnowYourPreyApplyOption::RemoveResistance { element } => format!("Remove {:?} resistance", element),
-                        mk_types::pending::KnowYourPreyApplyOption::ConvertElement { from, to } => format!("Convert {:?} → {:?}", from, to),
-                    })
-                    .collect();
+                return options.iter().map(ToString::to_string).collect();
             }
             if let ChoiceResolution::SourceOpeningDieSelect { die_ids } = &choice.resolution {
                 let mut opts = vec!["Skip".to_string()];

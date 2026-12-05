@@ -9,10 +9,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-TERMINATION_NATURAL_END = "natural_end"
-TERMINATION_EARLY_ZERO_FAME = "early_zero_fame"
-TERMINATION_HARD_LIMIT = "hard_limit"
-TERMINATION_ENGINE_FAILURE = "engine_failure"
+from ...termination_codes import (
+    TERMINATION_EARLY_ZERO_FAME,
+    TERMINATION_ENGINE_FAILURE,
+    TERMINATION_HARD_LIMIT,
+    TERMINATION_NATURAL_END,
+)
 
 UNSUPPORTED_NATIVE_REWARD_FIELDS: tuple[str, ...] = (
     "wasted_move_penalty",

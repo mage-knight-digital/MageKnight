@@ -4,6 +4,25 @@
 //! Index 0 is always reserved for unknown/unseen values (`<UNK>`).
 //! Vocabularies use sorted static arrays with binary search for O(log n) lookups.
 
+/// Stable external name for the card vocabulary.
+pub const CARD_VOCAB_NAME: &str = "card";
+/// Stable external name for the unit vocabulary.
+pub const UNIT_VOCAB_NAME: &str = "unit";
+/// Stable external name for the enemy vocabulary.
+pub const ENEMY_VOCAB_NAME: &str = "enemy";
+/// Stable external name for the action-type vocabulary.
+pub const ACTION_TYPE_VOCAB_NAME: &str = "action_type";
+/// Stable external name for the mode vocabulary.
+pub const MODE_VOCAB_NAME: &str = "mode";
+/// Stable external name for the source vocabulary.
+pub const SOURCE_VOCAB_NAME: &str = "source";
+/// Stable external name for the site vocabulary.
+pub const SITE_VOCAB_NAME: &str = "site";
+/// Stable external name for the terrain vocabulary.
+pub const TERRAIN_VOCAB_NAME: &str = "terrain";
+/// Stable external name for the skill vocabulary.
+pub const SKILL_VOCAB_NAME: &str = "skill";
+
 /// A vocabulary mapping string IDs → u16 indices for nn.Embedding lookups.
 ///
 /// Index 0 is always `<UNK>`. Known values are indexed 1..=N.
@@ -48,6 +67,11 @@ impl Vocabulary {
         self.entries.len() + 1
     }
 
+    /// Known values in the same order as their encoded indices (excluding `<UNK>`).
+    pub const fn values(&self) -> &'static [&'static str] {
+        self.entries
+    }
+
     /// Check if a value is in the vocabulary.
     pub fn contains(&self, value: &str) -> bool {
         self.entries.binary_search(&value).is_ok()
@@ -84,7 +108,7 @@ macro_rules! define_vocab {
 // Card Vocabulary (98 entries)
 // =============================================================================
 
-define_vocab!(CARD_VOCAB, "card",
+define_vocab!(CARD_VOCAB, CARD_VOCAB_NAME,
     ordered: [
         // Shared basic actions (13)
         "rage", "determination", "swiftness", "march", "stamina",
@@ -204,7 +228,7 @@ define_vocab!(CARD_VOCAB, "card",
 // Unit Vocabulary (31 entries)
 // =============================================================================
 
-define_vocab!(UNIT_VOCAB, "unit",
+define_vocab!(UNIT_VOCAB, UNIT_VOCAB_NAME,
     ordered: [
         // Regular units (15)
         "peasants", "foresters", "herbalist", "scouts", "thugs",
@@ -238,7 +262,7 @@ define_vocab!(UNIT_VOCAB, "unit",
 // Enemy Vocabulary (78 entries)
 // =============================================================================
 
-define_vocab!(ENEMY_VOCAB, "enemy",
+define_vocab!(ENEMY_VOCAB, ENEMY_VOCAB_NAME,
     ordered: [
         // Green - marauding orcs (20)
         "diggers", "prowlers", "cursed_hags", "wolf_riders", "ironclads",
@@ -303,7 +327,7 @@ define_vocab!(ENEMY_VOCAB, "enemy",
 // Action Type Vocabulary (90 entries)
 // =============================================================================
 
-define_vocab!(ACTION_TYPE_VOCAB, "action_type",
+define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME,
     ordered: [
         "ACTIVATE_TACTIC", "ACTIVATE_UNIT", "ALTAR_TRIBUTE",
         "ANNOUNCE_END_OF_ROUND", "APPLY_BLOCK_BOOST",
@@ -409,7 +433,7 @@ define_vocab!(ACTION_TYPE_VOCAB, "action_type",
 // Mode Vocabulary (28 entries)
 // =============================================================================
 
-define_vocab!(MODE_VOCAB, "mode",
+define_vocab!(MODE_VOCAB, MODE_VOCAB_NAME,
     ordered: [
         "cannot_act", "combat", "normal_turn",
         "pending_artifact_selection",
@@ -454,7 +478,7 @@ define_vocab!(MODE_VOCAB, "mode",
 // Source Vocabulary (156 entries)
 // =============================================================================
 
-define_vocab!(SOURCE_VOCAB, "source",
+define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME,
     ordered: [
         "artifact_crystal_color", "artifact_selection.card",
         "banner_protection.remove", "banner_protection.skip",
@@ -656,7 +680,7 @@ define_vocab!(SOURCE_VOCAB, "source",
 // Site Vocabulary (18 entries)
 // =============================================================================
 
-define_vocab!(SITE_VOCAB, "site",
+define_vocab!(SITE_VOCAB, SITE_VOCAB_NAME,
     ordered: [
         "village", "monastery", "magical_glade",
         "keep", "mage_tower",
@@ -681,7 +705,7 @@ define_vocab!(SITE_VOCAB, "site",
 // Terrain Vocabulary (9 entries)
 // =============================================================================
 
-define_vocab!(TERRAIN_VOCAB, "terrain",
+define_vocab!(TERRAIN_VOCAB, TERRAIN_VOCAB_NAME,
     ordered: [
         "plains", "hills", "forest", "wasteland", "desert",
         "swamp", "lake", "mountain", "ocean",
@@ -696,7 +720,7 @@ define_vocab!(TERRAIN_VOCAB, "terrain",
 // Skill Vocabulary (70 entries)
 // =============================================================================
 
-define_vocab!(SKILL_VOCAB, "skill",
+define_vocab!(SKILL_VOCAB, SKILL_VOCAB_NAME,
     ordered: [
         // Arythea (10)
         "arythea_dark_paths", "arythea_burning_power", "arythea_hot_swordsmanship",

@@ -1670,15 +1670,8 @@ pub(super) fn apply_know_your_prey(
         .as_ref()
         .ok_or_else(|| ApplyError::InternalError("Know Your Prey: not in combat".into()))?;
 
-    let eligible: Vec<String> = combat
-        .enemies
-        .iter()
-        .filter(|e| {
-            !e.is_defeated
-                && !is_enemy_arcane_immune(e.enemy_id.as_str())
-                && has_strippable_attributes(e.enemy_id.as_str())
-        })
-        .map(|e| e.instance_id.as_str().to_string())
+    let eligible: Vec<String> = know_your_prey_targets(combat, state.players[player_idx].id.as_str())
+        .map(|enemy| enemy.instance_id.to_string())
         .collect();
 
     if eligible.is_empty() {
@@ -1734,22 +1727,13 @@ pub(crate) fn setup_know_your_prey_options(
     let mut strip_options: Vec<KnowYourPreyApplyOption> = Vec::new();
 
     if let Some(def) = enemy_def {
-        // Removable abilities
-        let removable = [
-            EnemyAbilityType::Assassination,
-            EnemyAbilityType::Brutal,
-            EnemyAbilityType::Paralyze,
-            EnemyAbilityType::Poison,
-            EnemyAbilityType::Swift,
-            EnemyAbilityType::Vampiric,
-            EnemyAbilityType::Elusive,
-            EnemyAbilityType::Fortified,
-        ];
-        for ability in &removable {
-            if def.abilities.contains(ability) {
-                strip_options.push(KnowYourPreyApplyOption::NullifyAbility {
-                    ability: *ability,
-                });
+        for ability in KNOW_YOUR_PREY_ABILITIES {
+            if combat_resolution::has_ability(def, ability)
+                || def.attacks.is_some_and(|attacks| {
+                    attacks.iter().any(|attack| attack.ability == Some(ability))
+                })
+            {
+                strip_options.push(KnowYourPreyApplyOption::NullifyAbility { ability });
             }
         }
 
@@ -1760,28 +1744,14 @@ pub(crate) fn setup_know_your_prey_options(
             });
         }
 
-        // Element conversions (attack element)
-        let attack_element = def.attack_element;
-        add_element_conversions(&mut strip_options, attack_element);
-
-        // Multi-attack element conversions
         if let Some(attacks) = def.attacks {
-            for atk in attacks {
-                add_element_conversions(&mut strip_options, atk.element);
+            for (index, attack) in attacks.iter().enumerate() {
+                add_element_conversions(&mut strip_options, attack.element, Some(index));
             }
+        } else {
+            add_element_conversions(&mut strip_options, def.attack_element, None);
         }
     }
-
-    // Deduplicate conversions
-    strip_options.dedup_by(|a, b| {
-        match (a, b) {
-            (
-                KnowYourPreyApplyOption::ConvertElement { from: f1, to: t1 },
-                KnowYourPreyApplyOption::ConvertElement { from: f2, to: t2 },
-            ) => *f1 == *f2 && *t1 == *t2,
-            _ => false,
-        }
-    });
 
     if strip_options.len() == 1 {
         // Auto-apply
@@ -1807,38 +1777,28 @@ pub(crate) fn setup_know_your_prey_options(
 }
 
 
-pub(super) fn add_element_conversions(
-    strip_options: &mut Vec<mk_types::pending::KnowYourPreyApplyOption>,
-    element: Element,
+fn add_element_conversions(
+    options: &mut Vec<mk_types::pending::KnowYourPreyApplyOption>,
+    from: Element,
+    attack_index: Option<usize>,
 ) {
     use mk_types::pending::KnowYourPreyApplyOption;
-    match element {
-        Element::Fire => {
-            strip_options.push(KnowYourPreyApplyOption::ConvertElement {
-                from: Element::Fire,
-                to: Element::Physical,
-            });
-        }
-        Element::Ice => {
-            strip_options.push(KnowYourPreyApplyOption::ConvertElement {
-                from: Element::Ice,
-                to: Element::Physical,
-            });
-        }
-        Element::ColdFire => {
-            strip_options.push(KnowYourPreyApplyOption::ConvertElement {
-                from: Element::ColdFire,
-                to: Element::Fire,
-            });
-            strip_options.push(KnowYourPreyApplyOption::ConvertElement {
-                from: Element::ColdFire,
-                to: Element::Ice,
-            });
-        }
-        _ => {} // Physical has no conversion
-    }
-}
 
+    let conversions: &[Element] = match from {
+        Element::Fire | Element::Ice => &[Element::Physical],
+        Element::ColdFire => &[Element::Fire, Element::Ice],
+        Element::Physical => &[],
+    };
+    options.extend(
+        conversions
+            .iter()
+            .map(|&to| KnowYourPreyApplyOption::ConvertElement {
+                from,
+                to,
+                attack_index,
+            }),
+    );
+}
 
 /// Execute Know Your Prey option: push modifier.
 pub(crate) fn execute_know_your_prey_option(
@@ -1864,10 +1824,11 @@ pub(crate) fn execute_know_your_prey_option(
                 ResistanceElement::Ice => mk_types::modifier::ModifierEffect::RemoveIceResistance,
             }
         }
-        KnowYourPreyApplyOption::ConvertElement { from, to } => {
+        KnowYourPreyApplyOption::ConvertElement { from, to, attack_index } => {
             mk_types::modifier::ModifierEffect::ConvertAttackElement {
                 from_element: *from,
                 to_element: *to,
+                attack_index: *attack_index,
             }
         }
     };
@@ -1896,58 +1857,48 @@ pub(super) fn is_enemy_fortified(enemy_id: &str) -> bool {
 }
 
 
-pub(super) fn is_enemy_arcane_immune(enemy_id: &str) -> bool {
-    mk_data::enemies::get_enemy(enemy_id)
-        .map(|d| d.abilities.contains(&EnemyAbilityType::ArcaneImmunity))
-        .unwrap_or(false)
+const KNOW_YOUR_PREY_ABILITIES: [EnemyAbilityType; 9] = [
+    EnemyAbilityType::Assassination,
+    EnemyAbilityType::Brutal,
+    EnemyAbilityType::Paralyze,
+    EnemyAbilityType::Poison,
+    EnemyAbilityType::Swift,
+    EnemyAbilityType::Vampiric,
+    EnemyAbilityType::Elusive,
+    EnemyAbilityType::Fortified,
+    EnemyAbilityType::Defend,
+];
+
+pub(crate) fn know_your_prey_targets<'a>(
+    combat: &'a CombatState,
+    player_id: &'a str,
+) -> impl Iterator<Item = &'a CombatEnemy> {
+    combat.enemies.iter().filter(move |enemy| {
+        !enemy.is_defeated
+            && !enemy.is_summoner_hidden
+            && combat_resolution::player_faces_enemy(combat, player_id, enemy)
+            && mk_data::enemies::get_enemy(enemy.enemy_id.as_str()).is_some_and(|def| {
+                !combat_resolution::has_ability(def, EnemyAbilityType::ArcaneImmunity)
+                    && (!def.resistances.is_empty()
+                        || def
+                            .abilities
+                            .iter()
+                            .any(|ability| KNOW_YOUR_PREY_ABILITIES.contains(ability))
+                        || def
+                            .attacks
+                            .map_or(def.attack_element != Element::Physical, |attacks| {
+                                attacks.iter().any(|attack| {
+                                    attack.element != Element::Physical
+                                        || attack.ability.is_some_and(|ability| {
+                                            KNOW_YOUR_PREY_ABILITIES.contains(&ability)
+                                        })
+                                })
+                            }))
+            })
+    })
 }
 
 
-pub(super) fn has_strippable_attributes(enemy_id: &str) -> bool {
-    let Some(def) = mk_data::enemies::get_enemy(enemy_id) else {
-        return false;
-    };
-
-    // Has removable abilities?
-    let removable = [
-        EnemyAbilityType::Assassination,
-        EnemyAbilityType::Brutal,
-        EnemyAbilityType::Paralyze,
-        EnemyAbilityType::Poison,
-        EnemyAbilityType::Swift,
-        EnemyAbilityType::Vampiric,
-        EnemyAbilityType::Elusive,
-        EnemyAbilityType::Fortified,
-    ];
-    if def.abilities.iter().any(|a| removable.contains(a)) {
-        return true;
-    }
-
-    // Has resistances?
-    if !def.resistances.is_empty() {
-        return true;
-    }
-
-    // Has non-physical attack element?
-    if !matches!(def.attack_element, Element::Physical) {
-        return true;
-    }
-
-    // Multi-attack non-physical?
-    if let Some(attacks) = def.attacks {
-        if attacks.iter().any(|a| !matches!(a.element, Element::Physical)) {
-            return true;
-        }
-    }
-
-    false
-}
-
-
-/// Public wrapper for `has_strippable_attributes` (used by enumeration).
-pub(crate) fn has_strippable_attributes_pub(enemy_id: &str) -> bool {
-    has_strippable_attributes(enemy_id)
-}
 
 
 /// Short-circuit check for polarization options (used by enumeration gate).

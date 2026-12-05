@@ -38,7 +38,7 @@ pub const UNIT_SCALAR_DIM: usize = 2;
 /// State features computed once per step (shared across all candidate actions).
 #[derive(Debug, Clone)]
 pub struct StateFeatures {
-    /// 85 floats: player core, resources, tempo, combat, hex, neighbors, spatial, mana source, wound ratio.
+    /// STATE_SCALAR_DIM floats: player core, resources, tempo, combat, hex, neighbors, spatial, mana source, wound ratio.
     pub scalars: Vec<f32>,
     /// MODE_VOCAB index.
     pub mode_id: u16,

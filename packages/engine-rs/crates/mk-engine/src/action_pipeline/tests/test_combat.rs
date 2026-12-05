@@ -1062,14 +1062,13 @@ fn vampiric_enemy_gains_armor_after_auto_damage() {
 }
 
 #[test]
-fn vampiric_not_increased_by_poison_discard() {
+fn vampiric_growth_counts_only_wounds_from_its_own_attack() {
     // Need a Vampiric + non-poison enemy alongside a Poison enemy to verify
     // Use Gibbering Ghouls (Vampiric, 4 atk) + Cursed Hags (Poison, 3 atk)
     let mut state = setup_playing_game(vec!["march"]);
-    let tokens = vec![
-        EnemyTokenId::from("gibbering_ghouls_1"),
-        EnemyTokenId::from("cursed_hags_2"),
-    ];
+    const GHOULS: &str = "gibbering_ghouls_1";
+    const HAGS: &str = "cursed_hags_2";
+    let tokens = vec![EnemyTokenId::from(GHOULS), EnemyTokenId::from(HAGS)];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -1084,11 +1083,8 @@ fn vampiric_not_increased_by_poison_discard() {
     ).unwrap();
 
     let combat = state.combat.as_ref().unwrap();
-    // Ghoul: ceil(4/2) = 2 wounds to hand
-    // Hags: ceil(3/2) = 2 wounds to hand, + 2 to discard (Poison)
-    // Total wounds to hand: 4
-    // Vampiric bonus = total_wounds_to_hand = 4 (NOT counting discard wounds)
-    assert_eq!(combat.vampiric_armor_bonus.get("enemy_0").copied().unwrap_or(0), 4);
+    let ghoul = &combat.enemies[0].instance_id;
+    assert_eq!(combat.vampiric_armor_bonus.get(ghoul.as_str()), Some(&2));
 }
 
 #[test]
