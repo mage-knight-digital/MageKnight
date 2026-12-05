@@ -1669,12 +1669,12 @@ fn build_combat_transposition_key(
         pending_cooperative_assault: _,
         final_score_result: _,
         dummy_player: _,
-        turn_number: _,
         // Monotonic counters/transient buffers (explicitly omitted).
         action_epoch: _,
         next_instance_counter: _,
         event_buffer: _,
         // Combat-relevant state.
+        turn_number,
         time_of_day,
         players,
         map,
@@ -1767,6 +1767,9 @@ fn build_combat_transposition_key(
         || has_active_pending
         || hand.iter().any(|card| card.as_str() == STOUT_RESOLVE_ID);
 
+    enc.write_if_changed(root.is_some_and(|r| *turn_number == r.turn_number), |e| {
+        e.write_u32(*turn_number);
+    });
     enc.write_if_changed(root.is_some_and(|r| *time_of_day == r.time_of_day), |e| {
         e.write_u8(match time_of_day {
             mk_types::enums::TimeOfDay::Day => 0,
@@ -2647,6 +2650,10 @@ fn effect_has_special_defeat_or_armor_reduction(effect: &mk_types::effect::CardE
                 | ModifierEffect::UnitCombatBonus { .. }
                 | ModifierEffect::LeadershipBonus { .. }
                 | ModifierEffect::ShieldBashArmorReduction
+                | ModifierEffect::BowAttackTransformation
+                | ModifierEffect::DoublePhysicalAttacks
+                | ModifierEffect::TransformAttacksColdFire
+                | ModifierEffect::ConvertAttackElement { .. }
         ),
         CardEffect::Compound { effects } | CardEffect::Choice { options: effects } => {
             effects.iter().any(effect_has_special_defeat_or_armor_reduction)
@@ -2732,6 +2739,10 @@ fn state_has_special_defeat_or_armor_reduction(state: &GameState) -> bool {
                 | ModifierEffect::NaturesVengeanceAttackBonus { .. }
                 | ModifierEffect::ShieldBashArmorReduction
                 | ModifierEffect::AddSiegeToAttacks
+                | ModifierEffect::BowAttackTransformation
+                | ModifierEffect::DoublePhysicalAttacks
+                | ModifierEffect::TransformAttacksColdFire
+                | ModifierEffect::ConvertAttackElement { .. }
                 | ModifierEffect::SidewaysValue { .. }
                 | ModifierEffect::RuleOverride { .. }
         )
@@ -2774,12 +2785,140 @@ fn state_has_special_defeat_or_armor_reduction(state: &GameState) -> bool {
     })
 }
 
+fn effect_can_exceed_score_bound(effect: &mk_types::effect::CardEffect) -> bool {
+    use mk_types::effect::CardEffect;
+    use mk_types::modifier::ModifierEffect;
+
+    match effect {
+        CardEffect::GainFame { amount } => *amount > 0,
+        CardEffect::FamePerEnemyDefeated { amount, .. } => *amount > 0,
+        CardEffect::AttackWithDefeatBonus {
+            fame_per_defeat, ..
+        } => *fame_per_defeat > 0,
+        CardEffect::ApplyModifier { effect, .. } => matches!(
+            effect,
+            ModifierEffect::FamePerEnemyDefeated { .. }
+                | ModifierEffect::BowPhaseFameTracking { .. }
+                | ModifierEffect::BannerGloryFameTracking { .. }
+                | ModifierEffect::GoldenGrailFameTracking { .. }
+                | ModifierEffect::ScoutFameBonus { .. }
+                | ModifierEffect::GoldenGrailDrawOnHeal
+                | ModifierEffect::SoulHarvesterCrystalTracking { .. }
+                | ModifierEffect::RushOfAdrenalineActive { .. }
+        ),
+        CardEffect::Compound { effects } | CardEffect::Choice { options: effects } => {
+            effects.iter().any(effect_can_exceed_score_bound)
+        }
+        CardEffect::DiscardCost { then_effect, .. } => {
+            effect_can_exceed_score_bound(then_effect)
+        }
+        CardEffect::Conditional {
+            then_effect,
+            else_effect,
+            ..
+        } => {
+            effect_can_exceed_score_bound(then_effect)
+                || else_effect
+                    .as_deref()
+                    .is_some_and(effect_can_exceed_score_bound)
+        }
+        CardEffect::Scaling { base_effect, .. } => effect_can_exceed_score_bound(base_effect),
+        CardEffect::DrawCards { .. }
+        | CardEffect::Cure { .. }
+        | CardEffect::GainCrystal { .. }
+        | CardEffect::DiscardForCrystal { .. }
+        | CardEffect::GainHealing { .. }
+        | CardEffect::HealUnit { .. }
+        | CardEffect::HealAllUnits
+        | CardEffect::EnergyFlow { heal: true }
+        | CardEffect::Sacrifice
+        | CardEffect::RollForCrystals { .. }
+        | CardEffect::CircletOfProficiencyBasic
+        | CardEffect::MysteriousBox
+        | CardEffect::DruidicStaffBasic
+        | CardEffect::DruidicStaffPowered
+        | CardEffect::TomeOfAllSpells { .. }
+        | CardEffect::BloodOfAncientsPowered
+        | CardEffect::MagicTalentBasic
+        | CardEffect::MaximalEffect { .. }
+        | CardEffect::Meditation { .. }
+        | CardEffect::Other { .. } => true,
+        _ => false,
+    }
+}
+
+fn state_can_exceed_score_bound(state: &GameState) -> bool {
+    use mk_types::enums::UnitState;
+    use mk_types::modifier::ModifierEffect;
+
+    let player = &state.players[0];
+    if player.pending.active.is_some() || !player.attached_banners.is_empty() {
+        return true;
+    }
+    if state.active_modifiers.iter().any(|m| {
+        matches!(
+            &m.effect,
+            ModifierEffect::FamePerEnemyDefeated { .. }
+                | ModifierEffect::BowPhaseFameTracking { .. }
+                | ModifierEffect::BannerGloryFameTracking { .. }
+                | ModifierEffect::GoldenGrailFameTracking { .. }
+                | ModifierEffect::ScoutFameBonus { .. }
+                | ModifierEffect::GoldenGrailDrawOnHeal
+                | ModifierEffect::SoulHarvesterCrystalTracking { .. }
+                | ModifierEffect::RushOfAdrenalineActive { .. }
+        )
+    }) {
+        return true;
+    }
+    if player
+        .hand
+        .iter()
+        .filter(|card_id| card_id.as_str() != crate::effect_queue::WOUND_CARD_ID)
+        .filter_map(|card_id| mk_data::cards::get_card(card_id.as_str()))
+        .any(|def| {
+            effect_can_exceed_score_bound(&def.basic_effect)
+                || effect_can_exceed_score_bound(&def.powered_effect)
+        })
+    {
+        return true;
+    }
+    if state.combat.as_ref().is_some_and(|c| c.units_allowed)
+        && player
+            .units
+            .iter()
+            .filter(|u| !u.wounded && u.state == UnitState::Ready)
+            .filter_map(|u| mk_data::units::get_unit(u.unit_id.as_str()))
+            .flat_map(|def| def.abilities.iter())
+            .any(|slot| {
+                matches!(
+                    slot.ability,
+                    mk_data::units::UnitAbility::Heal { .. }
+                        | mk_data::units::UnitAbility::GainCrystal { .. }
+                        | mk_data::units::UnitAbility::GainManaAndCrystal { .. }
+                        | mk_data::units::UnitAbility::ScoutPeek { .. }
+                )
+            })
+    {
+        return true;
+    }
+    player.skills.iter().any(|skill_id| {
+        !player.skill_cooldowns.used_this_round.contains(skill_id)
+            && !player.skill_cooldowns.used_this_turn.contains(skill_id)
+            && !player.skill_cooldowns.used_this_combat.contains(skill_id)
+            && !player.skill_flip_state.flipped_skills.contains(skill_id)
+    })
+}
+
 fn upper_bound(
     state: &GameState,
     pre: &PreCombatSnapshot,
     _total_possible_fame: u32,
     w: &CombatEvalWeights,
 ) -> f64 {
+    if state_can_exceed_score_bound(state) {
+        return f64::INFINITY;
+    }
+
     let player = &state.players[0];
     let wounds_so_far =
         player.wounds_received_this_turn.hand + player.wounds_received_this_turn.discard;
@@ -4060,7 +4199,7 @@ mod tests {
         );
         assert_eq!(
             combat_transposition_key_with_root(&state, &state),
-            combat_transposition_key_with_root(&reordered_hand, &reordered_hand),
+            combat_transposition_key_with_root(&reordered_hand, &state),
             "root-relative DFS key canonicalizes hand order when no positional discard card or active pending exists"
         );
 
@@ -4081,6 +4220,14 @@ mod tests {
             combat_transposition_key_with_root(&stout_a, &stout_a),
             combat_transposition_key_with_root(&stout_b, &stout_a),
             "root-relative key must also preserve hand order when stout_resolve is in hand"
+        );
+
+        let mut next_turn = state.clone();
+        next_turn.turn_number += 1;
+        assert_ne!(
+            combat_transposition_key(&state),
+            combat_transposition_key(&next_turn),
+            "standalone key must distinguish turn_number for solo interactive skill return window"
         );
     }
 
@@ -4249,6 +4396,45 @@ mod tests {
         assert!(
             bound >= enemy_fame as f64 * weights.fame,
             "expected upper_bound to credit prowlers fame (got {bound})"
+        );
+    }
+
+    #[test]
+    fn sword_of_justice_and_bow_transformation_keep_upper_bound_sound() {
+        const TEST_SWORD_OF_JUSTICE: &str = "sword_of_justice";
+        const TEST_BOW_MOD: &str = "bow_mod";
+
+        // Sword of Justice adds +1/+2 fame per defeated enemy on top of base enemy fame,
+        // so upper_bound must not prune using base enemy fame alone.
+        let sword_state = setup_combat_state(&[TEST_DIGGERS], vec![TEST_SWORD_OF_JUSTICE]);
+        let pre_sword = PreCombatSnapshot::from_state(&sword_state);
+        let weights = CombatEvalWeights::default();
+        assert!(
+            upper_bound(&sword_state, &pre_sword, 3, &weights).is_infinite(),
+            "upper_bound must skip score pruning when FamePerEnemyDefeated is available"
+        );
+
+        // BowAttackTransformation can double Swiftness's Ranged Attack 3 to 6.
+        let mut bow_state = setup_combat_state(&[TEST_PROWLERS], vec![TEST_SWIFTNESS]);
+        bow_state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+            id: mk_types::ids::ModifierId::from(TEST_BOW_MOD),
+            source: mk_types::modifier::ModifierSource::Card {
+                card_id: mk_types::ids::CardId::from(TEST_SWORD_OF_JUSTICE),
+                player_id: bow_state.players[0].id.clone(),
+            },
+            duration: mk_types::modifier::ModifierDuration::Turn,
+            scope: mk_types::modifier::ModifierScope::SelfScope,
+            effect: mk_types::modifier::ModifierEffect::BowAttackTransformation,
+            created_at_round: 1,
+            created_by_player_id: bow_state.players[0].id.clone(),
+        });
+        assert!(state_has_special_defeat_or_armor_reduction(&bow_state));
+        let enemy_id = bow_state.combat.as_ref().unwrap().enemies[0].enemy_id.as_str();
+        let enemy_fame = mk_data::enemies::get_enemy(enemy_id).unwrap().fame;
+        let pre_bow = PreCombatSnapshot::from_state(&bow_state);
+        assert!(
+            upper_bound(&bow_state, &pre_bow, enemy_fame, &weights)
+                >= enemy_fame as f64 * weights.fame
         );
     }
 }
