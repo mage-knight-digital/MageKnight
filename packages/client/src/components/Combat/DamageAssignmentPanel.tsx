@@ -22,6 +22,8 @@ interface DamageAssignmentPanelProps {
   enemyName: string;
   heroAction?: LegalAction;
   unitActions: { unitInstanceId: string; action: LegalAction }[];
+  thugsPaymentActions?: readonly { unitInstanceId: string; action: LegalAction }[];
+  onPayThugsInfluence?: (action: LegalAction) => void;
   onSendAction: (action: LegalAction) => void;
   onCancel: () => void;
   combat: ClientCombatState;
@@ -31,6 +33,8 @@ export function DamageAssignmentPanel({
   enemyName,
   heroAction,
   unitActions,
+  thugsPaymentActions = [],
+  onPayThugsInfluence,
   onSendAction,
   onCancel,
   combat,
@@ -44,6 +48,15 @@ export function DamageAssignmentPanel({
       unitInstanceId,
       unitName: unit?.unitId ?? unitInstanceId,
       isWounded: unit?.wounded ?? false,
+      action,
+    };
+  });
+
+  const thugsPaymentInfo = thugsPaymentActions.map(({ unitInstanceId, action }) => {
+    const unit = player?.units.find(u => u.instanceId === unitInstanceId);
+    return {
+      unitInstanceId,
+      unitName: unit?.unitId ?? unitInstanceId,
       action,
     };
   });
@@ -99,6 +112,36 @@ export function DamageAssignmentPanel({
                       (Wounded)
                     </span>
                   )}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Thugs influence payment */}
+        {thugsPaymentInfo.length > 0 && onPayThugsInfluence && (
+          <div className="damage-assignment-panel__units-section">
+            <div className="damage-assignment-panel__section-header">
+              <span className="damage-assignment-panel__section-title">
+                Unlock Thugs
+              </span>
+              <span className="damage-assignment-panel__section-hint">
+                Pay 2 Influence to allow Thugs to absorb damage
+              </span>
+            </div>
+
+            <div className="damage-assignment-panel__unit-buttons">
+              {thugsPaymentInfo.map((unit) => (
+                <button
+                  key={`pay-${unit.unitInstanceId}`}
+                  type="button"
+                  className="damage-assignment-panel__add-unit-btn"
+                  onClick={() => onPayThugsInfluence(unit.action)}
+                  data-testid={`pay-thugs-${unit.unitInstanceId}`}
+                >
+                  <span className="damage-assignment-panel__add-unit-name">
+                    Pay 2 Influence ({unit.unitName})
+                  </span>
                 </button>
               ))}
             </div>

@@ -18,6 +18,7 @@ import {
   extractDamageToUnitOptions,
   extractRewardSelectionActions,
   extractSiteActions,
+  extractThugsDamagePayment,
   getEnemyDamageAssignment,
   getSiteHealingCost,
   pickNextHealingAction,
@@ -424,5 +425,24 @@ describe("getEnemyDamageAssignment", () => {
       unitActions: [],
     });
     expect(getEnemyDamageAssignment(2, heroOptions, unitOptions)).toBeNull();
+  });
+
+  it("extracts PayThugsDamageInfluence options by unit instance ID", () => {
+    const actions: LegalAction[] = [
+      { AssignDamageToHero: { enemy_index: 0, attack_index: 0 } },
+      { PayThugsDamageInfluence: { unit_instance_id: "unit_thug_1" } },
+      { PayThugsDamageInfluence: { unit_instance_id: "unit_thug_2" } },
+    ];
+
+    expect(extractThugsDamagePayment(actions)).toEqual([
+      {
+        unitInstanceId: "unit_thug_1",
+        action: { PayThugsDamageInfluence: { unit_instance_id: "unit_thug_1" } },
+      },
+      {
+        unitInstanceId: "unit_thug_2",
+        action: { PayThugsDamageInfluence: { unit_instance_id: "unit_thug_2" } },
+      },
+    ]);
   });
 });

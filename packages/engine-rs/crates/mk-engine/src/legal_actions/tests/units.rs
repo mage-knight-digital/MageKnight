@@ -4980,9 +4980,38 @@ fn issue_1262_heroes_assault_eligibility_variants() {
             legal.epoch,
         )
         .is_err());
+        // Context-only CooperativeAssault check (is_at_fortified_site=false, assault_origin=None)
+        let mut coop_context_only = coop.clone();
+        {
+            let combat = coop_context_only.combat.as_mut().unwrap();
+            combat.is_at_fortified_site = false;
+            combat.assault_origin = None;
+            combat.combat_context = CombatContext::CooperativeAssault;
+        }
+        let mut coop_ctx_undo = UndoStack::new();
+        let legal_ctx = enumerate_legal_actions_with_undo(&coop_context_only, 0, &coop_ctx_undo);
+        assert!(legal_ctx
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::PayHeroesAssaultInfluence)));
+        assert!(!legal_ctx
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::ActivateUnit { .. })));
+        assert!(apply_legal_action(
+            &mut coop_context_only,
+            &mut coop_ctx_undo,
+            0,
+            &LegalAction::ActivateUnit {
+                unit_instance_id: UnitInstanceId::from("unit_hb"),
+                ability_index: 1,
+            },
+            legal_ctx.epoch,
+        )
+        .is_err());
     }
 
-    // 2. OtherPlayerKeep assault -> gated
+    // 2. OtherPlayerKeep assault -> gated (combined and context-only)
     {
         let (mut state, mut undo) = setup_assault_combat_with_units(
             vec![make_test_player_unit("unit_hr", HERO_RED_UNIT_ID, 3)],
@@ -5004,6 +5033,36 @@ fn issue_1262_heroes_assault_eligibility_variants() {
                 ability_index: 0,
             },
             legal.epoch,
+        )
+        .is_err());
+
+        // Context-only OtherPlayerKeep check (is_at_fortified_site=false, assault_origin=None)
+        let mut ctx_only = state;
+        {
+            let combat = ctx_only.combat.as_mut().unwrap();
+            combat.is_at_fortified_site = false;
+            combat.assault_origin = None;
+            combat.combat_context = CombatContext::OtherPlayerKeep;
+        }
+        let mut ctx_undo = UndoStack::new();
+        let legal_ctx = enumerate_legal_actions_with_undo(&ctx_only, 0, &ctx_undo);
+        assert!(legal_ctx
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::PayHeroesAssaultInfluence)));
+        assert!(!legal_ctx
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::ActivateUnit { .. })));
+        assert!(apply_legal_action(
+            &mut ctx_only,
+            &mut ctx_undo,
+            0,
+            &LegalAction::ActivateUnit {
+                unit_instance_id: UnitInstanceId::from("unit_hr"),
+                ability_index: 0,
+            },
+            legal_ctx.epoch,
         )
         .is_err());
     }
@@ -5368,6 +5427,57 @@ fn issue_1262_multiple_heroes_and_payment_lifetime_across_actions() {
             .actions
             .iter()
             .any(|a| matches!(a, LegalAction::ActivateUnit { unit_instance_id, .. } if unit_instance_id.as_str() == "unit_hb")));
+    }
+
+    // 6. Out-of-phase Heroes slot during Block is rejected without spending unit or credit
+    {
+        let (mut state, mut undo) = setup_assault_combat_with_units(
+            vec![make_test_player_unit("unit_hb", HERO_BLUE_UNIT_ID, 3)],
+            2,
+            CombatPhase::Block,
+        );
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PayHeroesAssaultInfluence, legal.epoch).unwrap();
+
+        // Direct ActivateUnit with ability_index 0 (Melee Attack) during Block must fail
+        // without pushing an undo snapshot, without spending Hero, and without consuming credit.
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ActivateUnit {
+                unit_instance_id: UnitInstanceId::from("unit_hb"),
+                ability_index: 0,
+            },
+            legal.epoch,
+        )
+        .is_err());
+        assert_eq!(state.players[0].units[0].state, UnitState::Ready);
+        assert!(state.combat.as_ref().unwrap().paid_heroes_assault_influence);
+
+        // Undoing once from here must roll back the payment itself (no extra undo entry pushed by rejected ActivateUnit)
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, legal.epoch).unwrap();
+        assert_eq!(state.players[0].influence_points, 2);
+        assert!(!state.combat.as_ref().unwrap().paid_heroes_assault_influence);
+
+        // Re-pay and activate the legal Block slot (ability_index 1) -> succeeds and consumes credit
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PayHeroesAssaultInfluence, legal.epoch).unwrap();
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ActivateUnit {
+                unit_instance_id: UnitInstanceId::from("unit_hb"),
+                ability_index: 1,
+            },
+            legal.epoch,
+        )
+        .unwrap();
+        assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+        assert!(!state.combat.as_ref().unwrap().paid_heroes_assault_influence);
     }
 }
 
