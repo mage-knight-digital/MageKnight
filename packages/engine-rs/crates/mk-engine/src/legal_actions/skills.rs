@@ -140,9 +140,10 @@ pub(super) fn enumerate_skill_activations(
             if let Some(ref combat) = state.combat {
                 let has_eligible = combat.enemies.iter().any(|e| {
                     !e.is_defeated
-                        && !crate::combat_resolution::is_enemy_attacks_skipped(
+                        && !crate::combat_resolution::is_enemy_attacks_skipped_for_player(
                             &state.active_modifiers,
                             e.instance_id.as_str(),
+                            Some(&player.id),
                         )
                 });
                 if !has_eligible {

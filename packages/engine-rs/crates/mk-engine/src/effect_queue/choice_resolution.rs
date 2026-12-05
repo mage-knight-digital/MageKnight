@@ -2,7 +2,7 @@
 
 use mk_types::effect::*;
 use mk_types::enums::*;
-use mk_types::ids::{CardId, ModifierId};
+use mk_types::ids::CardId;
 use mk_types::modifier::*;
 use mk_types::pending::{
     ActivePending, ChoiceResolution,
@@ -523,27 +523,25 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 // We handle it by looking at the source_card_id and applying the right modifier.
                 // Force of Nature basic: GrantResistances { Physical }
                 if let Some(ref card_id) = source_card_id {
-                    let player = &mut state.players[player_idx];
-                    if unit_idx < player.units.len() {
-                        let unit_iid = player.units[unit_idx].instance_id.clone();
-                        let mod_id = ModifierId::from(format!("select_unit_mod_{}", unit_iid.as_str()).as_str());
+                    let unit_count = state.players[player_idx].units.len();
+                    if unit_idx < unit_count {
                         let player_id = state.players[player_idx].id.clone();
-                        state.active_modifiers.push(ActiveModifier {
-                            id: mod_id,
-                            effect: ModifierEffect::GrantResistances {
-                                resistances: vec![ResistanceElement::Physical],
+                        crate::modifiers::push_modifier(
+                            state,
+                            player_idx,
+                            "select_unit_mod",
+                            ModifierSource::Card {
+                                card_id: card_id.clone(),
+                                player_id,
                             },
-                            duration: ModifierDuration::Combat,
-                            scope: ModifierScope::OneUnit {
+                            ModifierDuration::Combat,
+                            ModifierScope::OneUnit {
                                 unit_index: unit_idx as u32,
                             },
-                            source: ModifierSource::Card {
-                                card_id: card_id.clone(),
-                                player_id: player_id.clone(),
+                            ModifierEffect::GrantResistances {
+                                resistances: vec![ResistanceElement::Physical],
                             },
-                            created_at_round: state.round,
-                            created_by_player_id: player_id,
-                        });
+                        );
                     }
                 }
                 // Don't enqueue the chosen Noop — we handled the effect directly.
@@ -702,23 +700,20 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 }
                 // Apply skip attack modifier
                 let player_id = state.players[player_idx].id.clone();
-                let mod_id = mk_types::ids::ModifierId::from(
-                    format!("wings_night_{}", enemy_id).as_str(),
-                );
-                state.active_modifiers.push(ActiveModifier {
-                    id: mod_id,
-                    source: ModifierSource::Card {
+                crate::modifiers::push_modifier(
+                    state,
+                    player_idx,
+                    "wings_night",
+                    ModifierSource::Card {
                         card_id: CardId::from(super::spells::WINGS_OF_WIND_CARD_ID),
-                        player_id: player_id.clone(),
+                        player_id,
                     },
-                    duration: ModifierDuration::Combat,
-                    scope: ModifierScope::OneEnemy {
+                    ModifierDuration::Combat,
+                    ModifierScope::OneEnemy {
                         enemy_id: enemy_id.clone(),
                     },
-                    effect: ModifierEffect::EnemySkipAttack,
-                    created_at_round: state.round,
-                    created_by_player_id: player_id,
-                });
+                    ModifierEffect::EnemySkipAttack,
+                );
                 // Continue to next target
                 let next_targets = targets_so_far + 1;
                 match resolve_wings_of_night_step(state, player_idx, next_targets) {

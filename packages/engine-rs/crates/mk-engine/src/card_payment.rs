@@ -12,9 +12,9 @@ use mk_types::state::{GameState, PlayerState};
 use crate::mana;
 
 use crate::card_play::{
-    consume_specific_mana_source_with, is_die_available_with_overrides, is_rule_active,
-    modifier_applies_to_player, to_basic_mana_color,
+    consume_specific_mana_source_with, is_die_available_with_overrides, to_basic_mana_color,
 };
+use crate::modifiers::{is_rule_active, modifier_applies_to_player};
 
 #[derive(Clone, Copy)]
 pub(crate) enum CardManaCost {

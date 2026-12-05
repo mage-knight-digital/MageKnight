@@ -1,0 +1,385 @@
+//! Centralized modifier allocation, expiration, and typed scope queries.
+//!
+//! Distinguishes a modifier's **creator** (`created_by_player_id`), its **scope**
+//! (`SelfScope`, `OtherPlayers`, `AllPlayers`, `OneUnit`, `AllUnits`, `OneEnemy`,
+//! `AllEnemies`), and the **target** being queried (`Player`, `Unit`, `Enemy`).
+
+use mk_types::ids::{ModifierId, PlayerId};
+use mk_types::modifier::{
+    ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, RuleOverride,
+};
+use mk_types::state::GameState;
+
+/// Typed target for querying whether an [`ActiveModifier`] applies.
+#[derive(Debug, Clone, Copy)]
+pub enum ModifierTarget<'a> {
+    /// Player-level rules, sideways values, terrain costs, mana overrides, hero damage reduction.
+    Player(&'a PlayerId),
+    /// Unit-level bonuses and resistances belonging to `owner_id`.
+    Unit {
+        owner_id: &'a PlayerId,
+        unit_index: Option<usize>,
+    },
+    /// Enemy-level modifiers scoped to `enemy_instance_id`, optionally filtered to `acting_player_id`.
+    Enemy {
+        enemy_instance_id: &'a str,
+        acting_player_id: Option<&'a PlayerId>,
+    },
+}
+
+/// Allocate a unique monotonic [`ModifierId`] independent of `active_modifiers.len()`.
+pub fn alloc_modifier_id(state: &mut GameState, prefix: &str) -> ModifierId {
+    let seq = state.next_instance_counter;
+    state.next_instance_counter += 1;
+    ModifierId::from(format!("{prefix}_{seq}"))
+}
+
+/// Push an [`ActiveModifier`] with a freshly allocated monotonic [`ModifierId`].
+pub fn push_modifier(
+    state: &mut GameState,
+    player_idx: usize,
+    prefix: &str,
+    source: ModifierSource,
+    duration: ModifierDuration,
+    scope: ModifierScope,
+    effect: ModifierEffect,
+) -> ModifierId {
+    let id = alloc_modifier_id(state, prefix);
+    let created_by_player_id = state.players[player_idx].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: id.clone(),
+        source,
+        duration,
+        scope,
+        effect,
+        created_at_round: state.round,
+        created_by_player_id,
+    });
+    id
+}
+
+/// Return true if `modifier` applies to `target` according to its scope and creator.
+pub fn modifier_applies_to(modifier: &ActiveModifier, target: ModifierTarget<'_>) -> bool {
+    match target {
+        ModifierTarget::Player(player_id) => match &modifier.scope {
+            ModifierScope::SelfScope => modifier.created_by_player_id == *player_id,
+            ModifierScope::OtherPlayers => modifier.created_by_player_id != *player_id,
+            ModifierScope::AllPlayers => true,
+            ModifierScope::OneUnit { .. }
+            | ModifierScope::AllUnits
+            | ModifierScope::OneEnemy { .. }
+            | ModifierScope::AllEnemies => false,
+        },
+        ModifierTarget::Unit {
+            owner_id,
+            unit_index,
+        } => {
+            if modifier.created_by_player_id != *owner_id {
+                return false;
+            }
+            match &modifier.scope {
+                ModifierScope::AllUnits => true,
+                ModifierScope::OneUnit { unit_index: idx } => {
+                    unit_index.is_some_and(|i| *idx as usize == i)
+                }
+                ModifierScope::SelfScope
+                | ModifierScope::OtherPlayers
+                | ModifierScope::AllPlayers
+                | ModifierScope::OneEnemy { .. }
+                | ModifierScope::AllEnemies => false,
+            }
+        }
+        ModifierTarget::Enemy {
+            enemy_instance_id,
+            acting_player_id,
+        } => {
+            if acting_player_id.is_some_and(|pid| modifier.created_by_player_id != *pid) {
+                return false;
+            }
+            match &modifier.scope {
+                ModifierScope::OneEnemy { enemy_id } => enemy_id == enemy_instance_id,
+                ModifierScope::AllEnemies => true,
+                ModifierScope::SelfScope
+                | ModifierScope::OtherPlayers
+                | ModifierScope::AllPlayers
+                | ModifierScope::OneUnit { .. }
+                | ModifierScope::AllUnits => false,
+            }
+        }
+    }
+}
+
+/// Check whether `modifier` applies to `player_id`.
+pub fn modifier_applies_to_player(modifier: &ActiveModifier, player_id: &PlayerId) -> bool {
+    modifier_applies_to(modifier, ModifierTarget::Player(player_id))
+}
+
+/// Check whether `modifier` applies to a unit owned by `owner_id` at `unit_index`.
+pub fn modifier_applies_to_unit(
+    modifier: &ActiveModifier,
+    owner_id: &PlayerId,
+    unit_index: Option<usize>,
+) -> bool {
+    modifier_applies_to(
+        modifier,
+        ModifierTarget::Unit {
+            owner_id,
+            unit_index,
+        },
+    )
+}
+
+/// Check whether `modifier` applies to `enemy_instance_id` (optionally scoped to `acting_player_id`).
+pub fn modifier_applies_to_enemy(
+    modifier: &ActiveModifier,
+    enemy_instance_id: &str,
+    acting_player_id: Option<&PlayerId>,
+) -> bool {
+    modifier_applies_to(
+        modifier,
+        ModifierTarget::Enemy {
+            enemy_instance_id,
+            acting_player_id,
+        },
+    )
+}
+
+/// Iterate over modifiers applicable to `target`.
+pub fn modifiers_for<'a>(
+    modifiers: &'a [ActiveModifier],
+    target: ModifierTarget<'a>,
+) -> impl Iterator<Item = &'a ActiveModifier> + 'a {
+    modifiers
+        .iter()
+        .filter(move |modifier| modifier_applies_to(modifier, target))
+}
+
+/// Iterate over modifiers created by `creator_id`.
+pub fn modifiers_created_by<'a>(
+    modifiers: &'a [ActiveModifier],
+    creator_id: &'a PlayerId,
+) -> impl Iterator<Item = &'a ActiveModifier> + 'a {
+    modifiers
+        .iter()
+        .filter(move |modifier| modifier.created_by_player_id == *creator_id)
+}
+
+/// Check if a rule override is active for `player_idx`.
+pub fn is_rule_active(state: &GameState, player_idx: usize, rule: RuleOverride) -> bool {
+    let player_id = &state.players[player_idx].id;
+    modifiers_for(&state.active_modifiers, ModifierTarget::Player(player_id)).any(|m| {
+        matches!(&m.effect, ModifierEffect::RuleOverride { rule: r } if *r == rule)
+    })
+}
+
+/// Keep `OneUnit` modifier indices aligned when a unit is destroyed/removed.
+pub fn reindex_unit_modifiers_on_destroy(
+    modifiers: &mut Vec<ActiveModifier>,
+    owner_id: &PlayerId,
+    destroyed_unit_idx: usize,
+) {
+    modifiers.retain_mut(|m| {
+        if m.created_by_player_id == *owner_id {
+            if let ModifierScope::OneUnit { ref mut unit_index } = m.scope {
+                let idx = *unit_index as usize;
+                if idx == destroyed_unit_idx {
+                    return false;
+                }
+                if idx > destroyed_unit_idx {
+                    *unit_index -= 1;
+                }
+            }
+        }
+        true
+    });
+}
+
+/// Expire all modifiers with `Combat` duration.
+pub fn expire_modifiers_combat(modifiers: &mut Vec<ActiveModifier>) {
+    modifiers.retain(|m| m.duration != ModifierDuration::Combat);
+}
+
+/// Expire `Turn` duration modifiers created by the given player.
+pub fn expire_modifiers_turn_end(modifiers: &mut Vec<ActiveModifier>, player_id: &PlayerId) {
+    modifiers.retain(|m| {
+        !(m.duration == ModifierDuration::Turn && m.created_by_player_id == *player_id)
+    });
+}
+
+/// Expire `UntilNextTurn` modifiers created by the given player (at their turn start).
+pub fn expire_modifiers_turn_start(modifiers: &mut Vec<ActiveModifier>, player_id: &PlayerId) {
+    modifiers.retain(|m| {
+        !(m.duration == ModifierDuration::UntilNextTurn && m.created_by_player_id == *player_id)
+    });
+}
+
+/// Expire all modifiers with `Round` duration.
+pub fn expire_modifiers_round_end(modifiers: &mut Vec<ActiveModifier>) {
+    modifiers.retain(|m| m.duration != ModifierDuration::Round);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::setup::create_two_player_game;
+    use mk_types::enums::Hero;
+    use mk_types::ids::CardId;
+
+    fn sample_modifier(
+        id: &str,
+        creator: &PlayerId,
+        duration: ModifierDuration,
+        scope: ModifierScope,
+    ) -> ActiveModifier {
+        ActiveModifier {
+            id: ModifierId::from(id),
+            source: ModifierSource::Card {
+                card_id: CardId::from("march"),
+                player_id: creator.clone(),
+            },
+            duration,
+            scope,
+            effect: ModifierEffect::RuleOverride {
+                rule: RuleOverride::WoundsPlayableSideways,
+            },
+            created_at_round: 1,
+            created_by_player_id: creator.clone(),
+        }
+    }
+
+    #[test]
+    fn alloc_modifier_id_is_monotonic_across_removals() {
+        let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        let pid = state.players[0].id.clone();
+        let id1 = push_modifier(
+            &mut state,
+            0,
+            "mod",
+            ModifierSource::Card {
+                card_id: CardId::from("march"),
+                player_id: pid.clone(),
+            },
+            ModifierDuration::Combat,
+            ModifierScope::SelfScope,
+            ModifierEffect::RemoveResistances,
+        );
+        let id2 = push_modifier(
+            &mut state,
+            0,
+            "mod",
+            ModifierSource::Card {
+                card_id: CardId::from("march"),
+                player_id: pid.clone(),
+            },
+            ModifierDuration::Combat,
+            ModifierScope::SelfScope,
+            ModifierEffect::RemoveResistances,
+        );
+        state.active_modifiers.remove(0);
+        let id3 = push_modifier(
+            &mut state,
+            0,
+            "mod",
+            ModifierSource::Card {
+                card_id: CardId::from("march"),
+                player_id: pid,
+            },
+            ModifierDuration::Combat,
+            ModifierScope::SelfScope,
+            ModifierEffect::RemoveResistances,
+        );
+        assert_ne!(id1, id2);
+        assert_ne!(id2, id3);
+        assert_ne!(id1, id3);
+    }
+
+    #[test]
+    fn player_target_respects_scope_and_rejects_unit_or_enemy_scopes() {
+        let p0 = PlayerId::from("player_0");
+        let p1 = PlayerId::from("player_1");
+
+        let self_mod = sample_modifier("m1", &p0, ModifierDuration::Turn, ModifierScope::SelfScope);
+        let other_mod =
+            sample_modifier("m2", &p0, ModifierDuration::Round, ModifierScope::OtherPlayers);
+        let all_mod =
+            sample_modifier("m3", &p0, ModifierDuration::Round, ModifierScope::AllPlayers);
+        let enemy_mod = sample_modifier(
+            "m4",
+            &p0,
+            ModifierDuration::Combat,
+            ModifierScope::OneEnemy {
+                enemy_id: "enemy_0".to_string(),
+            },
+        );
+        let unit_mod = sample_modifier(
+            "m5",
+            &p0,
+            ModifierDuration::Combat,
+            ModifierScope::OneUnit { unit_index: 0 },
+        );
+
+        assert!(modifier_applies_to_player(&self_mod, &p0));
+        assert!(!modifier_applies_to_player(&self_mod, &p1));
+
+        assert!(!modifier_applies_to_player(&other_mod, &p0));
+        assert!(modifier_applies_to_player(&other_mod, &p1));
+
+        assert!(modifier_applies_to_player(&all_mod, &p0));
+        assert!(modifier_applies_to_player(&all_mod, &p1));
+
+        assert!(!modifier_applies_to_player(&enemy_mod, &p0));
+        assert!(!modifier_applies_to_player(&unit_mod, &p0));
+    }
+
+    #[test]
+    fn unit_target_and_reindex_on_destroy() {
+        let p0 = PlayerId::from("player_0");
+        let p1 = PlayerId::from("player_1");
+
+        let mut mods = vec![
+            sample_modifier("u0", &p0, ModifierDuration::Combat, ModifierScope::OneUnit { unit_index: 0 }),
+            sample_modifier("u1", &p0, ModifierDuration::Combat, ModifierScope::OneUnit { unit_index: 1 }),
+            sample_modifier("u2", &p0, ModifierDuration::Combat, ModifierScope::OneUnit { unit_index: 2 }),
+            sample_modifier("uall", &p0, ModifierDuration::Combat, ModifierScope::AllUnits),
+            sample_modifier("p1_u1", &p1, ModifierDuration::Combat, ModifierScope::OneUnit { unit_index: 1 }),
+        ];
+
+        assert!(modifier_applies_to_unit(&mods[1], &p0, Some(1)));
+        assert!(!modifier_applies_to_unit(&mods[1], &p0, Some(0)));
+        assert!(!modifier_applies_to_unit(&mods[1], &p1, Some(1)));
+        assert!(modifier_applies_to_unit(&mods[3], &p0, Some(2)));
+        assert!(!modifier_applies_to_unit(&mods[3], &p1, Some(0)));
+
+        reindex_unit_modifiers_on_destroy(&mut mods, &p0, 1);
+        assert_eq!(mods.len(), 4);
+        assert!(mods.iter().all(|m| m.id.as_str() != "u1"));
+        // u2 should shift from 2 -> 1
+        assert!(matches!(mods[1].scope, ModifierScope::OneUnit { unit_index: 1 }));
+        // p1_u1 must remain untouched
+        assert!(matches!(mods[3].scope, ModifierScope::OneUnit { unit_index: 1 }));
+    }
+
+    #[test]
+    fn enemy_target_filters_by_acting_player() {
+        let p0 = PlayerId::from("player_0");
+        let p1 = PlayerId::from("player_1");
+        let all_enemies =
+            sample_modifier("e_all", &p0, ModifierDuration::Combat, ModifierScope::AllEnemies);
+        let one_enemy = sample_modifier(
+            "e_one",
+            &p0,
+            ModifierDuration::Combat,
+            ModifierScope::OneEnemy {
+                enemy_id: "enemy_0".to_string(),
+            },
+        );
+
+        assert!(modifier_applies_to_enemy(&all_enemies, "enemy_1", Some(&p0)));
+        assert!(!modifier_applies_to_enemy(&all_enemies, "enemy_1", Some(&p1)));
+        assert!(modifier_applies_to_enemy(&all_enemies, "enemy_1", None));
+
+        assert!(modifier_applies_to_enemy(&one_enemy, "enemy_0", Some(&p0)));
+        assert!(!modifier_applies_to_enemy(&one_enemy, "enemy_1", Some(&p0)));
+        assert!(!modifier_applies_to_enemy(&one_enemy, "enemy_0", Some(&p1)));
+    }
+}

@@ -742,6 +742,7 @@ fn reset_player_turn_inner(player: &mut PlayerState) {
         .remove(PlayerFlags::HAS_RECRUITED_UNIT_THIS_TURN);
     player.flags.remove(PlayerFlags::IS_RESTING);
     player.flags.remove(PlayerFlags::HAS_RESTED_THIS_TURN);
+    player.flags.remove(PlayerFlags::KNOCKED_OUT);
     player.flags.remove(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
     player
         .flags

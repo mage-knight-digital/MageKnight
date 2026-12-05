@@ -25,7 +25,9 @@ mod turn_flow;
 mod units;
 
 // Public re-exports (used outside this crate or as the module's public API)
-pub use combat_end::{expire_modifiers_turn_end, expire_modifiers_turn_start, expire_modifiers_round_end};
+pub use crate::modifiers::{
+    expire_modifiers_round_end, expire_modifiers_turn_end, expire_modifiers_turn_start,
+};
 pub use sites::try_negate_wound_with_fortitude;
 pub use units::apply_select_enemy_effects_pub;
 pub(crate) use units::apply_attack_with_modifiers;

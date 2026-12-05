@@ -2,7 +2,7 @@
 
 use mk_types::effect::*;
 use mk_types::enums::*;
-use mk_types::ids::{CardId, ModifierId};
+use mk_types::ids::CardId;
 use mk_types::modifier::*;
 use mk_types::state::*;
 
@@ -40,10 +40,11 @@ pub(super) fn apply_gain_attack(
         if let Some(combat) = &state.combat {
             if combat.phase == CombatPhase::RangedSiege {
                 let player_id = &state.players[player_idx].id;
-                let has_bow = state.active_modifiers.iter().any(|m| {
-                    matches!(&m.effect, ModifierEffect::BowAttackTransformation)
-                        && m.created_by_player_id == *player_id
-                });
+                let has_bow = crate::modifiers::modifiers_for(
+                    &state.active_modifiers,
+                    crate::modifiers::ModifierTarget::Player(player_id),
+                )
+                .any(|m| matches!(&m.effect, ModifierEffect::BowAttackTransformation));
                 if has_bow {
                     let (opt0, opt1) = match combat_type {
                         CombatType::Ranged => (
@@ -105,14 +106,16 @@ fn apply_attack_to_accumulator(
 ) {
     // Altem Mages modifier hooks (after Bow, before writing)
     let player_id = &state.players[player_idx].id;
-    let has_coldfire_transform = state.active_modifiers.iter().any(|m| {
-        matches!(&m.effect, ModifierEffect::TransformAttacksColdFire)
-            && m.created_by_player_id == *player_id
-    });
-    let has_siege_add = state.active_modifiers.iter().any(|m| {
-        matches!(&m.effect, ModifierEffect::AddSiegeToAttacks)
-            && m.created_by_player_id == *player_id
-    });
+    let has_coldfire_transform = crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Player(player_id),
+    )
+    .any(|m| matches!(&m.effect, ModifierEffect::TransformAttacksColdFire));
+    let has_siege_add = crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Player(player_id),
+    )
+    .any(|m| matches!(&m.effect, ModifierEffect::AddSiegeToAttacks));
 
     let effective_element = if has_coldfire_transform { Element::ColdFire } else { element };
 
@@ -232,10 +235,11 @@ pub(crate) fn has_golden_grail_draw_on_heal(
     modifiers: &[ActiveModifier],
     player_id: &mk_types::ids::PlayerId,
 ) -> bool {
-    modifiers.iter().any(|m| {
-        m.created_by_player_id == *player_id
-            && matches!(&m.effect, ModifierEffect::GoldenGrailDrawOnHeal)
-    })
+    crate::modifiers::modifiers_for(
+        modifiers,
+        crate::modifiers::ModifierTarget::Player(player_id),
+    )
+    .any(|m| matches!(&m.effect, ModifierEffect::GoldenGrailDrawOnHeal))
 }
 
 pub(super) fn apply_gain_mana(
@@ -322,11 +326,6 @@ pub(super) fn apply_modifier(
     scope: &ModifierScope,
 ) -> ResolveResult {
     let player_id = state.players[player_idx].id.clone();
-    let modifier_count = state.active_modifiers.len();
-    let modifier_id = format!(
-        "mod_{}_r{}_t{}",
-        modifier_count, state.round, state.current_player_index
-    );
     // Determine the source card from the last card played (top of play area),
     // falling back to a generic source.
     let source_card_id = state.players[player_idx]
@@ -334,18 +333,18 @@ pub(super) fn apply_modifier(
         .last()
         .cloned()
         .unwrap_or_else(|| CardId::from("unknown"));
-    state.active_modifiers.push(ActiveModifier {
-        id: ModifierId::from(modifier_id.as_str()),
-        source: ModifierSource::Card {
+    crate::modifiers::push_modifier(
+        state,
+        player_idx,
+        "mod",
+        ModifierSource::Card {
             card_id: source_card_id,
-            player_id: player_id.clone(),
+            player_id,
         },
-        duration: *duration,
-        scope: scope.clone(),
-        effect: effect.clone(),
-        created_at_round: state.round,
-        created_by_player_id: player_id,
-    });
+        *duration,
+        scope.clone(),
+        effect.clone(),
+    );
     ResolveResult::Applied
 }
 

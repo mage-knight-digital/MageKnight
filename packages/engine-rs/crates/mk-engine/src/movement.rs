@@ -19,7 +19,7 @@ use mk_types::enums::*;
 use mk_types::hex::{HexCoord, HexDirection, TILE_HEX_OFFSETS, TILE_PLACEMENT_OFFSETS};
 use mk_types::state::*;
 
-use crate::card_play::is_rule_active;
+use crate::modifiers::{is_rule_active, modifiers_for, ModifierTarget};
 use crate::combat;
 use crate::combat::{CombatEnemyEntry, CombatError};
 
@@ -153,10 +153,7 @@ fn apply_terrain_cost_modifiers(
     let mut cost = base_cost as i32;
     let mut min_floor = 0i32;
 
-    for m in modifiers {
-        if !crate::card_play::modifier_applies_to_player(m, player_id) {
-            continue;
-        }
+    for m in modifiers_for(modifiers, ModifierTarget::Player(player_id)) {
         if let ModifierEffect::TerrainCost { terrain: t, amount, minimum, replace_cost } = &m.effect {
             let matches = match t {
                 TerrainOrAll::All => true,
@@ -185,10 +182,7 @@ pub fn find_replace_cost_for_terrain(
 ) -> Option<u32> {
     use mk_types::modifier::{ModifierEffect, TerrainOrAll};
 
-    let has_replace = modifiers.iter().any(|m| {
-        if !crate::card_play::modifier_applies_to_player(m, player_id) {
-            return false;
-        }
+    let has_replace = modifiers_for(modifiers, ModifierTarget::Player(player_id)).any(|m| {
         if let ModifierEffect::TerrainCost { terrain: t, replace_cost: Some(_), .. } = &m.effect {
             match t {
                 TerrainOrAll::All => true,
@@ -215,10 +209,7 @@ pub fn get_effective_explore_cost(
     use mk_types::modifier::ModifierEffect;
 
     let mut cost = EXPLORE_BASE_COST as i32;
-    for m in modifiers {
-        if !crate::card_play::modifier_applies_to_player(m, player_id) {
-            continue;
-        }
+    for m in modifiers_for(modifiers, ModifierTarget::Player(player_id)) {
         if let ModifierEffect::ExploreCostReduction { amount } = &m.effect {
             cost -= amount;
         }
@@ -283,10 +274,7 @@ pub fn evaluate_move_entry(
 
     // Terrain prohibition modifiers (e.g., Mist Form prohibits Hills/Mountain)
     use mk_types::modifier::ModifierEffect;
-    for modifier in &state.active_modifiers {
-        if !crate::card_play::modifier_applies_to_player(modifier, player_id) {
-            continue;
-        }
+    for modifier in modifiers_for(&state.active_modifiers, ModifierTarget::Player(player_id)) {
         if let ModifierEffect::TerrainProhibition {
             prohibited_terrains,
         } = &modifier.effect
@@ -485,22 +473,27 @@ pub(crate) fn enter_assault_combat(
     assault_origin: HexCoord,
     combat_hex: HexCoord,
     city_color: Option<BasicManaColor>,
+    is_other_player_keep: bool,
 ) -> Result<(), CombatError> {
+    let options = combat::EnterCombatOptions {
+        assault_origin: Some(assault_origin),
+        city_color,
+        combat_context: if is_other_player_keep {
+            CombatContext::OtherPlayerKeep
+        } else {
+            CombatContext::Standard
+        },
+        discard_enemies_on_failure: is_other_player_keep,
+        ..Default::default()
+    };
     combat::execute_enter_combat_entries(
         state,
         player_idx,
         entries,
         true,
         Some(combat_hex),
-        Default::default(),
-    )?;
-
-    if let Some(ref mut combat) = state.combat {
-        combat.assault_origin = Some(assault_origin);
-        combat.city_color = city_color;
-    }
-
-    Ok(())
+        options,
+    )
 }
 
 /// Reveal face-down garrison enemies at fortified sites newly adjacent to the player.
@@ -613,7 +606,11 @@ pub fn execute_move(
     let entry = evaluate_move_entry(state, player_idx, target);
     let cost = match entry.cost {
         Some(c) => c,
-        None => return Err(MoveError::Blocked(entry.block_reason.unwrap())),
+        None => {
+            return Err(MoveError::Blocked(
+                entry.block_reason.unwrap_or(MoveBlockReason::HexMissing),
+            ))
+        }
     };
 
     // Check move points
@@ -669,12 +666,13 @@ pub fn execute_move(
 
             // Draw a random grey enemy token as garrison
             if let Some(token_id) = draw_enemy_token(&mut state.enemy_tokens, EnemyColor::Gray, &mut state.rng) {
-                let hex = state.map.hexes.get_mut(&target.key()).unwrap();
-                hex.enemies.push(HexEnemy {
-                    token_id,
-                    color: EnemyColor::Gray,
-                    is_revealed: true,
-                });
+                if let Some(hex) = state.map.hexes.get_mut(&target.key()) {
+                    hex.enemies.push(HexEnemy {
+                        token_id,
+                        color: EnemyColor::Gray,
+                        is_revealed: true,
+                    });
+                }
             }
         }
 
@@ -743,15 +741,9 @@ pub fn execute_move(
                 from,
                 target,
                 info.city_color,
+                info.is_other_player_keep,
             )
             .map_err(MoveError::CombatFailed)?;
-
-            // Set OtherPlayerKeep combat context + discard enemy on retreat
-            if info.is_other_player_keep {
-                let combat = state.combat.as_mut().unwrap();
-                combat.combat_context = CombatContext::OtherPlayerKeep;
-                combat.discard_enemies_on_failure = true;
-            }
 
             // Rule 4a: Entering an unconquered fortified site immediately ends movement.
             state.players[player_idx].move_points = 0;
@@ -1039,7 +1031,7 @@ pub fn execute_explore(
     }
 
     // Validate player is near the target tile
-    let explore_distance = if crate::card_play::is_rule_active(state, player_idx, mk_types::modifier::RuleOverride::ExtendedExplore) { 2 } else { 1 };
+    let explore_distance = if is_rule_active(state, player_idx, mk_types::modifier::RuleOverride::ExtendedExplore) { 2 } else { 1 };
     let player_nearby = TILE_HEX_OFFSETS.iter().any(|offset| {
         let hex = HexCoord::new(target_center.q + offset.q, target_center.r + offset.r);
         pos.distance(hex) <= explore_distance

@@ -2298,7 +2298,8 @@ fn ruins_combat_victory_places_shield() {
     win_ruins_combat(&mut state, &mut undo);
 
     let hex = &state.map.hexes[&player_pos.key()];
-    assert!(hex.shield_tokens.contains(&state.players[0].id));
+    assert_eq!(hex.shield_tokens.len(), 1, "Ancient Ruins victory should place exactly 1 shield token");
+    assert_eq!(hex.shield_tokens[0], state.players[0].id);
 }
 
 #[test]
@@ -5394,6 +5395,7 @@ fn setup_fortified_assault(
         origin,
         target,
         None,
+        false,
     )
     .unwrap();
 

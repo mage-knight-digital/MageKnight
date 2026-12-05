@@ -2,7 +2,7 @@
 //! and terrain cost reduction handlers.
 
 use mk_types::enums::*;
-use mk_types::ids::{CardId, ModifierId};
+use mk_types::ids::CardId;
 use mk_types::state::*;
 
 use super::{ApplyError, ApplyResult};
@@ -29,27 +29,23 @@ pub(super) fn apply_convert_move_to_attack(
     // The LegalAction already carries the total move_points to spend.
     // We need to find the conversion ratio from the modifier.
     let player_id = player.id.clone();
-    let cost_per_point = state
-        .active_modifiers
-        .iter()
-        .find_map(|m| {
-            if m.created_by_player_id != player_id {
-                return None;
+    let cost_per_point = crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Player(&player_id),
+    )
+    .find_map(|m| {
+        if let mk_types::modifier::ModifierEffect::MoveToAttackConversion {
+            cost_per_point: cpp,
+            attack_type: at,
+        } = &m.effect
+        {
+            if *at == attack_type {
+                return Some(*cpp);
             }
-            if let mk_types::modifier::ModifierEffect::MoveToAttackConversion {
-                cost_per_point: cpp,
-                attack_type: at,
-            } = &m.effect
-            {
-                if *at == attack_type {
-                    return Some(*cpp);
-                }
-            }
-            None
-        })
-        .ok_or_else(|| {
-            ApplyError::InternalError("ConvertMoveToAttack: no matching modifier".into())
-        })?;
+        }
+        None
+    })
+    .ok_or_else(|| ApplyError::InternalError("ConvertMoveToAttack: no matching modifier".into()))?;
 
     let attack_points = move_points / cost_per_point;
 
@@ -98,27 +94,25 @@ pub(super) fn apply_convert_influence_to_block(
 
     // Find cost_per_point from modifier
     let player_id = player.id.clone();
-    let cost_per_point = state
-        .active_modifiers
-        .iter()
-        .find_map(|m| {
-            if m.created_by_player_id != player_id {
-                return None;
+    let cost_per_point = crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Player(&player_id),
+    )
+    .find_map(|m| {
+        if let mk_types::modifier::ModifierEffect::InfluenceToBlockConversion {
+            cost_per_point: cpp,
+            element: el,
+        } = &m.effect
+        {
+            if *el == element {
+                return Some(*cpp);
             }
-            if let mk_types::modifier::ModifierEffect::InfluenceToBlockConversion {
-                cost_per_point: cpp,
-                element: el,
-            } = &m.effect
-            {
-                if *el == element {
-                    return Some(*cpp);
-                }
-            }
-            None
-        })
-        .ok_or_else(|| {
-            ApplyError::InternalError("ConvertInfluenceToBlock: no matching modifier".into())
-        })?;
+        }
+        None
+    })
+    .ok_or_else(|| {
+        ApplyError::InternalError("ConvertInfluenceToBlock: no matching modifier".into())
+    })?;
 
     let block_points = influence_points / cost_per_point;
 
@@ -157,7 +151,7 @@ pub(super) fn apply_block_boost(
         .active_modifiers
         .iter()
         .position(|m| {
-            m.created_by_player_id == player_id
+            crate::modifiers::modifier_applies_to_player(m, &player_id)
                 && matches!(
                     &m.effect,
                     mk_types::modifier::ModifierEffect::CombatValue {
@@ -209,11 +203,10 @@ pub(super) fn apply_pay_heroes_assault_influence(
     undo_stack.save(state);
 
     state.players[player_idx].influence_points -= mk_data::units::HEROES_ASSAULT_INFLUENCE_COST;
-    state
-        .combat
-        .as_mut()
-        .expect("validated combat exists")
-        .paid_heroes_assault_influence = true;
+    let combat = state.combat.as_deref_mut().ok_or_else(|| {
+        ApplyError::InternalError("PayHeroesAssault: not in combat".into())
+    })?;
+    combat.paid_heroes_assault_influence = true;
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -239,11 +232,10 @@ pub(super) fn apply_pay_thugs_damage_influence(
 
     let player_id = state.players[player_idx].id.clone();
     state.players[player_idx].influence_points -= mk_data::units::THUGS_DAMAGE_INFLUENCE_COST;
-    state
-        .combat
-        .as_mut()
-        .expect("validated combat exists")
-        .record_thugs_damage_influence_payment(&player_id, unit_instance_id);
+    let combat = state.combat.as_deref_mut().ok_or_else(|| {
+        ApplyError::InternalError("PayThugsDamage: not in combat".into())
+    })?;
+    combat.record_thugs_damage_influence_payment(&player_id, unit_instance_id);
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -393,26 +385,23 @@ pub(super) fn apply_resolve_hex_cost_reduction(
 
     // Add a TerrainCost modifier for this specific terrain with Turn duration
     let player_id = state.players[player_idx].id.clone();
-    let modifier_id = ModifierId::from(format!("druidic_hex_{}", state.next_instance_counter));
-    state.next_instance_counter += 1;
-
-    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
-        id: modifier_id,
-        source: mk_types::modifier::ModifierSource::Card {
+    crate::modifiers::push_modifier(
+        state,
+        player_idx,
+        "druidic_hex",
+        mk_types::modifier::ModifierSource::Card {
             card_id: CardId::from("braevalar_druidic_paths"),
-            player_id: player_id.clone(),
+            player_id,
         },
-        duration: mk_types::modifier::ModifierDuration::Turn,
-        scope: mk_types::modifier::ModifierScope::SelfScope,
-        effect: mk_types::modifier::ModifierEffect::TerrainCost {
+        mk_types::modifier::ModifierDuration::Turn,
+        mk_types::modifier::ModifierScope::SelfScope,
+        mk_types::modifier::ModifierEffect::TerrainCost {
             terrain: mk_types::modifier::TerrainOrAll::Specific(terrain),
             amount: reduction,
             minimum: minimum_cost,
             replace_cost: Some(minimum_cost),
         },
-        created_at_round: state.round,
-        created_by_player_id: player_id,
-    });
+    );
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -454,27 +443,23 @@ pub(super) fn apply_resolve_terrain_cost_reduction(
 
     // Add a TerrainCost modifier for this terrain type with Turn duration
     let player_id = state.players[player_idx].id.clone();
-    let modifier_id =
-        ModifierId::from(format!("druidic_terrain_{}", state.next_instance_counter));
-    state.next_instance_counter += 1;
-
-    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
-        id: modifier_id,
-        source: mk_types::modifier::ModifierSource::Card {
+    crate::modifiers::push_modifier(
+        state,
+        player_idx,
+        "druidic_terrain",
+        mk_types::modifier::ModifierSource::Card {
             card_id: CardId::from("braevalar_druidic_paths"),
-            player_id: player_id.clone(),
+            player_id,
         },
-        duration: mk_types::modifier::ModifierDuration::Turn,
-        scope: mk_types::modifier::ModifierScope::SelfScope,
-        effect: mk_types::modifier::ModifierEffect::TerrainCost {
+        mk_types::modifier::ModifierDuration::Turn,
+        mk_types::modifier::ModifierScope::SelfScope,
+        mk_types::modifier::ModifierEffect::TerrainCost {
             terrain: mk_types::modifier::TerrainOrAll::Specific(terrain),
             amount: reduction,
             minimum: minimum_cost,
             replace_cost: Some(minimum_cost),
         },
-        created_at_round: state.round,
-        created_by_player_id: player_id,
-    });
+    );
 
     Ok(ApplyResult {
         needs_reenumeration: true,

@@ -29,6 +29,11 @@ pub enum CombatError {
 pub struct EnterCombatOptions {
     pub units_allowed: bool,
     pub night_mana_rules: bool,
+    pub assault_origin: Option<HexCoord>,
+    pub discard_enemies_on_failure: bool,
+    pub combat_context: CombatContext,
+    pub enemy_assignments: Option<BTreeMap<String, Vec<String>>>,
+    pub city_color: Option<BasicManaColor>,
 }
 
 impl Default for EnterCombatOptions {
@@ -36,7 +41,37 @@ impl Default for EnterCombatOptions {
         Self {
             units_allowed: true,
             night_mana_rules: false,
+            assault_origin: None,
+            discard_enemies_on_failure: false,
+            combat_context: CombatContext::Standard,
+            enemy_assignments: None,
+            city_color: None,
         }
+    }
+}
+
+/// Construct a [`CombatEnemy`] with initialized multi-attack tracking vectors.
+pub fn build_combat_enemy(
+    instance_id: CombatInstanceId,
+    enemy_id: EnemyId,
+    num_attacks: usize,
+    is_required_for_conquest: bool,
+    summoned_by_instance_id: Option<CombatInstanceId>,
+    origin: CombatEnemyOrigin,
+) -> CombatEnemy {
+    CombatEnemy {
+        instance_id,
+        enemy_id,
+        is_blocked: false,
+        is_defeated: false,
+        damage_assigned: false,
+        is_required_for_conquest,
+        summoned_by_instance_id,
+        is_summoner_hidden: false,
+        attacks_blocked: vec![false; num_attacks],
+        attacks_damage_assigned: vec![false; num_attacks],
+        attacks_cancelled: vec![false; num_attacks],
+        origin,
     }
 }
 
@@ -108,20 +143,14 @@ pub fn execute_enter_combat_entries(
 
         let num_attacks = attack_count(def);
 
-        enemies.push(CombatEnemy {
-            instance_id: CombatInstanceId::from(format!("enemy_{}", i)),
-            enemy_id: EnemyId::from(enemy_id_str),
-            is_blocked: false,
-            is_defeated: false,
-            damage_assigned: false,
-            is_required_for_conquest: entry.is_required_for_conquest,
-            summoned_by_instance_id: None,
-            is_summoner_hidden: false,
-            attacks_blocked: vec![false; num_attacks],
-            attacks_damage_assigned: vec![false; num_attacks],
-            attacks_cancelled: vec![false; num_attacks],
-            origin: entry.origin.clone(),
-        });
+        enemies.push(build_combat_enemy(
+            CombatInstanceId::from(format!("enemy_{}", i)),
+            EnemyId::from(enemy_id_str),
+            num_attacks,
+            entry.is_required_for_conquest,
+            None,
+            entry.origin.clone(),
+        ));
     }
 
     let combat = CombatState {
@@ -133,11 +162,11 @@ pub fn execute_enter_combat_entries(
         is_at_fortified_site: is_fortified,
         units_allowed: options.units_allowed,
         night_mana_rules: options.night_mana_rules,
-        assault_origin: None,
+        assault_origin: options.assault_origin,
         combat_hex_coord,
         all_damage_blocked_this_phase: false,
-        discard_enemies_on_failure: false,
-        combat_context: CombatContext::Standard,
+        discard_enemies_on_failure: options.discard_enemies_on_failure,
+        combat_context: options.combat_context,
         per_enemy_attack: BTreeMap::new(),
         cumbersome_reductions: BTreeMap::new(),
         cumbersome_attack_reductions: BTreeMap::new(),
@@ -147,13 +176,14 @@ pub fn execute_enter_combat_entries(
         paid_thugs_damage_influence: BTreeMap::new(),
         paid_thugs_damage_influence_by_player: BTreeMap::new(),
         damage_redirects: BTreeMap::new(),
-        enemy_assignments: None,
+        enemy_assignments: options.enemy_assignments,
         paid_heroes_assault_influence: false,
         declared_attack_targets: None,
         declared_attack_type: None,
         has_paralyze_damage_to_hero: false,
+        wounds_to_hand_by_player: BTreeMap::new(),
         ranged_siege_defeats: 0,
-        city_color: None,
+        city_color: options.city_color,
     };
 
     // Clear healing points (rulebook: unspent healing disappears when entering combat)

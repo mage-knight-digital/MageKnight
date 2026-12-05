@@ -1750,7 +1750,7 @@ fn know_your_prey_removes_elusive_from_only_one_enemy_in_a_group() {
     // The search's future-phase estimate must apply the same scoped nullifier
     // as combat resolution while still considering the requested phase.
     let combat = state.combat.as_ref().unwrap();
-    let player_id = state.players[0].id.as_str();
+    let player_id = &state.players[0].id;
     let armor_in_attack = |enemy: &mk_types::state::CombatEnemy, blocked| {
         let def = mk_data::enemies::get_enemy(enemy.enemy_id.as_str()).unwrap();
         crate::combat_resolution::effective_enemy_armor_for_phase(

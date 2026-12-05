@@ -58,6 +58,8 @@ pub(super) fn apply_recruit_unit(
         mana_token: None,
     };
 
+    let inst_id = unit.instance_id.clone();
+
     // Push unit — ArrayVec panics if over capacity, but enumeration
     // already checked command_slots so this should always fit.
     state.players[player_idx].units.push(unit);
@@ -71,7 +73,6 @@ pub(super) fn apply_recruit_unit(
             state.players[player_idx].level,
         ).command_slots as usize;
         if state.players[player_idx].units.len() > normal_slots {
-            let inst_id = state.players[player_idx].units.last().unwrap().instance_id.clone();
             state.players[player_idx].bonds_of_loyalty_unit_instance_id = Some(inst_id);
         }
     }
@@ -487,121 +488,97 @@ pub(super) fn apply_activate_unit(
 
             // Add UnitAttackBonus modifier for other units
             use mk_types::modifier::{
-                ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+                ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
             };
-            use mk_types::ids::ModifierId;
             let player_id = state.players[player_idx].id.clone();
-            let modifier_count = state.active_modifiers.len();
-            let modifier_id = format!(
-                "mod_{}_r{}_t{}",
-                modifier_count, state.round, state.current_player_index
-            );
-            state.active_modifiers.push(ActiveModifier {
-                id: ModifierId::from(modifier_id.as_str()),
-                source: ModifierSource::Unit {
+            crate::modifiers::push_modifier(
+                state,
+                player_idx,
+                "mod",
+                ModifierSource::Unit {
                     unit_index: unit_idx as u32,
-                    player_id: player_id.clone(),
+                    player_id,
                 },
-                duration: ModifierDuration::Combat,
-                scope: ModifierScope::AllUnits,
-                effect: ModifierEffect::UnitAttackBonus {
+                ModifierDuration::Combat,
+                ModifierScope::AllUnits,
+                ModifierEffect::UnitAttackBonus {
                     amount: coordinated_bonus,
                     exclude_unit_instance_id: Some(unit_instance_id.clone()),
                 },
-                created_at_round: state.round,
-                created_by_player_id: player_id,
-            });
+            );
         }
         UnitAbility::GrantAllResistances => {
             use mk_types::modifier::{
-                ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+                ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
             };
-            use mk_types::ids::ModifierId;
             let player_id = state.players[player_idx].id.clone();
-            let modifier_count = state.active_modifiers.len();
-            let modifier_id = format!(
-                "mod_{}_r{}_t{}",
-                modifier_count, state.round, state.current_player_index
-            );
-            state.active_modifiers.push(ActiveModifier {
-                id: ModifierId::from(modifier_id.as_str()),
-                source: ModifierSource::Unit {
+            crate::modifiers::push_modifier(
+                state,
+                player_idx,
+                "mod",
+                ModifierSource::Unit {
                     unit_index: unit_idx as u32,
-                    player_id: player_id.clone(),
+                    player_id,
                 },
-                duration: ModifierDuration::Turn,
-                scope: ModifierScope::AllUnits,
-                effect: ModifierEffect::GrantResistances {
+                ModifierDuration::Turn,
+                ModifierScope::AllUnits,
+                ModifierEffect::GrantResistances {
                     resistances: vec![
                         ResistanceElement::Physical,
                         ResistanceElement::Fire,
                         ResistanceElement::Ice,
                     ],
                 },
-                created_at_round: state.round,
-                created_by_player_id: player_id,
-            });
+            );
         }
         UnitAbility::MoveWithTerrainReduction { move_value, terrain_reductions } => {
             state.players[player_idx].move_points += move_value;
             // Push terrain cost reduction modifiers
             use mk_types::modifier::{
-                ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+                ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
                 TerrainOrAll,
             };
-            use mk_types::ids::ModifierId;
             let player_id = state.players[player_idx].id.clone();
             for &(terrain, amount, minimum) in terrain_reductions {
-                let modifier_count = state.active_modifiers.len();
-                let modifier_id = format!(
-                    "mod_{}_r{}_t{}",
-                    modifier_count, state.round, state.current_player_index
-                );
-                state.active_modifiers.push(ActiveModifier {
-                    id: ModifierId::from(modifier_id.as_str()),
-                    source: ModifierSource::Unit {
+                crate::modifiers::push_modifier(
+                    state,
+                    player_idx,
+                    "mod",
+                    ModifierSource::Unit {
                         unit_index: unit_idx as u32,
                         player_id: player_id.clone(),
                     },
-                    duration: ModifierDuration::Turn,
-                    scope: ModifierScope::SelfScope,
-                    effect: ModifierEffect::TerrainCost {
+                    ModifierDuration::Turn,
+                    ModifierScope::SelfScope,
+                    ModifierEffect::TerrainCost {
                         terrain: TerrainOrAll::Specific(terrain),
                         amount,
                         minimum,
                         replace_cost: None,
                     },
-                    created_at_round: state.round,
-                    created_by_player_id: player_id.clone(),
-                });
+                );
             }
         }
         UnitAbility::MoveWithExtendedExplore { move_value } => {
             state.players[player_idx].move_points += move_value;
             // Push ExtendedExplore rule override modifier for the rest of the turn
             use mk_types::modifier::{
-                ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+                ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
                 RuleOverride,
             };
-            use mk_types::ids::ModifierId;
             let player_id = state.players[player_idx].id.clone();
-            let modifier_count = state.active_modifiers.len();
-            let modifier_id = format!(
-                "mod_{}_r{}_t{}",
-                modifier_count, state.round, state.current_player_index
-            );
-            state.active_modifiers.push(ActiveModifier {
-                id: ModifierId::from(modifier_id.as_str()),
-                source: ModifierSource::Unit {
+            crate::modifiers::push_modifier(
+                state,
+                player_idx,
+                "mod",
+                ModifierSource::Unit {
                     unit_index: unit_idx as u32,
-                    player_id: player_id.clone(),
+                    player_id,
                 },
-                duration: ModifierDuration::Turn,
-                scope: ModifierScope::SelfScope,
-                effect: ModifierEffect::RuleOverride { rule: RuleOverride::ExtendedExplore },
-                created_at_round: state.round,
-                created_by_player_id: player_id,
-            });
+                ModifierDuration::Turn,
+                ModifierScope::SelfScope,
+                ModifierEffect::RuleOverride { rule: RuleOverride::ExtendedExplore },
+            );
         }
         UnitAbility::GainManaChoose { count } => {
             use mk_types::pending::UnitAbilityChoiceOption;
@@ -938,7 +915,7 @@ pub(super) fn apply_select_combat_enemy_activation(
                 enemy,
                 def,
                 &state.active_modifiers,
-                Some(state.players[player_idx].id.as_str()),
+                Some(&state.players[player_idx].id),
             )
             .allows(CombatType::Ranged)
         {
@@ -1102,10 +1079,9 @@ pub(super) fn apply_select_enemy_effects(
     template: &mk_types::pending::SelectEnemyTemplate,
 ) -> Result<(), ApplyError> {
     use mk_types::modifier::{
-        ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+        ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
         EnemyStat as ModEnemyStat,
     };
-    use mk_types::ids::ModifierId;
 
     let player_id = state.players[player_idx].id.clone();
 
@@ -1144,7 +1120,9 @@ pub(super) fn apply_select_enemy_effects(
 
     // Check if target is fortified (for fortified_armor_change)
     let is_fortified = {
-        let combat = state.combat.as_ref().unwrap();
+        let combat = state.combat.as_deref().ok_or_else(|| {
+            ApplyError::InternalError("SelectCombatEnemy: no combat".into())
+        })?;
         combat
             .enemies
             .iter()
@@ -1156,7 +1134,7 @@ pub(super) fn apply_select_enemy_effects(
                         enemy,
                         def,
                         &state.active_modifiers,
-                        Some(state.players[player_idx].id.as_str()),
+                        Some(&state.players[player_idx].id),
                     )
                     .allows(CombatType::Ranged)
                 })
@@ -1178,35 +1156,32 @@ pub(super) fn apply_select_enemy_effects(
         0
     };
 
-    let mut push_modifier = |effect: ModifierEffect| {
-        let modifier_count = state.active_modifiers.len();
-        let modifier_id = format!(
-            "mod_{}_r{}_t{}",
-            modifier_count, state.round, state.current_player_index
-        );
-        state.active_modifiers.push(ActiveModifier {
-            id: ModifierId::from(modifier_id.as_str()),
-            source: source.clone(),
-            duration: ModifierDuration::Combat,
-            scope: ModifierScope::OneEnemy {
+    let push_modifier = |state: &mut GameState, effect: ModifierEffect| {
+        crate::modifiers::push_modifier(
+            state,
+            player_idx,
+            "mod",
+            source.clone(),
+            ModifierDuration::Combat,
+            ModifierScope::OneEnemy {
                 enemy_id: enemy_instance_id.to_string(),
             },
             effect,
-            created_at_round: state.round,
-            created_by_player_id: player_id.clone(),
-        });
+        );
     };
 
     // skip_attack — blocked by ArcaneImmunity
     if template.skip_attack && !has_ai {
-        push_modifier(ModifierEffect::EnemySkipAttack);
+        push_modifier(state, ModifierEffect::EnemySkipAttack);
     }
 
     // armor_change — blocked by ArcaneImmunity
     let effective_armor_change = if template.armor_per_resistance {
         // resistance_break: multiply armor_change by number of resistances
         let num_resistances = {
-            let combat = state.combat.as_ref().unwrap();
+            let combat = state.combat.as_deref().ok_or_else(|| {
+                ApplyError::InternalError("SelectCombatEnemy: no combat".into())
+            })?;
             combat
                 .enemies
                 .iter()
@@ -1225,7 +1200,7 @@ pub(super) fn apply_select_enemy_effects(
         } else {
             effective_armor_change
         };
-        push_modifier(ModifierEffect::EnemyStat {
+        push_modifier(state, ModifierEffect::EnemyStat {
             stat: ModEnemyStat::Armor,
             amount: effective_amount,
             minimum: template.armor_minimum,
@@ -1238,7 +1213,7 @@ pub(super) fn apply_select_enemy_effects(
 
     // attack_change — NOT blocked by ArcaneImmunity (FAQ S1)
     if template.attack_change != 0 {
-        push_modifier(ModifierEffect::EnemyStat {
+        push_modifier(state, ModifierEffect::EnemyStat {
             stat: ModEnemyStat::Attack,
             amount: template.attack_change,
             minimum: template.attack_minimum,
@@ -1251,7 +1226,7 @@ pub(super) fn apply_select_enemy_effects(
 
     // nullify_fortified — blocked by ArcaneImmunity
     if template.nullify_fortified && !has_ai {
-        push_modifier(ModifierEffect::AbilityNullifier {
+        push_modifier(state, ModifierEffect::AbilityNullifier {
             ability: Some(EnemyAbilityType::Fortified),
             ignore_arcane_immunity: false,
         });
@@ -1259,12 +1234,12 @@ pub(super) fn apply_select_enemy_effects(
 
     // remove_resistances — blocked by ArcaneImmunity
     if template.remove_resistances && !has_ai {
-        push_modifier(ModifierEffect::RemoveResistances);
+        push_modifier(state, ModifierEffect::RemoveResistances);
     }
 
     // defeat_if_blocked — blocked by ArcaneImmunity
     if template.defeat_if_blocked && !has_ai {
-        push_modifier(ModifierEffect::DefeatIfBlocked);
+        push_modifier(state, ModifierEffect::DefeatIfBlocked);
     }
 
     // damage_redirect — NOT blocked by ArcaneImmunity (defensive effect)
@@ -1298,14 +1273,16 @@ pub(super) fn apply_select_enemy_effects(
 
     // remove_fire_resistance — blocked by ArcaneImmunity
     if template.remove_fire_resistance && !has_ai {
-        push_modifier(ModifierEffect::RemoveFireResistance);
+        push_modifier(state, ModifierEffect::RemoveFireResistance);
     }
 
     // defeat — NOT blocked by ArcaneImmunity (physical destruction)
     if template.defeat {
         // Mark enemy as defeated and grant fame
         let (fame_gain, rep_bonus) = {
-            let combat = state.combat.as_ref().unwrap();
+            let combat = state.combat.as_deref().ok_or_else(|| {
+                ApplyError::InternalError("SelectCombatEnemy: no combat".into())
+            })?;
             if let Some(enemy) = combat.enemies.iter().find(|e| e.instance_id.as_str() == enemy_instance_id) {
                 if !enemy.is_summoned() && !enemy.is_defeated {
                     if let Some(def) = get_enemy(enemy.enemy_id.as_str()) {
@@ -1342,7 +1319,7 @@ pub(super) fn apply_select_enemy_effects(
             EAT::Swift, EAT::Brutal, EAT::Poison, EAT::Paralyze,
             EAT::Vampiric, EAT::Assassination, EAT::Cumbersome,
         ] {
-            push_modifier(ModifierEffect::AbilityNullifier {
+            push_modifier(state, ModifierEffect::AbilityNullifier {
                 ability: Some(*ability),
                 ignore_arcane_immunity: true,
             });
@@ -1384,42 +1361,20 @@ fn push_combat_modifier(
     player_idx: usize,
     effect: mk_types::modifier::ModifierEffect,
 ) {
-    use mk_types::modifier::{
-        ActiveModifier, ModifierDuration, ModifierScope, ModifierSource,
-    };
-    use mk_types::ids::ModifierId;
+    use mk_types::modifier::{ModifierDuration, ModifierScope, ModifierSource};
     let player_id = state.players[player_idx].id.clone();
-    let modifier_count = state.active_modifiers.len();
-    let modifier_id = format!(
-        "mod_{}_r{}_t{}",
-        modifier_count, state.round, state.current_player_index
-    );
-    state.active_modifiers.push(ActiveModifier {
-        id: ModifierId::from(modifier_id.as_str()),
-        source: ModifierSource::Card {
+    crate::modifiers::push_modifier(
+        state,
+        player_idx,
+        "mod",
+        ModifierSource::Card {
             card_id: mk_types::ids::CardId::from("altem_mages"),
-            player_id: player_id.clone(),
+            player_id,
         },
-        duration: ModifierDuration::Combat,
-        scope: ModifierScope::SelfScope,
+        ModifierDuration::Combat,
+        ModifierScope::SelfScope,
         effect,
-        created_at_round: state.round,
-        created_by_player_id: player_id,
-    });
-}
-
-fn modifier_scope_matches_unit(
-    scope: &mk_types::modifier::ModifierScope,
-    unit_idx: Option<usize>,
-) -> bool {
-    use mk_types::modifier::ModifierScope;
-    match scope {
-        ModifierScope::AllUnits => true,
-        ModifierScope::OneUnit { unit_index } => {
-            unit_idx.is_some_and(|idx| *unit_index as usize == idx)
-        }
-        _ => false,
-    }
+    );
 }
 
 /// Compute `(attack_bonus, block_bonus)` from active modifiers applicable to `unit_instance_id`.
@@ -1430,31 +1385,31 @@ fn compute_unit_combat_bonuses(
     unit_instance_id: &mk_types::ids::UnitInstanceId,
 ) -> (i32, i32) {
     let player_id = &state.players[player_idx].id;
-    state
-        .active_modifiers
-        .iter()
-        .filter(|m| {
-            m.created_by_player_id == *player_id
-                && modifier_scope_matches_unit(&m.scope, unit_idx)
-        })
-        .fold((0i32, 0i32), |(atk, blk), m| match &m.effect {
-            ModifierEffect::UnitCombatBonus {
-                attack_bonus,
-                block_bonus,
-            } => (atk + *attack_bonus, blk + *block_bonus),
-            ModifierEffect::UnitAttackBonus {
-                amount,
-                exclude_unit_instance_id,
-            } => {
-                if exclude_unit_instance_id.as_ref() == Some(unit_instance_id) {
-                    (atk, blk)
-                } else {
-                    (atk + *amount, blk)
-                }
+    crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Unit {
+            owner_id: player_id,
+            unit_index: unit_idx,
+        },
+    )
+    .fold((0i32, 0i32), |(atk, blk), m| match &m.effect {
+        ModifierEffect::UnitCombatBonus {
+            attack_bonus,
+            block_bonus,
+        } => (atk + *attack_bonus, blk + *block_bonus),
+        ModifierEffect::UnitAttackBonus {
+            amount,
+            exclude_unit_instance_id,
+        } => {
+            if exclude_unit_instance_id.as_ref() == Some(unit_instance_id) {
+                (atk, blk)
+            } else {
+                (atk + *amount, blk)
             }
-            ModifierEffect::UnitBlockBonus { amount } => (atk, blk + *amount),
-            _ => (atk, blk),
-        })
+        }
+        ModifierEffect::UnitBlockBonus { amount } => (atk, blk + *amount),
+        _ => (atk, blk),
+    })
 }
 
 /// Apply attack to accumulator, respecting TransformAttacksColdFire and AddSiegeToAttacks modifiers.
@@ -1468,14 +1423,16 @@ pub(crate) fn apply_attack_with_modifiers(
     use mk_types::modifier::ModifierEffect;
     let player_id = &state.players[player_idx].id;
 
-    let has_coldfire_transform = state.active_modifiers.iter().any(|m| {
-        matches!(&m.effect, ModifierEffect::TransformAttacksColdFire)
-            && m.created_by_player_id == *player_id
-    });
-    let has_siege_add = state.active_modifiers.iter().any(|m| {
-        matches!(&m.effect, ModifierEffect::AddSiegeToAttacks)
-            && m.created_by_player_id == *player_id
-    });
+    let has_coldfire_transform = crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Player(player_id),
+    )
+    .any(|m| matches!(&m.effect, ModifierEffect::TransformAttacksColdFire));
+    let has_siege_add = crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Player(player_id),
+    )
+    .any(|m| matches!(&m.effect, ModifierEffect::AddSiegeToAttacks));
 
     let effective_element = if has_coldfire_transform { Element::ColdFire } else { element };
 
@@ -1622,10 +1579,7 @@ fn push_scout_fame_bonus_modifier(
     revealed_enemy_ids: Vec<String>,
     fame_bonus: u32,
 ) {
-    use mk_types::modifier::{
-        ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
-    };
-    use mk_types::ids::ModifierId;
+    use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope, ModifierSource};
 
     let player_id = state.players[player_idx].id.clone();
 
@@ -1634,25 +1588,20 @@ fn push_scout_fame_bonus_modifier(
         .position(|u| u.instance_id == *unit_instance_id)
         .unwrap_or(0);
 
-    let modifier_count = state.active_modifiers.len();
-    let modifier_id = format!(
-        "mod_{}_r{}_t{}",
-        modifier_count, state.round, state.current_player_index
-    );
-    state.active_modifiers.push(ActiveModifier {
-        id: ModifierId::from(modifier_id.as_str()),
-        source: ModifierSource::Unit {
+    crate::modifiers::push_modifier(
+        state,
+        player_idx,
+        "mod",
+        ModifierSource::Unit {
             unit_index: unit_idx as u32,
-            player_id: player_id.clone(),
+            player_id,
         },
-        duration: ModifierDuration::Turn,
-        scope: ModifierScope::SelfScope,
-        effect: ModifierEffect::ScoutFameBonus {
+        ModifierDuration::Turn,
+        ModifierScope::SelfScope,
+        ModifierEffect::ScoutFameBonus {
             revealed_enemy_ids,
             fame: fame_bonus,
         },
-        created_at_round: state.round,
-        created_by_player_id: player_id,
-    });
+    );
 }
 

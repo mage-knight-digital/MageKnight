@@ -533,7 +533,8 @@ impl CombatScore {
         let units_newly_wounded = units_wounded_now as i32 - pre.units_wounded as i32;
 
         let wounds_in_hand = player.hand.iter().filter(|c| c.as_str() == "wound").count() as u32;
-        let knocked_out = wounds_in_hand >= player.hand_limit;
+        let knocked_out = player.flags.contains(mk_types::state::PlayerFlags::KNOCKED_OUT)
+            || crate::combat_resolution::is_knockout_triggered(wounds_in_hand, player.hand_limit);
 
         let total = if knocked_out {
             fame_gained as f64 * w.fame
@@ -1019,7 +1020,7 @@ fn projected_avoided_wounds(state: &GameState) -> f64 {
     let mut best_avoided = 0.0f64;
     for (_, _, attack) in crate::combat_resolution::unassigned_attacks(
         combat,
-        player.id.as_str(),
+        &player.id,
         &state.active_modifiers,
     ) {
         let block = crate::combat_resolution::evaluate_block(
@@ -1044,7 +1045,7 @@ fn projected_incoming_wounds(state: &GameState) -> f64 {
     let player = &state.players[0];
     let incoming = crate::combat_resolution::unassigned_attacks(
         combat,
-        player.id.as_str(),
+        &player.id,
         &state.active_modifiers,
     )
     .map(|(_, _, attack)| {
@@ -2155,6 +2156,7 @@ fn build_combat_transposition_key(
             declared_attack_targets,
             declared_attack_type,
             has_paralyze_damage_to_hero,
+            wounds_to_hand_by_player,
             ranged_siege_defeats,
             city_color,
         } = combat_state.as_ref();
@@ -2246,6 +2248,11 @@ fn build_combat_transposition_key(
             });
         });
         e.write_bool(*has_paralyze_damage_to_hero);
+        e.write_usize(wounds_to_hand_by_player.len());
+        for (player_id, count) in wounds_to_hand_by_player {
+            e.write_str(player_id.as_str());
+            e.write_u32(*count);
+        }
         e.write_u32(*ranged_siege_defeats);
         e.write_option(city_color, |e, c| e.write_basic_mana_color(*c));
     });
@@ -3038,7 +3045,7 @@ fn upper_bound(
                     e,
                     def,
                     &state.active_modifiers,
-                    player.id.as_str(),
+                    &player.id,
                     0,
                 );
                 let min_armor = if combat.phase != CombatPhase::Attack {
@@ -3049,7 +3056,7 @@ fn upper_bound(
                         e,
                         def,
                         &state.active_modifiers,
-                        player.id.as_str(),
+                        &player.id,
                         0,
                         Some((CombatPhase::Attack, attack_blocked)),
                     );
@@ -4582,7 +4589,7 @@ mod tests {
             let enemy = &combat.enemies[0];
             let def = mk_data::enemies::get_enemy(enemy.enemy_id.as_str()).unwrap();
             crate::combat_resolution::effective_enemy_attack(
-                combat, enemy, def, 0, &s.active_modifiers, player_id.as_str(),
+                combat, enemy, def, 0, &s.active_modifiers, &player_id,
             ).element
         };
         assert_eq!(element(&state), Element::Ice);

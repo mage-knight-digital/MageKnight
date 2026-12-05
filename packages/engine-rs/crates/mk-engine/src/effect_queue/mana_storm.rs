@@ -5,9 +5,9 @@ use super::utils::{available_basic_source_dice, gain_crystal_color, resolve_elig
 use super::ResolveResult;
 use crate::undo::UndoStack;
 use mk_types::enums::{BasicManaColor, ManaColor};
-use mk_types::ids::{CardId, ModifierId, SourceDieId};
+use mk_types::ids::{CardId, SourceDieId};
 use mk_types::modifier::{
-    ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, RuleOverride,
+    ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, RuleOverride,
 };
 use mk_types::pending::ChoiceResolution;
 use mk_types::state::GameState;
@@ -74,20 +74,19 @@ pub(super) fn apply_mana_storm_powered(
         },
     ];
     let player_id = state.players[player_idx].id.clone();
-    for (i, mod_effect) in modifiers.into_iter().enumerate() {
-        let mod_id = ModifierId::from(format!("{}_{i}", MANA_STORM_CARD_ID).as_str());
-        state.active_modifiers.push(ActiveModifier {
-            id: mod_id,
-            effect: mod_effect,
-            duration: ModifierDuration::Turn,
-            scope: ModifierScope::SelfScope,
-            source: ModifierSource::Card {
+    for mod_effect in modifiers {
+        crate::modifiers::push_modifier(
+            state,
+            player_idx,
+            MANA_STORM_CARD_ID,
+            ModifierSource::Card {
                 card_id: CardId::from(MANA_STORM_CARD_ID),
                 player_id: player_id.clone(),
             },
-            created_at_round: state.round,
-            created_by_player_id: player_id.clone(),
-        });
+            ModifierDuration::Turn,
+            ModifierScope::SelfScope,
+            mod_effect,
+        );
     }
     ResolveResult::Applied
 }

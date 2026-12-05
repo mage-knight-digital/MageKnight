@@ -5707,7 +5707,7 @@ fn issue_1262_thugs_payment_edge_cases_rejected() {
         };
         let options = crate::combat::EnterCombatOptions {
             units_allowed: case != "units_disallowed",
-            night_mana_rules: false,
+            ..Default::default()
         };
         crate::combat::execute_enter_combat(
             &mut state,

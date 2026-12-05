@@ -2,7 +2,7 @@
 
 use mk_types::effect::*;
 use mk_types::enums::*;
-use mk_types::ids::{CardId, ModifierId};
+use mk_types::ids::CardId;
 use mk_types::modifier::*;
 use mk_types::pending::{
     ActivePending, ChoiceResolution, EffectMode, PendingChoice,
@@ -404,24 +404,21 @@ pub(super) fn execute_mana_claim_mode(
         }
         1 => {
             // Sustained: add modifier that grants 1 token per turn
-            let modifier = ActiveModifier {
-                id: ModifierId::from(
-                    format!("mana_claim_sustained_{}", die_id.as_str()).as_str(),
-                ),
-                effect: ModifierEffect::ManaClaimSustained {
+            crate::modifiers::push_modifier(
+                state,
+                player_idx,
+                "mana_claim_sustained",
+                ModifierSource::Card {
+                    card_id: CardId::from("mana_claim"),
+                    player_id,
+                },
+                ModifierDuration::Round,
+                ModifierScope::SelfScope,
+                ModifierEffect::ManaClaimSustained {
                     color,
                     claimed_die_id: die_id.clone(),
                 },
-                source: ModifierSource::Card {
-                    card_id: CardId::from("mana_claim"),
-                    player_id: player_id.clone(),
-                },
-                duration: ModifierDuration::Round,
-                scope: ModifierScope::SelfScope,
-                created_at_round: state.round,
-                created_by_player_id: player_id.clone(),
-            };
-            state.active_modifiers.push(modifier);
+            );
 
             // Also grant 1 immediate token (sustained starts producing this turn)
             let mana_color = ManaColor::from(color);
@@ -485,10 +482,9 @@ pub(super) fn resolve_cure(
 /// Disease: for each fully-blocked enemy, set armor to 1 for rest of combat.
 pub(super) fn resolve_disease(state: &mut GameState, player_idx: usize) -> ResolveResult {
     use mk_types::modifier::{
-        ActiveModifier, EnemyStat as ModEnemyStat, ModifierDuration, ModifierEffect,
+        EnemyStat as ModEnemyStat, ModifierDuration, ModifierEffect,
         ModifierScope, ModifierSource,
     };
-    use mk_types::ids::ModifierId;
 
     let combat = match state.combat.as_ref() {
         Some(c) => c,
@@ -513,22 +509,19 @@ pub(super) fn resolve_disease(state: &mut GameState, player_idx: usize) -> Resol
     // large negative change (effectively reducing to 1).
     // We model this as EnemyStat Armor with a very large negative amount and minimum 1.
     for enemy_id in &blocked_enemy_ids {
-        let modifier_count = state.active_modifiers.len();
-        let modifier_id = format!(
-            "mod_{}_r{}_t{}",
-            modifier_count, state.round, state.current_player_index
-        );
-        state.active_modifiers.push(ActiveModifier {
-            id: ModifierId::from(modifier_id.as_str()),
-            source: ModifierSource::Card {
+        crate::modifiers::push_modifier(
+            state,
+            player_idx,
+            "disease_armor",
+            ModifierSource::Card {
                 card_id: CardId::from("cure"),
                 player_id: player_id.clone(),
             },
-            duration: ModifierDuration::Combat,
-            scope: ModifierScope::OneEnemy {
+            ModifierDuration::Combat,
+            ModifierScope::OneEnemy {
                 enemy_id: enemy_id.clone(),
             },
-            effect: ModifierEffect::EnemyStat {
+            ModifierEffect::EnemyStat {
                 stat: ModEnemyStat::Armor,
                 amount: -100, // large enough to reduce any armor to minimum
                 minimum: 1,
@@ -537,9 +530,7 @@ pub(super) fn resolve_disease(state: &mut GameState, player_idx: usize) -> Resol
                 fortified_amount: None,
                 exclude_resistance: None,
             },
-            created_at_round: state.round,
-            created_by_player_id: player_id.clone(),
-        });
+        );
     }
 
     ResolveResult::Applied
@@ -580,7 +571,7 @@ pub(super) fn resolve_select_combat_enemy(
                 enemy,
                 def,
                 &state.active_modifiers,
-                Some(state.players[player_idx].id.as_str()),
+                Some(&state.players[player_idx].id),
             )
             .allows(CombatType::Ranged)
         {
@@ -921,43 +912,37 @@ pub(super) fn execute_possess_enemy(state: &mut GameState, player_idx: usize, en
     };
 
     // Apply skip attack modifier
-    let mod_id = mk_types::ids::ModifierId::from(
-        format!("possess_skip_{}", enemy_id).as_str(),
-    );
-    state.active_modifiers.push(ActiveModifier {
-        id: mod_id,
-        source: ModifierSource::Card {
+    crate::modifiers::push_modifier(
+        state,
+        player_idx,
+        "possess_skip",
+        ModifierSource::Card {
             card_id: CardId::from("charm"),
             player_id: player_id.clone(),
         },
-        duration: ModifierDuration::Combat,
-        scope: ModifierScope::OneEnemy {
+        ModifierDuration::Combat,
+        ModifierScope::OneEnemy {
             enemy_id: enemy_id.to_string(),
         },
-        effect: ModifierEffect::EnemySkipAttack,
-        created_at_round: state.round,
-        created_by_player_id: player_id.clone(),
-    });
+        ModifierEffect::EnemySkipAttack,
+    );
 
     // Grant melee attack + restrict attack on possessed enemy
-    let mod_id2 = mk_types::ids::ModifierId::from(
-        format!("possess_attack_{}", enemy_id).as_str(),
-    );
-    state.active_modifiers.push(ActiveModifier {
-        id: mod_id2,
-        source: ModifierSource::Card {
+    crate::modifiers::push_modifier(
+        state,
+        player_idx,
+        "possess_attack",
+        ModifierSource::Card {
             card_id: CardId::from("charm"),
-            player_id: player_id.clone(),
+            player_id,
         },
-        duration: ModifierDuration::Combat,
-        scope: ModifierScope::SelfScope,
-        effect: ModifierEffect::PossessAttackRestriction {
+        ModifierDuration::Combat,
+        ModifierScope::SelfScope,
+        ModifierEffect::PossessAttackRestriction {
             possessed_enemy_id: enemy_id.to_string(),
             attack_amount,
         },
-        created_at_round: state.round,
-        created_by_player_id: player_id.clone(),
-    });
+    );
 
     // Add the actual melee attack to player's combat accumulator
     let acc = &mut state.players[player_idx].combat_accumulator.attack;

@@ -16,6 +16,7 @@ pub mod effect_queue;
 pub mod end_turn;
 pub mod legal_actions;
 pub mod mana;
+pub mod modifiers;
 pub mod movement;
 pub mod scoring;
 pub mod setup;

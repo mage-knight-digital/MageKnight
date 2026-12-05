@@ -186,27 +186,19 @@ pub(crate) fn push_skill_modifier(
     scope: mk_types::modifier::ModifierScope,
     effect: mk_types::modifier::ModifierEffect,
 ) {
-    use mk_types::ids::ModifierId;
-    use mk_types::modifier::{ActiveModifier, ModifierSource};
-
     let player_id = state.players[player_idx].id.clone();
-    let modifier_count = state.active_modifiers.len();
-    let modifier_id = format!(
-        "mod_{}_r{}_t{}",
-        modifier_count, state.round, state.current_player_index
-    );
-    state.active_modifiers.push(ActiveModifier {
-        id: ModifierId::from(modifier_id.as_str()),
-        source: ModifierSource::Skill {
+    crate::modifiers::push_modifier(
+        state,
+        player_idx,
+        "mod",
+        mk_types::modifier::ModifierSource::Skill {
             skill_id: skill_id.clone(),
-            player_id: player_id.clone(),
+            player_id,
         },
         duration,
         scope,
         effect,
-        created_at_round: state.round,
-        created_by_player_id: player_id,
-    });
+    );
 }
 
 
