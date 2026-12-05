@@ -580,6 +580,7 @@ pub(super) fn resolve_select_combat_enemy(
                 enemy.instance_id.as_str(),
                 combat.is_at_fortified_site,
                 &state.active_modifiers,
+                Some(state.players[player_idx].id.as_str()),
             )
         {
             continue;

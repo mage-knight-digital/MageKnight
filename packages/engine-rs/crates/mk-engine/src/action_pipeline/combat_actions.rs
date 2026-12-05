@@ -57,6 +57,7 @@ pub(super) fn apply_declare_block(
         def,
         attack_index,
         &state.active_modifiers,
+        player_id.as_str(),
     );
     let block_result = combat_resolution::evaluate_block(
         &state.players[player_idx].combat_accumulator.block_elements,
@@ -474,7 +475,12 @@ pub(super) fn apply_spend_move_on_cumbersome(
                 )
         })
         .and_then(|enemy| {
-            combat_resolution::next_cumbersome_attack(combat, enemy, &state.active_modifiers)
+            combat_resolution::next_cumbersome_attack(
+                combat,
+                enemy,
+                &state.active_modifiers,
+                player.id.as_str(),
+            )
         })
         .ok_or_else(|| {
             ApplyError::InternalError("SpendMoveOnCumbersome: no reducible attack".into())
@@ -793,7 +799,7 @@ pub(super) fn apply_end_combat_phase(
                             blocked = true;
                         } else if def.is_none_or(|def| {
                             combat_resolution::effective_enemy_attack(
-                                c, enemy, def, i, &state.active_modifiers,
+                                c, enemy, def, i, &state.active_modifiers, player_id.as_str(),
                             ).damage > 0
                         }) {
                             unblocked = true;
@@ -992,6 +998,7 @@ fn record_zeroed_attacks_as_blocked(state: &mut GameState, player_id: &PlayerId)
                     def,
                     attack_index,
                     &state.active_modifiers,
+                    player_id.as_str(),
                 )
                 .reduced_to_zero
             {
@@ -1061,33 +1068,14 @@ pub(super) fn apply_auto_damage(
         state.players[player_idx].id.as_str(),
         &state.active_modifiers,
     )
-    .map(|(enemy_idx, attack_index, def, attack)| {
-        let (wounds, is_poison) = combat_resolution::calculate_hero_wounds_with_damage_and_city(
-            def,
-            attack_index,
-            hero_armor,
-            attack.damage,
-            attack.city_color,
-        );
-        let is_brutal = combat_resolution::has_ability_with_city(
-            def,
-            EnemyAbilityType::Brutal,
-            attack.city_color,
-        );
-        let effective_damage = if is_brutal {
-            attack.damage * 2
-        } else {
-            attack.damage
-        };
-        DamageInfo {
-            enemy_idx,
-            enemy_id: combat.enemies[enemy_idx].enemy_id.clone(),
-            attack_index,
-            effective_damage,
-            wounds,
-            is_poison,
-            is_paralyze: combat_resolution::has_ability(def, EnemyAbilityType::Paralyze),
-        }
+    .map(|(enemy_idx, attack_index, attack)| DamageInfo {
+        enemy_idx,
+        enemy_id: combat.enemies[enemy_idx].enemy_id.clone(),
+        attack_index,
+        effective_damage: attack.damage_to_target(),
+        wounds: attack.hero_wounds(hero_armor),
+        is_poison: attack.is_poison,
+        is_paralyze: attack.is_paralyze,
     })
     .collect();
 
@@ -1124,25 +1112,12 @@ pub(super) fn apply_auto_damage(
         combat.wounds_added_to_hand_this_combat = true;
     }
 
-    // Update vampiric armor bonus: each Vampiric enemy gains +1 armor per wound to hand
-    if total_wounds_to_hand > 0 {
-        for enemy in &combat.enemies {
-            if enemy.is_defeated || !combat_resolution::player_faces_enemy(
-                combat, state.players[player_idx].id.as_str(), enemy,
-            ) {
-                continue;
-            }
-            let def = match get_enemy(enemy.enemy_id.as_str()) {
-                Some(d) => d,
-                None => continue,
-            };
-            if combat_resolution::has_ability(def, EnemyAbilityType::Vampiric) {
-                let instance_id = enemy.instance_id.as_str().to_string();
-                *combat.vampiric_armor_bonus.entry(instance_id).or_insert(0) +=
-                    total_wounds_to_hand;
-            }
-        }
-    }
+    apply_vampiric_growth(
+        combat,
+        &state.active_modifiers,
+        &state.players[player_idx].id,
+        total_wounds_to_hand,
+    );
 
     // Mark attacks as damage assigned
     for entry in &damage_entries {
@@ -1235,26 +1210,12 @@ pub(super) fn apply_assign_damage_to_hero(
         def,
         attack_index,
         &state.active_modifiers,
+        state.players[player_idx].id.as_str(),
     );
-    let city_color = attack.city_color;
-    let reduced_damage = attack.damage;
-
-    let (wounds, is_poison) = combat_resolution::calculate_hero_wounds_with_damage_and_city(
-        def,
-        attack_index,
-        hero_armor,
-        reduced_damage,
-        city_color,
-    );
-
-    let is_brutal =
-        combat_resolution::has_ability_with_city(def, EnemyAbilityType::Brutal, city_color);
-    let effective_damage = if is_brutal {
-        reduced_damage * 2
-    } else {
-        reduced_damage
-    };
-    let is_paralyze = combat_resolution::has_ability(def, EnemyAbilityType::Paralyze);
+    let wounds = attack.hero_wounds(hero_armor);
+    let is_poison = attack.is_poison;
+    let is_paralyze = attack.is_paralyze;
+    let effective_damage = attack.damage_to_target();
 
     // Apply wounds to hero
     let player = &mut state.players[player_idx];
@@ -1280,24 +1241,12 @@ pub(super) fn apply_assign_damage_to_hero(
         combat.wounds_added_to_hand_this_combat = true;
     }
 
-    // Update vampiric armor bonus
-    if wounds > 0 {
-        for enemy in &combat.enemies {
-            if enemy.is_defeated || !combat_resolution::player_faces_enemy(
-                combat, state.players[player_idx].id.as_str(), enemy,
-            ) {
-                continue;
-            }
-            let edef = match get_enemy(enemy.enemy_id.as_str()) {
-                Some(d) => d,
-                None => continue,
-            };
-            if combat_resolution::has_ability(edef, EnemyAbilityType::Vampiric) {
-                let instance_id = enemy.instance_id.as_str().to_string();
-                *combat.vampiric_armor_bonus.entry(instance_id).or_insert(0) += wounds;
-            }
-        }
-    }
+    apply_vampiric_growth(
+        combat,
+        &state.active_modifiers,
+        &state.players[player_idx].id,
+        wounds,
+    );
 
     // Mark attack as assigned
     combat.enemies[enemy_index].attacks_damage_assigned[attack_index] = true;
@@ -1331,6 +1280,37 @@ pub(super) fn apply_assign_damage_to_hero(
     })
 }
 
+fn apply_vampiric_growth(
+    combat: &mut CombatState,
+    modifiers: &[mk_types::modifier::ActiveModifier],
+    player_id: &PlayerId,
+    wounds: u32,
+) {
+    if wounds == 0 {
+        return;
+    }
+    for enemy in &combat.enemies {
+        if enemy.is_defeated
+            || !combat_resolution::player_faces_enemy(combat, player_id.as_str(), enemy)
+        {
+            continue;
+        }
+        if get_enemy(enemy.enemy_id.as_str()).is_some_and(|def| {
+            combat_resolution::effective_enemy_has_ability(
+                def,
+                enemy.instance_id.as_str(),
+                Some(player_id.as_str()),
+                EnemyAbilityType::Vampiric,
+                modifiers,
+            )
+        }) {
+            *combat
+                .vampiric_armor_bonus
+                .entry(enemy.instance_id.to_string())
+                .or_default() += wounds;
+        }
+    }
+}
 
 /// Assign a specific enemy attack's damage to a unit.
 pub(super) fn apply_assign_damage_to_unit(
@@ -1372,21 +1352,17 @@ pub(super) fn apply_assign_damage_to_unit(
         def,
         attack_index,
         &state.active_modifiers,
+        state.players[player_idx].id.as_str(),
     );
-    let city_color = attack.city_color;
-    let reduced_damage = attack.damage;
+    if !attack.allows_unit_assignment(combat, &enemy.instance_id, unit_instance_id) {
+        return Err(ApplyError::InternalError(
+            "AssignDamageToUnit: Assassination requires hero assignment".into(),
+        ));
+    }
     let attack_element = attack.element;
-
-    let is_poison =
-        combat_resolution::has_ability_with_city(def, EnemyAbilityType::Poison, city_color);
-    let is_paralyze = combat_resolution::has_ability(def, EnemyAbilityType::Paralyze);
-    let is_brutal =
-        combat_resolution::has_ability_with_city(def, EnemyAbilityType::Brutal, city_color);
-    let effective_damage = if is_brutal {
-        reduced_damage * 2
-    } else {
-        reduced_damage
-    };
+    let is_poison = attack.is_poison;
+    let is_paralyze = attack.is_paralyze;
+    let effective_damage = attack.damage_to_target();
 
     // Find the unit
     let unit_idx = state.players[player_idx]

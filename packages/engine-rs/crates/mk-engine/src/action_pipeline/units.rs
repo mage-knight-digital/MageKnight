@@ -883,6 +883,7 @@ pub(super) fn apply_select_combat_enemy_activation(
                 enemy.instance_id.as_str(),
                 combat.is_at_fortified_site,
                 &state.active_modifiers,
+                Some(state.players[player_idx].id.as_str()),
             )
         {
             continue;
@@ -1099,6 +1100,7 @@ pub(super) fn apply_select_enemy_effects(
                     enemy_instance_id,
                     combat.is_at_fortified_site,
                     &state.active_modifiers,
+                    Some(state.players[player_idx].id.as_str()),
                 )
             })
     };

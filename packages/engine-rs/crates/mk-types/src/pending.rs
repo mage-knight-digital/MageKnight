@@ -197,7 +197,32 @@ pub struct PolarizationOption {
 pub enum KnowYourPreyApplyOption {
     NullifyAbility { ability: EnemyAbilityType },
     RemoveResistance { element: ResistanceElement },
-    ConvertElement { from: Element, to: Element },
+    ConvertElement {
+        from: Element,
+        to: Element,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attack_index: Option<usize>,
+    },
+}
+
+impl std::fmt::Display for KnowYourPreyApplyOption {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NullifyAbility { ability } => write!(f, "Nullify {ability:?}"),
+            Self::RemoveResistance { element } => write!(f, "Remove {element:?} resistance"),
+            Self::ConvertElement {
+                from,
+                to,
+                attack_index,
+            } => {
+                write!(f, "Convert {from:?} → {to:?}")?;
+                if let Some(index) = attack_index {
+                    write!(f, " (attack {})", index + 1)?;
+                }
+                Ok(())
+            }
+        }
+    }
 }
 
 /// Option for Shapeshift skill: a basic action card eligible for type conversion.

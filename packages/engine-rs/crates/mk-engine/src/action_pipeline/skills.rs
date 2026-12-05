@@ -93,7 +93,7 @@ pub(super) fn apply_use_skill(
         "arythea_polarization" => return skills_complex::apply_polarization(state, player_idx, skill_id),
         "krang_curse" => return skills_complex::apply_curse(state, player_idx, skill_id),
         "braevalar_forked_lightning" => return skills_complex::apply_forked_lightning(state, player_idx, skill_id),
-        "wolfhawk_know_your_prey" => return skills_complex::apply_know_your_prey(state, player_idx, skill_id),
+        mk_data::skills::WOLFHAWK_KNOW_YOUR_PREY => return skills_complex::apply_know_your_prey(state, player_idx, skill_id),
         "wolfhawk_wolfs_howl" => return apply_wolfs_howl(state, player_idx, skill_id),
         "krang_puppet_master" => return skills_complex::apply_puppet_master(state, player_idx, skill_id),
         "braevalar_shapeshift" => return skills_complex::apply_shapeshift(state, player_idx, skill_id),

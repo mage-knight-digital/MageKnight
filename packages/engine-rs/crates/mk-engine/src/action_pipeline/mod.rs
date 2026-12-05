@@ -39,7 +39,7 @@ pub use skills_interactive::place_skill_in_center_pub;
 // Crate-internal re-exports (used by other modules within this crate)
 pub(crate) use skills::push_universal_power_modifiers;
 pub(crate) use skills_complex::{
-    has_shapeshift_eligible_cards, has_strippable_attributes_pub,
+    has_shapeshift_eligible_cards, know_your_prey_targets,
     has_polarization_options,
     apply_dueling_target_pub,
     execute_invocation, execute_polarization,
@@ -1647,11 +1647,7 @@ fn describe_choice_resolution(
             available.get(choice_index).map(|t| format!("{} {:?}", amount, t))
         }
         ChoiceResolution::KnowYourPreyOption { options, .. } => {
-            options.get(choice_index).map(|opt| match opt {
-                mk_types::pending::KnowYourPreyApplyOption::NullifyAbility { ability } => format!("Nullify {:?}", ability),
-                mk_types::pending::KnowYourPreyApplyOption::RemoveResistance { element } => format!("Remove {:?} resistance", element),
-                mk_types::pending::KnowYourPreyApplyOption::ConvertElement { from, to } => format!("Convert {:?} → {:?}", from, to),
-            })
+            options.get(choice_index).map(ToString::to_string)
         }
         ChoiceResolution::SourceOpeningDieSelect { die_ids } => {
             if choice_index == 0 {
