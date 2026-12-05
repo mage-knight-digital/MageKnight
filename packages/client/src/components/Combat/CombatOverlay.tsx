@@ -31,15 +31,11 @@ import { DamageAssignmentPanel } from "./DamageAssignmentPanel";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useCombatActions } from "../../hooks/useCombatActions";
-import type { LegalAction } from "../../rust/types";
+import {
+  getEnemyDamageAssignment,
+  type EnemyDamageAssignment,
+} from "../../rust/legalActionUtils";
 import "./CombatOverlay.css";
-
-type DamageAssignment = {
-  enemyIndex: number;
-  attackIndex: number;
-  heroAction: LegalAction;
-  unitActions: { unitInstanceId: string; action: LegalAction }[];
-};
 
 type EffectType = "damage" | "block" | "attack" | null;
 
@@ -357,7 +353,7 @@ function CombatOverlayInner({ combat }: CombatOverlayProps) {
   // When set, shows the DamageAssignmentPanel with available unit options
   const [damageAssignmentSelection, setDamageAssignmentSelection] = useState<{
     phase: typeof phase;
-    enemy: DamageAssignment;
+    enemy: EnemyDamageAssignment;
   } | null>(null);
   const [damageAssignmentPhase, setDamageAssignmentPhase] = useState(phase);
   if (damageAssignmentPhase !== phase) {
@@ -369,7 +365,7 @@ function CombatOverlayInner({ combat }: CombatOverlayProps) {
       ? damageAssignmentSelection.enemy
       : null;
   const setDamageAssignmentEnemy = useCallback(
-    (enemy: DamageAssignment | null) => {
+    (enemy: EnemyDamageAssignment | null) => {
       setDamageAssignmentSelection(enemy ? { phase, enemy } : null);
     },
     [phase]
@@ -512,24 +508,21 @@ function CombatOverlayInner({ combat }: CombatOverlayProps) {
   ]);
 
   // Handle "Take Damage" button on enemy card
-  // If units are available, show the DamageAssignmentPanel. Otherwise, send hero damage directly.
+  // If units are available (or forced by Taunt), show the DamageAssignmentPanel. Otherwise, send hero damage directly.
   const handleAssignDamage = useCallback((enemyIndex: number) => {
-    const heroOpt = combatActions.damageToHeroOptions.find(d => d.enemyIndex === enemyIndex);
-    const unitOpts = combatActions.damageToUnitOptions.filter(d => d.enemyIndex === enemyIndex);
+    const assignment = getEnemyDamageAssignment(
+      enemyIndex,
+      combatActions.damageToHeroOptions,
+      combatActions.damageToUnitOptions,
+    );
+    if (!assignment) return;
 
-    if (!heroOpt) return;
-
-    if (unitOpts.length > 0) {
+    if (assignment.unitActions.length > 0) {
       // Show DamageAssignmentPanel for unit selection
-      setDamageAssignmentEnemy({
-        enemyIndex,
-        attackIndex: heroOpt.attackIndex,
-        heroAction: heroOpt.action,
-        unitActions: unitOpts.map(u => ({ unitInstanceId: u.unitInstanceId, action: u.action })),
-      });
-    } else {
+      setDamageAssignmentEnemy(assignment);
+    } else if (assignment.heroAction) {
       // No units — send damage directly to hero
-      sendAction(heroOpt.action);
+      sendAction(assignment.heroAction);
     }
   }, [combatActions.damageToHeroOptions, combatActions.damageToUnitOptions, sendAction, setDamageAssignmentEnemy]);
 

@@ -1029,10 +1029,9 @@ fn fortitude_prevents_wound_only_once_per_round() {
 
 #[test]
 fn fortitude_does_not_prevent_unit_destruction() {
-    // When a wounded unit takes another wound, it's destroyed.
-    // Fortitude only prevents wound (not destruction from double-wound).
+    // When fortitude is already used this round, Paralyze destroys the unit.
     let unit_iid = mk_types::ids::UnitInstanceId::from("unit_0");
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&["medusa"]);
     let mut undo = UndoStack::new();
 
     state.players[0].units.push(PlayerUnit {
@@ -1040,7 +1039,7 @@ fn fortitude_does_not_prevent_unit_destruction() {
         unit_id: mk_types::ids::UnitId::from("peasants"),
         level: 1,
         state: UnitState::Ready,
-        wounded: true, // Already wounded!
+        wounded: false,
         poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: vec![],
@@ -1049,7 +1048,7 @@ fn fortitude_does_not_prevent_unit_destruction() {
     state.players[0].attached_banners.push(BannerAttachment {
         banner_id: CardId::from("banner_of_fortitude"),
         unit_instance_id: unit_iid.clone(),
-        is_used_this_round: false,
+        is_used_this_round: true,
     });
 
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
@@ -1065,7 +1064,7 @@ fn fortitude_does_not_prevent_unit_destruction() {
         epoch,
     );
 
-    // Unit is destroyed (removed) — fortitude doesn't prevent destruction
+    // Unit is destroyed (removed) — spent fortitude cannot prevent destruction
     assert!(state.players[0].units.is_empty());
 }
 
@@ -1210,17 +1209,17 @@ fn unit_destroyed_in_combat_orphans_banner_attachment() {
     use mk_types::ids::UnitInstanceId;
 
     let unit_iid = UnitInstanceId::from("unit_0");
-    // Use prowlers: attack 4 Melee Physical (> Peasants armor 3)
-    let mut state = setup_combat_game(&["prowlers"]);
+    // Use medusa: attack 6 Melee Physical, Paralyze (> Peasants armor 3)
+    let mut state = setup_combat_game(&["medusa"]);
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
 
-    // Add a level-1 already-wounded unit (next wound = destruction)
+    // Add an unwounded level-1 unit (Paralyze destroys it immediately)
     state.players[0].units.push(PlayerUnit {
         instance_id: unit_iid.clone(),
         unit_id: mk_types::ids::UnitId::from("peasants"),
         level: 1,
         state: UnitState::Ready,
-        wounded: true, // already wounded
+        wounded: false,
         poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: vec![],
@@ -1234,7 +1233,7 @@ fn unit_destroyed_in_combat_orphans_banner_attachment() {
         is_used_this_round: false,
     });
 
-    // Assign lethal damage to the unit (prowlers attack 4 vs Peasants armor 3 wounded → destroyed)
+    // Assign Paralyze damage to the unit (medusa attack 6 Physical Paralyze vs Peasants armor 3 → destroyed)
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -1319,8 +1318,7 @@ fn unit_disbanded_cleans_up_banner_attachment() {
     );
 }
 
-/// Fortitude cannot prevent destruction of already-wounded unit.
-/// Double-wound = destruction; fortitude only fires on wound, not destroy.
+/// Wounded units cannot be assigned damage in combat (enforced before banner intercept).
 #[test]
 fn fortitude_cannot_prevent_destruction_of_already_wounded_unit() {
     use mk_types::ids::UnitInstanceId;
@@ -1335,7 +1333,7 @@ fn fortitude_cannot_prevent_destruction_of_already_wounded_unit() {
         unit_id: mk_types::ids::UnitId::from("peasants"),
         level: 1,
         state: UnitState::Ready,
-        wounded: true, // already wounded → next wound = destruction
+        wounded: true, // already wounded → ineligible for damage assignment
         poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: vec![],
@@ -1348,10 +1346,10 @@ fn fortitude_cannot_prevent_destruction_of_already_wounded_unit() {
         is_used_this_round: false, // unused, available
     });
 
-    // Assign damage → unit destroyed (not just wounded)
+    // Manual damage assignment to an already-wounded unit is rejected
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
-    apply_legal_action(
+    let res = apply_legal_action(
         &mut state, &mut undo, 0,
         &LegalAction::AssignDamageToUnit {
             enemy_index: 0,
@@ -1359,18 +1357,21 @@ fn fortitude_cannot_prevent_destruction_of_already_wounded_unit() {
             unit_instance_id: unit_iid.clone(),
         },
         epoch,
-    ).unwrap();
-
-    // Unit should be destroyed — fortitude does NOT prevent destruction
-    assert!(
-        state.players[0].units.iter().all(|u| u.instance_id != unit_iid),
-        "Already-wounded unit should be destroyed, fortitude can't prevent it"
     );
-    // Fortitude should NOT be consumed (destruction bypasses the wound intercept path)
+    assert!(res.is_err(), "Already-wounded unit must not accept damage assignment");
+
+    // Unit stays intact and fortitude attachment remains intact and unused
     assert!(
-        !state.players[0].attached_banners.iter()
-            .any(|b| b.banner_id.as_str() == "banner_of_fortitude" && b.is_used_this_round),
-        "Fortitude should not be consumed on destruction"
+        state.players[0].units.iter().any(|u| u.instance_id == unit_iid),
+        "Rejected assignment should leave unit intact"
+    );
+    assert!(
+        state.players[0].attached_banners.iter().any(|b| {
+            b.unit_instance_id == unit_iid
+                && b.banner_id.as_str() == "banner_of_fortitude"
+                && !b.is_used_this_round
+        }),
+        "Fortitude attachment should remain intact and unused when assignment is rejected"
     );
 }
 

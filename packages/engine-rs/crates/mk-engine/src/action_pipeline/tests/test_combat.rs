@@ -3163,15 +3163,15 @@ fn assign_damage_to_hero_unit_and_auto_damage_emit_damage_assigned() {
         } if uid.as_str() == "peasants"
     )));
 
-    // Already-wounded unit gets destroyed by damage
-    let mut state4 = setup_combat_game(&["prowlers"]);
+    // Unwounded unit gets destroyed by Paralyze damage
+    let mut state4 = setup_combat_game(&["medusa"]);
     state4.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
     state4.players[0].units.push(PlayerUnit {
         unit_id: UnitId::from("peasants"),
         instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
         level: 1,
         state: UnitState::Ready,
-        wounded: true,
+        wounded: false,
         poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: vec![],
@@ -3194,9 +3194,10 @@ fn assign_damage_to_hero_unit_and_auto_damage_emit_damage_assigned() {
         e,
         GameEvent::DamageAssigned {
             target_unit_id: Some(uid),
-            damage: 4,
+            damage: 6,
             wounds: 1,
             unit_destroyed: true,
+            paralyze: true,
             ..
         } if uid.as_str() == "peasants"
     )));
@@ -3907,15 +3908,14 @@ fn issue_1209_early_return_unit_abilities_mark_dueling_involvement() {
 fn issue_1209_one_unit_resistance_scoped_and_survives_earlier_unit_destruction() {
     // Two units: unit_0 (Herbalist, armor 2, no resistance) and unit_1 (Peasants, armor 3,
     // OneUnit Physical resistance).
-    // 1) First Prowlers (4 Physical) hits unit_0: if OneUnit { unit_index: 1 } leaked to unit_0,
-    //    ceil(4/2) = 2 <= 2 would absorb; instead 4 > 2 wounds unit_0 without using resistance.
-    // 2) Second Prowlers (4 Physical) hits wounded unit_0 -> destroys unit_0, shifting unit_1 to index 0.
-    // 3) Third Prowlers (4 Physical) hits unit_1 -> still has OneUnit Physical resistance:
+    // 1) Medusa (6 Physical, Paralyze) hits unit_0 (peasants, armor 3): if OneUnit { unit_index: 1 } leaked to unit_0,
+    //    ceil(6/2) = 3 <= 3 would absorb; instead 6 > 3 + Paralyze destroys unit_0, shifting unit_1 to index 0.
+    // 2) Prowlers (4 Physical) hits unit_1 -> still has OneUnit Physical resistance:
     //    ceil(4/2) = 2 <= armor 3 -> unwounded and resistance marked used.
-    let mut state = setup_combat_game(&["prowlers", "prowlers", "prowlers"]);
+    let mut state = setup_combat_game(&["medusa", "prowlers"]);
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
     state.players[0].units.push(PlayerUnit {
-        unit_id: UnitId::from("herbalist"),
+        unit_id: UnitId::from("peasants"),
         instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
         level: 1,
         state: UnitState::Ready,
@@ -3952,7 +3952,7 @@ fn issue_1209_one_unit_resistance_scoped_and_survives_earlier_unit_destruction()
     });
 
     let mut undo = UndoStack::new();
-    // 1) Verify no leakage onto unit_0
+    // 1) Verify no leakage onto unit_0 and destroy unit_0 via Medusa Paralyze
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state,
@@ -3966,13 +3966,10 @@ fn issue_1209_one_unit_resistance_scoped_and_survives_earlier_unit_destruction()
         epoch,
     )
     .unwrap();
-    assert!(
-        state.players[0].units[0].wounded,
-        "unit_0 must NOT receive unit_1's OneUnit Physical resistance (4 > armor 2 -> wounded)"
-    );
-    assert!(!state.players[0].units[0].used_resistance_this_combat);
+    assert_eq!(state.players[0].units.len(), 1, "unit_0 should be destroyed by Paralyze without unit_1's resistance");
+    assert_eq!(state.players[0].units[0].instance_id.as_str(), "unit_1");
 
-    // 2) Second attack destroys already-wounded unit_0
+    // 2) Shifted unit_1 retains its OneUnit Physical resistance
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state,
@@ -3980,23 +3977,6 @@ fn issue_1209_one_unit_resistance_scoped_and_survives_earlier_unit_destruction()
         0,
         &LegalAction::AssignDamageToUnit {
             enemy_index: 1,
-            attack_index: 0,
-            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
-        },
-        epoch,
-    )
-    .unwrap();
-    assert_eq!(state.players[0].units.len(), 1, "unit_0 should be destroyed on second wound");
-    assert_eq!(state.players[0].units[0].instance_id.as_str(), "unit_1");
-
-    // 3) Shifted unit_1 retains its OneUnit Physical resistance
-    let epoch = state.action_epoch;
-    apply_legal_action(
-        &mut state,
-        &mut undo,
-        0,
-        &LegalAction::AssignDamageToUnit {
-            enemy_index: 2,
             attack_index: 0,
             unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_1"),
         },
@@ -5530,6 +5510,107 @@ fn undo_restores_provoked_encounter_and_in_combat_origin() {
         "diggers_1"
     );
     assert!(state.map.hexes.get(&hex_b.key()).unwrap().enemies.is_empty());
+}
+
+#[test]
+fn auto_damage_honors_taunt_redirect_and_multi_attack_fallback() {
+    const UNIT_SHOCKTROOPS: &str = "shocktroops";
+    const INST_SHOCKTROOPS: &str = "unit_st";
+    const ENEMY_HEROES: &str = "heroes";
+    const ENEMY_INST: &str = "enemy_0";
+    const CARD_MARCH: &str = "march";
+    const MOD_BOOST: &str = "mod_boost";
+    const MOD_TAUNT: &str = "mod_taunt";
+
+    let mut state = setup_combat_game(&[ENEMY_HEROES]);
+    state.players[0].units.push(PlayerUnit {
+        instance_id: mk_types::ids::UnitInstanceId::from(INST_SHOCKTROOPS),
+        unit_id: UnitId::from(UNIT_SHOCKTROOPS),
+        level: 2,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    let pid = state.players[0].id.clone();
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from(MOD_BOOST),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from(CARD_MARCH),
+            player_id: pid.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Combat,
+        scope: mk_types::modifier::ModifierScope::OneEnemy {
+            enemy_id: ENEMY_INST.to_string(),
+        },
+        effect: mk_types::modifier::ModifierEffect::EnemyStat {
+            stat: mk_types::modifier::EnemyStat::Attack,
+            amount: 2,
+            minimum: 0,
+            attack_index: None,
+            per_resistance: false,
+            fortified_amount: None,
+            exclude_resistance: None,
+        },
+        created_at_round: 1,
+        created_by_player_id: pid.clone(),
+    });
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from(MOD_TAUNT),
+        source: mk_types::modifier::ModifierSource::Unit {
+            unit_index: 0,
+            player_id: pid.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Combat,
+        scope: mk_types::modifier::ModifierScope::OneEnemy {
+            enemy_id: ENEMY_INST.to_string(),
+        },
+        effect: mk_types::modifier::ModifierEffect::EnemyStat {
+            stat: mk_types::modifier::EnemyStat::Attack,
+            amount: -3,
+            minimum: 0,
+            attack_index: None,
+            per_resistance: false,
+            fortified_amount: None,
+            exclude_resistance: None,
+        },
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+    {
+        let combat = state.combat.as_mut().unwrap();
+        combat.phase = CombatPhase::Block;
+        combat
+            .damage_redirects
+            .insert(ENEMY_INST.to_string(), INST_SHOCKTROOPS.to_string());
+    }
+
+    let events = super::combat_actions::apply_auto_damage(&mut state, 0).unwrap();
+    assert_eq!(events.len(), 2);
+    assert!(matches!(
+        &events[0],
+        GameEvent::DamageAssigned {
+            attack_index: 0,
+            damage: 4,
+            target_unit_id: Some(uid),
+            wounds: 1,
+            ..
+        } if uid.as_str() == UNIT_SHOCKTROOPS
+    ));
+    assert!(matches!(
+        &events[1],
+        GameEvent::DamageAssigned {
+            attack_index: 1,
+            damage: 2,
+            target_unit_id: None,
+            wounds: 1,
+            ..
+        }
+    ));
+    assert!(state.players[0].units[0].wounded);
+    assert_eq!(state.players[0].wounds_received_this_turn.hand, 1);
 }
 
 

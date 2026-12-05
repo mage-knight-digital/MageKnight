@@ -320,28 +320,25 @@ pub(super) fn enumerate_damage_assignments(
     else {
         return;
     };
-    actions.push(LegalAction::AssignDamageToHero {
-        enemy_index,
-        attack_index,
-    });
+    let options = combat_resolution::damage_assignment_options(
+        combat,
+        player,
+        &combat.enemies[enemy_index],
+        &attack,
+    );
+    if options.hero_allowed {
+        actions.push(LegalAction::AssignDamageToHero {
+            enemy_index,
+            attack_index,
+        });
+    }
 
-    if combat.units_allowed {
-        for unit in &player.units {
-            if matches!(unit.state, UnitState::Ready | UnitState::Spent)
-                && !unit.wounded
-                && attack.allows_unit_assignment(
-                    combat,
-                    &combat.enemies[enemy_index].instance_id,
-                    &unit.instance_id,
-                )
-            {
-                actions.push(LegalAction::AssignDamageToUnit {
-                    enemy_index,
-                    attack_index,
-                    unit_instance_id: unit.instance_id.clone(),
-                });
-            }
-        }
+    for unit_instance_id in options.eligible_unit_ids {
+        actions.push(LegalAction::AssignDamageToUnit {
+            enemy_index,
+            attack_index,
+            unit_instance_id,
+        });
     }
 }
 

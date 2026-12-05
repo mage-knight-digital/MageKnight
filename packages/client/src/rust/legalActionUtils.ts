@@ -505,6 +505,35 @@ export function extractDamageToUnitOptions(actions: LegalAction[]): DamageToUnit
   return result;
 }
 
+export interface EnemyDamageAssignment {
+  enemyIndex: number;
+  attackIndex: number;
+  heroAction?: LegalAction;
+  unitActions: { unitInstanceId: string; action: LegalAction }[];
+}
+
+export function getEnemyDamageAssignment(
+  enemyIndex: number,
+  heroOptions: DamageToHeroOption[],
+  unitOptions: DamageToUnitOption[],
+): EnemyDamageAssignment | null {
+  const heroOpt = heroOptions.find((d) => d.enemyIndex === enemyIndex);
+  const matchingUnits = unitOptions.filter((d) => d.enemyIndex === enemyIndex);
+  const attackIndex = heroOpt?.attackIndex ?? matchingUnits[0]?.attackIndex;
+  if (attackIndex === undefined) {
+    return null;
+  }
+
+  return {
+    enemyIndex,
+    attackIndex,
+    heroAction: heroOpt?.action,
+    unitActions: matchingUnits
+      .filter((u) => u.attackIndex === attackIndex)
+      .map((u) => ({ unitInstanceId: u.unitInstanceId, action: u.action })),
+  };
+}
+
 // =============================================================================
 // Combat: Convert actions
 // =============================================================================
