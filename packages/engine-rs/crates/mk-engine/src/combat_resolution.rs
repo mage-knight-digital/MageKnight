@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use mk_data::enemies::{attack_count, get_enemy, EnemyDefinition};
 use mk_types::enums::*;
-use mk_types::ids::{CombatInstanceId, EnemyId, PlayerId};
+use mk_types::ids::{CombatInstanceId, EnemyId, PlayerId, UnitInstanceId};
 use mk_types::state::{AccumulatedAttack, CombatEnemy, CombatState, ElementalValues, GameState, PlayerState};
 
 // =============================================================================
@@ -569,28 +569,29 @@ pub(crate) fn evaluate_attack(
     let modifiers = &state.active_modifiers;
     let mut target_indices = Vec::with_capacity(target_ids.len());
     let mut targets = Vec::with_capacity(target_ids.len());
+    let mut siege_only = false;
     for target_id in target_ids {
         let (index, enemy) = combat.enemies.iter().enumerate().find(|(_, enemy)| {
             enemy.instance_id == *target_id
                 && !enemy.is_defeated
                 && player_faces_enemy(combat, player.id.as_str(), enemy)
         })?;
+        let def = get_enemy(enemy.enemy_id.as_str())?;
+        if combat.phase == CombatPhase::RangedSiege {
+            let fortification =
+                enemy_fortification(combat, enemy, def, modifiers, Some(player.id.as_str()));
+            if !fortification.allows(attack_type) {
+                return None;
+            }
+            siege_only |= fortification == Fortification::Single;
+        }
         target_indices.push(index);
-        targets.push((enemy, get_enemy(enemy.enemy_id.as_str())?));
+        targets.push((enemy, def));
     }
     if targets.is_empty() {
         return None;
     }
 
-    let siege_only = combat.phase == CombatPhase::RangedSiege
-        && targets.iter().any(|(enemy, def)| {
-            is_effectively_fortified(
-                def,
-                enemy.instance_id.as_str(),
-                combat.is_at_fortified_site,
-                modifiers,
-            )
-        });
     let select_pool = |attack: &AccumulatedAttack| {
         if combat.phase == CombatPhase::RangedSiege {
             if siege_only {
@@ -640,6 +641,8 @@ pub(crate) fn evaluate_attack(
         target_ids,
         &combat.used_defend,
         &combat.defend_bonuses,
+        modifiers,
+        Some(player.id.as_str()),
     );
     let mut resistances = Vec::new();
     let mut cold_fire_resisted = false;
@@ -667,7 +670,14 @@ pub(crate) fn evaluate_attack(
             .iter()
             .find(|assignment| assignment.target == enemy.instance_id)
             .map_or(0, |assignment| assignment.bonus);
-        total_armor += effective_enemy_armor(combat, enemy, def, modifiers, new_defend);
+        total_armor += effective_enemy_armor(
+            combat,
+            enemy,
+            def,
+            modifiers,
+            player.id.as_str(),
+            new_defend,
+        );
     }
 
     let result = finish_attack(
@@ -689,6 +699,7 @@ pub(crate) fn effective_enemy_armor(
     enemy: &CombatEnemy,
     def: &EnemyDefinition,
     modifiers: &[ActiveModifier],
+    player_id: &str,
     new_defend: u32,
 ) -> u32 {
     effective_enemy_armor_for_phase(
@@ -696,9 +707,9 @@ pub(crate) fn effective_enemy_armor(
         enemy,
         def,
         modifiers,
+        player_id,
         new_defend,
-        combat.phase,
-        enemy.is_blocked,
+        (combat.phase, enemy.is_blocked),
     )
 }
 
@@ -707,22 +718,25 @@ pub(crate) fn effective_enemy_armor_for_phase(
     enemy: &CombatEnemy,
     def: &EnemyDefinition,
     modifiers: &[ActiveModifier],
+    player_id: &str,
     new_defend: u32,
-    phase: CombatPhase,
-    is_blocked: bool,
+    (phase, is_blocked): (CombatPhase, bool),
 ) -> u32 {
     let id = enemy.instance_id.as_str();
+    let effects = EnemyModifiers::new(def, id, modifiers, Some(player_id));
     let vampiric = combat.vampiric_armor_bonus.get(id).copied().unwrap_or(0);
     let defend = combat.defend_bonuses.get(id).copied().unwrap_or(0) + new_defend;
     let city_color = effective_city_color_for_enemy(combat, enemy);
-    let base = get_effective_armor_with_city(
-        def,
-        phase,
-        vampiric,
-        defend,
-        city_color,
-        is_blocked,
-    );
+    let armor = if effects
+        .nullifiers(EnemyAbilityType::Elusive)
+        .next()
+        .is_some()
+    {
+        def.armor
+    } else {
+        get_enemy_armor_for_phase(def, phase, is_blocked)
+    };
+    let base = armor + vampiric + defend + city_armor_bonus(city_color);
     if has_ability(def, EnemyAbilityType::ArcaneImmunity) {
         return base;
     }
@@ -786,15 +800,23 @@ fn plan_defend<'a>(
     target_ids: &[CombatInstanceId],
     used_defend: &BTreeMap<String, String>,
     defend_bonuses: &BTreeMap<String, u32>,
+    modifiers: &[ActiveModifier],
+    player_id: Option<&str>,
 ) -> Vec<DefendAssignment> {
     let defenders = enemies.filter_map(|enemy| {
         if enemy.is_defeated || used_defend.contains_key(enemy.instance_id.as_str()) {
             return None;
         }
         let def = get_enemy(enemy.enemy_id.as_str())?;
-        let bonus = def
-            .defend
-            .filter(|_| has_ability(def, EnemyAbilityType::Defend))?;
+        let bonus = def.defend.filter(|_| {
+            effective_enemy_has_ability(
+                def,
+                enemy.instance_id.as_str(),
+                player_id,
+                EnemyAbilityType::Defend,
+                modifiers,
+            )
+        })?;
         Some((&enemy.instance_id, bonus))
     });
 
@@ -929,7 +951,9 @@ pub fn add_elements(a: &ElementalValues, b: &ElementalValues) -> ElementalValues
 // Modifier query helpers (for SelectCombatEnemy abilities)
 // =============================================================================
 
-use mk_types::modifier::{ActiveModifier, ModifierEffect, ModifierScope, EnemyStat as ModEnemyStat};
+use mk_types::modifier::{
+    ActiveModifier, EnemyStat as ModEnemyStat, ModifierEffect, ModifierScope, ModifierSource,
+};
 
 /// Check if an enemy's attacks are skipped via EnemySkipAttack modifier.
 pub fn is_enemy_attacks_skipped(modifiers: &[ActiveModifier], enemy_id: &str) -> bool {
@@ -1036,12 +1060,149 @@ pub(crate) fn player_faces_enemy(
     )
 }
 
+struct EnemyModifiers<'a> {
+    def: &'a EnemyDefinition,
+    enemy_id: &'a str,
+    modifiers: &'a [ActiveModifier],
+    player_id: Option<&'a str>,
+}
+
+impl<'a> EnemyModifiers<'a> {
+    fn new(
+        def: &'a EnemyDefinition,
+        enemy_id: &'a str,
+        modifiers: &'a [ActiveModifier],
+        player_id: Option<&'a str>,
+    ) -> Self {
+        Self {
+            def,
+            enemy_id,
+            modifiers,
+            player_id,
+        }
+    }
+
+    fn applicable(&self) -> impl Iterator<Item = &'a ActiveModifier> {
+        let (enemy_instance_id, player_id) = (self.enemy_id, self.player_id);
+        self.modifiers.iter().filter(move |modifier| {
+            player_id.is_none_or(|id| modifier.created_by_player_id.as_str() == id)
+                && match &modifier.scope {
+                    ModifierScope::OneEnemy { enemy_id } => enemy_id == enemy_instance_id,
+                    ModifierScope::AllEnemies => true,
+                    _ => false,
+                }
+        })
+    }
+
+    fn nullifiers(&self, ability: EnemyAbilityType) -> impl Iterator<Item = &'a ActiveModifier> {
+        let immune = has_ability(self.def, EnemyAbilityType::ArcaneImmunity);
+        self.applicable().filter(move |modifier| {
+            matches!(
+                modifier.effect,
+                ModifierEffect::AbilityNullifier {
+                    ability: target, ignore_arcane_immunity,
+                } if target.is_none_or(|target| target == ability)
+                    && (ignore_arcane_immunity || !immune)
+            )
+        })
+    }
+
+    fn keeps_granted_ability(&self, ability: EnemyAbilityType) -> bool {
+        // Know Your Prey strips printed abilities. Other effects may remove
+        // fortification or offensive abilities granted by the site.
+        self.nullifiers(ability).all(|modifier| {
+            matches!(
+                &modifier.source,
+                ModifierSource::Skill { skill_id, .. }
+                    if skill_id.as_str() == mk_data::skills::WOLFHAWK_KNOW_YOUR_PREY
+            )
+        })
+    }
+
+    fn attack_has_ability(
+        &self,
+        attack_index: usize,
+        ability: EnemyAbilityType,
+        city_color: Option<BasicManaColor>,
+    ) -> bool {
+        let (damage, printed_element, _) = get_enemy_attack_info(self.def, attack_index);
+        let printed = has_ability(self.def, ability)
+            || self
+                .def
+                .attacks
+                .and_then(|attacks| attacks.get(attack_index))
+                .is_some_and(|attack| attack.ability == Some(ability));
+        let city_grants = damage > 0
+            && printed_element == Element::Physical
+            && matches!(
+                (city_color, ability),
+                (Some(BasicManaColor::Red), EnemyAbilityType::Brutal)
+                    | (Some(BasicManaColor::Green), EnemyAbilityType::Poison)
+            );
+        (printed && self.nullifiers(ability).next().is_none())
+            || (city_grants && self.keeps_granted_ability(ability))
+    }
+}
+
+fn effective_enemy_has_ability(
+    def: &EnemyDefinition,
+    enemy_id: &str,
+    player_id: Option<&str>,
+    ability: EnemyAbilityType,
+    modifiers: &[ActiveModifier],
+) -> bool {
+    has_ability(def, ability)
+        && EnemyModifiers::new(def, enemy_id, modifiers, player_id)
+            .nullifiers(ability)
+            .next()
+            .is_none()
+}
+
 pub(crate) struct EffectiveEnemyAttack {
     pub damage: u32,
     pub reduced_to_zero: bool,
     pub element: Element,
     pub is_swift: bool,
-    pub city_color: Option<BasicManaColor>,
+    pub is_poison: bool,
+    pub is_paralyze: bool,
+    is_assassination: bool,
+    is_brutal: bool,
+    is_vampiric: bool,
+}
+
+impl EffectiveEnemyAttack {
+    pub(crate) fn allows_unit_assignment(
+        &self,
+        combat: &CombatState,
+        enemy_id: &CombatInstanceId,
+        unit_id: &UnitInstanceId,
+    ) -> bool {
+        !self.is_assassination
+            || combat
+                .damage_redirects
+                .get(enemy_id.as_str())
+                .is_some_and(|redirected| redirected == unit_id.as_str())
+    }
+
+    pub(crate) fn damage_to_target(&self) -> u32 {
+        if self.is_brutal {
+            self.damage * 2
+        } else {
+            self.damage
+        }
+    }
+
+    pub(crate) fn vampiric_growth(&self, wounds: u32) -> u32 {
+        wounds * u32::from(self.is_vampiric)
+    }
+
+    pub(crate) fn hero_wounds(&self, armor: u32) -> u32 {
+        if armor == 0 {
+            0
+        } else {
+            self.damage_to_target().div_ceil(armor)
+        }
+    }
 }
 
 pub(crate) fn effective_enemy_attack(
@@ -1050,10 +1211,37 @@ pub(crate) fn effective_enemy_attack(
     def: &EnemyDefinition,
     attack_index: usize,
     modifiers: &[ActiveModifier],
+    player_id: &str,
 ) -> EffectiveEnemyAttack {
     let city_color = effective_city_color_for_enemy(combat, enemy);
-    let (base_damage, element, is_swift) =
+    let (base_damage, printed_element, _) =
         get_enemy_attack_info_with_city(def, attack_index, city_color);
+    let effects = EnemyModifiers::new(def, enemy.instance_id.as_str(), modifiers, Some(player_id));
+    let element = if has_ability(def, EnemyAbilityType::ArcaneImmunity) {
+        printed_element
+    } else {
+        effects
+            .applicable()
+            .fold(printed_element, |element, modifier| match modifier.effect {
+                ModifierEffect::ConvertAttackElement {
+                    from_element,
+                    to_element,
+                    attack_index: target_index,
+                } if from_element == element
+                    && target_index.map_or_else(
+                        || {
+                            (0..attack_index)
+                                .all(|index| get_enemy_attack_info(def, index).1 != from_element)
+                        },
+                        |index| index == attack_index,
+                    ) =>
+                {
+                    to_element
+                }
+                _ => element,
+            })
+    };
+    let has_ability = |ability| effects.attack_has_ability(attack_index, ability, city_color);
     let (change, minimum) =
         get_enemy_attack_modifier(modifiers, &enemy.instance_id, &enemy.enemy_id, attack_index);
     let modified_damage = if change != 0 {
@@ -1081,8 +1269,12 @@ pub(crate) fn effective_enemy_attack(
         damage,
         reduced_to_zero: damage == 0 && modified_damage.max(base_damage) > 0,
         element,
-        is_swift,
-        city_color,
+        is_swift: has_ability(EnemyAbilityType::Swift),
+        is_poison: has_ability(EnemyAbilityType::Poison),
+        is_paralyze: has_ability(EnemyAbilityType::Paralyze),
+        is_assassination: has_ability(EnemyAbilityType::Assassination),
+        is_brutal: has_ability(EnemyAbilityType::Brutal),
+        is_vampiric: has_ability(EnemyAbilityType::Vampiric),
     }
 }
 
@@ -1091,23 +1283,29 @@ pub(crate) fn next_cumbersome_attack(
     combat: &CombatState,
     enemy: &CombatEnemy,
     modifiers: &[ActiveModifier],
+    player_id: &str,
 ) -> Option<usize> {
     let def = get_enemy(enemy.enemy_id.as_str())?;
-    let granted = modifiers.iter().any(|modifier| {
+    let effects = EnemyModifiers::new(def, enemy.instance_id.as_str(), modifiers, Some(player_id));
+    let granted = effects.applicable().any(|modifier| {
         matches!(
             modifier.effect,
             ModifierEffect::GrantEnemyAbility {
                 ability: EnemyAbilityType::Cumbersome
             }
-        ) && matches!(&modifier.scope, ModifierScope::OneEnemy { enemy_id }
-                if enemy_id == enemy.instance_id.as_str())
+        )
     });
-    if !has_ability(def, EnemyAbilityType::Cumbersome) && !granted {
+    if effects
+        .nullifiers(EnemyAbilityType::Cumbersome)
+        .next()
+        .is_some()
+        || (!has_ability(def, EnemyAbilityType::Cumbersome) && !granted)
+    {
         return None;
     }
     (0..attack_count(def)).find(|&index| {
         !attack_is_prevented(enemy, index)
-            && effective_enemy_attack(combat, enemy, def, index, modifiers).damage > 0
+            && effective_enemy_attack(combat, enemy, def, index, modifiers, player_id).damage > 0
     })
 }
 
@@ -1133,7 +1331,7 @@ pub(crate) fn unassigned_attacks<'a>(
     combat: &'a CombatState,
     player_id: &'a str,
     modifiers: &'a [ActiveModifier],
-) -> impl Iterator<Item = (usize, usize, &'static EnemyDefinition, EffectiveEnemyAttack)> + 'a {
+) -> impl Iterator<Item = (usize, usize, EffectiveEnemyAttack)> + 'a {
     combat
         .enemies
         .iter()
@@ -1154,8 +1352,8 @@ pub(crate) fn unassigned_attacks<'a>(
                             return None;
                         }
                         let attack =
-                            effective_enemy_attack(combat, enemy, def, attack_index, modifiers);
-                        (attack.damage > 0).then_some((enemy_index, attack_index, def, attack))
+                            effective_enemy_attack(combat, enemy, def, attack_index, modifiers, player_id);
+                        (attack.damage > 0).then_some((enemy_index, attack_index, attack))
                     })
                 })
         })
@@ -1201,19 +1399,6 @@ fn resistance_removed(
         }
 }
 
-/// Check if enemy's fortification is nullified (AbilityNullifier).
-pub fn is_fortification_nullified(modifiers: &[ActiveModifier], enemy_id: &str) -> bool {
-    modifiers.iter().any(|m| {
-        if let ModifierEffect::AbilityNullifier { ability, .. } = &m.effect {
-            *ability == Some(EnemyAbilityType::Fortified)
-                && (matches!(&m.scope, ModifierScope::OneEnemy { enemy_id: id } if id == enemy_id)
-                    || matches!(&m.scope, ModifierScope::AllEnemies))
-        } else {
-            false
-        }
-    })
-}
-
 /// Check if enemy has DefeatIfBlocked modifier.
 pub fn has_defeat_if_blocked(modifiers: &[ActiveModifier], enemy_id: &str) -> bool {
     modifiers.iter().any(|m| {
@@ -1222,18 +1407,44 @@ pub fn has_defeat_if_blocked(modifiers: &[ActiveModifier], enemy_id: &str) -> bo
     })
 }
 
-/// Check effective fortification: base ability/site + nullifier check.
-pub fn is_effectively_fortified(
-    def: &EnemyDefinition,
-    enemy_id: &str,
-    is_at_fortified_site: bool,
-    modifiers: &[ActiveModifier],
-) -> bool {
-    let base_fortified = has_ability(def, EnemyAbilityType::Fortified) || is_at_fortified_site;
-    if !base_fortified {
-        return false;
+#[derive(PartialEq, Eq)]
+pub(crate) enum Fortification {
+    None,
+    Single,
+    Double,
+}
+
+impl Fortification {
+    pub(crate) fn allows(&self, attack_type: CombatType) -> bool {
+        match attack_type {
+            CombatType::Melee => true,
+            CombatType::Siege => *self != Self::Double,
+            CombatType::Ranged => *self == Self::None,
+        }
     }
-    !is_fortification_nullified(modifiers, enemy_id)
+}
+
+pub(crate) fn enemy_fortification(
+    combat: &CombatState,
+    enemy: &CombatEnemy,
+    def: &EnemyDefinition,
+    modifiers: &[ActiveModifier],
+    player_id: Option<&str>,
+) -> Fortification {
+    let effects = EnemyModifiers::new(def, enemy.instance_id.as_str(), modifiers, player_id);
+    let printed = has_ability(def, EnemyAbilityType::Fortified)
+        && effects.nullifiers(EnemyAbilityType::Fortified).next().is_none();
+    // Only the garrison benefits during an assault. Direct fortified encounters
+    // without assault provenance apply the site flag to the whole encounter.
+    let site = combat.is_at_fortified_site
+        && (combat.assault_origin.is_none() || enemy.is_required_for_conquest)
+        && !has_ability(def, EnemyAbilityType::Unfortified)
+        && effects.keeps_granted_ability(EnemyAbilityType::Fortified);
+    match (printed, site) {
+        (true, true) => Fortification::Double,
+        (true, false) | (false, true) => Fortification::Single,
+        (false, false) => Fortification::None,
+    }
 }
 
 // =============================================================================
@@ -1843,7 +2054,7 @@ mod tests {
         let target_ids = vec![CombatInstanceId::from("enemy_1")];
         let used = BTreeMap::new();
 
-        let result = plan_defend(enemies.iter(), &target_ids, &used, &BTreeMap::new());
+        let result = plan_defend(enemies.iter(), &target_ids, &used, &BTreeMap::new(), &[], None);
         assert_eq!(
             result[0],
             DefendAssignment {
@@ -1876,7 +2087,7 @@ mod tests {
         let mut used = BTreeMap::new();
         used.insert("enemy_0".to_string(), "some_target".to_string());
 
-        let result = plan_defend(enemies.iter(), &target_ids, &used, &BTreeMap::new());
+        let result = plan_defend(enemies.iter(), &target_ids, &used, &BTreeMap::new(), &[], None);
         assert!(result.is_empty());
     }
 
@@ -1902,7 +2113,7 @@ mod tests {
         let target_ids = vec![CombatInstanceId::from("enemy_0")];
         let used = BTreeMap::new();
 
-        let result = plan_defend(enemies.iter(), &target_ids, &used, &BTreeMap::new());
+        let result = plan_defend(enemies.iter(), &target_ids, &used, &BTreeMap::new(), &[], None);
         assert_eq!(
             result[0],
             DefendAssignment {
@@ -1967,7 +2178,7 @@ mod tests {
         ];
         let used = BTreeMap::new();
 
-        let result = plan_defend(enemies.iter(), &target_ids, &used, &BTreeMap::new());
+        let result = plan_defend(enemies.iter(), &target_ids, &used, &BTreeMap::new(), &[], None);
         // First defender (corrupted_priests, defend=1) protects enemy_1
         assert_eq!(
             result[0],
@@ -2027,7 +2238,7 @@ mod tests {
         let mut existing_bonuses = BTreeMap::new();
         existing_bonuses.insert("enemy_1".to_string(), 1);
 
-        let result = plan_defend(enemies.iter(), &target_ids, &used, &existing_bonuses);
+        let result = plan_defend(enemies.iter(), &target_ids, &used, &existing_bonuses, &[], None);
         // No new assignment because the target already has a bonus
         assert!(result.is_empty());
     }

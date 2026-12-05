@@ -16,15 +16,9 @@ import numpy as np
 
 from .metrics import summarize_cases
 from .suite import EvaluationBucket, EvaluationCase, EvaluationSuite
+from ..termination_codes import TERMINATION_CAUSE_NAMES
 
-
-TERMINATION_CAUSES = {
-    0: "ongoing",
-    1: "natural_end",
-    2: "early_zero_fame",
-    3: "hard_limit",
-    4: "engine_failure",
-}
+TERMINATION_CAUSES = dict(TERMINATION_CAUSE_NAMES)
 
 
 class EvaluationPolicy(Protocol):

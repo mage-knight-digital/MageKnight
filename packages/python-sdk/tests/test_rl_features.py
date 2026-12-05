@@ -3,12 +3,16 @@ from __future__ import annotations
 
 import unittest
 
+import numpy as np
+
 from mage_knight_sdk.sim.rl.features import (
     ACTION_SCALAR_DIM,
     COMBAT_ENEMY_SCALAR_DIM,
+    HEX_SCALAR_DIM,
     MAP_ENEMY_SCALAR_DIM,
     SITE_SCALAR_DIM,
     STATE_SCALAR_DIM,
+    UNIT_SCALAR_DIM,
 )
 from mage_knight_sdk.sim.rl.vocabularies import (
     ACTION_TYPE_VOCAB,
@@ -136,6 +140,7 @@ class VocabSyncWithRustTest(unittest.TestCase):
         from mk_python import get_vocab_sizes
 
         rust_sizes = get_vocab_sizes()
+        self.assertEqual(list(rust_sizes), sorted(rust_sizes))
         python_vocabs = {
             "card": CARD_VOCAB,
             "unit": UNIT_VOCAB,
@@ -155,6 +160,33 @@ class VocabSyncWithRustTest(unittest.TestCase):
                 f"{name} vocab: Python size {py_vocab.size} != Rust size {rust_size}",
             )
 
+    def test_all_vocab_indices_and_round_trips_match_rust(self) -> None:
+        from mk_python import get_vocabularies
+
+        rust_vocabs = get_vocabularies()
+        self.assertEqual(list(rust_vocabs), sorted(rust_vocabs))
+        python_vocabs = {
+            "card": CARD_VOCAB,
+            "unit": UNIT_VOCAB,
+            "enemy": ENEMY_VOCAB,
+            "action_type": ACTION_TYPE_VOCAB,
+            "mode": MODE_VOCAB,
+            "source": SOURCE_VOCAB,
+            "site": SITE_VOCAB,
+            "terrain": TERRAIN_VOCAB,
+            "skill": SKILL_VOCAB,
+        }
+        self.assertEqual(rust_vocabs.keys(), python_vocabs.keys())
+        for name, values in rust_vocabs.items():
+            vocab = python_vocabs[name]
+            self.assertEqual(vocab.size, len(values) + 1, name)
+            self.assertIsNone(vocab.decode(0), name)
+            self.assertIsNone(vocab.decode(vocab.size), name)
+            for index, value in enumerate(values, start=1):
+                self.assertEqual(vocab.encode(value), index, f"{name}: {value}")
+                self.assertEqual(vocab.decode(index), value, f"{name}: {index}")
+            self.assertEqual(vocab.encode("<unknown>"), 0, name)
+
 
 # ---------------------------------------------------------------------------
 # Dimension constants
@@ -168,6 +200,88 @@ class DimensionConstantsTest(unittest.TestCase):
         self.assertEqual(SITE_SCALAR_DIM, 8)
         self.assertEqual(MAP_ENEMY_SCALAR_DIM, 11)
         self.assertEqual(COMBAT_ENEMY_SCALAR_DIM, 20)
+
+    def test_all_dimensions_match_rust(self) -> None:
+        from mk_python import get_feature_dimensions
+
+        python_dimensions = {
+            "state": STATE_SCALAR_DIM,
+            "action": ACTION_SCALAR_DIM,
+            "unit": UNIT_SCALAR_DIM,
+            "combat_enemy": COMBAT_ENEMY_SCALAR_DIM,
+            "site": SITE_SCALAR_DIM,
+            "map_enemy": MAP_ENEMY_SCALAR_DIM,
+            "hex": HEX_SCALAR_DIM,
+        }
+        self.assertEqual(get_feature_dimensions(), python_dimensions)
+        self.assertEqual(list(get_feature_dimensions()), sorted(python_dimensions))
+
+
+class NativeFeatureContractTest(unittest.TestCase):
+    """Public live, search, and bootstrap APIs keep the same feature shapes."""
+
+    def test_live_search_and_bootstrap_observations_share_dimensions(self) -> None:
+        from mk_python import GameEngine, PyVecEnv, SEARCH_COMBAT_MODE_CHEAP
+
+        engine = GameEngine(seed=42, hero="arythea")
+        live = engine.encode_step()
+        self.assertEqual(len(live.state_scalars()), STATE_SCALAR_DIM)
+        self.assertTrue(all(len(values) == ACTION_SCALAR_DIM for values in live.action_scalars()))
+
+        env = PyVecEnv(num_envs=1, base_seed=42, max_steps=1)
+        batch = env.encode_batch()
+        self._assert_batch_dimensions(batch)
+
+        root = env.fork_roots([0])[0]
+        search_batch = env.encode_search_batch([root])
+        self._assert_batch_dimensions(search_batch)
+        child = env.step_search_batch([root], [0], SEARCH_COMBAT_MODE_CHEAP)
+        self._assert_batch_dimensions(env.encode_search_batch(child))
+
+        result = env.step_batch(np.zeros(1, dtype=np.int32))
+        bootstrap = result["bootstrap_batch"]
+        self.assertIsNotNone(bootstrap, "max-step truncation should return pre-reset bootstrap features")
+        self._assert_batch_dimensions(bootstrap)
+        env.drop_search_states([root, *child])
+
+    def test_termination_codes_match_rust_exports(self) -> None:
+        import mk_python
+        from mage_knight_sdk.termination_codes import (
+            TERMINATION_CAUSE_NAMES,
+            TERMINATION_CAUSE_ENGINE_FAILURE,
+            TERMINATION_CAUSE_EARLY_ZERO_FAME,
+            TERMINATION_CAUSE_HARD_LIMIT,
+            TERMINATION_CAUSE_NATURAL_END,
+            TERMINATION_CAUSE_ONGOING,
+        )
+
+        python_codes = {
+            "TERMINATION_CAUSE_ONGOING": TERMINATION_CAUSE_ONGOING,
+            "TERMINATION_CAUSE_NATURAL_END": TERMINATION_CAUSE_NATURAL_END,
+            "TERMINATION_CAUSE_EARLY_ZERO_FAME": TERMINATION_CAUSE_EARLY_ZERO_FAME,
+            "TERMINATION_CAUSE_HARD_LIMIT": TERMINATION_CAUSE_HARD_LIMIT,
+            "TERMINATION_CAUSE_ENGINE_FAILURE": TERMINATION_CAUSE_ENGINE_FAILURE,
+        }
+        self.assertEqual(
+            {code: name for code, name in TERMINATION_CAUSE_NAMES.items()},
+            {0: "ongoing", 1: "natural_end", 2: "early_zero_fame", 3: "hard_limit", 4: "engine_failure"},
+        )
+        with self.assertRaises(TypeError):
+            TERMINATION_CAUSE_NAMES[TERMINATION_CAUSE_ONGOING] = "modified"
+        for name, value in python_codes.items():
+            self.assertEqual(getattr(mk_python, name), value, name)
+
+    def _assert_batch_dimensions(self, batch: dict) -> None:
+        self.assertEqual(batch["state_scalars"].shape[1], STATE_SCALAR_DIM)
+        self.assertEqual(batch["action_scalars"].shape[-1], ACTION_SCALAR_DIM)
+        for field, dimension in (
+            ("unit_scalars", UNIT_SCALAR_DIM),
+            ("combat_enemy_scalars", COMBAT_ENEMY_SCALAR_DIM),
+            ("visible_site_scalars", SITE_SCALAR_DIM),
+            ("map_enemy_scalars", MAP_ENEMY_SCALAR_DIM),
+            ("revealed_hex_scalars", HEX_SCALAR_DIM),
+        ):
+            self.assertEqual(batch[field].shape[-1], dimension, field)
 
 
 if __name__ == "__main__":

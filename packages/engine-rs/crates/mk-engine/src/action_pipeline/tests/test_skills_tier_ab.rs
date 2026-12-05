@@ -1397,40 +1397,42 @@ fn know_your_prey_excludes_ai() {
 }
 
 #[test]
-fn know_your_prey_nullify_ability() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Wolfhawk, "wolfhawk_know_your_prey");
-    // Wolf Riders have Swift
-    let tokens = vec![EnemyTokenId::from("wolf_riders_1")];
+fn know_your_prey_removes_swift_from_block_requirement() {
+    use mk_data::skills::WOLFHAWK_KNOW_YOUR_PREY as SKILL;
+
+    const WOLF_RIDERS_TOKEN: &str = "wolf_riders_1";
+
+    let (mut state, mut undo) = setup_with_skill(Hero::Wolfhawk, SKILL);
     crate::combat::execute_enter_combat(
-        &mut state, 0, &tokens, false, None, Default::default(),
-    ).unwrap();
+        &mut state,
+        0,
+        &[EnemyTokenId::from(WOLF_RIDERS_TOKEN)],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+
+    let skill = LegalAction::UseSkill {
+        skill_id: SkillId::from(SKILL),
+    };
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &skill, epoch).unwrap();
+
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::Block;
+    let block = LegalAction::DeclareBlock {
+        enemy_instance_id: combat.enemies[0].instance_id.clone(),
+        attack_index: 0,
+    };
+    state.players[0].combat_accumulator.block_elements.physical = 3;
+    assert!(crate::legal_actions::enumerate_legal_actions(&state, 0)
+        .actions
+        .contains(&block));
 
     let epoch = state.action_epoch;
-    apply_legal_action(
-        &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("wolfhawk_know_your_prey") },
-        epoch,
-    ).unwrap();
-
-    // Wolf Riders: Swift ability (removable) + Physical attack (no conversion)
-    // Should have pending with ability nullification option
-    if state.players[0].pending.has_active() {
-        // Find and choose the NullifyAbility option (should be first)
-        let epoch = state.action_epoch;
-        apply_legal_action(
-            &mut state, &mut undo, 0,
-            &LegalAction::ResolveChoice { choice_index: 0 },
-            epoch,
-        ).unwrap();
-    }
-
-    // Should have AbilityNullifier modifier for Swift
-    let modifier = state.active_modifiers.iter().find(|m| matches!(
-        &m.effect,
-        mk_types::modifier::ModifierEffect::AbilityNullifier { ability: Some(a), .. }
-        if *a == EnemyAbilityType::Swift
-    ));
-    assert!(modifier.is_some(), "Should have AbilityNullifier(Swift) modifier");
+    apply_legal_action(&mut state, &mut undo, 0, &block, epoch).unwrap();
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_blocked);
 }
 
 #[test]
@@ -1480,45 +1482,438 @@ fn know_your_prey_remove_resistance() {
     assert!(modifier.is_some(), "Should have RemovePhysicalResistance modifier");
 }
 
-#[test]
-fn know_your_prey_convert_element() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Wolfhawk, "wolfhawk_know_your_prey");
-    // Ice Dragon: Ice attack → can convert Ice→Physical
-    let tokens = vec![EnemyTokenId::from("ice_dragon_1")];
-    crate::combat::execute_enter_combat(
-        &mut state, 0, &tokens, false, None, Default::default(),
-    ).unwrap();
+fn setup_prey_combat(tokens: &[&str]) -> (GameState, UndoStack) {
+    let (mut state, undo) =
+        setup_with_skill(Hero::Wolfhawk, mk_data::skills::WOLFHAWK_KNOW_YOUR_PREY);
+    let tokens: Vec<_> = tokens.iter().copied().map(EnemyTokenId::from).collect();
+    crate::combat::execute_enter_combat(&mut state, 0, &tokens, false, None, Default::default())
+        .unwrap();
+    (state, undo)
+}
 
-    let epoch = state.action_epoch;
-    apply_legal_action(
-        &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("wolfhawk_know_your_prey") },
-        epoch,
-    ).unwrap();
+fn choose_prey_option(
+    state: &mut GameState,
+    undo: &mut UndoStack,
+    enemy_index: usize,
+    select: impl Fn(&mk_types::pending::KnowYourPreyApplyOption) -> bool,
+) {
+    use mk_types::pending::ChoiceResolution;
 
-    // Find Ice→Physical conversion option
-    if let Some(ActivePending::Choice(ref choice)) = state.players[0].pending.active {
-        if let mk_types::pending::ChoiceResolution::KnowYourPreyOption { ref options, .. } = choice.resolution {
-            let convert_idx = options.iter().position(|o| matches!(o,
-                mk_types::pending::KnowYourPreyApplyOption::ConvertElement { from, to }
-                if *from == Element::Ice && *to == Element::Physical
-            )).unwrap();
-
-            let epoch = state.action_epoch;
-            apply_legal_action(
-                &mut state, &mut undo, 0,
-                &LegalAction::ResolveChoice { choice_index: convert_idx },
-                epoch,
-            ).unwrap();
+    apply_enumerated(state, undo, |action| {
+        matches!(
+            action,
+            LegalAction::UseSkill { skill_id }
+                if skill_id.as_str() == mk_data::skills::WOLFHAWK_KNOW_YOUR_PREY
+        )
+    });
+    if let Some(ActivePending::Choice(choice)) = &state.players[0].pending.active {
+        if let ChoiceResolution::KnowYourPreyTarget { eligible_enemy_ids } = &choice.resolution {
+            let enemy_id = &state.combat.as_ref().unwrap().enemies[enemy_index].instance_id;
+            let choice_index = eligible_enemy_ids
+                .iter()
+                .position(|id| id == enemy_id.as_str())
+                .unwrap();
+            apply_enumerated(state, undo, |action| {
+                *action == LegalAction::ResolveChoice { choice_index }
+            });
         }
     }
+    if let Some(ActivePending::Choice(choice)) = &state.players[0].pending.active {
+        let ChoiceResolution::KnowYourPreyOption { options, .. } = &choice.resolution else {
+            panic!("expected an ability or element choice");
+        };
+        let choice_index = options.iter().position(select).unwrap();
+        apply_enumerated(state, undo, |action| {
+            *action == LegalAction::ResolveChoice { choice_index }
+        });
+    }
+}
 
-    let modifier = state.active_modifiers.iter().find(|m| matches!(
-        &m.effect,
-        mk_types::modifier::ModifierEffect::ConvertAttackElement { from_element, to_element }
-        if *from_element == Element::Ice && *to_element == Element::Physical
+#[test]
+fn know_your_prey_conversion_applies_to_one_attack_for_the_acting_player() {
+    use mk_types::ids::PlayerId;
+    use mk_types::pending::KnowYourPreyApplyOption;
+
+    const FIRST_SPRITES: &str = "crystal_sprites_1";
+    const SECOND_SPRITES: &str = "crystal_sprites_2";
+    const ALLY: &str = "ally";
+    let (mut state, mut undo) = setup_prey_combat(&[FIRST_SPRITES, SECOND_SPRITES]);
+    choose_prey_option(&mut state, &mut undo, 0, |option| matches!(
+        option,
+        KnowYourPreyApplyOption::ConvertElement {
+            from: Element::Ice, to: Element::Physical, attack_index: Some(1),
+        }
     ));
-    assert!(modifier.is_some(), "Should have ConvertAttackElement(Ice→Physical) modifier");
+
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::Block;
+    let first = combat.enemies[0].instance_id.clone();
+    state.players[0].combat_accumulator.block_elements.physical = 1;
+    let expected = LegalAction::DeclareBlock {
+        enemy_instance_id: first,
+        attack_index: 1,
+    };
+
+    // An otherwise identical modifier owned by another player does not help Wolfhawk.
+    let mut other_player_effect = state.clone();
+    other_player_effect
+        .active_modifiers
+        .last_mut()
+        .unwrap()
+        .created_by_player_id = PlayerId::from(ALLY);
+    assert!(
+        !crate::legal_actions::enumerate_legal_actions(&other_player_effect, 0)
+            .actions
+            .iter()
+            .any(|action| matches!(action, LegalAction::DeclareBlock { .. }))
+    );
+
+    let actions = crate::legal_actions::enumerate_legal_actions(&state, 0).actions;
+    let blocks: Vec<_> = actions
+        .into_iter()
+        .filter(|action| matches!(action, LegalAction::DeclareBlock { .. }))
+        .collect();
+    assert_eq!(blocks, vec![expected.clone()]);
+    apply_enumerated(&mut state, &mut undo, |action| *action == expected);
+    assert_eq!(
+        state.combat.as_ref().unwrap().enemies[0].attacks_blocked,
+        [false, true]
+    );
+}
+
+#[test]
+fn know_your_prey_removes_printed_fortification_from_a_keep_defender() {
+    use mk_types::hex::HexCoord;
+
+    const DEFENDER: &str = "diggers_1";
+    let (mut state, mut undo) = setup_prey_combat(&[DEFENDER]);
+    let combat = state.combat.as_mut().unwrap();
+    combat.is_at_fortified_site = true;
+    combat.assault_origin = Some(HexCoord::new(0, 0));
+    combat.enemies[0].is_required_for_conquest = true;
+    state.players[0].combat_accumulator.attack.siege_elements.physical = 3;
+
+    assert!(!crate::legal_actions::enumerate_legal_actions(&state, 0)
+        .actions.contains(&LegalAction::SubsetSelect { index: 0 }));
+
+    choose_prey_option(&mut state, &mut undo, 0, |_| {
+        panic!("the only option, removing Fortified, should apply automatically")
+    });
+    execute_attack(&mut state, &mut undo, CombatType::Siege, 1);
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+}
+
+#[test]
+fn know_your_prey_allows_ranged_attack_on_a_provoked_enemy_during_a_keep_assault() {
+    use mk_types::hex::HexCoord;
+
+    const DEFENDER: &str = "diggers_1";
+    const RAMPAGER: &str = "diggers_2";
+    let (mut state, mut undo) = setup_prey_combat(&[DEFENDER, RAMPAGER]);
+    let combat = state.combat.as_mut().unwrap();
+    combat.is_at_fortified_site = true;
+    combat.assault_origin = Some(HexCoord::new(0, 0));
+    combat.enemies[0].is_required_for_conquest = true;
+
+    choose_prey_option(&mut state, &mut undo, 1, |_| {
+        panic!("removing Fortified should apply automatically")
+    });
+    state.players[0].combat_accumulator.attack.ranged_elements.physical = 3;
+    // The double-fortified garrison is excluded from the subset, so index 0 is the rampager.
+    execute_attack(&mut state, &mut undo, CombatType::Ranged, 1);
+    let combat = state.combat.as_ref().unwrap();
+    assert!(!combat.enemies[0].is_defeated);
+    assert!(combat.enemies[1].is_defeated);
+}
+
+#[test]
+fn know_your_prey_prevents_new_defend_bonus() {
+    use mk_types::pending::KnowYourPreyApplyOption;
+
+    const PROTECTORS: &str = "elven_protectors_1";
+    let (mut state, mut undo) = setup_prey_combat(&[PROTECTORS]);
+    choose_prey_option(&mut state, &mut undo, 0, |option| {
+        matches!(
+            option,
+            KnowYourPreyApplyOption::NullifyAbility {
+                ability: EnemyAbilityType::Defend,
+            }
+        )
+    });
+
+    state.players[0].combat_accumulator.attack.ranged_elements.physical = 4;
+    execute_attack(&mut state, &mut undo, CombatType::Ranged, 1);
+    let combat = state.combat.as_ref().unwrap();
+    assert!(combat.enemies[0].is_defeated);
+    assert!(combat.defend_bonuses.is_empty());
+}
+
+#[test]
+fn know_your_prey_stops_future_vampiric_growth_and_keeps_armor_already_earned() {
+    const GHOULS: &str = "gibbering_ghouls_1";
+    for (apply_before_damage, expected_armor) in [(true, 4), (false, 6)] {
+        let (mut state, mut undo) = setup_prey_combat(&[GHOULS]);
+        let nullify_vampiric = |state: &mut GameState, undo: &mut UndoStack| {
+            choose_prey_option(state, undo, 0, |_| {
+                panic!("the only option, removing Vampiric, should apply automatically")
+            });
+        };
+        state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+        if apply_before_damage {
+            nullify_vampiric(&mut state, &mut undo);
+        }
+        for _ in 0..2 {
+            apply_enumerated(&mut state, &mut undo, |action| {
+                *action == LegalAction::EndCombatPhase
+            });
+        }
+        assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Attack);
+        if !apply_before_damage {
+            nullify_vampiric(&mut state, &mut undo);
+        }
+
+        let target = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+        state.players[0].combat_accumulator.attack.normal_elements.physical = expected_armor - 1;
+        assert!(!crate::legal_actions::combat::is_declared_attack_sufficient(
+            &state, 0, &[target], CombatType::Melee,
+        ));
+        state.players[0].combat_accumulator.attack.normal_elements.physical = expected_armor;
+        execute_attack(&mut state, &mut undo, CombatType::Melee, 1);
+        assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+    }
+}
+
+#[test]
+fn vampiric_growth_requires_an_actual_unit_wound_and_an_active_ability() {
+    use mk_types::ids::UnitInstanceId;
+
+    const GHOULS: &str = "gibbering_ghouls_1";
+    const PEASANTS: &str = "peasants";
+    const ICE_MAGES: &str = "ice_mages";
+    const UNIT_INSTANCE: &str = "unit_0";
+    for (unit, level, nullify, wounded, expected_growth) in [
+        (PEASANTS, 1, false, true, Some(1)),
+        (PEASANTS, 1, true, true, None),
+        (ICE_MAGES, 3, false, false, None),
+    ] {
+        let (mut state, mut undo) = setup_prey_combat(&[GHOULS]);
+        if nullify {
+            choose_prey_option(&mut state, &mut undo, 0, |_| {
+                panic!("removing Vampiric should apply automatically")
+            });
+        }
+        state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+        let unit_instance_id = UnitInstanceId::from(UNIT_INSTANCE);
+        state.players[0].units.push(PlayerUnit {
+            unit_id: UnitId::from(unit),
+            instance_id: unit_instance_id.clone(),
+            level,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: vec![],
+            mana_token: None,
+        });
+        let assignment = LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id,
+        };
+        apply_enumerated(&mut state, &mut undo, |action| *action == assignment);
+        assert_eq!(state.players[0].units[0].wounded, wounded);
+        let combat = state.combat.as_ref().unwrap();
+        let ghoul = &combat.enemies[0].instance_id;
+        assert_eq!(
+            combat.vampiric_armor_bonus.get(ghoul.as_str()).copied(),
+            expected_growth,
+        );
+    }
+}
+
+#[test]
+fn know_your_prey_removes_elusive_from_only_one_enemy_in_a_group() {
+    use mk_types::pending::KnowYourPreyApplyOption;
+
+    const FIRST_TRACKER: &str = "orc_tracker_1";
+    const SECOND_TRACKER: &str = "orc_tracker_2";
+    let (mut state, mut undo) = setup_prey_combat(&[FIRST_TRACKER, SECOND_TRACKER]);
+    choose_prey_option(&mut state, &mut undo, 0, |option| {
+        matches!(
+            option,
+            KnowYourPreyApplyOption::NullifyAbility {
+                ability: EnemyAbilityType::Elusive
+            }
+        )
+    });
+
+    // The search's future-phase estimate must apply the same scoped nullifier
+    // as combat resolution while still considering the requested phase.
+    let combat = state.combat.as_ref().unwrap();
+    let player_id = state.players[0].id.as_str();
+    let armor_in_attack = |enemy: &mk_types::state::CombatEnemy, blocked| {
+        let def = mk_data::enemies::get_enemy(enemy.enemy_id.as_str()).unwrap();
+        crate::combat_resolution::effective_enemy_armor_for_phase(
+            combat,
+            enemy,
+            def,
+            &state.active_modifiers,
+            player_id,
+            0,
+            (CombatPhase::Attack, blocked),
+        )
+    };
+    assert_eq!(armor_in_attack(&combat.enemies[0], false), 3);
+    assert_eq!(armor_in_attack(&combat.enemies[1], false), 6);
+    assert_eq!(armor_in_attack(&combat.enemies[1], true), 3);
+
+    // The selected tracker uses its armor of 3 while the other still uses 6.
+    state.players[0]
+        .combat_accumulator
+        .attack
+        .ranged_elements
+        .physical = 8;
+    apply_enumerated(&mut state, &mut undo, |action| {
+        *action == LegalAction::SubsetSelect { index: 0 }
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        *action == LegalAction::SubsetSelect { index: 1 }
+    });
+    if state.players[0].pending.has_active() {
+        apply_enumerated(&mut state, &mut undo, |action| {
+            *action == LegalAction::SubsetConfirm
+        });
+    }
+    assert!(!crate::legal_actions::enumerate_legal_actions(&state, 0)
+        .actions
+        .contains(&LegalAction::ResolveAttack));
+
+    state.players[0]
+        .combat_accumulator
+        .attack
+        .ranged_elements
+        .physical = 9;
+    apply_enumerated(&mut state, &mut undo, |action| {
+        *action == LegalAction::ResolveAttack
+    });
+    assert!(state
+        .combat
+        .as_ref()
+        .unwrap()
+        .enemies
+        .iter()
+        .all(|enemy| enemy.is_defeated));
+}
+
+#[test]
+fn know_your_prey_allows_unit_assignment_after_removing_assassination() {
+    use mk_types::ids::UnitInstanceId;
+    use mk_types::pending::KnowYourPreyApplyOption;
+
+    const TRACKER: &str = "orc_tracker_1";
+    const PEASANTS: &str = "peasants";
+    const UNIT_INSTANCE: &str = "unit_0";
+    let (mut state, mut undo) = setup_prey_combat(&[TRACKER]);
+    let unit_instance_id = UnitInstanceId::from(UNIT_INSTANCE);
+    state.players[0].units.push(PlayerUnit {
+        unit_id: UnitId::from(PEASANTS),
+        instance_id: unit_instance_id.clone(),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    });
+    let assignment = LegalAction::AssignDamageToUnit {
+        enemy_index: 0,
+        attack_index: 0,
+        unit_instance_id,
+    };
+    let mut without_skill = state.clone();
+    without_skill.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    assert!(
+        !crate::legal_actions::enumerate_legal_actions(&without_skill, 0)
+            .actions
+            .contains(&assignment)
+    );
+
+    choose_prey_option(&mut state, &mut undo, 0, |option| {
+        matches!(
+            option,
+            KnowYourPreyApplyOption::NullifyAbility {
+                ability: EnemyAbilityType::Assassination
+            }
+        )
+    });
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    apply_enumerated(&mut state, &mut undo, |action| *action == assignment);
+    assert!(state.players[0].units[0].wounded);
+}
+
+#[test]
+fn assassination_allows_unit_assignment_to_the_redirect_target() {
+    use mk_types::ids::UnitInstanceId;
+
+    const TRACKER: &str = "orc_tracker_1";
+    const SHOCKTROOPS: &str = "shocktroops";
+    const REDIRECT_UNIT: &str = "unit_0";
+    let (mut state, mut undo) = setup_prey_combat(&[TRACKER]);
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::AssignDamage;
+    combat
+        .damage_redirects
+        .insert(combat.enemies[0].instance_id.to_string(), REDIRECT_UNIT.to_string());
+    let unit_instance_id = UnitInstanceId::from(REDIRECT_UNIT);
+    state.players[0].units.push(PlayerUnit {
+        unit_id: UnitId::from(SHOCKTROOPS),
+        instance_id: unit_instance_id.clone(),
+        level: 2,
+        state: UnitState::Spent,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    });
+    let assignment = LegalAction::AssignDamageToUnit {
+        enemy_index: 0,
+        attack_index: 0,
+        unit_instance_id,
+    };
+    apply_enumerated(&mut state, &mut undo, |action| *action == assignment);
+    assert!(state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0]);
+}
+
+#[test]
+fn know_your_prey_removes_poison_from_only_one_attack_source() {
+    use mk_types::events::GameEvent;
+
+    const FIRST_HAGS: &str = "cursed_hags_1";
+    const SECOND_HAGS: &str = "cursed_hags_2";
+    let (mut state, mut undo) = setup_prey_combat(&[FIRST_HAGS, SECOND_HAGS]);
+    choose_prey_option(&mut state, &mut undo, 0, |_| {
+        panic!("the only option, removing Poison, should apply automatically")
+    });
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let result = apply_enumerated(&mut state, &mut undo, |action| {
+        *action == LegalAction::EndCombatPhase
+    });
+    let poison_events: Vec<_> = result
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::DamageAssigned { poison, .. } => Some(*poison),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(poison_events, [false, true]);
+    assert!(state.players[0].wounds_received_this_turn.discard > 0);
+    assert_eq!(
+        state.players[0].wounds_received_this_turn.hand,
+        2 * state.players[0].wounds_received_this_turn.discard,
+    );
 }
 
 #[test]

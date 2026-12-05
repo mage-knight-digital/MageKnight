@@ -330,6 +330,8 @@ pub enum ModifierEffect {
     ConvertAttackElement {
         from_element: Element,
         to_element: Element,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attack_index: Option<usize>,
     },
     DodgeAndWeaveAttackBonus {
         amount: i32,

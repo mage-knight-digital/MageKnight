@@ -54,6 +54,7 @@ pub(super) fn enumerate_block_declarations(
                 def,
                 attack_index,
                 &state.active_modifiers,
+                player.id.as_str(),
             );
             let block = combat_resolution::evaluate_block(
                 block_elements,
@@ -164,7 +165,12 @@ pub(super) fn enumerate_cumbersome_actions(
 
     for enemy in &combat.enemies {
         if can_attack_player(combat, enemy, player.id.as_str(), &state.active_modifiers)
-            && combat_resolution::next_cumbersome_attack(combat, enemy, &state.active_modifiers)
+            && combat_resolution::next_cumbersome_attack(
+                combat,
+                enemy,
+                &state.active_modifiers,
+                player.id.as_str(),
+            )
                 .is_some()
         {
             actions.push(LegalAction::SpendMoveOnCumbersome {
@@ -258,7 +264,6 @@ pub fn eligible_attack_targets(
     modifiers: &[mk_types::modifier::ActiveModifier],
     player_id: Option<&str>,
 ) -> Vec<mk_types::ids::CombatInstanceId> {
-    let exclude_fortified = attack_type == CombatType::Ranged;
     combat
         .enemies
         .iter()
@@ -273,13 +278,11 @@ pub fn eligible_attack_targets(
                 Some(d) => d,
                 None => return false,
             };
-            !(exclude_fortified
-                && crate::combat_resolution::is_effectively_fortified(
-                    def,
-                    enemy.instance_id.as_str(),
-                    combat.is_at_fortified_site,
-                    modifiers,
-                ))
+            combat.phase != CombatPhase::RangedSiege
+                || combat_resolution::enemy_fortification(
+                    combat, enemy, def, modifiers, player_id,
+                )
+                .allows(attack_type)
         })
         .map(|e| e.instance_id.clone())
         .collect()
@@ -311,7 +314,7 @@ pub(super) fn enumerate_damage_assignments(
     }
 
     let player = &state.players[player_idx];
-    let Some((enemy_index, attack_index, _, _)) =
+    let Some((enemy_index, attack_index, attack)) =
         combat_resolution::unassigned_attacks(combat, player.id.as_str(), &state.active_modifiers)
             .next()
     else {
@@ -324,7 +327,14 @@ pub(super) fn enumerate_damage_assignments(
 
     if combat.units_allowed {
         for unit in &player.units {
-            if matches!(unit.state, UnitState::Ready | UnitState::Spent) && !unit.wounded {
+            if matches!(unit.state, UnitState::Ready | UnitState::Spent)
+                && !unit.wounded
+                && attack.allows_unit_assignment(
+                    combat,
+                    &combat.enemies[enemy_index].instance_id,
+                    &unit.instance_id,
+                )
+            {
                 actions.push(LegalAction::AssignDamageToUnit {
                     enemy_index,
                     attack_index,

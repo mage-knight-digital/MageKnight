@@ -943,7 +943,7 @@ fn projected_avoided_wounds(state: &GameState) -> f64 {
     let combat = state.combat.as_ref().unwrap();
     let player = &state.players[0];
     let mut best_avoided = 0.0f64;
-    for (_, attack_index, definition, attack) in crate::combat_resolution::unassigned_attacks(
+    for (_, _, attack) in crate::combat_resolution::unassigned_attacks(
         combat,
         player.id.as_str(),
         &state.active_modifiers,
@@ -955,16 +955,10 @@ fn projected_avoided_wounds(state: &GameState) -> f64 {
             attack.is_swift,
         );
         if block.success {
-            let (wounds, is_poison) =
-                crate::combat_resolution::calculate_hero_wounds_with_damage_and_city(
-                    definition,
-                    attack_index,
-                    player.armor,
-                    attack.damage,
-                    attack.city_color,
-                );
             best_avoided = best_avoided.max(f64::from(
-                crate::combat_resolution::total_hero_wounds(wounds, is_poison),
+                crate::combat_resolution::total_hero_wounds(
+                    attack.hero_wounds(player.armor), attack.is_poison,
+                ),
             ));
         }
     }
@@ -979,16 +973,11 @@ fn projected_incoming_wounds(state: &GameState) -> f64 {
         player.id.as_str(),
         &state.active_modifiers,
     )
-    .map(|(_, attack_index, definition, attack)| {
-        let (wounds, is_poison) =
-            crate::combat_resolution::calculate_hero_wounds_with_damage_and_city(
-                definition,
-                attack_index,
-                player.armor,
-                attack.damage,
-                attack.city_color,
-            );
-        crate::combat_resolution::total_hero_wounds(wounds, is_poison)
+    .map(|(_, _, attack)| {
+        crate::combat_resolution::total_hero_wounds(
+            attack.hero_wounds(player.armor),
+            attack.is_poison,
+        )
     })
     .sum::<u32>();
     f64::from(incoming)
@@ -2959,6 +2948,7 @@ fn upper_bound(
                     e,
                     def,
                     &state.active_modifiers,
+                    player.id.as_str(),
                     0,
                 );
                 let min_armor = if combat.phase != CombatPhase::Attack {
@@ -2969,9 +2959,9 @@ fn upper_bound(
                         e,
                         def,
                         &state.active_modifiers,
+                        player.id.as_str(),
                         0,
-                        CombatPhase::Attack,
-                        attack_blocked,
+                        (CombatPhase::Attack, attack_blocked),
                     );
                     current_armor.min(attack_armor)
                 } else {
