@@ -586,6 +586,11 @@ pub fn apply_legal_action(
         }
 
         LegalAction::EndCombatPhase => {
+            if crate::cooperative_assault::cooperative_damage_assignee(state).is_some() {
+                return Err(ApplyError::InternalError(
+                    "EndCombatPhase: cooperative damage still unresolved".into(),
+                ));
+            }
             // Irreversible: set checkpoint
             undo_stack.set_checkpoint();
             combat_actions::apply_end_combat_phase(state, player_idx)?
@@ -976,6 +981,10 @@ pub fn apply_legal_action(
             sites::apply_disband_unit_for_reward(state, player_idx, unit_instance_id, reward_unit_id)?
         }
     };
+
+    if let Some(combat) = &mut state.combat {
+        combat_actions::prune_defeated_attack_targets(combat);
+    }
 
     // Cross-player boundary: any action executed by a non-active player must not
     // be undoable by the active player.

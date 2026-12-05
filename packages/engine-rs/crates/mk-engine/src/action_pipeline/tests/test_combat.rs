@@ -178,6 +178,377 @@ fn explore_sets_checkpoint() {
 
 
 #[test]
+fn curse_reduces_block_requirement_for_the_targeted_attack() {
+    const PROWLERS: &str = "prowlers";
+    const CURSE: &str = "krang_curse";
+
+    let mut state = setup_combat_game(&[PROWLERS]);
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::Block;
+    let target = combat.enemies[0].instance_id.clone();
+    execute_curse_attack_index(&mut state, 0, &SkillId::from(CURSE), target.as_str(), 0);
+    state.players[0].combat_accumulator.block_elements.physical = 2;
+
+    let mut undo = UndoStack::new();
+    let result = apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::DeclareBlock { enemy_instance_id, attack_index: 0 }
+            if *enemy_instance_id == target)
+    });
+    assert!(result.events.iter().any(|event| matches!(
+        event,
+        mk_types::events::GameEvent::BlockDeclared {
+            required_block: 2,
+            success: true,
+            ..
+        }
+    )));
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_blocked);
+}
+
+#[test]
+fn scoped_resistance_removal_preserves_other_targets_resistance() {
+    use mk_types::modifier::{
+        ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+    };
+
+    const GARGOYLE: &str = "gargoyle";
+    const ICE_GOLEMS: &str = "ice_golems";
+    const KNOW_YOUR_PREY: &str = "know_your_prey";
+    const MODIFIER_ID: &str = "scoped_resistance_removal";
+
+    let mut state = setup_combat_game(&[GARGOYLE, ICE_GOLEMS]);
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::Attack;
+    let targets: Vec<_> = combat
+        .enemies
+        .iter()
+        .map(|enemy| enemy.instance_id.clone())
+        .collect();
+    combat.declared_attack_targets = Some(targets.clone());
+    combat.declared_attack_type = Some(CombatType::Melee);
+    let player_id = state.players[0].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: MODIFIER_ID.into(),
+        source: ModifierSource::Skill {
+            skill_id: KNOW_YOUR_PREY.into(),
+            player_id: player_id.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::OneEnemy {
+            enemy_id: targets[0].to_string(),
+        },
+        effect: ModifierEffect::RemovePhysicalResistance,
+        created_at_round: state.round,
+        created_by_player_id: player_id.clone(),
+    });
+    state.players[0]
+        .combat_accumulator
+        .attack
+        .normal_elements
+        .physical = 8;
+
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!legal.actions.contains(&LegalAction::ResolveAttack));
+    let view = crate::client_state::to_client_state(&state, &player_id);
+    assert_eq!(view.combat.unwrap().declared_attack_armor_needed, Some(8));
+
+    // The unchecked dispatcher can exercise the insufficient-attack outcome directly.
+    let mut insufficient = state.clone();
+    let result = apply_legal_action(
+        &mut insufficient,
+        &mut UndoStack::new(),
+        0,
+        &LegalAction::ResolveAttack,
+        legal.epoch,
+    )
+    .unwrap();
+    assert!(result.events.iter().any(|event| matches!(
+        event,
+        mk_types::events::GameEvent::AttackResolved {
+            effective_attack: 4,
+            defeated: false,
+            ..
+        }
+    )));
+
+    state.players[0]
+        .combat_accumulator
+        .attack
+        .normal_elements
+        .physical = 16;
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::ResolveAttack)
+    });
+    assert!(state
+        .combat
+        .as_ref()
+        .unwrap()
+        .enemies
+        .iter()
+        .all(|enemy| enemy.is_defeated));
+}
+
+#[test]
+fn whirlwind_keeps_the_surviving_declared_target_resolvable() {
+    const PROWLERS: &str = "prowlers";
+    const WHIRLWIND: &str = "whirlwind";
+    let mut state = setup_combat_game(&[PROWLERS, PROWLERS]);
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::Attack;
+    let survivor = combat.enemies[1].instance_id.clone();
+    combat.declared_attack_targets = Some(
+        combat
+            .enemies
+            .iter()
+            .map(|enemy| enemy.instance_id.clone())
+            .collect(),
+    );
+    combat.declared_attack_type = Some(CombatType::Melee);
+    state.time_of_day = TimeOfDay::Night;
+    state.source.dice.clear();
+    state.players[0].hand = vec![WHIRLWIND.into()];
+    state.players[0].pure_mana = [ManaColor::White, ManaColor::Black]
+        .into_iter()
+        .map(|color| ManaToken {
+            color,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        })
+        .collect();
+    state.players[0]
+        .combat_accumulator
+        .attack
+        .normal_elements
+        .physical = 3;
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::PlayCardPowered { .. })
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::ResolveChoice { choice_index: 0 })
+    });
+    let combat = state.combat.as_ref().unwrap();
+    assert_eq!(
+        combat.declared_attack_targets.as_deref(),
+        Some([survivor].as_slice())
+    );
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::ResolveAttack)
+    });
+    assert!(state
+        .combat
+        .as_ref()
+        .unwrap()
+        .enemies
+        .iter()
+        .all(|enemy| enemy.is_defeated));
+}
+
+#[test]
+fn zeroed_elusive_attack_is_blocked_before_interactive_damage() {
+    const AIR_ELEMENTAL: &str = "air_elemental";
+    const PROWLERS: &str = "prowlers";
+    const SHOCKTROOPS: &str = "shocktroops";
+    const SHOCKTROOPS_INSTANCE: &str = "shocktroops_0";
+    const TAUNT: usize = 2;
+    let mut state = setup_combat_game(&[AIR_ELEMENTAL, PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.players[0].units.push(PlayerUnit {
+        unit_id: SHOCKTROOPS.into(),
+        instance_id: SHOCKTROOPS_INSTANCE.into(),
+        level: 2,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::ActivateUnit {
+                ability_index: TAUNT,
+                ..
+            }
+        )
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::ResolveChoice { choice_index: 0 })
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::EndCombatPhase)
+    });
+    let enemy = &state.combat.as_ref().unwrap().enemies[0];
+    assert!(enemy.attacks_blocked[0]);
+    assert!(enemy.is_blocked);
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::AssignDamageToHero {
+                enemy_index: 1,
+                attack_index: 0
+            }
+        )
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::EndCombatPhase)
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::SubsetSelect { index: 0 })
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::SubsetConfirm)
+    });
+    state.players[0]
+        .combat_accumulator
+        .attack
+        .normal_elements
+        .cold_fire = 8;
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::ResolveAttack)
+    });
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+}
+
+#[test]
+fn cold_fire_is_full_strength_against_separately_resistant_targets() {
+    const FIRE_GOLEMS: &str = "fire_golems";
+    const ICE_GOLEMS: &str = "ice_golems";
+    let mut state = setup_combat_game(&[FIRE_GOLEMS, ICE_GOLEMS]);
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::Attack;
+    combat.declared_attack_targets = Some(
+        combat
+            .enemies
+            .iter()
+            .map(|enemy| enemy.instance_id.clone())
+            .collect(),
+    );
+    combat.declared_attack_type = Some(CombatType::Melee);
+    state.players[0]
+        .combat_accumulator
+        .attack
+        .normal_elements
+        .cold_fire = 8;
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::ResolveAttack)
+    });
+    assert!(state
+        .combat
+        .as_ref()
+        .unwrap()
+        .enemies
+        .iter()
+        .all(|enemy| enemy.is_defeated));
+}
+
+#[test]
+fn cancelling_an_elusive_attack_keeps_the_higher_armor() {
+    const AIR_ELEMENTAL: &str = "air_elemental";
+    let mut state = setup_combat_game(&[AIR_ELEMENTAL]);
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::Block;
+    combat.enemies[0].attacks_cancelled[0] = true;
+    let target = combat.enemies[0].instance_id.clone();
+
+    let mut undo = UndoStack::new();
+    for _ in 0..2 {
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(action, LegalAction::EndCombatPhase)
+        });
+    }
+    let evaluation = crate::combat_resolution::evaluate_attack(
+        &state,
+        &state.players[0],
+        &[target],
+        CombatType::Melee,
+    )
+    .unwrap();
+    assert_eq!(evaluation.result.total_armor, 8);
+}
+
+#[test]
+fn resisted_attack_components_are_combined_before_halving() {
+    const FIRE_GOLEMS: &str = "fire_golems";
+    let mut state = setup_combat_game(&[FIRE_GOLEMS]);
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::Attack;
+    combat.declared_attack_targets = Some(vec![combat.enemies[0].instance_id.clone()]);
+    combat.declared_attack_type = Some(CombatType::Melee);
+    state.players[0].combat_accumulator.attack.normal_elements = ElementalValues {
+        physical: 1,
+        fire: 1,
+        cold_fire: 3,
+        ..Default::default()
+    };
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::ResolveAttack)
+    });
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+}
+
+#[test]
+fn blocking_the_summon_completes_the_block_phase_successfully() {
+    const ORC_SUMMONERS: &str = "orc_summoners";
+    const GARGOYLE_TOKEN: &str = "gargoyle_1";
+    let mut state = setup_combat_game(&[ORC_SUMMONERS]);
+    state.enemy_tokens.brown_draw = vec![GARGOYLE_TOKEN.into()];
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::EndCombatPhase)
+    });
+    let combat = state.combat.as_ref().unwrap();
+    assert!(combat.enemies[0].is_summoner_hidden);
+    let summon = combat.enemies[1].instance_id.clone();
+    state.players[0].combat_accumulator.block_elements.physical = 5;
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::DeclareBlock { enemy_instance_id, attack_index: 0 }
+            if *enemy_instance_id == summon)
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::EndCombatPhase)
+    });
+    assert!(state.combat.as_ref().unwrap().all_damage_blocked_this_phase);
+}
+
+#[test]
+fn cancelling_a_zeroed_attack_keeps_a_partially_blocked_enemy_elusive() {
+    const CRYSTAL_SPRITES: &str = "crystal_sprites";
+    const CURSE: &str = "krang_curse";
+    let mut state = setup_combat_game(&[CRYSTAL_SPRITES]);
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::Block;
+    let target = combat.enemies[0].instance_id.clone();
+    execute_curse_attack_index(&mut state, 0, &SkillId::from(CURSE), target.as_str(), 0);
+    state.players[0].combat_accumulator.block_elements.fire = 1;
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::DeclareBlock {
+                attack_index: 1,
+                ..
+            }
+        )
+    });
+    state.combat.as_mut().unwrap().enemies[0].attacks_cancelled[0] = true;
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::EndCombatPhase)
+    });
+    let enemy = &state.combat.as_ref().unwrap().enemies[0];
+    assert_eq!(enemy.attacks_blocked, vec![false, true]);
+    assert!(!enemy.is_blocked);
+}
+
+#[test]
 fn declare_block_marks_attack_blocked() {
     let mut state = setup_combat_game(&["prowlers"]); // 4 physical
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
@@ -808,7 +1179,8 @@ fn cumbersome_spend_move_reduces_damage_in_auto_damage() {
 
     assert_eq!(state.players[0].move_points, 0);
     assert_eq!(
-        state.combat.as_ref().unwrap().cumbersome_reductions.get("enemy_0").copied().unwrap_or(0),
+        state.combat.as_ref().unwrap().cumbersome_attack_reductions
+            .get("enemy_0").and_then(|attacks| attacks.get(&0)).copied().unwrap_or(0),
         3
     );
 
@@ -826,6 +1198,24 @@ fn cumbersome_spend_move_reduces_damage_in_auto_damage() {
 }
 
 #[test]
+fn one_cumbersome_move_reduces_one_of_multiple_attacks() {
+    const ZOMBIE_HORDE: &str = "zombie_horde";
+    let mut state = setup_combat_game(&[ZOMBIE_HORDE]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.players[0].move_points = 1;
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::SpendMoveOnCumbersome { .. })
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::EndCombatPhase)
+    });
+    let enemy = &state.combat.as_ref().unwrap().enemies[0];
+    assert_eq!(enemy.attacks_blocked, vec![true, false, false]);
+    assert_eq!(enemy.attacks_damage_assigned, vec![false, true, true]);
+}
+
+#[test]
 fn cumbersome_reduced_to_zero_counts_as_blocked() {
     // Zombie Horde: 3×1 physical attacks, Cumbersome
     let mut state = setup_playing_game(vec!["march"]);
@@ -839,15 +1229,12 @@ fn cumbersome_reduced_to_zero_counts_as_blocked() {
 
     let mut undo = UndoStack::new();
 
-    // Spend 1 move on cumbersome → each 1-damage attack reduced to 0
-    let epoch = state.action_epoch;
-    apply_legal_action(
-        &mut state, &mut undo, 0,
-        &LegalAction::SpendMoveOnCumbersome {
-            enemy_instance_id: CombatInstanceId::from("enemy_0"),
-        },
-        epoch,
-    ).unwrap();
+    // Each 1-damage attack costs one Move point to reduce to zero.
+    for _ in 0..3 {
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(action, LegalAction::SpendMoveOnCumbersome { .. })
+        });
+    }
 
     // End Block → auto_damage: all attacks reduced to 0 → no wounds
     let epoch = state.action_epoch;
@@ -1387,6 +1774,39 @@ fn push_burning_shield_modifier(
         created_at_round: state.round,
         created_by_player_id: pid,
     });
+}
+
+#[test]
+fn burning_shield_can_block_an_attack_reduced_to_zero() {
+    const AIR_ELEMENTAL: &str = "air_elemental";
+    const CURSE: &str = "krang_curse";
+    let mut state = setup_combat_game(&[AIR_ELEMENTAL]);
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::Block;
+    let target = combat.enemies[0].instance_id.clone();
+    for _ in 0..2 {
+        execute_curse_attack_index(&mut state, 0, &SkillId::from(CURSE), target.as_str(), 0);
+    }
+    push_burning_shield_modifier(
+        &mut state,
+        0,
+        mk_types::modifier::BurningShieldMode::Attack,
+        4,
+    );
+    state.players[0].combat_accumulator.block_elements.cold_fire = 4;
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::DeclareBlock { .. })
+    });
+    assert_eq!(
+        state.players[0]
+            .combat_accumulator
+            .attack
+            .normal_elements
+            .fire,
+        4
+    );
 }
 
 #[test]
@@ -3169,14 +3589,10 @@ fn issue_1209_enemy_stat_exclude_resistance_checks_enemy_id() {
         created_by_player_id: state.players[0].id.clone(),
     });
 
-    // Check armor via compute_total_target_armor: must stay 6, not 5
-    let combat = state.combat.as_ref().unwrap();
-    let total_armor = crate::legal_actions::combat::compute_total_target_armor(
-        combat,
-        &[CombatInstanceId::from("enemy_0")],
-        &state.active_modifiers,
-        None,
-    );
+    // Check projected armor: must stay 6, not 5
+    let total_armor = crate::combat_resolution::evaluate_attack(
+        &state, &state.players[0], &[CombatInstanceId::from("enemy_0")], CombatType::Melee,
+    ).unwrap().result.total_armor;
     assert_eq!(
         total_armor, 6,
         "Fire-resistant Fire Elemental should not have armor reduced by Fire-excluded modifier"
@@ -3829,7 +4245,7 @@ fn issue_1209_curse_attack_index_skips_zeroed_attack_in_enumeration_and_unit_ass
 fn issue_1209_arcane_immune_enemy_ignores_all_enemies_armor_modifier() {
     // Shadow: ArcaneImmunity + Elusive (armor 8 unblocked / 4 blocked), no resistances.
     // Demolish AllEnemies Armor -1 (exclude_resistance: Fire) must NOT reduce Shadow's armor
-    // in either compute_total_target_armor or ResolveAttack.
+    // in either attack projection or execution.
     let mut state = setup_combat_game(&["shadow"]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     state.active_modifiers.push(mk_types::modifier::ActiveModifier {
@@ -3853,13 +4269,9 @@ fn issue_1209_arcane_immune_enemy_ignores_all_enemies_armor_modifier() {
         created_by_player_id: state.players[0].id.clone(),
     });
 
-    let combat = state.combat.as_ref().unwrap();
-    let total_armor = crate::legal_actions::combat::compute_total_target_armor(
-        combat,
-        &[CombatInstanceId::from("enemy_0")],
-        &state.active_modifiers,
-        None,
-    );
+    let total_armor = crate::combat_resolution::evaluate_attack(
+        &state, &state.players[0], &[CombatInstanceId::from("enemy_0")], CombatType::Melee,
+    ).unwrap().result.total_armor;
     assert_eq!(
         total_armor, 8,
         "Arcane Immune unblocked Shadow must keep elusive armor 8 under AllEnemies armor modifier"
@@ -3923,13 +4335,9 @@ fn issue_1209_removed_resistance_allows_exclude_resistance_modifier() {
         created_by_player_id: state.players[0].id.clone(),
     });
 
-    let combat = state.combat.as_ref().unwrap();
-    let total_armor = crate::legal_actions::combat::compute_total_target_armor(
-        combat,
-        &[CombatInstanceId::from("enemy_0")],
-        &state.active_modifiers,
-        None,
-    );
+    let total_armor = crate::combat_resolution::evaluate_attack(
+        &state, &state.players[0], &[CombatInstanceId::from("enemy_0")], CombatType::Melee,
+    ).unwrap().result.total_armor;
     assert_eq!(
         total_armor, 5,
         "Fire Elemental with stripped Fire resistance should be affected by Demolish (6 -> 5)"
@@ -4068,19 +4476,12 @@ fn issue_1209_enemy_stat_exclude_resistance_still_applies_to_non_resistant_enemy
         created_by_player_id: state.players[0].id.clone(),
     });
 
-    let combat = state.combat.as_ref().unwrap();
-    let prowlers_armor = crate::legal_actions::combat::compute_total_target_armor(
-        combat,
-        &[CombatInstanceId::from("enemy_0")],
-        &state.active_modifiers,
-        None,
-    );
-    let fire_elem_armor = crate::legal_actions::combat::compute_total_target_armor(
-        combat,
-        &[CombatInstanceId::from("enemy_1")],
-        &state.active_modifiers,
-        None,
-    );
+    let prowlers_armor = crate::combat_resolution::evaluate_attack(
+        &state, &state.players[0], &[CombatInstanceId::from("enemy_0")], CombatType::Melee,
+    ).unwrap().result.total_armor;
+    let fire_elem_armor = crate::combat_resolution::evaluate_attack(
+        &state, &state.players[0], &[CombatInstanceId::from("enemy_1")], CombatType::Melee,
+    ).unwrap().result.total_armor;
     assert_eq!(prowlers_armor, 2, "Non-Fire-resistant Prowlers should drop from 3 to 2");
     assert_eq!(fire_elem_armor, 6, "Fire-resistant Fire Elemental should remain at 6");
 }

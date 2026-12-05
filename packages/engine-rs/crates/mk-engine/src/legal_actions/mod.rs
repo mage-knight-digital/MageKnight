@@ -42,7 +42,7 @@ use crate::undo::UndoStack;
 
 use self::cards::{enumerate_combat_cards, enumerate_normal_cards};
 use self::combat::{
-    all_damage_assigned, enumerate_attack_declarations, enumerate_banner_fear,
+    enumerate_attack_declarations, enumerate_banner_fear,
     enumerate_block_boost, enumerate_block_declarations, enumerate_conversion_actions,
     enumerate_cumbersome_actions, enumerate_damage_assignments,
     enumerate_heroes_assault_payment, enumerate_resolve_attack,
@@ -141,6 +141,17 @@ pub fn enumerate_legal_actions_with_undo(
         }
     }
 
+    if let Some(assignee) = crate::cooperative_assault::cooperative_damage_assignee(state) {
+        if player_idx == assignee {
+            enumerate_damage_assignments(state, player_idx, &mut actions);
+            enumerate_thugs_damage_payment(state, player_idx, &mut actions);
+            if is_active_player(state, player_idx) && undo.can_undo() {
+                actions.push(LegalAction::Undo);
+            }
+        }
+        return LegalActionSet { epoch, player_idx, actions };
+    }
+
     // Out-of-turn interactive skill returns: non-active players can return skills.
     if !is_active_player(state, player_idx) {
         if state.round_phase == RoundPhase::PlayerTurns {
@@ -188,7 +199,9 @@ pub fn enumerate_legal_actions_with_undo(
             // AssignDamage phase: enumerate per-attack assignment options
             enumerate_damage_assignments(state, player_idx, &mut actions);
             enumerate_thugs_damage_payment(state, player_idx, &mut actions);
-            if all_damage_assigned(combat, state.players[player_idx].id.as_str(), &state.active_modifiers) {
+            if crate::combat_resolution::unassigned_attacks(
+                combat, state.players[player_idx].id.as_str(), &state.active_modifiers,
+            ).next().is_none() {
                 actions.push(LegalAction::EndCombatPhase);
             }
             if undo.can_undo() {

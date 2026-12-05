@@ -2202,6 +2202,71 @@ mod tests {
     }
 
     #[test]
+    fn hotseat_undo_respects_cooperative_damage_handoff() {
+        use mk_types::enums::CombatPhase;
+        use mk_types::ids::EnemyTokenId;
+        use mk_types::legal_action::LegalAction;
+
+        const PROWLERS_TOKENS: [&str; 2] = ["prowlers_1", "prowlers_2"];
+        let players = [
+            NewGamePlayer {
+                player_id: "player_0".to_owned(),
+                hero: Hero::Arythea,
+            },
+            NewGamePlayer {
+                player_id: "player_1".to_owned(),
+                hero: Hero::Tovak,
+            },
+        ];
+        let mut session = GameSession::new_hotseat(42, "full_conquest_2p", &players, &[]).unwrap();
+        session.state.round_phase = RoundPhase::PlayerTurns;
+        session.state.turn_order = session
+            .state
+            .players
+            .iter()
+            .map(|player| player.id.clone())
+            .collect();
+        session.state.current_player_index = 0;
+        let tokens = PROWLERS_TOKENS.map(EnemyTokenId::from);
+        mk_engine::combat::execute_enter_combat(
+            &mut session.state,
+            0,
+            &tokens,
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        let combat = session.state.combat.as_mut().unwrap();
+        combat.phase = CombatPhase::AssignDamage;
+        combat.enemy_assignments = Some(
+            session
+                .state
+                .players
+                .iter()
+                .zip(&combat.enemies)
+                .map(|(player, enemy)| (player.id.to_string(), vec![enemy.instance_id.to_string()]))
+                .collect(),
+        );
+
+        let epoch = session.state.action_epoch;
+        session
+            .apply_action(
+                &LegalAction::AssignDamageToHero {
+                    enemy_index: 0,
+                    attack_index: 0,
+                },
+                epoch,
+            )
+            .unwrap();
+        assert_eq!(session.view_player_idx(), 1);
+        assert!(session.undo_stack.can_undo());
+        assert!(!session.undo());
+        assert_eq!(session.view_player_idx(), 1);
+        assert!(session.state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0]);
+    }
+
+    #[test]
     fn issue_1242_pending_ownership_and_hotseat_privacy() {
         let players = vec![
             NewGamePlayer {

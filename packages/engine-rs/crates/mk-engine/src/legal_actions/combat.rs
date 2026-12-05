@@ -5,10 +5,7 @@ use mk_types::enums::*;
 use mk_types::legal_action::LegalAction;
 use mk_types::state::*;
 
-use crate::combat_resolution::{
-    auto_assign_defend, calculate_effective_attack, calculate_effective_block,
-    effective_city_color_for_enemy, has_ability, subtract_elements,
-};
+use crate::combat_resolution::{self, attack_is_prevented, can_attack_player, has_ability, player_faces_enemy};
 
 // =============================================================================
 // Block enumeration
@@ -40,50 +37,31 @@ pub(super) fn enumerate_block_declarations(
         return;
     }
 
-    let player_id = state.players[player_idx].id.as_str();
-
     for enemy in &combat.enemies {
-        if enemy.is_defeated {
+        if !can_attack_player(combat, enemy, player.id.as_str(), &state.active_modifiers) {
             continue;
         }
-
-        // Filter by cooperative assault assignments
-        if !crate::cooperative_assault::is_enemy_assigned_to_player(
-            &combat.enemy_assignments,
-            player_id,
-            enemy.instance_id.as_str(),
-        ) {
+        let Some(def) = get_enemy(enemy.enemy_id.as_str()) else {
             continue;
-        }
-
-        let def = match get_enemy(enemy.enemy_id.as_str()) {
-            Some(d) => d,
-            None => continue,
         };
-
-        let num_attacks = attack_count(def);
-
-        for attack_index in 0..num_attacks {
-            // Skip already-blocked or cancelled attacks
-            if enemy.attacks_blocked.get(attack_index).copied().unwrap_or(false) {
+        for attack_index in 0..attack_count(def) {
+            if attack_is_prevented(enemy, attack_index) {
                 continue;
             }
-            if enemy.attacks_cancelled.get(attack_index).copied().unwrap_or(false) {
-                continue;
-            }
-
-            let enemy_city_color = effective_city_color_for_enemy(combat, enemy);
-            let (damage, attack_element, is_swift) = crate::combat_resolution::get_enemy_attack_info_with_city(def, attack_index, enemy_city_color);
-
-            // Skip zero-damage attacks (e.g., summon attacks)
-            if damage == 0 {
-                continue;
-            }
-
-            let required = if is_swift { damage * 2 } else { damage };
-            let effective_block = calculate_effective_block(block_elements, attack_element);
-
-            if effective_block >= required {
+            let attack = combat_resolution::effective_enemy_attack(
+                combat,
+                enemy,
+                def,
+                attack_index,
+                &state.active_modifiers,
+            );
+            let block = combat_resolution::evaluate_block(
+                block_elements,
+                attack.damage,
+                attack.element,
+                attack.is_swift,
+            );
+            if (attack.damage > 0 || attack.reduced_to_zero) && block.success {
                 actions.push(LegalAction::DeclareBlock {
                     enemy_instance_id: enemy.instance_id.clone(),
                     attack_index,
@@ -184,61 +162,11 @@ pub(super) fn enumerate_cumbersome_actions(
         return;
     }
 
-    let player_id = player.id.as_str();
-
     for enemy in &combat.enemies {
-        if enemy.is_defeated {
-            continue;
-        }
-
-        // Filter by cooperative assault assignments
-        if !crate::cooperative_assault::is_enemy_assigned_to_player(
-            &combat.enemy_assignments,
-            player_id,
-            enemy.instance_id.as_str(),
-        ) {
-            continue;
-        }
-
-        let def = match get_enemy(enemy.enemy_id.as_str()) {
-            Some(d) => d,
-            None => continue,
-        };
-
-        let has_granted_cumbersome = state.active_modifiers.iter().any(|m| {
-            matches!(&m.effect, mk_types::modifier::ModifierEffect::GrantEnemyAbility { ability }
-                if *ability == EnemyAbilityType::Cumbersome)
-            && matches!(&m.scope, mk_types::modifier::ModifierScope::OneEnemy { enemy_id }
-                if enemy_id == enemy.instance_id.as_str())
-        });
-        if !has_ability(def, EnemyAbilityType::Cumbersome) && !has_granted_cumbersome {
-            continue;
-        }
-
-        // Calculate total reducible attack damage for this enemy
-        let num_attacks = attack_count(def);
-        let mut total_damage = 0u32;
-        for attack_index in 0..num_attacks {
-            // Skip already-blocked or cancelled attacks
-            if enemy.attacks_blocked.get(attack_index).copied().unwrap_or(false) {
-                continue;
-            }
-            if enemy.attacks_cancelled.get(attack_index).copied().unwrap_or(false) {
-                continue;
-            }
-            let enemy_city_color = effective_city_color_for_enemy(combat, enemy);
-            let (damage, _, _) = crate::combat_resolution::get_enemy_attack_info_with_city(def, attack_index, enemy_city_color);
-            total_damage += damage;
-        }
-
-        let current_reduction = combat
-            .cumbersome_reductions
-            .get(enemy.instance_id.as_str())
-            .copied()
-            .unwrap_or(0);
-
-        // Can still reduce if current reduction hasn't zeroed out all attacks
-        if current_reduction < total_damage {
+        if can_attack_player(combat, enemy, player.id.as_str(), &state.active_modifiers)
+            && combat_resolution::next_cumbersome_attack(combat, enemy, &state.active_modifiers)
+                .is_some()
+        {
             actions.push(LegalAction::SpendMoveOnCumbersome {
                 enemy_instance_id: enemy.instance_id.clone(),
             });
@@ -311,212 +239,14 @@ pub(super) fn enumerate_resolve_attack(
 }
 
 /// Check if accumulated attack is sufficient to defeat the declared targets.
-///
-/// Reuses the same logic as `is_attack_subset_sufficient` but takes target IDs directly.
 pub(crate) fn is_declared_attack_sufficient(
     state: &GameState,
     player_idx: usize,
     target_ids: &[mk_types::ids::CombatInstanceId],
     attack_type: CombatType,
 ) -> bool {
-    let combat = match state.combat.as_ref() {
-        Some(c) => c,
-        None => return false,
-    };
-
-    let accumulator = &state.players[player_idx].combat_accumulator;
-    let modifiers = &state.active_modifiers;
-
-    // Phase-based pool selection: in RangedSiege, combine ranged+siege pools
-    // (ranged only if no target is fortified). In Attack phase, use normal pool.
-    let mut available = if combat.phase == CombatPhase::RangedSiege {
-        let siege_available = subtract_elements(
-            &accumulator.attack.siege_elements,
-            &accumulator.assigned_attack.siege_elements,
-        );
-        if any_target_fortified(combat, target_ids, modifiers) {
-            // Fortified targets → siege only
-            siege_available
-        } else {
-            // No fortified targets → combine ranged + siege
-            let ranged_available = subtract_elements(
-                &accumulator.attack.ranged_elements,
-                &accumulator.assigned_attack.ranged_elements,
-            );
-            crate::combat_resolution::add_elements(&siege_available, &ranged_available)
-        }
-    } else {
-        let (total_elements, assigned_elements) = match attack_type {
-            CombatType::Melee => (
-                &accumulator.attack.normal_elements,
-                &accumulator.assigned_attack.normal_elements,
-            ),
-            CombatType::Ranged => (
-                &accumulator.attack.ranged_elements,
-                &accumulator.assigned_attack.ranged_elements,
-            ),
-            CombatType::Siege => (
-                &accumulator.attack.siege_elements,
-                &accumulator.assigned_attack.siege_elements,
-            ),
-        };
-        subtract_elements(total_elements, assigned_elements)
-    };
-
-    // Hook: DoublePhysicalAttacks (Sword of Justice powered)
-    let player_id = &state.players[player_idx].id;
-    if state.active_modifiers.iter().any(|m| {
-        matches!(&m.effect, mk_types::modifier::ModifierEffect::DoublePhysicalAttacks)
-            && matches!(&m.source, mk_types::modifier::ModifierSource::Card { player_id: pid, .. }
-                | mk_types::modifier::ModifierSource::Skill { player_id: pid, .. }
-                if pid == player_id)
-    }) {
-        available.physical *= 2;
-    }
-
-    // Add per-enemy attack bonuses for declared targets
-    let per_enemy_bonus = sum_per_enemy_attack(combat, target_ids, combat.phase, attack_type, modifiers);
-    available = crate::combat_resolution::add_elements(&available, &per_enemy_bonus);
-
-    let mut targets: Vec<(&CombatEnemy, &mk_data::enemies::EnemyDefinition)> = Vec::new();
-    for target_id in target_ids {
-        let enemy = match combat.enemies.iter().find(|e| e.instance_id == *target_id) {
-            Some(e) => e,
-            None => return false,
-        };
-        let def = match get_enemy(enemy.enemy_id.as_str()) {
-            Some(d) => d,
-            None => return false,
-        };
-        targets.push((enemy, def));
-    }
-
-    // Combine resistances (accounting for RemoveResistances modifier)
-    let combined_resistances = {
-        let mut combined = Vec::new();
-        for (enemy, def) in &targets {
-            if crate::combat_resolution::are_resistances_removed(
-                modifiers,
-                enemy.instance_id.as_str(),
-            ) {
-                continue;
-            }
-            for &res in def.resistances {
-                if !combined.contains(&res) {
-                    combined.push(res);
-                }
-            }
-        }
-        combined
-    };
-    let effective_attack = calculate_effective_attack(&available, &combined_resistances);
-
-    // Compute defend assignments
-    let defend_assignments = auto_assign_defend(
-        &combat.enemies,
-        target_ids,
-        &combat.used_defend,
-        &combat.defend_bonuses,
-    );
-
-    let total_armor = compute_total_target_armor(combat, target_ids, modifiers, Some(&defend_assignments));
-
-    effective_attack >= total_armor
-}
-
-/// Compute total effective armor for a set of declared attack targets.
-///
-/// Sums each target's armor (base + vampiric + defend + city bonuses + modifiers).
-/// If `extra_defend` is provided, those assignments are added on top of stored defend bonuses.
-pub(crate) fn compute_total_target_armor(
-    combat: &CombatState,
-    target_ids: &[mk_types::ids::CombatInstanceId],
-    modifiers: &[mk_types::modifier::ActiveModifier],
-    extra_defend: Option<&std::collections::BTreeMap<String, u32>>,
-) -> u32 {
-    target_ids
-        .iter()
-        .filter_map(|id| {
-            let enemy = combat.enemies.iter().find(|e| e.instance_id == *id)?;
-            let def = get_enemy(enemy.enemy_id.as_str())?;
-            let vampiric = combat
-                .vampiric_armor_bonus
-                .get(enemy.instance_id.as_str())
-                .copied()
-                .unwrap_or(0);
-            let new_defend = extra_defend
-                .and_then(|m| m.get(enemy.instance_id.as_str()).copied())
-                .unwrap_or(0);
-            let stored_defend = combat
-                .defend_bonuses
-                .get(enemy.instance_id.as_str())
-                .copied()
-                .unwrap_or(0);
-            let defend = new_defend + stored_defend;
-            let enemy_city_color = effective_city_color_for_enemy(combat, enemy);
-            let base = crate::combat_resolution::get_effective_armor_with_city(
-                def,
-                combat.phase,
-                vampiric,
-                defend,
-                enemy_city_color,
-                enemy.is_blocked,
-            );
-            if !has_ability(def, EnemyAbilityType::ArcaneImmunity) {
-                let (armor_change, armor_min) =
-                    crate::combat_resolution::get_enemy_armor_modifier(
-                        modifiers,
-                        &enemy.instance_id,
-                        &enemy.enemy_id,
-                    );
-                if armor_change != 0 {
-                    return Some((base as i32 + armor_change).max(armor_min as i32) as u32);
-                }
-            }
-            Some(base)
-        })
-        .sum()
-}
-
-/// Sum per-enemy attack bonuses for the given targets, returning the phase-appropriate
-/// elemental values to add to the available attack pool.
-///
-/// In RangedSiege phase, respects fortification: if any target is fortified, only siege
-/// elements are included (matching global accumulator logic).
-pub(crate) fn sum_per_enemy_attack(
-    combat: &CombatState,
-    target_ids: &[mk_types::ids::CombatInstanceId],
-    phase: CombatPhase,
-    attack_type: CombatType,
-    modifiers: &[mk_types::modifier::ActiveModifier],
-) -> ElementalValues {
-    let mut total = ElementalValues::default();
-    let fortified = phase == CombatPhase::RangedSiege
-        && any_target_fortified(combat, target_ids, modifiers);
-    for target_id in target_ids {
-        if let Some(bonus) = combat.per_enemy_attack.get(target_id.as_str()) {
-            let elements = if phase == CombatPhase::RangedSiege {
-                if fortified {
-                    // Fortified targets → siege only
-                    bonus.siege_elements
-                } else {
-                    // No fortified targets → combine ranged + siege
-                    crate::combat_resolution::add_elements(
-                        &bonus.ranged_elements,
-                        &bonus.siege_elements,
-                    )
-                }
-            } else {
-                match attack_type {
-                    CombatType::Melee => bonus.normal_elements,
-                    CombatType::Ranged => bonus.ranged_elements,
-                    CombatType::Siege => bonus.siege_elements,
-                }
-            };
-            total = crate::combat_resolution::add_elements(&total, &elements);
-        }
-    }
-    total
+    combat_resolution::evaluate_attack(state, &state.players[player_idx], target_ids, attack_type)
+        .is_some_and(|evaluation| evaluation.result.success)
 }
 
 /// Compute eligible enemy instance IDs for an attack type.
@@ -536,15 +266,8 @@ pub fn eligible_attack_targets(
             if enemy.is_defeated {
                 return false;
             }
-            // Filter by cooperative assault assignments
-            if let Some(pid) = player_id {
-                if !crate::cooperative_assault::is_enemy_assigned_to_player(
-                    &combat.enemy_assignments,
-                    pid,
-                    enemy.instance_id.as_str(),
-                ) {
-                    return false;
-                }
+            if player_id.is_some_and(|id| !player_faces_enemy(combat, id, enemy)) {
+                return false;
             }
             let def = match get_enemy(enemy.enemy_id.as_str()) {
                 Some(d) => d,
@@ -560,33 +283,6 @@ pub fn eligible_attack_targets(
         })
         .map(|e| e.instance_id.clone())
         .collect()
-}
-
-/// Check if any of the given target enemies are effectively fortified.
-///
-/// Used during RangedSiege to determine whether ranged attacks can contribute:
-/// if any target is fortified, only siege counts.
-pub(crate) fn any_target_fortified(
-    combat: &CombatState,
-    target_ids: &[mk_types::ids::CombatInstanceId],
-    modifiers: &[mk_types::modifier::ActiveModifier],
-) -> bool {
-    target_ids.iter().any(|id| {
-        let enemy = match combat.enemies.iter().find(|e| e.instance_id == *id) {
-            Some(e) => e,
-            None => return false,
-        };
-        let def = match get_enemy(enemy.enemy_id.as_str()) {
-            Some(d) => d,
-            None => return false,
-        };
-        crate::combat_resolution::is_effectively_fortified(
-            def,
-            enemy.instance_id.as_str(),
-            combat.is_at_fortified_site,
-            modifiers,
-        )
-    })
 }
 
 // =============================================================================
@@ -615,154 +311,28 @@ pub(super) fn enumerate_damage_assignments(
     }
 
     let player = &state.players[player_idx];
-    let player_id = player.id.as_str();
+    let Some((enemy_index, attack_index, _, _)) =
+        combat_resolution::unassigned_attacks(combat, player.id.as_str(), &state.active_modifiers)
+            .next()
+    else {
+        return;
+    };
+    actions.push(LegalAction::AssignDamageToHero {
+        enemy_index,
+        attack_index,
+    });
 
-    // Find first unassigned attack (sequential)
-    for (enemy_idx, enemy) in combat.enemies.iter().enumerate() {
-        if enemy.is_defeated {
-            continue;
-        }
-
-        // Filter by cooperative assault assignments
-        if !crate::cooperative_assault::is_enemy_assigned_to_player(
-            &combat.enemy_assignments,
-            player_id,
-            enemy.instance_id.as_str(),
-        ) {
-            continue;
-        }
-
-        // Skip hidden summoners (they don't deal damage)
-        if enemy.is_summoner_hidden {
-            continue;
-        }
-
-        // Skip enemies whose attacks are cancelled/skipped
-        if crate::combat_resolution::is_enemy_attacks_skipped(
-            &state.active_modifiers,
-            enemy.instance_id.as_str(),
-        ) {
-            continue;
-        }
-
-        let def = match get_enemy(enemy.enemy_id.as_str()) {
-            Some(d) => d,
-            None => continue,
-        };
-
-        let num_attacks = attack_count(def);
-
-        for attack_idx in 0..num_attacks {
-            // Skip already-assigned, blocked, or cancelled attacks
-            if enemy.attacks_damage_assigned.get(attack_idx).copied().unwrap_or(true) {
-                continue;
+    if combat.units_allowed {
+        for unit in &player.units {
+            if matches!(unit.state, UnitState::Ready | UnitState::Spent) && !unit.wounded {
+                actions.push(LegalAction::AssignDamageToUnit {
+                    enemy_index,
+                    attack_index,
+                    unit_instance_id: unit.instance_id.clone(),
+                });
             }
-            if enemy.attacks_blocked.get(attack_idx).copied().unwrap_or(false) {
-                continue;
-            }
-            if enemy.attacks_cancelled.get(attack_idx).copied().unwrap_or(false) {
-                continue;
-            }
-
-            // Check effective damage > 0 (zero-damage attacks skip assignment)
-            let effective_damage = crate::combat_resolution::effective_enemy_attack_damage(
-                combat,
-                enemy,
-                def,
-                attack_idx,
-                &state.active_modifiers,
-            );
-            if effective_damage == 0 {
-                continue;
-            }
-
-            // This is the next attack to assign
-            // Option 1: Always can assign to hero
-            actions.push(LegalAction::AssignDamageToHero {
-                enemy_index: enemy_idx,
-                attack_index: attack_idx,
-            });
-
-            // Option 2: Each eligible unit (if units_allowed)
-            // Rules: "You can assign damage to a Unit as long as it is not Wounded.
-            // Unwounded Spent Units can have damage assigned to them."
-            if combat.units_allowed {
-                for unit in &player.units {
-                    if unit.state != UnitState::Ready && unit.state != UnitState::Spent {
-                        continue;
-                    }
-                    if unit.wounded {
-                        continue;
-                    }
-                    actions.push(LegalAction::AssignDamageToUnit {
-                        enemy_index: enemy_idx,
-                        attack_index: attack_idx,
-                        unit_instance_id: unit.instance_id.clone(),
-                    });
-                }
-            }
-
-            return; // Only enumerate for the FIRST unassigned attack
         }
     }
-}
-
-/// Check if all damage has been assigned (no remaining unblocked, uncancelled, unassigned attacks).
-///
-/// In cooperative assault, only considers enemies assigned to the given player.
-pub(super) fn all_damage_assigned(combat: &CombatState, player_id: &str, modifiers: &[mk_types::modifier::ActiveModifier]) -> bool {
-    for enemy in &combat.enemies {
-        if enemy.is_defeated || enemy.is_summoner_hidden {
-            continue;
-        }
-
-        // Filter by cooperative assault assignments
-        if !crate::cooperative_assault::is_enemy_assigned_to_player(
-            &combat.enemy_assignments,
-            player_id,
-            enemy.instance_id.as_str(),
-        ) {
-            continue;
-        }
-
-        // Skip enemies whose attacks are cancelled/skipped (must match enumerate_damage_assignments)
-        if crate::combat_resolution::is_enemy_attacks_skipped(
-            modifiers,
-            enemy.instance_id.as_str(),
-        ) {
-            continue;
-        }
-
-        let def = match get_enemy(enemy.enemy_id.as_str()) {
-            Some(d) => d,
-            None => continue,
-        };
-
-        let num_attacks = attack_count(def);
-        for attack_idx in 0..num_attacks {
-            if enemy.attacks_damage_assigned.get(attack_idx).copied().unwrap_or(true) {
-                continue;
-            }
-            if enemy.attacks_blocked.get(attack_idx).copied().unwrap_or(false) {
-                continue;
-            }
-            if enemy.attacks_cancelled.get(attack_idx).copied().unwrap_or(false) {
-                continue;
-            }
-            let effective_damage = crate::combat_resolution::effective_enemy_attack_damage(
-                combat,
-                enemy,
-                def,
-                attack_idx,
-                modifiers,
-            );
-            if effective_damage == 0 {
-                continue;
-            }
-            return false; // Found an unassigned attack with damage
-        }
-    }
-    true
 }
 
 // =============================================================================

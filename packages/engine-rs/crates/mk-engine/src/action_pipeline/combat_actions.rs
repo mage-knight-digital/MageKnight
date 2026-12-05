@@ -25,62 +25,54 @@ pub(super) fn apply_declare_block(
 ) -> Result<ApplyResult, ApplyError> {
     let player_id = state.players[player_idx].id.clone();
 
-    // Phase 1: Read-only — compute city color for this enemy and resolve block
-    let (block_result, enemy_idx, city_color, enemy_id) = {
-        let combat = state
-            .combat
-            .as_ref()
-            .ok_or_else(|| ApplyError::InternalError("DeclareBlock with no combat".into()))?;
+    let combat = state
+        .combat
+        .as_ref()
+        .ok_or_else(|| ApplyError::InternalError("DeclareBlock with no combat".into()))?;
+    let (enemy_idx, enemy) = combat
+        .enemies
+        .iter()
+        .enumerate()
+        .find(|(_, enemy)| enemy.instance_id == *enemy_instance_id)
+        .ok_or_else(|| ApplyError::InternalError("DeclareBlock: enemy not found".into()))?;
+    let enemy_id = enemy.enemy_id.clone();
+    let def = get_enemy(enemy_id.as_str())
+        .ok_or_else(|| ApplyError::InternalError("DeclareBlock: unknown enemy".into()))?;
+    if attack_index >= attack_count(def)
+        || !combat_resolution::can_attack_player(
+            combat,
+            enemy,
+            player_id.as_str(),
+            &state.active_modifiers,
+        )
+        || combat_resolution::attack_is_prevented(enemy, attack_index)
+    {
+        return Err(ApplyError::InternalError(
+            "DeclareBlock: ineligible attack".into(),
+        ));
+    }
+    let attack = combat_resolution::effective_enemy_attack(
+        combat,
+        enemy,
+        def,
+        attack_index,
+        &state.active_modifiers,
+    );
+    let block_result = combat_resolution::evaluate_block(
+        &state.players[player_idx].combat_accumulator.block_elements,
+        attack.damage,
+        attack.element,
+        attack.is_swift,
+    );
 
-        let (idx, enemy) = combat
-            .enemies
-            .iter()
-            .enumerate()
-            .find(|(_, e)| e.instance_id == *enemy_instance_id)
-            .ok_or_else(|| ApplyError::InternalError("DeclareBlock: enemy not found".into()))?;
-
-        let def = get_enemy(enemy.enemy_id.as_str())
-            .ok_or_else(|| ApplyError::InternalError("DeclareBlock: unknown enemy".into()))?;
-
-        let city_color = combat_resolution::effective_city_color_for_enemy(combat, enemy);
-        let player = &state.players[player_idx];
-        let block_result = combat_resolution::resolve_block_with_city(
-            &player.combat_accumulator.block_elements,
-            def,
-            attack_index,
-            city_color,
-        );
-
-        (block_result, idx, city_color, enemy.enemy_id.clone())
-    };
-
-    // Phase 2: Mutate
     if block_result.success {
-        let combat = state.combat.as_mut().unwrap();
-        let def = get_enemy(combat.enemies[enemy_idx].enemy_id.as_str()).unwrap();
+        let enemy = &mut state.combat.as_mut().unwrap().enemies[enemy_idx];
+        enemy.attacks_blocked[attack_index] = true;
+        enemy.is_blocked = enemy.attacks_blocked.iter().all(|&blocked| blocked);
 
-        // Mark attack as blocked
-        combat.enemies[enemy_idx].attacks_blocked[attack_index] = true;
-
-        // Check if all attacks are now blocked
-        let num_attacks = attack_count(def);
-        let all_blocked = (0..num_attacks).all(|i| {
-            combat.enemies[enemy_idx].attacks_blocked.get(i).copied().unwrap_or(false)
-                || combat.enemies[enemy_idx].attacks_cancelled.get(i).copied().unwrap_or(false)
-                || {
-                    let (dmg, _, _) = combat_resolution::get_enemy_attack_info_with_city(def, i, city_color);
-                    dmg == 0
-                }
-        });
-        if all_blocked {
-            combat.enemies[enemy_idx].is_blocked = true;
-        }
-
-        // Burning Shield / Exploding Shield: consume modifier on successful block
         apply_burning_shield_on_block(state, player_idx, enemy_instance_id);
-
-        // Shield Bash: excess undoubled block reduces enemy armor (not consumed)
-        apply_shield_bash_on_block(state, player_idx, enemy_instance_id, attack_index, city_color);
+        let excess = block_result.effective_block.saturating_sub(attack.damage);
+        apply_shield_bash_on_block(state, player_idx, enemy_instance_id, excess);
     }
 
     let enemy_fully_blocked = state
@@ -194,16 +186,15 @@ pub(super) fn apply_burning_shield_on_block(
 /// - Ice Resistant (FAQ S7: blue card = ice element)
 /// - Summoned (Q6)
 /// - Arcane Immune (FAQ S5)
-pub(super) fn apply_shield_bash_on_block(
+fn apply_shield_bash_on_block(
     state: &mut GameState,
     player_idx: usize,
     blocked_enemy_id: &CombatInstanceId,
-    attack_index: usize,
-    city_color: Option<BasicManaColor>,
+    excess: u32,
 ) {
     use mk_types::modifier::{
-        ActiveModifier, EnemyStat as ModEnemyStat, ModifierDuration, ModifierEffect,
-        ModifierScope, ModifierSource,
+        ActiveModifier, EnemyStat as ModEnemyStat, ModifierDuration, ModifierEffect, ModifierScope,
+        ModifierSource,
     };
 
     let pid = state.players[player_idx].id.clone();
@@ -251,35 +242,12 @@ pub(super) fn apply_shield_bash_on_block(
         return;
     }
 
-    // 3. Get undoubled base attack (raw damage, NOT Swift-doubled)
-    let (base_damage, attack_element, _is_swift) =
-        combat_resolution::get_enemy_attack_info_with_city(def, attack_index, city_color);
-
-    // 4. Apply cumbersome reduction
-    let cumbersome_reduction = combat
-        .cumbersome_reductions
-        .get(blocked_enemy_id.as_str())
-        .copied()
-        .unwrap_or(0);
-    let undoubled_required = base_damage.saturating_sub(cumbersome_reduction);
-
-    // 5. Get undoubled effective block from the accumulator (still has raw values at this point)
-    let effective_block = combat_resolution::calculate_effective_block(
-        &state.players[player_idx].combat_accumulator.block_elements,
-        attack_element,
-    );
-
-    // 6. Calculate excess
-    let excess = effective_block.saturating_sub(undoubled_required);
     if excess == 0 {
         return;
     }
 
-    // 7. Push EnemyStat(Armor) modifier scoped to this enemy
-    let mod_id = mk_types::ids::ModifierId::from(format!(
-        "shield_bash_armor_{}",
-        blocked_enemy_id.as_str()
-    ));
+    let mod_id =
+        mk_types::ids::ModifierId::from(format!("shield_bash_armor_{}", blocked_enemy_id.as_str()));
     state.active_modifiers.push(ActiveModifier {
         id: mod_id,
         source: ModifierSource::Card {
@@ -312,250 +280,45 @@ pub(super) fn apply_resolve_attack(
 ) -> Result<ApplyResult, ApplyError> {
     let combat = state
         .combat
-        .as_mut()
+        .as_ref()
         .ok_or_else(|| ApplyError::InternalError("ResolveAttack with no combat".into()))?;
-
-    let target_ids = combat
-        .declared_attack_targets
-        .take()
-        .ok_or_else(|| ApplyError::InternalError("ResolveAttack: no declared targets".into()))?;
-    let attack_type = combat
-        .declared_attack_type
-        .take()
-        .ok_or_else(|| ApplyError::InternalError("ResolveAttack: no declared attack type".into()))?;
-
-    apply_declare_attack_inner(state, player_idx, &target_ids, attack_type)
-}
-
-pub(super) fn apply_declare_attack_inner(
-    state: &mut GameState,
-    player_idx: usize,
-    target_instance_ids: &[CombatInstanceId],
-    attack_type: CombatType,
-) -> Result<ApplyResult, ApplyError> {
-    // Phase 1: Collect indices and compute resolution without holding borrows across mutation.
-    let (target_indices, enemy_ids, result, available, target_count, defend_assignments) = {
-        let combat = state
-            .combat
-            .as_ref()
-            .ok_or_else(|| ApplyError::InternalError("DeclareAttack with no combat".into()))?;
-
-        // Find target indices and definitions
-        let mut target_indices: Vec<usize> = Vec::new();
-        let mut target_pairs: Vec<(CombatEnemy, &mk_data::enemies::EnemyDefinition)> = Vec::new();
-
-        for target_id in target_instance_ids {
-            let (idx, enemy) = combat
-                .enemies
-                .iter()
-                .enumerate()
-                .find(|(_, e)| e.instance_id == *target_id)
-                .ok_or_else(|| {
-                    ApplyError::InternalError(format!(
-                        "DeclareAttack: enemy {} not found",
-                        target_id.as_str()
-                    ))
-                })?;
-
-            let def = get_enemy(enemy.enemy_id.as_str()).ok_or_else(|| {
-                ApplyError::InternalError("DeclareAttack: unknown enemy".into())
-            })?;
-
-            target_indices.push(idx);
-            target_pairs.push((enemy.clone(), def));
-        }
-
-        let enemy_ids: Vec<EnemyId> = target_pairs.iter().map(|(e, _)| e.enemy_id.clone()).collect();
-
-        // Phase-based pool selection: in RangedSiege, combine ranged+siege pools
-        // (ranged only if no target is fortified). In Attack phase, use declared type.
-        let accumulator = &state.players[player_idx].combat_accumulator;
-        let mut available = if combat.phase == CombatPhase::RangedSiege {
-            let siege_available = combat_resolution::subtract_elements(
-                &accumulator.attack.siege_elements,
-                &accumulator.assigned_attack.siege_elements,
-            );
-            if crate::legal_actions::combat::any_target_fortified(combat, target_instance_ids, &state.active_modifiers) {
-                // Fortified targets → siege only
-                siege_available
-            } else {
-                // No fortified targets → combine ranged + siege
-                let ranged_available = combat_resolution::subtract_elements(
-                    &accumulator.attack.ranged_elements,
-                    &accumulator.assigned_attack.ranged_elements,
-                );
-                combat_resolution::add_elements(&siege_available, &ranged_available)
-            }
-        } else {
-            let (total_elements, assigned_elements) = match attack_type {
-                CombatType::Melee => (
-                    &accumulator.attack.normal_elements,
-                    &accumulator.assigned_attack.normal_elements,
-                ),
-                CombatType::Ranged => (
-                    &accumulator.attack.ranged_elements,
-                    &accumulator.assigned_attack.ranged_elements,
-                ),
-                CombatType::Siege => (
-                    &accumulator.attack.siege_elements,
-                    &accumulator.assigned_attack.siege_elements,
-                ),
-            };
-            combat_resolution::subtract_elements(total_elements, assigned_elements)
-        };
-
-        // Hook: DoublePhysicalAttacks (Sword of Justice powered)
-        let player_id = &state.players[player_idx].id;
-        if state.active_modifiers.iter().any(|m| {
-            matches!(&m.effect, mk_types::modifier::ModifierEffect::DoublePhysicalAttacks)
-                && matches!(&m.source, mk_types::modifier::ModifierSource::Card { player_id: pid, .. }
-                    | mk_types::modifier::ModifierSource::Skill { player_id: pid, .. }
-                    if pid == player_id)
-        }) {
-            available.physical *= 2;
-        }
-
-        // Add per-enemy attack bonuses for declared targets (for resolution only,
-        // not for assigned_attack — these bonuses are not in the global pool).
-        let per_enemy_bonus = crate::legal_actions::combat::sum_per_enemy_attack(
-            combat, target_instance_ids, combat.phase, attack_type,
-            &state.active_modifiers,
-        );
-        let available_with_bonus = combat_resolution::add_elements(&available, &per_enemy_bonus);
-
-        // Hook: Build removed resistances from modifiers
-        let removed_resistances = build_removed_resistances(
-            &state.active_modifiers, &target_pairs, player_idx, &state.players[player_idx].id,
-        );
-
-        // Build ref pairs for resolution
-        let ref_pairs: Vec<(&CombatEnemy, &mk_data::enemies::EnemyDefinition)> =
-            target_pairs.iter().map(|(e, d)| (e, *d)).collect();
-
-        // Compute bonus armor (vampiric + defend)
-        let defend_assignments = combat_resolution::auto_assign_defend(
-            &combat.enemies,
-            target_instance_ids,
-            &combat.used_defend,
-            &combat.defend_bonuses,
-        );
-
-        let mut bonus_armor = std::collections::BTreeMap::new();
-        for (enemy, def) in &target_pairs {
-            let vampiric = combat
-                .vampiric_armor_bonus
-                .get(enemy.instance_id.as_str())
-                .copied()
-                .unwrap_or(0);
-            // New defend from this attack's auto-assignment
-            let new_defend = defend_assignments
-                .get(enemy.instance_id.as_str())
-                .copied()
-                .unwrap_or(0);
-            // Persisted defend from a previous attack (FAQ S29)
-            let stored_defend = combat
-                .defend_bonuses
-                .get(enemy.instance_id.as_str())
-                .copied()
-                .unwrap_or(0);
-            // Per-enemy city armor bonus (FAQ S4: only city defenders, not rampaging)
-            let enemy_city = combat_resolution::effective_city_color_for_enemy(combat, enemy);
-            let city_armor = combat_resolution::city_armor_bonus(enemy_city);
-
-            let base_bonus = (vampiric + new_defend + stored_defend + city_armor) as i32;
-
-            // Apply EnemyStat(Armor) modifiers (Shield Bash, Curse armor mode)
-            // Skip for Arcane Immune enemies (consistent with existing guards)
-            let has_arcane_immune = def.abilities.contains(&EnemyAbilityType::ArcaneImmunity);
-            if !has_arcane_immune {
-                let (armor_change, armor_min) = combat_resolution::get_enemy_armor_modifier(
-                    &state.active_modifiers,
-                    &enemy.instance_id,
-                    &enemy.enemy_id,
-                );
-                if armor_change != 0 {
-                    let base_for_phase = combat_resolution::get_enemy_armor_for_phase(def, combat.phase, enemy.is_blocked);
-                    let adjusted_total = (base_for_phase as i32 + base_bonus + armor_change)
-                        .max(armor_min as i32);
-                    let adjusted_bonus = adjusted_total - base_for_phase as i32;
-                    bonus_armor.insert(enemy.instance_id.as_str().to_string(), adjusted_bonus);
-                } else {
-                    bonus_armor.insert(enemy.instance_id.as_str().to_string(), base_bonus);
-                }
-            } else {
-                bonus_armor.insert(enemy.instance_id.as_str().to_string(), base_bonus);
-            }
-        }
-
-        // Pass None for city_color since we baked city armor into bonus_armor per-enemy
-        let result = combat_resolution::resolve_attack_with_city(
-            &available_with_bonus, &ref_pairs, combat.phase, &bonus_armor, &removed_resistances,
-            None,
-        );
-        let target_count = target_indices.len();
-
-        (target_indices, enemy_ids, result, available, target_count, defend_assignments)
+    let (Some(target_ids), Some(attack_type)) = (
+        combat.declared_attack_targets.as_ref(),
+        combat.declared_attack_type,
+    ) else {
+        return Err(ApplyError::InternalError(
+            "ResolveAttack: no declared attack".into(),
+        ));
     };
+    let targets = target_ids.clone();
+    let evaluation = combat_resolution::evaluate_attack(
+        state,
+        &state.players[player_idx],
+        &targets,
+        attack_type,
+    )
+    .ok_or_else(|| ApplyError::InternalError("ResolveAttack: invalid targets".into()))?;
+    let combat = state.combat.as_mut().unwrap();
+    combat.declared_attack_targets = None;
+    combat.declared_attack_type = None;
 
-    // Phase 2: Record defend usage BEFORE marking defeats (FAQ S28/S29: defend
-    // triggers on declaration regardless of attack success, and persists for
-    // the entire combat even after the defender is killed).
-    {
-        let combat = state.combat.as_mut().unwrap();
-        let mut newly_used: Vec<String> = Vec::new();
-        let defenders: Vec<(String, u32)> = combat
-            .enemies
-            .iter()
-            .filter_map(|e| {
-                if e.is_defeated {
-                    return None;
-                }
-                let def = get_enemy(e.enemy_id.as_str())?;
-                if !combat_resolution::has_ability(def, EnemyAbilityType::Defend) {
-                    return None;
-                }
-                let defend_value = def.defend?;
-                if combat.used_defend.contains_key(e.instance_id.as_str()) {
-                    return None;
-                }
-                Some((e.instance_id.as_str().to_string(), defend_value))
-            })
-            .collect();
-
-        for target_id in target_instance_ids {
-            if !defend_assignments.contains_key(target_id.as_str()) {
-                continue;
-            }
-            let bonus = defend_assignments
-                .get(target_id.as_str())
-                .copied()
-                .unwrap_or(0);
-            // Find first available defender
-            if let Some(defender_id) =
-                defenders.iter().find_map(|(did, _)| {
-                    if !newly_used.contains(did)
-                        && !combat.used_defend.contains_key(did.as_str())
-                    {
-                        Some(did.clone())
-                    } else {
-                        None
-                    }
-                })
-            {
-                combat.used_defend.insert(
-                    defender_id.clone(),
-                    target_id.as_str().to_string(),
-                );
-                newly_used.push(defender_id);
-            }
-            // Persist the defend bonus for this target (FAQ S29)
-            if bonus > 0 {
-                combat
-                    .defend_bonuses
-                    .insert(target_id.as_str().to_string(), bonus);
-            }
-        }
+    // Defend triggers on declaration and persists even if the defender dies (FAQ S28/S29).
+    for assignment in evaluation.defend {
+        combat.used_defend.insert(
+            assignment.defender.to_string(),
+            assignment.target.to_string(),
+        );
+        combat
+            .defend_bonuses
+            .insert(assignment.target.to_string(), assignment.bonus);
     }
+    let result = evaluation.result;
+    let target_indices = evaluation.target_indices;
+    let enemy_ids = target_indices
+        .iter()
+        .map(|&index| combat.enemies[index].enemy_id.clone())
+        .collect();
+    let target_count = target_indices.len();
 
     // Phase 3: Apply mutations on success
     let mut total_fame_gained = 0u32;
@@ -567,15 +330,19 @@ pub(super) fn apply_declare_attack_inner(
         combat.fame_gained += result.fame_gained;
 
         // Collect summoned status for FamePerEnemyDefeated check
-        let defeated_summoned_flags: Vec<bool> = target_indices.iter().map(|&idx| {
-            state.combat.as_ref().unwrap().enemies[idx].summoned_by_instance_id.is_some()
-        }).collect();
+        let defeated_summoned_flags: Vec<bool> = target_indices
+            .iter()
+            .map(|&idx| {
+                state.combat.as_ref().unwrap().enemies[idx]
+                    .summoned_by_instance_id
+                    .is_some()
+            })
+            .collect();
 
         let player = &mut state.players[player_idx];
         player.fame += result.fame_gained;
         player.enemies_defeated_this_turn += target_count as u32;
-        player.reputation = (player.reputation as i32 + result.reputation_delta)
-            .clamp(-7, 7) as i8;
+        player.reputation = (player.reputation as i32 + result.reputation_delta).clamp(-7, 7) as i8;
 
         // Hook: FamePerEnemyDefeated bonus (Banner of Glory, Sword of Justice)
         let bonus_fame = count_fame_per_enemy_bonus(
@@ -592,9 +359,15 @@ pub(super) fn apply_declare_attack_inner(
         let scout_bonus = count_scout_fame_bonus(
             &state.active_modifiers,
             &state.players[player_idx].id,
-            &target_indices.iter().map(|&idx| {
-                state.combat.as_ref().unwrap().enemies[idx].enemy_id.as_str().to_string()
-            }).collect::<Vec<_>>(),
+            &target_indices
+                .iter()
+                .map(|&idx| {
+                    state.combat.as_ref().unwrap().enemies[idx]
+                        .enemy_id
+                        .as_str()
+                        .to_string()
+                })
+                .collect::<Vec<_>>(),
         );
         if scout_bonus > 0 {
             state.players[player_idx].fame += scout_bonus;
@@ -615,33 +388,41 @@ pub(super) fn apply_declare_attack_inner(
     // Mark used attack as assigned (consumed whether success or failure)
     // In RangedSiege phase, consume from both ranged and siege pools.
     let accumulator = &mut state.players[player_idx].combat_accumulator;
-    if state.combat.as_ref().is_some_and(|c| c.phase == CombatPhase::RangedSiege) {
+    if state
+        .combat
+        .as_ref()
+        .is_some_and(|c| c.phase == CombatPhase::RangedSiege)
+    {
         // Consume all available from both siege and ranged pools
         let siege_avail = combat_resolution::subtract_elements(
             &accumulator.attack.siege_elements,
             &accumulator.assigned_attack.siege_elements,
         );
-        accumulator.assigned_attack.siege_elements =
-            combat_resolution::add_elements(&accumulator.assigned_attack.siege_elements, &siege_avail);
+        accumulator.assigned_attack.siege_elements = combat_resolution::add_elements(
+            &accumulator.assigned_attack.siege_elements,
+            &siege_avail,
+        );
 
         let ranged_avail = combat_resolution::subtract_elements(
             &accumulator.attack.ranged_elements,
             &accumulator.assigned_attack.ranged_elements,
         );
-        accumulator.assigned_attack.ranged_elements =
-            combat_resolution::add_elements(&accumulator.assigned_attack.ranged_elements, &ranged_avail);
+        accumulator.assigned_attack.ranged_elements = combat_resolution::add_elements(
+            &accumulator.assigned_attack.ranged_elements,
+            &ranged_avail,
+        );
     } else {
         let assigned = match attack_type {
             CombatType::Melee => &mut accumulator.assigned_attack.normal_elements,
             CombatType::Ranged => &mut accumulator.assigned_attack.ranged_elements,
             CombatType::Siege => &mut accumulator.assigned_attack.siege_elements,
         };
-        *assigned = combat_resolution::add_elements(assigned, &available);
+        *assigned = combat_resolution::add_elements(assigned, &evaluation.spent_attack);
     }
 
     // Consume per-enemy attack bonuses for resolved targets
     if let Some(combat) = state.combat.as_mut() {
-        for target_id in target_instance_ids {
+        for target_id in &targets {
             combat.per_enemy_attack.remove(target_id.as_str());
         }
     }
@@ -669,25 +450,44 @@ pub(super) fn apply_spend_move_on_cumbersome(
     player_idx: usize,
     enemy_instance_id: &CombatInstanceId,
 ) -> Result<ApplyResult, ApplyError> {
-    // Decrement move points
-    let player = &mut state.players[player_idx];
+    let player = &state.players[player_idx];
     if player.move_points == 0 {
         return Err(ApplyError::InternalError(
             "SpendMoveOnCumbersome: no move points".into(),
         ));
     }
-    player.move_points -= 1;
-
-    // Increment cumbersome reduction
     let combat = state
         .combat
-        .as_mut()
-        .ok_or_else(|| ApplyError::InternalError("SpendMoveOnCumbersome: no combat".into()))?;
+        .as_ref()
+        .filter(|combat| combat.phase == CombatPhase::Block)
+        .ok_or_else(|| ApplyError::InternalError("SpendMoveOnCumbersome: outside Block".into()))?;
+    let target = combat
+        .enemies
+        .iter()
+        .find(|enemy| {
+            enemy.instance_id == *enemy_instance_id
+                && combat_resolution::can_attack_player(
+                    combat,
+                    enemy,
+                    player.id.as_str(),
+                    &state.active_modifiers,
+                )
+        })
+        .and_then(|enemy| {
+            combat_resolution::next_cumbersome_attack(combat, enemy, &state.active_modifiers)
+        })
+        .ok_or_else(|| {
+            ApplyError::InternalError("SpendMoveOnCumbersome: no reducible attack".into())
+        })?;
 
+    state.players[player_idx].move_points -= 1;
+    let combat = state.combat.as_mut().unwrap();
     *combat
-        .cumbersome_reductions
-        .entry(enemy_instance_id.as_str().to_string())
-        .or_insert(0) += 1;
+        .cumbersome_attack_reductions
+        .entry(enemy_instance_id.to_string())
+        .or_default()
+        .entry(target)
+        .or_default() += 1;
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -971,52 +771,31 @@ pub(super) fn apply_end_combat_phase(
             });
         }
         CombatPhase::Block => {
+            record_zeroed_attacks_as_blocked(state, &player_id);
+
             // Check whether player skipped blocking (unblocked attacks exist and nothing was blocked)
             let (any_attack_blocked, any_unblocked_attack) = {
                 let c = state.combat.as_ref().unwrap();
                 let mut blocked = false;
                 let mut unblocked = false;
                 for enemy in &c.enemies {
-                    if enemy.is_defeated
-                        || enemy.is_summoner_hidden
-                        || combat_resolution::is_enemy_attacks_skipped(
-                            &state.active_modifiers,
-                            enemy.instance_id.as_str(),
-                        )
-                    {
+                    if !combat_resolution::can_attack_player(
+                        c, enemy, player_id.as_str(), &state.active_modifiers,
+                    ) {
                         continue;
                     }
                     let def = get_enemy(enemy.enemy_id.as_str());
-                    let city_color = combat_resolution::effective_city_color_for_enemy(c, enemy);
-                    let cumbersome_red = c
-                        .cumbersome_reductions
-                        .get(enemy.instance_id.as_str())
-                        .copied()
-                        .unwrap_or(0);
-                    for (i, &is_blk) in enemy.attacks_blocked.iter().enumerate() {
+                    for (i, &is_blocked) in enemy.attacks_blocked.iter().enumerate() {
                         if enemy.attacks_cancelled.get(i).copied().unwrap_or(false) {
                             continue;
                         }
-                        if is_blk {
+                        if is_blocked {
                             blocked = true;
-                        } else if let Some(d) = def {
-                            let (atk_change, atk_min) = combat_resolution::get_enemy_attack_modifier(
-                                &state.active_modifiers,
-                                &enemy.instance_id,
-                                &enemy.enemy_id,
-                                i,
-                            );
-                            let (base_dmg, _, _) =
-                                combat_resolution::get_enemy_attack_info_with_city(d, i, city_color);
-                            let mod_dmg = if atk_change != 0 {
-                                (base_dmg as i32 + atk_change).max(atk_min as i32) as u32
-                            } else {
-                                base_dmg
-                            };
-                            if mod_dmg.saturating_sub(cumbersome_red) > 0 {
-                                unblocked = true;
-                            }
-                        } else {
+                        } else if def.is_none_or(|def| {
+                            combat_resolution::effective_enemy_attack(
+                                c, enemy, def, i, &state.active_modifiers,
+                            ).damage > 0
+                        }) {
                             unblocked = true;
                         }
                     }
@@ -1045,15 +824,7 @@ pub(super) fn apply_end_combat_phase(
                     ) {
                         continue;
                     }
-                    // Check if ALL attacks are blocked
-                    let all_blocked = enemy
-                        .attacks_blocked
-                        .iter()
-                        .enumerate()
-                        .all(|(i, blocked)| {
-                            *blocked || enemy.attacks_cancelled.get(i).copied().unwrap_or(false)
-                        });
-                    if all_blocked && !enemy.attacks_blocked.is_empty() {
+                    if !enemy.attacks_blocked.is_empty() && enemy.attacks_blocked.iter().all(|&blocked| blocked) {
                         defeat_indices.push(idx);
                     }
                 }
@@ -1084,10 +855,15 @@ pub(super) fn apply_end_combat_phase(
             // Set all_damage_blocked_this_phase for conditional effects (e.g. BlockedSuccessfully)
             let all_blocked = {
                 let combat = state.combat.as_ref().unwrap();
-                let undefeated: Vec<&CombatEnemy> =
-                    combat.enemies.iter().filter(|e| !e.is_defeated).collect();
-                undefeated.is_empty()
-                    || undefeated.iter().all(|e| e.is_blocked)
+                combat
+                    .enemies
+                    .iter()
+                    .filter(|enemy| {
+                        !enemy.is_defeated
+                            && !enemy.is_summoner_hidden
+                            && combat_resolution::player_faces_enemy(combat, player_id.as_str(), enemy)
+                    })
+                    .all(|enemy| enemy.is_blocked)
             };
             state.combat.as_mut().unwrap().all_damage_blocked_this_phase = all_blocked;
 
@@ -1100,7 +876,9 @@ pub(super) fn apply_end_combat_phase(
                     .iter()
                     .any(|u| u.state == UnitState::Ready || u.state == UnitState::Spent);
 
-            if has_eligible_units && has_unassigned_damage(state) {
+            if has_eligible_units && combat_resolution::unassigned_attacks(
+                state.combat.as_ref().unwrap(), player_id.as_str(), &state.active_modifiers,
+            ).next().is_some() {
                 state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
                 phase_events.push(GameEvent::CombatPhaseChanged {
                     phase: CombatPhase::AssignDamage,
@@ -1127,15 +905,7 @@ pub(super) fn apply_end_combat_phase(
             // discard all non-wound cards from hand
             let combat = state.combat.as_ref().unwrap();
             if combat.has_paralyze_damage_to_hero {
-                let player = &mut state.players[player_idx];
-                let non_wounds: Vec<CardId> = player
-                    .hand
-                    .iter()
-                    .filter(|c| c.as_str() != "wound")
-                    .cloned()
-                    .collect();
-                player.hand.retain(|c| c.as_str() == "wound");
-                player.discard.extend(non_wounds);
+                discard_paralyzed_hand(&mut state.players[player_idx]);
             }
 
             // Remove undefeated summoned enemies (they don't persist to Attack phase)
@@ -1198,6 +968,65 @@ pub(super) fn apply_end_combat_phase(
 }
 
 
+/// Zeroing an attack during Block is a successful block, including for Elusive.
+fn record_zeroed_attacks_as_blocked(state: &mut GameState, player_id: &PlayerId) {
+    let combat = state.combat.as_ref().unwrap();
+    let mut newly_blocked = Vec::new();
+    for (enemy_index, enemy) in combat.enemies.iter().enumerate() {
+        if !combat_resolution::can_attack_player(
+            combat,
+            enemy,
+            player_id.as_str(),
+            &state.active_modifiers,
+        ) {
+            continue;
+        }
+        let Some(def) = get_enemy(enemy.enemy_id.as_str()) else {
+            continue;
+        };
+        for attack_index in 0..attack_count(def) {
+            if !combat_resolution::attack_is_prevented(enemy, attack_index)
+                && combat_resolution::effective_enemy_attack(
+                    combat,
+                    enemy,
+                    def,
+                    attack_index,
+                    &state.active_modifiers,
+                )
+                .reduced_to_zero
+            {
+                newly_blocked.push((enemy_index, attack_index));
+            }
+        }
+    }
+
+    let combat = state.combat.as_mut().unwrap();
+    for (enemy_index, attack_index) in newly_blocked {
+        let enemy = &mut combat.enemies[enemy_index];
+        enemy.attacks_blocked[attack_index] = true;
+    }
+    for enemy in &mut combat.enemies {
+        enemy.is_blocked = !enemy.attacks_blocked.is_empty()
+            && enemy.attacks_blocked.iter().all(|&blocked| blocked);
+    }
+}
+
+/// Keep the declaration usable after an effect defeats one of its targets.
+pub(super) fn prune_defeated_attack_targets(combat: &mut CombatState) {
+    if let Some(targets) = &mut combat.declared_attack_targets {
+        targets.retain(|id| {
+            combat
+                .enemies
+                .iter()
+                .any(|enemy| enemy.instance_id == *id && !enemy.is_defeated)
+        });
+        if targets.is_empty() {
+            combat.declared_attack_targets = None;
+            combat.declared_attack_type = None;
+        }
+    }
+}
+
 /// Auto-process damage from unblocked enemy attacks during Block→AssignDamage transition.
 ///
 /// For each undefeated enemy with unblocked attacks:
@@ -1227,155 +1056,40 @@ pub(super) fn apply_auto_damage(
         is_paralyze: bool,
     }
 
-    let mut damage_entries: Vec<DamageInfo> = Vec::new();
-
-    let active_modifiers = &state.active_modifiers;
-
-    for (enemy_idx, enemy) in combat.enemies.iter().enumerate() {
-        if enemy.is_defeated {
-            continue;
-        }
-
-        // Hidden summoners don't deal damage (their summoned enemies attack instead)
-        if enemy.is_summoner_hidden {
-            continue;
-        }
-
-        // Check if enemy's attacks are skipped (e.g., cancel attack, freeze)
-        if combat_resolution::is_enemy_attacks_skipped(active_modifiers, enemy.instance_id.as_str()) {
-            continue;
-        }
-
-        let def = match get_enemy(enemy.enemy_id.as_str()) {
-            Some(d) => d,
-            None => continue,
+    let damage_entries: Vec<DamageInfo> = combat_resolution::unassigned_attacks(
+        combat,
+        state.players[player_idx].id.as_str(),
+        &state.active_modifiers,
+    )
+    .map(|(enemy_idx, attack_index, def, attack)| {
+        let (wounds, is_poison) = combat_resolution::calculate_hero_wounds_with_damage_and_city(
+            def,
+            attack_index,
+            hero_armor,
+            attack.damage,
+            attack.city_color,
+        );
+        let is_brutal = combat_resolution::has_ability_with_city(
+            def,
+            EnemyAbilityType::Brutal,
+            attack.city_color,
+        );
+        let effective_damage = if is_brutal {
+            attack.damage * 2
+        } else {
+            attack.damage
         };
-
-        // Per-enemy city color (FAQ S4: only city defenders, not rampaging)
-        let enemy_city = combat_resolution::effective_city_color_for_enemy(combat, enemy);
-
-        let num_attacks = attack_count(def);
-
-        for attack_index in 0..num_attacks {
-            // Skip blocked, cancelled, or already-assigned attacks
-            if enemy.attacks_blocked.get(attack_index).copied().unwrap_or(false) {
-                continue;
-            }
-            if enemy.attacks_cancelled.get(attack_index).copied().unwrap_or(false) {
-                continue;
-            }
-            if enemy.attacks_damage_assigned.get(attack_index).copied().unwrap_or(false) {
-                continue;
-            }
-
-            // Get attack modifier for this specific enemy attack (from weaken, curse, taunt, etc.)
-            let (atk_change, atk_minimum) = combat_resolution::get_enemy_attack_modifier(
-                active_modifiers,
-                &enemy.instance_id,
-                &enemy.enemy_id,
-                attack_index,
-            );
-
-            // Apply cumbersome reduction to damage
-            let cumbersome_reduction = combat
-                .cumbersome_reductions
-                .get(enemy.instance_id.as_str())
-                .copied()
-                .unwrap_or(0);
-
-            let (base_damage, _element, _is_swift) =
-                combat_resolution::get_enemy_attack_info_with_city(def, attack_index, enemy_city);
-
-            // Apply attack modifier (weaken, taunt, etc.)
-            let modified_damage = if atk_change != 0 {
-                (base_damage as i32 + atk_change).max(atk_minimum as i32) as u32
-            } else {
-                base_damage
-            };
-
-            let reduced_damage = modified_damage.saturating_sub(cumbersome_reduction);
-
-            // If cumbersome reduces to 0, skip (considered blocked)
-            if reduced_damage == 0 && base_damage > 0 {
-                // Mark this attack as blocked for Elusive armor calculation
-                // (will be handled via is_blocked flag update below)
-                continue;
-            }
-
-            let (wounds, is_poison) =
-                combat_resolution::calculate_hero_wounds_with_damage_and_city(
-                    def, attack_index, hero_armor, reduced_damage, enemy_city,
-                );
-
-            let is_brutal = combat_resolution::has_ability_with_city(def, EnemyAbilityType::Brutal, enemy_city);
-            let effective_damage = if is_brutal { reduced_damage * 2 } else { reduced_damage };
-            let is_paralyze = combat_resolution::has_ability(def, EnemyAbilityType::Paralyze);
-
-            if wounds > 0 || is_poison {
-                damage_entries.push(DamageInfo {
-                    enemy_idx,
-                    enemy_id: enemy.enemy_id.clone(),
-                    attack_index,
-                    effective_damage,
-                    wounds,
-                    is_poison,
-                    is_paralyze,
-                });
-            }
+        DamageInfo {
+            enemy_idx,
+            enemy_id: combat.enemies[enemy_idx].enemy_id.clone(),
+            attack_index,
+            effective_damage,
+            wounds,
+            is_poison,
+            is_paralyze: combat_resolution::has_ability(def, EnemyAbilityType::Paralyze),
         }
-    }
-
-    // Check if cumbersome reductions make enemies count as fully blocked
-    // (important for Elusive: blocked enemies use lower armor)
-    {
-        let combat = state.combat.as_ref().unwrap();
-        let mut cumbersome_blocked: Vec<usize> = Vec::new();
-
-        for (enemy_idx, enemy) in combat.enemies.iter().enumerate() {
-            if enemy.is_defeated || enemy.is_blocked {
-                continue;
-            }
-            let cumbersome_reduction = combat
-                .cumbersome_reductions
-                .get(enemy.instance_id.as_str())
-                .copied()
-                .unwrap_or(0);
-            if cumbersome_reduction == 0 {
-                continue;
-            }
-
-            let def = match get_enemy(enemy.enemy_id.as_str()) {
-                Some(d) => d,
-                None => continue,
-            };
-
-            let num_attacks = attack_count(def);
-            let all_reduced_to_zero = (0..num_attacks).all(|i| {
-                if enemy.attacks_blocked.get(i).copied().unwrap_or(false) {
-                    return true;
-                }
-                if enemy.attacks_cancelled.get(i).copied().unwrap_or(false) {
-                    return true;
-                }
-                combat_resolution::effective_enemy_attack_damage(
-                    combat,
-                    enemy,
-                    def,
-                    i,
-                    &state.active_modifiers,
-                ) == 0
-            });
-
-            if all_reduced_to_zero {
-                cumbersome_blocked.push(enemy_idx);
-            }
-        }
-
-        let combat = state.combat.as_mut().unwrap();
-        for idx in cumbersome_blocked {
-            combat.enemies[idx].is_blocked = true;
-        }
-    }
+    })
+    .collect();
 
     // Apply damage
     let mut total_wounds_to_hand = 0u32;
@@ -1413,7 +1127,9 @@ pub(super) fn apply_auto_damage(
     // Update vampiric armor bonus: each Vampiric enemy gains +1 armor per wound to hand
     if total_wounds_to_hand > 0 {
         for enemy in &combat.enemies {
-            if enemy.is_defeated {
+            if enemy.is_defeated || !combat_resolution::player_faces_enemy(
+                combat, state.players[player_idx].id.as_str(), enemy,
+            ) {
                 continue;
             }
             let def = match get_enemy(enemy.enemy_id.as_str()) {
@@ -1441,15 +1157,7 @@ pub(super) fn apply_auto_damage(
     // Paralyze: if any unblocked Paralyze attack dealt wounds, discard all non-wound cards from hand
     let has_paralyze_damage = damage_entries.iter().any(|e| e.is_paralyze && e.wounds > 0);
     if has_paralyze_damage {
-        let player = &mut state.players[player_idx];
-        let non_wounds: Vec<CardId> = player
-            .hand
-            .iter()
-            .filter(|c| c.as_str() != "wound")
-            .cloned()
-            .collect();
-        player.hand.retain(|c| c.as_str() == "wound");
-        player.discard.extend(non_wounds);
+        discard_paralyzed_hand(&mut state.players[player_idx]);
     }
 
     let player_id = state.players[player_idx].id.clone();
@@ -1461,7 +1169,7 @@ pub(super) fn apply_auto_damage(
             attack_index: entry.attack_index,
             damage: entry.effective_damage,
             target_unit_id: None,
-            wounds: entry.wounds + if entry.is_poison { entry.wounds } else { 0 },
+            wounds: combat_resolution::total_hero_wounds(entry.wounds, entry.is_poison),
             unit_destroyed: false,
             poison: entry.is_poison,
             paralyze: entry.is_paralyze && entry.wounds > 0,
@@ -1472,52 +1180,18 @@ pub(super) fn apply_auto_damage(
 }
 
 
-/// Check if there are any unassigned, unblocked, uncancelled attacks with damage > 0.
-pub(super) fn has_unassigned_damage(state: &GameState) -> bool {
-    let combat = match state.combat.as_ref() {
-        Some(c) => c,
-        None => return false,
-    };
-    for enemy in &combat.enemies {
-        if enemy.is_defeated || enemy.is_summoner_hidden {
-            continue;
-        }
-        if combat_resolution::is_enemy_attacks_skipped(
-            &state.active_modifiers,
-            enemy.instance_id.as_str(),
-        ) {
-            continue;
-        }
-        let def = match get_enemy(enemy.enemy_id.as_str()) {
-            Some(d) => d,
-            None => continue,
-        };
-        let num_attacks = attack_count(def);
-        for i in 0..num_attacks {
-            if enemy.attacks_blocked.get(i).copied().unwrap_or(false) {
-                continue;
-            }
-            if enemy.attacks_cancelled.get(i).copied().unwrap_or(false) {
-                continue;
-            }
-            if enemy.attacks_damage_assigned.get(i).copied().unwrap_or(true) {
-                continue;
-            }
-            let dmg = combat_resolution::effective_enemy_attack_damage(
-                combat,
-                enemy,
-                def,
-                i,
-                &state.active_modifiers,
-            );
-            if dmg > 0 {
-                return true;
-            }
-        }
-    }
-    false
+fn discard_paralyzed_hand(player: &mut PlayerState) {
+    let non_wounds: Vec<_> = player
+        .hand
+        .iter()
+        .filter(|card| card.as_str() != crate::effect_queue::WOUND_CARD_ID)
+        .cloned()
+        .collect();
+    player
+        .hand
+        .retain(|card| card.as_str() == crate::effect_queue::WOUND_CARD_ID);
+    player.discard.extend(non_wounds);
 }
-
 
 /// Assign a specific enemy attack's damage to the hero.
 pub(super) fn apply_assign_damage_to_hero(
@@ -1526,56 +1200,60 @@ pub(super) fn apply_assign_damage_to_hero(
     enemy_index: usize,
     attack_index: usize,
 ) -> Result<ApplyResult, ApplyError> {
-    let combat = state.combat.as_ref().ok_or_else(|| {
-        ApplyError::InternalError("AssignDamageToHero: no combat".into())
-    })?;
+    let combat = state
+        .combat
+        .as_ref()
+        .ok_or_else(|| ApplyError::InternalError("AssignDamageToHero: no combat".into()))?;
 
     let enemy = combat.enemies.get(enemy_index).ok_or_else(|| {
-        ApplyError::InternalError(format!("AssignDamageToHero: enemy_index {} out of range", enemy_index))
+        ApplyError::InternalError(format!(
+            "AssignDamageToHero: enemy_index {} out of range",
+            enemy_index
+        ))
     })?;
     let enemy_id = enemy.enemy_id.clone();
 
     let def = get_enemy(enemy.enemy_id.as_str()).ok_or_else(|| {
-        ApplyError::InternalError(format!("AssignDamageToHero: unknown enemy '{}'", enemy.enemy_id.as_str()))
+        ApplyError::InternalError(format!(
+            "AssignDamageToHero: unknown enemy '{}'",
+            enemy.enemy_id.as_str()
+        ))
     })?;
 
+    let is_turn_player = crate::legal_actions::is_active_player(state, player_idx);
     let hero_armor = state.players[player_idx].armor;
 
-    // Get attack modifier for this enemy attack
-    let (atk_change, atk_minimum) = combat_resolution::get_enemy_attack_modifier(
-        &state.active_modifiers,
-        &enemy.instance_id,
-        &enemy.enemy_id,
+    if !combat_resolution::player_faces_enemy(combat, state.players[player_idx].id.as_str(), enemy)
+    {
+        return Err(ApplyError::InternalError(
+            "Damage assignment: enemy belongs to a different player".into(),
+        ));
+    }
+    let attack = combat_resolution::effective_enemy_attack(
+        combat,
+        enemy,
+        def,
         attack_index,
+        &state.active_modifiers,
+    );
+    let city_color = attack.city_color;
+    let reduced_damage = attack.damage;
+
+    let (wounds, is_poison) = combat_resolution::calculate_hero_wounds_with_damage_and_city(
+        def,
+        attack_index,
+        hero_armor,
+        reduced_damage,
+        city_color,
     );
 
-    // Apply cumbersome reduction
-    let cumbersome_reduction = combat
-        .cumbersome_reductions
-        .get(enemy.instance_id.as_str())
-        .copied()
-        .unwrap_or(0);
-
-    let city_color = combat_resolution::effective_city_color_for_enemy(combat, enemy);
-
-    let (base_damage, _element, _is_swift) =
-        combat_resolution::get_enemy_attack_info_with_city(def, attack_index, city_color);
-
-    let modified_damage = if atk_change != 0 {
-        (base_damage as i32 + atk_change).max(atk_minimum as i32) as u32
+    let is_brutal =
+        combat_resolution::has_ability_with_city(def, EnemyAbilityType::Brutal, city_color);
+    let effective_damage = if is_brutal {
+        reduced_damage * 2
     } else {
-        base_damage
+        reduced_damage
     };
-
-    let reduced_damage = modified_damage.saturating_sub(cumbersome_reduction);
-
-    let (wounds, is_poison) =
-        combat_resolution::calculate_hero_wounds_with_damage_and_city(
-            def, attack_index, hero_armor, reduced_damage, city_color,
-        );
-
-    let is_brutal = combat_resolution::has_ability_with_city(def, EnemyAbilityType::Brutal, city_color);
-    let effective_damage = if is_brutal { reduced_damage * 2 } else { reduced_damage };
     let is_paralyze = combat_resolution::has_ability(def, EnemyAbilityType::Paralyze);
 
     // Apply wounds to hero
@@ -1596,7 +1274,8 @@ pub(super) fn apply_assign_damage_to_hero(
 
     // Update combat state
     let combat = state.combat.as_mut().unwrap();
-    combat.wounds_this_combat += wounds + if is_poison { wounds } else { 0 };
+    let total_wounds = combat_resolution::total_hero_wounds(wounds, is_poison);
+    combat.wounds_this_combat += total_wounds;
     if wounds > 0 {
         combat.wounds_added_to_hand_this_combat = true;
     }
@@ -1604,7 +1283,9 @@ pub(super) fn apply_assign_damage_to_hero(
     // Update vampiric armor bonus
     if wounds > 0 {
         for enemy in &combat.enemies {
-            if enemy.is_defeated {
+            if enemy.is_defeated || !combat_resolution::player_faces_enemy(
+                combat, state.players[player_idx].id.as_str(), enemy,
+            ) {
                 continue;
             }
             let edef = match get_enemy(enemy.enemy_id.as_str()) {
@@ -1622,13 +1303,16 @@ pub(super) fn apply_assign_damage_to_hero(
     combat.enemies[enemy_index].attacks_damage_assigned[attack_index] = true;
     combat.enemies[enemy_index].damage_assigned = true;
 
-    // Track paralyze for end of assignment
     if is_paralyze && wounds > 0 {
-        combat.has_paralyze_damage_to_hero = true;
+        if is_turn_player || combat.enemy_assignments.is_none() {
+            combat.has_paralyze_damage_to_hero = true;
+        } else {
+            // Invitees finish their own damage assignment without ending the proposer's phase.
+            discard_paralyzed_hand(&mut state.players[player_idx]);
+        }
     }
 
     let player_id = state.players[player_idx].id.clone();
-    let total_wounds = wounds + if is_poison { wounds } else { 0 };
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -1656,51 +1340,53 @@ pub(super) fn apply_assign_damage_to_unit(
     attack_index: usize,
     unit_instance_id: &mk_types::ids::UnitInstanceId,
 ) -> Result<ApplyResult, ApplyError> {
-    let combat = state.combat.as_ref().ok_or_else(|| {
-        ApplyError::InternalError("AssignDamageToUnit: no combat".into())
-    })?;
+    let combat = state
+        .combat
+        .as_ref()
+        .ok_or_else(|| ApplyError::InternalError("AssignDamageToUnit: no combat".into()))?;
 
     let enemy = combat.enemies.get(enemy_index).ok_or_else(|| {
-        ApplyError::InternalError(format!("AssignDamageToUnit: enemy_index {} out of range", enemy_index))
+        ApplyError::InternalError(format!(
+            "AssignDamageToUnit: enemy_index {} out of range",
+            enemy_index
+        ))
     })?;
     let enemy_id = enemy.enemy_id.clone();
 
     let def = get_enemy(enemy.enemy_id.as_str()).ok_or_else(|| {
-        ApplyError::InternalError(format!("AssignDamageToUnit: unknown enemy '{}'", enemy.enemy_id.as_str()))
+        ApplyError::InternalError(format!(
+            "AssignDamageToUnit: unknown enemy '{}'",
+            enemy.enemy_id.as_str()
+        ))
     })?;
 
-    // Get attack modifier for this enemy attack
-    let (atk_change, atk_minimum) = combat_resolution::get_enemy_attack_modifier(
-        &state.active_modifiers,
-        &enemy.instance_id,
-        &enemy.enemy_id,
+    if !combat_resolution::player_faces_enemy(combat, state.players[player_idx].id.as_str(), enemy)
+    {
+        return Err(ApplyError::InternalError(
+            "Damage assignment: enemy belongs to a different player".into(),
+        ));
+    }
+    let attack = combat_resolution::effective_enemy_attack(
+        combat,
+        enemy,
+        def,
         attack_index,
+        &state.active_modifiers,
     );
+    let city_color = attack.city_color;
+    let reduced_damage = attack.damage;
+    let attack_element = attack.element;
 
-    // Apply cumbersome reduction
-    let cumbersome_reduction = combat
-        .cumbersome_reductions
-        .get(enemy.instance_id.as_str())
-        .copied()
-        .unwrap_or(0);
-
-    let city_color = combat_resolution::effective_city_color_for_enemy(combat, enemy);
-
-    let (base_damage, attack_element, _is_swift) =
-        combat_resolution::get_enemy_attack_info_with_city(def, attack_index, city_color);
-
-    let modified_damage = if atk_change != 0 {
-        (base_damage as i32 + atk_change).max(atk_minimum as i32) as u32
-    } else {
-        base_damage
-    };
-
-    let reduced_damage = modified_damage.saturating_sub(cumbersome_reduction);
-
-    let is_poison = combat_resolution::has_ability_with_city(def, EnemyAbilityType::Poison, city_color);
+    let is_poison =
+        combat_resolution::has_ability_with_city(def, EnemyAbilityType::Poison, city_color);
     let is_paralyze = combat_resolution::has_ability(def, EnemyAbilityType::Paralyze);
-    let is_brutal = combat_resolution::has_ability_with_city(def, EnemyAbilityType::Brutal, city_color);
-    let effective_damage = if is_brutal { reduced_damage * 2 } else { reduced_damage };
+    let is_brutal =
+        combat_resolution::has_ability_with_city(def, EnemyAbilityType::Brutal, city_color);
+    let effective_damage = if is_brutal {
+        reduced_damage * 2
+    } else {
+        reduced_damage
+    };
 
     // Find the unit
     let unit_idx = state.players[player_idx]
@@ -1717,7 +1403,10 @@ pub(super) fn apply_assign_damage_to_unit(
     let unit = &state.players[player_idx].units[unit_idx];
     let unit_id = unit.unit_id.clone();
     let unit_def = mk_data::units::get_unit(unit_id.as_str()).ok_or_else(|| {
-        ApplyError::InternalError(format!("AssignDamageToUnit: unknown unit def '{}'", unit_id.as_str()))
+        ApplyError::InternalError(format!(
+            "AssignDamageToUnit: unknown unit def '{}'",
+            unit_id.as_str()
+        ))
     })?;
 
     // Collect unit's resistances: granted by modifiers (AllUnits, SelfScope, or OneUnit for this unit)
@@ -1726,7 +1415,10 @@ pub(super) fn apply_assign_damage_to_unit(
         let player_id = &state.players[player_idx].id;
         // Check for GrantResistances modifiers (e.g., from Altem Guardians, Force of Nature, Mist Form)
         for m in &state.active_modifiers {
-            if let mk_types::modifier::ModifierEffect::GrantResistances { resistances: granted } = &m.effect {
+            if let mk_types::modifier::ModifierEffect::GrantResistances {
+                resistances: granted,
+            } = &m.effect
+            {
                 let scope_matches = m.created_by_player_id == *player_id
                     && match &m.scope {
                         mk_types::modifier::ModifierScope::AllUnits
@@ -1776,7 +1468,9 @@ pub(super) fn apply_assign_damage_to_unit(
             let destroyed_owner = state.players[player_idx].id.clone();
             state.active_modifiers.retain_mut(|m| {
                 if m.created_by_player_id == destroyed_owner {
-                    if let mk_types::modifier::ModifierScope::OneUnit { ref mut unit_index } = m.scope {
+                    if let mk_types::modifier::ModifierScope::OneUnit { ref mut unit_index } =
+                        m.scope
+                    {
                         let idx = *unit_index as usize;
                         if idx == unit_idx {
                             return false;
@@ -1795,7 +1489,8 @@ pub(super) fn apply_assign_damage_to_unit(
     } else {
         if damage_result.unit_wounded {
             // Banner of Fortitude: negate the wound (and Poison if applicable)
-            let negated = sites::try_negate_wound_with_fortitude(state, player_idx, unit_instance_id);
+            let negated =
+                sites::try_negate_wound_with_fortitude(state, player_idx, unit_instance_id);
             if !negated {
                 actually_wounded = true;
                 actually_poisoned = damage_result.unit_poisoned;
@@ -1819,7 +1514,11 @@ pub(super) fn apply_assign_damage_to_unit(
 
     let player_id = state.players[player_idx].id.clone();
     let wounds = if actually_destroyed || actually_wounded {
-        if actually_poisoned { 2 } else { 1 }
+        if actually_poisoned {
+            2
+        } else {
+            1
+        }
     } else {
         0
     };
@@ -1845,62 +1544,6 @@ pub(super) fn apply_assign_damage_to_unit(
 // =============================================================================
 // Combat modifier hook helpers
 // =============================================================================
-
-/// Build a list of resistance elements that should be removed from targets
-/// based on active modifiers (RemovePhysicalResistance, RemoveFireResistance, etc.).
-pub(super) fn build_removed_resistances(
-    modifiers: &[mk_types::modifier::ActiveModifier],
-    _target_pairs: &[(CombatEnemy, &mk_data::enemies::EnemyDefinition)],
-    _player_idx: usize,
-    player_id: &PlayerId,
-) -> Vec<ResistanceElement> {
-    use mk_types::modifier::ModifierEffect;
-
-    let mut removed = Vec::new();
-    for m in modifiers {
-        // Only consider modifiers created by the current player
-        let is_player = match &m.source {
-            mk_types::modifier::ModifierSource::Card { player_id: pid, .. }
-            | mk_types::modifier::ModifierSource::Skill { player_id: pid, .. }
-            | mk_types::modifier::ModifierSource::Unit { player_id: pid, .. }
-            | mk_types::modifier::ModifierSource::Tactic { player_id: pid, .. } => pid == player_id,
-            mk_types::modifier::ModifierSource::Site { .. } => false,
-        };
-        if !is_player {
-            continue;
-        }
-
-        match &m.effect {
-            ModifierEffect::RemovePhysicalResistance
-                if !removed.contains(&ResistanceElement::Physical) =>
-            {
-                removed.push(ResistanceElement::Physical);
-            }
-            ModifierEffect::RemoveFireResistance
-                if !removed.contains(&ResistanceElement::Fire) =>
-            {
-                removed.push(ResistanceElement::Fire);
-            }
-            ModifierEffect::RemoveIceResistance
-                if !removed.contains(&ResistanceElement::Ice) =>
-            {
-                removed.push(ResistanceElement::Ice);
-            }
-            ModifierEffect::RemoveResistances => {
-                // Already handled by are_resistances_removed() in legal_actions,
-                // but for attack resolution we need to strip them here too.
-                for r in &[ResistanceElement::Physical, ResistanceElement::Fire, ResistanceElement::Ice] {
-                    if !removed.contains(r) {
-                        removed.push(*r);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    removed
-}
-
 
 /// Count bonus fame from FamePerEnemyDefeated modifiers for defeated enemies.
 pub(super) fn count_fame_per_enemy_bonus(
