@@ -210,6 +210,14 @@ jobs:
           cd packages/client
           bun test src/rust/__tests__/RustGameConnection.test.ts
 
+      - name: Upload lcov to Codecov
+        if: steps.rust-changes.outputs.rust == 'true'
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: packages/engine-rs/lcov.info
+          fail_ci_if_error: false
+
       - name: Setup Python for Rust feature contract verification
         if: steps.rust-changes.outputs.rust == 'true'
         uses: actions/setup-python@v6
@@ -233,11 +241,3 @@ jobs:
           python -m unittest discover -s packages/python-sdk/tests -p test_vec_env.py
           python -m unittest discover -s packages/python-sdk/tests -p test_evaluation.py
           python -m unittest discover -s packages/python-sdk/tests -p test_rl_embedding_network.py
-
-      - name: Upload lcov to Codecov
-        if: steps.rust-changes.outputs.rust == 'true'
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: packages/engine-rs/lcov.info
-          fail_ci_if_error: false
