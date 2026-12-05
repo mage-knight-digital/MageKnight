@@ -709,7 +709,7 @@ pub(crate) fn effective_enemy_armor(
         modifiers,
         player_id,
         new_defend,
-        (combat.phase, enemy.is_blocked),
+        None,
     )
 }
 
@@ -720,8 +720,9 @@ pub(crate) fn effective_enemy_armor_for_phase(
     modifiers: &[ActiveModifier],
     player_id: &str,
     new_defend: u32,
-    (phase, is_blocked): (CombatPhase, bool),
+    phase_override: Option<(CombatPhase, bool)>,
 ) -> u32 {
+    let (phase, is_blocked) = phase_override.unwrap_or((combat.phase, enemy.is_blocked));
     let id = enemy.instance_id.as_str();
     let effects = EnemyModifiers::new(def, id, modifiers, Some(player_id));
     let vampiric = combat.vampiric_armor_bonus.get(id).copied().unwrap_or(0);

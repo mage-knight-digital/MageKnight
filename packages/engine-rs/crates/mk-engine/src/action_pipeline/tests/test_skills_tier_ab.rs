@@ -1760,7 +1760,7 @@ fn know_your_prey_removes_elusive_from_only_one_enemy_in_a_group() {
             &state.active_modifiers,
             player_id,
             0,
-            (CombatPhase::Attack, blocked),
+            Some((CombatPhase::Attack, blocked)),
         )
     };
     assert_eq!(armor_in_attack(&combat.enemies[0], false), 3);

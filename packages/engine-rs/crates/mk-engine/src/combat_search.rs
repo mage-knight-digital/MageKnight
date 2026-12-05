@@ -3020,7 +3020,7 @@ fn upper_bound(
                         &state.active_modifiers,
                         player.id.as_str(),
                         0,
-                        (CombatPhase::Attack, attack_blocked),
+                        Some((CombatPhase::Attack, attack_blocked)),
                     );
                     current_armor.min(attack_armor)
                 } else {
