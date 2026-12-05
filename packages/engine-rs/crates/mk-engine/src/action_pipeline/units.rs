@@ -878,12 +878,14 @@ pub(super) fn apply_select_combat_enemy_activation(
 
         // Apply template filters
         if template.exclude_fortified
-            && combat_resolution::is_effectively_fortified(
+            && !combat_resolution::enemy_fortification(
+                combat,
+                enemy,
                 def,
-                enemy.instance_id.as_str(),
-                combat.is_at_fortified_site,
                 &state.active_modifiers,
+                Some(state.players[player_idx].id.as_str()),
             )
+            .allows(CombatType::Ranged)
         {
             continue;
         }
@@ -1092,14 +1094,17 @@ pub(super) fn apply_select_enemy_effects(
             .enemies
             .iter()
             .find(|e| e.instance_id.as_str() == enemy_instance_id)
-            .and_then(|e| get_enemy(e.enemy_id.as_str()))
-            .is_some_and(|def| {
-                combat_resolution::is_effectively_fortified(
-                    def,
-                    enemy_instance_id,
-                    combat.is_at_fortified_site,
-                    &state.active_modifiers,
-                )
+            .is_some_and(|enemy| {
+                get_enemy(enemy.enemy_id.as_str()).is_some_and(|def| {
+                    !combat_resolution::enemy_fortification(
+                        combat,
+                        enemy,
+                        def,
+                        &state.active_modifiers,
+                        Some(state.players[player_idx].id.as_str()),
+                    )
+                    .allows(CombatType::Ranged)
+                })
             })
     };
 

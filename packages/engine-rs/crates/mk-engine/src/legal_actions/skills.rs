@@ -195,22 +195,14 @@ pub(super) fn enumerate_skill_activations(
             }
         }
 
-        // Know Your Prey requires: at least one non-AI enemy with strippable attributes.
-        if skill_id.as_str() == "wolfhawk_know_your_prey" {
-            if let Some(ref combat) = state.combat {
-                let has_eligible = combat.enemies.iter().any(|e| {
-                    !e.is_defeated
-                        && !mk_data::enemies::get_enemy(e.enemy_id.as_str())
-                            .map(|d| d.abilities.contains(&mk_types::enums::EnemyAbilityType::ArcaneImmunity))
-                            .unwrap_or(false)
-                        && crate::action_pipeline::has_strippable_attributes_pub(e.enemy_id.as_str())
-                });
-                if !has_eligible {
-                    continue;
-                }
-            } else {
-                continue;
-            }
+        if skill_id.as_str() == mk_data::skills::WOLFHAWK_KNOW_YOUR_PREY
+            && state.combat.as_ref().is_none_or(|combat| {
+                crate::action_pipeline::know_your_prey_targets(combat, player.id.as_str())
+                    .next()
+                    .is_none()
+            })
+        {
+            continue;
         }
 
         // Puppet Master requires: in combat + at least one kept enemy token.

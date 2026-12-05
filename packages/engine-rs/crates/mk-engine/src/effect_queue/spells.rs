@@ -575,12 +575,14 @@ pub(super) fn resolve_select_combat_enemy(
 
         // Apply template filters
         if template.exclude_fortified
-            && crate::combat_resolution::is_effectively_fortified(
+            && !crate::combat_resolution::enemy_fortification(
+                combat,
+                enemy,
                 def,
-                enemy.instance_id.as_str(),
-                combat.is_at_fortified_site,
                 &state.active_modifiers,
+                Some(state.players[player_idx].id.as_str()),
             )
+            .allows(CombatType::Ranged)
         {
             continue;
         }

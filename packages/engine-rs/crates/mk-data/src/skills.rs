@@ -14,6 +14,8 @@ use mk_types::modifier::{
     RuleOverride, TerrainOrAll,
 };
 
+pub const WOLFHAWK_KNOW_YOUR_PREY: &str = "wolfhawk_know_your_prey";
+
 // =============================================================================
 // Skill definition types
 // =============================================================================
@@ -121,7 +123,7 @@ const WOLFHAWK_SKILLS: [&str; 10] = [
     "wolfhawk_hawk_eyes",
     "wolfhawk_on_her_own",
     "wolfhawk_deadly_aim",
-    "wolfhawk_know_your_prey",
+    WOLFHAWK_KNOW_YOUR_PREY,
     "wolfhawk_taunt",
     "wolfhawk_dueling",
     "wolfhawk_motivation",
@@ -932,8 +934,8 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
                 })),
             }),
         }),
-        "wolfhawk_know_your_prey" => Some(SkillDefinition {
-            id: "wolfhawk_know_your_prey",
+        WOLFHAWK_KNOW_YOUR_PREY => Some(SkillDefinition {
+            id: WOLFHAWK_KNOW_YOUR_PREY,
             usage_type: SkillUsageType::OncePerTurn,
             phase_restriction: SkillPhaseRestriction::CombatOnly,
             is_motivation: false,
@@ -1313,7 +1315,7 @@ pub fn get_skill_description(id: &str) -> Option<String> {
         "goldyx_source_opening" => Some("Reroll and swap Source dice"),
         "norowas_bonds_of_loyalty" => Some("Extra command token (passive)"),
         "norowas_prayer_of_weather" => Some("Gain mana matching time of day"),
-        "wolfhawk_know_your_prey" => Some("Negate an enemy ability"),
+        WOLFHAWK_KNOW_YOUR_PREY => Some("Negate an enemy ability"),
         "wolfhawk_dueling" => Some("Auto-block one enemy"),
         "wolfhawk_wolfs_howl" => Some("Recruit at -3 influence discount"),
         "krang_regenerate" => Some("Return Red mana to cure a wound"),
@@ -1490,7 +1492,7 @@ mod tests {
             "arythea_invocation",
             "arythea_polarization",
             "norowas_bonds_of_loyalty",
-            "wolfhawk_know_your_prey",
+            WOLFHAWK_KNOW_YOUR_PREY,
             "krang_curse",
             "braevalar_forked_lightning",
             // Batch 1 non-interactive
