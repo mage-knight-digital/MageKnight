@@ -201,15 +201,15 @@ pub struct CombatSearchResult {
 /// The state must be in combat (`state.combat.is_some()`).
 /// Returns the best action sequence found within the node budget.
 pub fn search_combat(state: &GameState, config: &CombatSearchConfig) -> CombatSearchResult {
-    search_combat_impl(state, config, true)
+    search_combat_impl(state, config, true, true)
 }
 
 #[cfg(test)]
-fn search_combat_without_transpositions(
+fn search_combat_unpruned_reference(
     state: &GameState,
     config: &CombatSearchConfig,
 ) -> CombatSearchResult {
-    search_combat_impl(state, config, false)
+    search_combat_impl(state, config, false, false)
 }
 
 struct DfsContext<'a> {
@@ -223,6 +223,7 @@ fn search_combat_impl(
     state: &GameState,
     config: &CombatSearchConfig,
     use_transpositions: bool,
+    use_upper_bound: bool,
 ) -> CombatSearchResult {
     let pre = PreCombatSnapshot::from_state(state);
     let action_set = enumerate_legal_actions(state, 0);
@@ -245,6 +246,7 @@ fn search_combat_impl(
     let mut stats = DfsStats::new(
         total_possible_fame,
         use_transpositions,
+        use_upper_bound,
         DEFAULT_MAX_TRANSPOSITION_ENTRIES,
     );
 
@@ -1645,6 +1647,8 @@ fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[mk_types::modifier::Activ
     let mut movement_bonus_count = 0usize;
     let mut attack_block_bonus_count = 0usize;
     let mut soul_harvester_count = 0usize;
+    let mut burning_shield_count = 0usize;
+    let mut dueling_count = 0usize;
     let mut encoded = Vec::with_capacity(modifiers.len());
 
     for modifier in modifiers {
@@ -1664,6 +1668,8 @@ fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[mk_types::modifier::Activ
             ModifierEffect::MovementCardBonus { .. } => movement_bonus_count += 1,
             ModifierEffect::AttackBlockCardBonus { .. } => attack_block_bonus_count += 1,
             ModifierEffect::SoulHarvesterCrystalTracking { .. } => soul_harvester_count += 1,
+            ModifierEffect::BurningShieldActive { .. } => burning_shield_count += 1,
+            ModifierEffect::DuelingTarget { .. } => dueling_count += 1,
             _ => {}
         }
 
@@ -1683,7 +1689,12 @@ fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[mk_types::modifier::Activ
 
     // One-shot/tracking modifiers are consumed via `.iter().position(...)`, so order
     // matters whenever multiple consumable modifiers of the same kind coexist.
-    if movement_bonus_count <= 1 && attack_block_bonus_count <= 1 && soul_harvester_count <= 1 {
+    if movement_bonus_count <= 1
+        && attack_block_bonus_count <= 1
+        && soul_harvester_count <= 1
+        && burning_shield_count <= 1
+        && dueling_count <= 1
+    {
         encoded.sort_unstable();
     }
 
@@ -1828,10 +1839,16 @@ fn build_combat_transposition_key(
     // Hand/play_area/pure_mana order is only permutation-invariant when no active
     // pending choice exists; pending choices can store hand indices (`DiscardThenContinue`,
     // `BoostTarget`), read `play_area.last()`, or store `token_index` (`PolarizationConvert`).
+    // Standalone keys (`root.is_none()`) and hands containing `stout_resolve` also keep `hand`
+    // order distinct because powered Stout Resolve discards non-Wound cards by hand position.
     // Restricted mana tokens (`cannot_power_spells`) also make `pure_mana` order significant
     // because non-spell payments consume the first matching-color token via `.position(...)`.
+    const STOUT_RESOLVE_ID: &str = "stout_resolve";
     let has_active_pending = pending_active_opt.is_some();
     let has_restricted_mana = pure_mana.iter().any(|token| token.cannot_power_spells);
+    let preserve_hand_order = root.is_none()
+        || has_active_pending
+        || hand.iter().any(|card| card.as_str() == STOUT_RESOLVE_ID);
 
     enc.write_if_changed(root.is_some_and(|r| *time_of_day == r.time_of_day), |e| {
         e.write_u8(match time_of_day {
@@ -1847,12 +1864,15 @@ fn build_combat_transposition_key(
     enc.write_u32(*hand_limit);
     enc.write_u32(*command_tokens);
 
-    if has_active_pending {
+    if preserve_hand_order {
         enc.write_slice(hand, |e, c| e.write_str(c.as_str()));
-        enc.write_slice(play_area, |e, c| e.write_str(c.as_str()));
     } else {
         let sorted_hand = sorted_clone(hand);
         enc.write_slice(&sorted_hand, |e, c| e.write_str(c.as_str()));
+    }
+    if has_active_pending {
+        enc.write_slice(play_area, |e, c| e.write_str(c.as_str()));
+    } else {
         let sorted_play = sorted_clone(play_area);
         enc.write_slice(&sorted_play, |e, c| e.write_str(c.as_str()));
     }
@@ -2250,16 +2270,16 @@ fn build_combat_transposition_key(
         },
     );
 
-    let shared_same = root.is_some_and(|r| {
-        *enemy_tokens == r.enemy_tokens
-            && *decks == r.decks
-            && *offers == r.offers
-            && hex_tokens_match(map, &r.map)
-    });
-    enc.write_if_changed(shared_same, |e| {
+    enc.write_if_changed(root.is_some_and(|r| *enemy_tokens == r.enemy_tokens), |e| {
         e.write_enemy_token_piles(enemy_tokens);
+    });
+    enc.write_if_changed(root.is_some_and(|r| *decks == r.decks), |e| {
         e.write_game_decks(decks);
+    });
+    enc.write_if_changed(root.is_some_and(|r| *offers == r.offers), |e| {
         e.write_game_offers(offers);
+    });
+    enc.write_if_changed(root.is_some_and(|r| hex_tokens_match(map, &r.map)), |e| {
         e.write_usize(map.hexes.len());
         for (coord_key, hex) in &map.hexes {
             e.write_str(coord_key);
@@ -2334,8 +2354,22 @@ fn extract_max_attack(effect: &mk_types::effect::CardEffect) -> Option<u32> {
             }
         }
         CardEffect::DiscardCost { then_effect, .. } => extract_max_attack(then_effect),
-        CardEffect::Conditional { then_effect, .. } => extract_max_attack(then_effect),
+        CardEffect::Conditional {
+            then_effect,
+            else_effect,
+            ..
+        } => {
+            let then_atk = extract_max_attack(then_effect).unwrap_or(0);
+            let else_atk = else_effect
+                .as_deref()
+                .and_then(extract_max_attack)
+                .unwrap_or(0);
+            let best = then_atk.max(else_atk);
+            (best > 0).then_some(best)
+        }
         CardEffect::Scaling { base_effect, .. } => extract_max_attack(base_effect),
+        CardEffect::AttackWithDefeatBonus { amount, .. }
+        | CardEffect::GainAttackBowResolved { amount, .. } => Some(*amount),
         _ => None,
     }
 }
@@ -2529,7 +2563,33 @@ fn max_future_melee_attack(state: &GameState) -> u32 {
     current + from_hand
 }
 
+fn unit_ability_max_attack(ability: &mk_data::units::UnitAbility) -> u32 {
+    use mk_data::units::UnitAbility;
+    match ability {
+        UnitAbility::Attack { value, .. }
+        | UnitAbility::RangedAttack { value, .. }
+        | UnitAbility::SiegeAttack { value, .. }
+        | UnitAbility::AttackWithRepCost { value, .. }
+        | UnitAbility::AttackOrBlockWoundSelf { value, .. }
+        | UnitAbility::CoordinatedFire {
+            ranged_value: value,
+            ..
+        } => *value,
+        UnitAbility::AltemMagesColdFire {
+            base,
+            blue_value,
+            red_value,
+            both_value,
+        } => (*base).max(*blue_value).max(*red_value).max(*both_value),
+        UnitAbility::SelectCombatEnemy(t) => t.bundled_ranged_attack,
+        _ => 0,
+    }
+}
+
 fn max_remaining_attack(state: &GameState) -> u32 {
+    use mk_types::enums::UnitState;
+    use mk_types::modifier::{LeadershipBonusType, ModifierEffect};
+
     let player = &state.players[0];
     let acc = &player.combat_accumulator.attack;
     let current_attack = acc.normal
@@ -2542,7 +2602,7 @@ fn max_remaining_attack(state: &GameState) -> u32 {
     let mut max_from_hand = 0u32;
     for card_id in &player.hand {
         let card_str = card_id.as_str();
-        if card_str == "wound" {
+        if card_str == crate::effect_queue::WOUND_CARD_ID {
             continue;
         }
         if let Some(def) = mk_data::cards::get_card(card_str) {
@@ -2552,6 +2612,64 @@ fn max_remaining_attack(state: &GameState) -> u32 {
             max_from_hand += basic_atk.max(powered_atk).max(sideways);
         }
     }
+
+    // Include attack available from ready, unwounded units when combat allows units.
+    let units_allowed = state.combat.as_ref().is_some_and(|c| c.units_allowed);
+    let max_from_units = if units_allowed {
+        let mut active_unit_bonus = 0u32;
+        for modifier in &state.active_modifiers {
+            match &modifier.effect {
+                ModifierEffect::UnitAttackBonus { amount } if *amount > 0 => {
+                    active_unit_bonus += *amount as u32;
+                }
+                ModifierEffect::UnitCombatBonus { attack_bonus, .. } if *attack_bonus > 0 => {
+                    active_unit_bonus += *attack_bonus as u32;
+                }
+                ModifierEffect::LeadershipBonus {
+                    bonus_type: LeadershipBonusType::Attack | LeadershipBonusType::RangedAttack,
+                    amount,
+                } if *amount > 0 => {
+                    active_unit_bonus += *amount as u32;
+                }
+                _ => {}
+            }
+        }
+        let coordinated_fire_bonus: u32 = player
+            .units
+            .iter()
+            .filter(|u| !u.wounded && u.state == UnitState::Ready)
+            .filter_map(|u| mk_data::units::get_unit(u.unit_id.as_str()))
+            .flat_map(|def| def.abilities.iter())
+            .filter_map(|slot| match slot.ability {
+                mk_data::units::UnitAbility::CoordinatedFire {
+                    unit_attack_bonus, ..
+                } if unit_attack_bonus > 0 => Some(unit_attack_bonus as u32),
+                _ => None,
+            })
+            .sum();
+
+        player
+            .units
+            .iter()
+            .filter(|u| !u.wounded && u.state == UnitState::Ready)
+            .filter_map(|u| mk_data::units::get_unit(u.unit_id.as_str()))
+            .map(|def| {
+                let base_max = def
+                    .abilities
+                    .iter()
+                    .map(|slot| unit_ability_max_attack(&slot.ability))
+                    .max()
+                    .unwrap_or(0);
+                if base_max > 0 {
+                    base_max + active_unit_bonus + coordinated_fire_bonus
+                } else {
+                    0
+                }
+            })
+            .sum::<u32>()
+    } else {
+        0
+    };
 
     // Include per-enemy attack bonuses (optimistic: assume all can be used)
     let per_enemy_total = state
@@ -2567,7 +2685,161 @@ fn max_remaining_attack(state: &GameState) -> u32 {
         })
         .unwrap_or(0);
 
-    current_attack + max_from_hand + per_enemy_total
+    current_attack + max_from_hand + max_from_units + per_enemy_total
+}
+
+fn effect_has_special_defeat_or_armor_reduction(effect: &mk_types::effect::CardEffect) -> bool {
+    use mk_types::effect::CardEffect;
+    use mk_types::modifier::ModifierEffect;
+
+    match effect {
+        CardEffect::SelectCombatEnemy { template } => {
+            template.defeat
+                || template.defeat_if_blocked
+                || template.armor_change < 0
+                || template.fortified_armor_change.is_some_and(|v| v < 0)
+                || template.armor_per_resistance
+                || template.bundled_ranged_attack > 0
+        }
+        CardEffect::ApplyModifier { effect, .. } => matches!(
+            effect,
+            ModifierEffect::EnemyStat {
+                stat: mk_types::modifier::EnemyStat::Armor,
+                ..
+            } | ModifierEffect::DiseaseArmor { .. }
+                | ModifierEffect::BurningShieldActive { .. }
+                | ModifierEffect::MoveToAttackConversion { .. }
+                | ModifierEffect::AttackBlockCardBonus { .. }
+                | ModifierEffect::DodgeAndWeaveAttackBonus { .. }
+                | ModifierEffect::NaturesVengeanceAttackBonus { .. }
+                | ModifierEffect::UnitAttackBonus { .. }
+                | ModifierEffect::UnitCombatBonus { .. }
+                | ModifierEffect::LeadershipBonus { .. }
+                | ModifierEffect::ShieldBashArmorReduction
+        ),
+        CardEffect::Compound { effects } | CardEffect::Choice { options: effects } => {
+            effects.iter().any(effect_has_special_defeat_or_armor_reduction)
+        }
+        CardEffect::DiscardCost { then_effect, .. } => {
+            effect_has_special_defeat_or_armor_reduction(then_effect)
+        }
+        CardEffect::Conditional {
+            then_effect,
+            else_effect,
+            ..
+        } => {
+            effect_has_special_defeat_or_armor_reduction(then_effect)
+                || else_effect
+                    .as_deref()
+                    .is_some_and(effect_has_special_defeat_or_armor_reduction)
+        }
+        CardEffect::Scaling { base_effect, .. } => {
+            effect_has_special_defeat_or_armor_reduction(base_effect)
+        }
+        CardEffect::Disease
+        | CardEffect::PossessEnemy
+        | CardEffect::ManaBolt { .. }
+        | CardEffect::PureMagic { .. }
+        | CardEffect::Sacrifice
+        | CardEffect::DiscardForBonus { .. }
+        | CardEffect::DiscardForAttack { .. }
+        | CardEffect::AttackWithDefeatBonus { .. }
+        | CardEffect::MaximalEffect { .. }
+        | CardEffect::CardBoost { .. }
+        | CardEffect::ReadyUnit { .. }
+        | CardEffect::ReadyUnitsBudget { .. }
+        | CardEffect::ReadyAllUnits
+        | CardEffect::EnergyFlow { .. }
+        | CardEffect::ChooseBonusWithRisk { .. }
+        | CardEffect::CallToArms
+        | CardEffect::DruidicStaffBasic
+        | CardEffect::DruidicStaffPowered
+        | CardEffect::MysteriousBox
+        | CardEffect::TomeOfAllSpells { .. }
+        | CardEffect::BloodOfAncientsPowered
+        | CardEffect::MagicTalentBasic
+        | CardEffect::Other { .. } => true,
+        _ => false,
+    }
+}
+
+fn state_has_special_defeat_or_armor_reduction(state: &GameState) -> bool {
+    use mk_types::enums::UnitState;
+    use mk_types::modifier::ModifierEffect;
+
+    let player = &state.players[0];
+
+    // Any hand card with armor reduction, instant defeat, unit ready, or unmodeled attack
+    let hand_has_special = player
+        .hand
+        .iter()
+        .filter(|card_id| card_id.as_str() != crate::effect_queue::WOUND_CARD_ID)
+        .filter_map(|card_id| mk_data::cards::get_card(card_id.as_str()))
+        .any(|def| {
+            effect_has_special_defeat_or_armor_reduction(&def.basic_effect)
+                || effect_has_special_defeat_or_armor_reduction(&def.powered_effect)
+        });
+    if hand_has_special {
+        return true;
+    }
+
+    // Any active pending resolution may grant attack (e.g., ManaSourceSelect for a played
+    // attack card already removed from hand), reduce armor, or directly defeat an enemy.
+    if player.pending.active.is_some() {
+        return true;
+    }
+
+    // Active modifiers that can defeat enemies or turn non-hand actions into extra attack
+    if state.active_modifiers.iter().any(|m| {
+        matches!(
+            &m.effect,
+            ModifierEffect::BurningShieldActive { .. }
+                | ModifierEffect::MoveToAttackConversion { .. }
+                | ModifierEffect::AttackBlockCardBonus { .. }
+                | ModifierEffect::DodgeAndWeaveAttackBonus { .. }
+                | ModifierEffect::NaturesVengeanceAttackBonus { .. }
+                | ModifierEffect::ShieldBashArmorReduction
+                | ModifierEffect::AddSiegeToAttacks
+                | ModifierEffect::SidewaysValue { .. }
+                | ModifierEffect::RuleOverride { .. }
+        )
+    }) {
+        return true;
+    }
+
+    // Ready units with armor-reduction, instant-defeat, or unit-ready abilities
+    if state.combat.as_ref().is_some_and(|c| c.units_allowed) {
+        let unit_special = player
+            .units
+            .iter()
+            .filter(|u| !u.wounded && u.state == UnitState::Ready)
+            .filter_map(|u| mk_data::units::get_unit(u.unit_id.as_str()))
+            .flat_map(|def| def.abilities.iter())
+            .any(|slot| match &slot.ability {
+                mk_data::units::UnitAbility::SelectCombatEnemy(t) => {
+                    t.defeat
+                        || t.defeat_if_blocked
+                        || t.armor_change < 0
+                        || t.fortified_armor_change.is_some_and(|v| v < 0)
+                        || t.armor_per_resistance
+                        || t.bundled_ranged_attack > 0
+                }
+                mk_data::units::UnitAbility::ReadyUnit { .. }
+                | mk_data::units::UnitAbility::AltemMagesAttackModifier => true,
+                _ => false,
+            });
+        if unit_special {
+            return true;
+        }
+    }
+
+    // Any unused skill can also supply attack or armor reduction
+    player.skills.iter().any(|skill_id| {
+        !player.skill_cooldowns.used_this_round.contains(skill_id)
+            && !player.skill_cooldowns.used_this_turn.contains(skill_id)
+            && !player.skill_cooldowns.used_this_combat.contains(skill_id)
+            && !player.skill_flip_state.flipped_skills.contains(skill_id)
+    })
 }
 
 fn upper_bound(
@@ -2595,28 +2867,42 @@ fn upper_bound(
             .filter(|e| !e.is_defeated)
             .map(|e| {
                 let def = mk_data::enemies::get_enemy(e.enemy_id.as_str()).unwrap();
-                (def.armor, def.fame)
+                let effective_armor = crate::legal_actions::combat::compute_total_target_armor(
+                    combat,
+                    std::slice::from_ref(&e.instance_id),
+                    &state.active_modifiers,
+                    None,
+                );
+                (effective_armor.min(def.armor), def.fame)
             })
             .collect();
 
         let fame_gained_so_far = player.fame.saturating_sub(pre.fame);
 
-        // Try all subsets of remaining enemies (max 2^N, N ≤ ~8)
-        let n = remaining.len();
-        let mut best_remaining_fame = 0u32;
-        for mask in 0..(1u32 << n) {
-            let mut total_armor = 0u32;
-            let mut total_fame = 0u32;
-            for (i, &(armor, fame)) in remaining.iter().enumerate() {
-                if mask & (1 << i) != 0 {
-                    total_armor += armor;
-                    total_fame += fame;
+        // Try all subsets of remaining enemies (max 2^N, N ≤ ~8).
+        // If any card, unit, modifier, pending effect, or skill can reduce armor,
+        // defeat enemies directly, or generate unmodeled attack, assume all
+        // remaining enemies could be defeated so the bound stays strictly sound.
+        let best_remaining_fame = if state_has_special_defeat_or_armor_reduction(state) {
+            remaining.iter().map(|&(_, fame)| fame).sum()
+        } else {
+            let n = remaining.len();
+            let mut best = 0u32;
+            for mask in 0..(1u32 << n) {
+                let mut total_armor = 0u32;
+                let mut total_fame = 0u32;
+                for (i, &(armor, fame)) in remaining.iter().enumerate() {
+                    if mask & (1 << i) != 0 {
+                        total_armor += armor;
+                        total_fame += fame;
+                    }
+                }
+                if max_attack >= total_armor && total_fame > best {
+                    best = total_fame;
                 }
             }
-            if max_attack >= total_armor && total_fame > best_remaining_fame {
-                best_remaining_fame = total_fame;
-            }
-        }
+            best
+        };
 
         fame_gained_so_far + best_remaining_fame
     } else {
@@ -2752,11 +3038,17 @@ struct DfsStats {
     best_path: Vec<LegalAction>,
     total_possible_fame: u32,
     use_transpositions: bool,
+    use_upper_bound: bool,
     seen: TranspositionTable,
 }
 
 impl DfsStats {
-    fn new(total_possible_fame: u32, use_transpositions: bool, max_transpositions: usize) -> Self {
+    fn new(
+        total_possible_fame: u32,
+        use_transpositions: bool,
+        use_upper_bound: bool,
+        max_transpositions: usize,
+    ) -> Self {
         Self {
             nodes_visited: 0,
             nodes_pruned: 0,
@@ -2765,6 +3057,7 @@ impl DfsStats {
             best_path: Vec::new(),
             total_possible_fame,
             use_transpositions,
+            use_upper_bound,
             seen: TranspositionTable::new(max_transpositions),
         }
     }
@@ -2798,11 +3091,13 @@ fn dfs(
     }
 
     // Upper-bound pruning.
-    if let Some(ref best) = stats.best_score {
-        let ub = upper_bound(state, ctx.pre, stats.total_possible_fame, ctx.weights);
-        if ub <= best.total {
-            stats.nodes_pruned += 1;
-            return;
+    if stats.use_upper_bound {
+        if let Some(ref best) = stats.best_score {
+            let ub = upper_bound(state, ctx.pre, stats.total_possible_fame, ctx.weights);
+            if ub <= best.total {
+                stats.nodes_pruned += 1;
+                return;
+            }
         }
     }
 
@@ -2845,12 +3140,15 @@ mod tests {
     const TEST_FIRE_ELEMENTAL: &str = "fire_elemental_1";
     const TEST_PROWLERS: &str = "prowlers_1";
     const TEST_TREMOR: &str = "tremor";
+    const TEST_BURNING_SHIELD: &str = "burning_shield";
     const TEST_DETERMINATION: &str = "determination";
     const TEST_ICE_BOLT: &str = "ice_bolt";
     const TEST_IMPROVISATION: &str = "improvisation";
     const TEST_MARCH: &str = "march";
     const TEST_RAGE: &str = "rage";
+    const TEST_RED_CAPE_MONKS: &str = "red_cape_monks";
     const TEST_STAMINA: &str = "stamina";
+    const TEST_STOUT_RESOLVE: &str = "stout_resolve";
     const TEST_SWIFTNESS: &str = "swiftness";
     const TEST_PEASANTS: &str = "peasants";
     const TEST_UNIT_INSTANCE: &str = "unit_0";
@@ -3680,18 +3978,62 @@ mod tests {
                 ranged_siege_attack_bonus: None,
             },
             created_at_round: 1,
-            created_by_player_id: player_id,
+            created_by_player_id: player_id.clone(),
         };
         let mut c1 = base.clone();
         c1.active_modifiers.push(bonus_a.clone());
         c1.active_modifiers.push(bonus_b.clone());
-        let mut c2 = base;
+        let mut c2 = base.clone();
         c2.active_modifiers.push(bonus_b);
         c2.active_modifiers.push(bonus_a);
         assert_ne!(
             combat_transposition_key(&c1),
             combat_transposition_key(&c2),
             "multiple consumable AttackBlockCardBonus modifiers depend on order"
+        );
+
+        let bs_attack = ActiveModifier {
+            id: ModifierId::from(TEST_MOD_ONE),
+            source: ModifierSource::Card {
+                card_id: CardId::from(TEST_BURNING_SHIELD),
+                player_id: player_id.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::BurningShieldActive {
+                mode: mk_types::modifier::BurningShieldMode::Attack,
+                block_value: 4,
+                attack_value: 4,
+            },
+            created_at_round: 1,
+            created_by_player_id: player_id.clone(),
+        };
+        let bs_destroy = ActiveModifier {
+            id: ModifierId::from(TEST_MOD_TWO),
+            source: ModifierSource::Card {
+                card_id: CardId::from(TEST_BURNING_SHIELD),
+                player_id: player_id.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::BurningShieldActive {
+                mode: mk_types::modifier::BurningShieldMode::Destroy,
+                block_value: 4,
+                attack_value: 4,
+            },
+            created_at_round: 1,
+            created_by_player_id: player_id,
+        };
+        let mut b1 = base.clone();
+        b1.active_modifiers.push(bs_attack.clone());
+        b1.active_modifiers.push(bs_destroy.clone());
+        let mut b2 = base;
+        b2.active_modifiers.push(bs_destroy);
+        b2.active_modifiers.push(bs_attack);
+        assert_ne!(
+            combat_transposition_key(&b1),
+            combat_transposition_key(&b2),
+            "competing BurningShieldActive modifiers depend on order"
         );
     }
 
@@ -3749,15 +4091,34 @@ mod tests {
             &[TEST_DIGGERS],
             vec![TEST_DETERMINATION, TEST_RAGE, TEST_MARCH],
         );
-        assert_eq!(
+        assert_ne!(
             combat_transposition_key(&state),
             combat_transposition_key(&reordered_hand),
-            "hand order should canonicalize when no active pending choice exists"
+            "standalone transposition keys must preserve hand order for positional discards like powered Stout Resolve"
+        );
+        assert_eq!(
+            combat_transposition_key_with_root(&state, &state),
+            combat_transposition_key_with_root(&reordered_hand, &reordered_hand),
+            "root-relative DFS key canonicalizes hand order when no positional discard card or active pending exists"
+        );
+
+        let stout_a = setup_combat_state(
+            &[TEST_DIGGERS],
+            vec![TEST_STOUT_RESOLVE, TEST_MARCH, TEST_RAGE],
+        );
+        let stout_b = setup_combat_state(
+            &[TEST_DIGGERS],
+            vec![TEST_STOUT_RESOLVE, TEST_RAGE, TEST_MARCH],
         );
         assert_ne!(
-            combat_resolution_cache_hash(&state).unwrap(),
-            combat_resolution_cache_hash(&reordered_hand).unwrap(),
-            "replay-safe resolution cache hash must preserve hand index order"
+            combat_transposition_key(&stout_a),
+            combat_transposition_key(&stout_b),
+            "standalone key must preserve hand order when stout_resolve is present"
+        );
+        assert_ne!(
+            combat_transposition_key_with_root(&stout_a, &stout_a),
+            combat_transposition_key_with_root(&stout_b, &stout_a),
+            "root-relative key must also preserve hand order when stout_resolve is in hand"
         );
     }
 
@@ -3804,19 +4165,33 @@ mod tests {
             mana_token: None,
         });
 
+        let mut with_lethal_unit = advance_to_block(setup_combat_state(&[TEST_DIGGERS], vec![]));
+        with_lethal_unit.players[0].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(TEST_UNIT_INSTANCE),
+            unit_id: UnitId::from(TEST_RED_CAPE_MONKS),
+            level: 2,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+
         let cases = [
-            ("simple", simple),
-            ("multi_enemy_target_subsets", multi_enemy),
-            ("modifier_cards", with_modifiers),
-            ("pending_choices", with_pending_choices),
-            ("unit_readiness", with_unit),
+            ("simple", simple, true),
+            ("multi_enemy_target_subsets", multi_enemy, true),
+            ("modifier_cards", with_modifiers, true),
+            ("pending_choices", with_pending_choices, true),
+            ("unit_readiness", with_unit, true),
+            ("unit_lethal_attack_bound", with_lethal_unit, false),
         ];
 
-        for (name, state) in &cases {
+        for (name, state, expect_transpositions) in &cases {
             let pre = PreCombatSnapshot::from_state(state);
 
             let base_start = Instant::now();
-            let base = search_combat_without_transpositions(state, &config);
+            let base = search_combat_unpruned_reference(state, &config);
             let base_elapsed = base_start.elapsed();
 
             let opt_start = Instant::now();
@@ -3835,10 +4210,12 @@ mod tests {
                 opt.wounds_taken, base.wounds_taken,
                 "{name}: wounds mismatch"
             );
-            assert!(
-                opt.transpositions > 0,
-                "{name}: expected transposition hits > 0"
-            );
+            if *expect_transpositions {
+                assert!(
+                    opt.transpositions > 0,
+                    "{name}: expected transposition hits > 0"
+                );
+            }
             assert!(
                 opt.nodes_visited <= base.nodes_visited,
                 "{name}: transposition visited {} > baseline {}",
