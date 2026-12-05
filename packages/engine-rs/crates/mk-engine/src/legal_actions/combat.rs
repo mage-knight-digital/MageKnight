@@ -427,31 +427,13 @@ pub(super) fn enumerate_conversion_actions(
 // Heroes assault influence payment
 // =============================================================================
 
-/// Enumerate PayHeroesAssaultInfluence during fortified assault combat.
+/// Enumerate PayHeroesAssaultInfluence during assault combat.
 pub(super) fn enumerate_heroes_assault_payment(
     state: &GameState,
     player_idx: usize,
     actions: &mut Vec<LegalAction>,
 ) {
-    let combat = match state.combat.as_ref() {
-        Some(c) => c,
-        None => return,
-    };
-
-    if !combat.is_at_fortified_site || combat.assault_origin.is_none() {
-        return;
-    }
-    if combat.paid_heroes_assault_influence {
-        return;
-    }
-
-    let player = &state.players[player_idx];
-    if player.influence_points < 2 {
-        return;
-    }
-
-    let has_heroes = player.units.iter().any(|u| u.unit_id.as_str() == "heroes");
-    if has_heroes {
+    if combat_resolution::validate_pay_heroes_assault_influence(state, player_idx).is_ok() {
         actions.push(LegalAction::PayHeroesAssaultInfluence);
     }
 }
@@ -466,33 +448,14 @@ pub(super) fn enumerate_thugs_damage_payment(
     player_idx: usize,
     actions: &mut Vec<LegalAction>,
 ) {
-    let combat = match state.combat.as_ref() {
-        Some(c) => c,
-        None => return,
-    };
-
-    if combat.phase != CombatPhase::AssignDamage {
-        return;
-    }
-
-    let player = &state.players[player_idx];
-    if player.influence_points < 2 {
-        return;
-    }
-
-    for unit in &player.units {
-        if unit.unit_id.as_str() != "thugs" {
-            continue;
-        }
-        if unit.state != UnitState::Ready && unit.state != UnitState::Spent {
-            continue;
-        }
-        let already_paid = combat
-            .paid_thugs_damage_influence
-            .get(unit.instance_id.as_str())
-            .copied()
-            .unwrap_or(false);
-        if !already_paid {
+    for unit in &state.players[player_idx].units {
+        if combat_resolution::validate_pay_thugs_damage_influence(
+            state,
+            player_idx,
+            &unit.instance_id,
+        )
+        .is_ok()
+        {
             actions.push(LegalAction::PayThugsDamageInfluence {
                 unit_instance_id: unit.instance_id.clone(),
             });

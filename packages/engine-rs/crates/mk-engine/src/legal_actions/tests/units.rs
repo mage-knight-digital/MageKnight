@@ -4704,3 +4704,1315 @@ fn shocktroops_taunt_undo_restores_redirect_and_clears_redirect() {
         .iter()
         .any(|a| matches!(a, LegalAction::AssignDamageToHero { .. })));
 }
+
+// =========================================================================
+// Issue #1262: Heroes assault & Thugs damage influence payment enforcement
+// =========================================================================
+
+const HERO_BLUE_UNIT_ID: &str = "hero_blue";
+const HERO_RED_UNIT_ID: &str = "hero_red";
+const HERO_GREEN_UNIT_ID: &str = "hero_green";
+const HERO_WHITE_UNIT_ID: &str = "hero_white";
+const PEASANTS_UNIT_ID: &str = "peasants";
+const ENEMY_PROWLERS_TOKEN: &str = "prowlers_1";
+const ENEMY_PROWLERS_2_TOKEN: &str = "prowlers_2";
+const ENEMY_IRONCLADS_TOKEN: &str = "ironclads_1";
+const ENEMY_IRONCLADS_2_TOKEN: &str = "ironclads_2";
+const ENEMY_ORC_TRACKER_TOKEN: &str = "orc_tracker_1";
+
+fn make_test_player_unit(instance_id: &str, unit_id: &str, level: u8) -> mk_types::state::PlayerUnit {
+    mk_types::state::PlayerUnit {
+        instance_id: mk_types::ids::UnitInstanceId::from(instance_id),
+        unit_id: mk_types::ids::UnitId::from(unit_id),
+        level,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    }
+}
+
+fn setup_assault_combat_with_units(
+    units: Vec<mk_types::state::PlayerUnit>,
+    influence: u32,
+    phase: CombatPhase,
+) -> (GameState, UndoStack) {
+    let mut state = setup_game(vec!["march"]);
+    let origin = state.players[0].position.unwrap();
+    state.players[0].influence_points = influence;
+    state.players[0].units = units.into_iter().collect();
+
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[EnemyTokenId::from(ENEMY_PROWLERS_TOKEN)],
+        true,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    let combat = state.combat.as_mut().unwrap();
+    combat.assault_origin = Some(origin);
+    combat.phase = phase;
+    (state, UndoStack::new())
+}
+
+#[test]
+fn issue_1262_all_hero_types_gated_and_enabled_in_block_and_attack_phases() {
+    use mk_data::units::UNIT_HEROES;
+    use mk_types::ids::UnitInstanceId;
+
+    let hero_cases: &[(&str, usize, usize, Option<ManaColor>)] = &[
+        // (unit_id, block_ability_idx, attack_ability_idx, extra_mana)
+        // hero_blue: [0]=Atk5, [1]=Blk5, [2]=Inf5, [3]=Blk8 CF (Blue)
+        (HERO_BLUE_UNIT_ID, 3, 0, Some(ManaColor::Blue)),
+        // hero_red: [0]=Atk5, [1]=Blk5, [2]=Inf5, [3]=Atk6 CF (Red)
+        (HERO_RED_UNIT_ID, 1, 3, Some(ManaColor::Red)),
+        // hero_green: [0]=Atk5, [1]=Blk5, [2]=Inf5, [3]=Heal4 (Green)
+        (HERO_GREEN_UNIT_ID, 1, 0, None),
+        // hero_white: [0]=Atk5, [1]=Blk5, [2]=Inf5, [3]=Rng7 (White, usable in Attack)
+        (HERO_WHITE_UNIT_ID, 1, 3, Some(ManaColor::White)),
+        // generic heroes: [0]=Atk5, [1]=Blk5, [2]=Inf5
+        (UNIT_HEROES, 1, 0, None),
+    ];
+
+    for &(unit_id, block_idx, attack_idx, mana) in hero_cases {
+        for &(phase, ability_idx) in &[
+            (CombatPhase::Block, block_idx),
+            (CombatPhase::Attack, attack_idx),
+        ] {
+            let inst_id = "unit_hero";
+            let (mut state, mut undo) = setup_assault_combat_with_units(
+                vec![make_test_player_unit(inst_id, unit_id, 3)],
+                2,
+                phase,
+            );
+            if let Some(color) = mana {
+                state.players[0].pure_mana.push(mk_types::state::ManaToken {
+                    color,
+                    source: mk_types::state::ManaTokenSource::Effect,
+                    cannot_power_spells: false,
+                });
+            }
+
+            // Before payment: PayHeroesAssaultInfluence offered, ActivateUnit blocked
+            let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+            assert!(
+                legal
+                    .actions
+                    .iter()
+                    .any(|a| matches!(a, LegalAction::PayHeroesAssaultInfluence)),
+                "{unit_id} in {phase:?}: PayHeroesAssaultInfluence must be offered"
+            );
+            assert!(
+                !legal.actions.iter().any(|a| matches!(
+                    a,
+                    LegalAction::ActivateUnit { unit_instance_id, .. }
+                    if unit_instance_id.as_str() == inst_id
+                )),
+                "{unit_id} in {phase:?}: ActivateUnit must be excluded before payment"
+            );
+            assert!(
+                apply_legal_action(
+                    &mut state,
+                    &mut undo,
+                    0,
+                    &LegalAction::ActivateUnit {
+                        unit_instance_id: UnitInstanceId::from(inst_id),
+                        ability_index: ability_idx,
+                    },
+                    legal.epoch,
+                )
+                .is_err(),
+                "{unit_id} in {phase:?}: direct ActivateUnit before payment must fail"
+            );
+
+            // Pay 2 influence
+            let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::PayHeroesAssaultInfluence,
+                legal.epoch,
+            )
+            .unwrap();
+            assert_eq!(state.players[0].influence_points, 0);
+            assert!(state.combat.as_ref().unwrap().paid_heroes_assault_influence);
+
+            // Double-pay rejected while credit is unconsumed
+            let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+            assert!(
+                !legal
+                    .actions
+                    .iter()
+                    .any(|a| matches!(a, LegalAction::PayHeroesAssaultInfluence)),
+                "{unit_id} in {phase:?}: double-pay must not be offered"
+            );
+            state.players[0].influence_points = 2;
+            assert!(
+                apply_legal_action(
+                    &mut state,
+                    &mut undo,
+                    0,
+                    &LegalAction::PayHeroesAssaultInfluence,
+                    legal.epoch,
+                )
+                .is_err(),
+                "{unit_id} in {phase:?}: double-pay must fail on execution"
+            );
+
+            // Now ActivateUnit IS enumerated and succeeds, consuming the payment
+            let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+            let activate = legal
+                .actions
+                .iter()
+                .find(|a| {
+                    matches!(
+                        a,
+                        LegalAction::ActivateUnit { unit_instance_id, ability_index }
+                        if unit_instance_id.as_str() == inst_id && *ability_index == ability_idx
+                    )
+                })
+                .unwrap_or_else(|| {
+                    panic!("{unit_id} in {phase:?}: ability {ability_idx} should be enumerated after payment")
+                })
+                .clone();
+            apply_legal_action(&mut state, &mut undo, 0, &activate, legal.epoch).unwrap();
+            assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+            assert!(
+                !state.combat.as_ref().unwrap().paid_heroes_assault_influence,
+                "{unit_id} in {phase:?}: payment credit must be consumed on activation"
+            );
+        }
+    }
+}
+
+#[test]
+fn issue_1262_heroes_fortified_ranged_siege_not_offered_and_rejected() {
+    let (mut state, mut undo) = setup_assault_combat_with_units(
+        vec![make_test_player_unit("unit_hw", HERO_WHITE_UNIT_ID, 3)],
+        4,
+        CombatPhase::RangedSiege,
+    );
+    state.players[0].pure_mana.push(mk_types::state::ManaToken {
+        color: ManaColor::White,
+        source: mk_types::state::ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+
+    // At a fortified site during RangedSiege, Hero (White) has only RangedAttack (blocked by fortification),
+    // Attack (Attack phase), and Block (Block phase) — so no ability is playable right now.
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::PayHeroesAssaultInfluence)),
+        "PayHeroesAssaultInfluence must not be offered when no Hero has a legal RangedSiege ability"
+    );
+    assert!(
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PayHeroesAssaultInfluence,
+            legal.epoch,
+        )
+        .is_err(),
+        "PayHeroesAssaultInfluence must fail during fortified RangedSiege when no Hero ability is playable"
+    );
+}
+
+#[test]
+fn issue_1262_heroes_assault_eligibility_variants() {
+    use mk_types::ids::UnitInstanceId;
+
+    // 1. Cooperative assault (is_at_fortified_site: true, assault_origin: None, enemy_assignments: Some) -> gated
+    {
+        let mut coop = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        coop.round_phase = RoundPhase::PlayerTurns;
+        coop.players[0].influence_points = 2;
+        coop.players[0]
+            .units
+            .push(make_test_player_unit("unit_hb", HERO_BLUE_UNIT_ID, 3));
+        crate::combat::execute_enter_combat(
+            &mut coop,
+            0,
+            &[
+                EnemyTokenId::from(ENEMY_PROWLERS_TOKEN),
+                EnemyTokenId::from(ENEMY_PROWLERS_2_TOKEN),
+            ],
+            true,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        {
+            let combat = coop.combat.as_mut().unwrap();
+            let mut assignments = std::collections::BTreeMap::new();
+            assignments.insert(coop.players[0].id.as_str().to_string(), vec!["enemy_0".to_string()]);
+            assignments.insert(coop.players[1].id.as_str().to_string(), vec!["enemy_1".to_string()]);
+            combat.enemy_assignments = Some(assignments);
+            combat.combat_context = CombatContext::CooperativeAssault;
+            combat.phase = CombatPhase::Block;
+        }
+        let mut undo = UndoStack::new();
+        let legal = enumerate_legal_actions_with_undo(&coop, 0, &undo);
+        assert!(legal
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::PayHeroesAssaultInfluence)));
+        assert!(!legal
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::ActivateUnit { .. })));
+        assert!(apply_legal_action(
+            &mut coop,
+            &mut undo,
+            0,
+            &LegalAction::ActivateUnit {
+                unit_instance_id: UnitInstanceId::from("unit_hb"),
+                ability_index: 1,
+            },
+            legal.epoch,
+        )
+        .is_err());
+    }
+
+    // 2. OtherPlayerKeep assault -> gated
+    {
+        let (mut state, mut undo) = setup_assault_combat_with_units(
+            vec![make_test_player_unit("unit_hr", HERO_RED_UNIT_ID, 3)],
+            2,
+            CombatPhase::Attack,
+        );
+        state.combat.as_mut().unwrap().combat_context = CombatContext::OtherPlayerKeep;
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(legal
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::PayHeroesAssaultInfluence)));
+        assert!(apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ActivateUnit {
+                unit_instance_id: UnitInstanceId::from("unit_hr"),
+                ability_index: 0,
+            },
+            legal.epoch,
+        )
+        .is_err());
+    }
+
+    // 3. Non-assault combat (even against a fortified enemy when !is_at_fortified_site) -> free
+    {
+        let mut state = setup_game(vec!["march"]);
+        state.players[0].influence_points = 0;
+        state.players[0]
+            .units
+            .push(make_test_player_unit("unit_hb", HERO_BLUE_UNIT_ID, 3));
+        crate::combat::execute_enter_combat(
+            &mut state,
+            0,
+            &[EnemyTokenId::from("guardsmen_1")], // fortified enemy, non-assault combat
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+        let mut undo = UndoStack::new();
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(!legal
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::PayHeroesAssaultInfluence)));
+        assert!(apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PayHeroesAssaultInfluence,
+            legal.epoch,
+        )
+        .is_err());
+        let act = legal
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::ActivateUnit { ability_index: 1, .. }))
+            .expect("Hero should activate freely outside assaults")
+            .clone();
+        apply_legal_action(&mut state, &mut undo, 0, &act, legal.epoch).unwrap();
+        assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+    }
+
+    // 4. Non-combat turn -> Heroes activate non-combat abilities freely
+    {
+        let mut state = setup_game(vec!["march"]);
+        state.players[0].influence_points = 0;
+        state.players[0]
+            .units
+            .push(make_test_player_unit("unit_hg", HERO_GREEN_UNIT_ID, 3));
+        let mut undo = UndoStack::new();
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let inf_act = legal
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::ActivateUnit { ability_index: 2, .. }))
+            .expect("Non-combat Hero Influence ability should be free outside combat")
+            .clone();
+        apply_legal_action(&mut state, &mut undo, 0, &inf_act, legal.epoch).unwrap();
+        assert_eq!(state.players[0].influence_points, 5);
+    }
+
+    // 5. units_allowed = false -> PayHeroesAssaultInfluence not offered & rejected
+    {
+        let (mut state, mut undo) = setup_assault_combat_with_units(
+            vec![make_test_player_unit("unit_hb", HERO_BLUE_UNIT_ID, 3)],
+            2,
+            CombatPhase::Block,
+        );
+        state.combat.as_mut().unwrap().units_allowed = false;
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(!legal
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::PayHeroesAssaultInfluence)));
+        assert!(apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PayHeroesAssaultInfluence,
+            legal.epoch,
+        )
+        .is_err());
+    }
+
+    // 6. Assigning damage to a Hero during assault does NOT require paying assault influence
+    {
+        let (mut state, mut undo) = setup_assault_combat_with_units(
+            vec![make_test_player_unit("unit_hb", HERO_BLUE_UNIT_ID, 3)],
+            0,
+            CombatPhase::AssignDamage,
+        );
+        // Use Ironclads (Brutal 4 -> 8 damage > Hero Blue armor 4) so unit is wounded.
+        crate::combat::execute_enter_combat(
+            &mut state,
+            0,
+            &[EnemyTokenId::from(ENEMY_IRONCLADS_TOKEN)],
+            true,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.assault_origin = state.players[0].position;
+            combat.phase = CombatPhase::AssignDamage;
+        }
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(!legal
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::PayHeroesAssaultInfluence)));
+        let assign = legal
+            .actions
+            .iter()
+            .find(|a| {
+                matches!(
+                    a,
+                    LegalAction::AssignDamageToUnit { unit_instance_id, .. }
+                    if unit_instance_id.as_str() == "unit_hb"
+                )
+            })
+            .expect("Heroes should absorb damage in assault without paying activation influence")
+            .clone();
+        apply_legal_action(&mut state, &mut undo, 0, &assign, legal.epoch).unwrap();
+        assert!(state.players[0].units[0].wounded);
+    }
+}
+
+#[test]
+fn issue_1262_multiple_heroes_and_payment_lifetime_across_actions() {
+    use mk_types::ids::UnitInstanceId;
+
+    // 1. Two Heroes with 4 influence: pay -> activate hero 1 -> credit consumed, hero 2 blocked -> pay again -> activate hero 2
+    {
+        let (mut state, mut undo) = setup_assault_combat_with_units(
+            vec![
+                make_test_player_unit("unit_hb", HERO_BLUE_UNIT_ID, 3),
+                make_test_player_unit("unit_hr", HERO_RED_UNIT_ID, 3),
+            ],
+            4,
+            CombatPhase::Block,
+        );
+
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PayHeroesAssaultInfluence, legal.epoch).unwrap();
+
+        // Activate hero_blue (ability 1: Block 5)
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let act_blue = legal
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::ActivateUnit { unit_instance_id, ability_index: 1 } if unit_instance_id.as_str() == "unit_hb"))
+            .unwrap()
+            .clone();
+        apply_legal_action(&mut state, &mut undo, 0, &act_blue, legal.epoch).unwrap();
+        assert!(!state.combat.as_ref().unwrap().paid_heroes_assault_influence);
+
+        // hero_red must now be blocked again
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(!legal.actions.iter().any(|a| matches!(a, LegalAction::ActivateUnit { unit_instance_id, .. } if unit_instance_id.as_str() == "unit_hr")));
+        assert!(apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ActivateUnit {
+                unit_instance_id: UnitInstanceId::from("unit_hr"),
+                ability_index: 1,
+            },
+            legal.epoch,
+        )
+        .is_err());
+
+        // Second payment unlocks hero_red
+        assert!(legal.actions.iter().any(|a| matches!(a, LegalAction::PayHeroesAssaultInfluence)));
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PayHeroesAssaultInfluence, legal.epoch).unwrap();
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let act_red = legal
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::ActivateUnit { unit_instance_id, ability_index: 1 } if unit_instance_id.as_str() == "unit_hr"))
+            .unwrap()
+            .clone();
+        apply_legal_action(&mut state, &mut undo, 0, &act_red, legal.epoch).unwrap();
+        assert_eq!(state.players[0].influence_points, 0);
+        assert_eq!(state.players[0].combat_accumulator.block, 10);
+    }
+
+    // 2. Two Heroes with only 2 influence: after activating hero 1, hero 2 blocked and PayHeroes not offered
+    {
+        let (mut state, mut undo) = setup_assault_combat_with_units(
+            vec![
+                make_test_player_unit("unit_hb", HERO_BLUE_UNIT_ID, 3),
+                make_test_player_unit("unit_hr", HERO_RED_UNIT_ID, 3),
+            ],
+            2,
+            CombatPhase::Block,
+        );
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PayHeroesAssaultInfluence, legal.epoch).unwrap();
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let act_blue = legal
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::ActivateUnit { unit_instance_id, ability_index: 1 } if unit_instance_id.as_str() == "unit_hb"))
+            .unwrap()
+            .clone();
+        apply_legal_action(&mut state, &mut undo, 0, &act_blue, legal.epoch).unwrap();
+
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(!legal.actions.iter().any(|a| matches!(a, LegalAction::PayHeroesAssaultInfluence)));
+        assert!(!legal.actions.iter().any(|a| matches!(a, LegalAction::ActivateUnit { unit_instance_id, .. } if unit_instance_id.as_str() == "unit_hr")));
+    }
+
+    // 3. Re-readied Hero in same assault requires a fresh 2 influence payment
+    {
+        let (mut state, mut undo) = setup_assault_combat_with_units(
+            vec![make_test_player_unit("unit_hb", HERO_BLUE_UNIT_ID, 3)],
+            4,
+            CombatPhase::Block,
+        );
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PayHeroesAssaultInfluence, legal.epoch).unwrap();
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let act = legal
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::ActivateUnit { unit_instance_id, ability_index: 1 } if unit_instance_id.as_str() == "unit_hb"))
+            .unwrap()
+            .clone();
+        apply_legal_action(&mut state, &mut undo, 0, &act, legal.epoch).unwrap();
+
+        // Simulate re-readying the Hero within the same assault
+        state.players[0].units[0].state = UnitState::Ready;
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(legal.actions.iter().any(|a| matches!(a, LegalAction::PayHeroesAssaultInfluence)));
+        assert!(!legal.actions.iter().any(|a| matches!(a, LegalAction::ActivateUnit { unit_instance_id, .. } if unit_instance_id.as_str() == "unit_hb")));
+        assert!(apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ActivateUnit {
+                unit_instance_id: UnitInstanceId::from("unit_hb"),
+                ability_index: 1,
+            },
+            legal.epoch,
+        )
+        .is_err());
+    }
+
+    // 4. Unrelated unit activation (Peasants) does NOT consume payment; unused payment persists across EndCombatPhase; new combat starts unpaid
+    {
+        let (mut state, mut undo) = setup_assault_combat_with_units(
+            vec![
+                make_test_player_unit("unit_peas", PEASANTS_UNIT_ID, 1),
+                make_test_player_unit("unit_hb", HERO_BLUE_UNIT_ID, 3),
+            ],
+            2,
+            CombatPhase::Block,
+        );
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PayHeroesAssaultInfluence, legal.epoch).unwrap();
+
+        // Activate Peasants (unrelated unit) — must NOT consume Heroes payment
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let act_peas = legal
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::ActivateUnit { unit_instance_id, ability_index: 1 } if unit_instance_id.as_str() == "unit_peas"))
+            .unwrap()
+            .clone();
+        apply_legal_action(&mut state, &mut undo, 0, &act_peas, legal.epoch).unwrap();
+        assert!(state.combat.as_ref().unwrap().paid_heroes_assault_influence);
+
+        // Block all damage with Peasants + bonus block so advancing Block -> AssignDamage -> Attack
+        // leaves no unblocked damage and advances cleanly into Attack phase.
+        state.players[0].combat_accumulator.block = 4;
+        state.players[0].combat_accumulator.block_elements.physical = 4;
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let declare_blk = legal
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::DeclareBlock { .. }))
+            .unwrap()
+            .clone();
+        apply_legal_action(&mut state, &mut undo, 0, &declare_blk, legal.epoch).unwrap();
+
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let end_block = legal.actions.iter().find(|a| matches!(a, LegalAction::EndCombatPhase)).unwrap().clone();
+        apply_legal_action(&mut state, &mut undo, 0, &end_block, legal.epoch).unwrap();
+        assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::AssignDamage);
+
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let end_assign = legal.actions.iter().find(|a| matches!(a, LegalAction::EndCombatPhase)).unwrap().clone();
+        apply_legal_action(&mut state, &mut undo, 0, &end_assign, legal.epoch).unwrap();
+        assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Attack);
+        assert!(
+            state.combat.as_ref().unwrap().paid_heroes_assault_influence,
+            "Unused payment persists within the same assault across phase advance"
+        );
+
+        // Now activate Hero in Attack phase — consumes payment
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let act_hero = legal
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::ActivateUnit { unit_instance_id, ability_index: 0 } if unit_instance_id.as_str() == "unit_hb"))
+            .unwrap()
+            .clone();
+        apply_legal_action(&mut state, &mut undo, 0, &act_hero, legal.epoch).unwrap();
+        assert!(!state.combat.as_ref().unwrap().paid_heroes_assault_influence);
+
+        // New assault combat starts unpaid
+        let origin = state.players[0].position.unwrap();
+        crate::combat::execute_enter_combat(
+            &mut state,
+            0,
+            &[EnemyTokenId::from(ENEMY_PROWLERS_TOKEN)],
+            true,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        state.combat.as_mut().unwrap().assault_origin = Some(origin);
+        assert!(!state.combat.as_ref().unwrap().paid_heroes_assault_influence);
+    }
+}
+
+#[test]
+fn issue_1262_thugs_damage_payment_before_after_unrelated_and_multiple_thugs() {
+    use mk_data::units::UNIT_THUGS;
+    use mk_types::ids::UnitInstanceId;
+
+    let mut state = setup_game(vec!["march"]);
+    state.players[0].influence_points = 4;
+    state.players[0]
+        .units
+        .push(make_test_player_unit("unit_thug_1", UNIT_THUGS, 1));
+    state.players[0]
+        .units
+        .push(make_test_player_unit("unit_thug_2", UNIT_THUGS, 1));
+    state.players[0]
+        .units
+        .push(make_test_player_unit("unit_peas", PEASANTS_UNIT_ID, 1));
+
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[
+            EnemyTokenId::from(ENEMY_IRONCLADS_TOKEN),
+            EnemyTokenId::from(ENEMY_IRONCLADS_2_TOKEN),
+        ],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+
+    // Before payment: Thugs excluded from AssignDamageToUnit; Peasants IS eligible
+    assert!(!legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::AssignDamageToUnit { unit_instance_id, .. }
+        if unit_instance_id.as_str() == "unit_thug_1" || unit_instance_id.as_str() == "unit_thug_2"
+    )));
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::AssignDamageToUnit { unit_instance_id, .. }
+        if unit_instance_id.as_str() == "unit_peas"
+    )));
+    // PayThugsDamageInfluence offered ONLY for Thugs, NOT Peasants
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PayThugsDamageInfluence { unit_instance_id }
+        if unit_instance_id.as_str() == "unit_thug_1"
+    )));
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PayThugsDamageInfluence { unit_instance_id }
+        if unit_instance_id.as_str() == "unit_thug_2"
+    )));
+    assert!(!legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PayThugsDamageInfluence { unit_instance_id }
+        if unit_instance_id.as_str() == "unit_peas"
+    )));
+
+    // Direct execution of AssignDamageToUnit on unpaid Thugs and PayThugsDamageInfluence on Peasants both fail
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: UnitInstanceId::from("unit_thug_1"),
+        },
+        legal.epoch,
+    )
+    .is_err());
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PayThugsDamageInfluence {
+            unit_instance_id: UnitInstanceId::from("unit_peas"),
+        },
+        legal.epoch,
+    )
+    .is_err());
+
+    // Pay for thug_1 -> unlocks ONLY thug_1, NOT thug_2
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PayThugsDamageInfluence {
+            unit_instance_id: UnitInstanceId::from("unit_thug_1"),
+        },
+        legal.epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].influence_points, 2);
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::AssignDamageToUnit { enemy_index: 0, attack_index: 0, unit_instance_id }
+        if unit_instance_id.as_str() == "unit_thug_1"
+    )));
+    assert!(!legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::AssignDamageToUnit { unit_instance_id, .. }
+        if unit_instance_id.as_str() == "unit_thug_2"
+    )));
+    // Double-pay for thug_1 rejected
+    assert!(!legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PayThugsDamageInfluence { unit_instance_id }
+        if unit_instance_id.as_str() == "unit_thug_1"
+    )));
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PayThugsDamageInfluence {
+            unit_instance_id: UnitInstanceId::from("unit_thug_1"),
+        },
+        legal.epoch,
+    )
+    .is_err());
+    // Direct assignment to unpaid thug_2 still fails
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: UnitInstanceId::from("unit_thug_2"),
+        },
+        legal.epoch,
+    )
+    .is_err());
+
+    // Assign enemy 0 damage to paid thug_1 -> succeeds
+    let assign_thug_1 = legal
+        .actions
+        .iter()
+        .find(|a| matches!(
+            a,
+            LegalAction::AssignDamageToUnit { enemy_index: 0, attack_index: 0, unit_instance_id }
+            if unit_instance_id.as_str() == "unit_thug_1"
+        ))
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &assign_thug_1, legal.epoch).unwrap();
+    assert!(state.players[0].units[0].wounded);
+
+    // Unrelated unit (Peasants) absorbs enemy 1 damage without any extra payment
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let assign_peas = legal
+        .actions
+        .iter()
+        .find(|a| matches!(
+            a,
+            LegalAction::AssignDamageToUnit { enemy_index: 1, attack_index: 0, unit_instance_id }
+            if unit_instance_id.as_str() == "unit_peas"
+        ))
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &assign_peas, legal.epoch).unwrap();
+    assert!(state.players[0].units[2].wounded);
+}
+
+#[test]
+fn issue_1262_thugs_payment_edge_cases_rejected() {
+    use mk_data::units::UNIT_THUGS;
+    use mk_types::ids::UnitInstanceId;
+
+    // 1. Non-AssignDamage phase -> not offered & rejected
+    {
+        let mut state = setup_game(vec!["march"]);
+        state.players[0].influence_points = 2;
+        state.players[0]
+            .units
+            .push(make_test_player_unit("unit_thug", UNIT_THUGS, 1));
+        crate::combat::execute_enter_combat(
+            &mut state,
+            0,
+            &[EnemyTokenId::from(ENEMY_IRONCLADS_TOKEN)],
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+        let mut undo = UndoStack::new();
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(!legal
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::PayThugsDamageInfluence { .. })));
+        assert!(apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PayThugsDamageInfluence {
+                unit_instance_id: UnitInstanceId::from("unit_thug"),
+            },
+            legal.epoch,
+        )
+        .is_err());
+    }
+
+    // 2. Wounded Thugs, units_allowed = false, and Assassination-only enemy -> not offered & rejected
+    for case in ["wounded", "units_disallowed", "assassination"] {
+        let mut state = setup_game(vec!["march"]);
+        state.players[0].influence_points = 2;
+        let mut thug = make_test_player_unit("unit_thug", UNIT_THUGS, 1);
+        if case == "wounded" {
+            thug.wounded = true;
+        }
+        state.players[0].units.push(thug);
+        let token = if case == "assassination" {
+            ENEMY_ORC_TRACKER_TOKEN
+        } else {
+            ENEMY_PROWLERS_TOKEN
+        };
+        let options = crate::combat::EnterCombatOptions {
+            units_allowed: case != "units_disallowed",
+            night_mana_rules: false,
+        };
+        crate::combat::execute_enter_combat(
+            &mut state,
+            0,
+            &[EnemyTokenId::from(token)],
+            false,
+            None,
+            options,
+        )
+        .unwrap();
+        state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+
+        let mut undo = UndoStack::new();
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            !legal
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::PayThugsDamageInfluence { .. })),
+            "{case}: PayThugsDamageInfluence must not be offered"
+        );
+        assert!(
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::PayThugsDamageInfluence {
+                    unit_instance_id: UnitInstanceId::from("unit_thug"),
+                },
+                legal.epoch,
+            )
+            .is_err(),
+            "{case}: PayThugsDamageInfluence must fail on execution"
+        );
+    }
+}
+
+#[test]
+fn issue_1262_thugs_cooperative_multiplayer_player_isolation() {
+    use mk_data::units::UNIT_THUGS;
+    use mk_types::ids::UnitInstanceId;
+
+    // Test both colliding instance IDs ("unit_thug" on both players) and non-assignee rejection
+    let shared_inst_id = "unit_thug";
+    let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.players[0].influence_points = 2;
+    state.players[1].influence_points = 2;
+    state.players[0]
+        .units
+        .push(make_test_player_unit(shared_inst_id, UNIT_THUGS, 1));
+    state.players[1]
+        .units
+        .push(make_test_player_unit(shared_inst_id, UNIT_THUGS, 1));
+    state.players[1]
+        .units
+        .push(make_test_player_unit("unit_p1_only_thug", UNIT_THUGS, 1));
+
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[
+            EnemyTokenId::from(ENEMY_IRONCLADS_TOKEN),
+            EnemyTokenId::from(ENEMY_IRONCLADS_2_TOKEN),
+        ],
+        true,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    {
+        let combat = state.combat.as_mut().unwrap();
+        let mut assignments = std::collections::BTreeMap::new();
+        assignments.insert(state.players[0].id.as_str().to_string(), vec!["enemy_0".to_string()]);
+        assignments.insert(state.players[1].id.as_str().to_string(), vec!["enemy_1".to_string()]);
+        combat.enemy_assignments = Some(assignments);
+        combat.combat_context = CombatContext::CooperativeAssault;
+        combat.phase = CombatPhase::AssignDamage;
+    }
+
+    let mut undo = UndoStack::new();
+
+    // Player 0 is the current cooperative damage assignee; Player 1 cannot act yet
+    let p0_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let p1_legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert!(p1_legal.actions.is_empty(), "Non-assignee player 1 has no actions yet");
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PayThugsDamageInfluence {
+            unit_instance_id: UnitInstanceId::from("unit_p1_only_thug"),
+        },
+        p0_legal.epoch,
+    )
+    .is_err());
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::PayThugsDamageInfluence {
+            unit_instance_id: UnitInstanceId::from(shared_inst_id),
+        },
+        p0_legal.epoch,
+    )
+    .is_err());
+
+    // Player 0 pays for their "unit_thug" and assigns enemy_0 to it
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PayThugsDamageInfluence {
+            unit_instance_id: UnitInstanceId::from(shared_inst_id),
+        },
+        p0_legal.epoch,
+    )
+    .unwrap();
+    let p0_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let p0_assign = p0_legal
+        .actions
+        .iter()
+        .find(|a| matches!(
+            a,
+            LegalAction::AssignDamageToUnit { enemy_index: 0, attack_index: 0, unit_instance_id }
+            if unit_instance_id.as_str() == shared_inst_id
+        ))
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &p0_assign, p0_legal.epoch).unwrap();
+
+    // Now Player 1 becomes the cooperative damage assignee.
+    // Even though Player 0 paid for "unit_thug", Player 1's "unit_thug" MUST still be unpaid & blocked!
+    let p1_legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert!(!p1_legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::AssignDamageToUnit { unit_instance_id, .. }
+        if unit_instance_id.as_str() == shared_inst_id
+    )));
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 1,
+            attack_index: 0,
+            unit_instance_id: UnitInstanceId::from(shared_inst_id),
+        },
+        p1_legal.epoch,
+    )
+    .is_err());
+
+    // Player 1 pays 2 influence for their own "unit_thug" and assigns damage
+    assert!(p1_legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PayThugsDamageInfluence { unit_instance_id }
+        if unit_instance_id.as_str() == shared_inst_id
+    )));
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::PayThugsDamageInfluence {
+            unit_instance_id: UnitInstanceId::from(shared_inst_id),
+        },
+        p1_legal.epoch,
+    )
+    .unwrap();
+    let p1_legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    let p1_assign = p1_legal
+        .actions
+        .iter()
+        .find(|a| matches!(
+            a,
+            LegalAction::AssignDamageToUnit { enemy_index: 1, attack_index: 0, unit_instance_id }
+            if unit_instance_id.as_str() == shared_inst_id
+        ))
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 1, &p1_assign, p1_legal.epoch).unwrap();
+    assert!(state.players[1].units[0].wounded);
+    assert_eq!(state.players[1].influence_points, 0);
+}
+
+#[test]
+fn issue_1262_undo_parity_for_heroes_and_thugs_and_rejected_actions() {
+    use mk_data::units::UNIT_THUGS;
+    use mk_types::ids::UnitInstanceId;
+
+    // 1. Heroes undo parity & rejected action leaves undo stack clean
+    {
+        let (mut state, mut undo) = setup_assault_combat_with_units(
+            vec![make_test_player_unit("unit_hb", HERO_BLUE_UNIT_ID, 3)],
+            2,
+            CombatPhase::Block,
+        );
+        let epoch = state.action_epoch;
+        assert!(apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ActivateUnit {
+                unit_instance_id: UnitInstanceId::from("unit_hb"),
+                ability_index: 1,
+            },
+            epoch,
+        )
+        .is_err());
+        assert!(!undo.can_undo(), "Rejected ActivateUnit must not push onto undo stack");
+
+        // Pay Heroes -> Undo restores influence & re-locks Hero
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PayHeroesAssaultInfluence, epoch).unwrap();
+        assert!(undo.can_undo());
+        assert_eq!(state.players[0].influence_points, 0);
+
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, legal.epoch).unwrap();
+        assert_eq!(state.players[0].influence_points, 2);
+        assert!(!state.combat.as_ref().unwrap().paid_heroes_assault_influence);
+
+        // Pay Heroes -> Activate Hero -> Undo restores Ready Hero & paid=true -> Undo restores influence & paid=false
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PayHeroesAssaultInfluence, legal.epoch).unwrap();
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let act = legal
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::ActivateUnit { unit_instance_id, ability_index: 1 } if unit_instance_id.as_str() == "unit_hb"))
+            .unwrap()
+            .clone();
+        apply_legal_action(&mut state, &mut undo, 0, &act, legal.epoch).unwrap();
+        assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+        assert!(!state.combat.as_ref().unwrap().paid_heroes_assault_influence);
+
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, legal.epoch).unwrap();
+        assert_eq!(state.players[0].units[0].state, UnitState::Ready);
+        assert!(state.combat.as_ref().unwrap().paid_heroes_assault_influence);
+
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, legal.epoch).unwrap();
+        assert_eq!(state.players[0].influence_points, 2);
+        assert!(!state.combat.as_ref().unwrap().paid_heroes_assault_influence);
+    }
+
+    // 2. Thugs undo parity & rejected action leaves undo stack clean
+    {
+        let mut state = setup_game(vec!["march"]);
+        state.players[0].influence_points = 2;
+        state.players[0]
+            .units
+            .push(make_test_player_unit("unit_thug", UNIT_THUGS, 1));
+        crate::combat::execute_enter_combat(
+            &mut state,
+            0,
+            &[EnemyTokenId::from(ENEMY_IRONCLADS_TOKEN)],
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        assert!(apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::AssignDamageToUnit {
+                enemy_index: 0,
+                attack_index: 0,
+                unit_instance_id: UnitInstanceId::from("unit_thug"),
+            },
+            epoch,
+        )
+        .is_err());
+        assert!(apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PayThugsDamageInfluence {
+                unit_instance_id: UnitInstanceId::from("nonexistent"),
+            },
+            epoch,
+        )
+        .is_err());
+        assert!(!undo.can_undo(), "Rejected Thugs actions must not push onto undo stack");
+
+        // Pay Thugs -> Undo restores influence & re-locks
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PayThugsDamageInfluence {
+                unit_instance_id: UnitInstanceId::from("unit_thug"),
+            },
+            epoch,
+        )
+        .unwrap();
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, legal.epoch).unwrap();
+        assert_eq!(state.players[0].influence_points, 2);
+        assert!(!state
+            .combat
+            .as_ref()
+            .unwrap()
+            .has_paid_thugs_damage_influence(&state.players[0].id, &UnitInstanceId::from("unit_thug")));
+
+        // Pay Thugs -> Assign Damage -> Undo restores unwounded Thugs while keeping payment -> Undo restores influence & removes payment
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PayThugsDamageInfluence {
+                unit_instance_id: UnitInstanceId::from("unit_thug"),
+            },
+            legal.epoch,
+        )
+        .unwrap();
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let assign = legal
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::AssignDamageToUnit { unit_instance_id, .. } if unit_instance_id.as_str() == "unit_thug"))
+            .unwrap()
+            .clone();
+        apply_legal_action(&mut state, &mut undo, 0, &assign, legal.epoch).unwrap();
+        assert!(state.players[0].units[0].wounded);
+
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, legal.epoch).unwrap();
+        assert!(!state.players[0].units[0].wounded);
+        assert!(!state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0]);
+        assert!(state
+            .combat
+            .as_ref()
+            .unwrap()
+            .has_paid_thugs_damage_influence(&state.players[0].id, &UnitInstanceId::from("unit_thug")));
+
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, legal.epoch).unwrap();
+        assert_eq!(state.players[0].influence_points, 2);
+        assert!(!state
+            .combat
+            .as_ref()
+            .unwrap()
+            .has_paid_thugs_damage_influence(&state.players[0].id, &UnitInstanceId::from("unit_thug")));
+    }
+}
+
+#[test]
+fn issue_1262_block_to_assign_damage_enters_interactive_for_payable_thugs() {
+    use mk_data::units::UNIT_THUGS;
+    use mk_types::ids::UnitInstanceId;
+
+    // 1. With 2 influence and only Thugs, EndCombatPhase (Block -> AssignDamage)
+    // must enter interactive AssignDamage rather than auto-assigning to Hero.
+    {
+        let mut state = setup_game(vec!["march"]);
+        state.players[0].influence_points = 2;
+        state.players[0]
+            .units
+            .push(make_test_player_unit("unit_thug", UNIT_THUGS, 1));
+        crate::combat::execute_enter_combat(
+            &mut state,
+            0,
+            &[EnemyTokenId::from(ENEMY_IRONCLADS_TOKEN)],
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+        let mut undo = UndoStack::new();
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let end_block = legal
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::EndCombatPhase))
+            .unwrap()
+            .clone();
+        apply_legal_action(&mut state, &mut undo, 0, &end_block, legal.epoch).unwrap();
+
+        assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::AssignDamage);
+        assert!(
+            !state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0],
+            "Must NOT auto-assign damage to Hero when player can pay for Thugs"
+        );
+
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PayThugsDamageInfluence {
+                unit_instance_id: UnitInstanceId::from("unit_thug"),
+            },
+            legal.epoch,
+        )
+        .unwrap();
+
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let assign = legal
+            .actions
+            .iter()
+            .find(|a| matches!(
+                a,
+                LegalAction::AssignDamageToUnit { unit_instance_id, .. }
+                if unit_instance_id.as_str() == "unit_thug"
+            ))
+            .unwrap()
+            .clone();
+        apply_legal_action(&mut state, &mut undo, 0, &assign, legal.epoch).unwrap();
+        assert!(state.players[0].units[0].wounded);
+    }
+
+    // 2. With 0 influence and only unpaid Thugs, EndCombatPhase auto-assigns to Hero.
+    {
+        let mut state = setup_game(vec!["march"]);
+        state.players[0].influence_points = 0;
+        state.players[0]
+            .units
+            .push(make_test_player_unit("unit_thug", UNIT_THUGS, 1));
+        crate::combat::execute_enter_combat(
+            &mut state,
+            0,
+            &[EnemyTokenId::from(ENEMY_IRONCLADS_TOKEN)],
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+        let mut undo = UndoStack::new();
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let end_block = legal
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::EndCombatPhase))
+            .unwrap()
+            .clone();
+        apply_legal_action(&mut state, &mut undo, 0, &end_block, legal.epoch).unwrap();
+
+        assert!(
+            state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0],
+            "Unpayable Thugs should allow auto-assigning damage to Hero"
+        );
+        assert!(!state.players[0].units[0].wounded);
+    }
+}

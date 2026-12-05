@@ -8,7 +8,7 @@ use mk_data::units::{get_unit, is_combat_ability, is_hero_unit, is_noncombat_abi
 use mk_types::enums::{BasicManaColor, CombatPhase, ManaColor, RecruitSite, SiteType, UnitState};
 use mk_types::ids::UnitId;
 use mk_types::legal_action::LegalAction;
-use mk_types::state::{GameState, PlayerFlags, PlayerState};
+use mk_types::state::{CombatState, GameState, PlayerFlags, PlayerState};
 
 use crate::unit_eligibility::has_ready_unit_target;
 
@@ -349,7 +349,7 @@ pub(crate) fn can_afford_mana(player: &PlayerState, color: BasicManaColor) -> bo
 ///
 /// At fortified sites, ranged attacks are blocked during RangedSiege — only
 /// siege attacks work against fortifications. Ranged is still allowed in Attack phase.
-fn phase_allows_ability(ability: &UnitAbility, phase: CombatPhase, is_fortified: bool) -> bool {
+pub(crate) fn phase_allows_ability(ability: &UnitAbility, phase: CombatPhase, is_fortified: bool) -> bool {
     match ability {
         UnitAbility::Attack { .. } | UnitAbility::AttackWithRepCost { .. } => {
             phase == CombatPhase::Attack
@@ -388,6 +388,31 @@ fn phase_allows_ability(ability: &UnitAbility, phase: CombatPhase, is_fortified:
     }
 }
 
+/// Check whether a unit ability slot is playable right now in the given combat state.
+///
+/// Enforces combat-ability classification, phase/fortification gating, and mana affordability.
+/// Shared between `enumerate_unit_activations`, Heroes assault payment eligibility, and
+/// `apply_activate_unit`.
+pub(crate) fn ability_is_playable_in_combat(
+    player: &PlayerState,
+    combat: &CombatState,
+    slot: &mk_data::units::UnitAbilitySlot,
+) -> bool {
+    if matches!(slot.ability, UnitAbility::Other { .. }) || !is_combat_ability(&slot.ability) {
+        return false;
+    }
+    if !phase_allows_ability(&slot.ability, combat.phase, combat.is_at_fortified_site) {
+        return false;
+    }
+    if matches!(slot.ability, UnitAbility::AltemMagesAttackModifier)
+        && !can_afford_black_mana(player)
+    {
+        return false;
+    }
+    slot.mana_cost
+        .is_none_or(|color| can_afford_mana(player, color))
+}
+
 /// Enumerate `ActivateUnit` actions for all ready, unwounded units.
 ///
 /// Works for both combat (attack/block/ranged/siege abilities) and normal
@@ -399,24 +424,29 @@ pub(super) fn enumerate_unit_activations(
     actions: &mut Vec<LegalAction>,
 ) {
     let player = &state.players[player_idx];
-    let in_combat = state.combat.is_some();
+    let combat = state.combat.as_deref();
 
     // In combat: check units_allowed
-    if in_combat {
-        if let Some(ref combat) = state.combat {
-            if !combat.units_allowed {
-                return;
-            }
+    if let Some(combat) = combat {
+        if !combat.units_allowed {
+            return;
         }
     }
-
-    let combat_phase = state.combat.as_ref().map(|c| c.phase);
-    let is_fortified = state.combat.as_ref().is_some_and(|c| c.is_at_fortified_site);
 
     for unit in &player.units {
         // Skip spent or wounded units
         if unit.state != UnitState::Ready || unit.wounded {
             continue;
+        }
+
+        if let Some(combat) = combat {
+            if crate::combat_resolution::unit_requires_heroes_assault_payment(
+                combat,
+                unit.unit_id.as_str(),
+            ) && !combat.paid_heroes_assault_influence
+            {
+                continue;
+            }
         }
 
         let unit_def = match get_unit(unit.unit_id.as_str()) {
@@ -425,23 +455,15 @@ pub(super) fn enumerate_unit_activations(
         };
 
         for (idx, slot) in unit_def.abilities.iter().enumerate() {
-            // Skip Other (complex) abilities
-            if matches!(slot.ability, UnitAbility::Other { .. }) {
-                continue;
-            }
-
-            if in_combat {
-                // Only combat abilities allowed in combat
-                if !is_combat_ability(&slot.ability) {
+            if let Some(combat) = combat {
+                if !ability_is_playable_in_combat(player, combat, slot) {
                     continue;
                 }
-                // Phase gating (includes fortification check for ranged)
-                if let Some(phase) = combat_phase {
-                    if !phase_allows_ability(&slot.ability, phase, is_fortified) {
-                        continue;
-                    }
-                }
             } else {
+                // Skip Other (complex) abilities
+                if matches!(slot.ability, UnitAbility::Other { .. }) {
+                    continue;
+                }
                 // Only non-combat abilities allowed outside combat
                 if !is_noncombat_ability(&slot.ability) {
                     continue;
@@ -469,19 +491,19 @@ pub(super) fn enumerate_unit_activations(
                         continue;
                     }
                 }
-            }
 
-            // AltemMagesAttackModifier: requires black mana (not via mana_cost field)
-            if matches!(slot.ability, UnitAbility::AltemMagesAttackModifier)
-                && !can_afford_black_mana(player)
-            {
-                continue;
-            }
-
-            // Mana cost check
-            if let Some(color) = slot.mana_cost {
-                if !can_afford_mana(player, color) {
+                // AltemMagesAttackModifier: requires black mana (not via mana_cost field)
+                if matches!(slot.ability, UnitAbility::AltemMagesAttackModifier)
+                    && !can_afford_black_mana(player)
+                {
                     continue;
+                }
+
+                // Mana cost check
+                if let Some(color) = slot.mana_cost {
+                    if !can_afford_mana(player, color) {
+                        continue;
+                    }
                 }
             }
 

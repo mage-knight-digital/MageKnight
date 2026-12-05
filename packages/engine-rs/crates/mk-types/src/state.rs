@@ -3,7 +3,7 @@
 //! These are struct shells for Phase 1. Fields use the consolidated pending
 //! state design (PendingQueue) instead of 20+ separate Option fields.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use arrayvec::ArrayVec;
 use bitflags::bitflags;
@@ -581,11 +581,15 @@ pub struct CombatState {
     pub used_defend: BTreeMap<String, String>,
     pub defend_bonuses: BTreeMap<String, u32>,
     pub vampiric_armor_bonus: BTreeMap<String, u32>,
-    pub paid_thugs_damage_influence: BTreeMap<String, bool>,
+    /// Per-player Thugs unit instances whose 2-Influence damage absorption fee has been paid this combat.
+    #[serde(default)]
+    pub paid_thugs_damage_influence: BTreeMap<PlayerId, BTreeSet<UnitInstanceId>>,
     pub damage_redirects: BTreeMap<String, String>,
 
     // Cooperative assault
     pub enemy_assignments: Option<BTreeMap<String, Vec<String>>>,
+    /// Single unconsumed 2-Influence Heroes assault activation credit for the active player,
+    /// consumed when a Heroes unit is activated during an assault.
     pub paid_heroes_assault_influence: bool,
 
     // Target declarations
@@ -634,6 +638,33 @@ impl Default for CombatState {
             ranged_siege_defeats: 0,
             city_color: None,
         }
+    }
+}
+
+impl CombatState {
+    /// Returns true if `player_id` has paid the damage absorption influence cost
+    /// for `unit_instance_id` during this combat.
+    pub fn has_paid_thugs_damage_influence(
+        &self,
+        player_id: &PlayerId,
+        unit_instance_id: &UnitInstanceId,
+    ) -> bool {
+        self.paid_thugs_damage_influence
+            .get(player_id)
+            .is_some_and(|units| units.contains(unit_instance_id))
+    }
+
+    /// Record that `player_id` has paid the damage absorption influence cost
+    /// for `unit_instance_id` during this combat.
+    pub fn record_thugs_damage_influence_payment(
+        &mut self,
+        player_id: &PlayerId,
+        unit_instance_id: &UnitInstanceId,
+    ) {
+        self.paid_thugs_damage_influence
+            .entry(player_id.clone())
+            .or_default()
+            .insert(unit_instance_id.clone());
     }
 }
 

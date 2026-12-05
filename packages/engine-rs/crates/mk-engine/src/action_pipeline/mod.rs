@@ -466,8 +466,7 @@ pub fn apply_legal_action(
             unit_instance_id,
             ability_index,
         } => {
-            // Reversible: save snapshot
-            undo_stack.save(state);
+            // Reversible: handler saves snapshot only after validation succeeds
             // Look up unit info before activation (unit may become spent)
             let unit_info = state.players[player_idx].units.iter()
                 .find(|u| u.instance_id == *unit_instance_id)
@@ -937,13 +936,18 @@ pub fn apply_legal_action(
         }
 
         LegalAction::PayHeroesAssaultInfluence => {
-            undo_stack.save(state);
-            conversions::apply_pay_heroes_assault_influence(state, player_idx)?
+            // Reversible: handler saves snapshot only after validation succeeds
+            conversions::apply_pay_heroes_assault_influence(state, player_idx, undo_stack)?
         }
 
         LegalAction::PayThugsDamageInfluence { unit_instance_id } => {
-            undo_stack.save(state);
-            conversions::apply_pay_thugs_damage_influence(state, player_idx, unit_instance_id)?
+            // Reversible: handler saves snapshot only after validation succeeds
+            conversions::apply_pay_thugs_damage_influence(
+                state,
+                player_idx,
+                unit_instance_id,
+                undo_stack,
+            )?
         }
 
         LegalAction::ResolveUnitMaintenance {
