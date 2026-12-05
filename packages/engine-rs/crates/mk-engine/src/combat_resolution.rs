@@ -691,17 +691,37 @@ pub(crate) fn effective_enemy_armor(
     modifiers: &[ActiveModifier],
     new_defend: u32,
 ) -> u32 {
+    effective_enemy_armor_for_phase(
+        combat,
+        enemy,
+        def,
+        modifiers,
+        new_defend,
+        combat.phase,
+        enemy.is_blocked,
+    )
+}
+
+pub(crate) fn effective_enemy_armor_for_phase(
+    combat: &CombatState,
+    enemy: &CombatEnemy,
+    def: &EnemyDefinition,
+    modifiers: &[ActiveModifier],
+    new_defend: u32,
+    phase: CombatPhase,
+    is_blocked: bool,
+) -> u32 {
     let id = enemy.instance_id.as_str();
     let vampiric = combat.vampiric_armor_bonus.get(id).copied().unwrap_or(0);
     let defend = combat.defend_bonuses.get(id).copied().unwrap_or(0) + new_defend;
     let city_color = effective_city_color_for_enemy(combat, enemy);
     let base = get_effective_armor_with_city(
         def,
-        combat.phase,
+        phase,
         vampiric,
         defend,
         city_color,
-        enemy.is_blocked,
+        is_blocked,
     );
     if has_ability(def, EnemyAbilityType::ArcaneImmunity) {
         return base;

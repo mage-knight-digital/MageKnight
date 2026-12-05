@@ -1651,8 +1651,8 @@ fn build_combat_transposition_key(
         round: _,
         turn_order: _,
         current_player_index: _,
-        end_of_round_announced_by: _,
-        players_with_final_turn: _,
+        end_of_round_announced_by,
+        players_with_final_turn,
         round_phase: _,
         available_tactics: _,
         removed_tactics: _,
@@ -1668,7 +1668,7 @@ fn build_combat_transposition_key(
         winning_player_id: _,
         pending_cooperative_assault: _,
         final_score_result: _,
-        dummy_player: _,
+        dummy_player,
         // Monotonic counters/transient buffers (explicitly omitted).
         action_epoch: _,
         next_instance_counter: _,
@@ -1767,6 +1767,18 @@ fn build_combat_transposition_key(
         || has_active_pending
         || hand.iter().any(|card| card.as_str() == STOUT_RESOLVE_ID);
 
+    enc.write_if_changed(
+        root.is_some_and(|r| {
+            *end_of_round_announced_by == r.end_of_round_announced_by
+                && *players_with_final_turn == r.players_with_final_turn
+                && dummy_player.is_some() == r.dummy_player.is_some()
+        }),
+        |e| {
+            e.write_option(end_of_round_announced_by, |e, pid| e.write_str(pid.as_str()));
+            e.write_slice(players_with_final_turn, |e, pid| e.write_str(pid.as_str()));
+            e.write_bool(dummy_player.is_some());
+        },
+    );
     enc.write_if_changed(root.is_some_and(|r| *turn_number == r.turn_number), |e| {
         e.write_u32(*turn_number);
     });
@@ -2733,6 +2745,8 @@ fn state_has_special_defeat_or_armor_reduction(state: &GameState) -> bool {
         matches!(
             &m.effect,
             ModifierEffect::BurningShieldActive { .. }
+                | ModifierEffect::DefeatIfBlocked
+                | ModifierEffect::DiseaseArmor { .. }
                 | ModifierEffect::MoveToAttackConversion { .. }
                 | ModifierEffect::AttackBlockCardBonus { .. }
                 | ModifierEffect::DodgeAndWeaveAttackBonus { .. }
@@ -2805,6 +2819,7 @@ fn effect_can_exceed_score_bound(effect: &mk_types::effect::CardEffect) -> bool 
                 | ModifierEffect::GoldenGrailDrawOnHeal
                 | ModifierEffect::SoulHarvesterCrystalTracking { .. }
                 | ModifierEffect::RushOfAdrenalineActive { .. }
+                | ModifierEffect::DuelingTarget { .. }
         ),
         CardEffect::Compound { effects } | CardEffect::Choice { options: effects } => {
             effects.iter().any(effect_can_exceed_score_bound)
@@ -2866,6 +2881,7 @@ fn state_can_exceed_score_bound(state: &GameState) -> bool {
                 | ModifierEffect::GoldenGrailDrawOnHeal
                 | ModifierEffect::SoulHarvesterCrystalTracking { .. }
                 | ModifierEffect::RushOfAdrenalineActive { .. }
+                | ModifierEffect::DuelingTarget { .. }
         )
     }) {
         return true;
@@ -2938,14 +2954,30 @@ fn upper_bound(
             .filter(|e| !e.is_defeated)
             .map(|e| {
                 let def = mk_data::enemies::get_enemy(e.enemy_id.as_str()).unwrap();
-                let effective_armor = crate::combat_resolution::effective_enemy_armor(
+                let current_armor = crate::combat_resolution::effective_enemy_armor(
                     combat,
                     e,
                     def,
                     &state.active_modifiers,
                     0,
                 );
-                (effective_armor.min(def.armor), def.fame)
+                let min_armor = if combat.phase != CombatPhase::Attack {
+                    let attack_blocked = e.is_blocked
+                        || matches!(combat.phase, CombatPhase::RangedSiege | CombatPhase::Block);
+                    let attack_armor = crate::combat_resolution::effective_enemy_armor_for_phase(
+                        combat,
+                        e,
+                        def,
+                        &state.active_modifiers,
+                        0,
+                        CombatPhase::Attack,
+                        attack_blocked,
+                    );
+                    current_armor.min(attack_armor)
+                } else {
+                    current_armor
+                };
+                (min_armor, def.fame)
             })
             .collect();
 
@@ -4229,6 +4261,14 @@ mod tests {
             combat_transposition_key(&next_turn),
             "standalone key must distinguish turn_number for solo interactive skill return window"
         );
+
+        let mut announced_round_end = state.clone();
+        announced_round_end.end_of_round_announced_by = Some(state.players[0].id.clone());
+        assert_ne!(
+            combat_transposition_key(&state),
+            combat_transposition_key(&announced_round_end),
+            "standalone key must distinguish end_of_round_announced_by for ReturnInteractiveSkill legality"
+        );
     }
 
     #[test]
@@ -4435,6 +4475,109 @@ mod tests {
         assert!(
             upper_bound(&bow_state, &pre_bow, enemy_fame, &weights)
                 >= enemy_fame as f64 * weights.fame
+        );
+    }
+
+    #[test]
+    fn defeat_if_blocked_dueling_and_phase_armor_keep_upper_bound_sound() {
+        const TEST_CLOUD_GRIFFONS: &str = "cloud_griffons_1";
+        const TEST_MOD_DEFEAT: &str = "mod_defeat";
+        const TEST_MOD_DUEL: &str = "mod_duel";
+        const TEST_MOD_WEAKEN: &str = "mod_weaken";
+
+        let weights = CombatEvalWeights::default();
+
+        // 1. DefeatIfBlocked with empty hand still credits full enemy fame.
+        let mut defeat_state = setup_combat_state(&[TEST_PROWLERS], vec![]);
+        let defeat_pid = defeat_state.players[0].id.clone();
+        defeat_state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+            id: mk_types::ids::ModifierId::from(TEST_MOD_DEFEAT),
+            source: mk_types::modifier::ModifierSource::Unit {
+                unit_index: 0,
+                player_id: defeat_pid.clone(),
+            },
+            duration: mk_types::modifier::ModifierDuration::Combat,
+            scope: mk_types::modifier::ModifierScope::OneEnemy {
+                enemy_id: TEST_ENEMY_ZERO.to_string(),
+            },
+            effect: mk_types::modifier::ModifierEffect::DefeatIfBlocked,
+            created_at_round: 1,
+            created_by_player_id: defeat_pid,
+        });
+        assert!(state_has_special_defeat_or_armor_reduction(&defeat_state));
+        let prowler_id = defeat_state.combat.as_ref().unwrap().enemies[0]
+            .enemy_id
+            .as_str();
+        let prowler_fame = mk_data::enemies::get_enemy(prowler_id).unwrap().fame;
+        let pre_defeat = PreCombatSnapshot::from_state(&defeat_state);
+        assert!(
+            upper_bound(&defeat_state, &pre_defeat, prowler_fame, &weights)
+                >= prowler_fame as f64 * weights.fame
+        );
+
+        // 2. DuelingTarget grants +1 fame when defeated without unit involvement, so
+        // upper_bound skips score pruning while the modifier is active.
+        let mut duel_state = setup_combat_state(&[TEST_DIGGERS], vec![TEST_RAGE]);
+        let duel_pid = duel_state.players[0].id.clone();
+        duel_state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+            id: mk_types::ids::ModifierId::from(TEST_MOD_DUEL),
+            source: mk_types::modifier::ModifierSource::Card {
+                card_id: mk_types::ids::CardId::from(TEST_RAGE),
+                player_id: duel_pid.clone(),
+            },
+            duration: mk_types::modifier::ModifierDuration::Combat,
+            scope: mk_types::modifier::ModifierScope::SelfScope,
+            effect: mk_types::modifier::ModifierEffect::DuelingTarget {
+                enemy_instance_id: TEST_ENEMY_ZERO.to_string(),
+                attack_applied: false,
+                unit_involved: false,
+            },
+            created_at_round: 1,
+            created_by_player_id: duel_pid,
+        });
+        let pre_duel = PreCombatSnapshot::from_state(&duel_state);
+        assert!(upper_bound(&duel_state, &pre_duel, 1, &weights).is_infinite());
+
+        // 3. Elusive enemy in Block phase with -5 armor modifier (min 1) and 1 Attack
+        // credits Attack-phase armor (1) rather than Block-phase armor (8 - 5 = 3).
+        let mut elusive_state = advance_to_block(setup_combat_state(&[TEST_CLOUD_GRIFFONS], vec![]));
+        let elusive_pid = elusive_state.players[0].id.clone();
+        elusive_state.players[0]
+            .combat_accumulator
+            .attack
+            .normal_elements
+            .physical = 1;
+        elusive_state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+            id: mk_types::ids::ModifierId::from(TEST_MOD_WEAKEN),
+            source: mk_types::modifier::ModifierSource::Unit {
+                unit_index: 0,
+                player_id: elusive_pid.clone(),
+            },
+            duration: mk_types::modifier::ModifierDuration::Combat,
+            scope: mk_types::modifier::ModifierScope::OneEnemy {
+                enemy_id: TEST_ENEMY_ZERO.to_string(),
+            },
+            effect: mk_types::modifier::ModifierEffect::EnemyStat {
+                stat: mk_types::modifier::EnemyStat::Armor,
+                amount: -5,
+                minimum: 1,
+                attack_index: None,
+                per_resistance: false,
+                fortified_amount: None,
+                exclude_resistance: None,
+            },
+            created_at_round: 1,
+            created_by_player_id: elusive_pid,
+        });
+        let griffon_id = elusive_state.combat.as_ref().unwrap().enemies[0]
+            .enemy_id
+            .as_str();
+        let griffon_fame = mk_data::enemies::get_enemy(griffon_id).unwrap().fame;
+        let pre_elusive = PreCombatSnapshot::from_state(&elusive_state);
+        assert!(
+            upper_bound(&elusive_state, &pre_elusive, griffon_fame, &weights)
+                >= griffon_fame as f64 * weights.fame,
+            "upper_bound must consider reachable Attack-phase armor for Elusive enemies"
         );
     }
 }
