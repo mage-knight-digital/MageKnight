@@ -1534,10 +1534,10 @@ fn know_your_prey_conversion_applies_to_one_attack_for_the_acting_player() {
     use mk_types::ids::PlayerId;
     use mk_types::pending::KnowYourPreyApplyOption;
 
-    const FIRST_PRIESTS: &str = "elemental_priests_1";
-    const SECOND_PRIESTS: &str = "elemental_priests_2";
+    const FIRST_SPRITES: &str = "crystal_sprites_1";
+    const SECOND_SPRITES: &str = "crystal_sprites_2";
     const ALLY: &str = "ally";
-    let (mut state, mut undo) = setup_prey_combat(&[FIRST_PRIESTS, SECOND_PRIESTS]);
+    let (mut state, mut undo) = setup_prey_combat(&[FIRST_SPRITES, SECOND_SPRITES]);
     choose_prey_option(&mut state, &mut undo, 0, |option| matches!(
         option,
         KnowYourPreyApplyOption::ConvertElement {
@@ -1548,7 +1548,7 @@ fn know_your_prey_conversion_applies_to_one_attack_for_the_acting_player() {
     let combat = state.combat.as_mut().unwrap();
     combat.phase = CombatPhase::Block;
     let first = combat.enemies[0].instance_id.clone();
-    state.players[0].combat_accumulator.block_elements.physical = 3;
+    state.players[0].combat_accumulator.block_elements.physical = 1;
     let expected = LegalAction::DeclareBlock {
         enemy_instance_id: first,
         attack_index: 1,
@@ -1579,6 +1579,51 @@ fn know_your_prey_conversion_applies_to_one_attack_for_the_acting_player() {
         state.combat.as_ref().unwrap().enemies[0].attacks_blocked,
         [false, true]
     );
+}
+
+#[test]
+fn know_your_prey_removes_printed_fortification_from_a_keep_defender() {
+    use mk_types::hex::HexCoord;
+
+    const DEFENDER: &str = "diggers_1";
+    let (mut state, mut undo) = setup_prey_combat(&[DEFENDER]);
+    let combat = state.combat.as_mut().unwrap();
+    combat.is_at_fortified_site = true;
+    combat.assault_origin = Some(HexCoord::new(0, 0));
+    combat.enemies[0].is_required_for_conquest = true;
+    state.players[0].combat_accumulator.attack.siege_elements.physical = 3;
+
+    assert!(!crate::legal_actions::enumerate_legal_actions(&state, 0)
+        .actions.contains(&LegalAction::SubsetSelect { index: 0 }));
+
+    choose_prey_option(&mut state, &mut undo, 0, |_| {
+        panic!("the only option, removing Fortified, should apply automatically")
+    });
+    execute_attack(&mut state, &mut undo, CombatType::Siege, 1);
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+}
+
+#[test]
+fn know_your_prey_allows_ranged_attack_on_a_provoked_enemy_during_a_keep_assault() {
+    use mk_types::hex::HexCoord;
+
+    const DEFENDER: &str = "diggers_1";
+    const RAMPAGER: &str = "diggers_2";
+    let (mut state, mut undo) = setup_prey_combat(&[DEFENDER, RAMPAGER]);
+    let combat = state.combat.as_mut().unwrap();
+    combat.is_at_fortified_site = true;
+    combat.assault_origin = Some(HexCoord::new(0, 0));
+    combat.enemies[0].is_required_for_conquest = true;
+
+    choose_prey_option(&mut state, &mut undo, 1, |_| {
+        panic!("removing Fortified should apply automatically")
+    });
+    state.players[0].combat_accumulator.attack.ranged_elements.physical = 3;
+    // The double-fortified garrison is excluded from the subset, so index 0 is the rampager.
+    execute_attack(&mut state, &mut undo, CombatType::Ranged, 1);
+    let combat = state.combat.as_ref().unwrap();
+    assert!(!combat.enemies[0].is_defeated);
+    assert!(combat.enemies[1].is_defeated);
 }
 
 #[test]
@@ -1635,6 +1680,54 @@ fn know_your_prey_stops_future_vampiric_growth_and_keeps_armor_already_earned() 
         state.players[0].combat_accumulator.attack.normal_elements.physical = expected_armor;
         execute_attack(&mut state, &mut undo, CombatType::Melee, 1);
         assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+    }
+}
+
+#[test]
+fn vampiric_growth_requires_an_actual_unit_wound_and_an_active_ability() {
+    use mk_types::ids::UnitInstanceId;
+
+    const GHOULS: &str = "gibbering_ghouls_1";
+    const PEASANTS: &str = "peasants";
+    const ICE_MAGES: &str = "ice_mages";
+    const UNIT_INSTANCE: &str = "unit_0";
+    for (unit, level, nullify, wounded, expected_growth) in [
+        (PEASANTS, 1, false, true, Some(1)),
+        (PEASANTS, 1, true, true, None),
+        (ICE_MAGES, 3, false, false, None),
+    ] {
+        let (mut state, mut undo) = setup_prey_combat(&[GHOULS]);
+        if nullify {
+            choose_prey_option(&mut state, &mut undo, 0, |_| {
+                panic!("removing Vampiric should apply automatically")
+            });
+        }
+        state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+        let unit_instance_id = UnitInstanceId::from(UNIT_INSTANCE);
+        state.players[0].units.push(PlayerUnit {
+            unit_id: UnitId::from(unit),
+            instance_id: unit_instance_id.clone(),
+            level,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: vec![],
+            mana_token: None,
+        });
+        let assignment = LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id,
+        };
+        apply_enumerated(&mut state, &mut undo, |action| *action == assignment);
+        assert_eq!(state.players[0].units[0].wounded, wounded);
+        let combat = state.combat.as_ref().unwrap();
+        let ghoul = &combat.enemies[0].instance_id;
+        assert_eq!(
+            combat.vampiric_armor_bonus.get(ghoul.as_str()).copied(),
+            expected_growth,
+        );
     }
 }
 

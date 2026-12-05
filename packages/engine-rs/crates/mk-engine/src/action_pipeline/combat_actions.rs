@@ -1059,6 +1059,7 @@ pub(super) fn apply_auto_damage(
         attack_index: usize,
         effective_damage: u32,
         wounds: u32,
+        vampiric_growth: u32,
         is_poison: bool,
         is_paralyze: bool,
     }
@@ -1068,14 +1069,18 @@ pub(super) fn apply_auto_damage(
         state.players[player_idx].id.as_str(),
         &state.active_modifiers,
     )
-    .map(|(enemy_idx, attack_index, attack)| DamageInfo {
-        enemy_idx,
-        enemy_id: combat.enemies[enemy_idx].enemy_id.clone(),
-        attack_index,
-        effective_damage: attack.damage_to_target(),
-        wounds: attack.hero_wounds(hero_armor),
-        is_poison: attack.is_poison,
-        is_paralyze: attack.is_paralyze,
+    .map(|(enemy_idx, attack_index, attack)| {
+        let wounds = attack.hero_wounds(hero_armor);
+        DamageInfo {
+            enemy_idx,
+            enemy_id: combat.enemies[enemy_idx].enemy_id.clone(),
+            attack_index,
+            effective_damage: attack.damage_to_target(),
+            wounds,
+            vampiric_growth: attack.vampiric_growth(wounds),
+            is_poison: attack.is_poison,
+            is_paralyze: attack.is_paralyze,
+        }
     })
     .collect();
 
@@ -1112,15 +1117,9 @@ pub(super) fn apply_auto_damage(
         combat.wounds_added_to_hand_this_combat = true;
     }
 
-    apply_vampiric_growth(
-        combat,
-        &state.active_modifiers,
-        &state.players[player_idx].id,
-        total_wounds_to_hand,
-    );
-
     // Mark attacks as damage assigned
     for entry in &damage_entries {
+        record_vampiric_growth(combat, entry.enemy_idx, entry.vampiric_growth);
         if let Some(enemy) = combat.enemies.get_mut(entry.enemy_idx) {
             if entry.attack_index < enemy.attacks_damage_assigned.len() {
                 enemy.attacks_damage_assigned[entry.attack_index] = true;
@@ -1241,12 +1240,7 @@ pub(super) fn apply_assign_damage_to_hero(
         combat.wounds_added_to_hand_this_combat = true;
     }
 
-    apply_vampiric_growth(
-        combat,
-        &state.active_modifiers,
-        &state.players[player_idx].id,
-        wounds,
-    );
+    record_vampiric_growth(combat, enemy_index, attack.vampiric_growth(wounds));
 
     // Mark attack as assigned
     combat.enemies[enemy_index].attacks_damage_assigned[attack_index] = true;
@@ -1280,35 +1274,13 @@ pub(super) fn apply_assign_damage_to_hero(
     })
 }
 
-fn apply_vampiric_growth(
-    combat: &mut CombatState,
-    modifiers: &[mk_types::modifier::ActiveModifier],
-    player_id: &PlayerId,
-    wounds: u32,
-) {
-    if wounds == 0 {
-        return;
-    }
-    for enemy in &combat.enemies {
-        if enemy.is_defeated
-            || !combat_resolution::player_faces_enemy(combat, player_id.as_str(), enemy)
-        {
-            continue;
-        }
-        if get_enemy(enemy.enemy_id.as_str()).is_some_and(|def| {
-            combat_resolution::effective_enemy_has_ability(
-                def,
-                enemy.instance_id.as_str(),
-                Some(player_id.as_str()),
-                EnemyAbilityType::Vampiric,
-                modifiers,
-            )
-        }) {
-            *combat
-                .vampiric_armor_bonus
-                .entry(enemy.instance_id.to_string())
-                .or_default() += wounds;
-        }
+fn record_vampiric_growth(combat: &mut CombatState, enemy_index: usize, growth: u32) {
+    if growth > 0 {
+        let enemy = &combat.enemies[enemy_index];
+        *combat
+            .vampiric_armor_bonus
+            .entry(enemy.instance_id.to_string())
+            .or_default() += growth;
     }
 }
 
@@ -1485,11 +1457,17 @@ pub(super) fn apply_assign_damage_to_unit(
 
     // Mark attack as assigned
     let combat = state.combat.as_mut().unwrap();
+    let unit_took_wound = actually_wounded || actually_destroyed;
+    record_vampiric_growth(
+        combat,
+        enemy_index,
+        attack.vampiric_growth(u32::from(unit_took_wound)),
+    );
     combat.enemies[enemy_index].attacks_damage_assigned[attack_index] = true;
     combat.enemies[enemy_index].damage_assigned = true;
 
     let player_id = state.players[player_idx].id.clone();
-    let wounds = if actually_destroyed || actually_wounded {
+    let wounds = if unit_took_wound {
         if actually_poisoned {
             2
         } else {

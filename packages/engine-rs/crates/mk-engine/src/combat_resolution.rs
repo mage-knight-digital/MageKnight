@@ -569,29 +569,29 @@ pub(crate) fn evaluate_attack(
     let modifiers = &state.active_modifiers;
     let mut target_indices = Vec::with_capacity(target_ids.len());
     let mut targets = Vec::with_capacity(target_ids.len());
+    let mut siege_only = false;
     for target_id in target_ids {
         let (index, enemy) = combat.enemies.iter().enumerate().find(|(_, enemy)| {
             enemy.instance_id == *target_id
                 && !enemy.is_defeated
                 && player_faces_enemy(combat, player.id.as_str(), enemy)
         })?;
+        let def = get_enemy(enemy.enemy_id.as_str())?;
+        if combat.phase == CombatPhase::RangedSiege {
+            let fortification =
+                enemy_fortification(combat, enemy, def, modifiers, Some(player.id.as_str()));
+            if !fortification.allows(attack_type) {
+                return None;
+            }
+            siege_only |= fortification == Fortification::Single;
+        }
         target_indices.push(index);
-        targets.push((enemy, get_enemy(enemy.enemy_id.as_str())?));
+        targets.push((enemy, def));
     }
     if targets.is_empty() {
         return None;
     }
 
-    let siege_only = combat.phase == CombatPhase::RangedSiege
-        && targets.iter().any(|(enemy, def)| {
-            is_effectively_fortified(
-                def,
-                enemy.instance_id.as_str(),
-                combat.is_at_fortified_site,
-                modifiers,
-                Some(player.id.as_str()),
-            )
-        });
     let select_pool = |attack: &AccumulatedAttack| {
         if combat.phase == CombatPhase::RangedSiege {
             if siege_only {
@@ -1124,7 +1124,7 @@ impl<'a> EnemyModifiers<'a> {
     }
 }
 
-pub(crate) fn effective_enemy_has_ability(
+fn effective_enemy_has_ability(
     def: &EnemyDefinition,
     enemy_id: &str,
     player_id: Option<&str>,
@@ -1147,6 +1147,7 @@ pub(crate) struct EffectiveEnemyAttack {
     pub is_paralyze: bool,
     is_assassination: bool,
     is_brutal: bool,
+    is_vampiric: bool,
 }
 
 impl EffectiveEnemyAttack {
@@ -1169,6 +1170,10 @@ impl EffectiveEnemyAttack {
         } else {
             self.damage
         }
+    }
+
+    pub(crate) fn vampiric_growth(&self, wounds: u32) -> u32 {
+        wounds * u32::from(self.is_vampiric)
     }
 
     pub(crate) fn hero_wounds(&self, armor: u32) -> u32 {
@@ -1249,6 +1254,7 @@ pub(crate) fn effective_enemy_attack(
         is_paralyze: has_ability(EnemyAbilityType::Paralyze),
         is_assassination: has_ability(EnemyAbilityType::Assassination),
         is_brutal: has_ability(EnemyAbilityType::Brutal),
+        is_vampiric: has_ability(EnemyAbilityType::Vampiric),
     }
 }
 
@@ -1381,21 +1387,44 @@ pub fn has_defeat_if_blocked(modifiers: &[ActiveModifier], enemy_id: &str) -> bo
     })
 }
 
-/// Check effective fortification from the token and the site.
-pub fn is_effectively_fortified(
+#[derive(PartialEq, Eq)]
+pub(crate) enum Fortification {
+    None,
+    Single,
+    Double,
+}
+
+impl Fortification {
+    pub(crate) fn allows(&self, attack_type: CombatType) -> bool {
+        match attack_type {
+            CombatType::Melee => true,
+            CombatType::Siege => *self != Self::Double,
+            CombatType::Ranged => *self == Self::None,
+        }
+    }
+}
+
+pub(crate) fn enemy_fortification(
+    combat: &CombatState,
+    enemy: &CombatEnemy,
     def: &EnemyDefinition,
-    enemy_id: &str,
-    is_at_fortified_site: bool,
     modifiers: &[ActiveModifier],
     player_id: Option<&str>,
-) -> bool {
-    let effects = EnemyModifiers::new(def, enemy_id, modifiers, player_id);
-    (has_ability(def, EnemyAbilityType::Fortified)
-        && effects
-            .nullifiers(EnemyAbilityType::Fortified)
-            .next()
-            .is_none())
-        || (is_at_fortified_site && effects.keeps_granted_ability(EnemyAbilityType::Fortified))
+) -> Fortification {
+    let effects = EnemyModifiers::new(def, enemy.instance_id.as_str(), modifiers, player_id);
+    let printed = has_ability(def, EnemyAbilityType::Fortified)
+        && effects.nullifiers(EnemyAbilityType::Fortified).next().is_none();
+    // Only the garrison benefits during an assault. Direct fortified encounters
+    // without assault provenance apply the site flag to the whole encounter.
+    let site = combat.is_at_fortified_site
+        && (combat.assault_origin.is_none() || enemy.is_required_for_conquest)
+        && !has_ability(def, EnemyAbilityType::Unfortified)
+        && effects.keeps_granted_ability(EnemyAbilityType::Fortified);
+    match (printed, site) {
+        (true, true) => Fortification::Double,
+        (true, false) | (false, true) => Fortification::Single,
+        (false, false) => Fortification::None,
+    }
 }
 
 // =============================================================================

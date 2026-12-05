@@ -264,7 +264,6 @@ pub fn eligible_attack_targets(
     modifiers: &[mk_types::modifier::ActiveModifier],
     player_id: Option<&str>,
 ) -> Vec<mk_types::ids::CombatInstanceId> {
-    let exclude_fortified = attack_type == CombatType::Ranged;
     combat
         .enemies
         .iter()
@@ -279,14 +278,11 @@ pub fn eligible_attack_targets(
                 Some(d) => d,
                 None => return false,
             };
-            !(exclude_fortified
-                && crate::combat_resolution::is_effectively_fortified(
-                    def,
-                    enemy.instance_id.as_str(),
-                    combat.is_at_fortified_site,
-                    modifiers,
-                    player_id,
-                ))
+            combat.phase != CombatPhase::RangedSiege
+                || combat_resolution::enemy_fortification(
+                    combat, enemy, def, modifiers, player_id,
+                )
+                .allows(attack_type)
         })
         .map(|e| e.instance_id.clone())
         .collect()
