@@ -18,7 +18,7 @@ from .metrics import summarize_cases
 from .suite import EvaluationBucket, EvaluationCase, EvaluationSuite
 from ..termination_codes import TERMINATION_CAUSE_NAMES
 
-TERMINATION_CAUSES = TERMINATION_CAUSE_NAMES
+TERMINATION_CAUSES = dict(TERMINATION_CAUSE_NAMES)
 
 
 class EvaluationPolicy(Protocol):

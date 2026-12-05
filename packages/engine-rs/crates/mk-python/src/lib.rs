@@ -8,6 +8,7 @@
 // See: https://github.com/PyO3/pyo3/issues/4828
 #![allow(clippy::useless_conversion)]
 
+use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
@@ -1195,7 +1196,7 @@ impl PyVecEnv {
 ///
 /// Used by Python tests to verify vocab sync without hardcoding sizes.
 #[pyfunction]
-fn get_vocab_sizes() -> std::collections::HashMap<String, usize> {
+fn get_vocab_sizes() -> BTreeMap<String, usize> {
     use mk_features::vocab::*;
     [
         (CARD_VOCAB_NAME, CARD_VOCAB.size()),
@@ -1216,7 +1217,7 @@ fn get_vocab_sizes() -> std::collections::HashMap<String, usize> {
 /// Return the ordered values for all vocabularies, keyed by vocabulary name.
 /// Each vector is in encoded index order, with `<UNK>` implicitly at index 0.
 #[pyfunction]
-fn get_vocabularies() -> std::collections::HashMap<String, Vec<String>> {
+fn get_vocabularies() -> BTreeMap<String, Vec<String>> {
     use mk_features::vocab::*;
     [
         (CARD_VOCAB_NAME, CARD_VOCAB.values()),
@@ -1241,7 +1242,7 @@ fn get_vocabularies() -> std::collections::HashMap<String, Vec<String>> {
 
 /// Return feature scalar dimensions keyed by the feature pool name.
 #[pyfunction]
-fn get_feature_dimensions() -> std::collections::HashMap<String, usize> {
+fn get_feature_dimensions() -> BTreeMap<String, usize> {
     [
         ("state", mk_features::STATE_SCALAR_DIM),
         ("action", mk_features::ACTION_SCALAR_DIM),

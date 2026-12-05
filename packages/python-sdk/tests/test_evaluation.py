@@ -10,6 +10,18 @@ from pathlib import Path
 
 
 class TestEvaluationSuite(unittest.TestCase):
+    def test_termination_labels_are_isolated_from_training_rewards(self) -> None:
+        from mage_knight_sdk.evaluation.runner import TERMINATION_CAUSES
+        from mage_knight_sdk.termination_codes import TERMINATION_CAUSE_NAMES
+
+        code = next(iter(TERMINATION_CAUSE_NAMES))
+        original_name = TERMINATION_CAUSES[code]
+        TERMINATION_CAUSES[code] = f"{original_name}_evaluation_test"
+        try:
+            self.assertEqual(TERMINATION_CAUSE_NAMES[code], original_name)
+        finally:
+            TERMINATION_CAUSES[code] = original_name
+
     def test_builtin_suite_is_locked_unique_and_held_out(self) -> None:
         from mage_knight_sdk.evaluation.suite import load_builtin_suite
 

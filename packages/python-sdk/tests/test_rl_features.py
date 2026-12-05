@@ -140,6 +140,7 @@ class VocabSyncWithRustTest(unittest.TestCase):
         from mk_python import get_vocab_sizes
 
         rust_sizes = get_vocab_sizes()
+        self.assertEqual(list(rust_sizes), sorted(rust_sizes))
         python_vocabs = {
             "card": CARD_VOCAB,
             "unit": UNIT_VOCAB,
@@ -163,6 +164,7 @@ class VocabSyncWithRustTest(unittest.TestCase):
         from mk_python import get_vocabularies
 
         rust_vocabs = get_vocabularies()
+        self.assertEqual(list(rust_vocabs), sorted(rust_vocabs))
         python_vocabs = {
             "card": CARD_VOCAB,
             "unit": UNIT_VOCAB,
@@ -212,6 +214,7 @@ class DimensionConstantsTest(unittest.TestCase):
             "hex": HEX_SCALAR_DIM,
         }
         self.assertEqual(get_feature_dimensions(), python_dimensions)
+        self.assertEqual(list(get_feature_dimensions()), sorted(python_dimensions))
 
 
 class NativeFeatureContractTest(unittest.TestCase):
