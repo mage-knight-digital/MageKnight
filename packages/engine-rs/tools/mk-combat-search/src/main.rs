@@ -3,11 +3,13 @@
 //! Usage: mk-combat-search [node_limit]
 //!   node_limit defaults to 10_000_000
 
-use std::collections::HashSet;
-use std::hash::{Hash, Hasher};
 use std::time::Instant;
 
 use mk_engine::action_pipeline::{apply_legal_action, ApplyResult};
+use mk_engine::combat_search::{
+    combat_transposition_key_with_root, CombatEvalWeights, CombatScoreUpperBound,
+    TranspositionTable, DEFAULT_MAX_TRANSPOSITION_ENTRIES,
+};
 use mk_engine::legal_actions::enumerate_legal_actions;
 use mk_engine::undo::UndoStack;
 use mk_env::training_scenario::{create_training_game, TrainingScenario};
@@ -18,16 +20,46 @@ use mk_types::state::GameState;
 type PhaseState = (GameState, LegalActionSet, Vec<LegalAction>);
 type TerminalState = (GameState, Vec<LegalAction>);
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dfs_bound_includes_sword_of_justice_bonus_fame() {
+        const TEST_DIGGERS: &str = "diggers_1";
+        const TEST_SWORD: &str = "sword_of_justice";
+        let scenario = TrainingScenario::CombatDrill {
+            enemy_tokens: vec![TEST_DIGGERS.into()],
+            is_fortified: false,
+            hand_override: None,
+            extra_cards: None,
+            units: None,
+            skills: None,
+            crystals: None,
+        };
+        let mut state = create_training_game(42, Hero::Arythea, &scenario).state;
+        state.players[0].hand = vec![TEST_SWORD.into()];
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        state.players[0].combat_accumulator.attack.normal_elements.physical = 3;
+        let pre = PreCombatSnapshot::from_state(&state);
+        let enemy = &state.combat.as_ref().unwrap().enemies[0];
+        let fame = mk_data::enemies::get_enemy(enemy.enemy_id.as_str()).unwrap().fame;
+
+        // The freely powered Sword adds one fame when the enemy is defeated.
+        assert!(upper_bound(&state, &pre, fame) >= (fame + 1) as f64 * 100.0);
+    }
+}
+
 // =============================================================================
 // Evaluation (shared by both search methods)
 // =============================================================================
 
-#[derive(Clone)]
 struct PreCombatSnapshot {
     fame: u32,
     hand_size: usize,
     crystals_total: u8,
     units_wounded: usize,
+    bound: CombatScoreUpperBound,
 }
 
 impl PreCombatSnapshot {
@@ -39,6 +71,7 @@ impl PreCombatSnapshot {
             crystals_total: player.crystals.red + player.crystals.blue
                 + player.crystals.green + player.crystals.white,
             units_wounded: player.units.iter().filter(|u| u.wounded).count(),
+            bound: CombatScoreUpperBound::new(state, CombatEvalWeights::default()),
         }
     }
 }
@@ -132,97 +165,14 @@ fn step(state: &GameState, action: &LegalAction) -> Option<(GameState, LegalActi
 }
 
 // =============================================================================
-// Transposition table: hash combat-relevant state to detect equivalent positions
-// =============================================================================
-
-/// Hash the combat-relevant parts of GameState. Two states that hash the same
-/// will produce identical subtrees, so we only need to explore one.
-/// Hand is sorted so card order doesn't matter (the key symmetry-breaking).
-fn combat_state_hash(state: &GameState) -> u64 {
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    let p = &state.players[0];
-
-    // Hand (sorted — this is the key insight: order doesn't matter)
-    let mut hand: Vec<&str> = p.hand.iter().map(|c| c.as_str()).collect();
-    hand.sort_unstable();
-    for card in &hand {
-        card.hash(&mut h);
-    }
-
-    // Combat accumulator — all attack/block values
-    let atk = &p.combat_accumulator.attack;
-    atk.normal.hash(&mut h);
-    atk.ranged.hash(&mut h);
-    atk.siege.hash(&mut h);
-    atk.normal_elements.fire.hash(&mut h);
-    atk.normal_elements.ice.hash(&mut h);
-    atk.normal_elements.cold_fire.hash(&mut h);
-    atk.ranged_elements.fire.hash(&mut h);
-    atk.ranged_elements.ice.hash(&mut h);
-    atk.siege_elements.fire.hash(&mut h);
-    atk.siege_elements.ice.hash(&mut h);
-    p.combat_accumulator.block.hash(&mut h);
-    p.combat_accumulator.block_elements.fire.hash(&mut h);
-    p.combat_accumulator.block_elements.ice.hash(&mut h);
-    p.combat_accumulator.assigned_block.hash(&mut h);
-
-    // Wounds
-    p.wounds_received_this_turn.hand.hash(&mut h);
-    p.wounds_received_this_turn.discard.hash(&mut h);
-
-    // Crystals
-    p.crystals.red.hash(&mut h);
-    p.crystals.blue.hash(&mut h);
-    p.crystals.green.hash(&mut h);
-    p.crystals.white.hash(&mut h);
-
-    // Mana tokens (sorted for order independence)
-    let mut tokens: Vec<(u8, u8)> = p.pure_mana.iter()
-        .map(|t| (t.color as u8, t.source as u8))
-        .collect();
-    tokens.sort_unstable();
-    tokens.hash(&mut h);
-
-    // Source dice state
-    for die in &state.source.dice {
-        die.is_depleted.hash(&mut h);
-        die.taken_by_player_id.is_some().hash(&mut h);
-    }
-
-    // Combat state
-    if let Some(ref c) = state.combat {
-        std::mem::discriminant(&c.phase).hash(&mut h);
-        for enemy in &c.enemies {
-            enemy.is_blocked.hash(&mut h);
-            enemy.is_defeated.hash(&mut h);
-            enemy.damage_assigned.hash(&mut h);
-            enemy.attacks_blocked.hash(&mut h);
-            enemy.attacks_damage_assigned.hash(&mut h);
-        }
-        if let Some(ref targets) = c.declared_attack_targets {
-            targets.len().hash(&mut h);
-        }
-    }
-
-    // Units
-    for unit in &p.units {
-        unit.wounded.hash(&mut h);
-        unit.used_resistance_this_combat.hash(&mut h);
-        unit.used_ability_indices.hash(&mut h);
-    }
-
-    // Pending choice (variant matters — different choices = different subtrees)
-    p.pending.has_active().hash(&mut h);
-
-    // Active modifiers count (rough proxy — different modifiers = different state)
-    state.active_modifiers.len().hash(&mut h);
-
-    h.finish()
-}
-
-// =============================================================================
 // Exhaustive DFS
 // =============================================================================
+
+struct DfsContext<'a> {
+    root: &'a GameState,
+    node_limit: u64,
+    pre: &'a PreCombatSnapshot,
+}
 
 struct DfsStats {
     nodes_visited: u64,
@@ -238,8 +188,8 @@ struct DfsStats {
     score_count: u64,
     /// Total fame from killing ALL enemies (precomputed upper bound on fame)
     total_possible_fame: u32,
-    /// Transposition table: states we've already fully explored
-    seen: HashSet<u64>,
+    /// Bounded transposition table: retained canonical states already explored
+    seen: TranspositionTable,
 }
 
 impl DfsStats {
@@ -251,7 +201,7 @@ impl DfsStats {
             best_score: None, best_path: Vec::new(),
             score_sum: 0.0, score_count: 0,
             total_possible_fame,
-            seen: HashSet::new(),
+            seen: TranspositionTable::new(DEFAULT_MAX_TRANSPOSITION_ENTRIES),
         }
     }
 
@@ -261,99 +211,9 @@ impl DfsStats {
     }
 }
 
-/// Compute maximum possible attack from remaining hand cards + accumulated attack.
-fn max_remaining_attack(state: &GameState) -> u32 {
-    let player = &state.players[0];
-    let acc = &player.combat_accumulator.attack;
-    let current_attack = acc.normal + acc.ranged + acc.siege
-        + acc.normal_elements.total()
-        + acc.ranged_elements.total()
-        + acc.siege_elements.total();
-
-    let mut max_from_hand = 0u32;
-    for card_id in &player.hand {
-        let card_str = card_id.as_str();
-        if card_str == "wound" { continue; }
-        if let Some(def) = mk_data::cards::get_card(card_str) {
-            let basic_atk = extract_max_attack(&def.basic_effect).unwrap_or(0);
-            let powered_atk = extract_max_attack(&def.powered_effect).unwrap_or(0);
-            let sideways = def.sideways_value;
-            max_from_hand += basic_atk.max(powered_atk).max(sideways);
-        }
-    }
-
-    // Include per-enemy attack bonuses (optimistic: assume all can be used)
-    let per_enemy_total = state
-        .combat
-        .as_ref()
-        .map(|c| {
-            c.per_enemy_attack.values().map(|a| {
-                a.normal_elements.total()
-                    + a.ranged_elements.total()
-                    + a.siege_elements.total()
-            }).sum::<u32>()
-        })
-        .unwrap_or(0);
-
-    current_attack + max_from_hand + per_enemy_total
-}
-
-/// Tight upper bound: compute max fame achievable given remaining attack potential.
-/// Instead of assuming all enemies can be killed, checks which subset of enemies
-/// is actually killable with the maximum possible attack from remaining cards.
+/// Conservative bound shared with the engine's combat search.
 fn upper_bound(state: &GameState, pre: &PreCombatSnapshot, _total_possible_fame: u32) -> f64 {
-    let player = &state.players[0];
-    let wounds_so_far = player.wounds_received_this_turn.hand
-        + player.wounds_received_this_turn.discard;
-    let cards_remaining = player.hand.len();
-    let crystals_now = player.crystals.red + player.crystals.blue
-        + player.crystals.green + player.crystals.white;
-    let crystals_spent = (pre.crystals_total as i32 - crystals_now as i32).max(0);
-    let units_wounded_now = player.units.iter().filter(|u| u.wounded).count();
-    let units_newly_wounded = (units_wounded_now as i32 - pre.units_wounded as i32).max(0);
-
-    let max_attack = max_remaining_attack(state);
-
-    // Find best achievable fame: try all subsets of remaining enemies
-    let max_fame = if let Some(ref combat) = state.combat {
-        let remaining: Vec<(u32, u32)> = combat.enemies.iter()
-            .filter(|e| !e.is_defeated)
-            .map(|e| {
-                let def = mk_data::enemies::get_enemy(e.enemy_id.as_str()).unwrap();
-                (def.armor, def.fame)
-            })
-            .collect();
-
-        // Fame already gained from defeated enemies (already in player.fame)
-        let fame_gained_so_far = player.fame.saturating_sub(pre.fame);
-
-        // Try all subsets of remaining enemies (max 2^4 = 16 for 4 enemies)
-        let n = remaining.len();
-        let mut best_remaining_fame = 0u32;
-        for mask in 0..(1u32 << n) {
-            let mut total_armor = 0u32;
-            let mut total_fame = 0u32;
-            for (i, &(armor, fame)) in remaining.iter().enumerate().take(n) {
-                if mask & (1 << i) != 0 {
-                    total_armor += armor;
-                    total_fame += fame;
-                }
-            }
-            if max_attack >= total_armor && total_fame > best_remaining_fame {
-                best_remaining_fame = total_fame;
-            }
-        }
-
-        fame_gained_so_far + best_remaining_fame
-    } else {
-        0
-    };
-
-    max_fame as f64 * 100.0
-        - wounds_so_far as f64 * 80.0
-        + cards_remaining as f64 * 15.0
-        - crystals_spent as f64 * 25.0
-        - units_newly_wounded as f64 * 40.0
+    pre.bound.estimate(state)
 }
 
 /// Action priority for DFS ordering. Lower = explored first.
@@ -401,26 +261,32 @@ fn dfs(
     state: &GameState,
     action_set: &LegalActionSet,
     depth: u32,
+    ctx: &DfsContext<'_>,
     stats: &mut DfsStats,
-    node_limit: u64,
-    pre: &PreCombatSnapshot,
     path: &mut Vec<LegalAction>,
 ) {
-    if stats.nodes_visited >= node_limit { return; }
+    if stats.nodes_visited >= ctx.node_limit { return; }
     stats.nodes_visited += 1;
 
     if stats.nodes_visited.is_multiple_of(500_000) {
         let best = stats.best_score.map(|s| s.total).unwrap_or(f64::NEG_INFINITY);
-        eprint!("\r  [DFS] nodes: {}k, pruned: {}k, transpos: {}k, unique: {}k, best: {:.0}    ",
-            stats.nodes_visited / 1000, stats.nodes_pruned / 1000,
-            stats.transpositions / 1000, stats.seen.len() / 1000, best);
+        let cap_tag = if stats.seen.reached_capacity() { " (capped)" } else { "" };
+        eprint!(
+            "\r  [DFS] nodes: {}k, pruned: {}k, transpos: {}k, stored: {}k{}, best: {:.0}    ",
+            stats.nodes_visited / 1000,
+            stats.nodes_pruned / 1000,
+            stats.transpositions / 1000,
+            stats.seen.len() / 1000,
+            cap_tag,
+            best
+        );
     }
 
     let num_actions = action_set.actions.len();
 
     if is_combat_terminal(state, num_actions) {
         stats.leaves += 1;
-        let score = CombatScore::evaluate(pre, state);
+        let score = CombatScore::evaluate(ctx.pre, state);
         stats.score_sum += score.total;
         stats.score_count += 1;
         let is_best = stats.best_score.map(|b| score.total > b.total).unwrap_or(true);
@@ -433,7 +299,7 @@ fn dfs(
 
     // Pruning: if the best possible outcome from here can't beat our current best, skip.
     if let Some(ref best) = stats.best_score {
-        let ub = upper_bound(state, pre, stats.total_possible_fame);
+        let ub = upper_bound(state, ctx.pre, stats.total_possible_fame);
         if ub <= best.total {
             stats.nodes_pruned += 1;
             return;
@@ -441,8 +307,8 @@ fn dfs(
     }
 
     // Transposition check: skip states we've already fully explored.
-    let state_hash = combat_state_hash(state);
-    if !stats.seen.insert(state_hash) {
+    let key = combat_transposition_key_with_root(state, ctx.root);
+    if !stats.seen.record_visit(key) {
         stats.transpositions += 1;
         return;
     }
@@ -457,10 +323,10 @@ fn dfs(
     sorted_actions.sort_by_key(|a| action_priority(a));
 
     for action in sorted_actions {
-        if stats.nodes_visited >= node_limit { return; }
+        if stats.nodes_visited >= ctx.node_limit { return; }
         if let Some((child_state, child_actions)) = step(state, action) {
             path.push(action.clone());
-            dfs(&child_state, &child_actions, depth + 1, stats, node_limit, pre, path);
+            dfs(&child_state, &child_actions, depth + 1, ctx, stats, path);
             path.pop();
         }
     }
@@ -1778,9 +1644,14 @@ fn run_scenario(name: &str, scenario: TrainingScenario, seed: u32, dfs_node_limi
         dfs_stats.best_path = seed_path;
     }
 
+    let ctx = DfsContext {
+        root: &setup.state,
+        node_limit: dfs_node_limit,
+        pre: &pre,
+    };
     let mut path = Vec::new();
     let dfs_start = Instant::now();
-    dfs(&setup.state, &setup.action_set, 0, &mut dfs_stats, dfs_node_limit, &pre, &mut path);
+    dfs(&setup.state, &setup.action_set, 0, &ctx, &mut dfs_stats, &mut path);
     let dfs_elapsed = dfs_start.elapsed();
     eprintln!();
 
@@ -1789,7 +1660,15 @@ fn run_scenario(name: &str, scenario: TrainingScenario, seed: u32, dfs_node_limi
     println!("  Nodes:         {}", dfs_stats.nodes_visited);
     println!("  Pruned:        {}", dfs_stats.nodes_pruned);
     println!("  Transpositions:{}", dfs_stats.transpositions);
-    println!("  Unique states: {}", dfs_stats.seen.len());
+    println!(
+        "  Stored entries:{}{}",
+        dfs_stats.seen.len(),
+        if dfs_stats.seen.reached_capacity() {
+            " (table capacity reached)"
+        } else {
+            ""
+        }
+    );
     println!("  Leaves:        {}", dfs_stats.leaves);
     println!("  Avg branching: {:.2}", dfs_stats.avg_branching());
     println!("  Status:        {}", if dfs_complete { "COMPLETE" } else { "HIT LIMIT" });

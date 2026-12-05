@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 /// RNG state tracked in game state. Matches TS `RngState`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct RngState {
     pub seed: u32,
     pub counter: u32,

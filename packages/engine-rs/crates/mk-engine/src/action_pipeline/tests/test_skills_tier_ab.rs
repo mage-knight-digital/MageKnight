@@ -1747,6 +1747,26 @@ fn know_your_prey_removes_elusive_from_only_one_enemy_in_a_group() {
         )
     });
 
+    // The search's future-phase estimate must apply the same scoped nullifier
+    // as combat resolution while still considering the requested phase.
+    let combat = state.combat.as_ref().unwrap();
+    let player_id = state.players[0].id.as_str();
+    let armor_in_attack = |enemy: &mk_types::state::CombatEnemy, blocked| {
+        let def = mk_data::enemies::get_enemy(enemy.enemy_id.as_str()).unwrap();
+        crate::combat_resolution::effective_enemy_armor_for_phase(
+            combat,
+            enemy,
+            def,
+            &state.active_modifiers,
+            player_id,
+            0,
+            Some((CombatPhase::Attack, blocked)),
+        )
+    };
+    assert_eq!(armor_in_attack(&combat.enemies[0], false), 3);
+    assert_eq!(armor_in_attack(&combat.enemies[1], false), 6);
+    assert_eq!(armor_in_attack(&combat.enemies[1], true), 3);
+
     // The selected tracker uses its armor of 3 while the other still uses 6.
     state.players[0]
         .combat_accumulator

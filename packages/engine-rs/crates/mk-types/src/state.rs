@@ -109,7 +109,7 @@ impl<'de> Deserialize<'de> for PlayerFlags {
 // =============================================================================
 
 /// Mana token in play area.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ManaToken {
     pub color: ManaColor,
     pub source: ManaTokenSource,
@@ -117,7 +117,7 @@ pub struct ManaToken {
 }
 
 /// Mana token source.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ManaTokenSource {
     Die,
@@ -126,7 +126,7 @@ pub enum ManaTokenSource {
 }
 
 /// Crystal inventory (max 3 each).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Crystals {
     pub red: u8,
@@ -136,7 +136,7 @@ pub struct Crystals {
 }
 
 /// Elemental attack values.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ElementalValues {
     pub physical: u32,
@@ -152,7 +152,7 @@ impl ElementalValues {
 }
 
 /// Accumulated attack by type.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccumulatedAttack {
     pub normal: u32,
@@ -164,7 +164,7 @@ pub struct AccumulatedAttack {
 }
 
 /// Combat accumulator — tracks attack/block values from played cards.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CombatAccumulator {
     pub attack: AccumulatedAttack,
     pub assigned_attack: AccumulatedAttack,
@@ -194,14 +194,14 @@ pub struct SkillFlipState {
 }
 
 /// Master of Chaos state (Krang).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MasterOfChaosState {
     pub position: ManaColor,
     pub free_rotate_available: bool,
 }
 
 /// Banner attachment.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BannerAttachment {
     pub banner_id: CardId,
@@ -210,7 +210,7 @@ pub struct BannerAttachment {
 }
 
 /// Kept enemy token (Puppet Master).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KeptEnemyToken {
     pub enemy_id: EnemyId,
@@ -221,7 +221,7 @@ pub struct KeptEnemyToken {
 }
 
 /// Tactic-specific persistent state.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TacticState {
     pub stored_mana_die: Option<StoredManaDie>,
     pub mana_steal_used_this_turn: bool,
@@ -231,14 +231,14 @@ pub struct TacticState {
 }
 
 /// Stored mana die for Mana Steal tactic.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct StoredManaDie {
     pub die_id: SourceDieId,
     pub color: ManaColor,
 }
 
 /// Mysterious Box per-turn tracking.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MysteriousBoxState {
     pub revealed_artifact_id: CardId,
     pub used_as: MysteriousBoxUsage,
@@ -246,7 +246,7 @@ pub struct MysteriousBoxState {
 }
 
 /// Mysterious Box usage mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MysteriousBoxUsage {
     Unused,
@@ -256,14 +256,14 @@ pub enum MysteriousBoxUsage {
 }
 
 /// Wounds received this turn tracking (Banner of Protection).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct WoundsReceived {
     pub hand: u32,
     pub discard: u32,
 }
 
 /// Player unit instance.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PlayerUnit {
     pub instance_id: UnitInstanceId,
     pub unit_id: UnitId,
@@ -323,7 +323,7 @@ impl PlayerUnit {
 // =============================================================================
 
 /// Next stage of an end turn that may pause for a choice.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "SerializedEndTurnStage", into = "SerializedEndTurnStage")]
 pub enum EndTurnStage {
     #[default]
@@ -504,7 +504,7 @@ impl PlayerState {
 
 /// Provenance of a combat enemy — keeps map-linked tokens, summoned tokens,
 /// and encounter-only enemies distinct during combat cleanup.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum CombatEnemyOrigin {
     /// Linked to a specific enemy token on a specific map hex.
     MapToken {
@@ -524,7 +524,7 @@ pub enum CombatEnemyOrigin {
 }
 
 /// Enemy instance in combat.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CombatEnemy {
     pub instance_id: CombatInstanceId,
     pub enemy_id: EnemyId,
@@ -642,7 +642,7 @@ impl Default for CombatState {
 // =============================================================================
 
 /// Enemy token on a hex with visibility tracking.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct HexEnemy {
     pub token_id: EnemyTokenId,
     pub color: EnemyColor,
@@ -720,7 +720,7 @@ pub struct MapState {
 // =============================================================================
 
 /// A die in the mana source pool.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SourceDie {
     pub id: SourceDieId,
     pub color: ManaColor,
@@ -739,7 +739,7 @@ pub struct ManaSource {
 // =============================================================================
 
 /// Enemy token piles (draw + discard per color).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct EnemyTokenPiles {
     pub green_draw: Vec<EnemyTokenId>,
     pub green_discard: Vec<EnemyTokenId>,
@@ -763,7 +763,7 @@ pub struct RuinsTokenPiles {
 }
 
 /// Game offers (spell/AA/unit/artifact).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct GameOffers {
     pub spells: Vec<CardId>,
     pub advanced_actions: Vec<CardId>,
@@ -776,7 +776,7 @@ pub struct GameOffers {
 }
 
 /// Card draw decks.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct GameDecks {
     pub spell_deck: Vec<CardId>,
     pub advanced_action_deck: Vec<CardId>,
@@ -811,7 +811,7 @@ pub struct CooperativeAssaultProposal {
 }
 
 /// Mana Overload skill center state.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ManaOverloadCenter {
     pub marked_color: ManaColor,
     pub owner_id: PlayerId,
@@ -819,7 +819,7 @@ pub struct ManaOverloadCenter {
 }
 
 /// Mana Enhancement skill center state.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ManaEnhancementCenter {
     pub marked_color: BasicManaColor,
     pub owner_id: PlayerId,
@@ -829,7 +829,7 @@ pub struct ManaEnhancementCenter {
 }
 
 /// Source Opening skill center state.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SourceOpeningCenter {
     pub owner_id: PlayerId,
     pub skill_id: SkillId,
