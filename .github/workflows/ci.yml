@@ -144,10 +144,15 @@ jobs:
   rust:
     name: Rust Build, Lint & Test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Paths filter — run Rust job only if engine-rs or this workflow changed
         id: rust-changes

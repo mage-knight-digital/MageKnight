@@ -266,6 +266,8 @@ class NativeFeatureContractTest(unittest.TestCase):
             {code: name for code, name in TERMINATION_CAUSE_NAMES.items()},
             {0: "ongoing", 1: "natural_end", 2: "early_zero_fame", 3: "hard_limit", 4: "engine_failure"},
         )
+        with self.assertRaises(TypeError):
+            TERMINATION_CAUSE_NAMES[TERMINATION_CAUSE_ONGOING] = "modified"
         for name, value in python_codes.items():
             self.assertEqual(getattr(mk_python, name), value, name)
 
