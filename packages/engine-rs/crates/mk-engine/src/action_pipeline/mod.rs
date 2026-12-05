@@ -500,9 +500,14 @@ pub fn apply_legal_action(
             enemy_index,
             attack_index,
         } => {
-            // Reversible: save snapshot
-            undo_stack.save(state);
-            combat_actions::apply_assign_damage_to_hero(state, player_idx, *enemy_index, *attack_index)?
+            // Reversible: handler saves snapshot only after validation succeeds
+            combat_actions::apply_assign_damage_to_hero(
+                state,
+                player_idx,
+                *enemy_index,
+                *attack_index,
+                Some(undo_stack),
+            )?
         }
 
         LegalAction::AssignDamageToUnit {
@@ -510,9 +515,15 @@ pub fn apply_legal_action(
             attack_index,
             unit_instance_id,
         } => {
-            // Reversible: save snapshot
-            undo_stack.save(state);
-            combat_actions::apply_assign_damage_to_unit(state, player_idx, *enemy_index, *attack_index, unit_instance_id)?
+            // Reversible: handler saves snapshot only after validation succeeds
+            combat_actions::apply_assign_damage_to_unit(
+                state,
+                player_idx,
+                *enemy_index,
+                *attack_index,
+                unit_instance_id,
+                Some(undo_stack),
+            )?
         }
 
         LegalAction::ChooseLevelUpSkill {

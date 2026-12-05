@@ -1360,15 +1360,18 @@ fn fortitude_cannot_prevent_destruction_of_already_wounded_unit() {
     );
     assert!(res.is_err(), "Already-wounded unit must not accept damage assignment");
 
-    // Unit stays intact and fortitude is NOT consumed
+    // Unit stays intact and fortitude attachment remains intact and unused
     assert!(
         state.players[0].units.iter().any(|u| u.instance_id == unit_iid),
         "Rejected assignment should leave unit intact"
     );
     assert!(
-        !state.players[0].attached_banners.iter()
-            .any(|b| b.banner_id.as_str() == "banner_of_fortitude" && b.is_used_this_round),
-        "Fortitude should not be consumed when assignment is rejected"
+        state.players[0].attached_banners.iter().any(|b| {
+            b.unit_instance_id == unit_iid
+                && b.banner_id.as_str() == "banner_of_fortitude"
+                && !b.is_used_this_round
+        }),
+        "Fortitude attachment should remain intact and unused when assignment is rejected"
     );
 }
 

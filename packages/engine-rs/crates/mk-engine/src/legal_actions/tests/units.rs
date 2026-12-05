@@ -4413,7 +4413,8 @@ fn shocktroops_taunt_rejects_unsupported_manual_assignments_and_coop_cross_playe
         .clone();
     apply_legal_action(&mut state, &mut undo, 0, &end_block, legal.epoch).unwrap();
 
-    // 1) Manual AssignDamageToHero rejected while redirect target is eligible
+    // 1) Manual AssignDamageToHero rejected while redirect target is eligible (no spurious Undo snapshot)
+    let undo_depth_before = undo.depth();
     let epoch = state.action_epoch;
     let hero_err = apply_legal_action(
         &mut state,
@@ -4426,8 +4427,9 @@ fn shocktroops_taunt_rejects_unsupported_manual_assignments_and_coop_cross_playe
         epoch,
     );
     assert!(hero_err.is_err());
+    assert_eq!(undo.depth(), undo_depth_before);
 
-    // 2) Manual AssignDamageToUnit to non-redirected Peasants rejected
+    // 2) Manual AssignDamageToUnit to non-redirected Peasants rejected (no spurious Undo snapshot)
     let other_unit_err = apply_legal_action(
         &mut state,
         &mut undo,
@@ -4440,6 +4442,7 @@ fn shocktroops_taunt_rejects_unsupported_manual_assignments_and_coop_cross_playe
         epoch,
     );
     assert!(other_unit_err.is_err());
+    assert_eq!(undo.depth(), undo_depth_before);
 
     // 3) Manual AssignDamageToUnit with !combat.units_allowed rejected
     let mut no_units_state = state.clone();

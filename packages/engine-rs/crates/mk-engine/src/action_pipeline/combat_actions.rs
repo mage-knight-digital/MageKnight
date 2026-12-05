@@ -8,6 +8,7 @@ use mk_types::ids::{CardId, CombatInstanceId, EnemyId, PlayerId};
 use mk_types::state::*;
 
 use crate::combat_resolution;
+use crate::undo::UndoStack;
 
 use super::{ApplyError, ApplyResult};
 use super::combat_end;
@@ -1088,9 +1089,9 @@ pub(crate) fn apply_auto_damage(
         };
 
         let result = if let Some(unit_id) = forced_unit_id {
-            apply_assign_damage_to_unit(state, player_idx, enemy_idx, attack_index, &unit_id)?
+            apply_assign_damage_to_unit(state, player_idx, enemy_idx, attack_index, &unit_id, None)?
         } else {
-            apply_assign_damage_to_hero(state, player_idx, enemy_idx, attack_index)?
+            apply_assign_damage_to_hero(state, player_idx, enemy_idx, attack_index, None)?
         };
         damage_events.extend(result.events);
     }
@@ -1189,6 +1190,7 @@ pub(super) fn apply_assign_damage_to_hero(
     player_idx: usize,
     enemy_index: usize,
     attack_index: usize,
+    undo_stack: Option<&mut UndoStack>,
 ) -> Result<ApplyResult, ApplyError> {
     let (enemy_id, attack) = {
         let (_combat, enemy, attack, options) = validate_damage_assignment_target(
@@ -1205,6 +1207,10 @@ pub(super) fn apply_assign_damage_to_hero(
         }
         (enemy.enemy_id.clone(), attack)
     };
+
+    if let Some(undo) = undo_stack {
+        undo.save(state);
+    }
 
     let is_turn_player = crate::legal_actions::is_active_player(state, player_idx);
     let hero_armor = state.players[player_idx].armor;
@@ -1288,6 +1294,7 @@ pub(super) fn apply_assign_damage_to_unit(
     enemy_index: usize,
     attack_index: usize,
     unit_instance_id: &mk_types::ids::UnitInstanceId,
+    undo_stack: Option<&mut UndoStack>,
 ) -> Result<ApplyResult, ApplyError> {
     let (enemy_id, attack) = {
         let (combat, enemy, attack, options) = validate_damage_assignment_target(
@@ -1329,14 +1336,19 @@ pub(super) fn apply_assign_damage_to_unit(
             ))
         })?;
 
-    let unit = &state.players[player_idx].units[unit_idx];
-    let unit_id = unit.unit_id.clone();
+    let unit_id = state.players[player_idx].units[unit_idx].unit_id.clone();
     let unit_def = mk_data::units::get_unit(unit_id.as_str()).ok_or_else(|| {
         ApplyError::InternalError(format!(
             "AssignDamageToUnit: unknown unit def '{}'",
             unit_id.as_str()
         ))
     })?;
+
+    if let Some(undo) = undo_stack {
+        undo.save(state);
+    }
+
+    let unit = &state.players[player_idx].units[unit_idx];
 
     // Collect unit's resistances: granted by modifiers (AllUnits, SelfScope, or OneUnit for this unit)
     let unit_resistances: Vec<ResistanceElement> = {
