@@ -874,7 +874,8 @@ pub(super) fn apply_end_combat_phase(
             };
             state.combat.as_mut().unwrap().all_damage_blocked_this_phase = all_blocked;
 
-            // Check if any unassigned attack has an eligible unit damage option.
+            // Check if any unassigned attack has an eligible unit damage option
+            // (or an unpaid Thugs unit that the player can afford to pay for in AssignDamage).
             // If so, enter interactive AssignDamage phase.
             // Otherwise, auto-assign remaining damage (hero fallback).
             let has_unit_damage_option = {
@@ -894,7 +895,7 @@ pub(super) fn apply_end_combat_phase(
                     )
                     .eligible_unit_ids
                     .is_empty()
-                })
+                }) || combat_resolution::has_payable_thugs_for_pending_damage(state, player_idx)
             };
 
             if has_unit_damage_option {
@@ -1305,10 +1306,20 @@ pub(super) fn apply_assign_damage_to_unit(
             "AssignDamageToUnit",
         )?;
         if !options.eligible_unit_ids.contains(unit_instance_id) {
+            let player = &state.players[player_idx];
+            let unpaid_thugs = player.units.iter().any(|u| {
+                u.instance_id == *unit_instance_id
+                    && mk_data::units::requires_damage_influence_payment(u.unit_id.as_str())
+                    && matches!(u.state, UnitState::Ready | UnitState::Spent)
+                    && !u.wounded
+                    && !combat.has_paid_thugs_damage_influence(&player.id, &u.instance_id)
+            });
             let message = if options.forced_unit_id.is_some() {
                 "AssignDamageToUnit: damage is redirected to another unit"
             } else if !combat.units_allowed {
                 "AssignDamageToUnit: units are not allowed in this combat"
+            } else if unpaid_thugs {
+                "AssignDamageToUnit: Thugs require 2 influence payment before absorbing damage"
             } else if !attack.allows_unit_assignment(combat, &enemy.instance_id, unit_instance_id)
             {
                 "AssignDamageToUnit: Assassination requires hero assignment"

@@ -2148,6 +2148,7 @@ fn build_combat_transposition_key(
             defend_bonuses,
             vampiric_armor_bonus,
             paid_thugs_damage_influence,
+            paid_thugs_damage_influence_by_player,
             damage_redirects,
             enemy_assignments,
             paid_heroes_assault_influence,
@@ -2215,6 +2216,14 @@ fn build_combat_transposition_key(
         for (k, v) in paid_thugs_damage_influence {
             e.write_str(k);
             e.write_bool(*v);
+        }
+        e.write_usize(paid_thugs_damage_influence_by_player.len());
+        for (player_id, unit_ids) in paid_thugs_damage_influence_by_player {
+            e.write_str(player_id.as_str());
+            e.write_usize(unit_ids.len());
+            for unit_id in unit_ids {
+                e.write_str(unit_id.as_str());
+            }
         }
         e.write_option(enemy_assignments, |e, assignments| {
             e.write_usize(assignments.len());
@@ -4753,6 +4762,55 @@ mod tests {
             upper_bound(&elusive_state, &pre_elusive, griffon_fame, &weights)
                 >= griffon_fame as f64 * weights.fame,
             "upper_bound must consider reachable Attack-phase armor for Elusive enemies"
+        );
+    }
+
+    #[test]
+    fn transposition_keys_distinguish_heroes_and_thugs_payments() {
+        let mut base = setup_combat_state(&[TEST_PROWLERS], vec![]);
+        let mut with_heroes_paid = base.clone();
+        with_heroes_paid
+            .combat
+            .as_mut()
+            .unwrap()
+            .paid_heroes_assault_influence = true;
+
+        assert_ne!(
+            combat_transposition_key(&base),
+            combat_transposition_key(&with_heroes_paid),
+            "paid_heroes_assault_influence must distinguish transposition keys"
+        );
+        assert_ne!(
+            combat_transposition_key_with_root(&base, &base),
+            combat_transposition_key_with_root(&with_heroes_paid, &base),
+        );
+
+        let mut with_thugs_paid = base.clone();
+        let p0 = with_thugs_paid.players[0].id.clone();
+        with_thugs_paid
+            .combat
+            .as_mut()
+            .unwrap()
+            .record_thugs_damage_influence_payment(&p0, &mk_types::ids::UnitInstanceId::from("unit_thug_0"));
+
+        assert_ne!(
+            combat_transposition_key(&base),
+            combat_transposition_key(&with_thugs_paid),
+            "paid_thugs_damage_influence must distinguish transposition keys"
+        );
+        assert_ne!(
+            combat_transposition_key_with_root(&base, &base),
+            combat_transposition_key_with_root(&with_thugs_paid, &base),
+        );
+
+        base.combat.as_mut().unwrap().record_thugs_damage_influence_payment(
+            &p0,
+            &mk_types::ids::UnitInstanceId::from("unit_thug_1"),
+        );
+        assert_ne!(
+            combat_transposition_key(&base),
+            combat_transposition_key(&with_thugs_paid),
+            "distinct Thugs unit instances must produce distinct transposition keys"
         );
     }
 }

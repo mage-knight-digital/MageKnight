@@ -749,6 +749,15 @@ pub fn all_elite_unit_ids() -> &'static [&'static str] {
     IDS
 }
 
+/// Unit ID constant for the generic Heroes unit.
+pub const UNIT_HEROES: &str = "heroes";
+/// Unit ID constant for the Thugs unit.
+pub const UNIT_THUGS: &str = "thugs";
+/// Influence cost required to activate any Heroes unit during an assault or PvP attack.
+pub const HEROES_ASSAULT_INFLUENCE_COST: u32 = 2;
+/// Influence cost required to assign combat damage to a Thugs unit.
+pub const THUGS_DAMAGE_INFLUENCE_COST: u32 = 2;
+
 /// Check if a unit ID is an elite unit (level 3-4).
 pub fn is_elite_unit(id: &str) -> bool {
     all_elite_unit_ids().contains(&id)
@@ -757,6 +766,19 @@ pub fn is_elite_unit(id: &str) -> bool {
 /// Check if a unit ID is a hero unit.
 pub fn is_hero_unit(id: &str) -> bool {
     get_unit(id).is_some_and(|u| u.is_hero)
+}
+
+/// Check if a unit requires the 2-Influence payment to activate during an assault.
+///
+/// Covers all four colored Heroes units (`hero_blue`, `hero_red`, `hero_green`, `hero_white`)
+/// as well as the legacy generic `"heroes"` unit definition.
+pub fn requires_assault_influence_payment(id: &str) -> bool {
+    is_hero_unit(id) || id == UNIT_HEROES
+}
+
+/// Check if a unit requires the 2-Influence payment before combat damage can be assigned to it.
+pub fn requires_damage_influence_payment(id: &str) -> bool {
+    id == UNIT_THUGS
 }
 
 /// Check if a unit ability is a combat ability (usable during combat).
@@ -857,6 +879,21 @@ mod tests {
         assert!(!is_hero_unit("heroes")); // generic Heroes unit is NOT a hero
         assert!(!is_hero_unit("peasants"));
         assert!(!is_hero_unit("thugs"));
+    }
+
+    #[test]
+    fn assault_and_damage_payment_helpers() {
+        assert!(requires_assault_influence_payment("hero_blue"));
+        assert!(requires_assault_influence_payment("hero_red"));
+        assert!(requires_assault_influence_payment("hero_green"));
+        assert!(requires_assault_influence_payment("hero_white"));
+        assert!(requires_assault_influence_payment(UNIT_HEROES));
+        assert!(!requires_assault_influence_payment(UNIT_THUGS));
+        assert!(!requires_assault_influence_payment("peasants"));
+
+        assert!(requires_damage_influence_payment(UNIT_THUGS));
+        assert!(!requires_damage_influence_payment("hero_blue"));
+        assert!(!requires_damage_influence_payment("peasants"));
     }
 
     #[test]

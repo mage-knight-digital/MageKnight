@@ -28,7 +28,7 @@ pub(crate) mod sites;
 mod skills;
 mod tactics;
 mod turn_options;
-mod units;
+pub(crate) mod units;
 mod utils;
 
 #[cfg(test)]

@@ -201,22 +201,19 @@ pub(super) fn apply_block_boost(
 pub(super) fn apply_pay_heroes_assault_influence(
     state: &mut GameState,
     player_idx: usize,
+    undo_stack: &mut crate::undo::UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
-    let player = &mut state.players[player_idx];
+    crate::combat_resolution::validate_pay_heroes_assault_influence(state, player_idx)
+        .map_err(|msg| ApplyError::InternalError(msg.into()))?;
 
-    if player.influence_points < 2 {
-        return Err(ApplyError::InternalError(
-            "PayHeroesAssaultInfluence: need 2 influence".into(),
-        ));
-    }
+    undo_stack.save(state);
 
-    player.influence_points -= 2;
-
-    let combat = state.combat.as_mut().ok_or_else(|| {
-        ApplyError::InternalError("PayHeroesAssaultInfluence: no combat".into())
-    })?;
-
-    combat.paid_heroes_assault_influence = true;
+    state.players[player_idx].influence_points -= mk_data::units::HEROES_ASSAULT_INFLUENCE_COST;
+    state
+        .combat
+        .as_mut()
+        .expect("validated combat exists")
+        .paid_heroes_assault_influence = true;
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -229,24 +226,24 @@ pub(super) fn apply_pay_thugs_damage_influence(
     state: &mut GameState,
     player_idx: usize,
     unit_instance_id: &mk_types::ids::UnitInstanceId,
+    undo_stack: &mut crate::undo::UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
-    let player = &mut state.players[player_idx];
+    crate::combat_resolution::validate_pay_thugs_damage_influence(
+        state,
+        player_idx,
+        unit_instance_id,
+    )
+    .map_err(|msg| ApplyError::InternalError(msg.into()))?;
 
-    if player.influence_points < 2 {
-        return Err(ApplyError::InternalError(
-            "PayThugsDamageInfluence: need 2 influence".into(),
-        ));
-    }
+    undo_stack.save(state);
 
-    player.influence_points -= 2;
-
-    let combat = state.combat.as_mut().ok_or_else(|| {
-        ApplyError::InternalError("PayThugsDamageInfluence: no combat".into())
-    })?;
-
-    combat
-        .paid_thugs_damage_influence
-        .insert(unit_instance_id.as_str().to_string(), true);
+    let player_id = state.players[player_idx].id.clone();
+    state.players[player_idx].influence_points -= mk_data::units::THUGS_DAMAGE_INFLUENCE_COST;
+    state
+        .combat
+        .as_mut()
+        .expect("validated combat exists")
+        .record_thugs_damage_influence_payment(&player_id, unit_instance_id);
 
     Ok(ApplyResult {
         needs_reenumeration: true,

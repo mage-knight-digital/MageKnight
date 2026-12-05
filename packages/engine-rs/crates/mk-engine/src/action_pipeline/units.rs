@@ -224,7 +224,17 @@ pub(super) fn apply_activate_unit(
             ))
         })?;
 
-    let unit_id = state.players[player_idx].units[unit_idx].unit_id.clone();
+    let (unit_id, unit_state, unit_wounded) = {
+        let unit = &state.players[player_idx].units[unit_idx];
+        (unit.unit_id.clone(), unit.state, unit.wounded)
+    };
+    if unit_state != UnitState::Ready || unit_wounded {
+        return Err(ApplyError::InternalError(format!(
+            "ActivateUnit: unit '{}' is not ready and unwounded",
+            unit_instance_id.as_str()
+        )));
+    }
+
     let unit_def = mk_data::units::get_unit(unit_id.as_str()).ok_or_else(|| {
         ApplyError::InternalError(format!("ActivateUnit: unknown unit def '{}'", unit_id.as_str()))
     })?;
@@ -239,6 +249,66 @@ pub(super) fn apply_activate_unit(
     }
 
     let slot = &unit_def.abilities[ability_index];
+    if matches!(slot.ability, mk_data::units::UnitAbility::Other { .. }) {
+        return Err(ApplyError::InternalError(
+            "ActivateUnit: Other abilities not executable".into(),
+        ));
+    }
+
+    if let Some(ref combat) = state.combat {
+        if !crate::legal_actions::is_active_player(state, player_idx) {
+            return Err(ApplyError::InternalError(
+                "ActivateUnit: not active player in combat".into(),
+            ));
+        }
+        if !combat.units_allowed {
+            return Err(ApplyError::InternalError(
+                "ActivateUnit: units are not allowed in this combat".into(),
+            ));
+        }
+        if combat.phase == CombatPhase::AssignDamage {
+            return Err(ApplyError::InternalError(
+                "ActivateUnit: cannot activate unit during AssignDamage phase".into(),
+            ));
+        }
+        if combat_resolution::unit_requires_heroes_assault_payment(combat, unit_id.as_str()) {
+            if !crate::legal_actions::units::ability_is_playable_in_combat(
+                &state.players[player_idx],
+                combat,
+                slot,
+            ) {
+                return Err(ApplyError::InternalError(format!(
+                    "ActivateUnit: Heroes ability {} on '{}' is not playable in current combat phase",
+                    ability_index,
+                    unit_id.as_str()
+                )));
+            }
+            if !combat.paid_heroes_assault_influence {
+                return Err(ApplyError::InternalError(
+                    "ActivateUnit: Heroes require 2 influence payment during assault".into(),
+                ));
+            }
+        }
+    }
+
+    if matches!(
+        slot.ability,
+        mk_data::units::UnitAbility::AltemMagesAttackModifier
+    ) && !crate::legal_actions::units::can_afford_black_mana(&state.players[player_idx])
+    {
+        return Err(ApplyError::InternalError(
+            "ActivateUnit: insufficient black mana".into(),
+        ));
+    }
+    if let Some(color) = slot.mana_cost {
+        if !crate::legal_actions::units::can_afford_mana(&state.players[player_idx], color) {
+            return Err(ApplyError::InternalError(
+                "ActivateUnit: insufficient mana".into(),
+            ));
+        }
+    }
+
+    undo_stack.save(state);
 
     // Consume mana if needed
     if let Some(color) = slot.mana_cost {
@@ -626,8 +696,11 @@ pub(super) fn apply_activate_unit(
     // Mark unit spent
     state.players[player_idx].units[unit_idx].state = UnitState::Spent;
 
-    // Dueling: mark unit involvement if a combat ability was used
-    if state.combat.is_some() {
+    // Consume Heroes assault payment credit and mark Dueling unit involvement
+    if let Some(ref mut combat) = state.combat {
+        if combat_resolution::unit_requires_heroes_assault_payment(combat, unit_id.as_str()) {
+            combat.paid_heroes_assault_influence = false;
+        }
         skills_complex::mark_dueling_unit_involvement(state, player_idx);
     }
 

@@ -330,6 +330,13 @@ function AccumulatorDisplay() {
   return null;
 }
 
+export function shouldOpenDamageAssignmentPanel(
+  assignment: EnemyDamageAssignment,
+  thugsPaymentCount: number,
+): boolean {
+  return assignment.unitActions.length > 0 || thugsPaymentCount > 0;
+}
+
 function CombatOverlayInner({ combat }: CombatOverlayProps) {
   const { phase, enemies } = combat;
   const { sendAction } = useGame();
@@ -350,10 +357,10 @@ function CombatOverlayInner({ combat }: CombatOverlayProps) {
     : null;
 
   // Damage assignment panel state — tracks which enemy's damage is being assigned
-  // When set, shows the DamageAssignmentPanel with available unit options
+  // Derives live options from combatActions so paying Thugs influence updates the panel in place.
   const [damageAssignmentSelection, setDamageAssignmentSelection] = useState<{
     phase: typeof phase;
-    enemy: EnemyDamageAssignment;
+    enemyIndex: number;
   } | null>(null);
   const [damageAssignmentPhase, setDamageAssignmentPhase] = useState(phase);
   if (damageAssignmentPhase !== phase) {
@@ -362,11 +369,15 @@ function CombatOverlayInner({ combat }: CombatOverlayProps) {
   }
   const damageAssignmentEnemy =
     damageAssignmentSelection?.phase === phase
-      ? damageAssignmentSelection.enemy
+      ? getEnemyDamageAssignment(
+          damageAssignmentSelection.enemyIndex,
+          combatActions.damageToHeroOptions,
+          combatActions.damageToUnitOptions,
+        )
       : null;
   const setDamageAssignmentEnemy = useCallback(
-    (enemy: EnemyDamageAssignment | null) => {
-      setDamageAssignmentSelection(enemy ? { phase, enemy } : null);
+    (enemyIndex: number | null) => {
+      setDamageAssignmentSelection(enemyIndex !== null ? { phase, enemyIndex } : null);
     },
     [phase]
   );
@@ -508,7 +519,8 @@ function CombatOverlayInner({ combat }: CombatOverlayProps) {
   ]);
 
   // Handle "Take Damage" button on enemy card
-  // If units are available (or forced by Taunt), show the DamageAssignmentPanel. Otherwise, send hero damage directly.
+  // If units are available, forced by Taunt, or Thugs can be unlocked via influence payment,
+  // show the DamageAssignmentPanel. Otherwise, send hero damage directly.
   const handleAssignDamage = useCallback((enemyIndex: number) => {
     const assignment = getEnemyDamageAssignment(
       enemyIndex,
@@ -517,14 +529,20 @@ function CombatOverlayInner({ combat }: CombatOverlayProps) {
     );
     if (!assignment) return;
 
-    if (assignment.unitActions.length > 0) {
-      // Show DamageAssignmentPanel for unit selection
-      setDamageAssignmentEnemy(assignment);
+    if (shouldOpenDamageAssignmentPanel(assignment, combatActions.thugsDamagePayment.length)) {
+      // Show DamageAssignmentPanel for unit selection or Thugs influence payment
+      setDamageAssignmentEnemy(enemyIndex);
     } else if (assignment.heroAction) {
       // No units — send damage directly to hero
       sendAction(assignment.heroAction);
     }
-  }, [combatActions.damageToHeroOptions, combatActions.damageToUnitOptions, sendAction, setDamageAssignmentEnemy]);
+  }, [
+    combatActions.damageToHeroOptions,
+    combatActions.damageToUnitOptions,
+    combatActions.thugsDamagePayment.length,
+    sendAction,
+    setDamageAssignmentEnemy,
+  ]);
 
   return (
     <div className="combat-scene" data-testid="combat-overlay">
@@ -650,6 +668,26 @@ function CombatOverlayInner({ combat }: CombatOverlayProps) {
               Pay Heroes Assault
             </button>
           )}
+
+          {combatActions.thugsDamagePayment.length > 0 && (
+            <div className="combat-scene__dock-row combat-scene__dock-row--wrap">
+              {combatActions.thugsDamagePayment.map((opt) => {
+                const unit = player?.units.find((u) => u.instanceId === opt.unitInstanceId);
+                const label = unit?.unitId ?? opt.unitInstanceId;
+                return (
+                  <button
+                    key={`pay-thugs-dock-${opt.unitInstanceId}`}
+                    className="combat-scene__dock-btn combat-scene__dock-btn--accent"
+                    onClick={() => sendAction(opt.action)}
+                    type="button"
+                    data-testid={`dock-pay-thugs-${opt.unitInstanceId}`}
+                  >
+                    Pay Thugs Damage ({label})
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 
@@ -669,6 +707,8 @@ function CombatOverlayInner({ combat }: CombatOverlayProps) {
           enemyName={enemies[damageAssignmentEnemy.enemyIndex]?.name ?? "Enemy"}
           heroAction={damageAssignmentEnemy.heroAction}
           unitActions={damageAssignmentEnemy.unitActions}
+          thugsPaymentActions={combatActions.thugsDamagePayment}
+          onPayThugsInfluence={(action) => sendAction(action)}
           onSendAction={(action) => {
             sendAction(action);
             setDamageAssignmentEnemy(null);

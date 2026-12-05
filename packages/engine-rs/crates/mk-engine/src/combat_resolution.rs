@@ -1169,10 +1169,190 @@ pub(crate) struct DamageAssignmentOptions {
     pub forced_unit_id: Option<UnitInstanceId>,
 }
 
-fn unit_can_absorb_damage(combat: &CombatState, unit: &PlayerUnit) -> bool {
+fn unit_can_absorb_damage(
+    combat: &CombatState,
+    player_id: &PlayerId,
+    unit: &PlayerUnit,
+) -> bool {
     combat.units_allowed
         && matches!(unit.state, UnitState::Ready | UnitState::Spent)
         && !unit.wounded
+        && (!mk_data::units::requires_damage_influence_payment(unit.unit_id.as_str())
+            || combat.has_paid_thugs_damage_influence(player_id, &unit.instance_id))
+}
+
+/// Returns true if the current combat is an assault (fortified site assault,
+/// cooperative city assault, or assaulting another player's Keep).
+pub(crate) fn is_assault_combat(combat: &CombatState) -> bool {
+    combat.is_at_fortified_site
+        || combat.assault_origin.is_some()
+        || matches!(
+            combat.combat_context,
+            CombatContext::CooperativeAssault | CombatContext::OtherPlayerKeep
+        )
+}
+
+/// Returns true if activating `unit_id` in `combat` requires the Heroes 2-Influence assault payment.
+pub(crate) fn unit_requires_heroes_assault_payment(combat: &CombatState, unit_id: &str) -> bool {
+    is_assault_combat(combat) && mk_data::units::requires_assault_influence_payment(unit_id)
+}
+
+/// Validate whether `player_idx` may pay 2 Influence for a Heroes unit assault activation.
+///
+/// Shared between `enumerate_heroes_assault_payment` and `apply_pay_heroes_assault_influence`.
+pub(crate) fn validate_pay_heroes_assault_influence(
+    state: &GameState,
+    player_idx: usize,
+) -> Result<(), &'static str> {
+    let combat = state
+        .combat
+        .as_deref()
+        .ok_or("PayHeroesAssaultInfluence: no combat")?;
+    if !crate::legal_actions::is_active_player(state, player_idx) {
+        return Err("PayHeroesAssaultInfluence: not active player");
+    }
+    if !is_assault_combat(combat) {
+        return Err("PayHeroesAssaultInfluence: combat is not an assault");
+    }
+    if !combat.units_allowed {
+        return Err("PayHeroesAssaultInfluence: units are not allowed in this combat");
+    }
+    if combat.phase == CombatPhase::AssignDamage {
+        return Err("PayHeroesAssaultInfluence: cannot pay during AssignDamage phase");
+    }
+    if combat.paid_heroes_assault_influence {
+        return Err("PayHeroesAssaultInfluence: already paid for pending Heroes activation");
+    }
+
+    let player = &state.players[player_idx];
+    if player.influence_points < mk_data::units::HEROES_ASSAULT_INFLUENCE_COST {
+        return Err("PayHeroesAssaultInfluence: need 2 influence");
+    }
+
+    let has_activatable_heroes = player.units.iter().any(|unit| {
+        unit.state == UnitState::Ready
+            && !unit.wounded
+            && mk_data::units::requires_assault_influence_payment(unit.unit_id.as_str())
+            && mk_data::units::get_unit(unit.unit_id.as_str()).is_some_and(|def| {
+                def.abilities.iter().any(|slot| {
+                    crate::legal_actions::units::ability_is_playable_in_combat(
+                        player, combat, slot,
+                    )
+                })
+            })
+    });
+    if !has_activatable_heroes {
+        return Err("PayHeroesAssaultInfluence: no eligible Heroes unit can activate in this phase");
+    }
+
+    Ok(())
+}
+
+fn thugs_unit_can_absorb_pending_attack(
+    state: &GameState,
+    combat: &CombatState,
+    player: &PlayerState,
+    unit: &PlayerUnit,
+) -> Result<(), &'static str> {
+    if !mk_data::units::requires_damage_influence_payment(unit.unit_id.as_str()) {
+        return Err("PayThugsDamageInfluence: unit is not Thugs");
+    }
+    if !matches!(unit.state, UnitState::Ready | UnitState::Spent) || unit.wounded {
+        return Err("PayThugsDamageInfluence: unit cannot absorb damage");
+    }
+    if combat.has_paid_thugs_damage_influence(&player.id, &unit.instance_id) {
+        return Err("PayThugsDamageInfluence: already paid for this Thugs unit");
+    }
+
+    let can_absorb_pending_attack =
+        unassigned_attacks(combat, player.id.as_str(), &state.active_modifiers).any(
+            |(enemy_index, _attack_index, attack)| {
+                let enemy = &combat.enemies[enemy_index];
+                let redirected_elsewhere = combat
+                    .damage_redirects
+                    .get(enemy.instance_id.as_str())
+                    .is_some_and(|redirected_id| {
+                        redirected_id.as_str() != unit.instance_id.as_str()
+                            && player
+                                .units
+                                .iter()
+                                .find(|other| other.instance_id.as_str() == redirected_id.as_str())
+                                .is_some_and(|other| {
+                                    unit_can_absorb_damage(combat, &player.id, other)
+                                })
+                    });
+                !redirected_elsewhere
+                    && attack.allows_unit_assignment(combat, &enemy.instance_id, &unit.instance_id)
+            },
+        );
+    if !can_absorb_pending_attack {
+        return Err(
+            "PayThugsDamageInfluence: no unassigned enemy attack can be assigned to this Thugs unit",
+        );
+    }
+
+    Ok(())
+}
+
+/// Returns true if `player_idx` can afford and validly pay 2 Influence for at least one
+/// unpaid Thugs unit to absorb a pending unassigned attack (used during Block → AssignDamage).
+pub(crate) fn has_payable_thugs_for_pending_damage(state: &GameState, player_idx: usize) -> bool {
+    let Some(combat) = state.combat.as_deref() else {
+        return false;
+    };
+    if !combat.units_allowed {
+        return false;
+    }
+    let player = &state.players[player_idx];
+    if player.influence_points < mk_data::units::THUGS_DAMAGE_INFLUENCE_COST {
+        return false;
+    }
+    player
+        .units
+        .iter()
+        .any(|unit| thugs_unit_can_absorb_pending_attack(state, combat, player, unit).is_ok())
+}
+
+/// Validate whether `player_idx` may pay 2 Influence to allow `unit_instance_id` (Thugs)
+/// to absorb combat damage in the AssignDamage phase.
+///
+/// Shared between `enumerate_thugs_damage_payment` and `apply_pay_thugs_damage_influence`.
+pub(crate) fn validate_pay_thugs_damage_influence(
+    state: &GameState,
+    player_idx: usize,
+    unit_instance_id: &UnitInstanceId,
+) -> Result<(), &'static str> {
+    let combat = state
+        .combat
+        .as_deref()
+        .ok_or("PayThugsDamageInfluence: no combat")?;
+    if combat.phase != CombatPhase::AssignDamage {
+        return Err("PayThugsDamageInfluence: only allowed in AssignDamage phase");
+    }
+    if !combat.units_allowed {
+        return Err("PayThugsDamageInfluence: units are not allowed in this combat");
+    }
+
+    if let Some(assignee) = crate::cooperative_assault::cooperative_damage_assignee(state) {
+        if player_idx != assignee {
+            return Err("PayThugsDamageInfluence: not current cooperative damage assignee");
+        }
+    } else if !crate::legal_actions::is_active_player(state, player_idx) {
+        return Err("PayThugsDamageInfluence: not active player");
+    }
+
+    let player = &state.players[player_idx];
+    if player.influence_points < mk_data::units::THUGS_DAMAGE_INFLUENCE_COST {
+        return Err("PayThugsDamageInfluence: need 2 influence");
+    }
+
+    let unit = player
+        .units
+        .iter()
+        .find(|u| u.instance_id == *unit_instance_id)
+        .ok_or("PayThugsDamageInfluence: unit not found on player")?;
+
+    thugs_unit_can_absorb_pending_attack(state, combat, player, unit)
 }
 
 /// Shared damage assignment legality for an unblocked enemy attack.
@@ -1196,7 +1376,7 @@ pub(crate) fn damage_assignment_options(
                 .iter()
                 .find(|unit| unit.instance_id.as_str() == redirected_id.as_str())
         })
-        .filter(|unit| unit_can_absorb_damage(combat, unit))
+        .filter(|unit| unit_can_absorb_damage(combat, &player.id, unit))
     {
         return DamageAssignmentOptions {
             hero_allowed: false,
@@ -1209,7 +1389,7 @@ pub(crate) fn damage_assignment_options(
         .units
         .iter()
         .filter(|unit| {
-            unit_can_absorb_damage(combat, unit)
+            unit_can_absorb_damage(combat, &player.id, unit)
                 && attack.allows_unit_assignment(combat, &enemy.instance_id, &unit.instance_id)
         })
         .map(|unit| unit.instance_id.clone())
