@@ -766,13 +766,16 @@ fn selects_infeasible_attack_targets(action: &LegalAction, state: &GameState) ->
         return false;
     }
 
-    // Scaling can depend on state changed by future actions. Until the optimistic
-    // estimate accounts for every scaling factor, do not rule out these hands.
+    // Scaling can depend on state changed by future actions. Do not rule out
+    // hands with scaled attacks usable in this phase until they are estimated.
     if state.players[0]
         .hand
         .iter()
         .filter_map(|id| mk_data::cards::get_card(id.as_str()))
-        .any(|card| contains_scaling(&card.basic_effect) || contains_scaling(&card.powered_effect))
+        .any(|card| {
+            contains_scaled_attack(&card.basic_effect, combat.phase, false)
+                || contains_scaled_attack(&card.powered_effect, combat.phase, false)
+        })
     {
         return false;
     }
@@ -816,20 +819,39 @@ fn selects_infeasible_attack_targets(action: &LegalAction, state: &GameState) ->
     )
 }
 
-fn contains_scaling(effect: &mk_types::effect::CardEffect) -> bool {
+fn contains_scaled_attack(
+    effect: &mk_types::effect::CardEffect,
+    phase: CombatPhase,
+    scaled: bool,
+) -> bool {
     use mk_types::effect::CardEffect;
     match effect {
-        CardEffect::Scaling { .. } => true,
-        CardEffect::Compound { effects } | CardEffect::Choice { options: effects } => {
-            effects.iter().any(contains_scaling)
+        CardEffect::Scaling { base_effect, .. } => {
+            contains_scaled_attack(base_effect, phase, true)
         }
-        CardEffect::DiscardCost { then_effect, .. } => contains_scaling(then_effect),
+        CardEffect::GainAttack { combat_type, .. }
+        | CardEffect::AttackWithDefeatBonus { combat_type, .. } => {
+            scaled && matches!(
+                (phase, combat_type),
+                (CombatPhase::Attack, CombatType::Melee)
+                    | (CombatPhase::RangedSiege, CombatType::Ranged | CombatType::Siege)
+            )
+        }
+        CardEffect::Compound { effects } | CardEffect::Choice { options: effects } => {
+            effects.iter().any(|effect| contains_scaled_attack(effect, phase, scaled))
+        }
+        CardEffect::DiscardCost { then_effect, .. } => {
+            contains_scaled_attack(then_effect, phase, scaled)
+        }
         CardEffect::Conditional {
             then_effect,
             else_effect,
             ..
         } => {
-            contains_scaling(then_effect) || else_effect.as_deref().is_some_and(contains_scaling)
+            contains_scaled_attack(then_effect, phase, scaled)
+                || else_effect.as_deref().is_some_and(|effect| {
+                    contains_scaled_attack(effect, phase, scaled)
+                })
         }
         _ => false,
     }
@@ -3591,6 +3613,18 @@ mod tests {
             selects_infeasible_attack_targets(&action, &selected_state),
             "Fire 5 plus a possible Ice 3 has raw attack 8, but only 5 effective attack against the Fire-resistant armor-6 target"
         );
+    }
+
+    #[test]
+    fn greedy_target_guard_rejects_infeasible_attack_with_influence_scaling() {
+        const TEST_PROWLERS_TWO: &str = "prowlers_2";
+        const TEST_IN_NEED: &str = "in_need";
+        let mut state = setup_combat_state(&[TEST_PROWLERS, TEST_PROWLERS_TWO], vec![TEST_IN_NEED]);
+        state.players[0].combat_accumulator.attack.ranged_elements.physical = 3;
+        let combat = state.combat.as_mut().unwrap();
+        combat.declared_attack_targets = Some(vec![TEST_ENEMY_ZERO.into(), TEST_ENEMY_ONE.into()]);
+        combat.declared_attack_type = Some(CombatType::Ranged);
+        assert!(selects_infeasible_attack_targets(&LegalAction::SubsetConfirm, &state));
     }
 
     #[test]
