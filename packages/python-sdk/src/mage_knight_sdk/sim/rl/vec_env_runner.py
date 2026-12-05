@@ -13,37 +13,28 @@ import numpy as np
 
 from .policy_gradient import ReinforcePolicy, Transition
 from .rewards import (
-    TERMINATION_EARLY_ZERO_FAME,
-    TERMINATION_ENGINE_FAILURE,
-    TERMINATION_HARD_LIMIT,
-    TERMINATION_NATURAL_END,
     EpisodeRewardAccumulator,
     RewardBreakdown,
     RewardConfig,
     StepRewardSignals,
 )
 from .features import EncodedStep, StateFeatures, ActionFeatures
+from ... import termination_codes
+
+TERMINATION_CAUSE_ONGOING = termination_codes.TERMINATION_CAUSE_ONGOING
+TERMINATION_CAUSE_NATURAL_END = termination_codes.TERMINATION_CAUSE_NATURAL_END
+TERMINATION_CAUSE_EARLY_ZERO_FAME = termination_codes.TERMINATION_CAUSE_EARLY_ZERO_FAME
+TERMINATION_CAUSE_HARD_LIMIT = termination_codes.TERMINATION_CAUSE_HARD_LIMIT
+TERMINATION_CAUSE_ENGINE_FAILURE = termination_codes.TERMINATION_CAUSE_ENGINE_FAILURE
+TERMINATION_CAUSE_NAMES = termination_codes.TERMINATION_CAUSE_NAMES
+TERMINATION_NATURAL_END = termination_codes.TERMINATION_NATURAL_END
 
 logger = logging.getLogger(__name__)
-
-TERMINATION_CAUSE_ONGOING = 0
-TERMINATION_CAUSE_NATURAL_END = 1
-TERMINATION_CAUSE_EARLY_ZERO_FAME = 2
-TERMINATION_CAUSE_HARD_LIMIT = 3
-TERMINATION_CAUSE_ENGINE_FAILURE = 4
-
-_TERMINATION_CAUSE_NAMES = {
-    TERMINATION_CAUSE_NATURAL_END: TERMINATION_NATURAL_END,
-    TERMINATION_CAUSE_EARLY_ZERO_FAME: TERMINATION_EARLY_ZERO_FAME,
-    TERMINATION_CAUSE_HARD_LIMIT: TERMINATION_HARD_LIMIT,
-    TERMINATION_CAUSE_ENGINE_FAILURE: TERMINATION_ENGINE_FAILURE,
-}
-
 
 def termination_cause_name(code: int) -> str:
     """Map the stable Rust termination code to its logged name."""
     try:
-        return _TERMINATION_CAUSE_NAMES[code]
+        return TERMINATION_CAUSE_NAMES[code]
     except KeyError as error:
         raise ValueError(f"unknown termination cause code: {code}") from error
 
