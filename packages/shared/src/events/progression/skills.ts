@@ -44,29 +44,6 @@ export interface SkillGainedEvent {
   readonly skillId: SkillId;
 }
 
-/**
- * Creates a SkillGainedEvent.
- */
-export function createSkillGainedEvent(
-  playerId: string,
-  skillId: SkillId
-): SkillGainedEvent {
-  return {
-    type: SKILL_GAINED,
-    playerId,
-    skillId,
-  };
-}
-
-/**
- * Type guard for SkillGainedEvent.
- */
-export function isSkillGainedEvent(event: {
-  type: string;
-}): event is SkillGainedEvent {
-  return event.type === SKILL_GAINED;
-}
-
 // ============================================================================
 // SKILL_USED
 // ============================================================================
@@ -103,20 +80,6 @@ export interface SkillUsedEvent {
   readonly skillId: SkillId;
 }
 
-/**
- * Creates a SkillUsedEvent.
- */
-export function createSkillUsedEvent(
-  playerId: string,
-  skillId: SkillId
-): SkillUsedEvent {
-  return {
-    type: SKILL_USED,
-    playerId,
-    skillId,
-  };
-}
-
 // ============================================================================
 // MANA_OVERLOAD_TRIGGERED
 // ============================================================================
@@ -144,22 +107,4 @@ export interface ManaOverloadTriggeredEvent {
   readonly bonusType: string;
   /** The bonus amount applied */
   readonly bonusAmount: number;
-}
-
-/**
- * Creates a ManaOverloadTriggeredEvent.
- */
-export function createManaOverloadTriggeredEvent(
-  playerId: string,
-  ownerId: string,
-  bonusType: string,
-  bonusAmount: number
-): ManaOverloadTriggeredEvent {
-  return {
-    type: MANA_OVERLOAD_TRIGGERED,
-    playerId,
-    ownerId,
-    bonusType,
-    bonusAmount,
-  };
 }

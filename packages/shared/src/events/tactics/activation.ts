@@ -46,24 +46,6 @@ export interface TacticActivatedEvent {
   readonly tacticId: TacticId;
 }
 
-/**
- * Creates a TacticActivatedEvent.
- *
- * @param playerId - ID of the player
- * @param tacticId - ID of the tactic
- * @returns A new TacticActivatedEvent
- */
-export function createTacticActivatedEvent(
-  playerId: string,
-  tacticId: TacticId
-): TacticActivatedEvent {
-  return {
-    type: TACTIC_ACTIVATED,
-    playerId,
-    tacticId,
-  };
-}
-
 // ============================================================================
 // TACTIC_DECISION_RESOLVED
 // ============================================================================
@@ -100,24 +82,6 @@ export interface TacticDecisionResolvedEvent {
   readonly decisionType: TacticDecisionType;
 }
 
-/**
- * Creates a TacticDecisionResolvedEvent.
- *
- * @param playerId - ID of the player
- * @param decisionType - Type of decision resolved
- * @returns A new TacticDecisionResolvedEvent
- */
-export function createTacticDecisionResolvedEvent(
-  playerId: string,
-  decisionType: TacticDecisionType
-): TacticDecisionResolvedEvent {
-  return {
-    type: TACTIC_DECISION_RESOLVED,
-    playerId,
-    decisionType,
-  };
-}
-
 // ============================================================================
 // SOURCE_DICE_REROLLED
 // ============================================================================
@@ -151,22 +115,4 @@ export interface SourceDiceRerolledEvent {
   readonly playerId: string;
   /** IDs of the dice that were rerolled */
   readonly dieIds: readonly string[];
-}
-
-/**
- * Creates a SourceDiceRerolledEvent.
- *
- * @param playerId - ID of the player
- * @param dieIds - IDs of rerolled dice
- * @returns A new SourceDiceRerolledEvent
- */
-export function createSourceDiceRerolledEvent(
-  playerId: string,
-  dieIds: readonly string[]
-): SourceDiceRerolledEvent {
-  return {
-    type: SOURCE_DICE_REROLLED,
-    playerId,
-    dieIds,
-  };
 }

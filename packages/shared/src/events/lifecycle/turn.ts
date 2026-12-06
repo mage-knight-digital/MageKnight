@@ -41,31 +41,6 @@ export interface TurnStartedEvent {
   readonly playerIndex: number;
 }
 
-/**
- * Creates a TurnStartedEvent.
- *
- * @param playerIndex - Index of the player whose turn is starting
- * @returns A new TurnStartedEvent
- */
-export function createTurnStartedEvent(playerIndex: number): TurnStartedEvent {
-  return {
-    type: TURN_STARTED,
-    playerIndex,
-  };
-}
-
-/**
- * Type guard for TurnStartedEvent.
- *
- * @param event - Any game event
- * @returns True if the event is a TurnStartedEvent
- */
-export function isTurnStartedEvent(event: {
-  type: string;
-}): event is TurnStartedEvent {
-  return event.type === TURN_STARTED;
-}
-
 // ============================================================================
 // TURN_ENDED
 // ============================================================================
@@ -112,42 +87,6 @@ export interface TurnEndedEvent {
   readonly cardsDrawn: number;
 }
 
-/**
- * Creates a TurnEndedEvent.
- *
- * @param playerId - ID of player whose turn ended
- * @param nextPlayerId - ID of next player, or null if round ending
- * @param cardsDiscarded - Cards moved to discard pile
- * @param cardsDrawn - Cards drawn to refill hand
- * @returns A new TurnEndedEvent
- */
-export function createTurnEndedEvent(
-  playerId: string,
-  nextPlayerId: string | null,
-  cardsDiscarded: number,
-  cardsDrawn: number
-): TurnEndedEvent {
-  return {
-    type: TURN_ENDED,
-    playerId,
-    nextPlayerId,
-    cardsDiscarded,
-    cardsDrawn,
-  };
-}
-
-/**
- * Type guard for TurnEndedEvent.
- *
- * @param event - Any game event
- * @returns True if the event is a TurnEndedEvent
- */
-export function isTurnEndedEvent(event: {
-  type: string;
-}): event is TurnEndedEvent {
-  return event.type === TURN_ENDED;
-}
-
 // ============================================================================
 // END_OF_ROUND_ANNOUNCED
 // ============================================================================
@@ -181,19 +120,4 @@ export interface EndOfRoundAnnouncedEvent {
   readonly type: typeof END_OF_ROUND_ANNOUNCED;
   /** ID of the player who announced the end */
   readonly playerId: string;
-}
-
-/**
- * Creates an EndOfRoundAnnouncedEvent.
- *
- * @param playerId - ID of player who announced
- * @returns A new EndOfRoundAnnouncedEvent
- */
-export function createEndOfRoundAnnouncedEvent(
-  playerId: string
-): EndOfRoundAnnouncedEvent {
-  return {
-    type: END_OF_ROUND_ANNOUNCED,
-    playerId,
-  };
 }

@@ -12,15 +12,32 @@ import type { RestType, AttackType, AttackElement, ManaSourceInfo } from "../act
 import type { CombatPhase } from "../combatPhases.js";
 import type { CombatType } from "../combatTypes.js";
 import type { Element } from "../elements.js";
-import type {
-  PLAY_SIDEWAYS_AS_ATTACK,
-  PLAY_SIDEWAYS_AS_BLOCK,
-  PLAY_SIDEWAYS_AS_INFLUENCE,
-  PLAY_SIDEWAYS_AS_MOVE,
-  TacticDecisionType,
-} from "../valueConstants.js";
+import type { TacticDecisionType } from "../valueConstants.js";
 import type { SiteRewardType } from "../siteRewards.js";
 import type { UnitId } from "../units/index.js";
+import type {
+  AvailableDie,
+  InteractOptions,
+  MoveTarget,
+  PlayableCard,
+  ReachableHex,
+  SidewaysAs,
+  SidewaysOption,
+  SiteEnterRestrictions,
+  SiteOptions,
+} from "./uiTypes.js";
+
+export type {
+  AvailableDie,
+  InteractOptions,
+  MoveTarget,
+  PlayableCard,
+  ReachableHex,
+  SidewaysAs,
+  SidewaysOption,
+  SiteEnterRestrictions,
+  SiteOptions,
+};
 
 // ============================================================================
 // ValidActions discriminated union (state machine)
@@ -65,32 +82,6 @@ export interface MoveOptions {
   readonly reachable?: readonly ReachableHex[];
 }
 
-export interface MoveTarget {
-  readonly hex: HexCoord;
-  readonly cost: number;
-  /** Whether entering this hex triggers combat (fortified site, provokes rampaging, etc.) */
-  readonly isTerminal?: boolean;
-  /** Whether this move would reveal unrevealed enemies at adjacent fortified sites (Day only) */
-  readonly wouldRevealEnemies?: boolean;
-}
-
-/**
- * A hex that can be reached with current move points.
- * Used for movement range visualization (flood-fill reachability).
- */
-export interface ReachableHex {
-  /** The reachable hex coordinate */
-  readonly hex: HexCoord;
-  /** Total movement cost to reach this hex via optimal path */
-  readonly totalCost: number;
-  /** Whether entering this hex ends movement (triggers combat, fortified site, etc.) */
-  readonly isTerminal: boolean;
-  /** Whether moving to this hex would reveal unrevealed enemies at adjacent fortified sites (Day only) */
-  readonly wouldRevealEnemies?: boolean;
-  /** The hex we came from to reach this hex (for path reconstruction) */
-  readonly cameFrom?: HexCoord;
-}
-
 // ============================================================================
 // Exploration
 // ============================================================================
@@ -112,33 +103,6 @@ export interface ExploreDirection {
 
 export interface PlayCardOptions {
   readonly cards: readonly PlayableCard[];
-}
-
-export interface PlayableCard {
-  readonly cardId: CardId;
-  readonly name: string;
-  readonly canPlayBasic: boolean;
-  readonly canPlayPowered: boolean;
-  readonly requiredMana?: ManaColor; // For powered effect (spell's color, not black)
-  readonly isSpell?: boolean; // If true, powered effect needs black + requiredMana
-  /** Pre-computed mana source(s) for powered play. Action cards: [source], Spells: [blackSource, colorSource]. */
-  readonly poweredManaOptions?: readonly ManaSourceInfo[];
-  readonly canPlaySideways: boolean;
-  readonly sidewaysOptions?: readonly SidewaysOption[];
-  readonly basicEffectDescription: string;
-  readonly poweredEffectDescription: string;
-}
-
-/** What a card can be played sideways as */
-export type SidewaysAs =
-  | typeof PLAY_SIDEWAYS_AS_MOVE
-  | typeof PLAY_SIDEWAYS_AS_INFLUENCE
-  | typeof PLAY_SIDEWAYS_AS_ATTACK
-  | typeof PLAY_SIDEWAYS_AS_BLOCK;
-
-export interface SidewaysOption {
-  readonly as: SidewaysAs;
-  readonly value: number; // How much move/influence/attack/block it provides
 }
 
 // ============================================================================
@@ -604,106 +568,6 @@ export interface ActivatableAbility {
 }
 
 // ============================================================================
-// Sites
-// ============================================================================
-
-/**
- * Site options for the hex the player is currently on.
- * Provides rich info for UI display and actions.
- */
-export interface SiteOptions {
-  /** The site type (e.g., "dungeon", "tomb", "village") */
-  readonly siteType: string;
-
-  /** Human-readable display name (e.g., "Dungeon", "Mage Tower") */
-  readonly siteName: string;
-
-  /** Whether this site has been conquered */
-  readonly isConquered: boolean;
-
-  /** Player ID of owner (if conquered fortified site) */
-  readonly owner: string | null;
-
-  // --- Adventure Site Entry ---
-
-  /** Can enter this site as an action (adventure sites) */
-  readonly canEnter: boolean;
-
-  /** Description of what entering does (e.g., "Fight 1 brown enemy") */
-  readonly enterDescription?: string;
-
-  /** Combat restrictions when entering */
-  readonly enterRestrictions?: SiteEnterRestrictions;
-
-  /** Reward description for conquering (e.g., "Spell or Artifact") */
-  readonly conquestReward?: string;
-
-  // --- Inhabited Site Interaction ---
-
-  /** Can interact with this site (inhabited sites) */
-  readonly canInteract: boolean;
-
-  /** Interaction options (healing, recruiting, buying) */
-  readonly interactOptions?: InteractOptions;
-
-  // --- Ancient Ruins Altar ---
-
-  /** Can pay tribute at this altar (Ancient Ruins with altar token) */
-  readonly canTribute?: boolean;
-
-  /** Altar mana color required (e.g., "blue", "all_basic") */
-  readonly altarManaColor?: string;
-
-  /** Altar mana cost */
-  readonly altarManaCost?: number;
-
-  /** Altar fame reward */
-  readonly altarFameReward?: number;
-
-  // --- Passive Effects ---
-
-  /** Passive effect that triggers at end of turn (e.g., "+1 Blue Crystal") */
-  readonly endOfTurnEffect?: string;
-
-  /** Passive effect that triggers at start of turn (e.g., "+1 Gold Mana") */
-  readonly startOfTurnEffect?: string;
-}
-
-/**
- * Combat restrictions for entering certain sites (dungeons, tombs).
- */
-export interface SiteEnterRestrictions {
-  /** Night mana rules apply (gold mana unavailable) */
-  readonly nightManaRules: boolean;
-  /** Units cannot participate in combat */
-  readonly unitsAllowed: boolean;
-}
-
-/**
- * Interaction options for inhabited sites.
- */
-export interface InteractOptions {
-  /** Can buy healing here */
-  readonly canHeal: boolean;
-  /** Influence cost per healing point */
-  readonly healCost?: number;
-  /** Can recruit units here */
-  readonly canRecruit: boolean;
-  /** Can buy spells here (conquered Mage Tower) */
-  readonly canBuySpells: boolean;
-  /** Spell purchase cost */
-  readonly spellCost?: number;
-  /** Can buy advanced actions here (Monastery) */
-  readonly canBuyAdvancedActions: boolean;
-  /** Advanced action purchase cost */
-  readonly advancedActionCost?: number;
-  /** Can burn this monastery */
-  readonly canBurnMonastery?: boolean;
-  /** Can plunder this village */
-  readonly canPlunderVillage?: boolean;
-}
-
-// ============================================================================
 // Mana
 // ============================================================================
 
@@ -711,11 +575,6 @@ export interface ManaOptions {
   readonly availableDice: readonly AvailableDie[];
   readonly canConvertCrystal: boolean;
   readonly convertibleColors: readonly BasicManaColor[];
-}
-
-export interface AvailableDie {
-  readonly dieId: string;
-  readonly color: ManaColor;
 }
 
 // ============================================================================
@@ -1543,40 +1402,3 @@ export type ValidActions =
 
 /** All possible mode values. */
 export type ValidActionsMode = ValidActions["mode"];
-
-// ============================================================================
-// Type guards
-// ============================================================================
-
-export function canAct(
-  state: ValidActions
-): state is Exclude<ValidActions, CannotActState> {
-  return state.mode !== "cannot_act";
-}
-
-export function isNormalTurn(state: ValidActions): state is NormalTurnState {
-  return state.mode === "normal_turn";
-}
-
-export function isCombat(state: ValidActions): state is CombatState {
-  return state.mode === "combat";
-}
-
-export function isPendingState(state: ValidActions): boolean {
-  return state.mode.startsWith("pending_");
-}
-
-export function isBlockingState(state: ValidActions): boolean {
-  return state.mode !== "normal_turn" && state.mode !== "cannot_act";
-}
-
-/**
- * Get skills options when in combat or normal turn; undefined otherwise.
- */
-export function getSkillsFromValidActions(
-  state: ValidActions
-): SkillOptions | undefined {
-  return state.mode === "combat" || state.mode === "normal_turn"
-    ? state.skills
-    : undefined;
-}

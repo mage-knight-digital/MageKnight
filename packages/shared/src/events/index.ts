@@ -132,9 +132,6 @@ export * from "./banners.js";
 // Dummy player events
 export * from "./dummyPlayer.js";
 
-// Event narration (activity feed)
-export * from "./narrateEvent.js";
-
 // Rust event narration (Rust engine activity feed)
 export * from "./narrateRustEvent.js";
 
@@ -528,64 +525,3 @@ export type GameEvent =
  * ```
  */
 export type GameEventType = GameEvent["type"];
-
-// ============================================================================
-// UTILITY FUNCTIONS
-// ============================================================================
-
-/**
- * Check if a value is a valid GameEvent.
- *
- * @param value - Any value to check
- * @returns True if the value has a valid event type
- *
- * @example
- * ```typescript
- * if (isGameEvent(maybeEvent)) {
- *   handleEvent(maybeEvent);
- * }
- * ```
- */
-export function isGameEvent(value: unknown): value is GameEvent {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "type" in value &&
-    typeof (value as { type: unknown }).type === "string"
-  );
-}
-
-/**
- * Get a human-readable description of an event.
- *
- * Useful for logging and debugging.
- *
- * @param event - The event to describe
- * @returns A short description string
- *
- * @example
- * ```typescript
- * console.log(describeEvent(event));
- * // "PLAYER_MOVED: player1 moved from (0,0) to (1,0)"
- * ```
- */
-export function describeEvent(event: GameEvent): string {
-  switch (event.type) {
-    case "GAME_STARTED":
-      return `GAME_STARTED: ${event.playerCount} players, ${event.scenario}`;
-    case "PLAYER_MOVED":
-      return `PLAYER_MOVED: ${event.playerId} moved from (${event.from.q},${event.from.r}) to (${event.to.q},${event.to.r})`;
-    case "CARD_PLAYED":
-      return `CARD_PLAYED: ${event.playerId} played ${event.cardId}${event.powered ? " (powered)" : ""}`;
-    case "ENEMY_DEFEATED":
-      return `ENEMY_DEFEATED: ${event.enemyName} (+${event.fameGained} fame)`;
-    case "FAME_GAINED":
-      return `FAME_GAINED: ${event.playerId} +${event.amount} (total: ${event.newTotal})`;
-    case "CHOICE_REQUIRED":
-      return `CHOICE_REQUIRED: ${event.playerId} must choose from ${event.options.length} options`;
-    case "INVALID_ACTION":
-      return `INVALID_ACTION: ${event.actionType} - ${event.reason}`;
-    default:
-      return event.type;
-  }
-}

@@ -15,12 +15,28 @@ import {
   COMBAT_PHASE_BLOCK,
   COMBAT_PHASE_RANGED_SIEGE,
 } from "../combatPhases.js";
-import type { ActivityMessage, NarrationPlayer } from "./narrateEvent.js";
-import { EVENT_CATEGORY } from "./categories.js";
+import { EVENT_CATEGORY, type EventCategory } from "./categories.js";
 
 // ============================================================================
-// RUST EVENT INTERFACE
+// NARRATION & RUST EVENT TYPES
 // ============================================================================
+
+export interface ActivityMessage {
+  /** Human-readable narration text */
+  readonly text: string;
+  /** Event category for color-coding in the UI */
+  readonly category: EventCategory;
+  /** Player who caused the event (if applicable) */
+  readonly playerId?: string;
+  /** True for turnStarted — rendered as a separator in the feed */
+  readonly isTurnBoundary?: boolean;
+}
+
+/** Player info needed for narration (hero name lookup) */
+export interface NarrationPlayer {
+  readonly id: string;
+  readonly hero: string;
+}
 
 /** A Rust engine event in its native serde-serialized shape. */
 export interface RustEvent {
@@ -234,15 +250,20 @@ function msg(
 // DETECTION
 // ============================================================================
 
+const RUST_EVENT_TYPE_PATTERN = /^[a-z][a-zA-Z0-9]*$/;
+
 /**
- * Check if an event is a Rust engine event (camelCase type).
+ * Check if a value is a Rust engine event (camelCase `type` tag).
  *
  * Rust events have camelCase types like "cardPlayed", "turnStarted".
- * TS events have UPPER_CASE types like "CARD_PLAYED", "TURN_STARTED".
+ * Legacy TS events have UPPER_CASE types like "CARD_PLAYED", "TURN_STARTED".
  */
-export function isRustEvent(event: { type: string }): boolean {
-  const t = event.type;
-  return typeof t === "string" && t.length > 0 && t.charAt(0) === t.charAt(0).toLowerCase() && !t.includes("_");
+export function isRustEvent(event: unknown): event is RustEvent {
+  if (typeof event !== "object" || event === null) {
+    return false;
+  }
+  const typeTag = (event as { type?: unknown }).type;
+  return typeof typeTag === "string" && RUST_EVENT_TYPE_PATTERN.test(typeTag);
 }
 
 // ============================================================================

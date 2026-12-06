@@ -34,23 +34,3 @@
 export * from "./dice.js";
 export * from "./tokens.js";
 export * from "./crystals.js";
-
-// Import constants for the isManaEvent guard
-import { MANA_DIE_TAKEN, MANA_DIE_RETURNED, MANA_DIE_USED } from "./dice.js";
-import { MANA_TOKEN_USED } from "./tokens.js";
-import { CRYSTAL_GAINED, CRYSTAL_USED, CRYSTAL_CONVERTED } from "./crystals.js";
-
-/**
- * Check if an event is any mana-related event.
- */
-export function isManaEvent(event: { type: string }): boolean {
-  return [
-    MANA_DIE_TAKEN,
-    MANA_DIE_RETURNED,
-    CRYSTAL_CONVERTED,
-    MANA_DIE_USED,
-    CRYSTAL_USED,
-    CRYSTAL_GAINED,
-    MANA_TOKEN_USED,
-  ].includes(event.type as typeof MANA_DIE_TAKEN);
-}

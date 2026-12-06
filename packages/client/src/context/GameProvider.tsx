@@ -10,8 +10,8 @@ import {
   ROUND_PHASE_PLAYER_TURNS,
   type ClientGameState,
   type GameConfig,
-  type GameEvent,
   type HeroId,
+  type RustEvent,
 } from "@mage-knight/shared";
 import { GameContext, type ActionLogEntry, type GameAction, type GameContextValue } from "./GameContext";
 import {
@@ -56,7 +56,7 @@ interface GameUpdatePayload {
   readonly state: ClientGameState;
   readonly legalActions: LegalAction[];
   readonly epoch: number;
-  readonly events: readonly GameEvent[];
+  readonly events: readonly RustEvent[];
 }
 
 let nextLogId = 1;
@@ -188,7 +188,7 @@ export function GameProvider(props: GameProviderProps) {
   const isHotseat = !isOnline && gameConfig?.launchMode === GAME_LAUNCH_MODE_HOTSEAT;
 
   const [state, setState] = useState<ClientGameState | null>(null);
-  const [events, setEvents] = useState<readonly GameEvent[]>([]);
+  const [events, setEvents] = useState<readonly RustEvent[]>([]);
   const [actionLog, setActionLog] = useState<ActionLogEntry[]>([]);
   const [isActionLogEnabled, setActionLogEnabled] = useState(true);
   const [legalActions, setLegalActions] = useState<LegalAction[]>([]);
@@ -335,7 +335,7 @@ export function GameProvider(props: GameProviderProps) {
           state: gameState,
           legalActions: actions,
           epoch: newEpoch,
-          events: rawEvents as GameEvent[],
+          events: rawEvents as RustEvent[],
         };
         if (isFreshLocalGame) {
           stateRef.current = null;

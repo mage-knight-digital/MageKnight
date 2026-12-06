@@ -43,26 +43,3 @@ export interface CombatPhaseChangedEvent {
   /** New active phase */
   readonly newPhase: CombatPhase;
 }
-
-/**
- * Creates a CombatPhaseChangedEvent.
- */
-export function createCombatPhaseChangedEvent(
-  previousPhase: CombatPhase,
-  newPhase: CombatPhase
-): CombatPhaseChangedEvent {
-  return {
-    type: COMBAT_PHASE_CHANGED,
-    previousPhase,
-    newPhase,
-  };
-}
-
-/**
- * Type guard for CombatPhaseChangedEvent.
- */
-export function isCombatPhaseChangedEvent(event: {
-  type: string;
-}): event is CombatPhaseChangedEvent {
-  return event.type === COMBAT_PHASE_CHANGED;
-}

@@ -1,6 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import type { NarrationPlayer } from "../src/events/narrateEvent.js";
-import { formatCombatPhase, narrateRustEvent } from "../src/events/narrateRustEvent.js";
+import {
+  formatCombatPhase,
+  isRustEvent,
+  narrateRustEvent,
+  type NarrationPlayer,
+} from "../src/events/narrateRustEvent.js";
 
 const PLAYERS: readonly NarrationPlayer[] = [
   { id: "player_0", hero: "krang" },
@@ -372,5 +376,21 @@ describe("narrateRustEvent", () => {
         PLAYERS,
       )?.text,
     ).toBe("Prowlers defeated!");
+  });
+
+  it("identifies Rust camelCase events and rejects legacy or malformed events", () => {
+    expect(isRustEvent({ type: "cardPlayed", player_id: "player_0" })).toBe(true);
+    expect(isRustEvent({ type: "turnStarted", player_id: "player_0" })).toBe(true);
+    expect(isRustEvent({ type: "undone" })).toBe(true);
+
+    expect(isRustEvent({ type: "GAME_STARTED" })).toBe(false);
+    expect(isRustEvent({ type: "TURN_ENDED" })).toBe(false);
+    expect(isRustEvent({ type: "PLAYER_MOVED" })).toBe(false);
+    expect(isRustEvent({ type: "card_played" })).toBe(false);
+    expect(isRustEvent({ type: "" })).toBe(false);
+    expect(isRustEvent({ type: 123 })).toBe(false);
+    expect(isRustEvent({})).toBe(false);
+    expect(isRustEvent(null)).toBe(false);
+    expect(isRustEvent("cardPlayed")).toBe(false);
   });
 });

@@ -47,31 +47,6 @@ export interface ManaDieTakenEvent {
   readonly color: ManaColor;
 }
 
-/**
- * Creates a ManaDieTakenEvent.
- */
-export function createManaDieTakenEvent(
-  playerId: string,
-  dieId: string,
-  color: ManaColor
-): ManaDieTakenEvent {
-  return {
-    type: MANA_DIE_TAKEN,
-    playerId,
-    dieId,
-    color,
-  };
-}
-
-/**
- * Type guard for ManaDieTakenEvent.
- */
-export function isManaDieTakenEvent(event: {
-  type: string;
-}): event is ManaDieTakenEvent {
-  return event.type === MANA_DIE_TAKEN;
-}
-
 // ============================================================================
 // MANA_DIE_RETURNED
 // ============================================================================
@@ -106,20 +81,6 @@ export interface ManaDieReturnedEvent {
   readonly dieId: string;
   /** New color after reroll */
   readonly newColor: ManaColor;
-}
-
-/**
- * Creates a ManaDieReturnedEvent.
- */
-export function createManaDieReturnedEvent(
-  dieId: string,
-  newColor: ManaColor
-): ManaDieReturnedEvent {
-  return {
-    type: MANA_DIE_RETURNED,
-    dieId,
-    newColor,
-  };
 }
 
 // ============================================================================
@@ -158,20 +119,4 @@ export interface ManaDieUsedEvent {
   readonly dieId: string;
   /** Color of mana used */
   readonly color: ManaColor;
-}
-
-/**
- * Creates a ManaDieUsedEvent.
- */
-export function createManaDieUsedEvent(
-  playerId: string,
-  dieId: string,
-  color: ManaColor
-): ManaDieUsedEvent {
-  return {
-    type: MANA_DIE_USED,
-    playerId,
-    dieId,
-    color,
-  };
 }

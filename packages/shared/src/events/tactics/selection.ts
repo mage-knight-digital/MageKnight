@@ -48,36 +48,6 @@ export interface TacticSelectedEvent {
   readonly turnOrder: number;
 }
 
-/**
- * Creates a TacticSelectedEvent.
- *
- * @param playerId - ID of the player
- * @param tacticId - ID of the selected tactic
- * @param turnOrder - Position in turn order
- * @returns A new TacticSelectedEvent
- */
-export function createTacticSelectedEvent(
-  playerId: string,
-  tacticId: TacticId,
-  turnOrder: number
-): TacticSelectedEvent {
-  return {
-    type: TACTIC_SELECTED,
-    playerId,
-    tacticId,
-    turnOrder,
-  };
-}
-
-/**
- * Type guard for TacticSelectedEvent.
- */
-export function isTacticSelectedEvent(event: {
-  type: string;
-}): event is TacticSelectedEvent {
-  return event.type === TACTIC_SELECTED;
-}
-
 // ============================================================================
 // DUMMY_TACTIC_SELECTED
 // ============================================================================
@@ -114,24 +84,6 @@ export interface DummyTacticSelectedEvent {
   readonly turnOrder: number;
 }
 
-/**
- * Creates a DummyTacticSelectedEvent.
- *
- * @param tacticId - ID of the tactic
- * @param turnOrder - Position in turn order
- * @returns A new DummyTacticSelectedEvent
- */
-export function createDummyTacticSelectedEvent(
-  tacticId: TacticId,
-  turnOrder: number
-): DummyTacticSelectedEvent {
-  return {
-    type: DUMMY_TACTIC_SELECTED,
-    tacticId,
-    turnOrder,
-  };
-}
-
 // ============================================================================
 // TACTICS_PHASE_ENDED
 // ============================================================================
@@ -164,28 +116,4 @@ export interface TacticsPhaseEndedEvent {
   readonly type: typeof TACTICS_PHASE_ENDED;
   /** Final turn order as array of player IDs */
   readonly turnOrder: readonly string[];
-}
-
-/**
- * Creates a TacticsPhaseEndedEvent.
- *
- * @param turnOrder - Array of player IDs in turn order
- * @returns A new TacticsPhaseEndedEvent
- */
-export function createTacticsPhaseEndedEvent(
-  turnOrder: readonly string[]
-): TacticsPhaseEndedEvent {
-  return {
-    type: TACTICS_PHASE_ENDED,
-    turnOrder,
-  };
-}
-
-/**
- * Type guard for TacticsPhaseEndedEvent.
- */
-export function isTacticsPhaseEndedEvent(event: {
-  type: string;
-}): event is TacticsPhaseEndedEvent {
-  return event.type === TACTICS_PHASE_ENDED;
 }

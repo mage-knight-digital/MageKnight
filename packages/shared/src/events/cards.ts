@@ -76,33 +76,6 @@ export interface CardPlayedEvent {
   readonly effect: string;
 }
 
-/**
- * Creates a CardPlayedEvent.
- *
- * @param playerId - ID of the player
- * @param cardId - ID of the played card
- * @param powered - Whether card was powered
- * @param sideways - Whether played sideways
- * @param effect - Effect description
- * @returns A new CardPlayedEvent
- */
-export function createCardPlayedEvent(
-  playerId: string,
-  cardId: CardId,
-  powered: boolean,
-  sideways: boolean,
-  effect: string
-): CardPlayedEvent {
-  return {
-    type: CARD_PLAYED,
-    playerId,
-    cardId,
-    powered,
-    sideways,
-    effect,
-  };
-}
-
 // ============================================================================
 // CARD_DRAWN
 // ============================================================================
@@ -139,24 +112,6 @@ export interface CardDrawnEvent {
   readonly count: number;
 }
 
-/**
- * Creates a CardDrawnEvent.
- *
- * @param playerId - ID of the player
- * @param count - Number of cards drawn
- * @returns A new CardDrawnEvent
- */
-export function createCardDrawnEvent(
-  playerId: string,
-  count: number
-): CardDrawnEvent {
-  return {
-    type: CARD_DRAWN,
-    playerId,
-    count,
-  };
-}
-
 // ============================================================================
 // CARD_DISCARDED
 // ============================================================================
@@ -189,24 +144,6 @@ export interface CardDiscardedEvent {
   readonly playerId: string;
   /** ID of the discarded card */
   readonly cardId: CardId;
-}
-
-/**
- * Creates a CardDiscardedEvent.
- *
- * @param playerId - ID of the player
- * @param cardId - ID of the discarded card
- * @returns A new CardDiscardedEvent
- */
-export function createCardDiscardedEvent(
-  playerId: string,
-  cardId: CardId
-): CardDiscardedEvent {
-  return {
-    type: CARD_DISCARDED,
-    playerId,
-    cardId,
-  };
 }
 
 // ============================================================================
@@ -250,27 +187,6 @@ export interface CardGainedEvent {
     | typeof CARD_GAIN_SOURCE_LEVEL_UP;
 }
 
-/**
- * Creates a CardGainedEvent.
- *
- * @param playerId - ID of the player
- * @param cardId - ID of the gained card
- * @param source - Where the card came from
- * @returns A new CardGainedEvent
- */
-export function createCardGainedEvent(
-  playerId: string,
-  cardId: CardId,
-  source: CardGainedEvent["source"]
-): CardGainedEvent {
-  return {
-    type: CARD_GAINED,
-    playerId,
-    cardId,
-    source,
-  };
-}
-
 // ============================================================================
 // CARD_DESTROYED
 // ============================================================================
@@ -308,78 +224,6 @@ export interface CardDestroyedEvent {
   readonly cardId: CardId;
 }
 
-/**
- * Creates a CardDestroyedEvent.
- *
- * @param playerId - ID of the player
- * @param cardId - ID of the destroyed card
- * @returns A new CardDestroyedEvent
- */
-export function createCardDestroyedEvent(
-  playerId: string,
-  cardId: CardId
-): CardDestroyedEvent {
-  return {
-    type: CARD_DESTROYED,
-    playerId,
-    cardId,
-  };
-}
-
 // ============================================================================
 // TYPE GUARDS
 // ============================================================================
-
-/**
- * Type guard for CardPlayedEvent.
- */
-export function isCardPlayedEvent(event: {
-  type: string;
-}): event is CardPlayedEvent {
-  return event.type === CARD_PLAYED;
-}
-
-/**
- * Type guard for CardDrawnEvent.
- */
-export function isCardDrawnEvent(event: {
-  type: string;
-}): event is CardDrawnEvent {
-  return event.type === CARD_DRAWN;
-}
-
-/**
- * Type guard for CardDiscardedEvent.
- */
-export function isCardDiscardedEvent(event: {
-  type: string;
-}): event is CardDiscardedEvent {
-  return event.type === CARD_DISCARDED;
-}
-
-/**
- * Type guard for CardGainedEvent.
- */
-export function isCardGainedEvent(event: {
-  type: string;
-}): event is CardGainedEvent {
-  return event.type === CARD_GAINED;
-}
-
-/**
- * Type guard for CardDestroyedEvent.
- */
-export function isCardDestroyedEvent(event: {
-  type: string;
-}): event is CardDestroyedEvent {
-  return event.type === CARD_DESTROYED;
-}
-
-/**
- * Check if an event is any card-related event.
- */
-export function isCardEvent(event: { type: string }): boolean {
-  return [CARD_PLAYED, CARD_DRAWN, CARD_DISCARDED, CARD_GAINED, CARD_DESTROYED].includes(
-    event.type as typeof CARD_PLAYED
-  );
-}

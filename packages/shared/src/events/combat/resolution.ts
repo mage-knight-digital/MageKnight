@@ -58,22 +58,6 @@ export interface DamageAssignedEvent {
   readonly woundsTaken: number;
 }
 
-/**
- * Creates a DamageAssignedEvent.
- */
-export function createDamageAssignedEvent(
-  enemyInstanceId: string,
-  damage: number,
-  woundsTaken: number
-): DamageAssignedEvent {
-  return {
-    type: DAMAGE_ASSIGNED,
-    enemyInstanceId,
-    damage,
-    woundsTaken,
-  };
-}
-
 // ============================================================================
 // COMBAT_ENDED
 // ============================================================================
@@ -119,33 +103,6 @@ export interface CombatEndedEvent {
   readonly enemiesSurvived: number;
 }
 
-/**
- * Creates a CombatEndedEvent.
- */
-export function createCombatEndedEvent(
-  victory: boolean,
-  totalFameGained: number,
-  enemiesDefeated: number,
-  enemiesSurvived: number
-): CombatEndedEvent {
-  return {
-    type: COMBAT_ENDED,
-    victory,
-    totalFameGained,
-    enemiesDefeated,
-    enemiesSurvived,
-  };
-}
-
-/**
- * Type guard for CombatEndedEvent.
- */
-export function isCombatEndedEvent(event: {
-  type: string;
-}): event is CombatEndedEvent {
-  return event.type === COMBAT_ENDED;
-}
-
 // ============================================================================
 // COMBAT_EXITED
 // ============================================================================
@@ -187,20 +144,6 @@ export interface CombatExitedEvent {
     | typeof COMBAT_EXIT_REASON_FLED;
 }
 
-/**
- * Creates a CombatExitedEvent.
- */
-export function createCombatExitedEvent(
-  playerId: string,
-  reason: CombatExitedEvent["reason"]
-): CombatExitedEvent {
-  return {
-    type: COMBAT_EXITED,
-    playerId,
-    reason,
-  };
-}
-
 // ============================================================================
 // PLAYER_KNOCKED_OUT
 // ============================================================================
@@ -238,20 +181,6 @@ export interface PlayerKnockedOutEvent {
   readonly woundsThisCombat: number;
 }
 
-/**
- * Creates a PlayerKnockedOutEvent.
- */
-export function createPlayerKnockedOutEvent(
-  playerId: string,
-  woundsThisCombat: number
-): PlayerKnockedOutEvent {
-  return {
-    type: PLAYER_KNOCKED_OUT,
-    playerId,
-    woundsThisCombat,
-  };
-}
-
 // ============================================================================
 // PARALYZE_HAND_DISCARDED
 // ============================================================================
@@ -286,20 +215,6 @@ export interface ParalyzeHandDiscardedEvent {
   readonly playerId: string;
   /** Number of cards discarded */
   readonly cardsDiscarded: number;
-}
-
-/**
- * Creates a ParalyzeHandDiscardedEvent.
- */
-export function createParalyzeHandDiscardedEvent(
-  playerId: string,
-  cardsDiscarded: number
-): ParalyzeHandDiscardedEvent {
-  return {
-    type: PARALYZE_HAND_DISCARDED,
-    playerId,
-    cardsDiscarded,
-  };
 }
 
 // ============================================================================
@@ -339,20 +254,4 @@ export interface PlayerWithdrewEvent {
   readonly from: HexCoord;
   /** Hex the player retreated to */
   readonly to: HexCoord;
-}
-
-/**
- * Creates a PlayerWithdrewEvent.
- */
-export function createPlayerWithdrewEvent(
-  playerId: string,
-  from: HexCoord,
-  to: HexCoord
-): PlayerWithdrewEvent {
-  return {
-    type: PLAYER_WITHDREW,
-    playerId,
-    from,
-    to,
-  };
 }

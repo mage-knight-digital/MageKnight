@@ -1,5 +1,5 @@
 /**
- * Terrain types and movement costs
+ * Terrain types
  */
 
 export type Terrain =
@@ -22,28 +22,3 @@ export const TERRAIN_SWAMP = "swamp" as const;
 export const TERRAIN_LAKE = "lake" as const;
 export const TERRAIN_MOUNTAIN = "mountain" as const;
 export const TERRAIN_OCEAN = "ocean" as const;
-
-export interface MovementCost {
-  readonly day: number;
-  readonly night: number;
-}
-
-export type MovementCosts = Record<Terrain, MovementCost>;
-
-export const DEFAULT_MOVEMENT_COSTS: MovementCosts = {
-  plains: { day: 2, night: 3 },
-  hills: { day: 3, night: 4 },
-  forest: { day: 3, night: 5 },
-  wasteland: { day: 4, night: 5 },
-  desert: { day: 5, night: 3 },
-  swamp: { day: 5, night: 5 },
-  lake: { day: Infinity, night: Infinity },
-  mountain: { day: Infinity, night: Infinity },
-  ocean: { day: Infinity, night: Infinity },
-};
-
-// Move point constants
-// Players start with 0 move points - must play cards to gain movement
-export const INITIAL_MOVE_POINTS = 0 as const;
-// Players start each turn with 0 move points - must play cards to gain movement
-export const TURN_START_MOVE_POINTS = 0 as const;

@@ -44,31 +44,6 @@ export interface InteractionStartedEvent {
   readonly influenceAvailable: number;
 }
 
-/**
- * Creates an InteractionStartedEvent.
- */
-export function createInteractionStartedEvent(
-  playerId: string,
-  siteType: string,
-  influenceAvailable: number
-): InteractionStartedEvent {
-  return {
-    type: INTERACTION_STARTED,
-    playerId,
-    siteType,
-    influenceAvailable,
-  };
-}
-
-/**
- * Type guard for InteractionStartedEvent.
- */
-export function isInteractionStartedEvent(event: {
-  type: string;
-}): event is InteractionStartedEvent {
-  return event.type === INTERACTION_STARTED;
-}
-
 // ============================================================================
 // HEALING_PURCHASED
 // ============================================================================
@@ -109,24 +84,6 @@ export interface HealingPurchasedEvent {
   readonly woundsHealed: number;
 }
 
-/**
- * Creates a HealingPurchasedEvent.
- */
-export function createHealingPurchasedEvent(
-  playerId: string,
-  healingPoints: number,
-  influenceCost: number,
-  woundsHealed: number
-): HealingPurchasedEvent {
-  return {
-    type: HEALING_PURCHASED,
-    playerId,
-    healingPoints,
-    influenceCost,
-    woundsHealed,
-  };
-}
-
 // ============================================================================
 // INTERACTION_COMPLETED
 // ============================================================================
@@ -160,18 +117,4 @@ export interface InteractionCompletedEvent {
   readonly playerId: string;
   /** Type of site interaction completed */
   readonly siteType: string;
-}
-
-/**
- * Creates an InteractionCompletedEvent.
- */
-export function createInteractionCompletedEvent(
-  playerId: string,
-  siteType: string
-): InteractionCompletedEvent {
-  return {
-    type: INTERACTION_COMPLETED,
-    playerId,
-    siteType,
-  };
 }

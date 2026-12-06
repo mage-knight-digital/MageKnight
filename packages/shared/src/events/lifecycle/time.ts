@@ -44,36 +44,6 @@ export interface TimeOfDayChangedEvent {
   readonly to: TimeOfDay;
 }
 
-/**
- * Creates a TimeOfDayChangedEvent.
- *
- * @param from - Previous time of day
- * @param to - New time of day
- * @returns A new TimeOfDayChangedEvent
- */
-export function createTimeOfDayChangedEvent(
-  from: TimeOfDay,
-  to: TimeOfDay
-): TimeOfDayChangedEvent {
-  return {
-    type: TIME_OF_DAY_CHANGED,
-    from,
-    to,
-  };
-}
-
-/**
- * Type guard for TimeOfDayChangedEvent.
- *
- * @param event - Any game event
- * @returns True if the event is a TimeOfDayChangedEvent
- */
-export function isTimeOfDayChangedEvent(event: {
-  type: string;
-}): event is TimeOfDayChangedEvent {
-  return event.type === TIME_OF_DAY_CHANGED;
-}
-
 // ============================================================================
 // MANA_SOURCE_RESET
 // ============================================================================
@@ -105,19 +75,4 @@ export interface ManaSourceResetEvent {
   readonly type: typeof MANA_SOURCE_RESET;
   /** Number of dice in the mana source */
   readonly diceCount: number;
-}
-
-/**
- * Creates a ManaSourceResetEvent.
- *
- * @param diceCount - Number of dice available
- * @returns A new ManaSourceResetEvent
- */
-export function createManaSourceResetEvent(
-  diceCount: number
-): ManaSourceResetEvent {
-  return {
-    type: MANA_SOURCE_RESET,
-    diceCount,
-  };
 }

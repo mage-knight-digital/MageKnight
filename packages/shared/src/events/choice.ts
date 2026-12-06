@@ -67,30 +67,6 @@ export interface ChoiceRequiredEvent {
   readonly options: readonly string[];
 }
 
-/**
- * Creates a ChoiceRequiredEvent.
- *
- * @param playerId - ID of the player
- * @param cardId - ID of the triggering card (null if skill-based)
- * @param skillId - ID of the triggering skill (null if card-based)
- * @param options - Array of option descriptions
- * @returns A new ChoiceRequiredEvent
- */
-export function createChoiceRequiredEvent(
-  playerId: string,
-  cardId: CardId | null,
-  skillId: SkillId | null,
-  options: readonly string[]
-): ChoiceRequiredEvent {
-  return {
-    type: CHOICE_REQUIRED,
-    playerId,
-    cardId,
-    skillId,
-    options,
-  };
-}
-
 // ============================================================================
 // CHOICE_RESOLVED
 // ============================================================================
@@ -135,70 +111,6 @@ export interface ChoiceResolvedEvent {
   readonly effect: string;
 }
 
-/**
- * Creates a ChoiceResolvedEvent.
- *
- * @param playerId - ID of the player
- * @param cardId - ID of the card (null if skill-based)
- * @param skillId - ID of the skill (null if card-based)
- * @param chosenIndex - Index of selected option
- * @param effect - Description of result
- * @returns A new ChoiceResolvedEvent
- */
-export function createChoiceResolvedEvent(
-  playerId: string,
-  cardId: CardId | null,
-  skillId: SkillId | null,
-  chosenIndex: number,
-  effect: string
-): ChoiceResolvedEvent {
-  return {
-    type: CHOICE_RESOLVED,
-    playerId,
-    cardId,
-    skillId,
-    chosenIndex,
-    effect,
-  };
-}
-
 // ============================================================================
 // TYPE GUARDS
 // ============================================================================
-
-/**
- * Type guard for ChoiceRequiredEvent.
- */
-export function isChoiceRequiredEvent(event: {
-  type: string;
-}): event is ChoiceRequiredEvent {
-  return event.type === CHOICE_REQUIRED;
-}
-
-/**
- * Type guard for ChoiceResolvedEvent.
- */
-export function isChoiceResolvedEvent(event: {
-  type: string;
-}): event is ChoiceResolvedEvent {
-  return event.type === CHOICE_RESOLVED;
-}
-
-/**
- * Check if an event is any choice-related event.
- */
-export function isChoiceEvent(event: { type: string }): boolean {
-  return [CHOICE_REQUIRED, CHOICE_RESOLVED].includes(
-    event.type as typeof CHOICE_REQUIRED
-  );
-}
-
-/**
- * Check if an event indicates pending player input.
- *
- * When this returns true, the game is waiting for the player
- * to make a choice before continuing.
- */
-export function isPendingChoiceEvent(event: { type: string }): boolean {
-  return event.type === CHOICE_REQUIRED;
-}

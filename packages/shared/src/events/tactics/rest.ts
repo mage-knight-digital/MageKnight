@@ -44,24 +44,6 @@ export interface DecksReshuffledEvent {
   readonly cardsInDeck: number;
 }
 
-/**
- * Creates a DecksReshuffledEvent.
- *
- * @param playerId - ID of the player
- * @param cardsInDeck - Number of cards after reshuffle
- * @returns A new DecksReshuffledEvent
- */
-export function createDecksReshuffledEvent(
-  playerId: string,
-  cardsInDeck: number
-): DecksReshuffledEvent {
-  return {
-    type: DECKS_RESHUFFLED,
-    playerId,
-    cardsInDeck,
-  };
-}
-
 // ============================================================================
 // PLAYER_RESTED
 // ============================================================================
@@ -107,42 +89,6 @@ export interface PlayerRestedEvent {
   readonly announcedEndOfRound: boolean;
 }
 
-/**
- * Creates a PlayerRestedEvent.
- *
- * @param playerId - ID of the player
- * @param restType - Type of rest
- * @param cardsDiscarded - Cards discarded
- * @param woundsDiscarded - Wounds moved to discard
- * @param announcedEndOfRound - Whether end of round was announced
- * @returns A new PlayerRestedEvent
- */
-export function createPlayerRestedEvent(
-  playerId: string,
-  restType: RestType,
-  cardsDiscarded: number,
-  woundsDiscarded: number,
-  announcedEndOfRound: boolean
-): PlayerRestedEvent {
-  return {
-    type: PLAYER_RESTED,
-    playerId,
-    restType,
-    cardsDiscarded,
-    woundsDiscarded,
-    announcedEndOfRound,
-  };
-}
-
-/**
- * Type guard for PlayerRestedEvent.
- */
-export function isPlayerRestedEvent(event: {
-  type: string;
-}): event is PlayerRestedEvent {
-  return event.type === PLAYER_RESTED;
-}
-
 // ============================================================================
 // REST_UNDONE
 // ============================================================================
@@ -174,19 +120,6 @@ export interface RestUndoneEvent {
   readonly type: typeof REST_UNDONE;
   /** ID of the player whose rest was undone */
   readonly playerId: string;
-}
-
-/**
- * Creates a RestUndoneEvent.
- *
- * @param playerId - ID of the player
- * @returns A new RestUndoneEvent
- */
-export function createRestUndoneEvent(playerId: string): RestUndoneEvent {
-  return {
-    type: REST_UNDONE,
-    playerId,
-  };
 }
 
 // ============================================================================
@@ -223,28 +156,6 @@ export interface RestDeclaredEvent {
   readonly playerId: string;
 }
 
-/**
- * Creates a RestDeclaredEvent.
- *
- * @param playerId - ID of the player
- * @returns A new RestDeclaredEvent
- */
-export function createRestDeclaredEvent(playerId: string): RestDeclaredEvent {
-  return {
-    type: REST_DECLARED,
-    playerId,
-  };
-}
-
-/**
- * Type guard for RestDeclaredEvent.
- */
-export function isRestDeclaredEvent(event: {
-  type: string;
-}): event is RestDeclaredEvent {
-  return event.type === REST_DECLARED;
-}
-
 // ============================================================================
 // REST_DECLARE_UNDONE
 // ============================================================================
@@ -269,19 +180,4 @@ export interface RestDeclareUndoneEvent {
   readonly type: typeof REST_DECLARE_UNDONE;
   /** ID of the player whose rest declaration was undone */
   readonly playerId: string;
-}
-
-/**
- * Creates a RestDeclareUndoneEvent.
- *
- * @param playerId - ID of the player
- * @returns A new RestDeclareUndoneEvent
- */
-export function createRestDeclareUndoneEvent(
-  playerId: string
-): RestDeclareUndoneEvent {
-  return {
-    type: REST_DECLARE_UNDONE,
-    playerId,
-  };
 }

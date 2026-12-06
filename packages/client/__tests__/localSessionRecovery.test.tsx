@@ -13,7 +13,7 @@ import {
   type ClientGameState,
   type ClientPlayer,
   type GameConfig,
-  type GameEvent,
+  type RustEvent,
 } from "@mage-knight/shared";
 import { GameContext, type GameContextValue } from "../src/context/GameContext";
 import { GameProvider } from "../src/context/GameProvider";
@@ -249,8 +249,8 @@ function makeState(
   } as unknown as ClientGameState & RustClientGameStateFields;
 }
 
-function sampleEvent(type: string, playerId = "player_0"): GameEvent {
-  return { type, playerId } as unknown as GameEvent;
+function sampleEvent(type: string, playerId = "player_0"): RustEvent {
+  return { type, playerId };
 }
 
 // =============================================================================

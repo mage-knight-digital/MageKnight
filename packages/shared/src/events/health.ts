@@ -74,27 +74,6 @@ export interface WoundReceivedEvent {
   readonly source: string;
 }
 
-/**
- * Creates a WoundReceivedEvent.
- *
- * @param playerId - ID of the player
- * @param target - Who receives the wound
- * @param source - What caused the wound
- * @returns A new WoundReceivedEvent
- */
-export function createWoundReceivedEvent(
-  playerId: string,
-  target: WoundReceivedEvent["target"],
-  source: string
-): WoundReceivedEvent {
-  return {
-    type: WOUND_RECEIVED,
-    playerId,
-    target,
-    source,
-  };
-}
-
 // ============================================================================
 // WOUND_HEALED
 // ============================================================================
@@ -134,77 +113,4 @@ export interface WoundHealedEvent {
   readonly playerId: string;
   /** Target of the healing: hero or unit index */
   readonly target: typeof WOUND_TARGET_HERO | { readonly unit: number };
-}
-
-/**
- * Creates a WoundHealedEvent.
- *
- * @param playerId - ID of the player
- * @param target - Who is being healed
- * @returns A new WoundHealedEvent
- */
-export function createWoundHealedEvent(
-  playerId: string,
-  target: WoundHealedEvent["target"]
-): WoundHealedEvent {
-  return {
-    type: WOUND_HEALED,
-    playerId,
-    target,
-  };
-}
-
-// ============================================================================
-// TYPE GUARDS
-// ============================================================================
-
-/**
- * Type guard for WoundReceivedEvent.
- */
-export function isWoundReceivedEvent(event: {
-  type: string;
-}): event is WoundReceivedEvent {
-  return event.type === WOUND_RECEIVED;
-}
-
-/**
- * Type guard for WoundHealedEvent.
- */
-export function isWoundHealedEvent(event: {
-  type: string;
-}): event is WoundHealedEvent {
-  return event.type === WOUND_HEALED;
-}
-
-/**
- * Check if an event is any health-related event.
- */
-export function isHealthEvent(event: { type: string }): boolean {
-  return [WOUND_RECEIVED, WOUND_HEALED].includes(
-    event.type as typeof WOUND_RECEIVED
-  );
-}
-
-/**
- * Check if a wound target is the hero.
- *
- * @param target - The wound target
- * @returns True if the target is the hero
- */
-export function isHeroWound(
-  target: typeof WOUND_TARGET_HERO | { readonly unit: number }
-): target is typeof WOUND_TARGET_HERO {
-  return target === WOUND_TARGET_HERO;
-}
-
-/**
- * Check if a wound target is a unit.
- *
- * @param target - The wound target
- * @returns True if the target is a unit
- */
-export function isUnitWound(
-  target: typeof WOUND_TARGET_HERO | { readonly unit: number }
-): target is { readonly unit: number } {
-  return typeof target === "object" && "unit" in target;
 }

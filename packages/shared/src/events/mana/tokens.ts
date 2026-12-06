@@ -42,17 +42,3 @@ export interface ManaTokenUsedEvent {
   /** Color of mana used */
   readonly color: ManaColor;
 }
-
-/**
- * Creates a ManaTokenUsedEvent.
- */
-export function createManaTokenUsedEvent(
-  playerId: string,
-  color: ManaColor
-): ManaTokenUsedEvent {
-  return {
-    type: MANA_TOKEN_USED,
-    playerId,
-    color,
-  };
-}
