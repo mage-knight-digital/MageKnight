@@ -31,6 +31,7 @@ const GAME_ID_LEN: usize = 6;
 const SESSION_TOKEN_BYTES: usize = 16;
 
 pub const CONNECTION_QUEUE_CAPACITY: usize = 64;
+pub const MIN_CONNECTION_QUEUE_CAPACITY: usize = 3;
 pub const DEFAULT_MAX_ROOMS: usize = 1024;
 pub const DEFAULT_ABANDONED_LOBBY_TTL: Duration = Duration::from_secs(15 * 60);
 pub const DEFAULT_DISCONNECTED_GAME_TTL: Duration = Duration::from_secs(30 * 60);
@@ -562,6 +563,7 @@ impl RoomRegistry {
     }
 
     pub fn with_config(config: RoomLifecycleConfig) -> Self {
+        validate_lifecycle_config(&config);
         Self {
             rooms: BTreeMap::new(),
             next_conn_id: 0,
@@ -580,6 +582,7 @@ impl RoomRegistry {
 
     #[cfg(test)]
     pub fn with_config_and_clock(config: RoomLifecycleConfig, clock: ManualClock) -> Self {
+        validate_lifecycle_config(&config);
         Self {
             rooms: BTreeMap::new(),
             next_conn_id: 0,
@@ -602,6 +605,17 @@ impl RoomRegistry {
         let config = self.config;
         self.rooms.retain(|_, entry| !entry.is_expired(now, &config));
         before - self.rooms.len()
+    }
+
+    fn remove_if_expired(&mut self, key: &str, now: Instant) {
+        let config = self.config;
+        if self
+            .rooms
+            .get(key)
+            .is_some_and(|entry| entry.is_expired(now, &config))
+        {
+            self.rooms.remove(key);
+        }
     }
 
     pub fn create_room(
@@ -671,8 +685,9 @@ impl RoomRegistry {
     }
 
     pub fn get_lobby(&mut self, game_id: &str) -> Result<LobbyState, LobbyError> {
-        self.prune_expired();
+        let now = self.clock.now();
         let key = normalize_game_id(game_id);
+        self.remove_if_expired(&key, now);
         self.rooms
             .get(&key)
             .map(|entry| entry.room.lobby_state())
@@ -687,9 +702,9 @@ impl RoomRegistry {
         session_token: Option<&str>,
     ) -> Result<(RoomBootstrapResponse, bool), LobbyError> {
         let now = self.clock.now();
-        self.prune_expired_at(now);
-
         let key = normalize_game_id(game_id);
+        self.remove_if_expired(&key, now);
+
         let entry = self
             .rooms
             .get_mut(&key)
@@ -741,10 +756,10 @@ impl RoomRegistry {
             &ServerMessage::LobbyUpdate {
                 lobby: lobby.clone(),
             },
-            now,
+            &self.clock,
         );
         if entry.connections.is_empty() {
-            entry.idle_since = Some(now);
+            entry.idle_since = Some(self.clock.now());
         }
 
         Ok((
@@ -765,9 +780,9 @@ impl RoomRegistry {
         tx: mpsc::Sender<ServerMessage>,
     ) -> Result<(AttachedConnection, oneshot::Receiver<ConnectionCloseReason>), LobbyError> {
         let now = self.clock.now();
-        self.prune_expired_at(now);
-
         let key = normalize_game_id(game_id);
+        self.remove_if_expired(&key, now);
+
         let entry = self
             .rooms
             .get_mut(&key)
@@ -869,9 +884,9 @@ impl RoomRegistry {
         hero_id: Hero,
     ) -> Result<(), LobbyError> {
         let now = self.clock.now();
-        self.prune_expired_at(now);
-
         let key = normalize_game_id(game_id);
+        self.remove_if_expired(&key, now);
+
         let entry = self
             .rooms
             .get_mut(&key)
@@ -911,7 +926,7 @@ impl RoomRegistry {
         let started_events = entry.room.start_game_if_ready();
 
         let lobby = entry.room.lobby_state();
-        broadcast_to_connections(entry, &ServerMessage::LobbyUpdate { lobby }, now);
+        broadcast_to_connections(entry, &ServerMessage::LobbyUpdate { lobby }, &self.clock);
 
         if let Some(events) = started_events {
             broadcast_to_connections(
@@ -919,9 +934,9 @@ impl RoomRegistry {
                 &ServerMessage::GameStarted {
                     game_id: entry.room.game_id.clone(),
                 },
-                now,
+                &self.clock,
             );
-            broadcast_state_updates(entry, &events, now);
+            broadcast_state_updates(entry, &events, &self.clock);
         }
 
         Ok(())
@@ -936,9 +951,9 @@ impl RoomRegistry {
         epoch: u64,
     ) -> Result<(), LobbyError> {
         let now = self.clock.now();
-        self.prune_expired_at(now);
-
         let key = normalize_game_id(game_id);
+        self.remove_if_expired(&key, now);
+
         let entry = self
             .rooms
             .get_mut(&key)
@@ -987,15 +1002,15 @@ impl RoomRegistry {
             result.events
         };
 
-        broadcast_state_updates(entry, &events, now);
+        broadcast_state_updates(entry, &events, &self.clock);
         Ok(())
     }
 
     pub fn undo(&mut self, game_id: &str, player_id: &str, conn_id: u64) -> Result<(), LobbyError> {
         let now = self.clock.now();
-        self.prune_expired_at(now);
-
         let key = normalize_game_id(game_id);
+        self.remove_if_expired(&key, now);
+
         let entry = self
             .rooms
             .get_mut(&key)
@@ -1032,7 +1047,7 @@ impl RoomRegistry {
         let events = [GameEvent::Undone {
             player_id: PlayerId::from(player_id),
         }];
-        broadcast_state_updates(entry, &events, now);
+        broadcast_state_updates(entry, &events, &self.clock);
         Ok(())
     }
 
@@ -1042,7 +1057,6 @@ impl RoomRegistry {
         game_id: &str,
         mutate: impl FnOnce(&mut GameState, &mut UndoStack),
     ) {
-        let now = self.clock.now();
         let key = normalize_game_id(game_id);
         let entry = self
             .rooms
@@ -1056,7 +1070,7 @@ impl RoomRegistry {
                 .expect("test room game must be started");
             mutate(&mut game.state, &mut game.undo_stack);
         }
-        broadcast_state_updates(entry, &[], now);
+        broadcast_state_updates(entry, &[], &self.clock);
     }
 
     #[cfg(test)]
@@ -1077,6 +1091,16 @@ impl RoomRegistry {
             .expect("test room game must be started");
         inspect(&game.state)
     }
+}
+
+fn validate_lifecycle_config(config: &RoomLifecycleConfig) {
+    assert!(
+        (MIN_CONNECTION_QUEUE_CAPACITY..=tokio::sync::Semaphore::MAX_PERMITS)
+            .contains(&config.connection_queue_capacity),
+        "connection_queue_capacity ({}) must be in {MIN_CONNECTION_QUEUE_CAPACITY}..={}",
+        config.connection_queue_capacity,
+        tokio::sync::Semaphore::MAX_PERMITS
+    );
 }
 
 fn verify_active_connection(
@@ -1103,7 +1127,7 @@ fn verify_active_connection(
     Err(LobbyError::SessionSuperseded)
 }
 
-fn broadcast_per_connection<F>(entry: &mut RoomEntry, now: Instant, mut make_msg: F)
+fn broadcast_per_connection<F>(entry: &mut RoomEntry, clock: &RoomClock, mut make_msg: F)
 where
     F: FnMut(&GameRoom, &str) -> Option<ServerMessage>,
 {
@@ -1129,15 +1153,17 @@ where
             Err(mpsc::error::TrySendError::Closed(_)) => false,
         }
     });
-    entry.mark_idle_if_empty(now);
+    if entry.connections.is_empty() && entry.idle_since.is_none() {
+        entry.idle_since = Some(clock.now());
+    }
 }
 
-fn broadcast_to_connections(entry: &mut RoomEntry, msg: &ServerMessage, now: Instant) {
-    broadcast_per_connection(entry, now, |_, _| Some(msg.clone()));
+fn broadcast_to_connections(entry: &mut RoomEntry, msg: &ServerMessage, clock: &RoomClock) {
+    broadcast_per_connection(entry, clock, |_, _| Some(msg.clone()));
 }
 
-fn broadcast_state_updates(entry: &mut RoomEntry, events: &[GameEvent], now: Instant) {
-    broadcast_per_connection(entry, now, |room, pid| {
+fn broadcast_state_updates(entry: &mut RoomEntry, events: &[GameEvent], clock: &RoomClock) {
+    broadcast_per_connection(entry, clock, |room, pid| {
         let player_idx = room.slot_index_for_player(pid)?;
         Some(room.make_player_state_update(player_idx, events.to_vec()))
     });
@@ -1753,13 +1779,12 @@ mod tests {
         drop(rx1);
 
         // Broadcast prunes dead p1 without failing p0
-        let now = reg.clock.now();
         let entry = reg.rooms.get_mut(&p0.game_id).unwrap();
         assert_eq!(entry.connections.len(), 2);
         let lobby_msg = ServerMessage::LobbyUpdate {
             lobby: entry.room.lobby_state(),
         };
-        broadcast_to_connections(entry, &lobby_msg, now);
+        broadcast_to_connections(entry, &lobby_msg, &RoomClock::System);
         assert_eq!(entry.connections.len(), 1);
         assert!(entry.connections.contains_key(&p0.player_id));
         assert!(!drain_messages(&mut rx0).is_empty());
@@ -2114,6 +2139,15 @@ mod tests {
             reg.get_lobby(&p0.game_id).unwrap_err(),
             LobbyError::GameNotFound(p0.game_id)
         );
+    }
+
+    #[test]
+    #[should_panic(expected = "connection_queue_capacity")]
+    fn room_lifecycle_config_rejects_queue_capacity_below_three() {
+        let _ = RoomRegistry::with_config(RoomLifecycleConfig {
+            connection_queue_capacity: 2,
+            ..RoomLifecycleConfig::default()
+        });
     }
 
     // Silence unused-import warning when TacticId is only used in match arms or future tests.

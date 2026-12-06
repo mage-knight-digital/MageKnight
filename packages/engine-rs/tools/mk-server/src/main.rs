@@ -543,11 +543,24 @@ struct WsFrameOutcome {
     close_after_error: Option<ConnectionCloseReason>,
 }
 
-fn lobby_close_reason(res: &Result<(), LobbyError>) -> Option<ConnectionCloseReason> {
+fn resolve_room_frame_result(
+    res: Result<(), LobbyError>,
+    room_close_rx: &mut Option<oneshot::Receiver<ConnectionCloseReason>>,
+) -> (Vec<ServerMessage>, Option<ConnectionCloseReason>) {
     match res {
-        Err(LobbyError::SessionSuperseded) => Some(ConnectionCloseReason::Superseded),
-        Err(LobbyError::SlowClient) => Some(ConnectionCloseReason::SlowClient),
-        _ => None,
+        Ok(()) => (Vec::new(), None),
+        Err(LobbyError::SessionSuperseded | LobbyError::SlowClient) => {
+            let reason = room_close_rx
+                .as_mut()
+                .and_then(|rx| rx.try_recv().ok())
+                .unwrap_or(match res {
+                    Err(LobbyError::SlowClient) => ConnectionCloseReason::SlowClient,
+                    _ => ConnectionCloseReason::Superseded,
+                });
+            let (_, _, msg) = room_close_spec(reason);
+            (vec![msg], Some(reason))
+        }
+        Err(err) => (vec![lobby_ws_error(err)], None),
     }
 }
 
@@ -757,8 +770,9 @@ async fn handle_ws_text_frame(
                         hero_id,
                     )
                 };
-                close_after_error = lobby_close_reason(&res);
-                res.err().map(lobby_ws_error).into_iter().collect()
+                let (msgs, close_reason) = resolve_room_frame_result(res, &mut slot.room_close_rx);
+                close_after_error = close_reason;
+                msgs
             }
         },
 
@@ -774,8 +788,9 @@ async fn handle_ws_text_frame(
                         epoch,
                     )
                 };
-                close_after_error = lobby_close_reason(&res);
-                res.err().map(lobby_ws_error).into_iter().collect()
+                let (msgs, close_reason) = resolve_room_frame_result(res, &mut slot.room_close_rx);
+                close_after_error = close_reason;
+                msgs
             } else {
                 let msg = match slot.local_binding.as_ref() {
                     None => ServerMessage::error("No active game. Send new_game first."),
@@ -809,8 +824,9 @@ async fn handle_ws_text_frame(
                     let mut reg = registry.lock().await;
                     reg.undo(&binding.game_id, &binding.player_id, binding.conn_id)
                 };
-                close_after_error = lobby_close_reason(&res);
-                res.err().map(lobby_ws_error).into_iter().collect()
+                let (msgs, close_reason) = resolve_room_frame_result(res, &mut slot.room_close_rx);
+                close_after_error = close_reason;
+                msgs
             } else {
                 let msg = match slot.local_binding.as_ref() {
                     None => ServerMessage::error("No active game. Send new_game first."),
@@ -4393,6 +4409,11 @@ mod tests {
             &mut slot1,
         )
         .await;
+
+        // Drain lobby attach/join frames before starting the game so start broadcasts fit cleanly.
+        while slot0.room_rx.as_mut().unwrap().try_recv().is_ok() {}
+        while slot1.room_rx.as_mut().unwrap().try_recv().is_ok() {}
+
         let _ = handle_ws_text_frame(
             r#"{"type":"select_hero","heroId":"tovak"}"#,
             &registry,
@@ -4401,11 +4422,17 @@ mod tests {
         )
         .await;
 
-        // Overflow slot0's outbound channel via broadcasts.
+        // Drain start frames and confirm slot0 is still open before the overflow loop runs.
+        while slot0.room_rx.as_mut().unwrap().try_recv().is_ok() {}
+        while slot1.room_rx.as_mut().unwrap().try_recv().is_ok() {}
+        assert!(slot0.room_close_rx.as_mut().unwrap().try_recv().is_err());
+
+        // Overflow slot0's outbound channel via broadcasts (while keeping slot1 drained).
         {
             let mut reg = registry.lock().await;
             for _ in 0..6 {
                 reg.mutate_room_game_and_broadcast(&game_id, |_, _| {});
+                while slot1.room_rx.as_mut().unwrap().try_recv().is_ok() {}
             }
         }
 
@@ -4422,6 +4449,106 @@ mod tests {
             Some(ConnectionCloseReason::SlowClient)
         );
         match &stale_action.direct_responses[0] {
+            ServerMessage::Error { error_code, .. } => {
+                assert_eq!(error_code.as_deref(), Some(ERR_SLOW_CLIENT));
+            }
+            other => panic!("expected slow_client error, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn issue_1251_inbound_frame_preserves_slow_client_after_replacement_reattach() {
+        let config = RoomLifecycleConfig {
+            connection_queue_capacity: 4,
+            ..RoomLifecycleConfig::default()
+        };
+        let registry = Arc::new(Mutex::new(RoomRegistry::with_config(config)));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+
+        let mut slot0 = SocketSessionSlot::new("caller_0".to_string());
+        let _ = handle_ws_text_frame(
+            r#"{"type":"create_room","playerCount":2,"seed":42,"heroId":"arythea"}"#,
+            &registry,
+            &local_sessions,
+            &mut slot0,
+        )
+        .await;
+        let game_id = slot0.room_binding.as_ref().unwrap().game_id.clone();
+
+        let (p0_token, p1_token) = {
+            let mut reg = registry.lock().await;
+            let p0_boot = reg.join_or_rejoin_room(&game_id, None).unwrap().0;
+            // Re-read p0's token from the room? Actually join_or_rejoin_room above joined p1; extract p0 via SessionJoined!
+            let p0_token = match slot0.room_rx.as_mut().unwrap().try_recv() {
+                Ok(ServerMessage::SessionJoined { session_token, .. }) => session_token,
+                other => panic!("expected SessionJoined on slot0, got {other:?}"),
+            };
+            (p0_token, p0_boot.session_token)
+        };
+
+        let mut slot1 = SocketSessionSlot::new("caller_1".to_string());
+        let _ = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "join_game",
+                "gameId": game_id,
+                "sessionToken": p1_token,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot1,
+        )
+        .await;
+        while slot0.room_rx.as_mut().unwrap().try_recv().is_ok() {}
+        while slot1.room_rx.as_mut().unwrap().try_recv().is_ok() {}
+
+        let _ = handle_ws_text_frame(
+            r#"{"type":"select_hero","heroId":"tovak"}"#,
+            &registry,
+            &local_sessions,
+            &mut slot1,
+        )
+        .await;
+        while slot0.room_rx.as_mut().unwrap().try_recv().is_ok() {}
+        while slot1.room_rx.as_mut().unwrap().try_recv().is_ok() {}
+
+        // Evict slot0 via SlowClient backpressure.
+        {
+            let mut reg = registry.lock().await;
+            for _ in 0..6 {
+                reg.mutate_room_game_and_broadcast(&game_id, |_, _| {});
+                while slot1.room_rx.as_mut().unwrap().try_recv().is_ok() {}
+            }
+        }
+
+        // Player 0 reconnects on slot0_re BEFORE slot0 processes its inbound Undo frame.
+        let mut slot0_re = SocketSessionSlot::new("caller_0".to_string());
+        let _ = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "join_game",
+                "gameId": game_id,
+                "sessionToken": p0_token,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot0_re,
+        )
+        .await;
+
+        // slot0's Undo frame still reports SlowClient (its recorded eviction reason), not SessionSuperseded.
+        let stale_undo = handle_ws_text_frame(
+            r#"{"type":"undo"}"#,
+            &registry,
+            &local_sessions,
+            &mut slot0,
+        )
+        .await;
+        assert_eq!(
+            stale_undo.close_after_error,
+            Some(ConnectionCloseReason::SlowClient)
+        );
+        match &stale_undo.direct_responses[0] {
             ServerMessage::Error { error_code, .. } => {
                 assert_eq!(error_code.as_deref(), Some(ERR_SLOW_CLIENT));
             }
