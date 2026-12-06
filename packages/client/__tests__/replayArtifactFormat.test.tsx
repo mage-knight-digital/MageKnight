@@ -435,5 +435,56 @@ describe("replay artifact boundary validation and format fixtures", () => {
       ],
     });
     expect(omittedEvents.ok).toBe(true);
+
+    const malformedPlayers = validateReplayArtifact({
+      run: { seed: 1, outcome: "ended", steps: 1 },
+      messageLog: [
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: { state: { players: [null] }, events: [] },
+        },
+      ],
+    });
+    expect(malformedPlayers.ok).toBe(false);
+    if (!malformedPlayers.ok) {
+      expect(malformedPlayers.code).toBe(REPLAY_ERROR_INVALID_STRUCTURE);
+    }
+
+    const numericCardId = validateReplayArtifact({
+      run: { seed: 1, outcome: "ended", steps: 1 },
+      messageLog: [
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: {
+            state: createReplayState(),
+            events: [{ type: "cardPlayed", player_id: "player_0", card_id: 123 }],
+          },
+        },
+      ],
+    });
+    expect(numericCardId.ok).toBe(false);
+    if (!numericCardId.ok) {
+      expect(numericCardId.code).toBe(REPLAY_ERROR_INVALID_STRUCTURE);
+    }
+
+    const stringCardIdAndUnknownTag = validateReplayArtifact({
+      run: { seed: 1, outcome: "ended", steps: 1 },
+      messageLog: [
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: {
+            state: createReplayState(),
+            events: [
+              { type: "cardPlayed", player_id: "player_0", card_id: "march", mode: "basic" },
+              { type: "futureRustEvent", count: 42 },
+            ],
+          },
+        },
+      ],
+    });
+    expect(stringCardIdAndUnknownTag.ok).toBe(true);
   });
 });

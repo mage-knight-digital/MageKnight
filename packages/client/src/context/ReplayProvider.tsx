@@ -78,7 +78,10 @@ function extractFrames(artifact: ArtifactData, playerId: string): ReplayFrame[] 
         : [];
       frames.push({
         state: entry.payload.state,
-        events: rawEvents.filter(isRustEvent),
+        events: rawEvents.filter(
+          (event): event is RustEvent =>
+            isRustEvent(event) && isValidReplayEventPayload(event)
+        ),
         legalActions: entry.payload.legal_actions ?? [],
         policyInfo: entry.policy_info,
       });
@@ -132,6 +135,143 @@ export type ReplayArtifactValidationResult =
       readonly message: string;
     };
 
+function isValidReplayPlayer(player: unknown): boolean {
+  if (typeof player !== "object" || player === null) {
+    return false;
+  }
+  const rec = player as { id?: unknown; hero?: unknown };
+  return typeof rec.id === "string" && typeof rec.hero === "string";
+}
+
+type FieldPair = readonly [snakeCase: string, camelCase?: string];
+
+const KNOWN_EVENT_STRING_FIELDS: Record<string, readonly FieldPair[]> = {
+  gameStarted: [["hero"]],
+  turnStarted: [["player_id", "playerId"], ["time_of_day", "timeOfDay"]],
+  turnEnded: [["player_id", "playerId"]],
+  gameEnded: [["reason"]],
+  tacticSelected: [["player_id", "playerId"], ["tactic_id", "tacticId"]],
+  cardPlayed: [
+    ["player_id", "playerId"],
+    ["card_id", "cardId"],
+    ["effect_description", "effectDescription"],
+    ["mana_color", "manaColor"],
+  ],
+  cardGained: [["player_id", "playerId"], ["card_id", "cardId"]],
+  playerMoved: [["player_id", "playerId"]],
+  tileExplored: [["player_id", "playerId"], ["direction"], ["tile_id", "tileId"]],
+  combatStarted: [["player_id", "playerId"]],
+  combatEnded: [["player_id", "playerId"]],
+  combatPhaseChanged: [["phase"], ["summary"]],
+  combatPhaseEnded: [["player_id", "playerId"], ["phase"], ["summary"]],
+  blockDeclared: [["player_id", "playerId"], ["enemy_id", "enemyId"]],
+  attackResolved: [["player_id", "playerId"], ["attack_type", "attackType"]],
+  damageAssigned: [
+    ["player_id", "playerId"],
+    ["enemy_id", "enemyId"],
+    ["target_unit_id", "targetUnitId"],
+  ],
+  enemyDefeated: [["player_id", "playerId"], ["enemy_id", "enemyId"]],
+  siteEntered: [["player_id", "playerId"], ["site_type", "siteType"]],
+  siteInteractionStarted: [["player_id", "playerId"], ["site_type", "siteType"]],
+  siteInteractionCompleted: [
+    ["player_id", "playerId"],
+    ["site_type", "siteType"],
+    ["interaction"],
+    ["card_id", "cardId"],
+  ],
+  siteConquered: [["player_id", "playerId"], ["site_type", "siteType"]],
+  rewardSelected: [["player_id", "playerId"], ["card_id", "cardId"]],
+  choiceResolved: [
+    ["player_id", "playerId"],
+    ["card_id", "cardId"],
+    ["skill_id", "skillId"],
+    ["chosen_description", "chosenDescription"],
+  ],
+  fameGained: [["player_id", "playerId"]],
+  levelUp: [["player_id", "playerId"]],
+  skillGained: [["player_id", "playerId"], ["skill_id", "skillId"]],
+  reputationChanged: [["player_id", "playerId"]],
+  woundTaken: [["player_id", "playerId"]],
+  unitRecruited: [["player_id", "playerId"], ["unit_id", "unitId"]],
+  unitActivated: [
+    ["player_id", "playerId"],
+    ["unit_id", "unitId"],
+    ["effect_description", "effectDescription"],
+  ],
+  unitWounded: [["player_id", "playerId"], ["unit_id", "unitId"]],
+  unitDestroyed: [["player_id", "playerId"], ["unit_id", "unitId"]],
+  crystalGained: [["player_id", "playerId"], ["color"]],
+  rested: [["player_id", "playerId"]],
+  restCompleted: [["player_id", "playerId"]],
+  skillUsed: [
+    ["player_id", "playerId"],
+    ["skill_id", "skillId"],
+    ["effect_description", "effectDescription"],
+  ],
+  interactiveSkillReturned: [["player_id", "playerId"], ["skill_id", "skillId"]],
+  subsetSelectionStarted: [["player_id", "playerId"], ["kind"]],
+  subsetSelectionConfirmed: [["player_id", "playerId"], ["kind"]],
+  actionTaken: [["player_id", "playerId"], ["action_type", "actionType"], ["detail"]],
+  undone: [["player_id", "playerId"]],
+};
+
+function isOptionalString(value: unknown): boolean {
+  return value === undefined || typeof value === "string";
+}
+
+function isValidStringArrayOrUndefined(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (Array.isArray(value) && value.every((item) => typeof item === "string"))
+  );
+}
+
+function isValidReplayEventPayload(event: RustEvent): boolean {
+  if (!isOptionalString(event["player_id"]) || !isOptionalString(event["playerId"])) {
+    return false;
+  }
+
+  const stringFields = KNOWN_EVENT_STRING_FIELDS[event.type];
+  if (!stringFields) {
+    return true;
+  }
+
+  for (const [snake, camel] of stringFields) {
+    if (!isOptionalString(event[snake])) {
+      return false;
+    }
+    if (camel && !isOptionalString(event[camel])) {
+      return false;
+    }
+  }
+
+  if (event.type === "cardPlayed") {
+    const mode = event["mode"];
+    if (mode !== undefined) {
+      const validModeString = typeof mode === "string";
+      const validSidewaysObject =
+        typeof mode === "object" &&
+        mode !== null &&
+        typeof (mode as { sideways?: unknown }).sideways === "string";
+      if (!validModeString && !validSidewaysObject) {
+        return false;
+      }
+    }
+  }
+
+  if (event.type === "combatStarted" || event.type === "attackResolved") {
+    if (
+      !isValidStringArrayOrUndefined(event["enemy_ids"]) ||
+      !isValidStringArrayOrUndefined(event["enemyIds"])
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 /**
  * Validate a parsed replay JSON artifact at the load boundary.
  * Accepts only Rust-engine replay artifacts (with `run`, `messageLog`, and Rust events)
@@ -172,29 +312,47 @@ export function validateReplayArtifact(data: unknown): ReplayArtifactValidationR
       continue;
     }
     const state = entry.payload.state as unknown;
-    if (
-      typeof state !== "object" ||
-      state === null ||
-      !Array.isArray((state as { players?: unknown }).players)
-    ) {
+    const players =
+      typeof state === "object" && state !== null
+        ? (state as { players?: unknown }).players
+        : undefined;
+    if (!Array.isArray(players) || !players.every(isValidReplayPlayer)) {
       return {
         ok: false,
         code: REPLAY_ERROR_INVALID_STRUCTURE,
         message:
-          "Invalid artifact format: state_update entry is missing a 'players' array.",
+          "Invalid artifact format: state_update entry must include a valid 'players' array.",
       };
     }
     const events = entry.payload.events;
     if (events === undefined) {
       continue;
     }
-    if (!Array.isArray(events) || events.some((event) => !isRustEvent(event))) {
+    if (!Array.isArray(events)) {
       return {
         ok: false,
         code: REPLAY_ERROR_LEGACY_EVENTS,
         message:
           "Unsupported legacy TypeScript-engine replay format. Only Rust-engine replay artifacts are supported.",
       };
+    }
+    for (const event of events) {
+      if (!isRustEvent(event)) {
+        return {
+          ok: false,
+          code: REPLAY_ERROR_LEGACY_EVENTS,
+          message:
+            "Unsupported legacy TypeScript-engine replay format. Only Rust-engine replay artifacts are supported.",
+        };
+      }
+      if (!isValidReplayEventPayload(event)) {
+        return {
+          ok: false,
+          code: REPLAY_ERROR_INVALID_STRUCTURE,
+          message:
+            "Invalid artifact format: state_update event contains malformed payload fields.",
+        };
+      }
     }
   }
 
