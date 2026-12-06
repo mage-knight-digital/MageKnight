@@ -15,6 +15,7 @@ import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { CardSelectionOverlay } from "./CardSelectionOverlay";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
+import { findAction } from "../../rust/legalActionUtils";
 import { actionData, type LegalAction } from "../../rust/types";
 
 function formatCardName(cardId: string): string {
@@ -49,12 +50,13 @@ export function MeditationDecision() {
   useRegisterOverlay(isActive);
 
   // Separate legal actions by phase
-  const { selectActions, placeTopActions, placeBottomActions } = useMemo(() => {
+  const { selectActions, doneSelectingAction, placeTopActions, placeBottomActions } = useMemo(() => {
     const selectActions = legalActions.filter((a) => {
       if (typeof a === "string") return false;
       const d = actionData(a);
       return "ResolveMeditation" in a && d?.["place_on_top"] === null;
     });
+    const doneSelectingAction = findAction(legalActions, "MeditationDoneSelecting");
     const placeTopActions = legalActions.filter((a) => {
       if (typeof a === "string") return false;
       const d = actionData(a);
@@ -65,12 +67,12 @@ export function MeditationDecision() {
       const d = actionData(a);
       return "ResolveMeditation" in a && d?.["place_on_top"] === false;
     });
-    return { selectActions, placeTopActions, placeBottomActions };
+    return { selectActions, doneSelectingAction, placeTopActions, placeBottomActions };
   }, [legalActions]);
 
   // Phase detection: if we have place actions, we're in phase 2
   const isPlacePhase = placeTopActions.length > 0 || placeBottomActions.length > 0;
-  const isSelectPhase = selectActions.length > 0;
+  const isSelectPhase = selectActions.length > 0 || !!doneSelectingAction;
 
   // Card IDs from pending info (discard pile in select phase, selected cards in place phase)
   const pendingCardIds = player?.pending?.cardIds;
@@ -112,6 +114,24 @@ export function MeditationDecision() {
           maxSelect={1}
           onSelect={handleSelectCard}
         />
+      );
+    }
+
+    if (doneSelectingAction) {
+      return (
+        <div className="overlay overlay--meditation-placement">
+          <div className="overlay__content">
+            <h3>Meditation selection complete</h3>
+            <div className="overlay__buttons">
+              <button
+                className="btn btn--primary"
+                onClick={() => sendAction(doneSelectingAction)}
+              >
+                Continue to Placement
+              </button>
+            </div>
+          </div>
+        </div>
       );
     }
   }

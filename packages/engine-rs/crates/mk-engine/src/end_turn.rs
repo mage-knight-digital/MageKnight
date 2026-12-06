@@ -162,7 +162,6 @@ pub(crate) fn finish_end_turn_after_level_ups(
     // A legacy level-up snapshot has stage Start because the old flow already reset the turn.
     let needs_turn_reset = state.players[player_idx].end_turn_step == EndTurnStage::LevelUpRewards;
     let is_time_bending = if needs_turn_reset {
-        apply_mountain_lore_bonus(state, player_idx);
         is_rule_active(state, player_idx, RuleOverride::TimeBendingActive)
     } else {
         false
@@ -375,18 +374,16 @@ fn apply_ring_fame_bonus(state: &mut GameState, player_idx: usize) {
 }
 
 /// Mountain Lore hand limit bonus: +1 on hills, +2 on mountains.
-fn apply_mountain_lore_bonus(state: &mut GameState, player_idx: usize) {
-    let terrain = player_hex(state, player_idx).map(|h| h.terrain);
-    let terrain = match terrain {
-        Some(t) => t,
-        None => return,
+fn compute_mountain_lore_bonus(state: &GameState, player_idx: usize) -> usize {
+    let Some(terrain) = player_hex(state, player_idx).map(|h| h.terrain) else {
+        return 0;
     };
 
-    let player_id = state.players[player_idx].id.clone();
+    let player_id = &state.players[player_idx].id;
     let mut bonus: u32 = 0;
 
     for m in &state.active_modifiers {
-        if m.created_by_player_id != player_id {
+        if m.created_by_player_id != *player_id {
             continue;
         }
         if let ModifierEffect::MountainLoreHandLimit {
@@ -402,9 +399,7 @@ fn apply_mountain_lore_bonus(state: &mut GameState, player_idx: usize) {
         }
     }
 
-    if bonus > 0 {
-        state.players[player_idx].meditation_hand_limit_bonus += bonus;
-    }
+    bonus as usize
 }
 
 // =============================================================================
@@ -661,8 +656,9 @@ struct CardFlowOutcome {
 /// creates `PendingTacticDecision::LongNight` and sets `awaiting_long_night = true`
 /// so the player can activate Long Night mid-draw and continue drawing.
 fn process_card_flow(state: &mut GameState, player_idx: usize) -> CardFlowOutcome {
-    // Compute site bonus before mutable borrow (needs shared access to map)
+    // Compute bonuses before mutable borrow (needs shared access to map and modifiers)
     let site_bonus = count_adjacent_site_hand_bonus(state, player_idx);
+    let mountain_lore_bonus = compute_mountain_lore_bonus(state, player_idx);
 
     let player = &mut state.players[player_idx];
 
@@ -678,8 +674,11 @@ fn process_card_flow(state: &mut GameState, player_idx: usize) -> CardFlowOutcom
     } else {
         0
     };
-    let draw_limit =
-        (player.hand_limit as usize) + planning_bonus + (player.meditation_hand_limit_bonus as usize) + site_bonus;
+    let draw_limit = (player.hand_limit as usize)
+        + planning_bonus
+        + (player.meditation_hand_limit_bonus as usize)
+        + site_bonus
+        + mountain_lore_bonus;
 
     let cards_drawn = draw_up_to_limit(player, draw_limit);
 

@@ -1508,3 +1508,41 @@ fn legacy_select_cards_with_two_selected_completes_cleanly() {
     );
     assert_eq!(state.players[0].meditation_hand_limit_bonus, 2);
 }
+
+#[test]
+fn mountain_lore_bonus_does_not_persist_across_time_bending_or_zero_draw_turns() {
+    const MOUNTAIN_LORE: &str = "mountain_lore";
+    const SPACE_BENDING: &str = "space_bending";
+    const MARCH: &str = "march";
+
+    let mut state = setup_playing_game(vec![MOUNTAIN_LORE, SPACE_BENDING, MARCH]);
+    state.time_of_day = TimeOfDay::Night;
+    state.source.dice.clear();
+    let coord = state.players[0].position.unwrap();
+    state.map.hexes.get_mut(&coord.key()).unwrap().terrain = Terrain::Hills;
+    state.players[0].crystals.blue = 1;
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Black,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MOUNTAIN_LORE)
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == SPACE_BENDING)
+    });
+    // End turn on Time Bending: no draw occurs, and Mountain Lore's turn modifier expires cleanly.
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndTurn));
+    assert_eq!(state.players[0].meditation_hand_limit_bonus, 0);
+
+    // Move off Hills or stay on Hills on the extra turn without re-playing Mountain Lore:
+    // hand_limit draw stays at base 5 (no leaked +1 from Turn 1's Mountain Lore).
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MARCH)
+    });
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndTurn));
+    assert_eq!(state.players[0].hand.len(), state.players[0].hand_limit as usize);
+}
