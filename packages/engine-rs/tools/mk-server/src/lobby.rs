@@ -634,13 +634,15 @@ impl RoomRegistry {
         }
 
         let now = self.clock.now();
-        self.prune_expired_at(now);
 
         if self.rooms.len() >= self.config.max_rooms {
-            self.rooms
-                .retain(|_, entry| !(entry.is_ended() && entry.connections.is_empty()));
+            self.prune_expired_at(now);
             if self.rooms.len() >= self.config.max_rooms {
-                return Err(LobbyError::ServerAtCapacity);
+                self.rooms
+                    .retain(|_, entry| !(entry.is_ended() && entry.connections.is_empty()));
+                if self.rooms.len() >= self.config.max_rooms {
+                    return Err(LobbyError::ServerAtCapacity);
+                }
             }
         }
 
@@ -2000,16 +2002,23 @@ mod tests {
             LobbyError::ServerAtCapacity
         );
 
-        // Crossing the 60s mark reclaims the abandoned lobby (even though get_lobby polled at 59s).
+        // Crossing the 60s mark lets create_room reclaim r1 while r1 still occupies the only slot.
         clock.advance(Duration::from_secs(1));
-        let err = reg.get_lobby(&r1.game_id).unwrap_err();
-        assert_eq!(err, LobbyError::GameNotFound(r1.game_id.clone()));
-        assert!(err.message().contains("expired"));
-
+        assert_eq!(reg.rooms.len(), 1);
         let r2 = reg
             .create_room(2, None, Some(44), Some(Hero::Goldyx))
             .unwrap();
+        assert_eq!(
+            reg.get_lobby(&r1.game_id).unwrap_err(),
+            LobbyError::GameNotFound(r1.game_id.clone())
+        );
+
+        // A separate expired room is also reclaimed and reported expired on direct get_lobby lookup.
         assert!(reg.get_lobby(&r2.game_id).is_ok());
+        clock.advance(Duration::from_secs(60));
+        let err = reg.get_lobby(&r2.game_id).unwrap_err();
+        assert_eq!(err, LobbyError::GameNotFound(r2.game_id.clone()));
+        assert!(err.message().contains("expired"));
     }
 
     #[test]
