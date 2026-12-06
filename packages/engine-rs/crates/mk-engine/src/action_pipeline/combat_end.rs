@@ -90,6 +90,15 @@ struct CombatEndOutcomes {
     withdraw_to: Option<HexCoord>,
 }
 
+/// Outcome reported by `CombatEnded`, taken from the combat as it finishes.
+fn completed_combat(combat: &CombatState) -> CompletedCombat {
+    CompletedCombat {
+        victory: combat.enemies.iter().all(|e| e.is_defeated),
+        enemies_defeated: combat.enemies.iter().filter(|e| e.is_defeated).count() as u32,
+        fame_gained: combat.fame_gained,
+    }
+}
+
 fn summarize_combat_end(combat: &CombatState) -> CombatEndSummary {
     let has_any_required = combat.enemies.iter().any(|e| e.is_required_for_conquest);
     let all_required_defeated = combat
@@ -430,6 +439,7 @@ fn resolve_site_conquest(
 
 /// End combat: remove defeated enemies from map hex, discard tokens, clean up state.
 pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
+    state.completed_combat = state.combat.as_deref().map(completed_combat);
     let summary = state.combat.as_deref().map(summarize_combat_end);
 
     let (outcomes, participant_player_ids) = if let Some(ref summary) = summary {

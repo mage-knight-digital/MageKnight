@@ -459,6 +459,8 @@ pub fn create_solo_game_with_scenario(
         turn_number: 0,
 
         event_buffer: Vec::new(),
+
+        completed_combat: None,
     }
 }
 
@@ -627,6 +629,8 @@ pub fn create_multiplayer_game(
         turn_number: 0,
 
         event_buffer: Vec::new(),
+
+        completed_combat: None,
     }
 }
 

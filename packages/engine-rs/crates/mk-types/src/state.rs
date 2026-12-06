@@ -1050,6 +1050,22 @@ pub struct GameState {
     /// Drained by the action pipeline after each action. Not persisted or serialized.
     #[serde(skip)]
     pub event_buffer: Vec<crate::events::GameEvent>,
+
+    /// Transient outcome recorded when combat ends, consumed by the action pipeline
+    /// to synthesize `CombatEnded`. Not persisted or serialized.
+    #[serde(skip)]
+    pub completed_combat: Option<CompletedCombat>,
+}
+
+/// Outcome of a combat as it actually finished (recorded at combat end).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompletedCombat {
+    /// Every enemy in the combat was defeated.
+    pub victory: bool,
+    /// Number of defeated enemies remaining in combat at its end.
+    pub enemies_defeated: u32,
+    /// Fame accumulated by the combat's attacks before end-of-combat adjustments.
+    pub fame_gained: u32,
 }
 
 #[cfg(test)]

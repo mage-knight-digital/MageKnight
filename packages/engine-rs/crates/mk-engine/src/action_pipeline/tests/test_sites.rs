@@ -10,7 +10,7 @@ use mk_types::ids::{CombatInstanceId, EnemyId, UnitId};
 use mk_types::state::CombatEnemy;
 
 /// Helper: place player on a hex with a specific site.
-fn place_player_on_site(state: &mut GameState, site_type: SiteType) -> HexCoord {
+pub(super) fn place_player_on_site(state: &mut GameState, site_type: SiteType) -> HexCoord {
     let coord = HexCoord { q: 99, r: 99 };
     let hex = HexState {
         coord,

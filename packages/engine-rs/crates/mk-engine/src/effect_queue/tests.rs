@@ -75,6 +75,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             dummy_player: None,
             turn_number: 0,
             event_buffer: Vec::new(),
+            completed_combat: None,
         }
     }
 

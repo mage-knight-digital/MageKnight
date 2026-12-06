@@ -1749,6 +1749,7 @@ fn build_combat_transposition_key(
         action_epoch: _,
         next_instance_counter: _,
         event_buffer: _,
+        completed_combat: _,
         // Combat-relevant state.
         turn_number,
         time_of_day,
