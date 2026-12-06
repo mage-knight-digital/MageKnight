@@ -1000,49 +1000,9 @@ pub(super) fn apply_resolve_select_enemy(
         let enemy_id = &eligible_enemy_ids[choice_index];
         apply_select_enemy_effects(state, player_idx, &unit_instance_id, enemy_id, &template)?;
 
-        // Replay any continuation effects from the effect queue
-        if !continuation.is_empty() {
-            use crate::effect_queue::{EffectQueue, QueuedEffect, DrainResult};
-            use mk_types::pending::{ContinuationEntry, PendingChoice};
-
-            let mut queue = EffectQueue::new();
-            queue.push_continuation(
-                continuation
-                    .into_iter()
-                    .map(|c| QueuedEffect {
-                        effect: c.effect,
-                        source_card_id: c.source_card_id,
-                    })
-                    .collect(),
-            );
-
-            match queue.drain_with_undo(state, player_idx, Some(undo_stack)) {
-                DrainResult::Complete => {}
-                DrainResult::NeedsChoice {
-                    options,
-                    continuation: cont,
-                    resolution,
-                } => {
-                    state.players[player_idx].pending.active =
-                        Some(ActivePending::Choice(PendingChoice {
-                            card_id: None,
-                            skill_id: None,
-                            unit_instance_id: None,
-                            options,
-                            continuation: cont
-                                .into_iter()
-                                .map(|q| ContinuationEntry {
-                                    effect: q.effect,
-                                    source_card_id: q.source_card_id,
-                                })
-                                .collect(),
-                            movement_bonus_applied: false,
-                            resolution,
-                        }));
-                }
-                DrainResult::PendingSet => {}
-            }
-        }
+        crate::effect_queue::continuation::run_continuation(
+            state, player_idx, continuation, None, Some(undo_stack),
+        );
 
         Ok(ApplyResult {
             needs_reenumeration: true,

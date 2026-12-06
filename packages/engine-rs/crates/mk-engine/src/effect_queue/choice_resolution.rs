@@ -471,7 +471,10 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 let die_id = die_ids[choice_index].clone();
                 let color = die_colors[choice_index];
                 // Set up step 2: burst vs sustained
-                setup_mana_claim_mode_choice(state, player_idx, die_id, color, *with_curse);
+                setup_mana_claim_mode_choice(
+                    state, player_idx, die_id, color, *with_curse,
+                    source_card_id, choice.continuation,
+                );
                 // Early return — we set up a new pending directly
                 return Ok(());
             }
@@ -488,7 +491,9 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
                 return Err(ResolveChoiceError::InternalError("Mana Claim die is no longer available".into()));
             }
-            // Early return — fully handled
+            super::continuation::run_continuation(
+                state, player_idx, choice.continuation, None, undo,
+            );
             return Ok(());
         }
         ChoiceResolution::ManaSourceSelect { payments, effect, basic } => {
@@ -840,7 +845,9 @@ pub fn resolve_discard_for_bonus(
     choice_index: usize,
     discard_count: usize,
 ) -> Result<(), ResolveChoiceError> {
-    resolve_discard_for_bonus_with_undo(state, player_idx, choice_index, discard_count, None)
+    resolve_discard_for_bonus_with_undo(state, player_idx, choice_index, discard_count, None)?;
+    super::continuation::resume_custom_pending(state, player_idx, None);
+    Ok(())
 }
 
 pub(crate) fn resolve_discard_for_bonus_with_undo(
@@ -904,7 +911,9 @@ pub fn resolve_decompose(
     player_idx: usize,
     hand_index: usize,
 ) -> Result<(), ResolveChoiceError> {
-    resolve_decompose_with_undo(state, player_idx, hand_index, None)
+    resolve_decompose_with_undo(state, player_idx, hand_index, None)?;
+    super::continuation::resume_custom_pending(state, player_idx, None);
+    Ok(())
 }
 
 pub(crate) fn resolve_decompose_with_undo(

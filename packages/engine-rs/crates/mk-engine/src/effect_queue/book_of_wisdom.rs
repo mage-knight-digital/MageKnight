@@ -16,6 +16,7 @@ pub(super) fn apply_book_of_wisdom(
     state: &mut GameState,
     player_idx: usize,
     mode: EffectMode,
+    source_card_id: Option<&CardId>,
 ) -> ResolveResult {
     use mk_types::pending::{BookOfWisdomPhase, PendingBookOfWisdom};
 
@@ -31,10 +32,9 @@ pub(super) fn apply_book_of_wisdom(
     }
 
     // Set pending for card selection
-    let source_card = state.players[player_idx]
-        .play_area
-        .last()
+    let source_card = source_card_id
         .cloned()
+        .or_else(|| state.players[player_idx].play_area.last().cloned())
         .unwrap_or_else(|| CardId::from(BOOK_OF_WISDOM_CARD_ID));
     state.players[player_idx].pending.active =
         Some(ActivePending::BookOfWisdom(PendingBookOfWisdom {

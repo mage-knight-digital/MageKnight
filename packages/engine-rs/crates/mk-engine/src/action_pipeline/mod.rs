@@ -979,6 +979,25 @@ pub fn apply_legal_action(
         }
     };
 
+    // Custom pending actions may have several phases or install another pending
+    // while resolving an inner effect. Preserve the outer sequence behind any
+    // inner sequence and resume only when the current pending is finished.
+    if matches!(action,
+        LegalAction::ResolveDiscardForBonus { .. }
+        | LegalAction::ResolveDecompose { .. }
+        | LegalAction::ResolveTraining { .. }
+        | LegalAction::ResolveBookOfWisdom { .. }
+        | LegalAction::ResolveTomeOfAllSpells { .. }
+        | LegalAction::ResolveCircletOfProficiency { .. }
+        | LegalAction::ResolveMaximalEffect { .. }
+        | LegalAction::ResolveMeditation { .. }
+        | LegalAction::MeditationDoneSelecting
+        | LegalAction::ResolveHexCostReduction { .. }
+        | LegalAction::ResolveTerrainCostReduction { .. }
+    ) {
+        crate::effect_queue::continuation::resume_custom_pending(state, player_idx, Some(undo_stack));
+    }
+
     if let Some(combat) = &mut state.combat {
         combat_actions::prune_defeated_attack_targets(combat);
     }

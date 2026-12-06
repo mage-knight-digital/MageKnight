@@ -347,6 +347,126 @@ fn training_resolvable() {
 // =========================================================================
 
 #[test]
+fn maximal_basic_stout_resolve_resolves_all_three_copies() {
+    const MAXIMAL_EFFECT: &str = "maximal_effect";
+    const STOUT_RESOLVE: &str = "stout_resolve";
+    let mut state = setup_playing_game(vec![MAXIMAL_EFFECT, STOUT_RESOLVE]);
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action,
+        LegalAction::PlayCardBasic { hand_index: 0, card_id } if card_id.as_str() == MAXIMAL_EFFECT));
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action,
+        LegalAction::ResolveMaximalEffect { hand_index: 0 }));
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action,
+        LegalAction::ResolveDiscardForBonus { choice_index: 0, discard_count: 0 }));
+    assert_eq!(state.players[0].move_points, 2);
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::Undo));
+    assert_eq!(state.players[0].move_points, 0);
+    for _ in 0..3 {
+        apply_enumerated(&mut state, &mut undo, |action| matches!(action,
+            LegalAction::ResolveDiscardForBonus { choice_index: 0, discard_count: 0 }));
+    }
+    assert_eq!(state.players[0].move_points, 6);
+}
+
+#[test]
+fn maximal_basic_decompose_resolves_each_copy() {
+    const MAXIMAL: &str = "maximal_effect";
+    const DECOMPOSE: &str = "decompose";
+    const MARCH: &str = "march";
+    const RAGE: &str = "rage";
+    const SWIFTNESS: &str = "swiftness";
+    let mut state = setup_playing_game(vec![MAXIMAL, DECOMPOSE, MARCH, RAGE, SWIFTNESS]);
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action,
+        LegalAction::PlayCardBasic { hand_index: 0, card_id } if card_id.as_str() == MAXIMAL));
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action,
+        LegalAction::ResolveMaximalEffect { hand_index: 0 }));
+    for _ in 0..3 {
+        apply_enumerated(&mut state, &mut undo, |action| matches!(action,
+            LegalAction::ResolveDecompose { hand_index: 0 }));
+    }
+    for id in [MARCH, RAGE, SWIFTNESS] {
+        assert!(state.players[0].removed_cards.iter().any(|card| card.as_str() == id));
+    }
+    assert!(state.players[0].hand.is_empty());
+    assert!(state.players[0].pending.active.is_none());
+}
+
+#[test]
+fn maximal_basic_training_refreshes_offer_between_copies() {
+    const MAXIMAL: &str = "maximal_effect";
+    const TRAINING: &str = "training";
+    const MARCH: &str = "march";
+    const TRANQUILITY: &str = "tranquility";
+    const CONCENTRATION: &str = "concentration";
+    const REFRESHING_WALK: &str = "refreshing_walk";
+    const PATH_FINDING: &str = "path_finding";
+    const IN_NEED: &str = "in_need";
+    // All three sacrificed actions are green.
+    let mut state = setup_playing_game(vec![MAXIMAL, TRAINING, MARCH, TRANQUILITY, CONCENTRATION]);
+    state.offers.advanced_actions = vec![CardId::from(REFRESHING_WALK)];
+    state.decks.advanced_action_deck = vec![CardId::from(PATH_FINDING), CardId::from(IN_NEED)];
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action,
+        LegalAction::PlayCardBasic { hand_index: 0, card_id } if card_id.as_str() == MAXIMAL));
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action,
+        LegalAction::ResolveMaximalEffect { hand_index: 0 }));
+    for _ in 0..3 {
+        apply_enumerated(&mut state, &mut undo, |action| matches!(action,
+            LegalAction::ResolveTraining { selection_index: 0 }));
+    }
+    for id in [REFRESHING_WALK, PATH_FINDING, IN_NEED] {
+        assert!(state.players[0].discard.iter().any(|card| card.as_str() == id));
+    }
+    assert!(state.players[0].pending.active.is_none());
+}
+
+#[test]
+fn maximal_basic_druidic_paths_resolves_all_three_hex_choices() {
+    const MAXIMAL: &str = "maximal_effect";
+    const DRUIDIC_PATHS: &str = "braevalar_druidic_paths";
+    let mut state = setup_playing_game(vec![MAXIMAL, DRUIDIC_PATHS]);
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action,
+        LegalAction::PlayCardBasic { hand_index: 0, card_id } if card_id.as_str() == MAXIMAL));
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action,
+        LegalAction::ResolveMaximalEffect { hand_index: 0 }));
+    for expected_move in [2, 4, 6] {
+        assert_eq!(state.players[0].move_points, expected_move);
+        apply_enumerated(&mut state, &mut undo, |action| matches!(action,
+            LegalAction::ResolveHexCostReduction { .. }));
+    }
+    assert!(state.players[0].pending.active.is_none());
+}
+
+#[test]
+fn maximal_powered_stout_resolve_allows_independent_choices() {
+    const MAXIMAL: &str = "maximal_effect";
+    const STOUT: &str = "stout_resolve";
+    const WOUND: &str = "wound";
+    let mut state = setup_playing_game(vec![MAXIMAL, STOUT, WOUND]);
+    state.source.dice.clear();
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Red,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action,
+        LegalAction::PlayCardPowered { hand_index: 0, card_id, mana_color: Some(BasicManaColor::Red) }
+            if card_id.as_str() == MAXIMAL));
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action,
+        LegalAction::ResolveMaximalEffect { hand_index: 0 }));
+    for discard_count in [0, 1] {
+        apply_enumerated(&mut state, &mut undo, |action| matches!(action,
+            LegalAction::ResolveDiscardForBonus { choice_index: 0, discard_count: count } if *count == discard_count));
+    }
+    assert_eq!(state.players[0].move_points, 8);
+    assert!(state.players[0].discard.iter().any(|card| card.as_str() == WOUND));
+    assert!(state.players[0].pending.active.is_none());
+}
+
+#[test]
 fn maximal_basic_creates_pending_multiplier_3() {
     let mut state = setup_playing_game(vec!["maximal_effect", "march"]);
     state.offers.advanced_actions = vec![];

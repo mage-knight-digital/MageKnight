@@ -21,6 +21,7 @@ pub(super) fn apply_discard_for_bonus(
     bonus_per_card: u32,
     max_discards: u32,
     discard_filter: DiscardForBonusFilter,
+    source_card_id: Option<&CardId>,
 ) -> ResolveResult {
     use mk_types::pending::PendingDiscardForBonus;
 
@@ -35,11 +36,10 @@ pub(super) fn apply_discard_for_bonus(
         return ResolveResult::Skipped;
     }
 
-    // Get the source card from the play area (most recently played)
-    let source_card_id = state.players[player_idx]
-        .play_area
-        .last()
+    // Prefer the queued source; older callers may only have a card in play.
+    let source_card_id = source_card_id
         .cloned()
+        .or_else(|| state.players[player_idx].play_area.last().cloned())
         .unwrap_or_else(|| CardId::from("unknown"));
 
     // Set ActivePending::DiscardForBonus directly
@@ -66,6 +66,7 @@ pub(super) fn apply_decompose(
     state: &mut GameState,
     player_idx: usize,
     mode: EffectMode,
+    source_card_id: Option<&CardId>,
 ) -> ResolveResult {
     let player = &state.players[player_idx];
 
@@ -76,11 +77,10 @@ pub(super) fn apply_decompose(
         return ResolveResult::Skipped;
     }
 
-    // Get the source card from the play area
-    let source_card_id = state.players[player_idx]
-        .play_area
-        .last()
+    // Prefer the queued source; older callers may only have a card in play.
+    let source_card_id = source_card_id
         .cloned()
+        .or_else(|| state.players[player_idx].play_area.last().cloned())
         .unwrap_or_else(|| CardId::from("unknown"));
 
     // Set ActivePending::Decompose
@@ -100,6 +100,7 @@ pub(super) fn apply_maximal_effect(
     state: &mut GameState,
     player_idx: usize,
     mode: EffectMode,
+    source_card_id: Option<&CardId>,
 ) -> ResolveResult {
     let player = &state.players[player_idx];
 
@@ -109,10 +110,9 @@ pub(super) fn apply_maximal_effect(
         return ResolveResult::Skipped;
     }
 
-    let source_card_id = state.players[player_idx]
-        .play_area
-        .last()
+    let source_card_id = source_card_id
         .cloned()
+        .or_else(|| state.players[player_idx].play_area.last().cloned())
         .unwrap_or_else(|| CardId::from("maximal_effect"));
 
     let multiplier = match mode {

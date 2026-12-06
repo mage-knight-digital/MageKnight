@@ -12,6 +12,10 @@
 //! - **Choice effects** pause the queue and return the options to the caller.
 //!   The remaining queue entries become the "continuation" stored alongside
 //!   the pending choice in player state.
+//! - A combat enemy selection owns its continuation. Other custom pendings
+//!   retain their remaining queue in `PendingQueue::continuation` until their
+//!   final resolution; a custom-installed Choice owns it like any other choice.
+//!   No effect implicitly terminates the remaining queue.
 //!
 //! ## Flow
 //!
@@ -160,12 +164,14 @@ enum ResolveResult {
 #[derive(Debug, Default)]
 pub struct EffectQueue {
     queue: VecDeque<QueuedEffect>,
+    paused_source: Option<CardId>,
 }
 
 impl EffectQueue {
     pub fn new() -> Self {
         Self {
             queue: VecDeque::new(),
+            paused_source: None,
         }
     }
 
@@ -212,6 +218,7 @@ impl EffectQueue {
         undo: Option<&mut UndoStack>,
     ) -> DrainResult {
         let mut undo_holder = undo;
+        self.paused_source = None;
         while let Some(queued) = self.queue.pop_front() {
             let source = queued.source_card_id.clone();
             match resolve::resolve_one(
@@ -247,6 +254,7 @@ impl EffectQueue {
                 }
                 ResolveResult::NeedsChoice(options) => {
                     // Remaining queue entries become the continuation.
+                    self.paused_source = source;
                     let continuation: Vec<QueuedEffect> = self.queue.drain(..).collect();
                     return DrainResult::NeedsChoice {
                         options,
@@ -255,6 +263,7 @@ impl EffectQueue {
                     };
                 }
                 ResolveResult::NeedsChoiceWith(options, resolution) => {
+                    self.paused_source = source;
                     let continuation: Vec<QueuedEffect> = self.queue.drain(..).collect();
                     return DrainResult::NeedsChoice {
                         options,
@@ -263,9 +272,16 @@ impl EffectQueue {
                     };
                 }
                 ResolveResult::PendingSet => {
-                    // Custom pending was set directly. Discard remaining queue.
-                    // (DiscardForBonus is always the entire card effect.)
-                    self.queue.clear();
+                    let mut continuation: Vec<ContinuationEntry> = self.queue.drain(..)
+                        .map(|q| ContinuationEntry { effect: q.effect, source_card_id: q.source_card_id })
+                        .collect();
+                    let pending = &mut state.players[player_idx].pending;
+                    if let Some(ActivePending::Choice(choice)) = &mut pending.active {
+                        choice.continuation.append(&mut continuation);
+                    } else {
+                        continuation.append(&mut pending.continuation);
+                        pending.continuation = continuation;
+                    }
                     return DrainResult::PendingSet;
                 }
                 ResolveResult::NeedsSelectCombatEnemy { eligible_enemy_ids, template } => {
