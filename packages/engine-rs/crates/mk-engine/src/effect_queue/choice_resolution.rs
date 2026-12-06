@@ -492,7 +492,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 return Err(ResolveChoiceError::InternalError("Mana Claim die is no longer available".into()));
             }
             super::continuation::run_continuation(
-                state, player_idx, choice.continuation, source_card_id, undo,
+                state, player_idx, choice.continuation, None, undo,
             );
             return Ok(());
         }

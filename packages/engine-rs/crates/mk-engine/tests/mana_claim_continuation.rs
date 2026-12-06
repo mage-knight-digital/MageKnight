@@ -130,6 +130,34 @@ fn single_die_keeps_source_and_runs_continuation_after_mode() {
 }
 
 #[test]
+fn choice_after_mana_claim_uses_its_own_card_source() {
+    let mut state = start(vec![source_die(BLUE_DIE, ManaColor::Blue)]);
+    let mut undo = UndoStack::new();
+    let Some(ActivePending::Choice(choice)) = &mut state.players[0].pending.active else {
+        panic!("expected Mana Claim mode choice");
+    };
+    choice.continuation[0].effect = CardEffect::Choice {
+        options: vec![
+            CardEffect::GainMana { color: ManaColor::Red, amount: 1 },
+            CardEffect::GainMana { color: ManaColor::Green, amount: 1 },
+        ],
+    };
+
+    resolve(&mut state, &mut undo, 0);
+    let Some(ActivePending::Choice(choice)) = &state.players[0].pending.active else {
+        panic!("expected the following card's choice");
+    };
+    assert_eq!(choice.card_id.as_ref().map(CardId::as_str), Some(TRAILING_SOURCE));
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let action = LegalAction::ResolveChoice { choice_index: 0 };
+    assert!(legal.actions.contains(&action));
+    let result = apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).unwrap();
+    assert!(result.events.iter().any(|event| matches!(event,
+        mk_types::events::GameEvent::ChoiceResolved { card_id: Some(card_id), .. }
+            if card_id.as_str() == TRAILING_SOURCE)));
+}
+
+#[test]
 fn multiple_dice_preserve_source_and_continuation_through_both_choices() {
     let mut state = start(vec![
         source_die(BLUE_DIE, ManaColor::Blue),
