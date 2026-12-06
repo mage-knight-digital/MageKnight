@@ -23,6 +23,7 @@ pub const MAX_ONLINE_PLAYERS: usize = 4;
 pub const REDACTED_ONLINE_SEED: u32 = 0;
 
 pub const WS_CLOSE_POLICY_VIOLATION: u16 = 1008;
+pub const WS_CLOSE_TRY_AGAIN_LATER: u16 = 1013;
 pub const WS_CLOSE_SESSION_SUPERSEDED: u16 = 4001;
 
 pub const ERR_INVALID_PLAYER_COUNT: &str = "invalid_player_count";
@@ -43,6 +44,7 @@ pub const ERR_STALE_EPOCH: &str = "stale_epoch";
 pub const ERR_NOTHING_TO_UNDO: &str = "nothing_to_undo";
 pub const ERR_INVALID_PAYLOAD: &str = "invalid_payload";
 pub const ERR_SERVER_AT_CAPACITY: &str = "server_at_capacity";
+pub const ERR_SLOW_CLIENT: &str = "slow_client";
 pub const ERR_INTERNAL: &str = "internal_error";
 
 pub fn default_multiplayer_scenario_id(player_count: usize) -> Option<&'static str> {

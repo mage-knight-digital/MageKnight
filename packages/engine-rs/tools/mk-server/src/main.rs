@@ -30,7 +30,9 @@ use std::time::Instant;
 use tokio::sync::{mpsc, oneshot, Mutex};
 use tower_http::cors::CorsLayer;
 
-use lobby::{AttachedConnection, LobbyError, RoomRegistry, CONNECTION_QUEUE_CAPACITY};
+use lobby::{
+    AttachedConnection, ConnectionCloseReason, LobbyError, RoomRegistry, ROOM_PRUNE_INTERVAL,
+};
 use local_sessions::{
     create_session_from_new_game, AbandonTarget, AttachedLocalSession, LocalSessionError,
     LocalSessionRegistry,
@@ -38,7 +40,8 @@ use local_sessions::{
 use protocol::{
     ClientMessage, CreateGameRequest, HttpErrorResponse, JoinGameRequest, RoomBootstrapResponse,
     RoomStateResponse, ServerMessage, ERR_INVALID_PAYLOAD, ERR_NOT_IN_ROOM,
-    ERR_SESSION_SUPERSEDED, WS_CLOSE_POLICY_VIOLATION, WS_CLOSE_SESSION_SUPERSEDED,
+    ERR_SESSION_SUPERSEDED, ERR_SLOW_CLIENT, WS_CLOSE_POLICY_VIOLATION,
+    WS_CLOSE_SESSION_SUPERSEDED, WS_CLOSE_TRY_AGAIN_LATER,
 };
 
 type SharedRegistry = Arc<Mutex<RoomRegistry>>;
@@ -82,7 +85,7 @@ async fn get_game_handler(
     State(state): State<AppState>,
     Path(game_id): Path<String>,
 ) -> HttpApiResult<RoomStateResponse> {
-    let registry = state.registry.lock().await;
+    let mut registry = state.registry.lock().await;
     let lobby = registry.get_lobby(&game_id).map_err(lobby_http_error)?;
     Ok((StatusCode::OK, Json(RoomStateResponse { lobby })))
 }
@@ -186,8 +189,10 @@ async fn detach_room(
     registry: &SharedRegistry,
     room_binding: &mut Option<AttachedConnection>,
     room_rx: &mut Option<mpsc::Receiver<ServerMessage>>,
+    room_close_rx: &mut Option<oneshot::Receiver<ConnectionCloseReason>>,
 ) {
     *room_rx = None;
+    *room_close_rx = None;
     if let Some(binding) = room_binding.take() {
         registry
             .lock()
@@ -223,6 +228,7 @@ struct SocketSessionSlot {
     local_superseded_rx: Option<oneshot::Receiver<()>>,
     room_binding: Option<AttachedConnection>,
     room_rx: Option<mpsc::Receiver<ServerMessage>>,
+    room_close_rx: Option<oneshot::Receiver<ConnectionCloseReason>>,
 }
 
 impl SocketSessionSlot {
@@ -233,6 +239,7 @@ impl SocketSessionSlot {
             local_superseded_rx: None,
             room_binding: None,
             room_rx: None,
+            room_close_rx: None,
         }
     }
 }
@@ -246,11 +253,11 @@ async fn attach_room_socket<F>(
 where
     F: FnOnce(&mut RoomRegistry) -> Result<RoomBootstrapResponse, LobbyError>,
 {
-    let (tx, rx) = mpsc::channel(CONNECTION_QUEUE_CAPACITY);
-    {
+    let (close_rx, rx) = {
         let mut reg = registry.lock().await;
+        let (tx, rx) = mpsc::channel(reg.connection_queue_capacity());
         let bootstrap = bootstrap_fn(&mut reg)?;
-        let new_binding =
+        let (new_binding, close_rx) =
             reg.attach_connection(&bootstrap.game_id, &bootstrap.session_token, tx)?;
         if let Some(old_binding) = slot.room_binding.replace(new_binding) {
             reg.detach_connection(
@@ -259,10 +266,12 @@ where
                 old_binding.conn_id,
             );
         }
-    }
+        (close_rx, rx)
+    };
     slot.local_superseded_rx = None;
     abandon_local_session(local_sessions, &mut slot.local_binding).await;
     slot.room_rx = Some(rx);
+    slot.room_close_rx = Some(close_rx);
     Ok(())
 }
 
@@ -275,11 +284,40 @@ async fn recv_room_msg(
     }
 }
 
+async fn recv_room_close(
+    rx: &mut Option<oneshot::Receiver<ConnectionCloseReason>>,
+) -> Option<ConnectionCloseReason> {
+    match rx.as_mut() {
+        Some(receiver) => receiver.await.ok(),
+        None => std::future::pending().await,
+    }
+}
+
 async fn recv_local_superseded(rx: &mut Option<oneshot::Receiver<()>>) -> Option<()> {
     match rx.as_mut() {
         Some(receiver) => receiver.await.ok(),
         None => std::future::pending().await,
     }
+}
+
+fn room_close_spec(reason: ConnectionCloseReason) -> (u16, &'static str, ServerMessage) {
+    match reason {
+        ConnectionCloseReason::Superseded => (
+            WS_CLOSE_SESSION_SUPERSEDED,
+            ERR_SESSION_SUPERSEDED,
+            lobby_ws_error(LobbyError::SessionSuperseded),
+        ),
+        ConnectionCloseReason::SlowClient => (
+            WS_CLOSE_TRY_AGAIN_LATER,
+            ERR_SLOW_CLIENT,
+            lobby_ws_error(LobbyError::SlowClient),
+        ),
+    }
+}
+
+async fn send_room_close_error(socket: &mut WebSocket, reason: ConnectionCloseReason) {
+    let (code, close_reason, msg) = room_close_spec(reason);
+    send_error_and_close(socket, &msg, code, close_reason).await;
 }
 
 async fn send_error_and_close(
@@ -308,15 +346,17 @@ async fn handle_socket(
 
     match (query.game_id, query.session_token) {
         (Some(game_id), Some(session_token)) => {
-            let (tx, rx) = mpsc::channel(CONNECTION_QUEUE_CAPACITY);
             let attach_result = {
                 let mut reg = registry.lock().await;
+                let (tx, rx) = mpsc::channel(reg.connection_queue_capacity());
                 reg.attach_connection(&game_id, &session_token, tx)
+                    .map(|(binding, close_rx)| (binding, close_rx, rx))
             };
             match attach_result {
-                Ok(binding) => {
+                Ok((binding, close_rx, rx)) => {
                     slot.room_binding = Some(binding);
                     slot.room_rx = Some(rx);
+                    slot.room_close_rx = Some(close_rx);
                 }
                 Err(err) => {
                     send_error_and_close(
@@ -347,7 +387,49 @@ async fn handle_socket(
     }
 
     'ws_loop: loop {
+        if let Some(rx) = slot.room_close_rx.as_mut() {
+            match rx.try_recv() {
+                Ok(reason) => {
+                    slot.room_close_rx = None;
+                    slot.room_rx = None;
+                    slot.room_binding = None;
+                    send_room_close_error(&mut socket, reason).await;
+                    break;
+                }
+                Err(oneshot::error::TryRecvError::Closed) => {
+                    slot.room_close_rx = None;
+                    slot.room_rx = None;
+                    slot.room_binding = None;
+                    break;
+                }
+                Err(oneshot::error::TryRecvError::Empty) => {}
+            }
+        }
+        if let Some(rx) = slot.local_superseded_rx.as_mut() {
+            if matches!(rx.try_recv(), Ok(())) {
+                slot.local_superseded_rx = None;
+                slot.local_binding = None;
+                send_error_and_close(
+                    &mut socket,
+                    &LocalSessionError::SessionSuperseded.to_server_error(),
+                    WS_CLOSE_SESSION_SUPERSEDED,
+                    ERR_SESSION_SUPERSEDED,
+                )
+                .await;
+                break;
+            }
+        }
+
         tokio::select! {
+            maybe_room_close = recv_room_close(&mut slot.room_close_rx) => {
+                slot.room_close_rx = None;
+                slot.room_rx = None;
+                slot.room_binding = None;
+                if let Some(reason) = maybe_room_close {
+                    send_room_close_error(&mut socket, reason).await;
+                }
+                break;
+            }
             maybe_outbound = recv_room_msg(&mut slot.room_rx) => {
                 match maybe_outbound {
                     Some(out_msg) => {
@@ -356,19 +438,16 @@ async fn handle_socket(
                         }
                     }
                     None => {
-                        // Channel closed (superseded by a reconnecting socket or dropped).
                         slot.room_rx = None;
                         slot.room_binding = None;
-                        send_error_and_close(
-                            &mut socket,
-                            &ServerMessage::error_with_code(
-                                LobbyError::SessionSuperseded.message(),
-                                ERR_SESSION_SUPERSEDED,
-                            ),
-                            WS_CLOSE_SESSION_SUPERSEDED,
-                            ERR_SESSION_SUPERSEDED,
-                        )
-                        .await;
+                        let reason = slot
+                            .room_close_rx
+                            .as_mut()
+                            .and_then(|rx| rx.try_recv().ok());
+                        slot.room_close_rx = None;
+                        if let Some(reason) = reason {
+                            send_room_close_error(&mut socket, reason).await;
+                        }
                         break;
                     }
                 }
@@ -408,18 +487,14 @@ async fn handle_socket(
                 .await;
 
                 for resp in outcome.direct_responses {
-                    if outcome.close_after_error {
+                    if let Some(reason) = outcome.close_after_error {
                         slot.room_rx = None;
+                        slot.room_close_rx = None;
                         slot.room_binding = None;
                         slot.local_superseded_rx = None;
                         slot.local_binding = None;
-                        send_error_and_close(
-                            &mut socket,
-                            &resp,
-                            WS_CLOSE_SESSION_SUPERSEDED,
-                            ERR_SESSION_SUPERSEDED,
-                        )
-                        .await;
+                        let (code, close_reason, _) = room_close_spec(reason);
+                        send_error_and_close(&mut socket, &resp, code, close_reason).await;
                         break 'ws_loop;
                     }
                     if send_json(&mut socket, &resp).await.is_err() {
@@ -430,13 +505,27 @@ async fn handle_socket(
         }
     }
 
-    detach_room(&registry, &mut slot.room_binding, &mut slot.room_rx).await;
+    detach_room(
+        &registry,
+        &mut slot.room_binding,
+        &mut slot.room_rx,
+        &mut slot.room_close_rx,
+    )
+    .await;
     detach_local_session(&local_sessions, &mut slot.local_binding).await;
 }
 
 struct WsFrameOutcome {
     direct_responses: Vec<ServerMessage>,
-    close_after_error: bool,
+    close_after_error: Option<ConnectionCloseReason>,
+}
+
+fn lobby_close_reason(res: &Result<(), LobbyError>) -> Option<ConnectionCloseReason> {
+    match res {
+        Err(LobbyError::SessionSuperseded) => Some(ConnectionCloseReason::Superseded),
+        Err(LobbyError::SlowClient) => Some(ConnectionCloseReason::SlowClient),
+        _ => None,
+    }
 }
 
 async fn handle_ws_text_frame(
@@ -453,12 +542,12 @@ async fn handle_ws_text_frame(
                     format!("Invalid JSON: {e}"),
                     ERR_INVALID_PAYLOAD,
                 )],
-                close_after_error: false,
+                close_after_error: None,
             };
         }
     };
 
-    let mut close_after_error = false;
+    let mut close_after_error = None;
     let direct_responses: Vec<ServerMessage> = match client_msg {
         ClientMessage::NewGame {
             hero,
@@ -477,7 +566,7 @@ async fn handle_ws_text_frame(
                     slot.local_binding = None;
                     return WsFrameOutcome {
                         direct_responses: vec![LocalSessionError::SessionSuperseded.to_server_error()],
-                        close_after_error: true,
+                        close_after_error: Some(ConnectionCloseReason::Superseded),
                     };
                 }
             }
@@ -505,7 +594,7 @@ async fn handle_ws_text_frame(
                     if matches!(err, LocalSessionError::SessionSuperseded) {
                         slot.local_superseded_rx = None;
                         slot.local_binding = None;
-                        close_after_error = true;
+                        close_after_error = Some(ConnectionCloseReason::Superseded);
                     }
                     vec![err.to_server_error()]
                 }
@@ -532,8 +621,13 @@ async fn handle_ws_text_frame(
                                     let session_id = binding.session_id.clone();
                                     slot.local_binding = Some(binding);
                                     slot.local_superseded_rx = Some(superseded_rx);
-                                    detach_room(registry, &mut slot.room_binding, &mut slot.room_rx)
-                                        .await;
+                                    detach_room(
+                                        registry,
+                                        &mut slot.room_binding,
+                                        &mut slot.room_rx,
+                                        &mut slot.room_close_rx,
+                                    )
+                                    .await;
                                     vec![
                                         ServerMessage::LocalSessionCreated {
                                             session_id,
@@ -546,7 +640,7 @@ async fn handle_ws_text_frame(
                                     if matches!(err, LocalSessionError::SessionSuperseded) {
                                         slot.local_superseded_rx = None;
                                         slot.local_binding = None;
-                                        close_after_error = true;
+                                        close_after_error = Some(ConnectionCloseReason::Superseded);
                                     }
                                     vec![err.to_server_error()]
                                 }
@@ -585,7 +679,13 @@ async fn handle_ws_text_frame(
             };
             match resume_res {
                 Ok((new_binding, new_superseded_rx, snapshot)) => {
-                    detach_room(registry, &mut slot.room_binding, &mut slot.room_rx).await;
+                    detach_room(
+                        registry,
+                        &mut slot.room_binding,
+                        &mut slot.room_rx,
+                        &mut slot.room_close_rx,
+                    )
+                    .await;
                     slot.local_binding = Some(new_binding);
                     slot.local_superseded_rx = Some(new_superseded_rx);
                     vec![snapshot]
@@ -634,9 +734,7 @@ async fn handle_ws_text_frame(
                         hero_id,
                     )
                 };
-                if matches!(res, Err(LobbyError::SessionSuperseded)) {
-                    close_after_error = true;
-                }
+                close_after_error = lobby_close_reason(&res);
                 res.err().map(lobby_ws_error).into_iter().collect()
             }
         },
@@ -653,9 +751,7 @@ async fn handle_ws_text_frame(
                         epoch,
                     )
                 };
-                if matches!(res, Err(LobbyError::SessionSuperseded)) {
-                    close_after_error = true;
-                }
+                close_after_error = lobby_close_reason(&res);
                 res.err().map(lobby_ws_error).into_iter().collect()
             } else {
                 let msg = match slot.local_binding.as_ref() {
@@ -671,7 +767,7 @@ async fn handle_ws_text_frame(
                             Ok(update) => update,
                             Err(err) => {
                                 if matches!(err, LocalSessionError::SessionSuperseded) {
-                                    close_after_error = true;
+                                    close_after_error = Some(ConnectionCloseReason::Superseded);
                                 }
                                 err.to_server_error()
                             }
@@ -690,9 +786,7 @@ async fn handle_ws_text_frame(
                     let mut reg = registry.lock().await;
                     reg.undo(&binding.game_id, &binding.player_id, binding.conn_id)
                 };
-                if matches!(res, Err(LobbyError::SessionSuperseded)) {
-                    close_after_error = true;
-                }
+                close_after_error = lobby_close_reason(&res);
                 res.err().map(lobby_ws_error).into_iter().collect()
             } else {
                 let msg = match slot.local_binding.as_ref() {
@@ -703,7 +797,7 @@ async fn handle_ws_text_frame(
                             Ok(update) => update,
                             Err(err) => {
                                 if matches!(err, LocalSessionError::SessionSuperseded) {
-                                    close_after_error = true;
+                                    close_after_error = Some(ConnectionCloseReason::Superseded);
                                 }
                                 err.to_server_error()
                             }
@@ -802,10 +896,12 @@ async fn main() {
 
     let registry = Arc::new(Mutex::new(RoomRegistry::new()));
     let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+    let prune_rooms = registry.clone();
     let prune_sessions = local_sessions.clone();
     tokio::spawn(async move {
         loop {
-            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            tokio::time::sleep(ROOM_PRUNE_INTERVAL).await;
+            prune_rooms.lock().await.prune_expired();
             prune_sessions.lock().await.prune_expired(Instant::now());
         }
     });
@@ -834,13 +930,17 @@ mod tests {
     mod ws_contract_fixture;
 
     use super::*;
-    use crate::lobby::{make_player_state_update, resolve_seed};
+    use crate::lobby::{
+        make_player_state_update, resolve_seed, ManualClock, RoomLifecycleConfig,
+        CONNECTION_QUEUE_CAPACITY,
+    };
     use crate::local_sessions::{GameSession, SessionActionError};
     use crate::protocol::{
         LaunchMode, LobbySlot, LobbyState, LobbyStatus, NewGamePlayer, DEFAULT_PLAYER_ID,
-        ERR_GAME_ALREADY_STARTED, ERR_GAME_FULL, ERR_INVALID_PLAYER_COUNT, ERR_INVALID_SCENARIO,
-        ERR_INVALID_SESSION, ERR_LOCAL_SESSION_NOT_FOUND, ERR_STALE_EPOCH,
-        SCENARIO_FULL_CONQUEST_2P, SCENARIO_FULL_CONQUEST_3P,
+        ERR_GAME_ALREADY_STARTED, ERR_GAME_FULL, ERR_GAME_NOT_FOUND, ERR_INVALID_PLAYER_COUNT,
+        ERR_INVALID_SCENARIO, ERR_INVALID_SESSION, ERR_LOCAL_SESSION_NOT_FOUND,
+        ERR_SERVER_AT_CAPACITY, ERR_STALE_EPOCH, SCENARIO_FULL_CONQUEST_2P,
+        SCENARIO_FULL_CONQUEST_3P,
     };
     use mk_types::enums::{Hero, RoundPhase};
     use mk_types::ids::{PlayerId, TacticId};
@@ -1631,7 +1731,7 @@ mod tests {
         {
             let mut reg = registry.lock().await;
             let (tx1, _rx1) = mpsc::channel(CONNECTION_QUEUE_CAPACITY);
-            let c1 = reg
+            let (c1, _close_rx1) = reg
                 .attach_connection(&p0.game_id, &p1.session_token, tx1)
                 .unwrap();
             reg.select_hero(&p0.game_id, &p1.player_id, c1.conn_id, Hero::Tovak)
@@ -3058,7 +3158,7 @@ mod tests {
             &mut slot1,
         )
         .await;
-        assert!(!new_game_outcome.close_after_error);
+        assert!(new_game_outcome.close_after_error.is_none());
         assert_eq!(new_game_outcome.direct_responses.len(), 2);
 
         let (session_id, session_token) = match &new_game_outcome.direct_responses[0] {
@@ -3116,7 +3216,7 @@ mod tests {
             &mut slot2,
         )
         .await;
-        assert!(!resume_outcome.close_after_error);
+        assert!(resume_outcome.close_after_error.is_none());
         assert_eq!(resume_outcome.direct_responses.len(), 1);
         let resumed_action = match &resume_outcome.direct_responses[0] {
             ServerMessage::StateUpdate {
@@ -3359,7 +3459,10 @@ mod tests {
             &mut slot1,
         )
         .await;
-        assert!(stale_socket_action.close_after_error);
+        assert_eq!(
+            stale_socket_action.close_after_error,
+            Some(ConnectionCloseReason::Superseded)
+        );
         match &stale_socket_action.direct_responses[0] {
             ServerMessage::Error { error_code, .. } => {
                 assert_eq!(error_code.as_deref(), Some(ERR_SESSION_SUPERSEDED));
@@ -3818,7 +3921,7 @@ mod tests {
             &mut slot1,
         )
         .await;
-        assert!(stale_new_game.close_after_error);
+        assert!(stale_new_game.close_after_error == Some(ConnectionCloseReason::Superseded));
         match &stale_new_game.direct_responses[0] {
             ServerMessage::Error { error_code, .. } => {
                 assert_eq!(error_code.as_deref(), Some(ERR_SESSION_SUPERSEDED));
@@ -3890,9 +3993,13 @@ mod tests {
         let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
 
         let (tx0, mut rx0) = mpsc::channel(CONNECTION_QUEUE_CAPACITY);
-        let b0 = reg.attach_connection(&p0.game_id, &p0.session_token, tx0).unwrap();
+        let (b0, _close_rx0) = reg
+            .attach_connection(&p0.game_id, &p0.session_token, tx0)
+            .unwrap();
         let (tx1, mut rx1) = mpsc::channel(CONNECTION_QUEUE_CAPACITY);
-        let _b1 = reg.attach_connection(&p0.game_id, &p1.session_token, tx1).unwrap();
+        let (_b1, _close_rx1) = reg
+            .attach_connection(&p0.game_id, &p1.session_token, tx1)
+            .unwrap();
         reg.select_hero(&p0.game_id, &p1.player_id, _b1.conn_id, Hero::Tovak)
             .unwrap();
 
@@ -3903,7 +4010,7 @@ mod tests {
         // Detach p0 and reattach -> receives SessionJoined, GameStarted, and StateUpdate with empty events.
         reg.detach_connection(&b0.game_id, &p0.player_id, b0.conn_id);
         let (tx0_re, mut rx0_re) = mpsc::channel(CONNECTION_QUEUE_CAPACITY);
-        let _b0_re = reg
+        let (_b0_re, _close_rx0_re) = reg
             .attach_connection(&p0.game_id, &p0.session_token, tx0_re)
             .unwrap();
 
@@ -3921,6 +4028,369 @@ mod tests {
                 assert_eq!(state.players.len(), 2);
             }
             other => panic!("expected StateUpdate on reattach, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn issue_1251_http_and_ws_reclaim_expired_rooms_and_report_expiry_feedback() {
+        use axum::body::Body;
+        use axum::http::{header, Method, Request};
+        use tower::ServiceExt;
+
+        let clock = ManualClock::new(Instant::now());
+        let config = RoomLifecycleConfig {
+            max_rooms: 1,
+            abandoned_lobby_ttl: Duration::from_secs(30),
+            disconnected_game_ttl: Duration::from_secs(60),
+            ended_game_ttl: Duration::from_secs(10),
+            connection_queue_capacity: CONNECTION_QUEUE_CAPACITY,
+        };
+        let registry = Arc::new(Mutex::new(RoomRegistry::with_config_and_clock(
+            config,
+            clock.clone(),
+        )));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let app = build_router(registry, local_sessions, None);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let addr = listener.local_addr().unwrap();
+        let router_for_server = app.clone();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, router_for_server).await;
+        });
+
+        // Create room r1 via HTTP POST /games.
+        let create_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/games")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"playerCount":2,"seed":42,"heroId":"arythea"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(create_resp.status(), StatusCode::CREATED);
+        let r1: RoomBootstrapResponse = read_json_body(create_resp).await;
+
+        // Before grace expires: GET succeeds, cap rejects a 2nd room, and token rejoin refreshes grace.
+        clock.advance(Duration::from_secs(20));
+        let get_ok = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(format!("/games/{}", r1.game_id))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(get_ok.status(), StatusCode::OK);
+
+        let cap_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/games")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"playerCount":2,"seed":43,"heroId":"tovak"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cap_resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let cap_err: HttpErrorResponse = read_json_body(cap_resp).await;
+        assert_eq!(cap_err.error, ERR_SERVER_AT_CAPACITY);
+
+        let rejoin_ok = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/games/{}/join", r1.game_id))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(format!(
+                        r#"{{"sessionToken":"{}"}}"#,
+                        r1.session_token
+                    )))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rejoin_ok.status(), StatusCode::OK);
+
+        // Advance past lobby TTL without opening a WebSocket -> room is reclaimed.
+        clock.advance(Duration::from_secs(30));
+
+        let get_expired = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(format!("/games/{}", r1.game_id))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(get_expired.status(), StatusCode::NOT_FOUND);
+        let get_err: HttpErrorResponse = read_json_body(get_expired).await;
+        assert_eq!(get_err.error, ERR_GAME_NOT_FOUND);
+        assert!(get_err.message.contains("expired"));
+
+        let join_expired = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/games/{}/join", r1.game_id))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(format!(
+                        r#"{{"sessionToken":"{}"}}"#,
+                        r1.session_token
+                    )))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(join_expired.status(), StatusCode::NOT_FOUND);
+        let join_err: HttpErrorResponse = read_json_body(join_expired).await;
+        assert_eq!(join_err.error, ERR_GAME_NOT_FOUND);
+
+        // WS attach attempt after expiry receives game_not_found + Close(1008).
+        let (mut ws_expired, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?gameId={}&sessionToken={}",
+            r1.game_id, r1.session_token
+        ))
+        .await
+        .expect("connect expired ws");
+        let ws_err = ws_recv_json(&mut ws_expired).await;
+        assert_eq!(ws_err["type"], "error");
+        assert_eq!(ws_err["errorCode"], ERR_GAME_NOT_FOUND);
+
+        use futures_util::StreamExt;
+        let close_frame = tokio::time::timeout(Duration::from_secs(2), ws_expired.next())
+            .await
+            .expect("expired ws should close promptly");
+        match close_frame {
+            Some(Ok(tokio_tungstenite::tungstenite::Message::Close(Some(frame)))) => {
+                assert_eq!(u16::from(frame.code), WS_CLOSE_POLICY_VIOLATION);
+            }
+            other => panic!("expected Close(1008), got {other:?}"),
+        }
+
+        // Now a new room can be allocated at max_rooms = 1.
+        let r2_resp = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/games")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"playerCount":2,"seed":44,"heroId":"goldyx"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r2_resp.status(), StatusCode::CREATED);
+
+        server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn issue_1251_live_websocket_distinguishes_slow_client_from_session_replacement() {
+        let config = RoomLifecycleConfig {
+            connection_queue_capacity: 4,
+            ..RoomLifecycleConfig::default()
+        };
+        let registry = Arc::new(Mutex::new(RoomRegistry::with_config(config)));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let (p0, p1) = {
+            let mut reg = registry.lock().await;
+            let p0 = reg
+                .create_room(2, None, Some(42), Some(Hero::Arythea))
+                .unwrap();
+            let (p1, _) = reg.join_or_rejoin_room(&p0.game_id, None).unwrap();
+            (p0, p1)
+        };
+
+        let app = build_router(registry.clone(), local_sessions, None);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let (mut ws0, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?gameId={}&sessionToken={}",
+            p0.game_id, p0.session_token
+        ))
+        .await
+        .expect("connect ws0");
+        assert_eq!(ws_recv_json(&mut ws0).await["type"], "session_joined");
+        assert_eq!(ws_recv_json(&mut ws0).await["type"], "lobby_update");
+
+        let (mut ws1_old, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?gameId={}&sessionToken={}",
+            p1.game_id, p1.session_token
+        ))
+        .await
+        .expect("connect ws1_old");
+        assert_eq!(ws_recv_json(&mut ws1_old).await["type"], "session_joined");
+        assert_eq!(ws_recv_json(&mut ws1_old).await["type"], "lobby_update");
+
+        // Replacing p1 with ws1_new closes ws1_old with session_superseded + Close(4001).
+        let (mut ws1_new, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?gameId={}&sessionToken={}",
+            p1.game_id, p1.session_token
+        ))
+        .await
+        .expect("connect ws1_new");
+        assert_eq!(ws_recv_json(&mut ws1_new).await["type"], "session_joined");
+        assert_eq!(ws_recv_json(&mut ws1_new).await["type"], "lobby_update");
+
+        let superseded_err = ws_recv_json(&mut ws1_old).await;
+        assert_eq!(superseded_err["type"], "error");
+        assert_eq!(superseded_err["errorCode"], ERR_SESSION_SUPERSEDED);
+        use futures_util::StreamExt;
+        match tokio::time::timeout(Duration::from_secs(2), ws1_old.next())
+            .await
+            .expect("superseded socket should close promptly")
+        {
+            Some(Ok(tokio_tungstenite::tungstenite::Message::Close(Some(frame)))) => {
+                assert_eq!(u16::from(frame.code), WS_CLOSE_SESSION_SUPERSEDED);
+            }
+            other => panic!("expected Close(4001), got {other:?}"),
+        }
+
+        // Start game via ws1_new and drain initial frames on both sockets.
+        ws_send_json(
+            &mut ws1_new,
+            serde_json::json!({ "type": "select_hero", "heroId": "tovak" }),
+        )
+        .await;
+        assert_eq!(ws_recv_json(&mut ws1_new).await["type"], "lobby_update");
+        assert_eq!(ws_recv_json(&mut ws1_new).await["type"], "game_started");
+        let _ = ws_recv_state_update(&mut ws1_new).await;
+
+        assert_eq!(ws_recv_json(&mut ws0).await["type"], "lobby_update");
+        assert_eq!(ws_recv_json(&mut ws0).await["type"], "game_started");
+        let _ = ws_recv_state_update(&mut ws0).await;
+
+        // Synchronously push > queue capacity (4) broadcasts without yielding to ws0's reader.
+        {
+            let mut reg = registry.lock().await;
+            for _ in 0..6 {
+                reg.mutate_room_game_and_broadcast(&p0.game_id, |_, _| {});
+            }
+        }
+
+        // ws0 must receive slow_client + Close(1013), NOT session_superseded / Close(4001).
+        let slow_err = ws_recv_json(&mut ws0).await;
+        assert_eq!(slow_err["type"], "error");
+        assert_eq!(slow_err["errorCode"], ERR_SLOW_CLIENT);
+        match tokio::time::timeout(Duration::from_secs(2), ws0.next())
+            .await
+            .expect("slow socket should close promptly")
+        {
+            Some(Ok(tokio_tungstenite::tungstenite::Message::Close(Some(frame)))) => {
+                assert_eq!(u16::from(frame.code), WS_CLOSE_TRY_AGAIN_LATER);
+                assert_eq!(frame.reason, ERR_SLOW_CLIENT);
+            }
+            other => panic!("expected Close(1013), got {other:?}"),
+        }
+
+        // Reconnecting ws0 with its same session token succeeds and resyncs.
+        let (mut ws0_re, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/ws?gameId={}&sessionToken={}",
+            p0.game_id, p0.session_token
+        ))
+        .await
+        .expect("reconnect ws0_re");
+        assert_eq!(ws_recv_json(&mut ws0_re).await["type"], "session_joined");
+        assert_eq!(ws_recv_json(&mut ws0_re).await["type"], "game_started");
+        let _ = ws_recv_state_update(&mut ws0_re).await;
+
+        server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn issue_1251_inbound_frame_after_slow_client_eviction_closes_with_slow_client() {
+        let config = RoomLifecycleConfig {
+            connection_queue_capacity: 4,
+            ..RoomLifecycleConfig::default()
+        };
+        let registry = Arc::new(Mutex::new(RoomRegistry::with_config(config)));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+
+        let mut slot0 = SocketSessionSlot::new("caller_0".to_string());
+        let create_outcome = handle_ws_text_frame(
+            r#"{"type":"create_room","playerCount":2,"seed":42,"heroId":"arythea"}"#,
+            &registry,
+            &local_sessions,
+            &mut slot0,
+        )
+        .await;
+        assert!(create_outcome.direct_responses.is_empty());
+        let game_id = slot0.room_binding.as_ref().unwrap().game_id.clone();
+
+        let p1 = {
+            let mut reg = registry.lock().await;
+            reg.join_or_rejoin_room(&game_id, None).unwrap().0
+        };
+        let mut slot1 = SocketSessionSlot::new("caller_1".to_string());
+        let _ = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "join_game",
+                "gameId": game_id,
+                "sessionToken": p1.session_token,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot1,
+        )
+        .await;
+        let _ = handle_ws_text_frame(
+            r#"{"type":"select_hero","heroId":"tovak"}"#,
+            &registry,
+            &local_sessions,
+            &mut slot1,
+        )
+        .await;
+
+        // Overflow slot0's outbound channel via broadcasts.
+        {
+            let mut reg = registry.lock().await;
+            for _ in 0..6 {
+                reg.mutate_room_game_and_broadcast(&game_id, |_, _| {});
+            }
+        }
+
+        // An inbound frame sent on slot0 before noticing the close signal gets ERR_SLOW_CLIENT + SlowClient close.
+        let stale_action = handle_ws_text_frame(
+            r#"{"type":"undo"}"#,
+            &registry,
+            &local_sessions,
+            &mut slot0,
+        )
+        .await;
+        assert_eq!(
+            stale_action.close_after_error,
+            Some(ConnectionCloseReason::SlowClient)
+        );
+        match &stale_action.direct_responses[0] {
+            ServerMessage::Error { error_code, .. } => {
+                assert_eq!(error_code.as_deref(), Some(ERR_SLOW_CLIENT));
+            }
+            other => panic!("expected slow_client error, got {other:?}"),
         }
     }
 }
