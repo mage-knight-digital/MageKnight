@@ -480,6 +480,8 @@ describe("replay artifact boundary validation and format fixtures", () => {
             events: [
               { type: "cardPlayed", player_id: "player_0", card_id: "march", mode: "basic" },
               { type: "futureRustEvent", count: 42 },
+              { type: "constructor" },
+              { type: "toString" },
             ],
           },
         },

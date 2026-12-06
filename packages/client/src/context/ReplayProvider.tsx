@@ -232,7 +232,9 @@ function isValidReplayEventPayload(event: RustEvent): boolean {
     return false;
   }
 
-  const stringFields = KNOWN_EVENT_STRING_FIELDS[event.type];
+  const stringFields = Object.hasOwn(KNOWN_EVENT_STRING_FIELDS, event.type)
+    ? KNOWN_EVENT_STRING_FIELDS[event.type]
+    : undefined;
   if (!stringFields) {
     return true;
   }
