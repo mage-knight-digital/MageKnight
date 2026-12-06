@@ -5704,32 +5704,41 @@ fn hero_damage_auto_and_manual_parity_with_reduction_and_immunity() {
 
 #[test]
 fn knockout_triggers_only_from_hand_wounds_not_poison_and_resets_at_turn_end() {
-    const ENEMY_CENTAUR: &str = "cursed_hags"; // Poison 3 Physical (armor 2 => 2 hand + 2 discard wounds)
+    const ENEMY_CENTAUR: &str = "cursed_hags"; // Poison 3 Physical
     const CARD_MARCH: &str = "march";
 
     let mut state = setup_combat_game(&[ENEMY_CENTAUR]);
-    state.players[0].armor = 2;
-    state.players[0].hand_limit = 4;
+    state.players[0].armor = 2; // 3 dmg vs armor 2 => 2 hand + 2 discard wounds
+    // Simulate Basic Temporal Portal raising hand_limit to 6 (printed limit at level 1 stays 5).
+    state.players[0].hand_limit = 6;
     state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_MARCH)];
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
 
-    // Hit 1: Poison enemy deals 2 hand wounds + 2 discard wounds (total 4 == hand_limit, but hand == 2 < 4)
     let mut undo = UndoStack::new();
-    let epoch = state.action_epoch;
-    apply_legal_action(
-        &mut state,
-        &mut undo,
-        0,
-        &LegalAction::AssignDamageToHero {
-            enemy_index: 0,
-            attack_index: 0,
-        },
-        epoch,
-    )
-    .unwrap();
+    // Hits 1 & 2: 2 * (2 hand + 2 discard) = 4 hand + 4 discard (8 total >= printed 5,
+    // but only 4 hand wounds < printed 5 so still NOT knocked out).
+    for hit in 0..2 {
+        if hit > 0 {
+            let combat = state.combat.as_mut().unwrap();
+            combat.enemies[0].attacks_damage_assigned[0] = false;
+            combat.enemies[0].damage_assigned = false;
+        }
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::AssignDamageToHero {
+                enemy_index: 0,
+                attack_index: 0,
+            },
+            epoch,
+        )
+        .unwrap();
+    }
 
-    assert_eq!(state.players[0].wounds_received_this_turn.hand, 2);
-    assert_eq!(state.players[0].wounds_received_this_turn.discard, 2);
+    assert_eq!(state.players[0].wounds_received_this_turn.hand, 4);
+    assert_eq!(state.players[0].wounds_received_this_turn.discard, 4);
     assert!(!state.players[0].flags.contains(PlayerFlags::KNOCKED_OUT));
     assert_eq!(
         state.players[0]
@@ -5741,7 +5750,8 @@ fn knockout_triggers_only_from_hand_wounds_not_poison_and_resets_at_turn_end() {
         "Non-wound cards stay in hand when not knocked out"
     );
 
-    // Hit 2: +2 more hand wounds => 4 hand wounds >= unmodified hand_limit 4 => KO!
+    // Hit 3 (with armor 3 => 1 hand + 1 discard): 5 hand wounds == printed 5 (< modified 6) => KO!
+    state.players[0].armor = 3;
     state.combat.as_mut().unwrap().enemies[0].attacks_damage_assigned[0] = false;
     state.combat.as_mut().unwrap().enemies[0].damage_assigned = false;
     let epoch = state.action_epoch;
@@ -5773,7 +5783,7 @@ fn knockout_triggers_only_from_hand_wounds_not_poison_and_resets_at_turn_end() {
             .iter()
             .filter(|c| c.as_str() == crate::effect_queue::WOUND_CARD_ID)
             .count(),
-        4
+        5
     );
 
     crate::end_turn::reset_player_turn(&mut state, 0);

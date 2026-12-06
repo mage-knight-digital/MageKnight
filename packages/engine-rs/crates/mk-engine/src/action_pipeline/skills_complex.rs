@@ -657,18 +657,18 @@ pub(super) fn apply_dueling(
         .as_ref()
         .ok_or_else(|| ApplyError::InternalError("Dueling: not in combat".into()))?;
 
-    // Filter eligible enemies: alive AND attacks this combat (not skip_attack)
+    // Filter eligible enemies: assigned to player, alive, and attacks not skipped
     let player_id = &state.players[player_idx].id;
     let eligible: Vec<String> = combat
         .enemies
         .iter()
         .filter(|e| {
-            !e.is_defeated
-                && !combat_resolution::is_enemy_attacks_skipped_for_player(
-                    &state.active_modifiers,
-                    e.instance_id.as_str(),
-                    Some(player_id),
-                )
+            combat_resolution::is_eligible_dueling_target(
+                combat,
+                e,
+                player_id,
+                &state.active_modifiers,
+            )
         })
         .map(|e| e.instance_id.as_str().to_string())
         .collect();

@@ -532,9 +532,12 @@ impl CombatScore {
         let units_wounded_now = player.units.iter().filter(|u| u.wounded).count();
         let units_newly_wounded = units_wounded_now as i32 - pre.units_wounded as i32;
 
-        let wounds_in_hand = player.hand.iter().filter(|c| c.as_str() == "wound").count() as u32;
+        let wounds_in_hand = player.hand.iter().filter(|c| c.as_str() == crate::effect_queue::WOUND_CARD_ID).count() as u32;
         let knocked_out = player.flags.contains(mk_types::state::PlayerFlags::KNOCKED_OUT)
-            || crate::combat_resolution::is_knockout_triggered(wounds_in_hand, player.hand_limit);
+            || crate::combat_resolution::is_knockout_triggered(
+                wounds_in_hand,
+                crate::combat_resolution::printed_hand_limit(player),
+            );
 
         let total = if knocked_out {
             fame_gained as f64 * w.fame
@@ -1631,6 +1634,7 @@ fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[mk_types::modifier::Activ
     let mut burning_shield_count = 0usize;
     let mut dueling_count = 0usize;
     let mut attack_conversion_count = 0usize;
+    let mut hero_damage_reduction_count = 0usize;
     let mut encoded = Vec::with_capacity(modifiers.len());
 
     for modifier in modifiers {
@@ -1653,6 +1657,7 @@ fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[mk_types::modifier::Activ
             ModifierEffect::BurningShieldActive { .. } => burning_shield_count += 1,
             ModifierEffect::DuelingTarget { .. } => dueling_count += 1,
             ModifierEffect::ConvertAttackElement { .. } => attack_conversion_count += 1,
+            ModifierEffect::HeroDamageReduction { .. } => hero_damage_reduction_count += 1,
             _ => {}
         }
 
@@ -1678,6 +1683,7 @@ fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[mk_types::modifier::Activ
         && burning_shield_count <= 1
         && dueling_count <= 1
         && attack_conversion_count <= 1
+        && hero_damage_reduction_count <= 1
     {
         encoded.sort_unstable();
     }
@@ -4818,6 +4824,51 @@ mod tests {
             combat_transposition_key(&base),
             combat_transposition_key(&with_thugs_paid),
             "distinct Thugs unit instances must produce distinct transposition keys"
+        );
+    }
+
+    #[test]
+    fn transposition_keys_preserve_multiple_hero_damage_reduction_order() {
+        use mk_types::ids::{ModifierId, SkillId};
+        use mk_types::modifier::*;
+
+        const SKILL_BATTLE_HARDENED: &str = "krang_battle_hardened";
+        const SKILL_ELEM_RESIST: &str = "braevalar_elemental_resistance";
+        const MOD_A: &str = "mod_bh";
+        const MOD_B: &str = "mod_er";
+
+        let mut state_ab = setup_combat_state(&[TEST_PROWLERS], vec![]);
+        let pid = state_ab.players[0].id.clone();
+
+        let make_reduction = |mod_id: &str, skill_id: &str, amount: i32| ActiveModifier {
+            id: ModifierId::from(mod_id),
+            source: ModifierSource::Skill {
+                skill_id: SkillId::from(skill_id),
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::HeroDamageReduction {
+                amount,
+                elements: vec![Element::Physical],
+            },
+            created_at_round: 1,
+            created_by_player_id: pid.clone(),
+        };
+
+        let mod_bh = make_reduction(MOD_A, SKILL_BATTLE_HARDENED, 2);
+        let mod_er = make_reduction(MOD_B, SKILL_ELEM_RESIST, 1);
+
+        let mut state_ba = state_ab.clone();
+        state_ab.active_modifiers.push(mod_bh.clone());
+        state_ab.active_modifiers.push(mod_er.clone());
+        state_ba.active_modifiers.push(mod_er);
+        state_ba.active_modifiers.push(mod_bh);
+
+        assert_ne!(
+            combat_transposition_key(&state_ab),
+            combat_transposition_key(&state_ba),
+            "multiple HeroDamageReduction modifiers must keep creation order in transposition keys"
         );
     }
 }

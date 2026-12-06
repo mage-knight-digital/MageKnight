@@ -369,6 +369,11 @@ pub(crate) fn total_hero_wounds(hand_wounds: u32, poison: bool) -> u32 {
     hand_wounds + if poison { hand_wounds } else { 0 }
 }
 
+/// Unmodified printed hand limit from the hero's level token (ignores Temporal Portal).
+pub fn printed_hand_limit(player: &PlayerState) -> u32 {
+    mk_data::levels::get_level_stats(player.level).hand_limit
+}
+
 /// Knockout triggers when wounds added to hand during a single combat reach or
 /// exceed the hero's unmodified hand limit (printed on level token).
 pub fn is_knockout_triggered(
@@ -440,7 +445,10 @@ pub(crate) fn evaluate_hero_damage(
     let discard_wounds = if attack.is_poison { hand_wounds } else { 0 };
     let total_wounds = total_hero_wounds(hand_wounds, attack.is_poison);
     let knocked_out = hand_wounds > 0
-        && is_knockout_triggered(prior_wounds_to_hand + hand_wounds, player.hand_limit);
+        && is_knockout_triggered(
+            prior_wounds_to_hand + hand_wounds,
+            printed_hand_limit(player),
+        );
 
     HeroDamageResolution {
         effective_damage,
@@ -1655,38 +1663,49 @@ pub(crate) fn next_cumbersome_attack(
     })
 }
 
-/// Check whether any undefeated enemy in `combat` has the Cumbersome ability
-/// (natively or via a modifier scoped to that enemy and `player_id`).
+/// Shared Dueling target eligibility: assigned to `player_id`, alive, and attacks not skipped.
+pub(crate) fn is_eligible_dueling_target(
+    combat: &CombatState,
+    enemy: &CombatEnemy,
+    player_id: &PlayerId,
+    modifiers: &[ActiveModifier],
+) -> bool {
+    !enemy.is_defeated
+        && player_faces_enemy(combat, player_id.as_str(), enemy)
+        && !is_enemy_attacks_skipped_for_player(modifiers, enemy.instance_id.as_str(), Some(player_id))
+}
+
+/// Check whether any undefeated enemy in `combat` faced by `player_id` effectively
+/// has the Cumbersome ability (not nullified for `player_id`).
 pub(crate) fn has_cumbersome_enemy_in_combat(
     combat: &CombatState,
     modifiers: &[ActiveModifier],
     player_id: &PlayerId,
 ) -> bool {
     combat.enemies.iter().any(|enemy| {
-        if enemy.is_defeated {
+        if enemy.is_defeated || !player_faces_enemy(combat, player_id.as_str(), enemy) {
             return false;
         }
         let Some(def) = get_enemy(enemy.enemy_id.as_str()) else {
             return false;
         };
-        if has_ability(def, EnemyAbilityType::Cumbersome) {
-            return true;
+        let effects = EnemyModifiers::new(def, enemy.instance_id.as_str(), modifiers, Some(player_id));
+        if effects
+            .nullifiers(EnemyAbilityType::Cumbersome)
+            .next()
+            .is_some()
+        {
+            return false;
         }
-        crate::modifiers::modifiers_for(
-            modifiers,
-            crate::modifiers::ModifierTarget::Enemy {
-                enemy_instance_id: enemy.instance_id.as_str(),
-                acting_player_id: Some(player_id),
-            },
-        )
-        .any(|m| {
-            matches!(
-                &m.effect,
-                ModifierEffect::GrantEnemyAbility {
-                    ability: EnemyAbilityType::Cumbersome,
-                }
-            )
-        })
+        has_ability(def, EnemyAbilityType::Cumbersome)
+            || effects.applicable().any(|m| {
+                matches!(
+                    &m.effect,
+                    ModifierEffect::GrantEnemyAbility {
+                        ability: EnemyAbilityType::Cumbersome,
+                    }
+                )
+            })
     })
 }
 
@@ -2891,10 +2910,12 @@ mod tests {
             .players
             .remove(0);
         player.armor = 2;
-        player.hand_limit = 4;
+        // Simulate Temporal Portal raising effective hand_limit above printed limit (5).
+        player.hand_limit = 6;
+        assert_eq!(printed_hand_limit(&player), 5);
 
-        let make_attack = |is_poison: bool| EffectiveEnemyAttack {
-            damage: 3,
+        let make_attack = |damage: u32, is_poison: bool| EffectiveEnemyAttack {
+            damage,
             reduced_to_zero: false,
             element: Element::Physical,
             is_swift: false,
@@ -2904,7 +2925,7 @@ mod tests {
             is_brutal: false,
             is_vampiric: false,
         };
-        let physical_attack = make_attack(false);
+        let physical_attack = make_attack(3, false);
 
         // 1. Reduction reducing damage to 0 consumes modifier and preserves WOUND_IMMUNITY_ACTIVE.
         player.flags.insert(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
@@ -2938,16 +2959,16 @@ mod tests {
 
         // 3. Poison adds equal discard wounds that do NOT count toward knockout.
         player.flags.remove(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
-        let poison_attack = make_attack(true);
-        // Damage 3 vs armor 2 => 2 hand wounds + 2 poison discard wounds (total 4 == hand_limit,
-        // but hand_wounds == 2 < 4 so no knockout).
+        let poison_attack = make_attack(5, true);
+        // Damage 5 vs armor 2 => 3 hand wounds + 3 poison discard wounds (total 6 >= 5,
+        // but hand_wounds == 3 < printed 5 so no knockout).
         let res_poison = evaluate_hero_damage(&poison_attack, &player, 0, &[]);
-        assert_eq!(res_poison.hand_wounds, 2);
-        assert_eq!(res_poison.discard_wounds, 2);
-        assert_eq!(res_poison.total_wounds, 4);
+        assert_eq!(res_poison.hand_wounds, 3);
+        assert_eq!(res_poison.discard_wounds, 3);
+        assert_eq!(res_poison.total_wounds, 6);
         assert!(!res_poison.knocked_out);
 
-        // 4. Subsequent 2 hand wounds push prior_wounds_to_hand (2) + 2 >= 4 => knocked out!
+        // 4. Subsequent 2 hand wounds push prior (3) + 2 == printed 5 (still < modified 6) => knocked out!
         let mods_non_matching = vec![ActiveModifier {
             id: ModifierId::from(MOD_REDUCE_B),
             source: ModifierSource::Card {
@@ -2963,9 +2984,60 @@ mod tests {
             created_at_round: 1,
             created_by_player_id: player.id.clone(),
         }];
-        let res_ko = evaluate_hero_damage(&physical_attack, &player, 2, &mods_non_matching);
+        let res_ko = evaluate_hero_damage(&physical_attack, &player, 3, &mods_non_matching);
         assert_eq!(res_ko.hand_wounds, 2);
         assert_eq!(res_ko.consumed_damage_reduction_id, None);
         assert!(res_ko.knocked_out);
+    }
+
+    #[test]
+    fn has_cumbersome_enemy_in_combat_respects_nullifiers_and_assignments() {
+        use mk_types::ids::ModifierId;
+        use mk_types::modifier::*;
+
+        const ENEMY_STONETHROWERS: &str = "orc_stonethrowers";
+        const CARD_TEST: &str = "know_your_prey";
+        const MOD_NULLIFY: &str = "nullify_cumbersome";
+
+        let pid = PlayerId::from("player_0");
+        let other_pid = PlayerId::from("player_1");
+        let combat = CombatState {
+            enemies: vec![make_test_enemy(ENEMY_STONETHROWERS)],
+            ..CombatState::default()
+        };
+        assert!(has_cumbersome_enemy_in_combat(&combat, &[], &pid));
+
+        let nullifier = ActiveModifier {
+            id: ModifierId::from(MOD_NULLIFY),
+            source: ModifierSource::Skill {
+                skill_id: mk_types::ids::SkillId::from(CARD_TEST),
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::OneEnemy {
+                enemy_id: combat.enemies[0].instance_id.as_str().to_string(),
+            },
+            effect: ModifierEffect::AbilityNullifier {
+                ability: Some(EnemyAbilityType::Cumbersome),
+                ignore_arcane_immunity: false,
+            },
+            created_at_round: 1,
+            created_by_player_id: pid.clone(),
+        };
+        assert!(!has_cumbersome_enemy_in_combat(&combat, &[nullifier], &pid));
+
+        // Cooperative assignment: another player's Cumbersome enemy is ignored for pid.
+        let mut assignments = std::collections::BTreeMap::new();
+        assignments.insert(pid.as_str().to_string(), Vec::new());
+        assignments.insert(
+            other_pid.as_str().to_string(),
+            vec![combat.enemies[0].instance_id.as_str().to_string()],
+        );
+        let coop_combat = CombatState {
+            enemy_assignments: Some(assignments),
+            ..combat
+        };
+        assert!(!has_cumbersome_enemy_in_combat(&coop_combat, &[], &pid));
+        assert!(has_cumbersome_enemy_in_combat(&coop_combat, &[], &other_pid));
     }
 }

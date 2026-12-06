@@ -1656,4 +1656,76 @@ mod tests {
             .flags
             .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::HAS_COMBATTED_THIS_TURN));
     }
+
+    #[test]
+    fn dueling_cannot_target_other_players_enemy_in_coop_assault() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::undo::UndoStack;
+        use mk_types::ids::SkillId;
+        use mk_types::modifier::*;
+
+        const SKILL_DUELING: &str = "wolfhawk_dueling";
+        const MOD_SKIP_P0: &str = "skip_p0_enemy";
+        const CARD_TRICK: &str = "ice_bolt";
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        state.players[0].skills.push(SkillId::from(SKILL_DUELING));
+        let p0_id = state.players[0].id.clone();
+        let p0_enemy_id = state
+            .combat
+            .as_ref()
+            .unwrap()
+            .enemy_assignments
+            .as_ref()
+            .unwrap()
+            .get(p0_id.as_str())
+            .unwrap()[0]
+            .clone();
+
+        // Skip player 0's own enemy so only player 1's enemy remains unskipped.
+        state.active_modifiers.push(ActiveModifier {
+            id: mk_types::ids::ModifierId::from(MOD_SKIP_P0),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_TRICK),
+                player_id: p0_id.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::OneEnemy {
+                enemy_id: p0_enemy_id,
+            },
+            effect: ModifierEffect::EnemySkipAttack,
+            created_at_round: 1,
+            created_by_player_id: p0_id,
+        });
+
+        // Player 0 must not enumerate or apply Dueling against player 1's enemy.
+        let legal = enumerate_legal_actions(&state, 0);
+        assert!(
+            !legal
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_DUELING)),
+            "Dueling must not enumerate when acting player has no eligible assigned enemy"
+        );
+        let mut undo = UndoStack::new();
+        assert!(
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::UseSkill {
+                    skill_id: SkillId::from(SKILL_DUELING),
+                },
+                legal.epoch,
+            )
+            .is_err(),
+            "Dueling execution must reject targeting another player's assigned enemy"
+        );
+    }
 }

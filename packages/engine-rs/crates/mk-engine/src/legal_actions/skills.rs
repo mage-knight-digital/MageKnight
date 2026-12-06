@@ -135,16 +135,16 @@ pub(super) fn enumerate_skill_activations(
             }
         }
 
-        // Dueling requires: at least one alive enemy that can attack (not skip_attack).
+        // Dueling requires: at least one eligible enemy assigned to player.
         if skill_id.as_str() == "wolfhawk_dueling" {
             if let Some(ref combat) = state.combat {
                 let has_eligible = combat.enemies.iter().any(|e| {
-                    !e.is_defeated
-                        && !crate::combat_resolution::is_enemy_attacks_skipped_for_player(
-                            &state.active_modifiers,
-                            e.instance_id.as_str(),
-                            Some(&player.id),
-                        )
+                    crate::combat_resolution::is_eligible_dueling_target(
+                        combat,
+                        e,
+                        &player.id,
+                        &state.active_modifiers,
+                    )
                 });
                 if !has_eligible {
                     continue;
