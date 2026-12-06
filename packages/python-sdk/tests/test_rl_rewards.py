@@ -535,18 +535,18 @@ class CrossCollectorRewardConsistencyTest(unittest.TestCase):
         )
 
         def make_selector():
-            sel_rng = random.Random(20)
+            sel_rng = random.Random(13)
             return lambda n_actions, _step_idx: sel_rng.randrange(n_actions)
 
         reinforce_result, reinforce_stats = run_native_rl_game(
-            seed=20,
+            seed=13,
             hero="arythea",
             policy=_DeterministicTestPolicy(make_selector()),
             reward_config=rewards,
             max_steps=1000,
         )
         native_result, native_transitions, native_terminated = run_native_rl_game_ppo(
-            seed=20,
+            seed=13,
             hero="arythea",
             policy=_DeterministicTestPolicy(make_selector()),
             reward_config=rewards,
@@ -554,7 +554,7 @@ class CrossCollectorRewardConsistencyTest(unittest.TestCase):
         )
         vec_env = PyVecEnv(
             num_envs=1,
-            base_seed=20,
+            base_seed=13,
             hero="arythea",
             max_steps=1000,
             combat_oracle=False,
