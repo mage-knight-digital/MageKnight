@@ -19,6 +19,8 @@ import { useCardMenuPosition } from "../../context/CardMenuPositionContext";
 import { playSound } from "../../utils/audioManager";
 import { useCardInteraction } from "./useCardInteraction";
 import { PieMenuRenderer } from "./PieMenuRenderer";
+import { selectCardPlay } from "./cardPlaySelection";
+import { CARD_INTERACTION_CLOSE_MENU, CARD_INTERACTION_STATE_ACTION_SELECT, CARD_INTERACTION_STATE_MANA_SELECT } from "./types";
 import {
   buildActionSelectConfig,
   buildEffectChoiceConfig,
@@ -39,7 +41,7 @@ const MENU_CARD_SCALE = 1.4;
 // ============================================================================
 
 export function UnifiedCardMenu() {
-  const { state: gameState, sendAction, legalActions } = useGame();
+  const { state: gameState, sendAction, legalActions, epoch } = useGame();
   const player = useMyPlayer();
   const { state: interactionState, dispatch } = useCardInteraction();
   const { setPosition, visualScale } = useCardMenuPosition();
@@ -53,6 +55,14 @@ export function UnifiedCardMenu() {
 
   // Can undo (for effect choice state) — derive from legalActions
   const canUndo = hasAction(legalActions, "Undo");
+
+  // A menu belongs to the snapshot that supplied its actions.
+  useEffect(() => {
+    if ((interactionState.type === CARD_INTERACTION_STATE_ACTION_SELECT || interactionState.type === CARD_INTERACTION_STATE_MANA_SELECT) &&
+        interactionState.snapshotEpoch !== epoch) {
+      dispatch({ type: CARD_INTERACTION_CLOSE_MENU });
+    }
+  }, [interactionState, epoch, dispatch]);
 
   // Save position for ChoiceSelection fallback (during transition)
   useEffect(() => {
@@ -104,37 +114,24 @@ export function UnifiedCardMenu() {
   const handleActionSelect = useCallback(
     (_wedgeId: string, wedge: ActionSelectWedge) => {
       if (interactionState.type !== "action-select") return;
+      const selection = selectCardPlay(interactionState, wedge, epoch);
+      if (!selection) {
+        dispatch({ type: CARD_INTERACTION_CLOSE_MENU });
+        return;
+      }
 
       playSound("cardPlay");
-
-      const { cardActions } = interactionState;
+      sendAction(selection.action, selection.epoch);
 
       if (wedge.actionType === "basic") {
-        if (cardActions.basic) {
-          sendAction(cardActions.basic);
-        }
         dispatch({ type: "SELECT_BASIC" });
       } else if (wedge.actionType === "powered") {
-        // Each powered variant is a separate LegalAction with mana pre-selected.
-        // If there's only one powered option, send it directly.
-        // If multiple, we use the wedge's manaColor to find the right one.
-        const manaColor = wedge.manaColor;
-        const match = manaColor
-          ? cardActions.powered.find(p => p.manaColor === manaColor)
-          : cardActions.powered[0];
-        if (match) {
-          sendAction(match.action);
-          dispatch({ type: "SELECT_BASIC" }); // Skip mana-select, go straight to completing
-        }
+        dispatch({ type: "SELECT_BASIC" }); // Mana payment is encoded in the action.
       } else if (wedge.actionType === "sideways" && wedge.sidewaysAs) {
-        const match = cardActions.sideways.find(s => s.sidewaysAs === wedge.sidewaysAs);
-        if (match) {
-          sendAction(match.action);
-        }
         dispatch({ type: "SELECT_SIDEWAYS", as: wedge.sidewaysAs });
       }
     },
-    [interactionState, dispatch, sendAction]
+    [interactionState, dispatch, sendAction, epoch]
   );
 
   // Handle effect choice selection — send the actual LegalAction from legalActions

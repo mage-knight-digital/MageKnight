@@ -18,6 +18,9 @@ import type {
 } from "@mage-knight/shared";
 import type { CardActionGroup } from "../../rust/legalActionUtils";
 
+export const CARD_INTERACTION_STATE_ACTION_SELECT = "action-select" as const;
+export const CARD_INTERACTION_STATE_MANA_SELECT = "mana-select" as const;
+
 /**
  * Pending info from the Rust engine's ClientPlayer.pending field.
  * Re-exported alias for convenience.
@@ -36,6 +39,7 @@ interface CardInteractionBase {
   readonly cardId: CardId;
   /** Index of the card in hand (for positioning) */
   readonly cardIndex: number;
+  readonly snapshotEpoch: number;
   /** Playability info for wedge configuration */
   readonly playability: PlayableCard;
   /** Typed Rust LegalActions grouped for this card */
@@ -133,6 +137,7 @@ interface OpenMenuAction {
   readonly type: typeof CARD_INTERACTION_OPEN_MENU;
   readonly cardId: CardId;
   readonly cardIndex: number;
+  readonly snapshotEpoch: number;
   readonly playability: PlayableCard;
   readonly cardActions: CardActionGroup;
   readonly sourceRect: DOMRect;

@@ -18,6 +18,18 @@ function makePlayableCard(overrides: Partial<PlayableCard> = {}): PlayableCard {
 }
 
 describe("buildActionSelectConfig", () => {
+  it("keeps free powered play distinct from mana-paid variants", () => {
+    const config = buildActionSelectConfig(makePlayableCard(), false, [
+      { manaColor: null },
+      { manaColor: "red" },
+    ]);
+    const powered = config.wedges.filter((w) => w.actionType === "powered");
+    expect(powered.map((w) => [w.manaColor, w.sublabel])).toEqual([
+      [null, "Free"],
+      ["red", "Red Mana"],
+    ]);
+  });
+
   it("creates one powered wedge per affordable mana color for AnyBasic cards", () => {
     const config = buildActionSelectConfig(makePlayableCard(), false, [
       { manaColor: "red" },

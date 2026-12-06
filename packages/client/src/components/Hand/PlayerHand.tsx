@@ -50,7 +50,7 @@ export interface PlayerHandProps {
 }
 
 export function PlayerHand({ onOfferViewChange }: PlayerHandProps = {}) {
-  const { state, legalActions } = useGame();
+  const { state, legalActions, epoch } = useGame();
   const player = useMyPlayer();
   const isMyTurn = useIsMyTurn();
   const { state: cardInteractionState, dispatch: cardInteractionDispatch } = useCardInteraction();
@@ -164,15 +164,15 @@ export function PlayerHand({ onOfferViewChange }: PlayerHandProps = {}) {
 
   // Get playable cards — convert CardActionGroup to a strictly typed PlayableCard map
   const playableCardMap = useMemo(() => {
-    const map = new Map<CardId, PlayableCard>();
-    for (const [cardId, group] of cardActions) {
-      const typedCardId = cardId as CardId;
-      map.set(typedCardId, {
+    const map = new Map<number, PlayableCard>();
+    for (const [handIndex, group] of cardActions) {
+      const typedCardId = group.cardId as CardId;
+      map.set(handIndex, {
         cardId: typedCardId,
-        name: cardId,
+        name: group.cardId,
         canPlayBasic: !!group.basic,
         canPlayPowered: group.powered.length > 0,
-        requiredMana: group.powered[0]?.manaColor as ManaColor | undefined,
+        requiredMana: (group.powered[0]?.manaColor ?? undefined) as ManaColor | undefined,
         basicEffectDescription: "",
         poweredEffectDescription: "",
         isSpell: false, // Rust doesn't distinguish — not needed for action dispatch
@@ -235,11 +235,11 @@ export function PlayerHand({ onOfferViewChange }: PlayerHandProps = {}) {
     const cardId = handArray[index];
     if (!cardId) return;
 
-    const playability = playableCardMap.get(cardId);
-    const actions = cardActions.get(cardId);
+    const playability = playableCardMap.get(index);
+    const actions = cardActions.get(index);
 
     // Don't allow selecting non-playable cards
-    if (!playability || !actions) {
+    if (!playability || !actions || actions.cardId !== cardId) {
       return;
     }
 
@@ -254,12 +254,13 @@ export function PlayerHand({ onOfferViewChange }: PlayerHandProps = {}) {
         type: "OPEN_MENU",
         cardId,
         cardIndex: index,
+        snapshotEpoch: epoch,
         playability,
         cardActions: actions,
         sourceRect: rect,
       });
     }
-  }, [isMyTurn, handArray, playableCardMap, cardActions, activeMenuState, cardInteractionDispatch]);
+  }, [isMyTurn, handArray, playableCardMap, cardActions, activeMenuState, cardInteractionDispatch, epoch]);
 
   // Handle unit click - show ability selection menu
   const handleUnitClick = useCallback((info: UnitClickInfo) => {

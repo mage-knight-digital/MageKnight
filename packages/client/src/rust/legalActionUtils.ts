@@ -24,23 +24,22 @@ import {
 } from "./types";
 
 // =============================================================================
-// Card actions — grouped by card_id
+// Card actions — grouped by hand slot
 // =============================================================================
 
 export interface CardActionGroup {
   handIndex: number;
   cardId: string;
   basic?: LegalAction;
-  powered: { manaColor: string; action: LegalAction }[];
+  powered: { manaColor: string | null; action: LegalAction }[];
   sideways: { sidewaysAs: string; action: LegalAction }[];
 }
 
 /**
- * Group all PlayCardBasic/PlayCardPowered/PlayCardSideways by card_id.
- * Returns a Map from card_id to a CardActionGroup.
+ * Group card plays by their concrete index in the hand snapshot.
  */
-export function groupCardActions(actions: LegalAction[]): Map<string, CardActionGroup> {
-  const map = new Map<string, CardActionGroup>();
+export function groupCardActions(actions: LegalAction[]): Map<number, CardActionGroup> {
+  const map = new Map<number, CardActionGroup>();
 
   for (const action of actions) {
     const type = actionType(action);
@@ -54,7 +53,7 @@ export function groupCardActions(actions: LegalAction[]): Map<string, CardAction
     } else if (type === "PlayCardPowered") {
       const cardId = data["card_id"] as string;
       const group = getOrCreate(map, cardId, data["hand_index"] as number);
-      group.powered.push({ manaColor: data["mana_color"] as string, action });
+      group.powered.push({ manaColor: data["mana_color"] as string | null, action });
     } else if (type === "PlayCardSideways") {
       const cardId = data["card_id"] as string;
       const group = getOrCreate(map, cardId, data["hand_index"] as number);
@@ -65,11 +64,11 @@ export function groupCardActions(actions: LegalAction[]): Map<string, CardAction
   return map;
 }
 
-function getOrCreate(map: Map<string, CardActionGroup>, cardId: string, handIndex: number): CardActionGroup {
-  let group = map.get(cardId);
+function getOrCreate(map: Map<number, CardActionGroup>, cardId: string, handIndex: number): CardActionGroup {
+  let group = map.get(handIndex);
   if (!group) {
     group = { handIndex, cardId, powered: [], sideways: [] };
-    map.set(cardId, group);
+    map.set(handIndex, group);
   }
   return group;
 }

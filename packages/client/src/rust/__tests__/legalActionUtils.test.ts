@@ -21,10 +21,32 @@ import {
   extractThugsDamagePayment,
   getEnemyDamageAssignment,
   getSiteHealingCost,
+  groupCardActions,
   pickNextHealingAction,
   reputationInfluenceBonus,
 } from "../legalActionUtils";
 import type { LegalAction, RustClientPlayerFields, RustClientUnitFields } from "../types";
+
+it("keeps actions for duplicate cards in separate hand-slot groups", () => {
+  const MARCH = "march";
+  const actions: LegalAction[] = [
+    { PlayCardBasic: { hand_index: 0, card_id: MARCH } },
+    { PlayCardBasic: { hand_index: 1, card_id: MARCH } },
+    { PlayCardSideways: { hand_index: 0, card_id: MARCH, sideways_as: "move" } },
+    { PlayCardSideways: { hand_index: 1, card_id: MARCH, sideways_as: "attack" } },
+    { PlayCardPowered: { hand_index: 0, card_id: MARCH, mana_color: "red" } },
+    { PlayCardPowered: { hand_index: 0, card_id: MARCH, mana_color: "blue" } },
+    { PlayCardPowered: { hand_index: 1, card_id: MARCH, mana_color: null } },
+  ];
+  const groups = groupCardActions(actions);
+  expect(groups.size).toBe(2);
+  expect(groups.get(0)?.basic).toEqual(actions[0]!);
+  expect(groups.get(1)?.basic).toEqual(actions[1]!);
+  expect(groups.get(0)?.sideways.map((entry) => entry.action)).toEqual([actions[2]!]);
+  expect(groups.get(1)?.sideways.map((entry) => entry.action)).toEqual([actions[3]!]);
+  expect(groups.get(0)?.powered.map((entry) => entry.action)).toEqual([actions[4]!, actions[5]!]);
+  expect(groups.get(1)?.powered.map((entry) => entry.action)).toEqual([actions[6]!]);
+});
 
 describe("site conquest reward legal action extractors", () => {
   it("extracts SelectArtifact options in order", () => {
