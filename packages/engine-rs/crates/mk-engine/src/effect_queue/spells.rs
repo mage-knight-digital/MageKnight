@@ -5,7 +5,7 @@ use mk_types::enums::*;
 use mk_types::ids::CardId;
 use mk_types::modifier::*;
 use mk_types::pending::{
-    ActivePending, ChoiceResolution, EffectMode, PendingChoice,
+    ActivePending, ChoiceResolution, ContinuationEntry, EffectMode, PendingChoice,
 };
 use mk_types::state::*;
 
@@ -325,12 +325,22 @@ pub(super) fn execute_sacrifice_pair(
 }
 
 /// Mana Claim: select an unclaimed basic-color die from the source.
-pub(super) fn apply_mana_claim(state: &mut GameState, player_idx: usize, with_curse: bool) -> ResolveResult {
+pub(super) fn apply_mana_claim(
+    state: &mut GameState,
+    player_idx: usize,
+    with_curse: bool,
+    source_card_id: Option<&CardId>,
+) -> ResolveResult {
+    let source_card_id = source_card_id
+        .cloned()
+        .or_else(|| state.players[player_idx].play_area.last().cloned());
     resolve_eligible_noop_choice(
         available_basic_source_dice(state),
         |(die_id, color)| {
             // Auto-select die → go to mode choice
-            setup_mana_claim_mode_choice(state, player_idx, die_id, color, with_curse);
+            setup_mana_claim_mode_choice(
+                state, player_idx, die_id, color, with_curse, source_card_id, Vec::new(),
+            );
             ResolveResult::PendingSet
         },
         |eligible_dice| {
@@ -351,16 +361,18 @@ pub(super) fn setup_mana_claim_mode_choice(
     die_id: mk_types::ids::SourceDieId,
     color: BasicManaColor,
     with_curse: bool,
+    source_card_id: Option<CardId>,
+    continuation: Vec<ContinuationEntry>,
 ) {
     // Option 0: Burst (3 tokens)
     // Option 1: Sustained (1 token/turn)
     let options = vec![CardEffect::Noop, CardEffect::Noop];
     state.players[player_idx].pending.active = Some(ActivePending::Choice(PendingChoice {
-        card_id: None,
+        card_id: source_card_id,
         skill_id: None,
         unit_instance_id: None,
         options,
-        continuation: Vec::new(),
+        continuation,
         movement_bonus_applied: false,
         resolution: ChoiceResolution::ManaClaimModeSelect {
             die_id,

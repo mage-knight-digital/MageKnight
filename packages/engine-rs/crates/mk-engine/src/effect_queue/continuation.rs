@@ -41,7 +41,7 @@ pub(crate) fn run_effect(
 }
 
 /// Resume saved entries in their original order, retaining their individual sources.
-pub(super) fn run_continuation(
+pub(crate) fn run_continuation(
     state: &mut GameState,
     player_idx: usize,
     continuation: Vec<ContinuationEntry>,
@@ -53,6 +53,27 @@ pub(super) fn run_continuation(
         source_card_id: entry.source_card_id,
     }).collect();
     run_effects(state, player_idx, effects, pending_source_card_id, undo)
+}
+
+/// Move a completed custom pending's outer sequence behind any nested pending,
+/// or resume it when there is no pending left. A multi-phase pending retains it.
+pub(crate) fn resume_custom_pending(
+    state: &mut GameState,
+    player_idx: usize,
+    undo: Option<&mut UndoStack>,
+) {
+    let pending = &mut state.players[player_idx].pending;
+    match &mut pending.active {
+        Some(ActivePending::Choice(choice)) => choice.continuation.append(&mut pending.continuation),
+        Some(ActivePending::SelectCombatEnemy { continuation, .. }) => {
+            continuation.append(&mut pending.continuation);
+        }
+        None => {
+            let continuation = std::mem::take(&mut pending.continuation);
+            run_continuation(state, player_idx, continuation, None, undo);
+        }
+        Some(_) => {}
+    }
 }
 
 /// Drain an ordered effect sequence, installing the legacy choice on pause.
@@ -73,8 +94,13 @@ pub(super) fn run_effects(
             continuation,
             resolution,
         } => {
+            let card_id = if matches!(resolution, mk_types::pending::ChoiceResolution::ManaClaimDieSelect { .. }) {
+                queue.paused_source.clone().or(pending_source_card_id)
+            } else {
+                pending_source_card_id.or_else(|| queue.paused_source.clone())
+            };
             state.players[player_idx].pending.active = Some(ActivePending::Choice(PendingChoice {
-                card_id: pending_source_card_id,
+                card_id,
                 skill_id: None,
                 unit_instance_id: None,
                 options,
@@ -107,6 +133,55 @@ mod tests {
     const EFFECT_SOURCE: &str = "blood_ritual";
     const PENDING_SOURCE: &str = "blood_of_ancients";
     const CONTINUATION_SOURCE: &str = "march";
+
+    #[test]
+    fn game_state_without_custom_continuation_deserializes() {
+        let state = create_solo_game(42, Hero::Arythea);
+        let mut json = serde_json::to_value(&state).unwrap();
+        for player in json["players"].as_array_mut().unwrap() {
+            player["pending"].as_object_mut().unwrap().remove("continuation");
+        }
+        let restored: GameState = serde_json::from_value(json).unwrap();
+        assert!(restored.players.iter().all(|player| player.pending.continuation.is_empty()));
+    }
+
+    #[test]
+    fn mixed_source_sequence_waits_for_training_before_move() {
+        let mut state = create_solo_game(42, Hero::Arythea);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.players[0].hand = vec![CardId::from(CONTINUATION_SOURCE)];
+        state.offers.advanced_actions.clear();
+        state.decks.advanced_action_deck.clear();
+        let mut undo = UndoStack::new();
+        let entries = vec![
+            ContinuationEntry { effect: CardEffect::Training { mode: EffectMode::Basic }, source_card_id: Some(CardId::from(EFFECT_SOURCE)) },
+            ContinuationEntry { effect: CardEffect::GainMove { amount: 2 }, source_card_id: Some(CardId::from(CONTINUATION_SOURCE)) },
+        ];
+        assert_eq!(run_continuation(&mut state, 0, entries, None, Some(&mut undo)), ContinuationOutcome::CustomPending);
+        let Some(ActivePending::Training(training)) = &state.players[0].pending.active else { panic!("expected training") };
+        assert_eq!(training.source_card_id.as_str(), EFFECT_SOURCE);
+        assert_eq!(state.players[0].move_points, 0);
+        assert_eq!(state.players[0].pending.continuation[0].source_card_id.as_ref().map(CardId::as_str), Some(CONTINUATION_SOURCE));
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let action = legal.actions.iter().find(|action| matches!(action, mk_types::legal_action::LegalAction::ResolveTraining { selection_index: 0 })).unwrap();
+        crate::action_pipeline::apply_legal_action(&mut state, &mut undo, 0, action, legal.epoch).unwrap();
+        assert_eq!(state.players[0].move_points, 2);
+        assert!(state.players[0].removed_cards.iter().any(|card| card.as_str() == CONTINUATION_SOURCE));
+        assert!(state.players[0].pending.continuation.is_empty());
+    }
+
+    #[test]
+    fn resumed_mana_claim_uses_its_own_source() {
+        let mut state = create_solo_game(42, Hero::Arythea);
+        state.round_phase = RoundPhase::PlayerTurns;
+        let entries = vec![ContinuationEntry {
+            effect: CardEffect::ManaClaim { with_curse: false },
+            source_card_id: Some(CardId::from(CONTINUATION_SOURCE)),
+        }];
+        assert_eq!(run_continuation(&mut state, 0, entries, Some(CardId::from(PENDING_SOURCE)), None), ContinuationOutcome::ChoiceInstalled);
+        let Some(ActivePending::Choice(choice)) = &state.players[0].pending.active else { panic!("expected choice") };
+        assert_eq!(choice.card_id.as_ref().map(CardId::as_str), Some(CONTINUATION_SOURCE));
+    }
 
     // Independent copy of the original card-local queue sequence. Keep this
     // reference only for the boundary comparison, not production dispatch.
@@ -266,8 +341,14 @@ mod tests {
                 );
             }
             if let ContinuationOutcome::CustomPending = new {
-                // PendingSet discards the remaining queue, as before.
+                // The next effect waits until the custom pending completes.
                 assert_eq!(new_state.players[0].move_points, 0);
+                assert_eq!(new_state.players[0].pending.continuation.len(), 1);
+                let Some(ActivePending::Training(pending)) = &new_state.players[0].pending.active else {
+                    panic!("expected training")
+                };
+                assert_eq!(pending.source_card_id.as_str(), EFFECT_SOURCE);
+                assert_eq!(new_state.players[0].pending.continuation[0].source_card_id.as_ref().map(CardId::as_str), Some(CONTINUATION_SOURCE));
             }
         }
     }

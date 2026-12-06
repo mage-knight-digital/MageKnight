@@ -130,8 +130,9 @@ pub(super) fn resolve_one(
             *bonus_per_card,
             *max_discards,
             *discard_filter,
+            source_card_id,
         ),
-        CardEffect::Decompose { mode } => apply_decompose(state, player_idx, *mode),
+        CardEffect::Decompose { mode } => apply_decompose(state, player_idx, *mode, source_card_id),
         CardEffect::DiscardForAttack { attacks_by_color } => {
             apply_discard_for_attack(state, player_idx, attacks_by_color)
         }
@@ -185,7 +186,7 @@ pub(super) fn resolve_one(
             apply_discard_for_crystal(state, player_idx, *optional)
         }
         CardEffect::Sacrifice => apply_sacrifice(state, player_idx),
-        CardEffect::ManaClaim { with_curse } => apply_mana_claim(state, player_idx, *with_curse),
+        CardEffect::ManaClaim { with_curse } => apply_mana_claim(state, player_idx, *with_curse, source_card_id),
 
         // === Advanced Action effects ===
         CardEffect::SelectUnitForModifier { modifier, duration } => {
@@ -201,14 +202,14 @@ pub(super) fn resolve_one(
         CardEffect::CrystalMasteryPowered => apply_crystal_mastery_powered(state, player_idx),
         CardEffect::ManaStormBasic => apply_mana_storm_basic(state, player_idx, undo),
         CardEffect::ManaStormPowered => apply_mana_storm_powered(state, player_idx, undo),
-        CardEffect::Training { mode } => apply_training(state, player_idx, *mode),
+        CardEffect::Training { mode } => apply_training(state, player_idx, *mode, source_card_id),
         CardEffect::SpellForgeBasic => apply_spell_forge_basic(state, player_idx),
         CardEffect::SpellForgePowered => apply_spell_forge_powered(state, player_idx),
         CardEffect::MagicTalentBasic => apply_magic_talent_basic(state, player_idx),
         CardEffect::MagicTalentPowered => apply_magic_talent_powered(state, player_idx, undo),
         CardEffect::BloodOfAncientsBasic => apply_blood_of_ancients_basic(state, player_idx, undo),
         CardEffect::BloodOfAncientsPowered => apply_blood_of_ancients_powered(state, player_idx),
-        CardEffect::MaximalEffect { mode } => apply_maximal_effect(state, player_idx, *mode),
+        CardEffect::MaximalEffect { mode } => apply_maximal_effect(state, player_idx, *mode, source_card_id),
         CardEffect::PeacefulMomentAction { influence, allow_refresh } => {
             apply_peaceful_moment_action(state, player_idx, *influence, *allow_refresh)
         }
@@ -265,8 +266,8 @@ pub(super) fn resolve_one(
         CardEffect::RollForCrystals { die_count } => {
             apply_roll_for_crystals(state, player_idx, *die_count, undo)
         }
-        CardEffect::BookOfWisdom { mode } => apply_book_of_wisdom(state, player_idx, *mode),
-        CardEffect::TomeOfAllSpells { mode } => apply_tome_of_all_spells(state, player_idx, *mode),
+        CardEffect::BookOfWisdom { mode } => apply_book_of_wisdom(state, player_idx, *mode, source_card_id),
+        CardEffect::TomeOfAllSpells { mode } => apply_tome_of_all_spells(state, player_idx, *mode, source_card_id),
         CardEffect::CircletOfProficiencyBasic => apply_circlet_of_proficiency(state, player_idx, EffectMode::Basic),
         CardEffect::CircletOfProficiencyPowered => apply_circlet_of_proficiency(state, player_idx, EffectMode::Powered),
         CardEffect::MysteriousBox => apply_mysterious_box(state, player_idx, undo),

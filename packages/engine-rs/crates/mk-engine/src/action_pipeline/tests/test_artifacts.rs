@@ -4,6 +4,29 @@ const TEST_FIREBALL_CARD_ID: &str = "fireball";
 const TEST_MARCH_CARD_ID: &str = "march";
 
 #[test]
+fn mysterious_box_awards_fame_after_book_of_wisdom_resolves() {
+    const MYSTERIOUS_BOX: &str = "mysterious_box";
+    const BOOK_OF_WISDOM: &str = "book_of_wisdom";
+    const REFRESHING_WALK: &str = "refreshing_walk";
+    let mut state = setup_playing_game(vec![MYSTERIOUS_BOX, TEST_MARCH_CARD_ID]);
+    state.offers.artifacts = vec![CardId::from(BOOK_OF_WISDOM)];
+    state.offers.advanced_actions = vec![CardId::from(REFRESHING_WALK)];
+    state.decks.advanced_action_deck.clear();
+    let initial_fame = state.players[0].fame;
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action,
+        LegalAction::PlayCardBasic { hand_index: 0, card_id } if card_id.as_str() == MYSTERIOUS_BOX));
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action,
+        LegalAction::ResolveChoice { choice_index: 0 }));
+    assert!(matches!(state.players[0].pending.active, Some(ActivePending::BookOfWisdom(_))));
+    assert_eq!(state.players[0].fame, initial_fame);
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action,
+        LegalAction::ResolveBookOfWisdom { selection_index: 0 }));
+    assert_eq!(state.players[0].fame, initial_fame + 1);
+    assert!(state.players[0].discard.iter().any(|card| card.as_str() == REFRESHING_WALK));
+}
+
+#[test]
 fn book_of_wisdom_excludes_spells_from_both_modes() {
     for mode in [EffectMode::Basic, EffectMode::Powered] {
         let mut state = setup_playing_game(vec![TEST_FIREBALL_CARD_ID, TEST_MARCH_CARD_ID]);

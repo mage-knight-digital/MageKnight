@@ -15,6 +15,7 @@ pub(super) fn apply_tome_of_all_spells(
     state: &mut GameState,
     player_idx: usize,
     mode: EffectMode,
+    source_card_id: Option<&CardId>,
 ) -> ResolveResult {
     use mk_types::pending::{PendingTomeOfAllSpells, TomeOfAllSpellsPhase};
 
@@ -30,10 +31,9 @@ pub(super) fn apply_tome_of_all_spells(
         return ResolveResult::Skipped;
     }
 
-    let source_card = state.players[player_idx]
-        .play_area
-        .last()
+    let source_card = source_card_id
         .cloned()
+        .or_else(|| state.players[player_idx].play_area.last().cloned())
         .unwrap_or_else(|| CardId::from(TOME_OF_ALL_SPELLS_CARD_ID));
 
     state.players[player_idx].pending.active =

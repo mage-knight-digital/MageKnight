@@ -934,6 +934,9 @@ pub enum DeferredPending {
 pub struct PendingQueue {
     pub active: Option<ActivePending>,
     pub deferred: ArrayVec<DeferredPending, MAX_DEFERRED>,
+    /// Effects waiting for the current custom pending to finish.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub continuation: Vec<ContinuationEntry>,
 }
 
 impl PendingQueue {
@@ -941,6 +944,7 @@ impl PendingQueue {
         Self {
             active: None,
             deferred: ArrayVec::new(),
+            continuation: Vec::new(),
         }
     }
 
@@ -987,5 +991,11 @@ mod tests {
     fn pending_queue_default() {
         let q = PendingQueue::default();
         assert!(q.is_empty());
+    }
+
+    #[test]
+    fn pending_queue_deserializes_without_continuation() {
+        let q: PendingQueue = serde_json::from_str(r#"{"active":null,"deferred":[]}"#).unwrap();
+        assert!(q.continuation.is_empty());
     }
 }

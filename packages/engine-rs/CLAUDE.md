@@ -130,7 +130,7 @@ EffectQueue { queue: VecDeque<QueuedEffect> }
       1 option → auto-resolve (push to front)
       N options → return NeedsChoice { options, continuation }
 ```
-The queue is ephemeral (created per-action, not persisted). When a choice pauses resolution, remaining queue entries become the "continuation" stored in player pending state.
+The queue is ephemeral (created per-action, not persisted). When resolution pauses, remaining entries are saved with their individual sources: choices and combat enemy selections own their continuations, while custom pending effects use `PendingQueue::continuation`. Resume only after the final phase, with nested effects ahead of the saved entries.
 
 ### 7. Mulberry32 RNG (seed-for-seed parity with TS)
 RngState { seed: u32, counter: u32 } with `next_f64()`, `next_int()`, `shuffle()`. Counter starts at 0, increments by 1 each call. Input to mulberry32 is `seed.wrapping_add(counter)`.

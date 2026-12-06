@@ -19,6 +19,7 @@ pub(super) fn apply_training(
     state: &mut GameState,
     player_idx: usize,
     mode: EffectMode,
+    source_card_id: Option<&CardId>,
 ) -> ResolveResult {
     let player = &state.players[player_idx];
 
@@ -29,10 +30,9 @@ pub(super) fn apply_training(
         return ResolveResult::Skipped;
     }
 
-    let source_card_id = state.players[player_idx]
-        .play_area
-        .last()
+    let source_card_id = source_card_id
         .cloned()
+        .or_else(|| state.players[player_idx].play_area.last().cloned())
         .unwrap_or_else(|| CardId::from(TRAINING_CARD_ID));
 
     state.players[player_idx].pending.active = Some(ActivePending::Training(PendingTraining {
