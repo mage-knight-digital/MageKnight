@@ -320,19 +320,35 @@ async fn send_room_close_error(socket: &mut WebSocket, reason: ConnectionCloseRe
     send_error_and_close(socket, &msg, code, close_reason).await;
 }
 
+const WS_SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const WS_CLOSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+async fn send_json_with_timeout(
+    socket: &mut WebSocket,
+    msg: &ServerMessage,
+    timeout: std::time::Duration,
+) -> Result<(), ()> {
+    match tokio::time::timeout(timeout, send_json(socket, msg)).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(_)) | Err(_) => Err(()),
+    }
+}
+
 async fn send_error_and_close(
     socket: &mut WebSocket,
     msg: &ServerMessage,
     code: u16,
     reason: &'static str,
 ) {
-    let _ = send_json(socket, msg).await;
-    let _ = socket
-        .send(Message::Close(Some(CloseFrame {
+    let _ = send_json_with_timeout(socket, msg, WS_CLOSE_TIMEOUT).await;
+    let _ = tokio::time::timeout(
+        WS_CLOSE_TIMEOUT,
+        socket.send(Message::Close(Some(CloseFrame {
             code,
             reason: reason.into(),
-        })))
-        .await;
+        }))),
+    )
+    .await;
 }
 
 async fn handle_socket(
@@ -421,6 +437,7 @@ async fn handle_socket(
         }
 
         tokio::select! {
+            biased;
             maybe_room_close = recv_room_close(&mut slot.room_close_rx) => {
                 slot.room_close_rx = None;
                 slot.room_rx = None;
@@ -430,10 +447,27 @@ async fn handle_socket(
                 }
                 break;
             }
+            maybe_superseded = recv_local_superseded(&mut slot.local_superseded_rx) => {
+                slot.local_superseded_rx = None;
+                if maybe_superseded.is_some() {
+                    slot.local_binding = None;
+                    send_error_and_close(
+                        &mut socket,
+                        &LocalSessionError::SessionSuperseded.to_server_error(),
+                        WS_CLOSE_SESSION_SUPERSEDED,
+                        ERR_SESSION_SUPERSEDED,
+                    )
+                    .await;
+                    break;
+                }
+            }
             maybe_outbound = recv_room_msg(&mut slot.room_rx) => {
                 match maybe_outbound {
                     Some(out_msg) => {
-                        if send_json(&mut socket, &out_msg).await.is_err() {
+                        if send_json_with_timeout(&mut socket, &out_msg, WS_SEND_TIMEOUT)
+                            .await
+                            .is_err()
+                        {
                             break;
                         }
                     }
@@ -450,20 +484,6 @@ async fn handle_socket(
                         }
                         break;
                     }
-                }
-            }
-            maybe_superseded = recv_local_superseded(&mut slot.local_superseded_rx) => {
-                slot.local_superseded_rx = None;
-                if maybe_superseded.is_some() {
-                    slot.local_binding = None;
-                    send_error_and_close(
-                        &mut socket,
-                        &LocalSessionError::SessionSuperseded.to_server_error(),
-                        WS_CLOSE_SESSION_SUPERSEDED,
-                        ERR_SESSION_SUPERSEDED,
-                    )
-                    .await;
-                    break;
                 }
             }
             maybe_inbound = socket.recv() => {
@@ -497,7 +517,10 @@ async fn handle_socket(
                         send_error_and_close(&mut socket, &resp, code, close_reason).await;
                         break 'ws_loop;
                     }
-                    if send_json(&mut socket, &resp).await.is_err() {
+                    if send_json_with_timeout(&mut socket, &resp, WS_SEND_TIMEOUT)
+                        .await
+                        .is_err()
+                    {
                         break 'ws_loop;
                     }
                 }
@@ -4292,8 +4315,20 @@ mod tests {
             }
         }
 
-        // ws0 must receive slow_client + Close(1013), NOT session_superseded / Close(4001).
-        let slow_err = ws_recv_json(&mut ws0).await;
+        // ws0 must receive slow_client + Close(1013), NOT session_superseded / Close(4001),
+        // even if a queued state_update was already dispatched before the close signal ran.
+        let slow_err = tokio::time::timeout(Duration::from_secs(2), async {
+            for _ in 0..=config.connection_queue_capacity {
+                let msg = ws_recv_json(&mut ws0).await;
+                if msg["type"] == "state_update" {
+                    continue;
+                }
+                return msg;
+            }
+            panic!("expected slow_client error after queued state_update frames");
+        })
+        .await
+        .expect("slow socket should receive slow_client error promptly");
         assert_eq!(slow_err["type"], "error");
         assert_eq!(slow_err["errorCode"], ERR_SLOW_CLIENT);
         match tokio::time::timeout(Duration::from_secs(2), ws0.next())
