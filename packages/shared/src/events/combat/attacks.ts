@@ -45,31 +45,6 @@ export interface EnemyDefeatedEvent {
   readonly fameGained: number;
 }
 
-/**
- * Creates an EnemyDefeatedEvent.
- */
-export function createEnemyDefeatedEvent(
-  enemyInstanceId: string,
-  enemyName: string,
-  fameGained: number
-): EnemyDefeatedEvent {
-  return {
-    type: ENEMY_DEFEATED,
-    enemyInstanceId,
-    enemyName,
-    fameGained,
-  };
-}
-
-/**
- * Type guard for EnemyDefeatedEvent.
- */
-export function isEnemyDefeatedEvent(event: {
-  type: string;
-}): event is EnemyDefeatedEvent {
-  return event.type === ENEMY_DEFEATED;
-}
-
 // ============================================================================
 // ATTACK_FAILED
 // ============================================================================
@@ -106,22 +81,6 @@ export interface AttackFailedEvent {
   readonly attackValue: number;
   /** Attack value needed to defeat */
   readonly requiredAttack: number;
-}
-
-/**
- * Creates an AttackFailedEvent.
- */
-export function createAttackFailedEvent(
-  targetEnemyInstanceIds: readonly string[],
-  attackValue: number,
-  requiredAttack: number
-): AttackFailedEvent {
-  return {
-    type: ATTACK_FAILED,
-    targetEnemyInstanceIds,
-    attackValue,
-    requiredAttack,
-  };
 }
 
 // ============================================================================
@@ -165,33 +124,6 @@ export interface AttackAssignedEvent {
   readonly amount: number;
 }
 
-/**
- * Creates an AttackAssignedEvent.
- */
-export function createAttackAssignedEvent(
-  enemyInstanceId: string,
-  attackType: "ranged" | "siege" | "melee",
-  element: "physical" | "fire" | "ice" | "coldFire",
-  amount: number
-): AttackAssignedEvent {
-  return {
-    type: ATTACK_ASSIGNED,
-    enemyInstanceId,
-    attackType,
-    element,
-    amount,
-  };
-}
-
-/**
- * Type guard for AttackAssignedEvent.
- */
-export function isAttackAssignedEvent(event: {
-  type: string;
-}): event is AttackAssignedEvent {
-  return event.type === ATTACK_ASSIGNED;
-}
-
 // ============================================================================
 // ATTACK_UNASSIGNED
 // ============================================================================
@@ -232,33 +164,6 @@ export interface AttackUnassignedEvent {
   readonly amount: number;
 }
 
-/**
- * Creates an AttackUnassignedEvent.
- */
-export function createAttackUnassignedEvent(
-  enemyInstanceId: string,
-  attackType: "ranged" | "siege" | "melee",
-  element: "physical" | "fire" | "ice" | "coldFire",
-  amount: number
-): AttackUnassignedEvent {
-  return {
-    type: ATTACK_UNASSIGNED,
-    enemyInstanceId,
-    attackType,
-    element,
-    amount,
-  };
-}
-
-/**
- * Type guard for AttackUnassignedEvent.
- */
-export function isAttackUnassignedEvent(event: {
-  type: string;
-}): event is AttackUnassignedEvent {
-  return event.type === ATTACK_UNASSIGNED;
-}
-
 // ============================================================================
 // MOVE_CONVERTED_TO_ATTACK (Agility card)
 // ============================================================================
@@ -285,29 +190,4 @@ export interface MoveConvertedToAttackEvent {
   readonly attackGained: number;
   /** Type of attack gained */
   readonly attackType: "melee" | "ranged";
-}
-
-/**
- * Creates a MoveConvertedToAttackEvent.
- */
-export function createMoveConvertedToAttackEvent(
-  movePointsSpent: number,
-  attackGained: number,
-  attackType: "melee" | "ranged"
-): MoveConvertedToAttackEvent {
-  return {
-    type: MOVE_CONVERTED_TO_ATTACK,
-    movePointsSpent,
-    attackGained,
-    attackType,
-  };
-}
-
-/**
- * Type guard for MoveConvertedToAttackEvent.
- */
-export function isMoveConvertedToAttackEvent(
-  event: { type: string }
-): event is MoveConvertedToAttackEvent {
-  return event.type === MOVE_CONVERTED_TO_ATTACK;
 }

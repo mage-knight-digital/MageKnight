@@ -54,20 +54,6 @@ export function getAllNeighbors(coord: HexCoord): HexCoord[] {
 // ============================================================================
 
 /**
- * Direction-specific offsets for tile placement.
- * These position tile centers so they connect with exactly 3 adjacent hex pairs.
- * Used for calculating where new tiles will be placed when exploring.
- */
-export const TILE_PLACEMENT_OFFSETS: Record<HexDirection, HexCoord> = {
-  E: { q: 3, r: -2 },
-  NE: { q: 1, r: -3 },
-  NW: { q: -1, r: -2 },
-  W: { q: -3, r: 1 },
-  SW: { q: -2, r: 3 },
-  SE: { q: 1, r: 2 },
-};
-
-/**
  * Offsets for the 7 hexes that make up a tile (flower pattern).
  */
 export const TILE_HEX_OFFSETS: readonly HexCoord[] = [
@@ -79,39 +65,3 @@ export const TILE_HEX_OFFSETS: readonly HexCoord[] = [
   { q: -1, r: 0 },
   { q: 0, r: -1 },
 ];
-
-/**
- * Find which tile a hex belongs to.
- * Returns the tile center coordinate, or null if hex is not on any tile.
- */
-export function findTileCenterForHex(
-  hexCoord: HexCoord,
-  tileCenters: readonly HexCoord[]
-): HexCoord | null {
-  for (const center of tileCenters) {
-    for (const offset of TILE_HEX_OFFSETS) {
-      if (
-        hexCoord.q === center.q + offset.q &&
-        hexCoord.r === center.r + offset.r
-      ) {
-        return center;
-      }
-    }
-  }
-  return null;
-}
-
-/**
- * Calculate where a new tile would be placed when exploring in a direction.
- * Takes the current tile center and returns the new tile's center position.
- */
-export function calculateTilePlacementPosition(
-  fromTileCenter: HexCoord,
-  direction: HexDirection
-): HexCoord {
-  const offset = TILE_PLACEMENT_OFFSETS[direction];
-  return {
-    q: fromTileCenter.q + offset.q,
-    r: fromTileCenter.r + offset.r,
-  };
-}

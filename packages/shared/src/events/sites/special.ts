@@ -36,20 +36,6 @@ export interface GladeWoundDiscardedEvent {
 }
 
 /**
- * Creates a GladeWoundDiscardedEvent.
- */
-export function createGladeWoundDiscardedEvent(
-  playerId: string,
-  source: "hand" | "discard"
-): GladeWoundDiscardedEvent {
-  return {
-    type: GLADE_WOUND_DISCARDED,
-    playerId,
-    source,
-  };
-}
-
-/**
  * Event type constant for skipping glade wound.
  * @see GladeWoundSkippedEvent
  */
@@ -62,18 +48,6 @@ export interface GladeWoundSkippedEvent {
   readonly type: typeof GLADE_WOUND_SKIPPED;
   /** ID of the player who skipped */
   readonly playerId: string;
-}
-
-/**
- * Creates a GladeWoundSkippedEvent.
- */
-export function createGladeWoundSkippedEvent(
-  playerId: string
-): GladeWoundSkippedEvent {
-  return {
-    type: GLADE_WOUND_SKIPPED,
-    playerId,
-  };
 }
 
 /**
@@ -93,20 +67,6 @@ export interface GladeManaGainedEvent {
   readonly playerId: string;
   /** Color of mana gained (gold or black) */
   readonly manaColor: SpecialManaColor;
-}
-
-/**
- * Creates a GladeManaGainedEvent.
- */
-export function createGladeManaGainedEvent(
-  playerId: string,
-  manaColor: SpecialManaColor
-): GladeManaGainedEvent {
-  return {
-    type: GLADE_MANA_GAINED,
-    playerId,
-    manaColor,
-  };
 }
 
 // ============================================================================
@@ -130,20 +90,6 @@ export interface DeepMineCrystalGainedEvent {
   readonly playerId: string;
   /** Color of crystal gained */
   readonly color: BasicManaColor;
-}
-
-/**
- * Creates a DeepMineCrystalGainedEvent.
- */
-export function createDeepMineCrystalGainedEvent(
-  playerId: string,
-  color: BasicManaColor
-): DeepMineCrystalGainedEvent {
-  return {
-    type: DEEP_MINE_CRYSTAL_GAINED,
-    playerId,
-    color,
-  };
 }
 
 // ============================================================================
@@ -172,22 +118,6 @@ export interface CardReclaimedEvent {
 }
 
 /**
- * Creates a CardReclaimedEvent.
- */
-export function createCardReclaimedEvent(
-  playerId: string,
-  cardId: string,
-  source: string
-): CardReclaimedEvent {
-  return {
-    type: CARD_RECLAIMED,
-    playerId,
-    cardId,
-    source,
-  };
-}
-
-/**
  * Event type constant for skipping crystal joy reclaim.
  * @see CrystalJoyReclaimSkippedEvent
  */
@@ -200,18 +130,6 @@ export interface CrystalJoyReclaimSkippedEvent {
   readonly type: typeof CRYSTAL_JOY_RECLAIM_SKIPPED;
   /** ID of the player who skipped */
   readonly playerId: string;
-}
-
-/**
- * Creates a CrystalJoyReclaimSkippedEvent.
- */
-export function createCrystalJoyReclaimSkippedEvent(
-  playerId: string
-): CrystalJoyReclaimSkippedEvent {
-  return {
-    type: CRYSTAL_JOY_RECLAIM_SKIPPED,
-    playerId,
-  };
 }
 
 // ============================================================================

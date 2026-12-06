@@ -44,39 +44,6 @@ export interface GameStartedEvent {
   readonly scenario: string;
 }
 
-/**
- * Creates a GameStartedEvent.
- *
- * @param playerCount - Number of players (1-4)
- * @param scenario - Scenario identifier string
- * @returns A new GameStartedEvent
- *
- * @example
- * const event = createGameStartedEvent(2, "first_reconnaissance");
- */
-export function createGameStartedEvent(
-  playerCount: number,
-  scenario: string
-): GameStartedEvent {
-  return {
-    type: GAME_STARTED,
-    playerCount,
-    scenario,
-  };
-}
-
-/**
- * Type guard for GameStartedEvent.
- *
- * @param event - Any game event
- * @returns True if the event is a GameStartedEvent
- */
-export function isGameStartedEvent(event: {
-  type: string;
-}): event is GameStartedEvent {
-  return event.type === GAME_STARTED;
-}
-
 // ============================================================================
 // GAME_ENDED
 // ============================================================================
@@ -118,44 +85,6 @@ export interface GameEndedEvent {
   readonly fullScoreResult?: FinalScoreResult;
 }
 
-/**
- * Creates a GameEndedEvent.
- *
- * @param winningPlayerId - ID of winner, or null for tie
- * @param finalScores - Array of player IDs and their scores
- * @param fullScoreResult - Optional full scoring breakdown
- * @returns A new GameEndedEvent
- */
-export function createGameEndedEvent(
-  winningPlayerId: string | null,
-  finalScores: readonly { readonly playerId: string; readonly score: number }[],
-  fullScoreResult?: FinalScoreResult
-): GameEndedEvent {
-  const event: GameEndedEvent = {
-    type: GAME_ENDED,
-    winningPlayerId,
-    finalScores,
-  };
-
-  if (fullScoreResult !== undefined) {
-    return { ...event, fullScoreResult };
-  }
-
-  return event;
-}
-
-/**
- * Type guard for GameEndedEvent.
- *
- * @param event - Any game event
- * @returns True if the event is a GameEndedEvent
- */
-export function isGameEndedEvent(event: {
-  type: string;
-}): event is GameEndedEvent {
-  return event.type === GAME_ENDED;
-}
-
 // ============================================================================
 // SCENARIO_END_TRIGGERED
 // ============================================================================
@@ -190,22 +119,4 @@ export interface ScenarioEndTriggeredEvent {
   readonly playerId: string;
   /** Description of what triggered the end (e.g., "conquered_city") */
   readonly trigger: string;
-}
-
-/**
- * Creates a ScenarioEndTriggeredEvent.
- *
- * @param playerId - ID of player who triggered the condition
- * @param trigger - Description of the trigger
- * @returns A new ScenarioEndTriggeredEvent
- */
-export function createScenarioEndTriggeredEvent(
-  playerId: string,
-  trigger: string
-): ScenarioEndTriggeredEvent {
-  return {
-    type: SCENARIO_END_TRIGGERED,
-    playerId,
-    trigger,
-  };
 }

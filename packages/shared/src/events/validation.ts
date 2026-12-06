@@ -59,50 +59,6 @@ export interface InvalidActionEvent {
   readonly reason: string;
 }
 
-/**
- * Creates an InvalidActionEvent.
- *
- * @param playerId - ID of the player
- * @param actionType - Type of action attempted
- * @param reason - Why the action was invalid
- * @returns A new InvalidActionEvent
- *
- * @example
- * const event = createInvalidActionEvent(
- *   "player1",
- *   "MOVE",
- *   "Insufficient movement points"
- * );
- */
-export function createInvalidActionEvent(
-  playerId: string,
-  actionType: string,
-  reason: string
-): InvalidActionEvent {
-  return {
-    type: INVALID_ACTION,
-    playerId,
-    actionType,
-    reason,
-  };
-}
-
 // ============================================================================
 // TYPE GUARDS
 // ============================================================================
-
-/**
- * Type guard for InvalidActionEvent.
- */
-export function isInvalidActionEvent(event: {
-  type: string;
-}): event is InvalidActionEvent {
-  return event.type === INVALID_ACTION;
-}
-
-/**
- * Check if an event is any validation-related event.
- */
-export function isValidationEvent(event: { type: string }): boolean {
-  return event.type === INVALID_ACTION;
-}

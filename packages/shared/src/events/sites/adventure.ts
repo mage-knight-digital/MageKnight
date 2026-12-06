@@ -48,31 +48,6 @@ export interface SiteEnteredEvent {
   readonly hexCoord: HexCoord;
 }
 
-/**
- * Creates a SiteEnteredEvent.
- */
-export function createSiteEnteredEvent(
-  playerId: string,
-  siteType: string,
-  hexCoord: HexCoord
-): SiteEnteredEvent {
-  return {
-    type: SITE_ENTERED,
-    playerId,
-    siteType,
-    hexCoord,
-  };
-}
-
-/**
- * Type guard for SiteEnteredEvent.
- */
-export function isSiteEnteredEvent(event: {
-  type: string;
-}): event is SiteEnteredEvent {
-  return event.type === SITE_ENTERED;
-}
-
 // ============================================================================
 // ENEMIES_REVEALED
 // ============================================================================
@@ -110,22 +85,6 @@ export interface EnemiesRevealedEvent {
   readonly enemyTokenIds: readonly string[];
 }
 
-/**
- * Creates an EnemiesRevealedEvent.
- */
-export function createEnemiesRevealedEvent(
-  playerId: string,
-  hexCoord: HexCoord,
-  enemyTokenIds: readonly string[]
-): EnemiesRevealedEvent {
-  return {
-    type: ENEMIES_REVEALED,
-    playerId,
-    hexCoord,
-    enemyTokenIds,
-  };
-}
-
 // ============================================================================
 // ENEMIES_DRAWN_FOR_SITE
 // ============================================================================
@@ -161,22 +120,6 @@ export interface EnemiesDrawnForSiteEvent {
   readonly siteType: string;
   /** Number of enemies drawn */
   readonly enemyCount: number;
-}
-
-/**
- * Creates an EnemiesDrawnForSiteEvent.
- */
-export function createEnemiesDrawnForSiteEvent(
-  playerId: string,
-  siteType: string,
-  enemyCount: number
-): EnemiesDrawnForSiteEvent {
-  return {
-    type: ENEMIES_DRAWN_FOR_SITE,
-    playerId,
-    siteType,
-    enemyCount,
-  };
 }
 
 // ============================================================================
@@ -218,31 +161,6 @@ export interface SiteConqueredEvent {
   readonly hexCoord: HexCoord;
 }
 
-/**
- * Creates a SiteConqueredEvent.
- */
-export function createSiteConqueredEvent(
-  playerId: string,
-  siteType: string,
-  hexCoord: HexCoord
-): SiteConqueredEvent {
-  return {
-    type: SITE_CONQUERED,
-    playerId,
-    siteType,
-    hexCoord,
-  };
-}
-
-/**
- * Type guard for SiteConqueredEvent.
- */
-export function isSiteConqueredEvent(event: {
-  type: string;
-}): event is SiteConqueredEvent {
-  return event.type === SITE_CONQUERED;
-}
-
 // ============================================================================
 // SHIELD_TOKEN_PLACED
 // ============================================================================
@@ -277,22 +195,6 @@ export interface ShieldTokenPlacedEvent {
   readonly hexCoord: HexCoord;
   /** Total shields at this location */
   readonly totalShields: number;
-}
-
-/**
- * Creates a ShieldTokenPlacedEvent.
- */
-export function createShieldTokenPlacedEvent(
-  playerId: string,
-  hexCoord: HexCoord,
-  totalShields: number
-): ShieldTokenPlacedEvent {
-  return {
-    type: SHIELD_TOKEN_PLACED,
-    playerId,
-    hexCoord,
-    totalShields,
-  };
 }
 
 // ============================================================================
@@ -332,29 +234,6 @@ export interface MonasteryBurnStartedEvent {
   readonly hexCoord: HexCoord;
 }
 
-/**
- * Creates a MonasteryBurnStartedEvent.
- */
-export function createMonasteryBurnStartedEvent(
-  playerId: string,
-  hexCoord: HexCoord
-): MonasteryBurnStartedEvent {
-  return {
-    type: MONASTERY_BURN_STARTED,
-    playerId,
-    hexCoord,
-  };
-}
-
-/**
- * Type guard for MonasteryBurnStartedEvent.
- */
-export function isMonasteryBurnStartedEvent(event: {
-  type: string;
-}): event is MonasteryBurnStartedEvent {
-  return event.type === MONASTERY_BURN_STARTED;
-}
-
 // ============================================================================
 // MONASTERY_BURNED
 // ============================================================================
@@ -392,29 +271,6 @@ export interface MonasteryBurnedEvent {
   readonly hexCoord: HexCoord;
 }
 
-/**
- * Creates a MonasteryBurnedEvent.
- */
-export function createMonasteryBurnedEvent(
-  playerId: string,
-  hexCoord: HexCoord
-): MonasteryBurnedEvent {
-  return {
-    type: MONASTERY_BURNED,
-    playerId,
-    hexCoord,
-  };
-}
-
-/**
- * Type guard for MonasteryBurnedEvent.
- */
-export function isMonasteryBurnedEvent(event: {
-  type: string;
-}): event is MonasteryBurnedEvent {
-  return event.type === MONASTERY_BURNED;
-}
-
 // ============================================================================
 // RUINS_TOKEN_REVEALED
 // ============================================================================
@@ -439,24 +295,6 @@ export interface RuinsTokenRevealedEvent {
   readonly tokenType: string;
 }
 
-/**
- * Creates a RuinsTokenRevealedEvent.
- */
-export function createRuinsTokenRevealedEvent(
-  playerId: string,
-  hexCoord: HexCoord,
-  tokenId: string,
-  tokenType: string
-): RuinsTokenRevealedEvent {
-  return {
-    type: RUINS_TOKEN_REVEALED,
-    playerId,
-    hexCoord,
-    tokenId,
-    tokenType,
-  };
-}
-
 // ============================================================================
 // ALTAR_TRIBUTE_PAID
 // ============================================================================
@@ -478,24 +316,6 @@ export interface AltarTributePaidEvent {
   readonly manaColor: string;
   readonly manaCost: number;
   readonly fameGained: number;
-}
-
-/**
- * Creates an AltarTributePaidEvent.
- */
-export function createAltarTributePaidEvent(
-  playerId: string,
-  manaColor: string,
-  manaCost: number,
-  fameGained: number
-): AltarTributePaidEvent {
-  return {
-    type: ALTAR_TRIBUTE_PAID,
-    playerId,
-    manaColor,
-    manaCost,
-    fameGained,
-  };
 }
 
 // ============================================================================
@@ -537,29 +357,4 @@ export interface VillagePlunderedEvent {
   readonly hexCoord: HexCoord;
   /** Number of cards drawn (normally 2) */
   readonly cardsDrawn: number;
-}
-
-/**
- * Creates a VillagePlunderedEvent.
- */
-export function createVillagePlunderedEvent(
-  playerId: string,
-  hexCoord: HexCoord,
-  cardsDrawn: number
-): VillagePlunderedEvent {
-  return {
-    type: VILLAGE_PLUNDERED,
-    playerId,
-    hexCoord,
-    cardsDrawn,
-  };
-}
-
-/**
- * Type guard for VillagePlunderedEvent.
- */
-export function isVillagePlunderedEvent(event: {
-  type: string;
-}): event is VillagePlunderedEvent {
-  return event.type === VILLAGE_PLUNDERED;
 }

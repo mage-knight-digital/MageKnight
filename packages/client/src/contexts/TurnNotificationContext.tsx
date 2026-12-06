@@ -17,7 +17,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
-import { TURN_ENDED, type ClientGameState } from "@mage-knight/shared";
+import type { ClientGameState } from "@mage-knight/shared";
 import { useGame } from "../hooks/useGame";
 import "./TurnNotificationToast.css";
 
@@ -102,7 +102,7 @@ function formatTurnChangeMessage(
 }
 
 /**
- * Derive a toast notification from a batch of newly arrived Rust (or legacy) events.
+ * Derive a toast notification from a batch of newly arrived Rust events.
  */
 export function deriveTurnNotification(
   newEvents: readonly unknown[],
@@ -136,7 +136,7 @@ export function deriveTurnNotification(
     }
   }
 
-  // Fallback to Rust "turnEnded" (or legacy TURN_ENDED) when turn has transitioned
+  // Fallback to Rust "turnEnded" when turn has transitioned
   for (let i = newEvents.length - 1; i >= 0; i--) {
     const rec = asEventRecord(newEvents[i]);
     if (!rec) continue;
@@ -153,14 +153,6 @@ export function deriveTurnNotification(
       if (state.currentPlayerId) {
         return {
           message: formatTurnChangeMessage(state.currentPlayerId, state, myPlayerId),
-          type: NOTIFICATION_TURN_CHANGE,
-        };
-      }
-    } else if (eventType === TURN_ENDED) {
-      const nextPlayerId = readStringField(rec, "next_player_id", "nextPlayerId");
-      if (nextPlayerId) {
-        return {
-          message: formatTurnChangeMessage(nextPlayerId, state, myPlayerId),
           type: NOTIFICATION_TURN_CHANGE,
         };
       }

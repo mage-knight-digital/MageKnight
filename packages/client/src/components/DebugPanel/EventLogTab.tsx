@@ -11,7 +11,7 @@
 import { useRef, useEffect, useState } from "react";
 import { useGame } from "../../hooks/useGame";
 import type { ActionLogEntry } from "../../context/GameContext";
-import type { GameEvent } from "@mage-knight/shared";
+import type { RustEvent } from "@mage-knight/shared";
 import type { LegalAction } from "../../rust/types";
 import { actionType } from "../../rust/types";
 
@@ -64,7 +64,7 @@ export function EventLogTab() {
     return actionType(action);
   };
 
-  const formatEventsSummary = (events: readonly GameEvent[]): string => {
+  const formatEventsSummary = (events: readonly RustEvent[]): string => {
     if (events.length === 0) return "No events";
     if (events.length === 1) {
       const event = events[0];
@@ -82,7 +82,7 @@ export function EventLogTab() {
 
     const summary = isAction
       ? formatActionSummary(entry.data as LegalAction)
-      : formatEventsSummary(entry.data as readonly GameEvent[]);
+      : formatEventsSummary(entry.data as readonly RustEvent[]);
 
     return (
       <div

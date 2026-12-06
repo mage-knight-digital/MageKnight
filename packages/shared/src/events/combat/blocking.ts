@@ -49,20 +49,6 @@ export interface EnemyBlockedEvent {
   readonly blockValue: number;
 }
 
-/**
- * Creates an EnemyBlockedEvent.
- */
-export function createEnemyBlockedEvent(
-  enemyInstanceId: string,
-  blockValue: number
-): EnemyBlockedEvent {
-  return {
-    type: ENEMY_BLOCKED,
-    enemyInstanceId,
-    blockValue,
-  };
-}
-
 // ============================================================================
 // BLOCK_FAILED
 // ============================================================================
@@ -108,22 +94,6 @@ export interface BlockFailedEvent {
   readonly requiredBlock: number;
 }
 
-/**
- * Creates a BlockFailedEvent.
- */
-export function createBlockFailedEvent(
-  enemyInstanceId: string,
-  blockValue: number,
-  requiredBlock: number
-): BlockFailedEvent {
-  return {
-    type: BLOCK_FAILED,
-    enemyInstanceId,
-    blockValue,
-    requiredBlock,
-  };
-}
-
 // ============================================================================
 // BLOCK_ASSIGNED (Incremental block allocation)
 // ============================================================================
@@ -157,13 +127,6 @@ export interface BlockAssignedEvent {
   readonly amount: number;
 }
 
-/**
- * Type guard for BlockAssignedEvent.
- */
-export function isBlockAssignedEvent(event: { type: string }): event is BlockAssignedEvent {
-  return event.type === BLOCK_ASSIGNED;
-}
-
 // ============================================================================
 // BLOCK_UNASSIGNED (Incremental block allocation)
 // ============================================================================
@@ -195,13 +158,6 @@ export interface BlockUnassignedEvent {
   readonly element: string;
   /** Amount of block unassigned */
   readonly amount: number;
-}
-
-/**
- * Type guard for BlockUnassignedEvent.
- */
-export function isBlockUnassignedEvent(event: { type: string }): event is BlockUnassignedEvent {
-  return event.type === BLOCK_UNASSIGNED;
 }
 
 // ============================================================================
@@ -243,31 +199,6 @@ export interface MoveSpentOnCumbersomeEvent {
   readonly totalReduction: number;
 }
 
-/**
- * Creates a MoveSpentOnCumbersomeEvent.
- */
-export function createMoveSpentOnCumbersomeEvent(
-  enemyInstanceId: string,
-  movePointsSpent: number,
-  totalReduction: number
-): MoveSpentOnCumbersomeEvent {
-  return {
-    type: MOVE_SPENT_ON_CUMBERSOME,
-    enemyInstanceId,
-    movePointsSpent,
-    totalReduction,
-  };
-}
-
-/**
- * Type guard for MoveSpentOnCumbersomeEvent.
- */
-export function isMoveSpentOnCumbersomeEvent(
-  event: { type: string }
-): event is MoveSpentOnCumbersomeEvent {
-  return event.type === MOVE_SPENT_ON_CUMBERSOME;
-}
-
 // ============================================================================
 // HEROES_ASSAULT_INFLUENCE_PAID (Heroes special rule)
 // ============================================================================
@@ -305,29 +236,6 @@ export interface HeroesAssaultInfluencePaidEvent {
   readonly playerId: string;
   /** Amount of influence spent (always 2) */
   readonly influenceSpent: number;
-}
-
-/**
- * Creates a HeroesAssaultInfluencePaidEvent.
- */
-export function createHeroesAssaultInfluencePaidEvent(
-  playerId: string,
-  influenceSpent: number
-): HeroesAssaultInfluencePaidEvent {
-  return {
-    type: HEROES_ASSAULT_INFLUENCE_PAID,
-    playerId,
-    influenceSpent,
-  };
-}
-
-/**
- * Type guard for HeroesAssaultInfluencePaidEvent.
- */
-export function isHeroesAssaultInfluencePaidEvent(
-  event: { type: string }
-): event is HeroesAssaultInfluencePaidEvent {
-  return event.type === HEROES_ASSAULT_INFLUENCE_PAID;
 }
 
 // ============================================================================
@@ -382,29 +290,4 @@ export interface InfluenceConvertedToBlockEvent {
   readonly blockGained: number;
   /** Element of the block gained */
   readonly blockElement: "physical" | "fire" | "ice";
-}
-
-/**
- * Creates an InfluenceConvertedToBlockEvent.
- */
-export function createInfluenceConvertedToBlockEvent(
-  influencePointsSpent: number,
-  blockGained: number,
-  blockElement: "physical" | "fire" | "ice"
-): InfluenceConvertedToBlockEvent {
-  return {
-    type: INFLUENCE_CONVERTED_TO_BLOCK,
-    influencePointsSpent,
-    blockGained,
-    blockElement,
-  };
-}
-
-/**
- * Type guard for InfluenceConvertedToBlockEvent.
- */
-export function isInfluenceConvertedToBlockEvent(
-  event: { type: string }
-): event is InfluenceConvertedToBlockEvent {
-  return event.type === INFLUENCE_CONVERTED_TO_BLOCK;
 }

@@ -6,7 +6,7 @@ import {
   useMemo,
   type ReactNode,
 } from "react";
-import type { ClientGameState, GameEvent } from "@mage-knight/shared";
+import { isRustEvent, type ClientGameState, type RustEvent } from "@mage-knight/shared";
 import { GameContext, type GameContextValue } from "./GameContext";
 import type { LegalAction } from "../rust/types";
 import { ReplayContext, type ReplayContextValue } from "./ReplayContext";
@@ -60,7 +60,7 @@ export interface ArtifactData {
 
 interface ReplayFrame {
   state: ClientGameState;
-  events: readonly GameEvent[];
+  events: readonly RustEvent[];
   legalActions: LegalAction[];
   policyInfo?: PolicyInfo;
 }
@@ -73,9 +73,15 @@ function extractFrames(artifact: ArtifactData, playerId: string): ReplayFrame[] 
       entry.message_type === "state_update" &&
       entry.payload?.state
     ) {
+      const rawEvents = Array.isArray(entry.payload.events)
+        ? entry.payload.events
+        : [];
       frames.push({
         state: entry.payload.state,
-        events: (entry.payload.events ?? []) as GameEvent[],
+        events: rawEvents.filter(
+          (event): event is RustEvent =>
+            isRustEvent(event) && isValidReplayEventPayload(event)
+        ),
         legalActions: entry.payload.legal_actions ?? [],
         policyInfo: entry.policy_info,
       });
@@ -104,6 +110,259 @@ export function isValidArtifact(data: unknown): data is ArtifactData {
     obj["run"] !== null &&
     Array.isArray(obj["messageLog"])
   );
+}
+
+export const REPLAY_ERROR_INVALID_STRUCTURE = "invalid_structure" as const;
+export const REPLAY_ERROR_LIGHTWEIGHT_FORMAT = "lightweight_replay" as const;
+export const REPLAY_ERROR_NO_FRAMES = "no_frames" as const;
+export const REPLAY_ERROR_LEGACY_EVENTS = "legacy_events" as const;
+
+export type ReplayArtifactErrorCode =
+  | typeof REPLAY_ERROR_INVALID_STRUCTURE
+  | typeof REPLAY_ERROR_LIGHTWEIGHT_FORMAT
+  | typeof REPLAY_ERROR_NO_FRAMES
+  | typeof REPLAY_ERROR_LEGACY_EVENTS;
+
+export type ReplayArtifactValidationResult =
+  | {
+      readonly ok: true;
+      readonly artifact: ArtifactData;
+      readonly playerIds: readonly string[];
+    }
+  | {
+      readonly ok: false;
+      readonly code: ReplayArtifactErrorCode;
+      readonly message: string;
+    };
+
+function isValidReplayPlayer(player: unknown): boolean {
+  if (typeof player !== "object" || player === null) {
+    return false;
+  }
+  const rec = player as { id?: unknown; hero?: unknown };
+  return typeof rec.id === "string" && typeof rec.hero === "string";
+}
+
+type FieldPair = readonly [snakeCase: string, camelCase?: string];
+
+const KNOWN_EVENT_STRING_FIELDS: Record<string, readonly FieldPair[]> = {
+  gameStarted: [["hero"]],
+  turnStarted: [["player_id", "playerId"], ["time_of_day", "timeOfDay"]],
+  turnEnded: [["player_id", "playerId"]],
+  gameEnded: [["reason"]],
+  tacticSelected: [["player_id", "playerId"], ["tactic_id", "tacticId"]],
+  cardPlayed: [
+    ["player_id", "playerId"],
+    ["card_id", "cardId"],
+    ["effect_description", "effectDescription"],
+    ["mana_color", "manaColor"],
+  ],
+  cardGained: [["player_id", "playerId"], ["card_id", "cardId"]],
+  playerMoved: [["player_id", "playerId"]],
+  tileExplored: [["player_id", "playerId"], ["direction"], ["tile_id", "tileId"]],
+  combatStarted: [["player_id", "playerId"]],
+  combatEnded: [["player_id", "playerId"]],
+  combatPhaseChanged: [["phase"], ["summary"]],
+  combatPhaseEnded: [["player_id", "playerId"], ["phase"], ["summary"]],
+  blockDeclared: [["player_id", "playerId"], ["enemy_id", "enemyId"]],
+  attackResolved: [["player_id", "playerId"], ["attack_type", "attackType"]],
+  damageAssigned: [
+    ["player_id", "playerId"],
+    ["enemy_id", "enemyId"],
+    ["target_unit_id", "targetUnitId"],
+  ],
+  enemyDefeated: [["player_id", "playerId"], ["enemy_id", "enemyId"]],
+  siteEntered: [["player_id", "playerId"], ["site_type", "siteType"]],
+  siteInteractionStarted: [["player_id", "playerId"], ["site_type", "siteType"]],
+  siteInteractionCompleted: [
+    ["player_id", "playerId"],
+    ["site_type", "siteType"],
+    ["interaction"],
+    ["card_id", "cardId"],
+  ],
+  siteConquered: [["player_id", "playerId"], ["site_type", "siteType"]],
+  rewardSelected: [["player_id", "playerId"], ["card_id", "cardId"]],
+  choiceResolved: [
+    ["player_id", "playerId"],
+    ["card_id", "cardId"],
+    ["skill_id", "skillId"],
+    ["chosen_description", "chosenDescription"],
+  ],
+  fameGained: [["player_id", "playerId"]],
+  levelUp: [["player_id", "playerId"]],
+  skillGained: [["player_id", "playerId"], ["skill_id", "skillId"]],
+  reputationChanged: [["player_id", "playerId"]],
+  woundTaken: [["player_id", "playerId"]],
+  unitRecruited: [["player_id", "playerId"], ["unit_id", "unitId"]],
+  unitActivated: [
+    ["player_id", "playerId"],
+    ["unit_id", "unitId"],
+    ["effect_description", "effectDescription"],
+  ],
+  unitWounded: [["player_id", "playerId"], ["unit_id", "unitId"]],
+  unitDestroyed: [["player_id", "playerId"], ["unit_id", "unitId"]],
+  crystalGained: [["player_id", "playerId"], ["color"]],
+  rested: [["player_id", "playerId"]],
+  restCompleted: [["player_id", "playerId"]],
+  skillUsed: [
+    ["player_id", "playerId"],
+    ["skill_id", "skillId"],
+    ["effect_description", "effectDescription"],
+  ],
+  interactiveSkillReturned: [["player_id", "playerId"], ["skill_id", "skillId"]],
+  subsetSelectionStarted: [["player_id", "playerId"], ["kind"]],
+  subsetSelectionConfirmed: [["player_id", "playerId"], ["kind"]],
+  actionTaken: [["player_id", "playerId"], ["action_type", "actionType"], ["detail"]],
+  undone: [["player_id", "playerId"]],
+};
+
+function isOptionalString(value: unknown): boolean {
+  return value === undefined || typeof value === "string";
+}
+
+function isValidStringArrayOrUndefined(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (Array.isArray(value) && value.every((item) => typeof item === "string"))
+  );
+}
+
+function isValidReplayEventPayload(event: RustEvent): boolean {
+  if (!isOptionalString(event["player_id"]) || !isOptionalString(event["playerId"])) {
+    return false;
+  }
+
+  const stringFields = Object.hasOwn(KNOWN_EVENT_STRING_FIELDS, event.type)
+    ? KNOWN_EVENT_STRING_FIELDS[event.type]
+    : undefined;
+  if (!stringFields) {
+    return true;
+  }
+
+  for (const [snake, camel] of stringFields) {
+    if (!isOptionalString(event[snake])) {
+      return false;
+    }
+    if (camel && !isOptionalString(event[camel])) {
+      return false;
+    }
+  }
+
+  if (event.type === "cardPlayed") {
+    const mode = event["mode"];
+    if (mode !== undefined) {
+      const validModeString = typeof mode === "string";
+      const validSidewaysObject =
+        typeof mode === "object" &&
+        mode !== null &&
+        typeof (mode as { sideways?: unknown }).sideways === "string";
+      if (!validModeString && !validSidewaysObject) {
+        return false;
+      }
+    }
+  }
+
+  if (event.type === "combatStarted" || event.type === "attackResolved") {
+    if (
+      !isValidStringArrayOrUndefined(event["enemy_ids"]) ||
+      !isValidStringArrayOrUndefined(event["enemyIds"])
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Validate a parsed replay JSON artifact at the load boundary.
+ * Accepts only Rust-engine replay artifacts (with `run`, `messageLog`, and Rust events)
+ * and fails explicitly for lightweight eval replays or legacy TS-engine event formats.
+ */
+export function validateReplayArtifact(data: unknown): ReplayArtifactValidationResult {
+  if (typeof data === "object" && data !== null) {
+    const obj = data as Record<string, unknown>;
+    if (Array.isArray(obj["actions"]) && !Array.isArray(obj["messageLog"])) {
+      return {
+        ok: false,
+        code: REPLAY_ERROR_LIGHTWEIGHT_FORMAT,
+        message:
+          "Lightweight replay files are not directly playable. Convert first with: mk-cli --replay <file> --to-artifact <output.json>",
+      };
+    }
+  }
+
+  if (!isValidArtifact(data)) {
+    return {
+      ok: false,
+      code: REPLAY_ERROR_INVALID_STRUCTURE,
+      message: "Invalid artifact format: missing 'run' or 'messageLog' fields.",
+    };
+  }
+
+  const playerIds = getPlayerIds(data);
+  if (playerIds.length === 0) {
+    return {
+      ok: false,
+      code: REPLAY_ERROR_NO_FRAMES,
+      message: "No state_update frames found in this artifact.",
+    };
+  }
+
+  for (const entry of data.messageLog) {
+    if (entry.message_type !== "state_update" || !entry.payload?.state) {
+      continue;
+    }
+    const state = entry.payload.state as unknown;
+    const players =
+      typeof state === "object" && state !== null
+        ? (state as { players?: unknown }).players
+        : undefined;
+    if (!Array.isArray(players) || !players.every(isValidReplayPlayer)) {
+      return {
+        ok: false,
+        code: REPLAY_ERROR_INVALID_STRUCTURE,
+        message:
+          "Invalid artifact format: state_update entry must include a valid 'players' array.",
+      };
+    }
+    const events = entry.payload.events;
+    if (events === undefined) {
+      continue;
+    }
+    if (!Array.isArray(events)) {
+      return {
+        ok: false,
+        code: REPLAY_ERROR_LEGACY_EVENTS,
+        message:
+          "Unsupported legacy TypeScript-engine replay format. Only Rust-engine replay artifacts are supported.",
+      };
+    }
+    for (const event of events) {
+      if (!isRustEvent(event)) {
+        return {
+          ok: false,
+          code: REPLAY_ERROR_LEGACY_EVENTS,
+          message:
+            "Unsupported legacy TypeScript-engine replay format. Only Rust-engine replay artifacts are supported.",
+        };
+      }
+      if (!isValidReplayEventPayload(event)) {
+        return {
+          ok: false,
+          code: REPLAY_ERROR_INVALID_STRUCTURE,
+          message:
+            "Invalid artifact format: state_update event contains malformed payload fields.",
+        };
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    artifact: data,
+    playerIds,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -202,9 +461,7 @@ export function ReplayProvider({ artifact, playerId, artifactName, children }: R
     const frame = frames[frameIndex]!;
     const raw = artifact.messageLog[frameIndex];
     const player = frame.state.players?.[0];
-    const eventTypes = frame.events
-      .map((e) => (e as unknown as Record<string, unknown>)["type"])
-      .join(", ");
+    const eventTypes = frame.events.map((e) => e.type).join(", ");
     const chosenAction = raw?.payload?.chosen_action;
     const header = chosenAction
       ? `[Replay] Frame ${frameIndex}/${frames.length - 1} → ${chosenAction}`
@@ -240,9 +497,9 @@ export function ReplayProvider({ artifact, playerId, artifactName, children }: R
   }, [frameIndex, frames, artifact.messageLog]);
 
   // Accumulate all events from frame 0 through current frame for the activity feed
-  const accumulatedEvents: readonly GameEvent[] = useMemo(() => {
+  const accumulatedEvents: readonly RustEvent[] = useMemo(() => {
     if (frames.length === 0) return [];
-    const all: GameEvent[] = [];
+    const all: RustEvent[] = [];
     for (let i = 0; i <= frameIndex; i++) {
       all.push(...frames[i]!.events);
     }

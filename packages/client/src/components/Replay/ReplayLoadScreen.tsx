@@ -1,5 +1,8 @@
 import { useState, useCallback, useEffect, type ChangeEvent } from "react";
-import { isValidArtifact, getPlayerIds, type ArtifactData } from "../../context/ReplayProvider";
+import {
+  validateReplayArtifact,
+  type ArtifactData,
+} from "../../context/ReplayProvider";
 import "./ReplayLoadScreen.css";
 
 interface ArtifactListEntry {
@@ -60,21 +63,16 @@ export function ReplayLoadScreen({ onLoad }: ReplayLoadScreenProps) {
   }, []);
 
   const loadArtifactData = useCallback((data: unknown, name: string) => {
-    if (!isValidArtifact(data)) {
-      setError("Invalid artifact format: missing 'run' or 'messageLog' fields.");
-      setArtifact(null);
-      return;
-    }
-    const ids = getPlayerIds(data);
-    if (ids.length === 0) {
-      setError("No state_update frames found in this artifact.");
+    const validation = validateReplayArtifact(data);
+    if (!validation.ok) {
+      setError(validation.message);
       setArtifact(null);
       return;
     }
     setError(null);
-    setArtifact(data);
-    setPlayerIds(ids);
-    setSelectedPlayer(ids[0] ?? "");
+    setArtifact(validation.artifact);
+    setPlayerIds([...validation.playerIds]);
+    setSelectedPlayer(validation.playerIds[0] ?? "");
     setFileName(name);
   }, []);
 

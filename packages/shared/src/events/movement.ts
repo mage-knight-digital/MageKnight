@@ -63,30 +63,6 @@ export interface PlayerMovedEvent {
   readonly to: HexCoord;
 }
 
-/**
- * Creates a PlayerMovedEvent.
- *
- * @param playerId - ID of the moving player
- * @param from - Starting hex coordinate
- * @param to - Destination hex coordinate
- * @returns A new PlayerMovedEvent
- *
- * @example
- * const event = createPlayerMovedEvent("player1", { q: 0, r: 0 }, { q: 1, r: 0 });
- */
-export function createPlayerMovedEvent(
-  playerId: string,
-  from: HexCoord,
-  to: HexCoord
-): PlayerMovedEvent {
-  return {
-    type: PLAYER_MOVED,
-    playerId,
-    from,
-    to,
-  };
-}
-
 // ============================================================================
 // TILE_REVEALED
 // ============================================================================
@@ -125,27 +101,6 @@ export interface TileRevealedEvent {
   readonly position: HexCoord;
   /** ID of the tile that was revealed */
   readonly tileId: string;
-}
-
-/**
- * Creates a TileRevealedEvent.
- *
- * @param playerId - ID of the revealing player
- * @param position - Hex coordinate of the revealed tile
- * @param tileId - ID of the revealed tile
- * @returns A new TileRevealedEvent
- */
-export function createTileRevealedEvent(
-  playerId: string,
-  position: HexCoord,
-  tileId: string
-): TileRevealedEvent {
-  return {
-    type: TILE_REVEALED,
-    playerId,
-    position,
-    tileId,
-  };
 }
 
 // ============================================================================
@@ -192,69 +147,6 @@ export interface TileExploredEvent {
   readonly newHexes: readonly HexCoord[];
 }
 
-/**
- * Creates a TileExploredEvent.
- *
- * @param playerId - ID of the exploring player
- * @param tileId - ID of the tile
- * @param position - Tile placement position
- * @param rotation - Tile rotation (0-5)
- * @param newHexes - Hex coordinates added
- * @returns A new TileExploredEvent
- */
-export function createTileExploredEvent(
-  playerId: string,
-  tileId: string,
-  position: HexCoord,
-  rotation: number,
-  newHexes: readonly HexCoord[]
-): TileExploredEvent {
-  return {
-    type: TILE_EXPLORED,
-    playerId,
-    tileId,
-    position,
-    rotation,
-    newHexes,
-  };
-}
-
 // ============================================================================
 // TYPE GUARDS
 // ============================================================================
-
-/**
- * Type guard for PlayerMovedEvent.
- */
-export function isPlayerMovedEvent(event: {
-  type: string;
-}): event is PlayerMovedEvent {
-  return event.type === PLAYER_MOVED;
-}
-
-/**
- * Type guard for TileRevealedEvent.
- */
-export function isTileRevealedEvent(event: {
-  type: string;
-}): event is TileRevealedEvent {
-  return event.type === TILE_REVEALED;
-}
-
-/**
- * Type guard for TileExploredEvent.
- */
-export function isTileExploredEvent(event: {
-  type: string;
-}): event is TileExploredEvent {
-  return event.type === TILE_EXPLORED;
-}
-
-/**
- * Check if an event is any movement-related event.
- */
-export function isMovementEvent(event: { type: string }): boolean {
-  return [PLAYER_MOVED, TILE_REVEALED, TILE_EXPLORED].includes(
-    event.type as typeof PLAYER_MOVED
-  );
-}

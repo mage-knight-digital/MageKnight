@@ -41,29 +41,6 @@ export interface RewardQueuedEvent {
   readonly rewardType: string;
 }
 
-/**
- * Creates a RewardQueuedEvent.
- */
-export function createRewardQueuedEvent(
-  playerId: string,
-  rewardType: string
-): RewardQueuedEvent {
-  return {
-    type: REWARD_QUEUED,
-    playerId,
-    rewardType,
-  };
-}
-
-/**
- * Type guard for RewardQueuedEvent.
- */
-export function isRewardQueuedEvent(event: {
-  type: string;
-}): event is RewardQueuedEvent {
-  return event.type === REWARD_QUEUED;
-}
-
 // ============================================================================
 // REWARD_SELECTED
 // ============================================================================
@@ -101,20 +78,4 @@ export interface RewardSelectedEvent {
   readonly cardId: string;
   /** Type of reward that was selected */
   readonly rewardType: string;
-}
-
-/**
- * Creates a RewardSelectedEvent.
- */
-export function createRewardSelectedEvent(
-  playerId: string,
-  cardId: string,
-  rewardType: string
-): RewardSelectedEvent {
-  return {
-    type: REWARD_SELECTED,
-    playerId,
-    cardId,
-    rewardType,
-  };
 }

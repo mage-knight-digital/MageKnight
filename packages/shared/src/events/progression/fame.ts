@@ -50,33 +50,6 @@ export interface FameGainedEvent {
   readonly source: string;
 }
 
-/**
- * Creates a FameGainedEvent.
- */
-export function createFameGainedEvent(
-  playerId: string,
-  amount: number,
-  newTotal: number,
-  source: string
-): FameGainedEvent {
-  return {
-    type: FAME_GAINED,
-    playerId,
-    amount,
-    newTotal,
-    source,
-  };
-}
-
-/**
- * Type guard for FameGainedEvent.
- */
-export function isFameGainedEvent(event: {
-  type: string;
-}): event is FameGainedEvent {
-  return event.type === FAME_GAINED;
-}
-
 // ============================================================================
 // FAME_LOST
 // ============================================================================
@@ -115,24 +88,6 @@ export interface FameLostEvent {
   readonly newTotal: number;
   /** Reason for fame loss */
   readonly source: string;
-}
-
-/**
- * Creates a FameLostEvent.
- */
-export function createFameLostEvent(
-  playerId: string,
-  amount: number,
-  newTotal: number,
-  source: string
-): FameLostEvent {
-  return {
-    type: FAME_LOST,
-    playerId,
-    amount,
-    newTotal,
-    source,
-  };
 }
 
 // ============================================================================
@@ -177,31 +132,4 @@ export interface ReputationChangedEvent {
   readonly newValue: number;
   /** Reason for the change */
   readonly reason: ReputationChangeReason;
-}
-
-/**
- * Creates a ReputationChangedEvent.
- */
-export function createReputationChangedEvent(
-  playerId: string,
-  delta: number,
-  newValue: number,
-  reason: ReputationChangeReason
-): ReputationChangedEvent {
-  return {
-    type: REPUTATION_CHANGED,
-    playerId,
-    delta,
-    newValue,
-    reason,
-  };
-}
-
-/**
- * Type guard for ReputationChangedEvent.
- */
-export function isReputationChangedEvent(event: {
-  type: string;
-}): event is ReputationChangedEvent {
-  return event.type === REPUTATION_CHANGED;
 }

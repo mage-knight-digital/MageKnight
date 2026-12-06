@@ -52,22 +52,6 @@ export interface UnitWoundedEvent {
   readonly damageAbsorbed: number;
 }
 
-/**
- * Creates a UnitWoundedEvent.
- */
-export function createUnitWoundedEvent(
-  playerId: string,
-  unitInstanceId: string,
-  damageAbsorbed: number
-): UnitWoundedEvent {
-  return {
-    type: UNIT_WOUNDED,
-    playerId,
-    unitInstanceId,
-    damageAbsorbed,
-  };
-}
-
 // ============================================================================
 // UNIT_HEALED
 // ============================================================================
@@ -100,20 +84,6 @@ export interface UnitHealedEvent {
   readonly playerId: string;
   /** Instance ID of the healed unit */
   readonly unitInstanceId: string;
-}
-
-/**
- * Creates a UnitHealedEvent.
- */
-export function createUnitHealedEvent(
-  playerId: string,
-  unitInstanceId: string
-): UnitHealedEvent {
-  return {
-    type: UNIT_HEALED,
-    playerId,
-    unitInstanceId,
-  };
 }
 
 // ============================================================================
@@ -150,20 +120,6 @@ export interface UnitReadiedEvent {
   readonly unitInstanceId: string;
 }
 
-/**
- * Creates a UnitReadiedEvent.
- */
-export function createUnitReadiedEvent(
-  playerId: string,
-  unitInstanceId: string
-): UnitReadiedEvent {
-  return {
-    type: UNIT_READIED,
-    playerId,
-    unitInstanceId,
-  };
-}
-
 // ============================================================================
 // UNITS_READIED
 // ============================================================================
@@ -197,20 +153,6 @@ export interface UnitsReadiedEvent {
   readonly playerId: string;
   /** Number of units readied */
   readonly unitCount: number;
-}
-
-/**
- * Creates a UnitsReadiedEvent.
- */
-export function createUnitsReadiedEvent(
-  playerId: string,
-  unitCount: number
-): UnitsReadiedEvent {
-  return {
-    type: UNITS_READIED,
-    playerId,
-    unitCount,
-  };
 }
 
 // ============================================================================
@@ -256,29 +198,4 @@ export interface UnitDestroyedEvent {
     | typeof UNIT_DESTROY_REASON_DISBANDED
     | typeof UNIT_DESTROY_REASON_DOUBLE_WOUND
     | typeof UNIT_DESTROY_REASON_POISON;
-}
-
-/**
- * Creates a UnitDestroyedEvent.
- */
-export function createUnitDestroyedEvent(
-  playerId: string,
-  unitInstanceId: string,
-  reason: UnitDestroyedEvent["reason"]
-): UnitDestroyedEvent {
-  return {
-    type: UNIT_DESTROYED,
-    playerId,
-    unitInstanceId,
-    reason,
-  };
-}
-
-/**
- * Type guard for UnitDestroyedEvent.
- */
-export function isUnitDestroyedEvent(event: {
-  type: string;
-}): event is UnitDestroyedEvent {
-  return event.type === UNIT_DESTROYED;
 }

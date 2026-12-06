@@ -69,18 +69,6 @@ export interface OfferRefreshedEvent {
     | typeof OFFER_TYPE_SPELLS;
 }
 
-/**
- * Creates an OfferRefreshedEvent.
- */
-export function createOfferRefreshedEvent(
-  offerType: OfferRefreshedEvent["offerType"]
-): OfferRefreshedEvent {
-  return {
-    type: OFFER_REFRESHED,
-    offerType,
-  };
-}
-
 // ============================================================================
 // OFFER_CARD_TAKEN
 // ============================================================================
@@ -127,31 +115,6 @@ export type OfferCardTakenEvent =
       readonly cardId: CardId;
     };
 
-/**
- * Creates an OfferCardTakenEvent for a unit.
- */
-export function createOfferUnitTakenEvent(unitId: UnitId): OfferCardTakenEvent {
-  return {
-    type: OFFER_CARD_TAKEN,
-    offerType: OFFER_TYPE_UNITS,
-    unitId,
-  };
-}
-
-/**
- * Creates an OfferCardTakenEvent for a card.
- */
-export function createOfferCardTakenEvent(
-  offerType: typeof OFFER_TYPE_ADVANCED_ACTIONS | typeof OFFER_TYPE_SPELLS,
-  cardId: CardId
-): OfferCardTakenEvent {
-  return {
-    type: OFFER_CARD_TAKEN,
-    offerType,
-    cardId,
-  };
-}
-
 // ============================================================================
 // MONASTERY_AA_REVEALED
 // ============================================================================
@@ -186,77 +149,6 @@ export interface MonasteryAARevealedEvent {
   readonly cardId: CardId;
 }
 
-/**
- * Creates a MonasteryAARevealedEvent.
- */
-export function createMonasteryAARevealedEvent(
-  cardId: CardId
-): MonasteryAARevealedEvent {
-  return {
-    type: MONASTERY_AA_REVEALED,
-    cardId,
-  };
-}
-
 // ============================================================================
 // TYPE GUARDS
 // ============================================================================
-
-/**
- * Type guard for OfferRefreshedEvent.
- */
-export function isOfferRefreshedEvent(event: {
-  type: string;
-}): event is OfferRefreshedEvent {
-  return event.type === OFFER_REFRESHED;
-}
-
-/**
- * Type guard for OfferCardTakenEvent.
- */
-export function isOfferCardTakenEvent(event: {
-  type: string;
-}): event is OfferCardTakenEvent {
-  return event.type === OFFER_CARD_TAKEN;
-}
-
-/**
- * Type guard for unit offer taken event.
- */
-export function isUnitOfferTaken(
-  event: OfferCardTakenEvent
-): event is OfferCardTakenEvent & { offerType: typeof OFFER_TYPE_UNITS } {
-  return event.offerType === OFFER_TYPE_UNITS;
-}
-
-/**
- * Type guard for card offer taken event.
- */
-export function isCardOfferTaken(
-  event: OfferCardTakenEvent
-): event is OfferCardTakenEvent & {
-  offerType: typeof OFFER_TYPE_ADVANCED_ACTIONS | typeof OFFER_TYPE_SPELLS;
-} {
-  return (
-    event.offerType === OFFER_TYPE_ADVANCED_ACTIONS ||
-    event.offerType === OFFER_TYPE_SPELLS
-  );
-}
-
-/**
- * Type guard for MonasteryAARevealedEvent.
- */
-export function isMonasteryAARevealedEvent(event: {
-  type: string;
-}): event is MonasteryAARevealedEvent {
-  return event.type === MONASTERY_AA_REVEALED;
-}
-
-/**
- * Check if an event is any offer-related event.
- */
-export function isOfferEvent(event: { type: string }): boolean {
-  return [OFFER_REFRESHED, OFFER_CARD_TAKEN, MONASTERY_AA_REVEALED].includes(
-    event.type as typeof OFFER_REFRESHED
-  );
-}

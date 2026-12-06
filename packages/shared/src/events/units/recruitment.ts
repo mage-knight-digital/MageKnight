@@ -51,33 +51,6 @@ export interface UnitRecruitedEvent {
   readonly influenceSpent: number;
 }
 
-/**
- * Creates a UnitRecruitedEvent.
- */
-export function createUnitRecruitedEvent(
-  playerId: string,
-  unitId: UnitId,
-  unitInstanceId: string,
-  influenceSpent: number
-): UnitRecruitedEvent {
-  return {
-    type: UNIT_RECRUITED,
-    playerId,
-    unitId,
-    unitInstanceId,
-    influenceSpent,
-  };
-}
-
-/**
- * Type guard for UnitRecruitedEvent.
- */
-export function isUnitRecruitedEvent(event: {
-  type: string;
-}): event is UnitRecruitedEvent {
-  return event.type === UNIT_RECRUITED;
-}
-
 // ============================================================================
 // UNIT_DISBANDED
 // ============================================================================
@@ -112,20 +85,6 @@ export interface UnitDisbandedEvent {
   readonly playerId: string;
   /** Instance ID of the disbanded unit */
   readonly unitInstanceId: string;
-}
-
-/**
- * Creates a UnitDisbandedEvent.
- */
-export function createUnitDisbandedEvent(
-  playerId: string,
-  unitInstanceId: string
-): UnitDisbandedEvent {
-  return {
-    type: UNIT_DISBANDED,
-    playerId,
-    unitInstanceId,
-  };
 }
 
 // ============================================================================

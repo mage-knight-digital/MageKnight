@@ -54,32 +54,3 @@ export interface UnitActivatedEvent {
   /** Human-readable display name for effect-type abilities */
   readonly abilityDisplayName?: string;
 }
-
-/**
- * Creates a UnitActivatedEvent.
- */
-export function createUnitActivatedEvent(
-  playerId: string,
-  unitInstanceId: string,
-  abilityUsed: UnitAbilityType,
-  abilityValue: number,
-  element: Element
-): UnitActivatedEvent {
-  return {
-    type: UNIT_ACTIVATED,
-    playerId,
-    unitInstanceId,
-    abilityUsed,
-    abilityValue,
-    element,
-  };
-}
-
-/**
- * Type guard for UnitActivatedEvent.
- */
-export function isUnitActivatedEvent(event: {
-  type: string;
-}): event is UnitActivatedEvent {
-  return event.type === UNIT_ACTIVATED;
-}

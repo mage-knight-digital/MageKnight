@@ -1,9 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
-  narrateEvent,
   narrateRustEvent,
-  isRustEvent,
-  type RustEvent,
   type ActivityMessage,
   type NarrationPlayer,
 } from "@mage-knight/shared";
@@ -32,9 +29,7 @@ export function ActivityFeed() {
     if (events.length === 0 || players.length === 0) return [];
     const result: ActivityMessage[] = [];
     for (const event of events) {
-      const msg = isRustEvent(event)
-        ? narrateRustEvent(event as RustEvent, players)
-        : narrateEvent(event, players);
+      const msg = narrateRustEvent(event, players);
       if (msg) result.push(msg);
     }
     return result.slice(-MAX_MESSAGES);

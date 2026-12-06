@@ -62,24 +62,6 @@ export interface CombatTriggeredEvent {
   readonly enemyTokenIds: readonly string[];
 }
 
-/**
- * Creates a CombatTriggeredEvent.
- */
-export function createCombatTriggeredEvent(
-  playerId: string,
-  triggerType: CombatTriggeredEvent["triggerType"],
-  hexCoord: HexCoord,
-  enemyTokenIds: readonly string[]
-): CombatTriggeredEvent {
-  return {
-    type: COMBAT_TRIGGERED,
-    playerId,
-    triggerType,
-    hexCoord,
-    enemyTokenIds,
-  };
-}
-
 // ============================================================================
 // COMBAT_STARTED
 // ============================================================================
@@ -119,29 +101,6 @@ export interface CombatStartedEvent {
     attack: number;
     armor: number;
   }[];
-}
-
-/**
- * Creates a CombatStartedEvent.
- */
-export function createCombatStartedEvent(
-  playerId: string,
-  enemies: CombatStartedEvent["enemies"]
-): CombatStartedEvent {
-  return {
-    type: COMBAT_STARTED,
-    playerId,
-    enemies,
-  };
-}
-
-/**
- * Type guard for CombatStartedEvent.
- */
-export function isCombatStartedEvent(event: {
-  type: string;
-}): event is CombatStartedEvent {
-  return event.type === COMBAT_STARTED;
 }
 
 // ============================================================================
@@ -189,37 +148,6 @@ export interface EnemySummonedEvent {
   readonly summonedArmor: number;
 }
 
-/**
- * Creates an EnemySummonedEvent.
- */
-export function createEnemySummonedEvent(
-  summonerInstanceId: string,
-  summonerName: string,
-  summonedInstanceId: string,
-  summonedName: string,
-  summonedAttack: number,
-  summonedArmor: number
-): EnemySummonedEvent {
-  return {
-    type: ENEMY_SUMMONED,
-    summonerInstanceId,
-    summonerName,
-    summonedInstanceId,
-    summonedName,
-    summonedAttack,
-    summonedArmor,
-  };
-}
-
-/**
- * Type guard for EnemySummonedEvent.
- */
-export function isEnemySummonedEvent(event: {
-  type: string;
-}): event is EnemySummonedEvent {
-  return event.type === ENEMY_SUMMONED;
-}
-
 // ============================================================================
 // SUMMONED_ENEMY_DISCARDED
 // ============================================================================
@@ -260,31 +188,4 @@ export interface SummonedEnemyDiscardedEvent {
   readonly summonerInstanceId: string;
   /** Name of the summoner enemy */
   readonly summonerName: string;
-}
-
-/**
- * Creates a SummonedEnemyDiscardedEvent.
- */
-export function createSummonedEnemyDiscardedEvent(
-  summonedInstanceId: string,
-  summonedName: string,
-  summonerInstanceId: string,
-  summonerName: string
-): SummonedEnemyDiscardedEvent {
-  return {
-    type: SUMMONED_ENEMY_DISCARDED,
-    summonedInstanceId,
-    summonedName,
-    summonerInstanceId,
-    summonerName,
-  };
-}
-
-/**
- * Type guard for SummonedEnemyDiscardedEvent.
- */
-export function isSummonedEnemyDiscardedEvent(event: {
-  type: string;
-}): event is SummonedEnemyDiscardedEvent {
-  return event.type === SUMMONED_ENEMY_DISCARDED;
 }

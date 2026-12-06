@@ -45,36 +45,6 @@ export interface RoundStartedEvent {
   readonly isDay: boolean;
 }
 
-/**
- * Creates a RoundStartedEvent.
- *
- * @param round - Round number (1-indexed)
- * @param isDay - True for day phase, false for night
- * @returns A new RoundStartedEvent
- */
-export function createRoundStartedEvent(
-  round: number,
-  isDay: boolean
-): RoundStartedEvent {
-  return {
-    type: ROUND_STARTED,
-    round,
-    isDay,
-  };
-}
-
-/**
- * Type guard for RoundStartedEvent.
- *
- * @param event - Any game event
- * @returns True if the event is a RoundStartedEvent
- */
-export function isRoundStartedEvent(event: {
-  type: string;
-}): event is RoundStartedEvent {
-  return event.type === ROUND_STARTED;
-}
-
 // ============================================================================
 // ROUND_ENDED
 // ============================================================================
@@ -110,31 +80,6 @@ export interface RoundEndedEvent {
   readonly round: number;
 }
 
-/**
- * Creates a RoundEndedEvent.
- *
- * @param round - The round number that ended
- * @returns A new RoundEndedEvent
- */
-export function createRoundEndedEvent(round: number): RoundEndedEvent {
-  return {
-    type: ROUND_ENDED,
-    round,
-  };
-}
-
-/**
- * Type guard for RoundEndedEvent.
- *
- * @param event - Any game event
- * @returns True if the event is a RoundEndedEvent
- */
-export function isRoundEndedEvent(event: {
-  type: string;
-}): event is RoundEndedEvent {
-  return event.type === ROUND_ENDED;
-}
-
 // ============================================================================
 // NEW_ROUND_STARTED
 // ============================================================================
@@ -168,22 +113,4 @@ export interface NewRoundStartedEvent {
   readonly roundNumber: number;
   /** Time of day for the new round */
   readonly timeOfDay: TimeOfDay;
-}
-
-/**
- * Creates a NewRoundStartedEvent.
- *
- * @param roundNumber - The new round number
- * @param timeOfDay - Time of day value
- * @returns A new NewRoundStartedEvent
- */
-export function createNewRoundStartedEvent(
-  roundNumber: number,
-  timeOfDay: TimeOfDay
-): NewRoundStartedEvent {
-  return {
-    type: NEW_ROUND_STARTED,
-    roundNumber,
-    timeOfDay,
-  };
 }

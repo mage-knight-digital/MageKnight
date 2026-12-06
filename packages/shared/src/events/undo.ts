@@ -73,20 +73,6 @@ export interface CardPlayUndoneEvent {
   readonly cardId: CardId;
 }
 
-/**
- * Creates a CardPlayUndoneEvent.
- */
-export function createCardPlayUndoneEvent(
-  playerId: string,
-  cardId: CardId
-): CardPlayUndoneEvent {
-  return {
-    type: CARD_PLAY_UNDONE,
-    playerId,
-    cardId,
-  };
-}
-
 // ============================================================================
 // MOVE_UNDONE
 // ============================================================================
@@ -123,22 +109,6 @@ export interface MoveUndoneEvent {
   readonly from: HexCoord;
   /** Position the player returns to */
   readonly to: HexCoord;
-}
-
-/**
- * Creates a MoveUndoneEvent.
- */
-export function createMoveUndoneEvent(
-  playerId: string,
-  from: HexCoord,
-  to: HexCoord
-): MoveUndoneEvent {
-  return {
-    type: MOVE_UNDONE,
-    playerId,
-    from,
-    to,
-  };
 }
 
 // ============================================================================
@@ -189,20 +159,6 @@ export interface UndoFailedEvent {
     | typeof UNDO_FAILED_NOT_YOUR_TURN;
 }
 
-/**
- * Creates an UndoFailedEvent.
- */
-export function createUndoFailedEvent(
-  playerId: string,
-  reason: UndoFailedEvent["reason"]
-): UndoFailedEvent {
-  return {
-    type: UNDO_FAILED,
-    playerId,
-    reason,
-  };
-}
-
 // ============================================================================
 // UNDO_CHECKPOINT_SET
 // ============================================================================
@@ -239,65 +195,6 @@ export interface UndoCheckpointSetEvent {
   readonly reason: string;
 }
 
-/**
- * Creates an UndoCheckpointSetEvent.
- */
-export function createUndoCheckpointSetEvent(
-  playerId: string,
-  reason: string
-): UndoCheckpointSetEvent {
-  return {
-    type: UNDO_CHECKPOINT_SET,
-    playerId,
-    reason,
-  };
-}
-
 // ============================================================================
 // TYPE GUARDS
 // ============================================================================
-
-/**
- * Type guard for CardPlayUndoneEvent.
- */
-export function isCardPlayUndoneEvent(event: {
-  type: string;
-}): event is CardPlayUndoneEvent {
-  return event.type === CARD_PLAY_UNDONE;
-}
-
-/**
- * Type guard for MoveUndoneEvent.
- */
-export function isMoveUndoneEvent(event: {
-  type: string;
-}): event is MoveUndoneEvent {
-  return event.type === MOVE_UNDONE;
-}
-
-/**
- * Type guard for UndoFailedEvent.
- */
-export function isUndoFailedEvent(event: {
-  type: string;
-}): event is UndoFailedEvent {
-  return event.type === UNDO_FAILED;
-}
-
-/**
- * Type guard for UndoCheckpointSetEvent.
- */
-export function isUndoCheckpointSetEvent(event: {
-  type: string;
-}): event is UndoCheckpointSetEvent {
-  return event.type === UNDO_CHECKPOINT_SET;
-}
-
-/**
- * Check if an event is any undo-related event.
- */
-export function isUndoEvent(event: { type: string }): boolean {
-  return [CARD_PLAY_UNDONE, MOVE_UNDONE, UNDO_FAILED, UNDO_CHECKPOINT_SET].includes(
-    event.type as typeof CARD_PLAY_UNDONE
-  );
-}

@@ -50,31 +50,6 @@ export interface LevelUpEvent {
   readonly levelUpType: LevelUpType;
 }
 
-/**
- * Creates a LevelUpEvent.
- */
-export function createLevelUpEvent(
-  playerId: string,
-  oldLevel: number,
-  newLevel: number,
-  levelUpType: LevelUpType
-): LevelUpEvent {
-  return {
-    type: LEVEL_UP,
-    playerId,
-    oldLevel,
-    newLevel,
-    levelUpType,
-  };
-}
-
-/**
- * Type guard for LevelUpEvent.
- */
-export function isLevelUpEvent(event: { type: string }): event is LevelUpEvent {
-  return event.type === LEVEL_UP;
-}
-
 // ============================================================================
 // LEVEL_UP_REWARDS_PENDING
 // ============================================================================
@@ -109,20 +84,6 @@ export interface LevelUpRewardsPendingEvent {
   readonly playerId: string;
   /** Levels that need reward selection */
   readonly pendingLevels: readonly number[];
-}
-
-/**
- * Creates a LevelUpRewardsPendingEvent.
- */
-export function createLevelUpRewardsPendingEvent(
-  playerId: string,
-  pendingLevels: readonly number[]
-): LevelUpRewardsPendingEvent {
-  return {
-    type: LEVEL_UP_REWARDS_PENDING,
-    playerId,
-    pendingLevels,
-  };
 }
 
 // ============================================================================
@@ -161,20 +122,6 @@ export interface AdvancedActionGainedEvent {
   readonly cardId: CardId;
 }
 
-/**
- * Creates an AdvancedActionGainedEvent.
- */
-export function createAdvancedActionGainedEvent(
-  playerId: string,
-  cardId: CardId
-): AdvancedActionGainedEvent {
-  return {
-    type: ADVANCED_ACTION_GAINED,
-    playerId,
-    cardId,
-  };
-}
-
 // ============================================================================
 // COMMAND_SLOT_GAINED
 // ============================================================================
@@ -208,18 +155,4 @@ export interface CommandSlotGainedEvent {
   readonly playerId: string;
   /** New total command slots */
   readonly newTotal: number;
-}
-
-/**
- * Creates a CommandSlotGainedEvent.
- */
-export function createCommandSlotGainedEvent(
-  playerId: string,
-  newTotal: number
-): CommandSlotGainedEvent {
-  return {
-    type: COMMAND_SLOT_GAINED,
-    playerId,
-    newTotal,
-  };
 }

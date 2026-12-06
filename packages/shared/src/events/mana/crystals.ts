@@ -47,31 +47,6 @@ export interface CrystalGainedEvent {
   readonly source: string;
 }
 
-/**
- * Creates a CrystalGainedEvent.
- */
-export function createCrystalGainedEvent(
-  playerId: string,
-  color: ManaColor,
-  source: string
-): CrystalGainedEvent {
-  return {
-    type: CRYSTAL_GAINED,
-    playerId,
-    color,
-    source,
-  };
-}
-
-/**
- * Type guard for CrystalGainedEvent.
- */
-export function isCrystalGainedEvent(event: {
-  type: string;
-}): event is CrystalGainedEvent {
-  return event.type === CRYSTAL_GAINED;
-}
-
 // ============================================================================
 // CRYSTAL_USED
 // ============================================================================
@@ -105,29 +80,6 @@ export interface CrystalUsedEvent {
   readonly playerId: string;
   /** Color of the crystal used */
   readonly color: ManaColor;
-}
-
-/**
- * Creates a CrystalUsedEvent.
- */
-export function createCrystalUsedEvent(
-  playerId: string,
-  color: ManaColor
-): CrystalUsedEvent {
-  return {
-    type: CRYSTAL_USED,
-    playerId,
-    color,
-  };
-}
-
-/**
- * Type guard for CrystalUsedEvent.
- */
-export function isCrystalUsedEvent(event: {
-  type: string;
-}): event is CrystalUsedEvent {
-  return event.type === CRYSTAL_USED;
 }
 
 // ============================================================================
@@ -164,18 +116,4 @@ export interface CrystalConvertedEvent {
   readonly playerId: string;
   /** Color of the mana/crystal */
   readonly color: ManaColor;
-}
-
-/**
- * Creates a CrystalConvertedEvent.
- */
-export function createCrystalConvertedEvent(
-  playerId: string,
-  color: ManaColor
-): CrystalConvertedEvent {
-  return {
-    type: CRYSTAL_CONVERTED,
-    playerId,
-    color,
-  };
 }
