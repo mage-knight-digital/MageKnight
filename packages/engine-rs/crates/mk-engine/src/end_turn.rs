@@ -167,8 +167,14 @@ pub(crate) fn finish_end_turn_after_level_ups(
     } else {
         false
     };
+    let is_final_turn_of_round = state.end_of_round_announced_by.is_some();
     let awaiting_long_night = if is_time_bending {
         process_time_bending_card_flow(state, player_idx);
+        false
+    } else if is_final_turn_of_round {
+        // End of round already announced: cards are not drawn until next round reset.
+        let player = &mut state.players[player_idx];
+        player.discard.append(&mut player.play_area);
         false
     } else {
         process_card_flow(state, player_idx)
@@ -177,7 +183,13 @@ pub(crate) fn finish_end_turn_after_level_ups(
     if needs_turn_reset {
         let player_id = &state.players[player_idx].id;
         crate::action_pipeline::expire_modifiers_turn_end(&mut state.active_modifiers, player_id);
-        reset_player_turn_inner(&mut state.players[player_idx]);
+        let no_cards_left =
+            state.players[player_idx].hand.is_empty() && state.players[player_idx].deck.is_empty();
+        // Compendium Meditation S1 / Trance S1: if no cards are drawn before round end,
+        // the hand-limit bonus carries into the next round's draw.
+        let preserve_hand_limit_bonus =
+            is_time_bending || is_final_turn_of_round || awaiting_long_night || no_cards_left;
+        reset_player_turn_inner(&mut state.players[player_idx], !preserve_hand_limit_bonus);
     }
 
     if awaiting_long_night {
@@ -424,8 +436,8 @@ pub fn forfeit_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnR
     // Return dice to source
     return_player_dice(state, player_idx);
 
-    // Minimal turn reset (clear flags, mana, etc.) — no site benefits
-    reset_player_turn(state, player_idx);
+    // Minimal turn reset (clear flags, mana, etc.) — no site benefits and no card draw.
+    reset_player_turn_preserving_hand_limit(state, player_idx);
 
     // Advance to next player
     Ok(advance_turn(state, player_idx, false))
@@ -717,13 +729,20 @@ fn reset_player_turn_mana(player: &mut PlayerState) {
 /// Matches TS `createResetPlayer()` in `playerReset.ts`.
 /// Fields that persist across turns (fame, level, crystals, skills, units, etc.)
 /// are left unchanged.
+#[cfg(test)]
 pub(crate) fn reset_player_turn(state: &mut GameState, player_idx: usize) {
     let player = &mut state.players[player_idx];
     reset_player_turn_mana(player);
-    reset_player_turn_inner(player);
+    reset_player_turn_inner(player, true);
 }
 
-fn reset_player_turn_inner(player: &mut PlayerState) {
+fn reset_player_turn_preserving_hand_limit(state: &mut GameState, player_idx: usize) {
+    let player = &mut state.players[player_idx];
+    reset_player_turn_mana(player);
+    reset_player_turn_inner(player, false);
+}
+
+fn reset_player_turn_inner(player: &mut PlayerState, clear_hand_limit_bonus: bool) {
     player.move_points = 0;
     player.influence_points = 0;
     player.healing_points = 0;
@@ -775,7 +794,9 @@ fn reset_player_turn_inner(player: &mut PlayerState) {
     player.units_recruited_this_interaction.clear();
     player.spell_colors_cast_this_turn.clear();
     player.spells_cast_by_color_this_turn.clear();
-    player.meditation_hand_limit_bonus = 0;
+    if clear_hand_limit_bonus {
+        player.meditation_hand_limit_bonus = 0;
+    }
     player.wounds_received_this_turn = WoundsReceived::default();
     player.spent_crystals_this_turn = Crystals::default();
 
@@ -919,8 +940,8 @@ fn advance_turn(state: &mut GameState, current_player_idx: usize, is_time_bendin
                     // 2. Expire interactive skill center modifiers owned by this player
                     expire_interactive_skills_for_player(state, &state.players[pidx].id.clone());
 
-                    // 3. Reset turn state for the skipped turn
-                    reset_player_turn(state, pidx);
+                    // 3. Reset turn state for the skipped turn (no draw occurred)
+                    reset_player_turn_preserving_hand_limit(state, pidx);
 
                     // 4. Remove from players_with_final_turn if present
                     let pid = state.players[pidx].id.clone();
@@ -1323,14 +1344,16 @@ fn reset_player_round(state: &mut GameState, player_idx: usize) {
     // Shuffle all cards
     state.rng.shuffle(&mut all_cards);
 
-    // Draw up to effective hand limit (base + site bonus)
-    let hand_limit = (player.hand_limit as usize) + site_bonus;
+    // Draw up to effective hand limit (base + carried-over hand limit bonus + site bonus)
+    let hand_limit =
+        (player.hand_limit as usize) + (player.meditation_hand_limit_bonus as usize) + site_bonus;
     let hand_size = hand_limit.min(all_cards.len());
 
     player.hand = all_cards.drain(..hand_size).collect();
     player.deck = all_cards; // remaining cards go to deck
     player.discard.clear();
     player.play_area.clear();
+    player.meditation_hand_limit_bonus = 0;
 
     // Ready all units
     for unit in player.units.iter_mut() {

@@ -220,10 +220,10 @@ fn to_client_pending(
 /// Expose card IDs for pendings that require the client to show a card selection UI.
 fn pending_card_ids(active: &ActivePending, player: &PlayerState, is_self: bool) -> Vec<CardId> {
     match active {
-        ActivePending::Meditation(_) => {
-            // Expose discard pile card IDs so the client can show card images
-            player.discard.clone()
-        }
+        ActivePending::Meditation(med) => match med.phase {
+            mk_types::pending::MeditationPhase::SelectCards => player.discard.clone(),
+            mk_types::pending::MeditationPhase::PlaceCards => med.selected_card_ids.clone(),
+        },
         ActivePending::CardEndTurnEffect(pending)
             if matches!(pending.effect, mk_types::effect::CardEndTurnEffect::OfferDiscardReclaim { .. }) =>
         {

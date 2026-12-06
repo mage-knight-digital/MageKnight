@@ -307,6 +307,12 @@ pub(super) fn apply_resolve_tactic_decision(
             if matches!(data, TacticDecisionData::LongNightActivate) {
                 end_turn::execute_long_night(state, player_idx);
                 end_turn::draw_up_to_limit(&mut state.players[player_idx], draw_limit);
+                state.players[player_idx].meditation_hand_limit_bonus = 0;
+            } else {
+                let player = &mut state.players[player_idx];
+                if !(player.hand.is_empty() && player.deck.is_empty()) {
+                    player.meditation_hand_limit_bonus = 0;
+                }
             }
             // The pending tactic guarantees draw and cleanup have already run.
             // This also resumes game states saved before Long Night had a stage.

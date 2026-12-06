@@ -962,6 +962,37 @@ pub(super) fn execute_possess_enemy(state: &mut GameState, player_idx: usize, en
     add_to_elemental(&mut acc.normal_elements, attack_element, attack_amount);
 }
 
+/// Resolve the discard pile indices corresponding to `med.selected_card_ids`.
+///
+/// Uses `med.selected_discard_indices` when populated and valid; falls back to
+/// matching `med.selected_card_ids` against `player.discard` for legacy states.
+pub(crate) fn resolve_meditation_discard_indices(
+    player: &PlayerState,
+    med: &mk_types::pending::PendingMeditation,
+) -> Vec<usize> {
+    if med.selected_discard_indices.len() == med.selected_card_ids.len() {
+        let valid = med.selected_discard_indices.iter().enumerate().all(|(k, &idx)| {
+            player.discard.get(idx) == med.selected_card_ids.get(k)
+                && !med.selected_discard_indices[..k].contains(&idx)
+        });
+        if valid {
+            return med.selected_discard_indices.clone();
+        }
+    }
+    let mut indices = Vec::with_capacity(med.selected_card_ids.len());
+    for card_id in &med.selected_card_ids {
+        if let Some((idx, _)) = player
+            .discard
+            .iter()
+            .enumerate()
+            .find(|(i, c)| *c == card_id && !indices.contains(i))
+        {
+            indices.push(idx);
+        }
+    }
+    indices
+}
+
 /// Meditation: set pending meditation state.
 pub(super) fn apply_meditation(
     state: &mut GameState,
@@ -972,10 +1003,11 @@ pub(super) fn apply_meditation(
     use mk_types::pending::{MeditationPhase, PendingMeditation};
 
     let player = &mut state.players[player_idx];
-    let discard = &player.discard;
-
-    if discard.is_empty() {
-        return ResolveResult::Skipped;
+    if player.discard.is_empty() {
+        // Compendium S4: playable with an empty discard pile; still grants +2 hand limit.
+        player.meditation_hand_limit_bonus =
+            player.meditation_hand_limit_bonus.saturating_add(2);
+        return ResolveResult::Applied;
     }
 
     let version = if powered {
@@ -985,20 +1017,38 @@ pub(super) fn apply_meditation(
     };
 
     if powered {
-        // Powered (Trance): player chooses 2 cards from discard
+        // Powered (Trance): player chooses min(2, discard_len) cards from discard.
+        if player.discard.len() <= 2 {
+            let selected_card_ids = player.discard.clone();
+            let selected_discard_indices = (0..player.discard.len()).collect();
+            player.pending.active = Some(ActivePending::Meditation(PendingMeditation {
+                version,
+                phase: MeditationPhase::PlaceCards,
+                selected_card_ids,
+                selected_discard_indices,
+            }));
+        } else {
+            player.pending.active = Some(ActivePending::Meditation(PendingMeditation {
+                version,
+                phase: MeditationPhase::SelectCards,
+                selected_card_ids: Vec::new(),
+                selected_discard_indices: Vec::new(),
+            }));
+        }
+    } else if player.discard.len() <= 2 {
+        // Basic with 1 or 2 discards: all cards are picked deterministically (no RNG).
+        let selected_card_ids = player.discard.clone();
+        let selected_discard_indices = (0..player.discard.len()).collect();
         player.pending.active = Some(ActivePending::Meditation(PendingMeditation {
             version,
-            phase: MeditationPhase::SelectCards,
-            selected_card_ids: Vec::new(),
+            phase: MeditationPhase::PlaceCards,
+            selected_card_ids,
+            selected_discard_indices,
         }));
     } else {
-        // Basic: randomly pick 2 cards from discard
-        let discard_len = player.discard.len();
-        let max_picks = std::cmp::min(2, discard_len);
-        let mut selected = Vec::new();
-
-        // Use RNG to pick random cards
-        for _ in 0..max_picks {
+        // Basic with >2 discards: randomly pick 2 distinct cards from discard.
+        let mut selected = Vec::with_capacity(2);
+        for _ in 0..2 {
             let remaining = player.discard.len() - selected.len();
             if remaining == 0 {
                 break;
@@ -1007,7 +1057,6 @@ pub(super) fn apply_meditation(
                 Some(i) => i,
                 None => break,
             };
-            // Find the idx-th non-selected card
             let mut count = 0;
             for (i, _card_id) in player.discard.iter().enumerate() {
                 if !selected.contains(&i) {
@@ -1026,7 +1075,6 @@ pub(super) fn apply_meditation(
             }
         }
 
-        // We need to re-borrow player after rng mutation
         let player = &mut state.players[player_idx];
         let selected_card_ids: Vec<CardId> = selected
             .iter()
@@ -1037,6 +1085,7 @@ pub(super) fn apply_meditation(
             version,
             phase: MeditationPhase::PlaceCards,
             selected_card_ids,
+            selected_discard_indices: selected,
         }));
     }
 

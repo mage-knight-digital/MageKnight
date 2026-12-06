@@ -4,18 +4,40 @@
  * Shown when player.pending.kind === "meditation".
  *
  * Phase 1 (select_cards): Each ResolveMeditation with place_on_top=null represents a selectable
- * discard card. MeditationDoneSelecting finishes selection.
- * Phase 2 (place_cards): ResolveMeditation with place_on_top=true/false for placement choice.
+ * discard card.
+ * Phase 2 (place_cards): ResolveMeditation with place_on_top=true/false and selection_index
+ * choosing deck placement (all selected cards together) and order.
  */
 
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useMemo } from "react";
 import type { CardId } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { CardSelectionOverlay } from "./CardSelectionOverlay";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
-import { actionData } from "../../rust/types";
-import { hasAction, findAction } from "../../rust/legalActionUtils";
+import { actionData, type LegalAction } from "../../rust/types";
+
+function formatCardName(cardId: string): string {
+  return cardId
+    .split("_")
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
+}
+
+function placementLabel(
+  action: LegalAction,
+  onTop: boolean,
+  selectedCardIds: readonly CardId[]
+): string {
+  const idx = (actionData(action)?.["selection_index"] as number | undefined) ?? 0;
+  if (selectedCardIds.length === 2 && selectedCardIds[0] !== selectedCardIds[1]) {
+    const first = formatCardName(selectedCardIds[idx] ?? "");
+    const second = formatCardName(selectedCardIds[1 - idx] ?? "");
+    const dest = onTop ? "Top" : "Bottom";
+    return `${dest}: ${first} then ${second}`;
+  }
+  return onTop ? "Top of Deck" : "Bottom of Deck";
+}
 
 export function MeditationDecision() {
   const { sendAction, legalActions } = useGame();
@@ -27,80 +49,45 @@ export function MeditationDecision() {
   useRegisterOverlay(isActive);
 
   // Separate legal actions by phase
-  const { selectActions, canDoneSelecting, placeTopAction, placeBottomAction } = useMemo(() => {
+  const { selectActions, placeTopActions, placeBottomActions } = useMemo(() => {
     const selectActions = legalActions.filter((a) => {
       if (typeof a === "string") return false;
       const d = actionData(a);
       return "ResolveMeditation" in a && d?.["place_on_top"] === null;
     });
-    const canDoneSelecting = hasAction(legalActions, "MeditationDoneSelecting");
-    const placeTopAction = legalActions.find((a) => {
+    const placeTopActions = legalActions.filter((a) => {
       if (typeof a === "string") return false;
       const d = actionData(a);
       return "ResolveMeditation" in a && d?.["place_on_top"] === true;
     });
-    const placeBottomAction = legalActions.find((a) => {
+    const placeBottomActions = legalActions.filter((a) => {
       if (typeof a === "string") return false;
       const d = actionData(a);
       return "ResolveMeditation" in a && d?.["place_on_top"] === false;
     });
-    return { selectActions, canDoneSelecting, placeTopAction, placeBottomAction };
+    return { selectActions, placeTopActions, placeBottomActions };
   }, [legalActions]);
 
   // Phase detection: if we have place actions, we're in phase 2
-  const isPlacePhase = !!placeTopAction || !!placeBottomAction;
-  const isSelectPhase = selectActions.length > 0 || canDoneSelecting;
+  const isPlacePhase = placeTopActions.length > 0 || placeBottomActions.length > 0;
+  const isSelectPhase = selectActions.length > 0;
 
-  // Card IDs from pending info (discard pile exposed by server)
+  // Card IDs from pending info (discard pile in select phase, selected cards in place phase)
   const pendingCardIds = player?.pending?.cardIds;
-  const discardCardIds = useMemo(() => pendingCardIds ?? [], [pendingCardIds]);
+  const cardIds = useMemo(() => pendingCardIds ?? [], [pendingCardIds]);
 
   const handleSelectCard = useCallback(
     (selectedCards: readonly CardId[]) => {
-      // Find the action matching the selected card's discard index
       const cardId = selectedCards[0];
       if (!cardId) return;
-      const discardIndex = discardCardIds.indexOf(cardId);
-      if (discardIndex >= 0) {
-        const action = selectActions.find(
-          (a) => actionData(a)?.["selection_index"] === discardIndex
-        );
-        if (action) sendAction(action);
-      }
+      const action = selectActions.find((a) => {
+        const idx = actionData(a)?.["selection_index"] as number | undefined;
+        return idx !== undefined && cardIds[idx] === cardId;
+      });
+      if (action) sendAction(action);
     },
-    [sendAction, selectActions, discardCardIds]
+    [sendAction, selectActions, cardIds]
   );
-
-  const handleDoneSelecting = useCallback(() => {
-    const action = findAction(legalActions, "MeditationDoneSelecting");
-    if (action) sendAction(action);
-  }, [sendAction, legalActions]);
-
-  const handlePlaceOnTop = useCallback(() => {
-    if (placeTopAction) sendAction(placeTopAction);
-  }, [sendAction, placeTopAction]);
-
-  const handlePlaceOnBottom = useCallback(() => {
-    if (placeBottomAction) sendAction(placeBottomAction);
-  }, [sendAction, placeBottomAction]);
-
-  // Auto-complete when no selectable cards remain but done is available
-  const autoCompletedRef = useRef(false);
-  useEffect(() => {
-    if (
-      isActive &&
-      isSelectPhase &&
-      !isPlacePhase &&
-      selectActions.length === 0 &&
-      canDoneSelecting &&
-      !autoCompletedRef.current
-    ) {
-      autoCompletedRef.current = true;
-      handleDoneSelecting();
-    } else if (!isActive || !canDoneSelecting) {
-      autoCompletedRef.current = false;
-    }
-  }, [isActive, isSelectPhase, isPlacePhase, selectActions.length, canDoneSelecting, handleDoneSelecting]);
 
   if (!isActive) {
     return null;
@@ -112,7 +99,7 @@ export function MeditationDecision() {
     const selectableCardIds = selectActions
       .map((a) => {
         const idx = actionData(a)?.["selection_index"] as number;
-        return discardCardIds[idx];
+        return cardIds[idx];
       })
       .filter((id): id is CardId => !!id);
 
@@ -123,29 +110,37 @@ export function MeditationDecision() {
           instruction="Meditation: Select a card from discard to place in deck"
           minSelect={1}
           maxSelect={1}
-          canSkip={canDoneSelecting}
-          skipText="Done Selecting"
           onSelect={handleSelectCard}
-          onSkip={canDoneSelecting ? handleDoneSelecting : undefined}
         />
       );
     }
-
   }
 
-  // Phase 2: Choose top or bottom placement
+  // Phase 2: Choose top or bottom placement (all selected cards together) and order
   if (isPlacePhase) {
     return (
       <div className="overlay overlay--meditation-placement">
         <div className="overlay__content">
           <h3>Place cards on top or bottom of deck?</h3>
           <div className="overlay__buttons">
-            <button className="btn btn--primary" onClick={handlePlaceOnTop}>
-              Top of Deck
-            </button>
-            <button className="btn btn--secondary" onClick={handlePlaceOnBottom}>
-              Bottom of Deck
-            </button>
+            {placeTopActions.map((action, i) => (
+              <button
+                key={`top-${i}`}
+                className="btn btn--primary"
+                onClick={() => sendAction(action)}
+              >
+                {placementLabel(action, true, cardIds)}
+              </button>
+            ))}
+            {placeBottomActions.map((action, i) => (
+              <button
+                key={`bottom-${i}`}
+                className="btn btn--secondary"
+                onClick={() => sendAction(action)}
+              >
+                {placementLabel(action, false, cardIds)}
+              </button>
+            ))}
           </div>
         </div>
       </div>

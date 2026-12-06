@@ -269,6 +269,21 @@ fn extract_entity_ids(
             }
         }
 
+        LegalAction::ResolveMeditation {
+            selection_index,
+            place_on_top,
+        } => {
+            if place_on_top.is_some() {
+                if let Some(ActivePending::Meditation(ref med)) = player.pending.active {
+                    if let Some(cid) = med.selected_card_ids.get(*selection_index) {
+                        card_id = CARD_VOCAB.encode(cid.as_str());
+                    }
+                }
+            } else if let Some(cid) = player.discard.get(*selection_index) {
+                card_id = CARD_VOCAB.encode(cid.as_str());
+            }
+        }
+
         LegalAction::BuySpell { card_id: cid, .. }
         | LegalAction::LearnAdvancedAction { card_id: cid, .. }
         | LegalAction::BuyCityAdvancedAction { card_id: cid, .. }
@@ -745,6 +760,9 @@ fn extract_action_scalars(
             set_element_one_hot(&mut scalars, 23, *element);
             scalars[0] = scale(1.0, 10.0); // amount (+1)
         }
+        LegalAction::ResolveMeditation { selection_index, .. } => {
+            scalars[19] = scale(*selection_index as f32, 5.0);
+        }
         _ => {}
     }
 
@@ -754,7 +772,8 @@ fn extract_action_scalars(
         | LegalAction::PlayCardPowered { .. }
         | LegalAction::PlayCardSideways { .. }
         | LegalAction::ResolveDecompose { .. }
-        | LegalAction::ResolveMaximalEffect { .. } => {
+        | LegalAction::ResolveMaximalEffect { .. }
+        | LegalAction::ResolveMeditation { .. } => {
             scalars[8] = 1.0;
         }
         _ => {}
@@ -1398,5 +1417,55 @@ mod tests {
         let h = extract_headline_values(&effect);
         assert_eq!(h.move_val, 2);
         assert_eq!(h.attack_val, 3);
+    }
+
+    #[test]
+    fn resolve_meditation_encodes_card_and_selection_index() {
+        const MARCH: &str = "march";
+        const RAGE: &str = "rage";
+        const SWIFTNESS: &str = "swiftness";
+        let mut state = create_solo_game(42, Hero::Arythea);
+        state.round_phase = mk_types::enums::RoundPhase::PlayerTurns;
+        state.players[0].discard = vec![
+            CardId::from(MARCH),
+            CardId::from(RAGE),
+            CardId::from(SWIFTNESS),
+        ];
+
+        // SelectCards phase: card_id comes from discard[selection_index]
+        state.players[0].pending.active = Some(ActivePending::Meditation(
+            mk_types::pending::PendingMeditation {
+                version: mk_types::pending::EffectMode::Powered,
+                phase: mk_types::pending::MeditationPhase::SelectCards,
+                selected_card_ids: vec![],
+                selected_discard_indices: vec![],
+            },
+        ));
+        let select_action = LegalAction::ResolveMeditation {
+            selection_index: 1,
+            place_on_top: None,
+        };
+        let encoded_select = encode_actions(&state, 0, &[select_action]);
+        assert_eq!(encoded_select[0].card_id, CARD_VOCAB.encode(RAGE));
+        assert_eq!(encoded_select[0].scalars[8], 1.0);
+        assert_eq!(encoded_select[0].scalars[19], scale(1.0, 5.0));
+
+        // PlaceCards phase: card_id comes from selected_card_ids[selection_index]
+        state.players[0].pending.active = Some(ActivePending::Meditation(
+            mk_types::pending::PendingMeditation {
+                version: mk_types::pending::EffectMode::Powered,
+                phase: mk_types::pending::MeditationPhase::PlaceCards,
+                selected_card_ids: vec![CardId::from(SWIFTNESS), CardId::from(MARCH)],
+                selected_discard_indices: vec![2, 0],
+            },
+        ));
+        let place_action = LegalAction::ResolveMeditation {
+            selection_index: 1,
+            place_on_top: Some(false),
+        };
+        let encoded_place = encode_actions(&state, 0, &[place_action]);
+        assert_eq!(encoded_place[0].card_id, CARD_VOCAB.encode(MARCH));
+        assert_eq!(encoded_place[0].scalars[8], 1.0);
+        assert_eq!(encoded_place[0].scalars[19], scale(1.0, 5.0));
     }
 }

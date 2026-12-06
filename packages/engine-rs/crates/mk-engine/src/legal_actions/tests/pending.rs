@@ -39,14 +39,16 @@ fn pending_choice_emits_resolve_choices() {
 #[test]
 fn pending_meditation_select_cards_enumeration() {
     let mut state = setup_game(vec!["march"]);
-    // Put some cards in discard for meditation to pick from
+    // Put 3 cards in discard so Trance requires manual selection (<= 2 auto-selects).
     state.players[0].discard.push(mk_types::ids::CardId::from("rage"));
     state.players[0].discard.push(mk_types::ids::CardId::from("stamina"));
+    state.players[0].discard.push(mk_types::ids::CardId::from("swiftness"));
     state.players[0].pending.active = Some(ActivePending::Meditation(
         mk_types::pending::PendingMeditation {
             version: mk_types::pending::EffectMode::Powered,
             phase: mk_types::pending::MeditationPhase::SelectCards,
             selected_card_ids: vec![],
+            selected_discard_indices: vec![],
         },
     ));
     let legal = enumerate_legal_actions(&state, 0);
@@ -55,9 +57,9 @@ fn pending_meditation_select_cards_enumeration() {
         .iter()
         .filter(|a| matches!(a, LegalAction::ResolveMeditation { .. }))
         .collect();
-    // Should have 2 meditation card selections (rage + stamina)
-    assert_eq!(med_actions.len(), 2, "Should enumerate 2 discard cards for meditation");
-    // No MeditationDoneSelecting yet (0 selected)
+    // Should have 3 meditation card selections (rage + stamina + swiftness)
+    assert_eq!(med_actions.len(), 3, "Should enumerate 3 discard cards for meditation");
+    // No MeditationDoneSelecting
     assert!(!legal.actions.iter().any(|a| matches!(a, LegalAction::MeditationDoneSelecting)));
 }
 
