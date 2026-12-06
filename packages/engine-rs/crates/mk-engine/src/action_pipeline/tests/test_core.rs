@@ -1410,3 +1410,101 @@ fn pending_meditation_legacy_deserialization_without_discard_indices() {
     );
     assert_eq!(state.players[0].meditation_hand_limit_bonus, 2);
 }
+
+#[test]
+fn meditation_bonus_preserved_when_deck_empty_with_card_in_hand_including_long_night_skip() {
+    const MEDITATION: &str = "meditation";
+    const MARCH: &str = "march";
+    const WOUND: &str = "wound";
+
+    // EndTurn with empty deck and a Wound remaining in hand draws 0 cards, so bonus persists.
+    let mut state = setup_meditation_test_state(vec![MEDITATION, WOUND], vec![], vec![]);
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MEDITATION)
+    });
+    assert_eq!(state.players[0].meditation_hand_limit_bonus, 2);
+
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndTurn));
+    assert_eq!(state.players[0].hand.len(), 1);
+    assert_eq!(state.players[0].meditation_hand_limit_bonus, 2);
+
+    // LongNightSkip when 0 cards were drawn before the prompt also preserves the bonus.
+    let mut state = setup_meditation_test_state(vec![MEDITATION, WOUND], vec![], vec![]);
+    state.players[0].selected_tactic =
+        Some(TacticId::from(mk_data::tactics::TACTIC_LONG_NIGHT));
+    state.players[0].play_area = vec![CardId::from(MARCH); 7];
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MEDITATION)
+    });
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndTurn));
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::ResolveTacticDecision {
+                data: TacticDecisionData::LongNightSkip
+            }
+        )
+    });
+    assert_eq!(state.players[0].meditation_hand_limit_bonus, 2);
+
+    // Next round's draw consumes the preserved bonus (base 5 + 2 = 7).
+    state.end_of_round_announced_by = Some(state.players[0].id.clone());
+    let start_round = state.round;
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::DeclareRest)
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::CompleteRest { .. })
+    });
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::ForfeitTurn));
+    assert_eq!(state.round, start_round + 1);
+    assert_eq!(
+        state.players[0].hand.len(),
+        state.players[0].hand_limit as usize + 2
+    );
+    assert_eq!(state.players[0].meditation_hand_limit_bonus, 0);
+}
+
+#[test]
+fn legacy_select_cards_with_two_selected_completes_cleanly() {
+    const MARCH: &str = "march";
+    const RAGE: &str = "rage";
+    const STAMINA: &str = "stamina";
+    const SWIFTNESS: &str = "swiftness";
+
+    let legacy_json = serde_json::json!({
+        "version": "powered",
+        "phase": "select_cards",
+        "selected_card_ids": [RAGE, SWIFTNESS]
+    });
+    let pending: mk_types::pending::PendingMeditation = serde_json::from_value(legacy_json).unwrap();
+
+    let mut state = setup_playing_game(vec![MARCH]);
+    state.players[0].deck = vec![CardId::from(STAMINA)];
+    state.players[0].discard = vec![CardId::from(MARCH), CardId::from(RAGE), CardId::from(SWIFTNESS)];
+    state.players[0].pending.active = Some(ActivePending::Meditation(pending));
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::MeditationDoneSelecting)
+    });
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::Meditation(ref m))
+            if m.phase == mk_types::pending::MeditationPhase::PlaceCards
+    ));
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::ResolveMeditation { selection_index: 0, place_on_top: Some(true) })
+    });
+    assert_eq!(
+        state.players[0].deck.iter().map(|c| c.as_str()).collect::<Vec<_>>(),
+        vec![RAGE, SWIFTNESS, STAMINA]
+    );
+    assert_eq!(
+        state.players[0].discard.iter().map(|c| c.as_str()).collect::<Vec<_>>(),
+        vec![MARCH]
+    );
+    assert_eq!(state.players[0].meditation_hand_limit_bonus, 2);
+}

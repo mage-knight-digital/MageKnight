@@ -168,28 +168,26 @@ pub(crate) fn finish_end_turn_after_level_ups(
         false
     };
     let is_final_turn_of_round = state.end_of_round_announced_by.is_some();
-    let awaiting_long_night = if is_time_bending {
+    let (awaiting_long_night, cards_drawn) = if is_time_bending {
         process_time_bending_card_flow(state, player_idx);
-        false
+        (false, 0)
     } else if is_final_turn_of_round {
         // End of round already announced: cards are not drawn until next round reset.
         let player = &mut state.players[player_idx];
         player.discard.append(&mut player.play_area);
-        false
+        (false, 0)
     } else {
-        process_card_flow(state, player_idx)
+        let outcome = process_card_flow(state, player_idx);
+        (outcome.awaiting_long_night, outcome.cards_drawn)
     };
 
     if needs_turn_reset {
         let player_id = &state.players[player_idx].id;
         crate::action_pipeline::expire_modifiers_turn_end(&mut state.active_modifiers, player_id);
-        let no_cards_left =
-            state.players[player_idx].hand.is_empty() && state.players[player_idx].deck.is_empty();
-        // Compendium Meditation S1 / Trance S1: if no cards are drawn before round end,
-        // the hand-limit bonus carries into the next round's draw.
-        let preserve_hand_limit_bonus =
-            is_time_bending || is_final_turn_of_round || awaiting_long_night || no_cards_left;
-        reset_player_turn_inner(&mut state.players[player_idx], !preserve_hand_limit_bonus);
+        // Compendium Meditation S1 / Trance S1: only consume the hand-limit bonus
+        // when at least one card is actually drawn; otherwise preserve it until the next draw.
+        let clear_hand_limit_bonus = cards_drawn > 0;
+        reset_player_turn_inner(&mut state.players[player_idx], clear_hand_limit_bonus);
     }
 
     if awaiting_long_night {
@@ -638,22 +636,31 @@ pub(crate) fn execute_long_night(state: &mut GameState, player_idx: usize) {
 }
 
 /// Draw cards from the player's Deed deck until reaching `draw_limit` or emptying the deck.
-pub(crate) fn draw_up_to_limit(player: &mut PlayerState, draw_limit: usize) {
+/// Returns the number of cards actually drawn.
+pub(crate) fn draw_up_to_limit(player: &mut PlayerState, draw_limit: usize) -> usize {
+    let mut drawn = 0;
     while player.hand.len() < draw_limit {
         if player.deck.is_empty() {
             break;
         }
         let card = player.deck.remove(0);
         player.hand.push(card);
+        drawn += 1;
     }
+    drawn
+}
+
+struct CardFlowOutcome {
+    awaiting_long_night: bool,
+    cards_drawn: usize,
 }
 
 /// Move play area to discard, draw up to hand limit.
 ///
 /// If the Deed deck empties before reaching `draw_limit` and Long Night can be activated,
-/// creates `PendingTacticDecision::LongNight` and returns `true` so the player can activate
-/// Long Night mid-draw and continue drawing.
-fn process_card_flow(state: &mut GameState, player_idx: usize) -> bool {
+/// creates `PendingTacticDecision::LongNight` and sets `awaiting_long_night = true`
+/// so the player can activate Long Night mid-draw and continue drawing.
+fn process_card_flow(state: &mut GameState, player_idx: usize) -> CardFlowOutcome {
     // Compute site bonus before mutable borrow (needs shared access to map)
     let site_bonus = count_adjacent_site_hand_bonus(state, player_idx);
 
@@ -674,16 +681,22 @@ fn process_card_flow(state: &mut GameState, player_idx: usize) -> bool {
     let draw_limit =
         (player.hand_limit as usize) + planning_bonus + (player.meditation_hand_limit_bonus as usize) + site_bonus;
 
-    draw_up_to_limit(player, draw_limit);
+    let cards_drawn = draw_up_to_limit(player, draw_limit);
 
     if player.hand.len() < draw_limit && can_activate_long_night(player) {
         player.pending.active = Some(ActivePending::TacticDecision(
             PendingTacticDecision::LongNight { draw_limit },
         ));
-        return true;
+        return CardFlowOutcome {
+            awaiting_long_night: true,
+            cards_drawn,
+        };
     }
 
-    false
+    CardFlowOutcome {
+        awaiting_long_night: false,
+        cards_drawn,
+    }
 }
 
 /// Time Bending card flow: return played cards to hand (except Space Bending),

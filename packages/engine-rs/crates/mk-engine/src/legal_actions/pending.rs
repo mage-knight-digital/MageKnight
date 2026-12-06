@@ -290,6 +290,9 @@ pub(super) fn enumerate_pending(
                                 });
                             }
                         }
+                    } else if !med.selected_card_ids.is_empty() {
+                        // Recovery path for legacy 3-card saves restored in SelectCards with >= 2 selections.
+                        actions.push(LegalAction::MeditationDoneSelecting);
                     }
                 }
                 MeditationPhase::PlaceCards => {
