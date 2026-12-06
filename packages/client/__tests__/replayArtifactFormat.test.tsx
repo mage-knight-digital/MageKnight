@@ -408,5 +408,32 @@ describe("replay artifact boundary validation and format fixtures", () => {
     if (!emptyFrames.ok) {
       expect(emptyFrames.code).toBe(REPLAY_ERROR_NO_FRAMES);
     }
+
+    const missingPlayers = validateReplayArtifact({
+      run: { seed: 1, outcome: "ended", steps: 1 },
+      messageLog: [
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: { state: {}, events: [] },
+        },
+      ],
+    });
+    expect(missingPlayers.ok).toBe(false);
+    if (!missingPlayers.ok) {
+      expect(missingPlayers.code).toBe(REPLAY_ERROR_INVALID_STRUCTURE);
+    }
+
+    const omittedEvents = validateReplayArtifact({
+      run: { seed: 1, outcome: "ended", steps: 1 },
+      messageLog: [
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: { state: createReplayState() },
+        },
+      ],
+    });
+    expect(omittedEvents.ok).toBe(true);
   });
 });

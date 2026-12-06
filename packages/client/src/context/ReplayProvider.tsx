@@ -171,6 +171,19 @@ export function validateReplayArtifact(data: unknown): ReplayArtifactValidationR
     if (entry.message_type !== "state_update" || !entry.payload?.state) {
       continue;
     }
+    const state = entry.payload.state as unknown;
+    if (
+      typeof state !== "object" ||
+      state === null ||
+      !Array.isArray((state as { players?: unknown }).players)
+    ) {
+      return {
+        ok: false,
+        code: REPLAY_ERROR_INVALID_STRUCTURE,
+        message:
+          "Invalid artifact format: state_update entry is missing a 'players' array.",
+      };
+    }
     const events = entry.payload.events;
     if (events === undefined) {
       continue;
