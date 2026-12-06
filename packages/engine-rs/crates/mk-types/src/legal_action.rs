@@ -217,12 +217,12 @@ pub enum LegalAction {
         /// Hand index of the card to consume.
         hand_index: usize,
     },
-    /// Meditation: select a card from discard, or place on top/bottom of deck.
+    /// Meditation: select a card from discard, or place selected cards together on top/bottom of deck.
     ResolveMeditation {
         /// In SelectCards phase: discard index of the card to select.
-        /// In PlaceCards phase: index into selected_card_ids.
+        /// In PlaceCards phase: index into selected_card_ids of the card placed closer to the top of the deck.
         selection_index: usize,
-        /// In PlaceCards phase: true = top of deck, false = bottom of deck.
+        /// In PlaceCards phase: true = all selected cards on top of deck, false = all on bottom of deck.
         /// None in SelectCards phase.
         place_on_top: Option<bool>,
     },

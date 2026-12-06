@@ -277,38 +277,46 @@ pub(super) fn enumerate_pending(
             let player = &state.players[player_idx];
             match med.phase {
                 MeditationPhase::SelectCards => {
-                    // Powered: choose cards from discard (up to 3)
-                    let max_selections = 3;
-                    let current_count = med.selected_card_ids.len();
-                    if current_count < max_selections {
-                        for (i, card_id) in player.discard.iter().enumerate() {
-                            if card_id.as_str() != WOUND_CARD_ID
-                                && !med.selected_card_ids.contains(card_id)
-                            {
+                    // Powered (Trance): choose min(2, discard_len) cards from discard (including wounds).
+                    let target_selections = 2.min(player.discard.len());
+                    if med.selected_card_ids.len() < target_selections {
+                        let selected_indices =
+                            crate::effect_queue::resolve_meditation_discard_indices(player, med);
+                        for i in 0..player.discard.len() {
+                            if !selected_indices.contains(&i) {
                                 actions.push(LegalAction::ResolveMeditation {
                                     selection_index: i,
                                     place_on_top: None,
                                 });
                             }
                         }
-                    }
-                    // Allow finishing selection (if at least 1 selected)
-                    if current_count > 0 {
+                    } else if !med.selected_card_ids.is_empty() {
+                        // Recovery path for legacy 3-card saves restored in SelectCards with >= 2 selections.
                         actions.push(LegalAction::MeditationDoneSelecting);
                     }
                 }
                 MeditationPhase::PlaceCards => {
-                    // Place each selected card on top or bottom of deck
-                    // Present choices for the first remaining card
+                    // Place all selected cards together on top or bottom of deck, choosing order.
                     if !med.selected_card_ids.is_empty() {
-                        actions.push(LegalAction::ResolveMeditation {
-                            selection_index: 0,
-                            place_on_top: Some(true),
-                        });
-                        actions.push(LegalAction::ResolveMeditation {
-                            selection_index: 0,
-                            place_on_top: Some(false),
-                        });
+                        let order_count = if med.selected_card_ids.len() == 2
+                            && med.selected_card_ids[0] != med.selected_card_ids[1]
+                        {
+                            2
+                        } else {
+                            1
+                        };
+                        for idx in 0..order_count {
+                            actions.push(LegalAction::ResolveMeditation {
+                                selection_index: idx,
+                                place_on_top: Some(true),
+                            });
+                        }
+                        for idx in 0..order_count {
+                            actions.push(LegalAction::ResolveMeditation {
+                                selection_index: idx,
+                                place_on_top: Some(false),
+                            });
+                        }
                     }
                 }
             }

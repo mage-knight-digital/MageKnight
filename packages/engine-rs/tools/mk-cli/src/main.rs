@@ -1013,11 +1013,47 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
         LegalAction::ResolveMeditation {
             selection_index,
             place_on_top,
-        } => match place_on_top {
-            Some(true) => format!("Meditation: place card {} on top of deck", selection_index),
-            Some(false) => format!("Meditation: place card {} on bottom of deck", selection_index),
-            None => format!("Meditation: select card {}", selection_index),
-        },
+        } => {
+            let player = &state.players[player_idx];
+            match place_on_top {
+                Some(on_top) => {
+                    let dest = if *on_top { "top" } else { "bottom" };
+                    if let Some(mk_types::pending::ActivePending::Meditation(ref med)) =
+                        player.pending.active
+                    {
+                        if let Some(first) = med.selected_card_ids.get(*selection_index) {
+                            if med.selected_card_ids.len() == 2 {
+                                let second = &med.selected_card_ids[1 - *selection_index];
+                                format!(
+                                    "Meditation: place {} then {} on {} of deck",
+                                    card_name(first.as_str()),
+                                    card_name(second.as_str()),
+                                    dest
+                                )
+                            } else {
+                                format!(
+                                    "Meditation: place {} on {} of deck",
+                                    card_name(first.as_str()),
+                                    dest
+                                )
+                            }
+                        } else {
+                            format!("Meditation: place card {} on {} of deck", selection_index, dest)
+                        }
+                    } else {
+                        format!("Meditation: place card {} on {} of deck", selection_index, dest)
+                    }
+                }
+                None => {
+                    let name = player
+                        .discard
+                        .get(*selection_index)
+                        .map(|c| card_name(c.as_str()))
+                        .unwrap_or_else(|| "?".into());
+                    format!("Meditation: select {} (discard #{})", name, selection_index)
+                }
+            }
+        }
         LegalAction::MeditationDoneSelecting => "Meditation: done selecting".to_string(),
         LegalAction::ProposeCooperativeAssault { .. } => "Propose cooperative assault".into(),
         LegalAction::RespondToCooperativeProposal { accept } => {

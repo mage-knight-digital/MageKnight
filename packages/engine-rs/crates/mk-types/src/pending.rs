@@ -814,6 +814,8 @@ pub struct PendingMeditation {
     pub version: EffectMode,
     pub phase: MeditationPhase,
     pub selected_card_ids: Vec<CardId>,
+    #[serde(default)]
+    pub selected_discard_indices: Vec<usize>,
 }
 
 /// Meditation phase.

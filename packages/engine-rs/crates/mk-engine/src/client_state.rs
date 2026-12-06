@@ -220,10 +220,13 @@ fn to_client_pending(
 /// Expose card IDs for pendings that require the client to show a card selection UI.
 fn pending_card_ids(active: &ActivePending, player: &PlayerState, is_self: bool) -> Vec<CardId> {
     match active {
-        ActivePending::Meditation(_) => {
-            // Expose discard pile card IDs so the client can show card images
-            player.discard.clone()
-        }
+        ActivePending::Meditation(med) => match med.phase {
+            mk_types::pending::MeditationPhase::SelectCards => player.discard.clone(),
+            mk_types::pending::MeditationPhase::PlaceCards if is_self => {
+                med.selected_card_ids.clone()
+            }
+            mk_types::pending::MeditationPhase::PlaceCards => Vec::new(),
+        },
         ActivePending::CardEndTurnEffect(pending)
             if matches!(pending.effect, mk_types::effect::CardEndTurnEffect::OfferDiscardReclaim { .. }) =>
         {
@@ -1294,5 +1297,34 @@ mod tests {
         let other_pending = other_view.players[0].pending.as_ref().unwrap();
         assert!(other_pending.options.is_empty());
         assert!(other_pending.selected.is_empty());
+
+        // 5. Meditation (PlaceCards): selected_card_ids is hidden from other viewers
+        const MARCH: &str = "march";
+        const RAGE: &str = "rage";
+        const SWIFTNESS: &str = "swiftness";
+        state.players[0].discard = vec![
+            CardId::from(MARCH),
+            CardId::from(RAGE),
+            CardId::from(SWIFTNESS),
+        ];
+        state.players[0].pending.active = Some(ActivePending::Meditation(
+            mk_types::pending::PendingMeditation {
+                version: mk_types::pending::EffectMode::Basic,
+                phase: mk_types::pending::MeditationPhase::PlaceCards,
+                selected_card_ids: vec![CardId::from(RAGE), CardId::from(SWIFTNESS)],
+                selected_discard_indices: vec![1, 2],
+            },
+        ));
+        let self_view = to_client_state(&state, &self_id);
+        let self_pending = self_view.players[0].pending.as_ref().unwrap();
+        assert_eq!(self_pending.kind, "meditation");
+        assert_eq!(
+            self_pending.card_ids,
+            vec![CardId::from(RAGE), CardId::from(SWIFTNESS)]
+        );
+        let other_view = to_client_state(&state, &other_id);
+        let other_pending = other_view.players[0].pending.as_ref().unwrap();
+        assert!(other_pending.card_ids.is_empty());
+        assert!(other_pending.options.is_empty());
     }
 }

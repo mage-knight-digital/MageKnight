@@ -260,7 +260,13 @@ pub(super) fn apply_resolve_meditation(
 
     match pending.phase {
         MeditationPhase::SelectCards => {
-            // Powered: add a card from discard to selection
+            if place_on_top.is_some() {
+                state.players[player_idx].pending.active =
+                    Some(ActivePending::Meditation(pending));
+                return Err(ApplyError::InternalError(
+                    "ResolveMeditation: place_on_top must be None during SelectCards".to_string(),
+                ));
+            }
             let player = &state.players[player_idx];
             if selection_index >= player.discard.len() {
                 state.players[player_idx].pending.active =
@@ -269,46 +275,83 @@ pub(super) fn apply_resolve_meditation(
                     "ResolveMeditation: discard index out of range".to_string(),
                 ));
             }
+            let mut selected_indices =
+                effect_queue::resolve_meditation_discard_indices(player, &pending);
+            if selected_indices.contains(&selection_index) {
+                state.players[player_idx].pending.active =
+                    Some(ActivePending::Meditation(pending));
+                return Err(ApplyError::InternalError(
+                    "ResolveMeditation: discard index already selected".to_string(),
+                ));
+            }
             let card_id = player.discard[selection_index].clone();
             let mut new_pending = pending;
+            selected_indices.push(selection_index);
+            new_pending.selected_discard_indices = selected_indices;
             new_pending.selected_card_ids.push(card_id);
 
-            // If we've selected 3, auto-transition to PlaceCards
-            if new_pending.selected_card_ids.len() >= 3 {
+            let target_selections = 2.min(player.discard.len());
+            if new_pending.selected_card_ids.len() >= target_selections {
                 new_pending.phase = MeditationPhase::PlaceCards;
             }
             state.players[player_idx].pending.active =
                 Some(ActivePending::Meditation(new_pending));
         }
         MeditationPhase::PlaceCards => {
-            // Place the first selected card on top or bottom of deck
-            let on_top = place_on_top.unwrap_or(true);
-            let mut new_pending = pending;
-            let card_id = new_pending.selected_card_ids.remove(0);
-
-            // Remove from discard
-            let player = &mut state.players[player_idx];
-            if let Some(pos) = player.discard.iter().position(|c| c == &card_id) {
-                player.discard.remove(pos);
-            }
-
-            // Place on deck
-            if on_top {
-                player.put_on_deck_top(card_id);
-            } else {
-                player.put_on_deck_bottom(card_id);
-            }
-
-            // If more cards to place, keep pending
-            if new_pending.selected_card_ids.is_empty() {
-                // All cards placed — apply meditation bonus
-                player.meditation_hand_limit_bonus =
-                    player.meditation_hand_limit_bonus.saturating_add(1);
-                // Clear pending
-            } else {
+            let Some(on_top) = place_on_top else {
                 state.players[player_idx].pending.active =
-                    Some(ActivePending::Meditation(new_pending));
+                    Some(ActivePending::Meditation(pending));
+                return Err(ApplyError::InternalError(
+                    "ResolveMeditation: place_on_top required during PlaceCards".to_string(),
+                ));
+            };
+            if selection_index >= pending.selected_card_ids.len() {
+                state.players[player_idx].pending.active =
+                    Some(ActivePending::Meditation(pending));
+                return Err(ApplyError::InternalError(
+                    "ResolveMeditation: placement selection_index out of range".to_string(),
+                ));
             }
+
+            let mut discard_indices = effect_queue::resolve_meditation_discard_indices(
+                &state.players[player_idx],
+                &pending,
+            );
+            let mut new_pending = pending;
+            let first = new_pending.selected_card_ids.remove(selection_index);
+            let mut ordered = Vec::with_capacity(1 + new_pending.selected_card_ids.len());
+            ordered.push(first);
+            ordered.append(&mut new_pending.selected_card_ids);
+
+            // Remove selected cards from discard.
+            let player = &mut state.players[player_idx];
+            if discard_indices.len() == ordered.len() {
+                discard_indices.sort_unstable_by(|a, b| b.cmp(a));
+                for idx in discard_indices {
+                    player.discard.remove(idx);
+                }
+            } else {
+                for card_id in &ordered {
+                    if let Some(pos) = player.discard.iter().position(|c| c == card_id) {
+                        player.discard.remove(pos);
+                    }
+                }
+            }
+
+            // Place all selected cards together on top or bottom of deck.
+            // `ordered[0]` is placed closer to the top (drawn first among placed cards).
+            if on_top {
+                for card_id in ordered.into_iter().rev() {
+                    player.put_on_deck_top(card_id);
+                }
+            } else {
+                for card_id in ordered {
+                    player.put_on_deck_bottom(card_id);
+                }
+            }
+
+            player.meditation_hand_limit_bonus =
+                player.meditation_hand_limit_bonus.saturating_add(2);
         }
     }
 
@@ -336,13 +379,14 @@ pub(super) fn apply_meditation_done_selecting(
         }
     };
 
-    if pending.selected_card_ids.is_empty() {
-        // Nothing selected — clear pending
-        return Ok(ApplyResult {
-            needs_reenumeration: true,
-            game_ended: false,
-            events: Vec::new(),
-        });
+    let target_selections = 2.min(state.players[player_idx].discard.len());
+    if pending.phase != MeditationPhase::SelectCards
+        || pending.selected_card_ids.len() < target_selections
+    {
+        state.players[player_idx].pending.active = Some(ActivePending::Meditation(pending));
+        return Err(ApplyError::InternalError(
+            "MeditationDoneSelecting: selection is not complete".to_string(),
+        ));
     }
 
     // Transition to PlaceCards phase
