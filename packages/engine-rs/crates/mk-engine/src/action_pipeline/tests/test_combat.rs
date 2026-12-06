@@ -4964,6 +4964,8 @@ fn encounter_only_enemy_does_not_remove_matching_map_token() {
 
 #[test]
 fn fortified_assault_and_provocation_partial_conquest_and_retreat() {
+    use mk_types::events::GameEvent;
+
     use mk_types::hex::HexCoord;
 
     let origin = HexCoord::new(0, 0);
@@ -5026,7 +5028,9 @@ fn fortified_assault_and_provocation_partial_conquest_and_retreat() {
         let (mut state, mut undo) = setup_assault("diggers_1", "diggers_2");
         defeat_enemy_by_index_in_attack(&mut state, &mut undo, 0);
         let epoch = state.action_epoch;
-        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+        let res_end = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+        // Site conquered, but the provoked enemy survived: not a full victory.
+        assert_combat_ended(&res_end.events, false, 1, 2);
 
         let keep_after = state.map.hexes.get(&keep_hex.key()).unwrap();
         let prov_after = state.map.hexes.get(&prov_hex.key()).unwrap();
@@ -5044,7 +5048,12 @@ fn fortified_assault_and_provocation_partial_conquest_and_retreat() {
         let (mut state, mut undo) = setup_assault("diggers_1", "diggers_2");
         defeat_enemy_by_index_in_attack(&mut state, &mut undo, 1);
         let epoch = state.action_epoch;
-        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+        let res_end = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+        // Withdrawal after defeating only the provoked enemy.
+        assert_combat_ended(&res_end.events, false, 1, 2);
+        let moved = res_end.events.iter().position(|e| matches!(e, GameEvent::PlayerMoved { .. }));
+        let ended = res_end.events.iter().position(|e| matches!(e, GameEvent::CombatEnded { .. }));
+        assert!(moved.is_some() && moved < ended, "withdraw PlayerMoved precedes CombatEnded");
 
         let keep_after = state.map.hexes.get(&keep_hex.key()).unwrap();
         let prov_after = state.map.hexes.get(&prov_hex.key()).unwrap();
@@ -5105,10 +5114,15 @@ fn fortified_assault_and_provocation_partial_conquest_and_retreat() {
             .clone();
 
         // Retreat through all combat phases without defeating anyone
+        let mut res_end = None;
         for _ in 0..4 {
             let epoch = state.action_epoch;
-            apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+            res_end = Some(
+                apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap(),
+            );
         }
+        // Retreat with nobody defeated.
+        assert_combat_ended(&res_end.unwrap().events, false, 0, 0);
 
         let keep_after = state.map.hexes.get(&keep_hex.key()).unwrap();
         let prov_after = state.map.hexes.get(&prov_hex.key()).unwrap();
@@ -5183,7 +5197,9 @@ fn fortified_assault_and_provocation_partial_conquest_and_retreat() {
         defeat_enemy_by_index_in_attack(&mut state, &mut undo, 0);
 
         let epoch = state.action_epoch;
-        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+        let res_end = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+        // Reported combat fame matches the halved Keep garrison fame actually awarded.
+        assert_combat_ended(&res_end.events, false, 2, 4);
 
         let keep_after = state.map.hexes.get(&keep_hex.key()).unwrap();
         let prov_after = state.map.hexes.get(&prov_hex.key()).unwrap();
@@ -5958,3 +5974,27 @@ fn convert_influence_to_block_uses_best_matching_rate_and_rejects_partial_spend(
 
 
 
+
+/// Assert exactly one `CombatEnded` with the given outcome.
+fn assert_combat_ended(
+    events: &[mk_types::events::GameEvent],
+    victory: bool,
+    defeated: u32,
+    fame: u32,
+) {
+    use mk_types::events::GameEvent;
+
+    let ended: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            GameEvent::CombatEnded {
+                victory,
+                total_fame_gained,
+                enemies_defeated,
+                ..
+            } => Some((*victory, *enemies_defeated, *total_fame_gained)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ended, vec![(Some(victory), Some(defeated), Some(fame))]);
+}

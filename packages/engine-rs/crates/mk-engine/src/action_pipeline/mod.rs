@@ -6,7 +6,7 @@
 
 use mk_types::enums::*;
 use mk_types::events::{CardPlayMode, GameEvent};
-use mk_types::ids::{CombatInstanceId, SkillId, UnitId};
+use mk_types::ids::{CombatInstanceId, PlayerId, SkillId, UnitId, UnitInstanceId};
 use mk_types::legal_action::{CardEndTurnDecision, LegalAction, TacticDecisionData};
 use mk_types::state::*;
 
@@ -136,30 +136,9 @@ pub fn apply_legal_action(
         })
         .unwrap_or_default();
     let pre_reputation = state.players[player_idx].reputation;
-    let pre_unit_ids: Vec<UnitId> = state.players[player_idx]
-        .units
-        .iter()
-        .map(|u| u.unit_id.clone())
-        .collect();
-    let pre_unit_wounded: Vec<(UnitId, bool)> = state.players[player_idx]
-        .units
-        .iter()
-        .map(|u| (u.unit_id.clone(), u.wounded))
-        .collect();
+    let pre_units = roster_snapshot(&state.players[player_idx]);
     let pre_skills: Vec<SkillId> = state.players[player_idx].skills.clone();
     let pre_combat_phase = state.combat.as_ref().map(|c| c.phase);
-    // Capture combat summary for CombatEnded event (combat state is consumed by action handler)
-    let pre_combat_fame_gained: u32 = state.combat.as_ref().map(|c| c.fame_gained).unwrap_or(0);
-    let pre_combat_defeated_count: usize = state
-        .combat
-        .as_ref()
-        .map(|c| c.enemies.iter().filter(|e| e.is_defeated).count())
-        .unwrap_or(0);
-    let pre_combat_all_defeated: bool = state
-        .combat
-        .as_ref()
-        .is_some_and(|c| c.enemies.iter().all(|e| e.is_defeated));
-
     let mut events = Vec::new();
 
     let mut result = match action {
@@ -1024,6 +1003,7 @@ pub fn apply_legal_action(
     }
 
     // Detect combat start/end
+    let completed_combat = state.completed_combat.take();
     let post_combat = state.combat.is_some();
     if !pre_combat && post_combat {
         if let Some(hex) = post_position {
@@ -1037,15 +1017,18 @@ pub fn apply_legal_action(
             });
         }
     } else if pre_combat && !post_combat {
-        // Combat ended — include accumulated combat fame plus any fame delta from the ending action
-        let post_fame_combat = state.players[player_idx].fame;
-        let combat_fame = pre_combat_fame_gained + post_fame_combat.saturating_sub(pre_fame);
-        delta_events.push(GameEvent::CombatEnded {
-            player_id: player_id.clone(),
-            victory: Some(pre_combat_all_defeated),
-            total_fame_gained: Some(combat_fame),
-            enemies_defeated: Some(pre_combat_defeated_count as u32),
-        });
+        // Combat ended: report the outcome recorded as it finished. Fame adds any
+        // change from the ending action itself (e.g. Dueling bonus, Keep halving).
+        if let Some(outcome) = completed_combat {
+            let fame_delta = i64::from(state.players[player_idx].fame) - i64::from(pre_fame);
+            let combat_fame = (i64::from(outcome.fame_gained) + fame_delta).max(0) as u32;
+            delta_events.push(GameEvent::CombatEnded {
+                player_id: player_id.clone(),
+                victory: Some(outcome.victory),
+                total_fame_gained: Some(combat_fame),
+                enemies_defeated: Some(outcome.enemies_defeated),
+            });
+        }
     }
 
     // Detect fame gain
@@ -1124,44 +1107,12 @@ pub fn apply_legal_action(
         });
     }
 
-    // Detect unit recruitment (new units that weren't there before)
-    let post_unit_ids: Vec<UnitId> = state.players[player_idx]
-        .units
-        .iter()
-        .map(|u| u.unit_id.clone())
-        .collect();
-    for uid in &post_unit_ids {
-        if !pre_unit_ids.contains(uid) {
-            delta_events.push(GameEvent::UnitRecruited {
-                player_id: player_id.clone(),
-                unit_id: uid.clone(),
-            });
-        }
-    }
-
-    // Detect unit destruction (units that disappeared)
-    for uid in &pre_unit_ids {
-        if !post_unit_ids.contains(uid) {
-            delta_events.push(GameEvent::UnitDestroyed {
-                player_id: player_id.clone(),
-                unit_id: uid.clone(),
-            });
-        }
-    }
-
-    // Detect unit wounded (units that became wounded)
-    for pu in &state.players[player_idx].units {
-        if pu.wounded {
-            if let Some((_, was_wounded)) = pre_unit_wounded.iter().find(|(id, _)| *id == pu.unit_id) {
-                if !was_wounded {
-                    delta_events.push(GameEvent::UnitWounded {
-                        player_id: player_id.clone(),
-                        unit_id: pu.unit_id.clone(),
-                    });
-                }
-            }
-        }
-    }
+    roster_delta_events(
+        &pre_units,
+        &roster_snapshot(&state.players[player_idx]),
+        &player_id,
+        &mut delta_events,
+    );
 
     // Detect skill gain
     for skill in &state.players[player_idx].skills {
@@ -1225,6 +1176,70 @@ pub fn apply_legal_action(
     state.action_epoch += 1;
 
     Ok(result)
+}
+
+/// Unit roster entry captured around an action for event synthesis.
+///
+/// Keyed by `UnitInstanceId` because two units can share a printed `UnitId`
+/// (e.g. two Peasants); the emitted events keep the printed `UnitId` payload.
+struct RosterEntry {
+    instance_id: UnitInstanceId,
+    unit_id: UnitId,
+    wounded: bool,
+}
+
+fn roster_snapshot(player: &PlayerState) -> Vec<RosterEntry> {
+    player
+        .units
+        .iter()
+        .map(|u| RosterEntry {
+            instance_id: u.instance_id.clone(),
+            unit_id: u.unit_id.clone(),
+            wounded: u.wounded,
+        })
+        .collect()
+}
+
+/// Emit recruit, destroy, and wound events by comparing unit instances.
+///
+/// Order is preserved from the previous implementation: recruits (post-roster
+/// order), then destructions (pre-roster order), then new wounds (post-roster order).
+fn roster_delta_events(
+    pre: &[RosterEntry],
+    post: &[RosterEntry],
+    player_id: &PlayerId,
+    out: &mut Vec<GameEvent>,
+) {
+    let find = |roster: &[RosterEntry], id: &UnitInstanceId| -> Option<bool> {
+        roster.iter().find(|e| e.instance_id == *id).map(|e| e.wounded)
+    };
+
+    for unit in post {
+        if find(pre, &unit.instance_id).is_none() {
+            out.push(GameEvent::UnitRecruited {
+                player_id: player_id.clone(),
+                unit_id: unit.unit_id.clone(),
+            });
+        }
+    }
+
+    for unit in pre {
+        if find(post, &unit.instance_id).is_none() {
+            out.push(GameEvent::UnitDestroyed {
+                player_id: player_id.clone(),
+                unit_id: unit.unit_id.clone(),
+            });
+        }
+    }
+
+    for unit in post {
+        if unit.wounded && find(pre, &unit.instance_id) == Some(false) {
+            out.push(GameEvent::UnitWounded {
+                player_id: player_id.clone(),
+                unit_id: unit.unit_id.clone(),
+            });
+        }
+    }
 }
 
 /// Derive a human-readable label for a SubsetSelectionKind.

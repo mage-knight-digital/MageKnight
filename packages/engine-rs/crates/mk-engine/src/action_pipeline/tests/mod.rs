@@ -172,3 +172,4 @@ mod test_training;
 mod test_multiplayer;
 mod test_banners;
 mod test_artifacts;
+mod test_roster_events;
