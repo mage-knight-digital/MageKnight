@@ -657,16 +657,18 @@ pub(super) fn apply_dueling(
         .as_ref()
         .ok_or_else(|| ApplyError::InternalError("Dueling: not in combat".into()))?;
 
-    // Filter eligible enemies: alive AND attacks this combat (not skip_attack)
+    // Filter eligible enemies: assigned to player, alive, and attacks not skipped
+    let player_id = &state.players[player_idx].id;
     let eligible: Vec<String> = combat
         .enemies
         .iter()
         .filter(|e| {
-            !e.is_defeated
-                && !combat_resolution::is_enemy_attacks_skipped(
-                    &state.active_modifiers,
-                    e.instance_id.as_str(),
-                )
+            combat_resolution::is_eligible_dueling_target(
+                combat,
+                e,
+                player_id,
+                &state.active_modifiers,
+            )
         })
         .map(|e| e.instance_id.as_str().to_string())
         .collect();
@@ -752,7 +754,7 @@ pub(crate) fn apply_dueling_attack_bonus(
     // Find active DuelingTarget modifier for this player
     let player_id = &state.players[player_idx].id;
     let modifier_idx = state.active_modifiers.iter().position(|m| {
-        m.created_by_player_id == *player_id
+        crate::modifiers::modifier_applies_to_player(m, player_id)
             && matches!(&m.effect, mk_types::modifier::ModifierEffect::DuelingTarget { .. })
     });
 
@@ -802,7 +804,9 @@ pub(crate) fn apply_dueling_attack_bonus(
     }
 
     // Grant Attack 1 Physical bound to the targeted enemy
-    let combat = state.combat.as_mut().unwrap();
+    let Some(combat) = state.combat.as_deref_mut() else {
+        return;
+    };
     let entry = combat
         .per_enemy_attack
         .entry(target_id.clone())
@@ -821,10 +825,11 @@ pub(crate) fn resolve_dueling_fame_bonus(
     let player_id = &state.players[player_idx].id;
 
     // Find DuelingTarget modifier
-    let modifier = state.active_modifiers.iter().find(|m| {
-        m.created_by_player_id == *player_id
-            && matches!(&m.effect, mk_types::modifier::ModifierEffect::DuelingTarget { .. })
-    });
+    let modifier = crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Player(player_id),
+    )
+    .find(|m| matches!(&m.effect, mk_types::modifier::ModifierEffect::DuelingTarget { .. }));
 
     let Some(m) = modifier else { return 0 };
 
@@ -868,7 +873,7 @@ pub(crate) fn mark_dueling_unit_involvement(
 ) {
     let player_id = &state.players[player_idx].id;
     for m in &mut state.active_modifiers {
-        if m.created_by_player_id == *player_id {
+        if crate::modifiers::modifier_applies_to_player(m, player_id) {
             if let mk_types::modifier::ModifierEffect::DuelingTarget {
                 ref mut unit_involved,
                 ..
@@ -1321,12 +1326,16 @@ pub(crate) fn setup_curse_mode(
     use mk_types::effect::CardEffect;
     use mk_types::pending::{ChoiceResolution, PendingChoice};
 
-    let combat = state.combat.as_ref().unwrap();
-    let enemy = combat
+    let Some(combat) = state.combat.as_deref() else {
+        return;
+    };
+    let Some(enemy) = combat
         .enemies
         .iter()
         .find(|e| e.instance_id.as_str() == enemy_instance_id)
-        .unwrap();
+    else {
+        return;
+    };
 
     let enemy_def = mk_data::enemies::get_enemy(enemy.enemy_id.as_str());
     let has_ai = enemy_def
@@ -1399,12 +1408,16 @@ pub(crate) fn execute_curse_mode(
         if has_multi_attack {
             // Need to choose which attack index
             let enemy_def = {
-                let combat = state.combat.as_ref().unwrap();
-                let enemy = combat
+                let Some(combat) = state.combat.as_deref() else {
+                    return;
+                };
+                let Some(enemy) = combat
                     .enemies
                     .iter()
                     .find(|e| e.instance_id.as_str() == enemy_instance_id)
-                    .unwrap();
+                else {
+                    return;
+                };
                 mk_data::enemies::get_enemy(enemy.enemy_id.as_str())
             };
             let num_attacks = enemy_def.map(mk_data::enemies::attack_count).unwrap_or(1);
@@ -1562,7 +1575,9 @@ pub(super) fn apply_forked_lightning_hit(
     enemy_instance_id: &str,
 ) {
     // +1 Ranged ColdFire Attack bound to the targeted enemy (FAQ S3)
-    let combat = state.combat.as_mut().unwrap();
+    let Some(combat) = state.combat.as_deref_mut() else {
+        return;
+    };
     let entry = combat
         .per_enemy_attack
         .entry(enemy_instance_id.to_string())
@@ -1586,7 +1601,9 @@ pub(crate) fn execute_forked_lightning_target(
 
     // Build eligible list (alive, not already targeted)
     let eligible: Vec<String> = {
-        let combat = state.combat.as_ref().unwrap();
+        let Some(combat) = state.combat.as_deref() else {
+            return;
+        };
         combat
             .enemies
             .iter()
@@ -1619,7 +1636,9 @@ pub(crate) fn execute_forked_lightning_target(
 
     // Check if we can pick more
     let next_eligible: Vec<String> = {
-        let combat = state.combat.as_ref().unwrap();
+        let Some(combat) = state.combat.as_deref() else {
+            return;
+        };
         combat
             .enemies
             .iter()
@@ -1716,12 +1735,16 @@ pub(crate) fn setup_know_your_prey_options(
     use mk_types::effect::CardEffect;
     use mk_types::pending::{ChoiceResolution, KnowYourPreyApplyOption, PendingChoice};
 
-    let combat = state.combat.as_ref().unwrap();
-    let enemy = combat
+    let Some(combat) = state.combat.as_deref() else {
+        return;
+    };
+    let Some(enemy) = combat
         .enemies
         .iter()
         .find(|e| e.instance_id.as_str() == enemy_instance_id)
-        .unwrap();
+    else {
+        return;
+    };
     let enemy_def = mk_data::enemies::get_enemy(enemy.enemy_id.as_str());
 
     let mut strip_options: Vec<KnowYourPreyApplyOption> = Vec::new();

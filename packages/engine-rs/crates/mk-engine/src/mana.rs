@@ -10,7 +10,7 @@ use mk_types::modifier::{ModifierEffect, ModifierSource, RuleOverride};
 use mk_types::rng::RngState;
 use mk_types::state::*;
 
-use crate::card_play::{is_rule_active, modifier_applies_to_player};
+use crate::modifiers::{is_rule_active, modifier_applies_to_player};
 
 const SOURCE_OPENING_SKILL_ID: &str = "goldyx_source_opening";
 

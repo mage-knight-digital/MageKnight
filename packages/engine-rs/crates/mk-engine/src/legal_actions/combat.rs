@@ -38,7 +38,7 @@ pub(super) fn enumerate_block_declarations(
     }
 
     for enemy in &combat.enemies {
-        if !can_attack_player(combat, enemy, player.id.as_str(), &state.active_modifiers) {
+        if !can_attack_player(combat, enemy, &player.id, &state.active_modifiers) {
             continue;
         }
         let Some(def) = get_enemy(enemy.enemy_id.as_str()) else {
@@ -54,7 +54,7 @@ pub(super) fn enumerate_block_declarations(
                 def,
                 attack_index,
                 &state.active_modifiers,
-                player.id.as_str(),
+                &player.id,
             );
             let block = combat_resolution::evaluate_block(
                 block_elements,
@@ -97,16 +97,19 @@ pub(super) fn enumerate_block_boost(
     let player = &state.players[player_idx];
 
     // Check for a CombatValue::Block modifier with element: None
-    let has_block_boost = state.active_modifiers.iter().any(|m| {
-        m.created_by_player_id == player.id
-            && matches!(
-                &m.effect,
-                mk_types::modifier::ModifierEffect::CombatValue {
-                    value_type: mk_types::modifier::CombatValueType::Block,
-                    element: None,
-                    amount,
-                } if *amount > 0
-            )
+    let has_block_boost = crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Player(&player.id),
+    )
+    .any(|m| {
+        matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::CombatValue {
+                value_type: mk_types::modifier::CombatValueType::Block,
+                element: None,
+                amount,
+            } if *amount > 0
+        )
     });
 
     if !has_block_boost {
@@ -164,12 +167,12 @@ pub(super) fn enumerate_cumbersome_actions(
     }
 
     for enemy in &combat.enemies {
-        if can_attack_player(combat, enemy, player.id.as_str(), &state.active_modifiers)
+        if can_attack_player(combat, enemy, &player.id, &state.active_modifiers)
             && combat_resolution::next_cumbersome_attack(
                 combat,
                 enemy,
                 &state.active_modifiers,
-                player.id.as_str(),
+                &player.id,
             )
                 .is_some()
         {
@@ -264,6 +267,7 @@ pub fn eligible_attack_targets(
     modifiers: &[mk_types::modifier::ActiveModifier],
     player_id: Option<&str>,
 ) -> Vec<mk_types::ids::CombatInstanceId> {
+    let player_id_owned = player_id.map(mk_types::ids::PlayerId::from);
     combat
         .enemies
         .iter()
@@ -280,7 +284,11 @@ pub fn eligible_attack_targets(
             };
             combat.phase != CombatPhase::RangedSiege
                 || combat_resolution::enemy_fortification(
-                    combat, enemy, def, modifiers, player_id,
+                    combat,
+                    enemy,
+                    def,
+                    modifiers,
+                    player_id_owned.as_ref(),
                 )
                 .allows(attack_type)
         })
@@ -315,7 +323,7 @@ pub(super) fn enumerate_damage_assignments(
 
     let player = &state.players[player_idx];
     let Some((enemy_index, attack_index, attack)) =
-        combat_resolution::unassigned_attacks(combat, player.id.as_str(), &state.active_modifiers)
+        combat_resolution::unassigned_attacks(combat, &player.id, &state.active_modifiers)
             .next()
     else {
         return;
@@ -366,16 +374,20 @@ pub(super) fn enumerate_conversion_actions(
 
     // Move-to-Attack conversions
     if player.move_points > 0 {
-        for modifier in &state.active_modifiers {
-            if modifier.created_by_player_id != *player_id {
-                continue;
-            }
+        let mut seen_attack_types = Vec::new();
+        for modifier in crate::modifiers::modifiers_for(
+            &state.active_modifiers,
+            crate::modifiers::ModifierTarget::Player(player_id),
+        ) {
             if let mk_types::modifier::ModifierEffect::MoveToAttackConversion {
-                cost_per_point,
-                attack_type,
+                attack_type, ..
             } = &modifier.effect
             {
-                // Check correct combat phase
+                if seen_attack_types.contains(attack_type) {
+                    continue;
+                }
+                seen_attack_types.push(*attack_type);
+
                 let in_correct_phase = match attack_type {
                     mk_types::modifier::CombatValueType::Attack => {
                         combat.phase == CombatPhase::Attack
@@ -389,6 +401,14 @@ pub(super) fn enumerate_conversion_actions(
                     continue;
                 }
 
+                let Some(cost_per_point) = crate::action_pipeline::effective_move_to_attack_cost(
+                    &state.active_modifiers,
+                    player_id,
+                    *attack_type,
+                    None,
+                ) else {
+                    continue;
+                };
                 let max_points = player.move_points / cost_per_point;
                 for amount in 1..=max_points {
                     actions.push(LegalAction::ConvertMoveToAttack {
@@ -402,15 +422,30 @@ pub(super) fn enumerate_conversion_actions(
 
     // Influence-to-Block conversions
     if player.influence_points > 0 && combat.phase == CombatPhase::Block {
-        for modifier in &state.active_modifiers {
-            if modifier.created_by_player_id != *player_id {
-                continue;
-            }
+        let mut seen_elements = Vec::new();
+        for modifier in crate::modifiers::modifiers_for(
+            &state.active_modifiers,
+            crate::modifiers::ModifierTarget::Player(player_id),
+        ) {
             if let mk_types::modifier::ModifierEffect::InfluenceToBlockConversion {
-                cost_per_point,
-                element,
+                element, ..
             } = &modifier.effect
             {
+                if seen_elements.contains(element) {
+                    continue;
+                }
+                seen_elements.push(*element);
+
+                let Some(cost_per_point) =
+                    crate::action_pipeline::effective_influence_to_block_cost(
+                        &state.active_modifiers,
+                        player_id,
+                        *element,
+                        None,
+                    )
+                else {
+                    continue;
+                };
                 let max_points = player.influence_points / cost_per_point;
                 for amount in 1..=max_points {
                     actions.push(LegalAction::ConvertInfluenceToBlock {

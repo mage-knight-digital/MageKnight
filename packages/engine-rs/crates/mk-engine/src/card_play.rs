@@ -6,7 +6,7 @@ use mk_data::cards::get_card;
 use mk_types::legal_action::ManaSourceInfo;
 use mk_types::enums::*;
 use mk_types::modifier::{
-    ActiveModifier, ModifierEffect, ModifierScope, ModifierSource, RuleOverride,
+    ModifierEffect, ModifierSource, RuleOverride,
     SidewaysCondition,
 };
 use mk_types::effect::CardEffect;
@@ -274,25 +274,7 @@ pub(crate) fn is_die_available_with_overrides(
     }
 }
 
-/// Check whether a modifier applies to the given player based on its scope.
-pub(crate) fn modifier_applies_to_player(m: &ActiveModifier, player_id: &mk_types::ids::PlayerId) -> bool {
-    match m.scope {
-        ModifierScope::SelfScope => m.created_by_player_id == *player_id,
-        ModifierScope::OtherPlayers => m.created_by_player_id != *player_id,
-        ModifierScope::AllPlayers => true,
-        // Enemy/unit scopes don't target players; fall back to creator check.
-        _ => m.created_by_player_id == *player_id,
-    }
-}
-
-/// Check if a rule override is active for the given player.
-pub fn is_rule_active(state: &GameState, player_idx: usize, rule: RuleOverride) -> bool {
-    let player_id = &state.players[player_idx].id;
-    state.active_modifiers.iter().any(|m| {
-        modifier_applies_to_player(m, player_id)
-            && matches!(&m.effect, ModifierEffect::RuleOverride { rule: r } if *r == rule)
-    })
-}
+pub use crate::modifiers::is_rule_active;
 
 /// Compute the effective sideways value for a card, considering active modifiers.
 ///
@@ -311,10 +293,10 @@ pub fn get_effective_sideways_value(
         .flags
         .contains(PlayerFlags::USED_MANA_FROM_SOURCE);
     let mut best = base_value;
-    for m in &state.active_modifiers {
-        if !modifier_applies_to_player(m, player_id) {
-            continue;
-        }
+    for m in crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Player(player_id),
+    ) {
         if let ModifierEffect::SidewaysValue {
             new_value,
             for_wounds,
@@ -435,11 +417,8 @@ fn consume_sideways_bonus(
     match sideways_as {
         SidewaysAs::Attack | SidewaysAs::Block => {
             let idx = state.active_modifiers.iter().position(|m| {
-                matches!(&m.effect, ModifierEffect::AttackBlockCardBonus { .. })
-                    && matches!(
-                        &m.source,
-                        ModifierSource::Card { player_id, .. } if *player_id == pid
-                    )
+                crate::modifiers::modifier_applies_to_player(m, &pid)
+                    && matches!(&m.effect, ModifierEffect::AttackBlockCardBonus { .. })
             });
             if let Some(idx) = idx {
                 let bonus = match &state.active_modifiers[idx].effect {
@@ -475,11 +454,8 @@ fn consume_sideways_bonus(
         }
         SidewaysAs::Move => {
             let idx = state.active_modifiers.iter().position(|m| {
-                matches!(&m.effect, ModifierEffect::MovementCardBonus { .. })
-                    && matches!(
-                        &m.source,
-                        ModifierSource::Card { player_id, .. } if *player_id == pid
-                    )
+                crate::modifiers::modifier_applies_to_player(m, &pid)
+                    && matches!(&m.effect, ModifierEffect::MovementCardBonus { .. })
             });
             if let Some(idx) = idx {
                 let bonus = match &state.active_modifiers[idx].effect {

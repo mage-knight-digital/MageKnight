@@ -2,7 +2,7 @@
 
 use mk_types::effect::*;
 use mk_types::enums::*;
-use mk_types::ids::{CardId, ModifierId, SkillId};
+use mk_types::ids::{CardId, SkillId};
 use mk_types::modifier::*;
 use mk_types::pending::{
     ActivePending, ChoiceResolution, EffectMode,
@@ -56,24 +56,21 @@ pub(super) fn apply_fame_per_enemy_defeated(
         .last()
         .cloned()
         .unwrap_or_else(|| CardId::from("unknown"));
-    let mod_id = ModifierId::from(
-        format!("fame_per_defeat_{}", state.active_modifiers.len()).as_str(),
-    );
-    state.active_modifiers.push(ActiveModifier {
-        id: mod_id,
-        effect: ModifierEffect::FamePerEnemyDefeated {
+    crate::modifiers::push_modifier(
+        state,
+        player_idx,
+        "fame_per_defeat",
+        ModifierSource::Card {
+            card_id: source_card,
+            player_id,
+        },
+        ModifierDuration::Combat,
+        ModifierScope::SelfScope,
+        ModifierEffect::FamePerEnemyDefeated {
             fame_per_enemy: amount,
             exclude_summoned,
         },
-        duration: ModifierDuration::Combat,
-        scope: ModifierScope::SelfScope,
-        source: ModifierSource::Card {
-            card_id: source_card,
-            player_id: player_id.clone(),
-        },
-        created_at_round: state.round,
-        created_by_player_id: player_id,
-    });
+    );
     ResolveResult::Applied
 }
 

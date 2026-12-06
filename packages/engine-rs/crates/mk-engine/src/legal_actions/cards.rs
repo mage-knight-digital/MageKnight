@@ -24,12 +24,15 @@ fn is_combat_only(categories: &[CardCategory]) -> bool {
 /// attacks useful in RangedSiege phase.
 fn has_attack_conversion_modifier(state: &GameState, player_idx: usize) -> bool {
     let player_id = &state.players[player_idx].id;
-    state.active_modifiers.iter().any(|m| {
-        m.created_by_player_id == *player_id
-            && matches!(
-                m.effect,
-                ModifierEffect::TransformAttacksColdFire | ModifierEffect::AddSiegeToAttacks
-            )
+    crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Player(player_id),
+    )
+    .any(|m| {
+        matches!(
+            m.effect,
+            ModifierEffect::TransformAttacksColdFire | ModifierEffect::AddSiegeToAttacks
+        )
     })
 }
 
@@ -866,29 +869,13 @@ fn has_ranged_siege_useful_leaf(
 }
 
 /// Check if the combat has any undefeated cumbersome enemy (native or modifier-granted).
-fn has_cumbersome_enemy(state: &GameState) -> bool {
-    let combat = match &state.combat {
-        Some(c) => c,
-        None => return false,
-    };
-    combat.enemies.iter().any(|enemy| {
-        if enemy.is_defeated {
-            return false;
-        }
-        let def = match mk_data::enemies::get_enemy(enemy.enemy_id.as_str()) {
-            Some(d) => d,
-            None => return false,
-        };
-        if combat_resolution::has_ability(def, EnemyAbilityType::Cumbersome) {
-            return true;
-        }
-        // Check for granted cumbersome via modifier
-        state.active_modifiers.iter().any(|m| {
-            matches!(&m.effect, ModifierEffect::GrantEnemyAbility { ability }
-                if *ability == EnemyAbilityType::Cumbersome)
-                && matches!(&m.scope, mk_types::modifier::ModifierScope::OneEnemy { enemy_id }
-                    if enemy_id == enemy.instance_id.as_str())
-        })
+fn has_cumbersome_enemy(state: &GameState, player_idx: usize) -> bool {
+    state.combat.as_ref().is_some_and(|combat| {
+        combat_resolution::has_cumbersome_enemy_in_combat(
+            combat,
+            &state.active_modifiers,
+            &state.players[player_idx].id,
+        )
     })
 }
 
@@ -921,7 +908,7 @@ fn has_block_useful_leaf(state: &GameState, player_idx: usize, effect: &CardEffe
 
         // Move — useful in Block phase only if cumbersome enemies present or MoveCardsInCombat
         CardEffect::GainMove { .. } | CardEffect::SongOfWindPowered => {
-            has_cumbersome_enemy(state)
+            has_cumbersome_enemy(state, player_idx)
                 || is_rule_active(state, player_idx, RuleOverride::MoveCardsInCombat)
         }
 

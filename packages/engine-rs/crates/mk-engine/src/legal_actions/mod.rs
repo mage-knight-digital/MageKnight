@@ -200,7 +200,7 @@ pub fn enumerate_legal_actions_with_undo(
             enumerate_damage_assignments(state, player_idx, &mut actions);
             enumerate_thugs_damage_payment(state, player_idx, &mut actions);
             if crate::combat_resolution::unassigned_attacks(
-                combat, state.players[player_idx].id.as_str(), &state.active_modifiers,
+                combat, &state.players[player_idx].id, &state.active_modifiers,
             ).next().is_none() {
                 actions.push(LegalAction::EndCombatPhase);
             }

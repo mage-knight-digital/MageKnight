@@ -532,7 +532,7 @@ fn double_physical_and_fame_per_enemy_stack() {
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Combat,
-        scope: ModifierScope::AllUnits,
+        scope: ModifierScope::SelfScope,
         effect: ModifierEffect::FamePerEnemyDefeated {
             fame_per_enemy: 1,
             exclude_summoned: false,
@@ -573,7 +573,7 @@ fn soul_harvester_and_fame_per_enemy_both_fire() {
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Combat,
-        scope: ModifierScope::AllUnits,
+        scope: ModifierScope::SelfScope,
         effect: ModifierEffect::FamePerEnemyDefeated {
             fame_per_enemy: 1,
             exclude_summoned: false,
@@ -617,7 +617,7 @@ fn combat_modifiers_expire_after_end_combat() {
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Combat,
-        scope: ModifierScope::AllUnits,
+        scope: ModifierScope::SelfScope,
         effect: ModifierEffect::FamePerEnemyDefeated {
             fame_per_enemy: 1,
             exclude_summoned: false,

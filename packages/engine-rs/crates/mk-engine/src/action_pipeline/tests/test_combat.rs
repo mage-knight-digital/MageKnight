@@ -5613,6 +5613,348 @@ fn auto_damage_honors_taunt_redirect_and_multi_attack_fallback() {
     assert_eq!(state.players[0].wounds_received_this_turn.hand, 1);
 }
 
+#[test]
+fn hero_damage_auto_and_manual_parity_with_reduction_and_immunity() {
+    use mk_types::modifier::*;
+
+    const ENEMY_PROWLERS: &str = "prowlers"; // 4 Physical
+    const CARD_TEST: &str = "march";
+    const MOD_ZERO: &str = "mod_reduce_zero";
+
+    // Run once via auto damage, once via manual AssignDamageToHero
+    for use_auto in [true, false] {
+        let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+        let pid = state.players[0].id.clone();
+        state.players[0].armor = 2;
+        state.players[0].flags.insert(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
+        state.active_modifiers.push(ActiveModifier {
+            id: mk_types::ids::ModifierId::from(MOD_ZERO),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_TEST),
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::HeroDamageReduction {
+                amount: 4,
+                elements: vec![Element::Physical],
+            },
+            created_at_round: 1,
+            created_by_player_id: pid.clone(),
+        });
+
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.phase = if use_auto { CombatPhase::Block } else { CombatPhase::AssignDamage };
+        }
+
+        if use_auto {
+            super::combat_actions::apply_auto_damage(&mut state, 0).unwrap();
+        } else {
+            let mut undo = UndoStack::new();
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::AssignDamageToHero {
+                    enemy_index: 0,
+                    attack_index: 0,
+                },
+                epoch,
+            )
+            .unwrap();
+        }
+
+        assert!(state.active_modifiers.is_empty(), "HeroDamageReduction should be consumed");
+        assert!(
+            state.players[0].flags.contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE),
+            "WOUND_IMMUNITY_ACTIVE must remain unused when reduction leaves 0 damage"
+        );
+        assert_eq!(state.players[0].wounds_received_this_turn.hand, 0);
+
+        // Second hit with immunity active (no reduction left) consumes immunity and deals 0 wounds
+        state.combat.as_mut().unwrap().enemies[0].attacks_damage_assigned[0] = false;
+        state.combat.as_mut().unwrap().enemies[0].damage_assigned = false;
+        if use_auto {
+            state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+            super::combat_actions::apply_auto_damage(&mut state, 0).unwrap();
+        } else {
+            let mut undo = UndoStack::new();
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::AssignDamageToHero {
+                    enemy_index: 0,
+                    attack_index: 0,
+                },
+                epoch,
+            )
+            .unwrap();
+        }
+        assert!(
+            !state.players[0].flags.contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE),
+            "WOUND_IMMUNITY_ACTIVE must be consumed on first real wound"
+        );
+        assert_eq!(state.players[0].wounds_received_this_turn.hand, 0);
+    }
+}
+
+#[test]
+fn knockout_triggers_only_from_hand_wounds_not_poison_and_resets_at_turn_end() {
+    const ENEMY_CENTAUR: &str = "cursed_hags"; // Poison 3 Physical
+    const CARD_MARCH: &str = "march";
+
+    let mut state = setup_combat_game(&[ENEMY_CENTAUR]);
+    state.players[0].armor = 2; // 3 dmg vs armor 2 => 2 hand + 2 discard wounds
+    // Simulate Basic Temporal Portal raising hand_limit to 6 (printed limit at level 1 stays 5).
+    state.players[0].hand_limit = 6;
+    state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_MARCH)];
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+
+    let mut undo = UndoStack::new();
+    // Hits 1 & 2: 2 * (2 hand + 2 discard) = 4 hand + 4 discard (8 total >= printed 5,
+    // but only 4 hand wounds < printed 5 so still NOT knocked out).
+    for hit in 0..2 {
+        if hit > 0 {
+            let combat = state.combat.as_mut().unwrap();
+            combat.enemies[0].attacks_damage_assigned[0] = false;
+            combat.enemies[0].damage_assigned = false;
+        }
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::AssignDamageToHero {
+                enemy_index: 0,
+                attack_index: 0,
+            },
+            epoch,
+        )
+        .unwrap();
+    }
+
+    assert_eq!(state.players[0].wounds_received_this_turn.hand, 4);
+    assert_eq!(state.players[0].wounds_received_this_turn.discard, 4);
+    assert!(!state.players[0].flags.contains(PlayerFlags::KNOCKED_OUT));
+    assert_eq!(
+        state.players[0]
+            .hand
+            .iter()
+            .filter(|c| c.as_str() == CARD_MARCH)
+            .count(),
+        2,
+        "Non-wound cards stay in hand when not knocked out"
+    );
+
+    // Hit 3 (with armor 3 => 1 hand + 1 discard): 5 hand wounds == printed 5 (< modified 6) => KO!
+    state.players[0].armor = 3;
+    state.combat.as_mut().unwrap().enemies[0].attacks_damage_assigned[0] = false;
+    state.combat.as_mut().unwrap().enemies[0].damage_assigned = false;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(state.players[0].flags.contains(PlayerFlags::KNOCKED_OUT));
+    assert_eq!(
+        state.players[0]
+            .hand
+            .iter()
+            .filter(|c| c.as_str() != crate::effect_queue::WOUND_CARD_ID)
+            .count(),
+        0,
+        "Knockout discards all non-wound cards from hand"
+    );
+    assert_eq!(
+        state.players[0]
+            .hand
+            .iter()
+            .filter(|c| c.as_str() == crate::effect_queue::WOUND_CARD_ID)
+            .count(),
+        5
+    );
+
+    crate::end_turn::reset_player_turn(&mut state, 0);
+    assert!(
+        !state.players[0].flags.contains(PlayerFlags::KNOCKED_OUT),
+        "KNOCKED_OUT must reset at turn end"
+    );
+}
+
+#[test]
+fn coop_players_track_knockout_hand_wounds_independently() {
+    const ENEMY_PROWLERS: &str = "prowlers"; // 4 Physical
+    let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    state.players[0].armor = 2; // takes 2 hand wounds per hit
+    state.players[1].armor = 2;
+    state.players[0].hand_limit = 4;
+    state.players[1].hand_limit = 4;
+
+    let mut assignments = std::collections::BTreeMap::new();
+    assignments.insert(state.players[0].id.as_str().to_string(), vec!["enemy_0".to_string()]);
+    assignments.insert(state.players[1].id.as_str().to_string(), vec!["enemy_1".to_string()]);
+
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::AssignDamage,
+        combat_context: CombatContext::CooperativeAssault,
+        enemies: vec![
+            crate::combat::build_combat_enemy(
+                CombatInstanceId::from("enemy_0"),
+                mk_types::ids::EnemyId::from(ENEMY_PROWLERS),
+                1,
+                true,
+                None,
+                CombatEnemyOrigin::EncounterOnly,
+            ),
+            crate::combat::build_combat_enemy(
+                CombatInstanceId::from("enemy_1"),
+                mk_types::ids::EnemyId::from(ENEMY_PROWLERS),
+                1,
+                true,
+                None,
+                CombatEnemyOrigin::EncounterOnly,
+            ),
+        ],
+        enemy_assignments: Some(assignments),
+        ..CombatState::default()
+    }));
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 1,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let combat = state.combat.as_ref().unwrap();
+    assert_eq!(combat.wounds_to_hand_for_player(&state.players[0].id), 2);
+    assert_eq!(combat.wounds_to_hand_for_player(&state.players[1].id), 2);
+    assert!(!state.players[0].flags.contains(PlayerFlags::KNOCKED_OUT));
+    assert!(!state.players[1].flags.contains(PlayerFlags::KNOCKED_OUT));
+}
+
+#[test]
+fn combat_actions_without_active_combat_return_err() {
+    let mut state = setup_playing_game(vec!["march"]);
+    state.combat = None;
+
+    assert!(super::combat_actions::apply_auto_damage(&mut state, 0).is_err());
+    assert!(super::combat_actions::apply_end_combat_phase(&mut state, 0).is_err());
+    assert!(super::combat_actions::apply_declare_block(
+        &mut state,
+        0,
+        &CombatInstanceId::from("enemy_0"),
+        0,
+    )
+    .is_err());
+}
+
+#[test]
+fn convert_influence_to_block_uses_best_matching_rate_and_rejects_partial_spend() {
+    use mk_types::modifier::*;
+
+    const ENEMY_PROWLERS: &str = "prowlers";
+    const CARD_DIPLOMACY: &str = "diplomacy";
+    const MOD_RATE_4: &str = "conv_rate_4";
+    const MOD_RATE_2: &str = "conv_rate_2";
+
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+    let pid = state.players[0].id.clone();
+    state.players[0].influence_points = 4;
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    for (mod_id, cost_per_point) in [(MOD_RATE_4, 4), (MOD_RATE_2, 2)] {
+        state.active_modifiers.push(ActiveModifier {
+            id: mk_types::ids::ModifierId::from(mod_id),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_DIPLOMACY),
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::InfluenceToBlockConversion {
+                cost_per_point,
+                element: Some(Element::Fire),
+            },
+            created_at_round: 1,
+            created_by_player_id: pid.clone(),
+        });
+    }
+
+    // Enumeration uses the best rate (2) and avoids duplicates for 4 influence.
+    let legal = crate::legal_actions::enumerate_legal_actions(&state, 0);
+    let conv_actions: Vec<u32> = legal
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::ConvertInfluenceToBlock {
+                influence_points,
+                element: Some(Element::Fire),
+            } => Some(*influence_points),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(conv_actions, vec![2, 4]);
+
+    // Spending 2 influence grants 1 Fire block even though rate-4 appears earlier.
+    let mut undo = UndoStack::new();
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ConvertInfluenceToBlock {
+            influence_points: 2,
+            element: Some(Element::Fire),
+        },
+        legal.epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].influence_points, 2);
+    assert_eq!(state.players[0].combat_accumulator.block, 1);
+    assert_eq!(state.players[0].combat_accumulator.block_elements.fire, 1);
+
+    // Invalid partial spend (1 influence when best rate is 2) returns Err without spending.
+    assert!(super::conversions::apply_convert_influence_to_block(
+        &mut state,
+        0,
+        1,
+        Some(Element::Fire),
+    )
+    .is_err());
+    assert_eq!(state.players[0].influence_points, 2);
+}
+
 
 
 

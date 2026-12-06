@@ -2,7 +2,7 @@
 
 use mk_types::effect::*;
 use mk_types::enums::*;
-use mk_types::ids::{CardId, ModifierId};
+use mk_types::ids::CardId;
 use mk_types::modifier::*;
 use mk_types::pending::{
     ChoiceResolution, EffectMode,
@@ -36,23 +36,21 @@ pub(super) fn apply_select_unit_for_modifier(
         eligible,
         |unit_idx| {
             // Auto-apply to the single unit
-            let unit_iid = state.players[player_idx].units[unit_idx].instance_id.clone();
-            let mod_id = ModifierId::from(format!("select_unit_mod_{}", unit_iid.as_str()).as_str());
             let player_id = state.players[player_idx].id.clone();
             let source_card = state.players[player_idx].play_area.last().cloned()
                 .unwrap_or_else(|| CardId::from("force_of_nature"));
-            state.active_modifiers.push(ActiveModifier {
-                id: mod_id,
-                effect: modifier.clone(),
-                duration: *duration,
-                scope: ModifierScope::OneUnit { unit_index: unit_idx as u32 },
-                source: ModifierSource::Card {
+            crate::modifiers::push_modifier(
+                state,
+                player_idx,
+                "select_unit_mod",
+                ModifierSource::Card {
                     card_id: source_card,
-                    player_id: player_id.clone(),
+                    player_id,
                 },
-                created_at_round: state.round,
-                created_by_player_id: player_id,
-            });
+                *duration,
+                ModifierScope::OneUnit { unit_index: unit_idx as u32 },
+                modifier.clone(),
+            );
             ResolveResult::Applied
         },
         |eligible_unit_indices| ChoiceResolution::SelectUnitModifier { eligible_unit_indices },
@@ -123,24 +121,23 @@ pub(super) fn apply_rush_of_adrenaline(
 
             // Apply modifier for future wounds
             if remaining > 0 {
-                let mod_id = ModifierId::from(RUSH_OF_ADRENALINE_CARD_ID);
                 let player_id = state.players[player_idx].id.clone();
-                state.active_modifiers.push(ActiveModifier {
-                    id: mod_id,
-                    effect: ModifierEffect::RushOfAdrenalineActive {
+                crate::modifiers::push_modifier(
+                    state,
+                    player_idx,
+                    RUSH_OF_ADRENALINE_CARD_ID,
+                    ModifierSource::Card {
+                        card_id: CardId::from(RUSH_OF_ADRENALINE_CARD_ID),
+                        player_id,
+                    },
+                    ModifierDuration::Turn,
+                    ModifierScope::SelfScope,
+                    ModifierEffect::RushOfAdrenalineActive {
                         mode: mk_types::modifier::RushOfAdrenalineMode::Basic,
                         remaining_draws: remaining,
                         thrown_first_wound: false,
                     },
-                    duration: ModifierDuration::Turn,
-                    scope: ModifierScope::SelfScope,
-                    source: ModifierSource::Card {
-                        card_id: CardId::from(RUSH_OF_ADRENALINE_CARD_ID),
-                        player_id: player_id.clone(),
-                    },
-                    created_at_round: state.round,
-                    created_by_player_id: player_id,
-                });
+                );
             }
             if drew_card {
                 if let Some(stack) = undo.as_mut() {
@@ -175,24 +172,23 @@ pub(super) fn apply_rush_of_adrenaline(
             // Apply modifier for future wounds
             let remaining = 3u32.saturating_sub(retroactive);
             if remaining > 0 {
-                let mod_id = ModifierId::from(RUSH_OF_ADRENALINE_CARD_ID);
                 let player_id = state.players[player_idx].id.clone();
-                state.active_modifiers.push(ActiveModifier {
-                    id: mod_id,
-                    effect: ModifierEffect::RushOfAdrenalineActive {
+                crate::modifiers::push_modifier(
+                    state,
+                    player_idx,
+                    RUSH_OF_ADRENALINE_CARD_ID,
+                    ModifierSource::Card {
+                        card_id: CardId::from(RUSH_OF_ADRENALINE_CARD_ID),
+                        player_id,
+                    },
+                    ModifierDuration::Turn,
+                    ModifierScope::SelfScope,
+                    ModifierEffect::RushOfAdrenalineActive {
                         mode: mk_types::modifier::RushOfAdrenalineMode::Powered,
                         remaining_draws: remaining,
                         thrown_first_wound: thrown,
                     },
-                    duration: ModifierDuration::Turn,
-                    scope: ModifierScope::SelfScope,
-                    source: ModifierSource::Card {
-                        card_id: CardId::from(RUSH_OF_ADRENALINE_CARD_ID),
-                        player_id: player_id.clone(),
-                    },
-                    created_at_round: state.round,
-                    created_by_player_id: player_id,
-                });
+                );
             }
             if drew_card {
                 if let Some(stack) = undo.as_mut() {

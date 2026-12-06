@@ -1118,7 +1118,7 @@ fn add_fame_per_enemy_modifier(state: &mut GameState, player_idx: usize, fame: u
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Combat,
-        scope: ModifierScope::AllUnits,
+        scope: ModifierScope::SelfScope,
         effect: ModifierEffect::FamePerEnemyDefeated { fame_per_enemy: fame, exclude_summoned },
         created_at_round: 1,
         created_by_player_id: pid,

@@ -158,7 +158,7 @@ pub(super) fn apply_enter_site(
             }
 
             // Place drawn tokens onto hex
-            let hex = state.map.hexes.get_mut(&hex_key).unwrap();
+            let hex = state.map.hexes.get_mut(&hex_key).ok_or_else(|| ApplyError::InternalError("EnterSite: hex missing".into()))?;
             for token in &drawn {
                 let enemy_id_str = enemy_id_from_token(token);
                 let def = mk_data::enemies::get_enemy(&enemy_id_str).ok_or_else(|| {
@@ -185,16 +185,14 @@ pub(super) fn apply_enter_site(
             &entries,
             false,
             Some(player_pos),
-            Default::default(),
+            combat::EnterCombatOptions {
+                combat_context: CombatContext::AncientRuins,
+                ..Default::default()
+            },
         )
         .map_err(|e| {
             ApplyError::InternalError(format!("EnterSite: enter_combat failed: {:?}", e))
         })?;
-
-        // Set combat context to AncientRuins
-        if let Some(ref mut combat) = state.combat {
-            combat.combat_context = CombatContext::AncientRuins;
-        }
 
         state.players[player_idx]
             .flags
@@ -220,7 +218,7 @@ pub(super) fn apply_enter_site(
         }
 
         // Place drawn tokens onto hex
-        let hex = state.map.hexes.get_mut(&hex_key).unwrap();
+        let hex = state.map.hexes.get_mut(&hex_key).ok_or_else(|| ApplyError::InternalError("EnterSite: hex missing".into()))?;
         for token in &drawn {
             let enemy_id_str = enemy_id_from_token(token);
             let def = mk_data::enemies::get_enemy(&enemy_id_str).ok_or_else(|| {
@@ -256,7 +254,7 @@ pub(super) fn apply_enter_site(
             }
 
             // Place drawn tokens onto hex
-            let hex = state.map.hexes.get_mut(&hex_key).unwrap();
+            let hex = state.map.hexes.get_mut(&hex_key).ok_or_else(|| ApplyError::InternalError("EnterSite: hex missing".into()))?;
             for token in &drawn {
                 let enemy_id_str = enemy_id_from_token(token);
                 let def = mk_data::enemies::get_enemy(&enemy_id_str).ok_or_else(|| {
@@ -275,9 +273,12 @@ pub(super) fn apply_enter_site(
 
     // Determine combat options based on site type
     let options = match site_type {
+        // Dungeon/Tomb: "Whether you defeat the enemy or not, discard it afterwards"
         SiteType::Dungeon | SiteType::Tomb => combat::EnterCombatOptions {
             units_allowed: false,
             night_mana_rules: true,
+            discard_enemies_on_failure: true,
+            ..Default::default()
         },
         _ => Default::default(),
     };
@@ -298,13 +299,6 @@ pub(super) fn apply_enter_site(
         options,
     )
     .map_err(|e| ApplyError::InternalError(format!("EnterSite: enter_combat failed: {:?}", e)))?;
-
-    // Dungeon/Tomb: "Whether you defeat the enemy or not, discard it afterwards"
-    if matches!(site_type, SiteType::Dungeon | SiteType::Tomb) {
-        if let Some(ref mut combat) = state.combat {
-            combat.discard_enemies_on_failure = true;
-        }
-    }
 
     state.players[player_idx]
         .flags
@@ -800,6 +794,9 @@ pub(super) fn apply_burn_monastery(
     let options = combat::EnterCombatOptions {
         units_allowed: false,
         night_mana_rules: false,
+        discard_enemies_on_failure: true,
+        combat_context: CombatContext::BurnMonastery,
+        ..Default::default()
     };
 
     let entries = [combat::CombatEnemyEntry::map_token(player_pos, token, false)];
@@ -812,12 +809,6 @@ pub(super) fn apply_burn_monastery(
         options,
     )
     .map_err(|e| ApplyError::InternalError(format!("BurnMonastery: enter_combat failed: {:?}", e)))?;
-
-    // Set combat context
-    if let Some(ref mut combat) = state.combat {
-        combat.combat_context = CombatContext::BurnMonastery;
-        combat.discard_enemies_on_failure = true;
-    }
 
     let player = &mut state.players[player_idx];
     player.flags.insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);

@@ -152,7 +152,9 @@ pub fn apply_respond(
     }
 
     // Accept
-    let proposal = state.pending_cooperative_assault.as_mut().unwrap();
+    let proposal = state.pending_cooperative_assault.as_mut().ok_or_else(|| {
+        ApplyError::InternalError("CoopAssault: no pending proposal".into())
+    })?;
     proposal.accepted_player_idxs.push(player_idx);
 
     // Check if all invitees have accepted
@@ -163,7 +165,9 @@ pub fn apply_respond(
 
     if all_accepted {
         // Extract proposal data before consuming it
-        let proposal = state.pending_cooperative_assault.take().unwrap();
+        let proposal = state.pending_cooperative_assault.take().ok_or_else(|| {
+            ApplyError::InternalError("CoopAssault: no pending proposal".into())
+        })?;
         execute_agreement(state, &proposal)?;
         return Ok(true);
     }
@@ -203,6 +207,7 @@ fn execute_agreement(
         .get(&hex_key)
         .ok_or_else(|| ApplyError::InternalError("CoopAssault: city hex not found".into()))?;
 
+    let city_color = hex_state.site.as_ref().and_then(|s| s.city_color);
     let mut enemy_tokens: Vec<EnemyTokenId> =
         hex_state.enemies.iter().map(|e| e.token_id.clone()).collect();
 
@@ -233,7 +238,7 @@ fn execute_agreement(
     // 4. Enter fortified combat for the proposer (initiator)
     let entries: Vec<combat::CombatEnemyEntry> = enemy_tokens
         .iter()
-        .map(|token| combat::CombatEnemyEntry::map_token(proposal.hex_coord, token.clone(), false))
+        .map(|token| combat::CombatEnemyEntry::map_token(proposal.hex_coord, token.clone(), true))
         .collect();
 
     combat::execute_enter_combat_entries(
@@ -242,16 +247,16 @@ fn execute_agreement(
         &entries,
         true, // fortified
         Some(proposal.hex_coord),
-        Default::default(),
+        combat::EnterCombatOptions {
+            combat_context: CombatContext::CooperativeAssault,
+            enemy_assignments: Some(assignments),
+            city_color,
+            ..Default::default()
+        },
     )
     .map_err(|e| {
         ApplyError::InternalError(format!("CoopAssault: enter_combat failed: {:?}", e))
     })?;
-
-    // Set enemy assignments on combat state
-    if let Some(ref mut combat) = state.combat {
-        combat.enemy_assignments = Some(assignments);
-    }
 
     // Mark proposer as having taken action
     state.players[proposal.proposer_idx]
@@ -528,7 +533,7 @@ pub fn cooperative_damage_assignee(state: &GameState) -> Option<usize> {
         .find(|&index| {
             crate::combat_resolution::unassigned_attacks(
                 combat,
-                state.players[index].id.as_str(),
+                &state.players[index].id,
                 &state.active_modifiers,
             )
             .next()
@@ -1465,6 +1470,272 @@ mod tests {
         assert!(
             !state.players[1].flags.contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED),
             "Token should be cleared after being skipped"
+        );
+    }
+
+    #[test]
+    fn accepted_assault_sets_context_city_color_and_required_for_conquest() {
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        let expected_city_color = state
+            .map
+            .hexes
+            .get(&city_pos.key())
+            .and_then(|h| h.site.as_ref())
+            .and_then(|s| s.city_color);
+
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        let combat = state.combat.as_ref().unwrap();
+        assert_eq!(combat.combat_context, CombatContext::CooperativeAssault);
+        assert_eq!(combat.city_color, expected_city_color);
+        assert!(combat.enemies.iter().all(|e| e.is_required_for_conquest));
+    }
+
+    #[test]
+    fn cooperative_enemy_modifier_isolated_by_player_ownership() {
+        use mk_types::modifier::*;
+
+        const CARD_BATTLE_VERSES: &str = "battle_verses";
+        const MOD_ID: &str = "coop_all_enemies_debuff";
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        let combat = state.combat.as_ref().unwrap();
+        let assignments = combat.enemy_assignments.as_ref().unwrap();
+        let p0_enemy_inst = assignments.get(p0_id.as_str()).unwrap()[0].clone();
+        let p1_enemy_inst = assignments.get(p1_id.as_str()).unwrap()[0].clone();
+
+        let p0_enemy = combat
+            .enemies
+            .iter()
+            .find(|e| e.instance_id.as_str() == p0_enemy_inst)
+            .unwrap()
+            .clone();
+        let p1_enemy = combat
+            .enemies
+            .iter()
+            .find(|e| e.instance_id.as_str() == p1_enemy_inst)
+            .unwrap()
+            .clone();
+        let p0_def = mk_data::enemies::get_enemy(p0_enemy.enemy_id.as_str()).unwrap();
+        let p1_def = mk_data::enemies::get_enemy(p1_enemy.enemy_id.as_str()).unwrap();
+
+        let base_p0 = crate::combat_resolution::effective_enemy_attack(
+            combat,
+            &p0_enemy,
+            p0_def,
+            0,
+            &state.active_modifiers,
+            &p0_id,
+        )
+        .damage;
+        let base_p1 = crate::combat_resolution::effective_enemy_attack(
+            combat,
+            &p1_enemy,
+            p1_def,
+            0,
+            &state.active_modifiers,
+            &p1_id,
+        )
+        .damage;
+
+        state.active_modifiers.push(ActiveModifier {
+            id: mk_types::ids::ModifierId::from(MOD_ID),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_BATTLE_VERSES),
+                player_id: p0_id.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::AllEnemies,
+            effect: ModifierEffect::EnemyStat {
+                stat: EnemyStat::Attack,
+                amount: -2,
+                minimum: 0,
+                attack_index: None,
+                per_resistance: false,
+                fortified_amount: None,
+                exclude_resistance: None,
+            },
+            created_at_round: 1,
+            created_by_player_id: p0_id.clone(),
+        });
+
+        let combat = state.combat.as_ref().unwrap();
+        let after_p0 = crate::combat_resolution::effective_enemy_attack(
+            combat,
+            &p0_enemy,
+            p0_def,
+            0,
+            &state.active_modifiers,
+            &p0_id,
+        )
+        .damage;
+        let after_p1 = crate::combat_resolution::effective_enemy_attack(
+            combat,
+            &p1_enemy,
+            p1_def,
+            0,
+            &state.active_modifiers,
+            &p1_id,
+        )
+        .damage;
+
+        assert_eq!(after_p0, base_p0.saturating_sub(2));
+        assert_eq!(after_p1, base_p1);
+    }
+
+    #[test]
+    fn end_combat_resets_coop_participants_combat_state() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::undo::UndoStack;
+
+        const UNIT_PEASANTS: &str = "peasants";
+        const INST_P0: &str = "unit_p0";
+        const INST_P1: &str = "unit_p1";
+        const SKILL_TEST: &str = "test_combat_skill";
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        for (idx, inst_id) in [(0usize, INST_P0), (1usize, INST_P1)] {
+            state.players[idx].combat_accumulator.attack.normal = 3;
+            state.players[idx].units.push(PlayerUnit {
+                instance_id: mk_types::ids::UnitInstanceId::from(inst_id),
+                unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
+                level: 1,
+                state: UnitState::Ready,
+                wounded: false,
+                poisoned: false,
+                used_resistance_this_combat: true,
+                used_ability_indices: Vec::new(),
+                mana_token: None,
+            });
+            state.players[idx]
+                .skill_cooldowns
+                .used_this_combat
+                .push(mk_types::ids::SkillId::from(SKILL_TEST));
+        }
+
+        // Fast-forward to Attack phase and end combat cleanly via pipeline
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::Attack;
+            for enemy in &mut combat.enemies {
+                enemy.is_defeated = true;
+            }
+        }
+        let mut undo = UndoStack::new();
+        let legal = enumerate_legal_actions(&state, 0);
+        assert!(legal.actions.contains(&LegalAction::EndCombatPhase));
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, legal.epoch)
+            .unwrap();
+
+        assert!(state.combat.is_none());
+        for idx in [0usize, 1usize] {
+            assert_eq!(state.players[idx].combat_accumulator, CombatAccumulator::default());
+            assert!(!state.players[idx].units[0].used_resistance_this_combat);
+            assert!(state.players[idx].skill_cooldowns.used_this_combat.is_empty());
+        }
+        assert!(state.players[0]
+            .flags
+            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::HAS_COMBATTED_THIS_TURN));
+        assert!(!state.players[1]
+            .flags
+            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::HAS_COMBATTED_THIS_TURN));
+    }
+
+    #[test]
+    fn dueling_cannot_target_other_players_enemy_in_coop_assault() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::undo::UndoStack;
+        use mk_types::ids::SkillId;
+        use mk_types::modifier::*;
+
+        const SKILL_DUELING: &str = "wolfhawk_dueling";
+        const MOD_SKIP_P0: &str = "skip_p0_enemy";
+        const CARD_TRICK: &str = "ice_bolt";
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        state.players[0].skills.push(SkillId::from(SKILL_DUELING));
+        state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+        let legal_before = enumerate_legal_actions(&state, 0);
+        assert!(
+            legal_before
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_DUELING)),
+            "Dueling must enumerate in Block phase when player 0's own enemy is eligible"
+        );
+
+        let p0_id = state.players[0].id.clone();
+        let p0_enemy_id = state
+            .combat
+            .as_ref()
+            .unwrap()
+            .enemy_assignments
+            .as_ref()
+            .unwrap()
+            .get(p0_id.as_str())
+            .unwrap()[0]
+            .clone();
+
+        // Skip player 0's own enemy so only player 1's enemy remains unskipped.
+        state.active_modifiers.push(ActiveModifier {
+            id: mk_types::ids::ModifierId::from(MOD_SKIP_P0),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_TRICK),
+                player_id: p0_id.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::OneEnemy {
+                enemy_id: p0_enemy_id,
+            },
+            effect: ModifierEffect::EnemySkipAttack,
+            created_at_round: 1,
+            created_by_player_id: p0_id,
+        });
+
+        // Player 0 must not enumerate or apply Dueling against player 1's enemy.
+        let legal = enumerate_legal_actions(&state, 0);
+        assert!(
+            !legal
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_DUELING)),
+            "Dueling must not enumerate when acting player has no eligible assigned enemy"
+        );
+        let mut undo = UndoStack::new();
+        assert!(
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::UseSkill {
+                    skill_id: SkillId::from(SKILL_DUELING),
+                },
+                legal.epoch,
+            )
+            .is_err(),
+            "Dueling execution must reject targeting another player's assigned enemy"
         );
     }
 }

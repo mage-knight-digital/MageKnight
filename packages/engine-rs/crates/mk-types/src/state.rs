@@ -601,6 +601,10 @@ pub struct CombatState {
 
     // Damage assignment tracking
     pub has_paralyze_damage_to_hero: bool,
+    /// Wounds taken to hand by each player during this combat (used for knockout threshold).
+    /// Poison discard wounds are excluded per Mage Knight rules.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub wounds_to_hand_by_player: BTreeMap<PlayerId, u32>,
 
     // Phase tracking for BowPhaseFameTracking
     pub ranged_siege_defeats: u32,
@@ -639,6 +643,7 @@ impl Default for CombatState {
             declared_attack_targets: None,
             declared_attack_type: None,
             has_paralyze_damage_to_hero: false,
+            wounds_to_hand_by_player: BTreeMap::new(),
             ranged_siege_defeats: 0,
             city_color: None,
         }
@@ -646,6 +651,14 @@ impl Default for CombatState {
 }
 
 impl CombatState {
+    /// Wounds taken to hand by `player_id` during this combat.
+    pub fn wounds_to_hand_for_player(&self, player_id: &PlayerId) -> u32 {
+        self.wounds_to_hand_by_player
+            .get(player_id)
+            .copied()
+            .unwrap_or(0)
+    }
+
     /// Returns true if `player_id` has paid the damage absorption influence cost
     /// for `unit_instance_id` during this combat.
     pub fn has_paid_thugs_damage_influence(

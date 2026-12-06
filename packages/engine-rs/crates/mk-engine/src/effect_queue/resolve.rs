@@ -328,13 +328,19 @@ fn is_useful_in_current_combat_phase(
     match effect {
         CardEffect::GainMove { .. } => {
             // Move is usable in Block phase with cumbersome enemies
-            if combat.phase == CombatPhase::Block && has_cumbersome_enemy_in_combat(state) {
+            if combat.phase == CombatPhase::Block
+                && crate::combat_resolution::has_cumbersome_enemy_in_combat(
+                    combat,
+                    &state.active_modifiers,
+                    &state.players[player_idx].id,
+                )
+            {
                 return true;
             }
-            crate::card_play::is_rule_active(state, player_idx, RuleOverride::MoveCardsInCombat)
+            crate::modifiers::is_rule_active(state, player_idx, RuleOverride::MoveCardsInCombat)
         }
         CardEffect::GainInfluence { .. } => {
-            crate::card_play::is_rule_active(
+            crate::modifiers::is_rule_active(
                 state,
                 player_idx,
                 RuleOverride::InfluenceCardsInCombat,
@@ -342,38 +348,6 @@ fn is_useful_in_current_combat_phase(
         }
         _ => true,
     }
-}
-
-/// Check if any undefeated enemy in combat has the Cumbersome ability
-/// (either natively or via an active `GrantEnemyAbility` modifier).
-fn has_cumbersome_enemy_in_combat(state: &GameState) -> bool {
-    let combat = match &state.combat {
-        Some(c) => c,
-        None => return false,
-    };
-    combat.enemies.iter().any(|enemy| {
-        if enemy.is_defeated {
-            return false;
-        }
-        let has_base = mk_data::enemies::get_enemy(enemy.enemy_id.as_str()).is_some_and(|def| {
-            crate::combat_resolution::has_ability(def, EnemyAbilityType::Cumbersome)
-        });
-        let has_granted = state.active_modifiers.iter().any(|m| {
-            matches!(
-                &m.effect,
-                mk_types::modifier::ModifierEffect::GrantEnemyAbility {
-                    ability: EnemyAbilityType::Cumbersome,
-                }
-            ) && match &m.scope {
-                mk_types::modifier::ModifierScope::AllEnemies => true,
-                mk_types::modifier::ModifierScope::OneEnemy { enemy_id } => {
-                    enemy_id == enemy.instance_id.as_str()
-                }
-                _ => false,
-            }
-        });
-        has_base || has_granted
-    })
 }
 
 /// Evaluate a conditional and decompose into the appropriate branch.

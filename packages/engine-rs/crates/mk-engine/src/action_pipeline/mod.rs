@@ -25,7 +25,9 @@ mod turn_flow;
 mod units;
 
 // Public re-exports (used outside this crate or as the module's public API)
-pub use combat_end::{expire_modifiers_turn_end, expire_modifiers_turn_start, expire_modifiers_round_end};
+pub use crate::modifiers::{
+    expire_modifiers_round_end, expire_modifiers_turn_end, expire_modifiers_turn_start,
+};
 pub use sites::try_negate_wound_with_fortitude;
 pub use units::apply_select_enemy_effects_pub;
 pub(crate) use units::apply_attack_with_modifiers;
@@ -37,6 +39,7 @@ pub use skills::{
 pub use skills_interactive::place_skill_in_center_pub;
 
 // Crate-internal re-exports (used by other modules within this crate)
+pub(crate) use conversions::{effective_influence_to_block_cost, effective_move_to_attack_cost};
 pub(crate) use skills::push_universal_power_modifiers;
 pub(crate) use skills_complex::{
     has_shapeshift_eligible_cards, know_your_prey_targets,

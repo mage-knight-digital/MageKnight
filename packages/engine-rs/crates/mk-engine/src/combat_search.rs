@@ -532,8 +532,15 @@ impl CombatScore {
         let units_wounded_now = player.units.iter().filter(|u| u.wounded).count();
         let units_newly_wounded = units_wounded_now as i32 - pre.units_wounded as i32;
 
-        let wounds_in_hand = player.hand.iter().filter(|c| c.as_str() == "wound").count() as u32;
-        let knocked_out = wounds_in_hand >= player.hand_limit;
+        let combat_wounds_to_hand = state
+            .combat
+            .as_ref()
+            .map_or(0, |c| c.wounds_to_hand_for_player(&player.id));
+        let knocked_out = player.flags.contains(mk_types::state::PlayerFlags::KNOCKED_OUT)
+            || crate::combat_resolution::is_knockout_triggered(
+                combat_wounds_to_hand,
+                crate::combat_resolution::printed_hand_limit(player),
+            );
 
         let total = if knocked_out {
             fame_gained as f64 * w.fame
@@ -1019,7 +1026,7 @@ fn projected_avoided_wounds(state: &GameState) -> f64 {
     let mut best_avoided = 0.0f64;
     for (_, _, attack) in crate::combat_resolution::unassigned_attacks(
         combat,
-        player.id.as_str(),
+        &player.id,
         &state.active_modifiers,
     ) {
         let block = crate::combat_resolution::evaluate_block(
@@ -1044,7 +1051,7 @@ fn projected_incoming_wounds(state: &GameState) -> f64 {
     let player = &state.players[0];
     let incoming = crate::combat_resolution::unassigned_attacks(
         combat,
-        player.id.as_str(),
+        &player.id,
         &state.active_modifiers,
     )
     .map(|(_, _, attack)| {
@@ -1630,6 +1637,7 @@ fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[mk_types::modifier::Activ
     let mut burning_shield_count = 0usize;
     let mut dueling_count = 0usize;
     let mut attack_conversion_count = 0usize;
+    let mut hero_damage_reduction_count = 0usize;
     let mut encoded = Vec::with_capacity(modifiers.len());
 
     for modifier in modifiers {
@@ -1652,6 +1660,7 @@ fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[mk_types::modifier::Activ
             ModifierEffect::BurningShieldActive { .. } => burning_shield_count += 1,
             ModifierEffect::DuelingTarget { .. } => dueling_count += 1,
             ModifierEffect::ConvertAttackElement { .. } => attack_conversion_count += 1,
+            ModifierEffect::HeroDamageReduction { .. } => hero_damage_reduction_count += 1,
             _ => {}
         }
 
@@ -1677,6 +1686,7 @@ fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[mk_types::modifier::Activ
         && burning_shield_count <= 1
         && dueling_count <= 1
         && attack_conversion_count <= 1
+        && hero_damage_reduction_count <= 1
     {
         encoded.sort_unstable();
     }
@@ -2155,6 +2165,7 @@ fn build_combat_transposition_key(
             declared_attack_targets,
             declared_attack_type,
             has_paralyze_damage_to_hero,
+            wounds_to_hand_by_player,
             ranged_siege_defeats,
             city_color,
         } = combat_state.as_ref();
@@ -2246,6 +2257,11 @@ fn build_combat_transposition_key(
             });
         });
         e.write_bool(*has_paralyze_damage_to_hero);
+        e.write_usize(wounds_to_hand_by_player.len());
+        for (player_id, count) in wounds_to_hand_by_player {
+            e.write_str(player_id.as_str());
+            e.write_u32(*count);
+        }
         e.write_u32(*ranged_siege_defeats);
         e.write_option(city_color, |e, c| e.write_basic_mana_color(*c));
     });
@@ -3038,7 +3054,7 @@ fn upper_bound(
                     e,
                     def,
                     &state.active_modifiers,
-                    player.id.as_str(),
+                    &player.id,
                     0,
                 );
                 let min_armor = if combat.phase != CombatPhase::Attack {
@@ -3049,7 +3065,7 @@ fn upper_bound(
                         e,
                         def,
                         &state.active_modifiers,
-                        player.id.as_str(),
+                        &player.id,
                         0,
                         Some((CombatPhase::Attack, attack_blocked)),
                     );
@@ -4582,7 +4598,7 @@ mod tests {
             let enemy = &combat.enemies[0];
             let def = mk_data::enemies::get_enemy(enemy.enemy_id.as_str()).unwrap();
             crate::combat_resolution::effective_enemy_attack(
-                combat, enemy, def, 0, &s.active_modifiers, player_id.as_str(),
+                combat, enemy, def, 0, &s.active_modifiers, &player_id,
             ).element
         };
         assert_eq!(element(&state), Element::Ice);
@@ -4811,6 +4827,92 @@ mod tests {
             combat_transposition_key(&base),
             combat_transposition_key(&with_thugs_paid),
             "distinct Thugs unit instances must produce distinct transposition keys"
+        );
+    }
+
+    #[test]
+    fn transposition_keys_preserve_multiple_hero_damage_reduction_order() {
+        use mk_types::ids::{ModifierId, SkillId};
+        use mk_types::modifier::*;
+
+        const SKILL_BATTLE_HARDENED: &str = "krang_battle_hardened";
+        const SKILL_ELEM_RESIST: &str = "braevalar_elemental_resistance";
+        const MOD_A: &str = "mod_bh";
+        const MOD_B: &str = "mod_er";
+
+        let mut state_ab = setup_combat_state(&[TEST_PROWLERS], vec![]);
+        let pid = state_ab.players[0].id.clone();
+
+        let make_reduction = |mod_id: &str, skill_id: &str, amount: i32| ActiveModifier {
+            id: ModifierId::from(mod_id),
+            source: ModifierSource::Skill {
+                skill_id: SkillId::from(skill_id),
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::HeroDamageReduction {
+                amount,
+                elements: vec![Element::Physical],
+            },
+            created_at_round: 1,
+            created_by_player_id: pid.clone(),
+        };
+
+        let mod_bh = make_reduction(MOD_A, SKILL_BATTLE_HARDENED, 2);
+        let mod_er = make_reduction(MOD_B, SKILL_ELEM_RESIST, 1);
+
+        let mut state_ba = state_ab.clone();
+        state_ab.active_modifiers.push(mod_bh.clone());
+        state_ab.active_modifiers.push(mod_er.clone());
+        state_ba.active_modifiers.push(mod_er);
+        state_ba.active_modifiers.push(mod_bh);
+
+        assert_ne!(
+            combat_transposition_key(&state_ab),
+            combat_transposition_key(&state_ba),
+            "multiple HeroDamageReduction modifiers must keep creation order in transposition keys"
+        );
+    }
+
+    #[test]
+    fn combat_score_uses_combat_local_wounds_and_printed_limit() {
+        let mut state = setup_combat_state(&[TEST_PROWLERS], vec![]);
+        let pid = state.players[0].id.clone();
+        let weights = CombatEvalWeights::default();
+
+        // Pre-existing 3 Wounds in hand + raised hand_limit (6 vs printed 5).
+        let wound = mk_types::ids::CardId::from(crate::effect_queue::WOUND_CARD_ID);
+        state.players[0].hand = vec![wound.clone(), wound.clone(), wound.clone()];
+        state.players[0].hand_limit = 6;
+
+        // 2 wounds added this combat => 5 total in hand, but only 2 combat wounds (< printed 5):
+        // must NOT report knockout.
+        state
+            .combat
+            .as_mut()
+            .unwrap()
+            .wounds_to_hand_by_player
+            .insert(pid.clone(), 2);
+        let pre = PreCombatSnapshot::from_state(&state);
+        let score_no_ko = CombatScore::evaluate(&pre, &state, &weights);
+        assert!(
+            !score_no_ko.knocked_out,
+            "pre-existing Wounds in hand must not trigger combat knockout"
+        );
+
+        // 5 wounds added this combat (== printed 5, still < raised hand_limit 6):
+        // must report knockout even without KNOCKED_OUT flag.
+        state
+            .combat
+            .as_mut()
+            .unwrap()
+            .wounds_to_hand_by_player
+            .insert(pid, 5);
+        let score_ko = CombatScore::evaluate(&pre, &state, &weights);
+        assert!(
+            score_ko.knocked_out,
+            "combat-local hand wounds reaching printed hand limit must report knockout"
         );
     }
 }
