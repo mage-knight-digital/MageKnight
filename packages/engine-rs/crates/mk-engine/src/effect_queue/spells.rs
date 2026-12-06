@@ -972,10 +972,11 @@ pub(super) fn apply_meditation(
     use mk_types::pending::{MeditationPhase, PendingMeditation};
 
     let player = &mut state.players[player_idx];
+    player.meditation_hand_limit_bonus = player.meditation_hand_limit_bonus.saturating_add(2);
     let discard = &player.discard;
 
     if discard.is_empty() {
-        return ResolveResult::Skipped;
+        return ResolveResult::Applied;
     }
 
     let version = if powered {

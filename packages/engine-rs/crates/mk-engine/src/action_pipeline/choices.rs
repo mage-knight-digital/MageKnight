@@ -273,41 +273,39 @@ pub(super) fn apply_resolve_meditation(
             let mut new_pending = pending;
             new_pending.selected_card_ids.push(card_id);
 
-            // If we've selected 3, auto-transition to PlaceCards
-            if new_pending.selected_card_ids.len() >= 3 {
+            // Select two cards, or all available cards if fewer remain.
+            if new_pending.selected_card_ids.len() >= player.discard.len().min(2) {
                 new_pending.phase = MeditationPhase::PlaceCards;
             }
             state.players[player_idx].pending.active =
                 Some(ActivePending::Meditation(new_pending));
         }
         MeditationPhase::PlaceCards => {
-            // Place the first selected card on top or bottom of deck
-            let on_top = place_on_top.unwrap_or(true);
-            let mut new_pending = pending;
-            let card_id = new_pending.selected_card_ids.remove(0);
-
-            // Remove from discard
+            let Some(on_top) = place_on_top else {
+                state.players[player_idx].pending.active = Some(ActivePending::Meditation(pending));
+                return Err(ApplyError::InternalError("ResolveMeditation: missing placement".to_string()));
+            };
+            if selection_index >= pending.selected_card_ids.len() {
+                state.players[player_idx].pending.active = Some(ActivePending::Meditation(pending));
+                return Err(ApplyError::InternalError("ResolveMeditation: selection index out of range".to_string()));
+            }
+            // selection_index names the card nearest the top of the deck.
+            let mut cards = pending.selected_card_ids;
+            cards.swap(0, selection_index);
             let player = &mut state.players[player_idx];
-            if let Some(pos) = player.discard.iter().position(|c| c == &card_id) {
-                player.discard.remove(pos);
+            for card_id in &cards {
+                if let Some(pos) = player.discard.iter().position(|c| c == card_id) {
+                    player.discard.remove(pos);
+                }
             }
-
-            // Place on deck
             if on_top {
-                player.put_on_deck_top(card_id);
+                for card in cards.into_iter().rev() {
+                    player.put_on_deck_top(card);
+                }
             } else {
-                player.put_on_deck_bottom(card_id);
-            }
-
-            // If more cards to place, keep pending
-            if new_pending.selected_card_ids.is_empty() {
-                // All cards placed — apply meditation bonus
-                player.meditation_hand_limit_bonus =
-                    player.meditation_hand_limit_bonus.saturating_add(1);
-                // Clear pending
-            } else {
-                state.players[player_idx].pending.active =
-                    Some(ActivePending::Meditation(new_pending));
+                for card in cards {
+                    player.put_on_deck_bottom(card);
+                }
             }
         }
     }

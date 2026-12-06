@@ -161,8 +161,12 @@ pub(crate) fn finish_end_turn_after_level_ups(
 
     // A legacy level-up snapshot has stage Start because the old flow already reset the turn.
     let needs_turn_reset = state.players[player_idx].end_turn_step == EndTurnStage::LevelUpRewards;
+    let mountain_lore_bonus = if needs_turn_reset {
+        mountain_lore_bonus(state, player_idx)
+    } else {
+        0
+    };
     let is_time_bending = if needs_turn_reset {
-        apply_mountain_lore_bonus(state, player_idx);
         is_rule_active(state, player_idx, RuleOverride::TimeBendingActive)
     } else {
         false
@@ -171,7 +175,7 @@ pub(crate) fn finish_end_turn_after_level_ups(
         process_time_bending_card_flow(state, player_idx);
         false
     } else {
-        process_card_flow(state, player_idx)
+        process_card_flow(state, player_idx, mountain_lore_bonus)
     };
 
     if needs_turn_reset {
@@ -365,11 +369,11 @@ fn apply_ring_fame_bonus(state: &mut GameState, player_idx: usize) {
 }
 
 /// Mountain Lore hand limit bonus: +1 on hills, +2 on mountains.
-fn apply_mountain_lore_bonus(state: &mut GameState, player_idx: usize) {
+fn mountain_lore_bonus(state: &GameState, player_idx: usize) -> u32 {
     let terrain = player_hex(state, player_idx).map(|h| h.terrain);
     let terrain = match terrain {
         Some(t) => t,
-        None => return,
+        None => return 0,
     };
 
     let player_id = state.players[player_idx].id.clone();
@@ -392,9 +396,7 @@ fn apply_mountain_lore_bonus(state: &mut GameState, player_idx: usize) {
         }
     }
 
-    if bonus > 0 {
-        state.players[player_idx].meditation_hand_limit_bonus += bonus;
-    }
+    bonus
 }
 
 // =============================================================================
@@ -627,6 +629,9 @@ pub(crate) fn execute_long_night(state: &mut GameState, player_idx: usize) {
 
 /// Draw cards from the player's Deed deck until reaching `draw_limit` or emptying the deck.
 pub(crate) fn draw_up_to_limit(player: &mut PlayerState, draw_limit: usize) {
+    if player.hand.len() < draw_limit && !player.deck.is_empty() {
+        player.meditation_hand_limit_bonus = 0;
+    }
     while player.hand.len() < draw_limit {
         if player.deck.is_empty() {
             break;
@@ -641,7 +646,7 @@ pub(crate) fn draw_up_to_limit(player: &mut PlayerState, draw_limit: usize) {
 /// If the Deed deck empties before reaching `draw_limit` and Long Night can be activated,
 /// creates `PendingTacticDecision::LongNight` and returns `true` so the player can activate
 /// Long Night mid-draw and continue drawing.
-fn process_card_flow(state: &mut GameState, player_idx: usize) -> bool {
+fn process_card_flow(state: &mut GameState, player_idx: usize, mountain_lore_bonus: u32) -> bool {
     // Compute site bonus before mutable borrow (needs shared access to map)
     let site_bonus = count_adjacent_site_hand_bonus(state, player_idx);
 
@@ -660,7 +665,7 @@ fn process_card_flow(state: &mut GameState, player_idx: usize) -> bool {
         0
     };
     let draw_limit =
-        (player.hand_limit as usize) + planning_bonus + (player.meditation_hand_limit_bonus as usize) + site_bonus;
+        (player.hand_limit as usize) + planning_bonus + (player.meditation_hand_limit_bonus as usize) + site_bonus + mountain_lore_bonus as usize;
 
     draw_up_to_limit(player, draw_limit);
 
@@ -775,7 +780,6 @@ fn reset_player_turn_inner(player: &mut PlayerState) {
     player.units_recruited_this_interaction.clear();
     player.spell_colors_cast_this_turn.clear();
     player.spells_cast_by_color_this_turn.clear();
-    player.meditation_hand_limit_bonus = 0;
     player.wounds_received_this_turn = WoundsReceived::default();
     player.spent_crystals_this_turn = Crystals::default();
 
@@ -1323,8 +1327,11 @@ fn reset_player_round(state: &mut GameState, player_idx: usize) {
     // Shuffle all cards
     state.rng.shuffle(&mut all_cards);
 
-    // Draw up to effective hand limit (base + site bonus)
-    let hand_limit = (player.hand_limit as usize) + site_bonus;
+    // A Meditation bonus remains until a draw, including the next round's draw.
+    let hand_limit = (player.hand_limit as usize) + site_bonus + player.meditation_hand_limit_bonus as usize;
+    if !all_cards.is_empty() {
+        player.meditation_hand_limit_bonus = 0;
+    }
     let hand_size = hand_limit.min(all_cards.len());
 
     player.hand = all_cards.drain(..hand_size).collect();
@@ -1601,6 +1608,20 @@ fn apply_plunder_decision(state: &mut GameState, player_idx: usize) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn meditation_bonus_survives_empty_draw_until_next_round() {
+        const MARCH: &str = "march";
+        let mut state = setup_playing_game(vec![]);
+        state.players[0].deck.clear();
+        state.players[0].discard = vec![CardId::from(MARCH); 10];
+        state.players[0].meditation_hand_limit_bonus = 2;
+        assert!(!process_card_flow(&mut state, 0, 0));
+        reset_player_turn_inner(&mut state.players[0]);
+        assert_eq!(state.players[0].meditation_hand_limit_bonus, 2);
+        reset_player_round(&mut state, 0);
+        assert_eq!(state.players[0].hand.len(), 7);
+        assert_eq!(state.players[0].meditation_hand_limit_bonus, 0);
+    }
     use super::*;
     use crate::card_play::{play_card, play_card_sideways};
     use crate::setup::create_solo_game;
@@ -3268,6 +3289,32 @@ mod tests {
     // =========================================================================
     // Mountain Lore hand limit bonus
     // =========================================================================
+
+    #[test]
+    fn mountain_lore_bonus_does_not_carry_past_an_empty_draw() {
+        use mk_types::modifier::*;
+        const MODIFIER: &str = "test_mountain_lore";
+        const SKILL: &str = "mountain_lore";
+        let mut state = setup_playing_game(vec![]);
+        state.players[0].deck.clear();
+        let coord = state.players[0].position.unwrap();
+        state.map.hexes.get_mut(&coord.key()).unwrap().terrain = Terrain::Mountain;
+        let pid = state.players[0].id.clone();
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MODIFIER),
+            source: ModifierSource::Skill { skill_id: SkillId::from(SKILL), player_id: pid.clone() },
+            duration: ModifierDuration::Permanent,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::MountainLoreHandLimit { hills_bonus: 1, mountain_bonus: 2 },
+            created_at_round: 1,
+            created_by_player_id: pid,
+        });
+        let bonus = mountain_lore_bonus(&state, 0);
+        assert_eq!(bonus, 2);
+        process_card_flow(&mut state, 0, bonus);
+        reset_player_turn_inner(&mut state.players[0]);
+        assert_eq!(state.players[0].meditation_hand_limit_bonus, 0);
+    }
 
     #[test]
     fn mountain_lore_mountain_adds_2_to_hand_limit() {

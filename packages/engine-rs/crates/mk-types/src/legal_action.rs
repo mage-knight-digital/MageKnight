@@ -220,7 +220,7 @@ pub enum LegalAction {
     /// Meditation: select a card from discard, or place on top/bottom of deck.
     ResolveMeditation {
         /// In SelectCards phase: discard index of the card to select.
-        /// In PlaceCards phase: index into selected_card_ids.
+        /// In PlaceCards phase: selected card that will be nearest the top of the deck.
         selection_index: usize,
         /// In PlaceCards phase: true = top of deck, false = bottom of deck.
         /// None in SelectCards phase.

@@ -277,14 +277,13 @@ pub(super) fn enumerate_pending(
             let player = &state.players[player_idx];
             match med.phase {
                 MeditationPhase::SelectCards => {
-                    // Powered: choose cards from discard (up to 3)
-                    let max_selections = 3;
+                    let max_selections = player.discard.len().min(2);
                     let current_count = med.selected_card_ids.len();
                     if current_count < max_selections {
                         for (i, card_id) in player.discard.iter().enumerate() {
-                            if card_id.as_str() != WOUND_CARD_ID
-                                && !med.selected_card_ids.contains(card_id)
-                            {
+                            let already_selected = med.selected_card_ids.iter().filter(|c| *c == card_id).count();
+                            let occurrence = player.discard[..=i].iter().filter(|c| *c == card_id).count();
+                            if occurrence > already_selected {
                                 actions.push(LegalAction::ResolveMeditation {
                                     selection_index: i,
                                     place_on_top: None,
@@ -292,21 +291,16 @@ pub(super) fn enumerate_pending(
                             }
                         }
                     }
-                    // Allow finishing selection (if at least 1 selected)
-                    if current_count > 0 {
-                        actions.push(LegalAction::MeditationDoneSelecting);
-                    }
                 }
                 MeditationPhase::PlaceCards => {
-                    // Place each selected card on top or bottom of deck
-                    // Present choices for the first remaining card
-                    if !med.selected_card_ids.is_empty() {
+                    // Choose the first card in deck order and one destination for all cards.
+                    for selection_index in 0..med.selected_card_ids.len() {
                         actions.push(LegalAction::ResolveMeditation {
-                            selection_index: 0,
+                            selection_index,
                             place_on_top: Some(true),
                         });
                         actions.push(LegalAction::ResolveMeditation {
-                            selection_index: 0,
+                            selection_index,
                             place_on_top: Some(false),
                         });
                     }

@@ -615,56 +615,63 @@ fn blood_powered_choice_events_have_descriptions() {
 }
 
 #[test]
-fn issue_1210_meditation_places_cards_on_top_and_bottom_of_deck() {
-    let mut state = setup_playing_game(vec!["march"]);
-    state.players[0].deck = vec![CardId::from("stamina")];
-    state.players[0].discard = vec![CardId::from("rage"), CardId::from("swiftness")];
+fn trance_enters_placement_after_two_selections() {
+    const MARCH: &str = "march";
+    const RAGE: &str = "rage";
+    const STAMINA: &str = "stamina";
+    const SWIFTNESS: &str = "swiftness";
+    let mut state = setup_playing_game(vec![MARCH]);
+    state.players[0].discard = vec![CardId::from(RAGE), CardId::from(STAMINA), CardId::from(SWIFTNESS)];
     state.players[0].pending.active = Some(ActivePending::Meditation(
         mk_types::pending::PendingMeditation {
             version: EffectMode::Powered,
-            phase: mk_types::pending::MeditationPhase::PlaceCards,
-            selected_card_ids: vec![CardId::from("rage"), CardId::from("swiftness")],
+            phase: mk_types::pending::MeditationPhase::SelectCards,
+            selected_card_ids: Vec::new(),
         },
     ));
-
     let mut undo = UndoStack::new();
-    // Place "rage" on TOP of deck -> index 0
-    let epoch = state.action_epoch;
-    apply_legal_action(
-        &mut state,
-        &mut undo,
-        0,
-        &LegalAction::ResolveMeditation {
-            selection_index: 0,
-            place_on_top: Some(true),
-        },
-        epoch,
-    )
-    .unwrap();
-    assert_eq!(
-        state.players[0].deck.first().map(|c| c.as_str()),
-        Some("rage"),
-        "place_on_top = true must place card at deck[0]"
-    );
+    for selection_index in [0, 1] {
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveMeditation {
+            selection_index,
+            place_on_top: None,
+        }, epoch).unwrap();
+    }
+    assert!(matches!(state.players[0].pending.active,
+        Some(ActivePending::Meditation(ref pending))
+            if pending.phase == mk_types::pending::MeditationPhase::PlaceCards));
+}
 
-    // Place "swiftness" on BOTTOM of deck -> back of Vec
-    let epoch = state.action_epoch;
-    apply_legal_action(
-        &mut state,
-        &mut undo,
-        0,
-        &LegalAction::ResolveMeditation {
-            selection_index: 0,
-            place_on_top: Some(false),
-        },
-        epoch,
-    )
-    .unwrap();
-    assert_eq!(
-        state.players[0].deck.last().map(|c| c.as_str()),
-        Some("swiftness"),
-        "place_on_top = false must place card at back of deck"
-    );
+#[test]
+fn meditation_places_both_cards_together_in_chosen_order() {
+    const MARCH: &str = "march";
+    const RAGE: &str = "rage";
+    const SWIFTNESS: &str = "swiftness";
+    const STAMINA: &str = "stamina";
+    for on_top in [true, false] {
+        for first in 0..2 {
+            let mut state = setup_playing_game(vec![MARCH]);
+            state.players[0].deck = vec![CardId::from(STAMINA)];
+            state.players[0].discard = vec![CardId::from(RAGE), CardId::from(SWIFTNESS)];
+            state.players[0].pending.active = Some(ActivePending::Meditation(
+                mk_types::pending::PendingMeditation {
+                    version: EffectMode::Powered,
+                    phase: mk_types::pending::MeditationPhase::PlaceCards,
+                    selected_card_ids: vec![CardId::from(RAGE), CardId::from(SWIFTNESS)],
+                },
+            ));
+            let mut undo = UndoStack::new();
+            let epoch = state.action_epoch;
+            apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveMeditation {
+                selection_index: first, place_on_top: Some(on_top),
+            }, epoch).unwrap();
+            let (a, b) = if first == 0 { (RAGE, SWIFTNESS) } else { (SWIFTNESS, RAGE) };
+            let expected = if on_top { vec![a, b, STAMINA] } else { vec![STAMINA, a, b] };
+            assert_eq!(state.players[0].deck, expected.into_iter().map(CardId::from).collect::<Vec<_>>());
+            assert!(state.players[0].discard.is_empty());
+            assert!(state.players[0].pending.active.is_none());
+        }
+    }
 }
 
 #[test]

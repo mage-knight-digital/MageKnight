@@ -269,6 +269,20 @@ fn extract_entity_ids(
             }
         }
 
+        LegalAction::ResolveMeditation { selection_index, place_on_top } => {
+            let card = if place_on_top.is_some() {
+                match &player.pending.active {
+                    Some(ActivePending::Meditation(pending)) => pending.selected_card_ids.get(*selection_index),
+                    _ => None,
+                }
+            } else {
+                player.discard.get(*selection_index)
+            };
+            if let Some(cid) = card {
+                card_id = CARD_VOCAB.encode(cid.as_str());
+            }
+        }
+
         LegalAction::BuySpell { card_id: cid, .. }
         | LegalAction::LearnAdvancedAction { card_id: cid, .. }
         | LegalAction::BuyCityAdvancedAction { card_id: cid, .. }

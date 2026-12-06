@@ -1478,6 +1478,33 @@ fn stale_epoch_rejected_for_tactic_selection() {
 }
 
 #[test]
+fn long_night_consumes_meditation_bonus_when_it_draws() {
+    const MARCH: &str = "march";
+    const RAGE: &str = "rage";
+    const STAMINA: &str = "stamina";
+    let mut state = setup_playing_game(vec![MARCH]);
+    state.time_of_day = TimeOfDay::Night;
+    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from(mk_data::tactics::TACTIC_LONG_NIGHT));
+    state.players[0].deck.clear();
+    state.players[0].discard = vec![CardId::from(RAGE), CardId::from(STAMINA)];
+    state.players[0].meditation_hand_limit_bonus = 2;
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardSideways {
+        hand_index: 0, card_id: CardId::from(MARCH), sideways_as: SidewaysAs::Move,
+    }, epoch).unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert_eq!(state.players[0].meditation_hand_limit_bonus, 2);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveTacticDecision {
+        data: TacticDecisionData::LongNightActivate,
+    }, epoch).unwrap();
+    assert!(!state.players[0].hand.is_empty());
+    assert_eq!(state.players[0].meditation_hand_limit_bonus, 0);
+}
+
+#[test]
 fn long_night_mid_draw_offers_activation_and_resumes_draw() {
     let mut state = setup_playing_game(vec!["march", "rage"]);
     state.time_of_day = TimeOfDay::Night;

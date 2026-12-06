@@ -30,6 +30,31 @@ const TEST_DIGGERS_ENEMY_ID: &str = "diggers";
 const TEST_ENEMY_INSTANCE_0: &str = "enemy_0";
 const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
 
+#[test]
+fn meditation_handles_discard_sizes_and_stacks_bonus() {
+    for discard_size in 0..=3 {
+        let mut state = test_state();
+        state.players[0].discard = vec![CardId::from(TEST_RAGE_CARD_ID); discard_size];
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::Meditation { powered: false }, None);
+        queue.drain(&mut state, 0);
+        assert_eq!(state.players[0].meditation_hand_limit_bonus, 2);
+        if discard_size == 0 {
+            assert!(state.players[0].pending.active.is_none());
+            queue.push(CardEffect::Meditation { powered: false }, None);
+            queue.drain(&mut state, 0);
+            assert_eq!(state.players[0].meditation_hand_limit_bonus, 4);
+        } else {
+            match &state.players[0].pending.active {
+                Some(ActivePending::Meditation(pending)) => {
+                    assert_eq!(pending.selected_card_ids.len(), discard_size.min(2));
+                }
+                _ => panic!("Meditation should wait for placement"),
+            }
+        }
+    }
+}
+
     /// Create a minimal GameState for testing with one player.
     fn test_state() -> GameState {
         GameState {
