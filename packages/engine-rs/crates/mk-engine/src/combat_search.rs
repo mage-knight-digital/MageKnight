@@ -532,10 +532,13 @@ impl CombatScore {
         let units_wounded_now = player.units.iter().filter(|u| u.wounded).count();
         let units_newly_wounded = units_wounded_now as i32 - pre.units_wounded as i32;
 
-        let wounds_in_hand = player.hand.iter().filter(|c| c.as_str() == crate::effect_queue::WOUND_CARD_ID).count() as u32;
+        let combat_wounds_to_hand = state
+            .combat
+            .as_ref()
+            .map_or(0, |c| c.wounds_to_hand_for_player(&player.id));
         let knocked_out = player.flags.contains(mk_types::state::PlayerFlags::KNOCKED_OUT)
             || crate::combat_resolution::is_knockout_triggered(
-                wounds_in_hand,
+                combat_wounds_to_hand,
                 crate::combat_resolution::printed_hand_limit(player),
             );
 
@@ -4869,6 +4872,47 @@ mod tests {
             combat_transposition_key(&state_ab),
             combat_transposition_key(&state_ba),
             "multiple HeroDamageReduction modifiers must keep creation order in transposition keys"
+        );
+    }
+
+    #[test]
+    fn combat_score_uses_combat_local_wounds_and_printed_limit() {
+        let mut state = setup_combat_state(&[TEST_PROWLERS], vec![]);
+        let pid = state.players[0].id.clone();
+        let weights = CombatEvalWeights::default();
+
+        // Pre-existing 3 Wounds in hand + raised hand_limit (6 vs printed 5).
+        let wound = mk_types::ids::CardId::from(crate::effect_queue::WOUND_CARD_ID);
+        state.players[0].hand = vec![wound.clone(), wound.clone(), wound.clone()];
+        state.players[0].hand_limit = 6;
+
+        // 2 wounds added this combat => 5 total in hand, but only 2 combat wounds (< printed 5):
+        // must NOT report knockout.
+        state
+            .combat
+            .as_mut()
+            .unwrap()
+            .wounds_to_hand_by_player
+            .insert(pid.clone(), 2);
+        let pre = PreCombatSnapshot::from_state(&state);
+        let score_no_ko = CombatScore::evaluate(&pre, &state, &weights);
+        assert!(
+            !score_no_ko.knocked_out,
+            "pre-existing Wounds in hand must not trigger combat knockout"
+        );
+
+        // 5 wounds added this combat (== printed 5, still < raised hand_limit 6):
+        // must report knockout even without KNOCKED_OUT flag.
+        state
+            .combat
+            .as_mut()
+            .unwrap()
+            .wounds_to_hand_by_player
+            .insert(pid, 5);
+        let score_ko = CombatScore::evaluate(&pre, &state, &weights);
+        assert!(
+            score_ko.knocked_out,
+            "combat-local hand wounds reaching printed hand limit must report knockout"
         );
     }
 }

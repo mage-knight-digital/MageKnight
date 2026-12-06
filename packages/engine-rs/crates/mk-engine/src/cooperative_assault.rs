@@ -1676,6 +1676,16 @@ mod tests {
         apply_respond(&mut state, 1, true).unwrap();
 
         state.players[0].skills.push(SkillId::from(SKILL_DUELING));
+        state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+        let legal_before = enumerate_legal_actions(&state, 0);
+        assert!(
+            legal_before
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_DUELING)),
+            "Dueling must enumerate in Block phase when player 0's own enemy is eligible"
+        );
+
         let p0_id = state.players[0].id.clone();
         let p0_enemy_id = state
             .combat
