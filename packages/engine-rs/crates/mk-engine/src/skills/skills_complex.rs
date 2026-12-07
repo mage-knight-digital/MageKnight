@@ -1948,8 +1948,7 @@ pub(crate) fn has_polarization_options(state: &GameState, player_idx: usize) -> 
     }
 
     // Check source dice
-    for die in &state.source.dice {
-        if die.is_depleted || die.taken_by_player_id.is_some() { continue; }
+    for die in crate::mana::exact_source_dice(state, player_idx) {
         if is_basic(die.color) { return true; }
         if die.color == ManaColor::Black && is_day { return true; }
         if die.color == ManaColor::Gold && !is_day { return true; }
