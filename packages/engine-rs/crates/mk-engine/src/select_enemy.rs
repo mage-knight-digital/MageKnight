@@ -7,7 +7,10 @@ use mk_types::enums::{CombatType, EnemyAbilityType};
 use mk_types::modifier::ModifierEffect;
 use mk_types::state::GameState;
 
-/// Public wrapper for apply_select_enemy_effects (used by effect_queue).
+const SELECT_COMBAT_ENEMY: &str = "select_combat_enemy";
+const MODIFIER_ID: &str = "mod";
+
+/// Public wrapper for applying select-enemy effects.
 pub fn apply_select_enemy_effects_pub(
     state: &mut GameState,
     player_idx: usize,
@@ -51,7 +54,7 @@ pub(crate) fn apply_select_enemy_effects(
         }
     } else {
         ModifierSource::Card {
-            card_id: mk_types::ids::CardId::from("select_combat_enemy"),
+            card_id: mk_types::ids::CardId::from(SELECT_COMBAT_ENEMY),
             player_id: player_id.clone(),
         }
     };
@@ -115,7 +118,7 @@ pub(crate) fn apply_select_enemy_effects(
         crate::modifiers::push_modifier(
             state,
             player_idx,
-            "mod",
+            MODIFIER_ID,
             source.clone(),
             ModifierDuration::Combat,
             ModifierScope::OneEnemy {

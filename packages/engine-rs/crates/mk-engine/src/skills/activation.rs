@@ -96,7 +96,7 @@ pub(crate) fn apply_use_skill(
         mk_data::skills::WOLFHAWK_KNOW_YOUR_PREY => return skills_complex::apply_know_your_prey(state, player_idx, skill_id),
         "wolfhawk_wolfs_howl" => return apply_wolfs_howl(state, player_idx, skill_id),
         "krang_puppet_master" => return skills_complex::apply_puppet_master(state, player_idx, skill_id),
-        "braevalar_shapeshift" => return skills_complex::apply_shapeshift(state, player_idx, skill_id),
+        mk_data::skills::BRAEVALAR_SHAPESHIFT => return skills_complex::apply_shapeshift(state, player_idx, skill_id),
         "norowas_prayer_of_weather" => return skills_interactive::apply_prayer_of_weather(state, player_idx, skill_id),
         "arythea_ritual_of_pain" => return skills_interactive::apply_ritual_of_pain(state, player_idx, skill_id),
         "braevalar_natures_vengeance" => return skills_interactive::apply_natures_vengeance(state, player_idx, skill_id),

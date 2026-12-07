@@ -14,6 +14,7 @@ use mk_types::modifier::{
     RuleOverride, TerrainOrAll,
 };
 
+pub const BRAEVALAR_SHAPESHIFT: &str = "braevalar_shapeshift";
 pub const WOLFHAWK_KNOW_YOUR_PREY: &str = "wolfhawk_know_your_prey";
 
 // =============================================================================
@@ -150,7 +151,7 @@ const BRAEVALAR_SKILLS: [&str; 10] = [
     "braevalar_lightning_storm",
     "braevalar_beguile",
     "braevalar_forked_lightning",
-    "braevalar_shapeshift",
+    BRAEVALAR_SHAPESHIFT,
     "braevalar_secret_ways",
     "braevalar_regenerate",
     "braevalar_natures_vengeance",
@@ -1262,8 +1263,8 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
             is_motivation: false,
             effect: Some(CardEffect::Noop), // Custom handler
         }),
-        "braevalar_shapeshift" => Some(SkillDefinition {
-            id: "braevalar_shapeshift",
+        BRAEVALAR_SHAPESHIFT => Some(SkillDefinition {
+            id: BRAEVALAR_SHAPESHIFT,
             usage_type: SkillUsageType::OncePerTurn,
             phase_restriction: SkillPhaseRestriction::CombatOnly,
             is_motivation: false,
@@ -1323,7 +1324,7 @@ pub fn get_skill_description(id: &str) -> Option<String> {
         "krang_master_of_chaos" => Some("Swap gold die for any color"),
         "krang_curse" => Some("Weaken an enemy's attacks or resistances"),
         "braevalar_forked_lightning" => Some("Deal Ice 3 split across enemies"),
-        "braevalar_shapeshift" => Some("Copy a hand card as a different effect type"),
+        BRAEVALAR_SHAPESHIFT => Some("Copy a hand card as a different effect type"),
         "braevalar_secret_ways" => Some("Move through lake/swamp at reduced cost"),
         "braevalar_regenerate" => Some("Return Green mana to cure a wound and draw"),
         "braevalar_natures_vengeance" => Some("Convert defeated enemies into combat bonuses"),
@@ -1498,7 +1499,7 @@ mod tests {
             // Batch 1 non-interactive
             "wolfhawk_wolfs_howl",
             "krang_puppet_master",
-            "braevalar_shapeshift",
+            BRAEVALAR_SHAPESHIFT,
             // Batch 2 interactive
             "norowas_prayer_of_weather",
             "arythea_ritual_of_pain",

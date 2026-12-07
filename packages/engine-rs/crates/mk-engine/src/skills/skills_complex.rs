@@ -62,7 +62,7 @@ pub(crate) fn apply_puppet_master(
 }
 
 
-pub(crate) fn setup_puppet_master_use_mode(
+fn setup_puppet_master_use_mode(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
@@ -1569,7 +1569,7 @@ pub(crate) fn apply_forked_lightning(
 }
 
 
-pub(crate) fn apply_forked_lightning_hit(
+fn apply_forked_lightning_hit(
     state: &mut GameState,
     _player_idx: usize,
     enemy_instance_id: &str,

@@ -212,7 +212,7 @@ pub(super) fn enumerate_skill_activations(
         }
 
         // Shapeshift requires: in combat + at least one basic action card in hand.
-        if skill_id.as_str() == "braevalar_shapeshift" && !crate::skills::skills_complex::has_shapeshift_eligible_cards(state, player_idx) {
+        if skill_id.as_str() == mk_data::skills::BRAEVALAR_SHAPESHIFT && !crate::skills::skills_complex::has_shapeshift_eligible_cards(state, player_idx) {
             continue;
         }
 
@@ -415,12 +415,12 @@ mod tests {
 
     #[test]
     fn unimplemented_skill_skipped() {
-        let state = test_state_with_skill("braevalar_shapeshift");
+        let state = test_state_with_skill(mk_data::skills::BRAEVALAR_SHAPESHIFT);
         // braevalar_shapeshift has effect: None (still a stub)
         let mut actions = Vec::new();
         enumerate_skill_activations(&state, 0, &mut actions);
         assert!(
-            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == "braevalar_shapeshift")),
+            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == mk_data::skills::BRAEVALAR_SHAPESHIFT)),
             "Unimplemented skills should be skipped"
         );
     }

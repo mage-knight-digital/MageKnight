@@ -1,6 +1,8 @@
-//! Skill-specific choice side effects.
+//! Owns skill-specific choice resolution delegated by the effect queue.
+//! The queue handles continuations without importing the action pipeline.
 
 use crate::undo::UndoStack;
+use mk_data::skills::{BRAEVALAR_SHAPESHIFT, WOLFHAWK_KNOW_YOUR_PREY};
 use mk_types::enums::ManaColor;
 use mk_types::pending::{ChoiceResolution, PendingChoice};
 use mk_types::state::GameState;
@@ -9,9 +11,7 @@ const GOLDYX_UNIVERSAL_POWER: &str = "goldyx_universal_power";
 const WOLFHAWK_DUELING: &str = "wolfhawk_dueling";
 const KRANG_CURSE: &str = "krang_curse";
 const BRAEVALAR_FORKED_LIGHTNING: &str = "braevalar_forked_lightning";
-const WOLFHAWK_KNOW_YOUR_PREY: &str = "wolfhawk_know_your_prey";
 const KRANG_PUPPET_MASTER: &str = "krang_puppet_master";
-const BRAEVALAR_SHAPESHIFT: &str = "braevalar_shapeshift";
 const KRANG_BATTLE_FRENZY: &str = "krang_battle_frenzy";
 
 pub(crate) fn resolve(
@@ -32,7 +32,7 @@ pub(crate) fn resolve(
                 if let Some(idx) = player.pure_mana.iter().position(|t| t.color == mana_color) {
                     player.pure_mana.remove(idx);
                 }
-                // Push Universal Power modifiers via the action_pipeline helper
+                // Push Universal Power modifiers via the skill activation helper
                 let skill_id = choice
                     .skill_id
                     .clone()
@@ -143,13 +143,12 @@ pub(crate) fn resolve(
                 .skill_id
                 .clone()
                 .unwrap_or_else(|| mk_types::ids::SkillId::from(BRAEVALAR_FORKED_LIGHTNING));
-            let targeted = already_targeted.clone();
             super::skills_complex::execute_forked_lightning_target(
                 state,
                 player_idx,
                 &skill_id,
                 *remaining,
-                &targeted,
+                already_targeted,
                 choice_index,
             );
         }
@@ -218,12 +217,11 @@ pub(crate) fn resolve(
                 .skill_id
                 .clone()
                 .unwrap_or_else(|| mk_types::ids::SkillId::from(BRAEVALAR_SHAPESHIFT));
-            let opts = options.clone();
             super::skills_complex::execute_shapeshift_card_select(
                 state,
                 player_idx,
                 &skill_id,
-                &opts,
+                options,
                 choice_index,
             );
         }
@@ -285,11 +283,10 @@ pub(crate) fn resolve(
             );
         }
         ChoiceResolution::SourceOpeningDieSelect { ref die_ids } => {
-            let ids = die_ids.clone();
             super::skills_interactive::execute_source_opening_die_select(
                 state,
                 player_idx,
-                &ids,
+                die_ids,
                 choice_index,
                 undo,
             );
