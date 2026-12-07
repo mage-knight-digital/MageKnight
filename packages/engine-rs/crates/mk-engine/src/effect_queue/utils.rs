@@ -325,7 +325,7 @@ pub(crate) fn can_pay_blue_lake_mana(state: &GameState, player_idx: usize) -> bo
 
 /// Pay the optional Blue mana cost for lake movement (`token -> source die -> crystal`),
 /// returning the consumed `ManaColor` (`Blue` or `Gold`) when successful.
-pub(super) fn consume_blue_lake_mana(state: &mut GameState, player_idx: usize) -> Option<ManaColor> {
+pub(crate) fn consume_blue_lake_mana(state: &mut GameState, player_idx: usize) -> Option<ManaColor> {
     match select_blue_lake_mana(state, player_idx)? {
         LakeManaPayment::Token { index, color } => {
             state.players[player_idx].pure_mana.remove(index);

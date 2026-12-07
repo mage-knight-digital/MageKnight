@@ -10,9 +10,9 @@ use crate::{effect_queue, end_turn, mana};
 
 use super::{ApplyError, ApplyResult};
 use super::turn_flow;
-use super::skills;
+use crate::skills::activation as skills;
 use super::units;
-use super::skills_interactive;
+use crate::skills::skills_interactive;
 
 
 // Card play, move, explore, challenge delegated to turn_flow module
@@ -76,15 +76,7 @@ pub(super) fn apply_resolve_choice(
         ApplyError::InternalError(format!("resolve_pending_choice failed: {:?}", e))
     })?;
 
-    // Battle Frenzy: flip face-down when Attack 4 option (index 1) is chosen
-    if let Some(ref sid) = skill_id_for_flip {
-        if sid.as_str() == "krang_battle_frenzy" && choice_index == 1 {
-            let player = &mut state.players[player_idx];
-            if !player.skill_flip_state.flipped_skills.contains(sid) {
-                player.skill_flip_state.flipped_skills.push(sid.clone());
-            }
-        }
-    }
+    crate::skills::choices::after_resolution(state, player_idx, skill_id_for_flip.as_ref(), choice_index);
 
     Ok(ApplyResult {
         needs_reenumeration: true,

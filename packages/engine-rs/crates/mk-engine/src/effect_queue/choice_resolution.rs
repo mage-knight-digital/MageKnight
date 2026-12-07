@@ -173,25 +173,33 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 }
             }
         }
-        ChoiceResolution::UniversalPowerMana { available_colors } => {
-            // Consume the basic mana token of the chosen color and push modifiers.
-            if choice_index < available_colors.len() {
-                let color = available_colors[choice_index];
-                let mana_color = ManaColor::from(color);
-                let player = &mut state.players[player_idx];
-                if let Some(idx) = player.pure_mana.iter().position(|t| t.color == mana_color) {
-                    player.pure_mana.remove(idx);
-                }
-                // Push Universal Power modifiers via the action_pipeline helper
-                let skill_id = choice.skill_id.clone().unwrap_or_else(|| {
-                    mk_types::ids::SkillId::from("goldyx_universal_power")
-                });
-                crate::action_pipeline::push_universal_power_modifiers(
-                    state, player_idx, &skill_id, color,
-                );
+        ChoiceResolution::UniversalPowerMana { .. }
+        | ChoiceResolution::RegenerateMana { .. }
+        | ChoiceResolution::DuelingTarget { .. }
+        | ChoiceResolution::InvocationDiscard { .. }
+        | ChoiceResolution::PolarizationConvert { .. }
+        | ChoiceResolution::CurseTarget { .. }
+        | ChoiceResolution::CurseMode { .. }
+        | ChoiceResolution::CurseAttackIndex { .. }
+        | ChoiceResolution::ForkedLightningTarget { .. }
+        | ChoiceResolution::KnowYourPreyTarget { .. }
+        | ChoiceResolution::KnowYourPreyOption { .. }
+        | ChoiceResolution::PuppetMasterSelectToken { .. }
+        | ChoiceResolution::PuppetMasterUseMode { .. }
+        | ChoiceResolution::ShapeshiftCardSelect { .. }
+        | ChoiceResolution::ShapeshiftTypeSelect { .. }
+        | ChoiceResolution::RitualOfPainDiscard { .. }
+        | ChoiceResolution::NaturesVengeanceTarget { .. }
+        | ChoiceResolution::ManaOverloadColorSelect
+        | ChoiceResolution::SourceOpeningDieSelect { .. }
+        | ChoiceResolution::SecretWaysLake
+        | ChoiceResolution::MasterOfChaosGoldChoice => {
+            if let Err(message) = crate::skills::choices::resolve(state, player_idx, choice_index, &choice, &resolution, undo.as_deref_mut()) {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InternalError(message));
             }
         }
-        ChoiceResolution::SecretWaysLake | ChoiceResolution::SongOfWindLake => {
+        ChoiceResolution::SongOfWindLake => {
             // Choice 1 = pay Blue mana for lake modifiers. Choice 0 = decline (Noop).
             if choice_index == 1 {
                 let Some(consumed_color) = super::utils::consume_blue_lake_mana(state, player_idx)
@@ -203,181 +211,6 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 };
                 crate::card_play::check_mana_enhancement_trigger(state, player_idx, consumed_color);
             }
-        }
-        ChoiceResolution::RegenerateMana { sources, bonus_color } => {
-            // Consume the specific mana source, remove wound, conditionally draw
-            if choice_index < sources.len() {
-                let source = &sources[choice_index];
-                if let Err(err) = crate::action_pipeline::execute_regenerate(
-                    state,
-                    player_idx,
-                    source,
-                    *bonus_color,
-                    undo.as_deref_mut(),
-                ) {
-                    state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
-                    return Err(ResolveChoiceError::InternalError(format!("{err:?}")));
-                }
-            }
-        }
-        ChoiceResolution::DuelingTarget { eligible_enemy_ids } => {
-            // Target the chosen enemy for dueling
-            if choice_index < eligible_enemy_ids.len() {
-                let enemy_id = eligible_enemy_ids[choice_index].clone();
-                let skill_id = choice.skill_id.clone().unwrap_or_else(|| {
-                    mk_types::ids::SkillId::from("wolfhawk_dueling")
-                });
-                crate::action_pipeline::apply_dueling_target_pub(
-                    state, player_idx, &skill_id, &enemy_id,
-                );
-            }
-        }
-        ChoiceResolution::InvocationDiscard { ref options } => {
-            if choice_index < options.len() {
-                let opt = options[choice_index].clone();
-                crate::action_pipeline::execute_invocation(state, player_idx, &opt);
-            }
-        }
-        ChoiceResolution::PolarizationConvert { ref options } => {
-            if choice_index < options.len() {
-                let opt = options[choice_index].clone();
-                if !crate::action_pipeline::execute_polarization(state, player_idx, &opt) {
-                    state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
-                    return Err(ResolveChoiceError::InternalError("Polarization die is unavailable".into()));
-                }
-            }
-        }
-        ChoiceResolution::CurseTarget { ref eligible_enemy_ids } => {
-            if choice_index < eligible_enemy_ids.len() {
-                let enemy_id = eligible_enemy_ids[choice_index].clone();
-                let skill_id = choice.skill_id.clone().unwrap_or_else(|| {
-                    mk_types::ids::SkillId::from("krang_curse")
-                });
-                crate::action_pipeline::setup_curse_mode(state, player_idx, &skill_id, &enemy_id);
-            }
-        }
-        ChoiceResolution::CurseMode { ref enemy_instance_id, has_arcane_immunity: _, has_multi_attack } => {
-            let skill_id = choice.skill_id.clone().unwrap_or_else(|| {
-                mk_types::ids::SkillId::from("krang_curse")
-            });
-            let eid = enemy_instance_id.clone();
-            crate::action_pipeline::execute_curse_mode(
-                state, player_idx, &skill_id, &eid, *has_multi_attack, choice_index,
-            );
-        }
-        ChoiceResolution::CurseAttackIndex { ref enemy_instance_id, .. } => {
-            let skill_id = choice.skill_id.clone().unwrap_or_else(|| {
-                mk_types::ids::SkillId::from("krang_curse")
-            });
-            let eid = enemy_instance_id.clone();
-            crate::action_pipeline::execute_curse_attack_index(
-                state, player_idx, &skill_id, &eid, choice_index,
-            );
-        }
-        ChoiceResolution::ForkedLightningTarget { remaining, ref already_targeted } => {
-            let skill_id = choice.skill_id.clone().unwrap_or_else(|| {
-                mk_types::ids::SkillId::from("braevalar_forked_lightning")
-            });
-            let targeted = already_targeted.clone();
-            crate::action_pipeline::execute_forked_lightning_target(
-                state, player_idx, &skill_id, *remaining, &targeted, choice_index,
-            );
-        }
-        ChoiceResolution::KnowYourPreyTarget { ref eligible_enemy_ids } => {
-            if choice_index < eligible_enemy_ids.len() {
-                let enemy_id = eligible_enemy_ids[choice_index].clone();
-                let skill_id = choice.skill_id.clone().unwrap_or_else(|| {
-                    mk_types::ids::SkillId::from("wolfhawk_know_your_prey")
-                });
-                crate::action_pipeline::setup_know_your_prey_options(
-                    state, player_idx, &skill_id, &enemy_id,
-                );
-            }
-        }
-        ChoiceResolution::KnowYourPreyOption { ref enemy_instance_id, ref options } => {
-            if choice_index < options.len() {
-                let skill_id = choice.skill_id.clone().unwrap_or_else(|| {
-                    mk_types::ids::SkillId::from("wolfhawk_know_your_prey")
-                });
-                let eid = enemy_instance_id.clone();
-                let opt = options[choice_index].clone();
-                crate::action_pipeline::execute_know_your_prey_option(
-                    state, player_idx, &skill_id, &eid, &opt,
-                );
-            }
-        }
-        ChoiceResolution::PuppetMasterSelectToken { ref token_indices } => {
-            if choice_index < token_indices.len() {
-                let token_idx = token_indices[choice_index];
-                let skill_id = choice.skill_id.clone().unwrap_or_else(|| {
-                    mk_types::ids::SkillId::from("krang_puppet_master")
-                });
-                crate::action_pipeline::execute_puppet_master_select_token(
-                    state, player_idx, &skill_id, token_idx,
-                );
-            }
-        }
-        ChoiceResolution::PuppetMasterUseMode {
-            token_index, attack_value, attack_element, block_value, block_element,
-        } => {
-            crate::action_pipeline::execute_puppet_master_use_mode(
-                state, player_idx, *token_index, choice_index,
-                *attack_value, *attack_element, *block_value, *block_element,
-            );
-        }
-        ChoiceResolution::ShapeshiftCardSelect { ref options } => {
-            let skill_id = choice.skill_id.clone().unwrap_or_else(|| {
-                mk_types::ids::SkillId::from("braevalar_shapeshift")
-            });
-            let opts = options.clone();
-            crate::action_pipeline::execute_shapeshift_card_select(
-                state, player_idx, &skill_id, &opts, choice_index,
-            );
-        }
-        ChoiceResolution::ShapeshiftTypeSelect {
-            ref card_id, hand_index, ref original_type, amount, ref element,
-        } => {
-            let skill_id = choice.skill_id.clone().unwrap_or_else(|| {
-                mk_types::ids::SkillId::from("braevalar_shapeshift")
-            });
-            let cid = card_id.clone();
-            let ot = *original_type;
-            let el = *element;
-            crate::action_pipeline::execute_shapeshift_type_select(
-                state, player_idx, &skill_id, &cid, *hand_index, ot, *amount, el, choice_index,
-            );
-        }
-        ChoiceResolution::RitualOfPainDiscard { max_wounds } => {
-            let mw = *max_wounds;
-            crate::action_pipeline::execute_ritual_of_pain_discard(
-                state, player_idx, choice_index, mw,
-            );
-        }
-        ChoiceResolution::NaturesVengeanceTarget { ref eligible_enemy_ids, is_return } => {
-            let eids = eligible_enemy_ids.clone();
-            let is_ret = *is_return;
-            crate::action_pipeline::execute_natures_vengeance_target(
-                state, player_idx, &eids, choice_index, is_ret,
-            );
-        }
-
-        ChoiceResolution::ManaOverloadColorSelect => {
-            crate::action_pipeline::execute_mana_overload_color_select(
-                state, player_idx, choice_index,
-            );
-        }
-        ChoiceResolution::SourceOpeningDieSelect { ref die_ids } => {
-            let ids = die_ids.clone();
-            crate::action_pipeline::execute_source_opening_die_select(
-                state,
-                player_idx,
-                &ids,
-                choice_index,
-                undo.as_deref_mut(),
-            );
-        }
-        ChoiceResolution::MasterOfChaosGoldChoice => {
-            // Delegates to standard resolution — pick chosen option and drain
         }
         ChoiceResolution::DiscardForCrystalSelect {
             ref eligible_card_ids,

@@ -2,7 +2,7 @@
 //! Selected spells use the shared queue runtime so their choices can pause and resume.
 
 use super::{eligible_colored_hand_cards, ColoredHandCardScope, ResolveResult};
-use crate::action_pipeline::{ApplyError, ApplyResult};
+use crate::action_result::{ApplyError, ApplyResult};
 use crate::undo::UndoStack;
 use mk_types::ids::CardId;
 use mk_types::legal_action::LegalAction;

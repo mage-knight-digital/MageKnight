@@ -15,7 +15,7 @@ use mk_types::state::*;
 
 
 use super::sites;
-use super::skills_complex;
+use crate::skills::skills_complex;
 
 
 /// Insert `token_id` into the bucket for `hex_coord`, preserving first-seen hex order.

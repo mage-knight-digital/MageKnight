@@ -8,7 +8,7 @@ use mk_types::state::*;
 use crate::effect_queue;
 use crate::undo::UndoStack;
 
-use super::{ApplyError, ApplyResult};
+use crate::action_result::{ApplyError, ApplyResult};
 use super::skills_complex;
 use super::skills_interactive;
 
@@ -21,7 +21,7 @@ const KRANG_MASTER_OF_CHAOS_SKILL_ID: &str = "krang_master_of_chaos";
 // Skill activation
 // =============================================================================
 
-pub(super) fn apply_use_skill(
+pub(crate) fn apply_use_skill(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
@@ -180,7 +180,7 @@ pub(crate) fn push_skill_modifier(
 }
 
 
-pub(super) fn apply_power_of_pain(
+pub(crate) fn apply_power_of_pain(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
@@ -222,7 +222,7 @@ pub(super) fn apply_power_of_pain(
 }
 
 
-pub(super) fn apply_i_dont_give_a_damn(
+pub(crate) fn apply_i_dont_give_a_damn(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
@@ -272,7 +272,7 @@ pub(super) fn apply_i_dont_give_a_damn(
 }
 
 
-pub(super) fn apply_who_needs_magic(
+pub(crate) fn apply_who_needs_magic(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
@@ -334,7 +334,7 @@ pub(super) fn apply_who_needs_magic(
 }
 
 
-pub(super) fn apply_universal_power(
+pub(crate) fn apply_universal_power(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
@@ -455,7 +455,7 @@ pub(crate) fn push_universal_power_modifiers(
 }
 
 
-pub(super) fn apply_wolfs_howl(
+pub(crate) fn apply_wolfs_howl(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
@@ -500,21 +500,4 @@ pub fn apply_power_of_pain_pub(state: &mut GameState, player_idx: usize, skill_i
     let _ = apply_power_of_pain(state, player_idx, skill_id);
 }
 
-
-/// Public wrapper for i_dont_give_a_damn handler (testing only).
-pub fn apply_i_dont_give_a_damn_pub(state: &mut GameState, player_idx: usize, skill_id: &SkillId) {
-    let _ = apply_i_dont_give_a_damn(state, player_idx, skill_id);
-}
-
-
-/// Public wrapper for who_needs_magic handler (testing only).
-pub fn apply_who_needs_magic_pub(state: &mut GameState, player_idx: usize, skill_id: &SkillId) {
-    let _ = apply_who_needs_magic(state, player_idx, skill_id);
-}
-
-
-/// Public wrapper for universal_power handler (testing only).
-pub fn apply_universal_power_pub(state: &mut GameState, player_idx: usize, skill_id: &SkillId) {
-    let _ = apply_universal_power(state, player_idx, skill_id);
-}
 

@@ -161,7 +161,7 @@ pub(super) fn enumerate_skill_activations(
 
         // Polarization requires: at least one convertible mana source.
         if skill_id.as_str() == "arythea_polarization"
-            && !crate::action_pipeline::has_polarization_options(state, player_idx)
+            && !crate::skills::skills_complex::has_polarization_options(state, player_idx)
         {
             continue;
         }
@@ -198,7 +198,7 @@ pub(super) fn enumerate_skill_activations(
 
         if skill_id.as_str() == mk_data::skills::WOLFHAWK_KNOW_YOUR_PREY
             && state.combat.as_ref().is_none_or(|combat| {
-                crate::action_pipeline::know_your_prey_targets(combat, player.id.as_str())
+                crate::skills::skills_complex::know_your_prey_targets(combat, player.id.as_str())
                     .next()
                     .is_none()
             })
@@ -212,7 +212,7 @@ pub(super) fn enumerate_skill_activations(
         }
 
         // Shapeshift requires: in combat + at least one basic action card in hand.
-        if skill_id.as_str() == "braevalar_shapeshift" && !crate::action_pipeline::has_shapeshift_eligible_cards(state, player_idx) {
+        if skill_id.as_str() == "braevalar_shapeshift" && !crate::skills::skills_complex::has_shapeshift_eligible_cards(state, player_idx) {
             continue;
         }
 

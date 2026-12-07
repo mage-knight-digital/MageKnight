@@ -49,6 +49,7 @@ mod spell_forge;
 mod training;
 mod tome_of_all_spells;
 mod utils;
+pub(crate) use utils::consume_blue_lake_mana;
 
 #[cfg(test)]
 mod tests;
