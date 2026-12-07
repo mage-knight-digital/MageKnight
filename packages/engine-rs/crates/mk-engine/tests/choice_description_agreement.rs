@@ -63,17 +63,49 @@ fn source_opening_skip_and_die_keep_their_original_indices_and_are_private() {
     let ChoiceResolution::SourceOpeningDieSelect { die_ids } = &choice.resolution else {
         panic!("expected Source Opening die selection");
     };
-    let die = state
+    assert!(die_ids.len() >= 2, "fixture must offer multiple dice");
+    // ResolveChoice(1) must select the first eligible die, not an adjacent
+    // eligible die or any other source die.
+    let selected_die_id = die_ids[0].clone();
+    let selected_before = state
         .source
         .dice
         .iter()
-        .find(|die| die.id == die_ids[0])
-        .unwrap();
+        .find(|die| die.id == selected_die_id)
+        .unwrap()
+        .clone();
     let skipped = assert_choice_agrees(&state, 0, "Skip");
-    let rerolled = assert_choice_agrees(&state, 1, &format!("Reroll {:?} die", die.color));
+    let rerolled = assert_choice_agrees(
+        &state,
+        1,
+        &format!("Reroll {:?} die", selected_before.color),
+    );
     assert!(skipped.source_opening_center.is_some());
     assert_eq!(skipped.rng.counter, state.rng.counter);
+    assert_eq!(skipped.source.dice, state.source.dice);
     assert!(rerolled.rng.counter > state.rng.counter);
+    let selected_after = rerolled
+        .source
+        .dice
+        .iter()
+        .find(|die| die.id == selected_die_id)
+        .unwrap();
+    assert_eq!(selected_after.id, die_ids[0]);
+    // Seed 42 rolls a different face, so selecting the wrong die cannot
+    // accidentally pass this check because a reroll repeated its old face.
+    assert_ne!(selected_after.color, selected_before.color);
+    assert_eq!(selected_after.color, ManaColor::Green);
+    for die_before in &state.source.dice {
+        if die_before.id != selected_die_id {
+            let die_after = rerolled
+                .source
+                .dice
+                .iter()
+                .find(|die| die.id == die_before.id)
+                .unwrap();
+            assert_eq!(die_after, die_before, "other source die was changed");
+        }
+    }
     let opponent = to_client_state(&state, &state.players[1].id);
     assert!(opponent.players[0]
         .pending

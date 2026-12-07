@@ -1,0 +1,202 @@
+//! Pending labels retain the identity of the action they describe.
+use mk_engine::{
+    choice_description::describe_pending, choice_identity::option_action_identity,
+    legal_actions::enumerate_legal_actions, setup::create_solo_game,
+};
+use mk_types::{
+    enums::{Hero, RoundPhase},
+    ids::CardId,
+    legal_action::LegalAction,
+    pending::{
+        ActivePending, BookOfWisdomPhase, EffectMode, PendingBookOfWisdom, PendingTacticDecision,
+        PendingTraining, SubsetSelectionKind, SubsetSelectionState,
+    },
+    state::GameState,
+};
+
+const MARCH: &str = "march";
+const WOUND: &str = "wound";
+const BOOK_OF_WISDOM: &str = "book_of_wisdom";
+const TRAINING: &str = "training";
+
+fn label_and_legal(state: &GameState, position: usize, action: LegalAction) {
+    let player = &state.players[0];
+    let pending = player.pending.active.as_ref().unwrap();
+    let description = describe_pending(pending, player, state);
+    assert!(!description.options[position].label.is_empty());
+    assert_eq!(description.options[position].action, Some(action.clone()));
+    assert_eq!(
+        option_action_identity(pending, player, position),
+        Some(action.clone())
+    );
+    assert!(enumerate_legal_actions(state, 0).actions.contains(&action));
+}
+
+#[test]
+fn banner_options_map_to_their_boolean_actions() {
+    let mut state = create_solo_game(42, Hero::Arythea);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.players[0].pending.active = Some(ActivePending::BannerProtectionChoice);
+    label_and_legal(
+        &state,
+        0,
+        LegalAction::ResolveBannerProtection { remove_all: true },
+    );
+    label_and_legal(
+        &state,
+        1,
+        LegalAction::ResolveBannerProtection { remove_all: false },
+    );
+    assert_eq!(
+        option_action_identity(
+            state.players[0].pending.active.as_ref().unwrap(),
+            &state.players[0],
+            2
+        ),
+        None
+    );
+}
+
+#[test]
+fn card_selection_labels_keep_hand_indexes_across_filtering() {
+    let mut state = create_solo_game(42, Hero::Arythea);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.players[0].hand = vec![CardId::from(WOUND), CardId::from(MARCH)];
+    state.players[0].pending.active = Some(ActivePending::Training(PendingTraining {
+        source_card_id: CardId::from(TRAINING),
+        mode: EffectMode::Basic,
+        phase: BookOfWisdomPhase::SelectCard,
+        thrown_card_color: None,
+        available_offer_cards: Default::default(),
+    }));
+    label_and_legal(
+        &state,
+        1,
+        LegalAction::ResolveTraining { selection_index: 1 },
+    );
+    assert!(!enumerate_legal_actions(&state, 0)
+        .actions
+        .contains(&LegalAction::ResolveTraining { selection_index: 0 }));
+    let pending = state.players[0].pending.active.as_ref().unwrap();
+    assert_eq!(
+        option_action_identity(pending, &state.players[0], 0),
+        Some(LegalAction::ResolveTraining { selection_index: 0 })
+    );
+    state.players[0].pending.active = Some(ActivePending::BookOfWisdom(PendingBookOfWisdom {
+        source_card_id: CardId::from(BOOK_OF_WISDOM),
+        mode: EffectMode::Basic,
+        phase: BookOfWisdomPhase::SelectCard,
+        thrown_card_color: None,
+        available_offer_cards: Default::default(),
+    }));
+    label_and_legal(
+        &state,
+        1,
+        LegalAction::ResolveBookOfWisdom { selection_index: 1 },
+    );
+    assert!(!enumerate_legal_actions(&state, 0)
+        .actions
+        .contains(&LegalAction::ResolveBookOfWisdom { selection_index: 0 }));
+}
+
+#[test]
+fn mana_search_options_keep_subset_indexes_after_selection() {
+    let mut state = create_solo_game(42, Hero::Arythea);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.players[0].pending.active = Some(ActivePending::SubsetSelection(SubsetSelectionState {
+        kind: SubsetSelectionKind::ManaSearch {
+            rerollable_die_indices: vec![0, 1],
+        },
+        pool_size: 2,
+        max_selections: 2,
+        min_selections: 1,
+        selected: vec![0],
+    }));
+    label_and_legal(&state, 1, LegalAction::SubsetSelect { index: 1 });
+    let pending = state.players[0].pending.active.as_ref().unwrap();
+    assert_eq!(
+        option_action_identity(pending, &state.players[0], 0),
+        Some(LegalAction::SubsetSelect { index: 0 })
+    );
+    assert!(!enumerate_legal_actions(&state, 0)
+        .actions
+        .contains(&LegalAction::SubsetSelect { index: 0 }));
+}
+
+#[test]
+fn tactic_transport_payload_is_not_an_action_option() {
+    let mut state = create_solo_game(42, Hero::Arythea);
+    state.players[0].pending.active = Some(ActivePending::TacticDecision(
+        PendingTacticDecision::LongNight { draw_limit: 3 },
+    ));
+    let pending = state.players[0].pending.active.as_ref().unwrap();
+    let description = describe_pending(pending, &state.players[0], &state);
+    assert!(description.options.is_empty());
+    assert_eq!(description.transport_payload, ["3"]);
+    assert_eq!(option_action_identity(pending, &state.players[0], 0), None);
+}
+
+#[test]
+fn card_offer_choices_map_to_the_matching_selection_action() {
+    let mut state = create_solo_game(42, Hero::Arythea);
+    state.round_phase = RoundPhase::PlayerTurns;
+    let mut offered = arrayvec::ArrayVec::new();
+    offered.push(CardId::from(MARCH));
+    state.players[0].pending.active = Some(ActivePending::Training(PendingTraining {
+        source_card_id: CardId::from(TRAINING),
+        mode: EffectMode::Basic,
+        phase: BookOfWisdomPhase::SelectFromOffer,
+        thrown_card_color: None,
+        available_offer_cards: offered.clone(),
+    }));
+    label_and_legal(
+        &state,
+        0,
+        LegalAction::ResolveTraining { selection_index: 0 },
+    );
+    state.players[0].pending.active = Some(ActivePending::BookOfWisdom(PendingBookOfWisdom {
+        source_card_id: CardId::from(BOOK_OF_WISDOM),
+        mode: EffectMode::Basic,
+        phase: BookOfWisdomPhase::SelectFromOffer,
+        thrown_card_color: None,
+        available_offer_cards: offered,
+    }));
+    label_and_legal(
+        &state,
+        0,
+        LegalAction::ResolveBookOfWisdom { selection_index: 0 },
+    );
+}
+
+#[test]
+fn resolve_choice_identity_preserves_filtered_original_index() {
+    use mk_types::{
+        effect::CardEffect,
+        pending::{ChoiceResolution, PendingChoice},
+        state::PlayerFlags,
+    };
+    let mut state = create_solo_game(42, Hero::Arythea);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: None,
+        skill_id: None,
+        unit_instance_id: None,
+        options: vec![
+            CardEffect::GainMove { amount: 2 },
+            CardEffect::GainInfluence { amount: 3 },
+        ],
+        continuation: Vec::new(),
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::Standard,
+    }));
+    label_and_legal(&state, 1, LegalAction::ResolveChoice { choice_index: 1 });
+    let pending = state.players[0].pending.active.as_ref().unwrap();
+    assert_eq!(
+        option_action_identity(pending, &state.players[0], 0),
+        Some(LegalAction::ResolveChoice { choice_index: 0 })
+    );
+    assert!(!enumerate_legal_actions(&state, 0)
+        .actions
+        .contains(&LegalAction::ResolveChoice { choice_index: 0 }));
+}

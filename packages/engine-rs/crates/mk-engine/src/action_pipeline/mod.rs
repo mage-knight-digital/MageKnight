@@ -197,11 +197,24 @@ pub fn apply_legal_action(
                 Some(mk_types::pending::ActivePending::Choice(pc)) => (pc.card_id.clone(), pc.skill_id.clone()),
                 _ => (None, None),
             };
-            let chosen_desc = active.and_then(|pending| {
-                crate::choice_description::describe_choice_option(
-                    pending, &state.players[player_idx], state, *choice_index,
-                )
-            });
+            // Events are broadcast to every player. Mysterious Box's artifact identity
+            // belongs only in the owner's pending labels; publish its effect instead.
+            let chosen_desc = match active {
+                Some(mk_types::pending::ActivePending::Choice(choice))
+                    if matches!(choice.resolution, mk_types::pending::ChoiceResolution::MysteriousBoxUse { .. }) => {
+                    match *choice_index {
+                        0 | 1 => Some(choice.options.get(*choice_index)
+                            .and_then(|effect| effect.describe())
+                            .unwrap_or_else(|| "Use revealed artifact".to_string())),
+                        _ => Some("Skip revealed artifact".to_string()),
+                    }
+                }
+                _ => active.and_then(|pending| {
+                    crate::choice_description::describe_choice_option(
+                        pending, &state.players[player_idx], state, *choice_index,
+                    )
+                }),
+            };
             events.push(GameEvent::ChoiceResolved {
                 player_id: player_id.clone(),
                 choice_index: *choice_index,

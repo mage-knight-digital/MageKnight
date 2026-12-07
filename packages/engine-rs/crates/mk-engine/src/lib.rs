@@ -10,6 +10,7 @@ mod card_payment;
 pub mod card_play;
 pub mod client_state;
 pub mod choice_description;
+pub mod choice_identity;
 pub mod combat;
 pub mod combat_search;
 pub mod combat_resolution;

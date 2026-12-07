@@ -10,6 +10,8 @@ use mk_types::state::{GameState, PlayerState};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChoiceOptionDescription {
     pub choice_index: usize,
+    /// The corresponding action identity, independent of current legality.
+    pub action: Option<mk_types::legal_action::LegalAction>,
     pub label: String,
 }
 
@@ -41,6 +43,11 @@ pub fn describe_pending(
             .enumerate()
             .map(|(choice_index, label)| ChoiceOptionDescription {
                 choice_index,
+                action: crate::choice_identity::option_action_identity(
+                    active,
+                    player,
+                    choice_index,
+                ),
                 label,
             })
             .collect(),
@@ -61,14 +68,21 @@ pub fn describe_choice_option(
                 .players
                 .iter()
                 .position(|candidate| candidate.id == player.id);
-            Some(
-                player_idx
-                    .and_then(|idx| {
-                        describe_choice_resolution(&choice.resolution, index, state, idx)
-                    })
-                    .or_else(|| effect.describe())
-                    .unwrap_or_else(|| effect_summary(effect)),
-            )
+            let label = player_idx
+                .and_then(|idx| describe_choice_resolution(&choice.resolution, index, state, idx))
+                .or_else(|| effect.describe())
+                .unwrap_or_else(|| effect_summary(effect));
+            if matches!(
+                choice.resolution,
+                ChoiceResolution::PureMagicConsume { .. }
+                    | ChoiceResolution::DiscardThenContinue { .. }
+            ) {
+                Some(effect.describe().map_or(label.clone(), |description| {
+                    format!("{} → {}", label, description)
+                }))
+            } else {
+                Some(label)
+            }
         }
         ActivePending::UnitAbilityChoice { options, .. } => {
             options.get(index).map(describe_unit_choice)
@@ -349,6 +363,16 @@ fn effect_summary(effect: &mk_types::effect::CardEffect) -> String {
     }
 }
 
+fn altem_mana_cost(cost: mk_types::pending::AltemMagesManaScaling) -> &'static str {
+    use mk_types::pending::AltemMagesManaScaling;
+    match cost {
+        AltemMagesManaScaling::Free => "free",
+        AltemMagesManaScaling::Blue => "spend Blue mana",
+        AltemMagesManaScaling::Red => "spend Red mana",
+        AltemMagesManaScaling::Both => "spend Blue and Red mana",
+    }
+}
+
 fn describe_unit_choice(option: &mk_types::pending::UnitAbilityChoiceOption) -> String {
     use mk_types::pending::UnitAbilityChoiceOption;
     fn elem(e: &Element) -> &str {
@@ -377,11 +401,15 @@ fn describe_unit_choice(option: &mk_types::pending::UnitAbilityChoiceOption) -> 
             format!("Block {} {}", value, elem(element))
         }
         UnitAbilityChoiceOption::GainManaToken { color: c } => format!("Gain {} Mana", color(c)),
-        UnitAbilityChoiceOption::GainColdFireAttack { value, .. } => {
-            format!("ColdFire Attack {}", value)
+        UnitAbilityChoiceOption::GainColdFireAttack { value, mana_cost } => {
+            format!(
+                "ColdFire Attack {} ({})",
+                value,
+                altem_mana_cost(*mana_cost)
+            )
         }
-        UnitAbilityChoiceOption::GainColdFireBlock { value, .. } => {
-            format!("ColdFire Block {}", value)
+        UnitAbilityChoiceOption::GainColdFireBlock { value, mana_cost } => {
+            format!("ColdFire Block {} ({})", value, altem_mana_cost(*mana_cost))
         }
         UnitAbilityChoiceOption::TransformAttacksToColdFire => {
             "Transform Attacks to ColdFire".into()
@@ -467,7 +495,7 @@ fn describe_choice_resolution(
         }),
         ChoiceResolution::ReadyUnitsBudgetSelect {
             eligible_unit_indices,
-            ..
+            remaining_levels,
         } => {
             if choice_index == 0 {
                 Some("Done".to_string())
@@ -478,7 +506,7 @@ fn describe_choice_resolution(
                         state.players[player_idx]
                             .units
                             .get(idx)
-                            .map(|u| format!("Ready {}", u.unit_id))
+                            .map(|u| format!("Ready {} (budget: {})", u.unit_id, remaining_levels))
                     })
             }
         }
@@ -596,10 +624,25 @@ fn describe_choice_resolution(
             .map(|c| format!("Spend {:?} mana", c)),
         ChoiceResolution::ManaBoltTokenSelect { token_options } => token_options
             .get(choice_index)
-            .map(|(color, ..)| format!("Spend {:?} mana", color)),
+            .map(|(color, combat_type, element, amount)| {
+                format!(
+                    "Spend {:?} mana → {} {:?} {:?} Attack",
+                    color, amount, combat_type, element
+                )
+            }),
         ChoiceResolution::SacrificePairSelect { pair_options } => pair_options
             .get(choice_index)
-            .map(|(a, b, ..)| format!("Sacrifice {:?}+{:?}", a, b)),
+            .map(|(a, b, combat_type, element, amount, count)| {
+                format!(
+                    "Sacrifice {} {:?}+{:?} pair(s) → {} {:?} {:?} Attack",
+                    count,
+                    a,
+                    b,
+                    amount * count,
+                    combat_type,
+                    element
+                )
+            }),
         ChoiceResolution::RegenerateMana { sources, .. } => {
             sources.get(choice_index).map(|src| match src {
                 mk_types::pending::RegenerateManaSource::Token(c) => format!("Spend {:?} token", c),
