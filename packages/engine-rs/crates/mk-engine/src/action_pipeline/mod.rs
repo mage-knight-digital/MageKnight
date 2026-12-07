@@ -198,9 +198,9 @@ pub fn apply_legal_action(
                 _ => (None, None),
             };
             let chosen_desc = active.and_then(|pending| {
-                crate::choice_description::describe_pending(pending, &state.players[player_idx], state)
-                    .options.into_iter().find(|option| option.choice_index == *choice_index)
-                    .map(|option| option.label)
+                crate::choice_description::describe_choice_option(
+                    pending, &state.players[player_idx], state, *choice_index,
+                )
             });
             events.push(GameEvent::ChoiceResolved {
                 player_id: player_id.clone(),

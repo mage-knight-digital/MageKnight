@@ -222,3 +222,46 @@ fn tactic_payloads_survive_projection_and_remain_private() {
         .options
         .is_empty());
 }
+
+#[test]
+fn scout_choice_labels_identify_public_targets_without_revealing_enemies() {
+    use mk_types::{enums::EnemyColor, hex::HexCoord, pending::UnitAbilityChoiceOption};
+
+    let mut state = create_solo_game(42, Hero::Arythea);
+    state.players[0].pending.active = Some(ActivePending::UnitAbilityChoice {
+        unit_instance_id: UnitInstanceId::from(FAMILIARS_INSTANCE),
+        options: vec![
+            UnitAbilityChoiceOption::ScoutPeekHex {
+                coord: HexCoord::new(1, -2),
+                enemy_index: 0,
+                fame_bonus: 0,
+            },
+            UnitAbilityChoiceOption::ScoutPeekHex {
+                coord: HexCoord::new(1, -2),
+                enemy_index: 1,
+                fame_bonus: 0,
+            },
+            UnitAbilityChoiceOption::ScoutPeekPile {
+                color: EnemyColor::Green,
+                fame_bonus: 0,
+            },
+            UnitAbilityChoiceOption::ScoutPeekPile {
+                color: EnemyColor::Red,
+                fame_bonus: 0,
+            },
+        ],
+        wound_self: false,
+        remaining_choices: 0,
+    });
+    let view = to_client_state(&state, &state.players[0].id);
+    let options = &view.players[0].pending.as_ref().unwrap().options;
+    assert_eq!(
+        options,
+        &[
+            "Scout enemy 1 at (1, -2)",
+            "Scout enemy 2 at (1, -2)",
+            "Scout Green draw pile",
+            "Scout Red draw pile"
+        ]
+    );
+}

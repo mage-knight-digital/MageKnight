@@ -180,9 +180,9 @@ fn to_client_pending(
     state: &GameState,
 ) -> ClientPendingInfo {
     let kind = pending_kind(active).to_string();
-    let description = crate::choice_description::describe_pending(active, player, state);
-    let label = description.label;
+    let label = crate::choice_description::pending_label(active).to_string();
     let options = if is_self {
+        let description = crate::choice_description::describe_pending(active, player, state);
         if description.transport_payload.is_empty() {
             description.options.into_iter().map(|option| option.label).collect()
         } else {

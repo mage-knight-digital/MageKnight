@@ -47,7 +47,47 @@ pub fn describe_pending(
     }
 }
 
-fn pending_label(active: &ActivePending) -> &'static str {
+/// Describe one ResolveChoice action by its original index.
+pub fn describe_choice_option(
+    active: &ActivePending,
+    player: &PlayerState,
+    state: &GameState,
+    index: usize,
+) -> Option<String> {
+    match active {
+        ActivePending::Choice(choice) => {
+            let effect = choice.options.get(index)?;
+            let player_idx = state
+                .players
+                .iter()
+                .position(|candidate| candidate.id == player.id);
+            Some(
+                player_idx
+                    .and_then(|idx| {
+                        describe_choice_resolution(&choice.resolution, index, state, idx)
+                    })
+                    .or_else(|| effect.describe())
+                    .unwrap_or_else(|| effect_summary(effect)),
+            )
+        }
+        ActivePending::UnitAbilityChoice { options, .. } => {
+            options.get(index).map(describe_unit_choice)
+        }
+        ActivePending::SelectCombatEnemy {
+            eligible_enemy_ids, ..
+        } => eligible_enemy_ids
+            .get(index)
+            .map(|id| format!("Target {}", enemy_name_from_instance(id, state))),
+        ActivePending::DeepMineChoice { colors } => colors
+            .get(index)
+            .map(|color| format!("{:?} crystal", color)),
+        // All other pending kinds use different legal action types.
+        _ => None,
+    }
+}
+
+/// A short heading that does not require formatting individual options.
+pub fn pending_label(active: &ActivePending) -> &'static str {
     match active {
         ActivePending::Choice(choice) => {
             if matches!(
@@ -134,34 +174,32 @@ fn pending_label(active: &ActivePending) -> &'static str {
 
 fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameState) -> Vec<String> {
     match active {
-        ActivePending::Choice(choice) => {
-            let player_idx = state
-                .players
-                .iter()
-                .position(|candidate| candidate.id == player.id);
-            (0..choice.options.len())
-                .map(|index| {
-                    player_idx
-                        .and_then(|idx| {
-                            describe_choice_resolution(&choice.resolution, index, state, idx)
-                        })
-                        .or_else(|| choice.options[index].describe())
-                        .unwrap_or_else(|| effect_summary(&choice.options[index]))
-                })
-                .collect()
-        }
-        ActivePending::UnitAbilityChoice { options, .. } => {
-            options.iter().map(describe_unit_choice).collect()
-        }
+        ActivePending::Choice(choice) => (0..choice.options.len())
+            .map(|index| {
+                describe_choice_option(active, player, state, index)
+                    .unwrap_or_else(|| format!("Choose option {}", index + 1))
+            })
+            .collect(),
+        ActivePending::UnitAbilityChoice { options, .. } => (0..options.len())
+            .map(|index| {
+                describe_choice_option(active, player, state, index)
+                    .unwrap_or_else(|| format!("Choose option {}", index + 1))
+            })
+            .collect(),
         ActivePending::SelectCombatEnemy {
             eligible_enemy_ids, ..
-        } => eligible_enemy_ids
-            .iter()
-            .map(|id| format!("Target {}", enemy_name_from_instance(id, state)))
+        } => (0..eligible_enemy_ids.len())
+            .map(|index| {
+                describe_choice_option(active, player, state, index)
+                    .unwrap_or_else(|| format!("Choose option {}", index + 1))
+            })
             .collect(),
-        ActivePending::DeepMineChoice { colors } => {
-            colors.iter().map(|c| format!("{:?} crystal", c)).collect()
-        }
+        ActivePending::DeepMineChoice { colors } => (0..colors.len())
+            .map(|index| {
+                describe_choice_option(active, player, state, index)
+                    .unwrap_or_else(|| format!("Choose option {}", index + 1))
+            })
+            .collect(),
         ActivePending::TacticDecision(mk_types::pending::PendingTacticDecision::SparingPower) => {
             vec![player.tactic_state.sparing_power_stored.len().to_string()]
         }
@@ -347,8 +385,19 @@ fn describe_unit_choice(option: &mk_types::pending::UnitAbilityChoiceOption) -> 
             "Transform Attacks to ColdFire".into()
         }
         UnitAbilityChoiceOption::AddSiegeToAllAttacks => "Add Siege to All Attacks".into(),
-        UnitAbilityChoiceOption::ScoutPeekHex { .. } => "Scout (peek enemy)".into(),
-        UnitAbilityChoiceOption::ScoutPeekPile { .. } => "Scout (peek draw pile)".into(),
+        UnitAbilityChoiceOption::ScoutPeekHex {
+            coord, enemy_index, ..
+        } => {
+            format!(
+                "Scout enemy {} at ({}, {})",
+                enemy_index + 1,
+                coord.q,
+                coord.r
+            )
+        }
+        UnitAbilityChoiceOption::ScoutPeekPile { color, .. } => {
+            format!("Scout {:?} draw pile", color)
+        }
     }
 }
 

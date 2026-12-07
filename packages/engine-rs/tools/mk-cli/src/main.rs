@@ -666,7 +666,7 @@ fn display_state(state: &GameState, player_idx: usize) {
 
     // Pending
     if let Some(ref active) = player.pending.active {
-        println!("  ── Pending: {} ──", mk_engine::choice_description::describe_pending(active, player, state).label);
+        println!("  ── Pending: {} ──", mk_engine::choice_description::pending_label(active));
     }
 
     // Tactic
@@ -1146,9 +1146,7 @@ fn format_resolve_choice(
 ) -> String {
     let player = &state.players[player_idx];
     player.pending.active.as_ref()
-        .and_then(|pending| mk_engine::choice_description::describe_pending(pending, player, state)
-            .options.into_iter().find(|option| option.choice_index == choice_index))
-        .map(|option| option.label)
+        .and_then(|pending| mk_engine::choice_description::describe_choice_option(pending, player, state, choice_index))
         .unwrap_or_else(|| format!("Choose option {}", choice_index + 1))
 }
 
