@@ -283,7 +283,10 @@ fn forked_lightning_hides_summoner_name_without_changing_choice_indexes() {
         Default::default(),
     )
     .unwrap();
-    state.combat.as_mut().unwrap().enemies[0].is_summoner_hidden = true;
+    let combat = state.combat.as_mut().unwrap();
+    let hidden_id = combat.enemies[0].instance_id.clone();
+    let visible_id = combat.enemies[1].instance_id.clone();
+    combat.enemies[0].is_summoner_hidden = true;
     state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
         card_id: None,
         skill_id: None,
@@ -303,8 +306,15 @@ fn forked_lightning_hides_summoner_name_without_changing_choice_indexes() {
     assert_ne!(options[1], options[0]);
     let targeted = assert_choice_agrees(&state, 1, &options[1]);
     let combat = targeted.combat.as_ref().unwrap();
-    assert_eq!(combat.per_enemy_attack.get("enemy_1").unwrap().ranged, 1);
-    assert!(!combat.per_enemy_attack.contains_key("enemy_0"));
+    assert_eq!(
+        combat
+            .per_enemy_attack
+            .get(visible_id.as_str())
+            .unwrap()
+            .ranged,
+        1
+    );
+    assert!(!combat.per_enemy_attack.contains_key(hidden_id.as_str()));
 }
 
 #[test]
