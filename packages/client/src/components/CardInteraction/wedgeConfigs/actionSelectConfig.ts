@@ -15,6 +15,10 @@ import {
 import type { PieMenuWedge } from "../PieMenuRenderer";
 import { capitalize, getActionColors, getManaColors } from "../utils/colorHelpers";
 
+export const CARD_ACTION_BASIC = "basic" as const;
+export const CARD_ACTION_POWERED = "powered" as const;
+const CARD_ACTION_FREE = "free";
+
 // ============================================================================
 // Types
 // ============================================================================
@@ -25,7 +29,7 @@ export interface ActionSelectWedge extends PieMenuWedge {
   /** For sideways actions, which type */
   readonly sidewaysAs?: SidewaysAs;
   /** For Rust mode powered actions, which mana color this variant uses */
-  readonly manaColor?: string;
+  readonly manaColor?: string | null;
 }
 
 export interface ActionSelectConfig {
@@ -46,7 +50,7 @@ export interface ActionSelectConfig {
 export function buildActionSelectConfig(
   playability: PlayableCard,
   isInCombat: boolean,
-  poweredVariants?: readonly { readonly manaColor: string }[]
+  poweredVariants?: readonly { readonly manaColor: string | null }[]
 ): ActionSelectConfig {
   const wedges: ActionSelectWedge[] = [];
 
@@ -104,17 +108,17 @@ export function buildActionSelectConfig(
 
   if (playability.canPlayPowered && distinctPoweredColors.length > 1) {
     for (const color of distinctPoweredColors) {
-      const manaColors = getManaColors(color as ManaColor);
+      const manaColors = color === null ? getActionColors(CARD_ACTION_POWERED, false) : getManaColors(color as ManaColor);
       wedges.push({
-        id: `powered-${color}`,
+        id: `${CARD_ACTION_POWERED}-${color ?? CARD_ACTION_FREE}`,
         label: "Powered",
-        sublabel: `${capitalize(color)} Mana`,
-        actionType: "powered",
+        sublabel: color === null ? "Free" : `${capitalize(color)} Mana`,
+        actionType: CARD_ACTION_POWERED,
         manaColor: color,
         disabled: false,
         color: manaColors.fill,
         hoverColor: manaColors.hover,
-        strokeColor: manaColors.stroke,
+        ...(color === null ? {} : { strokeColor: getManaColors(color as ManaColor).stroke }),
         weight: 2 / distinctPoweredColors.length,
       });
     }
@@ -125,7 +129,7 @@ export function buildActionSelectConfig(
       id: "powered",
       label: "Powered",
       actionType: "powered",
-      ...(singleManaColor ? { manaColor: singleManaColor } : {}),
+      ...(singleManaColor !== undefined ? { manaColor: singleManaColor } : {}),
       disabled: !playability.canPlayPowered,
       color: poweredColors.fill,
       hoverColor: poweredColors.hover,

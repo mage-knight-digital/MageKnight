@@ -61,7 +61,7 @@ export interface CardClickInfo {
 
 interface PixiFloatingHandProps {
   hand: readonly CardId[];
-  playableCards: Map<CardId, PlayableCard>;
+  playableCards: Map<number, PlayableCard>;
   selectedIndex: number | null;
   onCardClick: (info: CardClickInfo) => void;
   deckCount: number;
@@ -444,7 +444,7 @@ export function PixiFloatingHand({
         const pos = cardPositions[i];
         if (!pos) continue;
 
-        const isPlayable = playableCards.has(cardId);
+        const isPlayable = playableCards.has(getOriginalIndex(i));
         const isWound = cardId === CARD_WOUND;
         const shouldDim = !isPlayable && !isWound;
         const cardColor = getCardColor(cardId);
@@ -598,7 +598,7 @@ export function PixiFloatingHand({
         const cardId = visibleHand[cardIndex];
         const originalIndex = getOriginalIndex(cardIndex);
 
-        if (cardId && playableCards.has(cardId)) {
+        if (cardId && playableCards.has(originalIndex)) {
           // Prevent the click from propagating to elements below
           e.stopPropagation();
           e.preventDefault();
@@ -763,7 +763,7 @@ export function PixiFloatingHand({
         }
         // Enhance glow on hover
         const glow = glowGraphics.get(hoveredIndex);
-        if (glow && cardId && playableCards.has(cardId)) {
+        if (glow && cardId && playableCards.has(getOriginalIndex(hoveredIndex))) {
           glow.alpha = 1.5;
         }
       }
@@ -772,7 +772,7 @@ export function PixiFloatingHand({
     // because the card is being animated by the click handler
 
     prevHoveredIndexRef.current = hoveredIndex;
-  }, [hoveredIndex, zIndexAnchor, visibleHand, cardPositions, playableCards, viewMode, selectedIndex]);
+  }, [hoveredIndex, zIndexAnchor, visibleHand, cardPositions, playableCards, viewMode, selectedIndex, getOriginalIndex]);
 
   // Update position, scale, and visibility based on view mode
   useEffect(() => {

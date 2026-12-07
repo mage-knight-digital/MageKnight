@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import type { CardId, PlayableCard } from "@mage-knight/shared";
-import { buildActionSelectConfig } from "../src/components/CardInteraction/wedgeConfigs/actionSelectConfig";
+import { MANA_RED, type CardId, type PlayableCard } from "@mage-knight/shared";
+import { CARD_ACTION_POWERED, buildActionSelectConfig } from "../src/components/CardInteraction/wedgeConfigs/actionSelectConfig";
 
 function makePlayableCard(overrides: Partial<PlayableCard> = {}): PlayableCard {
   return {
@@ -18,6 +18,18 @@ function makePlayableCard(overrides: Partial<PlayableCard> = {}): PlayableCard {
 }
 
 describe("buildActionSelectConfig", () => {
+  it("keeps free powered play distinct from mana-paid variants", () => {
+    const config = buildActionSelectConfig(makePlayableCard(), false, [
+      { manaColor: null },
+      { manaColor: MANA_RED },
+    ]);
+    const powered = config.wedges.filter((w) => w.actionType === CARD_ACTION_POWERED);
+    expect(powered.map((w) => [w.manaColor, w.sublabel])).toEqual([
+      [null, "Free"],
+      [MANA_RED, "Red Mana"],
+    ]);
+  });
+
   it("creates one powered wedge per affordable mana color for AnyBasic cards", () => {
     const config = buildActionSelectConfig(makePlayableCard(), false, [
       { manaColor: "red" },

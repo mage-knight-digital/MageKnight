@@ -39,7 +39,7 @@ export type LegalAction =
   // Card play
   | { SelectTactic: { tactic_id: string } }
   | { PlayCardBasic: { hand_index: number; card_id: string } }
-  | { PlayCardPowered: { hand_index: number; card_id: string; mana_color: string } }
+  | { PlayCardPowered: { hand_index: number; card_id: string; mana_color: string | null } }
   | { PlayCardSideways: { hand_index: number; card_id: string; sideways_as: string } }
   // Movement & exploration
   | { Move: { target: { q: number; r: number }; cost: number } }
