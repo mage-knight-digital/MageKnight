@@ -13,10 +13,9 @@ use mk_engine::client_state::to_client_state;
 use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
 use mk_engine::setup::{create_solo_game, place_initial_tiles};
 use mk_engine::undo::UndoStack;
-use mk_types::effect::CardEffect;
 use mk_types::enums::*;
 use mk_types::legal_action::{LegalAction, TacticDecisionData};
-use mk_types::pending::{ActivePending, ChoiceResolution, PendingTacticDecision, SubsetSelectionKind};
+use mk_types::pending::{ActivePending, PendingTacticDecision, SubsetSelectionKind};
 use mk_types::state::*;
 
 const HEROES: [(&str, Hero); 7] = [
@@ -667,7 +666,7 @@ fn display_state(state: &GameState, player_idx: usize) {
 
     // Pending
     if let Some(ref active) = player.pending.active {
-        println!("  ── Pending: {} ──", pending_label(active));
+        println!("  ── Pending: {} ──", mk_engine::choice_description::describe_pending(active, player, state).label);
     }
 
     // Tactic
@@ -1146,36 +1145,11 @@ fn format_resolve_choice(
     player_idx: usize,
 ) -> String {
     let player = &state.players[player_idx];
-    if let Some(ActivePending::Choice(ref choice)) = player.pending.active {
-        if let ChoiceResolution::ManaSourceSelect { ref payments, .. } = choice.resolution {
-            if let Some(payment) = payments.get(choice_index) {
-                return payment.describe();
-            }
-        }
-        if let ChoiceResolution::DiscardThenContinue { ref eligible_indices } = choice.resolution {
-            if let Some(&hand_idx) = eligible_indices.get(choice_index) {
-                let card_name = player.hand.get(hand_idx)
-                    .and_then(|id| get_card(id.as_str()))
-                    .map(|def| def.name.to_string())
-                    .unwrap_or_else(|| format!("card #{}", hand_idx + 1));
-                return format!("Discard {}", card_name);
-            }
-        }
-        if let Some(effect) = choice.options.get(choice_index) {
-            return format!("Choose: {}", effect_summary(effect));
-        }
-    }
-    if let Some(ActivePending::UnitAbilityChoice { ref options, .. }) = player.pending.active {
-        if let Some(opt) = options.get(choice_index) {
-            return format!("Choose: {:?}", opt);
-        }
-    }
-    if let Some(ActivePending::DeepMineChoice { ref colors }) = player.pending.active {
-        if let Some(color) = colors.get(choice_index) {
-            return format!("Choose {} crystal", basic_color_str(*color));
-        }
-    }
-    format!("Choose option {}", choice_index + 1)
+    player.pending.active.as_ref()
+        .and_then(|pending| mk_engine::choice_description::describe_pending(pending, player, state)
+            .options.into_iter().find(|option| option.choice_index == choice_index))
+        .map(|option| option.label)
+        .unwrap_or_else(|| format!("Choose option {}", choice_index + 1))
 }
 
 fn format_tactic_decision(data: &TacticDecisionData, state: &GameState, player_idx: usize) -> String {
@@ -1344,81 +1318,6 @@ fn player_site_name(state: &GameState, player_idx: usize) -> String {
     "site".into()
 }
 
-fn pending_label(active: &ActivePending) -> &'static str {
-    match active {
-        ActivePending::Choice(_) => "Choose an option",
-        ActivePending::DiscardForBonus(_) => "Discard for bonus",
-        ActivePending::Decompose(_) => "Decompose a card",
-        ActivePending::MaximalEffect(_) => "Maximal effect choice",
-        ActivePending::BookOfWisdom(_) => "Book of Wisdom",
-        ActivePending::Training(_) => "Training",
-        ActivePending::TacticDecision(_) => "Tactic decision",
-        ActivePending::LevelUpReward(_) => "Level-up reward",
-        ActivePending::DeepMineChoice { .. } => "Deep mine crystal",
-        ActivePending::GladeWoundChoice => "Glade wound location",
-        ActivePending::BannerProtectionChoice => "Banner protection",
-        ActivePending::SourceOpeningReroll { .. } => "Source opening reroll",
-        ActivePending::Meditation(_) => "Meditation",
-        ActivePending::PlunderDecision => "Plunder decision",
-        ActivePending::UnitMaintenance(_) => "Unit maintenance",
-        ActivePending::TerrainCostReduction(_) => "Terrain cost reduction",
-        ActivePending::CardEndTurnEffect(pending) => match pending.effect {
-            mk_types::effect::CardEndTurnEffect::OfferDiscardReclaim { .. } => "Crystal joy reclaim",
-            mk_types::effect::CardEndTurnEffect::OfferDeckPlacement { .. } => "Card end-turn effect",
-        },
-        ActivePending::UnitAbilityChoice { .. } => "Unit ability choice",
-        ActivePending::SubsetSelection(ss) => match &ss.kind {
-            mk_types::pending::SubsetSelectionKind::ManaSearch { .. } => "Select dice to reroll",
-            mk_types::pending::SubsetSelectionKind::AttackTargets { .. } => "Select attack targets",
-            mk_types::pending::SubsetSelectionKind::RestWoundDiscard { .. } => "Select wounds to discard",
-            _ => "Select cards",
-        },
-        ActivePending::SelectCombatEnemy { .. } => "Select combat enemy",
-        ActivePending::SiteRewardChoice { .. } => "Select reward",
-        ActivePending::TomeOfAllSpells(_) => "Tome of All Spells",
-        ActivePending::CircletOfProficiency(_) => "Circlet of Proficiency",
-        ActivePending::ArtifactSelection(_) => "Select artifact to keep",
-        ActivePending::CrystalRollColorChoice { .. } => "Choose crystal color",
-    }
-}
-
-fn effect_summary(effect: &CardEffect) -> String {
-    match effect {
-        CardEffect::GainMove { amount } => format!("Move {}", amount),
-        CardEffect::GainInfluence { amount } => format!("Influence {}", amount),
-        CardEffect::GainAttack {
-            amount,
-            combat_type,
-            element,
-        } => {
-            let ct = match combat_type {
-                CombatType::Melee => "",
-                CombatType::Ranged => "ranged ",
-                CombatType::Siege => "siege ",
-            };
-            format!("{}Attack {} {}", ct, amount, element_str(*element))
-        }
-        CardEffect::GainBlock { amount, element } => {
-            format!("Block {} {}", amount, element_str(*element))
-        }
-        CardEffect::GainHealing { amount } => format!("Heal {}", amount),
-        CardEffect::GainMana { color, amount } => {
-            format!("Gain {} {} mana", amount, mana_color_str(*color))
-        }
-        CardEffect::DrawCards { count } => format!("Draw {} cards", count),
-        CardEffect::GainFame { amount } => format!("Gain {} fame", amount),
-        CardEffect::ChangeReputation { amount } => format!("Rep {:+}", amount),
-        CardEffect::GainCrystal { color } => match color {
-            Some(c) => format!("Gain {} crystal", basic_color_str(*c)),
-            None => "Gain crystal".into(),
-        },
-        CardEffect::TakeWound => "Take wound".into(),
-        CardEffect::ConvertManaToCrystal => "Crystallize".into(),
-        CardEffect::Noop => "Nothing".into(),
-        _ => format!("{:?}", effect),
-    }
-}
-
 fn unit_ability_str(ability: &mk_data::units::UnitAbility) -> String {
     use mk_data::units::UnitAbility;
     match ability {
@@ -1500,5 +1399,87 @@ impl HeroName for PlayerState {
             Hero::Krang => "Krang",
             Hero::Braevalar => "Braevalar",
         }
+    }
+}
+
+#[cfg(test)]
+mod choice_label_tests {
+    use super::*;
+    use mk_engine::{client_state::to_client_state, setup::create_solo_game};
+    use mk_types::{
+        effect::CardEffect,
+        enums::RoundPhase,
+        ids::UnitInstanceId,
+        pending::{
+            CardManaPayment, CardManaSource, ChoiceResolution, PendingChoice,
+            UnitAbilityChoiceOption,
+        },
+        state::PlayerFlags,
+    };
+
+    const TEST_UNIT: &str = "test_unit";
+
+    fn pending_choice(resolution: ChoiceResolution, options: Vec<CardEffect>) -> ActivePending {
+        ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options,
+            continuation: Vec::new(),
+            movement_bonus_applied: false,
+            resolution,
+        })
+    }
+
+    fn assert_cli_matches_client(state: &GameState, index: usize, expected: &str) {
+        let action = LegalAction::ResolveChoice { choice_index: index };
+        let legal = mk_engine::legal_actions::enumerate_legal_actions(state, 0);
+        assert!(legal.actions.contains(&action));
+        let client = to_client_state(state, &state.players[0].id);
+        assert_eq!(client.players[0].pending.as_ref().unwrap().options[index], expected);
+        assert_eq!(format_action(&action, state, 0), expected);
+    }
+
+    #[test]
+    fn resolve_choice_cli_uses_same_indexed_labels_as_client() {
+        let mut state = create_solo_game(42, Hero::Goldyx);
+        state.round_phase = RoundPhase::PlayerTurns;
+        let die = state.source.dice.first().unwrap();
+        let die_label = format!("Reroll {:?} die", die.color);
+        let die_id = die.id.clone();
+        state.players[0].pending.active = Some(pending_choice(
+            ChoiceResolution::SourceOpeningDieSelect { die_ids: vec![die_id] },
+            vec![CardEffect::Noop, CardEffect::Noop],
+        ));
+        assert_cli_matches_client(&state, 0, "Skip");
+        assert_cli_matches_client(&state, 1, &die_label);
+
+        let payment = CardManaPayment::Single(CardManaSource::Endless { endless: ManaColor::Red });
+        state.players[0].pending.active = Some(pending_choice(
+            ChoiceResolution::ManaSourceSelect {
+                payments: vec![payment.clone()],
+                effect: CardEffect::Noop,
+                basic: true,
+            },
+            vec![CardEffect::Noop],
+        ));
+        assert_cli_matches_client(&state, 0, &payment.describe());
+
+        state.players[0].pending.active = Some(ActivePending::UnitAbilityChoice {
+            unit_instance_id: UnitInstanceId::from(TEST_UNIT),
+            options: vec![UnitAbilityChoiceOption::GainMove { value: 3 }],
+            wound_self: false,
+            remaining_choices: 0,
+        });
+        assert_cli_matches_client(&state, 0, "Move 3");
+
+        state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+        state.players[0].pending.active = Some(pending_choice(
+            ChoiceResolution::Standard,
+            vec![CardEffect::GainMove { amount: 2 }, CardEffect::GainInfluence { amount: 3 }],
+        ));
+        let legal = mk_engine::legal_actions::enumerate_legal_actions(&state, 0);
+        assert!(!legal.actions.contains(&LegalAction::ResolveChoice { choice_index: 0 }));
+        assert_cli_matches_client(&state, 1, "Influence 3");
     }
 }
