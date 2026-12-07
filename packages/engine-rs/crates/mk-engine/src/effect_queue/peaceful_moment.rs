@@ -3,15 +3,12 @@
 //! The existing flags, `PeacefulMomentConversion` pending representation and
 //! source-less conversion are compatibility boundaries.
 
-use super::{DrainResult, EffectQueue, ResolveResult, WOUND_CARD_ID};
+use super::{ResolveResult, WOUND_CARD_ID};
 use crate::undo::UndoStack;
 use crate::unit_eligibility::peaceful_moment_refresh_target_indices;
 use mk_types::effect::CardEffect;
 use mk_types::enums::UnitState;
-use mk_types::ids::CardId;
-use mk_types::pending::{
-    ActivePending, ChoiceResolution, ContinuationEntry, PeacefulMomentOption, PendingChoice,
-};
+use mk_types::pending::{ChoiceResolution, PeacefulMomentOption};
 use mk_types::state::{GameState, PlayerFlags};
 
 pub(super) fn apply_peaceful_moment_action(
@@ -148,46 +145,22 @@ pub(crate) fn enter_peaceful_moment_conversion_with_undo(
         .flags
         .remove(PlayerFlags::PEACEFUL_MOMENT_ALLOW_REFRESH);
 
-    // Push the convert effect through the queue to set up the pending choice.
-    let mut queue = EffectQueue::new();
-    queue.push(
-        CardEffect::PeacefulMomentConvert {
-            influence_remaining,
-            allow_refresh,
-            refreshed: false,
+    // Push the convert effect through the shared runner to set up the pending choice.
+    super::continuation::run_effect(
+        state,
+        player_idx,
+        super::QueuedEffect {
+            effect: CardEffect::PeacefulMomentConvert {
+                influence_remaining,
+                allow_refresh,
+                refreshed: false,
+            },
+            source_card_id: None,
         },
-        None,
+        Vec::new(),
+        super::continuation::PendingChoiceAttribution::none(),
+        undo,
     );
-    let peaceful_moment_card_id: Option<CardId> = None;
-    match queue.drain_with_undo(state, player_idx, undo) {
-        DrainResult::Complete => {
-            // Nothing to convert (shouldn't happen if enumeration was correct).
-        }
-        DrainResult::NeedsChoice {
-            options,
-            continuation,
-            resolution,
-        } => {
-            state.players[player_idx].pending.active = Some(ActivePending::Choice(PendingChoice {
-                card_id: peaceful_moment_card_id,
-                skill_id: None,
-                unit_instance_id: None,
-                options,
-                continuation: continuation
-                    .into_iter()
-                    .map(|q| ContinuationEntry {
-                        effect: q.effect,
-                        source_card_id: q.source_card_id,
-                    })
-                    .collect(),
-                movement_bonus_applied: false,
-                resolution,
-            }));
-        }
-        DrainResult::PendingSet => {
-            // Custom pending was set — nothing more to do.
-        }
-    }
 }
 
 /// Ephemeral view of the fields already persisted in the legacy pending choice.

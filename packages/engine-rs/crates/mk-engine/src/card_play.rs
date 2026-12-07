@@ -163,7 +163,7 @@ pub(crate) fn resolve_paid_card(
             source_card_id: Some(card_id.clone()),
         },
         Vec::new(),
-        Some(card_id.clone()),
+        continuation::PendingChoiceAttribution::card(card_id.clone()),
         undo,
     );
 

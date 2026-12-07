@@ -638,31 +638,21 @@ pub(super) fn apply_master_of_chaos(
 
     let effect = master_of_chaos_effect(new_pos);
 
-    // Resolve via effect queue
-    let mut queue = effect_queue::EffectQueue::new();
-    queue.push(effect, None);
-    match queue.drain_with_undo(state, player_idx, Some(undo_stack)) {
-        effect_queue::DrainResult::Complete => Ok(ApplyResult { needs_reenumeration: true, game_ended: false, events: Vec::new() }),
-        effect_queue::DrainResult::NeedsChoice { options, continuation, resolution: _ } => {
-            // Gold position → choice
-            state.players[player_idx].pending.active = Some(ActivePending::Choice(
-                mk_types::pending::PendingChoice {
-                    card_id: None,
-                    skill_id: Some(skill_id.clone()),
-                    unit_instance_id: None,
-                    options,
-                    continuation: continuation.into_iter().map(|q| mk_types::pending::ContinuationEntry {
-                        effect: q.effect,
-                        source_card_id: q.source_card_id,
-                    }).collect(),
-                    movement_bonus_applied: false,
-                    resolution: ChoiceResolution::MasterOfChaosGoldChoice,
-                },
-            ));
-            Ok(ApplyResult { needs_reenumeration: true, game_ended: false, events: Vec::new() })
-        }
-        effect_queue::DrainResult::PendingSet => Ok(ApplyResult { needs_reenumeration: true, game_ended: false, events: Vec::new() }),
-    }
+    // Resolve via shared continuation runner (Gold position overrides resolution)
+    effect_queue::continuation::run_effect(
+        state,
+        player_idx,
+        effect_queue::QueuedEffect {
+            effect,
+            source_card_id: None,
+        },
+        Vec::new(),
+        effect_queue::continuation::PendingChoiceAttribution::skill(skill_id.clone())
+            .with_resolution(ChoiceResolution::MasterOfChaosGoldChoice),
+        Some(undo_stack),
+    );
+
+    Ok(ApplyResult { needs_reenumeration: true, game_ended: false, events: Vec::new() })
 }
 
 

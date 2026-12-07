@@ -116,7 +116,11 @@ pub(super) fn resolve_choice(
                 }
                 // Single spell or second selection — continue normally
                 super::continuation::run_continuation(
-                    state, player_idx, choice.continuation, source_card_id, undo,
+                    state,
+                    player_idx,
+                    choice.continuation,
+                    super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
+                    undo,
                 );
                 return Ok(());
             }
@@ -129,8 +133,12 @@ pub(super) fn resolve_choice(
     }
     // Build a new queue with the chosen option + continuation
     super::continuation::run_effect(
-        state, player_idx, QueuedEffect { effect: chosen_effect, source_card_id: source_card_id.clone() },
-        choice.continuation, source_card_id, undo,
+        state,
+        player_idx,
+        QueuedEffect { effect: chosen_effect, source_card_id: source_card_id.clone() },
+        choice.continuation,
+        super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
+        undo,
     );
     Ok(())
 }

@@ -33,7 +33,7 @@ pub(super) fn apply_use_skill(
         ApplyError::InternalError(format!("Unknown skill: {}", skill_id.as_str()))
     })?;
 
-    let _effect = def.effect.ok_or_else(|| {
+    let effect = def.effect.ok_or_else(|| {
         ApplyError::InternalError(format!("Skill {} has no effect", skill_id.as_str()))
     })?;
 
@@ -108,40 +108,18 @@ pub(super) fn apply_use_skill(
         _ => {}
     }
 
-    // Create effect queue and resolve
-    let mut queue = effect_queue::EffectQueue::new();
-    queue.push(_effect, None);
-    let drain_result = queue.drain_with_undo(state, player_idx, Some(undo_stack));
-
-    match drain_result {
-        effect_queue::DrainResult::Complete => {}
-        effect_queue::DrainResult::NeedsChoice {
-            options,
-            continuation,
-            resolution,
-        } => {
-            let cont_entries: Vec<mk_types::pending::ContinuationEntry> = continuation
-                .into_iter()
-                .map(|qe| mk_types::pending::ContinuationEntry {
-                    effect: qe.effect,
-                    source_card_id: qe.source_card_id,
-                })
-                .collect();
-            state.players[player_idx].pending.active =
-                Some(ActivePending::Choice(mk_types::pending::PendingChoice {
-                    card_id: None,
-                    skill_id: Some(skill_id.clone()),
-                    unit_instance_id: None,
-                    options,
-                    continuation: cont_entries,
-                    movement_bonus_applied: false,
-                    resolution,
-                }));
-        }
-        effect_queue::DrainResult::PendingSet => {
-            // A custom pending was set directly (e.g., SelectCombatEnemy).
-        }
-    }
+    // Resolve through the shared continuation runner
+    effect_queue::continuation::run_effect(
+        state,
+        player_idx,
+        effect_queue::QueuedEffect {
+            effect,
+            source_card_id: None,
+        },
+        Vec::new(),
+        effect_queue::continuation::PendingChoiceAttribution::skill(skill_id.clone()),
+        Some(undo_stack),
+    );
 
     // Note: skills do NOT set HAS_TAKEN_ACTION_THIS_TURN or PLAYED_CARD_FROM_HAND_THIS_TURN
 

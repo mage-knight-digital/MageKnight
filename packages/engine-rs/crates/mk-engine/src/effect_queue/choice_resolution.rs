@@ -492,7 +492,11 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 return Err(ResolveChoiceError::InternalError("Mana Claim die is no longer available".into()));
             }
             super::continuation::run_continuation(
-                state, player_idx, choice.continuation, None, undo,
+                state,
+                player_idx,
+                choice.continuation,
+                super::continuation::PendingChoiceAttribution::none(),
+                undo,
             );
             return Ok(());
         }
@@ -552,7 +556,11 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 // Don't enqueue the chosen Noop — we handled the effect directly.
                 // Replay continuation.
                 super::continuation::run_continuation(
-                    state, player_idx, choice.continuation, source_card_id, undo,
+                    state,
+                    player_idx,
+                    choice.continuation,
+                    super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
+                    undo,
                 );
                 return Ok(());
             }
@@ -562,7 +570,11 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 gain_crystal_color(state, player_idx, eligible_colors[choice_index]);
                 // Don't enqueue the Noop — we handled the effect.
                 super::continuation::run_continuation(
-                    state, player_idx, choice.continuation, source_card_id, undo,
+                    state,
+                    player_idx,
+                    choice.continuation,
+                    super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
+                    undo,
                 );
                 return Ok(());
             }
@@ -571,7 +583,11 @@ pub(crate) fn resolve_pending_choice_with_undo(
             if choice_index < eligible_colors.len() {
                 gain_crystal_color(state, player_idx, eligible_colors[choice_index]);
                 super::continuation::run_continuation(
-                    state, player_idx, choice.continuation, source_card_id, undo,
+                    state,
+                    player_idx,
+                    choice.continuation,
+                    super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
+                    undo,
                 );
                 return Ok(());
             }
@@ -587,7 +603,11 @@ pub(crate) fn resolve_pending_choice_with_undo(
             ) {
                 // Don't enqueue Noop — we handled the effect.
                 super::continuation::run_continuation(
-                    state, player_idx, choice.continuation, source_card_id, undo,
+                    state,
+                    player_idx,
+                    choice.continuation,
+                    super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
+                    undo,
                 );
                 return Ok(());
             }
@@ -612,7 +632,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
                     player_idx,
                     QueuedEffect { effect: convert_effect, source_card_id: source_card_id.clone() },
                     choice.continuation,
-                    source_card_id,
+                    super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
                     undo,
                 );
                 return Ok(());
@@ -631,7 +651,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
                     player_idx,
                     QueuedEffect { effect: basic_effect, source_card_id: Some(spell_id) },
                     choice.continuation,
-                    source_card_id,
+                    super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
                     undo,
                 );
                 return Ok(());
@@ -647,7 +667,11 @@ pub(crate) fn resolve_pending_choice_with_undo(
             ) {
                 // Continue
                 super::continuation::run_continuation(
-                    state, player_idx, choice.continuation, source_card_id, undo,
+                    state,
+                    player_idx,
+                    choice.continuation,
+                    super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
+                    undo,
                 );
                 return Ok(());
             }
@@ -824,8 +848,12 @@ pub(crate) fn resolve_pending_choice_with_undo(
 
     // Build a new queue with the chosen option + continuation
     super::continuation::run_effect(
-        state, player_idx, QueuedEffect { effect: chosen_effect, source_card_id: source_card_id.clone() },
-        choice.continuation, source_card_id, undo,
+        state,
+        player_idx,
+        QueuedEffect { effect: chosen_effect, source_card_id: source_card_id.clone() },
+        choice.continuation,
+        super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
+        undo,
     );
     Ok(())
 }
@@ -894,8 +922,12 @@ pub(crate) fn resolve_discard_for_bonus_with_undo(
     // Drain through the effect queue
     let source_card_id = Some(dfb.source_card_id);
     super::continuation::run_effect(
-        state, player_idx, QueuedEffect { effect: final_effect, source_card_id: source_card_id.clone() },
-        Vec::new(), source_card_id, undo,
+        state,
+        player_idx,
+        QueuedEffect { effect: final_effect, source_card_id: source_card_id.clone() },
+        Vec::new(),
+        super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
+        undo,
     );
     Ok(())
 }
@@ -991,9 +1023,13 @@ pub(crate) fn resolve_decompose_with_undo(
 
     let source_card_id = Some(decompose.source_card_id);
     super::continuation::run_effects(
-        state, player_idx, effects.into_iter().map(|effect| QueuedEffect {
+        state,
+        player_idx,
+        effects.into_iter().map(|effect| QueuedEffect {
             effect, source_card_id: source_card_id.clone(),
-        }).collect(), source_card_id, undo,
+        }).collect(),
+        super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
+        undo,
     );
     Ok(())
 }

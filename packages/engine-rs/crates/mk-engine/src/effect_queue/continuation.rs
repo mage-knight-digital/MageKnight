@@ -3,13 +3,70 @@
 //! Card rules choose the effect; this module owns only queue and pause plumbing.
 //! The effect source and the pending-choice source are intentionally independent.
 
-use mk_types::ids::CardId;
-use mk_types::pending::{ActivePending, ContinuationEntry, PendingChoice};
+use mk_types::ids::{CardId, SkillId, UnitInstanceId};
+use mk_types::pending::{ActivePending, ChoiceResolution, ContinuationEntry, PendingChoice};
 use mk_types::state::GameState;
 
 use crate::undo::UndoStack;
 
 use super::{DrainResult, EffectQueue, QueuedEffect};
+
+/// Which entity owns a pending choice installed when effect draining pauses.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum PendingChoiceSource {
+    #[default]
+    None,
+    Card(CardId),
+    Skill(SkillId),
+    Unit(UnitInstanceId),
+}
+
+/// Attribution and optional resolution override for a pending choice installed
+/// by the continuation runner. Does not alter serialized `PendingChoice` shape.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct PendingChoiceAttribution {
+    pub source: PendingChoiceSource,
+    pub resolution_override: Option<ChoiceResolution>,
+}
+
+impl PendingChoiceAttribution {
+    pub(crate) fn none() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn card(card_id: CardId) -> Self {
+        Self {
+            source: PendingChoiceSource::Card(card_id),
+            resolution_override: None,
+        }
+    }
+
+    pub(crate) fn optional_card(card_id: Option<CardId>) -> Self {
+        match card_id {
+            Some(id) => Self::card(id),
+            None => Self::none(),
+        }
+    }
+
+    pub(crate) fn skill(skill_id: SkillId) -> Self {
+        Self {
+            source: PendingChoiceSource::Skill(skill_id),
+            resolution_override: None,
+        }
+    }
+
+    pub(crate) fn unit(unit_instance_id: UnitInstanceId) -> Self {
+        Self {
+            source: PendingChoiceSource::Unit(unit_instance_id),
+            resolution_override: None,
+        }
+    }
+
+    pub(crate) fn with_resolution(mut self, resolution: ChoiceResolution) -> Self {
+        self.resolution_override = Some(resolution);
+        self
+    }
+}
 
 /// Where execution stopped after an effect and its continuation were drained.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,7 +86,7 @@ pub(crate) fn run_effect(
     player_idx: usize,
     effect: QueuedEffect,
     continuation: Vec<ContinuationEntry>,
-    pending_source_card_id: Option<CardId>,
+    attribution: PendingChoiceAttribution,
     undo: Option<&mut UndoStack>,
 ) -> ContinuationOutcome {
     let mut effects = vec![effect];
@@ -37,7 +94,7 @@ pub(crate) fn run_effect(
         effect: entry.effect,
         source_card_id: entry.source_card_id,
     }));
-    run_effects(state, player_idx, effects, pending_source_card_id, undo)
+    run_effects(state, player_idx, effects, attribution, undo)
 }
 
 /// Resume saved entries in their original order, retaining their individual sources.
@@ -45,14 +102,14 @@ pub(crate) fn run_continuation(
     state: &mut GameState,
     player_idx: usize,
     continuation: Vec<ContinuationEntry>,
-    pending_source_card_id: Option<CardId>,
+    attribution: PendingChoiceAttribution,
     undo: Option<&mut UndoStack>,
 ) -> ContinuationOutcome {
     let effects = continuation.into_iter().map(|entry| QueuedEffect {
         effect: entry.effect,
         source_card_id: entry.source_card_id,
     }).collect();
-    run_effects(state, player_idx, effects, pending_source_card_id, undo)
+    run_effects(state, player_idx, effects, attribution, undo)
 }
 
 /// Move a completed custom pending's outer sequence behind any nested pending,
@@ -70,18 +127,24 @@ pub(crate) fn resume_custom_pending(
         }
         None => {
             let continuation = std::mem::take(&mut pending.continuation);
-            run_continuation(state, player_idx, continuation, None, undo);
+            run_continuation(
+                state,
+                player_idx,
+                continuation,
+                PendingChoiceAttribution::none(),
+                undo,
+            );
         }
         Some(_) => {}
     }
 }
 
 /// Drain an ordered effect sequence, installing the legacy choice on pause.
-pub(super) fn run_effects(
+pub(crate) fn run_effects(
     state: &mut GameState,
     player_idx: usize,
     effects: Vec<QueuedEffect>,
-    pending_source_card_id: Option<CardId>,
+    attribution: PendingChoiceAttribution,
     undo: Option<&mut UndoStack>,
 ) -> ContinuationOutcome {
     let mut queue = EffectQueue::new();
@@ -94,15 +157,24 @@ pub(super) fn run_effects(
             continuation,
             resolution,
         } => {
-            let card_id = if matches!(resolution, mk_types::pending::ChoiceResolution::ManaClaimDieSelect { .. }) {
-                queue.paused_source.clone().or(pending_source_card_id)
-            } else {
-                pending_source_card_id.or_else(|| queue.paused_source.clone())
+            let resolution = attribution.resolution_override.unwrap_or(resolution);
+            let (card_id, skill_id, unit_instance_id) = match attribution.source {
+                PendingChoiceSource::Card(card_id) => {
+                    let resolved = if matches!(resolution, ChoiceResolution::ManaClaimDieSelect { .. }) {
+                        queue.paused_source.clone().or(Some(card_id))
+                    } else {
+                        Some(card_id)
+                    };
+                    (resolved, None, None)
+                }
+                PendingChoiceSource::Skill(skill_id) => (None, Some(skill_id), None),
+                PendingChoiceSource::Unit(unit_instance_id) => (None, None, Some(unit_instance_id)),
+                PendingChoiceSource::None => (queue.paused_source.clone(), None, None),
             };
             state.players[player_idx].pending.active = Some(ActivePending::Choice(PendingChoice {
                 card_id,
-                skill_id: None,
-                unit_instance_id: None,
+                skill_id,
+                unit_instance_id,
                 options,
                 continuation: continuation
                     .into_iter()
@@ -157,7 +229,7 @@ mod tests {
             ContinuationEntry { effect: CardEffect::Training { mode: EffectMode::Basic }, source_card_id: Some(CardId::from(EFFECT_SOURCE)) },
             ContinuationEntry { effect: CardEffect::GainMove { amount: 2 }, source_card_id: Some(CardId::from(CONTINUATION_SOURCE)) },
         ];
-        assert_eq!(run_continuation(&mut state, 0, entries, None, Some(&mut undo)), ContinuationOutcome::CustomPending);
+        assert_eq!(run_continuation(&mut state, 0, entries, PendingChoiceAttribution::none(), Some(&mut undo)), ContinuationOutcome::CustomPending);
         let Some(ActivePending::Training(training)) = &state.players[0].pending.active else { panic!("expected training") };
         assert_eq!(training.source_card_id.as_str(), EFFECT_SOURCE);
         assert_eq!(state.players[0].move_points, 0);
@@ -178,7 +250,7 @@ mod tests {
             effect: CardEffect::ManaClaim { with_curse: false },
             source_card_id: Some(CardId::from(CONTINUATION_SOURCE)),
         }];
-        assert_eq!(run_continuation(&mut state, 0, entries, Some(CardId::from(PENDING_SOURCE)), None), ContinuationOutcome::ChoiceInstalled);
+        assert_eq!(run_continuation(&mut state, 0, entries, PendingChoiceAttribution::card(CardId::from(PENDING_SOURCE)), None), ContinuationOutcome::ChoiceInstalled);
         let Some(ActivePending::Choice(choice)) = &state.players[0].pending.active else { panic!("expected choice") };
         assert_eq!(choice.card_id.as_ref().map(CardId::as_str), Some(CONTINUATION_SOURCE));
     }
@@ -303,7 +375,7 @@ mod tests {
                 0,
                 queued,
                 continuation,
-                Some(CardId::from(PENDING_SOURCE)),
+                PendingChoiceAttribution::card(CardId::from(PENDING_SOURCE)),
                 Some(&mut new_undo),
             );
             assert_eq!(old, expected_outcome);
@@ -384,13 +456,13 @@ mod tests {
                 QueuedEffect { effect: first.effect, source_card_id: first.source_card_id },
                 entries[1..].to_vec(), Some(CardId::from(PENDING_SOURCE)));
             let new = run_continuation(&mut new_state, 0, entries,
-                Some(CardId::from(PENDING_SOURCE)), Some(&mut new_undo));
+                PendingChoiceAttribution::card(CardId::from(PENDING_SOURCE)), Some(&mut new_undo));
             assert_eq!(new, old);
             assert_eq!(snapshot(&new_state, &new_undo), snapshot(&old_state, &old_undo));
         }
         let mut state = create_solo_game(42, Hero::Arythea);
         let before = serde_json::to_value(&state).unwrap();
-        let outcome = run_continuation(&mut state, 0, Vec::new(), None, None);
+        let outcome = run_continuation(&mut state, 0, Vec::new(), PendingChoiceAttribution::none(), None);
         assert_eq!(outcome, ContinuationOutcome::Complete);
         assert_eq!(serde_json::to_value(&state).unwrap(), before);
     }
@@ -433,7 +505,7 @@ mod tests {
             0,
             effect,
             continuation,
-            None,
+            PendingChoiceAttribution::none(),
             Some(&mut new_undo),
         );
         assert_eq!(new, ContinuationOutcome::ChoiceInstalled);
@@ -453,5 +525,88 @@ mod tests {
                 .map(CardId::as_str),
             Some(CONTINUATION_SOURCE)
         );
+    }
+
+    #[test]
+    fn skill_unit_and_resolution_override_attributions_install_expected_pending() {
+        const SKILL_SOURCE: &str = "krang_master_of_chaos";
+        const UNIT_SOURCE: &str = "unit_inst_0";
+
+        let choice_effect = || QueuedEffect {
+            effect: CardEffect::Choice {
+                options: vec![
+                    CardEffect::GainMana {
+                        color: ManaColor::Red,
+                        amount: 1,
+                    },
+                    CardEffect::GainMana {
+                        color: ManaColor::Blue,
+                        amount: 1,
+                    },
+                ],
+            },
+            source_card_id: None,
+        };
+
+        // Skill attribution with resolution override
+        let mut skill_state = create_solo_game(42, Hero::Krang);
+        skill_state.round_phase = RoundPhase::PlayerTurns;
+        let mut skill_undo = UndoStack::new();
+        assert_eq!(
+            run_effect(
+                &mut skill_state,
+                0,
+                choice_effect(),
+                Vec::new(),
+                PendingChoiceAttribution::skill(SkillId::from(SKILL_SOURCE))
+                    .with_resolution(ChoiceResolution::MasterOfChaosGoldChoice),
+                Some(&mut skill_undo),
+            ),
+            ContinuationOutcome::ChoiceInstalled,
+        );
+        let Some(ActivePending::Choice(skill_pending)) = &skill_state.players[0].pending.active
+        else {
+            panic!("expected skill choice");
+        };
+        assert!(skill_pending.card_id.is_none());
+        assert_eq!(
+            skill_pending.skill_id.as_ref().map(SkillId::as_str),
+            Some(SKILL_SOURCE)
+        );
+        assert!(skill_pending.unit_instance_id.is_none());
+        assert!(matches!(
+            skill_pending.resolution,
+            ChoiceResolution::MasterOfChaosGoldChoice
+        ));
+
+        // Unit attribution without resolution override
+        let mut unit_state = create_solo_game(42, Hero::Arythea);
+        unit_state.round_phase = RoundPhase::PlayerTurns;
+        let mut unit_undo = UndoStack::new();
+        assert_eq!(
+            run_effect(
+                &mut unit_state,
+                0,
+                choice_effect(),
+                Vec::new(),
+                PendingChoiceAttribution::unit(UnitInstanceId::from(UNIT_SOURCE)),
+                Some(&mut unit_undo),
+            ),
+            ContinuationOutcome::ChoiceInstalled,
+        );
+        let Some(ActivePending::Choice(unit_pending)) = &unit_state.players[0].pending.active
+        else {
+            panic!("expected unit choice");
+        };
+        assert!(unit_pending.card_id.is_none());
+        assert!(unit_pending.skill_id.is_none());
+        assert_eq!(
+            unit_pending
+                .unit_instance_id
+                .as_ref()
+                .map(UnitInstanceId::as_str),
+            Some(UNIT_SOURCE)
+        );
+        assert!(matches!(unit_pending.resolution, ChoiceResolution::Standard));
     }
 }

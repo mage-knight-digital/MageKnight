@@ -450,7 +450,13 @@ pub(super) fn resume_continuation(
     if continuation.is_empty() {
         return;
     }
-    super::continuation::run_continuation(state, player_idx, continuation, source_card_id, undo);
+    super::continuation::run_continuation(
+        state,
+        player_idx,
+        continuation,
+        super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
+        undo,
+    );
 }
 
 /// Create a scaled copy of an effect with bonus added to its amount.
