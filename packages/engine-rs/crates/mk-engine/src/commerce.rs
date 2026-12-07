@@ -369,14 +369,8 @@ pub(crate) fn validate_interact_site(
     }
 
     let ctx = validate_commerce_context(state, player_idx, "InteractSite")?;
-    if !is_inhabited(ctx.site.site_type)
-        || !site_accessible_for_interaction(ctx.site)
-        || ctx.site.is_burned
-    {
-        return Err("InteractSite: site is not accessible for healing".into());
-    }
-    let cost_per_wound = healing_cost(ctx.site.site_type)
-        .ok_or_else(|| "InteractSite: site has no healing cost".to_string())?;
+    let cost_per_wound = site_healing_cost_if_accessible(ctx.site)
+        .ok_or_else(|| "InteractSite: site is not accessible for healing".to_string())?;
 
     let player = &state.players[player_idx];
     let wounds_in_hand = player
@@ -408,14 +402,8 @@ pub(crate) fn validate_heal_unit_at_site(
     unit_instance_id: &UnitInstanceId,
 ) -> Result<UnitSiteHealPlan, String> {
     let ctx = validate_commerce_context(state, player_idx, "HealUnitAtSite")?;
-    if !is_inhabited(ctx.site.site_type)
-        || !site_accessible_for_interaction(ctx.site)
-        || ctx.site.is_burned
-    {
-        return Err("HealUnitAtSite: site is not accessible for healing".into());
-    }
-    let cost_per_hp = healing_cost(ctx.site.site_type)
-        .ok_or_else(|| "HealUnitAtSite: site has no healing cost".to_string())?;
+    let cost_per_hp = site_healing_cost_if_accessible(ctx.site)
+        .ok_or_else(|| "HealUnitAtSite: site is not accessible for healing".to_string())?;
 
     let player = &state.players[player_idx];
     let unit_idx = player

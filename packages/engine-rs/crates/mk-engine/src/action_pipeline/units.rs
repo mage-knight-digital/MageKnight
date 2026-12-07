@@ -106,47 +106,46 @@ pub(super) fn consume_mana_for_unit(
     player_idx: usize,
     color: BasicManaColor,
 ) -> Result<ManaColor, ApplyError> {
-    let target_mana = ManaColor::from(color);
+    let payment = mana::select_basic_mana_payment(&state.players[player_idx], color).ok_or_else(
+        || {
+            ApplyError::InternalError(format!(
+                "ActivateUnit: cannot afford mana cost {:?}",
+                color
+            ))
+        },
+    )?;
+
     let player = &mut state.players[player_idx];
-
-    // 1. Try matching-color mana token
-    if let Some(idx) = player.pure_mana.iter().position(|t| t.color == target_mana) {
-        player.pure_mana.remove(idx);
-        return Ok(target_mana);
-    }
-
-    // 2. Try gold mana token (wild)
-    if let Some(idx) = player
-        .pure_mana
-        .iter()
-        .position(|t| t.color == ManaColor::Gold)
-    {
-        player.pure_mana.remove(idx);
-        return Ok(ManaColor::Gold);
-    }
-
-    // 3. Try matching-color crystal
-    let crystal = match color {
-        BasicManaColor::Red => &mut player.crystals.red,
-        BasicManaColor::Blue => &mut player.crystals.blue,
-        BasicManaColor::Green => &mut player.crystals.green,
-        BasicManaColor::White => &mut player.crystals.white,
-    };
-    if *crystal > 0 {
-        *crystal -= 1;
-        match color {
-            BasicManaColor::Red => player.spent_crystals_this_turn.red += 1,
-            BasicManaColor::Blue => player.spent_crystals_this_turn.blue += 1,
-            BasicManaColor::Green => player.spent_crystals_this_turn.green += 1,
-            BasicManaColor::White => player.spent_crystals_this_turn.white += 1,
+    match payment {
+        mana::BasicManaPayment::Token {
+            index,
+            color: token_color,
+        } => {
+            player.pure_mana.remove(index);
+            Ok(token_color)
         }
-        return Ok(target_mana);
+        mana::BasicManaPayment::Crystal(crystal_color) => {
+            match crystal_color {
+                BasicManaColor::Red => {
+                    player.crystals.red -= 1;
+                    player.spent_crystals_this_turn.red += 1;
+                }
+                BasicManaColor::Blue => {
+                    player.crystals.blue -= 1;
+                    player.spent_crystals_this_turn.blue += 1;
+                }
+                BasicManaColor::Green => {
+                    player.crystals.green -= 1;
+                    player.spent_crystals_this_turn.green += 1;
+                }
+                BasicManaColor::White => {
+                    player.crystals.white -= 1;
+                    player.spent_crystals_this_turn.white += 1;
+                }
+            }
+            Ok(ManaColor::from(crystal_color))
+        }
     }
-
-    Err(ApplyError::InternalError(format!(
-        "ActivateUnit: cannot afford mana cost {:?}",
-        color
-    )))
 }
 
 
