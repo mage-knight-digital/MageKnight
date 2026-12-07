@@ -1077,8 +1077,8 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
         LegalAction::BurnMonastery => "Burn monastery".into(),
         LegalAction::AltarTribute { .. } => "Pay altar tribute".into(),
         LegalAction::SelectReward { card_id, unit_id, .. } => {
-            if let Some(uid) = unit_id {
-                format!("Select reward unit: {}", uid.as_str())
+            if let Some(reward_unit_id) = unit_id {
+                format!("Select reward unit: {}", reward_unit_id.as_str())
             } else {
                 format!("Select reward: {}", card_name(card_id.as_str()))
             }
