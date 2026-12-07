@@ -15,6 +15,7 @@ use super::skills_interactive;
 const KRANG_REGENERATE_SKILL_ID: &str = "krang_regenerate";
 const BRAEVALAR_REGENERATE_SKILL_ID: &str = "braevalar_regenerate";
 const KRANG_MASTER_OF_CHAOS_SKILL_ID: &str = "krang_master_of_chaos";
+const ARYTHEA_POLARIZATION_SKILL_ID: &str = "arythea_polarization";
 
 
 // =============================================================================
@@ -36,6 +37,15 @@ pub(crate) fn apply_use_skill(
     let effect = def.effect.ok_or_else(|| {
         ApplyError::InternalError(format!("Skill {} has no effect", skill_id.as_str()))
     })?;
+
+    // Reject an unavailable conversion before consuming the once-per-turn use.
+    if skill_id.as_str() == ARYTHEA_POLARIZATION_SKILL_ID
+        && !skills_complex::has_polarization_options(state, player_idx)
+    {
+        return Err(ApplyError::InternalError(
+            "Polarization: no conversion options available".into(),
+        ));
+    }
 
     // Mark cooldown
     let player = &mut state.players[player_idx];
@@ -90,7 +100,7 @@ pub(crate) fn apply_use_skill(
         }
         "wolfhawk_dueling" => return skills_complex::apply_dueling(state, player_idx, skill_id),
         "arythea_invocation" => return skills_complex::apply_invocation(state, player_idx, skill_id),
-        "arythea_polarization" => return skills_complex::apply_polarization(state, player_idx, skill_id),
+        ARYTHEA_POLARIZATION_SKILL_ID => return skills_complex::apply_polarization(state, player_idx, skill_id),
         "krang_curse" => return skills_complex::apply_curse(state, player_idx, skill_id),
         "braevalar_forked_lightning" => return skills_complex::apply_forked_lightning(state, player_idx, skill_id),
         mk_data::skills::WOLFHAWK_KNOW_YOUR_PREY => return skills_complex::apply_know_your_prey(state, player_idx, skill_id),

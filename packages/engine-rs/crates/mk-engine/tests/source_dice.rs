@@ -94,6 +94,111 @@ const GREEN_DIE: &str = "test_green_die";
 const BLUE_DIE: &str = "test_blue_die";
 const RED_DIE: &str = "test_red_die";
 const BLACK_DIE: &str = "test_black_die";
+const POLARIZATION: &str = "arythea_polarization";
+const OTHER_PLAYER: &str = "other_player";
+
+#[test]
+fn polarization_not_offered_when_shared_source_allowance_is_spent() {
+    let mut state = setup(&[]);
+    state.players[0].skills.push(POLARIZATION.into());
+    state.players[0].flags.insert(mk_types::state::PlayerFlags::USED_MANA_FROM_SOURCE);
+    state.source.dice.push(source_die(BLUE_DIE, ManaColor::Blue));
+
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+    assert!(!actions.actions.iter().any(|action| matches!(
+        action, LegalAction::UseSkill { skill_id } if skill_id.as_str() == POLARIZATION
+    )));
+}
+
+fn has_polarization(state: &GameState) -> bool {
+    enumerate_legal_actions_with_undo(state, 0, &UndoStack::new()).actions.iter().any(|action| {
+        matches!(action, LegalAction::UseSkill { skill_id } if skill_id.as_str() == POLARIZATION)
+    })
+}
+
+#[test]
+fn polarization_uses_only_eligible_reserved_mana_steal_die() {
+    use mk_types::state::{PlayerFlags, StoredManaDie};
+
+    let mut state = setup(&[]);
+    state.players[0].skills.push(POLARIZATION.into());
+    state.players[0].flags.insert(PlayerFlags::USED_MANA_FROM_SOURCE);
+    let mut die = source_die(BLUE_DIE, ManaColor::Blue);
+    die.taken_by_player_id = Some(state.players[0].id.clone());
+    state.source.dice.push(die);
+    state.players[0].tactic_state.stored_mana_die = Some(StoredManaDie {
+        die_id: SourceDieId::from(BLUE_DIE), color: ManaColor::Blue,
+    });
+
+    assert!(has_polarization(&state));
+    let mut ineligible = state.clone();
+    ineligible.players[0].tactic_state.mana_steal_used_this_turn = true;
+    assert!(!has_polarization(&ineligible));
+    ineligible = state.clone();
+    ineligible.players[0].used_die_ids.push(SourceDieId::from(BLUE_DIE));
+    assert!(!has_polarization(&ineligible));
+    ineligible = state.clone();
+    ineligible.source.dice[0].taken_by_player_id = Some(mk_types::ids::PlayerId::from(OTHER_PLAYER));
+    assert!(!has_polarization(&ineligible));
+    ineligible = state.clone();
+    ineligible.source.dice[0].is_depleted = true;
+    assert!(!has_polarization(&ineligible));
+
+    apply(&mut state, &mut UndoStack::new(), 0, |action| {
+        matches!(action, LegalAction::UseSkill { skill_id } if skill_id.as_str() == POLARIZATION)
+    });
+    assert!(state.players[0].tactic_state.mana_steal_used_this_turn);
+    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Red);
+    assert!(state.players[0].skill_cooldowns.used_this_turn.iter().any(|id| id.as_str() == POLARIZATION));
+}
+
+#[test]
+fn polarization_no_options_does_not_consume_cooldown() {
+    let mut state = setup(&[]);
+    state.players[0].skills.push(POLARIZATION.into());
+    let action = LegalAction::UseSkill { skill_id: POLARIZATION.into() };
+    let epoch = state.action_epoch;
+    assert!(apply_legal_action(&mut state, &mut UndoStack::new(), 0, &action, epoch).is_err());
+    assert!(state.players[0].skill_cooldowns.used_this_turn.is_empty());
+}
+
+#[test]
+fn polarization_accepts_shared_and_extra_source_allowance() {
+    use mk_types::state::PlayerFlags;
+
+    let mut state = setup(&[MANA_DRAW]);
+    state.players[0].skills.push(POLARIZATION.into());
+    state.source.dice.push(source_die(BLUE_DIE, ManaColor::Blue));
+    assert!(has_polarization(&state));
+    basic(&mut state, &mut UndoStack::new(), MANA_DRAW);
+    state.players[0].flags.insert(PlayerFlags::USED_MANA_FROM_SOURCE);
+    assert!(has_polarization(&state));
+    apply(&mut state, &mut UndoStack::new(), 0, |action| {
+        matches!(action, LegalAction::UseSkill { skill_id } if skill_id.as_str() == POLARIZATION)
+    });
+    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Red);
+}
+
+#[test]
+fn polarization_die_color_and_time_rules_match_activation() {
+    for (time, color, offered) in [
+        (TimeOfDay::Day, ManaColor::Gold, false),
+        (TimeOfDay::Night, ManaColor::Black, false),
+        (TimeOfDay::Day, ManaColor::Black, true),
+        (TimeOfDay::Night, ManaColor::Gold, true),
+    ] {
+        let mut state = setup(&[]);
+        state.time_of_day = time;
+        state.players[0].skills.push(POLARIZATION.into());
+        state.source.dice.push(source_die(BLACK_DIE, color));
+        assert_eq!(has_polarization(&state), offered, "{time:?} {color:?}");
+        if offered {
+            apply(&mut state, &mut UndoStack::new(), 0, |action| {
+                matches!(action, LegalAction::UseSkill { skill_id } if skill_id.as_str() == POLARIZATION)
+            });
+        }
+    }
+}
 
 fn basic(state: &mut GameState, undo: &mut UndoStack, card: &str) {
     apply(state, undo, 0, |action| {
