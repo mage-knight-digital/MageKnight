@@ -8,7 +8,7 @@ use mk_types::state::*;
 
 use mk_types::modifier::ModifierEffect;
 
-use crate::{combat_resolution, mana};
+use crate::{combat_resolution, commerce, mana};
 use crate::unit_eligibility::ready_unit_target_indices;
 use crate::undo::UndoStack;
 
@@ -24,32 +24,36 @@ pub(super) fn apply_recruit_unit(
     state: &mut GameState,
     player_idx: usize,
     unit_id: &mk_types::ids::UnitId,
+    offer_index: usize,
     influence_cost: u32,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
+    let plan = commerce::validate_recruit_unit(
+        state,
+        player_idx,
+        unit_id,
+        offer_index,
+        influence_cost,
+    )
+    .map_err(ApplyError::InternalError)?;
+
+    // Reversible: save snapshot only after full validation succeeds
+    undo_stack.save(state);
+
     // Apply blanket reputation + shield bonus (once per turn)
-    crate::action_pipeline::sites::apply_interaction_bonus_if_needed(state, player_idx);
+    commerce::apply_interaction_bonus_if_needed(state, player_idx);
 
     let player = &mut state.players[player_idx];
-
-    if player.influence_points < influence_cost {
-        return Err(ApplyError::InternalError(
-            "RecruitUnit: insufficient influence".into(),
-        ));
-    }
-    player.influence_points -= influence_cost;
+    player.influence_points -= plan.influence_cost;
 
     let instance_id =
         mk_types::ids::UnitInstanceId::from(format!("unit_{}", state.next_instance_counter));
     state.next_instance_counter += 1;
 
-    let level = mk_data::units::get_unit(unit_id.as_str())
-        .map(|u| u.level)
-        .unwrap_or(1);
-
     let unit = PlayerUnit {
         instance_id,
         unit_id: unit_id.clone(),
-        level,
+        level: plan.level,
         state: UnitState::Ready,
         wounded: false,
         poisoned: false,
@@ -60,18 +64,18 @@ pub(super) fn apply_recruit_unit(
 
     let inst_id = unit.instance_id.clone();
 
-    // Push unit — ArrayVec panics if over capacity, but enumeration
-    // already checked command_slots so this should always fit.
+    // Push unit — ArrayVec panics if over capacity, but validation already checked command_slots.
     state.players[player_idx].units.push(unit);
     counter!("mk_unit_recruited", "unit" => unit_id.as_str().to_string()).increment(1);
 
     // Bonds of Loyalty: track the bonds unit if this fills the extra slot
     if state.players[player_idx].bonds_of_loyalty_unit_instance_id.is_none()
-        && state.players[player_idx].skills.iter().any(|s| s.as_str() == "norowas_bonds_of_loyalty")
+        && commerce::has_bonds_of_loyalty(&state.players[player_idx])
     {
         let normal_slots = mk_data::levels::get_level_stats(
             state.players[player_idx].level,
-        ).command_slots as usize;
+        )
+        .command_slots as usize;
         if state.players[player_idx].units.len() > normal_slots {
             state.players[player_idx].bonds_of_loyalty_unit_instance_id = Some(inst_id);
         }
@@ -87,7 +91,7 @@ pub(super) fn apply_recruit_unit(
         .flags
         .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
 
-    mk_data::unit_offers::take_from_unit_offer(&mut state.offers.units, unit_id.as_str());
+    state.offers.units.remove(plan.offer_index);
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -145,24 +149,6 @@ pub(super) fn consume_mana_for_unit(
     )))
 }
 
-
-/// Check if the player can afford a basic mana color (token > gold > crystal).
-fn can_afford_basic_mana(player: &PlayerState, color: BasicManaColor) -> bool {
-    let target = ManaColor::from(color);
-    if player.pure_mana.iter().any(|t| t.color == target) {
-        return true;
-    }
-    if player.pure_mana.iter().any(|t| t.color == ManaColor::Gold) {
-        return true;
-    }
-    let crystal_count = match color {
-        BasicManaColor::Red => player.crystals.red,
-        BasicManaColor::Blue => player.crystals.blue,
-        BasicManaColor::Green => player.crystals.green,
-        BasicManaColor::White => player.crystals.white,
-    };
-    crystal_count > 0
-}
 
 /// Consume a black mana token (for Altem Mages attack modifier).
 fn consume_black_mana(
@@ -600,8 +586,8 @@ pub(super) fn apply_activate_unit(
             use mk_types::pending::{UnitAbilityChoiceOption, AltemMagesManaScaling};
 
             let player = &state.players[player_idx];
-            let can_blue = can_afford_basic_mana(player, BasicManaColor::Blue);
-            let can_red = can_afford_basic_mana(player, BasicManaColor::Red);
+            let can_blue = mana::can_afford_basic_mana(player, BasicManaColor::Blue);
+            let can_red = mana::can_afford_basic_mana(player, BasicManaColor::Red);
             // "Both" requires blue AND red available simultaneously.
             // We need to check that after consuming one, the other is still available.
             let can_both = can_blue && can_red && can_afford_both_blue_red(player);

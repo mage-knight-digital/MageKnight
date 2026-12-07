@@ -1,92 +1,28 @@
 //! Site interactions: enter, interact, plunder, commerce, banners, rewards.
 
 use mk_data::enemy_piles::{draw_enemy_token, enemy_id_from_token};
-use mk_data::offers::{take_from_monastery_offer, take_from_offer};
-use mk_data::sites::{
-    BURN_MONASTERY_REP_PENALTY, CITY_AA_PURCHASE_COST, CITY_ARTIFACT_PURCHASE_COST,
-    CITY_ELITE_UNIT_COST, MONASTERY_AA_PURCHASE_COST, SPELL_PURCHASE_COST,
-};
+use mk_data::offers::take_from_offer;
+use mk_data::sites::BURN_MONASTERY_REP_PENALTY;
 use mk_types::enums::*;
 use arrayvec::ArrayVec;
 use mk_types::ids::{CardId, CombatInstanceId, EnemyTokenId, UnitInstanceId};
 use mk_types::pending::{ActivePending, DeferredPending, SiteReward, MAX_REWARDS};
 use mk_types::state::*;
 
-use crate::{card_play, combat};
+use crate::undo::UndoStack;
+use crate::{card_play, combat, commerce};
 
 use super::{ApplyError, ApplyResult};
 
 
 // apply_undo delegated to turn_flow module
 
-// =============================================================================
-// Reputation/shield influence bonus — applied once per turn at interaction start
-// =============================================================================
-
-/// Apply the blanket reputation + shield-token influence bonus if it hasn't
-/// been applied yet this turn. Called at the top of every commerce/recruitment
-/// handler so the bonus is applied exactly once (further handlers see the
-/// already-mutated `influence_points`).
-pub(crate) fn apply_interaction_bonus_if_needed(
-    state: &mut GameState,
-    player_idx: usize,
-) {
-    let player = &state.players[player_idx];
-
-    // Already applied this turn — nothing to do
-    if player
-        .flags
-        .contains(PlayerFlags::REPUTATION_BONUS_APPLIED_THIS_TURN)
-    {
-        return;
+fn take_from_offer_at(offer: &mut Vec<CardId>, deck: &mut Vec<CardId>, offer_index: usize) {
+    offer.remove(offer_index);
+    if !deck.is_empty() {
+        let new_card = deck.remove(0);
+        offer.push(new_card);
     }
-
-    // Must be at an inhabited site
-    let pos = match player.position {
-        Some(p) => p,
-        None => return,
-    };
-    let hex_state = match state.map.hexes.get(&pos.key()) {
-        Some(h) => h,
-        None => return,
-    };
-    let site = match hex_state.site.as_ref() {
-        Some(s) => s,
-        None => return,
-    };
-    if !mk_data::sites::is_inhabited(site.site_type) {
-        return;
-    }
-
-    // Compute bonus
-    let rep_bonus =
-        crate::legal_actions::sites::reputation_influence_bonus(player.reputation);
-
-    let shield_bonus = if site.site_type == SiteType::City && site.is_conquered {
-        hex_state
-            .shield_tokens
-            .iter()
-            .filter(|id| **id == player.id)
-            .count() as i32
-    } else {
-        0
-    };
-
-    let total_bonus = rep_bonus + shield_bonus;
-
-    // Apply bonus (saturating to avoid u32 underflow)
-    let player = &mut state.players[player_idx];
-    if total_bonus >= 0 {
-        player.influence_points += total_bonus as u32;
-    } else {
-        player.influence_points = player
-            .influence_points
-            .saturating_sub((-total_bonus) as u32);
-    }
-
-    player
-        .flags
-        .insert(PlayerFlags::REPUTATION_BONUS_APPLIED_THIS_TURN);
 }
 
 // =============================================================================
@@ -316,91 +252,25 @@ pub(super) fn apply_interact_site(
     state: &mut GameState,
     player_idx: usize,
     healing: u32,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
-    if state.combat.is_some() {
-        return Err(ApplyError::InternalError(
-            "InteractSite: cannot heal during combat".into(),
-        ));
-    }
+    let plan = commerce::validate_interact_site(state, player_idx, healing)
+        .map_err(ApplyError::InternalError)?;
 
-    if healing == 0 {
-        return Err(ApplyError::InternalError(
-            "InteractSite: healing amount must be > 0".into(),
-        ));
-    }
-
-    let player = &state.players[player_idx];
-    if player.flags.contains(PlayerFlags::IS_RESTING)
-        || player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN)
-    {
-        return Err(ApplyError::InternalError(
-            "InteractSite: cannot interact with locals while resting".into(),
-        ));
-    }
-    if player.reputation == -7 {
-        return Err(ApplyError::InternalError(
-            "InteractSite: blocked by X-space reputation".into(),
-        ));
-    }
-
-    let player_pos = player
-        .position
-        .ok_or_else(|| ApplyError::InternalError("InteractSite: no position".into()))?;
-
-    let hex_state = state
-        .map
-        .hexes
-        .get(&player_pos.key())
-        .ok_or_else(|| ApplyError::InternalError("InteractSite: hex not found".into()))?;
-
-    let site = hex_state
-        .site
-        .as_ref()
-        .ok_or_else(|| ApplyError::InternalError("InteractSite: no site on hex".into()))?;
-
-    let accessible = match site.site_type {
-        SiteType::Keep | SiteType::MageTower | SiteType::City => site.is_conquered,
-        _ => true,
-    };
-    if !accessible || site.is_burned {
-        return Err(ApplyError::InternalError(
-            "InteractSite: site is not accessible for healing".into(),
-        ));
-    }
-
-    let cost_per_wound = mk_data::sites::healing_cost(site.site_type)
-        .ok_or_else(|| ApplyError::InternalError("InteractSite: site has no healing cost".into()))?;
-
-    let wounds_in_hand = player
-        .hand
-        .iter()
-        .filter(|c| c.as_str() == crate::effect_queue::WOUND_CARD_ID)
-        .count() as u32;
-    if wounds_in_hand < healing {
-        return Err(ApplyError::InternalError(
-            "InteractSite: not enough wounds in hand".into(),
-        ));
-    }
-
-    let total_cost = healing * cost_per_wound;
-    let effective_influence = crate::legal_actions::sites::compute_effective_influence(state, player_idx);
-    if effective_influence < total_cost {
-        return Err(ApplyError::InternalError(
-            "InteractSite: not enough influence".into(),
-        ));
-    }
+    // Irreversible: wound removal + influence deduction
+    undo_stack.set_checkpoint();
 
     // Apply blanket reputation + shield bonus (once per turn)
-    apply_interaction_bonus_if_needed(state, player_idx);
+    commerce::apply_interaction_bonus_if_needed(state, player_idx);
 
     let player = &mut state.players[player_idx];
     // Deduct influence
-    player.influence_points -= total_cost;
+    player.influence_points -= plan.total_cost;
 
     // Remove wound cards from hand
     let mut healed = 0u32;
     player.hand.retain(|card| {
-        if healed < healing && card.as_str() == crate::effect_queue::WOUND_CARD_ID {
+        if healed < plan.healing && card.as_str() == crate::effect_queue::WOUND_CARD_ID {
             healed += 1;
             false
         } else {
@@ -438,90 +308,22 @@ pub(super) fn apply_heal_unit_at_site(
     state: &mut GameState,
     player_idx: usize,
     unit_instance_id: &UnitInstanceId,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
-    if state.combat.is_some() {
-        return Err(ApplyError::InternalError(
-            "HealUnitAtSite: cannot heal during combat".into(),
-        ));
-    }
+    let plan = commerce::validate_heal_unit_at_site(state, player_idx, unit_instance_id)
+        .map_err(ApplyError::InternalError)?;
 
-    let player = &state.players[player_idx];
-    if player.flags.contains(PlayerFlags::IS_RESTING)
-        || player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN)
-    {
-        return Err(ApplyError::InternalError(
-            "HealUnitAtSite: cannot interact with locals while resting".into(),
-        ));
-    }
-    if player.reputation == -7 {
-        return Err(ApplyError::InternalError(
-            "HealUnitAtSite: blocked by X-space reputation".into(),
-        ));
-    }
-
-    let player_pos = player
-        .position
-        .ok_or_else(|| ApplyError::InternalError("HealUnitAtSite: no position".into()))?;
-
-    let hex_state = state
-        .map
-        .hexes
-        .get(&player_pos.key())
-        .ok_or_else(|| ApplyError::InternalError("HealUnitAtSite: hex not found".into()))?;
-
-    let site = hex_state
-        .site
-        .as_ref()
-        .ok_or_else(|| ApplyError::InternalError("HealUnitAtSite: no site on hex".into()))?;
-
-    let accessible = match site.site_type {
-        SiteType::Keep | SiteType::MageTower | SiteType::City => site.is_conquered,
-        _ => true,
-    };
-    if !accessible || site.is_burned {
-        return Err(ApplyError::InternalError(
-            "HealUnitAtSite: site is not accessible for healing".into(),
-        ));
-    }
-
-    let cost_per_hp = mk_data::sites::healing_cost(site.site_type).ok_or_else(|| {
-        ApplyError::InternalError("HealUnitAtSite: site has no healing cost".into())
-    })?;
-
-    let unit_idx = player
-        .units
-        .iter()
-        .position(|u| u.instance_id == *unit_instance_id)
-        .ok_or_else(|| ApplyError::InternalError("HealUnitAtSite: unit not found".into()))?;
-
-    let unit = &player.units[unit_idx];
-    if !unit.wounded {
-        return Err(ApplyError::InternalError(
-            "HealUnitAtSite: unit is not wounded".into(),
-        ));
-    }
-
-    let needed_hp = unit.level as u32;
-    let pool_used = player.healing_points.min(needed_hp);
-    let hp_to_buy = needed_hp - pool_used;
-    let influence_cost = hp_to_buy * cost_per_hp;
-
-    let effective_influence =
-        crate::legal_actions::sites::compute_effective_influence(state, player_idx);
-    if effective_influence < influence_cost {
-        return Err(ApplyError::InternalError(
-            "HealUnitAtSite: not enough influence".into(),
-        ));
-    }
+    // Reversible: unit wound removal + influence/healing point deduction (no RNG)
+    undo_stack.save(state);
 
     // Apply blanket reputation + shield bonus (once per turn)
-    apply_interaction_bonus_if_needed(state, player_idx);
+    commerce::apply_interaction_bonus_if_needed(state, player_idx);
 
     {
         let player = &mut state.players[player_idx];
-        player.healing_points -= pool_used;
-        player.influence_points -= influence_cost;
-        player.units[unit_idx].heal_one_wound();
+        player.healing_points -= plan.pool_used;
+        player.influence_points -= plan.influence_cost;
+        player.units[plan.unit_idx].heal_one_wound();
         if !player.units_healed_this_turn.contains(unit_instance_id) {
             player.units_healed_this_turn.push(unit_instance_id.clone());
         }
@@ -529,9 +331,11 @@ pub(super) fn apply_heal_unit_at_site(
     }
 
     // Hook: Golden Grail basic — fame for healing points spent from card pool
-    if pool_used > 0 {
-        let fame_bonus =
-            crate::effect_queue::consume_golden_grail_fame(&mut state.active_modifiers, pool_used);
+    if plan.pool_used > 0 {
+        let fame_bonus = crate::effect_queue::consume_golden_grail_fame(
+            &mut state.active_modifiers,
+            plan.pool_used,
+        );
         if fame_bonus > 0 {
             state.players[player_idx].fame += fame_bonus;
         }
@@ -548,6 +352,7 @@ pub(super) fn apply_spend_healing_on_unit(
     state: &mut GameState,
     player_idx: usize,
     unit_instance_id: &UnitInstanceId,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     if state.combat.is_some() {
         return Err(ApplyError::InternalError(
@@ -575,6 +380,9 @@ pub(super) fn apply_spend_healing_on_unit(
             "SpendHealingOnUnit: not enough healing points".into(),
         ));
     }
+
+    // Reversible: spend accumulated healing points on a wounded unit
+    undo_stack.save(state);
 
     {
         let player = &mut state.players[player_idx];
@@ -668,32 +476,34 @@ pub(super) fn apply_buy_spell(
     state: &mut GameState,
     player_idx: usize,
     card_id: &CardId,
+    offer_index: usize,
     mana_color: BasicManaColor,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
+    let plan = commerce::validate_buy_spell(state, player_idx, card_id, offer_index, mana_color)
+        .map_err(ApplyError::InternalError)?;
+
+    // Irreversible: consumes mana and replenishes offer
+    undo_stack.set_checkpoint();
+
     // Apply blanket reputation + shield bonus (once per turn)
-    apply_interaction_bonus_if_needed(state, player_idx);
-
-    let player = &mut state.players[player_idx];
-
-    if player.influence_points < SPELL_PURCHASE_COST {
-        return Err(ApplyError::InternalError("BuySpell: insufficient influence".into()));
-    }
+    commerce::apply_interaction_bonus_if_needed(state, player_idx);
 
     // Deduct influence
-    player.influence_points -= SPELL_PURCHASE_COST;
+    state.players[player_idx].influence_points -= plan.influence_cost;
 
     // Consume matching-color mana (token > gold > crystal)
-    super::units::consume_mana_for_unit(state, player_idx, mana_color)
+    super::units::consume_mana_for_unit(state, player_idx, plan.mana_color)
         .map_err(|_| ApplyError::InternalError("BuySpell: cannot afford mana cost".into()))?;
 
     // Insert card at top of deed deck
     state.players[player_idx].deck.insert(0, card_id.clone());
 
-    // Take from spell offer (replenishes from deck)
-    take_from_offer(
+    // Take from spell offer at validated slot (replenishes from deck)
+    take_from_offer_at(
         &mut state.offers.spells,
         &mut state.decks.spell_deck,
-        card_id.as_str(),
+        plan.offer_index,
     );
 
     state.players[player_idx]
@@ -712,27 +522,27 @@ pub(super) fn apply_learn_advanced_action(
     state: &mut GameState,
     player_idx: usize,
     card_id: &CardId,
+    offer_index: usize,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
+    let plan = commerce::validate_learn_advanced_action(state, player_idx, card_id, offer_index)
+        .map_err(ApplyError::InternalError)?;
+
+    // Reversible: save snapshot after full validation
+    undo_stack.save(state);
+
     // Apply blanket reputation + shield bonus (once per turn)
-    apply_interaction_bonus_if_needed(state, player_idx);
+    commerce::apply_interaction_bonus_if_needed(state, player_idx);
 
     let player = &mut state.players[player_idx];
-
-    if player.influence_points < MONASTERY_AA_PURCHASE_COST {
-        return Err(ApplyError::InternalError("LearnAA: insufficient influence".into()));
-    }
-
     // Deduct influence
-    player.influence_points -= MONASTERY_AA_PURCHASE_COST;
+    player.influence_points -= plan.influence_cost;
 
     // Insert card at top of deed deck
     player.deck.insert(0, card_id.clone());
 
-    // Take from monastery offer (no replenishment)
-    take_from_monastery_offer(
-        &mut state.offers.monastery_advanced_actions,
-        card_id.as_str(),
-    );
+    // Take from monastery offer at validated slot (no replenishment)
+    state.offers.monastery_advanced_actions.remove(plan.offer_index);
 
     state.players[player_idx]
         .flags
@@ -1090,18 +900,19 @@ pub fn try_negate_wound_with_fortitude(
 pub(super) fn apply_buy_artifact(
     state: &mut GameState,
     player_idx: usize,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
+    let cost = commerce::validate_buy_artifact(state, player_idx)
+        .map_err(ApplyError::InternalError)?;
+
+    // Irreversible: draws from artifact deck
+    undo_stack.set_checkpoint();
+
     // Apply blanket reputation + shield bonus (once per turn)
-    apply_interaction_bonus_if_needed(state, player_idx);
-
-    let player = &mut state.players[player_idx];
-
-    if player.influence_points < CITY_ARTIFACT_PURCHASE_COST {
-        return Err(ApplyError::InternalError("BuyArtifact: insufficient influence".into()));
-    }
+    commerce::apply_interaction_bonus_if_needed(state, player_idx);
 
     // Deduct influence
-    player.influence_points -= CITY_ARTIFACT_PURCHASE_COST;
+    state.players[player_idx].influence_points -= cost;
 
     // Draw up to 2 from artifact deck
     let first = state.decks.artifact_deck.remove(0);
@@ -1136,27 +947,30 @@ pub(super) fn apply_buy_city_advanced_action(
     state: &mut GameState,
     player_idx: usize,
     card_id: &CardId,
+    offer_index: usize,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
+    let plan = commerce::validate_buy_city_advanced_action(state, player_idx, card_id, offer_index)
+        .map_err(ApplyError::InternalError)?;
+
+    // Irreversible: modifies offers
+    undo_stack.set_checkpoint();
+
     // Apply blanket reputation + shield bonus (once per turn)
-    apply_interaction_bonus_if_needed(state, player_idx);
+    commerce::apply_interaction_bonus_if_needed(state, player_idx);
 
     let player = &mut state.players[player_idx];
-
-    if player.influence_points < CITY_AA_PURCHASE_COST {
-        return Err(ApplyError::InternalError("BuyCityAA: insufficient influence".into()));
-    }
-
     // Deduct influence
-    player.influence_points -= CITY_AA_PURCHASE_COST;
+    player.influence_points -= plan.influence_cost;
 
     // Insert card at top of deed deck
     player.deck.insert(0, card_id.clone());
 
-    // Take from main AA offer (replenishes from deck)
-    take_from_offer(
+    // Take from main AA offer at validated slot (replenishes from deck)
+    take_from_offer_at(
         &mut state.offers.advanced_actions,
         &mut state.decks.advanced_action_deck,
-        card_id.as_str(),
+        plan.offer_index,
     );
 
     state.players[player_idx]
@@ -1174,23 +988,21 @@ pub(super) fn apply_buy_city_advanced_action(
 pub(super) fn apply_buy_city_aa_from_deck(
     state: &mut GameState,
     player_idx: usize,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
+    let cost = commerce::validate_buy_city_aa_from_deck(state, player_idx)
+        .map_err(ApplyError::InternalError)?;
+
+    // Irreversible: draws from AA deck
+    undo_stack.set_checkpoint();
+
     // Apply blanket reputation + shield bonus (once per turn)
-    apply_interaction_bonus_if_needed(state, player_idx);
-
-    let player = &mut state.players[player_idx];
-
-    if player.influence_points < CITY_AA_PURCHASE_COST {
-        return Err(ApplyError::InternalError("BuyCityAAFromDeck: insufficient influence".into()));
-    }
+    commerce::apply_interaction_bonus_if_needed(state, player_idx);
 
     // Deduct influence
-    player.influence_points -= CITY_AA_PURCHASE_COST;
+    state.players[player_idx].influence_points -= cost;
 
     // Pop top card from AA deck (blind draw)
-    if state.decks.advanced_action_deck.is_empty() {
-        return Err(ApplyError::InternalError("BuyCityAAFromDeck: AA deck empty".into()));
-    }
     let card = state.decks.advanced_action_deck.remove(0);
 
     // Insert at top of deed deck
@@ -1211,18 +1023,19 @@ pub(super) fn apply_buy_city_aa_from_deck(
 pub(super) fn apply_add_elite_to_offer(
     state: &mut GameState,
     player_idx: usize,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
+    let cost = commerce::validate_add_elite_to_offer(state, player_idx)
+        .map_err(ApplyError::InternalError)?;
+
+    // Irreversible: draws from unit deck
+    undo_stack.set_checkpoint();
+
     // Apply blanket reputation + shield bonus (once per turn)
-    apply_interaction_bonus_if_needed(state, player_idx);
-
-    let player = &mut state.players[player_idx];
-
-    if player.influence_points < CITY_ELITE_UNIT_COST {
-        return Err(ApplyError::InternalError("AddEliteToOffer: insufficient influence".into()));
-    }
+    commerce::apply_interaction_bonus_if_needed(state, player_idx);
 
     // Deduct influence
-    player.influence_points -= CITY_ELITE_UNIT_COST;
+    state.players[player_idx].influence_points -= cost;
 
     // Pop from unit deck and add to unit offer
     if let Some(unit_id) = state.decks.unit_deck.pop() {

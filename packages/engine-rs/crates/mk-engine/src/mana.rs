@@ -345,6 +345,26 @@ pub fn gain_crystal(player: &mut PlayerState, color: BasicManaColor) -> bool {
     }
 }
 
+/// Check if a player can afford a basic mana color (matching token > gold token > crystal).
+pub(crate) fn can_afford_basic_mana(player: &PlayerState, color: BasicManaColor) -> bool {
+    let target = ManaColor::from(color);
+
+    if player.pure_mana.iter().any(|t| t.color == target) {
+        return true;
+    }
+    if player.pure_mana.iter().any(|t| t.color == ManaColor::Gold) {
+        return true;
+    }
+
+    let crystal_count = match color {
+        BasicManaColor::Red => player.crystals.red,
+        BasicManaColor::Blue => player.crystals.blue,
+        BasicManaColor::Green => player.crystals.green,
+        BasicManaColor::White => player.crystals.white,
+    };
+    crystal_count > 0
+}
+
 // =============================================================================
 // Tests
 // =============================================================================

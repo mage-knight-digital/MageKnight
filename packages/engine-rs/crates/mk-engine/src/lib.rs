@@ -9,6 +9,7 @@ pub mod client_state;
 pub mod combat;
 pub mod combat_search;
 pub mod combat_resolution;
+pub(crate) mod commerce;
 pub mod commerce_search;
 pub mod cooperative_assault;
 pub mod dummy_player;

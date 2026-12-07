@@ -162,6 +162,7 @@ pub(super) fn resolve_choice(state: &mut GameState, undo: &mut UndoStack, choice
 
 mod test_core;
 mod test_combat;
+mod test_commerce;
 mod test_tactics;
 mod test_sites;
 mod test_skills_simple;
