@@ -201,7 +201,28 @@ pub struct CombatSearchResult {
 /// The state must be in combat (`state.combat.is_some()`).
 /// Returns the best action sequence found within the node budget.
 pub fn search_combat(state: &GameState, config: &CombatSearchConfig) -> CombatSearchResult {
-    search_combat_impl(state, config, true, true)
+    search_combat_impl(state, config, true, true, None)
+}
+
+/// Additional DFS measurements used by the combat-search benchmark.
+#[derive(Debug, Default)]
+pub struct CombatSearchBenchmark {
+    pub seed_score: Option<f64>,
+    pub seed_time: std::time::Duration,
+    pub dfs_time: std::time::Duration,
+    pub leaves: u64,
+    pub branching_sum: u64,
+    pub non_leaf_count: u64,
+}
+
+/// Run the same search as `search_combat` while collecting benchmark measurements.
+pub fn benchmark_combat_search(
+    state: &GameState,
+    config: &CombatSearchConfig,
+) -> (CombatSearchResult, CombatSearchBenchmark) {
+    let mut benchmark = CombatSearchBenchmark::default();
+    let result = search_combat_impl(state, config, true, true, Some(&mut benchmark));
+    (result, benchmark)
 }
 
 #[cfg(test)]
@@ -209,7 +230,7 @@ fn search_combat_unpruned_reference(
     state: &GameState,
     config: &CombatSearchConfig,
 ) -> CombatSearchResult {
-    search_combat_impl(state, config, false, false)
+    search_combat_impl(state, config, false, false, None)
 }
 
 struct DfsContext<'a> {
@@ -224,6 +245,7 @@ fn search_combat_impl(
     config: &CombatSearchConfig,
     use_transpositions: bool,
     use_upper_bound: bool,
+    mut benchmark: Option<&mut CombatSearchBenchmark>,
 ) -> CombatSearchResult {
     let pre = PreCombatSnapshot::from_state(state);
     let action_set = enumerate_legal_actions(state, 0);
@@ -252,6 +274,7 @@ fn search_combat_impl(
 
     let weights = &config.eval_weights;
 
+    let seed_start = benchmark.as_ref().map(|_| std::time::Instant::now());
     // Seed with greedy rollouts.
     if config.seed_rollouts > 0 {
         if let Some((seed_score, seed_path)) =
@@ -262,6 +285,11 @@ fn search_combat_impl(
         }
     }
 
+    if let Some(metrics) = benchmark.as_deref_mut() {
+        metrics.seed_score = stats.best_score.map(|score| score.total);
+        metrics.seed_time = seed_start.expect("benchmark start time").elapsed();
+    }
+    let dfs_start = benchmark.as_ref().map(|_| std::time::Instant::now());
     // Run exhaustive DFS.
     let ctx = DfsContext {
         root: state,
@@ -272,6 +300,12 @@ fn search_combat_impl(
     let mut path = Vec::new();
     dfs(state, &action_set, &ctx, &mut stats, &mut path);
 
+    if let Some(metrics) = benchmark {
+        metrics.dfs_time = dfs_start.expect("benchmark start time").elapsed();
+        metrics.leaves = stats.leaves;
+        metrics.branching_sum = stats.branching_sum;
+        metrics.non_leaf_count = stats.non_leaf_count;
+    }
     let complete = stats.nodes_visited < config.node_limit;
 
     match stats.best_score {
@@ -3242,6 +3276,9 @@ struct DfsStats {
     nodes_visited: u64,
     nodes_pruned: u64,
     transpositions: u64,
+    leaves: u64,
+    branching_sum: u64,
+    non_leaf_count: u64,
     best_score: Option<CombatScore>,
     best_path: Vec<LegalAction>,
     total_possible_fame: u32,
@@ -3261,6 +3298,9 @@ impl DfsStats {
             nodes_visited: 0,
             nodes_pruned: 0,
             transpositions: 0,
+            leaves: 0,
+            branching_sum: 0,
+            non_leaf_count: 0,
             best_score: None,
             best_path: Vec::new(),
             total_possible_fame,
@@ -3286,6 +3326,7 @@ fn dfs(
     let num_actions = action_set.actions.len();
 
     if is_combat_terminal(state, num_actions) {
+        stats.leaves += 1;
         let score = CombatScore::evaluate(ctx.pre, state, ctx.weights);
         let is_best = stats
             .best_score
@@ -3317,6 +3358,9 @@ fn dfs(
             return;
         }
     }
+
+    stats.non_leaf_count += 1;
+    stats.branching_sum += num_actions as u64;
 
     // Sort actions: card plays first, EndCombatPhase last.
     let mut sorted_actions: Vec<&LegalAction> = action_set.actions.iter().collect();
