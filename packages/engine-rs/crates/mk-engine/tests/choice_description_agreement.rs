@@ -265,3 +265,65 @@ fn scout_choice_labels_identify_public_targets_without_revealing_enemies() {
         ]
     );
 }
+
+#[test]
+fn forked_lightning_hides_summoner_name_without_changing_choice_indexes() {
+    use mk_types::ids::EnemyTokenId;
+    const ENEMY_ONE: &str = "prowlers_1";
+    const ENEMY_TWO: &str = "prowlers_2";
+
+    let mut state = create_solo_game(42, Hero::Braevalar);
+    state.round_phase = RoundPhase::PlayerTurns;
+    mk_engine::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[EnemyTokenId::from(ENEMY_ONE), EnemyTokenId::from(ENEMY_TWO)],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    state.combat.as_mut().unwrap().enemies[0].is_summoner_hidden = true;
+    state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: None,
+        skill_id: None,
+        unit_instance_id: None,
+        options: vec![CardEffect::Noop; 3],
+        continuation: Vec::new(),
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::ForkedLightningTarget {
+            remaining: 2,
+            already_targeted: vec![],
+        },
+    }));
+    let view = to_client_state(&state, &state.players[0].id);
+    let options = &view.players[0].pending.as_ref().unwrap().options;
+    assert_eq!(options[0], "Target hidden enemy");
+    assert_eq!(options[2], "Done");
+    assert_ne!(options[1], options[0]);
+    let targeted = assert_choice_agrees(&state, 1, &options[1]);
+    let combat = targeted.combat.as_ref().unwrap();
+    assert_eq!(combat.per_enemy_attack.get("enemy_1").unwrap().ranged, 1);
+    assert!(!combat.per_enemy_attack.contains_key("enemy_0"));
+}
+
+#[test]
+fn discard_choice_uses_card_display_name() {
+    let mut state = create_solo_game(42, Hero::Arythea);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.players[0].hand = vec![CardId::from(WINGS_OF_WIND)];
+    state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: None,
+        skill_id: None,
+        unit_instance_id: None,
+        options: vec![CardEffect::Noop],
+        continuation: Vec::new(),
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::DiscardThenContinue {
+            eligible_indices: vec![0],
+        },
+    }));
+    let name = mk_data::cards::get_card(WINGS_OF_WIND).unwrap().name;
+    let resolved = assert_choice_agrees(&state, 0, &format!("Discard {name}"));
+    assert!(resolved.players[0].hand.is_empty());
+}

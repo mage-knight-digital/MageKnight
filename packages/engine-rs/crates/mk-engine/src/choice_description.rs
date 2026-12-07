@@ -300,17 +300,19 @@ fn card_display_name(card_id: &CardId) -> String {
 }
 
 fn enemy_name_from_instance(instance_id: &str, state: &GameState) -> String {
-    state
-        .combat
-        .as_ref()
-        .and_then(|c| {
-            c.enemies
-                .iter()
-                .find(|e| e.instance_id.as_str() == instance_id)
-        })
-        .and_then(|e| get_enemy(e.enemy_id.as_str()))
-        .map(|def| def.name.to_string())
-        .unwrap_or_else(|| instance_id.to_string())
+    let enemy = state.combat.as_ref().and_then(|combat| {
+        combat
+            .enemies
+            .iter()
+            .find(|enemy| enemy.instance_id.as_str() == instance_id)
+    });
+    match enemy {
+        Some(enemy) if enemy.is_summoner_hidden => "hidden enemy".to_string(),
+        Some(enemy) => get_enemy(enemy.enemy_id.as_str())
+            .map(|definition| definition.name.to_string())
+            .unwrap_or_else(|| instance_id.to_string()),
+        None => instance_id.to_string(),
+    }
 }
 
 fn effect_summary(effect: &mk_types::effect::CardEffect) -> String {
@@ -399,21 +401,6 @@ fn describe_unit_choice(option: &mk_types::pending::UnitAbilityChoiceOption) -> 
             format!("Scout {:?} draw pile", color)
         }
     }
-}
-
-/// Look up an enemy's display name from its combat instance ID.
-fn enemy_name_for_desc(instance_id: &str, state: &GameState) -> String {
-    state
-        .combat
-        .as_ref()
-        .and_then(|c| {
-            c.enemies
-                .iter()
-                .find(|e| e.instance_id.as_str() == instance_id)
-        })
-        .and_then(|e| mk_data::enemies::get_enemy(e.enemy_id.as_str()))
-        .map(|def| def.name.to_string())
-        .unwrap_or_else(|| instance_id.to_string())
 }
 
 /// Describe specialized resolutions before falling back to their effect descriptions.
@@ -516,13 +503,13 @@ fn describe_choice_resolution(
             eligible_enemy_ids, ..
         } => eligible_enemy_ids
             .get(choice_index)
-            .map(|id| format!("Target {}", enemy_name_for_desc(id, state))),
+            .map(|id| format!("Target {}", enemy_name_from_instance(id, state))),
         ChoiceResolution::CurseTarget { eligible_enemy_ids } => eligible_enemy_ids
             .get(choice_index)
-            .map(|id| format!("Curse {}", enemy_name_for_desc(id, state))),
+            .map(|id| format!("Curse {}", enemy_name_from_instance(id, state))),
         ChoiceResolution::PossessEnemyTarget { eligible_enemy_ids } => eligible_enemy_ids
             .get(choice_index)
-            .map(|id| format!("Possess {}", enemy_name_for_desc(id, state))),
+            .map(|id| format!("Possess {}", enemy_name_from_instance(id, state))),
         ChoiceResolution::ForkedLightningTarget {
             remaining,
             already_targeted,
@@ -542,7 +529,7 @@ fn describe_choice_resolution(
                 } else {
                     eligible
                         .get(choice_index)
-                        .map(|id| format!("Target {}", enemy_name_for_desc(id, state)))
+                        .map(|id| format!("Target {}", enemy_name_from_instance(id, state)))
                 }
             } else {
                 None
@@ -558,7 +545,7 @@ fn describe_choice_resolution(
                 let offset = if *targets_so_far > 0 { 1 } else { 0 };
                 eligible_enemy_ids
                     .get(choice_index - offset)
-                    .map(|id| format!("Target {}", enemy_name_for_desc(id, state)))
+                    .map(|id| format!("Target {}", enemy_name_from_instance(id, state)))
             }
         }
         // Card-targeting resolutions
@@ -575,7 +562,7 @@ fn describe_choice_resolution(
                 state.players[player_idx]
                     .hand
                     .get(idx)
-                    .map(|cid| format!("Discard {}", cid))
+                    .map(|cid| format!("Discard {}", card_display_name(cid)))
             })
         }
         ChoiceResolution::ShapeshiftCardSelect { options } => options
