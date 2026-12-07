@@ -1,0 +1,856 @@
+//! Shared site commerce eligibility, costing, and pre-mutation validation.
+//!
+//! Single source of truth for reputation/shield influence bonuses, site access
+//! rules, healing/commerce/recruitment calculations, and full transaction
+//! validation shared between `legal_actions` and `action_pipeline`.
+
+use mk_data::cards::get_spell_color;
+use mk_data::levels::get_level_stats;
+use mk_data::sites::{
+    healing_cost, is_inhabited, CITY_AA_PURCHASE_COST, CITY_ARTIFACT_PURCHASE_COST,
+    CITY_ELITE_UNIT_COST, MONASTERY_AA_PURCHASE_COST, SPELL_PURCHASE_COST,
+};
+use mk_data::units::{get_unit, is_hero_unit, UnitDefinition, UNIT_THUGS};
+use mk_types::enums::{BasicManaColor, RecruitSite, SiteType};
+use mk_types::ids::{CardId, PlayerId, UnitId, UnitInstanceId};
+use mk_types::legal_action::LegalAction;
+use mk_types::state::{GameState, PlayerFlags, PlayerState, PlayerUnit, Site};
+
+use crate::effect_queue::WOUND_CARD_ID;
+use crate::mana::can_afford_basic_mana;
+
+const BONDS_OF_LOYALTY_SKILL_ID: &str = "norowas_bonds_of_loyalty";
+const X_SPACE_REPUTATION: i8 = -7;
+
+// =============================================================================
+// Reputation & city shield influence bonus
+// =============================================================================
+
+/// Reputation influence bonus table (asymmetric, per rulebook).
+///
+/// | Rep | Bonus |
+/// |-----|-------|
+/// | -7  | -5 (X)|
+/// | -6  | -5    |
+/// | -5  | -3    |
+/// | -4  | -2    |
+/// | -3  | -1    |
+/// | -2  | -1    |
+/// | -1  |  0    |
+/// |  0  |  0    |
+/// |  1  |  0    |
+/// |  2  | +1    |
+/// |  3  | +1    |
+/// |  4  | +2    |
+/// |  5  | +2    |
+/// |  6  | +3    |
+/// |  7  | +5    |
+pub(crate) fn reputation_influence_bonus(reputation: i8) -> i32 {
+    match reputation.clamp(-7, 7) {
+        -7 => -5, // X space (blocked before reaching commerce)
+        -6 => -5,
+        -5 => -3,
+        -4 => -2,
+        -3 => -1,
+        -2 => -1,
+        -1..=1 => 0,
+        2 => 1,
+        3 => 1,
+        4 => 2,
+        5 => 2,
+        6 => 3,
+        7 => 5,
+        _ => unreachable!(),
+    }
+}
+
+/// Reputation cost modifier (negation of [`reputation_influence_bonus`]).
+pub(crate) fn reputation_cost_modifier(reputation: i8) -> i32 {
+    -reputation_influence_bonus(reputation)
+}
+
+/// Compute the unapplied blanket interaction influence bonus (reputation +
+/// conquered city shield tokens) for `player_idx`, or `None` if already applied
+/// this turn or the player is not at an inhabited site.
+fn pending_interaction_bonus_with_rep_sign(
+    state: &GameState,
+    player_idx: usize,
+    rep_sign: i32,
+) -> Option<i32> {
+    let player = &state.players[player_idx];
+
+    if player
+        .flags
+        .contains(PlayerFlags::REPUTATION_BONUS_APPLIED_THIS_TURN)
+    {
+        return None;
+    }
+
+    let pos = player.position?;
+    let hex_state = state.map.hexes.get(&pos.key())?;
+    let site = hex_state.site.as_ref()?;
+
+    if !is_inhabited(site.site_type) {
+        return None;
+    }
+
+    let rep_bonus = rep_sign * reputation_influence_bonus(player.reputation);
+    let shield_bonus = if site.site_type == SiteType::City && site.is_conquered {
+        hex_state
+            .shield_tokens
+            .iter()
+            .filter(|id| **id == player.id)
+            .count() as i32
+    } else {
+        0
+    };
+
+    Some(rep_bonus + shield_bonus)
+}
+
+/// Compute effective influence at a site, accounting for reputation bonus and
+/// shield tokens on conquered cities.
+///
+/// If the reputation bonus has already been applied this turn (flag set),
+/// returns the raw `influence_points`. Otherwise, adds the bonus that _would_
+/// be applied at interaction time so enumeration and pre-validation agree.
+pub(crate) fn compute_effective_influence(state: &GameState, player_idx: usize) -> u32 {
+    effective_influence_with_rep_sign(state, player_idx, 1)
+}
+
+/// Like [`compute_effective_influence`], but with the reputation bonus/penalty
+/// counted in reverse (used when recruiting Thugs). Shield bonuses are unaltered.
+pub(crate) fn compute_reversed_rep_influence(state: &GameState, player_idx: usize) -> u32 {
+    effective_influence_with_rep_sign(state, player_idx, -1)
+}
+
+fn effective_influence_with_rep_sign(state: &GameState, player_idx: usize, rep_sign: i32) -> u32 {
+    let base = state.players[player_idx].influence_points;
+    let Some(bonus) = pending_interaction_bonus_with_rep_sign(state, player_idx, rep_sign) else {
+        return base;
+    };
+    (base as i32 + bonus).max(0) as u32
+}
+
+/// Apply the blanket reputation + shield-token influence bonus if it hasn't
+/// been applied yet this turn. Must only be called after full transaction
+/// validation has succeeded.
+pub(crate) fn apply_interaction_bonus_if_needed(state: &mut GameState, player_idx: usize) {
+    let Some(total_bonus) = pending_interaction_bonus_with_rep_sign(state, player_idx, 1) else {
+        return;
+    };
+
+    let player = &mut state.players[player_idx];
+    if total_bonus >= 0 {
+        player.influence_points += total_bonus as u32;
+    } else {
+        player.influence_points = player
+            .influence_points
+            .saturating_sub((-total_bonus) as u32);
+    }
+
+    player
+        .flags
+        .insert(PlayerFlags::REPUTATION_BONUS_APPLIED_THIS_TURN);
+}
+
+// =============================================================================
+// Shared site access & commerce context
+// =============================================================================
+
+/// Validated site context for a commerce/recruitment action.
+pub(crate) struct CommerceSiteContext<'a> {
+    pub site: &'a Site,
+    pub effective_influence: u32,
+}
+
+/// Whether an inhabited site is accessible for general site interaction
+/// (BeginInteraction / healing). Village/Monastery/RefugeeCamp are always
+/// accessible; Keep/MageTower/City require conquest.
+pub(crate) fn site_accessible_for_interaction(site: &Site) -> bool {
+    match site.site_type {
+        SiteType::Keep | SiteType::MageTower | SiteType::City => site.is_conquered,
+        _ => true,
+    }
+}
+
+/// Whether the player can start an interaction window (`BeginInteraction`) at `site`.
+pub(crate) fn can_begin_interaction(player: &PlayerState, site: &Site) -> bool {
+    let is_interacting = player.flags.contains(PlayerFlags::IS_INTERACTING);
+    let is_healing = player
+        .flags
+        .contains(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING);
+
+    !is_interacting
+        && !is_healing
+        && is_inhabited(site.site_type)
+        && !player
+            .flags
+            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
+        && site_accessible_for_interaction(site)
+        && (site.site_type != SiteType::Monastery || !site.is_burned)
+}
+
+/// Common preconditions for all commerce and recruitment actions:
+/// not in combat, not resting, not at X-space reputation (-7), and standing on a site.
+fn validate_commerce_context<'a>(
+    state: &'a GameState,
+    player_idx: usize,
+    action_name: &str,
+) -> Result<CommerceSiteContext<'a>, String> {
+    if state.combat.is_some() {
+        return Err(format!("{action_name}: cannot interact during combat"));
+    }
+
+    let player = &state.players[player_idx];
+    if player.flags.contains(PlayerFlags::IS_RESTING)
+        || player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN)
+    {
+        return Err(format!(
+            "{action_name}: cannot interact with locals while resting"
+        ));
+    }
+    if player.reputation == X_SPACE_REPUTATION {
+        return Err(format!("{action_name}: blocked by X-space reputation"));
+    }
+
+    let pos = player
+        .position
+        .ok_or_else(|| format!("{action_name}: no position"))?;
+    let hex_state = state
+        .map
+        .hexes
+        .get(&pos.key())
+        .ok_or_else(|| format!("{action_name}: hex not found"))?;
+    let site = hex_state
+        .site
+        .as_ref()
+        .ok_or_else(|| format!("{action_name}: no site on hex"))?;
+
+    Ok(CommerceSiteContext {
+        site,
+        effective_influence: compute_effective_influence(state, player_idx),
+    })
+}
+
+/// Healing cost per HP if this site is an accessible, unburned inhabited site that offers healing.
+pub(crate) fn site_healing_cost_if_accessible(site: &Site) -> Option<u32> {
+    if !is_inhabited(site.site_type) || !site_accessible_for_interaction(site) || site.is_burned {
+        return None;
+    }
+    healing_cost(site.site_type)
+}
+
+/// Whether `site` supports Mage Tower spell purchases right now.
+pub(crate) fn can_buy_spell_at_mage_tower(site: &Site, player: &PlayerState) -> bool {
+    site.site_type == SiteType::MageTower
+        && site.is_conquered
+        && !player
+            .flags
+            .contains(PlayerFlags::HAS_COMBATTED_THIS_TURN)
+}
+
+/// Whether `site` supports Monastery AA learning right now.
+pub(crate) fn can_learn_aa_at_monastery(site: &Site) -> bool {
+    site.site_type == SiteType::Monastery && !site.is_burned
+}
+
+/// Whether `site` is a conquered City of `expected_color` and the player has not combatted this turn.
+pub(crate) fn can_use_city_commerce(
+    site: &Site,
+    player: &PlayerState,
+    expected_color: BasicManaColor,
+) -> bool {
+    site.site_type == SiteType::City
+        && site.is_conquered
+        && site.city_color == Some(expected_color)
+        && !player
+            .flags
+            .contains(PlayerFlags::HAS_COMBATTED_THIS_TURN)
+}
+
+// =============================================================================
+// Validated transaction plans — Site healing & commerce
+// =============================================================================
+
+/// Validated hero wound healing transaction (`InteractSite`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HeroHealPlan {
+    pub healing: u32,
+    pub total_cost: u32,
+}
+
+/// Validated unit healing-at-site transaction (`HealUnitAtSite`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct UnitSiteHealPlan {
+    pub unit_idx: usize,
+    pub pool_used: u32,
+    pub influence_cost: u32,
+}
+
+/// Validated spell purchase transaction (`BuySpell`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SpellPurchasePlan {
+    pub offer_index: usize,
+    pub influence_cost: u32,
+    pub mana_color: BasicManaColor,
+}
+
+/// Validated offer card purchase transaction (`LearnAdvancedAction`, `BuyCityAdvancedAction`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OfferCardPurchasePlan {
+    pub offer_index: usize,
+    pub influence_cost: u32,
+}
+
+/// Compute the maximum number of hero hand wounds healable at `site`.
+pub(crate) fn max_hero_healing_at_site(
+    player: &PlayerState,
+    cost_per_wound: u32,
+    effective_influence: u32,
+) -> u32 {
+    let wounds_in_hand = player
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == WOUND_CARD_ID)
+        .count() as u32;
+    effective_influence
+        .checked_div(cost_per_wound)
+        .map_or(wounds_in_hand, |q| q.min(wounds_in_hand))
+}
+
+/// Compute `(pool_used, influence_cost)` to heal one wound on `unit` at a site
+/// charging `cost_per_hp` influence per healing point.
+pub(crate) fn unit_site_heal_payment(
+    player: &PlayerState,
+    unit: &PlayerUnit,
+    cost_per_hp: u32,
+) -> (u32, u32) {
+    let needed_hp = unit.level as u32;
+    let pool_used = player.healing_points.min(needed_hp);
+    let hp_to_buy = needed_hp - pool_used;
+    let influence_cost = hp_to_buy * cost_per_hp;
+    (pool_used, influence_cost)
+}
+
+/// Enumerate `BuySpell` actions for the current spell offer.
+/// Shared by conquered Mage Tower and conquered Blue City.
+pub(crate) fn enumerate_spell_purchases(
+    state: &GameState,
+    player_idx: usize,
+    effective_influence: u32,
+    actions: &mut Vec<LegalAction>,
+) {
+    if effective_influence < SPELL_PURCHASE_COST {
+        return;
+    }
+    let player = &state.players[player_idx];
+    for (idx, card_id) in state.offers.spells.iter().enumerate() {
+        if let Some(color) = get_spell_color(card_id.as_str()) {
+            if can_afford_basic_mana(player, color) {
+                actions.push(LegalAction::BuySpell {
+                    card_id: card_id.clone(),
+                    offer_index: idx,
+                    mana_color: color,
+                });
+            }
+        }
+    }
+}
+
+/// Validate `InteractSite { healing }` before mutating state or undo stack.
+pub(crate) fn validate_interact_site(
+    state: &GameState,
+    player_idx: usize,
+    healing: u32,
+) -> Result<HeroHealPlan, String> {
+    if healing == 0 {
+        return Err("InteractSite: healing amount must be > 0".into());
+    }
+
+    let ctx = validate_commerce_context(state, player_idx, "InteractSite")?;
+    let cost_per_wound = site_healing_cost_if_accessible(ctx.site)
+        .ok_or_else(|| "InteractSite: site is not accessible for healing".to_string())?;
+
+    let player = &state.players[player_idx];
+    let wounds_in_hand = player
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == WOUND_CARD_ID)
+        .count() as u32;
+    if wounds_in_hand < healing {
+        return Err("InteractSite: not enough wounds in hand".into());
+    }
+
+    let total_cost = healing
+        .checked_mul(cost_per_wound)
+        .ok_or_else(|| "InteractSite: healing cost overflow".to_string())?;
+    if ctx.effective_influence < total_cost {
+        return Err("InteractSite: not enough influence".into());
+    }
+
+    Ok(HeroHealPlan {
+        healing,
+        total_cost,
+    })
+}
+
+/// Validate `HealUnitAtSite` before mutating state or undo stack.
+pub(crate) fn validate_heal_unit_at_site(
+    state: &GameState,
+    player_idx: usize,
+    unit_instance_id: &UnitInstanceId,
+) -> Result<UnitSiteHealPlan, String> {
+    let ctx = validate_commerce_context(state, player_idx, "HealUnitAtSite")?;
+    let cost_per_hp = site_healing_cost_if_accessible(ctx.site)
+        .ok_or_else(|| "HealUnitAtSite: site is not accessible for healing".to_string())?;
+
+    let player = &state.players[player_idx];
+    let unit_idx = player
+        .units
+        .iter()
+        .position(|u| u.instance_id == *unit_instance_id)
+        .ok_or_else(|| "HealUnitAtSite: unit not found".to_string())?;
+
+    let unit = &player.units[unit_idx];
+    if !unit.wounded {
+        return Err("HealUnitAtSite: unit is not wounded".into());
+    }
+
+    let (pool_used, influence_cost) = unit_site_heal_payment(player, unit, cost_per_hp);
+    if ctx.effective_influence < influence_cost {
+        return Err("HealUnitAtSite: not enough influence".into());
+    }
+
+    Ok(UnitSiteHealPlan {
+        unit_idx,
+        pool_used,
+        influence_cost,
+    })
+}
+
+/// Validate `BuySpell` before mutating state or undo stack.
+pub(crate) fn validate_buy_spell(
+    state: &GameState,
+    player_idx: usize,
+    card_id: &CardId,
+    offer_index: usize,
+    mana_color: BasicManaColor,
+) -> Result<SpellPurchasePlan, String> {
+    let ctx = validate_commerce_context(state, player_idx, "BuySpell")?;
+    let player = &state.players[player_idx];
+
+    if !can_buy_spell_at_mage_tower(ctx.site, player)
+        && !can_use_city_commerce(ctx.site, player, BasicManaColor::Blue)
+    {
+        return Err("BuySpell: site does not allow buying spells".into());
+    }
+
+    if ctx.effective_influence < SPELL_PURCHASE_COST {
+        return Err("BuySpell: insufficient influence".into());
+    }
+
+    if state.offers.spells.get(offer_index) != Some(card_id) {
+        return Err(format!(
+            "BuySpell: card '{}' not found in spell offer at index {}",
+            card_id.as_str(),
+            offer_index
+        ));
+    }
+
+    let expected_color = get_spell_color(card_id.as_str())
+        .ok_or_else(|| format!("BuySpell: unknown spell '{}'", card_id.as_str()))?;
+    if expected_color != mana_color {
+        return Err(format!(
+            "BuySpell: mana color {:?} does not match spell '{}' color {:?}",
+            mana_color,
+            card_id.as_str(),
+            expected_color
+        ));
+    }
+
+    if !can_afford_basic_mana(player, mana_color) {
+        return Err("BuySpell: cannot afford mana cost".into());
+    }
+
+    Ok(SpellPurchasePlan {
+        offer_index,
+        influence_cost: SPELL_PURCHASE_COST,
+        mana_color,
+    })
+}
+
+/// Validate `LearnAdvancedAction` (Monastery) before mutating state or undo stack.
+pub(crate) fn validate_learn_advanced_action(
+    state: &GameState,
+    player_idx: usize,
+    card_id: &CardId,
+    offer_index: usize,
+) -> Result<OfferCardPurchasePlan, String> {
+    let ctx = validate_commerce_context(state, player_idx, "LearnAA")?;
+    if !can_learn_aa_at_monastery(ctx.site) {
+        return Err("LearnAA: site does not allow learning monastery advanced actions".into());
+    }
+
+    if ctx.effective_influence < MONASTERY_AA_PURCHASE_COST {
+        return Err("LearnAA: insufficient influence".into());
+    }
+
+    if state.offers.monastery_advanced_actions.get(offer_index) != Some(card_id) {
+        return Err(format!(
+            "LearnAA: card '{}' not found in monastery offer at index {}",
+            card_id.as_str(),
+            offer_index
+        ));
+    }
+
+    Ok(OfferCardPurchasePlan {
+        offer_index,
+        influence_cost: MONASTERY_AA_PURCHASE_COST,
+    })
+}
+
+/// Validate `BuyCityAdvancedAction` (Green City) before mutating state or undo stack.
+pub(crate) fn validate_buy_city_advanced_action(
+    state: &GameState,
+    player_idx: usize,
+    card_id: &CardId,
+    offer_index: usize,
+) -> Result<OfferCardPurchasePlan, String> {
+    let ctx = validate_commerce_context(state, player_idx, "BuyCityAA")?;
+    let player = &state.players[player_idx];
+
+    if !can_use_city_commerce(ctx.site, player, BasicManaColor::Green) {
+        return Err("BuyCityAA: site does not allow green city AA purchases".into());
+    }
+
+    if ctx.effective_influence < CITY_AA_PURCHASE_COST {
+        return Err("BuyCityAA: insufficient influence".into());
+    }
+
+    if state.offers.advanced_actions.get(offer_index) != Some(card_id) {
+        return Err(format!(
+            "BuyCityAA: card '{}' not found in advanced action offer at index {}",
+            card_id.as_str(),
+            offer_index
+        ));
+    }
+
+    Ok(OfferCardPurchasePlan {
+        offer_index,
+        influence_cost: CITY_AA_PURCHASE_COST,
+    })
+}
+
+/// Validate `BuyCityAdvancedActionFromDeck` (Green City blind draw).
+pub(crate) fn validate_buy_city_aa_from_deck(
+    state: &GameState,
+    player_idx: usize,
+) -> Result<u32, String> {
+    let ctx = validate_commerce_context(state, player_idx, "BuyCityAAFromDeck")?;
+    let player = &state.players[player_idx];
+
+    if !can_use_city_commerce(ctx.site, player, BasicManaColor::Green) {
+        return Err("BuyCityAAFromDeck: site does not allow green city AA purchases".into());
+    }
+
+    if ctx.effective_influence < CITY_AA_PURCHASE_COST {
+        return Err("BuyCityAAFromDeck: insufficient influence".into());
+    }
+
+    if state.decks.advanced_action_deck.is_empty() {
+        return Err("BuyCityAAFromDeck: AA deck empty".into());
+    }
+
+    Ok(CITY_AA_PURCHASE_COST)
+}
+
+/// Validate `BuyArtifact` (Red City).
+pub(crate) fn validate_buy_artifact(state: &GameState, player_idx: usize) -> Result<u32, String> {
+    let ctx = validate_commerce_context(state, player_idx, "BuyArtifact")?;
+    let player = &state.players[player_idx];
+
+    if !can_use_city_commerce(ctx.site, player, BasicManaColor::Red) {
+        return Err("BuyArtifact: site does not allow red city artifact purchases".into());
+    }
+
+    if ctx.effective_influence < CITY_ARTIFACT_PURCHASE_COST {
+        return Err("BuyArtifact: insufficient influence".into());
+    }
+
+    if state.decks.artifact_deck.is_empty() {
+        return Err("BuyArtifact: artifact deck empty".into());
+    }
+
+    Ok(CITY_ARTIFACT_PURCHASE_COST)
+}
+
+/// Validate `AddEliteToOffer` (White City).
+pub(crate) fn validate_add_elite_to_offer(
+    state: &GameState,
+    player_idx: usize,
+) -> Result<u32, String> {
+    let ctx = validate_commerce_context(state, player_idx, "AddEliteToOffer")?;
+    let player = &state.players[player_idx];
+
+    if !can_use_city_commerce(ctx.site, player, BasicManaColor::White) {
+        return Err("AddEliteToOffer: site does not allow white city elite addition".into());
+    }
+
+    if ctx.effective_influence < CITY_ELITE_UNIT_COST {
+        return Err("AddEliteToOffer: insufficient influence".into());
+    }
+
+    if state.decks.unit_deck.is_empty() {
+        return Err("AddEliteToOffer: unit deck empty".into());
+    }
+
+    Ok(CITY_ELITE_UNIT_COST)
+}
+
+// =============================================================================
+// Shared unit recruitment eligibility, costing, and validation
+// =============================================================================
+
+/// Map a `SiteType` to a `RecruitSite`. Returns `None` if recruitment is not possible.
+pub(crate) fn site_type_to_recruit_site(site_type: SiteType) -> Option<RecruitSite> {
+    match site_type {
+        SiteType::Village => Some(RecruitSite::Village),
+        SiteType::Keep => Some(RecruitSite::Keep),
+        SiteType::MageTower => Some(RecruitSite::MageTower),
+        SiteType::Monastery => Some(RecruitSite::Monastery),
+        SiteType::City => Some(RecruitSite::City),
+        SiteType::RefugeeCamp => Some(RecruitSite::Camp),
+        SiteType::MagicalGlade => Some(RecruitSite::MagicalGlade),
+        _ => None,
+    }
+}
+
+/// Whether `site` is accessible for unit recruitment by `player_id`.
+pub(crate) fn site_accessible_for_recruitment(site: &Site, player_id: &PlayerId) -> bool {
+    if site.is_burned {
+        return false;
+    }
+    match site.site_type {
+        SiteType::Village | SiteType::RefugeeCamp | SiteType::MagicalGlade => true,
+        SiteType::Keep | SiteType::MageTower => {
+            site.is_conquered && site.owner.as_ref().is_some_and(|o| o == player_id)
+        }
+        SiteType::City => site.is_conquered,
+        SiteType::Monastery => !site.is_burned,
+        _ => false,
+    }
+}
+
+/// Tiered cost modifier for Refugee Camp recruitment.
+/// Village units: +0, Keep/MageTower/Monastery: +1, City-only: +3.
+pub(crate) fn refugee_camp_cost_modifier(unit: &UnitDefinition) -> i32 {
+    if unit.recruit_sites.contains(&RecruitSite::Village) {
+        return 0;
+    }
+    if unit.recruit_sites.contains(&RecruitSite::Keep)
+        || unit.recruit_sites.contains(&RecruitSite::MageTower)
+        || unit.recruit_sites.contains(&RecruitSite::Monastery)
+    {
+        return 1;
+    }
+    if unit.recruit_sites.contains(&RecruitSite::City) {
+        return 3;
+    }
+    0
+}
+
+/// Check if a unit can be recruited at the given site.
+pub(crate) fn unit_available_at_site(
+    unit: &UnitDefinition,
+    recruit_site: RecruitSite,
+    city_color: Option<BasicManaColor>,
+) -> bool {
+    match recruit_site {
+        RecruitSite::Camp => true,
+        RecruitSite::MagicalGlade => unit.recruit_sites.contains(&RecruitSite::MagicalGlade),
+        RecruitSite::City => {
+            if city_color == Some(BasicManaColor::White) {
+                return true;
+            }
+            unit.recruit_sites.contains(&recruit_site)
+        }
+        _ => unit.recruit_sites.contains(&recruit_site),
+    }
+}
+
+/// Check whether Heroes/Thugs exclusion blocks recruiting `unit_id`.
+pub(crate) fn violates_hero_thug_exclusion(unit_id: &str, units_recruited: &[UnitId]) -> bool {
+    if is_hero_unit(unit_id) {
+        return units_recruited.iter().any(|id| id.as_str() == UNIT_THUGS);
+    }
+    if unit_id == UNIT_THUGS {
+        return units_recruited.iter().any(|id| is_hero_unit(id.as_str()));
+    }
+    false
+}
+
+/// Effective command slot count for `player` (includes Bonds of Loyalty +1 slot).
+pub(crate) fn player_command_slots(player: &PlayerState) -> usize {
+    let mut command_slots = get_level_stats(player.level).command_slots as usize;
+    if has_bonds_of_loyalty(player) {
+        command_slots += 1;
+    }
+    command_slots
+}
+
+/// Whether the player possesses Norowas's Bonds of Loyalty skill.
+pub(crate) fn has_bonds_of_loyalty(player: &PlayerState) -> bool {
+    player
+        .skills
+        .iter()
+        .any(|s| s.as_str() == BONDS_OF_LOYALTY_SKILL_ID)
+}
+
+/// Compute the influence cost to recruit `unit` at `site` (`recruit_site`),
+/// given the player's `effective_influence` (which already accounts for any
+/// unapplied blanket reputation + city shield bonus).
+pub(crate) fn compute_unit_recruit_cost(
+    state: &GameState,
+    player_idx: usize,
+    site: &Site,
+    recruit_site: RecruitSite,
+    unit: &UnitDefinition,
+    effective_influence: u32,
+) -> u32 {
+    let player = &state.players[player_idx];
+    let has_recruited_hero = player
+        .units_recruited_this_interaction
+        .iter()
+        .any(|id| is_hero_unit(id.as_str()));
+    let is_glade = site.site_type == SiteType::MagicalGlade;
+    let rep_bonus_applied = player
+        .flags
+        .contains(PlayerFlags::REPUTATION_BONUS_APPLIED_THIS_TURN);
+
+    let base_cost = unit.influence_cost as i32;
+
+    // Per-unit reputation delta: blanket reputation bonus is already included
+    // in effective_influence, so we only need the Heroes/Thugs delta here.
+    let rep_delta = if is_glade {
+        0
+    } else {
+        let base_mod = reputation_cost_modifier(player.reputation);
+        if unit.reversed_reputation && base_mod != 0 && !rep_bonus_applied {
+            // Thugs, bonus not yet applied: the blanket bonus (clamped at 0)
+            // is applied before payment, so charge exactly what leaves the
+            // player with `reversed_effective - base_cost` influence.
+            let applied = effective_influence as i32;
+            let reversed = compute_reversed_rep_influence(state, player_idx) as i32;
+            applied - reversed
+        } else if unit.reversed_reputation && base_mod != 0 {
+            // Thugs, bonus already baked into influence_points: undo it and
+            // apply the reversed amount.
+            -2 * base_mod
+        } else if is_hero_unit(unit.id) && !has_recruited_hero {
+            // Heroes: add 1x more on top of the blanket bonus
+            base_mod
+        } else {
+            0
+        }
+    };
+
+    let camp_mod = if recruit_site == RecruitSite::Camp {
+        refugee_camp_cost_modifier(unit)
+    } else {
+        0
+    };
+
+    let mut total_cost = (base_cost + rep_delta + camp_mod).max(0) as u32;
+
+    // Bonds of Loyalty: -5 influence when the bonds slot is empty
+    if has_bonds_of_loyalty(player) && player.bonds_of_loyalty_unit_instance_id.is_none() {
+        total_cost = total_cost.saturating_sub(5);
+    }
+
+    total_cost
+}
+
+/// Validated unit recruitment transaction (`RecruitUnit`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RecruitUnitPlan {
+    pub offer_index: usize,
+    pub influence_cost: u32,
+    pub level: u8,
+}
+
+/// Validate `RecruitUnit` before mutating state or undo stack.
+pub(crate) fn validate_recruit_unit(
+    state: &GameState,
+    player_idx: usize,
+    unit_id: &UnitId,
+    offer_index: usize,
+    expected_cost: u32,
+) -> Result<RecruitUnitPlan, String> {
+    let ctx = validate_commerce_context(state, player_idx, "RecruitUnit")?;
+    let player = &state.players[player_idx];
+
+    let recruit_site = site_type_to_recruit_site(ctx.site.site_type)
+        .ok_or_else(|| "RecruitUnit: site does not allow recruitment".to_string())?;
+
+    if !site_accessible_for_recruitment(ctx.site, &player.id) {
+        return Err("RecruitUnit: site is not accessible for recruitment".into());
+    }
+
+    if player.units.len() >= player_command_slots(player) {
+        return Err("RecruitUnit: command limit reached".into());
+    }
+
+    if state.offers.units.get(offer_index) != Some(unit_id) {
+        return Err(format!(
+            "RecruitUnit: unit '{}' not found in unit offer at index {}",
+            unit_id.as_str(),
+            offer_index
+        ));
+    }
+
+    let unit_def = get_unit(unit_id.as_str())
+        .ok_or_else(|| format!("RecruitUnit: unknown unit '{}'", unit_id.as_str()))?;
+
+    if !unit_available_at_site(unit_def, recruit_site, ctx.site.city_color) {
+        return Err(format!(
+            "RecruitUnit: unit '{}' is not available at {:?}",
+            unit_id.as_str(),
+            recruit_site
+        ));
+    }
+
+    if violates_hero_thug_exclusion(unit_id.as_str(), &player.units_recruited_this_interaction) {
+        return Err(format!(
+            "RecruitUnit: unit '{}' violates hero/thug exclusion",
+            unit_id.as_str()
+        ));
+    }
+
+    let computed_cost = compute_unit_recruit_cost(
+        state,
+        player_idx,
+        ctx.site,
+        recruit_site,
+        unit_def,
+        ctx.effective_influence,
+    );
+    if expected_cost != computed_cost {
+        return Err(format!(
+            "RecruitUnit: cost mismatch for '{}' (expected {}, computed {})",
+            unit_id.as_str(),
+            expected_cost,
+            computed_cost
+        ));
+    }
+
+    if ctx.effective_influence < computed_cost {
+        return Err("RecruitUnit: insufficient influence".into());
+    }
+
+    Ok(RecruitUnitPlan {
+        offer_index,
+        influence_cost: computed_cost,
+        level: unit_def.level,
+    })
+}

@@ -325,14 +325,13 @@ pub fn apply_legal_action(
         }
 
         LegalAction::InteractSite { healing } => {
-            // Irreversible: wound removal + influence deduction
-            undo_stack.set_checkpoint();
+            // Irreversible: handler sets checkpoint only after validation succeeds
             let site_type = state.players[player_idx].position
                 .and_then(|hex| state.map.hexes.get(&hex.key()))
                 .and_then(|h| h.site.as_ref())
                 .map(|s| s.site_type);
             let heal_count = *healing;
-            let mut result = sites::apply_interact_site(state, player_idx, heal_count)?;
+            let mut result = sites::apply_interact_site(state, player_idx, heal_count, undo_stack)?;
             if let Some(st) = site_type {
                 result.events.push(GameEvent::SiteInteractionCompleted {
                     player_id: player_id.clone(),
@@ -346,8 +345,7 @@ pub fn apply_legal_action(
         }
 
         LegalAction::HealUnitAtSite { unit_instance_id } => {
-            // Reversible: unit wound removal + influence/healing point deduction (no RNG)
-            undo_stack.save(state);
+            // Reversible: handler saves snapshot only after validation succeeds
             let site_type = state.players[player_idx].position
                 .and_then(|hex| state.map.hexes.get(&hex.key()))
                 .and_then(|h| h.site.as_ref())
@@ -357,7 +355,8 @@ pub fn apply_legal_action(
                 .iter()
                 .find(|u| u.instance_id == *unit_instance_id)
                 .map(|u| u.level as u32);
-            let mut result = sites::apply_heal_unit_at_site(state, player_idx, unit_instance_id)?;
+            let mut result =
+                sites::apply_heal_unit_at_site(state, player_idx, unit_instance_id, undo_stack)?;
             if let Some(st) = site_type {
                 result.events.push(GameEvent::SiteInteractionCompleted {
                     player_id: player_id.clone(),
@@ -371,9 +370,8 @@ pub fn apply_legal_action(
         }
 
         LegalAction::SpendHealingOnUnit { unit_instance_id } => {
-            // Reversible: spend accumulated healing points on a wounded unit
-            undo_stack.save(state);
-            sites::apply_spend_healing_on_unit(state, player_idx, unit_instance_id)?
+            // Reversible: handler saves snapshot only after validation succeeds
+            sites::apply_spend_healing_on_unit(state, player_idx, unit_instance_id, undo_stack)?
         }
 
         LegalAction::PlunderSite => {
@@ -396,12 +394,18 @@ pub fn apply_legal_action(
 
         LegalAction::RecruitUnit {
             unit_id,
-            offer_index: _,
+            offer_index,
             influence_cost,
         } => {
-            // Reversible: save snapshot
-            undo_stack.save(state);
-            units::apply_recruit_unit(state, player_idx, unit_id, *influence_cost)?
+            // Reversible: handler saves snapshot only after validation succeeds
+            units::apply_recruit_unit(
+                state,
+                player_idx,
+                unit_id,
+                *offer_index,
+                *influence_cost,
+                undo_stack,
+            )?
         }
 
         LegalAction::ActivateUnit {
@@ -739,27 +743,32 @@ pub fn apply_legal_action(
         }
 
         LegalAction::BuyArtifact => {
-            // Irreversible: draws from artifact deck
-            undo_stack.set_checkpoint();
-            sites::apply_buy_artifact(state, player_idx)?
+            // Irreversible: handler sets checkpoint only after validation succeeds
+            sites::apply_buy_artifact(state, player_idx, undo_stack)?
         }
 
-        LegalAction::BuyCityAdvancedAction { card_id, .. } => {
-            // Irreversible: modifies offers
-            undo_stack.set_checkpoint();
-            sites::apply_buy_city_advanced_action(state, player_idx, card_id)?
+        LegalAction::BuyCityAdvancedAction {
+            card_id,
+            offer_index,
+        } => {
+            // Irreversible: handler sets checkpoint only after validation succeeds
+            sites::apply_buy_city_advanced_action(
+                state,
+                player_idx,
+                card_id,
+                *offer_index,
+                undo_stack,
+            )?
         }
 
         LegalAction::BuyCityAdvancedActionFromDeck => {
-            // Irreversible: draws from AA deck
-            undo_stack.set_checkpoint();
-            sites::apply_buy_city_aa_from_deck(state, player_idx)?
+            // Irreversible: handler sets checkpoint only after validation succeeds
+            sites::apply_buy_city_aa_from_deck(state, player_idx, undo_stack)?
         }
 
         LegalAction::AddEliteToOffer => {
-            // Irreversible: draws from unit deck
-            undo_stack.set_checkpoint();
-            sites::apply_add_elite_to_offer(state, player_idx)?
+            // Irreversible: handler sets checkpoint only after validation succeeds
+            sites::apply_add_elite_to_offer(state, player_idx, undo_stack)?
         }
 
         LegalAction::SelectArtifact { card_id } => {
@@ -768,16 +777,26 @@ pub fn apply_legal_action(
             sites::apply_select_artifact(state, player_idx, card_id)?
         }
 
-        LegalAction::BuySpell { card_id, mana_color, .. } => {
-            // Irreversible: consumes mana
-            undo_stack.set_checkpoint();
+        LegalAction::BuySpell {
+            card_id,
+            offer_index,
+            mana_color,
+        } => {
+            // Irreversible: handler sets checkpoint only after validation succeeds
             let cid = card_id.clone();
             let site_type = state.players[player_idx].position
                 .and_then(|hex| state.map.hexes.get(&hex.key()))
                 .and_then(|h| h.site.as_ref())
                 .map(|s| s.site_type)
                 .unwrap_or(SiteType::Monastery);
-            let mut result = sites::apply_buy_spell(state, player_idx, card_id, *mana_color)?;
+            let mut result = sites::apply_buy_spell(
+                state,
+                player_idx,
+                card_id,
+                *offer_index,
+                *mana_color,
+                undo_stack,
+            )?;
             result.events.push(GameEvent::SiteInteractionCompleted {
                 player_id: player_id.clone(),
                 site_type,
@@ -788,16 +807,24 @@ pub fn apply_legal_action(
             result
         }
 
-        LegalAction::LearnAdvancedAction { card_id, .. } => {
-            // Reversible: save snapshot
-            undo_stack.save(state);
+        LegalAction::LearnAdvancedAction {
+            card_id,
+            offer_index,
+        } => {
+            // Reversible: handler saves snapshot only after validation succeeds
             let cid = card_id.clone();
             let site_type = state.players[player_idx].position
                 .and_then(|hex| state.map.hexes.get(&hex.key()))
                 .and_then(|h| h.site.as_ref())
                 .map(|s| s.site_type)
                 .unwrap_or(SiteType::Monastery);
-            let mut result = sites::apply_learn_advanced_action(state, player_idx, card_id)?;
+            let mut result = sites::apply_learn_advanced_action(
+                state,
+                player_idx,
+                card_id,
+                *offer_index,
+                undo_stack,
+            )?;
             result.events.push(GameEvent::SiteInteractionCompleted {
                 player_id: player_id.clone(),
                 site_type,

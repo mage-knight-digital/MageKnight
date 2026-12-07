@@ -3,111 +3,14 @@
 //! Enumerates `RecruitUnit` actions at inhabited sites and
 //! `ActivateUnit` actions for ready units.
 
-use mk_data::levels::get_level_stats;
-use mk_data::units::{get_unit, is_combat_ability, is_hero_unit, is_noncombat_ability, UnitAbility, UnitDefinition};
-use mk_types::enums::{BasicManaColor, CombatPhase, ManaColor, RecruitSite, SiteType, UnitState};
-use mk_types::ids::UnitId;
+use mk_data::units::{get_unit, is_combat_ability, is_noncombat_ability, UnitAbility};
+use mk_types::enums::{CombatPhase, ManaColor, UnitState};
 use mk_types::legal_action::LegalAction;
 use mk_types::state::{CombatState, GameState, PlayerFlags, PlayerState};
 
+use crate::commerce;
+pub(crate) use crate::mana::can_afford_basic_mana as can_afford_mana;
 use crate::unit_eligibility::has_ready_unit_target;
-
-/// Reputation cost modifier table (asymmetric, per rulebook).
-/// Negation of `reputation_influence_bonus()` in sites.rs.
-fn reputation_cost_modifier(reputation: i8) -> i32 {
-    match reputation.clamp(-7, 7) {
-        -7 => 5,
-        -6 => 5,
-        -5 => 3,
-        -4 => 2,
-        -3 => 1,
-        -2 => 1,
-        -1..=1 => 0,
-        2 => -1,
-        3 => -1,
-        4 => -2,
-        5 => -2,
-        6 => -3,
-        7 => -5,
-        _ => unreachable!(),
-    }
-}
-
-/// Map a SiteType to a RecruitSite. Returns None if recruitment not possible.
-fn site_type_to_recruit_site(site_type: SiteType) -> Option<RecruitSite> {
-    match site_type {
-        SiteType::Village => Some(RecruitSite::Village),
-        SiteType::Keep => Some(RecruitSite::Keep),
-        SiteType::MageTower => Some(RecruitSite::MageTower),
-        SiteType::Monastery => Some(RecruitSite::Monastery),
-        SiteType::City => Some(RecruitSite::City),
-        SiteType::RefugeeCamp => Some(RecruitSite::Camp),
-        SiteType::MagicalGlade => Some(RecruitSite::MagicalGlade),
-        _ => None,
-    }
-}
-
-/// Tiered cost modifier for Refugee Camp recruitment.
-/// Village units: +0, Keep/MageTower/Monastery: +1, City-only: +3.
-fn refugee_camp_cost_modifier(unit: &UnitDefinition) -> i32 {
-    if unit.recruit_sites.contains(&RecruitSite::Village) {
-        return 0;
-    }
-    if unit.recruit_sites.contains(&RecruitSite::Keep)
-        || unit.recruit_sites.contains(&RecruitSite::MageTower)
-        || unit.recruit_sites.contains(&RecruitSite::Monastery)
-    {
-        return 1;
-    }
-    if unit.recruit_sites.contains(&RecruitSite::City) {
-        return 3;
-    }
-    0
-}
-
-/// Check if a unit can be recruited at the given site.
-fn unit_available_at_site(
-    unit: &UnitDefinition,
-    recruit_site: RecruitSite,
-    city_color: Option<BasicManaColor>,
-) -> bool {
-    match recruit_site {
-        RecruitSite::Camp => {
-            // Refugee Camp: any unit can be recruited (tiered cost applied separately)
-            true
-        }
-        RecruitSite::MagicalGlade => {
-            // Magical Glade: only units with MagicalGlade in recruit_sites
-            unit.recruit_sites.contains(&RecruitSite::MagicalGlade)
-        }
-        RecruitSite::City => {
-            // White city: all unit types recruitable
-            if city_color == Some(BasicManaColor::White) {
-                return true;
-            }
-            // Other cities: normal recruit_sites check
-            unit.recruit_sites.contains(&recruit_site)
-        }
-        _ => {
-            // Normal: unit's recruit_sites must include this site
-            unit.recruit_sites.contains(&recruit_site)
-        }
-    }
-}
-
-/// Check whether Heroes/Thugs exclusion blocks this recruitment.
-fn violates_hero_thug_exclusion(
-    unit_id: &str,
-    units_recruited: &[UnitId],
-) -> bool {
-    if is_hero_unit(unit_id) {
-        return units_recruited.iter().any(|id| id.as_str() == "thugs");
-    }
-    if unit_id == "thugs" {
-        return units_recruited.iter().any(|id| is_hero_unit(id.as_str()));
-    }
-    false
-}
 
 /// Enumerate actions to spend accumulated healing points on wounded units.
 ///
@@ -178,55 +81,24 @@ pub(super) fn enumerate_unit_actions(
     };
 
     // Map site type to recruit site
-    let recruit_site = match site_type_to_recruit_site(site.site_type) {
+    let recruit_site = match commerce::site_type_to_recruit_site(site.site_type) {
         Some(rs) => rs,
         None => return,
     };
 
-    // Access check
-    let accessible = match site.site_type {
-        SiteType::Village | SiteType::RefugeeCamp | SiteType::MagicalGlade => true,
-        SiteType::Keep | SiteType::MageTower => {
-            site.is_conquered
-                && site
-                    .owner
-                    .as_ref()
-                    .is_some_and(|o| *o == player.id)
-        }
-        SiteType::City => site.is_conquered,
-        SiteType::Monastery => !site.is_burned,
-        _ => false,
-    };
-
-    if !accessible || site.is_burned {
+    if !commerce::site_accessible_for_recruitment(site, &player.id) {
         return;
     }
 
     let city_color = site.city_color;
 
     // Command limit check (bonds_of_loyalty adds +1 slot)
-    let mut command_slots = get_level_stats(player.level).command_slots as usize;
-    if player.skills.iter().any(|s| s.as_str() == "norowas_bonds_of_loyalty") {
-        command_slots += 1;
-    }
-    if player.units.len() >= command_slots {
+    if player.units.len() >= commerce::player_command_slots(player) {
         return;
     }
 
-    // Whether a hero has been recruited this interaction (for doubled rep modifier)
-    let has_recruited_hero = player
-        .units_recruited_this_interaction
-        .iter()
-        .any(|id| is_hero_unit(id.as_str()));
-
-    let is_glade = site.site_type == SiteType::MagicalGlade;
-
-    let rep_bonus_applied = player
-        .flags
-        .contains(PlayerFlags::REPUTATION_BONUS_APPLIED_THIS_TURN);
-
     // Effective influence accounts for blanket reputation bonus + shield tokens
-    let effective_influence = super::sites::compute_effective_influence(state, player_idx);
+    let effective_influence = commerce::compute_effective_influence(state, player_idx);
 
     // Enumerate per unit in offer
     for (offer_idx, unit_id) in state.offers.units.iter().enumerate() {
@@ -236,68 +108,26 @@ pub(super) fn enumerate_unit_actions(
         };
 
         // Check unit is available at this site
-        if !unit_available_at_site(unit, recruit_site, city_color) {
+        if !commerce::unit_available_at_site(unit, recruit_site, city_color) {
             continue;
         }
 
         // Heroes/Thugs exclusion
-        if violates_hero_thug_exclusion(
+        if commerce::violates_hero_thug_exclusion(
             unit_id.as_str(),
             &player.units_recruited_this_interaction,
         ) {
             continue;
         }
 
-        // Compute influence cost
-        let base_cost = unit.influence_cost as i32;
-
-        // Per-unit reputation delta: blanket reputation bonus is already included
-        // in effective_influence, so we only need the Heroes/Thugs _delta_ here.
-        //
-        // Normal units: delta = 0 (blanket bonus handles everything)
-        // Thugs (reversed_reputation): blanket applied +bonus, thugs need -bonus,
-        //   net delta = -2 * base_modifier
-        // Heroes (doubled): blanket applied 1x, heroes need 2x total,
-        //   so delta = +1x the base_modifier (once per interaction)
-        let rep_delta = if is_glade {
-            0
-        } else {
-            let base_mod = reputation_cost_modifier(player.reputation);
-            if unit.reversed_reputation && base_mod != 0 && !rep_bonus_applied {
-                // Thugs, bonus not yet applied: the blanket bonus (clamped at 0)
-                // is applied before payment, so charge exactly what leaves the
-                // player with `reversed_effective - base_cost` influence.
-                let applied = effective_influence as i32;
-                let reversed = super::sites::compute_reversed_rep_influence(state, player_idx) as i32;
-                applied - reversed
-            } else if unit.reversed_reputation && base_mod != 0 {
-                // Thugs, bonus already baked into influence_points: undo it and
-                // apply the reversed amount.
-                -2 * base_mod
-            } else if is_hero_unit(unit_id.as_str()) && !has_recruited_hero {
-                // Heroes: add 1x more on top of the blanket bonus
-                base_mod
-            } else {
-                // Normal units: blanket bonus is sufficient
-                0
-            }
-        };
-
-        // Refugee camp tiered cost
-        let camp_mod = if recruit_site == RecruitSite::Camp {
-            refugee_camp_cost_modifier(unit)
-        } else {
-            0
-        };
-
-        let mut total_cost = (base_cost + rep_delta + camp_mod).max(0) as u32;
-
-        // Bonds of Loyalty: -5 influence when the bonds slot is empty
-        if player.skills.iter().any(|s| s.as_str() == "norowas_bonds_of_loyalty")
-            && player.bonds_of_loyalty_unit_instance_id.is_none()
-        {
-            total_cost = total_cost.saturating_sub(5);
-        }
+        let total_cost = commerce::compute_unit_recruit_cost(
+            state,
+            player_idx,
+            site,
+            recruit_site,
+            unit,
+            effective_influence,
+        );
 
         // Check player can afford (using effective influence which includes blanket bonus)
         if effective_influence < total_cost {
@@ -319,30 +149,6 @@ pub(super) fn enumerate_unit_actions(
 /// Check if the player has a black mana token (for Altem Mages attack modifier).
 pub(crate) fn can_afford_black_mana(player: &PlayerState) -> bool {
     player.pure_mana.iter().any(|t| t.color == ManaColor::Black)
-}
-
-/// Check if the player can afford a mana cost (matching token > gold token > crystal).
-pub(crate) fn can_afford_mana(player: &PlayerState, color: BasicManaColor) -> bool {
-    let target = ManaColor::from(color);
-
-    // 1. Matching-color mana token.
-    if player.pure_mana.iter().any(|t| t.color == target) {
-        return true;
-    }
-
-    // 2. Gold mana token (wild).
-    if player.pure_mana.iter().any(|t| t.color == ManaColor::Gold) {
-        return true;
-    }
-
-    // 3. Matching-color crystal.
-    let crystal_count = match color {
-        BasicManaColor::Red => player.crystals.red,
-        BasicManaColor::Blue => player.crystals.blue,
-        BasicManaColor::Green => player.crystals.green,
-        BasicManaColor::White => player.crystals.white,
-    };
-    crystal_count > 0
 }
 
 /// Check if a combat ability is allowed in the current combat phase.
@@ -554,6 +360,11 @@ fn has_scout_peek_targets(state: &GameState, player_idx: usize, distance: u32) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commerce::{
+        refugee_camp_cost_modifier, reputation_cost_modifier, violates_hero_thug_exclusion,
+    };
+    use mk_types::enums::BasicManaColor;
+    use mk_types::ids::UnitId;
 
     // --- reputation_cost_modifier ---
 

@@ -8,7 +8,7 @@ use mk_types::state::*;
 
 use mk_types::modifier::ModifierEffect;
 
-use crate::{combat_resolution, mana};
+use crate::{combat_resolution, commerce, mana};
 use crate::unit_eligibility::ready_unit_target_indices;
 use crate::undo::UndoStack;
 
@@ -25,32 +25,36 @@ pub(super) fn apply_recruit_unit(
     state: &mut GameState,
     player_idx: usize,
     unit_id: &mk_types::ids::UnitId,
+    offer_index: usize,
     influence_cost: u32,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
+    let plan = commerce::validate_recruit_unit(
+        state,
+        player_idx,
+        unit_id,
+        offer_index,
+        influence_cost,
+    )
+    .map_err(ApplyError::InternalError)?;
+
+    // Reversible: save snapshot only after full validation succeeds
+    undo_stack.save(state);
+
     // Apply blanket reputation + shield bonus (once per turn)
-    crate::action_pipeline::sites::apply_interaction_bonus_if_needed(state, player_idx);
+    commerce::apply_interaction_bonus_if_needed(state, player_idx);
 
     let player = &mut state.players[player_idx];
-
-    if player.influence_points < influence_cost {
-        return Err(ApplyError::InternalError(
-            "RecruitUnit: insufficient influence".into(),
-        ));
-    }
-    player.influence_points -= influence_cost;
+    player.influence_points -= plan.influence_cost;
 
     let instance_id =
         mk_types::ids::UnitInstanceId::from(format!("unit_{}", state.next_instance_counter));
     state.next_instance_counter += 1;
 
-    let level = mk_data::units::get_unit(unit_id.as_str())
-        .map(|u| u.level)
-        .unwrap_or(1);
-
     let unit = PlayerUnit {
         instance_id,
         unit_id: unit_id.clone(),
-        level,
+        level: plan.level,
         state: UnitState::Ready,
         wounded: false,
         poisoned: false,
@@ -61,18 +65,18 @@ pub(super) fn apply_recruit_unit(
 
     let inst_id = unit.instance_id.clone();
 
-    // Push unit — ArrayVec panics if over capacity, but enumeration
-    // already checked command_slots so this should always fit.
+    // Push unit — ArrayVec panics if over capacity, but validation already checked command_slots.
     state.players[player_idx].units.push(unit);
     counter!("mk_unit_recruited", "unit" => unit_id.as_str().to_string()).increment(1);
 
     // Bonds of Loyalty: track the bonds unit if this fills the extra slot
     if state.players[player_idx].bonds_of_loyalty_unit_instance_id.is_none()
-        && state.players[player_idx].skills.iter().any(|s| s.as_str() == "norowas_bonds_of_loyalty")
+        && commerce::has_bonds_of_loyalty(&state.players[player_idx])
     {
         let normal_slots = mk_data::levels::get_level_stats(
             state.players[player_idx].level,
-        ).command_slots as usize;
+        )
+        .command_slots as usize;
         if state.players[player_idx].units.len() > normal_slots {
             state.players[player_idx].bonds_of_loyalty_unit_instance_id = Some(inst_id);
         }
@@ -88,7 +92,7 @@ pub(super) fn apply_recruit_unit(
         .flags
         .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
 
-    mk_data::unit_offers::take_from_unit_offer(&mut state.offers.units, unit_id.as_str());
+    state.offers.units.remove(plan.offer_index);
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -103,67 +107,48 @@ pub(super) fn consume_mana_for_unit(
     player_idx: usize,
     color: BasicManaColor,
 ) -> Result<ManaColor, ApplyError> {
-    let target_mana = ManaColor::from(color);
+    let payment = mana::select_basic_mana_payment(&state.players[player_idx], color).ok_or_else(
+        || {
+            ApplyError::InternalError(format!(
+                "ActivateUnit: cannot afford mana cost {:?}",
+                color
+            ))
+        },
+    )?;
+
     let player = &mut state.players[player_idx];
-
-    // 1. Try matching-color mana token
-    if let Some(idx) = player.pure_mana.iter().position(|t| t.color == target_mana) {
-        player.pure_mana.remove(idx);
-        return Ok(target_mana);
-    }
-
-    // 2. Try gold mana token (wild)
-    if let Some(idx) = player
-        .pure_mana
-        .iter()
-        .position(|t| t.color == ManaColor::Gold)
-    {
-        player.pure_mana.remove(idx);
-        return Ok(ManaColor::Gold);
-    }
-
-    // 3. Try matching-color crystal
-    let crystal = match color {
-        BasicManaColor::Red => &mut player.crystals.red,
-        BasicManaColor::Blue => &mut player.crystals.blue,
-        BasicManaColor::Green => &mut player.crystals.green,
-        BasicManaColor::White => &mut player.crystals.white,
-    };
-    if *crystal > 0 {
-        *crystal -= 1;
-        match color {
-            BasicManaColor::Red => player.spent_crystals_this_turn.red += 1,
-            BasicManaColor::Blue => player.spent_crystals_this_turn.blue += 1,
-            BasicManaColor::Green => player.spent_crystals_this_turn.green += 1,
-            BasicManaColor::White => player.spent_crystals_this_turn.white += 1,
+    match payment {
+        mana::BasicManaPayment::Token {
+            index,
+            color: token_color,
+        } => {
+            player.pure_mana.remove(index);
+            Ok(token_color)
         }
-        return Ok(target_mana);
+        mana::BasicManaPayment::Crystal(crystal_color) => {
+            match crystal_color {
+                BasicManaColor::Red => {
+                    player.crystals.red -= 1;
+                    player.spent_crystals_this_turn.red += 1;
+                }
+                BasicManaColor::Blue => {
+                    player.crystals.blue -= 1;
+                    player.spent_crystals_this_turn.blue += 1;
+                }
+                BasicManaColor::Green => {
+                    player.crystals.green -= 1;
+                    player.spent_crystals_this_turn.green += 1;
+                }
+                BasicManaColor::White => {
+                    player.crystals.white -= 1;
+                    player.spent_crystals_this_turn.white += 1;
+                }
+            }
+            Ok(ManaColor::from(crystal_color))
+        }
     }
-
-    Err(ApplyError::InternalError(format!(
-        "ActivateUnit: cannot afford mana cost {:?}",
-        color
-    )))
 }
 
-
-/// Check if the player can afford a basic mana color (token > gold > crystal).
-fn can_afford_basic_mana(player: &PlayerState, color: BasicManaColor) -> bool {
-    let target = ManaColor::from(color);
-    if player.pure_mana.iter().any(|t| t.color == target) {
-        return true;
-    }
-    if player.pure_mana.iter().any(|t| t.color == ManaColor::Gold) {
-        return true;
-    }
-    let crystal_count = match color {
-        BasicManaColor::Red => player.crystals.red,
-        BasicManaColor::Blue => player.crystals.blue,
-        BasicManaColor::Green => player.crystals.green,
-        BasicManaColor::White => player.crystals.white,
-    };
-    crystal_count > 0
-}
 
 /// Consume a black mana token (for Altem Mages attack modifier).
 fn consume_black_mana(
@@ -601,8 +586,8 @@ pub(super) fn apply_activate_unit(
             use mk_types::pending::{UnitAbilityChoiceOption, AltemMagesManaScaling};
 
             let player = &state.players[player_idx];
-            let can_blue = can_afford_basic_mana(player, BasicManaColor::Blue);
-            let can_red = can_afford_basic_mana(player, BasicManaColor::Red);
+            let can_blue = mana::can_afford_basic_mana(player, BasicManaColor::Blue);
+            let can_red = mana::can_afford_basic_mana(player, BasicManaColor::Red);
             // "Both" requires blue AND red available simultaneously.
             // We need to check that after consuming one, the other is still available.
             let can_both = can_blue && can_red && can_afford_both_blue_red(player);

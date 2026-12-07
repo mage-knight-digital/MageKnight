@@ -345,6 +345,52 @@ pub fn gain_crystal(player: &mut PlayerState, color: BasicManaColor) -> bool {
     }
 }
 
+/// Selected personal-supply mana source for paying a single basic mana cost.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BasicManaPayment {
+    Token { index: usize, color: ManaColor },
+    Crystal(BasicManaColor),
+}
+
+/// Select the highest-priority personal-supply mana source for `color`
+/// (matching-color token > gold wild token > matching-color crystal).
+pub(crate) fn select_basic_mana_payment(
+    player: &PlayerState,
+    color: BasicManaColor,
+) -> Option<BasicManaPayment> {
+    let target = ManaColor::from(color);
+
+    if let Some(index) = player.pure_mana.iter().position(|t| t.color == target) {
+        return Some(BasicManaPayment::Token {
+            index,
+            color: target,
+        });
+    }
+    if let Some(index) = player
+        .pure_mana
+        .iter()
+        .position(|t| t.color == ManaColor::Gold)
+    {
+        return Some(BasicManaPayment::Token {
+            index,
+            color: ManaColor::Gold,
+        });
+    }
+
+    let crystal_count = match color {
+        BasicManaColor::Red => player.crystals.red,
+        BasicManaColor::Blue => player.crystals.blue,
+        BasicManaColor::Green => player.crystals.green,
+        BasicManaColor::White => player.crystals.white,
+    };
+    (crystal_count > 0).then_some(BasicManaPayment::Crystal(color))
+}
+
+/// Check if a player can afford a basic mana color (matching token > gold token > crystal).
+pub(crate) fn can_afford_basic_mana(player: &PlayerState, color: BasicManaColor) -> bool {
+    select_basic_mana_payment(player, color).is_some()
+}
+
 // =============================================================================
 // Tests
 // =============================================================================
