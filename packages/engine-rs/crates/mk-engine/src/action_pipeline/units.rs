@@ -1000,8 +1000,11 @@ pub(super) fn apply_resolve_select_enemy(
         let enemy_id = &eligible_enemy_ids[choice_index];
         apply_select_enemy_effects(state, player_idx, &unit_instance_id, enemy_id, &template)?;
 
+        let attribution = unit_instance_id
+            .map(crate::effect_queue::continuation::PendingChoiceAttribution::unit)
+            .unwrap_or_else(crate::effect_queue::continuation::PendingChoiceAttribution::none);
         crate::effect_queue::continuation::run_continuation(
-            state, player_idx, continuation, None, Some(undo_stack),
+            state, player_idx, continuation, attribution, Some(undo_stack),
         );
 
         Ok(ApplyResult {

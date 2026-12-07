@@ -128,7 +128,9 @@ pub(super) fn apply_resolve_circlet_of_proficiency(
                     effect_queue::continuation::run_effect(
                         state, player_idx,
                         effect_queue::QueuedEffect { effect, source_card_id: None },
-                        Vec::new(), None, Some(undo_stack),
+                        Vec::new(),
+                        effect_queue::continuation::PendingChoiceAttribution::none(),
+                        Some(undo_stack),
                     );
                 }
             }
@@ -191,52 +193,25 @@ pub(super) fn apply_resolve_maximal_effect(
     };
 
     // Resolve the effect multiplied times
-    let mut queue = effect_queue::EffectQueue::new();
-    for _ in 0..pending.multiplier {
-        queue.push(effect.clone(), Some(card_id.clone()));
-    }
+    let effects: Vec<effect_queue::QueuedEffect> = (0..pending.multiplier)
+        .map(|_| effect_queue::QueuedEffect {
+            effect: effect.clone(),
+            source_card_id: Some(card_id.clone()),
+        })
+        .collect();
+    effect_queue::continuation::run_effects(
+        state,
+        player_idx,
+        effects,
+        effect_queue::continuation::PendingChoiceAttribution::card(card_id),
+        Some(undo_stack),
+    );
 
-    match queue.drain_with_undo(state, player_idx, Some(undo_stack)) {
-        effect_queue::DrainResult::Complete => {
-            Ok(ApplyResult {
-                needs_reenumeration: true,
-                game_ended: false,
-                events: Vec::new(),
-            })
-        }
-        effect_queue::DrainResult::NeedsChoice { options, continuation, resolution } => {
-            let cont_entries: Vec<mk_types::pending::ContinuationEntry> = continuation
-                .into_iter()
-                .map(|qe| mk_types::pending::ContinuationEntry {
-                    effect: qe.effect,
-                    source_card_id: qe.source_card_id,
-                })
-                .collect();
-            state.players[player_idx].pending.active = Some(ActivePending::Choice(
-                mk_types::pending::PendingChoice {
-                    card_id: Some(card_id),
-                    skill_id: None,
-                    unit_instance_id: None,
-                    options,
-                    continuation: cont_entries,
-                    resolution,
-                    movement_bonus_applied: false,
-                },
-            ));
-            Ok(ApplyResult {
-                needs_reenumeration: true,
-                game_ended: false,
-                events: Vec::new(),
-            })
-        }
-        effect_queue::DrainResult::PendingSet => {
-            Ok(ApplyResult {
-                needs_reenumeration: true,
-                game_ended: false,
-                events: Vec::new(),
-            })
-        }
-    }
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
 }
 
 

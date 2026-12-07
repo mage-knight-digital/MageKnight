@@ -142,7 +142,7 @@ pub(crate) fn apply_resolve_tome_of_all_spells(
                     player_idx,
                     super::QueuedEffect { effect, source_card_id: Some(spell_id.clone()) },
                     Vec::new(),
-                    Some(spell_id.clone()),
+                    super::continuation::PendingChoiceAttribution::card(spell_id.clone()),
                     Some(undo_stack),
                 );
             }
