@@ -10,15 +10,15 @@ use crate::combat_resolution;
 use crate::effect_queue::WOUND_CARD_ID;
 use crate::undo::UndoStack;
 
-use super::{ApplyError, ApplyResult};
-use super::skills;
+use crate::action_result::{ApplyError, ApplyResult};
+use super::activation as skills;
 
 
 // =============================================================================
 // Puppet Master + Shapeshift skill handlers
 // =============================================================================
 
-pub(super) fn apply_puppet_master(
+pub(crate) fn apply_puppet_master(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
@@ -62,7 +62,7 @@ pub(super) fn apply_puppet_master(
 }
 
 
-pub(super) fn setup_puppet_master_use_mode(
+fn setup_puppet_master_use_mode(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
@@ -103,7 +103,7 @@ pub(super) fn setup_puppet_master_use_mode(
 
 
 /// Derive block element from enemy resistances.
-pub(super) fn derive_block_element_from_enemy(enemy_id: &str) -> Element {
+pub(crate) fn derive_block_element_from_enemy(enemy_id: &str) -> Element {
     let def = mk_data::enemies::get_enemy(enemy_id);
     let resistances = def.map(|d| d.resistances).unwrap_or(&[]);
 
@@ -170,7 +170,7 @@ pub(crate) fn execute_puppet_master_use_mode(
 }
 
 
-pub(super) fn apply_shapeshift(
+pub(crate) fn apply_shapeshift(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
@@ -232,7 +232,7 @@ pub(super) fn apply_shapeshift(
 ///
 /// Eligible: cards whose basic effect is GainMove, GainAttack, GainBlock,
 /// or a Choice where the first option is GainAttack/GainBlock (rage, determination).
-pub(super) fn classify_basic_action_for_shapeshift(card_id: &str) -> Option<(mk_types::modifier::ShapeshiftTarget, u32, Option<Element>)> {
+pub(crate) fn classify_basic_action_for_shapeshift(card_id: &str) -> Option<(mk_types::modifier::ShapeshiftTarget, u32, Option<Element>)> {
     let def = mk_data::cards::get_basic_action_card(card_id)?;
     if def.card_type != DeedCardType::BasicAction {
         return None;
@@ -242,7 +242,7 @@ pub(super) fn classify_basic_action_for_shapeshift(card_id: &str) -> Option<(mk_
 }
 
 
-pub(super) fn classify_effect_for_shapeshift(effect: &mk_types::effect::CardEffect) -> Option<(mk_types::modifier::ShapeshiftTarget, u32, Option<Element>)> {
+pub(crate) fn classify_effect_for_shapeshift(effect: &mk_types::effect::CardEffect) -> Option<(mk_types::modifier::ShapeshiftTarget, u32, Option<Element>)> {
     use mk_types::modifier::ShapeshiftTarget;
 
     match effect {
@@ -264,7 +264,7 @@ pub(super) fn classify_effect_for_shapeshift(effect: &mk_types::effect::CardEffe
 }
 
 
-pub(super) fn setup_shapeshift_type_select(
+pub(crate) fn setup_shapeshift_type_select(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
@@ -388,7 +388,7 @@ pub(crate) fn has_shapeshift_eligible_cards(state: &GameState, player_idx: usize
 // Secret Ways, Regenerate, Dueling skill handlers
 // =============================================================================
 
-pub(super) fn apply_secret_ways(
+pub(crate) fn apply_secret_ways(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
@@ -448,7 +448,7 @@ pub(super) fn apply_secret_ways(
 }
 
 
-pub(super) fn apply_regenerate(
+pub(crate) fn apply_regenerate(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
@@ -536,7 +536,7 @@ pub(super) fn apply_regenerate(
 }
 
 
-pub(super) fn mana_color_to_index(color: ManaColor) -> Option<usize> {
+pub(crate) fn mana_color_to_index(color: ManaColor) -> Option<usize> {
     match color {
         ManaColor::Red => Some(0),
         ManaColor::Blue => Some(1),
@@ -633,7 +633,7 @@ pub(crate) fn execute_regenerate(
 
 /// Check if a player has strictly the lowest fame among all players.
 /// In solo (1 player): always false.
-pub(super) fn has_strictly_lowest_fame(state: &GameState, player_idx: usize) -> bool {
+pub(crate) fn has_strictly_lowest_fame(state: &GameState, player_idx: usize) -> bool {
     if state.players.len() <= 1 {
         return false;
     }
@@ -644,7 +644,7 @@ pub(super) fn has_strictly_lowest_fame(state: &GameState, player_idx: usize) -> 
 }
 
 
-pub(super) fn apply_dueling(
+pub(crate) fn apply_dueling(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
@@ -724,7 +724,7 @@ pub(crate) fn apply_dueling_target_pub(
 
 
 /// Apply the DuelingTarget modifier for a chosen enemy.
-pub(super) fn apply_dueling_target(
+pub(crate) fn apply_dueling_target(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
@@ -890,7 +890,7 @@ pub(crate) fn mark_dueling_unit_involvement(
 // Invocation skill handler
 // =============================================================================
 
-pub(super) fn apply_invocation(
+pub(crate) fn apply_invocation(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
@@ -1001,7 +1001,7 @@ pub(crate) fn execute_invocation(
 // Polarization skill handler
 // =============================================================================
 
-pub(super) fn apply_polarization(
+pub(crate) fn apply_polarization(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
@@ -1258,7 +1258,7 @@ pub(crate) fn execute_polarization(
 // Curse skill handler (3-step)
 // =============================================================================
 
-pub(super) fn apply_curse(
+pub(crate) fn apply_curse(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
@@ -1513,7 +1513,7 @@ pub(crate) fn execute_curse_attack_index(
 // Forked Lightning skill handler (iterative loop)
 // =============================================================================
 
-pub(super) fn apply_forked_lightning(
+pub(crate) fn apply_forked_lightning(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
@@ -1569,7 +1569,7 @@ pub(super) fn apply_forked_lightning(
 }
 
 
-pub(super) fn apply_forked_lightning_hit(
+fn apply_forked_lightning_hit(
     state: &mut GameState,
     _player_idx: usize,
     enemy_instance_id: &str,
@@ -1676,7 +1676,7 @@ pub(crate) fn execute_forked_lightning_target(
 // Know Your Prey skill handler (2-step)
 // =============================================================================
 
-pub(super) fn apply_know_your_prey(
+pub(crate) fn apply_know_your_prey(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
@@ -1873,7 +1873,7 @@ pub(crate) fn execute_know_your_prey_option(
 // Enemy helpers
 // =============================================================================
 
-pub(super) fn is_enemy_fortified(enemy_id: &str) -> bool {
+pub(crate) fn is_enemy_fortified(enemy_id: &str) -> bool {
     mk_data::enemies::get_enemy(enemy_id)
         .map(|d| d.abilities.contains(&EnemyAbilityType::Fortified))
         .unwrap_or(false)

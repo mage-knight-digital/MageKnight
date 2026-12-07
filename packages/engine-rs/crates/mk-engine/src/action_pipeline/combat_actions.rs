@@ -13,7 +13,7 @@ use crate::undo::UndoStack;
 use super::{ApplyError, ApplyResult};
 use super::combat_end;
 use super::sites;
-use super::skills_complex;
+use crate::skills::skills_complex;
 
 
 // Rest functions delegated to turn_flow module

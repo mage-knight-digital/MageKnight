@@ -9,8 +9,8 @@ use mk_types::pending::ActivePending;
 use crate::{combat_resolution, effect_queue};
 use crate::undo::UndoStack;
 
-use super::{ApplyError, ApplyResult};
-use super::skills;
+use crate::action_result::{ApplyError, ApplyResult};
+use super::activation as skills;
 
 
 // =============================================================================
@@ -24,7 +24,7 @@ pub fn place_skill_in_center_pub(state: &mut GameState, player_idx: usize, skill
 
 
 /// Place an interactive skill in the center (flip + push Round/OtherPlayers markers).
-pub(super) fn place_skill_in_center(state: &mut GameState, player_idx: usize, skill_id: &SkillId) {
+pub(crate) fn place_skill_in_center(state: &mut GameState, player_idx: usize, skill_id: &SkillId) {
     use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope, RuleOverride, TerrainOrAll};
 
     // Flip skill face-down and record placement turn
@@ -85,7 +85,7 @@ pub(super) fn place_skill_in_center(state: &mut GameState, player_idx: usize, sk
 
 
 /// Prayer of Weather: terrain cost -2 for owner, place in center.
-pub(super) fn apply_prayer_of_weather(
+pub(crate) fn apply_prayer_of_weather(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
@@ -106,7 +106,7 @@ pub(super) fn apply_prayer_of_weather(
 
 
 /// Ritual of Pain: optionally discard 0-2 wounds, place in center.
-pub(super) fn apply_ritual_of_pain(
+pub(crate) fn apply_ritual_of_pain(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
@@ -172,7 +172,7 @@ pub(crate) fn execute_ritual_of_pain_discard(
 
 
 /// Nature's Vengeance: target an enemy for attack -1 + cumbersome.
-pub(super) fn apply_natures_vengeance(
+pub(crate) fn apply_natures_vengeance(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
@@ -229,7 +229,7 @@ pub(super) fn apply_natures_vengeance(
 
 
 /// Apply Nature's Vengeance effects to a target enemy: Attack -1 + Cumbersome.
-pub(super) fn apply_natures_vengeance_effects(state: &mut GameState, player_idx: usize, enemy_instance_id: &str) {
+pub(crate) fn apply_natures_vengeance_effects(state: &mut GameState, player_idx: usize, enemy_instance_id: &str) {
     let skill_id = SkillId::from("braevalar_natures_vengeance");
 
     // Attack -1 modifier
@@ -275,7 +275,7 @@ pub(crate) fn execute_natures_vengeance_target(
 
 
 /// Return an interactive skill from the center to its owner, giving the returner a benefit.
-pub(super) fn apply_return_interactive_skill(
+pub(crate) fn apply_return_interactive_skill(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
@@ -419,7 +419,7 @@ pub(super) fn apply_return_interactive_skill(
 // =============================================================================
 
 /// Initialize Master of Chaos wheel position when the skill is acquired.
-pub(super) fn init_master_of_chaos_if_needed(state: &mut GameState, player_idx: usize, skill_id: &SkillId) {
+pub(crate) fn init_master_of_chaos_if_needed(state: &mut GameState, player_idx: usize, skill_id: &SkillId) {
     if skill_id.as_str() == "krang_master_of_chaos" {
         let position = roll_master_of_chaos_initial_position(&mut state.rng);
         state.players[player_idx].master_of_chaos_state = Some(MasterOfChaosState {
@@ -430,7 +430,7 @@ pub(super) fn init_master_of_chaos_if_needed(state: &mut GameState, player_idx: 
 }
 
 
-pub(super) fn roll_master_of_chaos_initial_position(rng: &mut mk_types::rng::RngState) -> ManaColor {
+pub(crate) fn roll_master_of_chaos_initial_position(rng: &mut mk_types::rng::RngState) -> ManaColor {
     const POSITIONS: [ManaColor; 6] = [
         ManaColor::Blue, ManaColor::Green, ManaColor::Black,
         ManaColor::White, ManaColor::Red, ManaColor::Gold,
@@ -445,13 +445,13 @@ const CLOCKWISE: [ManaColor; 6] = [
     ManaColor::White, ManaColor::Red, ManaColor::Gold,
 ];
 
-pub(super) fn rotate_clockwise(current: ManaColor) -> ManaColor {
+pub(crate) fn rotate_clockwise(current: ManaColor) -> ManaColor {
     let idx = CLOCKWISE.iter().position(|&c| c == current).unwrap_or(0);
     CLOCKWISE[(idx + 1) % 6]
 }
 
 
-pub(super) fn master_of_chaos_effect(position: ManaColor) -> mk_types::effect::CardEffect {
+pub(crate) fn master_of_chaos_effect(position: ManaColor) -> mk_types::effect::CardEffect {
     use mk_types::effect::CardEffect;
     match position {
         ManaColor::Blue => CardEffect::GainBlock { amount: 3, element: Element::Physical },
@@ -473,7 +473,7 @@ pub(super) fn master_of_chaos_effect(position: ManaColor) -> mk_types::effect::C
 
 
 /// Mana Overload: choose non-Gold mana color → gain mana → center.
-pub(super) fn apply_mana_overload(
+pub(crate) fn apply_mana_overload(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
@@ -531,7 +531,7 @@ pub(crate) fn execute_mana_overload_color_select(
 
 
 /// Source Opening: choose a die to reroll → center.
-pub(super) fn apply_source_opening(
+pub(crate) fn apply_source_opening(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
@@ -616,7 +616,7 @@ pub(crate) fn execute_source_opening_die_select(
 
 
 /// Master of Chaos: rotate wheel 1 step, apply effect.
-pub(super) fn apply_master_of_chaos(
+pub(crate) fn apply_master_of_chaos(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,

@@ -17,9 +17,9 @@ mod combat_actions;
 mod combat_end;
 mod conversions;
 mod sites;
-mod skills;
-mod skills_complex;
-mod skills_interactive;
+use crate::skills::{activation as skills, skills_interactive};
+#[cfg(test)]
+use crate::skills::skills_complex;
 mod tactics;
 mod turn_flow;
 mod units;
@@ -29,58 +29,18 @@ pub use crate::modifiers::{
     expire_modifiers_round_end, expire_modifiers_turn_end, expire_modifiers_turn_start,
 };
 pub use sites::try_negate_wound_with_fortitude;
-pub use units::apply_select_enemy_effects_pub;
+pub use crate::select_enemy::apply_select_enemy_effects_pub;
 pub(crate) use units::apply_attack_with_modifiers;
-pub use skills::{
-    apply_power_of_pain_pub, apply_i_dont_give_a_damn_pub,
-    apply_who_needs_magic_pub, apply_universal_power_pub,
-    push_passive_skill_modifiers,
-};
+pub use skills::{apply_power_of_pain_pub, push_passive_skill_modifiers};
 pub use skills_interactive::place_skill_in_center_pub;
 
 // Crate-internal re-exports (used by other modules within this crate)
 pub(crate) use conversions::{effective_influence_to_block_cost, effective_move_to_attack_cost};
-pub(crate) use skills::push_universal_power_modifiers;
-pub(crate) use skills_complex::{
-    has_shapeshift_eligible_cards, know_your_prey_targets,
-    has_polarization_options,
-    apply_dueling_target_pub,
-    execute_invocation, execute_polarization,
-    setup_curse_mode, execute_curse_mode, execute_curse_attack_index,
-    execute_forked_lightning_target,
-    setup_know_your_prey_options, execute_know_your_prey_option,
-    execute_puppet_master_select_token, execute_puppet_master_use_mode,
-    execute_shapeshift_card_select, execute_shapeshift_type_select,
-    execute_regenerate,
-};
-pub(crate) use skills_interactive::{
-    execute_ritual_of_pain_discard, execute_natures_vengeance_target,
-    execute_mana_overload_color_select, execute_source_opening_die_select,
-};
-
 // =============================================================================
 // Error & result types
 // =============================================================================
 
-/// Error from applying a legal action.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ApplyError {
-    /// The action set was computed at a different epoch than the current state.
-    StaleActionSet { expected: u64, got: u64 },
-    /// Internal error — should never happen for properly enumerated actions.
-    InternalError(String),
-}
-
-/// Result of applying a legal action.
-#[derive(Debug, Clone)]
-pub struct ApplyResult {
-    /// Whether the caller should re-enumerate legal actions.
-    pub needs_reenumeration: bool,
-    /// Whether the game has ended.
-    pub game_ended: bool,
-    /// Events emitted by this action (for replay recording / activity feed).
-    pub events: Vec<GameEvent>,
-}
+pub use crate::action_result::{ApplyError, ApplyResult};
 
 // =============================================================================
 // Public API

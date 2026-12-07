@@ -2,7 +2,7 @@
 //! The existing pending types, option ordering, and action boundaries remain unchanged.
 
 use super::{eligible_colored_hand_cards, ColoredHandCardScope, ResolveResult};
-use crate::action_pipeline::{ApplyError, ApplyResult};
+use crate::action_result::{ApplyError, ApplyResult};
 use crate::mana;
 use crate::undo::UndoStack;
 use mk_types::ids::CardId;

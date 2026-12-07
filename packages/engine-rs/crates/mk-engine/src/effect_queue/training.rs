@@ -2,7 +2,7 @@
 //! The legacy pending types, selection indices, and action boundaries remain unchanged.
 
 use super::{eligible_action_hand_indices, ResolveResult};
-use crate::action_pipeline::{ApplyError, ApplyResult};
+use crate::action_result::{ApplyError, ApplyResult};
 use crate::undo::UndoStack;
 use arrayvec::ArrayVec;
 use mk_types::ids::CardId;

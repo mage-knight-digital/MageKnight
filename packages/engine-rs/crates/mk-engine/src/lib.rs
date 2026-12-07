@@ -1,8 +1,11 @@
 //! Game logic for Mage Knight — validate, execute, effects, legal actions.
 //!
 //! All mutable game logic lives here. No Python dependency.
+//! Action dispatch depends on effect, skill, card-play, and other game modules,
+//! which use the game data and types. The effect queue never imports the action pipeline.
 
 pub mod action_pipeline;
+mod action_result;
 mod card_payment;
 pub mod card_play;
 pub mod client_state;
@@ -19,6 +22,8 @@ pub mod mana;
 pub mod modifiers;
 pub mod movement;
 pub mod scoring;
+mod select_enemy;
+mod skills;
 pub mod setup;
 pub mod undo;
 mod unit_eligibility;

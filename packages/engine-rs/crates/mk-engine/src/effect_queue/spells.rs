@@ -613,7 +613,7 @@ pub(super) fn resolve_select_combat_enemy(
         1 => {
             // Auto-resolve with the single eligible enemy
             let uid: Option<mk_types::ids::UnitInstanceId> = None;
-            if crate::action_pipeline::apply_select_enemy_effects_pub(
+            if crate::select_enemy::apply_select_enemy_effects(
                 state, player_idx, &uid, &eligible_ids[0], template,
             ).is_err() {
                 return ResolveResult::Skipped;
