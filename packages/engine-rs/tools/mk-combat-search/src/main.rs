@@ -7,8 +7,7 @@ use std::time::Instant;
 
 use mk_engine::action_pipeline::{apply_legal_action, ApplyResult};
 use mk_engine::combat_search::{
-    combat_transposition_key_with_root, CombatEvalWeights, CombatScoreUpperBound,
-    TranspositionTable, DEFAULT_MAX_TRANSPOSITION_ENTRIES,
+    benchmark_combat_search, CombatSearchConfig, CombatSearchResult,
 };
 use mk_engine::legal_actions::enumerate_legal_actions;
 use mk_engine::undo::UndoStack;
@@ -23,30 +22,46 @@ type TerminalState = (GameState, Vec<LegalAction>);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mk_engine::combat_search::search_combat;
 
     #[test]
-    fn dfs_bound_includes_sword_of_justice_bonus_fame() {
-        const TEST_DIGGERS: &str = "diggers_1";
-        const TEST_SWORD: &str = "sword_of_justice";
+    fn benchmark_uses_engine_solver_reproducibly_and_replays_its_path() {
+        const DIGGERS: &str = "diggers_1";
+        const RAGE: &str = "rage";
+        const DETERMINATION: &str = "determination";
+        const STAMINA: &str = "stamina";
         let scenario = TrainingScenario::CombatDrill {
-            enemy_tokens: vec![TEST_DIGGERS.into()],
+            enemy_tokens: vec![DIGGERS.into()],
             is_fortified: false,
-            hand_override: None,
+            hand_override: Some(vec![RAGE.into(), DETERMINATION.into(), STAMINA.into()]),
             extra_cards: None,
             units: None,
             skills: None,
             crystals: None,
         };
-        let mut state = create_training_game(42, Hero::Arythea, &scenario).state;
-        state.players[0].hand = vec![TEST_SWORD.into()];
-        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
-        state.players[0].combat_accumulator.attack.normal_elements.physical = 3;
-        let pre = PreCombatSnapshot::from_state(&state);
-        let enemy = &state.combat.as_ref().unwrap().enemies[0];
-        let fame = mk_data::enemies::get_enemy(enemy.enemy_id.as_str()).unwrap().fame;
-
-        // The freely powered Sword adds one fame when the enemy is defeated.
-        assert!(upper_bound(&state, &pre, fame) >= (fame + 1) as f64 * 100.0);
+        let config = CombatSearchConfig { node_limit: 2_000, seed_rollouts: 10, ..Default::default() };
+        for seed in [42, 77, 99] {
+            let state = create_training_game(seed, Hero::Arythea, &scenario).state;
+            let expected = search_combat(&state, &config);
+            let (actual, metrics) = benchmark_combat_search(&state, &config);
+            let (repeat, repeat_metrics) = benchmark_combat_search(&state, &config);
+            assert_eq!(actual.score, expected.score);
+            assert_eq!(actual.actions, expected.actions);
+            assert_eq!(actual.nodes_visited, expected.nodes_visited);
+            assert_eq!(actual.actions, repeat.actions);
+            assert_eq!(actual.score, repeat.score);
+            assert_eq!(actual.nodes_visited, repeat.nodes_visited);
+            assert_eq!(metrics.seed_score, repeat_metrics.seed_score);
+            assert_eq!(metrics.leaves, repeat_metrics.leaves);
+            assert_eq!(metrics.branching_sum, repeat_metrics.branching_sum);
+            let mut replay = state.clone();
+            for action in &actual.actions {
+                let epoch = replay.action_epoch;
+                apply_legal_action(&mut replay, &mut UndoStack::new(), 0, action, epoch)
+                    .expect("search path must replay legally");
+            }
+            assert_eq!(CombatScore::evaluate(&PreCombatSnapshot::from_state(&state), &replay).total, actual.score);
+        }
     }
 }
 
@@ -59,7 +74,6 @@ struct PreCombatSnapshot {
     hand_size: usize,
     crystals_total: u8,
     units_wounded: usize,
-    bound: CombatScoreUpperBound,
 }
 
 impl PreCombatSnapshot {
@@ -71,7 +85,6 @@ impl PreCombatSnapshot {
             crystals_total: player.crystals.red + player.crystals.blue
                 + player.crystals.green + player.crystals.white,
             units_wounded: player.units.iter().filter(|u| u.wounded).count(),
-            bound: CombatScoreUpperBound::new(state, CombatEvalWeights::default()),
         }
     }
 }
@@ -161,174 +174,6 @@ fn step(state: &GameState, action: &LegalAction) -> Option<(GameState, LegalActi
             Some((child, actions))
         }
         Err(_) => None,
-    }
-}
-
-// =============================================================================
-// Exhaustive DFS
-// =============================================================================
-
-struct DfsContext<'a> {
-    root: &'a GameState,
-    node_limit: u64,
-    pre: &'a PreCombatSnapshot,
-}
-
-struct DfsStats {
-    nodes_visited: u64,
-    nodes_pruned: u64,
-    transpositions: u64,
-    leaves: u64,
-    max_depth: u32,
-    branching_sum: u64,
-    non_leaf_count: u64,
-    best_score: Option<CombatScore>,
-    best_path: Vec<LegalAction>,
-    score_sum: f64,
-    score_count: u64,
-    /// Total fame from killing ALL enemies (precomputed upper bound on fame)
-    total_possible_fame: u32,
-    /// Bounded transposition table: retained canonical states already explored
-    seen: TranspositionTable,
-}
-
-impl DfsStats {
-    fn new(total_possible_fame: u32) -> Self {
-        Self {
-            nodes_visited: 0, nodes_pruned: 0, transpositions: 0,
-            leaves: 0, max_depth: 0,
-            branching_sum: 0, non_leaf_count: 0,
-            best_score: None, best_path: Vec::new(),
-            score_sum: 0.0, score_count: 0,
-            total_possible_fame,
-            seen: TranspositionTable::new(DEFAULT_MAX_TRANSPOSITION_ENTRIES),
-        }
-    }
-
-    fn avg_branching(&self) -> f64 {
-        if self.non_leaf_count == 0 { 0.0 }
-        else { self.branching_sum as f64 / self.non_leaf_count as f64 }
-    }
-}
-
-/// Conservative bound shared with the engine's combat search.
-fn upper_bound(state: &GameState, pre: &PreCombatSnapshot, _total_possible_fame: u32) -> f64 {
-    pre.bound.estimate(state)
-}
-
-/// Action priority for DFS ordering. Lower = explored first.
-/// Card plays first (find kills early), EndCombatPhase last (abandoning is worst case).
-fn action_priority(action: &LegalAction) -> u32 {
-    match action {
-        LegalAction::PlayCardPowered { .. } => 0,
-        LegalAction::PlayCardBasic { .. } => 1,
-        LegalAction::PlayCardSideways { .. } => 2,
-        LegalAction::ActivateUnit { .. } => 3,
-        LegalAction::DeclareBlock { .. } => 4,
-        LegalAction::ResolveAttack => 5,
-        LegalAction::ResolveChoice { .. } => 6,
-        LegalAction::SubsetSelect { .. } => 7,
-        LegalAction::SubsetConfirm => 8,
-        LegalAction::AssignDamageToUnit { .. } => 9,
-        LegalAction::AssignDamageToHero { .. } => 10,
-        LegalAction::EndCombatPhase => 20,
-        LegalAction::Undo => 30,
-        _ => 15,
-    }
-}
-
-/// Run fast greedy rollouts to find an initial lower bound for DFS pruning.
-fn greedy_seed(
-    state: &GameState,
-    actions: &LegalActionSet,
-    pre: &PreCombatSnapshot,
-    num_rollouts: u32,
-) -> Option<(CombatScore, Vec<LegalAction>)> {
-    let mut best: Option<(CombatScore, Vec<LegalAction>)> = None;
-    let mut rng = 12345u32;
-    let mut stats = NmcsStats::default();
-
-    for _ in 0..num_rollouts {
-        let (score, path) = nmcs_rollout(state, actions, pre, &mut rng, &mut stats);
-        if best.as_ref().is_none_or(|(b, _)| score.total > b.total) {
-            best = Some((score, path));
-        }
-    }
-    best
-}
-
-fn dfs(
-    state: &GameState,
-    action_set: &LegalActionSet,
-    depth: u32,
-    ctx: &DfsContext<'_>,
-    stats: &mut DfsStats,
-    path: &mut Vec<LegalAction>,
-) {
-    if stats.nodes_visited >= ctx.node_limit { return; }
-    stats.nodes_visited += 1;
-
-    if stats.nodes_visited.is_multiple_of(500_000) {
-        let best = stats.best_score.map(|s| s.total).unwrap_or(f64::NEG_INFINITY);
-        let cap_tag = if stats.seen.reached_capacity() { " (capped)" } else { "" };
-        eprint!(
-            "\r  [DFS] nodes: {}k, pruned: {}k, transpos: {}k, stored: {}k{}, best: {:.0}    ",
-            stats.nodes_visited / 1000,
-            stats.nodes_pruned / 1000,
-            stats.transpositions / 1000,
-            stats.seen.len() / 1000,
-            cap_tag,
-            best
-        );
-    }
-
-    let num_actions = action_set.actions.len();
-
-    if is_combat_terminal(state, num_actions) {
-        stats.leaves += 1;
-        let score = CombatScore::evaluate(ctx.pre, state);
-        stats.score_sum += score.total;
-        stats.score_count += 1;
-        let is_best = stats.best_score.map(|b| score.total > b.total).unwrap_or(true);
-        if is_best {
-            stats.best_score = Some(score);
-            stats.best_path = path.clone();
-        }
-        return;
-    }
-
-    // Pruning: if the best possible outcome from here can't beat our current best, skip.
-    if let Some(ref best) = stats.best_score {
-        let ub = upper_bound(state, ctx.pre, stats.total_possible_fame);
-        if ub <= best.total {
-            stats.nodes_pruned += 1;
-            return;
-        }
-    }
-
-    // Transposition check: skip states we've already fully explored.
-    let key = combat_transposition_key_with_root(state, ctx.root);
-    if !stats.seen.record_visit(key) {
-        stats.transpositions += 1;
-        return;
-    }
-
-    stats.non_leaf_count += 1;
-    stats.branching_sum += num_actions as u64;
-    if depth > stats.max_depth { stats.max_depth = depth; }
-
-    // Sort actions by priority: card plays first, EndCombatPhase last.
-    // Finding good solutions early makes pruning much more effective.
-    let mut sorted_actions: Vec<&LegalAction> = action_set.actions.iter().collect();
-    sorted_actions.sort_by_key(|a| action_priority(a));
-
-    for action in sorted_actions {
-        if stats.nodes_visited >= ctx.node_limit { return; }
-        if let Some((child_state, child_actions)) = step(state, action) {
-            path.push(action.clone());
-            dfs(&child_state, &child_actions, depth + 1, ctx, stats, path);
-            path.pop();
-        }
     }
 }
 
@@ -1557,14 +1402,14 @@ fn heuristic_solve(state: &GameState, _pre: &PreCombatSnapshot) -> HeuristicResu
     }
 }
 
-fn compare_to_dfs(dfs_stats: &DfsStats, score: &CombatScore) {
-    if let Some(ref dfs_best) = dfs_stats.best_score {
-        let gap = dfs_best.total - score.total;
+fn compare_to_dfs(dfs_result: &CombatSearchResult, score: &CombatScore) {
+    if dfs_result.score.is_finite() {
+        let gap = dfs_result.score - score.total;
         if gap.abs() < 0.01 {
             println!("    >> MATCHES DFS optimal!");
         } else {
             println!("    >> Gap from DFS optimal: {:.0} ({:.1}%)",
-                gap, gap / dfs_best.total.abs() * 100.0);
+                gap, gap / dfs_result.score.abs() * 100.0);
         }
     }
 }
@@ -1628,58 +1473,40 @@ fn run_scenario(name: &str, scenario: TrainingScenario, seed: u32, dfs_node_limi
 
     // ---- Exhaustive DFS (seeded + tight pruning + action ordering) ----
     println!("\n--- Exhaustive DFS (limit: {dfs_node_limit}) ---");
-    let total_possible_fame: u32 = setup.state.combat.as_ref()
-        .map(|c| c.enemies.iter()
-            .map(|e| mk_data::enemies::get_enemy(e.enemy_id.as_str())
-                .map(|d| d.fame).unwrap_or(0))
-            .sum())
-        .unwrap_or(0);
-    let mut dfs_stats = DfsStats::new(total_possible_fame);
-
-    // Seed with greedy rollouts to establish a good initial lower bound for pruning.
-    let seed_start = Instant::now();
-    if let Some((seed_score, seed_path)) = greedy_seed(&setup.state, &setup.action_set, &pre, 1000) {
-        println!("  Seed score: {:.0} (from 1000 rollouts in {:.0?})", seed_score.total, seed_start.elapsed());
-        dfs_stats.best_score = Some(seed_score);
-        dfs_stats.best_path = seed_path;
+    let config = CombatSearchConfig { node_limit: dfs_node_limit, ..Default::default() };
+    let (dfs_result, metrics) = benchmark_combat_search(&setup.state, &config);
+    if let Some(seed_score) = metrics.seed_score {
+        println!("  Seed score: {:.0} (from {} rollouts in {:.0?})", seed_score, config.seed_rollouts, metrics.seed_time);
     }
-
-    let ctx = DfsContext {
-        root: &setup.state,
-        node_limit: dfs_node_limit,
-        pre: &pre,
+    println!("  Time:          {:.2?}", metrics.dfs_time);
+    println!("  Nodes:         {}", dfs_result.nodes_visited);
+    println!("  Pruned:        {}", dfs_result.nodes_pruned);
+    println!("  Transpositions:{}", dfs_result.transpositions);
+    println!("  Stored entries:{}{}", dfs_result.retained_transpositions,
+        if dfs_result.transposition_table_capped { " (table capacity reached)" } else { "" });
+    println!("  Leaves:        {}", metrics.leaves);
+    let avg_branching = if metrics.non_leaf_count == 0 { 0.0 } else {
+        metrics.branching_sum as f64 / metrics.non_leaf_count as f64
     };
-    let mut path = Vec::new();
-    let dfs_start = Instant::now();
-    dfs(&setup.state, &setup.action_set, 0, &ctx, &mut dfs_stats, &mut path);
-    let dfs_elapsed = dfs_start.elapsed();
-    eprintln!();
+    println!("  Avg branching: {:.2}", avg_branching);
+    println!("  Status:        {}", if dfs_result.complete { "COMPLETE" } else { "HIT LIMIT" });
 
-    let dfs_complete = dfs_stats.nodes_visited < dfs_node_limit;
-    println!("  Time:          {:.2?}", dfs_elapsed);
-    println!("  Nodes:         {}", dfs_stats.nodes_visited);
-    println!("  Pruned:        {}", dfs_stats.nodes_pruned);
-    println!("  Transpositions:{}", dfs_stats.transpositions);
-    println!(
-        "  Stored entries:{}{}",
-        dfs_stats.seen.len(),
-        if dfs_stats.seen.reached_capacity() {
-            " (table capacity reached)"
-        } else {
-            ""
-        }
-    );
-    println!("  Leaves:        {}", dfs_stats.leaves);
-    println!("  Avg branching: {:.2}", dfs_stats.avg_branching());
-    println!("  Status:        {}", if dfs_complete { "COMPLETE" } else { "HIT LIMIT" });
-
-    if let Some(ref score) = dfs_stats.best_score {
-        print_path("DFS BEST", score, &dfs_stats.best_path);
+    if dfs_result.score.is_finite() {
+        let score = CombatScore {
+            fame_gained: dfs_result.fame_gained,
+            wounds_taken: dfs_result.wounds_taken,
+            cards_remaining: dfs_result.cards_remaining,
+            cards_spent: pre.hand_size.saturating_sub(dfs_result.cards_remaining),
+            crystals_spent: dfs_result.crystals_spent,
+            units_newly_wounded: dfs_result.units_newly_wounded,
+            total: dfs_result.score,
+        };
+        print_path("DFS BEST", &score, &dfs_result.actions);
 
         // Replay best path and print combat state at each step
         println!("\n    Replay:");
         let mut replay = setup.state.clone();
-        for (i, action) in dfs_stats.best_path.iter().enumerate() {
+        for (i, action) in dfs_result.actions.iter().enumerate() {
             let phase_before = replay.combat.as_ref().map(|c| format!("{:?}", c.phase));
             let mut undo = UndoStack::new();
             let epoch = replay.action_epoch;
@@ -1725,7 +1552,7 @@ fn run_scenario(name: &str, scenario: TrainingScenario, seed: u32, dfs_node_limi
         println!("  Max depth:     {}", result.max_depth);
 
         print_path(&format!("Beam BEST (w={width})"), &result.best_score, &result.best_path);
-        compare_to_dfs(&dfs_stats, &result.best_score);
+        compare_to_dfs(&dfs_result, &result.best_score);
     }
 
     // ---- Phased Beam Search at various widths ----
@@ -1743,7 +1570,7 @@ fn run_scenario(name: &str, scenario: TrainingScenario, seed: u32, dfs_node_limi
         }
 
         print_path(&format!("Phased Beam BEST (w={width})"), &result.best_score, &result.best_path);
-        compare_to_dfs(&dfs_stats, &result.best_score);
+        compare_to_dfs(&dfs_result, &result.best_score);
     }
 
     // ---- Heuristic Solver ----
@@ -1774,7 +1601,7 @@ fn run_scenario(name: &str, scenario: TrainingScenario, seed: u32, dfs_node_limi
             println!("    {card_id}: (keep in hand)");
         }
     }
-    compare_to_dfs(&dfs_stats, &heuristic.score);
+    compare_to_dfs(&dfs_result, &heuristic.score);
 
     // ---- MCTS at various budgets ----
     let mcts_budgets = [100, 500, 1000, 5000];
@@ -1793,7 +1620,7 @@ fn run_scenario(name: &str, scenario: TrainingScenario, seed: u32, dfs_node_limi
 
         print_path(&format!("MCTS BEST ({budget} iters)"), &result.best_score, &result.best_path);
 
-        compare_to_dfs(&dfs_stats, &result.best_score);
+        compare_to_dfs(&dfs_result, &result.best_score);
     }
 
     // ---- NMCS at various levels ----
@@ -1813,7 +1640,7 @@ fn run_scenario(name: &str, scenario: TrainingScenario, seed: u32, dfs_node_limi
 
         print_path(&format!("NMCS BEST (level {level})"), &score, &path);
 
-        compare_to_dfs(&dfs_stats, &score);
+        compare_to_dfs(&dfs_result, &score);
     }
 }
 
