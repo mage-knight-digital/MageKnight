@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+reviews:
+  profile: chill
+  path_filters:
+    - "!bun.lock"
+    - "!packages/engine-rs/Cargo.lock"
+    - "!packages/client/public/**"
+    - "!**/dist/**"
+  path_instructions:
+    - path: "packages/engine-rs/crates/mk-engine/src/**"
+      instructions: >-
+        Focus on enumeration-vs-execution parity, deterministic BTreeMap iteration,
+        RngState threading, and validating transactions in full before mutating
+        GameState or UndoStack. For scoped refactor PRs, respect existing
+        rulebook/deck behavior pinned by existing tests rather than flagging
+        pre-existing behavior outside the PR scope.
+    - path: "packages/engine-rs/**/tests/**"
+      instructions: >-
+        Check test isolation and assertion strength (flag fixtures where an
+        earlier guard masks the validation under test) and enforce the repo's
+        No Magic Strings policy using exported or local ID constants.
+    - path: "packages/client/src/**"
+      instructions: >-
+        Focus on Rust WebSocket protocol contract parity, state synchronization,
+        and Pixi/React lifecycle cleanup; leave formatting and static lint
+        checks to oxlint and tsc.
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "**/CLAUDE.md"
+      - "**/AGENTS.md"
