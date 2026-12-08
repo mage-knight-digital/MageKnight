@@ -686,6 +686,9 @@ fn pending_discard_for_bonus_prunes_combat_phase_and_preserves_fallback() {
     const PROWLERS: &str = "prowlers";
 
     let (mut state, _undo) = setup_card_combat(MARCH, &[PROWLERS]);
+    // Clear deck so DrawCards (index 4) is combat-useful yet unresolvable — exercising
+    // both the first-pass and fallback is_resolvable guards independently of domination.
+    state.players[0].deck.clear();
     state.players[0].pending.active = Some(ActivePending::DiscardForBonus(
         PendingDiscardForBonus {
             source_card_id: CardId::from(MARCH),
@@ -701,8 +704,8 @@ fn pending_discard_for_bonus_prunes_combat_phase_and_preserves_fallback() {
                     amount: 2,
                     element: Element::Physical,
                 },
-                // Index 4: unresolvable during combat; must remain excluded even on fallback.
-                CardEffect::GainHealing { amount: 1 },
+                // Index 4: combat-useful in all phases, but unresolvable with an empty deck.
+                CardEffect::DrawCards { count: 1 },
             ],
             bonus_per_card: 1,
             max_discards: 1,

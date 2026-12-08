@@ -121,20 +121,17 @@ impl CombatPlayabilityContext {
         player_idx: usize,
         phase: CombatPhase,
     ) -> Self {
+        let in_ranged_siege = phase == CombatPhase::RangedSiege;
+        let in_block = phase == CombatPhase::Block;
         Self {
             phase,
-            has_attack_conversion: has_attack_conversion_modifier(state, player_idx),
-            has_cumbersome_enemy: has_cumbersome_enemy(state, player_idx),
-            move_cards_in_combat: is_rule_active(
-                state,
-                player_idx,
-                RuleOverride::MoveCardsInCombat,
-            ),
-            influence_cards_in_combat: is_rule_active(
-                state,
-                player_idx,
-                RuleOverride::InfluenceCardsInCombat,
-            ),
+            has_attack_conversion: in_ranged_siege
+                && has_attack_conversion_modifier(state, player_idx),
+            has_cumbersome_enemy: in_block && has_cumbersome_enemy(state, player_idx),
+            move_cards_in_combat: (in_ranged_siege || in_block)
+                && is_rule_active(state, player_idx, RuleOverride::MoveCardsInCombat),
+            influence_cards_in_combat: (in_ranged_siege || in_block)
+                && is_rule_active(state, player_idx, RuleOverride::InfluenceCardsInCombat),
         }
     }
 
