@@ -11,7 +11,7 @@ use crate::card_payment::can_pay_from_hand;
 use crate::card_play::{get_effective_sideways_value, is_rule_active};
 use crate::combat_resolution;
 use crate::effect_queue::{
-    is_resolvable, is_resolvable_excluding_hand_index, payment_preserves_effect_resources,
+    is_resolvable_excluding_hand_index, payment_preserves_effect_resources,
 };
 
 use super::utils::WOUND_CARD_ID;
@@ -519,16 +519,19 @@ fn has_playable_card_boost_target(
 
             // Powered target effect itself must be resolvable in current context
             // and remain resource-payable after spending the booster's payment.
-            if !is_resolvable(state, player_idx, &target_def.powered_effect)
-                || booster_payment.is_some_and(|payment| {
-                    !payment_preserves_effect_resources(
-                        state,
-                        player_idx,
-                        &target_def.powered_effect,
-                        payment,
-                    )
-                })
-            {
+            if !is_resolvable_excluding_hand_index(
+                state,
+                player_idx,
+                &target_def.powered_effect,
+                source_hand_index,
+            ) || booster_payment.is_some_and(|payment| {
+                !payment_preserves_effect_resources(
+                    state,
+                    player_idx,
+                    &target_def.powered_effect,
+                    payment,
+                )
+            }) {
                 return false;
             }
 
@@ -583,6 +586,11 @@ pub(super) fn discard_costs_payable_with_hand(
         }
         CardEffect::DiscardForCrystal { optional } => {
             *optional || remaining_hand.iter().any(|id| id.as_str() != WOUND_CARD_ID)
+        }
+        CardEffect::Training { .. }
+        | CardEffect::MaximalEffect { .. }
+        | CardEffect::CardBoost { .. } => {
+            !crate::effect_queue::eligible_action_hand_indices(remaining_hand).is_empty()
         }
         CardEffect::Choice { options } => options
             .iter()

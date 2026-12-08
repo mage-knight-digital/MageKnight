@@ -32,6 +32,7 @@ use mk_types::{
 
 const MAGIC_TALENT: &str = "magic_talent";
 const CONCENTRATION: &str = "concentration";
+const TRAINING: &str = "training";
 const DETERMINATION: &str = "determination";
 const MARCH: &str = "march";
 const PROMISE: &str = "promise";
@@ -1299,4 +1300,68 @@ fn magic_talent_powered_card_boost_excludes_booster_payment_from_gain() {
     assert!(with_march.players[0].pure_mana.is_empty());
     assert_eq!(with_march.players[0].move_points, 6);
     assert_eq!(with_march.players[0].hand, vec![CardId::from(MAGIC_TALENT)]);
+}
+
+#[test]
+fn card_boost_training_consistent_across_hand_removal() {
+    // 1. With only [Concentration, Training] and 2 Green sources (token + crystal),
+    //    Training has no remaining action card after both leave hand, so Concentration
+    //    powered must be rejected upfront (no unresolvable ManaSourceSelect).
+    let mut impossible = setup_state(&[CONCENTRATION, TRAINING], &[]);
+    give_token(&mut impossible, ManaColor::Green);
+    impossible.players[0].crystals.green = 1;
+    let undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&impossible, 0, &undo);
+    assert!(!legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CONCENTRATION
+    )));
+    assert!(mk_engine::card_play::play_card(&mut impossible, 0, 0, true, Some(BasicManaColor::Green)).is_err());
+    assert_eq!(
+        impossible.players[0].hand,
+        vec![CardId::from(CONCENTRATION), CardId::from(TRAINING)]
+    );
+    assert!(!impossible.players[0].pending.has_active());
+
+    // 2. With [Concentration, Training, March] and 2 Green sources, Concentration powered
+    //    prompts ManaSourceSelect and BOTH payment choices succeed after Concentration leaves hand.
+    for payment_choice_index in [0, 1] {
+        let mut playable = setup_state(&[CONCENTRATION, TRAINING, MARCH], &[]);
+        give_token(&mut playable, ManaColor::Green);
+        playable.players[0].crystals.green = 1;
+        let mut undo = UndoStack::new();
+        apply_action(
+            &mut playable,
+            &mut undo,
+            LegalAction::PlayCardPowered {
+                hand_index: 0,
+                card_id: CardId::from(CONCENTRATION),
+                mana_color: Some(BasicManaColor::Green),
+            },
+        );
+        assert!(matches!(
+            playable.players[0].pending.active,
+            Some(ActivePending::Choice(PendingChoice {
+                resolution: ChoiceResolution::ManaSourceSelect { ref payments, .. },
+                ..
+            })) if payments.len() == 2
+        ));
+        apply_action(
+            &mut playable,
+            &mut undo,
+            LegalAction::ResolveChoice {
+                choice_index: payment_choice_index,
+            },
+        );
+        // Payment revalidation succeeded and BoostTarget includes Training (index 0) and March (index 1).
+        match &playable.players[0].pending.active {
+            Some(ActivePending::Choice(PendingChoice {
+                resolution: ChoiceResolution::BoostTarget { eligible_hand_indices },
+                ..
+            })) => {
+                assert_eq!(eligible_hand_indices, &vec![0, 1]);
+            }
+            other => panic!("Expected BoostTarget after ManaSourceSelect, got {other:?}"),
+        }
+    }
 }
