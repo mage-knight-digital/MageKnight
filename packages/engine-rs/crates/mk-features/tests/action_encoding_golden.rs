@@ -129,6 +129,32 @@ fn make_choice(options: Vec<CardEffect>, resolution: ChoiceResolution) -> Active
     })
 }
 
+fn known_vocab_id(vocab: &mk_features::vocab::Vocabulary, name: &str) -> u16 {
+    let id = vocab.encode(name);
+    assert!(id > 0, "expected known vocab entry for {name:?}, got <UNK> (0)");
+    id
+}
+
+fn known_action_type(name: &str) -> u16 {
+    known_vocab_id(&ACTION_TYPE_VOCAB, name)
+}
+
+fn known_source(name: &str) -> u16 {
+    known_vocab_id(&SOURCE_VOCAB, name)
+}
+
+fn known_card(name: &str) -> u16 {
+    known_vocab_id(&CARD_VOCAB, name)
+}
+
+fn known_unit(name: &str) -> u16 {
+    known_vocab_id(&UNIT_VOCAB, name)
+}
+
+fn known_enemy(name: &str) -> u16 {
+    known_vocab_id(&ENEMY_VOCAB, name)
+}
+
 fn golden_scalars(entries: &[(usize, f32)]) -> Vec<f32> {
     let mut expected = vec![0.0f32; ACTION_SCALAR_DIM];
     for &(slot, val) in entries {
@@ -285,8 +311,8 @@ fn golden_move_action_pins_disjoint_hex_context_slots() {
     let action = LegalAction::Move { target, cost: 3 };
     let encoded = &encode_actions(&state, 0, &[action])[0];
 
-    assert_eq!(encoded.action_type_id, ACTION_TYPE_VOCAB.encode(ACTION_TYPE_MOVE));
-    assert_eq!(encoded.source_id, SOURCE_VOCAB.encode(SOURCE_NORMAL_MOVE));
+    assert_eq!(encoded.action_type_id, known_action_type(ACTION_TYPE_MOVE));
+    assert_eq!(encoded.source_id, known_source(SOURCE_NORMAL_MOVE));
     assert_eq!(encoded.card_id, 0);
     assert_eq!(encoded.unit_id, 0);
     assert_eq!(encoded.enemy_id, 0);
@@ -314,9 +340,9 @@ fn golden_powered_card_play_pins_all_34_slots() {
     };
     let encoded = &encode_actions(&state, 0, &[action])[0];
 
-    assert_eq!(encoded.action_type_id, ACTION_TYPE_VOCAB.encode(ACTION_TYPE_PLAY_CARD));
-    assert_eq!(encoded.source_id, SOURCE_VOCAB.encode(SOURCE_NORMAL_PLAY_POWERED));
-    assert_eq!(encoded.card_id, CARD_VOCAB.encode(CARD_SWIFTNESS));
+    assert_eq!(encoded.action_type_id, known_action_type(ACTION_TYPE_PLAY_CARD));
+    assert_eq!(encoded.source_id, known_source(SOURCE_NORMAL_PLAY_POWERED));
+    assert_eq!(encoded.card_id, known_card(CARD_SWIFTNESS));
     assert_eq!(
         encoded.scalars,
         golden_scalars(&[
@@ -342,7 +368,7 @@ fn golden_sideways_card_play_pins_all_34_slots() {
     };
     let encoded = &encode_actions(&state, 0, &[action])[0];
 
-    assert_eq!(encoded.card_id, CARD_VOCAB.encode(CARD_MARCH));
+    assert_eq!(encoded.card_id, known_card(CARD_MARCH));
     assert_eq!(
         encoded.scalars,
         golden_scalars(&[
@@ -378,8 +404,8 @@ fn golden_combat_declare_block_and_resolve_attack_pin_all_34_slots() {
     let resolve_attack = LegalAction::ResolveAttack;
     let encoded = encode_actions(&state, 0, &[block_swift, block_brutal, resolve_attack]);
 
-    assert_eq!(encoded[0].action_type_id, ACTION_TYPE_VOCAB.encode(ACTION_TYPE_DECLARE_BLOCK));
-    assert_eq!(encoded[0].enemy_id, ENEMY_VOCAB.encode(ENEMY_FREEZERS));
+    assert_eq!(encoded[0].action_type_id, known_action_type(ACTION_TYPE_DECLARE_BLOCK));
+    assert_eq!(encoded[0].enemy_id, known_enemy(ENEMY_FREEZERS));
     assert_eq!(
         encoded[0].scalars,
         golden_scalars(&[
@@ -391,7 +417,7 @@ fn golden_combat_declare_block_and_resolve_attack_pin_all_34_slots() {
         ])
     );
 
-    assert_eq!(encoded[1].enemy_id, ENEMY_VOCAB.encode(ENEMY_MINOTAUR));
+    assert_eq!(encoded[1].enemy_id, known_enemy(ENEMY_MINOTAUR));
     assert_eq!(
         encoded[1].scalars,
         golden_scalars(&[
@@ -403,7 +429,7 @@ fn golden_combat_declare_block_and_resolve_attack_pin_all_34_slots() {
         ])
     );
 
-    assert_eq!(encoded[2].action_type_id, ACTION_TYPE_VOCAB.encode(ACTION_TYPE_RESOLVE_ATTACK));
+    assert_eq!(encoded[2].action_type_id, known_action_type(ACTION_TYPE_RESOLVE_ATTACK));
     assert_eq!(
         encoded[2].scalars,
         golden_scalars(&[(SLOT_COMBAT_TYPE_SIEGE, 1.0)])
@@ -452,7 +478,7 @@ fn ready_units_budget_done_offset_and_unit_order_match_legal_actions() {
     let encoded = encode_actions(&state, 0, &legal.actions);
 
     // Index 0 = Done: no unit_id, SLOT_IS_END = 1.0, SLOT_HAS_UNIT = 0.0
-    assert_eq!(encoded[0].action_type_id, ACTION_TYPE_VOCAB.encode(ACTION_TYPE_RESOLVE_CHOICE));
+    assert_eq!(encoded[0].action_type_id, known_action_type(ACTION_TYPE_RESOLVE_CHOICE));
     assert_eq!(encoded[0].unit_id, 0);
     assert_eq!(
         encoded[0].scalars,
@@ -460,14 +486,14 @@ fn ready_units_budget_done_offset_and_unit_order_match_legal_actions() {
     );
 
     // Index 1 = eligible_unit_indices[0] = units[1] = foresters
-    assert_eq!(encoded[1].unit_id, UNIT_VOCAB.encode(UNIT_FORESTERS));
+    assert_eq!(encoded[1].unit_id, known_unit(UNIT_FORESTERS));
     assert_eq!(
         encoded[1].scalars,
         golden_scalars(&[(SLOT_CHOICE_INDEX, scale(1.0, 5.0)), (SLOT_HAS_UNIT, 1.0)])
     );
 
     // Index 2 = eligible_unit_indices[1] = units[0] = peasants
-    assert_eq!(encoded[2].unit_id, UNIT_VOCAB.encode(UNIT_PEASANTS));
+    assert_eq!(encoded[2].unit_id, known_unit(UNIT_PEASANTS));
     assert_eq!(
         encoded[2].scalars,
         golden_scalars(&[(SLOT_CHOICE_INDEX, scale(2.0, 5.0)), (SLOT_HAS_UNIT, 1.0)])
@@ -498,10 +524,10 @@ fn wings_of_night_handles_zero_and_nonzero_done_offsets() {
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let encoded = encode_actions(&state, 0, &legal.actions);
     assert_eq!(encoded.len(), 2);
-    assert_eq!(encoded[0].enemy_id, ENEMY_VOCAB.encode(ENEMY_PROWLERS));
+    assert_eq!(encoded[0].enemy_id, known_enemy(ENEMY_PROWLERS));
     assert_eq!(encoded[0].scalars[SLOT_HAS_ENEMY_TARGET], 1.0);
     assert_eq!(encoded[0].scalars[SLOT_IS_END], 0.0);
-    assert_eq!(encoded[1].enemy_id, ENEMY_VOCAB.encode(ENEMY_MINOTAUR));
+    assert_eq!(encoded[1].enemy_id, known_enemy(ENEMY_MINOTAUR));
 
     // targets_so_far == 1: index 0 is Done; enemies shifted to indices 1..=2
     state.players[0].pending.active = Some(make_choice(
@@ -517,9 +543,9 @@ fn wings_of_night_handles_zero_and_nonzero_done_offsets() {
     assert_eq!(encoded[0].enemy_id, 0);
     assert_eq!(encoded[0].scalars[SLOT_IS_END], 1.0);
     assert_eq!(encoded[0].scalars[SLOT_HAS_ENEMY_TARGET], 0.0);
-    assert_eq!(encoded[1].enemy_id, ENEMY_VOCAB.encode(ENEMY_MINOTAUR));
+    assert_eq!(encoded[1].enemy_id, known_enemy(ENEMY_MINOTAUR));
     assert_eq!(encoded[1].scalars[SLOT_HAS_ENEMY_TARGET], 1.0);
-    assert_eq!(encoded[2].enemy_id, ENEMY_VOCAB.encode(ENEMY_PROWLERS));
+    assert_eq!(encoded[2].enemy_id, known_enemy(ENEMY_PROWLERS));
     assert_eq!(encoded[2].scalars[SLOT_HAS_ENEMY_TARGET], 1.0);
 }
 
@@ -549,7 +575,7 @@ fn forked_lightning_trailing_done_and_hidden_enemy_privacy() {
     assert_eq!(encoded.len(), 3);
 
     // Index 0: visible minotaur
-    assert_eq!(encoded[0].enemy_id, ENEMY_VOCAB.encode(ENEMY_MINOTAUR));
+    assert_eq!(encoded[0].enemy_id, known_enemy(ENEMY_MINOTAUR));
     assert_eq!(encoded[0].scalars[SLOT_HAS_ENEMY_TARGET], 1.0);
     assert_eq!(encoded[0].scalars[SLOT_IS_END], 0.0);
 
@@ -586,9 +612,9 @@ fn discard_for_crystal_optional_skip_offset_and_card_ids() {
     assert_eq!(encoded[0].scalars[SLOT_IS_END], 0.0);
 
     // Index 1..=2 = eligible_card_ids[0..=1]
-    assert_eq!(encoded[1].card_id, CARD_VOCAB.encode(CARD_RAGE));
+    assert_eq!(encoded[1].card_id, known_card(CARD_RAGE));
     assert_eq!(encoded[1].scalars[SLOT_HAS_CARD], 1.0);
-    assert_eq!(encoded[2].card_id, CARD_VOCAB.encode(CARD_MARCH));
+    assert_eq!(encoded[2].card_id, known_card(CARD_MARCH));
     assert_eq!(encoded[2].scalars[SLOT_HAS_CARD], 1.0);
 }
 
@@ -675,9 +701,9 @@ fn mana_color_and_offer_choice_resolutions_encode_colors_cards_and_order() {
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let encoded = encode_actions(&state, 0, &legal.actions);
     assert_eq!(encoded.len(), 2);
-    assert_eq!(encoded[0].card_id, CARD_VOCAB.encode(CARD_BLOOD_RAGE));
+    assert_eq!(encoded[0].card_id, known_card(CARD_BLOOD_RAGE));
     assert_eq!(encoded[0].scalars[SLOT_HAS_CARD], 1.0);
-    assert_eq!(encoded[1].card_id, CARD_VOCAB.encode(CARD_INTIMIDATE));
+    assert_eq!(encoded[1].card_id, known_card(CARD_INTIMIDATE));
     assert_eq!(encoded[1].scalars[SLOT_HAS_CARD], 1.0);
 
     // ManaSourceSelect encodes each payment's colored source
@@ -741,10 +767,10 @@ fn mana_color_and_offer_choice_resolutions_encode_colors_cards_and_order() {
     ));
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let encoded = encode_actions(&state, 0, &legal.actions);
-    assert_eq!(encoded[0].card_id, CARD_VOCAB.encode(CARD_WOUND));
+    assert_eq!(encoded[0].card_id, known_card(CARD_WOUND));
     assert_eq!(encoded[0].scalars[SLOT_HAS_CARD], 1.0);
     assert_eq!(encoded[0].scalars[SLOT_MANA_COLOR_BLACK], 1.0);
-    assert_eq!(encoded[1].card_id, CARD_VOCAB.encode(CARD_MARCH));
+    assert_eq!(encoded[1].card_id, known_card(CARD_MARCH));
     assert_eq!(encoded[1].scalars[SLOT_HAS_CARD], 1.0);
     assert_eq!(encoded[1].scalars[SLOT_MANA_COLOR_RED], 1.0);
 }
@@ -793,10 +819,10 @@ fn mysterious_box_peaceful_moment_and_specialized_choices_encode_exhaustively() 
     assert_eq!(encoded[0].unit_id, 0);
     assert_eq!(encoded[0].scalars[SLOT_IS_END], 1.0);
     assert_eq!(encoded[1].scalars[SLOT_AMOUNT], scale(1.0, 10.0));
-    assert_eq!(encoded[2].unit_id, UNIT_VOCAB.encode(UNIT_PEASANTS));
+    assert_eq!(encoded[2].unit_id, known_unit(UNIT_PEASANTS));
     assert_eq!(encoded[2].scalars[SLOT_HAS_UNIT], 1.0);
     assert_eq!(encoded[2].scalars[SLOT_AMOUNT], 0.0);
-    assert_eq!(encoded[3].unit_id, UNIT_VOCAB.encode(UNIT_FIRE_MAGES));
+    assert_eq!(encoded[3].unit_id, known_unit(UNIT_FIRE_MAGES));
     assert_eq!(encoded[3].scalars[SLOT_HAS_UNIT], 1.0);
     assert_eq!(encoded[3].scalars[SLOT_AMOUNT], scale(1.0, 10.0));
 
@@ -820,14 +846,14 @@ fn mysterious_box_peaceful_moment_and_specialized_choices_encode_exhaustively() 
     ));
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let encoded = encode_actions(&state, 0, &legal.actions);
-    assert_eq!(encoded[0].card_id, CARD_VOCAB.encode(CARD_RUBY_RING));
+    assert_eq!(encoded[0].card_id, known_card(CARD_RUBY_RING));
     assert_eq!(encoded[0].scalars[SLOT_HAS_CARD], 1.0);
     assert_eq!(encoded[0].scalars[SLOT_IS_BASIC], 1.0);
     assert_eq!(encoded[0].scalars[SLOT_MANA_COLOR_RED], 1.0);
-    assert_eq!(encoded[1].card_id, CARD_VOCAB.encode(CARD_RUBY_RING));
+    assert_eq!(encoded[1].card_id, known_card(CARD_RUBY_RING));
     assert_eq!(encoded[1].scalars[SLOT_HAS_CARD], 1.0);
     assert_eq!(encoded[1].scalars[SLOT_IS_POWERED], 1.0);
-    assert_eq!(encoded[2].card_id, CARD_VOCAB.encode(CARD_RUBY_RING));
+    assert_eq!(encoded[2].card_id, known_card(CARD_RUBY_RING));
     assert_eq!(encoded[2].scalars[SLOT_HAS_CARD], 1.0);
     assert_eq!(encoded[2].scalars[SLOT_IS_END], 1.0);
 
@@ -852,7 +878,7 @@ fn mysterious_box_peaceful_moment_and_specialized_choices_encode_exhaustively() 
     let encoded = encode_actions(&state, 0, &legal.actions);
     assert_eq!(
         encoded[0].enemy_id,
-        ENEMY_VOCAB.encode(ENEMY_ELEMENTAL_PRIESTS)
+        known_enemy(ENEMY_ELEMENTAL_PRIESTS)
     );
     assert_eq!(encoded[0].scalars[SLOT_ENEMY_ATTACK], scale(3.0, 10.0));
     assert_eq!(encoded[0].scalars[SLOT_ELEMENT_FIRE], 1.0);
@@ -875,7 +901,7 @@ fn mysterious_box_peaceful_moment_and_specialized_choices_encode_exhaustively() 
     ));
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let encoded = encode_actions(&state, 0, &legal.actions);
-    assert_eq!(encoded[0].enemy_id, ENEMY_VOCAB.encode(ENEMY_MINOTAUR));
+    assert_eq!(encoded[0].enemy_id, known_enemy(ENEMY_MINOTAUR));
     assert_eq!(encoded[0].scalars[SLOT_HAS_ENEMY_TARGET], 1.0);
     assert_eq!(encoded[0].scalars[SLOT_ENEMY_ATTACK], scale(5.0, 10.0));
     assert_eq!(encoded[0].scalars[SLOT_ENEMY_ARMOR], scale(5.0, 20.0));
@@ -1141,7 +1167,7 @@ fn effect_driven_and_remaining_choice_resolutions_encode_cleanly() {
         },
     ));
     let encoded = encode_actions(&state, 0, &[LegalAction::ResolveChoice { choice_index: 0 }]);
-    assert_eq!(encoded[0].card_id, CARD_VOCAB.encode(CARD_RAGE));
+    assert_eq!(encoded[0].card_id, known_card(CARD_RAGE));
     assert_eq!(encoded[0].scalars[SLOT_HAS_CARD], 1.0);
 
     state.players[0].pending.active = Some(make_choice(
@@ -1151,7 +1177,7 @@ fn effect_driven_and_remaining_choice_resolutions_encode_cleanly() {
         },
     ));
     let encoded = encode_actions(&state, 0, &[LegalAction::ResolveChoice { choice_index: 0 }]);
-    assert_eq!(encoded[0].card_id, CARD_VOCAB.encode(CARD_FIREBALL));
+    assert_eq!(encoded[0].card_id, known_card(CARD_FIREBALL));
     assert_eq!(encoded[0].scalars[SLOT_HAS_CARD], 1.0);
     assert_eq!(encoded[0].scalars[SLOT_MANA_COLOR_RED], 1.0);
 }
@@ -1194,7 +1220,7 @@ fn non_choice_resolve_choice_pendings_encode_via_shared_descriptor() {
     });
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let encoded = encode_actions(&state, 0, &legal.actions);
-    assert_eq!(encoded[0].enemy_id, ENEMY_VOCAB.encode(ENEMY_PROWLERS));
+    assert_eq!(encoded[0].enemy_id, known_enemy(ENEMY_PROWLERS));
     assert_eq!(encoded[0].scalars[SLOT_HAS_ENEMY_TARGET], 1.0);
 
     // UnitAbilityChoice
@@ -1241,7 +1267,7 @@ fn non_choice_resolve_choice_pendings_encode_via_shared_descriptor() {
     let encoded = encode_actions(&state, 0, &legal.actions);
     assert_eq!(encoded.len(), 11);
     for af in &encoded {
-        assert_eq!(af.unit_id, UNIT_VOCAB.encode(UNIT_FIRE_MAGES));
+        assert_eq!(af.unit_id, known_unit(UNIT_FIRE_MAGES));
         assert_eq!(af.scalars[SLOT_HAS_UNIT], 1.0);
     }
     assert_eq!(encoded[0].scalars[SLOT_MOVE_VALUE], scale(2.0, 10.0));

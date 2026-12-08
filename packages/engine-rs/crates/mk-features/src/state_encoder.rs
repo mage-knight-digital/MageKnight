@@ -1087,11 +1087,14 @@ mod tests {
         const PROWLERS: &str = "prowlers"; // armor 3, attack 4
         const DIGGERS: &str = "diggers"; // armor 3, attack 3
         const MINOTAUR: &str = "minotaur"; // armor 5, attack 5
+        const ENEMY_INST_0: &str = "e0";
+        const ENEMY_INST_1: &str = "e1";
+        const ENEMY_INST_2: &str = "e2";
         state.combat = Some(Box::new(CombatState {
             phase: CombatPhase::Attack,
             enemies: vec![
                 CombatEnemy {
-                    instance_id: CombatInstanceId::from("e0"),
+                    instance_id: CombatInstanceId::from(ENEMY_INST_0),
                     enemy_id: EnemyId::from(DIGGERS),
                     is_blocked: false,
                     is_defeated: false,
@@ -1105,7 +1108,7 @@ mod tests {
                     origin: Default::default(),
                 },
                 CombatEnemy {
-                    instance_id: CombatInstanceId::from("e1"),
+                    instance_id: CombatInstanceId::from(ENEMY_INST_1),
                     enemy_id: EnemyId::from(MINOTAUR),
                     is_blocked: false,
                     is_defeated: false,
@@ -1119,7 +1122,7 @@ mod tests {
                     origin: Default::default(),
                 },
                 CombatEnemy {
-                    instance_id: CombatInstanceId::from("e2"),
+                    instance_id: CombatInstanceId::from(ENEMY_INST_2),
                     enemy_id: EnemyId::from(PROWLERS),
                     is_blocked: false,
                     is_defeated: false,
@@ -1168,8 +1171,9 @@ mod tests {
         place_initial_tiles(&mut state);
         let pid = state.players[0].id.clone();
         const DARK_PATHS: &str = "arythea_dark_paths";
+        const TEST_FOREST_MOD_ID: &str = "test_forest_mod";
         state.active_modifiers.push(ActiveModifier {
-            id: ModifierId::from("test_forest_mod"),
+            id: ModifierId::from(TEST_FOREST_MOD_ID),
             source: ModifierSource::Skill {
                 skill_id: SkillId::from(DARK_PATHS),
                 player_id: pid.clone(),
