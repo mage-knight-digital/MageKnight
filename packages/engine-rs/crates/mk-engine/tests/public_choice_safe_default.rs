@@ -143,6 +143,35 @@ fn auto_resolved_event_omits_private_card_source() {
 }
 
 #[test]
+fn auto_resolved_choice_emits_event_without_approved_description() {
+    use mk_engine::effect_queue::EffectQueue;
+    use mk_types::enums::Element;
+    let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    let mut queue = EffectQueue::new();
+    queue.push(
+        CardEffect::Choice {
+            options: vec![CardEffect::ApplyModifier {
+                effect: ModifierEffect::HeroDamageReduction {
+                    amount: 2,
+                    elements: vec![Element::Physical],
+                },
+                duration: ModifierDuration::Combat,
+                scope: ModifierScope::SelfScope,
+            }],
+        },
+        None,
+    );
+    queue.drain(&mut state, 0);
+    assert!(state.event_buffer.iter().any(|event| matches!(
+        event,
+        GameEvent::ChoiceResolved {
+            chosen_description: None,
+            ..
+        }
+    )));
+}
+
+#[test]
 fn manual_choice_event_keeps_visible_card_and_skill_sources() {
     use mk_types::ids::SkillId;
     const PUBLIC_CARD: &str = "tranquility";

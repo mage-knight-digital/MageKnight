@@ -183,10 +183,16 @@ pub(crate) fn public_choice_description(
             let effect = choice.options.get(index)?;
             let safe_effect = || public_effect_description(effect);
             match &choice.resolution {
-                ChoiceResolution::MysteriousBoxUse { .. } => Some(if index < 2 {
-                    safe_effect().unwrap_or_else(|| "Use revealed artifact".to_string())
-                } else {
-                    "Skip revealed artifact".to_string()
+                ChoiceResolution::MysteriousBoxUse { .. } => Some(match index {
+                    0 | 1 => {
+                        let mode = if index == 0 { "basic" } else { "powered" };
+                        let label = format!("Use artifact ({mode})");
+                        match safe_effect() {
+                            Some(effect) => format!("{label} → {effect}"),
+                            None => label,
+                        }
+                    }
+                    _ => "Skip revealed artifact".to_string(),
                 }),
                 ChoiceResolution::DiscardThenContinue { .. } => {
                     Some(safe_effect().unwrap_or_else(|| "Discard a card".to_string()))

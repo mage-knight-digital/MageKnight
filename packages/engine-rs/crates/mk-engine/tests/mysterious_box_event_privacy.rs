@@ -14,6 +14,7 @@ use mk_types::{
 
 const MYSTERIOUS_BOX: &str = "mysterious_box";
 const RUBY_RING: &str = "ruby_ring";
+const DRUIDIC_STAFF: &str = "druidic_staff";
 
 #[test]
 fn mysterious_box_basic_choice_preserves_public_effect_without_revealing_artifact() {
@@ -60,7 +61,10 @@ fn mysterious_box_basic_choice_preserves_public_effect_without_revealing_artifac
             _ => None,
         })
         .expect("expected choice narration");
-    assert_eq!(description, &public_effect);
+    assert_eq!(
+        description,
+        &format!("Use artifact (basic) → {public_effect}")
+    );
     assert!(!description.contains(RUBY_RING));
 }
 
@@ -83,7 +87,10 @@ fn mysterious_box_powered_and_skip_events_do_not_expose_the_artifact() {
     let powered_effect = choice.options[1]
         .describe()
         .expect("powered effect should have public narration");
-    for (index, expected) in [(1, powered_effect.as_str()), (2, "Skip revealed artifact")] {
+    for (index, expected) in [
+        (1, format!("Use artifact (powered) → {powered_effect}")),
+        (2, "Skip revealed artifact".to_string()),
+    ] {
         let mut selected = state.clone();
         let mut selected_undo = UndoStack::new();
         let legal = enumerate_legal_actions_with_undo(&selected, 0, &selected_undo);
@@ -105,5 +112,54 @@ fn mysterious_box_powered_and_skip_events_do_not_expose_the_artifact() {
             .expect("expected choice narration");
         assert_eq!(description, expected);
         assert!(!description.contains(RUBY_RING));
+    }
+}
+
+#[test]
+fn mysterious_box_distinguishes_staff_modes_without_naming_the_artifact() {
+    let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.players[0].hand = vec![CardId::from(MYSTERIOUS_BOX)];
+    state.offers.artifacts = vec![CardId::from(DRUIDIC_STAFF)];
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(MYSTERIOUS_BOX),
+        },
+        legal.epoch,
+    )
+    .unwrap();
+    for (index, mode) in [(0, "basic"), (1, "powered")] {
+        let mut selected = state.clone();
+        let mut selected_undo = UndoStack::new();
+        let legal = enumerate_legal_actions_with_undo(&selected, 0, &selected_undo);
+        let result = apply_legal_action(
+            &mut selected,
+            &mut selected_undo,
+            0,
+            &LegalAction::ResolveChoice {
+                choice_index: index,
+            },
+            legal.epoch,
+        )
+        .unwrap();
+        let desc = result
+            .events
+            .iter()
+            .find_map(|event| match event {
+                GameEvent::ChoiceResolved {
+                    chosen_description, ..
+                } => chosen_description.as_deref(),
+                _ => None,
+            })
+            .unwrap();
+        assert!(desc.contains(mode));
+        assert!(!desc.contains("Druidic Staff"));
+        assert!(!desc.contains(DRUIDIC_STAFF));
     }
 }

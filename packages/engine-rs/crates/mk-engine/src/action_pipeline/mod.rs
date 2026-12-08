@@ -205,9 +205,19 @@ pub fn apply_legal_action(
                     pending, &state.players[player_idx], state, player_idx, *choice_index,
                 )
             });
+            // Scout targets are private; the room-wide event cannot expose their
+            // position in the deterministic option list. Resolution uses the real index.
+            let public_index = match active {
+                Some(mk_types::pending::ActivePending::UnitAbilityChoice { options, .. })
+                    if matches!(options.get(*choice_index), Some(
+                        mk_types::pending::UnitAbilityChoiceOption::ScoutPeekHex { .. }
+                        | mk_types::pending::UnitAbilityChoiceOption::ScoutPeekPile { .. }
+                    )) => 0,
+                _ => *choice_index,
+            };
             events.push(GameEvent::ChoiceResolved {
                 player_id: player_id.clone(),
-                choice_index: *choice_index,
+                choice_index: public_index,
                 card_id: source_card,
                 skill_id: source_skill,
                 chosen_description: chosen_desc,

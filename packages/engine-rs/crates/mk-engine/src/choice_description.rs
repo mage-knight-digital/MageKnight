@@ -524,7 +524,11 @@ pub(crate) fn describe_choice_resolution(
         }),
         ChoiceResolution::CallToArmsAbilitySelect { ability_entries } => ability_entries
             .get(choice_index)
-            .map(|(_, effect)| crate::effect_queue::describe_call_to_arms_ability(effect)),
+            .map(|(_, effect)| {
+                effect.describe().unwrap_or_else(|| {
+                    crate::effect_queue::describe_call_to_arms_ability(effect)
+                })
+            }),
         ChoiceResolution::DuelingTarget { eligible_enemy_ids }
         | ChoiceResolution::KnowYourPreyTarget { eligible_enemy_ids }
         | ChoiceResolution::NaturesVengeanceTarget {

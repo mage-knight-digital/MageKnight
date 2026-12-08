@@ -127,6 +127,7 @@ pub enum GameEvent {
     /// A choice was resolved (generic — covers pending choices).
     ChoiceResolved {
         player_id: PlayerId,
+        /// Zeroed for private Scout targets; action resolution uses the actual index.
         choice_index: usize,
         /// Source card that created this choice, if any.
         #[serde(skip_serializing_if = "Option::is_none")]

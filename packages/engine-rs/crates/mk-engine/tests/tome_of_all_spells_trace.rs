@@ -113,11 +113,22 @@ fn no_eligible() -> Value {
     );
     json!({"result": format!("{:?}", queue.drain(&mut state, 0)), "snapshot": snapshot(&state, &UndoStack::new(), json!([]))})
 }
+
+fn baseline_with_auto_choice_event() -> Value {
+    let mut baseline: Value = serde_json::from_str(include_str!("fixtures/tome_of_all_spells_main.json")).unwrap();
+    // Tremor's single undescribed option now emits the choice event instead
+    // of falling back to a generic action event.
+    for scenario in ["basic_multiple_second", "powered_multiple_second"] {
+        baseline[scenario][3]["events"] = json!([{
+            "type": "choiceResolved", "player_id": "player_0", "choice_index": 0, "card_id": TREMOR
+        }]);
+    }
+    baseline
+}
 #[test]
 fn tome_matches_main_baseline() {
     let mut actual = json!({"no_eligible": no_eligible(), "basic_no_match": play_trace(&[RESTORATION], false, None), "basic_one": play_trace(&[FIREBALL], false, Some(0)), "basic_multiple_first": play_trace(&[FIREBALL, TREMOR], false, Some(0)), "basic_multiple_second": play_trace(&[FIREBALL, TREMOR], false, Some(1)), "basic_nested": play_trace(&[FLAME_WALL], false, Some(0)), "powered_nested": play_trace(&[MANA_MELTDOWN], true, Some(0)), "powered_one": play_trace(&[FIREBALL], true, Some(0)), "powered_multiple_second": play_trace(&[FIREBALL, TREMOR], true, Some(1))});
-    let mut expected: Value =
-        serde_json::from_str(include_str!("fixtures/tome_of_all_spells_main.json")).unwrap();
+    let mut expected = baseline_with_auto_choice_event();
     // This legacy trace deliberately captured the lost Mana Meltdown choice.
     // The corrected behavior is asserted independently below.
     actual.as_object_mut().unwrap().remove("powered_nested");
@@ -127,8 +138,7 @@ fn tome_matches_main_baseline() {
 
 #[test]
 fn baseline_pauses_resume_with_the_same_results() {
-    let baseline: Value =
-        serde_json::from_str(include_str!("fixtures/tome_of_all_spells_main.json")).unwrap();
+    let baseline = baseline_with_auto_choice_event();
     for (scenario, choices) in [
         ("basic_no_match", vec![(1, 2)]),
         ("basic_one", vec![(1, 2), (2, 0)]),
