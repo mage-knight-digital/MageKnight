@@ -1,4 +1,4 @@
-use mk_types::enums::{CombatPhase, DeedCardType, DiscardForBonusFilter, GladeWoundChoice};
+use mk_types::enums::{DeedCardType, DiscardForBonusFilter, GladeWoundChoice};
 use mk_types::legal_action::{CardEndTurnDecision, LegalAction, TacticDecisionData};
 use mk_types::pending::{ActivePending, PendingLevelUpReward, PendingTacticDecision, SiteReward};
 use mk_types::state::PlayerFlags;
@@ -8,7 +8,7 @@ use crate::effect_queue::{
 };
 use crate::undo::UndoStack;
 
-use super::cards::{is_dominated_in_attack, is_dominated_in_block, is_dominated_in_ranged_siege, is_influence_only, is_move_only};
+use super::cards::{is_pending_option_dominated, CombatPlayabilityContext};
 
 pub(super) fn enumerate_pending(
     active: &ActivePending,
@@ -22,36 +22,15 @@ pub(super) fn enumerate_pending(
             // Category 7: ResolveChoice by index.
             let player = &state.players[player_idx];
             let is_interacting = player.flags.contains(PlayerFlags::IS_INTERACTING);
-            let in_combat = state.combat.is_some();
-            let combat_phase = state.combat.as_ref().map(|c| c.phase);
+            let combat_ctx = state
+                .combat
+                .as_ref()
+                .map(|c| CombatPlayabilityContext::from_state(state, player_idx, c.phase));
             let pre_filter_len = actions.len();
 
             for (i, option) in choice.options.iter().enumerate() {
-                // Skip influence-only options when not interacting (and not in combat).
-                if !in_combat && !is_interacting && is_influence_only(option) {
+                if is_pending_option_dominated(option, is_interacting, combat_ctx.as_ref()) {
                     continue;
-                }
-                // Skip move-only options when interacting (and not in combat).
-                if !in_combat && is_interacting && is_move_only(option) {
-                    continue;
-                }
-                // Prune options dominated in the current combat phase.
-                if let Some(phase) = combat_phase {
-                    let dominated = match phase {
-                        CombatPhase::RangedSiege => {
-                            is_dominated_in_ranged_siege(state, player_idx, option)
-                        }
-                        CombatPhase::Block => {
-                            is_dominated_in_block(state, player_idx, option)
-                        }
-                        CombatPhase::Attack => {
-                            is_dominated_in_attack(state, player_idx, option)
-                        }
-                        _ => false,
-                    };
-                    if dominated {
-                        continue;
-                    }
                 }
                 actions.push(LegalAction::ResolveChoice { choice_index: i });
             }
@@ -70,8 +49,10 @@ pub(super) fn enumerate_pending(
             // Count eligible cards for discard
             let player = &state.players[player_idx];
             let is_interacting = player.flags.contains(PlayerFlags::IS_INTERACTING);
-            let in_combat = state.combat.is_some();
-            let combat_phase = state.combat.as_ref().map(|c| c.phase);
+            let combat_ctx = state
+                .combat
+                .as_ref()
+                .map(|c| CombatPlayabilityContext::from_state(state, player_idx, c.phase));
             let eligible_count = count_eligible_for_discard(
                 &player.hand,
                 dfb.discard_filter,
@@ -84,30 +65,8 @@ pub(super) fn enumerate_pending(
                 if !is_resolvable(state, player_idx, opt) {
                     continue;
                 }
-                // Mode gating
-                if !in_combat && !is_interacting && is_influence_only(opt) {
+                if is_pending_option_dominated(opt, is_interacting, combat_ctx.as_ref()) {
                     continue;
-                }
-                if !in_combat && is_interacting && is_move_only(opt) {
-                    continue;
-                }
-                // Prune options dominated in the current combat phase.
-                if let Some(phase) = combat_phase {
-                    let dominated = match phase {
-                        CombatPhase::RangedSiege => {
-                            is_dominated_in_ranged_siege(state, player_idx, opt)
-                        }
-                        CombatPhase::Block => {
-                            is_dominated_in_block(state, player_idx, opt)
-                        }
-                        CombatPhase::Attack => {
-                            is_dominated_in_attack(state, player_idx, opt)
-                        }
-                        _ => false,
-                    };
-                    if dominated {
-                        continue;
-                    }
                 }
                 for dc in 0..=actual_max {
                     actions.push(LegalAction::ResolveDiscardForBonus {

@@ -510,3 +510,240 @@ fn site_reward_unit_with_dummy_player_does_not_panic() {
         .collect();
     assert_eq!(rewards.len(), 2, "Expected 2 unit reward choices, got {rewards:?}");
 }
+
+// =========================================================================
+// Shared pending option pruning & fallback
+// =========================================================================
+
+fn set_pending_choice(state: &mut GameState, options: Vec<mk_types::effect::CardEffect>) {
+    use mk_types::pending::{ChoiceResolution, PendingChoice};
+
+    state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: None,
+        skill_id: None,
+        unit_instance_id: None,
+        options,
+        continuation: vec![],
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::Standard,
+    }));
+}
+
+fn resolve_choice_indices(state: &GameState) -> Vec<usize> {
+    enumerate_legal_actions(state, 0)
+        .actions
+        .into_iter()
+        .filter_map(|a| match a {
+            LegalAction::ResolveChoice { choice_index } => Some(choice_index),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn pending_choice_prunes_by_interaction_and_combat_phase_and_preserves_fallback() {
+    use mk_types::effect::CardEffect;
+    use mk_types::ids::ModifierId;
+    use mk_types::modifier::*;
+
+    const MARCH: &str = "march";
+    const PROWLERS: &str = "prowlers";
+    const ZOMBIE_HORDE: &str = "zombie_horde";
+    const MOD_COLDFIRE: &str = "mod_coldfire";
+
+    // Normal turn: not interacting prunes influence-only; interacting prunes move-only.
+    let mut state = setup_game(vec![MARCH]);
+    set_pending_choice(
+        &mut state,
+        vec![
+            CardEffect::GainMove { amount: 2 },
+            CardEffect::GainInfluence { amount: 2 },
+        ],
+    );
+    assert_eq!(resolve_choice_indices(&state), vec![0]);
+
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    assert_eq!(resolve_choice_indices(&state), vec![1]);
+
+    // Normal fallback: if every option is filtered, emit all options so the player cannot deadlock.
+    state.players[0].flags.remove(PlayerFlags::IS_INTERACTING);
+    set_pending_choice(
+        &mut state,
+        vec![
+            CardEffect::GainInfluence { amount: 2 },
+            CardEffect::GainInfluence { amount: 4 },
+        ],
+    );
+    assert_eq!(resolve_choice_indices(&state), vec![0, 1]);
+
+    // RangedSiege: only ranged attack survives without conversion; melee joins with TransformAttacksColdFire.
+    let (mut rs_state, _undo) = setup_card_combat(MARCH, &[PROWLERS]);
+    rs_state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+    set_pending_choice(
+        &mut rs_state,
+        vec![
+            CardEffect::GainMove { amount: 2 },
+            CardEffect::GainBlock {
+                amount: 2,
+                element: Element::Physical,
+            },
+            CardEffect::GainAttack {
+                amount: 2,
+                combat_type: CombatType::Ranged,
+                element: Element::Physical,
+            },
+            CardEffect::GainAttack {
+                amount: 3,
+                combat_type: CombatType::Melee,
+                element: Element::Physical,
+            },
+        ],
+    );
+    assert_eq!(resolve_choice_indices(&rs_state), vec![2]);
+
+    let pid = rs_state.players[0].id.clone();
+    rs_state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_COLDFIRE),
+        source: ModifierSource::Card {
+            card_id: CardId::from(MOD_COLDFIRE),
+            player_id: pid.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::TransformAttacksColdFire,
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+    assert_eq!(resolve_choice_indices(&rs_state), vec![2, 3]);
+
+    // Block without Cumbersome keeps only Block; with Cumbersome keeps Move + Block.
+    let (mut block_state, _undo) = setup_card_combat(MARCH, &[PROWLERS]);
+    block_state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let block_options = vec![
+        CardEffect::GainMove { amount: 2 },
+        CardEffect::GainBlock {
+            amount: 2,
+            element: Element::Physical,
+        },
+        CardEffect::GainAttack {
+            amount: 3,
+            combat_type: CombatType::Melee,
+            element: Element::Physical,
+        },
+    ];
+    set_pending_choice(&mut block_state, block_options.clone());
+    assert_eq!(resolve_choice_indices(&block_state), vec![1]);
+
+    let (mut cumb_block_state, _undo) = setup_card_combat(MARCH, &[ZOMBIE_HORDE]);
+    cumb_block_state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    set_pending_choice(&mut cumb_block_state, block_options);
+    assert_eq!(resolve_choice_indices(&cumb_block_state), vec![0, 1]);
+
+    // Attack prunes Move, Block, and WingsOfNight; fallback restores all when every option is pruned.
+    let (mut attack_state, _undo) = setup_card_combat(MARCH, &[PROWLERS]);
+    attack_state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    set_pending_choice(
+        &mut attack_state,
+        vec![
+            CardEffect::GainMove { amount: 2 },
+            CardEffect::GainBlock {
+                amount: 2,
+                element: Element::Physical,
+            },
+            CardEffect::WingsOfNight,
+            CardEffect::GainAttack {
+                amount: 3,
+                combat_type: CombatType::Melee,
+                element: Element::Physical,
+            },
+        ],
+    );
+    assert_eq!(resolve_choice_indices(&attack_state), vec![3]);
+
+    set_pending_choice(
+        &mut attack_state,
+        vec![
+            CardEffect::GainMove { amount: 2 },
+            CardEffect::GainBlock {
+                amount: 2,
+                element: Element::Physical,
+            },
+            CardEffect::WingsOfNight,
+        ],
+    );
+    assert_eq!(resolve_choice_indices(&attack_state), vec![0, 1, 2]);
+
+    // AssignDamage does not prune options.
+    attack_state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    assert_eq!(resolve_choice_indices(&attack_state), vec![0, 1, 2]);
+}
+
+#[test]
+fn pending_discard_for_bonus_prunes_combat_phase_and_preserves_fallback() {
+    use mk_types::effect::CardEffect;
+    use mk_types::pending::PendingDiscardForBonus;
+
+    const MARCH: &str = "march";
+    const PROWLERS: &str = "prowlers";
+
+    let (mut state, _undo) = setup_card_combat(MARCH, &[PROWLERS]);
+    state.players[0].pending.active = Some(ActivePending::DiscardForBonus(
+        PendingDiscardForBonus {
+            source_card_id: CardId::from(MARCH),
+            choice_options: vec![
+                CardEffect::GainMove { amount: 2 },
+                CardEffect::GainInfluence { amount: 2 },
+                CardEffect::GainAttack {
+                    amount: 2,
+                    combat_type: CombatType::Melee,
+                    element: Element::Physical,
+                },
+                CardEffect::GainBlock {
+                    amount: 2,
+                    element: Element::Physical,
+                },
+            ],
+            bonus_per_card: 1,
+            max_discards: 1,
+            discard_filter: DiscardForBonusFilter::AnyMaxOneWound,
+        },
+    ));
+
+    let collect_dfb = |s: &GameState| -> Vec<(usize, usize)> {
+        enumerate_legal_actions(s, 0)
+            .actions
+            .into_iter()
+            .filter_map(|a| match a {
+                LegalAction::ResolveDiscardForBonus {
+                    choice_index,
+                    discard_count,
+                } => Some((choice_index, discard_count)),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // Block phase keeps only Block (index 3) with discard_count 0..=1.
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    assert_eq!(collect_dfb(&state), vec![(3, 0), (3, 1)]);
+
+    // Attack phase keeps only Attack (index 2) with discard_count 0..=1.
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    assert_eq!(collect_dfb(&state), vec![(2, 0), (2, 1)]);
+
+    // RangedSiege prunes all four options -> fallback emits all resolvable options × 0..=1.
+    state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+    assert_eq!(
+        collect_dfb(&state),
+        vec![
+            (0, 0),
+            (0, 1),
+            (1, 0),
+            (1, 1),
+            (2, 0),
+            (2, 1),
+            (3, 0),
+            (3, 1),
+        ]
+    );
+}
