@@ -5189,6 +5189,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let mut state = test_state();
         state.offers.spells = vec![];
         state.players[0].hand = vec![CardId::from("march")];
+        state.players[0].pure_mana.push(make_mana_token(ManaColor::Green));
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MagicTalentBasic, None);
         let result = queue.drain(&mut state, 0);
@@ -5198,56 +5199,66 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn magic_talent_basic_no_colored_hand_skips() {
         let mut state = test_state();
-        state.offers.spells = vec![CardId::from("fireball")];
-        state.players[0].hand = vec![CardId::from("wound")];
+        state.offers.spells = vec![CardId::from("mind_read")];
+        state.players[0].hand = vec![CardId::from(WOUND_CARD_ID), CardId::from("ruby_ring")];
+        state.players[0].pure_mana.push(make_mana_token(ManaColor::White));
+        assert!(!is_resolvable(&state, 0, &CardEffect::MagicTalentBasic));
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MagicTalentBasic, None);
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
+        assert_eq!(state.players[0].hand.len(), 2);
+        assert_eq!(state.players[0].pure_mana.len(), 1);
     }
 
     #[test]
-    fn magic_talent_basic_skips_when_hand_has_only_self_and_spell() {
+    fn magic_talent_basic_skips_when_only_self_or_colorless_or_unmatched_color() {
         let mut state = test_state();
-        state.offers.spells = vec![CardId::from("fireball")];
+        state.offers.spells = vec![CardId::from("mind_read")]; // White
+        state.players[0].pure_mana.push(make_mana_token(ManaColor::White));
         state.players[0].hand = vec![
-            CardId::from(MAGIC_TALENT_CARD_ID),
-            CardId::from("fireball"),
-            CardId::from(WOUND_CARD_ID),
+            CardId::from(MAGIC_TALENT_CARD_ID), // Blue (excluded by hand_index 0)
+            CardId::from("march"),              // Green (unmatched)
+            CardId::from("ruby_ring"),          // Artifact (colorless)
+            CardId::from(WOUND_CARD_ID),        // Wound (colorless)
         ];
 
-        assert!(!is_resolvable(&state, 0, &CardEffect::MagicTalentBasic));
-
-        let mut queue = EffectQueue::new();
-        queue.push(CardEffect::MagicTalentBasic, None);
-        let result = queue.drain(&mut state, 0);
-
-        assert!(matches!(result, DrainResult::Complete));
+        assert!(!is_resolvable_excluding_hand_index(
+            &state,
+            0,
+            &CardEffect::MagicTalentBasic,
+            Some(0),
+        ));
     }
 
     #[test]
     fn magic_talent_basic_single_match_auto() {
         let mut state = test_state();
-        state.offers.spells = vec![CardId::from("fireball")]; // Red spell
-        state.players[0].hand = vec![CardId::from("march")]; // Has a colored card
+        state.combat = Some(Box::new(CombatState::default()));
+        state.offers.spells = vec![CardId::from("fireball")]; // Red combat spell
+        state.players[0].hand = vec![CardId::from("rage")]; // Matching Red card
+        state.players[0].pure_mana.push(make_mana_token(ManaColor::Red));
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MagicTalentBasic, None);
         let result = queue.drain(&mut state, 0);
-        // Single spell → auto-select → decompose to fireball's basic effect
-        // This may result in Complete or NeedsChoice depending on fireball's basic effect
-        // Fireball basic is an attack, which needs combat
-        // Without combat, the attack effect would be skipped
-        assert!(matches!(result, DrainResult::Complete | DrainResult::NeedsChoice { .. }));
+        assert!(matches!(result, DrainResult::Complete));
+        assert!(state.players[0].hand.is_empty());
+        assert!(state.players[0].discard.iter().any(|c| c.as_str() == "rage"));
+        assert!(state.players[0].pure_mana.is_empty());
+        assert_eq!(state.players[0].combat_accumulator.attack.ranged, 5);
+        assert!(state.offers.spells.iter().any(|s| s.as_str() == "fireball"));
     }
 
     #[test]
     fn magic_talent_basic_multiple_needs_choice() {
         let mut state = test_state();
+        state.combat = Some(Box::new(CombatState::default()));
         state.offers.spells = vec![
             CardId::from("fireball"),
-            CardId::from("snowstorm"),
+            CardId::from("tremor"),
         ];
-        state.players[0].hand = vec![CardId::from("march")];
+        state.players[0].hand = vec![CardId::from("rage")];
+        state.players[0].pure_mana.push(make_mana_token(ManaColor::Red));
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MagicTalentBasic, None);
         let result = queue.drain(&mut state, 0);
@@ -5258,16 +5269,20 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             }
             other => panic!("Expected NeedsChoice, got {:?}", other),
         }
+        // Single eligible Red card was auto-discarded before spell selection
+        assert!(state.players[0].hand.is_empty());
+        assert!(state.players[0].discard.iter().any(|c| c.as_str() == "rage"));
     }
 
     #[test]
     fn magic_talent_basic_spell_stays_in_offer() {
         let mut state = test_state();
+        state.combat = Some(Box::new(CombatState::default()));
         state.offers.spells = vec![
             CardId::from("fireball"),
-            CardId::from("snowstorm"),
+            CardId::from("tremor"),
         ];
-        state.players[0].hand = vec![CardId::from("march")];
+        state.players[0].pure_mana.push(make_mana_token(ManaColor::Red));
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
             card_id: None,
             skill_id: None,
@@ -5276,8 +5291,18 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             continuation: vec![],
             resolution: ChoiceResolution::MagicTalentSpellSelect {
                 spell_entries: vec![
-                    (0, CardId::from("fireball"), BasicManaColor::Red),
-                    (1, CardId::from("snowstorm"), BasicManaColor::Blue),
+                    mk_types::pending::MagicTalentSpellEntry {
+                        offer_index: 0,
+                        spell_id: CardId::from("fireball"),
+                        spell_color: BasicManaColor::Red,
+                        mode: EffectMode::Basic,
+                    },
+                    mk_types::pending::MagicTalentSpellEntry {
+                        offer_index: 1,
+                        spell_id: CardId::from("tremor"),
+                        spell_color: BasicManaColor::Red,
+                        mode: EffectMode::Basic,
+                    },
                 ],
             },
             movement_bonus_applied: false,
@@ -5285,6 +5310,9 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         resolve_pending_choice(&mut state, 0, 0).unwrap();
         // Spell should still be in offer (basic just uses the effect, doesn't take the card)
         assert!(state.offers.spells.iter().any(|s| s.as_str() == "fireball"));
+        // And normal spell mana was paid
+        assert!(state.players[0].pure_mana.is_empty());
+        assert_eq!(state.players[0].combat_accumulator.attack.ranged, 5);
     }
 
     #[test]
@@ -5384,8 +5412,9 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn magic_talent_resolvable() {
         let mut state = test_state();
-        state.offers.spells = vec![CardId::from("fireball")];
-        state.players[0].hand = vec![CardId::from("march")];
+        state.offers.spells = vec![CardId::from("mind_read")]; // White non-combat spell
+        state.players[0].hand = vec![CardId::from("promise")]; // White card
+        state.players[0].pure_mana.push(make_mana_token(ManaColor::White));
         assert!(is_resolvable(&state, 0, &CardEffect::MagicTalentBasic));
 
         // Powered: need matching mana

@@ -101,6 +101,7 @@ pub(crate) use self::tome_of_all_spells::{TOME_OF_ALL_SPELLS_CARD_ID, apply_reso
 pub(crate) use self::spells::resolve_meditation_discard_indices;
 #[cfg(test)]
 pub(crate) use self::magic_talent::MAGIC_TALENT_CARD_ID;
+pub(crate) use self::magic_talent::is_powered_resolvable_after_payment as magic_talent_powered_resolvable_after_payment;
 pub(crate) const DRUIDIC_STAFF_CARD_ID: &str = "druidic_staff";
 
 /// Maximum reputation value.
@@ -310,11 +311,20 @@ impl EffectQueue {
                         })
                         .collect();
                     let pending = &mut state.players[player_idx].pending;
-                    if let Some(ActivePending::Choice(choice)) = &mut pending.active {
-                        choice.continuation.append(&mut continuation);
-                    } else {
-                        continuation.append(&mut pending.continuation);
-                        pending.continuation = continuation;
+                    match &mut pending.active {
+                        Some(ActivePending::Choice(choice)) => {
+                            choice.continuation.append(&mut continuation);
+                        }
+                        Some(ActivePending::SelectCombatEnemy {
+                            continuation: enemy_continuation,
+                            ..
+                        }) => {
+                            enemy_continuation.append(&mut continuation);
+                        }
+                        _ => {
+                            continuation.append(&mut pending.continuation);
+                            pending.continuation = continuation;
+                        }
                     }
                     return DrainResult::PendingSet;
                 }

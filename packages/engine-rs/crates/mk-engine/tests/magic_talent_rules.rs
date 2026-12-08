@@ -1,0 +1,956 @@
+//! Rulebook and Q&A regression tests for Magic Talent (#1315).
+
+use mk_engine::{
+    action_pipeline::apply_legal_action,
+    client_state::to_client_state,
+    effect_queue::{resolve_pending_choice, EffectQueue},
+    legal_actions::enumerate_legal_actions_with_undo,
+    setup::{create_solo_game, create_two_player_game},
+    undo::UndoStack,
+};
+use mk_types::{
+    effect::CardEffect,
+    enums::{
+        BasicManaColor, CombatPhase, Hero, ManaColor, RoundPhase, TimeOfDay, UnitState,
+    },
+    events::GameEvent,
+    ids::{CardId, CombatInstanceId, EnemyId, ModifierId, SourceDieId, UnitId, UnitInstanceId},
+    legal_action::LegalAction,
+    modifier::{ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, RuleOverride},
+    pending::{
+        ActivePending, ChoiceResolution, ContinuationEntry, EffectMode, MagicTalentSpellEntry,
+        PendingChoice,
+    },
+    state::{
+        CombatEnemy, CombatState, GameState, ManaToken, ManaTokenSource, PlayerFlags, PlayerUnit,
+        SourceDie, StoredManaDie,
+    },
+};
+
+const MAGIC_TALENT: &str = "magic_talent";
+const CONCENTRATION: &str = "concentration";
+const MARCH: &str = "march";
+const PROMISE: &str = "promise";
+const RAGE: &str = "rage";
+const WOUND: &str = "wound";
+const RUBY_RING: &str = "ruby_ring";
+const MIND_READ: &str = "mind_read";
+const WINGS_OF_WIND: &str = "wings_of_wind";
+const UNDERGROUND_TRAVEL: &str = "underground_travel";
+const MIST_FORM: &str = "mist_form";
+const FIREBALL: &str = "fireball";
+const SNOWSTORM: &str = "snowstorm";
+const RESTORATION: &str = "restoration";
+const ENERGY_FLOW: &str = "energy_flow";
+const CURE: &str = "cure";
+const PEASANTS: &str = "peasants";
+const UNIT_INST_0: &str = "unit_inst_0";
+const DIE_0: &str = "die_0";
+const DIE_1: &str = "die_1";
+const ENEMY_INST_0: &str = "enemy_0";
+const PROWLERS: &str = "prowlers";
+const MOD_RULE: &str = "test_rule_override";
+
+fn setup_state(hand: &[&str], spells: &[&str]) -> GameState {
+    let mut state = create_solo_game(42, Hero::Arythea);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.source.dice.clear();
+    state.players[0].hand = hand.iter().map(|id| CardId::from(*id)).collect();
+    state.offers.spells = spells.iter().map(|id| CardId::from(*id)).collect();
+    state.decks.spell_deck = vec![CardId::from(RESTORATION)];
+    state
+}
+
+fn give_token(state: &mut GameState, color: ManaColor) {
+    state.players[0].pure_mana.push(ManaToken {
+        color,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+}
+
+fn give_restricted_token(state: &mut GameState, color: ManaColor) {
+    state.players[0].pure_mana.push(ManaToken {
+        color,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: true,
+    });
+}
+
+fn add_die(state: &mut GameState, id: &str, color: ManaColor, is_depleted: bool) {
+    state.source.dice.push(SourceDie {
+        id: SourceDieId::from(id),
+        color,
+        is_depleted,
+        taken_by_player_id: None,
+    });
+}
+
+fn add_mana_steal_die(state: &mut GameState, id: &str, color: BasicManaColor) {
+    let player_id = state.players[0].id.clone();
+    state.source.dice.push(SourceDie {
+        id: SourceDieId::from(id),
+        color: ManaColor::from(color),
+        is_depleted: false,
+        taken_by_player_id: Some(player_id),
+    });
+    state.players[0].tactic_state.stored_mana_die = Some(StoredManaDie {
+        die_id: SourceDieId::from(id),
+        color: ManaColor::from(color),
+    });
+    state.players[0].tactic_state.mana_steal_used_this_turn = false;
+}
+
+fn enter_test_combat(state: &mut GameState, phase: CombatPhase, night_mana_rules: bool) {
+    state.combat = Some(Box::new(CombatState {
+        phase,
+        night_mana_rules,
+        enemies: vec![CombatEnemy {
+            instance_id: CombatInstanceId::from(ENEMY_INST_0),
+            enemy_id: EnemyId::from(PROWLERS),
+            is_blocked: false,
+            is_defeated: false,
+            damage_assigned: false,
+            is_required_for_conquest: false,
+            summoned_by_instance_id: None,
+            is_summoner_hidden: false,
+            attacks_blocked: vec![false],
+            attacks_damage_assigned: vec![false],
+            attacks_cancelled: vec![false],
+            origin: Default::default(),
+        }],
+        ..CombatState::default()
+    }));
+}
+
+fn push_rule_override(state: &mut GameState, rule: RuleOverride) {
+    let player_id = state.players[0].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_RULE),
+        source: ModifierSource::Card {
+            card_id: CardId::from(MAGIC_TALENT),
+            player_id: player_id.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::RuleOverride { rule },
+        created_at_round: 1,
+        created_by_player_id: player_id,
+    });
+}
+
+fn has_play_basic(state: &GameState, hand_index: usize) -> bool {
+    let undo = UndoStack::new();
+    enumerate_legal_actions_with_undo(state, 0, &undo)
+        .actions
+        .contains(&LegalAction::PlayCardBasic {
+            hand_index,
+            card_id: CardId::from(MAGIC_TALENT),
+        })
+}
+
+fn has_play_powered(state: &GameState, hand_index: usize) -> bool {
+    let undo = UndoStack::new();
+    enumerate_legal_actions_with_undo(state, 0, &undo)
+        .actions
+        .contains(&LegalAction::PlayCardPowered {
+            hand_index,
+            card_id: CardId::from(MAGIC_TALENT),
+            mana_color: Some(BasicManaColor::Blue),
+        })
+}
+
+fn apply_action(state: &mut GameState, undo: &mut UndoStack, action: LegalAction) {
+    let legal = enumerate_legal_actions_with_undo(state, 0, undo);
+    assert!(
+        legal.actions.contains(&action),
+        "{action:?} not in {:?}",
+        legal.actions
+    );
+    apply_legal_action(state, undo, 0, &action, legal.epoch).unwrap();
+}
+
+// =============================================================================
+// Basic effect tests
+// =============================================================================
+
+#[test]
+fn magic_talent_basic_not_playable_without_matching_color_or_mana() {
+    let state = setup_state(&[MAGIC_TALENT, MARCH], &[MIND_READ]);
+    assert!(
+        !has_play_basic(&state, 0),
+        "Magic Talent basic must not be playable with unmatched hand card (Green March vs White Mind Read) and zero mana"
+    );
+}
+
+#[test]
+fn magic_talent_basic_rejects_artifacts_and_wounds_as_discards() {
+    let mut state = setup_state(&[MAGIC_TALENT, RUBY_RING, WOUND], &[MIND_READ, UNDERGROUND_TRAVEL]);
+    give_token(&mut state, ManaColor::White);
+    give_token(&mut state, ManaColor::Green);
+    assert!(
+        !has_play_basic(&state, 0),
+        "Artifacts and wounds have no color and cannot be discarded for Magic Talent basic (S3/O4)"
+    );
+}
+
+#[test]
+fn magic_talent_basic_requires_matching_color_spell() {
+    let mut state = setup_state(&[MAGIC_TALENT, MARCH], &[MIND_READ]);
+    give_token(&mut state, ManaColor::White);
+    give_token(&mut state, ManaColor::Green);
+    assert!(
+        !has_play_basic(&state, 0),
+        "Green March does not match White Mind Read"
+    );
+
+    state.offers.spells.push(CardId::from(UNDERGROUND_TRAVEL));
+    assert!(has_play_basic(&state, 0));
+
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(MAGIC_TALENT),
+        },
+    );
+    assert!(state.players[0].hand.is_empty());
+    assert_eq!(state.players[0].discard, vec![CardId::from(MARCH)]);
+    assert!(state.players[0]
+        .flags
+        .contains(PlayerFlags::DISCARDED_CARD_THIS_TURN));
+    assert_eq!(state.players[0].move_points, 3);
+    // Green token paid for Underground Travel; White token untouched.
+    assert_eq!(state.players[0].pure_mana.len(), 1);
+    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::White);
+    // Spell stays in the Spells offer.
+    assert!(state
+        .offers
+        .spells
+        .iter()
+        .any(|id| id.as_str() == UNDERGROUND_TRAVEL));
+}
+
+#[test]
+fn magic_talent_basic_allows_spell_in_hand_as_discard() {
+    let mut state = setup_state(&[MAGIC_TALENT, CURE], &[MIND_READ]);
+    state.players[0].crystals.white = 1;
+    assert!(has_play_basic(&state, 0));
+
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(MAGIC_TALENT),
+        },
+    );
+    // Auto-discarded White spell Cure, auto-paid White crystal, paused on MindReadColorSelect.
+    assert_eq!(state.players[0].discard, vec![CardId::from(CURE)]);
+    assert_eq!(state.players[0].crystals.white, 0);
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::Choice(PendingChoice {
+            resolution: ChoiceResolution::MindReadColorSelect { .. },
+            ..
+        }))
+    ));
+    apply_action(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(state.players[0].crystals.red, 1);
+    assert!(state.offers.spells.iter().any(|id| id.as_str() == MIND_READ));
+}
+
+#[test]
+fn magic_talent_basic_allows_second_copy_of_magic_talent_as_discard() {
+    let mut state = setup_state(&[MAGIC_TALENT, MAGIC_TALENT], &[MIST_FORM]);
+    give_token(&mut state, ManaColor::Blue);
+    assert!(has_play_basic(&state, 0));
+
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(MAGIC_TALENT),
+        },
+    );
+    assert!(state.players[0].hand.is_empty());
+    assert_eq!(state.players[0].discard, vec![CardId::from(MAGIC_TALENT)]);
+    assert!(state.players[0].pure_mana.is_empty());
+    assert_eq!(state.players[0].move_points, 4);
+    assert!(state.offers.spells.iter().any(|id| id.as_str() == MIST_FORM));
+}
+
+#[test]
+fn magic_talent_basic_requires_legal_spell_mana_payment() {
+    // No mana
+    let state = setup_state(&[MAGIC_TALENT, PROMISE], &[MIND_READ]);
+    assert!(!has_play_basic(&state, 0));
+
+    // Wrong color mana
+    let mut wrong_color = setup_state(&[MAGIC_TALENT, PROMISE], &[MIND_READ]);
+    give_token(&mut wrong_color, ManaColor::Red);
+    assert!(!has_play_basic(&wrong_color, 0));
+
+    // Gold token at Night (forbidden for spells without AllowGoldAtNight)
+    let mut night_gold = setup_state(&[MAGIC_TALENT, PROMISE], &[MIND_READ]);
+    night_gold.time_of_day = TimeOfDay::Night;
+    give_token(&mut night_gold, ManaColor::Gold);
+    assert!(!has_play_basic(&night_gold, 0));
+
+    // Gold token in Day Dungeon (night mana rules forbid gold)
+    let mut dungeon_gold = setup_state(&[MAGIC_TALENT, PROMISE], &[MIND_READ]);
+    enter_test_combat(&mut dungeon_gold, CombatPhase::RangedSiege, true);
+    give_token(&mut dungeon_gold, ManaColor::Gold);
+    assert!(!has_play_basic(&dungeon_gold, 0));
+
+    // Depleted White die
+    let mut depleted = setup_state(&[MAGIC_TALENT, PROMISE], &[MIND_READ]);
+    add_die(&mut depleted, DIE_0, ManaColor::White, true);
+    assert!(!has_play_basic(&depleted, 0));
+
+    // Usable White Source die
+    let mut with_die = setup_state(&[MAGIC_TALENT, PROMISE], &[MIND_READ]);
+    add_die(&mut with_die, DIE_0, ManaColor::White, false);
+    assert!(has_play_basic(&with_die, 0));
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut with_die,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(MAGIC_TALENT),
+        },
+    );
+    assert!(with_die.players[0]
+        .flags
+        .contains(PlayerFlags::USED_MANA_FROM_SOURCE));
+    assert_eq!(with_die.players[0].discard, vec![CardId::from(PROMISE)]);
+
+    // Gold Source die during Day
+    let mut day_gold_die = setup_state(&[MAGIC_TALENT, PROMISE], &[MIND_READ]);
+    add_die(&mut day_gold_die, DIE_0, ManaColor::Gold, false);
+    assert!(has_play_basic(&day_gold_die, 0));
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut day_gold_die,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(MAGIC_TALENT),
+        },
+    );
+    assert!(day_gold_die.players[0]
+        .flags
+        .contains(PlayerFlags::USED_MANA_FROM_SOURCE));
+}
+
+#[test]
+fn magic_talent_basic_multiple_payment_sources_presents_mana_source_select() {
+    let mut state = setup_state(&[MAGIC_TALENT, PROMISE], &[MIND_READ]);
+    give_token(&mut state, ManaColor::White);
+    state.players[0].crystals.white = 1;
+
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(MAGIC_TALENT),
+        },
+    );
+
+    assert_eq!(state.players[0].discard, vec![CardId::from(PROMISE)]);
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::Choice(PendingChoice {
+            resolution: ChoiceResolution::ManaSourceSelect { basic: true, ref payments, .. },
+            ..
+        })) if payments.len() == 2
+    ));
+
+    // Index 1 = White crystal (preserves White token)
+    apply_action(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 1 });
+    assert_eq!(state.players[0].crystals.white, 0);
+    assert_eq!(state.players[0].pure_mana.len(), 1);
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::Choice(PendingChoice {
+            resolution: ChoiceResolution::MindReadColorSelect { .. },
+            ..
+        }))
+    ));
+    apply_action(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(state.players[0].crystals.red, 1);
+    assert!(state.offers.spells.iter().any(|id| id.as_str() == MIND_READ));
+}
+
+#[test]
+fn magic_talent_basic_multiple_discards_prompts_privately_and_filters_by_color() {
+    let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.source.dice.clear();
+    state.players[0].hand = [MAGIC_TALENT, PROMISE, MARCH, RAGE]
+        .into_iter()
+        .map(CardId::from)
+        .collect();
+    state.offers.spells = [MIND_READ, WINGS_OF_WIND, UNDERGROUND_TRAVEL]
+        .into_iter()
+        .map(CardId::from)
+        .collect();
+    give_token(&mut state, ManaColor::White);
+    give_token(&mut state, ManaColor::Green);
+    give_token(&mut state, ManaColor::Red);
+
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(MAGIC_TALENT),
+        },
+    );
+
+    // Only Promise (index 0) and March (index 1) have matching castable spells; Rage (index 2) is excluded.
+    let Some(ActivePending::Choice(choice)) = &state.players[0].pending.active else {
+        panic!("expected MagicTalentDiscardSelect");
+    };
+    let ChoiceResolution::MagicTalentDiscardSelect {
+        eligible_hand_indices,
+    } = &choice.resolution
+    else {
+        panic!("expected MagicTalentDiscardSelect, got {:?}", choice.resolution);
+    };
+    assert_eq!(eligible_hand_indices, &[0, 1]);
+
+    // Owner sees card names; opponent's options are redacted.
+    let owner_view = to_client_state(&state, &state.players[0].id);
+    let owner_pending = owner_view.players[0].pending.as_ref().unwrap();
+    assert_eq!(owner_pending.label, "Choose a card to discard");
+    assert_eq!(owner_pending.options, vec!["Discard Promise", "Discard March"]);
+
+    let opponent_view = to_client_state(&state, &state.players[1].id);
+    assert!(opponent_view.players[0]
+        .pending
+        .as_ref()
+        .unwrap()
+        .options
+        .is_empty());
+
+    // Choosing index 0 (Promise) emits a private-safe broadcast event and shows ONLY White spells.
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let result = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        legal.epoch,
+    )
+    .unwrap();
+    let broadcast_desc = result
+        .events
+        .iter()
+        .find_map(|ev| match ev {
+            GameEvent::ChoiceResolved {
+                chosen_description, ..
+            } => chosen_description.as_deref(),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(broadcast_desc, "Discard a card");
+    assert!(!broadcast_desc.contains("Promise"));
+
+    assert_eq!(state.players[0].discard, vec![CardId::from(PROMISE)]);
+    let Some(ActivePending::Choice(spell_choice)) = &state.players[0].pending.active else {
+        panic!("expected MagicTalentSpellSelect");
+    };
+    let ChoiceResolution::MagicTalentSpellSelect { spell_entries } = &spell_choice.resolution
+    else {
+        panic!("expected MagicTalentSpellSelect, got {:?}", spell_choice.resolution);
+    };
+    assert_eq!(spell_entries.len(), 2);
+    assert_eq!(spell_entries[0].spell_id.as_str(), MIND_READ);
+    assert_eq!(spell_entries[1].spell_id.as_str(), WINGS_OF_WIND);
+}
+
+#[test]
+fn magic_talent_basic_blocks_combat_spells_outside_combat() {
+    let mut state = setup_state(&[MAGIC_TALENT, RAGE], &[FIREBALL]);
+    give_token(&mut state, ManaColor::Red);
+    assert!(
+        !has_play_basic(&state, 0),
+        "Combat spell Fireball must not be castable outside Combat (O5/S5)"
+    );
+
+    enter_test_combat(&mut state, CombatPhase::RangedSiege, false);
+    assert!(has_play_basic(&state, 0));
+
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(MAGIC_TALENT),
+        },
+    );
+    assert_eq!(state.players[0].discard, vec![CardId::from(RAGE)]);
+    assert!(state.players[0].pure_mana.is_empty());
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 5);
+    assert!(state.offers.spells.iter().any(|id| id.as_str() == FIREBALL));
+}
+
+#[test]
+fn magic_talent_basic_blocks_healing_spells_during_combat() {
+    // 1. Restoration (Green Healing) blocked in every combat phase, including AssignDamage.
+    for phase in [
+        CombatPhase::RangedSiege,
+        CombatPhase::Block,
+        CombatPhase::Attack,
+        CombatPhase::AssignDamage,
+    ] {
+        let mut state = setup_state(&[MAGIC_TALENT, MARCH], &[RESTORATION]);
+        give_token(&mut state, ManaColor::Green);
+        enter_test_combat(&mut state, phase, false);
+        assert!(
+            !has_play_basic(&state, 0),
+            "Restoration (Healing) must not be castable in combat phase {phase:?} (S5)"
+        );
+    }
+
+    // Outside combat, Restoration IS castable.
+    let mut outside = setup_state(&[MAGIC_TALENT, MARCH], &[RESTORATION]);
+    give_token(&mut outside, ManaColor::Green);
+    assert!(has_play_basic(&outside, 0));
+
+    // 2. Energy Flow (Green Healing) with spent unit: allowed outside combat, blocked in combat.
+    let mut ef = setup_state(&[MAGIC_TALENT, MARCH], &[ENERGY_FLOW]);
+    give_token(&mut ef, ManaColor::Green);
+    ef.players[0].units.push(PlayerUnit {
+        instance_id: UnitInstanceId::from(UNIT_INST_0),
+        unit_id: UnitId::from(PEASANTS),
+        level: 1,
+        state: UnitState::Spent,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    assert!(has_play_basic(&ef, 0));
+    enter_test_combat(&mut ef, CombatPhase::Attack, false);
+    assert!(!has_play_basic(&ef, 0));
+
+    // 3. Cure basic (White Healing) with wound in hand: allowed outside combat, blocked in combat.
+    let mut cure = setup_state(&[MAGIC_TALENT, PROMISE, WOUND], &[CURE]);
+    give_token(&mut cure, ManaColor::White);
+    assert!(has_play_basic(&cure, 0));
+    enter_test_combat(&mut cure, CombatPhase::Block, false);
+    assert!(!has_play_basic(&cure, 0));
+}
+
+#[test]
+fn magic_talent_basic_casts_powered_spell_at_night_and_blocks_in_day() {
+    // During Day with Red + Black tokens: only Fireball basic is offered (auto-casts Basic).
+    let mut day = setup_state(&[MAGIC_TALENT, RAGE], &[FIREBALL]);
+    enter_test_combat(&mut day, CombatPhase::RangedSiege, false);
+    give_token(&mut day, ManaColor::Red);
+    give_token(&mut day, ManaColor::Black);
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut day,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(MAGIC_TALENT),
+        },
+    );
+    assert!(!day.players[0].pending.has_active());
+    assert_eq!(day.players[0].combat_accumulator.attack.ranged, 5);
+    assert_eq!(day.players[0].combat_accumulator.attack.siege, 0);
+
+    // During Night with Red + Black tokens: both Fireball Basic and Powered are offered.
+    let mut night = setup_state(&[MAGIC_TALENT, RAGE], &[FIREBALL]);
+    night.time_of_day = TimeOfDay::Night;
+    enter_test_combat(&mut night, CombatPhase::RangedSiege, false);
+    give_token(&mut night, ManaColor::Red);
+    give_token(&mut night, ManaColor::Black);
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut night,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(MAGIC_TALENT),
+        },
+    );
+    let Some(ActivePending::Choice(choice)) = &night.players[0].pending.active else {
+        panic!("expected MagicTalentSpellSelect with basic & powered options");
+    };
+    let ChoiceResolution::MagicTalentSpellSelect { spell_entries } = &choice.resolution else {
+        panic!("expected MagicTalentSpellSelect");
+    };
+    assert_eq!(spell_entries.len(), 2);
+    assert_eq!(spell_entries[0].mode, EffectMode::Basic);
+    assert_eq!(spell_entries[1].mode, EffectMode::Powered);
+
+    let owner = to_client_state(&night, &night.players[0].id);
+    assert_eq!(
+        owner.players[0].pending.as_ref().unwrap().options,
+        vec!["Cast fireball", "Cast fireball (powered)"]
+    );
+
+    // Choose Powered (index 1): spends Red + Black, takes wound, gains Siege Fire 8, Fireball stays in offer.
+    apply_action(&mut night, &mut undo, LegalAction::ResolveChoice { choice_index: 1 });
+    assert!(night.players[0].pure_mana.is_empty());
+    assert_eq!(night.players[0].combat_accumulator.attack.siege, 8);
+    assert!(night.players[0].hand.iter().any(|c| c.as_str() == WOUND));
+    assert!(night.offers.spells.iter().any(|s| s.as_str() == FIREBALL));
+}
+
+#[test]
+fn magic_talent_basic_cure_powered_disease_playable_in_combat_at_night() {
+    let mut state = setup_state(&[MAGIC_TALENT, PROMISE, WOUND], &[CURE]);
+    state.time_of_day = TimeOfDay::Night;
+    enter_test_combat(&mut state, CombatPhase::Block, false);
+    give_token(&mut state, ManaColor::White);
+    give_token(&mut state, ManaColor::Black);
+
+    // Cure basic is Healing (blocked in combat), but Cure powered (Disease) is Combat (allowed at night).
+    assert!(has_play_basic(&state, 0));
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(MAGIC_TALENT),
+        },
+    );
+    // Auto-selects Disease (the only castable mode), spending White + Black and leaving Cure in offer.
+    assert!(state.players[0].pure_mana.is_empty());
+    assert!(state.players[0].discard.iter().any(|c| c.as_str() == PROMISE));
+    assert!(state.offers.spells.iter().any(|s| s.as_str() == CURE));
+}
+
+#[test]
+fn magic_talent_basic_respects_cannot_power_spells_for_powered_cast() {
+    let mut state = setup_state(&[MAGIC_TALENT, RAGE], &[FIREBALL]);
+    state.time_of_day = TimeOfDay::Night;
+    enter_test_combat(&mut state, CombatPhase::RangedSiege, false);
+    give_restricted_token(&mut state, ManaColor::Red);
+    give_token(&mut state, ManaColor::Black);
+
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(MAGIC_TALENT),
+        },
+    );
+    // Restricted token can pay Basic Fireball but NOT Powered Fireball -> auto-casts Basic.
+    assert!(!state.players[0].pending.has_active());
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 5);
+    assert_eq!(state.players[0].combat_accumulator.attack.siege, 0);
+    assert_eq!(state.players[0].pure_mana.len(), 1);
+    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Black);
+}
+
+#[test]
+fn magic_talent_basic_preserves_continuation_across_all_pending_steps() {
+    let mut state = setup_state(&[PROMISE, MARCH], &[MIND_READ, WINGS_OF_WIND, UNDERGROUND_TRAVEL]);
+    give_token(&mut state, ManaColor::White);
+    state.players[0].crystals.white = 1; // 2 White payment sources -> ManaSourceSelect
+    give_token(&mut state, ManaColor::Green);
+
+    let mut queue = EffectQueue::new();
+    queue.push(CardEffect::MagicTalentBasic, Some(CardId::from(MAGIC_TALENT)));
+    queue.push(CardEffect::GainMove { amount: 3 }, Some(CardId::from(MARCH)));
+    let mut undo = UndoStack::new();
+    let result = queue.drain_with_undo(&mut state, 0, Some(&mut undo));
+    let mk_engine::effect_queue::DrainResult::NeedsChoice {
+        options,
+        continuation,
+        resolution,
+    } = result
+    else {
+        panic!("expected NeedsChoice for discard selection");
+    };
+    state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: Some(CardId::from(MAGIC_TALENT)),
+        skill_id: None,
+        unit_instance_id: None,
+        options,
+        continuation: continuation
+            .into_iter()
+            .map(|e| ContinuationEntry {
+                effect: e.effect,
+                source_card_id: e.source_card_id,
+            })
+            .collect(),
+        movement_bonus_applied: false,
+        resolution,
+    }));
+
+    // 1. Choose Promise (0) -> moves to MagicTalentSpellSelect
+    apply_action(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(state.players[0].move_points, 0);
+    // 2. Choose Mind Read (0) -> moves to ManaSourceSelect (token vs crystal)
+    apply_action(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(state.players[0].move_points, 0);
+    // 3. Choose White token (0) -> moves to MindReadColorSelect
+    apply_action(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(state.players[0].move_points, 0);
+    // 4. Choose Red crystal (0) -> completes and runs continuation GainMove(3)
+    apply_action(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+    assert!(!state.players[0].pending.has_active());
+    assert_eq!(state.players[0].crystals.red, 1);
+    assert_eq!(state.players[0].move_points, 3);
+}
+
+// =============================================================================
+// Powered effect tests
+// =============================================================================
+
+#[test]
+fn magic_talent_powered_accepts_crystal_source_die_mana_steal_and_day_gold() {
+    // 1. Matching crystal (A10)
+    let mut with_crystal = setup_state(&[MAGIC_TALENT], &[FIREBALL]);
+    give_token(&mut with_crystal, ManaColor::Blue);
+    with_crystal.players[0].crystals.red = 1;
+    assert!(has_play_powered(&with_crystal, 0));
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut with_crystal,
+        &mut undo,
+        LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(MAGIC_TALENT),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+    );
+    assert_eq!(with_crystal.players[0].crystals.red, 0);
+    assert_eq!(with_crystal.players[0].spent_crystals_this_turn.red, 1);
+    assert_eq!(with_crystal.players[0].discard, vec![CardId::from(FIREBALL)]);
+    assert!(!with_crystal.offers.spells.iter().any(|id| id.as_str() == FIREBALL));
+
+    // 2. Usable shared Source die (S12)
+    let mut with_die = setup_state(&[MAGIC_TALENT], &[FIREBALL]);
+    give_token(&mut with_die, ManaColor::Blue);
+    add_die(&mut with_die, DIE_0, ManaColor::Red, false);
+    assert!(has_play_powered(&with_die, 0));
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut with_die,
+        &mut undo,
+        LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(MAGIC_TALENT),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+    );
+    assert!(with_die.players[0]
+        .flags
+        .contains(PlayerFlags::USED_MANA_FROM_SOURCE));
+    assert_eq!(with_die.players[0].discard, vec![CardId::from(FIREBALL)]);
+
+    // 3. Mana Steal reserved die (even when shared Source die was already used)
+    let mut with_mana_steal = setup_state(&[MAGIC_TALENT], &[FIREBALL]);
+    give_token(&mut with_mana_steal, ManaColor::Blue);
+    with_mana_steal.players[0]
+        .flags
+        .insert(PlayerFlags::USED_MANA_FROM_SOURCE);
+    add_mana_steal_die(&mut with_mana_steal, DIE_0, BasicManaColor::Red);
+    assert!(has_play_powered(&with_mana_steal, 0));
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut with_mana_steal,
+        &mut undo,
+        LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(MAGIC_TALENT),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+    );
+    assert!(with_mana_steal.players[0].tactic_state.mana_steal_used_this_turn);
+    assert_eq!(with_mana_steal.players[0].discard, vec![CardId::from(FIREBALL)]);
+
+    // 4. Gold token during Day (S4)
+    let mut with_gold_token = setup_state(&[MAGIC_TALENT], &[FIREBALL]);
+    give_token(&mut with_gold_token, ManaColor::Blue);
+    give_token(&mut with_gold_token, ManaColor::Gold);
+    assert!(has_play_powered(&with_gold_token, 0));
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut with_gold_token,
+        &mut undo,
+        LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(MAGIC_TALENT),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+    );
+    // Blue token automatically chosen to power Magic Talent so Gold token pays for Red Fireball.
+    assert!(with_gold_token.players[0].pure_mana.is_empty());
+    assert_eq!(with_gold_token.players[0].discard, vec![CardId::from(FIREBALL)]);
+
+    // 5. Gold Source die during Day (S4 + S12)
+    let mut with_gold_die = setup_state(&[MAGIC_TALENT], &[FIREBALL]);
+    give_token(&mut with_gold_die, ManaColor::Blue);
+    add_die(&mut with_gold_die, DIE_0, ManaColor::Gold, false);
+    assert!(has_play_powered(&with_gold_die, 0));
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut with_gold_die,
+        &mut undo,
+        LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(MAGIC_TALENT),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+    );
+    assert!(with_gold_die.players[0]
+        .flags
+        .contains(PlayerFlags::USED_MANA_FROM_SOURCE));
+    assert_eq!(with_gold_die.players[0].discard, vec![CardId::from(FIREBALL)]);
+}
+
+#[test]
+fn magic_talent_powered_rejects_gold_at_night_and_dungeon_unless_overridden() {
+    let mut night = setup_state(&[MAGIC_TALENT], &[FIREBALL]);
+    night.time_of_day = TimeOfDay::Night;
+    give_token(&mut night, ManaColor::Blue);
+    give_token(&mut night, ManaColor::Gold);
+    assert!(!has_play_powered(&night, 0));
+
+    let mut dungeon = setup_state(&[MAGIC_TALENT], &[FIREBALL]);
+    enter_test_combat(&mut dungeon, CombatPhase::RangedSiege, true);
+    give_token(&mut dungeon, ManaColor::Blue);
+    give_token(&mut dungeon, ManaColor::Gold);
+    assert!(!has_play_powered(&dungeon, 0));
+
+    // AllowGoldAtNight re-enables gold as the second mana at night.
+    push_rule_override(&mut night, RuleOverride::AllowGoldAtNight);
+    assert!(has_play_powered(&night, 0));
+}
+
+#[test]
+fn magic_talent_powered_requires_second_mana_after_powering_cost() {
+    // Single Blue crystal cannot pay both Magic Talent's Blue cost and Snowstorm's Blue cost.
+    let mut single_blue = setup_state(&[MAGIC_TALENT], &[SNOWSTORM]);
+    single_blue.players[0].crystals.blue = 1;
+    assert!(!has_play_powered(&single_blue, 0));
+
+    // Two shared Source dice with only 1 shared die allowance cannot pay both costs.
+    let mut one_die_budget = setup_state(&[MAGIC_TALENT], &[FIREBALL]);
+    add_die(&mut one_die_budget, DIE_0, ManaColor::Blue, false);
+    add_die(&mut one_die_budget, DIE_1, ManaColor::Red, false);
+    assert!(!has_play_powered(&one_die_budget, 0));
+
+    // With ExtraSourceDie (budget = 2), both dice can be spent.
+    push_rule_override(&mut one_die_budget, RuleOverride::ExtraSourceDie);
+    assert!(has_play_powered(&one_die_budget, 0));
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut one_die_budget,
+        &mut undo,
+        LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(MAGIC_TALENT),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+    );
+    assert_eq!(one_die_budget.players[0].used_die_ids.len(), 2);
+    assert_eq!(one_die_budget.players[0].discard, vec![CardId::from(FIREBALL)]);
+
+    // Blue crystal + Gold token at Day with Red Fireball: must auto-spend Blue crystal to power
+    // Magic Talent so Gold token pays for Red Fireball (not waste Gold on Blue and stall).
+    let mut crystal_plus_gold = setup_state(&[MAGIC_TALENT], &[FIREBALL]);
+    crystal_plus_gold.players[0].crystals.blue = 1;
+    give_token(&mut crystal_plus_gold, ManaColor::Gold);
+    assert!(has_play_powered(&crystal_plus_gold, 0));
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut crystal_plus_gold,
+        &mut undo,
+        LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(MAGIC_TALENT),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+    );
+    assert_eq!(crystal_plus_gold.players[0].crystals.blue, 0);
+    assert!(crystal_plus_gold.players[0].pure_mana.is_empty());
+    assert_eq!(crystal_plus_gold.players[0].discard, vec![CardId::from(FIREBALL)]);
+}
+
+#[test]
+fn magic_talent_powered_card_boost_needs_only_second_mana() {
+    let mut state = setup_state(&[CONCENTRATION, MAGIC_TALENT], &[FIREBALL]);
+    give_token(&mut state, ManaColor::Green); // Pays Concentration powered (CardBoost)
+    state.players[0].crystals.red = 1; // No Blue mana at all; CardBoost powers Magic Talent for free.
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CONCENTRATION),
+            mana_color: Some(BasicManaColor::Green),
+        },
+    );
+    assert!(state.players[0].pure_mana.is_empty());
+    assert_eq!(state.players[0].crystals.red, 0);
+    assert_eq!(state.players[0].discard, vec![CardId::from(FIREBALL)]);
+}
+
+#[test]
+fn magic_talent_stale_pending_choices_fail_without_mutating_state() {
+    // Stale MagicTalentSpellSelect with no mana must fail and leave pending/offer intact.
+    let mut spell_state = setup_state(&[], &[MIND_READ]);
+    spell_state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: Some(CardId::from(MAGIC_TALENT)),
+        skill_id: None,
+        unit_instance_id: None,
+        options: vec![CardEffect::Noop],
+        continuation: Vec::new(),
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::MagicTalentSpellSelect {
+            spell_entries: vec![MagicTalentSpellEntry {
+                offer_index: 0,
+                spell_id: CardId::from(MIND_READ),
+                spell_color: BasicManaColor::White,
+                mode: EffectMode::Basic,
+            }],
+        },
+    }));
+    assert!(resolve_pending_choice(&mut spell_state, 0, 0).is_err());
+    assert!(spell_state.players[0].pending.has_active());
+    assert_eq!(spell_state.offers.spells, vec![CardId::from(MIND_READ)]);
+
+    // Stale MagicTalentGainSelect with no mana must fail and leave offer/discard intact.
+    let mut gain_state = setup_state(&[], &[FIREBALL]);
+    gain_state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: Some(CardId::from(MAGIC_TALENT)),
+        skill_id: None,
+        unit_instance_id: None,
+        options: vec![CardEffect::Noop],
+        continuation: Vec::new(),
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::MagicTalentGainSelect {
+            gain_entries: vec![(0, CardId::from(FIREBALL), BasicManaColor::Red)],
+        },
+    }));
+    assert!(resolve_pending_choice(&mut gain_state, 0, 0).is_err());
+    assert!(gain_state.players[0].pending.has_active());
+    assert_eq!(gain_state.offers.spells, vec![CardId::from(FIREBALL)]);
+    assert!(gain_state.players[0].discard.is_empty());
+}

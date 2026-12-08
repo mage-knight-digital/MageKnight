@@ -205,7 +205,7 @@ pub(super) fn resolve_one(
         CardEffect::Training { mode } => apply_training(state, player_idx, *mode, source_card_id),
         CardEffect::SpellForgeBasic => apply_spell_forge_basic(state, player_idx),
         CardEffect::SpellForgePowered => apply_spell_forge_powered(state, player_idx),
-        CardEffect::MagicTalentBasic => apply_magic_talent_basic(state, player_idx),
+        CardEffect::MagicTalentBasic => apply_magic_talent_basic(state, player_idx, undo),
         CardEffect::MagicTalentPowered => apply_magic_talent_powered(state, player_idx, undo),
         CardEffect::BloodOfAncientsBasic => apply_blood_of_ancients_basic(state, player_idx, undo),
         CardEffect::BloodOfAncientsPowered => apply_blood_of_ancients_powered(state, player_idx),

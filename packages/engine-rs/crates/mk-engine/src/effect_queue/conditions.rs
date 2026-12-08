@@ -197,7 +197,9 @@ pub(crate) fn is_resolvable_excluding_hand_index(
         CardEffect::SpellForgeBasic | CardEffect::SpellForgePowered => {
             super::spell_forge::is_resolvable(state)
         }
-        CardEffect::MagicTalentBasic => super::magic_talent::is_basic_resolvable(state, player_idx),
+        CardEffect::MagicTalentBasic => {
+            super::magic_talent::is_basic_resolvable(state, player_idx, excluded_hand_index)
+        }
         CardEffect::MagicTalentPowered => super::magic_talent::is_powered_resolvable(state, player_idx),
         CardEffect::BloodOfAncientsBasic => true, // Always resolvable (wound is taken regardless)
         CardEffect::BloodOfAncientsPowered => super::blood_of_ancients::is_powered_resolvable(state),

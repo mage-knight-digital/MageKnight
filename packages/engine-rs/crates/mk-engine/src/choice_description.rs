@@ -6,8 +6,8 @@ use mk_types::enums::{AttackElement, BasicManaColor, CombatType, Element, ManaCo
 use mk_types::ids::{CardId, EnemyId, UnitId};
 use mk_types::modifier::ShapeshiftTarget;
 use mk_types::pending::{
-    ActivePending, CardManaPayment, ChoiceResolution, KnowYourPreyApplyOption, PeacefulMomentOption,
-    PolarizationSourceType, RegenerateManaSource, UnitAbilityChoiceOption,
+    ActivePending, CardManaPayment, ChoiceResolution, EffectMode, KnowYourPreyApplyOption,
+    PeacefulMomentOption, PolarizationSourceType, RegenerateManaSource, UnitAbilityChoiceOption,
 };
 use mk_types::state::{GameState, PlayerState};
 
@@ -50,8 +50,12 @@ pub enum ChoiceCardTargetKind {
     },
     BloodBasicAa,
     BloodPoweredAa,
+    MagicTalentDiscard {
+        color: BasicManaColor,
+    },
     MagicTalentSpell {
         color: BasicManaColor,
+        mode: EffectMode,
     },
     MagicTalentGain {
         color: BasicManaColor,
@@ -304,6 +308,7 @@ pub fn pending_label(active: &ActivePending) -> &'static str {
             if matches!(
                 choice.resolution,
                 ChoiceResolution::DiscardThenContinue { .. }
+                    | ChoiceResolution::MagicTalentDiscardSelect { .. }
             ) {
                 "Choose a card to discard"
             } else {
@@ -969,11 +974,26 @@ pub fn describe_choice_resolution_semantics(
                 },
             })
         }
+        ChoiceResolution::MagicTalentDiscardSelect {
+            eligible_hand_indices,
+        } => {
+            let hand_idx = *eligible_hand_indices.get(choice_index)?;
+            let card_id = player.hand.get(hand_idx)?.clone();
+            let color = mk_data::cards::get_card(card_id.as_str())
+                .and_then(|def| def.color.to_basic_mana_color())?;
+            Some(Sem::CardTarget {
+                card_id,
+                kind: ChoiceCardTargetKind::MagicTalentDiscard { color },
+            })
+        }
         ChoiceResolution::MagicTalentSpellSelect { spell_entries } => spell_entries
             .get(choice_index)
-            .map(|(_, spell_id, color)| Sem::CardTarget {
-                card_id: spell_id.clone(),
-                kind: ChoiceCardTargetKind::MagicTalentSpell { color: *color },
+            .map(|entry| Sem::CardTarget {
+                card_id: entry.spell_id.clone(),
+                kind: ChoiceCardTargetKind::MagicTalentSpell {
+                    color: entry.spell_color,
+                    mode: entry.mode,
+                },
             }),
         ChoiceResolution::MagicTalentGainSelect { gain_entries } => gain_entries
             .get(choice_index)
@@ -1251,7 +1271,13 @@ pub(crate) fn describe_choice_resolution(
                 .map(|def| format!("Gain {}", def.name)),
             ChoiceCardTargetKind::BloodPoweredAa => mk_data::cards::get_card(card_id.as_str())
                 .map(|def| format!("Use {}'s powered effect", def.name)),
-            ChoiceCardTargetKind::MagicTalentSpell { .. } => Some(format!("Cast {}", card_id)),
+            ChoiceCardTargetKind::MagicTalentDiscard { .. } => {
+                Some(format!("Discard {}", card_display_name(&card_id)))
+            }
+            ChoiceCardTargetKind::MagicTalentSpell { mode, .. } => Some(match mode {
+                EffectMode::Basic => format!("Cast {}", card_id),
+                EffectMode::Powered => format!("Cast {} (powered)", card_id),
+            }),
             ChoiceCardTargetKind::MagicTalentGain { color } => {
                 Some(format!("Gain {} (spend {:?})", card_id, color))
             }

@@ -1012,9 +1012,16 @@ fn enrich_choice_resolution_semantics(
                 ChoiceCardTargetKind::InvocationDiscard { mana_color, .. } => {
                     set_mana_color_one_hot(scalars, mana_color);
                 }
-                ChoiceCardTargetKind::MagicTalentSpell { color }
+                ChoiceCardTargetKind::MagicTalentDiscard { color }
                 | ChoiceCardTargetKind::MagicTalentGain { color } => {
                     set_mana_color_one_hot(scalars, ManaColor::from(color));
+                }
+                ChoiceCardTargetKind::MagicTalentSpell { color, mode } => {
+                    set_mana_color_one_hot(scalars, ManaColor::from(color));
+                    match mode {
+                        mk_types::pending::EffectMode::Basic => scalars[SLOT_IS_BASIC] = 1.0,
+                        mk_types::pending::EffectMode::Powered => scalars[SLOT_IS_POWERED] = 1.0,
+                    }
                 }
                 ChoiceCardTargetKind::MysteriousBox { mode } => match mode {
                     MysteriousBoxOptionMode::Basic => scalars[SLOT_IS_BASIC] = 1.0,

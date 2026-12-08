@@ -2581,8 +2581,9 @@ fn crystal_mastery() -> CardDefinition {
     }
 }
 
-/// Magic Talent: Basic: play a spell from offer at half cost.
-/// Powered: gain a spell from offer to hand.
+/// Magic Talent: Basic: discard a colored card to cast a same-color spell from the offer
+/// (paying its normal mana; the spell remains in the offer).
+/// Powered: pay a mana of any color to gain a spell of that color from the offer to discard.
 fn magic_talent() -> CardDefinition {
     CardDefinition {
         id: "magic_talent",

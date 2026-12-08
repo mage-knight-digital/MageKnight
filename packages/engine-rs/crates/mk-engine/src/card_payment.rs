@@ -1,6 +1,7 @@
 //! Card mana costs and complete payments, shared by enumeration and execution.
 
 use mk_data::cards::{CardDefinition, PoweredBy};
+use mk_types::effect::CardEffect;
 use mk_types::legal_action::ManaSourceInfo;
 use mk_types::enums::{
     BasicManaColor, DeedCardType, ManaColor, ManaSourceType, TimeOfDay, ALL_BASIC_MANA_COLORS,
@@ -56,11 +57,33 @@ pub(crate) fn can_pay(
 ) -> bool {
     match cost(card, mode, color) {
         Some(CardManaCost::Free) => true,
-        Some(cost) => payments(state, player_idx, card.card_type, cost)
+        Some(cost) => payments_for_card(state, player_idx, card, mode, cost)
             .next()
             .is_some(),
         None => false,
     }
+}
+
+/// Complete payments for `card` in `mode`, filtering out powering payments that
+/// would leave mandatory follow-up mana costs (such as Magic Talent powered)
+/// unpayable.
+pub(crate) fn payments_for_card<'a>(
+    state: &'a GameState,
+    player_idx: usize,
+    card: &CardDefinition,
+    mode: EffectMode,
+    cost: CardManaCost,
+) -> impl Iterator<Item = CardManaPayment> + 'a {
+    let requires_magic_talent_follow_up = mode == EffectMode::Powered
+        && matches!(card.powered_effect, CardEffect::MagicTalentPowered);
+    payments(state, player_idx, card.card_type, cost).filter(move |payment| {
+        !requires_magic_talent_follow_up
+            || crate::effect_queue::magic_talent_powered_resolvable_after_payment(
+                state,
+                player_idx,
+                payment,
+            )
+    })
 }
 
 pub(crate) fn payments(
@@ -136,7 +159,7 @@ pub(crate) fn payment_is_available(
 ) -> bool {
     let matches_cost = |selected_color| {
         cost(card, mode, selected_color).is_some_and(|cost| {
-            payments(state, player_idx, card.card_type, cost).any(|option| option == *payment)
+            payments_for_card(state, player_idx, card, mode, cost).any(|option| option == *payment)
         })
     };
     if mode == EffectMode::Powered && card.card_type != DeedCardType::Spell {
