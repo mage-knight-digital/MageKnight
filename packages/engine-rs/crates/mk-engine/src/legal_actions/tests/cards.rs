@@ -1882,7 +1882,20 @@ fn classification_structural_wrappers_for_pure_utility_and_combat_phases() {
     assert!(!is_influence_only(&peaceful_action));
     assert!(!is_move_only(&peaceful_action));
 
-    // DiscardForBonus and DiscardForAttack are never pure-move or pure-influence.
+    // DiscardForBonus and DiscardForAttack are never pure-move or pure-influence,
+    // even when DiscardForBonus contains only a single Move or Influence option.
+    let discard_for_bonus_move_only = CardEffect::DiscardForBonus {
+        choice_options: vec![CardEffect::GainMove { amount: 2 }],
+        bonus_per_card: 1,
+        max_discards: 1,
+        discard_filter: DiscardForBonusFilter::WoundOnly,
+    };
+    let discard_for_bonus_inf_only = CardEffect::DiscardForBonus {
+        choice_options: vec![CardEffect::GainInfluence { amount: 2 }],
+        bonus_per_card: 1,
+        max_discards: 1,
+        discard_filter: DiscardForBonusFilter::WoundOnly,
+    };
     let discard_for_bonus_move_inf = CardEffect::DiscardForBonus {
         choice_options: vec![
             CardEffect::GainMove { amount: 2 },
@@ -1892,6 +1905,8 @@ fn classification_structural_wrappers_for_pure_utility_and_combat_phases() {
         max_discards: 1,
         discard_filter: DiscardForBonusFilter::WoundOnly,
     };
+    assert!(!is_move_only(&discard_for_bonus_move_only));
+    assert!(!is_influence_only(&discard_for_bonus_inf_only));
     assert!(!is_move_only(&discard_for_bonus_move_inf));
     assert!(!is_influence_only(&discard_for_bonus_move_inf));
 
@@ -2008,35 +2023,64 @@ fn combat_state_dependent_rules_toggle_domination_and_sideways() {
         matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MARCH)
     }));
 
-    // 2. MoveCardsInCombat and InfluenceCardsInCombat unlock move/influence in RangedSiege & Block, not Attack.
-    let (mut state, _undo) = setup_card_combat(MARCH, &[PROWLERS]);
-    state.players[0].hand = vec![CardId::from(MARCH), CardId::from(PROMISE)];
+    // 2. MoveCardsInCombat and InfluenceCardsInCombat each independently unlock their own card
+    //    in RangedSiege & Block (leaving the other pruned), and neither unlocks either card in Attack.
+    for phase in [CombatPhase::RangedSiege, CombatPhase::Block] {
+        let (mut move_only_state, _undo) = setup_card_combat(MARCH, &[PROWLERS]);
+        move_only_state.players[0].hand = vec![CardId::from(MARCH), CardId::from(PROMISE)];
+        move_only_state.combat.as_mut().unwrap().phase = phase;
+        add_player_modifier(
+            &mut move_only_state,
+            MOD_MOVE_COMBAT,
+            ModifierEffect::RuleOverride {
+                rule: RuleOverride::MoveCardsInCombat,
+            },
+        );
+        let move_legal = enumerate_legal_actions(&move_only_state, 0);
+        assert!(move_legal.actions.iter().any(|a| {
+            matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MARCH)
+        }));
+        assert!(!move_legal.actions.iter().any(|a| {
+            matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == PROMISE)
+        }));
+
+        let (mut inf_only_state, _undo) = setup_card_combat(MARCH, &[PROWLERS]);
+        inf_only_state.players[0].hand = vec![CardId::from(MARCH), CardId::from(PROMISE)];
+        inf_only_state.combat.as_mut().unwrap().phase = phase;
+        add_player_modifier(
+            &mut inf_only_state,
+            MOD_INF_COMBAT,
+            ModifierEffect::RuleOverride {
+                rule: RuleOverride::InfluenceCardsInCombat,
+            },
+        );
+        let inf_legal = enumerate_legal_actions(&inf_only_state, 0);
+        assert!(!inf_legal.actions.iter().any(|a| {
+            matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MARCH)
+        }));
+        assert!(inf_legal.actions.iter().any(|a| {
+            matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == PROMISE)
+        }));
+    }
+
+    let (mut attack_override_state, _undo) = setup_card_combat(MARCH, &[PROWLERS]);
+    attack_override_state.players[0].hand = vec![CardId::from(MARCH), CardId::from(PROMISE)];
+    attack_override_state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     add_player_modifier(
-        &mut state,
+        &mut attack_override_state,
         MOD_MOVE_COMBAT,
         ModifierEffect::RuleOverride {
             rule: RuleOverride::MoveCardsInCombat,
         },
     );
     add_player_modifier(
-        &mut state,
+        &mut attack_override_state,
         MOD_INF_COMBAT,
         ModifierEffect::RuleOverride {
             rule: RuleOverride::InfluenceCardsInCombat,
         },
     );
-    for phase in [CombatPhase::RangedSiege, CombatPhase::Block] {
-        state.combat.as_mut().unwrap().phase = phase;
-        let legal = enumerate_legal_actions(&state, 0);
-        assert!(legal.actions.iter().any(|a| {
-            matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MARCH)
-        }));
-        assert!(legal.actions.iter().any(|a| {
-            matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == PROMISE)
-        }));
-    }
-    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
-    let attack_legal = enumerate_legal_actions(&state, 0);
+    let attack_legal = enumerate_legal_actions(&attack_override_state, 0);
     assert!(!attack_legal.actions.iter().any(|a| {
         matches!(
             a,
