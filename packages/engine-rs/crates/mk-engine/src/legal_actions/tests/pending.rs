@@ -642,22 +642,20 @@ fn pending_choice_prunes_by_interaction_and_combat_phase_and_preserves_fallback(
     // Attack prunes Move, Block, and WingsOfNight; fallback restores all when every option is pruned.
     let (mut attack_state, _undo) = setup_card_combat(MARCH, &[PROWLERS]);
     attack_state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
-    set_pending_choice(
-        &mut attack_state,
-        vec![
-            CardEffect::GainMove { amount: 2 },
-            CardEffect::GainBlock {
-                amount: 2,
-                element: Element::Physical,
-            },
-            CardEffect::WingsOfNight,
-            CardEffect::GainAttack {
-                amount: 3,
-                combat_type: CombatType::Melee,
-                element: Element::Physical,
-            },
-        ],
-    );
+    let mixed_attack_options = vec![
+        CardEffect::GainMove { amount: 2 },
+        CardEffect::GainBlock {
+            amount: 2,
+            element: Element::Physical,
+        },
+        CardEffect::WingsOfNight,
+        CardEffect::GainAttack {
+            amount: 3,
+            combat_type: CombatType::Melee,
+            element: Element::Physical,
+        },
+    ];
+    set_pending_choice(&mut attack_state, mixed_attack_options.clone());
     assert_eq!(resolve_choice_indices(&attack_state), vec![3]);
 
     set_pending_choice(
@@ -673,9 +671,10 @@ fn pending_choice_prunes_by_interaction_and_combat_phase_and_preserves_fallback(
     );
     assert_eq!(resolve_choice_indices(&attack_state), vec![0, 1, 2]);
 
-    // AssignDamage does not prune options.
+    // AssignDamage does not prune options: use mixed options so it is distinguishable from Attack fallback.
+    set_pending_choice(&mut attack_state, mixed_attack_options);
     attack_state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
-    assert_eq!(resolve_choice_indices(&attack_state), vec![0, 1, 2]);
+    assert_eq!(resolve_choice_indices(&attack_state), vec![0, 1, 2, 3]);
 }
 
 #[test]
@@ -702,6 +701,8 @@ fn pending_discard_for_bonus_prunes_combat_phase_and_preserves_fallback() {
                     amount: 2,
                     element: Element::Physical,
                 },
+                // Index 4: unresolvable during combat; must remain excluded even on fallback.
+                CardEffect::GainHealing { amount: 1 },
             ],
             bonus_per_card: 1,
             max_discards: 1,
