@@ -300,6 +300,10 @@ pub(crate) fn public_choice_description(
             let option = options.get(index)?;
             // Explicitly classify each unit option before publishing its label.
             match option {
+                UnitAbilityChoiceOption::ScoutPeekHex { .. } => Some("Scout an enemy".to_string()),
+                UnitAbilityChoiceOption::ScoutPeekPile { .. } => {
+                    Some("Scout a draw pile".to_string())
+                }
                 UnitAbilityChoiceOption::GainMove { .. }
                 | UnitAbilityChoiceOption::GainInfluence { .. }
                 | UnitAbilityChoiceOption::GainAttack { .. }
@@ -308,9 +312,7 @@ pub(crate) fn public_choice_description(
                 | UnitAbilityChoiceOption::GainColdFireAttack { .. }
                 | UnitAbilityChoiceOption::GainColdFireBlock { .. }
                 | UnitAbilityChoiceOption::TransformAttacksToColdFire
-                | UnitAbilityChoiceOption::AddSiegeToAllAttacks
-                | UnitAbilityChoiceOption::ScoutPeekHex { .. }
-                | UnitAbilityChoiceOption::ScoutPeekPile { .. } => {
+                | UnitAbilityChoiceOption::AddSiegeToAllAttacks => {
                     Some(crate::choice_description::describe_unit_choice(option))
                 }
             }
@@ -340,5 +342,73 @@ pub(crate) fn public_choice_description(
         | ActivePending::CircletOfProficiency(_)
         | ActivePending::ArtifactSelection(_)
         | ActivePending::CrystalRollColorChoice { .. } => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::setup::create_two_player_game;
+    use mk_types::{
+        enums::{EnemyColor, Hero},
+        ids::UnitInstanceId,
+    };
+    const SCOUT_UNIT: &str = "scouts_1";
+
+    #[test]
+    fn scout_pile_choice_keeps_target_private_in_public_event() {
+        let state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        let pending = ActivePending::UnitAbilityChoice {
+            unit_instance_id: UnitInstanceId::from(SCOUT_UNIT),
+            options: vec![UnitAbilityChoiceOption::ScoutPeekPile {
+                color: EnemyColor::Green,
+                fame_bonus: 0,
+            }],
+            wound_self: false,
+            remaining_choices: 0,
+        };
+        assert_eq!(
+            crate::choice_description::describe_choice_option(
+                &pending,
+                &state.players[0],
+                &state,
+                0
+            )
+            .as_deref(),
+            Some("Scout Green draw pile")
+        );
+        assert_eq!(
+            public_choice_description(&pending, &state.players[0], &state, 0, 0).as_deref(),
+            Some("Scout a draw pile")
+        );
+    }
+
+    #[test]
+    fn scout_hex_choice_keeps_target_private_in_public_event() {
+        let state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        let pending = ActivePending::UnitAbilityChoice {
+            unit_instance_id: UnitInstanceId::from(SCOUT_UNIT),
+            options: vec![UnitAbilityChoiceOption::ScoutPeekHex {
+                coord: mk_types::hex::HexCoord::new(1, -2),
+                enemy_index: 1,
+                fame_bonus: 0,
+            }],
+            wound_self: false,
+            remaining_choices: 0,
+        };
+        assert_eq!(
+            crate::choice_description::describe_choice_option(
+                &pending,
+                &state.players[0],
+                &state,
+                0
+            )
+            .as_deref(),
+            Some("Scout enemy 2 at (1, -2)")
+        );
+        assert_eq!(
+            public_choice_description(&pending, &state.players[0], &state, 0, 0).as_deref(),
+            Some("Scout an enemy")
+        );
     }
 }
