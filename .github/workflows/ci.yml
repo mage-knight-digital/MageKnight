@@ -220,7 +220,7 @@ jobs:
 
       - name: Setup Python for Rust feature contract verification
         if: steps.rust-changes.outputs.rust == 'true'
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
