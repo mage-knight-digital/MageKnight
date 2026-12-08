@@ -198,6 +198,15 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
                 return Err(ResolveChoiceError::InternalError(message));
             }
+            // Multi-step skill choices (e.g. CurseTarget -> CurseMode, ForkedLightningTarget)
+            // install a follow-up choice directly; carry the remaining continuation forward
+            // behind it instead of draining it early.
+            if let Some(ActivePending::Choice(next_choice)) =
+                &mut state.players[player_idx].pending.active
+            {
+                next_choice.continuation.extend(choice.continuation);
+                return Ok(());
+            }
         }
         ChoiceResolution::SongOfWindLake => {
             // Choice 1 = pay Blue mana for lake modifiers. Choice 0 = decline (Noop).
@@ -679,13 +688,23 @@ pub(crate) fn resolve_pending_choice_with_undo(
         }
     }
 
+    let attribution = if let Some(card_id) = source_card_id.clone() {
+        super::continuation::PendingChoiceAttribution::card(card_id)
+    } else if let Some(skill_id) = choice.skill_id {
+        super::continuation::PendingChoiceAttribution::skill(skill_id)
+    } else if let Some(unit_id) = choice.unit_instance_id {
+        super::continuation::PendingChoiceAttribution::unit(unit_id)
+    } else {
+        super::continuation::PendingChoiceAttribution::none()
+    };
+
     // Build a new queue with the chosen option + continuation
     super::continuation::run_effect(
         state,
         player_idx,
-        QueuedEffect { effect: chosen_effect, source_card_id: source_card_id.clone() },
+        QueuedEffect { effect: chosen_effect, source_card_id },
         choice.continuation,
-        super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
+        attribution,
         undo,
     );
     Ok(())

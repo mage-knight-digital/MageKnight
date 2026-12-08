@@ -529,7 +529,7 @@ pub(super) fn discard_costs_payable_with_hand(effect: &CardEffect, remaining_han
 ///
 /// Purely neutral effects (e.g. Cure, ConvertManaToCrystal) return false — they should
 /// always be available regardless of interaction mode.
-pub(super) fn is_influence_only(effect: &CardEffect) -> bool {
+pub(crate) fn is_influence_only(effect: &CardEffect) -> bool {
     has_influence_leaf(effect) && no_non_influence_value(effect)
 }
 

@@ -167,9 +167,17 @@ pub(crate) fn run_effects(
                     };
                     (resolved, None, None)
                 }
-                PendingChoiceSource::Skill(skill_id) => (None, Some(skill_id), None),
+                PendingChoiceSource::Skill(skill_id) => {
+                    if queue.paused_source.is_some() {
+                        (queue.paused_source.clone(), None, None)
+                    } else {
+                        (None, queue.paused_skill_id.clone().or(Some(skill_id)), None)
+                    }
+                }
                 PendingChoiceSource::Unit(unit_instance_id) => (None, None, Some(unit_instance_id)),
-                PendingChoiceSource::None => (queue.paused_source.clone(), None, None),
+                PendingChoiceSource::None => {
+                    (queue.paused_source.clone(), queue.paused_skill_id.clone(), None)
+                }
             };
             state.players[player_idx].pending.active = Some(ActivePending::Choice(PendingChoice {
                 card_id,

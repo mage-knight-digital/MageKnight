@@ -7,6 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::enums::*;
+use crate::ids::SkillId;
 use crate::modifier::{ModifierDuration, ModifierEffect, ModifierScope};
 
 // =============================================================================
@@ -617,6 +618,10 @@ pub enum CardEffect {
     },
     /// Circlet of Proficiency basic: use non-interactive skill from offer (one-time).
     CircletOfProficiencyBasic,
+    /// Circlet of Proficiency basic: resolve one borrowed execution of a skill.
+    ResolveCircletBasicSkill {
+        skill_id: SkillId,
+    },
     /// Circlet of Proficiency powered: acquire skill permanently.
     CircletOfProficiencyPowered,
     /// Mysterious Box: reveal top artifact, use as that artifact's basic effect.
@@ -814,6 +819,9 @@ impl CardEffect {
                 Some(format!("+{bonus_per_roll} attack per safe roll"))
             }
             CardEffect::CircletOfProficiencyBasic => Some("Use offer skill".to_string()),
+            CardEffect::ResolveCircletBasicSkill { skill_id } => {
+                Some(format!("Use {}", skill_id.as_str()))
+            }
             CardEffect::CircletOfProficiencyPowered => Some("Gain offer skill".to_string()),
             CardEffect::MysteriousBox => Some("Mysterious Box".to_string()),
             CardEffect::DruidicStaffBasic => Some("Druidic Staff".to_string()),

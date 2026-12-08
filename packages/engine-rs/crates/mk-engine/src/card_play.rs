@@ -389,12 +389,36 @@ pub(crate) fn play_card_sideways_with_value(
     // Apply sideways effect
     apply_sideways_effect(state, player_idx, sideways_as, total_value);
 
-    // Power of Pain: one-shot consumption after wound sideways play
+    // Power of Pain: consume one activation (one RuleOverride + one SidewaysValue) per wound sideways play.
     if is_wound {
+        const POWER_OF_PAIN: &str = "arythea_power_of_pain";
         let pid = state.players[player_idx].id.clone();
+        let mut removed_rule = false;
+        let mut removed_value = false;
         state.active_modifiers.retain(|m| {
-            !matches!(&m.source, ModifierSource::Skill { skill_id, player_id }
-                if skill_id.as_str() == "arythea_power_of_pain" && *player_id == pid)
+            let is_power_of_pain = matches!(
+                &m.source,
+                ModifierSource::Skill { skill_id, player_id }
+                    if skill_id.as_str() == POWER_OF_PAIN && *player_id == pid
+            );
+            if !is_power_of_pain {
+                return true;
+            }
+            match &m.effect {
+                ModifierEffect::RuleOverride {
+                    rule: RuleOverride::WoundsPlayableSideways,
+                } if !removed_rule => {
+                    removed_rule = true;
+                    false
+                }
+                ModifierEffect::SidewaysValue {
+                    for_wounds: true, ..
+                } if !removed_value => {
+                    removed_value = true;
+                    false
+                }
+                _ => true,
+            }
         });
     }
 

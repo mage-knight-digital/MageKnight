@@ -375,11 +375,17 @@ pub(crate) fn execute_shapeshift_type_select(
 }
 
 
-/// Check if the player has any basic action card in hand eligible for Shapeshift.
-pub(crate) fn has_shapeshift_eligible_cards(state: &GameState, player_idx: usize) -> bool {
+/// Check if the player has any basic action card in hand eligible for Shapeshift,
+/// optionally excluding a hand slot (e.g. a card being evaluated for playability).
+pub(crate) fn has_shapeshift_eligible_cards_excluding(
+    state: &GameState,
+    player_idx: usize,
+    excluded_hand_index: Option<usize>,
+) -> bool {
     let player = &state.players[player_idx];
-    player.hand.iter().any(|card_id| {
-        classify_basic_action_for_shapeshift(card_id.as_str()).is_some()
+    player.hand.iter().enumerate().any(|(idx, card_id)| {
+        excluded_hand_index != Some(idx)
+            && classify_basic_action_for_shapeshift(card_id.as_str()).is_some()
     })
 }
 
@@ -400,8 +406,21 @@ pub(crate) fn apply_secret_ways(
     // Always grant Move 1
     state.players[player_idx].move_points += 1;
 
+    // Avoid re-prompting for Lake access if this player already has Lake safe access this turn
+    // (e.g. second execution of Secret Ways via Circlet of Proficiency).
+    let player_id = &state.players[player_idx].id;
+    let lake_already_enabled = state.active_modifiers.iter().any(|m| {
+        crate::modifiers::modifier_applies_to_player(m, player_id)
+            && matches!(
+                m.effect,
+                ModifierEffect::TerrainSafe {
+                    terrain: TerrainOrAll::Specific(mk_types::enums::Terrain::Lake)
+                }
+            )
+    });
+
     // Check if player can afford Blue mana (token > die > crystal, including wild Gold when allowed)
-    if crate::effect_queue::can_pay_blue_lake_mana(state, player_idx) {
+    if !lake_already_enabled && crate::effect_queue::can_pay_blue_lake_mana(state, player_idx) {
         // Present choice: Noop (decline) or Lake modifiers (pay blue mana)
         let options = vec![
             CardEffect::Noop,
@@ -751,117 +770,99 @@ pub(crate) fn apply_dueling_attack_bonus(
     state: &mut GameState,
     player_idx: usize,
 ) {
-    // Find active DuelingTarget modifier for this player
-    let player_id = &state.players[player_idx].id;
-    let modifier_idx = state.active_modifiers.iter().position(|m| {
-        crate::modifiers::modifier_applies_to_player(m, player_id)
-            && matches!(&m.effect, mk_types::modifier::ModifierEffect::DuelingTarget { .. })
-    });
-
-    let Some(idx) = modifier_idx else { return };
-
-    // Check if already applied
-    if let mk_types::modifier::ModifierEffect::DuelingTarget {
-        attack_applied: true,
-        ..
-    } = &state.active_modifiers[idx].effect
-    {
-        return;
+    let player_id = state.players[player_idx].id.clone();
+    let mut targets_to_apply: Vec<(usize, String)> = Vec::new();
+    for (idx, m) in state.active_modifiers.iter().enumerate() {
+        if crate::modifiers::modifier_applies_to_player(m, &player_id) {
+            if let mk_types::modifier::ModifierEffect::DuelingTarget {
+                enemy_instance_id,
+                attack_applied: false,
+                ..
+            } = &m.effect
+            {
+                targets_to_apply.push((idx, enemy_instance_id.clone()));
+            }
+        }
     }
 
-    // Check if target enemy is still alive
-    let target_id = if let mk_types::modifier::ModifierEffect::DuelingTarget {
-        enemy_instance_id,
-        ..
-    } = &state.active_modifiers[idx].effect
-    {
-        enemy_instance_id.clone()
-    } else {
-        return;
-    };
+    for (idx, target_id) in targets_to_apply {
+        let target_alive = state
+            .combat
+            .as_ref()
+            .map(|c| {
+                c.enemies
+                    .iter()
+                    .any(|e| e.instance_id.as_str() == target_id && !e.is_defeated)
+            })
+            .unwrap_or(false);
 
-    let target_alive = state
-        .combat
-        .as_ref()
-        .map(|c| {
-            c.enemies
-                .iter()
-                .any(|e| e.instance_id.as_str() == target_id && !e.is_defeated)
-        })
-        .unwrap_or(false);
+        if !target_alive {
+            continue;
+        }
 
-    if !target_alive {
-        return;
+        if let mk_types::modifier::ModifierEffect::DuelingTarget {
+            ref mut attack_applied,
+            ..
+        } = state.active_modifiers[idx].effect
+        {
+            *attack_applied = true;
+        }
+
+        // Grant Attack 1 Physical bound to the targeted enemy
+        let Some(combat) = state.combat.as_deref_mut() else {
+            return;
+        };
+        let entry = combat
+            .per_enemy_attack
+            .entry(target_id)
+            .or_default();
+        entry.normal += 1;
+        entry.normal_elements.physical += 1;
     }
-
-    // Mark attack_applied = true
-    if let mk_types::modifier::ModifierEffect::DuelingTarget {
-        ref mut attack_applied,
-        ..
-    } = state.active_modifiers[idx].effect
-    {
-        *attack_applied = true;
-    }
-
-    // Grant Attack 1 Physical bound to the targeted enemy
-    let Some(combat) = state.combat.as_deref_mut() else {
-        return;
-    };
-    let entry = combat
-        .per_enemy_attack
-        .entry(target_id.clone())
-        .or_default();
-    entry.normal += 1;
-    entry.normal_elements.physical += 1;
 }
 
 
 /// Resolve dueling fame bonus at combat end.
-/// Returns the fame gained (0 or 1).
+/// Returns the fame gained (1 per qualifying DuelingTarget modifier).
 pub(crate) fn resolve_dueling_fame_bonus(
     state: &mut GameState,
     player_idx: usize,
 ) -> u32 {
     let player_id = &state.players[player_idx].id;
 
-    // Find DuelingTarget modifier
-    let modifier = crate::modifiers::modifiers_for(
+    let targets: Vec<(String, bool)> = crate::modifiers::modifiers_for(
         &state.active_modifiers,
         crate::modifiers::ModifierTarget::Player(player_id),
     )
-    .find(|m| matches!(&m.effect, mk_types::modifier::ModifierEffect::DuelingTarget { .. }));
-
-    let Some(m) = modifier else { return 0 };
-
-    let (target_id, unit_involved) =
-        if let mk_types::modifier::ModifierEffect::DuelingTarget {
+    .filter_map(|m| match &m.effect {
+        mk_types::modifier::ModifierEffect::DuelingTarget {
             enemy_instance_id,
             unit_involved,
             ..
-        } = &m.effect
-        {
-            (enemy_instance_id.clone(), *unit_involved)
-        } else {
-            return 0;
-        };
+        } => Some((enemy_instance_id.clone(), *unit_involved)),
+        _ => None,
+    })
+    .collect();
 
-    // Target must be defeated
-    let target_defeated = state
-        .combat
-        .as_ref()
-        .map(|c| {
-            c.enemies
-                .iter()
-                .any(|e| e.instance_id.as_str() == target_id && e.is_defeated)
-        })
-        .unwrap_or(false);
+    let mut fame_gained = 0;
+    for (target_id, unit_involved) in targets {
+        let target_defeated = state
+            .combat
+            .as_ref()
+            .map(|c| {
+                c.enemies
+                    .iter()
+                    .any(|e| e.instance_id.as_str() == target_id && e.is_defeated)
+            })
+            .unwrap_or(false);
 
-    if !target_defeated || unit_involved {
-        return 0;
+        if target_defeated && !unit_involved {
+            fame_gained += 1;
+        }
     }
 
-    state.players[player_idx].fame += 1;
-    1
+    state.players[player_idx].fame += fame_gained;
+    fame_gained
 }
 
 
