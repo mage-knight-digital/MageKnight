@@ -3750,6 +3750,7 @@ fn unit_mana_cost_rejects_gold_at_night_and_uses_crystal_instead() {
     const UNIT_INSTANCE: &str = "unit_0";
     const MARCH: &str = "march";
     let mut state = setup_playing_game(vec![MARCH, crate::effect_queue::WOUND_CARD_ID]);
+    state.source.dice.clear();
     state.players[0].pure_mana = vec![ManaToken {
         color: ManaColor::Gold,
         source: ManaTokenSource::Effect,
@@ -3874,6 +3875,9 @@ fn issue_1209_early_return_unit_abilities_mark_dueling_involvement() {
         let mut state = setup_combat_game(&["prowlers"]);
         state.combat.as_mut().unwrap().phase = CombatPhase::Block;
         if let Some(color) = mana {
+            if color == ManaColor::Black {
+                state.time_of_day = TimeOfDay::Night;
+            }
             state.players[0].pure_mana.push(ManaToken {
                 color,
                 source: ManaTokenSource::Effect,

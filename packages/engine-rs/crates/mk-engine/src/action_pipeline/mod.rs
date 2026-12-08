@@ -850,9 +850,7 @@ pub fn apply_legal_action(
         }
 
         LegalAction::AltarTribute { mana_sources } => {
-            // Irreversible: consumes mana, grants fame
-            undo_stack.set_checkpoint();
-            sites::apply_altar_tribute(state, player_idx, mana_sources)?
+            sites::apply_altar_tribute(state, player_idx, mana_sources, undo_stack)?
         }
 
         LegalAction::AssignBanner {

@@ -107,94 +107,23 @@ pub(super) fn consume_mana_for_unit(
     player_idx: usize,
     color: BasicManaColor,
 ) -> Result<ManaColor, ApplyError> {
-    let payment = mana::select_basic_mana_payment(
-        &state.players[player_idx],
-        color,
-        mana::gold_mana_available(state, player_idx),
-    ).ok_or_else(
-        || {
-            ApplyError::InternalError(format!(
-                "ActivateUnit: cannot afford mana cost {:?}",
-                color
-            ))
-        },
-    )?;
-
-    let player = &mut state.players[player_idx];
-    match payment {
-        mana::BasicManaPayment::Token {
-            index,
-            color: token_color,
-        } => {
-            player.pure_mana.remove(index);
-            Ok(token_color)
-        }
-        mana::BasicManaPayment::Crystal(crystal_color) => {
-            match crystal_color {
-                BasicManaColor::Red => {
-                    player.crystals.red -= 1;
-                    player.spent_crystals_this_turn.red += 1;
-                }
-                BasicManaColor::Blue => {
-                    player.crystals.blue -= 1;
-                    player.spent_crystals_this_turn.blue += 1;
-                }
-                BasicManaColor::Green => {
-                    player.crystals.green -= 1;
-                    player.spent_crystals_this_turn.green += 1;
-                }
-                BasicManaColor::White => {
-                    player.crystals.white -= 1;
-                    player.spent_crystals_this_turn.white += 1;
-                }
-            }
-            Ok(ManaColor::from(crystal_color))
-        }
-    }
+    mana::consume_mana_cost(state, player_idx, ManaColor::from(color)).ok_or_else(|| {
+        ApplyError::InternalError(format!("ActivateUnit: cannot afford mana cost {:?}", color))
+    })
 }
 
-
-/// Consume a black mana token (for Altem Mages attack modifier).
+/// Consume black mana (token or usable Source die) for Altem Mages attack modifier.
 fn consume_black_mana(
     state: &mut GameState,
     player_idx: usize,
 ) -> Result<(), ApplyError> {
-    let player = &mut state.players[player_idx];
-    if let Some(idx) = player.pure_mana.iter().position(|t| t.color == ManaColor::Black) {
-        player.pure_mana.remove(idx);
-        Ok(())
-    } else {
-        Err(ApplyError::InternalError(
-            "AltemMagesAttackModifier: no black mana available".into(),
-        ))
-    }
-}
-
-/// Check if the player can afford both blue AND red mana simultaneously.
-/// This requires that after consuming one, the other is still available.
-/// We count distinct sources: matching tokens, gold tokens, and crystals.
-fn can_afford_both_blue_red(player: &PlayerState, allow_gold: bool) -> bool {
-    let blue_tokens = player.pure_mana.iter().filter(|t| t.color == ManaColor::Blue).count();
-    let red_tokens = player.pure_mana.iter().filter(|t| t.color == ManaColor::Red).count();
-    let gold_tokens = player.pure_mana.iter()
-        .filter(|t| allow_gold && t.color == ManaColor::Gold).count();
-    let blue_crystals = player.crystals.blue as usize;
-    let red_crystals = player.crystals.red as usize;
-
-    // Total sources for blue: blue tokens + gold tokens + blue crystals
-    // Total sources for red: red tokens + gold tokens + red crystals
-    // But gold tokens are shared — we need to verify both can be satisfied simultaneously.
-    let blue_non_gold = blue_tokens + blue_crystals;
-    let red_non_gold = red_tokens + red_crystals;
-
-    // If we can satisfy both without gold, great
-    if blue_non_gold >= 1 && red_non_gold >= 1 {
-        return true;
-    }
-    // If one needs gold, check we have enough gold for the shortfall
-    let blue_need_gold = if blue_non_gold >= 1 { 0 } else { 1 };
-    let red_need_gold = if red_non_gold >= 1 { 0 } else { 1 };
-    gold_tokens >= blue_need_gold + red_need_gold
+    mana::consume_mana_cost(state, player_idx, ManaColor::Black)
+        .map(|_| ())
+        .ok_or_else(|| {
+            ApplyError::InternalError(
+                "AltemMagesAttackModifier: no black mana available".into(),
+            )
+        })
 }
 
 pub(super) fn apply_activate_unit(
@@ -265,10 +194,10 @@ pub(super) fn apply_activate_unit(
         }
         if combat_resolution::unit_requires_heroes_assault_payment(combat, unit_id.as_str()) {
             if !crate::legal_actions::units::ability_is_playable_in_combat(
-                &state.players[player_idx],
+                state,
+                player_idx,
                 combat,
                 slot,
-                mana::gold_mana_available(state, player_idx),
             ) {
                 return Err(ApplyError::InternalError(format!(
                     "ActivateUnit: Heroes ability {} on '{}' is not playable in current combat phase",
@@ -287,16 +216,14 @@ pub(super) fn apply_activate_unit(
     if matches!(
         slot.ability,
         mk_data::units::UnitAbility::AltemMagesAttackModifier
-    ) && !crate::legal_actions::units::can_afford_black_mana(&state.players[player_idx])
+    ) && !crate::legal_actions::units::can_afford_black_mana(state, player_idx)
     {
         return Err(ApplyError::InternalError(
             "ActivateUnit: insufficient black mana".into(),
         ));
     }
     if let Some(color) = slot.mana_cost {
-        if !crate::legal_actions::units::can_afford_mana(
-            &state.players[player_idx], color, mana::gold_mana_available(state, player_idx),
-        ) {
+        if !crate::legal_actions::units::can_afford_mana(state, player_idx, color) {
             return Err(ApplyError::InternalError(
                 "ActivateUnit: insufficient mana".into(),
             ));
@@ -593,13 +520,15 @@ pub(super) fn apply_activate_unit(
         UnitAbility::AltemMagesColdFire { base, blue_value, red_value, both_value } => {
             use mk_types::pending::{UnitAbilityChoiceOption, AltemMagesManaScaling};
 
-            let player = &state.players[player_idx];
-            let allow_gold = mana::gold_mana_available(state, player_idx);
-            let can_blue = mana::can_afford_basic_mana(player, BasicManaColor::Blue, allow_gold);
-            let can_red = mana::can_afford_basic_mana(player, BasicManaColor::Red, allow_gold);
-            // "Both" requires blue AND red available simultaneously.
-            // We need to check that after consuming one, the other is still available.
-            let can_both = can_blue && can_red && can_afford_both_blue_red(player, allow_gold);
+            let can_blue = mana::can_afford_basic_mana(state, player_idx, BasicManaColor::Blue);
+            let can_red = mana::can_afford_basic_mana(state, player_idx, BasicManaColor::Red);
+            let can_both = can_blue
+                && can_red
+                && mana::can_afford_mana_costs(
+                    state,
+                    player_idx,
+                    &[ManaColor::Blue, ManaColor::Red],
+                );
 
             let mut options = vec![
                 UnitAbilityChoiceOption::GainColdFireAttack { value: base, mana_cost: AltemMagesManaScaling::Free },
@@ -1000,9 +929,13 @@ fn consume_altem_mana(
             Ok(())
         }
         AltemMagesManaScaling::Both => {
-            consume_mana_for_unit(state, player_idx, BasicManaColor::Blue)?;
-            consume_mana_for_unit(state, player_idx, BasicManaColor::Red)?;
-            Ok(())
+            mana::consume_mana_costs(state, player_idx, &[ManaColor::Blue, ManaColor::Red])
+                .map(|_| ())
+                .ok_or_else(|| {
+                    ApplyError::InternalError(
+                        "AltemMagesColdFire: cannot afford both Blue and Red mana".into(),
+                    )
+                })
         }
     }
 }

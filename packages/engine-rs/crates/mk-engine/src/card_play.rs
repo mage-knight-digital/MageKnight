@@ -193,17 +193,6 @@ pub(crate) fn resolve_paid_card(
 }
 
 /// Consume a specific mana source identified by `ManaSourceInfo`.
-///
-/// Called when the player selects which mana source to use (from pending choice
-/// or auto-selected when only one source is available).
-pub(crate) fn consume_specific_mana_source(
-    state: &mut GameState,
-    player_idx: usize,
-    source: &ManaSourceInfo,
-) -> ManaColor {
-    consume_specific_mana_source_with(state, player_idx, source, false, |_| true)
-}
-
 pub(crate) fn consume_specific_mana_source_with(
     state: &mut GameState,
     player_idx: usize,

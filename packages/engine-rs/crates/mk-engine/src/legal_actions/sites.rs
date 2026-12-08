@@ -256,88 +256,22 @@ pub(super) fn enumerate_site_actions(
 
 /// Collect mana sources needed to pay an altar's cost, or return empty if unaffordable.
 ///
-/// For each (color, count) in the altar cost, we need `count` sources of that color.
-/// Sources are: tokens of matching color, gold tokens (wild), crystals of matching color.
+/// Uses the shared mana payment planner (`token -> usable Source die -> crystal`),
+/// respecting day/night rules and the shared Source die budget.
 fn collect_altar_mana_sources(
     state: &GameState,
     player_idx: usize,
     altar: &mk_data::ruins_tokens::AltarToken,
 ) -> Vec<mk_types::legal_action::ManaSourceInfo> {
-    use mk_types::legal_action::ManaSourceInfo;
-    use mk_types::enums::{ManaColor, ManaSourceType};
-
-    let player = &state.players[player_idx];
-    let mut sources = Vec::new();
-
-    // Track which tokens and crystals we've already "claimed" for this payment
-    let mut used_token_indices: Vec<usize> = Vec::new();
-    let mut used_crystals = mk_types::state::Crystals::default();
-    let mut _used_gold_tokens: usize = 0;
-
+    let mut costs = Vec::new();
     for &(color, count) in altar.cost {
-        let mana_color = ManaColor::from(color);
-
         for _ in 0..count {
-            // Try matching-color token first
-            let token_idx = player.pure_mana.iter().enumerate().find(|(i, t)| {
-                t.color == mana_color && !used_token_indices.contains(i)
-            });
-
-            if let Some((idx, _)) = token_idx {
-                used_token_indices.push(idx);
-                sources.push(ManaSourceInfo {
-                    source_type: ManaSourceType::Token,
-                    color: mana_color,
-                    die_id: None,
-                });
-                continue;
-            }
-
-            // Try gold token (wild)
-            let gold_idx = player.pure_mana.iter().enumerate().find(|(i, t)| {
-                t.color == ManaColor::Gold && !used_token_indices.contains(i)
-            });
-
-            if let Some((idx, _)) = gold_idx {
-                used_token_indices.push(idx);
-                _used_gold_tokens += 1;
-                sources.push(ManaSourceInfo {
-                    source_type: ManaSourceType::Token,
-                    color: ManaColor::Gold,
-                    die_id: None,
-                });
-                continue;
-            }
-
-            // Try crystal
-            let crystal_count = match color {
-                mk_types::enums::BasicManaColor::Red => player.crystals.red - used_crystals.red,
-                mk_types::enums::BasicManaColor::Blue => player.crystals.blue - used_crystals.blue,
-                mk_types::enums::BasicManaColor::Green => player.crystals.green - used_crystals.green,
-                mk_types::enums::BasicManaColor::White => player.crystals.white - used_crystals.white,
-            };
-
-            if crystal_count > 0 {
-                match color {
-                    mk_types::enums::BasicManaColor::Red => used_crystals.red += 1,
-                    mk_types::enums::BasicManaColor::Blue => used_crystals.blue += 1,
-                    mk_types::enums::BasicManaColor::Green => used_crystals.green += 1,
-                    mk_types::enums::BasicManaColor::White => used_crystals.white += 1,
-                }
-                sources.push(ManaSourceInfo {
-                    source_type: ManaSourceType::Crystal,
-                    color: mana_color,
-                    die_id: None,
-                });
-                continue;
-            }
-
-            // Cannot afford — return empty
-            return Vec::new();
+            costs.push(mk_types::enums::ManaColor::from(color));
         }
     }
-
-    sources
+    crate::mana::plan_mana_payment(state, player_idx, &costs)
+        .map(|plan| plan.iter().map(crate::mana::ManaPaymentSource::to_source_info).collect())
+        .unwrap_or_default()
 }
 
 /// Check if a color pile has at least `count` tokens available.

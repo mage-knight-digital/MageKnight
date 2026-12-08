@@ -380,6 +380,7 @@ fn mana_costed_ability_requires_mana() {
     // No mana available initially
     state.players[0].pure_mana.clear();
     state.players[0].crystals = mk_types::state::Crystals::default();
+    state.source.dice.clear();
 
     // Enter combat in Block phase
     state.combat = Some(Box::new(CombatState::default()));
@@ -593,6 +594,7 @@ fn siege_allowed_at_fortified_site_in_rangedsiege() {
     // No mana, so only the free Siege(3, Phys) at index 0
     state.players[0].pure_mana.clear();
     state.players[0].crystals = mk_types::state::Crystals::default();
+    state.source.dice.clear();
 
     let legal = enumerate_legal_actions(&state, 0);
     let activations: Vec<_> = legal
@@ -3024,6 +3026,7 @@ fn altem_mages_coldfire_base_options_no_mana() {
     let (mut state, mut undo) = setup_altem_mages_combat(CombatPhase::Attack);
     state.players[0].pure_mana.clear();
     state.players[0].crystals = mk_types::state::Crystals::default();
+    state.source.dice.clear();
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let action = legal.actions.iter().find(|a| matches!(a,
@@ -3048,6 +3051,7 @@ fn altem_mages_coldfire_with_blue_mana() {
     let (mut state, mut undo) = setup_altem_mages_combat(CombatPhase::Attack);
     state.players[0].pure_mana.clear();
     state.players[0].crystals = mk_types::state::Crystals::default();
+    state.source.dice.clear();
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::Blue,
         source: mk_types::state::ManaTokenSource::Die,
@@ -3185,18 +3189,34 @@ fn altem_mages_coldfire_blue_attack_consumes_mana() {
 #[test]
 fn altem_mages_attack_modifier_not_enumerated_without_black_mana() {
     let (mut state, undo) = setup_altem_mages_combat(CombatPhase::Attack);
+    state.time_of_day = TimeOfDay::Night;
     state.players[0].pure_mana.clear();
+    state.source.dice.clear();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let action = legal.actions.iter().find(|a| matches!(a,
         LegalAction::ActivateUnit { unit_instance_id, ability_index: 2, .. }
         if unit_instance_id.as_str() == "unit_am"
     ));
     assert!(action.is_none(), "AttackModifier should NOT be available without black mana");
+
+    // Positive control: adding a Black token enables the modifier at Night.
+    state.players[0].pure_mana.push(mk_types::state::ManaToken {
+        color: ManaColor::Black,
+        source: mk_types::state::ManaTokenSource::Die,
+        cannot_power_spells: false,
+    });
+    let legal_with_black = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let action_with_black = legal_with_black.actions.iter().find(|a| matches!(a,
+        LegalAction::ActivateUnit { unit_instance_id, ability_index: 2, .. }
+        if unit_instance_id.as_str() == "unit_am"
+    ));
+    assert!(action_with_black.is_some(), "AttackModifier should be available at Night with black mana");
 }
 
 #[test]
 fn altem_mages_attack_modifier_enumerated_with_black_mana() {
     let (mut state, undo) = setup_altem_mages_combat(CombatPhase::Attack);
+    state.time_of_day = TimeOfDay::Night;
     state.players[0].pure_mana.clear();
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::Black,
@@ -3214,6 +3234,7 @@ fn altem_mages_attack_modifier_enumerated_with_black_mana() {
 #[test]
 fn altem_mages_attack_modifier_consumes_black_mana() {
     let (mut state, mut undo) = setup_altem_mages_combat(CombatPhase::Attack);
+    state.time_of_day = TimeOfDay::Night;
     state.players[0].pure_mana.clear();
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::Black,
@@ -3240,6 +3261,7 @@ fn altem_mages_attack_modifier_consumes_black_mana() {
 #[test]
 fn altem_mages_coldfire_modifier_transforms_attacks() {
     let (mut state, mut undo) = setup_altem_mages_combat(CombatPhase::Attack);
+    state.time_of_day = TimeOfDay::Night;
     state.players[0].pure_mana.clear();
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::Black,
@@ -3269,6 +3291,7 @@ fn altem_mages_coldfire_modifier_transforms_attacks() {
 #[test]
 fn altem_mages_siege_modifier_adds_siege() {
     let (mut state, mut undo) = setup_altem_mages_combat(CombatPhase::Attack);
+    state.time_of_day = TimeOfDay::Night;
     state.players[0].pure_mana.clear();
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::Black,
@@ -3299,6 +3322,7 @@ fn altem_mages_siege_modifier_adds_siege() {
 #[test]
 fn coldfire_modifier_transforms_subsequent_card_attack() {
     let (mut state, mut undo) = setup_altem_mages_combat(CombatPhase::Attack);
+    state.time_of_day = TimeOfDay::Night;
     state.players[0].hand = vec![CardId::from("rage")];
     state.players[0].pure_mana.clear();
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
@@ -3341,6 +3365,7 @@ fn coldfire_modifier_transforms_subsequent_card_attack() {
 #[test]
 fn siege_modifier_mirrors_attack_to_siege() {
     let (mut state, mut undo) = setup_altem_mages_combat(CombatPhase::Attack);
+    state.time_of_day = TimeOfDay::Night;
     state.players[0].hand = vec![CardId::from("rage")];
     state.players[0].pure_mana.clear();
     state.players[0].pure_mana.push(mk_types::state::ManaToken {

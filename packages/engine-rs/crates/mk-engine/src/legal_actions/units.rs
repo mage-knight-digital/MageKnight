@@ -6,7 +6,7 @@
 use mk_data::units::{get_unit, is_combat_ability, is_noncombat_ability, UnitAbility};
 use mk_types::enums::{CombatPhase, ManaColor, UnitState};
 use mk_types::legal_action::LegalAction;
-use mk_types::state::{CombatState, GameState, PlayerFlags, PlayerState};
+use mk_types::state::{CombatState, GameState, PlayerFlags};
 
 use crate::commerce;
 pub(crate) use crate::mana::can_afford_basic_mana as can_afford_mana;
@@ -146,9 +146,10 @@ pub(super) fn enumerate_unit_actions(
 // Unit activation enumeration
 // =============================================================================
 
-/// Check if the player has a black mana token (for Altem Mages attack modifier).
-pub(crate) fn can_afford_black_mana(player: &PlayerState) -> bool {
-    player.pure_mana.iter().any(|t| t.color == ManaColor::Black)
+/// Check if the player can afford black mana (for Altem Mages attack modifier),
+/// considering black tokens and usable black Source dice under night/override rules.
+pub(crate) fn can_afford_black_mana(state: &GameState, player_idx: usize) -> bool {
+    crate::mana::can_afford_mana_cost(state, player_idx, ManaColor::Black)
 }
 
 /// Check if a combat ability is allowed in the current combat phase.
@@ -200,10 +201,10 @@ pub(crate) fn phase_allows_ability(ability: &UnitAbility, phase: CombatPhase, is
 /// Shared between `enumerate_unit_activations`, Heroes assault payment eligibility, and
 /// `apply_activate_unit`.
 pub(crate) fn ability_is_playable_in_combat(
-    player: &PlayerState,
+    state: &GameState,
+    player_idx: usize,
     combat: &CombatState,
     slot: &mk_data::units::UnitAbilitySlot,
-    allow_gold: bool,
 ) -> bool {
     if matches!(slot.ability, UnitAbility::Other { .. }) || !is_combat_ability(&slot.ability) {
         return false;
@@ -212,12 +213,12 @@ pub(crate) fn ability_is_playable_in_combat(
         return false;
     }
     if matches!(slot.ability, UnitAbility::AltemMagesAttackModifier)
-        && !can_afford_black_mana(player)
+        && !can_afford_black_mana(state, player_idx)
     {
         return false;
     }
     slot.mana_cost
-        .is_none_or(|color| can_afford_mana(player, color, allow_gold))
+        .is_none_or(|color| can_afford_mana(state, player_idx, color))
 }
 
 /// Enumerate `ActivateUnit` actions for all ready, unwounded units.
@@ -263,9 +264,7 @@ pub(super) fn enumerate_unit_activations(
 
         for (idx, slot) in unit_def.abilities.iter().enumerate() {
             if let Some(combat) = combat {
-                if !ability_is_playable_in_combat(
-                    player, combat, slot, crate::mana::gold_mana_available(state, player_idx),
-                ) {
+                if !ability_is_playable_in_combat(state, player_idx, combat, slot) {
                     continue;
                 }
             } else {
@@ -303,16 +302,14 @@ pub(super) fn enumerate_unit_activations(
 
                 // AltemMagesAttackModifier: requires black mana (not via mana_cost field)
                 if matches!(slot.ability, UnitAbility::AltemMagesAttackModifier)
-                    && !can_afford_black_mana(player)
+                    && !can_afford_black_mana(state, player_idx)
                 {
                     continue;
                 }
 
                 // Mana cost check
                 if let Some(color) = slot.mana_cost {
-                    if !can_afford_mana(
-                        player, color, crate::mana::gold_mana_available(state, player_idx),
-                    ) {
+                    if !can_afford_mana(state, player_idx, color) {
                         continue;
                     }
                 }
@@ -442,44 +439,44 @@ mod tests {
 
     // --- can_afford_mana ---
 
-    fn test_player() -> PlayerState {
-        let state = crate::setup::create_solo_game(42, mk_types::enums::Hero::Tovak);
-        state.players[0].clone()
+    fn test_state() -> GameState {
+        let mut state = crate::setup::create_solo_game(42, mk_types::enums::Hero::Tovak);
+        state.players[0].pure_mana.clear();
+        state.players[0].crystals = Default::default();
+        state.source.dice.clear();
+        state
     }
 
     #[test]
     fn afford_mana_matching_token() {
-        let mut player = test_player();
-        player.pure_mana.clear();
-        player.pure_mana.push(mk_types::state::ManaToken {
+        let mut state = test_state();
+        state.players[0].pure_mana.push(mk_types::state::ManaToken {
             color: ManaColor::Red,
             source: mk_types::state::ManaTokenSource::Die,
             cannot_power_spells: false,
         });
-        assert!(can_afford_mana(&player, BasicManaColor::Red, true));
-        assert!(!can_afford_mana(&player, BasicManaColor::Blue, true));
+        assert!(can_afford_mana(&state, 0, BasicManaColor::Red));
+        assert!(!can_afford_mana(&state, 0, BasicManaColor::Blue));
     }
 
     #[test]
     fn afford_mana_gold_token() {
-        let mut player = test_player();
-        player.pure_mana.clear();
-        player.pure_mana.push(mk_types::state::ManaToken {
+        let mut state = test_state();
+        state.players[0].pure_mana.push(mk_types::state::ManaToken {
             color: ManaColor::Gold,
             source: mk_types::state::ManaTokenSource::Die,
             cannot_power_spells: false,
         });
-        assert!(can_afford_mana(&player, BasicManaColor::Red, true));
-        assert!(can_afford_mana(&player, BasicManaColor::Blue, true));
+        assert!(can_afford_mana(&state, 0, BasicManaColor::Red));
+        assert!(can_afford_mana(&state, 0, BasicManaColor::Blue));
     }
 
     #[test]
     fn afford_mana_crystal() {
-        let mut player = test_player();
-        player.pure_mana.clear();
-        player.crystals.blue = 1;
-        assert!(can_afford_mana(&player, BasicManaColor::Blue, true));
-        assert!(!can_afford_mana(&player, BasicManaColor::Red, true));
+        let mut state = test_state();
+        state.players[0].crystals.blue = 1;
+        assert!(can_afford_mana(&state, 0, BasicManaColor::Blue));
+        assert!(!can_afford_mana(&state, 0, BasicManaColor::Red));
     }
 
     // --- phase_allows_ability ---
