@@ -520,7 +520,7 @@ fn describe_choice_resolution(
                 .offers
                 .units
                 .get(idx)
-                .map(|uid| format!("Select {}", uid))
+                .map(|offered_unit_id| format!("Select {}", offered_unit_id))
         }),
         ChoiceResolution::CallToArmsAbilitySelect { ability_entries } => ability_entries
             .get(choice_index)

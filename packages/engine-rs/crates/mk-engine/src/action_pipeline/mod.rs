@@ -197,23 +197,34 @@ pub fn apply_legal_action(
                 Some(mk_types::pending::ActivePending::Choice(pc)) => (pc.card_id.clone(), pc.skill_id.clone()),
                 _ => (None, None),
             };
-            // Events are broadcast to every player. Mysterious Box's artifact identity
-            // belongs only in the owner's pending labels; publish its effect instead.
+            // Events are broadcast to every player. Private hand and artifact identities
+            // belong only in the owner's pending labels; publish the effect instead.
             let chosen_desc = match active {
-                Some(mk_types::pending::ActivePending::Choice(choice))
-                    if matches!(choice.resolution, mk_types::pending::ChoiceResolution::MysteriousBoxUse { .. }) => {
-                    match *choice_index {
-                        0 | 1 => Some(choice.options.get(*choice_index)
+                Some(pending @ mk_types::pending::ActivePending::Choice(choice)) => {
+                    use mk_types::pending::ChoiceResolution;
+                    match &choice.resolution {
+                        ChoiceResolution::MysteriousBoxUse { .. } => match *choice_index {
+                            0 | 1 => Some(choice.options.get(*choice_index)
+                                .and_then(|effect| effect.describe())
+                                .unwrap_or_else(|| "Use revealed artifact".to_string())),
+                            _ => Some("Skip revealed artifact".to_string()),
+                        },
+                        ChoiceResolution::DiscardThenContinue { .. } => Some(choice.options.get(*choice_index)
                             .and_then(|effect| effect.describe())
-                            .unwrap_or_else(|| "Use revealed artifact".to_string())),
-                        _ => Some("Skip revealed artifact".to_string()),
+                            .unwrap_or_else(|| "Discard a card".to_string())),
+                        ChoiceResolution::InvocationDiscard { options } => options.get(*choice_index).map(|option| {
+                            let action = if option.is_wound { "Throw away" } else { "Discard" };
+                            format!("{} a card for {:?} mana", action, option.mana_color)
+                        }),
+                        ChoiceResolution::DiscardForCrystalSelect { optional, .. } => {
+                            Some(if *optional && *choice_index == 0 { "Skip" } else { "Discard a card for a crystal" }.to_string())
+                        }
+                        ChoiceResolution::ShapeshiftCardSelect { .. } => Some("Select a card to transform".to_string()),
+                        _ => crate::choice_description::describe_choice_option(pending, &state.players[player_idx], state, *choice_index),
                     }
                 }
-                _ => active.and_then(|pending| {
-                    crate::choice_description::describe_choice_option(
-                        pending, &state.players[player_idx], state, *choice_index,
-                    )
-                }),
+                Some(pending) => crate::choice_description::describe_choice_option(pending, &state.players[player_idx], state, *choice_index),
+                None => None,
             };
             events.push(GameEvent::ChoiceResolved {
                 player_id: player_id.clone(),

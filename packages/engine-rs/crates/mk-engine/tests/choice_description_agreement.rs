@@ -366,6 +366,21 @@ fn discard_choice_uses_card_display_name() {
         },
     }));
     let name = mk_data::cards::get_card(WINGS_OF_WIND).unwrap().name;
-    let resolved = assert_choice_agrees(&state, 0, &format!("Discard {name}"));
-    assert!(resolved.players[0].hand.is_empty());
+    let owner = to_client_state(&state, &state.players[0].id);
+    assert_eq!(
+        owner.players[0].pending.as_ref().unwrap().options[0],
+        format!("Discard {name}")
+    );
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let result = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        legal.epoch,
+    )
+    .unwrap();
+    assert!(result.events.iter().any(|event| matches!(event, GameEvent::ChoiceResolved { chosen_description: Some(description), .. } if description == "Discard a card")));
+    assert!(state.players[0].hand.is_empty());
 }
