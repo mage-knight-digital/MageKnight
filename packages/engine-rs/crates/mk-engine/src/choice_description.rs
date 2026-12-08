@@ -373,7 +373,7 @@ fn altem_mana_cost(cost: mk_types::pending::AltemMagesManaScaling) -> &'static s
     }
 }
 
-fn describe_unit_choice(option: &mk_types::pending::UnitAbilityChoiceOption) -> String {
+pub(crate) fn describe_unit_choice(option: &mk_types::pending::UnitAbilityChoiceOption) -> String {
     use mk_types::pending::UnitAbilityChoiceOption;
     fn elem(e: &Element) -> &str {
         match e {
@@ -432,7 +432,7 @@ fn describe_unit_choice(option: &mk_types::pending::UnitAbilityChoiceOption) -> 
 }
 
 /// Describe specialized resolutions before falling back to their effect descriptions.
-fn describe_choice_resolution(
+pub(crate) fn describe_choice_resolution(
     resolution: &mk_types::pending::ChoiceResolution,
     choice_index: usize,
     state: &GameState,

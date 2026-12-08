@@ -24,6 +24,7 @@ pub mod legal_actions;
 pub mod mana;
 pub mod modifiers;
 pub mod movement;
+mod public_choice_event;
 pub mod scoring;
 mod select_enemy;
 mod skills;

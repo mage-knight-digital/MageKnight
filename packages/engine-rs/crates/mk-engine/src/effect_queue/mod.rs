@@ -235,12 +235,12 @@ impl EffectQueue {
                 ResolveResult::Decomposed(sub_effects) => {
                     // Emit event when a Choice/PureMagic/ManaBolt auto-resolves to a single option.
                     if matches!(&queued.effect, CardEffect::Choice { .. } | CardEffect::PureMagic { .. } | CardEffect::ManaBolt { .. }) && sub_effects.len() == 1 {
-                        if let Some(desc) = sub_effects[0].describe() {
+                        if let Some(desc) = crate::public_choice_event::public_effect_description(&sub_effects[0]) {
                             use mk_types::events::GameEvent;
                             state.event_buffer.push(GameEvent::ChoiceResolved {
                                 player_id: state.players[player_idx].id.clone(),
                                 choice_index: 0,
-                                card_id: source.clone(),
+                                card_id: crate::public_choice_event::public_card_source(state, source.as_ref()),
                                 skill_id: None,
                                 chosen_description: Some(desc),
                             });

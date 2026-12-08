@@ -351,6 +351,7 @@ mod tests {
             let mut old_state = create_solo_game(42, Hero::Arythea);
             old_state.round_phase = RoundPhase::PlayerTurns;
             old_state.players[0].hand = vec![CardId::from(CONTINUATION_SOURCE)];
+            old_state.players[0].play_area.push(CardId::from(EFFECT_SOURCE));
             let mut new_state = old_state.clone();
             let mut old_undo = UndoStack::new();
             old_undo.save(&old_state);
