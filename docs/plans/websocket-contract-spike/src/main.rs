@@ -1,4 +1,4 @@
-use schemars::{schema_for, JsonSchema};
+use schemars::{generate::SchemaSettings, JsonSchema};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use ts_rs::TS;
@@ -37,8 +37,10 @@ enum Event {
         card_id: String,
         mode: String,
         #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         effect_description: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         mana_color: Option<String>,
     },
 }
@@ -48,6 +50,7 @@ enum ErrorMessage {
     Error {
         message: String,
         #[serde(skip_serializing_if = "Option::is_none", rename = "errorCode")]
+        #[ts(optional)]
         error_code: Option<String>,
     },
 }
@@ -85,12 +88,33 @@ fn main() {
     for (name, schema) in [
         (
             "action",
-            serde_json::to_value(schema_for!(ClientMessage)).unwrap(),
+            serde_json::to_value(
+                SchemaSettings::draft07()
+                    .for_serialize()
+                    .into_generator()
+                    .into_root_schema_for::<ClientMessage>(),
+            )
+            .unwrap(),
         ),
-        ("event", serde_json::to_value(schema_for!(Event)).unwrap()),
+        (
+            "event",
+            serde_json::to_value(
+                SchemaSettings::draft07()
+                    .for_serialize()
+                    .into_generator()
+                    .into_root_schema_for::<Event>(),
+            )
+            .unwrap(),
+        ),
         (
             "error",
-            serde_json::to_value(schema_for!(ErrorMessage)).unwrap(),
+            serde_json::to_value(
+                SchemaSettings::draft07()
+                    .for_serialize()
+                    .into_generator()
+                    .into_root_schema_for::<ErrorMessage>(),
+            )
+            .unwrap(),
         ),
     ] {
         std::fs::write(
@@ -103,10 +127,10 @@ fn main() {
         format!("{output_dir}/types.ts"),
         format!(
             "{}\n{}\n{}\n{}\n",
-            Action::decl(&ts_rs::Config::default()),
-            ClientMessage::decl(&ts_rs::Config::default()),
-            Event::decl(&ts_rs::Config::default()),
-            ErrorMessage::decl(&ts_rs::Config::default())
+            Action::decl(&ts_rs::Config::default().with_large_int("number")),
+            ClientMessage::decl(&ts_rs::Config::default().with_large_int("number")),
+            Event::decl(&ts_rs::Config::default().with_large_int("number")),
+            ErrorMessage::decl(&ts_rs::Config::default().with_large_int("number"))
         ),
     )
     .unwrap();

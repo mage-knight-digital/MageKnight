@@ -20,7 +20,7 @@ for (const [schema, value] of [["action", cases.action], ["action", cases.confir
 for (const [schema, value] of [["action", { ...cases.action, action: { SelectTactic: { tacticId: TACTIC_RETHINK } } }], ["action", { ...cases.action, type: "wrong" }], ["event", { ...cases.event, type: "game_started" }], ["error", { ...cases.plainError, message: 17 }]]) {
   assert(!schemas[schema](value), `schema accepted invalid ${schema}`);
 }
-// Schemars' deserialization-oriented schema accepts null for fields serde omits on output.
+// Schemars serialization mode still accepts null for fields serde omits when empty.
 assert(schemas.event({ ...cases.played, mana_color: null }));
 assert(schemas.error({ ...cases.plainError, errorCode: null }));
 const declarations = fs.readFileSync(path.join(outputDir, "types.ts"), "utf8");
@@ -30,10 +30,9 @@ function typeChecks(type, value) {
   const program = ts.createProgram([file], { noEmit: true, strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2022, lib: ["lib.es2022.d.ts"], types: [] });
   return ts.getPreEmitDiagnostics(program).map((d) => ts.flattenDiagnosticMessageText(d.messageText, " "));
 }
-for (const [type, value] of [["Event", cases.event], ["ErrorMessage", cases.staleError], ["Action", cases.powered]]) assert.deepEqual(typeChecks(type, value), []);
-for (const [type, value, reason] of [["ClientMessage", cases.action, "bigint"], ["ClientMessage", cases.confirm, "bigint"], ["Event", cases.played, "effect_description"], ["ErrorMessage", cases.plainError, "errorCode"]]) {
-  const errors = typeChecks(type, value);
-  assert(errors.some((error) => error.includes(reason)), `missing expected ${type} diagnostic: ${errors.join("; ")}`);
-  console.log(`${type} rejects valid wire example: ${errors[0]}`);
+for (const [type, value] of [["ClientMessage", cases.action], ["ClientMessage", cases.confirm], ["Event", cases.event], ["Event", cases.played], ["ErrorMessage", cases.staleError], ["ErrorMessage", cases.plainError], ["Action", cases.powered]]) assert.deepEqual(typeChecks(type, value), []);
+for (const [type, value] of [["ClientMessage", { ...cases.action, action: { SelectTactic: { tacticId: TACTIC_RETHINK } } }], ["ClientMessage", { ...cases.action, type: "wrong" }], ["Event", { ...cases.event, type: "game_started" }], ["ErrorMessage", { ...cases.plainError, message: 17 }], ["Event", { ...cases.played, mana_color: null }], ["ErrorMessage", { ...cases.plainError, errorCode: null }]]) {
+  assert(typeChecks(type, value).length > 0, `unexpectedly accepted invalid ${type}`);
 }
-console.log("Schemars/Ajv: 7 valid cases accepted; 4 negative cases rejected; 2 omitted-field null cases overaccepted.");
+console.log("Configured ts-rs: 7 valid cases accepted; 4 malformed cases and 2 explicit null cases rejected.");
+console.log("Schemars serialize mode/Ajv: 7 valid cases accepted; 4 malformed cases rejected; 2 explicit null cases accepted.");
