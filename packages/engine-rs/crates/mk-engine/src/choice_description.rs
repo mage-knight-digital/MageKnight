@@ -611,7 +611,10 @@ pub(crate) fn describe_choice_resolution(
         }
         ChoiceResolution::InvocationDiscard { options } => options
             .get(choice_index)
-            .map(|opt| format!("Discard {} for {:?} mana", opt.card_id, opt.mana_color)),
+            .map(|opt| {
+                let action = if opt.is_wound { "Throw away" } else { "Discard" };
+                format!("{} {} for {:?} mana", action, opt.card_id, opt.mana_color)
+            }),
         ChoiceResolution::MagicTalentSpellSelect { spell_entries } => {
             crate::effect_queue::describe_magic_talent_spell(spell_entries, choice_index)
         }

@@ -89,6 +89,20 @@ fn invocation_discard_keeps_card_identity_private() {
 }
 
 #[test]
+fn boost_choice_event_does_not_include_hand_card_name() {
+    let state = state_with_choice(
+        ChoiceResolution::BoostTarget {
+            eligible_hand_indices: vec![0],
+        },
+        1,
+    );
+    let resolved = resolve_private_choice(state, 0, "Boost a card");
+    assert!(resolved.players[0]
+        .play_area
+        .contains(&CardId::from(PRIVATE_CARD)));
+}
+
+#[test]
 fn discard_for_crystal_keeps_card_identity_private() {
     let state = state_with_choice(
         ChoiceResolution::DiscardForCrystalSelect {
@@ -165,6 +179,11 @@ fn invocation_wound_choice_does_not_claim_it_was_discarded() {
         1,
     );
     state.players[0].hand = vec![CardId::from(WOUND_CARD_ID)];
+    let owner = to_client_state(&state, &state.players[0].id);
+    assert_eq!(
+        owner.players[0].pending.as_ref().unwrap().options[0],
+        "Throw away wound for Black mana"
+    );
     let mut undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let action = LegalAction::ResolveChoice { choice_index: 0 };

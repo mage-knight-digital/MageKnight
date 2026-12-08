@@ -212,6 +212,7 @@ pub(crate) fn public_choice_description(
                 ChoiceResolution::ShapeshiftCardSelect { .. } => {
                     Some("Select a card to transform".to_string())
                 }
+                ChoiceResolution::BoostTarget { .. } => Some("Boost a card".to_string()),
                 ChoiceResolution::CallToArmsAbilitySelect { ability_entries } => Some(
                     ability_entries
                         .get(index)
@@ -239,8 +240,7 @@ pub(crate) fn public_choice_description(
                 }
                 // These variants describe public mana, units, offers, combat, or visible card play.
                 // Call the specialized formatter directly; never its owner/debug fallback.
-                ChoiceResolution::BoostTarget { .. }
-                | ChoiceResolution::ReadyUnitTarget { .. }
+                ChoiceResolution::ReadyUnitTarget { .. }
                 | ChoiceResolution::HealUnitTarget { .. }
                 | ChoiceResolution::UniversalPowerMana { .. }
                 | ChoiceResolution::SecretWaysLake
