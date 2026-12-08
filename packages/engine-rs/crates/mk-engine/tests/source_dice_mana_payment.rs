@@ -810,7 +810,12 @@ fn altar_tribute_accepts_source_dice_and_enforces_die_limit_and_night_gold_rules
             },
         ],
     };
-    assert!(apply_legal_action(&mut night_altar, &mut undo, 0, &invalid, epoch).is_err());
+    let err = apply_legal_action(&mut night_altar, &mut undo, 0, &invalid, epoch)
+        .expect_err("Gold token must be rejected for AltarTribute at Night");
+    assert!(
+        format!("{err:?}").contains("Gold mana cannot be used under current night mana rules"),
+        "expected night gold rejection error, got: {err:?}"
+    );
     assert_eq!(night_altar.players[0].crystals.blue, 2);
     assert_eq!(night_altar.players[0].fame, 0);
     assert_eq!(night_altar.players[0].pure_mana.len(), 1);
