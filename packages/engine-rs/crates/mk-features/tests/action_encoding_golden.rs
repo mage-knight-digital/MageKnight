@@ -145,8 +145,104 @@ fn setup_base_state() -> GameState {
 }
 
 // =============================================================================
-// Golden observation tests: movement, cards, combat
+// Golden observation tests: numeric v2 slot layout, movement, cards, combat
 // =============================================================================
+
+#[test]
+fn golden_v2_slot_indices_are_pinned_independently_of_encoder() {
+    assert_eq!(mk_features::FEATURE_ENCODING_VERSION, 2);
+    assert_eq!(ACTION_SCALAR_DIM, 34);
+
+    // Pin every scalar slot index to its exact v2 wire position so swapping any
+    // two `SLOT_*` constants breaks this test instead of silently shifting model inputs.
+    assert_eq!(SLOT_AMOUNT, 0);
+    assert_eq!(SLOT_IS_POWERED, 1);
+    assert_eq!(SLOT_IS_BASIC, 2);
+    assert_eq!(SLOT_IS_SIDEWAYS, 3);
+    assert_eq!(SLOT_TARGET_DQ, 4);
+    assert_eq!(SLOT_TARGET_DR, 5);
+    assert_eq!(SLOT_NUM_MANA, 6);
+    assert_eq!(SLOT_HAS_ENEMY_TARGET, 7);
+    assert_eq!(SLOT_HAS_CARD, 8);
+    assert_eq!(SLOT_HAS_UNIT, 9);
+    assert_eq!(SLOT_COST, 10);
+    assert_eq!(SLOT_IS_END, 11);
+    assert_eq!(SLOT_MANA_COLOR_RED, 12);
+    assert_eq!(SLOT_MANA_COLOR_BLUE, 13);
+    assert_eq!(SLOT_MANA_COLOR_GREEN, 14);
+    assert_eq!(SLOT_MANA_COLOR_WHITE, 15);
+    assert_eq!(SLOT_MANA_COLOR_GOLD, 16);
+    assert_eq!(SLOT_MANA_COLOR_BLACK, 17);
+    assert_eq!(SLOT_MOVE_VALUE, 18);
+    assert_eq!(SLOT_CHOICE_INDEX, 19);
+    assert_eq!(SLOT_COMBAT_TYPE_MELEE, 20);
+    assert_eq!(SLOT_COMBAT_TYPE_RANGED, 21);
+    assert_eq!(SLOT_COMBAT_TYPE_SIEGE, 22);
+    assert_eq!(SLOT_ELEMENT_PHYSICAL, 23);
+    assert_eq!(SLOT_ELEMENT_FIRE, 24);
+    assert_eq!(SLOT_ELEMENT_ICE, 25);
+    assert_eq!(SLOT_ELEMENT_COLD_FIRE, 26);
+    // Disjoint Move hex-context slots share 24..=26 with Fire/Ice/ColdFire.
+    assert_eq!(SLOT_MOVE_TERRAIN_DIFFICULTY, 24);
+    assert_eq!(SLOT_MOVE_HAS_SITE, 25);
+    assert_eq!(SLOT_MOVE_HAS_ENEMIES, 26);
+    assert_eq!(SLOT_MOVE_PROVOKES_RAMPAGING, 27);
+    assert_eq!(SLOT_ATTACK_VALUE, 28);
+    assert_eq!(SLOT_REQUIRED_BLOCK, 29);
+    assert_eq!(SLOT_ENEMY_ATTACK, 30);
+    assert_eq!(SLOT_ENEMY_SWIFT, 31);
+    assert_eq!(SLOT_ENEMY_BRUTAL, 32);
+    assert_eq!(SLOT_ENEMY_ARMOR, 33);
+
+    // Also pin a representative powered card play directly against a literal 34-element wire vector.
+    let state = setup_base_state();
+    let encoded = &encode_actions(
+        &state,
+        0,
+        &[LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_SWIFTNESS),
+            mana_color: Some(BasicManaColor::White),
+        }],
+    )[0];
+    let expected_wire: [f32; 34] = [
+        0.3, // 0: amount (3/10)
+        1.0, // 1: is_powered
+        0.0, // 2: is_basic
+        0.0, // 3: is_sideways
+        0.0, // 4: dq
+        0.0, // 5: dr
+        0.2, // 6: num_mana (1/5)
+        0.0, // 7: has_enemy_target
+        1.0, // 8: has_card
+        0.0, // 9: has_unit
+        0.0, // 10: cost
+        0.0, // 11: is_end
+        0.0, // 12: mana red
+        0.0, // 13: mana blue
+        0.0, // 14: mana green
+        1.0, // 15: mana white
+        0.0, // 16: mana gold
+        0.0, // 17: mana black
+        0.0, // 18: move_value
+        0.0, // 19: choice_index
+        0.0, // 20: melee
+        1.0, // 21: ranged
+        0.0, // 22: siege
+        1.0, // 23: physical
+        0.0, // 24: fire / move_terrain_difficulty
+        0.0, // 25: ice / move_has_site
+        0.0, // 26: coldfire / move_has_enemies
+        0.0, // 27: move_provokes_rampaging
+        0.3, // 28: attack_value (3/10)
+        0.0, // 29: required_block
+        0.0, // 30: enemy_attack
+        0.0, // 31: enemy_swift
+        0.0, // 32: enemy_brutal
+        0.0, // 33: enemy_armor
+    ];
+    assert_eq!(encoded.scalars.as_slice(), &expected_wire);
+}
 
 #[test]
 fn golden_move_action_pins_disjoint_hex_context_slots() {
