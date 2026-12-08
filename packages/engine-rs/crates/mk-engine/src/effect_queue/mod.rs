@@ -78,9 +78,8 @@ pub(crate) use self::call_to_arms::describe_call_to_arms_ability;
 pub(crate) use self::mana_storm::describe_mana_storm_die;
 pub(crate) use self::spell_forge::describe_spell_forge_crystal;
 pub(crate) use self::training::{apply_resolve_training, enumerate_training_choices};
-pub(crate) use self::blood_of_ancients::describe_blood_of_ancients_choice;
 pub use self::peaceful_moment::enter_peaceful_moment_conversion;
-pub(crate) use self::peaceful_moment::{enter_peaceful_moment_conversion_with_undo, describe_peaceful_moment_choice};
+pub(crate) use self::peaceful_moment::enter_peaceful_moment_conversion_with_undo;
 pub(crate) use self::utils::{
     eligible_action_hand_indices,
     eligible_colored_hand_cards, eligible_crystal_gain_colors, eligible_hand_card_indices,
@@ -99,7 +98,6 @@ pub(crate) use self::utils::{
 pub const WOUND_CARD_ID: &str = "wound";
 pub(crate) use self::book_of_wisdom::{BOOK_OF_WISDOM_CARD_ID, apply_resolve_book_of_wisdom, enumerate_book_of_wisdom_choices};
 pub(crate) use self::tome_of_all_spells::{TOME_OF_ALL_SPELLS_CARD_ID, apply_resolve_tome_of_all_spells, enumerate_tome_choices};
-pub(crate) use self::magic_talent::{describe_magic_talent_gain, describe_magic_talent_spell};
 pub(crate) use self::spells::resolve_meditation_discard_indices;
 #[cfg(test)]
 pub(crate) use self::magic_talent::MAGIC_TALENT_CARD_ID;

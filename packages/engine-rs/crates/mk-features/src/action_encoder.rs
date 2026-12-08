@@ -3,20 +3,125 @@
 //! Each legal action is encoded with vocabulary indices for embedding layers
 //! and scalar features for the scoring network.
 
-use mk_data::cards::{get_card, get_card_color};
+use mk_data::cards::get_card;
 use mk_data::enemies::get_enemy;
+use mk_engine::choice_description::{
+    describe_pending_choice_option_semantics, ChoiceCardTargetKind, ChoiceManaColorKind,
+    ChoiceResolutionOptionSemantics, MysteriousBoxOptionMode, PendingChoiceOptionSemantics,
+};
 use mk_types::effect::CardEffect;
 use mk_types::enums::{CombatType, Element, ManaColor, ResistanceElement, SidewaysAs};
 use mk_types::legal_action::LegalAction;
+use mk_types::modifier::ShapeshiftTarget;
 use mk_types::pending::{
-    ActivePending, ChoiceResolution, KnowYourPreyApplyOption, PeacefulMomentOption,
-    RegenerateManaSource,
+    ActivePending, AltemMagesManaScaling, KnowYourPreyApplyOption, UnitAbilityChoiceOption,
 };
 use mk_types::state::GameState;
 
 use crate::source_derivation::derive_source;
 use crate::types::{scale, terrain_difficulty, ActionFeatures, ACTION_SCALAR_DIM};
 use crate::vocab::{ACTION_TYPE_VOCAB, CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB, UNIT_VOCAB};
+
+// =============================================================================
+// Action scalar slot layout (ACTION_SCALAR_DIM = 34)
+// =============================================================================
+//
+// Preserves the 34-slot v2 wire layout while bumping choice-enrichment semantics
+// to v3 (`FEATURE_ENCODING_VERSION = 3`).
+//
+// Disjoint slot reuse (`24..=26`):
+// - `Move` actions write target hex context to slots 24–26
+//   (`SLOT_MOVE_TERRAIN_DIFFICULTY`, `SLOT_MOVE_HAS_SITE`, `SLOT_MOVE_HAS_ENEMIES`).
+// - Combat, card, and choice actions write the 4-element one-hot to slots 23–26
+//   (`SLOT_ELEMENT_PHYSICAL` ..= `SLOT_ELEMENT_COLD_FIRE`).
+// These action branches never overlap and `action_type_id` separates them.
+
+/// Primary scaled amount, card headline value, or binary decision flag.
+pub const SLOT_AMOUNT: usize = 0;
+/// `1.0` for `PlayCardPowered` or Mysterious Box powered option.
+pub const SLOT_IS_POWERED: usize = 1;
+/// `1.0` for `PlayCardBasic` or Mysterious Box basic option.
+pub const SLOT_IS_BASIC: usize = 2;
+/// `1.0` for `PlayCardSideways`.
+pub const SLOT_IS_SIDEWAYS: usize = 3;
+/// Relative target `dq / 10` (`Move`, `ChallengeRampaging`, `ScoutPeekHex`) or `target_center.q / 10` (`Explore`).
+pub const SLOT_TARGET_DQ: usize = 4;
+/// Relative target `dr / 10` (`Move`, `ChallengeRampaging`, `ScoutPeekHex`) or `target_center.r / 10` (`Explore`).
+pub const SLOT_TARGET_DR: usize = 5;
+/// Mana count spent (`1 / 5` for `PlayCardPowered` with a mana color).
+pub const SLOT_NUM_MANA: usize = 6;
+/// `1.0` when targeting an enemy.
+pub const SLOT_HAS_ENEMY_TARGET: usize = 7;
+/// `1.0` when playing or targeting a card.
+pub const SLOT_HAS_CARD: usize = 8;
+/// `1.0` when activating, recruiting, or targeting a unit.
+pub const SLOT_HAS_UNIT: usize = 9;
+/// Movement or influence cost (`/ 10`).
+pub const SLOT_COST: usize = 10;
+/// `1.0` for end/confirm/done actions (`EndTurn`, `EndCombatPhase`, `SubsetConfirm`, choice `Done`).
+pub const SLOT_IS_END: usize = 11;
+/// Base slot for 6-color mana one-hot (`12..=17`: Red, Blue, Green, White, Gold, Black).
+pub const SLOT_MANA_COLOR_BASE: usize = 12;
+pub const SLOT_MANA_COLOR_RED: usize = SLOT_MANA_COLOR_BASE;
+pub const SLOT_MANA_COLOR_BLUE: usize = SLOT_MANA_COLOR_BASE + 1;
+pub const SLOT_MANA_COLOR_GREEN: usize = SLOT_MANA_COLOR_BASE + 2;
+pub const SLOT_MANA_COLOR_WHITE: usize = SLOT_MANA_COLOR_BASE + 3;
+pub const SLOT_MANA_COLOR_GOLD: usize = SLOT_MANA_COLOR_BASE + 4;
+pub const SLOT_MANA_COLOR_BLACK: usize = SLOT_MANA_COLOR_BASE + 5;
+/// Move value (`/ 10`).
+pub const SLOT_MOVE_VALUE: usize = 18;
+/// Choice, selection, or discard index (`/ 5`, or `/ 20` for `CardEndTurnDecision::SelectDiscard`).
+pub const SLOT_CHOICE_INDEX: usize = 19;
+/// `1.0` for Melee combat type.
+pub const SLOT_COMBAT_TYPE_MELEE: usize = 20;
+/// `1.0` for Ranged combat type.
+pub const SLOT_COMBAT_TYPE_RANGED: usize = 21;
+/// `1.0` for Siege combat type.
+pub const SLOT_COMBAT_TYPE_SIEGE: usize = 22;
+/// Base slot for 4-element one-hot (`23..=26`: Physical, Fire, Ice, ColdFire).
+pub const SLOT_ELEMENT_BASE: usize = 23;
+pub const SLOT_ELEMENT_PHYSICAL: usize = SLOT_ELEMENT_BASE;
+pub const SLOT_ELEMENT_FIRE: usize = SLOT_ELEMENT_BASE + 1;
+pub const SLOT_ELEMENT_ICE: usize = SLOT_ELEMENT_BASE + 2;
+pub const SLOT_ELEMENT_COLD_FIRE: usize = SLOT_ELEMENT_BASE + 3;
+/// Target hex terrain difficulty for `Move` (disjoint reuse of `SLOT_ELEMENT_FIRE`).
+pub const SLOT_MOVE_TERRAIN_DIFFICULTY: usize = 24;
+/// `1.0` if target hex has a site for `Move` (disjoint reuse of `SLOT_ELEMENT_ICE`).
+pub const SLOT_MOVE_HAS_SITE: usize = 25;
+/// `1.0` if target hex has enemies for `Move` (disjoint reuse of `SLOT_ELEMENT_COLD_FIRE`).
+pub const SLOT_MOVE_HAS_ENEMIES: usize = 26;
+/// `1.0` if `Move` provokes adjacent rampaging enemies.
+pub const SLOT_MOVE_PROVOKES_RAMPAGING: usize = 27;
+/// Attack value (`/ 10`).
+pub const SLOT_ATTACK_VALUE: usize = 28;
+/// Required block (`/ 20`) for `DeclareBlock`.
+pub const SLOT_REQUIRED_BLOCK: usize = 29;
+/// Enemy attack damage (`/ 10`).
+pub const SLOT_ENEMY_ATTACK: usize = 30;
+/// `1.0` if target enemy has Swift (`DeclareBlock`).
+pub const SLOT_ENEMY_SWIFT: usize = 31;
+/// `1.0` if target enemy has Brutal (`DeclareBlock`).
+pub const SLOT_ENEMY_BRUTAL: usize = 32;
+/// Target enemy armor or armor reduction (`/ 20`).
+pub const SLOT_ENEMY_ARMOR: usize = 33;
+
+const _: () = {
+    assert!(SLOT_MANA_COLOR_BLACK + 1 == SLOT_MOVE_VALUE);
+    assert!(SLOT_ELEMENT_COLD_FIRE + 1 == SLOT_MOVE_PROVOKES_RAMPAGING);
+    assert!(SLOT_MOVE_TERRAIN_DIFFICULTY == SLOT_ELEMENT_FIRE);
+    assert!(SLOT_MOVE_HAS_SITE == SLOT_ELEMENT_ICE);
+    assert!(SLOT_MOVE_HAS_ENEMIES == SLOT_ELEMENT_COLD_FIRE);
+    assert!(SLOT_ENEMY_ARMOR + 1 == ACTION_SCALAR_DIM);
+};
+
+#[derive(Default)]
+struct ActionEntityIds {
+    card_id: u16,
+    unit_id: u16,
+    enemy_id: u16,
+    skill_id: u16,
+    target_enemy_ids: Vec<u16>,
+}
 
 /// Encode all legal actions into ActionFeatures.
 pub fn encode_actions(
@@ -37,18 +142,18 @@ fn encode_single_action(
 ) -> ActionFeatures {
     let action_type_id = derive_action_type(action);
     let source_id = derive_source(action, state, player_idx);
-    let (card_id, unit_id, enemy_id, skill_id, target_enemy_ids) =
-        extract_entity_ids(action, state, player_idx);
-    let scalars = extract_action_scalars(action, state, player_idx);
+    let mut entities = ActionEntityIds::default();
+    let mut scalars = vec![0.0f32; ACTION_SCALAR_DIM];
+    populate_action_features(action, state, player_idx, &mut entities, &mut scalars);
 
     ActionFeatures {
         action_type_id,
         source_id,
-        card_id,
-        unit_id,
-        enemy_id,
-        skill_id,
-        target_enemy_ids,
+        card_id: entities.card_id,
+        unit_id: entities.unit_id,
+        enemy_id: entities.enemy_id,
+        skill_id: entities.skill_id,
+        target_enemy_ids: entities.target_enemy_ids,
         scalars,
     }
 }
@@ -141,104 +246,248 @@ fn derive_action_type(action: &LegalAction) -> u16 {
 }
 
 // =============================================================================
-// Entity ID extraction
+// Entity ID & scalar extraction
 // =============================================================================
 
-fn extract_entity_ids(
+fn populate_action_features(
     action: &LegalAction,
     state: &GameState,
     player_idx: usize,
-) -> (u16, u16, u16, u16, Vec<u16>) {
-    let mut card_id: u16 = 0;
-    let mut unit_id: u16 = 0;
-    let mut enemy_id: u16 = 0;
-    let mut skill_id: u16 = 0;
-    let mut target_enemy_ids: Vec<u16> = Vec::new();
-
+    entities: &mut ActionEntityIds,
+    scalars: &mut [f32],
+) {
     let player = &state.players[player_idx];
 
     match action {
-        LegalAction::PlayCardBasic { card_id: cid, .. }
-        | LegalAction::PlayCardPowered { card_id: cid, .. }
-        | LegalAction::PlayCardSideways { card_id: cid, .. } => {
-            card_id = CARD_VOCAB.encode(cid.as_str());
-        }
-
-        LegalAction::SelectTactic { tactic_id } => {
-            card_id = CARD_VOCAB.encode(tactic_id.as_str());
-        }
-
-        LegalAction::ActivateUnit {
-            unit_instance_id, ..
-        } => {
-            // Look up unit_id from instance
-            if let Some(u) = player.units.iter().find(|u| u.instance_id == *unit_instance_id) {
-                unit_id = UNIT_VOCAB.encode(u.unit_id.as_str());
+        LegalAction::PlayCardBasic { card_id, .. } => {
+            entities.card_id = CARD_VOCAB.encode(card_id.as_str());
+            scalars[SLOT_IS_BASIC] = 1.0;
+            scalars[SLOT_HAS_CARD] = 1.0;
+            if let Some(card_def) = get_card(card_id.as_str()) {
+                let h = extract_headline_values(&card_def.basic_effect);
+                apply_headline_scalars(scalars, &h);
             }
         }
-
-        LegalAction::RecruitUnit {
-            unit_id: uid, ..
+        LegalAction::PlayCardPowered {
+            card_id,
+            mana_color,
+            ..
         } => {
-            unit_id = UNIT_VOCAB.encode(uid.as_str());
+            entities.card_id = CARD_VOCAB.encode(card_id.as_str());
+            scalars[SLOT_IS_POWERED] = 1.0;
+            scalars[SLOT_HAS_CARD] = 1.0;
+            if let Some(color) = mana_color {
+                scalars[SLOT_NUM_MANA] = scale(1.0, 5.0);
+                set_mana_color_one_hot(scalars, ManaColor::from(*color));
+            }
+            if let Some(card_def) = get_card(card_id.as_str()) {
+                let h = extract_headline_values(&card_def.powered_effect);
+                apply_headline_scalars(scalars, &h);
+            }
         }
-
-        LegalAction::DeclareBlock {
-            enemy_instance_id, ..
+        LegalAction::PlayCardSideways {
+            card_id,
+            sideways_as,
+            ..
         } => {
-            // Look up enemy token_id from combat state
-            if let Some(ref combat) = state.combat {
-                if let Some(e) = combat.enemies.iter().find(|e| e.instance_id == *enemy_instance_id) {
-                    enemy_id = ENEMY_VOCAB.encode(e.enemy_id.as_str());
+            entities.card_id = CARD_VOCAB.encode(card_id.as_str());
+            scalars[SLOT_IS_SIDEWAYS] = 1.0;
+            scalars[SLOT_HAS_CARD] = 1.0;
+            let sw_val = get_card(card_id.as_str())
+                .map(|c| c.sideways_value)
+                .unwrap_or(1);
+            match sideways_as {
+                SidewaysAs::Move => {
+                    scalars[SLOT_MOVE_VALUE] = scale(sw_val as f32, 10.0);
+                    scalars[SLOT_AMOUNT] = scale(sw_val as f32, 10.0);
+                }
+                SidewaysAs::Influence => {
+                    scalars[SLOT_AMOUNT] = scale(sw_val as f32, 10.0);
+                }
+                SidewaysAs::Attack => {
+                    scalars[SLOT_ATTACK_VALUE] = scale(sw_val as f32, 10.0);
+                    scalars[SLOT_AMOUNT] = scale(sw_val as f32, 10.0);
+                }
+                SidewaysAs::Block => {
+                    scalars[SLOT_AMOUNT] = scale(sw_val as f32, 10.0);
                 }
             }
         }
-
+        LegalAction::SelectTactic { tactic_id } => {
+            entities.card_id = CARD_VOCAB.encode(tactic_id.as_str());
+        }
+        LegalAction::Move { target, cost } => {
+            let pos = player
+                .position
+                .unwrap_or(mk_types::hex::HexCoord::new(0, 0));
+            scalars[SLOT_TARGET_DQ] = scale((target.q - pos.q) as f32, 10.0);
+            scalars[SLOT_TARGET_DR] = scale((target.r - pos.r) as f32, 10.0);
+            scalars[SLOT_COST] = scale(*cost as f32, 10.0);
+            if let Some(hex) = state.map.hexes.get(&target.key()) {
+                scalars[SLOT_MOVE_TERRAIN_DIFFICULTY] = terrain_difficulty(hex.terrain);
+                scalars[SLOT_MOVE_HAS_SITE] = if hex.site.is_some() { 1.0 } else { 0.0 };
+                scalars[SLOT_MOVE_HAS_ENEMIES] = if !hex.enemies.is_empty() { 1.0 } else { 0.0 };
+            }
+            let provoked =
+                mk_engine::movement::find_provoked_rampaging_enemies(state, player_idx, pos, *target);
+            scalars[SLOT_MOVE_PROVOKES_RAMPAGING] = if provoked.is_empty() { 0.0 } else { 1.0 };
+        }
+        LegalAction::Explore { target_center } => {
+            scalars[SLOT_TARGET_DQ] = scale(target_center.q as f32, 10.0);
+            scalars[SLOT_TARGET_DR] = scale(target_center.r as f32, 10.0);
+        }
+        LegalAction::ResolveChoice { choice_index } => {
+            scalars[SLOT_CHOICE_INDEX] = scale(*choice_index as f32, 5.0);
+            enrich_resolve_choice(state, player_idx, *choice_index, entities, scalars);
+        }
+        LegalAction::ResolveDiscardForBonus {
+            choice_index,
+            discard_count,
+        } => {
+            scalars[SLOT_CHOICE_INDEX] = scale(*choice_index as f32, 5.0);
+            scalars[SLOT_AMOUNT] = scale(*discard_count as f32, 10.0);
+        }
+        LegalAction::DeclareBlock {
+            enemy_instance_id,
+            attack_index,
+        } => {
+            scalars[SLOT_HAS_ENEMY_TARGET] = 1.0;
+            if let Some(ref combat) = state.combat {
+                if let Some(e) = combat
+                    .enemies
+                    .iter()
+                    .find(|e| e.instance_id == *enemy_instance_id)
+                {
+                    entities.enemy_id = ENEMY_VOCAB.encode(e.enemy_id.as_str());
+                    if let Some(def) = get_enemy(e.enemy_id.as_str()) {
+                        let idx = *attack_index;
+                        if let Some(attacks) = def.attacks {
+                            if idx < attacks.len() {
+                                let atk = &attacks[idx];
+                                scalars[SLOT_REQUIRED_BLOCK] = scale(atk.damage as f32, 20.0);
+                                scalars[SLOT_ENEMY_ATTACK] = scale(atk.damage as f32, 10.0);
+                            }
+                        } else {
+                            scalars[SLOT_REQUIRED_BLOCK] = scale(def.attack as f32, 20.0);
+                            scalars[SLOT_ENEMY_ATTACK] = scale(def.attack as f32, 10.0);
+                        }
+                        scalars[SLOT_ENEMY_SWIFT] = if def
+                            .abilities
+                            .iter()
+                            .any(|a| matches!(a, mk_types::enums::EnemyAbilityType::Swift))
+                        {
+                            1.0
+                        } else {
+                            0.0
+                        };
+                        scalars[SLOT_ENEMY_BRUTAL] = if def
+                            .abilities
+                            .iter()
+                            .any(|a| matches!(a, mk_types::enums::EnemyAbilityType::Brutal))
+                        {
+                            1.0
+                        } else {
+                            0.0
+                        };
+                        scalars[SLOT_ENEMY_ARMOR] = scale(def.armor as f32, 20.0);
+                    }
+                }
+            }
+        }
+        LegalAction::ResolveAttack => {
+            if let Some(ref combat) = state.combat {
+                if let Some(attack_type) = combat.declared_attack_type {
+                    set_combat_type_one_hot(scalars, attack_type);
+                }
+            }
+        }
+        LegalAction::EndTurn | LegalAction::EndCombatPhase => {
+            scalars[SLOT_IS_END] = 1.0;
+        }
+        LegalAction::RecruitUnit {
+            unit_id,
+            influence_cost,
+            ..
+        } => {
+            entities.unit_id = UNIT_VOCAB.encode(unit_id.as_str());
+            scalars[SLOT_COST] = scale(*influence_cost as f32, 10.0);
+            scalars[SLOT_HAS_UNIT] = 1.0;
+        }
+        LegalAction::ActivateUnit {
+            unit_instance_id, ..
+        } => {
+            if let Some(u) = player
+                .units
+                .iter()
+                .find(|u| u.instance_id == *unit_instance_id)
+            {
+                entities.unit_id = UNIT_VOCAB.encode(u.unit_id.as_str());
+            }
+            scalars[SLOT_HAS_UNIT] = 1.0;
+        }
+        LegalAction::ChallengeRampaging { hex } => {
+            let pos = player
+                .position
+                .unwrap_or(mk_types::hex::HexCoord::new(0, 0));
+            scalars[SLOT_TARGET_DQ] = scale((hex.q - pos.q) as f32, 10.0);
+            scalars[SLOT_TARGET_DR] = scale((hex.r - pos.r) as f32, 10.0);
+            scalars[SLOT_HAS_ENEMY_TARGET] = 1.0;
+        }
+        LegalAction::AssignDamageToHero { .. } => {
+            scalars[SLOT_HAS_ENEMY_TARGET] = 1.0;
+        }
+        LegalAction::AssignDamageToUnit {
+            unit_instance_id, ..
+        } => {
+            if let Some(u) = player
+                .units
+                .iter()
+                .find(|u| u.instance_id == *unit_instance_id)
+            {
+                entities.unit_id = UNIT_VOCAB.encode(u.unit_id.as_str());
+            }
+            scalars[SLOT_HAS_ENEMY_TARGET] = 1.0;
+            scalars[SLOT_HAS_UNIT] = 1.0;
+        }
+        LegalAction::InteractSite { healing } => {
+            scalars[SLOT_AMOUNT] = scale(*healing as f32, 10.0);
+        }
+        LegalAction::HealUnitAtSite { unit_instance_id }
+        | LegalAction::SpendHealingOnUnit { unit_instance_id } => {
+            scalars[SLOT_HAS_UNIT] = 1.0;
+            if let Some(u) = player
+                .units
+                .iter()
+                .find(|u| u.instance_id == *unit_instance_id)
+            {
+                entities.unit_id = UNIT_VOCAB.encode(u.unit_id.as_str());
+                scalars[SLOT_AMOUNT] = scale(u.level as f32, 10.0);
+            }
+        }
         LegalAction::SpendMoveOnCumbersome {
             enemy_instance_id, ..
         } => {
             if let Some(ref combat) = state.combat {
-                if let Some(e) = combat.enemies.iter().find(|e| e.instance_id == *enemy_instance_id) {
-                    enemy_id = ENEMY_VOCAB.encode(e.enemy_id.as_str());
+                if let Some(e) = combat
+                    .enemies
+                    .iter()
+                    .find(|e| e.instance_id == *enemy_instance_id)
+                {
+                    entities.enemy_id = ENEMY_VOCAB.encode(e.enemy_id.as_str());
                 }
             }
+            scalars[SLOT_HAS_ENEMY_TARGET] = 1.0;
         }
-
-        LegalAction::AssignDamageToUnit {
-            unit_instance_id, ..
+        LegalAction::UseSkill { skill_id } | LegalAction::ReturnInteractiveSkill { skill_id } => {
+            entities.skill_id = SKILL_VOCAB.encode(skill_id.as_str());
         }
-        | LegalAction::HealUnitAtSite { unit_instance_id }
-        | LegalAction::SpendHealingOnUnit { unit_instance_id } => {
-            if let Some(u) = player.units.iter().find(|u| u.instance_id == *unit_instance_id) {
-                unit_id = UNIT_VOCAB.encode(u.unit_id.as_str());
-            }
+        LegalAction::ChooseLevelUpAdvancedAction { advanced_action_id } => {
+            entities.card_id = CARD_VOCAB.encode(advanced_action_id.as_str());
         }
-
-        LegalAction::ResolveTacticDecision {
-            data: mk_types::legal_action::TacticDecisionData::Preparation { deck_card_index },
+        LegalAction::ChooseLevelUpSkill {
+            skill_index,
+            from_common_pool,
         } => {
-            // Look up the card at this deck position from the pending snapshot
-            if let Some(mk_types::pending::ActivePending::TacticDecision(
-                mk_types::pending::PendingTacticDecision::Preparation { deck_snapshot }
-            )) = &player.pending.active {
-                if let Some(cid) = deck_snapshot.get(*deck_card_index) {
-                    card_id = CARD_VOCAB.encode(cid.as_str());
-                }
-            }
-        }
-
-        LegalAction::UseSkill { skill_id: sid } | LegalAction::ReturnInteractiveSkill { skill_id: sid } => {
-            skill_id = SKILL_VOCAB.encode(sid.as_str());
-        }
-
-        LegalAction::ChooseLevelUpAdvancedAction {
-            advanced_action_id,
-        } => {
-            card_id = CARD_VOCAB.encode(advanced_action_id.as_str());
-        }
-
-        LegalAction::ChooseLevelUpSkill { skill_index, from_common_pool } => {
-            // Look up the actual skill ID from the pending state
             if let Some(ActivePending::LevelUpReward(ref reward)) = player.pending.active {
                 let sid = if *from_common_pool {
                     state.offers.common_skills.get(*skill_index)
@@ -246,29 +495,24 @@ fn extract_entity_ids(
                     reward.drawn_skills.get(*skill_index)
                 };
                 if let Some(sid) = sid {
-                    skill_id = SKILL_VOCAB.encode(sid.as_str());
+                    entities.skill_id = SKILL_VOCAB.encode(sid.as_str());
                 }
             }
         }
-
-        LegalAction::CompleteRest { discard_hand_index: Some(idx) } => {
+        LegalAction::CompleteRest {
+            discard_hand_index: Some(idx),
+        } => {
             if let Some(cid) = player.hand.get(*idx) {
-                card_id = CARD_VOCAB.encode(cid.as_str());
+                entities.card_id = CARD_VOCAB.encode(cid.as_str());
             }
         }
-
-        LegalAction::ResolveDecompose { hand_index } => {
+        LegalAction::ResolveDecompose { hand_index }
+        | LegalAction::ResolveMaximalEffect { hand_index } => {
             if let Some(cid) = player.hand.get(*hand_index) {
-                card_id = CARD_VOCAB.encode(cid.as_str());
+                entities.card_id = CARD_VOCAB.encode(cid.as_str());
             }
+            scalars[SLOT_HAS_CARD] = 1.0;
         }
-
-        LegalAction::ResolveMaximalEffect { hand_index } => {
-            if let Some(cid) = player.hand.get(*hand_index) {
-                card_id = CARD_VOCAB.encode(cid.as_str());
-            }
-        }
-
         LegalAction::ResolveMeditation {
             selection_index,
             place_on_top,
@@ -276,37 +520,77 @@ fn extract_entity_ids(
             if place_on_top.is_some() {
                 if let Some(ActivePending::Meditation(ref med)) = player.pending.active {
                     if let Some(cid) = med.selected_card_ids.get(*selection_index) {
-                        card_id = CARD_VOCAB.encode(cid.as_str());
+                        entities.card_id = CARD_VOCAB.encode(cid.as_str());
                     }
                 }
             } else if let Some(cid) = player.discard.get(*selection_index) {
-                card_id = CARD_VOCAB.encode(cid.as_str());
+                entities.card_id = CARD_VOCAB.encode(cid.as_str());
             }
+            scalars[SLOT_HAS_CARD] = 1.0;
+            scalars[SLOT_CHOICE_INDEX] = scale(*selection_index as f32, 5.0);
         }
-
-        LegalAction::BuySpell { card_id: cid, .. }
-        | LegalAction::LearnAdvancedAction { card_id: cid, .. }
-        | LegalAction::BuyCityAdvancedAction { card_id: cid, .. }
-        | LegalAction::SelectReward { card_id: cid, .. }
-        | LegalAction::AssignBanner { card_id: cid, .. }
-        | LegalAction::SelectArtifact { card_id: cid } => {
-            card_id = CARD_VOCAB.encode(cid.as_str());
+        LegalAction::ResolveBannerProtection { remove_all } => {
+            scalars[SLOT_AMOUNT] = if *remove_all { 1.0 } else { 0.0 };
         }
-
+        LegalAction::ResolveCardEndTurnEffect { decision } => match decision {
+            mk_types::legal_action::CardEndTurnDecision::Accept => scalars[SLOT_AMOUNT] = 1.0,
+            mk_types::legal_action::CardEndTurnDecision::Skip => scalars[SLOT_AMOUNT] = 0.0,
+            mk_types::legal_action::CardEndTurnDecision::SelectDiscard { discard_index } => {
+                scalars[SLOT_AMOUNT] = 0.5;
+                if let Some(index) = discard_index {
+                    scalars[SLOT_CHOICE_INDEX] = scale(*index as f32, 20.0);
+                }
+            }
+        },
+        LegalAction::ResolveSourceOpeningReroll { reroll } => {
+            scalars[SLOT_AMOUNT] = if *reroll { 1.0 } else { 0.0 };
+        }
+        LegalAction::ResolveTacticDecision { data } => match data {
+            mk_types::legal_action::TacticDecisionData::ManaSteal { die_index } => {
+                if let Some(die) = state.source.dice.get(*die_index) {
+                    set_mana_color_one_hot(scalars, die.color);
+                }
+                scalars[SLOT_CHOICE_INDEX] = scale(*die_index as f32, 5.0);
+            }
+            mk_types::legal_action::TacticDecisionData::Preparation { deck_card_index } => {
+                if let Some(ActivePending::TacticDecision(
+                    mk_types::pending::PendingTacticDecision::Preparation { deck_snapshot },
+                )) = &player.pending.active
+                {
+                    if let Some(cid) = deck_snapshot.get(*deck_card_index) {
+                        entities.card_id = CARD_VOCAB.encode(cid.as_str());
+                    }
+                }
+                scalars[SLOT_CHOICE_INDEX] = scale(*deck_card_index as f32, 5.0);
+            }
+            mk_types::legal_action::TacticDecisionData::LongNightActivate => {
+                scalars[SLOT_AMOUNT] = 1.0;
+            }
+            mk_types::legal_action::TacticDecisionData::LongNightSkip => {
+                scalars[SLOT_AMOUNT] = 0.0;
+            }
+            mk_types::legal_action::TacticDecisionData::SparingPowerStash
+            | mk_types::legal_action::TacticDecisionData::SparingPowerTake => {}
+        },
         LegalAction::SubsetSelect { index } => {
-            // For attack targets, resolve the enemy at this pool index
-            if let Some(mk_types::pending::ActivePending::SubsetSelection(ref ss)) = player.pending.active {
-                if let mk_types::pending::SubsetSelectionKind::AttackTargets { ref eligible_instance_ids, .. } = ss.kind {
+            scalars[SLOT_CHOICE_INDEX] = scale(*index as f32, 5.0);
+            if let Some(ActivePending::SubsetSelection(ref ss)) = player.pending.active {
+                if let mk_types::pending::SubsetSelectionKind::AttackTargets {
+                    ref eligible_instance_ids,
+                    ..
+                } = ss.kind
+                {
                     if let Some(iid) = eligible_instance_ids.get(*index) {
                         if let Some(ref combat) = state.combat {
                             if let Some(e) = combat.enemies.iter().find(|e| e.instance_id == *iid) {
-                                target_enemy_ids.push(ENEMY_VOCAB.encode(e.enemy_id.as_str()));
+                                entities
+                                    .target_enemy_ids
+                                    .push(ENEMY_VOCAB.encode(e.enemy_id.as_str()));
                             }
                         }
                     }
                 }
             } else if let Some(ref combat) = state.combat {
-                // Lazy attack target selection: no pending yet, resolve from combat context
                 let attack_type = match combat.phase {
                     mk_types::enums::CombatPhase::RangedSiege => CombatType::Siege,
                     mk_types::enums::CombatPhase::Attack => CombatType::Melee,
@@ -314,25 +598,37 @@ fn extract_entity_ids(
                 };
                 let player_id_str = player.id.as_str();
                 let eligible = mk_engine::legal_actions::combat::eligible_attack_targets(
-                    combat, attack_type, &state.active_modifiers, Some(player_id_str),
+                    combat,
+                    attack_type,
+                    &state.active_modifiers,
+                    Some(player_id_str),
                 );
                 if let Some(iid) = eligible.get(*index) {
                     if let Some(e) = combat.enemies.iter().find(|e| e.instance_id == *iid) {
-                        target_enemy_ids.push(ENEMY_VOCAB.encode(e.enemy_id.as_str()));
+                        entities
+                            .target_enemy_ids
+                            .push(ENEMY_VOCAB.encode(e.enemy_id.as_str()));
                     }
                 }
             }
         }
-
         LegalAction::SubsetConfirm => {
-            // For attack targets, resolve all selected enemies
-            if let Some(mk_types::pending::ActivePending::SubsetSelection(ref ss)) = player.pending.active {
-                if let mk_types::pending::SubsetSelectionKind::AttackTargets { ref eligible_instance_ids, .. } = ss.kind {
+            scalars[SLOT_IS_END] = 1.0;
+            if let Some(ActivePending::SubsetSelection(ref ss)) = player.pending.active {
+                if let mk_types::pending::SubsetSelectionKind::AttackTargets {
+                    ref eligible_instance_ids,
+                    ..
+                } = ss.kind
+                {
                     if let Some(ref combat) = state.combat {
                         for &sel_idx in &ss.selected {
                             if let Some(iid) = eligible_instance_ids.get(sel_idx) {
-                                if let Some(e) = combat.enemies.iter().find(|e| e.instance_id == *iid) {
-                                    target_enemy_ids.push(ENEMY_VOCAB.encode(e.enemy_id.as_str()));
+                                if let Some(e) =
+                                    combat.enemies.iter().find(|e| e.instance_id == *iid)
+                                {
+                                    entities
+                                        .target_enemy_ids
+                                        .push(ENEMY_VOCAB.encode(e.enemy_id.as_str()));
                                 }
                             }
                         }
@@ -340,465 +636,103 @@ fn extract_entity_ids(
                 }
             }
         }
-
-        LegalAction::ResolveChoice { choice_index } => {
-            if let Some(ActivePending::Choice(ref choice)) = player.pending.active {
-                match &choice.resolution {
-                    ChoiceResolution::ReadyUnitTarget { eligible_unit_indices }
-                    | ChoiceResolution::HealUnitTarget { eligible_unit_indices }
-                    | ChoiceResolution::EnergyFlowTarget { eligible_unit_indices, .. }
-                    | ChoiceResolution::SelectUnitModifier { eligible_unit_indices } => {
-                        if let Some(&idx) = eligible_unit_indices.get(*choice_index) {
-                            if let Some(u) = player.units.get(idx) {
-                                unit_id = UNIT_VOCAB.encode(u.unit_id.as_str());
-                            }
-                        }
-                    }
-                    // choice_index 0 = "Done", 1+ maps to eligible_unit_indices[choice_index - 1]
-                    ChoiceResolution::ReadyUnitsBudgetSelect { eligible_unit_indices, .. }
-                        if *choice_index > 0 =>
-                    {
-                        if let Some(&idx) = eligible_unit_indices.get(*choice_index - 1) {
-                            if let Some(u) = player.units.get(idx) {
-                                unit_id = UNIT_VOCAB.encode(u.unit_id.as_str());
-                            }
-                        }
-                    }
-                    ChoiceResolution::ReadyUnitsBudgetSelect { .. } => {}
-                    ChoiceResolution::CallToArmsUnitSelect { eligible_unit_indices }
-                    | ChoiceResolution::FreeRecruitTarget { eligible_unit_indices } => {
-                        if let Some(&idx) = eligible_unit_indices.get(*choice_index) {
-                            if let Some(uid) = state.offers.units.get(idx) {
-                                unit_id = UNIT_VOCAB.encode(uid.as_str());
-                            }
-                        }
-                    }
-                    ChoiceResolution::DuelingTarget { eligible_enemy_ids }
-                    | ChoiceResolution::CurseTarget { eligible_enemy_ids }
-                    | ChoiceResolution::KnowYourPreyTarget { eligible_enemy_ids }
-                    | ChoiceResolution::NaturesVengeanceTarget { eligible_enemy_ids, .. }
-                    | ChoiceResolution::PossessEnemyTarget { eligible_enemy_ids } => {
-                        if let Some(instance_id) = eligible_enemy_ids.get(*choice_index) {
-                            if let Some(ref combat) = state.combat {
-                                if let Some(e) = combat.enemies.iter().find(|e| e.instance_id.as_str() == instance_id.as_str()) {
-                                    enemy_id = ENEMY_VOCAB.encode(e.enemy_id.as_str());
-                                }
-                            }
-                        }
-                    }
-                    ChoiceResolution::ForkedLightningTarget { already_targeted, .. } => {
-                        // Rebuild eligible: alive enemies not in already_targeted
-                        if let Some(ref combat) = state.combat {
-                            let eligible: Vec<&str> = combat.enemies.iter()
-                                .filter(|e| !e.is_defeated && !already_targeted.contains(&e.instance_id.as_str().to_string()))
-                                .map(|e| e.instance_id.as_str())
-                                .collect();
-                            if *choice_index < eligible.len() {
-                                if let Some(e) = combat.enemies.iter().find(|e| e.instance_id.as_str() == eligible[*choice_index]) {
-                                    enemy_id = ENEMY_VOCAB.encode(e.enemy_id.as_str());
-                                }
-                            }
-                        }
-                    }
-                    ChoiceResolution::WingsOfNightTarget { eligible_enemy_ids, targets_so_far } => {
-                        // When targets_so_far > 0, index 0 = "Done", enemies start at index 1
-                        let done_offset = if *targets_so_far > 0 { 1 } else { 0 };
-                        if *choice_index >= done_offset {
-                            if let Some(instance_id) = eligible_enemy_ids.get(*choice_index - done_offset) {
-                                if let Some(ref combat) = state.combat {
-                                    if let Some(e) = combat.enemies.iter().find(|e| e.instance_id.as_str() == instance_id.as_str()) {
-                                        enemy_id = ENEMY_VOCAB.encode(e.enemy_id.as_str());
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    // Card-targeting resolutions (hand-indexed)
-                    ChoiceResolution::BoostTarget { eligible_hand_indices } => {
-                        if let Some(&hand_idx) = eligible_hand_indices.get(*choice_index) {
-                            if let Some(cid) = player.hand.get(hand_idx) {
-                                card_id = CARD_VOCAB.encode(cid.as_str());
-                            }
-                        }
-                    }
-                    ChoiceResolution::DiscardThenContinue { eligible_indices } => {
-                        if let Some(&hand_idx) = eligible_indices.get(*choice_index) {
-                            if let Some(cid) = player.hand.get(hand_idx) {
-                                card_id = CARD_VOCAB.encode(cid.as_str());
-                            }
-                        }
-                    }
-                    ChoiceResolution::ShapeshiftCardSelect { options } => {
-                        if let Some(opt) = options.get(*choice_index) {
-                            card_id = CARD_VOCAB.encode(opt.card_id.as_str());
-                        }
-                    }
-                    ChoiceResolution::DiscardForCrystalSelect { eligible_card_ids, optional } => {
-                        // When optional, index 0 = skip
-                        let card_offset = if *optional { 1 } else { 0 };
-                        if *choice_index >= card_offset {
-                            if let Some(cid) = eligible_card_ids.get(*choice_index - card_offset) {
-                                card_id = CARD_VOCAB.encode(cid.as_str());
-                            }
-                        }
-                    }
-                    ChoiceResolution::InvocationDiscard { options } => {
-                        if let Some(opt) = options.get(*choice_index) {
-                            card_id = CARD_VOCAB.encode(opt.card_id.as_str());
-                        }
-                    }
-                    // Card-targeting resolutions (offer-indexed)
-                    ChoiceResolution::BloodBasicAaSelect { color } => {
-                        let matching_aas: Vec<_> = state.offers.advanced_actions.iter()
-                            .filter(|cid| get_card_color(cid.as_str()) == Some(*color))
-                            .collect();
-                        if let Some(cid) = matching_aas.get(*choice_index) {
-                            card_id = CARD_VOCAB.encode(cid.as_str());
-                        }
-                    }
-                    ChoiceResolution::BloodPoweredAaSelect => {
-                        if let Some(cid) = state.offers.advanced_actions.get(*choice_index) {
-                            card_id = CARD_VOCAB.encode(cid.as_str());
-                        }
-                    }
-                    ChoiceResolution::MagicTalentSpellSelect { spell_entries } => {
-                        if let Some((_, spell_id, _)) = spell_entries.get(*choice_index) {
-                            card_id = CARD_VOCAB.encode(spell_id.as_str());
-                        }
-                    }
-                    ChoiceResolution::MagicTalentGainSelect { gain_entries } => {
-                        if let Some((_, spell_id, _)) = gain_entries.get(*choice_index) {
-                            card_id = CARD_VOCAB.encode(spell_id.as_str());
-                        }
-                    }
-                    _ => {}
-                }
-            }
+        LegalAction::BuySpell { card_id, .. } => {
+            entities.card_id = CARD_VOCAB.encode(card_id.as_str());
+            scalars[SLOT_HAS_CARD] = 1.0;
+            scalars[SLOT_COST] = scale(7.0, 10.0);
         }
-
-        _ => {}
-    }
-
-    (card_id, unit_id, enemy_id, skill_id, target_enemy_ids)
-}
-
-// =============================================================================
-// Action scalars (34 floats)
-// =============================================================================
-
-fn extract_action_scalars(
-    action: &LegalAction,
-    state: &GameState,
-    player_idx: usize,
-) -> Vec<f32> {
-    let mut scalars = vec![0.0f32; ACTION_SCALAR_DIM];
-
-    match action {
-        LegalAction::PlayCardBasic { card_id, .. } => {
-            scalars[2] = 1.0; // is_basic
-            if let Some(card_def) = get_card(card_id.as_str()) {
-                let h = extract_headline_values(&card_def.basic_effect);
-                apply_headline_scalars(&mut scalars, &h);
-            }
-        }
-        LegalAction::PlayCardPowered { card_id, mana_color, .. } => {
-            scalars[1] = 1.0; // is_powered
-            scalars[8] = 1.0; // has_card
-            if let Some(color) = mana_color {
-                scalars[6] = scale(1.0, 5.0); // num_mana
-                set_mana_color_one_hot(&mut scalars, 12, ManaColor::from(*color));
-            }
-            if let Some(card_def) = get_card(card_id.as_str()) {
-                let h = extract_headline_values(&card_def.powered_effect);
-                apply_headline_scalars(&mut scalars, &h);
-            }
-        }
-        LegalAction::PlayCardSideways { card_id, sideways_as, .. } => {
-            scalars[3] = 1.0; // is_sideways
-            let sw_val = get_card(card_id.as_str())
-                .map(|c| c.sideways_value)
-                .unwrap_or(1);
-            match sideways_as {
-                SidewaysAs::Move => {
-                    scalars[18] = scale(sw_val as f32, 10.0);
-                    scalars[0] = scale(sw_val as f32, 10.0);
-                }
-                SidewaysAs::Influence => {
-                    scalars[0] = scale(sw_val as f32, 10.0);
-                }
-                SidewaysAs::Attack => {
-                    scalars[28] = scale(sw_val as f32, 10.0);
-                    scalars[0] = scale(sw_val as f32, 10.0);
-                }
-                SidewaysAs::Block => {
-                    scalars[0] = scale(sw_val as f32, 10.0);
-                }
-            }
-        }
-        LegalAction::Move { target, cost } => {
-            let player = &state.players[player_idx];
-            let pos = player.position.unwrap_or(mk_types::hex::HexCoord::new(0, 0));
-            scalars[4] = scale((target.q - pos.q) as f32, 10.0);
-            scalars[5] = scale((target.r - pos.r) as f32, 10.0);
-            scalars[10] = scale(*cost as f32, 10.0);
-            // Target hex context
-            if let Some(hex) = state.map.hexes.get(&target.key()) {
-                scalars[24] = terrain_difficulty(hex.terrain);
-                scalars[25] = if hex.site.is_some() { 1.0 } else { 0.0 };
-                scalars[26] = if !hex.enemies.is_empty() { 1.0 } else { 0.0 };
-            }
-            // Will this move provoke rampaging enemies? (skirting past adjacent rampagers)
-            let provoked = mk_engine::movement::find_provoked_rampaging_enemies(
-                state, player_idx, pos, *target,
-            );
-            scalars[27] = if provoked.is_empty() { 0.0 } else { 1.0 };
-        }
-        LegalAction::Explore { target_center } => {
-            scalars[4] = scale(target_center.q as f32, 10.0);
-            scalars[5] = scale(target_center.r as f32, 10.0);
-        }
-        LegalAction::ResolveChoice { choice_index } => {
-            scalars[19] = scale(*choice_index as f32, 5.0);
-            // Enrich with effect parameters from the pending choice option
-            let player = &state.players[player_idx];
-            if let Some(ActivePending::Choice(ref choice)) = player.pending.active {
-                if let Some(option) = choice.options.get(*choice_index) {
-                    enrich_choice_scalars(&mut scalars, option, &choice.resolution, *choice_index);
-                }
-                // State-dependent enrichment for variants needing game state lookups
-                match &choice.resolution {
-                    ChoiceResolution::SourceOpeningDieSelect { die_ids } if *choice_index > 0 => {
-                        if let Some(die_id) = die_ids.get(*choice_index - 1) {
-                            if let Some(die) = state.source.dice.iter().find(|d| d.id.as_str() == die_id.as_str()) {
-                                set_mana_color_one_hot(&mut scalars, 12, die.color);
-                            }
-                        }
-                    }
-                    ChoiceResolution::SourceOpeningDieSelect { .. } => {}
-                    ChoiceResolution::CurseAttackIndex { enemy_instance_id, .. } => {
-                        if let Some(ref combat) = state.combat {
-                            if let Some(e) = combat.enemies.iter().find(|e| e.instance_id.as_str() == enemy_instance_id.as_str()) {
-                                if let Some(def) = get_enemy(e.enemy_id.as_str()) {
-                                    if let Some(attacks) = def.attacks {
-                                        if let Some(atk) = attacks.get(*choice_index) {
-                                            scalars[30] = scale(atk.damage as f32, 10.0);
-                                            set_element_one_hot(&mut scalars, 23, atk.element);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    ChoiceResolution::PuppetMasterSelectToken { token_indices } => {
-                        if let Some(&token_idx) = token_indices.get(*choice_index) {
-                            if let Some(token) = player.kept_enemy_tokens.get(token_idx) {
-                                scalars[7] = 1.0;
-                                scalars[30] = scale(token.attack as f32, 10.0);
-                                scalars[33] = scale(token.armor as f32, 20.0);
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        LegalAction::ResolveDiscardForBonus { choice_index, discard_count } => {
-            scalars[19] = scale(*choice_index as f32, 5.0);
-            scalars[0] = scale(*discard_count as f32, 10.0);
-        }
-        LegalAction::DeclareBlock { enemy_instance_id, attack_index } => {
-            scalars[7] = 1.0; // has_enemy_target
-            // Derive block metadata from enemy definition
-            if let Some(ref combat) = state.combat {
-                if let Some(e) = combat.enemies.iter().find(|e| e.instance_id == *enemy_instance_id) {
-                    if let Some(def) = get_enemy(e.enemy_id.as_str()) {
-                        let idx = *attack_index;
-                        if let Some(attacks) = def.attacks {
-                            if idx < attacks.len() {
-                                let atk = &attacks[idx];
-                                scalars[29] = scale(atk.damage as f32, 20.0); // required_block
-                                scalars[30] = scale(atk.damage as f32, 10.0); // enemy_attack
-                            }
-                        } else {
-                            // Single attack enemy
-                            scalars[29] = scale(def.attack as f32, 20.0);
-                            scalars[30] = scale(def.attack as f32, 10.0);
-                        }
-                        scalars[31] = if def.abilities.iter().any(|a| matches!(a, mk_types::enums::EnemyAbilityType::Swift)) { 1.0 } else { 0.0 };
-                        scalars[32] = if def.abilities.iter().any(|a| matches!(a, mk_types::enums::EnemyAbilityType::Brutal)) { 1.0 } else { 0.0 };
-                        scalars[33] = scale(def.armor as f32, 20.0); // target_armor
-                    }
-                }
-            }
-        }
-        LegalAction::ResolveAttack => {
-            // Encode attack type from declared state
-            if let Some(ref combat) = state.combat {
-                if let Some(attack_type) = combat.declared_attack_type {
-                    match attack_type {
-                        CombatType::Melee => scalars[20] = 1.0,
-                        CombatType::Ranged => scalars[21] = 1.0,
-                        CombatType::Siege => scalars[22] = 1.0,
-                    }
-                }
-            }
-        }
-        LegalAction::EndTurn | LegalAction::EndCombatPhase => {
-            scalars[11] = 1.0; // is_end
-        }
-        LegalAction::RecruitUnit { influence_cost, .. } => {
-            scalars[10] = scale(*influence_cost as f32, 10.0);
-            scalars[9] = 1.0; // has_unit
-        }
-        LegalAction::ActivateUnit { .. } => {
-            scalars[9] = 1.0; // has_unit
-        }
-        LegalAction::ChallengeRampaging { hex } => {
-            let player = &state.players[player_idx];
-            let pos = player.position.unwrap_or(mk_types::hex::HexCoord::new(0, 0));
-            scalars[4] = scale((hex.q - pos.q) as f32, 10.0);
-            scalars[5] = scale((hex.r - pos.r) as f32, 10.0);
-            scalars[7] = 1.0; // has_enemy_target
-        }
-        LegalAction::AssignDamageToHero { .. } => {
-            scalars[7] = 1.0; // has_enemy_target
-        }
-        LegalAction::AssignDamageToUnit { .. } => {
-            scalars[7] = 1.0; // has_enemy_target
-            scalars[9] = 1.0; // has_unit
-        }
-        LegalAction::InteractSite { healing } => {
-            scalars[0] = scale(*healing as f32, 10.0);
-        }
-        LegalAction::HealUnitAtSite { unit_instance_id }
-        | LegalAction::SpendHealingOnUnit { unit_instance_id } => {
-            scalars[9] = 1.0; // has_unit
-            let player = &state.players[player_idx];
-            if let Some(u) = player.units.iter().find(|u| u.instance_id == *unit_instance_id) {
-                scalars[0] = scale(u.level as f32, 10.0);
-            }
-        }
-        LegalAction::SpendMoveOnCumbersome { .. } => {
-            scalars[7] = 1.0; // has_enemy_target
-        }
-        LegalAction::ResolveBannerProtection { remove_all } => {
-            scalars[0] = if *remove_all { 1.0 } else { 0.0 };
-        }
-        LegalAction::ResolveCardEndTurnEffect { decision } => {
-            match decision {
-                mk_types::legal_action::CardEndTurnDecision::Accept => scalars[0] = 1.0,
-                mk_types::legal_action::CardEndTurnDecision::Skip => scalars[0] = 0.0,
-                mk_types::legal_action::CardEndTurnDecision::SelectDiscard { discard_index } => {
-                    scalars[0] = 0.5;
-                    if let Some(index) = discard_index {
-                        scalars[19] = scale(*index as f32, 20.0);
-                    }
-                }
-            }
-        }
-        LegalAction::ResolveSourceOpeningReroll { reroll } => {
-            scalars[0] = if *reroll { 1.0 } else { 0.0 };
-        }
-        LegalAction::ResolveTacticDecision { data } => {
-            match data {
-                mk_types::legal_action::TacticDecisionData::ManaSteal { die_index } => {
-                    // Encode the color of the die being stolen
-                    if let Some(die) = state.source.dice.get(*die_index) {
-                        set_mana_color_one_hot(&mut scalars, 12, die.color);
-                    }
-                    scalars[19] = scale(*die_index as f32, 5.0);
-                }
-                mk_types::legal_action::TacticDecisionData::Preparation { deck_card_index } => {
-                    scalars[19] = scale(*deck_card_index as f32, 5.0);
-                }
-                mk_types::legal_action::TacticDecisionData::LongNightActivate => {
-                    scalars[0] = 1.0;
-                }
-                mk_types::legal_action::TacticDecisionData::LongNightSkip => {
-                    scalars[0] = 0.0;
-                }
-                _ => {}
-            }
-        }
-        LegalAction::SubsetSelect { index } => {
-            scalars[19] = scale(*index as f32, 5.0);
-        }
-        LegalAction::SubsetConfirm => {
-            scalars[11] = 1.0; // is_confirm (distinguishes from SubsetSelect(0))
-        }
-        LegalAction::BuySpell { .. } => {
-            scalars[8] = 1.0; // has_card
-            scalars[10] = scale(7.0, 10.0); // influence cost
-        }
-        LegalAction::LearnAdvancedAction { .. } => {
-            scalars[8] = 1.0; // has_card
-            scalars[10] = scale(6.0, 10.0); // influence cost
+        LegalAction::LearnAdvancedAction { card_id, .. }
+        | LegalAction::BuyCityAdvancedAction { card_id, .. } => {
+            entities.card_id = CARD_VOCAB.encode(card_id.as_str());
+            scalars[SLOT_HAS_CARD] = 1.0;
+            scalars[SLOT_COST] = scale(6.0, 10.0);
         }
         LegalAction::BuyArtifact => {
-            scalars[10] = scale(12.0, 10.0); // influence cost
-        }
-        LegalAction::BuyCityAdvancedAction { .. } => {
-            scalars[8] = 1.0; // has_card
-            scalars[10] = scale(6.0, 10.0); // influence cost
+            scalars[SLOT_COST] = scale(12.0, 10.0);
         }
         LegalAction::BuyCityAdvancedActionFromDeck => {
-            scalars[10] = scale(6.0, 10.0); // influence cost
+            scalars[SLOT_COST] = scale(6.0, 10.0);
         }
         LegalAction::AddEliteToOffer => {
-            scalars[10] = scale(2.0, 10.0); // influence cost
+            scalars[SLOT_COST] = scale(2.0, 10.0);
         }
-        LegalAction::SelectArtifact { .. } => {
-            scalars[8] = 1.0; // has_card
-        }
-        LegalAction::SelectReward { .. } => {
-            scalars[8] = 1.0; // has_card
-        }
-        LegalAction::AssignBanner { .. } => {
-            scalars[8] = 1.0; // has_card
+        LegalAction::SelectArtifact { card_id }
+        | LegalAction::SelectReward { card_id, .. }
+        | LegalAction::AssignBanner { card_id, .. } => {
+            entities.card_id = CARD_VOCAB.encode(card_id.as_str());
+            scalars[SLOT_HAS_CARD] = 1.0;
         }
         LegalAction::ApplyBlockBoost { element } => {
-            set_element_one_hot(&mut scalars, 23, *element);
-            scalars[0] = scale(1.0, 10.0); // amount (+1)
+            set_element_one_hot(scalars, *element);
+            scalars[SLOT_AMOUNT] = scale(1.0, 10.0);
         }
-        LegalAction::ResolveMeditation { selection_index, .. } => {
-            scalars[19] = scale(*selection_index as f32, 5.0);
+        // Actions fully characterized by `action_type_id` and `source_id` with no extra
+        // entity or scalar features.
+        LegalAction::ActivateTactic
+        | LegalAction::InitiateManaSearch
+        | LegalAction::BeginInteraction
+        | LegalAction::BeginPeacefulMomentHealing
+        | LegalAction::EnterSite
+        | LegalAction::PlunderSite
+        | LegalAction::DeclinePlunder
+        | LegalAction::ResolveGladeWound { .. }
+        | LegalAction::DeclareRest
+        | LegalAction::CompleteRest {
+            discard_hand_index: None,
         }
-        _ => {}
+        | LegalAction::ResolveTraining { .. }
+        | LegalAction::MeditationDoneSelecting
+        | LegalAction::AnnounceEndOfRound
+        | LegalAction::ProposeCooperativeAssault { .. }
+        | LegalAction::RespondToCooperativeProposal { .. }
+        | LegalAction::CancelCooperativeProposal
+        | LegalAction::BurnMonastery
+        | LegalAction::AltarTribute { .. }
+        | LegalAction::ResolveBookOfWisdom { .. }
+        | LegalAction::ResolveTomeOfAllSpells { .. }
+        | LegalAction::ResolveCircletOfProficiency { .. }
+        | LegalAction::UseBannerCourage { .. }
+        | LegalAction::UseBannerFear { .. }
+        | LegalAction::ConvertMoveToAttack { .. }
+        | LegalAction::ConvertInfluenceToBlock { .. }
+        | LegalAction::PayHeroesAssaultInfluence
+        | LegalAction::PayThugsDamageInfluence { .. }
+        | LegalAction::ResolveUnitMaintenance { .. }
+        | LegalAction::ResolveHexCostReduction { .. }
+        | LegalAction::ResolveTerrainCostReduction { .. }
+        | LegalAction::ResolveCrystalRollColor { .. }
+        | LegalAction::ForfeitUnitReward
+        | LegalAction::DisbandUnitForReward { .. }
+        | LegalAction::ForfeitTurn
+        | LegalAction::Undo => {}
     }
-
-    // Set has_card flag for card-related actions
-    match action {
-        LegalAction::PlayCardBasic { .. }
-        | LegalAction::PlayCardPowered { .. }
-        | LegalAction::PlayCardSideways { .. }
-        | LegalAction::ResolveDecompose { .. }
-        | LegalAction::ResolveMaximalEffect { .. }
-        | LegalAction::ResolveMeditation { .. } => {
-            scalars[8] = 1.0;
-        }
-        _ => {}
-    }
-
-    scalars
 }
 
-fn set_mana_color_one_hot(scalars: &mut [f32], base: usize, color: ManaColor) {
+fn set_mana_color_one_hot(scalars: &mut [f32], color: ManaColor) {
     match color {
-        ManaColor::Red => scalars[base] = 1.0,
-        ManaColor::Blue => scalars[base + 1] = 1.0,
-        ManaColor::Green => scalars[base + 2] = 1.0,
-        ManaColor::White => scalars[base + 3] = 1.0,
-        ManaColor::Gold => scalars[base + 4] = 1.0,
-        ManaColor::Black => scalars[base + 5] = 1.0,
+        ManaColor::Red => scalars[SLOT_MANA_COLOR_RED] = 1.0,
+        ManaColor::Blue => scalars[SLOT_MANA_COLOR_BLUE] = 1.0,
+        ManaColor::Green => scalars[SLOT_MANA_COLOR_GREEN] = 1.0,
+        ManaColor::White => scalars[SLOT_MANA_COLOR_WHITE] = 1.0,
+        ManaColor::Gold => scalars[SLOT_MANA_COLOR_GOLD] = 1.0,
+        ManaColor::Black => scalars[SLOT_MANA_COLOR_BLACK] = 1.0,
     }
 }
 
-fn set_element_one_hot(scalars: &mut [f32], base: usize, element: Element) {
+fn set_combat_type_one_hot(scalars: &mut [f32], combat_type: CombatType) {
+    match combat_type {
+        CombatType::Melee => scalars[SLOT_COMBAT_TYPE_MELEE] = 1.0,
+        CombatType::Ranged => scalars[SLOT_COMBAT_TYPE_RANGED] = 1.0,
+        CombatType::Siege => scalars[SLOT_COMBAT_TYPE_SIEGE] = 1.0,
+    }
+}
+
+fn set_element_one_hot(scalars: &mut [f32], element: Element) {
     match element {
-        Element::Physical => scalars[base] = 1.0,
-        Element::Fire => scalars[base + 1] = 1.0,
-        Element::Ice => scalars[base + 2] = 1.0,
-        Element::ColdFire => scalars[base + 3] = 1.0,
+        Element::Physical => scalars[SLOT_ELEMENT_PHYSICAL] = 1.0,
+        Element::Fire => scalars[SLOT_ELEMENT_FIRE] = 1.0,
+        Element::Ice => scalars[SLOT_ELEMENT_ICE] = 1.0,
+        Element::ColdFire => scalars[SLOT_ELEMENT_COLD_FIRE] = 1.0,
     }
 }
 
@@ -912,273 +846,390 @@ fn apply_headline_scalars(scalars: &mut [f32], h: &HeadlineValues) {
         .max(h.heal_val)
         .max(h.draw_val);
     if max_val > 0 {
-        scalars[0] = scale(max_val as f32, 10.0);
+        scalars[SLOT_AMOUNT] = scale(max_val as f32, 10.0);
     }
     if h.move_val > 0 {
-        scalars[18] = scale(h.move_val as f32, 10.0);
+        scalars[SLOT_MOVE_VALUE] = scale(h.move_val as f32, 10.0);
     }
     if h.attack_val > 0 {
-        scalars[28] = scale(h.attack_val as f32, 10.0);
+        scalars[SLOT_ATTACK_VALUE] = scale(h.attack_val as f32, 10.0);
     }
     if let Some(ct) = h.combat_type {
-        match ct {
-            CombatType::Melee => scalars[20] = 1.0,
-            CombatType::Ranged => scalars[21] = 1.0,
-            CombatType::Siege => scalars[22] = 1.0,
-        }
+        set_combat_type_one_hot(scalars, ct);
     }
     if let Some(elem) = h.element {
-        set_element_one_hot(scalars, 23, elem);
+        set_element_one_hot(scalars, elem);
     }
 }
 
-/// Enrich scalars for a ResolveChoice action with the chosen CardEffect's parameters.
-/// Uses the same scalar positions as equivalent direct actions so the network
-/// sees consistent semantics (e.g., mana color at [12..18], amount at [0]).
-fn enrich_choice_scalars(scalars: &mut [f32], effect: &CardEffect, resolution: &ChoiceResolution, choice_index: usize) {
+/// Enrich entity IDs and scalars for `LegalAction::ResolveChoice` by consuming
+/// the shared typed choice descriptor from `mk_engine::choice_description`.
+///
+/// Exhaustive across both `PendingChoiceOptionSemantics` and
+/// `ChoiceResolutionOptionSemantics` so new choice kinds cannot be silently dropped.
+fn enrich_resolve_choice(
+    state: &GameState,
+    player_idx: usize,
+    choice_index: usize,
+    entities: &mut ActionEntityIds,
+    scalars: &mut [f32],
+) {
+    let player = &state.players[player_idx];
+    let Some(ref active) = player.pending.active else {
+        return;
+    };
+
+    // For `ActivePending::Choice`, first extract any direct CardEffect parameters
+    // from `choice.options[choice_index]`.
+    if let ActivePending::Choice(ref choice) = active {
+        if let Some(option) = choice.options.get(choice_index) {
+            enrich_choice_effect_scalars(scalars, option);
+        }
+    }
+
+    let Some(semantics) =
+        describe_pending_choice_option_semantics(active, state, player_idx, choice_index)
+    else {
+        return;
+    };
+
+    match semantics {
+        PendingChoiceOptionSemantics::ChoiceResolution(resolution_semantics) => {
+            enrich_choice_resolution_semantics(resolution_semantics, entities, scalars);
+        }
+        PendingChoiceOptionSemantics::DeepMineCrystal(color) => {
+            set_mana_color_one_hot(scalars, ManaColor::from(color));
+        }
+        PendingChoiceOptionSemantics::CombatEnemy { enemy_id, .. } => {
+            if let Some(eid) = enemy_id {
+                entities.enemy_id = ENEMY_VOCAB.encode(eid.as_str());
+            }
+            scalars[SLOT_HAS_ENEMY_TARGET] = 1.0;
+        }
+        PendingChoiceOptionSemantics::UnitAbility { unit_id, option } => {
+            if let Some(uid) = unit_id {
+                entities.unit_id = UNIT_VOCAB.encode(uid.as_str());
+            }
+            scalars[SLOT_HAS_UNIT] = 1.0;
+            enrich_unit_ability_choice_option(state, player_idx, &option, scalars);
+        }
+    }
+}
+
+/// Enrich scalars from a direct `CardEffect` option in `PendingChoice::options`.
+fn enrich_choice_effect_scalars(scalars: &mut [f32], effect: &CardEffect) {
     match effect {
         CardEffect::GainMana { color, amount } => {
-            set_mana_color_one_hot(scalars, 12, *color);
-            scalars[0] = scale(*amount as f32, 10.0);
+            set_mana_color_one_hot(scalars, *color);
+            scalars[SLOT_AMOUNT] = scale(*amount as f32, 10.0);
         }
-        CardEffect::GainAttack { amount, combat_type, element } => {
-            scalars[0] = scale(*amount as f32, 10.0);
-            match combat_type {
-                CombatType::Melee => scalars[20] = 1.0,
-                CombatType::Ranged => scalars[21] = 1.0,
-                CombatType::Siege => scalars[22] = 1.0,
-            }
-            set_element_one_hot(scalars, 23, *element);
+        CardEffect::GainAttack {
+            amount,
+            combat_type,
+            element,
         }
-        CardEffect::AttackWithDefeatBonus { amount, combat_type, element, .. } => {
-            scalars[0] = scale(*amount as f32, 10.0);
-            match combat_type {
-                CombatType::Melee => scalars[20] = 1.0,
-                CombatType::Ranged => scalars[21] = 1.0,
-                CombatType::Siege => scalars[22] = 1.0,
-            }
-            set_element_one_hot(scalars, 23, *element);
+        | CardEffect::AttackWithDefeatBonus {
+            amount,
+            combat_type,
+            element,
+            ..
+        } => {
+            scalars[SLOT_AMOUNT] = scale(*amount as f32, 10.0);
+            set_combat_type_one_hot(scalars, *combat_type);
+            set_element_one_hot(scalars, *element);
         }
         CardEffect::GainBlock { amount, element } => {
-            scalars[0] = scale(*amount as f32, 10.0);
-            set_element_one_hot(scalars, 23, *element);
+            scalars[SLOT_AMOUNT] = scale(*amount as f32, 10.0);
+            set_element_one_hot(scalars, *element);
         }
-        CardEffect::GainMove { amount } => {
-            scalars[0] = scale(*amount as f32, 10.0);
-        }
-        CardEffect::GainInfluence { amount } => {
-            scalars[0] = scale(*amount as f32, 10.0);
-        }
-        CardEffect::GainHealing { amount } => {
-            scalars[0] = scale(*amount as f32, 10.0);
-        }
-        CardEffect::GainFame { amount } => {
-            scalars[0] = scale(*amount as f32, 10.0);
+        CardEffect::GainMove { amount }
+        | CardEffect::GainInfluence { amount }
+        | CardEffect::GainHealing { amount }
+        | CardEffect::GainFame { amount } => {
+            scalars[SLOT_AMOUNT] = scale(*amount as f32, 10.0);
         }
         CardEffect::DrawCards { count } => {
-            scalars[0] = scale(*count as f32, 10.0);
+            scalars[SLOT_AMOUNT] = scale(*count as f32, 10.0);
         }
-        CardEffect::GainCrystal { color: Some(basic_color) } => {
-            set_mana_color_one_hot(scalars, 12, ManaColor::from(*basic_color));
-        }
-        CardEffect::Noop => {
-            // Noop options carry no info in the effect — extract from the resolution instead.
-            if let ChoiceResolution::PowerOfCrystalsGainColor { eligible_colors }
-                | ChoiceResolution::CrystalMasteryGainColor { eligible_colors } = resolution
-            {
-                if let Some(&color) = eligible_colors.get(choice_index) {
-                    set_mana_color_one_hot(scalars, 12, ManaColor::from(color));
-                }
-            } else if let ChoiceResolution::ManaMeltdownColorSelect { available_colors }
-                | ChoiceResolution::UniversalPowerMana { available_colors } = resolution
-            {
-                if let Some(&color) = available_colors.get(choice_index) {
-                    set_mana_color_one_hot(scalars, 12, ManaColor::from(color));
-                }
-            } else if let ChoiceResolution::ManaStormDieSelect { die_colors, .. }
-                | ChoiceResolution::ManaClaimDieSelect { die_colors, .. } = resolution
-            {
-                if let Some(&color) = die_colors.get(choice_index) {
-                    set_mana_color_one_hot(scalars, 12, ManaColor::from(color));
-                }
-            } else if let ChoiceResolution::SpellForgeCrystal { spell_entries, .. } = resolution {
-                if let Some((_, color)) = spell_entries.get(choice_index) {
-                    set_mana_color_one_hot(scalars, 12, ManaColor::from(*color));
-                }
-            } else if let ChoiceResolution::RegenerateMana { sources, .. } = resolution {
-                if let Some(src) = sources.get(choice_index) {
-                    let color = match src {
-                        RegenerateManaSource::Token(c) | RegenerateManaSource::SourceDie(c) => *c,
-                        RegenerateManaSource::Crystal(c) => ManaColor::from(*c),
-                    };
-                    set_mana_color_one_hot(scalars, 12, color);
-                }
-            } else if let ChoiceResolution::ManaSourceSelect { payments, .. } = resolution {
-                if let Some(payment) = payments.get(choice_index) {
-                    set_mana_color_one_hot(scalars, 12, payment.colored_source().color());
-                }
-            } else if let ChoiceResolution::PolarizationConvert { options } = resolution {
-                if let Some(opt) = options.get(choice_index) {
-                    set_mana_color_one_hot(scalars, 12, opt.source_color);
-                }
-            } else if let ChoiceResolution::BloodBasicManaSelect { mana_options } = resolution {
-                if let Some((_, color)) = mana_options.get(choice_index) {
-                    set_mana_color_one_hot(scalars, 12, ManaColor::from(*color));
-                }
-            // --- Group 1: Color one-hot from resolution metadata ---
-            } else if let ChoiceResolution::MindReadColorSelect { eligible_colors } = resolution {
-                if let Some(&color) = eligible_colors.get(choice_index) {
-                    set_mana_color_one_hot(scalars, 12, ManaColor::from(color));
-                }
-            } else if let ChoiceResolution::ManaClaimModeSelect { color, .. } = resolution {
-                set_mana_color_one_hot(scalars, 12, ManaColor::from(*color));
-                scalars[0] = if choice_index == 0 { scale(3.0, 10.0) } else { scale(1.0, 10.0) };
-            } else if matches!(resolution, ChoiceResolution::SecretWaysLake | ChoiceResolution::SongOfWindLake) {
-                if choice_index == 1 {
-                    set_mana_color_one_hot(scalars, 12, ManaColor::Blue);
-                }
-            // --- Group 2: Metadata-driven scalars ---
-            } else if matches!(resolution, ChoiceResolution::RitualOfPainDiscard { .. }) {
-                scalars[0] = scale(choice_index as f32, 5.0);
-            } else if matches!(resolution, ChoiceResolution::BloodPoweredWoundSelect) {
-                scalars[0] = scale(choice_index as f32, 2.0);
-            } else if matches!(resolution, ChoiceResolution::CurseMode { .. }) {
-                if choice_index == 0 {
-                    scalars[28] = scale(2.0, 10.0); // attack reduction
-                } else {
-                    scalars[33] = scale(1.0, 20.0); // armor reduction
-                }
-            } else if let ChoiceResolution::PuppetMasterUseMode { attack_value, attack_element, block_value, block_element, .. } = resolution {
-                if choice_index == 0 {
-                    scalars[28] = scale(*attack_value as f32, 10.0);
-                    set_element_one_hot(scalars, 23, *attack_element);
-                } else {
-                    scalars[0] = scale(*block_value as f32, 10.0);
-                    set_element_one_hot(scalars, 23, *block_element);
-                }
-            } else if let ChoiceResolution::ShapeshiftTypeSelect { amount, element, original_type, .. } = resolution {
-                use mk_types::modifier::ShapeshiftTarget;
-                let all = [ShapeshiftTarget::Move, ShapeshiftTarget::Attack, ShapeshiftTarget::Block];
-                let available: Vec<_> = all.iter().filter(|&&t| t != *original_type).collect();
-                if let Some(target) = available.get(choice_index) {
-                    match target {
-                        ShapeshiftTarget::Move => scalars[18] = scale(*amount as f32, 10.0),
-                        ShapeshiftTarget::Attack => scalars[28] = scale(*amount as f32, 10.0),
-                        ShapeshiftTarget::Block => scalars[0] = scale(*amount as f32, 10.0),
-                    }
-                }
-                scalars[0] = scalars[0].max(scale(*amount as f32, 10.0));
-                if let Some(elem) = element {
-                    set_element_one_hot(scalars, 23, *elem);
-                }
-            } else if let ChoiceResolution::KnowYourPreyOption { options, .. } = resolution {
-                if let Some(opt) = options.get(choice_index) {
-                    match opt {
-                        KnowYourPreyApplyOption::NullifyAbility { .. } => {
-                            scalars[7] = 1.0;
-                        }
-                        KnowYourPreyApplyOption::RemoveResistance { element } => {
-                            match element {
-                                ResistanceElement::Physical => scalars[23] = 1.0,
-                                ResistanceElement::Fire => scalars[24] = 1.0,
-                                ResistanceElement::Ice => scalars[25] = 1.0,
-                            }
-                        }
-                        KnowYourPreyApplyOption::ConvertElement { to, .. } => {
-                            set_element_one_hot(scalars, 23, *to);
-                        }
-                    }
-                }
-            // --- Group 4: Re-route CardEffect from metadata ---
-            } else if let ChoiceResolution::CallToArmsAbilitySelect { ability_entries } = resolution {
-                if let Some((_, ref card_effect)) = ability_entries.get(choice_index) {
-                    let h = extract_headline_values(card_effect);
-                    apply_headline_scalars(scalars, &h);
-                }
-            } else if let ChoiceResolution::PeacefulMomentConversion { option_map, .. } = resolution {
-                if let Some(opt) = option_map.get(choice_index) {
-                    match opt {
-                        PeacefulMomentOption::Done => scalars[11] = 1.0,
-                        PeacefulMomentOption::HealWound => scalars[0] = scale(1.0, 10.0),
-                        PeacefulMomentOption::RefreshUnit { .. } => scalars[9] = 1.0,
-                        PeacefulMomentOption::HealUnit { .. } => { scalars[9] = 1.0; scalars[0] = scale(1.0, 10.0); }
-                    }
-                }
-            } else if matches!(
-                resolution,
-                ChoiceResolution::ReadyUnitTarget { .. }
-                | ChoiceResolution::HealUnitTarget { .. }
-                | ChoiceResolution::EnergyFlowTarget { .. }
-                | ChoiceResolution::SelectUnitModifier { .. }
-                | ChoiceResolution::ReadyUnitsBudgetSelect { .. }
-                | ChoiceResolution::CallToArmsUnitSelect { .. }
-                | ChoiceResolution::FreeRecruitTarget { .. }
-            ) {
-                scalars[9] = 1.0; // has_unit
-            } else if matches!(
-                resolution,
-                ChoiceResolution::DuelingTarget { .. }
-                | ChoiceResolution::CurseTarget { .. }
-                | ChoiceResolution::KnowYourPreyTarget { .. }
-                | ChoiceResolution::NaturesVengeanceTarget { .. }
-                | ChoiceResolution::PossessEnemyTarget { .. }
-                | ChoiceResolution::ForkedLightningTarget { .. }
-                | ChoiceResolution::WingsOfNightTarget { .. }
-            ) {
-                scalars[7] = 1.0; // has_enemy_target
-            } else if matches!(
-                resolution,
-                ChoiceResolution::ShapeshiftCardSelect { .. }
-                | ChoiceResolution::DiscardForCrystalSelect { .. }
-                | ChoiceResolution::BloodBasicAaSelect { .. }
-                | ChoiceResolution::BloodPoweredAaSelect
-                | ChoiceResolution::MagicTalentSpellSelect { .. }
-                | ChoiceResolution::MagicTalentGainSelect { .. }
-                | ChoiceResolution::InvocationDiscard { .. }
-            ) {
-                scalars[8] = 1.0; // has_card
-                // Bonus: mana color for variants that carry it
-                if let ChoiceResolution::MagicTalentSpellSelect { spell_entries } = resolution {
-                    if let Some((_, _, color)) = spell_entries.get(choice_index) {
-                        set_mana_color_one_hot(scalars, 12, ManaColor::from(*color));
-                    }
-                } else if let ChoiceResolution::MagicTalentGainSelect { gain_entries } = resolution {
-                    if let Some((_, _, color)) = gain_entries.get(choice_index) {
-                        set_mana_color_one_hot(scalars, 12, ManaColor::from(*color));
-                    }
-                } else if let ChoiceResolution::InvocationDiscard { options } = resolution {
-                    if let Some(opt) = options.get(choice_index) {
-                        set_mana_color_one_hot(scalars, 12, opt.mana_color);
-                    }
-                }
-            }
+        CardEffect::GainCrystal {
+            color: Some(basic_color),
+        } => {
+            set_mana_color_one_hot(scalars, ManaColor::from(*basic_color));
         }
         _ => {}
     }
+}
 
-    // Set has_card flag for card-targeting resolutions with real effects (not Noop)
-    if matches!(
-        resolution,
-        ChoiceResolution::BoostTarget { .. }
-        | ChoiceResolution::DiscardThenContinue { .. }
-    ) {
-        scalars[8] = 1.0; // has_card
-    }
-
-    // Mana color enrichment for mana-targeting resolutions with real effects
-    if let ChoiceResolution::PureMagicConsume { token_colors } = resolution {
-        if let Some(&color) = token_colors.get(choice_index) {
-            set_mana_color_one_hot(scalars, 12, color);
+/// Exhaustively map shared `ChoiceResolutionOptionSemantics` to RL entity IDs and scalars.
+fn enrich_choice_resolution_semantics(
+    semantics: ChoiceResolutionOptionSemantics,
+    entities: &mut ActionEntityIds,
+    scalars: &mut [f32],
+) {
+    use ChoiceResolutionOptionSemantics as Sem;
+    match semantics {
+        Sem::Done => {
+            scalars[SLOT_IS_END] = 1.0;
+        }
+        Sem::Skip => {
+            // Explicit omission: declining an optional choice sets no target or color flags.
+        }
+        Sem::UnitTarget { unit_id, .. } => {
+            entities.unit_id = UNIT_VOCAB.encode(unit_id.as_str());
+            scalars[SLOT_HAS_UNIT] = 1.0;
+        }
+        Sem::PeacefulMomentUnit { unit_id, is_heal } => {
+            if let Some(uid) = unit_id {
+                entities.unit_id = UNIT_VOCAB.encode(uid.as_str());
+            }
+            scalars[SLOT_HAS_UNIT] = 1.0;
+            if is_heal {
+                scalars[SLOT_AMOUNT] = scale(1.0, 10.0);
+            }
+        }
+        Sem::PeacefulMomentHealWound => {
+            scalars[SLOT_AMOUNT] = scale(1.0, 10.0);
+        }
+        Sem::EnemyTarget { enemy_id, .. } => {
+            if let Some(eid) = enemy_id {
+                entities.enemy_id = ENEMY_VOCAB.encode(eid.as_str());
+            }
+            scalars[SLOT_HAS_ENEMY_TARGET] = 1.0;
+        }
+        Sem::CardTarget { card_id, kind } => {
+            if matches!(
+                kind,
+                ChoiceCardTargetKind::MysteriousBox {
+                    mode: MysteriousBoxOptionMode::Skip
+                }
+            ) {
+                scalars[SLOT_IS_END] = 1.0;
+                return;
+            }
+            entities.card_id = CARD_VOCAB.encode(card_id.as_str());
+            scalars[SLOT_HAS_CARD] = 1.0;
+            match kind {
+                ChoiceCardTargetKind::InvocationDiscard { mana_color, .. } => {
+                    set_mana_color_one_hot(scalars, mana_color);
+                }
+                ChoiceCardTargetKind::MagicTalentSpell { color }
+                | ChoiceCardTargetKind::MagicTalentGain { color } => {
+                    set_mana_color_one_hot(scalars, ManaColor::from(color));
+                }
+                ChoiceCardTargetKind::MysteriousBox { mode } => match mode {
+                    MysteriousBoxOptionMode::Basic => scalars[SLOT_IS_BASIC] = 1.0,
+                    MysteriousBoxOptionMode::Powered => scalars[SLOT_IS_POWERED] = 1.0,
+                    MysteriousBoxOptionMode::Skip => unreachable!("handled above"),
+                },
+                ChoiceCardTargetKind::Boost
+                | ChoiceCardTargetKind::DiscardThenContinue
+                | ChoiceCardTargetKind::ShapeshiftTransform
+                | ChoiceCardTargetKind::DiscardForCrystal
+                | ChoiceCardTargetKind::BloodBasicAa
+                | ChoiceCardTargetKind::BloodPoweredAa => {
+                    // Explicit omission: card identity and `SLOT_HAS_CARD` fully capture the target.
+                }
+            }
+        }
+        Sem::ManaColorOption { color, kind } => {
+            set_mana_color_one_hot(scalars, color);
+            match kind {
+                ChoiceManaColorKind::ManaClaimMode { is_burst } => {
+                    scalars[SLOT_AMOUNT] = if is_burst {
+                        scale(3.0, 10.0)
+                    } else {
+                        scale(1.0, 10.0)
+                    };
+                }
+                ChoiceManaColorKind::GainCrystal
+                | ChoiceManaColorKind::SacrificeCrystals
+                | ChoiceManaColorKind::SpendBasicMana
+                | ChoiceManaColorKind::ManaStormDie(_)
+                | ChoiceManaColorKind::ManaClaimDie
+                | ChoiceManaColorKind::SpellForgeCrystal(_)
+                | ChoiceManaColorKind::PureMagicConsume
+                | ChoiceManaColorKind::ManaBoltToken { .. }
+                | ChoiceManaColorKind::SacrificePair { .. }
+                | ChoiceManaColorKind::RegenerateSource(_)
+                | ChoiceManaColorKind::ManaSourcePayment(_)
+                | ChoiceManaColorKind::Polarization { .. }
+                | ChoiceManaColorKind::BloodBasicMana
+                | ChoiceManaColorKind::PayBlueForLake
+                | ChoiceManaColorKind::RerollSourceDie => {
+                    // Explicit omission: color one-hot (plus direct option effect scalars when present)
+                    // carries the full choice signal.
+                }
+            }
+        }
+        Sem::RitualOfPainDiscard { wound_count } => {
+            scalars[SLOT_AMOUNT] = scale(wound_count as f32, 5.0);
+        }
+        Sem::BloodPoweredWoundDestination { to_discard } => {
+            scalars[SLOT_AMOUNT] = scale(if to_discard { 1.0 } else { 0.0 }, 2.0);
+        }
+        Sem::CurseMode { reduce_attack } => {
+            if reduce_attack {
+                scalars[SLOT_ATTACK_VALUE] = scale(2.0, 10.0);
+            } else {
+                scalars[SLOT_ENEMY_ARMOR] = scale(1.0, 20.0);
+            }
+        }
+        Sem::CurseAttackIndex {
+            enemy_id,
+            damage,
+            element,
+            ..
+        } => {
+            scalars[SLOT_HAS_ENEMY_TARGET] = 1.0;
+            if let Some(eid) = enemy_id {
+                entities.enemy_id = ENEMY_VOCAB.encode(eid.as_str());
+            }
+            if let Some(dmg) = damage {
+                scalars[SLOT_ENEMY_ATTACK] = scale(dmg as f32, 10.0);
+            }
+            if let Some(elem) = element {
+                set_element_one_hot(scalars, elem);
+            }
+        }
+        Sem::PuppetMasterToken {
+            enemy_id,
+            attack,
+            armor,
+            ..
+        } => {
+            entities.enemy_id = ENEMY_VOCAB.encode(enemy_id.as_str());
+            scalars[SLOT_HAS_ENEMY_TARGET] = 1.0;
+            scalars[SLOT_ENEMY_ATTACK] = scale(attack as f32, 10.0);
+            scalars[SLOT_ENEMY_ARMOR] = scale(armor as f32, 20.0);
+        }
+        Sem::PuppetMasterUseMode {
+            is_attack,
+            value,
+            element,
+        } => {
+            if is_attack {
+                scalars[SLOT_ATTACK_VALUE] = scale(value as f32, 10.0);
+            } else {
+                scalars[SLOT_AMOUNT] = scale(value as f32, 10.0);
+            }
+            set_element_one_hot(scalars, element);
+        }
+        Sem::ShapeshiftType {
+            target,
+            amount,
+            element,
+        } => {
+            match target {
+                ShapeshiftTarget::Move => scalars[SLOT_MOVE_VALUE] = scale(amount as f32, 10.0),
+                ShapeshiftTarget::Attack => scalars[SLOT_ATTACK_VALUE] = scale(amount as f32, 10.0),
+                ShapeshiftTarget::Block => scalars[SLOT_AMOUNT] = scale(amount as f32, 10.0),
+            }
+            scalars[SLOT_AMOUNT] = scalars[SLOT_AMOUNT].max(scale(amount as f32, 10.0));
+            if let Some(elem) = element {
+                set_element_one_hot(scalars, elem);
+            }
+        }
+        Sem::KnowYourPrey(opt) => match opt {
+            KnowYourPreyApplyOption::NullifyAbility { .. } => {
+                scalars[SLOT_HAS_ENEMY_TARGET] = 1.0;
+            }
+            KnowYourPreyApplyOption::RemoveResistance { element } => match element {
+                ResistanceElement::Physical => scalars[SLOT_ELEMENT_PHYSICAL] = 1.0,
+                ResistanceElement::Fire => scalars[SLOT_ELEMENT_FIRE] = 1.0,
+                ResistanceElement::Ice => scalars[SLOT_ELEMENT_ICE] = 1.0,
+            },
+            KnowYourPreyApplyOption::ConvertElement { to, .. } => {
+                set_element_one_hot(scalars, to);
+            }
+        },
+        Sem::CallToArmsAbility { effect } => {
+            let h = extract_headline_values(&effect);
+            apply_headline_scalars(scalars, &h);
+        }
+        Sem::EffectDriven => {
+            // Explicit omission: Standard, CrystallizeConsume, ManaDrawTakeDie,
+            // ManaOverloadColorSelect, and MasterOfChaosGoldChoice carry their
+            // full option parameters in `PendingChoice::options[choice_index]`.
         }
     }
-    if let ChoiceResolution::ManaBoltTokenSelect { token_options } = resolution {
-        if let Some((color, ..)) = token_options.get(choice_index) {
-            set_mana_color_one_hot(scalars, 12, *color);
+}
+
+/// Exhaustively enrich scalars for `ActivePending::UnitAbilityChoice` options.
+fn enrich_unit_ability_choice_option(
+    state: &GameState,
+    player_idx: usize,
+    option: &UnitAbilityChoiceOption,
+    scalars: &mut [f32],
+) {
+    match option {
+        UnitAbilityChoiceOption::GainMove { value } => {
+            scalars[SLOT_AMOUNT] = scale(*value as f32, 10.0);
+            scalars[SLOT_MOVE_VALUE] = scale(*value as f32, 10.0);
+        }
+        UnitAbilityChoiceOption::GainInfluence { value } => {
+            scalars[SLOT_AMOUNT] = scale(*value as f32, 10.0);
+        }
+        UnitAbilityChoiceOption::GainAttack { value, element } => {
+            scalars[SLOT_AMOUNT] = scale(*value as f32, 10.0);
+            scalars[SLOT_ATTACK_VALUE] = scale(*value as f32, 10.0);
+            scalars[SLOT_COMBAT_TYPE_MELEE] = 1.0;
+            set_element_one_hot(scalars, *element);
+        }
+        UnitAbilityChoiceOption::GainBlock { value, element } => {
+            scalars[SLOT_AMOUNT] = scale(*value as f32, 10.0);
+            set_element_one_hot(scalars, *element);
+        }
+        UnitAbilityChoiceOption::GainManaToken { color } => {
+            set_mana_color_one_hot(scalars, ManaColor::from(*color));
+            scalars[SLOT_AMOUNT] = scale(1.0, 10.0);
+        }
+        UnitAbilityChoiceOption::GainColdFireAttack { value, mana_cost } => {
+            scalars[SLOT_AMOUNT] = scale(*value as f32, 10.0);
+            scalars[SLOT_ATTACK_VALUE] = scale(*value as f32, 10.0);
+            scalars[SLOT_COMBAT_TYPE_MELEE] = 1.0;
+            set_element_one_hot(scalars, Element::ColdFire);
+            apply_altem_mages_mana_cost(scalars, *mana_cost);
+        }
+        UnitAbilityChoiceOption::GainColdFireBlock { value, mana_cost } => {
+            scalars[SLOT_AMOUNT] = scale(*value as f32, 10.0);
+            set_element_one_hot(scalars, Element::ColdFire);
+            apply_altem_mages_mana_cost(scalars, *mana_cost);
+        }
+        UnitAbilityChoiceOption::TransformAttacksToColdFire => {
+            set_element_one_hot(scalars, Element::ColdFire);
+        }
+        UnitAbilityChoiceOption::AddSiegeToAllAttacks => {
+            scalars[SLOT_COMBAT_TYPE_SIEGE] = 1.0;
+        }
+        UnitAbilityChoiceOption::ScoutPeekHex { coord, .. } => {
+            let pos = state.players[player_idx]
+                .position
+                .unwrap_or(mk_types::hex::HexCoord::new(0, 0));
+            scalars[SLOT_TARGET_DQ] = scale((coord.q - pos.q) as f32, 10.0);
+            scalars[SLOT_TARGET_DR] = scale((coord.r - pos.r) as f32, 10.0);
+        }
+        UnitAbilityChoiceOption::ScoutPeekPile { .. } => {
+            // Explicit omission: `source_id` (`pending_choice.scout_peek_pile`) and
+            // `SLOT_CHOICE_INDEX` distinguish draw-pile scout options.
         }
     }
-    if let ChoiceResolution::SacrificePairSelect { pair_options } = resolution {
-        if let Some((color_a, ..)) = pair_options.get(choice_index) {
-            set_mana_color_one_hot(scalars, 12, ManaColor::from(*color_a));
+}
+
+fn apply_altem_mages_mana_cost(scalars: &mut [f32], mana_cost: AltemMagesManaScaling) {
+    match mana_cost {
+        AltemMagesManaScaling::Free => {}
+        AltemMagesManaScaling::Blue => {
+            scalars[SLOT_NUM_MANA] = scale(1.0, 5.0);
+            set_mana_color_one_hot(scalars, ManaColor::Blue);
+        }
+        AltemMagesManaScaling::Red => {
+            scalars[SLOT_NUM_MANA] = scale(1.0, 5.0);
+            set_mana_color_one_hot(scalars, ManaColor::Red);
+        }
+        AltemMagesManaScaling::Both => {
+            scalars[SLOT_NUM_MANA] = scale(2.0, 5.0);
+            scalars[SLOT_MANA_COLOR_BLUE] = 1.0;
+            scalars[SLOT_MANA_COLOR_RED] = 1.0;
         }
     }
 }
@@ -1260,7 +1311,7 @@ mod tests {
             mk_engine::setup::place_initial_tiles(&mut s);
             s
         };
-        extract_action_scalars(action, &state, 0)
+        encode_single_action(&state, 0, action).scalars
     }
 
     #[test]

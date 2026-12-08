@@ -34,10 +34,11 @@ from .vocabularies import (
 )
 
 
-# v3: bumps past pre-#1211 v1/v2 checkpoints (which encoded revealed map enemies as <UNK>)
-# so both forward loading and rollback enforce matching feature encodings.
+# v3 vocabulary / v3 encoding:
+# - encoding v2 (#1211): stripped token suffix for revealed map enemies
+# - encoding v3 (#1233): exhaustive choice enrichment via shared choice descriptors
 CHECKPOINT_VOCABULARY_VERSION = 3
-CHECKPOINT_ENCODING_VERSION = 2
+CHECKPOINT_ENCODING_VERSION = 3
 
 
 def _verify_mk_python_encoding_version() -> None:
@@ -1551,8 +1552,8 @@ class ReinforcePolicy:
         if encoding_version != CHECKPOINT_ENCODING_VERSION:
             raise ValueError(
                 f"Unsupported checkpoint encoding_version: {encoding_version!r} "
-                f"(expected {CHECKPOINT_ENCODING_VERSION}; pre-#1211 checkpoints encoded "
-                "revealed map enemies as <UNK>)"
+                f"(expected {CHECKPOINT_ENCODING_VERSION}; incompatible feature encoding "
+                "semantics across checkpoint versions)"
             )
         # Unversioned checkpoints exist in both formats. The source row count
         # distinguishes them; action vocabularies have the same size in both.
