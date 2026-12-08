@@ -2,6 +2,8 @@
 
 use mk_types::effect::*;
 use mk_types::enums::*;
+use mk_types::legal_action::ManaSourceInfo;
+use mk_types::pending::{CardManaPayment, CardManaSource};
 use mk_types::state::*;
 use super::utils::is_spell_targetable_enemy;
 
@@ -197,7 +199,9 @@ pub(crate) fn is_resolvable_excluding_hand_index(
         CardEffect::SpellForgeBasic | CardEffect::SpellForgePowered => {
             super::spell_forge::is_resolvable(state)
         }
-        CardEffect::MagicTalentBasic => super::magic_talent::is_basic_resolvable(state, player_idx),
+        CardEffect::MagicTalentBasic => {
+            super::magic_talent::is_basic_resolvable(state, player_idx, excluded_hand_index)
+        }
         CardEffect::MagicTalentPowered => super::magic_talent::is_powered_resolvable(state, player_idx),
         CardEffect::BloodOfAncientsBasic => true, // Always resolvable (wound is taken regardless)
         CardEffect::BloodOfAncientsPowered => super::blood_of_ancients::is_powered_resolvable(state),
@@ -281,6 +285,141 @@ pub(crate) fn is_resolvable_excluding_hand_index(
         // Unknown: default resolvable
         CardEffect::Other { .. } => true,
     }
+}
+
+/// Resource-preserving post-payment check for effects whose own resolution
+/// consumes mana tokens, crystals, or Source dice that might otherwise be
+/// exhausted by paying to play or boost the card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PostPaymentResourceCheck {
+    None,
+    MagicTalentPowered,
+    ManaBolt,
+    Sacrifice,
+    ManaMeltdownPowered,
+    ManaClaim,
+    MindRead,
+}
+
+/// Classify whether `effect` requires a post-payment mana/crystal/die check.
+pub(crate) fn post_payment_resource_check(effect: &CardEffect) -> PostPaymentResourceCheck {
+    match effect {
+        CardEffect::MagicTalentPowered => PostPaymentResourceCheck::MagicTalentPowered,
+        CardEffect::ManaBolt { .. } => PostPaymentResourceCheck::ManaBolt,
+        CardEffect::Sacrifice => PostPaymentResourceCheck::Sacrifice,
+        CardEffect::ManaMeltdown { powered: true } => {
+            PostPaymentResourceCheck::ManaMeltdownPowered
+        }
+        CardEffect::ManaClaim { .. } => PostPaymentResourceCheck::ManaClaim,
+        CardEffect::MindRead { .. } => PostPaymentResourceCheck::MindRead,
+        _ => PostPaymentResourceCheck::None,
+    }
+}
+
+fn payment_spend_sources(payment: &CardManaPayment) -> [Option<&ManaSourceInfo>; 2] {
+    let colored = match payment.colored_source() {
+        CardManaSource::Spend(info) => Some(info),
+        CardManaSource::Endless { .. } => None,
+    };
+    let black = match payment {
+        CardManaPayment::Single(_) => None,
+        CardManaPayment::WithBlack { black, .. } => match black {
+            CardManaSource::Spend(info) => Some(info),
+            CardManaSource::Endless { .. } => None,
+        },
+    };
+    [colored, black]
+}
+
+fn crystals_after_payment(crystals: &Crystals, payment: &CardManaPayment) -> Crystals {
+    let mut remaining = *crystals;
+    for info in payment_spend_sources(payment).into_iter().flatten() {
+        if info.source_type == ManaSourceType::Crystal {
+            match info.color {
+                ManaColor::Red => remaining.red = remaining.red.saturating_sub(1),
+                ManaColor::Blue => remaining.blue = remaining.blue.saturating_sub(1),
+                ManaColor::Green => remaining.green = remaining.green.saturating_sub(1),
+                ManaColor::White => remaining.white = remaining.white.saturating_sub(1),
+                ManaColor::Gold | ManaColor::Black => {}
+            }
+        }
+    }
+    remaining
+}
+
+fn payment_spends_die(payment: &CardManaPayment, die_id: &str) -> bool {
+    payment_spend_sources(payment)
+        .into_iter()
+        .flatten()
+        .any(|info| {
+            info.source_type == ManaSourceType::Die && info.die_id.as_deref() == Some(die_id)
+        })
+}
+
+impl PostPaymentResourceCheck {
+    /// Whether spending `payment` still leaves the resources needed to resolve this effect.
+    pub(crate) fn is_satisfied_after_payment(
+        self,
+        state: &GameState,
+        player_idx: usize,
+        payment: &CardManaPayment,
+    ) -> bool {
+        let player = &state.players[player_idx];
+        match self {
+            Self::None => true,
+            Self::MagicTalentPowered => {
+                super::magic_talent::is_powered_resolvable_after_payment(state, player_idx, payment)
+            }
+            Self::ManaBolt => {
+                let spent_non_black = payment_spend_sources(payment)
+                    .into_iter()
+                    .flatten()
+                    .filter(|info| {
+                        info.source_type == ManaSourceType::Token && info.color != ManaColor::Black
+                    })
+                    .count();
+                let total_non_black = player
+                    .pure_mana
+                    .iter()
+                    .filter(|t| t.color != ManaColor::Black)
+                    .count();
+                total_non_black > spent_non_black
+            }
+            Self::Sacrifice => {
+                let c = crystals_after_payment(&player.crystals, payment);
+                let has_pair = |a: u8, b: u8| a > 0 && b > 0;
+                has_pair(c.green, c.red)
+                    || has_pair(c.green, c.blue)
+                    || has_pair(c.white, c.red)
+                    || has_pair(c.white, c.blue)
+            }
+            Self::ManaMeltdownPowered => {
+                let c = crystals_after_payment(&player.crystals, payment);
+                c.red > 0 || c.blue > 0 || c.green > 0 || c.white > 0
+            }
+            Self::ManaClaim => state.source.dice.iter().any(|d| {
+                crate::mana::is_in_source(state, d)
+                    && !d.is_depleted
+                    && d.color.is_basic()
+                    && !payment_spends_die(payment, d.id.as_str())
+            }),
+            Self::MindRead => {
+                let c = crystals_after_payment(&player.crystals, payment);
+                !eligible_crystal_gain_colors(&c, CrystalGainEligibility::AnyBelowMaximum)
+                    .is_empty()
+            }
+        }
+    }
+}
+
+/// Whether spending `payment` leaves `effect`'s required mana/crystal/die resources intact.
+pub(crate) fn payment_preserves_effect_resources(
+    state: &GameState,
+    player_idx: usize,
+    effect: &CardEffect,
+    payment: &CardManaPayment,
+) -> bool {
+    post_payment_resource_check(effect).is_satisfied_after_payment(state, player_idx, payment)
 }
 
 // =============================================================================

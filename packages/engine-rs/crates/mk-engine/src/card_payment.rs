@@ -1,6 +1,7 @@
 //! Card mana costs and complete payments, shared by enumeration and execution.
 
 use mk_data::cards::{CardDefinition, PoweredBy};
+use mk_types::effect::CardEffect;
 use mk_types::legal_action::ManaSourceInfo;
 use mk_types::enums::{
     BasicManaColor, DeedCardType, ManaColor, ManaSourceType, TimeOfDay, ALL_BASIC_MANA_COLORS,
@@ -54,13 +55,80 @@ pub(crate) fn can_pay(
     mode: EffectMode,
     color: Option<BasicManaColor>,
 ) -> bool {
+    can_pay_from_hand(state, player_idx, card, mode, color, None)
+}
+
+pub(crate) fn can_pay_from_hand(
+    state: &GameState,
+    player_idx: usize,
+    card: &CardDefinition,
+    mode: EffectMode,
+    color: Option<BasicManaColor>,
+    source_hand_index: Option<usize>,
+) -> bool {
     match cost(card, mode, color) {
         Some(CardManaCost::Free) => true,
-        Some(cost) => payments(state, player_idx, card.card_type, cost)
-            .next()
-            .is_some(),
+        Some(cost) => payments_for_card_from_hand(
+            state,
+            player_idx,
+            card,
+            mode,
+            cost,
+            source_hand_index,
+        )
+        .next()
+        .is_some(),
         None => false,
     }
+}
+
+/// Complete payments for `card` in `mode`, filtering out payments that would
+/// leave mandatory post-payment resources unpayable (e.g., Magic Talent powered,
+/// Mana Bolt, Sacrifice, Mana Radiance, Mana Claim, Mind Read) or, for `CardBoost`,
+/// leave no playable boost target.
+pub(crate) fn payments_for_card<'a>(
+    state: &'a GameState,
+    player_idx: usize,
+    card: &CardDefinition,
+    mode: EffectMode,
+    cost: CardManaCost,
+) -> impl Iterator<Item = CardManaPayment> + 'a {
+    payments_for_card_from_hand(state, player_idx, card, mode, cost, None)
+}
+
+/// Like [`payments_for_card`], excluding `source_hand_index` when evaluating
+/// `CardBoost` targets before the played card leaves hand.
+pub(crate) fn payments_for_card_from_hand<'a>(
+    state: &'a GameState,
+    player_idx: usize,
+    card: &CardDefinition,
+    mode: EffectMode,
+    cost: CardManaCost,
+    source_hand_index: Option<usize>,
+) -> impl Iterator<Item = CardManaPayment> + 'a {
+    let effect = match mode {
+        EffectMode::Basic => &card.basic_effect,
+        EffectMode::Powered => &card.powered_effect,
+    };
+    let resource_check = crate::effect_queue::post_payment_resource_check(effect);
+    let filter_card_boost = matches!(effect, CardEffect::CardBoost { .. })
+        && crate::legal_actions::cards::has_any_action_card_boost_target(
+            state,
+            player_idx,
+            source_hand_index,
+        );
+    payments(state, player_idx, card.card_type, cost).filter(move |payment| {
+        if filter_card_boost {
+            crate::legal_actions::cards::has_playable_card_boost_target_for_payment(
+                state,
+                player_idx,
+                source_hand_index,
+                Some(payment),
+            )
+        } else {
+            resource_check.is_satisfied_after_payment(state, player_idx, payment)
+        }
+    })
 }
 
 pub(crate) fn payments(
@@ -136,7 +204,7 @@ pub(crate) fn payment_is_available(
 ) -> bool {
     let matches_cost = |selected_color| {
         cost(card, mode, selected_color).is_some_and(|cost| {
-            payments(state, player_idx, card.card_type, cost).any(|option| option == *payment)
+            payments_for_card(state, player_idx, card, mode, cost).any(|option| option == *payment)
         })
     };
     if mode == EffectMode::Powered && card.card_type != DeedCardType::Spell {

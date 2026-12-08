@@ -1,4 +1,5 @@
-//! Baselines recorded from main (d4c1a5b5), before the Magic Talent extraction.
+//! Baselines for Magic Talent basic (discard + color match + spell mana payment)
+//! and powered (any legal mana source -> gain spell to discard) workflows (#1315).
 use mk_engine::{
     action_pipeline::apply_legal_action, effect_queue::EffectQueue,
     legal_actions::enumerate_legal_actions_with_undo, setup::create_solo_game, undo::UndoStack,
@@ -8,40 +9,66 @@ use mk_types::{
     enums::{BasicManaColor, Hero, ManaColor, RoundPhase},
     ids::CardId,
     legal_action::LegalAction,
-    pending::{ActivePending, ChoiceResolution, ContinuationEntry, PendingChoice},
+    pending::{
+        ActivePending, ChoiceResolution, ContinuationEntry, EffectMode, MagicTalentSpellEntry,
+        PendingChoice,
+    },
     state::{GameState, ManaToken, ManaTokenSource},
 };
 use serde_json::{json, Value};
 
 const MAGIC_TALENT: &str = "magic_talent";
+const PROMISE: &str = "promise";
 const MARCH: &str = "march";
 const MIND_READ: &str = "mind_read";
+const WINGS_OF_WIND: &str = "wings_of_wind";
+const UNDERGROUND_TRAVEL: &str = "underground_travel";
 const FIREBALL: &str = "fireball";
 const TREMOR: &str = "tremor";
 const RESTORATION: &str = "restoration";
 
+const SCENARIO_BASIC_ZERO: &str = "basic_zero";
+const SCENARIO_POWERED_ZERO: &str = "powered_zero";
+const SCENARIO_BASIC_ONE_NESTED: &str = "basic_one_nested";
+const SCENARIO_BASIC_MULTIPLE_NESTED: &str = "basic_multiple_nested";
+const SCENARIO_BASIC_MULTIPLE_DISCARDS: &str = "basic_multiple_discards";
+const SCENARIO_POWERED_ONE: &str = "powered_one";
+const SCENARIO_POWERED_MULTIPLE: &str = "powered_multiple";
+const SCENARIO_NESTED_CONTINUATION: &str = "nested_continuation";
+const SCENARIO_BASIC_MULTIPLE_SECOND: &str = "basic_multiple_second";
+const SCENARIO_POWERED_MULTIPLE_SECOND: &str = "powered_multiple_second";
+
+fn token(color: ManaColor) -> ManaToken {
+    ManaToken {
+        color,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    }
+}
+
 fn setup(spells: &[&str], powered: bool) -> GameState {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
-    state.players[0].hand = [MAGIC_TALENT, MARCH]
+    state.source.dice.clear();
+    state.players[0].hand = [MAGIC_TALENT, PROMISE]
         .into_iter()
         .map(CardId::from)
         .collect();
     state.offers.spells = spells.iter().map(|id| CardId::from(*id)).collect();
     state.decks.spell_deck = vec![CardId::from(RESTORATION)];
     if powered {
-        state.source.dice.clear();
-        state.players[0].pure_mana.push(ManaToken {
-            color: ManaColor::Blue,
-            source: ManaTokenSource::Effect,
-            cannot_power_spells: false,
-        });
-        state.players[0].pure_mana.push(ManaToken {
-            color: ManaColor::Red,
-            source: ManaTokenSource::Effect,
-            cannot_power_spells: false,
-        });
+        state.players[0].pure_mana.push(token(ManaColor::Blue));
+        state.players[0].pure_mana.push(token(ManaColor::Red));
+    } else {
+        state.players[0].pure_mana.push(token(ManaColor::White));
     }
+    state
+}
+
+fn setup_multi_discard(spells: &[&str]) -> GameState {
+    let mut state = setup(spells, false);
+    state.players[0].hand.push(CardId::from(MARCH));
+    state.players[0].pure_mana.push(token(ManaColor::Green));
     state
 }
 
@@ -75,8 +102,7 @@ fn step(state: &mut GameState, undo: &mut UndoStack, action: LegalAction, trace:
     }
 }
 
-fn play_trace(spells: &[&str], powered: bool, first_choice: usize) -> Vec<Value> {
-    let mut state = setup(spells, powered);
+fn run_trace(mut state: GameState, powered: bool, first_choice: usize) -> Vec<Value> {
     let mut undo = UndoStack::new();
     let mut trace = vec![snapshot(&state, &undo, json!([]))];
     let id = CardId::from(MAGIC_TALENT);
@@ -93,7 +119,6 @@ fn play_trace(spells: &[&str], powered: bool, first_choice: usize) -> Vec<Value>
         }
     };
     step(&mut state, &mut undo, action, &mut trace);
-    // Select the first spell, then any nested crystal choice.
     let mut choice_index = first_choice;
     while state.players[0].pending.has_active() {
         step(
@@ -105,6 +130,10 @@ fn play_trace(spells: &[&str], powered: bool, first_choice: usize) -> Vec<Value>
         choice_index = 0;
     }
     trace
+}
+
+fn play_trace(spells: &[&str], powered: bool, first_choice: usize) -> Vec<Value> {
+    run_trace(setup(spells, powered), powered, first_choice)
 }
 
 fn zero_trace(powered: bool) -> Value {
@@ -123,7 +152,7 @@ fn zero_trace(powered: bool) -> Value {
 }
 
 fn continuation_trace() -> Vec<Value> {
-    let mut state = setup(&[MIND_READ, FIREBALL], false);
+    let mut state = setup(&[MIND_READ, WINGS_OF_WIND], false);
     state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
         card_id: Some(CardId::from(MAGIC_TALENT)),
         skill_id: None,
@@ -136,8 +165,18 @@ fn continuation_trace() -> Vec<Value> {
         movement_bonus_applied: false,
         resolution: ChoiceResolution::MagicTalentSpellSelect {
             spell_entries: vec![
-                (0, CardId::from(MIND_READ), BasicManaColor::White),
-                (1, CardId::from(FIREBALL), BasicManaColor::Red),
+                MagicTalentSpellEntry {
+                    offer_index: 0,
+                    spell_id: CardId::from(MIND_READ),
+                    spell_color: BasicManaColor::White,
+                    mode: EffectMode::Basic,
+                },
+                MagicTalentSpellEntry {
+                    offer_index: 1,
+                    spell_id: CardId::from(WINGS_OF_WIND),
+                    spell_color: BasicManaColor::White,
+                    mode: EffectMode::Basic,
+                },
             ],
         },
     }));
@@ -158,46 +197,45 @@ fn continuation_trace() -> Vec<Value> {
     trace
 }
 
-// The synthetic continuation leaves Magic Talent in hand, so it is no longer
-// included as a public event source in this historical trace.
-fn baseline_with_public_sources() -> Value {
-    let mut baseline: Value =
-        serde_json::from_str(include_str!("fixtures/magic_talent_main.json")).unwrap();
-    for index in [1, 2] {
-        baseline["nested_continuation"][index]["events"][0]
-            .as_object_mut()
-            .unwrap()
-            .remove("card_id");
-    }
-    baseline
+fn current_traces() -> Value {
+    json!({
+        SCENARIO_BASIC_ZERO: zero_trace(false),
+        SCENARIO_POWERED_ZERO: zero_trace(true),
+        SCENARIO_BASIC_ONE_NESTED: play_trace(&[MIND_READ], false, 0),
+        SCENARIO_BASIC_MULTIPLE_NESTED: play_trace(&[MIND_READ, WINGS_OF_WIND], false, 0),
+        SCENARIO_BASIC_MULTIPLE_DISCARDS: run_trace(
+            setup_multi_discard(&[MIND_READ, UNDERGROUND_TRAVEL]),
+            false,
+            0,
+        ),
+        SCENARIO_POWERED_ONE: play_trace(&[FIREBALL], true, 0),
+        SCENARIO_POWERED_MULTIPLE: play_trace(&[FIREBALL, TREMOR], true, 0),
+        SCENARIO_NESTED_CONTINUATION: continuation_trace(),
+        SCENARIO_BASIC_MULTIPLE_SECOND: play_trace(&[MIND_READ, WINGS_OF_WIND], false, 1),
+        SCENARIO_POWERED_MULTIPLE_SECOND: play_trace(&[FIREBALL, TREMOR], true, 1)
+    })
 }
 
 #[test]
 fn magic_talent_matches_main_baseline() {
-    let actual = json!({
-       "basic_zero": zero_trace(false), "powered_zero": zero_trace(true),
-       "basic_one_nested": play_trace(&[MIND_READ], false, 0),
-       "basic_multiple_nested": play_trace(&[MIND_READ, FIREBALL], false, 0),
-       "powered_one": play_trace(&[FIREBALL], true, 0),
-       "powered_multiple": play_trace(&[FIREBALL, TREMOR], true, 0),
-       "nested_continuation": continuation_trace(),
-       "basic_multiple_second": play_trace(&[MIND_READ, FIREBALL], false, 1),
-       "powered_multiple_second": play_trace(&[FIREBALL, TREMOR], true, 1)
-    });
-    let expected = baseline_with_public_sources();
+    let actual = current_traces();
+    let expected: Value =
+        serde_json::from_str(include_str!("fixtures/magic_talent_main.json")).unwrap();
     assert_eq!(actual, expected);
 }
 
 #[test]
 fn baseline_pauses_resume_with_the_same_results() {
-    let baseline = baseline_with_public_sources();
+    let baseline: Value =
+        serde_json::from_str(include_str!("fixtures/magic_talent_main.json")).unwrap();
     for scenario in [
-        "basic_one_nested",
-        "basic_multiple_nested",
-        "powered_multiple",
-        "nested_continuation",
-        "basic_multiple_second",
-        "powered_multiple_second",
+        SCENARIO_BASIC_ONE_NESTED,
+        SCENARIO_BASIC_MULTIPLE_NESTED,
+        SCENARIO_BASIC_MULTIPLE_DISCARDS,
+        SCENARIO_POWERED_MULTIPLE,
+        SCENARIO_NESTED_CONTINUATION,
+        SCENARIO_BASIC_MULTIPLE_SECOND,
+        SCENARIO_POWERED_MULTIPLE_SECOND,
     ] {
         let trace = baseline[scenario].as_array().unwrap();
         for index in 0..trace.len() - 1 {

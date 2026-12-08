@@ -177,7 +177,7 @@ fn setup_base_state() -> GameState {
 
 #[test]
 fn golden_v2_slot_indices_are_pinned_independently_of_encoder() {
-    assert_eq!(mk_features::FEATURE_ENCODING_VERSION, 3);
+    assert_eq!(mk_features::FEATURE_ENCODING_VERSION, 4);
     assert_eq!(ACTION_SCALAR_DIM, 34);
 
     // Pin every scalar slot index to its exact v2 wire position so swapping any
@@ -1186,16 +1186,55 @@ fn effect_driven_and_remaining_choice_resolutions_encode_cleanly() {
     assert_eq!(encoded[0].card_id, known_card(CARD_RAGE));
     assert_eq!(encoded[0].scalars[SLOT_HAS_CARD], 1.0);
 
+    state.players[0].hand = vec![CardId::from(CARD_RAGE)];
     state.players[0].pending.active = Some(make_choice(
         vec![CardEffect::Noop],
-        ChoiceResolution::MagicTalentSpellSelect {
-            spell_entries: vec![(0, CardId::from(CARD_FIREBALL), BasicManaColor::Red)],
+        ChoiceResolution::MagicTalentDiscardSelect {
+            eligible_hand_indices: vec![0],
         },
     ));
     let encoded = encode_actions(&state, 0, &[LegalAction::ResolveChoice { choice_index: 0 }]);
+    assert_eq!(encoded[0].card_id, known_card(CARD_RAGE));
+    assert_eq!(encoded[0].scalars[SLOT_HAS_CARD], 1.0);
+    assert_eq!(encoded[0].scalars[SLOT_MANA_COLOR_RED], 1.0);
+
+    state.players[0].pending.active = Some(make_choice(
+        vec![CardEffect::Noop, CardEffect::Noop],
+        ChoiceResolution::MagicTalentSpellSelect {
+            spell_entries: vec![
+                mk_types::pending::MagicTalentSpellEntry {
+                    offer_index: 0,
+                    spell_id: CardId::from(CARD_FIREBALL),
+                    spell_color: BasicManaColor::Red,
+                    mode: mk_types::pending::EffectMode::Basic,
+                },
+                mk_types::pending::MagicTalentSpellEntry {
+                    offer_index: 0,
+                    spell_id: CardId::from(CARD_FIREBALL),
+                    spell_color: BasicManaColor::Red,
+                    mode: mk_types::pending::EffectMode::Powered,
+                },
+            ],
+        },
+    ));
+    let encoded = encode_actions(
+        &state,
+        0,
+        &[
+            LegalAction::ResolveChoice { choice_index: 0 },
+            LegalAction::ResolveChoice { choice_index: 1 },
+        ],
+    );
     assert_eq!(encoded[0].card_id, known_card(CARD_FIREBALL));
     assert_eq!(encoded[0].scalars[SLOT_HAS_CARD], 1.0);
     assert_eq!(encoded[0].scalars[SLOT_MANA_COLOR_RED], 1.0);
+    assert_eq!(encoded[0].scalars[SLOT_IS_BASIC], 1.0);
+    assert_eq!(encoded[0].scalars[SLOT_IS_POWERED], 0.0);
+    assert_eq!(encoded[1].card_id, known_card(CARD_FIREBALL));
+    assert_eq!(encoded[1].scalars[SLOT_HAS_CARD], 1.0);
+    assert_eq!(encoded[1].scalars[SLOT_MANA_COLOR_RED], 1.0);
+    assert_eq!(encoded[1].scalars[SLOT_IS_BASIC], 0.0);
+    assert_eq!(encoded[1].scalars[SLOT_IS_POWERED], 1.0);
 }
 
 #[test]

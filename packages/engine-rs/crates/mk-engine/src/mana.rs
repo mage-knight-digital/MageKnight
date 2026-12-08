@@ -877,6 +877,75 @@ pub(crate) fn can_afford_basic_mana(
     can_afford_mana_cost(state, player_idx, ManaColor::from(color))
 }
 
+/// Check if a player can still afford a basic mana color after spending `excluded_source`
+/// (e.g. checking Magic Talent powered's second mana after spending its Blue powering cost).
+/// Zero heap allocations.
+pub(crate) fn can_afford_basic_mana_after_source(
+    state: &GameState,
+    player_idx: usize,
+    color: BasicManaColor,
+    excluded_source: Option<&ManaSourceInfo>,
+) -> bool {
+    let Some(excluded) = excluded_source else {
+        return can_afford_basic_mana(state, player_idx, color);
+    };
+
+    let gold_allowed = is_gold_mana_allowed(state, player_idx);
+    let player = &state.players[player_idx];
+    let needed = ManaColor::from(color);
+
+    // 1. Matching-color token
+    let excluded_matching_token = usize::from(
+        excluded.source_type == ManaSourceType::Token && excluded.color == needed,
+    );
+    let matching_tokens = player
+        .pure_mana
+        .iter()
+        .filter(|token| token.color == needed)
+        .count();
+    if matching_tokens > excluded_matching_token {
+        return true;
+    }
+
+    // 2. Gold wild token (when Gold is allowed)
+    if gold_allowed {
+        let excluded_gold_token = usize::from(
+            excluded.source_type == ManaSourceType::Token && excluded.color == ManaColor::Gold,
+        );
+        let gold_tokens = player
+            .pure_mana
+            .iter()
+            .filter(|token| token.color == ManaColor::Gold)
+            .count();
+        if gold_tokens > excluded_gold_token {
+            return true;
+        }
+    }
+
+    // 3. Usable Source dice (shared pool + reserved Mana Steal), deducting any
+    //    die and shared-budget slot consumed by `excluded`.
+    let excluded_die_id = (excluded.source_type == ManaSourceType::Die)
+        .then_some(excluded.die_id.as_deref())
+        .flatten();
+    let uses_shared_die = excluded_die_id.is_some_and(|id| !is_stored_mana_steal(player, id));
+    let shared_remaining =
+        source_dice_remaining(state, player_idx, false).saturating_sub(usize::from(uses_shared_die));
+    let has_die = spendable_source_dice(state, player_idx, shared_remaining).any(|die| {
+        Some(die.id.as_str()) != excluded_die_id
+            && is_die_usable_for_payment(die, state, player_idx)
+            && (die.color == needed || (gold_allowed && die.color == ManaColor::Gold))
+    });
+    if has_die {
+        return true;
+    }
+
+    // 4. Matching-color crystal
+    let excluded_crystal = u8::from(
+        excluded.source_type == ManaSourceType::Crystal && excluded.color == needed,
+    );
+    crystal_count(&player.crystals, color) > excluded_crystal
+}
+
 /// Consume a pre-validated payment plan, returning the consumed colors in plan order.
 pub(crate) fn consume_mana_payment_plan(
     state: &mut GameState,

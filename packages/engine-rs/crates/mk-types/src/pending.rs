@@ -248,6 +248,15 @@ pub enum PeacefulMomentOption {
     HealUnit { unit_index: usize },
 }
 
+/// An eligible spell-offer cast option for Magic Talent basic.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MagicTalentSpellEntry {
+    pub offer_index: usize,
+    pub spell_id: CardId,
+    pub spell_color: BasicManaColor,
+    pub mode: EffectMode,
+}
+
 /// How a pending choice should be resolved beyond just enqueueing the chosen effect.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ChoiceResolution {
@@ -461,10 +470,14 @@ pub enum ChoiceResolution {
     BloodPoweredWoundSelect,
     /// Blood of Ancients powered: select AA from offer to use its powered effect.
     BloodPoweredAaSelect,
-    /// Magic Talent basic: select spell from offer to cast.
+    /// Magic Talent basic step 1: select colored hand card to discard.
+    MagicTalentDiscardSelect {
+        /// Hand indices of colored cards with at least one castable matching-color offer spell.
+        eligible_hand_indices: Vec<usize>,
+    },
+    /// Magic Talent basic step 2: select matching-color offer spell and mode to cast.
     MagicTalentSpellSelect {
-        /// (offer_index, spell_id, spell_color) for each option.
-        spell_entries: Vec<(usize, CardId, BasicManaColor)>,
+        spell_entries: Vec<MagicTalentSpellEntry>,
     },
     /// Magic Talent powered: select (mana_color, spell) combination to gain spell.
     MagicTalentGainSelect {

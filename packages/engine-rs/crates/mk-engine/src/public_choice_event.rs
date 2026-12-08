@@ -197,6 +197,9 @@ pub(crate) fn public_choice_description(
                 ChoiceResolution::DiscardThenContinue { .. } => {
                     Some(safe_effect().unwrap_or_else(|| "Discard a card".to_string()))
                 }
+                ChoiceResolution::MagicTalentDiscardSelect { .. } => {
+                    Some("Discard a card".to_string())
+                }
                 ChoiceResolution::InvocationDiscard { options } => {
                     options.get(index).map(|option| {
                         let action = if option.is_wound {

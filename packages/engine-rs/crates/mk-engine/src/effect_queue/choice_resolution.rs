@@ -356,8 +356,17 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 });
 
             if let (Some(card_id), Some(payment), true) = (source_card_id, payment, valid) {
-                crate::card_play::resolve_paid_card(
-                    state, player_idx, card_id, mode, effect.clone(), Some(payment), undo,
+                crate::card_play::resolve_paid_card_with_continuation(
+                    state,
+                    player_idx,
+                    crate::card_play::PaidCardCast {
+                        card_id,
+                        mode,
+                        effect: effect.clone(),
+                        payment: Some(payment),
+                    },
+                    choice.continuation,
+                    undo,
                 );
                 return Ok(());
             }
@@ -486,37 +495,10 @@ pub(crate) fn resolve_pending_choice_with_undo(
         | ChoiceResolution::BloodPoweredAaSelect => {
             return super::blood_of_ancients::resolve_choice(state, player_idx, choice_index, choice, undo);
         }
-        ChoiceResolution::MagicTalentSpellSelect { spell_entries } => {
-            if let Some((spell_id, basic_effect)) = super::magic_talent::selected_basic_spell(spell_entries, choice_index) {
-                super::continuation::run_effect(
-                    state,
-                    player_idx,
-                    QueuedEffect { effect: basic_effect, source_card_id: Some(spell_id) },
-                    choice.continuation,
-                    super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
-                    undo,
-                );
-                return Ok(());
-            }
-        }
-        ChoiceResolution::MagicTalentGainSelect { gain_entries } => {
-            if super::magic_talent::select_powered_spell(
-                state,
-                player_idx,
-                gain_entries,
-                choice_index,
-                undo.as_deref_mut(),
-            ) {
-                // Continue
-                super::continuation::run_continuation(
-                    state,
-                    player_idx,
-                    choice.continuation,
-                    super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
-                    undo,
-                );
-                return Ok(());
-            }
+        ChoiceResolution::MagicTalentDiscardSelect { .. }
+        | ChoiceResolution::MagicTalentSpellSelect { .. }
+        | ChoiceResolution::MagicTalentGainSelect { .. } => {
+            return super::magic_talent::resolve_choice(state, player_idx, choice_index, choice, undo);
         }
 
         // === Spell ChoiceResolutions ===

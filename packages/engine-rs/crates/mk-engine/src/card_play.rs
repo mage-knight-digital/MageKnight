@@ -11,7 +11,9 @@ use mk_types::modifier::{
 };
 use mk_types::effect::CardEffect;
 use mk_types::ids::CardId;
-use mk_types::pending::{ActivePending, CardManaPayment, ChoiceResolution, EffectMode, PendingChoice};
+use mk_types::pending::{
+    ActivePending, CardManaPayment, ChoiceResolution, ContinuationEntry, EffectMode, PendingChoice,
+};
 use mk_types::state::*;
 
 use crate::card_payment::{self, CardManaCost};
@@ -90,8 +92,15 @@ pub(crate) fn play_card_with_undo(
     let payments = match cost {
         CardManaCost::Free => Vec::new(),
         cost => {
-            let payments: Vec<_> =
-                card_payment::payments(state, player_idx, card_def.card_type, cost).collect();
+            let payments: Vec<_> = card_payment::payments_for_card_from_hand(
+                state,
+                player_idx,
+                &card_def,
+                mode,
+                cost,
+                Some(hand_index),
+            )
+            .collect();
             if payments.is_empty() {
                 return Err(CardPlayError::ManaSourceRequired);
             }
@@ -136,6 +145,14 @@ pub(crate) fn play_card_with_undo(
     ))
 }
 
+/// Descriptor for resolving a paid card play (from hand or via Magic Talent).
+pub(crate) struct PaidCardCast<'a> {
+    pub card_id: CardId,
+    pub mode: EffectMode,
+    pub effect: CardEffect,
+    pub payment: Option<&'a CardManaPayment>,
+}
+
 /// Finish a cast after a complete payment has been validated.
 pub(crate) fn resolve_paid_card(
     state: &mut GameState,
@@ -146,6 +163,35 @@ pub(crate) fn resolve_paid_card(
     payment: Option<&CardManaPayment>,
     undo: Option<&mut UndoStack>,
 ) -> CardPlayResult {
+    resolve_paid_card_with_continuation(
+        state,
+        player_idx,
+        PaidCardCast {
+            card_id,
+            mode,
+            effect,
+            payment,
+        },
+        Vec::new(),
+        undo,
+    )
+}
+
+/// Finish a cast after a complete payment has been validated, preserving any
+/// outer continuation entries behind the cast card's effect.
+pub(crate) fn resolve_paid_card_with_continuation(
+    state: &mut GameState,
+    player_idx: usize,
+    cast: PaidCardCast<'_>,
+    continuation: Vec<ContinuationEntry>,
+    undo: Option<&mut UndoStack>,
+) -> CardPlayResult {
+    let PaidCardCast {
+        card_id,
+        mode,
+        effect,
+        payment,
+    } = cast;
     let definition = (payment.is_some() || mode == EffectMode::Powered)
         .then(|| get_card(card_id.as_str()))
         .flatten();
@@ -155,14 +201,14 @@ pub(crate) fn resolve_paid_card(
     }
 
     let trigger_effect = (payment.is_some() && mode == EffectMode::Powered).then(|| effect.clone());
-    let outcome = continuation::run_effect(
+    let (outcome, nested_mana_spent) = continuation::run_effect_deferring_mana_enhancement(
         state,
         player_idx,
         QueuedEffect {
             effect,
             source_card_id: Some(card_id.clone()),
         },
-        Vec::new(),
+        continuation,
         continuation::PendingChoiceAttribution::card(card_id.clone()),
         undo,
     );
@@ -183,6 +229,9 @@ pub(crate) fn resolve_paid_card(
             check_mana_overload_trigger(state, player_idx, colored, effect);
         }
         check_mana_enhancement_trigger(state, player_idx, colored);
+    }
+    for nested_color in nested_mana_spent {
+        check_mana_enhancement_trigger(state, player_idx, nested_color);
     }
 
     match outcome {

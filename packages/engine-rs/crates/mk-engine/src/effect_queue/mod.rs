@@ -73,7 +73,10 @@ pub(crate) use self::choice_resolution::{
     resolve_pending_choice_with_undo, resolve_decompose_with_undo,
     resolve_discard_for_bonus_with_undo,
 };
-pub(crate) use self::conditions::{is_resolvable, is_resolvable_excluding_hand_index};
+pub(crate) use self::conditions::{
+    is_resolvable, is_resolvable_excluding_hand_index, payment_preserves_effect_resources,
+    post_payment_resource_check,
+};
 pub(crate) use self::call_to_arms::describe_call_to_arms_ability;
 pub(crate) use self::mana_storm::describe_mana_storm_die;
 pub(crate) use self::spell_forge::describe_spell_forge_crystal;
@@ -143,6 +146,9 @@ pub enum DrainResult {
 enum ResolveResult {
     /// Effect applied directly to state.
     Applied,
+    /// Effect applied directly and spent a mana color whose Mana Enhancement
+    /// trigger should run after any outer card-powering payment trigger.
+    AppliedWithManaSpent(mk_types::enums::ManaColor),
     /// Effect decomposed into sub-effects to push to queue front.
     Decomposed(Vec<CardEffect>),
     /// Player must choose. Options are the available choices.
@@ -173,6 +179,7 @@ pub struct EffectQueue {
     queue: VecDeque<QueueItem>,
     paused_source: Option<CardId>,
     paused_skill_id: Option<SkillId>,
+    deferred_mana_enhancement_colors: Vec<mk_types::enums::ManaColor>,
 }
 
 impl EffectQueue {
@@ -181,6 +188,7 @@ impl EffectQueue {
             queue: VecDeque::new(),
             paused_source: None,
             paused_skill_id: None,
+            deferred_mana_enhancement_colors: Vec::new(),
         }
     }
 
@@ -235,9 +243,38 @@ impl EffectQueue {
         player_idx: usize,
         undo: Option<&mut UndoStack>,
     ) -> DrainResult {
+        self.drain_with_undo_internal(state, player_idx, undo, false)
+    }
+
+    /// Like [`Self::drain_with_undo`], but collects nested Mana Enhancement colors
+    /// in `deferred_mana_enhancement_colors` instead of triggering them inline so
+    /// an outer card-powering payment triggers Mana Enhancement first.
+    pub(super) fn drain_with_undo_deferring_mana_enhancement(
+        &mut self,
+        state: &mut GameState,
+        player_idx: usize,
+        undo: Option<&mut UndoStack>,
+    ) -> DrainResult {
+        self.drain_with_undo_internal(state, player_idx, undo, true)
+    }
+
+    pub(super) fn take_deferred_mana_enhancement_colors(
+        &mut self,
+    ) -> Vec<mk_types::enums::ManaColor> {
+        std::mem::take(&mut self.deferred_mana_enhancement_colors)
+    }
+
+    fn drain_with_undo_internal(
+        &mut self,
+        state: &mut GameState,
+        player_idx: usize,
+        undo: Option<&mut UndoStack>,
+        defer_mana_enhancement: bool,
+    ) -> DrainResult {
         let mut undo_holder = undo;
         self.paused_source = None;
         self.paused_skill_id = None;
+        self.deferred_mana_enhancement_colors.clear();
         while let Some(item) = self.queue.pop_front() {
             let queued = item.queued;
             let source = queued.source_card_id.clone();
@@ -253,6 +290,14 @@ impl EffectQueue {
                 &mut undo_holder,
             ) {
                 ResolveResult::Applied => continue,
+                ResolveResult::AppliedWithManaSpent(color) => {
+                    if defer_mana_enhancement {
+                        self.deferred_mana_enhancement_colors.push(color);
+                    } else {
+                        crate::card_play::check_mana_enhancement_trigger(state, player_idx, color);
+                    }
+                    continue;
+                }
                 ResolveResult::Skipped => continue,
                 ResolveResult::Decomposed(sub_effects) => {
                     // Emit event when a Choice/PureMagic/ManaBolt auto-resolves to a single option.
@@ -310,11 +355,20 @@ impl EffectQueue {
                         })
                         .collect();
                     let pending = &mut state.players[player_idx].pending;
-                    if let Some(ActivePending::Choice(choice)) = &mut pending.active {
-                        choice.continuation.append(&mut continuation);
-                    } else {
-                        continuation.append(&mut pending.continuation);
-                        pending.continuation = continuation;
+                    match &mut pending.active {
+                        Some(ActivePending::Choice(choice)) => {
+                            choice.continuation.append(&mut continuation);
+                        }
+                        Some(ActivePending::SelectCombatEnemy {
+                            continuation: enemy_continuation,
+                            ..
+                        }) => {
+                            enemy_continuation.append(&mut continuation);
+                        }
+                        _ => {
+                            continuation.append(&mut pending.continuation);
+                            pending.continuation = continuation;
+                        }
                     }
                     return DrainResult::PendingSet;
                 }
