@@ -20,6 +20,9 @@ const BLACK_DIE: &str = "black_die";
 const ADDITIONAL_DIE: &str = "additional_die";
 const BLACK_AT_DAY: &str = "black_at_day";
 const RING: &str = "ring";
+const RAGE: &str = "rage";
+const GOLD_DIE: &str = "gold_die";
+const GOLD_AT_NIGHT: &str = "gold_at_night";
 
 fn spell_state(card: &str, time_of_day: TimeOfDay) -> GameState {
     let mut state = create_solo_game(42, Hero::Arythea);
@@ -156,6 +159,42 @@ fn dungeon_allows_black_dice_and_blocks_gold_mana() {
     assert_eq!(player.spent_crystals_this_turn.red, 1);
     assert_eq!(player.used_die_ids, vec![SourceDieId::from(BLACK_DIE)]);
     assert_eq!(player.pure_mana[0].color, ManaColor::Gold);
+}
+
+#[test]
+fn dungeon_rejects_gold_die_for_powered_action_card() {
+    let mut state = spell_state(RAGE, TimeOfDay::Day);
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        night_mana_rules: true,
+        ..CombatState::default()
+    }));
+    state.source.dice = vec![die(GOLD_DIE, ManaColor::Gold, false)];
+
+    assert!(find_cast(&state, true).is_none(), "gold cannot power Rage in a Dungeon");
+}
+
+#[test]
+fn action_card_gold_payments_follow_time_and_override() {
+    let mut state = spell_state(RAGE, TimeOfDay::Day);
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        ..CombatState::default()
+    }));
+    state.players[0].pure_mana.push(mana_token(ManaColor::Gold));
+    assert!(find_cast(&state, true).is_some(), "gold token works during the day");
+    state.time_of_day = TimeOfDay::Night;
+    assert!(find_cast(&state, true).is_none(), "gold token is unavailable at night");
+    state.time_of_day = TimeOfDay::Day;
+    state.combat.as_mut().unwrap().night_mana_rules = true;
+    assert!(find_cast(&state, true).is_none(), "gold token is unavailable in a Dungeon");
+
+    install_modifier(&mut state, GOLD_AT_NIGHT, ModifierEffect::RuleOverride {
+        rule: RuleOverride::AllowGoldAtNight,
+    });
+    let mut undo = UndoStack::new();
+    cast(&mut state, &mut undo, true);
+    assert!(state.players[0].pure_mana.is_empty());
 }
 
 #[test]

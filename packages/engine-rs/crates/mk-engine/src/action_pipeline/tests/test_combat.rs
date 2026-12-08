@@ -3745,6 +3745,48 @@ fn issue_1209_consume_mana_for_unit_tracks_spent_crystals() {
 }
 
 #[test]
+fn unit_mana_cost_rejects_gold_at_night_and_uses_crystal_instead() {
+    const HERBALIST: &str = "herbalist";
+    const UNIT_INSTANCE: &str = "unit_0";
+    const MARCH: &str = "march";
+    let mut state = setup_playing_game(vec![MARCH, crate::effect_queue::WOUND_CARD_ID]);
+    state.source.dice.clear();
+    state.players[0].pure_mana = vec![ManaToken {
+        color: ManaColor::Gold,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    }];
+    state.players[0].crystals = Default::default();
+    state.players[0].units.push(PlayerUnit {
+        unit_id: UnitId::from(HERBALIST),
+        instance_id: mk_types::ids::UnitInstanceId::from(UNIT_INSTANCE),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    });
+    let action = LegalAction::ActivateUnit {
+        unit_instance_id: mk_types::ids::UnitInstanceId::from(UNIT_INSTANCE),
+        ability_index: 0,
+    };
+    assert!(enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new()).actions.contains(&action));
+    state.time_of_day = TimeOfDay::Night;
+    assert!(!enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new()).actions.contains(&action));
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    assert!(apply_legal_action(&mut state, &mut undo, 0, &action, epoch).is_err());
+    assert_eq!(undo.depth(), 0);
+    state.players[0].crystals.green = 1;
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &action, epoch).unwrap();
+    assert_eq!(state.players[0].crystals.green, 0);
+    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Gold);
+}
+
+#[test]
 fn issue_1209_unit_heal_triggers_golden_grail_draw_on_heal() {
     // Herbalist ability 0: Heal 2 (costs Green).
     // With GoldenGrailDrawOnHeal active and 2 wounds in hand, healing must draw 2 cards.
