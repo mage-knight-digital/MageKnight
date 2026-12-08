@@ -4,6 +4,7 @@ reviews:
   path_filters:
     - "!bun.lock"
     - "!packages/engine-rs/Cargo.lock"
+    - "!packages/engine-rs/crates/mk-engine/tests/fixtures/*.json"
     - "!packages/client/public/**"
     - "!**/dist/**"
   path_instructions:
