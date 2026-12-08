@@ -239,20 +239,4 @@ pub(super) fn choose_conversion(
     }
 }
 
-pub(crate) fn describe_peaceful_moment_choice(
-    option_map: &[PeacefulMomentOption],
-    choice_index: usize,
-    state: &GameState,
-    player_idx: usize,
-) -> Option<String> {
-    option_map.get(choice_index).map(|opt| match opt {
-        PeacefulMomentOption::Done => "Done".to_string(),
-        PeacefulMomentOption::HealWound => "Heal wound".to_string(),
-        PeacefulMomentOption::RefreshUnit { .. } => "Refresh unit".to_string(),
-        PeacefulMomentOption::HealUnit { unit_index } => state.players[player_idx]
-            .units
-            .get(*unit_index)
-            .map(|unit| format!("Heal {}", unit.unit_id))
-            .unwrap_or_else(|| "Heal unit".to_string()),
-    })
-}
+

@@ -717,9 +717,17 @@ class LegacySourceCheckpointTest(unittest.TestCase):
             path = Path(tmpdir) / "current.pt"
             policy.save_checkpoint(path)
             payload = torch.load(path, map_location="cpu", weights_only=True)
-            # Head must bump vocabulary_version beyond (1, 2) so rollback to base rejects it
+            # Head must bump vocabulary_version beyond (1, 2) and encoding_version to 3
             self.assertGreater(payload.get("vocabulary_version", 0), 2)
-            self.assertEqual(payload.get("encoding_version"), 2)
+            self.assertEqual(payload.get("encoding_version"), 3)
+
+            # A v2 checkpoint (pre-#1233 choice enrichment) must be rejected
+            v2_path = Path(tmpdir) / "enc_v2.pt"
+            v2_payload = dict(payload)
+            v2_payload["encoding_version"] = 2
+            torch.save(v2_payload, v2_path)
+            with self.assertRaises(ValueError):
+                ReinforcePolicy.load_checkpoint(v2_path, device_override="cpu")
 
             # A base v2 checkpoint without encoding_version must be rejected
             base_v2_path = Path(tmpdir) / "base_v2.pt"
@@ -745,19 +753,22 @@ class LegacySourceCheckpointTest(unittest.TestCase):
         from unittest.mock import patch
         import mk_python
 
-        self.assertEqual(getattr(mk_python, "FEATURE_ENCODING_VERSION", None), 2)
+        self.assertEqual(getattr(mk_python, "FEATURE_ENCODING_VERSION", None), 3)
 
         policy = ReinforcePolicy(PolicyGradientConfig(embedding_dim=8, hidden_size=64, device="cpu", d_model=32))
         with tempfile.TemporaryDirectory() as tmpdir:
             path = Path(tmpdir) / "current.pt"
             policy.save_checkpoint(path)
 
-            stale_ext = SimpleNamespace()  # Pre-#1211 extension has no FEATURE_ENCODING_VERSION
-            with patch.dict(sys.modules, {"mk_python": stale_ext}):
-                with self.assertRaises(ValueError):
-                    policy.save_checkpoint(Path(tmpdir) / "stale_save.pt")
-                with self.assertRaises(ValueError):
-                    ReinforcePolicy.load_checkpoint(path, device_override="cpu")
+            for stale_ext in (
+                SimpleNamespace(),  # Pre-#1211 extension has no FEATURE_ENCODING_VERSION
+                SimpleNamespace(FEATURE_ENCODING_VERSION=2),  # Pre-#1233 v2 extension
+            ):
+                with patch.dict(sys.modules, {"mk_python": stale_ext}):
+                    with self.assertRaises(ValueError):
+                        policy.save_checkpoint(Path(tmpdir) / "stale_save.pt")
+                    with self.assertRaises(ValueError):
+                        ReinforcePolicy.load_checkpoint(path, device_override="cpu")
 
 class SourceVocabularyReferenceTest(unittest.TestCase):
     def test_source_ids_match_reference_v2(self) -> None:

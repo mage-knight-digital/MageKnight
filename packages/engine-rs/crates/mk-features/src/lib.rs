@@ -33,7 +33,10 @@ pub use vocab::{
 ///
 /// - v1: legacy encoding (revealed map enemies accidentally encoded suffixed token_ids as `<UNK>`)
 /// - v2: revealed map enemies strip token suffix via `enemy_id_from_token` (#1211)
-pub const FEATURE_ENCODING_VERSION: u32 = 2;
+/// - v3: exhaustive choice enrichment via shared choice descriptors (Done/Skip flags,
+///   MysteriousBox, PeacefulMoment/PuppetMaster/CurseAttackIndex IDs, DeepMine,
+///   SelectCombatEnemy, and UnitAbilityChoice including Altem Mages mana costs) (#1233)
+pub const FEATURE_ENCODING_VERSION: u32 = 3;
 
 use mk_types::legal_action::LegalActionSet;
 use mk_types::state::GameState;
