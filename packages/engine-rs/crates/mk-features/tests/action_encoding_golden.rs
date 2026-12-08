@@ -51,6 +51,7 @@ const CARD_BLOOD_RAGE: &str = "blood_rage";
 const CARD_INTIMIDATE: &str = "intimidate";
 const CARD_ICE_BOLT: &str = "ice_bolt";
 const CARD_RUBY_RING: &str = "ruby_ring";
+const CARD_MYSTERIOUS_BOX: &str = "mysterious_box";
 const CARD_WOUND: &str = "wound";
 
 const UNIT_PEASANTS: &str = "peasants";
@@ -176,7 +177,7 @@ fn setup_base_state() -> GameState {
 
 #[test]
 fn golden_v2_slot_indices_are_pinned_independently_of_encoder() {
-    assert_eq!(mk_features::FEATURE_ENCODING_VERSION, 2);
+    assert_eq!(mk_features::FEATURE_ENCODING_VERSION, 3);
     assert_eq!(ACTION_SCALAR_DIM, 34);
 
     // Pin every scalar slot index to its exact v2 wire position so swapping any
@@ -826,35 +827,48 @@ fn mysterious_box_peaceful_moment_and_specialized_choices_encode_exhaustively() 
     assert_eq!(encoded[3].scalars[SLOT_HAS_UNIT], 1.0);
     assert_eq!(encoded[3].scalars[SLOT_AMOUNT], scale(1.0, 10.0));
 
-    // MysteriousBoxUse: Basic (0), Powered (1), Skip (2)
-    state.players[0].pending.active = Some(make_choice(
-        vec![
-            CardEffect::GainMana {
-                color: ManaColor::Red,
-                amount: 1,
-            },
-            CardEffect::Compound {
-                effects: vec![CardEffect::GainCrystal {
-                    color: Some(BasicManaColor::Red),
-                }],
-            },
-            CardEffect::Noop,
-        ],
-        ChoiceResolution::MysteriousBoxUse {
-            revealed_artifact_id: CardId::from(CARD_RUBY_RING),
-        },
-    ));
-    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
-    let encoded = encode_actions(&state, 0, &legal.actions);
+    // MysteriousBoxUse via live PlayCardBasic -> EffectQueue producer:
+    // Ruby Ring's basic/powered effects are wrapped in Compound([effect, GainFame(1)]),
+    // and Skip (option 2) leaves the revealed artifact unused (no card target).
+    let mut box_state = setup_base_state();
+    box_state.players[0].hand = vec![CardId::from(CARD_MYSTERIOUS_BOX)];
+    box_state.offers.artifacts = vec![CardId::from(CARD_RUBY_RING)];
+    let mut box_undo = UndoStack::new();
+    let box_legal = enumerate_legal_actions_with_undo(&box_state, 0, &box_undo);
+    let play_box = LegalAction::PlayCardBasic {
+        hand_index: 0,
+        card_id: CardId::from(CARD_MYSTERIOUS_BOX),
+    };
+    assert!(box_legal.actions.contains(&play_box));
+    apply_legal_action(&mut box_state, &mut box_undo, 0, &play_box, box_legal.epoch).unwrap();
+
+    let box_choice_legal = enumerate_legal_actions_with_undo(&box_state, 0, &box_undo);
+    let box_resolve_actions: Vec<_> = box_choice_legal
+        .actions
+        .iter()
+        .filter(|a| matches!(a, LegalAction::ResolveChoice { .. }))
+        .cloned()
+        .collect();
+    assert_eq!(box_resolve_actions.len(), 3);
+    let encoded = encode_actions(&box_state, 0, &box_resolve_actions);
+    // Option 0: Basic
     assert_eq!(encoded[0].card_id, known_card(CARD_RUBY_RING));
     assert_eq!(encoded[0].scalars[SLOT_HAS_CARD], 1.0);
     assert_eq!(encoded[0].scalars[SLOT_IS_BASIC], 1.0);
-    assert_eq!(encoded[0].scalars[SLOT_MANA_COLOR_RED], 1.0);
+    assert_eq!(encoded[0].scalars[SLOT_IS_POWERED], 0.0);
+    assert_eq!(encoded[0].scalars[SLOT_IS_END], 0.0);
+    assert_eq!(encoded[0].scalars[SLOT_MANA_COLOR_RED], 0.0);
+    // Option 1: Powered
     assert_eq!(encoded[1].card_id, known_card(CARD_RUBY_RING));
     assert_eq!(encoded[1].scalars[SLOT_HAS_CARD], 1.0);
     assert_eq!(encoded[1].scalars[SLOT_IS_POWERED], 1.0);
-    assert_eq!(encoded[2].card_id, known_card(CARD_RUBY_RING));
-    assert_eq!(encoded[2].scalars[SLOT_HAS_CARD], 1.0);
+    assert_eq!(encoded[1].scalars[SLOT_IS_BASIC], 0.0);
+    assert_eq!(encoded[1].scalars[SLOT_IS_END], 0.0);
+    // Option 2: Skip (not a card target)
+    assert_eq!(encoded[2].card_id, 0);
+    assert_eq!(encoded[2].scalars[SLOT_HAS_CARD], 0.0);
+    assert_eq!(encoded[2].scalars[SLOT_IS_BASIC], 0.0);
+    assert_eq!(encoded[2].scalars[SLOT_IS_POWERED], 0.0);
     assert_eq!(encoded[2].scalars[SLOT_IS_END], 1.0);
 
     // CurseAttackIndex on Elemental Priests (Fire 3 at idx 0, Ice 3 at idx 1)
@@ -880,8 +894,10 @@ fn mysterious_box_peaceful_moment_and_specialized_choices_encode_exhaustively() 
         encoded[0].enemy_id,
         known_enemy(ENEMY_ELEMENTAL_PRIESTS)
     );
+    assert_eq!(encoded[0].scalars[SLOT_HAS_ENEMY_TARGET], 1.0);
     assert_eq!(encoded[0].scalars[SLOT_ENEMY_ATTACK], scale(3.0, 10.0));
     assert_eq!(encoded[0].scalars[SLOT_ELEMENT_FIRE], 1.0);
+    assert_eq!(encoded[1].scalars[SLOT_HAS_ENEMY_TARGET], 1.0);
     assert_eq!(encoded[1].scalars[SLOT_ENEMY_ATTACK], scale(3.0, 10.0));
     assert_eq!(encoded[1].scalars[SLOT_ELEMENT_ICE], 1.0);
 
@@ -1246,9 +1262,17 @@ fn non_choice_resolve_choice_pendings_encode_via_shared_descriptor() {
                 value: 5,
                 mana_cost: AltemMagesManaScaling::Free,
             },
-            UnitAbilityChoiceOption::GainColdFireBlock {
-                value: 5,
+            UnitAbilityChoiceOption::GainColdFireAttack {
+                value: 7,
                 mana_cost: AltemMagesManaScaling::Blue,
+            },
+            UnitAbilityChoiceOption::GainColdFireAttack {
+                value: 7,
+                mana_cost: AltemMagesManaScaling::Red,
+            },
+            UnitAbilityChoiceOption::GainColdFireBlock {
+                value: 9,
+                mana_cost: AltemMagesManaScaling::Both,
             },
             UnitAbilityChoiceOption::TransformAttacksToColdFire,
             UnitAbilityChoiceOption::AddSiegeToAllAttacks,
@@ -1265,7 +1289,7 @@ fn non_choice_resolve_choice_pendings_encode_via_shared_descriptor() {
     });
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let encoded = encode_actions(&state, 0, &legal.actions);
-    assert_eq!(encoded.len(), 11);
+    assert_eq!(encoded.len(), 13);
     for af in &encoded {
         assert_eq!(af.unit_id, known_unit(UNIT_FIRE_MAGES));
         assert_eq!(af.scalars[SLOT_HAS_UNIT], 1.0);
@@ -1278,12 +1302,33 @@ fn non_choice_resolve_choice_pendings_encode_via_shared_descriptor() {
     assert_eq!(encoded[3].scalars[SLOT_AMOUNT], scale(3.0, 10.0));
     assert_eq!(encoded[3].scalars[SLOT_ELEMENT_ICE], 1.0);
     assert_eq!(encoded[4].scalars[SLOT_MANA_COLOR_WHITE], 1.0);
+    // Altem Mages ColdFire tiers: Free vs Blue vs Red vs Both must be distinct
     assert_eq!(encoded[5].scalars[SLOT_ATTACK_VALUE], scale(5.0, 10.0));
     assert_eq!(encoded[5].scalars[SLOT_ELEMENT_COLD_FIRE], 1.0);
-    assert_eq!(encoded[6].scalars[SLOT_AMOUNT], scale(5.0, 10.0));
+    assert_eq!(encoded[5].scalars[SLOT_NUM_MANA], 0.0);
+    assert_eq!(encoded[5].scalars[SLOT_MANA_COLOR_BLUE], 0.0);
+    assert_eq!(encoded[5].scalars[SLOT_MANA_COLOR_RED], 0.0);
+
+    assert_eq!(encoded[6].scalars[SLOT_ATTACK_VALUE], scale(7.0, 10.0));
     assert_eq!(encoded[6].scalars[SLOT_ELEMENT_COLD_FIRE], 1.0);
+    assert_eq!(encoded[6].scalars[SLOT_NUM_MANA], scale(1.0, 5.0));
+    assert_eq!(encoded[6].scalars[SLOT_MANA_COLOR_BLUE], 1.0);
+    assert_eq!(encoded[6].scalars[SLOT_MANA_COLOR_RED], 0.0);
+
+    assert_eq!(encoded[7].scalars[SLOT_ATTACK_VALUE], scale(7.0, 10.0));
     assert_eq!(encoded[7].scalars[SLOT_ELEMENT_COLD_FIRE], 1.0);
-    assert_eq!(encoded[8].scalars[SLOT_COMBAT_TYPE_SIEGE], 1.0);
-    assert_eq!(encoded[9].scalars[SLOT_TARGET_DQ], scale(2.0, 10.0));
-    assert_eq!(encoded[9].scalars[SLOT_TARGET_DR], scale(-1.0, 10.0));
+    assert_eq!(encoded[7].scalars[SLOT_NUM_MANA], scale(1.0, 5.0));
+    assert_eq!(encoded[7].scalars[SLOT_MANA_COLOR_BLUE], 0.0);
+    assert_eq!(encoded[7].scalars[SLOT_MANA_COLOR_RED], 1.0);
+
+    assert_eq!(encoded[8].scalars[SLOT_AMOUNT], scale(9.0, 10.0));
+    assert_eq!(encoded[8].scalars[SLOT_ELEMENT_COLD_FIRE], 1.0);
+    assert_eq!(encoded[8].scalars[SLOT_NUM_MANA], scale(2.0, 5.0));
+    assert_eq!(encoded[8].scalars[SLOT_MANA_COLOR_BLUE], 1.0);
+    assert_eq!(encoded[8].scalars[SLOT_MANA_COLOR_RED], 1.0);
+
+    assert_eq!(encoded[9].scalars[SLOT_ELEMENT_COLD_FIRE], 1.0);
+    assert_eq!(encoded[10].scalars[SLOT_COMBAT_TYPE_SIEGE], 1.0);
+    assert_eq!(encoded[11].scalars[SLOT_TARGET_DQ], scale(2.0, 10.0));
+    assert_eq!(encoded[11].scalars[SLOT_TARGET_DR], scale(-1.0, 10.0));
 }

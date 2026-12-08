@@ -13,7 +13,9 @@ use mk_types::effect::CardEffect;
 use mk_types::enums::{CombatType, Element, ManaColor, ResistanceElement, SidewaysAs};
 use mk_types::legal_action::LegalAction;
 use mk_types::modifier::ShapeshiftTarget;
-use mk_types::pending::{ActivePending, KnowYourPreyApplyOption, UnitAbilityChoiceOption};
+use mk_types::pending::{
+    ActivePending, AltemMagesManaScaling, KnowYourPreyApplyOption, UnitAbilityChoiceOption,
+};
 use mk_types::state::GameState;
 
 use crate::source_derivation::derive_source;
@@ -24,7 +26,8 @@ use crate::vocab::{ACTION_TYPE_VOCAB, CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB, UNIT
 // Action scalar slot layout (ACTION_SCALAR_DIM = 34)
 // =============================================================================
 //
-// Preserves the v2 model contract (`FEATURE_ENCODING_VERSION = 2`).
+// Preserves the 34-slot v2 wire layout while bumping choice-enrichment semantics
+// to v3 (`FEATURE_ENCODING_VERSION = 3`).
 //
 // Disjoint slot reuse (`24..=26`):
 // - `Move` actions write target hex context to slots 24–26
@@ -994,6 +997,15 @@ fn enrich_choice_resolution_semantics(
             scalars[SLOT_HAS_ENEMY_TARGET] = 1.0;
         }
         Sem::CardTarget { card_id, kind } => {
+            if matches!(
+                kind,
+                ChoiceCardTargetKind::MysteriousBox {
+                    mode: MysteriousBoxOptionMode::Skip
+                }
+            ) {
+                scalars[SLOT_IS_END] = 1.0;
+                return;
+            }
             entities.card_id = CARD_VOCAB.encode(card_id.as_str());
             scalars[SLOT_HAS_CARD] = 1.0;
             match kind {
@@ -1007,7 +1019,7 @@ fn enrich_choice_resolution_semantics(
                 ChoiceCardTargetKind::MysteriousBox { mode } => match mode {
                     MysteriousBoxOptionMode::Basic => scalars[SLOT_IS_BASIC] = 1.0,
                     MysteriousBoxOptionMode::Powered => scalars[SLOT_IS_POWERED] = 1.0,
-                    MysteriousBoxOptionMode::Skip => scalars[SLOT_IS_END] = 1.0,
+                    MysteriousBoxOptionMode::Skip => unreachable!("handled above"),
                 },
                 ChoiceCardTargetKind::Boost
                 | ChoiceCardTargetKind::DiscardThenContinue
@@ -1068,6 +1080,7 @@ fn enrich_choice_resolution_semantics(
             element,
             ..
         } => {
+            scalars[SLOT_HAS_ENEMY_TARGET] = 1.0;
             if let Some(eid) = enemy_id {
                 entities.enemy_id = ENEMY_VOCAB.encode(eid.as_str());
             }
@@ -1170,15 +1183,17 @@ fn enrich_unit_ability_choice_option(
             set_mana_color_one_hot(scalars, ManaColor::from(*color));
             scalars[SLOT_AMOUNT] = scale(1.0, 10.0);
         }
-        UnitAbilityChoiceOption::GainColdFireAttack { value, .. } => {
+        UnitAbilityChoiceOption::GainColdFireAttack { value, mana_cost } => {
             scalars[SLOT_AMOUNT] = scale(*value as f32, 10.0);
             scalars[SLOT_ATTACK_VALUE] = scale(*value as f32, 10.0);
             scalars[SLOT_COMBAT_TYPE_MELEE] = 1.0;
             set_element_one_hot(scalars, Element::ColdFire);
+            apply_altem_mages_mana_cost(scalars, *mana_cost);
         }
-        UnitAbilityChoiceOption::GainColdFireBlock { value, .. } => {
+        UnitAbilityChoiceOption::GainColdFireBlock { value, mana_cost } => {
             scalars[SLOT_AMOUNT] = scale(*value as f32, 10.0);
             set_element_one_hot(scalars, Element::ColdFire);
+            apply_altem_mages_mana_cost(scalars, *mana_cost);
         }
         UnitAbilityChoiceOption::TransformAttacksToColdFire => {
             set_element_one_hot(scalars, Element::ColdFire);
@@ -1196,6 +1211,25 @@ fn enrich_unit_ability_choice_option(
         UnitAbilityChoiceOption::ScoutPeekPile { .. } => {
             // Explicit omission: `source_id` (`pending_choice.scout_peek_pile`) and
             // `SLOT_CHOICE_INDEX` distinguish draw-pile scout options.
+        }
+    }
+}
+
+fn apply_altem_mages_mana_cost(scalars: &mut [f32], mana_cost: AltemMagesManaScaling) {
+    match mana_cost {
+        AltemMagesManaScaling::Free => {}
+        AltemMagesManaScaling::Blue => {
+            scalars[SLOT_NUM_MANA] = scale(1.0, 5.0);
+            set_mana_color_one_hot(scalars, ManaColor::Blue);
+        }
+        AltemMagesManaScaling::Red => {
+            scalars[SLOT_NUM_MANA] = scale(1.0, 5.0);
+            set_mana_color_one_hot(scalars, ManaColor::Red);
+        }
+        AltemMagesManaScaling::Both => {
+            scalars[SLOT_NUM_MANA] = scale(2.0, 5.0);
+            scalars[SLOT_MANA_COLOR_BLUE] = 1.0;
+            scalars[SLOT_MANA_COLOR_RED] = 1.0;
         }
     }
 }
