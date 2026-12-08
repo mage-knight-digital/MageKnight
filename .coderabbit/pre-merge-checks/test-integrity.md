@@ -7,6 +7,8 @@ paths:
   - "**/*.ts"
   - "**/*.tsx"
   - "**/*.py"
+  - "packages/python-sdk/src/**/*.json"
+  - "packages/shared/schemas/**/*.json"
 exclude:
   - "**/dist/**"
   - "**/node_modules/**"
