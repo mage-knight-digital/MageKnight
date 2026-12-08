@@ -1740,3 +1740,899 @@ fn possess_enemy_available_in_attack_phase() {
         "charm powered (PossessEnemy) should remain available during Attack phase"
     );
 }
+
+// =========================================================================
+// Exhaustive classification, state-dependent rules, and shared enumeration
+// =========================================================================
+
+fn card_actions_only(actions: &[LegalAction]) -> Vec<LegalAction> {
+    actions
+        .iter()
+        .filter(|a| {
+            matches!(
+                a,
+                LegalAction::PlayCardBasic { .. }
+                    | LegalAction::PlayCardPowered { .. }
+                    | LegalAction::PlayCardSideways { .. }
+            )
+        })
+        .cloned()
+        .collect()
+}
+
+fn add_player_modifier(state: &mut GameState, id: &str, effect: mk_types::modifier::ModifierEffect) {
+    use mk_types::ids::ModifierId;
+    use mk_types::modifier::*;
+
+    let pid = state.players[0].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(id),
+        source: ModifierSource::Card {
+            card_id: CardId::from(id),
+            player_id: pid.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::SelfScope,
+        effect,
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+}
+
+fn push_mana_token(state: &mut GameState, color: ManaColor) {
+    state.players[0].pure_mana.push(ManaToken {
+        color,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+}
+
+#[test]
+fn classification_structural_wrappers_for_pure_utility_and_combat_phases() {
+    use crate::legal_actions::cards::{
+        is_dominated_in_combat, is_influence_only, is_move_only, CombatPlayabilityContext,
+    };
+    use mk_types::effect::{CardDeckPosition, CardEndTurnEffect, EffectCondition, ScalingFactor};
+    use mk_types::modifier::{ModifierEffect, RuleOverride};
+    use mk_types::pending::SelectEnemyTemplate;
+
+    const MARCH: &str = "march";
+    const PROWLERS: &str = "prowlers";
+    const ZOMBIE_HORDE: &str = "zombie_horde";
+    const MOD_INFLUENCE_COMBAT: &str = "mod_influence_combat";
+    const MOD_ADD_SIEGE: &str = "mod_add_siege";
+
+    // Pure utility: Compound, Choice, Conditional (with & without else), Scaling, DiscardCost
+    let pure_move_with_neutral = CardEffect::Compound {
+        effects: vec![
+            CardEffect::GainMove { amount: 2 },
+            CardEffect::GainFame { amount: 1 },
+            CardEffect::Disease,
+        ],
+    };
+    assert!(is_move_only(&pure_move_with_neutral));
+    assert!(!is_influence_only(&pure_move_with_neutral));
+
+    let move_with_end_turn = CardEffect::Compound {
+        effects: vec![
+            CardEffect::GainMove { amount: 2 },
+            CardEffect::ScheduleEndTurn {
+                effect: CardEndTurnEffect::OfferDeckPlacement {
+                    destination: CardDeckPosition::Top,
+                    requires_non_empty_deck: false,
+                },
+            },
+        ],
+    };
+    assert!(!is_move_only(&move_with_end_turn));
+
+    let pure_influence_choice = CardEffect::Choice {
+        options: vec![
+            CardEffect::GainInfluence { amount: 2 },
+            CardEffect::Compound {
+                effects: vec![
+                    CardEffect::GainInfluence { amount: 4 },
+                    CardEffect::ChangeReputation { amount: -1 },
+                ],
+            },
+        ],
+    };
+    assert!(is_influence_only(&pure_influence_choice));
+    assert!(!is_move_only(&pure_influence_choice));
+
+    let conditional_move_only = CardEffect::Conditional {
+        condition: EffectCondition::InCombat,
+        then_effect: Box::new(CardEffect::GainMove { amount: 2 }),
+        else_effect: None,
+    };
+    assert!(is_move_only(&conditional_move_only));
+
+    let conditional_with_attack_else = CardEffect::Conditional {
+        condition: EffectCondition::InCombat,
+        then_effect: Box::new(CardEffect::GainMove { amount: 2 }),
+        else_effect: Some(Box::new(CardEffect::GainAttack {
+            amount: 3,
+            combat_type: CombatType::Melee,
+            element: Element::Physical,
+        })),
+    };
+    assert!(!is_move_only(&conditional_with_attack_else));
+
+    let scaled_influence = CardEffect::Scaling {
+        factor: ScalingFactor::PerCrystalColor,
+        base_effect: Box::new(CardEffect::GainInfluence { amount: 1 }),
+        bonus_per_count: Some(1),
+        maximum: None,
+    };
+    assert!(is_influence_only(&scaled_influence));
+
+    let discard_cost_move = CardEffect::DiscardCost {
+        count: 1,
+        filter_wounds: true,
+        wounds_only: false,
+        then_effect: Box::new(CardEffect::GainMove { amount: 3 }),
+    };
+    assert!(is_move_only(&discard_cost_move));
+
+    // PeacefulMomentAction is not pure influence outside combat, and uses InfluenceCardsInCombat in combat.
+    let peaceful_action = CardEffect::PeacefulMomentAction {
+        influence: 4,
+        allow_refresh: false,
+    };
+    assert!(!is_influence_only(&peaceful_action));
+    assert!(!is_move_only(&peaceful_action));
+
+    // DiscardForBonus and DiscardForAttack are never pure-move or pure-influence,
+    // even when DiscardForBonus contains only a single Move or Influence option.
+    let discard_for_bonus_move_only = CardEffect::DiscardForBonus {
+        choice_options: vec![CardEffect::GainMove { amount: 2 }],
+        bonus_per_card: 1,
+        max_discards: 1,
+        discard_filter: DiscardForBonusFilter::WoundOnly,
+    };
+    let discard_for_bonus_inf_only = CardEffect::DiscardForBonus {
+        choice_options: vec![CardEffect::GainInfluence { amount: 2 }],
+        bonus_per_card: 1,
+        max_discards: 1,
+        discard_filter: DiscardForBonusFilter::WoundOnly,
+    };
+    let discard_for_bonus_move_inf = CardEffect::DiscardForBonus {
+        choice_options: vec![
+            CardEffect::GainMove { amount: 2 },
+            CardEffect::GainInfluence { amount: 2 },
+        ],
+        bonus_per_card: 1,
+        max_discards: 1,
+        discard_filter: DiscardForBonusFilter::WoundOnly,
+    };
+    assert!(!is_move_only(&discard_for_bonus_move_only));
+    assert!(!is_influence_only(&discard_for_bonus_inf_only));
+    assert!(!is_move_only(&discard_for_bonus_move_inf));
+    assert!(!is_influence_only(&discard_for_bonus_move_inf));
+
+    let discard_for_melee_attack = CardEffect::DiscardForAttack {
+        attacks_by_color: vec![(
+            BasicManaColor::Red,
+            CardEffect::GainAttack {
+                amount: 4,
+                combat_type: CombatType::Melee,
+                element: Element::Fire,
+            },
+        )],
+    };
+    assert!(!is_move_only(&discard_for_melee_attack));
+    assert!(!is_influence_only(&discard_for_melee_attack));
+
+    let defeat_template = CardEffect::SelectCombatEnemy {
+        template: SelectEnemyTemplate {
+            defeat: true,
+            ..Default::default()
+        },
+    };
+    let skip_attack_template = CardEffect::SelectCombatEnemy {
+        template: SelectEnemyTemplate {
+            skip_attack: true,
+            ..Default::default()
+        },
+    };
+
+    // Combat phase checks against non-cumbersome enemy.
+    let (mut state, _undo) = setup_card_combat(MARCH, &[PROWLERS]);
+    let rs_ctx = CombatPlayabilityContext::from_state(&state, 0, CombatPhase::RangedSiege);
+    let block_ctx = CombatPlayabilityContext::from_state(&state, 0, CombatPhase::Block);
+    let attack_ctx = CombatPlayabilityContext::from_state(&state, 0, CombatPhase::Attack);
+    let assign_ctx = CombatPlayabilityContext::from_state(&state, 0, CombatPhase::AssignDamage);
+
+    assert!(is_dominated_in_combat(&rs_ctx, &conditional_with_attack_else));
+    assert!(is_dominated_in_combat(&block_ctx, &conditional_with_attack_else));
+    assert!(!is_dominated_in_combat(&attack_ctx, &conditional_with_attack_else));
+    assert!(!is_dominated_in_combat(&assign_ctx, &conditional_move_only));
+
+    assert!(is_dominated_in_combat(&rs_ctx, &CardEffect::Disease));
+    assert!(!is_dominated_in_combat(&block_ctx, &CardEffect::Disease));
+    assert!(!is_dominated_in_combat(&attack_ctx, &CardEffect::Disease));
+
+    assert!(is_dominated_in_combat(&rs_ctx, &defeat_template));
+    assert!(is_dominated_in_combat(&block_ctx, &defeat_template));
+    assert!(!is_dominated_in_combat(&attack_ctx, &defeat_template));
+    assert!(!is_dominated_in_combat(&rs_ctx, &skip_attack_template));
+    assert!(!is_dominated_in_combat(&block_ctx, &skip_attack_template));
+
+    assert!(is_dominated_in_combat(&rs_ctx, &peaceful_action));
+    assert!(is_dominated_in_combat(&block_ctx, &peaceful_action));
+    assert!(is_dominated_in_combat(&rs_ctx, &discard_for_melee_attack));
+    assert!(is_dominated_in_combat(&block_ctx, &discard_for_melee_attack));
+    assert!(!is_dominated_in_combat(&attack_ctx, &discard_for_melee_attack));
+
+    // Modifiers unlock InfluenceCardsInCombat (RS/Block only) and melee-to-siege (RS).
+    add_player_modifier(
+        &mut state,
+        MOD_INFLUENCE_COMBAT,
+        ModifierEffect::RuleOverride {
+            rule: RuleOverride::InfluenceCardsInCombat,
+        },
+    );
+    add_player_modifier(&mut state, MOD_ADD_SIEGE, ModifierEffect::AddSiegeToAttacks);
+    let rs_mod_ctx = CombatPlayabilityContext::from_state(&state, 0, CombatPhase::RangedSiege);
+    let block_mod_ctx = CombatPlayabilityContext::from_state(&state, 0, CombatPhase::Block);
+    let attack_mod_ctx = CombatPlayabilityContext::from_state(&state, 0, CombatPhase::Attack);
+    assert!(!is_dominated_in_combat(&rs_mod_ctx, &peaceful_action));
+    assert!(!is_dominated_in_combat(&block_mod_ctx, &peaceful_action));
+    assert!(is_dominated_in_combat(&attack_mod_ctx, &peaceful_action));
+    assert!(!is_dominated_in_combat(&rs_mod_ctx, &discard_for_melee_attack));
+
+    // Cumbersome enemy unlocks Move-bearing DiscardCost and DiscardForBonus in Block only.
+    let (cumb_state, _undo) = setup_card_combat(MARCH, &[ZOMBIE_HORDE]);
+    let cumb_block_ctx =
+        CombatPlayabilityContext::from_state(&cumb_state, 0, CombatPhase::Block);
+    let cumb_attack_ctx =
+        CombatPlayabilityContext::from_state(&cumb_state, 0, CombatPhase::Attack);
+    assert!(!is_dominated_in_combat(&cumb_block_ctx, &discard_cost_move));
+    assert!(!is_dominated_in_combat(&cumb_block_ctx, &discard_for_bonus_move_inf));
+    assert!(is_dominated_in_combat(&cumb_attack_ctx, &discard_cost_move));
+    assert!(is_dominated_in_combat(&cumb_attack_ctx, &discard_for_bonus_move_inf));
+}
+
+#[test]
+fn combat_state_dependent_rules_toggle_domination_and_sideways() {
+    use mk_types::modifier::{ModifierEffect, RuleOverride};
+
+    const MARCH: &str = "march";
+    const PROMISE: &str = "promise";
+    const RAGE: &str = "rage";
+    const SPACE_BENDING: &str = "space_bending";
+    const PROWLERS: &str = "prowlers";
+    const ZOMBIE_HORDE: &str = "zombie_horde";
+    const MOD_MOVE_COMBAT: &str = "mod_move_combat";
+    const MOD_INF_COMBAT: &str = "mod_inf_combat";
+    const MOD_COLDFIRE: &str = "mod_coldfire";
+    const MOD_WOUNDS_SIDEWAYS: &str = "mod_wounds_sideways";
+
+    // 1. Cumbersome enemy unlocks move cards in Block phase.
+    let (mut state, _undo) = setup_card_combat(MARCH, &[PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let legal_no_cumb = enumerate_legal_actions(&state, 0);
+    assert!(!legal_no_cumb.actions.iter().any(|a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MARCH)
+    }));
+
+    let (mut cumb_state, _undo) = setup_card_combat(MARCH, &[ZOMBIE_HORDE]);
+    cumb_state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let legal_cumb = enumerate_legal_actions(&cumb_state, 0);
+    assert!(legal_cumb.actions.iter().any(|a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MARCH)
+    }));
+
+    // 2. MoveCardsInCombat and InfluenceCardsInCombat each independently unlock their own card
+    //    in RangedSiege & Block (leaving the other pruned), and neither unlocks either card in Attack.
+    for phase in [CombatPhase::RangedSiege, CombatPhase::Block] {
+        let (mut move_only_state, _undo) = setup_card_combat(MARCH, &[PROWLERS]);
+        move_only_state.players[0].hand = vec![CardId::from(MARCH), CardId::from(PROMISE)];
+        move_only_state.combat.as_mut().unwrap().phase = phase;
+        add_player_modifier(
+            &mut move_only_state,
+            MOD_MOVE_COMBAT,
+            ModifierEffect::RuleOverride {
+                rule: RuleOverride::MoveCardsInCombat,
+            },
+        );
+        let move_legal = enumerate_legal_actions(&move_only_state, 0);
+        assert!(move_legal.actions.iter().any(|a| {
+            matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MARCH)
+        }));
+        assert!(!move_legal.actions.iter().any(|a| {
+            matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == PROMISE)
+        }));
+
+        let (mut inf_only_state, _undo) = setup_card_combat(MARCH, &[PROWLERS]);
+        inf_only_state.players[0].hand = vec![CardId::from(MARCH), CardId::from(PROMISE)];
+        inf_only_state.combat.as_mut().unwrap().phase = phase;
+        add_player_modifier(
+            &mut inf_only_state,
+            MOD_INF_COMBAT,
+            ModifierEffect::RuleOverride {
+                rule: RuleOverride::InfluenceCardsInCombat,
+            },
+        );
+        let inf_legal = enumerate_legal_actions(&inf_only_state, 0);
+        assert!(!inf_legal.actions.iter().any(|a| {
+            matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MARCH)
+        }));
+        assert!(inf_legal.actions.iter().any(|a| {
+            matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == PROMISE)
+        }));
+    }
+
+    let (mut attack_override_state, _undo) = setup_card_combat(MARCH, &[PROWLERS]);
+    attack_override_state.players[0].hand = vec![CardId::from(MARCH), CardId::from(PROMISE)];
+    attack_override_state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    add_player_modifier(
+        &mut attack_override_state,
+        MOD_MOVE_COMBAT,
+        ModifierEffect::RuleOverride {
+            rule: RuleOverride::MoveCardsInCombat,
+        },
+    );
+    add_player_modifier(
+        &mut attack_override_state,
+        MOD_INF_COMBAT,
+        ModifierEffect::RuleOverride {
+            rule: RuleOverride::InfluenceCardsInCombat,
+        },
+    );
+    let attack_legal = enumerate_legal_actions(&attack_override_state, 0);
+    assert!(!attack_legal.actions.iter().any(|a| {
+        matches!(
+            a,
+            LegalAction::PlayCardBasic { card_id, .. }
+                if card_id.as_str() == MARCH || card_id.as_str() == PROMISE
+        )
+    }));
+
+    // 3. TransformAttacksColdFire unlocks melee basic/powered AND sideways Attack in RangedSiege.
+    let (mut state, _undo) = setup_card_combat(RAGE, &[PROWLERS]);
+    state.source.dice.clear();
+    push_mana_token(&mut state, ManaColor::Red);
+    state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+    assert!(card_actions_only(&enumerate_legal_actions(&state, 0).actions).is_empty());
+    add_player_modifier(&mut state, MOD_COLDFIRE, ModifierEffect::TransformAttacksColdFire);
+    assert_eq!(
+        card_actions_only(&enumerate_legal_actions(&state, 0).actions),
+        vec![
+            LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(RAGE),
+            },
+            LegalAction::PlayCardPowered {
+                hand_index: 0,
+                card_id: CardId::from(RAGE),
+                mana_color: Some(BasicManaColor::Red),
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 0,
+                card_id: CardId::from(RAGE),
+                sideways_as: SidewaysAs::Attack,
+            },
+        ]
+    );
+
+    // 4. WoundsPlayableSideways enables sideways wounds in both normal and combat (never basic/powered).
+    //    Give SidewaysValue(for_wounds: true) up front and mark a card already played in normal mode
+    //    so neither zero sideways value nor hand_is_all_wounds masks the WoundsPlayableSideways check.
+    const MOD_WOUND_SIDEWAYS_VAL: &str = "mod_wound_sideways_val";
+    let wound_sideways_val = ModifierEffect::SidewaysValue {
+        new_value: 2,
+        for_wounds: true,
+        condition: None,
+        mana_color: None,
+        for_card_types: vec![],
+    };
+
+    let mut normal_wound_state = setup_game(vec![crate::effect_queue::WOUND_CARD_ID]);
+    normal_wound_state.players[0]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    add_player_modifier(
+        &mut normal_wound_state,
+        MOD_WOUND_SIDEWAYS_VAL,
+        wound_sideways_val.clone(),
+    );
+    assert!(card_actions_only(&enumerate_legal_actions(&normal_wound_state, 0).actions).is_empty());
+    add_player_modifier(
+        &mut normal_wound_state,
+        MOD_WOUNDS_SIDEWAYS,
+        ModifierEffect::RuleOverride {
+            rule: RuleOverride::WoundsPlayableSideways,
+        },
+    );
+    assert_eq!(
+        card_actions_only(&enumerate_legal_actions(&normal_wound_state, 0).actions),
+        vec![LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from(crate::effect_queue::WOUND_CARD_ID),
+            sideways_as: SidewaysAs::Move,
+        }]
+    );
+
+    let (mut combat_wound_state, _undo) =
+        setup_card_combat(crate::effect_queue::WOUND_CARD_ID, &[PROWLERS]);
+    combat_wound_state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    add_player_modifier(
+        &mut combat_wound_state,
+        MOD_WOUND_SIDEWAYS_VAL,
+        wound_sideways_val,
+    );
+    assert!(card_actions_only(&enumerate_legal_actions(&combat_wound_state, 0).actions).is_empty());
+    add_player_modifier(
+        &mut combat_wound_state,
+        MOD_WOUNDS_SIDEWAYS,
+        ModifierEffect::RuleOverride {
+            rule: RuleOverride::WoundsPlayableSideways,
+        },
+    );
+    assert_eq!(
+        card_actions_only(&enumerate_legal_actions(&combat_wound_state, 0).actions),
+        vec![LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from(crate::effect_queue::WOUND_CARD_ID),
+            sideways_as: SidewaysAs::Block,
+        }]
+    );
+
+    // 5. IS_TIME_BENT_TURN blocks Space Bending powered in BOTH normal and combat turns.
+    let mut normal_sb = setup_game(vec![SPACE_BENDING]);
+    give_strong_spell_mana(&mut normal_sb, ManaColor::Blue);
+    assert!(enumerate_legal_actions(&normal_sb, 0).actions.iter().any(|a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == SPACE_BENDING)
+    }));
+    normal_sb.players[0].flags.insert(PlayerFlags::IS_TIME_BENT_TURN);
+    assert!(!enumerate_legal_actions(&normal_sb, 0).actions.iter().any(|a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == SPACE_BENDING)
+    }));
+
+    let (mut combat_sb, _undo) = setup_card_combat(SPACE_BENDING, &[PROWLERS]);
+    give_strong_spell_mana(&mut combat_sb, ManaColor::Blue);
+    combat_sb.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    assert!(enumerate_legal_actions(&combat_sb, 0).actions.iter().any(|a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == SPACE_BENDING)
+    }));
+    combat_sb.players[0].flags.insert(PlayerFlags::IS_TIME_BENT_TURN);
+    assert!(!enumerate_legal_actions(&combat_sb, 0).actions.iter().any(|a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == SPACE_BENDING)
+    }));
+}
+
+#[test]
+fn normal_turn_card_enumeration_pins_order_multiplicity_mana_and_hand_indices() {
+    const MARCH: &str = "march";
+    const PROMISE: &str = "promise";
+    const CRYSTAL_JOY: &str = "goldyx_crystal_joy";
+    const ENDLESS_GEM_POUCH: &str = "endless_gem_pouch";
+    const HORN_OF_WRATH: &str = "horn_of_wrath";
+
+    let mut state = setup_game(vec![
+        MARCH,
+        PROMISE,
+        CRYSTAL_JOY,
+        ENDLESS_GEM_POUCH,
+        HORN_OF_WRATH,
+        MARCH,
+        crate::effect_queue::WOUND_CARD_ID,
+    ]);
+    state.source.dice.clear();
+    // Red + Green + White tokens: Crystal Joy emits [Red, Green, White] in ALL_BASIC_MANA_COLORS order;
+    // March affords Green; Promise affords White; Endless Gem Pouch is Free; Horn of Wrath is combat-only.
+    push_mana_token(&mut state, ManaColor::Red);
+    push_mana_token(&mut state, ManaColor::Green);
+    push_mana_token(&mut state, ManaColor::White);
+
+    // 1. Exploring (not interacting): exact Basic -> Powered -> Sideways(Move) order with duplicate indices 0 & 5.
+    let normal_actions = card_actions_only(&enumerate_legal_actions(&state, 0).actions);
+    assert_eq!(
+        normal_actions,
+        vec![
+            LegalAction::PlayCardBasic { hand_index: 0, card_id: CardId::from(MARCH) },
+            LegalAction::PlayCardBasic { hand_index: 2, card_id: CardId::from(CRYSTAL_JOY) },
+            LegalAction::PlayCardBasic { hand_index: 3, card_id: CardId::from(ENDLESS_GEM_POUCH) },
+            LegalAction::PlayCardBasic { hand_index: 5, card_id: CardId::from(MARCH) },
+            LegalAction::PlayCardPowered {
+                hand_index: 0,
+                card_id: CardId::from(MARCH),
+                mana_color: Some(BasicManaColor::Green),
+            },
+            LegalAction::PlayCardPowered {
+                hand_index: 2,
+                card_id: CardId::from(CRYSTAL_JOY),
+                mana_color: Some(BasicManaColor::Red),
+            },
+            LegalAction::PlayCardPowered {
+                hand_index: 2,
+                card_id: CardId::from(CRYSTAL_JOY),
+                mana_color: Some(BasicManaColor::Green),
+            },
+            LegalAction::PlayCardPowered {
+                hand_index: 2,
+                card_id: CardId::from(CRYSTAL_JOY),
+                mana_color: Some(BasicManaColor::White),
+            },
+            LegalAction::PlayCardPowered {
+                hand_index: 3,
+                card_id: CardId::from(ENDLESS_GEM_POUCH),
+                mana_color: None,
+            },
+            LegalAction::PlayCardPowered {
+                hand_index: 5,
+                card_id: CardId::from(MARCH),
+                mana_color: Some(BasicManaColor::Green),
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 0,
+                card_id: CardId::from(MARCH),
+                sideways_as: SidewaysAs::Move,
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 1,
+                card_id: CardId::from(PROMISE),
+                sideways_as: SidewaysAs::Move,
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 2,
+                card_id: CardId::from(CRYSTAL_JOY),
+                sideways_as: SidewaysAs::Move,
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 3,
+                card_id: CardId::from(ENDLESS_GEM_POUCH),
+                sideways_as: SidewaysAs::Move,
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 4,
+                card_id: CardId::from(HORN_OF_WRATH),
+                sideways_as: SidewaysAs::Move,
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 5,
+                card_id: CardId::from(MARCH),
+                sideways_as: SidewaysAs::Move,
+            },
+        ]
+    );
+
+    // 2. Interacting at site: March pruned, Promise enabled, sideways switches to Influence.
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    let interacting_actions = card_actions_only(&enumerate_legal_actions(&state, 0).actions);
+    assert_eq!(
+        interacting_actions,
+        vec![
+            LegalAction::PlayCardBasic { hand_index: 1, card_id: CardId::from(PROMISE) },
+            LegalAction::PlayCardBasic { hand_index: 2, card_id: CardId::from(CRYSTAL_JOY) },
+            LegalAction::PlayCardBasic { hand_index: 3, card_id: CardId::from(ENDLESS_GEM_POUCH) },
+            LegalAction::PlayCardPowered {
+                hand_index: 1,
+                card_id: CardId::from(PROMISE),
+                mana_color: Some(BasicManaColor::White),
+            },
+            LegalAction::PlayCardPowered {
+                hand_index: 2,
+                card_id: CardId::from(CRYSTAL_JOY),
+                mana_color: Some(BasicManaColor::Red),
+            },
+            LegalAction::PlayCardPowered {
+                hand_index: 2,
+                card_id: CardId::from(CRYSTAL_JOY),
+                mana_color: Some(BasicManaColor::Green),
+            },
+            LegalAction::PlayCardPowered {
+                hand_index: 2,
+                card_id: CardId::from(CRYSTAL_JOY),
+                mana_color: Some(BasicManaColor::White),
+            },
+            LegalAction::PlayCardPowered {
+                hand_index: 3,
+                card_id: CardId::from(ENDLESS_GEM_POUCH),
+                mana_color: None,
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 0,
+                card_id: CardId::from(MARCH),
+                sideways_as: SidewaysAs::Influence,
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 1,
+                card_id: CardId::from(PROMISE),
+                sideways_as: SidewaysAs::Influence,
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 2,
+                card_id: CardId::from(CRYSTAL_JOY),
+                sideways_as: SidewaysAs::Influence,
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 3,
+                card_id: CardId::from(ENDLESS_GEM_POUCH),
+                sideways_as: SidewaysAs::Influence,
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 4,
+                card_id: CardId::from(HORN_OF_WRATH),
+                sideways_as: SidewaysAs::Influence,
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 5,
+                card_id: CardId::from(MARCH),
+                sideways_as: SidewaysAs::Influence,
+            },
+        ]
+    );
+}
+
+#[test]
+fn combat_phases_card_enumeration_pins_order_multiplicity_mana_and_hand_indices() {
+    use mk_types::modifier::ModifierEffect;
+
+    const SWIFTNESS: &str = "swiftness";
+    const DETERMINATION: &str = "determination";
+    const CRYSTAL_JOY: &str = "goldyx_crystal_joy";
+    const HORN_OF_WRATH: &str = "horn_of_wrath";
+    const TRANQUILITY: &str = "tranquility";
+    const PROWLERS: &str = "prowlers";
+    const ZOMBIE_HORDE: &str = "zombie_horde";
+    const MOD_ADD_SIEGE: &str = "mod_add_siege";
+
+    let build_combat_state = |enemy: &str, phase: CombatPhase| {
+        let (mut state, _undo) = setup_card_combat(SWIFTNESS, &[enemy]);
+        state.players[0].hand = vec![
+            CardId::from(SWIFTNESS),
+            CardId::from(DETERMINATION),
+            CardId::from(CRYSTAL_JOY),
+            CardId::from(HORN_OF_WRATH),
+            CardId::from(TRANQUILITY),
+            CardId::from(SWIFTNESS),
+            CardId::from(crate::effect_queue::WOUND_CARD_ID),
+        ];
+        state.source.dice.clear();
+        // Blue + White tokens: Determination powered (Blue), Swiftness powered (White),
+        // Crystal Joy emits [Blue, White] in ALL_BASIC_MANA_COLORS order, Horn of Wrath is Free.
+        push_mana_token(&mut state, ManaColor::Blue);
+        push_mana_token(&mut state, ManaColor::White);
+        state.combat.as_mut().unwrap().phase = phase;
+        state
+    };
+
+    // 1. RangedSiege (no attack conversion): only Ranged/Siege/Resource basic+powered, no sideways, no healing.
+    let rs_state = build_combat_state(PROWLERS, CombatPhase::RangedSiege);
+    assert_eq!(
+        card_actions_only(&enumerate_legal_actions(&rs_state, 0).actions),
+        vec![
+            LegalAction::PlayCardBasic { hand_index: 2, card_id: CardId::from(CRYSTAL_JOY) },
+            LegalAction::PlayCardBasic { hand_index: 3, card_id: CardId::from(HORN_OF_WRATH) },
+            LegalAction::PlayCardPowered {
+                hand_index: 0,
+                card_id: CardId::from(SWIFTNESS),
+                mana_color: Some(BasicManaColor::White),
+            },
+            LegalAction::PlayCardPowered {
+                hand_index: 2,
+                card_id: CardId::from(CRYSTAL_JOY),
+                mana_color: Some(BasicManaColor::Blue),
+            },
+            LegalAction::PlayCardPowered {
+                hand_index: 2,
+                card_id: CardId::from(CRYSTAL_JOY),
+                mana_color: Some(BasicManaColor::White),
+            },
+            LegalAction::PlayCardPowered {
+                hand_index: 3,
+                card_id: CardId::from(HORN_OF_WRATH),
+                mana_color: None,
+            },
+            LegalAction::PlayCardPowered {
+                hand_index: 5,
+                card_id: CardId::from(SWIFTNESS),
+                mana_color: Some(BasicManaColor::White),
+            },
+        ]
+    );
+
+    // 2. RangedSiege WITH AddSiegeToAttacks: Determination basic (melee option) + sideways Attack unlocked.
+    let mut rs_conv_state = build_combat_state(PROWLERS, CombatPhase::RangedSiege);
+    add_player_modifier(&mut rs_conv_state, MOD_ADD_SIEGE, ModifierEffect::AddSiegeToAttacks);
+    assert_eq!(
+        card_actions_only(&enumerate_legal_actions(&rs_conv_state, 0).actions),
+        vec![
+            LegalAction::PlayCardBasic { hand_index: 1, card_id: CardId::from(DETERMINATION) },
+            LegalAction::PlayCardBasic { hand_index: 2, card_id: CardId::from(CRYSTAL_JOY) },
+            LegalAction::PlayCardBasic { hand_index: 3, card_id: CardId::from(HORN_OF_WRATH) },
+            LegalAction::PlayCardPowered {
+                hand_index: 0,
+                card_id: CardId::from(SWIFTNESS),
+                mana_color: Some(BasicManaColor::White),
+            },
+            LegalAction::PlayCardPowered {
+                hand_index: 2,
+                card_id: CardId::from(CRYSTAL_JOY),
+                mana_color: Some(BasicManaColor::Blue),
+            },
+            LegalAction::PlayCardPowered {
+                hand_index: 2,
+                card_id: CardId::from(CRYSTAL_JOY),
+                mana_color: Some(BasicManaColor::White),
+            },
+            LegalAction::PlayCardPowered {
+                hand_index: 3,
+                card_id: CardId::from(HORN_OF_WRATH),
+                mana_color: None,
+            },
+            LegalAction::PlayCardPowered {
+                hand_index: 5,
+                card_id: CardId::from(SWIFTNESS),
+                mana_color: Some(BasicManaColor::White),
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 0,
+                card_id: CardId::from(SWIFTNESS),
+                sideways_as: SidewaysAs::Attack,
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 1,
+                card_id: CardId::from(DETERMINATION),
+                sideways_as: SidewaysAs::Attack,
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 2,
+                card_id: CardId::from(CRYSTAL_JOY),
+                sideways_as: SidewaysAs::Attack,
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 3,
+                card_id: CardId::from(HORN_OF_WRATH),
+                sideways_as: SidewaysAs::Attack,
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 4,
+                card_id: CardId::from(TRANQUILITY),
+                sideways_as: SidewaysAs::Attack,
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 5,
+                card_id: CardId::from(SWIFTNESS),
+                sideways_as: SidewaysAs::Attack,
+            },
+        ]
+    );
+
+    // 3. Block (with Cumbersome enemy): Swiftness basic Move unlocked at indices 0 & 5,
+    //    Determination basic+powered unlocked, Swiftness powered Ranged pruned, sideways Block emitted.
+    let block_cumb_state = build_combat_state(ZOMBIE_HORDE, CombatPhase::Block);
+    assert_eq!(
+        card_actions_only(&enumerate_legal_actions(&block_cumb_state, 0).actions),
+        vec![
+            LegalAction::PlayCardBasic { hand_index: 0, card_id: CardId::from(SWIFTNESS) },
+            LegalAction::PlayCardBasic { hand_index: 1, card_id: CardId::from(DETERMINATION) },
+            LegalAction::PlayCardBasic { hand_index: 2, card_id: CardId::from(CRYSTAL_JOY) },
+            LegalAction::PlayCardBasic { hand_index: 3, card_id: CardId::from(HORN_OF_WRATH) },
+            LegalAction::PlayCardBasic { hand_index: 5, card_id: CardId::from(SWIFTNESS) },
+            LegalAction::PlayCardPowered {
+                hand_index: 1,
+                card_id: CardId::from(DETERMINATION),
+                mana_color: Some(BasicManaColor::Blue),
+            },
+            LegalAction::PlayCardPowered {
+                hand_index: 2,
+                card_id: CardId::from(CRYSTAL_JOY),
+                mana_color: Some(BasicManaColor::Blue),
+            },
+            LegalAction::PlayCardPowered {
+                hand_index: 2,
+                card_id: CardId::from(CRYSTAL_JOY),
+                mana_color: Some(BasicManaColor::White),
+            },
+            LegalAction::PlayCardPowered {
+                hand_index: 3,
+                card_id: CardId::from(HORN_OF_WRATH),
+                mana_color: None,
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 0,
+                card_id: CardId::from(SWIFTNESS),
+                sideways_as: SidewaysAs::Block,
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 1,
+                card_id: CardId::from(DETERMINATION),
+                sideways_as: SidewaysAs::Block,
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 2,
+                card_id: CardId::from(CRYSTAL_JOY),
+                sideways_as: SidewaysAs::Block,
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 3,
+                card_id: CardId::from(HORN_OF_WRATH),
+                sideways_as: SidewaysAs::Block,
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 4,
+                card_id: CardId::from(TRANQUILITY),
+                sideways_as: SidewaysAs::Block,
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 5,
+                card_id: CardId::from(SWIFTNESS),
+                sideways_as: SidewaysAs::Block,
+            },
+        ]
+    );
+
+    // 4. Attack: Determination basic (melee option) enabled, Determination powered (Block) pruned,
+    //    Swiftness basic (Move) pruned, Swiftness powered (Ranged) enabled at indices 0 & 5, sideways Attack emitted.
+    let attack_state = build_combat_state(PROWLERS, CombatPhase::Attack);
+    assert_eq!(
+        card_actions_only(&enumerate_legal_actions(&attack_state, 0).actions),
+        vec![
+            LegalAction::PlayCardBasic { hand_index: 1, card_id: CardId::from(DETERMINATION) },
+            LegalAction::PlayCardBasic { hand_index: 2, card_id: CardId::from(CRYSTAL_JOY) },
+            LegalAction::PlayCardBasic { hand_index: 3, card_id: CardId::from(HORN_OF_WRATH) },
+            LegalAction::PlayCardPowered {
+                hand_index: 0,
+                card_id: CardId::from(SWIFTNESS),
+                mana_color: Some(BasicManaColor::White),
+            },
+            LegalAction::PlayCardPowered {
+                hand_index: 2,
+                card_id: CardId::from(CRYSTAL_JOY),
+                mana_color: Some(BasicManaColor::Blue),
+            },
+            LegalAction::PlayCardPowered {
+                hand_index: 2,
+                card_id: CardId::from(CRYSTAL_JOY),
+                mana_color: Some(BasicManaColor::White),
+            },
+            LegalAction::PlayCardPowered {
+                hand_index: 3,
+                card_id: CardId::from(HORN_OF_WRATH),
+                mana_color: None,
+            },
+            LegalAction::PlayCardPowered {
+                hand_index: 5,
+                card_id: CardId::from(SWIFTNESS),
+                mana_color: Some(BasicManaColor::White),
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 0,
+                card_id: CardId::from(SWIFTNESS),
+                sideways_as: SidewaysAs::Attack,
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 1,
+                card_id: CardId::from(DETERMINATION),
+                sideways_as: SidewaysAs::Attack,
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 2,
+                card_id: CardId::from(CRYSTAL_JOY),
+                sideways_as: SidewaysAs::Attack,
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 3,
+                card_id: CardId::from(HORN_OF_WRATH),
+                sideways_as: SidewaysAs::Attack,
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 4,
+                card_id: CardId::from(TRANQUILITY),
+                sideways_as: SidewaysAs::Attack,
+            },
+            LegalAction::PlayCardSideways {
+                hand_index: 5,
+                card_id: CardId::from(SWIFTNESS),
+                sideways_as: SidewaysAs::Attack,
+            },
+        ]
+    );
+
+    // 5. AssignDamage: no card actions enumerated.
+    let assign_state = build_combat_state(PROWLERS, CombatPhase::AssignDamage);
+    assert!(card_actions_only(&enumerate_legal_actions(&assign_state, 0).actions).is_empty());
+}
