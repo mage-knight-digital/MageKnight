@@ -19,11 +19,11 @@ axum = { version = "0.8", features = ["ws"] }
 tokio = { version = "1", features = ["full"] }
 tower-http = { version = "0.7", features = ["cors"] }
 metrics = { workspace = true }
-metrics-exporter-prometheus = "0.18"
-getrandom = "0.3"
+metrics-exporter-prometheus = "0.19"
+getrandom = "0.4"
 
 [dev-dependencies]
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 http-body-util = "0.1"
-tokio-tungstenite = "0.29"
+tokio-tungstenite = "0.30"
 tower = { version = "0.5", features = ["util"] }

@@ -45,7 +45,7 @@ pyo3 = { version = "0.30", features = ["extension-module"] }
 rayon = "1"
 
 # Metrics
-metrics = "0.24"
+metrics = "0.25"
 
 # Testing
 proptest = "1"
