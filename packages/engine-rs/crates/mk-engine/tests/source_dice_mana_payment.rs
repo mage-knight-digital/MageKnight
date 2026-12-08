@@ -458,19 +458,36 @@ fn altem_mages_coldfire_scaling_accepts_source_dice_and_enforces_die_limit() {
     else {
         panic!("expected Altem Mages ColdFire UnitAbilityChoice");
     };
-    assert_eq!(
-        options.len(),
-        6,
-        "1 free die allows Free, Blue, Red (6 options), not Both; got {:?}",
-        options
-    );
-    assert!(!options.iter().any(|opt| matches!(
-        opt,
+    let expected_options = vec![
         UnitAbilityChoiceOption::GainColdFireAttack {
-            mana_cost: AltemMagesManaScaling::Both,
-            ..
-        }
-    )));
+            value: 5,
+            mana_cost: AltemMagesManaScaling::Free,
+        },
+        UnitAbilityChoiceOption::GainColdFireBlock {
+            value: 5,
+            mana_cost: AltemMagesManaScaling::Free,
+        },
+        UnitAbilityChoiceOption::GainColdFireAttack {
+            value: 7,
+            mana_cost: AltemMagesManaScaling::Blue,
+        },
+        UnitAbilityChoiceOption::GainColdFireBlock {
+            value: 7,
+            mana_cost: AltemMagesManaScaling::Blue,
+        },
+        UnitAbilityChoiceOption::GainColdFireAttack {
+            value: 7,
+            mana_cost: AltemMagesManaScaling::Red,
+        },
+        UnitAbilityChoiceOption::GainColdFireBlock {
+            value: 7,
+            mana_cost: AltemMagesManaScaling::Red,
+        },
+    ];
+    assert_eq!(
+        *options, expected_options,
+        "1 free die must allow exact Free, Blue, and Red Attack/Block choices (no Both Attack or Both Block)"
+    );
 
     // Resolving Blue Attack 7 consumes the Blue Source die.
     let blue_atk_idx = options
@@ -770,7 +787,9 @@ fn altar_tribute_accepts_source_dice_and_enforces_die_limit_and_night_gold_rules
     assert!(find_altar_tribute(&night_altar).is_none());
 
     let mut undo = UndoStack::new();
-    undo.save(&night_altar);
+    let mut prior_snapshot = night_altar.clone();
+    prior_snapshot.players[0].move_points = 3;
+    undo.save(&prior_snapshot);
     let epoch = night_altar.action_epoch;
     let invalid = LegalAction::AltarTribute {
         mana_sources: vec![
@@ -792,12 +811,21 @@ fn altar_tribute_accepts_source_dice_and_enforces_die_limit_and_night_gold_rules
         ],
     };
     assert!(apply_legal_action(&mut night_altar, &mut undo, 0, &invalid, epoch).is_err());
-    assert!(
-        undo.can_undo(),
-        "Rejected AltarTribute must not clear undo stack"
-    );
     assert_eq!(night_altar.players[0].crystals.blue, 2);
     assert_eq!(night_altar.players[0].fame, 0);
+    assert_eq!(night_altar.players[0].pure_mana.len(), 1);
+    assert_eq!(night_altar.players[0].pure_mana[0].color, ManaColor::Gold);
+    let restored = undo
+        .undo()
+        .expect("Rejected AltarTribute must preserve the original undo snapshot");
+    assert_eq!(
+        restored.players[0].move_points, 3,
+        "Popped snapshot must be the original prior snapshot, not a newly saved one"
+    );
+    assert!(
+        !undo.can_undo(),
+        "Rejected AltarTribute must not push an extra snapshot onto the undo stack"
+    );
 }
 
 // =============================================================================
