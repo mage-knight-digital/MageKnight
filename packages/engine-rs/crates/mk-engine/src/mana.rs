@@ -6,10 +6,12 @@
 
 use mk_types::enums::*;
 use mk_types::ids::SourceDieId;
+use mk_types::legal_action::ManaSourceInfo;
 use mk_types::modifier::{ModifierEffect, ModifierSource, RuleOverride};
 use mk_types::rng::RngState;
 use mk_types::state::*;
 
+use crate::card_play::{is_die_available_with_overrides, to_basic_mana_color};
 use crate::modifiers::{is_rule_active, modifier_applies_to_player};
 
 const SOURCE_OPENING_SKILL_ID: &str = "goldyx_source_opening";
@@ -345,50 +347,744 @@ pub fn gain_crystal(player: &mut PlayerState, color: BasicManaColor) -> bool {
     }
 }
 
-/// Selected personal-supply mana source for paying a single basic mana cost.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BasicManaPayment {
-    Token { index: usize, color: ManaColor },
+// =============================================================================
+// Shared mana payment planning & execution
+// =============================================================================
+
+/// Whether Night mana rules currently apply (Night round or Dungeon/Tomb combat).
+pub(crate) fn is_night_mana_rules(state: &GameState) -> bool {
+    state.time_of_day == TimeOfDay::Night
+        || state
+            .combat
+            .as_ref()
+            .is_some_and(|combat| combat.night_mana_rules)
+}
+
+/// Whether Gold mana (token or Source die) may stand in for a basic mana color.
+pub(crate) fn is_gold_mana_allowed(state: &GameState, player_idx: usize) -> bool {
+    !is_night_mana_rules(state)
+        || is_rule_active(state, player_idx, RuleOverride::AllowGoldAtNight)
+}
+
+/// Whether Black mana (token or Source die) may be spent right now.
+pub(crate) fn is_black_mana_allowed(state: &GameState, player_idx: usize) -> bool {
+    is_night_mana_rules(state)
+        || is_rule_active(state, player_idx, RuleOverride::AllowBlackAtDay)
+}
+
+/// Whether a Source die face is usable under current depletion, Dungeon/Tomb
+/// night rules, and rule overrides (`AllowGoldAtNight`, `AllowBlackAtDay`).
+pub(crate) fn is_die_usable_for_payment(
+    die: &SourceDie,
+    state: &GameState,
+    player_idx: usize,
+) -> bool {
+    if is_die_available_with_overrides(die, state, player_idx) {
+        return true;
+    }
+    // During Day inside a Dungeon/Tomb, Black dice in the Source are marked
+    // depleted by the Day clock, yet Night mana rules make Black dice usable.
+    die.color == ManaColor::Black
+        && state.time_of_day == TimeOfDay::Day
+        && state
+            .combat
+            .as_ref()
+            .is_some_and(|combat| combat.night_mana_rules)
+}
+
+/// A concrete mana source selected to pay one unit of mana.
+///
+/// # Design decision (payment source selection for non-card costs)
+///
+/// Unit abilities (`ActivateUnit`), Altem Mages scaling/modifier, `BuySpell`,
+/// `AltarTribute`, and lake movement (`SongOfWindLake` / `SecretWaysLake`) select
+/// payment sources automatically using a fixed, deterministic priority order rather
+/// than adding a payment choice to `LegalAction::ActivateUnit` / `BuySpell` or
+/// introducing a nested pending choice:
+///
+/// 1. Matching-color token (restricted `cannot_power_spells` tokens first)
+/// 2. Gold wild token (basic colors only, when Gold is allowed; restricted first)
+/// 3. Matching-color shared Source die (in the common Source pool)
+/// 4. Matching-color reserved Mana Steal die
+/// 5. Gold wild shared Source die (basic colors only, when Gold is allowed)
+/// 6. Gold wild reserved Mana Steal die (basic colors only, when Gold is allowed)
+/// 7. Matching-color crystal (permanent inventory preserved last)
+///
+/// Keeping payment automatic avoids changing `LegalAction` / WebSocket schemas,
+/// preserves RL action encoding and trained checkpoints, and avoids multiplying
+/// the combat-search branching factor while still preferring ephemeral turn
+/// resources (tokens, then free Source dice) over permanent crystals.
+///
+/// For multi-mana costs (Altem Mages Blue+Red, Altars), [`plan_mana_payment`]
+/// performs an exact search over these priority categories so a greedy pick on
+/// an earlier slot (e.g. spending the sole free die on Blue when Blue has a
+/// crystal and Red needs the die) never falsely rejects an affordable payment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ManaPaymentSource {
+    Token {
+        index: usize,
+        color: ManaColor,
+    },
+    Die {
+        die_id: SourceDieId,
+        color: ManaColor,
+    },
     Crystal(BasicManaColor),
 }
 
-/// Select the highest-priority personal-supply mana source for `color`
-/// (matching-color token > gold wild token > matching-color crystal).
-pub(crate) fn select_basic_mana_payment(
-    player: &PlayerState,
-    color: BasicManaColor,
-) -> Option<BasicManaPayment> {
-    let target = ManaColor::from(color);
-
-    if let Some(index) = player.pure_mana.iter().position(|t| t.color == target) {
-        return Some(BasicManaPayment::Token {
-            index,
-            color: target,
-        });
-    }
-    if let Some(index) = player
-        .pure_mana
-        .iter()
-        .position(|t| t.color == ManaColor::Gold)
-    {
-        return Some(BasicManaPayment::Token {
-            index,
-            color: ManaColor::Gold,
-        });
+impl ManaPaymentSource {
+    pub(crate) fn color(&self) -> ManaColor {
+        match self {
+            Self::Token { color, .. } | Self::Die { color, .. } => *color,
+            Self::Crystal(basic) => ManaColor::from(*basic),
+        }
     }
 
-    let crystal_count = match color {
-        BasicManaColor::Red => player.crystals.red,
-        BasicManaColor::Blue => player.crystals.blue,
-        BasicManaColor::Green => player.crystals.green,
-        BasicManaColor::White => player.crystals.white,
-    };
-    (crystal_count > 0).then_some(BasicManaPayment::Crystal(color))
+    pub(crate) fn to_source_info(&self) -> ManaSourceInfo {
+        match self {
+            Self::Token { color, .. } => ManaSourceInfo {
+                source_type: ManaSourceType::Token,
+                color: *color,
+                die_id: None,
+            },
+            Self::Die { die_id, color } => ManaSourceInfo {
+                source_type: ManaSourceType::Die,
+                color: *color,
+                die_id: Some(die_id.as_str().to_owned()),
+            },
+            Self::Crystal(basic) => ManaSourceInfo {
+                source_type: ManaSourceType::Crystal,
+                color: ManaColor::from(*basic),
+                die_id: None,
+            },
+        }
+    }
 }
 
-/// Check if a player can afford a basic mana color (matching token > gold token > crystal).
-pub(crate) fn can_afford_basic_mana(player: &PlayerState, color: BasicManaColor) -> bool {
-    select_basic_mana_payment(player, color).is_some()
+fn crystal_count(crystals: &Crystals, color: BasicManaColor) -> u8 {
+    match color {
+        BasicManaColor::Red => crystals.red,
+        BasicManaColor::Blue => crystals.blue,
+        BasicManaColor::Green => crystals.green,
+        BasicManaColor::White => crystals.white,
+    }
+}
+
+fn increment_crystal_count(crystals: &mut Crystals, color: BasicManaColor) {
+    match color {
+        BasicManaColor::Red => crystals.red += 1,
+        BasicManaColor::Blue => crystals.blue += 1,
+        BasicManaColor::Green => crystals.green += 1,
+        BasicManaColor::White => crystals.white += 1,
+    }
+}
+
+fn decrement_crystal_count(crystals: &mut Crystals, color: BasicManaColor) {
+    match color {
+        BasicManaColor::Red => crystals.red -= 1,
+        BasicManaColor::Blue => crystals.blue -= 1,
+        BasicManaColor::Green => crystals.green -= 1,
+        BasicManaColor::White => crystals.white -= 1,
+    }
+}
+
+fn find_unused_token(
+    tokens: &[ManaToken],
+    color: ManaColor,
+    used_token_indices: &[usize],
+) -> Option<usize> {
+    tokens
+        .iter()
+        .enumerate()
+        .find(|(idx, token)| {
+            token.color == color && token.cannot_power_spells && !used_token_indices.contains(idx)
+        })
+        .or_else(|| {
+            tokens
+                .iter()
+                .enumerate()
+                .find(|(idx, token)| token.color == color && !used_token_indices.contains(idx))
+        })
+        .map(|(idx, _)| idx)
+}
+
+fn find_unused_die<'a>(
+    state: &'a GameState,
+    player_idx: usize,
+    color: ManaColor,
+    shared_remaining: usize,
+    in_source_only: bool,
+    used_die_ids: &[SourceDieId],
+) -> Option<&'a SourceDie> {
+    spendable_source_dice(state, player_idx, shared_remaining).find(|die| {
+        die.color == color
+            && is_in_source(state, die) == in_source_only
+            && is_die_usable_for_payment(die, state, player_idx)
+            && !used_die_ids.contains(&die.id)
+    })
+}
+
+struct PaymentSearchState {
+    used_token_indices: Vec<usize>,
+    used_die_ids: Vec<SourceDieId>,
+    used_crystals: Crystals,
+    shared_dice_remaining: usize,
+    plan: Vec<ManaPaymentSource>,
+}
+
+fn search_mana_payment(
+    state: &GameState,
+    player_idx: usize,
+    costs: &[ManaColor],
+    gold_allowed: bool,
+    black_allowed: bool,
+    search: &mut PaymentSearchState,
+) -> bool {
+    let Some(&needed) = costs.first() else {
+        return true;
+    };
+    let rest = &costs[1..];
+
+    if (needed == ManaColor::Black && !black_allowed)
+        || (needed == ManaColor::Gold && !gold_allowed)
+    {
+        return false;
+    }
+
+    let player = &state.players[player_idx];
+    let allow_gold_wild = needed.is_basic() && gold_allowed;
+
+    // Build at most one representative candidate per priority category.
+    // Within each category, unused resources of the same color/pool are
+    // interchangeable for remaining slots, so trying one representative per
+    // category is complete while keeping the search tiny.
+    let mut candidates: Vec<(ManaPaymentSource, bool)> = Vec::with_capacity(7);
+
+    // 1. Matching-color token
+    if let Some(index) = find_unused_token(&player.pure_mana, needed, &search.used_token_indices) {
+        candidates.push((
+            ManaPaymentSource::Token {
+                index,
+                color: needed,
+            },
+            false,
+        ));
+    }
+
+    // 2. Gold wild token (for basic colors when Gold is allowed)
+    if allow_gold_wild {
+        if let Some(index) =
+            find_unused_token(&player.pure_mana, ManaColor::Gold, &search.used_token_indices)
+        {
+            candidates.push((
+                ManaPaymentSource::Token {
+                    index,
+                    color: ManaColor::Gold,
+                },
+                false,
+            ));
+        }
+    }
+
+    // 3. Matching-color shared Source die
+    if search.shared_dice_remaining > 0 {
+        if let Some(die) = find_unused_die(
+            state,
+            player_idx,
+            needed,
+            search.shared_dice_remaining,
+            true,
+            &search.used_die_ids,
+        ) {
+            candidates.push((
+                ManaPaymentSource::Die {
+                    die_id: die.id.clone(),
+                    color: die.color,
+                },
+                true,
+            ));
+        }
+    }
+
+    // 4. Matching-color reserved Mana Steal die (does not use shared budget)
+    if let Some(die) = find_unused_die(
+        state,
+        player_idx,
+        needed,
+        search.shared_dice_remaining,
+        false,
+        &search.used_die_ids,
+    ) {
+        candidates.push((
+            ManaPaymentSource::Die {
+                die_id: die.id.clone(),
+                color: die.color,
+            },
+            false,
+        ));
+    }
+
+    // 5. Gold wild shared Source die
+    if allow_gold_wild && search.shared_dice_remaining > 0 {
+        if let Some(die) = find_unused_die(
+            state,
+            player_idx,
+            ManaColor::Gold,
+            search.shared_dice_remaining,
+            true,
+            &search.used_die_ids,
+        ) {
+            candidates.push((
+                ManaPaymentSource::Die {
+                    die_id: die.id.clone(),
+                    color: die.color,
+                },
+                true,
+            ));
+        }
+    }
+
+    // 6. Gold wild reserved Mana Steal die
+    if allow_gold_wild {
+        if let Some(die) = find_unused_die(
+            state,
+            player_idx,
+            ManaColor::Gold,
+            search.shared_dice_remaining,
+            false,
+            &search.used_die_ids,
+        ) {
+            candidates.push((
+                ManaPaymentSource::Die {
+                    die_id: die.id.clone(),
+                    color: die.color,
+                },
+                false,
+            ));
+        }
+    }
+
+    // 7. Matching-color crystal
+    if let Some(basic) = to_basic_mana_color(needed) {
+        if crystal_count(&player.crystals, basic) > crystal_count(&search.used_crystals, basic) {
+            candidates.push((ManaPaymentSource::Crystal(basic), false));
+        }
+    }
+
+    for (candidate, uses_shared_die) in candidates {
+        match &candidate {
+            ManaPaymentSource::Token { index, .. } => search.used_token_indices.push(*index),
+            ManaPaymentSource::Die { die_id, .. } => {
+                search.used_die_ids.push(die_id.clone());
+                if uses_shared_die {
+                    search.shared_dice_remaining -= 1;
+                }
+            }
+            ManaPaymentSource::Crystal(basic) => {
+                increment_crystal_count(&mut search.used_crystals, *basic);
+            }
+        }
+        search.plan.push(candidate.clone());
+
+        if search_mana_payment(state, player_idx, rest, gold_allowed, black_allowed, search) {
+            return true;
+        }
+
+        search.plan.pop();
+        match &candidate {
+            ManaPaymentSource::Token { .. } => {
+                search.used_token_indices.pop();
+            }
+            ManaPaymentSource::Die { .. } => {
+                search.used_die_ids.pop();
+                if uses_shared_die {
+                    search.shared_dice_remaining += 1;
+                }
+            }
+            ManaPaymentSource::Crystal(basic) => {
+                decrement_crystal_count(&mut search.used_crystals, *basic);
+            }
+        }
+    }
+
+    false
+}
+
+/// Plan a complete, highest-priority mana payment for all `costs` simultaneously,
+/// considering tokens, usable Source dice (free die, extra-die overrides, and
+/// Mana Steal), and crystals under current day/night/Dungeon rules.
+pub(crate) fn plan_mana_payment(
+    state: &GameState,
+    player_idx: usize,
+    costs: &[ManaColor],
+) -> Option<Vec<ManaPaymentSource>> {
+    let gold_allowed = is_gold_mana_allowed(state, player_idx);
+    let black_allowed = is_black_mana_allowed(state, player_idx);
+    let mut search = PaymentSearchState {
+        used_token_indices: Vec::with_capacity(costs.len()),
+        used_die_ids: Vec::with_capacity(costs.len()),
+        used_crystals: Crystals::default(),
+        shared_dice_remaining: source_dice_remaining(state, player_idx, false),
+        plan: Vec::with_capacity(costs.len()),
+    };
+
+    search_mana_payment(
+        state,
+        player_idx,
+        costs,
+        gold_allowed,
+        black_allowed,
+        &mut search,
+    )
+    .then_some(search.plan)
+}
+
+enum BorrowedManaPayment<'a> {
+    Token {
+        index: usize,
+        color: ManaColor,
+    },
+    Die {
+        die_id: &'a SourceDieId,
+        color: ManaColor,
+    },
+    Crystal(BasicManaColor),
+}
+
+impl BorrowedManaPayment<'_> {
+    fn into_owned(self) -> ManaPaymentSource {
+        match self {
+            Self::Token { index, color } => ManaPaymentSource::Token { index, color },
+            Self::Die { die_id, color } => ManaPaymentSource::Die {
+                die_id: die_id.clone(),
+                color,
+            },
+            Self::Crystal(basic) => ManaPaymentSource::Crystal(basic),
+        }
+    }
+}
+
+/// Select the highest-priority mana source to pay a single `color`, short-circuiting
+/// on the first eligible source with zero heap allocations.
+fn select_borrowed_mana_payment<'a>(
+    state: &'a GameState,
+    player_idx: usize,
+    color: ManaColor,
+) -> Option<BorrowedManaPayment<'a>> {
+    let gold_allowed = is_gold_mana_allowed(state, player_idx);
+    let black_allowed = is_black_mana_allowed(state, player_idx);
+    if (color == ManaColor::Black && !black_allowed) || (color == ManaColor::Gold && !gold_allowed)
+    {
+        return None;
+    }
+
+    let player = &state.players[player_idx];
+    let allow_gold_wild = color.is_basic() && gold_allowed;
+
+    // 1. Matching-color token
+    if let Some(index) = find_unused_token(&player.pure_mana, color, &[]) {
+        return Some(BorrowedManaPayment::Token { index, color });
+    }
+
+    // 2. Gold wild token (basic colors only, when Gold is allowed)
+    if allow_gold_wild {
+        if let Some(index) = find_unused_token(&player.pure_mana, ManaColor::Gold, &[]) {
+            return Some(BorrowedManaPayment::Token {
+                index,
+                color: ManaColor::Gold,
+            });
+        }
+    }
+
+    let shared_remaining = source_dice_remaining(state, player_idx, false);
+
+    // 3. Matching-color shared Source die
+    if shared_remaining > 0 {
+        if let Some(die) = find_unused_die(state, player_idx, color, shared_remaining, true, &[]) {
+            return Some(BorrowedManaPayment::Die {
+                die_id: &die.id,
+                color: die.color,
+            });
+        }
+    }
+
+    // 4. Matching-color reserved Mana Steal die
+    if let Some(die) = find_unused_die(state, player_idx, color, shared_remaining, false, &[]) {
+        return Some(BorrowedManaPayment::Die {
+            die_id: &die.id,
+            color: die.color,
+        });
+    }
+
+    // 5. Gold wild shared Source die
+    if allow_gold_wild && shared_remaining > 0 {
+        if let Some(die) =
+            find_unused_die(state, player_idx, ManaColor::Gold, shared_remaining, true, &[])
+        {
+            return Some(BorrowedManaPayment::Die {
+                die_id: &die.id,
+                color: die.color,
+            });
+        }
+    }
+
+    // 6. Gold wild reserved Mana Steal die
+    if allow_gold_wild {
+        if let Some(die) =
+            find_unused_die(state, player_idx, ManaColor::Gold, shared_remaining, false, &[])
+        {
+            return Some(BorrowedManaPayment::Die {
+                die_id: &die.id,
+                color: die.color,
+            });
+        }
+    }
+
+    // 7. Matching-color crystal
+    let basic = to_basic_mana_color(color)?;
+    (crystal_count(&player.crystals, basic) > 0).then_some(BorrowedManaPayment::Crystal(basic))
+}
+
+/// Select the highest-priority owned mana source to pay a single `color`.
+pub(crate) fn select_mana_payment(
+    state: &GameState,
+    player_idx: usize,
+    color: ManaColor,
+) -> Option<ManaPaymentSource> {
+    select_borrowed_mana_payment(state, player_idx, color).map(BorrowedManaPayment::into_owned)
+}
+
+/// Check if a player can afford a single mana cost of `color` (zero heap allocations).
+pub(crate) fn can_afford_mana_cost(state: &GameState, player_idx: usize, color: ManaColor) -> bool {
+    select_borrowed_mana_payment(state, player_idx, color).is_some()
+}
+
+/// Check if a player can afford all `costs` simultaneously.
+pub(crate) fn can_afford_mana_costs(
+    state: &GameState,
+    player_idx: usize,
+    costs: &[ManaColor],
+) -> bool {
+    plan_mana_payment(state, player_idx, costs).is_some()
+}
+
+/// Check if a player can afford a basic mana color (tokens, usable Source dice, crystals).
+pub(crate) fn can_afford_basic_mana(
+    state: &GameState,
+    player_idx: usize,
+    color: BasicManaColor,
+) -> bool {
+    can_afford_mana_cost(state, player_idx, ManaColor::from(color))
+}
+
+/// Consume a pre-validated payment plan, returning the consumed colors in plan order.
+pub(crate) fn consume_mana_payment_plan(
+    state: &mut GameState,
+    player_idx: usize,
+    plan: &[ManaPaymentSource],
+) -> Result<Vec<ManaColor>, String> {
+    let consumed_colors: Vec<ManaColor> = plan.iter().map(ManaPaymentSource::color).collect();
+
+    // Remove tokens in descending index order so removals never shift remaining indices.
+    let mut token_indices: Vec<usize> = plan
+        .iter()
+        .filter_map(|src| match src {
+            ManaPaymentSource::Token { index, .. } => Some(*index),
+            _ => None,
+        })
+        .collect();
+    token_indices.sort_unstable_by(|a, b| b.cmp(a));
+    {
+        let player = &mut state.players[player_idx];
+        for index in token_indices {
+            if index >= player.pure_mana.len() {
+                return Err(format!("mana token index {index} out of bounds"));
+            }
+            player.pure_mana.remove(index);
+        }
+    }
+
+    for src in plan {
+        match src {
+            ManaPaymentSource::Token { .. } => {}
+            ManaPaymentSource::Die { die_id, .. } => {
+                if !spend_source_die(state, player_idx, die_id.as_str(), false) {
+                    return Err(format!(
+                        "source die '{}' is no longer spendable",
+                        die_id.as_str()
+                    ));
+                }
+            }
+            ManaPaymentSource::Crystal(basic) => {
+                let player = &mut state.players[player_idx];
+                if crystal_count(&player.crystals, *basic) == 0 {
+                    return Err(format!("insufficient {basic:?} crystal"));
+                }
+                decrement_crystal_count(&mut player.crystals, *basic);
+                increment_crystal_count(&mut player.spent_crystals_this_turn, *basic);
+            }
+        }
+    }
+
+    Ok(consumed_colors)
+}
+
+/// Consume one mana of `color` using the shared priority order, returning the
+/// actual color spent (e.g. `ManaColor::Gold` if paid with Gold).
+pub(crate) fn consume_mana_cost(
+    state: &mut GameState,
+    player_idx: usize,
+    color: ManaColor,
+) -> Option<ManaColor> {
+    let source = select_mana_payment(state, player_idx, color)?;
+    consume_mana_payment_plan(state, player_idx, &[source])
+        .ok()?
+        .into_iter()
+        .next()
+}
+
+/// Consume all `costs` simultaneously using the shared priority order.
+pub(crate) fn consume_mana_costs(
+    state: &mut GameState,
+    player_idx: usize,
+    costs: &[ManaColor],
+) -> Option<Vec<ManaColor>> {
+    let plan = plan_mana_payment(state, player_idx, costs)?;
+    consume_mana_payment_plan(state, player_idx, &plan).ok()
+}
+
+/// Validate that `sources` are distinct, currently spendable under day/night and
+/// Source die budget rules, and cover `costs` (with Gold wild covering basic
+/// colors when allowed). Returns a concrete plan for [`consume_mana_payment_plan`].
+pub(crate) fn validate_mana_sources_for_costs(
+    state: &GameState,
+    player_idx: usize,
+    costs: &[ManaColor],
+    sources: &[ManaSourceInfo],
+) -> Result<Vec<ManaPaymentSource>, String> {
+    if sources.len() != costs.len() {
+        return Err(format!(
+            "expected {} mana sources, got {}",
+            costs.len(),
+            sources.len()
+        ));
+    }
+
+    let gold_allowed = is_gold_mana_allowed(state, player_idx);
+    let black_allowed = is_black_mana_allowed(state, player_idx);
+    let player = &state.players[player_idx];
+
+    let mut used_token_indices: Vec<usize> = Vec::with_capacity(sources.len());
+    let mut used_die_ids: Vec<SourceDieId> = Vec::with_capacity(sources.len());
+    let mut used_crystals = Crystals::default();
+    let mut shared_remaining = source_dice_remaining(state, player_idx, false);
+    let mut plan = Vec::with_capacity(sources.len());
+
+    let mut provided = [0usize; 6];
+    let color_slot = |c: ManaColor| match c {
+        ManaColor::Red => 0,
+        ManaColor::Blue => 1,
+        ManaColor::Green => 2,
+        ManaColor::White => 3,
+        ManaColor::Gold => 4,
+        ManaColor::Black => 5,
+    };
+
+    for source in sources {
+        if source.color == ManaColor::Gold && !gold_allowed {
+            return Err("Gold mana cannot be used under current night mana rules".into());
+        }
+        if source.color == ManaColor::Black && !black_allowed {
+            return Err("Black mana cannot be used during Day without an override".into());
+        }
+
+        match source.source_type {
+            ManaSourceType::Token => {
+                let index = find_unused_token(&player.pure_mana, source.color, &used_token_indices)
+                    .ok_or_else(|| format!("missing {:?} mana token", source.color))?;
+                used_token_indices.push(index);
+                plan.push(ManaPaymentSource::Token {
+                    index,
+                    color: source.color,
+                });
+            }
+            ManaSourceType::Crystal => {
+                let basic = to_basic_mana_color(source.color)
+                    .ok_or_else(|| format!("{:?} is not a valid crystal color", source.color))?;
+                if crystal_count(&player.crystals, basic) <= crystal_count(&used_crystals, basic) {
+                    return Err(format!("insufficient {basic:?} crystal"));
+                }
+                increment_crystal_count(&mut used_crystals, basic);
+                plan.push(ManaPaymentSource::Crystal(basic));
+            }
+            ManaSourceType::Die => {
+                let die_id = source
+                    .die_id
+                    .as_deref()
+                    .ok_or_else(|| "missing die_id for Source die payment".to_string())?;
+                let die = spendable_source_dice(state, player_idx, shared_remaining)
+                    .find(|d| d.id.as_str() == die_id)
+                    .ok_or_else(|| format!("Source die '{die_id}' is not spendable"))?;
+                if used_die_ids.contains(&die.id) {
+                    return Err(format!("Source die '{die_id}' specified more than once"));
+                }
+                if die.color != source.color {
+                    return Err(format!(
+                        "Source die '{die_id}' color {:?} does not match {:?}",
+                        die.color, source.color
+                    ));
+                }
+                if !is_die_usable_for_payment(die, state, player_idx) {
+                    return Err(format!("Source die '{die_id}' is depleted"));
+                }
+                if is_in_source(state, die) {
+                    if shared_remaining == 0 {
+                        return Err("shared Source die budget exceeded".into());
+                    }
+                    shared_remaining -= 1;
+                }
+                used_die_ids.push(die.id.clone());
+                plan.push(ManaPaymentSource::Die {
+                    die_id: die.id.clone(),
+                    color: die.color,
+                });
+            }
+        }
+
+        provided[color_slot(source.color)] += 1;
+    }
+
+    let mut required = [0usize; 6];
+    for &cost in costs {
+        if cost == ManaColor::Gold && !gold_allowed {
+            return Err("Gold mana cost cannot be paid under current night mana rules".into());
+        }
+        if cost == ManaColor::Black && !black_allowed {
+            return Err("Black mana cost cannot be paid during Day without an override".into());
+        }
+        required[color_slot(cost)] += 1;
+    }
+
+    // Black costs require exact Black sources; Gold cannot substitute for Black.
+    if provided[5] != required[5] {
+        return Err("Black mana sources do not match required Black cost".into());
+    }
+
+    // Check basic color coverage and remaining Gold wild budget.
+    let mut basic_shortfall = 0usize;
+    for slot in 0..4 {
+        if provided[slot] > required[slot] {
+            return Err("provided mana color does not match required cost".into());
+        }
+        basic_shortfall += required[slot] - provided[slot];
+    }
+
+    // Explicit Gold costs plus basic shortfalls must equal provided Gold.
+    if provided[4] != required[4] + basic_shortfall {
+        return Err("provided Gold mana does not match required cost".into());
+    }
+
+    Ok(plan)
 }
 
 // =============================================================================

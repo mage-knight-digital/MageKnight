@@ -10,7 +10,7 @@ use mk_types::pending::{ActivePending, DeferredPending, SiteReward, MAX_REWARDS}
 use mk_types::state::*;
 
 use crate::undo::UndoStack;
-use crate::{card_play, combat, commerce};
+use crate::{combat, commerce, mana};
 
 use super::{ApplyError, ApplyResult};
 
@@ -492,9 +492,9 @@ pub(super) fn apply_buy_spell(
     // Deduct influence
     state.players[player_idx].influence_points -= plan.influence_cost;
 
-    // Consume matching-color mana (token > gold > crystal)
-    super::units::consume_mana_for_unit(state, player_idx, plan.mana_color)
-        .map_err(|_| ApplyError::InternalError("BuySpell: cannot afford mana cost".into()))?;
+    // Consume matching-color mana (token -> usable Source die -> crystal)
+    mana::consume_mana_cost(state, player_idx, ManaColor::from(plan.mana_color))
+        .ok_or_else(|| ApplyError::InternalError("BuySpell: cannot afford mana cost".into()))?;
 
     // Insert card at top of deed deck
     state.players[player_idx].deck.insert(0, card_id.clone());
@@ -636,21 +636,60 @@ pub(super) fn apply_altar_tribute(
     state: &mut GameState,
     player_idx: usize,
     mana_sources: &[mk_types::legal_action::ManaSourceInfo],
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
-    let player_pos = state.players[player_idx]
+    if state.combat.is_some() {
+        return Err(ApplyError::InternalError(
+            "AltarTribute: cannot pay altar tribute during combat".into(),
+        ));
+    }
+    let player = &state.players[player_idx];
+    if player.flags.contains(PlayerFlags::IS_RESTING)
+        || player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN)
+    {
+        return Err(ApplyError::InternalError(
+            "AltarTribute: cannot pay altar tribute while resting".into(),
+        ));
+    }
+    if player
+        .flags
+        .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
+    {
+        return Err(ApplyError::InternalError(
+            "AltarTribute: already took action this turn".into(),
+        ));
+    }
+
+    let player_pos = player
         .position
         .ok_or_else(|| ApplyError::InternalError("AltarTribute: no position".into()))?;
 
     let hex_key = player_pos.key();
-
-    // Get the ruins token from the hex
-    let token_id = state
+    let hex_state = state
         .map
         .hexes
         .get(&hex_key)
-        .and_then(|h| h.ruins_token.as_ref())
-        .map(|t| t.token_id.clone())
+        .ok_or_else(|| ApplyError::InternalError("AltarTribute: hex not found".into()))?;
+    let site = hex_state
+        .site
+        .as_ref()
+        .ok_or_else(|| ApplyError::InternalError("AltarTribute: no site on hex".into()))?;
+    if site.site_type != SiteType::AncientRuins || site.is_conquered {
+        return Err(ApplyError::InternalError(
+            "AltarTribute: site is not an unconquered Ancient Ruins".into(),
+        ));
+    }
+
+    let ruins_token = hex_state
+        .ruins_token
+        .as_ref()
         .ok_or_else(|| ApplyError::InternalError("AltarTribute: no ruins token on hex".into()))?;
+    if !ruins_token.is_revealed {
+        return Err(ApplyError::InternalError(
+            "AltarTribute: ruins token is not revealed".into(),
+        ));
+    }
+    let token_id = ruins_token.token_id.clone();
 
     // Look up the altar definition
     let altar = match mk_data::ruins_tokens::get_ruins_token(token_id.as_str()) {
@@ -662,10 +701,20 @@ pub(super) fn apply_altar_tribute(
         }
     };
 
-    // Consume mana from the provided sources
-    for source in mana_sources {
-        card_play::consume_specific_mana_source(state, player_idx, source);
+    let mut costs = Vec::new();
+    for &(color, count) in altar.cost {
+        for _ in 0..count {
+            costs.push(ManaColor::from(color));
+        }
     }
+    let plan = mana::validate_mana_sources_for_costs(state, player_idx, &costs, mana_sources)
+        .map_err(|msg| ApplyError::InternalError(format!("AltarTribute: {msg}")))?;
+
+    // Irreversible: consumes mana, grants fame (checkpoint only after full validation)
+    undo_stack.set_checkpoint();
+
+    mana::consume_mana_payment_plan(state, player_idx, &plan)
+        .map_err(|msg| ApplyError::InternalError(format!("AltarTribute: {msg}")))?;
 
     // Grant fame
     state.players[player_idx].fame += altar.fame;
