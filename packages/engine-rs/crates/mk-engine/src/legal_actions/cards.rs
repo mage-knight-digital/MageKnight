@@ -4,13 +4,15 @@ use mk_types::enums::*;
 use mk_types::ids::CardId;
 use mk_types::legal_action::LegalAction;
 use mk_types::modifier::{ModifierEffect, RuleOverride};
-use mk_types::pending::EffectMode;
+use mk_types::pending::{CardManaPayment, EffectMode};
 use mk_types::state::{GameState, PlayerFlags};
 
-use crate::card_payment::can_pay;
+use crate::card_payment::can_pay_from_hand;
 use crate::card_play::{get_effective_sideways_value, is_rule_active};
 use crate::combat_resolution;
-use crate::effect_queue::{is_resolvable, is_resolvable_excluding_hand_index};
+use crate::effect_queue::{
+    is_resolvable, is_resolvable_excluding_hand_index, payment_preserves_effect_resources,
+};
 
 use super::utils::WOUND_CARD_ID;
 
@@ -244,7 +246,14 @@ fn enumerate_hand_cards(
 
             // Category 2: PlayCardBasic — allowed during rest (FAQ S3).
             if !mode.is_effect_dominated(&card_def.basic_effect, card_def.basic_categories)
-                && can_pay(state, player_idx, &card_def, EffectMode::Basic, None)
+                && can_pay_from_hand(
+                    state,
+                    player_idx,
+                    &card_def,
+                    EffectMode::Basic,
+                    None,
+                    Some(hand_index),
+                )
                 && is_effect_playable_with_ctx(
                     state,
                     player_idx,
@@ -313,7 +322,14 @@ fn enumerate_powered_card(
 
     match entry.card_def.powered_by {
         PoweredBy::Single(color) => {
-            if can_pay(state, player_idx, entry.card_def, EffectMode::Powered, Some(color)) {
+            if can_pay_from_hand(
+                state,
+                player_idx,
+                entry.card_def,
+                EffectMode::Powered,
+                Some(color),
+                Some(entry.hand_index),
+            ) {
                 powered_actions.push(LegalAction::PlayCardPowered {
                     hand_index: entry.hand_index,
                     card_id: entry.card_id.clone(),
@@ -323,7 +339,14 @@ fn enumerate_powered_card(
         }
         PoweredBy::AnyBasic => {
             for &color in &ALL_BASIC_MANA_COLORS {
-                if can_pay(state, player_idx, entry.card_def, EffectMode::Powered, Some(color)) {
+                if can_pay_from_hand(
+                    state,
+                    player_idx,
+                    entry.card_def,
+                    EffectMode::Powered,
+                    Some(color),
+                    Some(entry.hand_index),
+                ) {
                     powered_actions.push(LegalAction::PlayCardPowered {
                         hand_index: entry.hand_index,
                         card_id: entry.card_id.clone(),
@@ -333,7 +356,14 @@ fn enumerate_powered_card(
             }
         }
         PoweredBy::Free => {
-            if can_pay(state, player_idx, entry.card_def, EffectMode::Powered, None) {
+            if can_pay_from_hand(
+                state,
+                player_idx,
+                entry.card_def,
+                EffectMode::Powered,
+                None,
+                Some(entry.hand_index),
+            ) {
                 powered_actions.push(LegalAction::PlayCardPowered {
                     hand_index: entry.hand_index,
                     card_id: entry.card_id.clone(),
@@ -391,18 +421,78 @@ fn is_effect_playable_with_ctx(
     combat_ctx: Option<&CombatPlayabilityContext>,
 ) -> bool {
     match effect {
-        CardEffect::CardBoost { .. } => {
-            has_playable_card_boost_target(state, player_idx, source_hand_index, combat_ctx)
-        }
+        CardEffect::CardBoost { .. } => has_playable_card_boost_target(
+            state,
+            player_idx,
+            Some(source_hand_index),
+            combat_ctx,
+            None,
+        ),
         _ => is_resolvable_excluding_hand_index(state, player_idx, effect, Some(source_hand_index)),
     }
+}
+
+/// Whether `effect` is dominated/prohibited in the given combat phase (e.g.
+/// Healing in combat, Tornado/`defeat_only` outside Attack, attacks in Block).
+pub(crate) fn is_combat_effect_dominated(
+    state: &GameState,
+    player_idx: usize,
+    combat_phase: CombatPhase,
+    effect: &CardEffect,
+) -> bool {
+    CombatPlayabilityContext::from_state(state, player_idx, combat_phase)
+        .is_card_effect_dominated(effect)
+}
+
+/// Whether `player.hand` contains any other Basic/Advanced Action card that could
+/// potentially be targeted by `CardBoost`.
+pub(crate) fn has_any_action_card_boost_target(
+    state: &GameState,
+    player_idx: usize,
+    source_hand_index: Option<usize>,
+) -> bool {
+    state.players[player_idx]
+        .hand
+        .iter()
+        .enumerate()
+        .any(|(idx, card_id)| {
+            source_hand_index != Some(idx)
+                && get_card(card_id.as_str()).is_some_and(|def| {
+                    matches!(
+                        def.card_type,
+                        DeedCardType::BasicAction | DeedCardType::AdvancedAction
+                    )
+                })
+        })
+}
+
+/// Whether `player.hand` contains a playable `CardBoost` target after spending
+/// `booster_payment` to pay for the `CardBoost` card itself.
+pub(crate) fn has_playable_card_boost_target_for_payment(
+    state: &GameState,
+    player_idx: usize,
+    source_hand_index: Option<usize>,
+    booster_payment: Option<&CardManaPayment>,
+) -> bool {
+    let combat_ctx = state
+        .combat
+        .as_ref()
+        .map(|c| CombatPlayabilityContext::from_state(state, player_idx, c.phase));
+    has_playable_card_boost_target(
+        state,
+        player_idx,
+        source_hand_index,
+        combat_ctx.as_ref(),
+        booster_payment,
+    )
 }
 
 fn has_playable_card_boost_target(
     state: &GameState,
     player_idx: usize,
-    source_hand_index: usize,
+    source_hand_index: Option<usize>,
     combat_ctx: Option<&CombatPlayabilityContext>,
+    booster_payment: Option<&CardManaPayment>,
 ) -> bool {
     let player = &state.players[player_idx];
 
@@ -411,7 +501,7 @@ fn has_playable_card_boost_target(
         .iter()
         .enumerate()
         .any(|(target_hand_index, target_card_id)| {
-            if target_hand_index == source_hand_index {
+            if source_hand_index == Some(target_hand_index) {
                 return false;
             }
 
@@ -427,8 +517,18 @@ fn has_playable_card_boost_target(
                 return false;
             }
 
-            // Powered target effect itself must be resolvable in current context.
-            if !is_resolvable(state, player_idx, &target_def.powered_effect) {
+            // Powered target effect itself must be resolvable in current context
+            // and remain resource-payable after spending the booster's payment.
+            if !is_resolvable(state, player_idx, &target_def.powered_effect)
+                || booster_payment.is_some_and(|payment| {
+                    !payment_preserves_effect_resources(
+                        state,
+                        player_idx,
+                        &target_def.powered_effect,
+                        payment,
+                    )
+                })
+            {
                 return false;
             }
 
@@ -446,7 +546,8 @@ fn has_playable_card_boost_target(
                 .iter()
                 .enumerate()
                 .filter_map(|(idx, id)| {
-                    (idx != source_hand_index && idx != target_hand_index).then_some(id.clone())
+                    (source_hand_index != Some(idx) && idx != target_hand_index)
+                        .then_some(id.clone())
                 })
                 .collect();
 

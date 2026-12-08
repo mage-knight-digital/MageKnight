@@ -34,11 +34,12 @@ from .vocabularies import (
 )
 
 
-# v3 vocabulary / v3 encoding:
+# v3 vocabulary / v4 encoding:
 # - encoding v2 (#1211): stripped token suffix for revealed map enemies
 # - encoding v3 (#1233): exhaustive choice enrichment via shared choice descriptors
+# - encoding v4 (#1315): Magic Talent offer-spell Basic/Powered flags and discard choice
 CHECKPOINT_VOCABULARY_VERSION = 3
-CHECKPOINT_ENCODING_VERSION = 3
+CHECKPOINT_ENCODING_VERSION = 4
 
 
 def _verify_mk_python_encoding_version() -> None:

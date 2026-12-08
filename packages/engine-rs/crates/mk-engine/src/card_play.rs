@@ -92,8 +92,15 @@ pub(crate) fn play_card_with_undo(
     let payments = match cost {
         CardManaCost::Free => Vec::new(),
         cost => {
-            let payments: Vec<_> =
-                card_payment::payments_for_card(state, player_idx, &card_def, mode, cost).collect();
+            let payments: Vec<_> = card_payment::payments_for_card_from_hand(
+                state,
+                player_idx,
+                &card_def,
+                mode,
+                cost,
+                Some(hand_index),
+            )
+            .collect();
             if payments.is_empty() {
                 return Err(CardPlayError::ManaSourceRequired);
             }

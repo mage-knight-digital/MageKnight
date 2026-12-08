@@ -32,12 +32,17 @@ use mk_types::{
 
 const MAGIC_TALENT: &str = "magic_talent";
 const CONCENTRATION: &str = "concentration";
+const DETERMINATION: &str = "determination";
 const MARCH: &str = "march";
 const PROMISE: &str = "promise";
 const RAGE: &str = "rage";
 const WOUND: &str = "wound";
 const RUBY_RING: &str = "ruby_ring";
 const MIND_READ: &str = "mind_read";
+const WHIRLWIND: &str = "whirlwind";
+const MANA_BOLT: &str = "mana_bolt";
+const MANA_CLAIM: &str = "mana_claim";
+const OFFERING: &str = "offering";
 const WINGS_OF_WIND: &str = "wings_of_wind";
 const UNDERGROUND_TRAVEL: &str = "underground_travel";
 const MIST_FORM: &str = "mist_form";
@@ -1053,4 +1058,245 @@ fn magic_talent_stale_pending_choices_fail_without_mutating_state() {
     let gain_before = serde_json::to_value(&gain_state).unwrap();
     assert!(resolve_pending_choice(&mut gain_state, 0, 0).is_err());
     assert_eq!(serde_json::to_value(&gain_state).unwrap(), gain_before);
+}
+
+#[test]
+fn magic_talent_basic_enforces_tornado_attack_phase_restriction() {
+    // At Night with White + Black tokens, Whirlwind basic is allowed in RangedSiege & Block,
+    // while powered Whirlwind (Tornado: defeat enemy) must be restricted to Attack phase.
+    for phase in [CombatPhase::RangedSiege, CombatPhase::Block] {
+        let mut state = setup_state(&[MAGIC_TALENT, PROMISE], &[WHIRLWIND]);
+        state.time_of_day = TimeOfDay::Night;
+        enter_test_combat(&mut state, phase, false);
+        give_token(&mut state, ManaColor::White);
+        give_token(&mut state, ManaColor::Black);
+
+        assert!(has_play_basic(&state, 0));
+        let mut undo = UndoStack::new();
+        apply_action(
+            &mut state,
+            &mut undo,
+            LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(MAGIC_TALENT),
+            },
+        );
+        // Tornado must NOT be offered outside Attack, so basic Whirlwind auto-resolves
+        // (spending only White token, skipping enemy attack without defeating it).
+        assert!(!state.players[0].pending.has_active());
+        assert_eq!(state.players[0].pure_mana.len(), 1);
+        assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Black);
+        let enemy = &state.combat.as_ref().unwrap().enemies[0];
+        assert!(!enemy.is_defeated);
+        assert!(state.active_modifiers.iter().any(|m| {
+            matches!(m.effect, ModifierEffect::EnemySkipAttack)
+                && matches!(&m.scope, ModifierScope::OneEnemy { enemy_id } if enemy_id == ENEMY_INST_0)
+        }));
+    }
+
+    // In Attack phase, both basic Whirlwind and powered Whirlwind (Tornado) are offered.
+    let mut attack_state = setup_state(&[MAGIC_TALENT, PROMISE], &[WHIRLWIND]);
+    attack_state.time_of_day = TimeOfDay::Night;
+    enter_test_combat(&mut attack_state, CombatPhase::Attack, false);
+    give_token(&mut attack_state, ManaColor::White);
+    give_token(&mut attack_state, ManaColor::Black);
+
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut attack_state,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(MAGIC_TALENT),
+        },
+    );
+    match &attack_state.players[0].pending.active {
+        Some(ActivePending::Choice(PendingChoice {
+            resolution: ChoiceResolution::MagicTalentSpellSelect { spell_entries },
+            ..
+        })) => {
+            assert_eq!(spell_entries.len(), 2);
+            assert_eq!(spell_entries[0].mode, EffectMode::Basic);
+            assert_eq!(spell_entries[1].mode, EffectMode::Powered);
+        }
+        other => panic!("Expected MagicTalentSpellSelect in Attack phase, got {other:?}"),
+    }
+    // Choose Tornado (index 1): spends White + Black and defeats the enemy.
+    apply_action(&mut attack_state, &mut undo, LegalAction::ResolveChoice { choice_index: 1 });
+    assert!(attack_state.players[0].pure_mana.is_empty());
+    assert!(attack_state.combat.as_ref().unwrap().enemies[0].is_defeated);
+}
+
+#[test]
+fn magic_talent_basic_checks_post_payment_resolvability() {
+    // 1. Mana Bolt with ONLY 1 Blue token: spending it leaves 0 tokens for Mana Bolt -> not playable.
+    let mut one_blue = setup_state(&[MAGIC_TALENT, DETERMINATION], &[MANA_BOLT]);
+    enter_test_combat(&mut one_blue, CombatPhase::RangedSiege, false);
+    give_token(&mut one_blue, ManaColor::Blue);
+    assert!(!has_play_basic(&one_blue, 0));
+
+    // 2. Mana Bolt with Blue crystal + Blue token: omits the Blue token payment, auto-pays the
+    //    Blue crystal, and consumes the remaining Blue token for Ice Attack 8.
+    let mut crystal_and_token = setup_state(&[MAGIC_TALENT, DETERMINATION], &[MANA_BOLT]);
+    enter_test_combat(&mut crystal_and_token, CombatPhase::RangedSiege, false);
+    crystal_and_token.players[0].crystals.blue = 1;
+    give_token(&mut crystal_and_token, ManaColor::Blue);
+    assert!(has_play_basic(&crystal_and_token, 0));
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut crystal_and_token,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(MAGIC_TALENT),
+        },
+    );
+    assert!(!crystal_and_token.players[0].pending.has_active());
+    assert_eq!(crystal_and_token.players[0].crystals.blue, 0);
+    assert!(crystal_and_token.players[0].pure_mana.is_empty());
+    assert_eq!(crystal_and_token.players[0].combat_accumulator.attack.normal, 8);
+    assert_eq!(
+        crystal_and_token.players[0].combat_accumulator.attack.normal_elements.ice,
+        8
+    );
+
+    // 3. Mana Claim with ONLY 1 basic Blue Source die: spending it leaves no basic die in Source.
+    let mut sole_die = setup_state(&[MAGIC_TALENT, DETERMINATION], &[MANA_CLAIM]);
+    add_die(&mut sole_die, DIE_0, ManaColor::Blue, false);
+    assert!(!has_play_basic(&sole_die, 0));
+
+    // Adding a Blue token keeps the Blue Source die unclaimed so Mana Claim is castable.
+    give_token(&mut sole_die, ManaColor::Blue);
+    assert!(has_play_basic(&sole_die, 0));
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut sole_die,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(MAGIC_TALENT),
+        },
+    );
+    assert!(sole_die.players[0].pure_mana.is_empty());
+    assert!(matches!(
+        sole_die.players[0].pending.active,
+        Some(ActivePending::Choice(PendingChoice {
+            resolution: ChoiceResolution::ManaClaimModeSelect { .. },
+            ..
+        }))
+    ));
+
+    // 4. Sacrifice (Offering powered) at Night in Attack: with 1 Red + 1 Green crystal + Black token,
+    //    spending the Red crystal destroys the sole pair, so powered Sacrifice is omitted (only Offering basic runs).
+    let mut sacrifice_unpayable = setup_state(&[MAGIC_TALENT, RAGE], &[OFFERING]);
+    sacrifice_unpayable.time_of_day = TimeOfDay::Night;
+    enter_test_combat(&mut sacrifice_unpayable, CombatPhase::Attack, false);
+    sacrifice_unpayable.players[0].crystals.red = 1;
+    sacrifice_unpayable.players[0].crystals.green = 1;
+    give_token(&mut sacrifice_unpayable, ManaColor::Black);
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut sacrifice_unpayable,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(MAGIC_TALENT),
+        },
+    );
+    // Only Offering basic was castable: spends Red crystal, gains Red crystal back, leaves Black token.
+    assert!(!sacrifice_unpayable.players[0].pending.has_active());
+    assert_eq!(sacrifice_unpayable.players[0].crystals.red, 1);
+    assert_eq!(sacrifice_unpayable.players[0].crystals.green, 1);
+    assert_eq!(sacrifice_unpayable.players[0].pure_mana.len(), 1);
+    assert_eq!(sacrifice_unpayable.players[0].pure_mana[0].color, ManaColor::Black);
+
+    // Adding a Red token makes powered Sacrifice payable via [Red token, Black token] (omitting Red crystal).
+    let mut sacrifice_payable = setup_state(&[MAGIC_TALENT, RAGE], &[OFFERING]);
+    sacrifice_payable.time_of_day = TimeOfDay::Night;
+    enter_test_combat(&mut sacrifice_payable, CombatPhase::Attack, false);
+    sacrifice_payable.players[0].crystals.red = 1;
+    sacrifice_payable.players[0].crystals.green = 1;
+    give_token(&mut sacrifice_payable, ManaColor::Red);
+    give_token(&mut sacrifice_payable, ManaColor::Black);
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut sacrifice_payable,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(MAGIC_TALENT),
+        },
+    );
+    match &sacrifice_payable.players[0].pending.active {
+        Some(ActivePending::Choice(PendingChoice {
+            resolution: ChoiceResolution::MagicTalentSpellSelect { spell_entries },
+            ..
+        })) => {
+            assert_eq!(spell_entries.len(), 2);
+            assert_eq!(spell_entries[1].mode, EffectMode::Powered);
+        }
+        other => panic!("Expected Basic + Powered Offering choices, got {other:?}"),
+    }
+    apply_action(&mut sacrifice_payable, &mut undo, LegalAction::ResolveChoice { choice_index: 1 });
+    assert!(!sacrifice_payable.players[0].pending.has_active());
+    assert_eq!(sacrifice_payable.players[0].crystals.red, 0);
+    assert_eq!(sacrifice_payable.players[0].crystals.green, 0);
+    assert_eq!(sacrifice_payable.players[0].combat_accumulator.attack.siege, 4);
+}
+
+#[test]
+fn magic_talent_powered_card_boost_excludes_booster_payment_from_gain() {
+    // 1. Sole Gold token during Day with [Concentration, Magic Talent] and Green Underground Travel:
+    //    Concentration spending Gold leaves 0 mana for Magic Talent's gain -> Concentration powered NOT offered.
+    let mut sole_gold = setup_state(&[CONCENTRATION, MAGIC_TALENT], &[UNDERGROUND_TRAVEL]);
+    give_token(&mut sole_gold, ManaColor::Gold);
+    let undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&sole_gold, 0, &undo);
+    assert!(
+        !legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CONCENTRATION
+        )),
+        "Concentration powered must not be offered when its own payment exhausts Magic Talent's gain mana"
+    );
+
+    // 2. Green crystal + Gold token during Day with Red Fireball (no Blue mana):
+    //    Gold token payment is omitted; Green crystal is auto-spent for Concentration so Gold pays Red Fireball.
+    let mut crystal_plus_gold = setup_state(&[CONCENTRATION, MAGIC_TALENT], &[FIREBALL]);
+    crystal_plus_gold.players[0].crystals.green = 1;
+    give_token(&mut crystal_plus_gold, ManaColor::Gold);
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut crystal_plus_gold,
+        &mut undo,
+        LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CONCENTRATION),
+            mana_color: Some(BasicManaColor::Green),
+        },
+    );
+    assert!(!crystal_plus_gold.players[0].pending.has_active());
+    assert_eq!(crystal_plus_gold.players[0].crystals.green, 0);
+    assert!(crystal_plus_gold.players[0].pure_mana.is_empty());
+    assert_eq!(crystal_plus_gold.players[0].discard, vec![CardId::from(FIREBALL)]);
+
+    // 3. [Concentration, Magic Talent, March] with sole Gold token and Green Underground Travel:
+    //    Concentration powered IS offered (March is playable); after spending Gold, Magic Talent is
+    //    excluded as an unpayable boost target and March is auto-boosted for +6 Move.
+    let mut with_march = setup_state(&[CONCENTRATION, MAGIC_TALENT, MARCH], &[UNDERGROUND_TRAVEL]);
+    give_token(&mut with_march, ManaColor::Gold);
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut with_march,
+        &mut undo,
+        LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CONCENTRATION),
+            mana_color: Some(BasicManaColor::Green),
+        },
+    );
+    assert!(!with_march.players[0].pending.has_active());
+    assert!(with_march.players[0].pure_mana.is_empty());
+    assert_eq!(with_march.players[0].move_points, 6);
+    assert_eq!(with_march.players[0].hand, vec![CardId::from(MAGIC_TALENT)]);
 }

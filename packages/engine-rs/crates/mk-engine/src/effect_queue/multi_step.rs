@@ -336,10 +336,18 @@ pub(super) fn apply_convert_mana_to_crystal(state: &mut GameState, player_idx: u
 pub(super) fn apply_card_boost(state: &mut GameState, player_idx: usize, bonus: u32) -> ResolveResult {
     let player = &state.players[player_idx];
 
-    // Find eligible hand cards: BasicAction or AdvancedAction
+    // Find eligible hand cards: BasicAction or AdvancedAction.
+    // Exclude Magic Talent when no offer spell is currently affordable after
+    // spending the booster's mana so boosting cannot select a guaranteed no-op.
     let (eligible_indices, options) = hand_card_effect_choices(
         &player.hand,
-        is_action_card,
+        |card_id| {
+            is_action_card(card_id)
+                && mk_data::cards::get_card(card_id.as_str()).is_some_and(|def| {
+                    !matches!(def.powered_effect, CardEffect::MagicTalentPowered)
+                        || is_resolvable(state, player_idx, &def.powered_effect)
+                })
+        },
         |card_id| {
             mk_data::cards::get_card(card_id.as_str())
                 .map(|def| scale_effect(&def.powered_effect, bonus))

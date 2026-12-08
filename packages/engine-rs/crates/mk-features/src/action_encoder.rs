@@ -27,7 +27,7 @@ use crate::vocab::{ACTION_TYPE_VOCAB, CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB, UNIT
 // =============================================================================
 //
 // Preserves the 34-slot v2 wire layout while bumping choice-enrichment semantics
-// to v3 (`FEATURE_ENCODING_VERSION = 3`).
+// to v4 (`FEATURE_ENCODING_VERSION = 4`).
 //
 // Disjoint slot reuse (`24..=26`):
 // - `Move` actions write target hex context to slots 24–26
@@ -38,9 +38,9 @@ use crate::vocab::{ACTION_TYPE_VOCAB, CARD_VOCAB, ENEMY_VOCAB, SKILL_VOCAB, UNIT
 
 /// Primary scaled amount, card headline value, or binary decision flag.
 pub const SLOT_AMOUNT: usize = 0;
-/// `1.0` for `PlayCardPowered` or Mysterious Box powered option.
+/// `1.0` for `PlayCardPowered`, Mysterious Box powered, or Magic Talent powered spell option.
 pub const SLOT_IS_POWERED: usize = 1;
-/// `1.0` for `PlayCardBasic` or Mysterious Box basic option.
+/// `1.0` for `PlayCardBasic`, Mysterious Box basic, or Magic Talent basic spell option.
 pub const SLOT_IS_BASIC: usize = 2;
 /// `1.0` for `PlayCardSideways`.
 pub const SLOT_IS_SIDEWAYS: usize = 3;

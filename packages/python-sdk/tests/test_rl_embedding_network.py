@@ -717,17 +717,18 @@ class LegacySourceCheckpointTest(unittest.TestCase):
             path = Path(tmpdir) / "current.pt"
             policy.save_checkpoint(path)
             payload = torch.load(path, map_location="cpu", weights_only=True)
-            # Head must bump vocabulary_version beyond (1, 2) and encoding_version to 3
+            # Head must bump vocabulary_version beyond (1, 2) and encoding_version to 4
             self.assertGreater(payload.get("vocabulary_version", 0), 2)
-            self.assertEqual(payload.get("encoding_version"), 3)
+            self.assertEqual(payload.get("encoding_version"), 4)
 
-            # A v2 checkpoint (pre-#1233 choice enrichment) must be rejected
-            v2_path = Path(tmpdir) / "enc_v2.pt"
-            v2_payload = dict(payload)
-            v2_payload["encoding_version"] = 2
-            torch.save(v2_payload, v2_path)
-            with self.assertRaises(ValueError):
-                ReinforcePolicy.load_checkpoint(v2_path, device_override="cpu")
+            # Pre-#1315 v3 and pre-#1233 v2 checkpoints must be rejected
+            for stale_ver in (2, 3):
+                stale_path = Path(tmpdir) / f"enc_v{stale_ver}.pt"
+                stale_payload = dict(payload)
+                stale_payload["encoding_version"] = stale_ver
+                torch.save(stale_payload, stale_path)
+                with self.assertRaises(ValueError):
+                    ReinforcePolicy.load_checkpoint(stale_path, device_override="cpu")
 
             # A base v2 checkpoint without encoding_version must be rejected
             base_v2_path = Path(tmpdir) / "base_v2.pt"
@@ -753,7 +754,7 @@ class LegacySourceCheckpointTest(unittest.TestCase):
         from unittest.mock import patch
         import mk_python
 
-        self.assertEqual(getattr(mk_python, "FEATURE_ENCODING_VERSION", None), 3)
+        self.assertEqual(getattr(mk_python, "FEATURE_ENCODING_VERSION", None), 4)
 
         policy = ReinforcePolicy(PolicyGradientConfig(embedding_dim=8, hidden_size=64, device="cpu", d_model=32))
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -763,6 +764,7 @@ class LegacySourceCheckpointTest(unittest.TestCase):
             for stale_ext in (
                 SimpleNamespace(),  # Pre-#1211 extension has no FEATURE_ENCODING_VERSION
                 SimpleNamespace(FEATURE_ENCODING_VERSION=2),  # Pre-#1233 v2 extension
+                SimpleNamespace(FEATURE_ENCODING_VERSION=3),  # Pre-#1315 v3 extension
             ):
                 with patch.dict(sys.modules, {"mk_python": stale_ext}):
                     with self.assertRaises(ValueError):

@@ -36,7 +36,9 @@ pub use vocab::{
 /// - v3: exhaustive choice enrichment via shared choice descriptors (Done/Skip flags,
 ///   MysteriousBox, PeacefulMoment/PuppetMaster/CurseAttackIndex IDs, DeepMine,
 ///   SelectCombatEnemy, and UnitAbilityChoice including Altem Mages mana costs) (#1233)
-pub const FEATURE_ENCODING_VERSION: u32 = 3;
+/// - v4: Magic Talent offer-spell Basic/Powered mode flags (`SLOT_IS_BASIC`/`SLOT_IS_POWERED`)
+///   and colored-card discard choice encoding (#1315)
+pub const FEATURE_ENCODING_VERSION: u32 = 4;
 
 use mk_types::legal_action::LegalActionSet;
 use mk_types::state::GameState;

@@ -30,7 +30,7 @@ use crate::mana::{self, ManaPaymentSource};
 use crate::undo::UndoStack;
 use mk_data::cards::{CardCategory, CardDefinition};
 use mk_types::effect::CardEffect;
-use mk_types::enums::{BasicManaColor, DeedCardType, ManaColor};
+use mk_types::enums::{BasicManaColor, CombatPhase, ManaColor};
 use mk_types::ids::CardId;
 use mk_types::pending::{
     ActivePending, CardManaPayment, CardManaSource, ChoiceResolution, ContinuationEntry,
@@ -71,11 +71,21 @@ fn is_offer_spell_castable(
     };
 
     // Magic Talent S5 / Basic Action Cards O5:
-    // No Combat spell outside Combat, and no Healing spell during Combat.
-    if state.combat.is_none() && categories.contains(&CardCategory::Combat) {
-        return false;
-    }
-    if state.combat.is_some() && categories.contains(&CardCategory::Healing) {
+    // No Combat spell outside Combat, no Healing spell during Combat, and
+    // enforce ordinary combat-phase restrictions (e.g., Tornado only in Attack).
+    if let Some(combat) = state.combat.as_ref() {
+        if combat.phase == CombatPhase::AssignDamage
+            || categories.contains(&CardCategory::Healing)
+            || crate::legal_actions::cards::is_combat_effect_dominated(
+                state,
+                player_idx,
+                combat.phase,
+                effect,
+            )
+        {
+            return false;
+        }
+    } else if categories.contains(&CardCategory::Combat) {
         return false;
     }
 
@@ -230,7 +240,7 @@ fn validated_spell_cast(
     }
     let cost = card_payment::cost(&spell_def, entry.mode, None)?;
     let payments: Vec<_> =
-        card_payment::payments(state, player_idx, DeedCardType::Spell, cost).collect();
+        card_payment::payments_for_card(state, player_idx, &spell_def, entry.mode, cost).collect();
     if payments.is_empty() {
         return None;
     }
