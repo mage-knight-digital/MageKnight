@@ -739,13 +739,38 @@ pub(crate) fn plan_mana_payment(
     .then_some(search.plan)
 }
 
+enum BorrowedManaPayment<'a> {
+    Token {
+        index: usize,
+        color: ManaColor,
+    },
+    Die {
+        die_id: &'a SourceDieId,
+        color: ManaColor,
+    },
+    Crystal(BasicManaColor),
+}
+
+impl BorrowedManaPayment<'_> {
+    fn into_owned(self) -> ManaPaymentSource {
+        match self {
+            Self::Token { index, color } => ManaPaymentSource::Token { index, color },
+            Self::Die { die_id, color } => ManaPaymentSource::Die {
+                die_id: die_id.clone(),
+                color,
+            },
+            Self::Crystal(basic) => ManaPaymentSource::Crystal(basic),
+        }
+    }
+}
+
 /// Select the highest-priority mana source to pay a single `color`, short-circuiting
 /// on the first eligible source with zero heap allocations.
-pub(crate) fn select_mana_payment(
-    state: &GameState,
+fn select_borrowed_mana_payment<'a>(
+    state: &'a GameState,
     player_idx: usize,
     color: ManaColor,
-) -> Option<ManaPaymentSource> {
+) -> Option<BorrowedManaPayment<'a>> {
     let gold_allowed = is_gold_mana_allowed(state, player_idx);
     let black_allowed = is_black_mana_allowed(state, player_idx);
     if (color == ManaColor::Black && !black_allowed) || (color == ManaColor::Gold && !gold_allowed)
@@ -758,13 +783,13 @@ pub(crate) fn select_mana_payment(
 
     // 1. Matching-color token
     if let Some(index) = find_unused_token(&player.pure_mana, color, &[]) {
-        return Some(ManaPaymentSource::Token { index, color });
+        return Some(BorrowedManaPayment::Token { index, color });
     }
 
     // 2. Gold wild token (basic colors only, when Gold is allowed)
     if allow_gold_wild {
         if let Some(index) = find_unused_token(&player.pure_mana, ManaColor::Gold, &[]) {
-            return Some(ManaPaymentSource::Token {
+            return Some(BorrowedManaPayment::Token {
                 index,
                 color: ManaColor::Gold,
             });
@@ -776,8 +801,8 @@ pub(crate) fn select_mana_payment(
     // 3. Matching-color shared Source die
     if shared_remaining > 0 {
         if let Some(die) = find_unused_die(state, player_idx, color, shared_remaining, true, &[]) {
-            return Some(ManaPaymentSource::Die {
-                die_id: die.id.clone(),
+            return Some(BorrowedManaPayment::Die {
+                die_id: &die.id,
                 color: die.color,
             });
         }
@@ -785,8 +810,8 @@ pub(crate) fn select_mana_payment(
 
     // 4. Matching-color reserved Mana Steal die
     if let Some(die) = find_unused_die(state, player_idx, color, shared_remaining, false, &[]) {
-        return Some(ManaPaymentSource::Die {
-            die_id: die.id.clone(),
+        return Some(BorrowedManaPayment::Die {
+            die_id: &die.id,
             color: die.color,
         });
     }
@@ -796,8 +821,8 @@ pub(crate) fn select_mana_payment(
         if let Some(die) =
             find_unused_die(state, player_idx, ManaColor::Gold, shared_remaining, true, &[])
         {
-            return Some(ManaPaymentSource::Die {
-                die_id: die.id.clone(),
+            return Some(BorrowedManaPayment::Die {
+                die_id: &die.id,
                 color: die.color,
             });
         }
@@ -808,8 +833,8 @@ pub(crate) fn select_mana_payment(
         if let Some(die) =
             find_unused_die(state, player_idx, ManaColor::Gold, shared_remaining, false, &[])
         {
-            return Some(ManaPaymentSource::Die {
-                die_id: die.id.clone(),
+            return Some(BorrowedManaPayment::Die {
+                die_id: &die.id,
                 color: die.color,
             });
         }
@@ -817,12 +842,21 @@ pub(crate) fn select_mana_payment(
 
     // 7. Matching-color crystal
     let basic = to_basic_mana_color(color)?;
-    (crystal_count(&player.crystals, basic) > 0).then_some(ManaPaymentSource::Crystal(basic))
+    (crystal_count(&player.crystals, basic) > 0).then_some(BorrowedManaPayment::Crystal(basic))
 }
 
-/// Check if a player can afford a single mana cost of `color`.
+/// Select the highest-priority owned mana source to pay a single `color`.
+pub(crate) fn select_mana_payment(
+    state: &GameState,
+    player_idx: usize,
+    color: ManaColor,
+) -> Option<ManaPaymentSource> {
+    select_borrowed_mana_payment(state, player_idx, color).map(BorrowedManaPayment::into_owned)
+}
+
+/// Check if a player can afford a single mana cost of `color` (zero heap allocations).
 pub(crate) fn can_afford_mana_cost(state: &GameState, player_idx: usize, color: ManaColor) -> bool {
-    select_mana_payment(state, player_idx, color).is_some()
+    select_borrowed_mana_payment(state, player_idx, color).is_some()
 }
 
 /// Check if a player can afford all `costs` simultaneously.

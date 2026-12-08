@@ -467,11 +467,19 @@ fn commerce_state_hash(state: &GameState) -> u64 {
     tokens.sort_unstable();
     tokens.hash(&mut h);
 
-    // Source dice state (relevant for powered card plays)
+    // Source dice state and allowance (relevant for powered card plays and BuySpell)
     for die in &state.source.dice {
+        (die.color as u8).hash(&mut h);
         die.is_depleted.hash(&mut h);
         die.taken_by_player_id.is_some().hash(&mut h);
     }
+    crate::mana::source_dice_remaining(state, 0, false).hash(&mut h);
+    p.tactic_state.mana_steal_used_this_turn.hash(&mut h);
+    p.tactic_state
+        .stored_mana_die
+        .as_ref()
+        .map(|stored| (stored.die_id.as_str(), stored.color as u8))
+        .hash(&mut h);
 
     // Units (relevant for recruitment & healing decisions)
     p.units.len().hash(&mut h);

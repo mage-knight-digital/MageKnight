@@ -3189,13 +3189,28 @@ fn altem_mages_coldfire_blue_attack_consumes_mana() {
 #[test]
 fn altem_mages_attack_modifier_not_enumerated_without_black_mana() {
     let (mut state, undo) = setup_altem_mages_combat(CombatPhase::Attack);
+    state.time_of_day = TimeOfDay::Night;
     state.players[0].pure_mana.clear();
+    state.source.dice.clear();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let action = legal.actions.iter().find(|a| matches!(a,
         LegalAction::ActivateUnit { unit_instance_id, ability_index: 2, .. }
         if unit_instance_id.as_str() == "unit_am"
     ));
     assert!(action.is_none(), "AttackModifier should NOT be available without black mana");
+
+    // Positive control: adding a Black token enables the modifier at Night.
+    state.players[0].pure_mana.push(mk_types::state::ManaToken {
+        color: ManaColor::Black,
+        source: mk_types::state::ManaTokenSource::Die,
+        cannot_power_spells: false,
+    });
+    let legal_with_black = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let action_with_black = legal_with_black.actions.iter().find(|a| matches!(a,
+        LegalAction::ActivateUnit { unit_instance_id, ability_index: 2, .. }
+        if unit_instance_id.as_str() == "unit_am"
+    ));
+    assert!(action_with_black.is_some(), "AttackModifier should be available at Night with black mana");
 }
 
 #[test]
