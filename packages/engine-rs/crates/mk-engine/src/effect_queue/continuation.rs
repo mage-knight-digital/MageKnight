@@ -97,6 +97,25 @@ pub(crate) fn run_effect(
     run_effects(state, player_idx, effects, attribution, undo)
 }
 
+/// Run an effect followed by its saved continuation, collecting any nested
+/// mana-spend colors so the caller can trigger Mana Enhancement after its own
+/// powering payment.
+pub(crate) fn run_effect_deferring_mana_enhancement(
+    state: &mut GameState,
+    player_idx: usize,
+    effect: QueuedEffect,
+    continuation: Vec<ContinuationEntry>,
+    attribution: PendingChoiceAttribution,
+    undo: Option<&mut UndoStack>,
+) -> (ContinuationOutcome, Vec<mk_types::enums::ManaColor>) {
+    let mut effects = vec![effect];
+    effects.extend(continuation.into_iter().map(|entry| QueuedEffect {
+        effect: entry.effect,
+        source_card_id: entry.source_card_id,
+    }));
+    run_effects_internal(state, player_idx, effects, attribution, undo, true)
+}
+
 /// Resume saved entries in their original order, retaining their individual sources.
 pub(crate) fn run_continuation(
     state: &mut GameState,
@@ -147,10 +166,28 @@ pub(crate) fn run_effects(
     attribution: PendingChoiceAttribution,
     undo: Option<&mut UndoStack>,
 ) -> ContinuationOutcome {
+    run_effects_internal(state, player_idx, effects, attribution, undo, false).0
+}
+
+fn run_effects_internal(
+    state: &mut GameState,
+    player_idx: usize,
+    effects: Vec<QueuedEffect>,
+    attribution: PendingChoiceAttribution,
+    undo: Option<&mut UndoStack>,
+    defer_mana_enhancement: bool,
+) -> (ContinuationOutcome, Vec<mk_types::enums::ManaColor>) {
     let mut queue = EffectQueue::new();
     queue.push_continuation(effects);
 
-    match queue.drain_with_undo(state, player_idx, undo) {
+    let drain_result = if defer_mana_enhancement {
+        queue.drain_with_undo_deferring_mana_enhancement(state, player_idx, undo)
+    } else {
+        queue.drain_with_undo(state, player_idx, undo)
+    };
+    let deferred_colors = queue.take_deferred_mana_enhancement_colors();
+
+    let outcome = match drain_result {
         DrainResult::Complete => ContinuationOutcome::Complete,
         DrainResult::NeedsChoice {
             options,
@@ -197,7 +234,8 @@ pub(crate) fn run_effects(
             ContinuationOutcome::ChoiceInstalled
         }
         DrainResult::PendingSet => ContinuationOutcome::CustomPending,
-    }
+    };
+    (outcome, deferred_colors)
 }
 
 #[cfg(test)]

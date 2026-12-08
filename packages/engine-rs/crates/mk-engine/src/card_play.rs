@@ -194,7 +194,7 @@ pub(crate) fn resolve_paid_card_with_continuation(
     }
 
     let trigger_effect = (payment.is_some() && mode == EffectMode::Powered).then(|| effect.clone());
-    let outcome = continuation::run_effect(
+    let (outcome, nested_mana_spent) = continuation::run_effect_deferring_mana_enhancement(
         state,
         player_idx,
         QueuedEffect {
@@ -222,6 +222,9 @@ pub(crate) fn resolve_paid_card_with_continuation(
             check_mana_overload_trigger(state, player_idx, colored, effect);
         }
         check_mana_enhancement_trigger(state, player_idx, colored);
+    }
+    for nested_color in nested_mana_spent {
+        check_mana_enhancement_trigger(state, player_idx, nested_color);
     }
 
     match outcome {

@@ -14,7 +14,10 @@ use mk_types::{
         BasicManaColor, CombatPhase, Hero, ManaColor, RoundPhase, TimeOfDay, UnitState,
     },
     events::GameEvent,
-    ids::{CardId, CombatInstanceId, EnemyId, ModifierId, SourceDieId, UnitId, UnitInstanceId},
+    ids::{
+        CardId, CombatInstanceId, EnemyId, ModifierId, SkillId, SourceDieId, UnitId,
+        UnitInstanceId,
+    },
     legal_action::LegalAction,
     modifier::{ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, RuleOverride},
     pending::{
@@ -39,6 +42,7 @@ const WINGS_OF_WIND: &str = "wings_of_wind";
 const UNDERGROUND_TRAVEL: &str = "underground_travel";
 const MIST_FORM: &str = "mist_form";
 const FIREBALL: &str = "fireball";
+const TREMOR: &str = "tremor";
 const SNOWSTORM: &str = "snowstorm";
 const RESTORATION: &str = "restoration";
 const ENERGY_FLOW: &str = "energy_flow";
@@ -50,6 +54,7 @@ const DIE_1: &str = "die_1";
 const ENEMY_INST_0: &str = "enemy_0";
 const PROWLERS: &str = "prowlers";
 const MOD_RULE: &str = "test_rule_override";
+const KRANG_MANA_ENHANCEMENT: &str = "krang_mana_enhancement";
 
 fn setup_state(hand: &[&str], spells: &[&str]) -> GameState {
     let mut state = create_solo_game(42, Hero::Arythea);
@@ -913,15 +918,108 @@ fn magic_talent_powered_card_boost_needs_only_second_mana() {
 }
 
 #[test]
+fn magic_talent_powered_mana_enhancement_claims_first_spent_color_consistently() {
+    // 1. Blue powering token + Red gain token: Blue was spent first, so Mana Enhancement
+    //    must mark Blue on BOTH the single-spell auto path and the multi-spell choice path.
+    for (spells, needs_choice) in [(&[FIREBALL][..], false), (&[FIREBALL, TREMOR][..], true)] {
+        let mut state = setup_state(&[MAGIC_TALENT], spells);
+        state.players[0].hero = Hero::Krang;
+        state.players[0].skills = vec![SkillId::from(KRANG_MANA_ENHANCEMENT)];
+        give_token(&mut state, ManaColor::Blue);
+        give_token(&mut state, ManaColor::Red);
+
+        let mut undo = UndoStack::new();
+        apply_action(
+            &mut state,
+            &mut undo,
+            LegalAction::PlayCardPowered {
+                hand_index: 0,
+                card_id: CardId::from(MAGIC_TALENT),
+                mana_color: Some(BasicManaColor::Blue),
+            },
+        );
+        if needs_choice {
+            apply_action(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+        }
+
+        assert_eq!(
+            state.mana_enhancement_center.as_ref().map(|c| c.marked_color),
+            Some(BasicManaColor::Blue),
+            "powering Blue mana was spent before gain Red mana (spells={spells:?})"
+        );
+        assert_eq!(state.players[0].crystals.blue, 1);
+        assert_eq!(state.players[0].crystals.red, 0);
+        assert_eq!(state.players[0].discard, vec![CardId::from(FIREBALL)]);
+    }
+
+    // 2. Gold powering token + Red gain token: Gold does not trigger Mana Enhancement,
+    //    so Red triggers it consistently on BOTH single-spell and multi-spell paths.
+    for (spells, needs_choice) in [(&[FIREBALL][..], false), (&[FIREBALL, TREMOR][..], true)] {
+        let mut state = setup_state(&[MAGIC_TALENT], spells);
+        state.players[0].hero = Hero::Krang;
+        state.players[0].skills = vec![SkillId::from(KRANG_MANA_ENHANCEMENT)];
+        give_token(&mut state, ManaColor::Gold);
+        give_token(&mut state, ManaColor::Red);
+
+        let mut undo = UndoStack::new();
+        apply_action(
+            &mut state,
+            &mut undo,
+            LegalAction::PlayCardPowered {
+                hand_index: 0,
+                card_id: CardId::from(MAGIC_TALENT),
+                mana_color: Some(BasicManaColor::Blue),
+            },
+        );
+        if needs_choice {
+            apply_action(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+        }
+
+        assert_eq!(
+            state.mana_enhancement_center.as_ref().map(|c| c.marked_color),
+            Some(BasicManaColor::Red),
+            "Gold powering mana does not trigger Mana Enhancement, so gain Red mana triggers it (spells={spells:?})"
+        );
+        assert_eq!(state.players[0].crystals.red, 1);
+        assert_eq!(state.players[0].crystals.blue, 0);
+        assert_eq!(state.players[0].discard, vec![CardId::from(FIREBALL)]);
+    }
+}
+
+#[test]
 fn magic_talent_stale_pending_choices_fail_without_mutating_state() {
-    // Stale MagicTalentSpellSelect with no mana must fail and leave pending/offer intact.
+    // 1. Stale MagicTalentDiscardSelect (hand card replaced by colorless wound) leaves full state unchanged.
+    let mut discard_state = setup_state(&[WOUND], &[MIND_READ]);
+    give_token(&mut discard_state, ManaColor::White);
+    discard_state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: Some(CardId::from(MAGIC_TALENT)),
+        skill_id: None,
+        unit_instance_id: None,
+        options: vec![CardEffect::Noop],
+        continuation: vec![ContinuationEntry {
+            effect: CardEffect::GainMove { amount: 2 },
+            source_card_id: Some(CardId::from(MARCH)),
+        }],
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::MagicTalentDiscardSelect {
+            eligible_hand_indices: vec![0],
+        },
+    }));
+    let discard_before = serde_json::to_value(&discard_state).unwrap();
+    assert!(resolve_pending_choice(&mut discard_state, 0, 0).is_err());
+    assert_eq!(serde_json::to_value(&discard_state).unwrap(), discard_before);
+
+    // 2. Stale MagicTalentSpellSelect with no mana leaves complete state (pending, resources, continuation) unchanged.
     let mut spell_state = setup_state(&[], &[MIND_READ]);
     spell_state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
         card_id: Some(CardId::from(MAGIC_TALENT)),
         skill_id: None,
         unit_instance_id: None,
         options: vec![CardEffect::Noop],
-        continuation: Vec::new(),
+        continuation: vec![ContinuationEntry {
+            effect: CardEffect::GainMove { amount: 2 },
+            source_card_id: Some(CardId::from(MARCH)),
+        }],
         movement_bonus_applied: false,
         resolution: ChoiceResolution::MagicTalentSpellSelect {
             spell_entries: vec![MagicTalentSpellEntry {
@@ -932,25 +1030,27 @@ fn magic_talent_stale_pending_choices_fail_without_mutating_state() {
             }],
         },
     }));
+    let spell_before = serde_json::to_value(&spell_state).unwrap();
     assert!(resolve_pending_choice(&mut spell_state, 0, 0).is_err());
-    assert!(spell_state.players[0].pending.has_active());
-    assert_eq!(spell_state.offers.spells, vec![CardId::from(MIND_READ)]);
+    assert_eq!(serde_json::to_value(&spell_state).unwrap(), spell_before);
 
-    // Stale MagicTalentGainSelect with no mana must fail and leave offer/discard intact.
+    // 3. Stale MagicTalentGainSelect with no mana leaves complete state (pending, offer, discard, continuation) unchanged.
     let mut gain_state = setup_state(&[], &[FIREBALL]);
     gain_state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
         card_id: Some(CardId::from(MAGIC_TALENT)),
         skill_id: None,
         unit_instance_id: None,
         options: vec![CardEffect::Noop],
-        continuation: Vec::new(),
+        continuation: vec![ContinuationEntry {
+            effect: CardEffect::GainMove { amount: 2 },
+            source_card_id: Some(CardId::from(MARCH)),
+        }],
         movement_bonus_applied: false,
         resolution: ChoiceResolution::MagicTalentGainSelect {
             gain_entries: vec![(0, CardId::from(FIREBALL), BasicManaColor::Red)],
         },
     }));
+    let gain_before = serde_json::to_value(&gain_state).unwrap();
     assert!(resolve_pending_choice(&mut gain_state, 0, 0).is_err());
-    assert!(gain_state.players[0].pending.has_active());
-    assert_eq!(gain_state.offers.spells, vec![CardId::from(FIREBALL)]);
-    assert!(gain_state.players[0].discard.is_empty());
+    assert_eq!(serde_json::to_value(&gain_state).unwrap(), gain_before);
 }

@@ -315,15 +315,17 @@ pub(super) fn apply_magic_talent_powered(
             else {
                 return ResolveResult::Skipped;
             };
-            gain_spell_with_payment(
+            match gain_spell_with_payment(
                 state,
                 player_idx,
                 offer_idx,
                 spell_id,
                 payment,
                 undo.as_deref_mut(),
-            );
-            ResolveResult::Applied
+            ) {
+                Some(consumed_color) => ResolveResult::AppliedWithManaSpent(consumed_color),
+                None => ResolveResult::Applied,
+            }
         },
         |gain_entries| ChoiceResolution::MagicTalentGainSelect { gain_entries },
     )
@@ -465,14 +467,20 @@ pub(super) fn resolve_choice(
                 ));
             };
 
-            gain_spell_with_payment(
+            if let Some(consumed_color) = gain_spell_with_payment(
                 state,
                 player_idx,
                 offer_index,
                 spell_id,
                 payment,
                 undo.as_deref_mut(),
-            );
+            ) {
+                crate::card_play::check_mana_enhancement_trigger(
+                    state,
+                    player_idx,
+                    consumed_color,
+                );
+            }
             super::continuation::run_continuation(
                 state,
                 player_idx,
@@ -498,13 +506,10 @@ fn gain_spell_with_payment(
     spell_id: CardId,
     payment: ManaPaymentSource,
     undo: Option<&mut UndoStack>,
-) {
+) -> Option<ManaColor> {
     let Ok(consumed) = mana::consume_mana_payment_plan(state, player_idx, &[payment]) else {
-        return;
+        return None;
     };
-    if let Some(&consumed_color) = consumed.first() {
-        crate::card_play::check_mana_enhancement_trigger(state, player_idx, consumed_color);
-    }
     if offer_index < state.offers.spells.len() {
         state.offers.spells.remove(offer_index);
         if replenish_spell_offer(state) {
@@ -514,4 +519,5 @@ fn gain_spell_with_payment(
         }
     }
     state.players[player_idx].discard.push(spell_id);
+    consumed.into_iter().next()
 }
