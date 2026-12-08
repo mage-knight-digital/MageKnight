@@ -223,12 +223,33 @@ pub(crate) fn is_skill_usable_in_context(
         return false;
     }
 
+    // Battle Frenzy only produces melee attack (usable in Attack phase, or in Ranged/Siege
+    // when AddSiegeToAttacks mirrors melee attacks to siege).
+    if skill_id.as_str() == KRANG_BATTLE_FRENZY_SKILL_ID {
+        let usable_phase = match combat_phase {
+            Some(CombatPhase::Attack) => true,
+            Some(CombatPhase::RangedSiege) => state.active_modifiers.iter().any(|m| {
+                crate::modifiers::modifier_applies_to_player(m, &player.id)
+                    && matches!(
+                        m.effect,
+                        mk_types::modifier::ModifierEffect::AddSiegeToAttacks
+                    )
+            }),
+            _ => false,
+        };
+        if !usable_phase {
+            return false;
+        }
+    }
+
     // Suppress influence-only skills when player is not interacting (same as cards).
+    // Arcane Disguise is exempt because its IgnoreReputation option is usable outside
+    // interaction (pending-choice enumeration hides its Influence option when not interacting).
     let is_interacting = (player.flags.contains(PlayerFlags::IS_INTERACTING)
         && !player.flags.contains(PlayerFlags::IS_RESTING)
         && !player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN))
         || player.flags.contains(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING);
-    if !is_interacting {
+    if !is_interacting && skill_id.as_str() != KRANG_ARCANE_DISGUISE_SKILL_ID {
         if let Some(ref effect) = def.effect {
             if crate::legal_actions::cards::is_influence_only(effect) {
                 return false;
@@ -247,6 +268,12 @@ pub(crate) fn can_borrow_skill(
     excluded_hand_index: Option<usize>,
 ) -> bool {
     use mk_data::skills::{get_skill, SkillUsageType};
+
+    // Shapeshift currently only writes ModifierEffect::ShapeshiftActive, which card
+    // enumeration and execution do not consume yet; exclude it from Circlet until wired up.
+    if skill_id.as_str() == mk_data::skills::BRAEVALAR_SHAPESHIFT {
+        return false;
+    }
 
     let Some(def) = get_skill(skill_id.as_str()) else {
         return false;
