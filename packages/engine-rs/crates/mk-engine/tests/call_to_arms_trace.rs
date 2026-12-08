@@ -108,6 +108,15 @@ fn no_eligible(powered: bool, room: bool, units: &[&str]) -> Value {
     );
     json!({"result": format!("{:?}", queue.drain(&mut state, 0)), "snapshot": snapshot(&state, &UndoStack::new(), json!([]))})
 }
+
+// The historical trace predates public-safe descriptions for unit abilities.
+fn baseline_with_public_descriptions() -> Value {
+    let mut baseline: Value =
+        serde_json::from_str(include_str!("fixtures/call_to_arms_main.json")).unwrap();
+    baseline["basic_multiple_ability_first"][3]["events"][0]["chosen_description"] = json!("Attack 2");
+    baseline["basic_multiple_ability_last"][3]["events"][0]["chosen_description"] = json!("Move 2");
+    baseline
+}
 #[test]
 fn call_matches_main_baseline() {
     let actual = json!({"basic_none": no_eligible(false, true, &[FAMILIARS]),
@@ -120,15 +129,13 @@ fn call_matches_main_baseline() {
       "powered_single": play_trace(&[PEASANTS], true, &[]),
       "powered_multiple": play_trace(&[FAMILIARS, PEASANTS, FORESTERS], true, &[1])
     });
-    let expected: Value =
-        serde_json::from_str(include_str!("fixtures/call_to_arms_main.json")).unwrap();
+    let expected = baseline_with_public_descriptions();
     assert_eq!(actual, expected);
 }
 
 #[test]
 fn baseline_pauses_resume_with_the_same_results() {
-    let baseline: Value =
-        serde_json::from_str(include_str!("fixtures/call_to_arms_main.json")).unwrap();
+    let baseline = baseline_with_public_descriptions();
     for (scenario, choices) in [
         ("basic_single_ability", vec![(1, 0)]),
         ("basic_no_converted_ability", vec![(1, 0)]),

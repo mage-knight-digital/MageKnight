@@ -444,6 +444,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn choice_auto_resolve_emits_event() {
         let mut state = test_state();
+        state.players[0].play_area.push(CardId::from("tranquility"));
         let mut queue = EffectQueue::new();
         // Tranquility-like: Healing OR Draw. No wounds → only Draw is resolvable.
         queue.push(

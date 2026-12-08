@@ -1202,6 +1202,47 @@ mod tests {
     }
 
     #[test]
+    fn opponent_state_update_does_not_reveal_scout_choice_index() {
+        use mk_types::{
+            enums::{EnemyColor, RoundPhase},
+            ids::UnitInstanceId,
+            pending::{ActivePending, UnitAbilityChoiceOption},
+        };
+        const SCOUT_UNIT: &str = "scouts_1";
+        let mut state = mk_engine::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.players[0].pending.active = Some(ActivePending::UnitAbilityChoice {
+            unit_instance_id: UnitInstanceId::from(SCOUT_UNIT),
+            options: vec![
+                UnitAbilityChoiceOption::ScoutPeekPile {
+                    color: EnemyColor::Green,
+                    fame_bonus: 0,
+                },
+                UnitAbilityChoiceOption::ScoutPeekPile {
+                    color: EnemyColor::Red,
+                    fame_bonus: 0,
+                },
+            ],
+            wound_self: false,
+            remaining_choices: 0,
+        });
+        let mut undo = UndoStack::new();
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let action = LegalAction::ResolveChoice { choice_index: 1 };
+        let result = apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).unwrap();
+        let update = make_player_state_update(&state, &undo, 1, result.events);
+        let serialized = serde_json::to_value(update).unwrap();
+        let event = serialized["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|event| event["type"] == "choiceResolved")
+            .unwrap();
+        assert_eq!(event["choice_index"], 0);
+        assert_eq!(event["chosen_description"], "Scout a draw pile");
+    }
+
+    #[test]
     fn create_room_validates_player_count_and_scenario() {
         let mut reg = RoomRegistry::new();
 

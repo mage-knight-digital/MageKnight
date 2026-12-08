@@ -1,0 +1,420 @@
+//! Public-only narration and attribution for broadcast choice events.
+//!
+//! Do not fall back to owner-facing labels or debug formatting here. A new
+//! choice resolution must be explicitly classified before it can compile.
+
+use mk_types::effect::{CardEffect, EffectType};
+use mk_types::ids::{CardId, SkillId};
+use mk_types::modifier::{ModifierEffect, RuleOverride};
+use mk_types::pending::{ActivePending, ChoiceResolution, UnitAbilityChoiceOption};
+use mk_types::state::{GameState, PlayerState};
+
+/// Only identities already visible in a client snapshot may be attributed.
+/// Hidden historical sources are omitted because the state has no public-history ledger.
+pub(crate) fn public_card_source(state: &GameState, card: Option<&CardId>) -> Option<CardId> {
+    card.filter(|id| {
+        state
+            .players
+            .iter()
+            .any(|player| player.play_area.contains(id))
+            || state.offers.advanced_actions.contains(id)
+            || state.offers.spells.contains(id)
+    })
+    .cloned()
+}
+
+pub(crate) fn public_skill_source(state: &GameState, skill: Option<&SkillId>) -> Option<SkillId> {
+    skill
+        .filter(|id| {
+            state.offers.common_skills.contains(id)
+                || state
+                    .players
+                    .iter()
+                    .any(|player| player.skills.contains(id))
+        })
+        .cloned()
+}
+
+/// Describe only effects whose existing description is known to contain public data.
+/// Unknown effects and modifiers intentionally return no description.
+pub(crate) fn public_effect_description(effect: &CardEffect) -> Option<String> {
+    match effect {
+        CardEffect::GainMove { .. }
+        | CardEffect::GainInfluence { .. }
+        | CardEffect::GainAttack { .. }
+        | CardEffect::GainBlock { .. }
+        | CardEffect::GainHealing { .. }
+        | CardEffect::GainMana { .. }
+        | CardEffect::DrawCards { .. }
+        | CardEffect::GainFame { .. }
+        | CardEffect::ChangeReputation { .. }
+        | CardEffect::GainCrystal { .. }
+        | CardEffect::TakeWound
+        | CardEffect::ReadyUnit { .. }
+        | CardEffect::HealUnit { .. }
+        | CardEffect::Cure { .. }
+        | CardEffect::CardBoost { .. }
+        | CardEffect::HandLimitBonus { .. }
+        | CardEffect::GainBlockElement { .. }
+        | CardEffect::ConvertManaToCrystal
+        | CardEffect::Training { .. }
+        | CardEffect::Decompose { .. }
+        | CardEffect::EnergyFlow { .. }
+        | CardEffect::PureMagic { .. }
+        | CardEffect::ManaDrawPowered { .. }
+        | CardEffect::DiscardForBonus { .. }
+        | CardEffect::MaximalEffect { .. }
+        | CardEffect::DiscardForAttack { .. }
+        | CardEffect::SelectCombatEnemy { .. }
+        | CardEffect::ManaBolt { .. }
+        | CardEffect::ManaClaim { .. }
+        | CardEffect::SelectUnitForModifier { .. }
+        | CardEffect::SongOfWindPowered
+        | CardEffect::RushOfAdrenaline { .. }
+        | CardEffect::PowerOfCrystalsBasic
+        | CardEffect::PowerOfCrystalsPowered
+        | CardEffect::CrystalMasteryBasic
+        | CardEffect::CrystalMasteryPowered
+        | CardEffect::ManaMeltdown { .. }
+        | CardEffect::MindRead { .. }
+        | CardEffect::WingsOfNight
+        | CardEffect::PossessEnemy
+        | CardEffect::Meditation { .. }
+        | CardEffect::GrantWoundImmunity
+        | CardEffect::ReadyAllUnits
+        | CardEffect::HealAllUnits
+        | CardEffect::ActivateBannerProtection
+        | CardEffect::FamePerEnemyDefeated { .. }
+        | CardEffect::RollDieForWound { .. }
+        | CardEffect::ChooseBonusWithRisk { .. }
+        | CardEffect::CircletOfProficiencyBasic
+        | CardEffect::CircletOfProficiencyPowered
+        | CardEffect::GainAttackBowResolved { .. }
+        | CardEffect::ScheduleEndTurn { .. }
+        | CardEffect::Disease
+        | CardEffect::DiscardForCrystal { .. }
+        | CardEffect::Sacrifice
+        | CardEffect::AttackWithDefeatBonus { .. }
+        | CardEffect::ReadyUnitsBudget { .. }
+        | CardEffect::RollForCrystals { .. } => effect.describe(),
+        CardEffect::ApplyModifier {
+            effect: modifier, ..
+        } => match modifier {
+            ModifierEffect::RuleOverride { rule } => match rule {
+                RuleOverride::IgnoreFortification
+                | RuleOverride::IgnoreReputation
+                | RuleOverride::IgnoreRampagingProvoke
+                | RuleOverride::WoundsPlayableSideways
+                | RuleOverride::GoldAsBlack
+                | RuleOverride::BlackAsGold
+                | RuleOverride::BlackAsAnyColor
+                | RuleOverride::GoldAsAnyColor
+                | RuleOverride::TerrainDayNightSwap
+                | RuleOverride::SourceBlocked
+                | RuleOverride::ExtraSourceDie
+                | RuleOverride::MoveCardsInCombat
+                | RuleOverride::InfluenceCardsInCombat
+                | RuleOverride::ExtendedExplore
+                | RuleOverride::UnitsCannotAbsorbDamage
+                | RuleOverride::SpaceBendingAdjacency
+                | RuleOverride::TimeBendingActive
+                | RuleOverride::NoExploration
+                | RuleOverride::AllowGoldAtNight
+                | RuleOverride::AllowBlackAtDay
+                | RuleOverride::GarrisonRevealDistance2 => effect.describe(),
+            },
+            ModifierEffect::LeadershipBonus { .. }
+            | ModifierEffect::MoveToAttackConversion { .. }
+            | ModifierEffect::InfluenceToBlockConversion { .. }
+            | ModifierEffect::CombatValue { .. }
+            | ModifierEffect::MovementCardBonus { .. }
+            | ModifierEffect::SidewaysValue { .. }
+            | ModifierEffect::AbilityNullifier { .. }
+            | ModifierEffect::EnemySkipAttack
+            | ModifierEffect::RemoveResistances
+            | ModifierEffect::DefeatIfBlocked
+            | ModifierEffect::AddSiegeToAttacks
+            | ModifierEffect::TransformAttacksColdFire
+            | ModifierEffect::RecruitDiscount { .. } => effect.describe(),
+            _ => None,
+        },
+        CardEffect::DiscardCost { then_effect, .. } => {
+            Some(match public_effect_description(then_effect) {
+                Some(description) => format!("Discard card → {description}"),
+                None => "Discard card".to_string(),
+            })
+        }
+        CardEffect::Compound { effects } | CardEffect::Choice { options: effects } => {
+            let descriptions: Vec<_> = effects
+                .iter()
+                .filter_map(public_effect_description)
+                .collect();
+            if descriptions.is_empty() {
+                None
+            } else {
+                Some(
+                    descriptions.join(if matches!(effect, CardEffect::Choice { .. }) {
+                        " OR "
+                    } else {
+                        ", "
+                    }),
+                )
+            }
+        }
+        CardEffect::Conditional { then_effect, .. } => public_effect_description(then_effect),
+        CardEffect::Scaling { base_effect, .. } => public_effect_description(base_effect),
+        CardEffect::Other {
+            effect_type: EffectType::TerrainBasedBlock,
+        } => effect.describe(),
+        _ => None,
+    }
+}
+
+/// Format an indexed choice for a room-wide event, with no owner-label fallback.
+pub(crate) fn public_choice_description(
+    pending: &ActivePending,
+    player: &PlayerState,
+    state: &GameState,
+    player_idx: usize,
+    index: usize,
+) -> Option<String> {
+    match pending {
+        ActivePending::Choice(choice) => {
+            let effect = choice.options.get(index)?;
+            let safe_effect = || public_effect_description(effect);
+            match &choice.resolution {
+                ChoiceResolution::MysteriousBoxUse { .. } => Some(match index {
+                    0 | 1 => {
+                        let mode = if index == 0 { "basic" } else { "powered" };
+                        let label = format!("Use artifact ({mode})");
+                        match safe_effect() {
+                            Some(effect) => format!("{label} → {effect}"),
+                            None => label,
+                        }
+                    }
+                    _ => "Skip revealed artifact".to_string(),
+                }),
+                ChoiceResolution::DiscardThenContinue { .. } => {
+                    Some(safe_effect().unwrap_or_else(|| "Discard a card".to_string()))
+                }
+                ChoiceResolution::InvocationDiscard { options } => {
+                    options.get(index).map(|option| {
+                        let action = if option.is_wound {
+                            "Throw away"
+                        } else {
+                            "Discard"
+                        };
+                        format!("{} a card for {:?} mana", action, option.mana_color)
+                    })
+                }
+                ChoiceResolution::DiscardForCrystalSelect { optional, .. } => Some(
+                    if *optional && index == 0 {
+                        "Skip"
+                    } else {
+                        "Discard a card for a crystal"
+                    }
+                    .to_string(),
+                ),
+                ChoiceResolution::ShapeshiftCardSelect { .. } => {
+                    Some("Select a card to transform".to_string())
+                }
+                ChoiceResolution::BoostTarget { .. } => Some("Boost a card".to_string()),
+                ChoiceResolution::CallToArmsAbilitySelect { ability_entries } => Some(
+                    ability_entries
+                        .get(index)
+                        .and_then(|(_, effect)| public_effect_description(effect))
+                        .unwrap_or_else(|| "Choose an ability".to_string()),
+                ),
+                ChoiceResolution::Standard
+                | ChoiceResolution::CrystallizeConsume
+                | ChoiceResolution::ManaDrawTakeDie { .. }
+                | ChoiceResolution::ManaOverloadColorSelect
+                | ChoiceResolution::MasterOfChaosGoldChoice => {
+                    Some(safe_effect().unwrap_or_else(|| "Choose an option".to_string()))
+                }
+                ChoiceResolution::PureMagicConsume { .. } => {
+                    let payment = crate::choice_description::describe_choice_resolution(
+                        &choice.resolution,
+                        index,
+                        state,
+                        player_idx,
+                    )?;
+                    Some(match safe_effect() {
+                        Some(effect) => format!("{payment} → {effect}"),
+                        None => payment,
+                    })
+                }
+                // These variants describe public mana, units, offers, combat, or visible card play.
+                // Call the specialized formatter directly; never its owner/debug fallback.
+                ChoiceResolution::ReadyUnitTarget { .. }
+                | ChoiceResolution::HealUnitTarget { .. }
+                | ChoiceResolution::UniversalPowerMana { .. }
+                | ChoiceResolution::SecretWaysLake
+                | ChoiceResolution::RegenerateMana { .. }
+                | ChoiceResolution::DuelingTarget { .. }
+                | ChoiceResolution::PolarizationConvert { .. }
+                | ChoiceResolution::CurseTarget { .. }
+                | ChoiceResolution::CurseMode { .. }
+                | ChoiceResolution::CurseAttackIndex { .. }
+                | ChoiceResolution::ForkedLightningTarget { .. }
+                | ChoiceResolution::KnowYourPreyTarget { .. }
+                | ChoiceResolution::KnowYourPreyOption { .. }
+                | ChoiceResolution::PuppetMasterSelectToken { .. }
+                | ChoiceResolution::PuppetMasterUseMode { .. }
+                | ChoiceResolution::ShapeshiftTypeSelect { .. }
+                | ChoiceResolution::RitualOfPainDiscard { .. }
+                | ChoiceResolution::NaturesVengeanceTarget { .. }
+                | ChoiceResolution::SourceOpeningDieSelect { .. }
+                | ChoiceResolution::EnergyFlowTarget { .. }
+                | ChoiceResolution::ManaBoltTokenSelect { .. }
+                | ChoiceResolution::SacrificePairSelect { .. }
+                | ChoiceResolution::ManaClaimDieSelect { .. }
+                | ChoiceResolution::ManaClaimModeSelect { .. }
+                | ChoiceResolution::ManaSourceSelect { .. }
+                | ChoiceResolution::SongOfWindLake
+                | ChoiceResolution::SelectUnitModifier { .. }
+                | ChoiceResolution::PowerOfCrystalsGainColor { .. }
+                | ChoiceResolution::CrystalMasteryGainColor { .. }
+                | ChoiceResolution::ManaStormDieSelect { .. }
+                | ChoiceResolution::SpellForgeCrystal { .. }
+                | ChoiceResolution::PeacefulMomentConversion { .. }
+                | ChoiceResolution::BloodBasicManaSelect { .. }
+                | ChoiceResolution::BloodBasicAaSelect { .. }
+                | ChoiceResolution::BloodPoweredWoundSelect
+                | ChoiceResolution::BloodPoweredAaSelect
+                | ChoiceResolution::MagicTalentSpellSelect { .. }
+                | ChoiceResolution::MagicTalentGainSelect { .. }
+                | ChoiceResolution::ManaMeltdownColorSelect { .. }
+                | ChoiceResolution::MindReadColorSelect { .. }
+                | ChoiceResolution::CallToArmsUnitSelect { .. }
+                | ChoiceResolution::FreeRecruitTarget { .. }
+                | ChoiceResolution::WingsOfNightTarget { .. }
+                | ChoiceResolution::PossessEnemyTarget { .. }
+                | ChoiceResolution::ReadyUnitsBudgetSelect { .. } => {
+                    crate::choice_description::describe_choice_resolution(
+                        &choice.resolution,
+                        index,
+                        state,
+                        player_idx,
+                    )
+                    .or_else(safe_effect)
+                    .or_else(|| Some("Choose an option".to_string()))
+                }
+            }
+        }
+        ActivePending::UnitAbilityChoice { options, .. } => {
+            let option = options.get(index)?;
+            // Explicitly classify each unit option before publishing its label.
+            match option {
+                UnitAbilityChoiceOption::ScoutPeekHex { .. } => Some("Scout an enemy".to_string()),
+                UnitAbilityChoiceOption::ScoutPeekPile { .. } => {
+                    Some("Scout a draw pile".to_string())
+                }
+                UnitAbilityChoiceOption::GainMove { .. }
+                | UnitAbilityChoiceOption::GainInfluence { .. }
+                | UnitAbilityChoiceOption::GainAttack { .. }
+                | UnitAbilityChoiceOption::GainBlock { .. }
+                | UnitAbilityChoiceOption::GainManaToken { .. }
+                | UnitAbilityChoiceOption::GainColdFireAttack { .. }
+                | UnitAbilityChoiceOption::GainColdFireBlock { .. }
+                | UnitAbilityChoiceOption::TransformAttacksToColdFire
+                | UnitAbilityChoiceOption::AddSiegeToAllAttacks => {
+                    Some(crate::choice_description::describe_unit_choice(option))
+                }
+            }
+        }
+        ActivePending::SelectCombatEnemy { .. } | ActivePending::DeepMineChoice { .. } => {
+            crate::choice_description::describe_choice_option(pending, player, state, index)
+        }
+        // No other pending variant resolves with ResolveChoice.
+        ActivePending::DiscardForBonus(_)
+        | ActivePending::Decompose(_)
+        | ActivePending::MaximalEffect(_)
+        | ActivePending::BookOfWisdom(_)
+        | ActivePending::Training(_)
+        | ActivePending::TacticDecision(_)
+        | ActivePending::LevelUpReward(_)
+        | ActivePending::GladeWoundChoice
+        | ActivePending::BannerProtectionChoice
+        | ActivePending::SourceOpeningReroll { .. }
+        | ActivePending::Meditation(_)
+        | ActivePending::PlunderDecision
+        | ActivePending::UnitMaintenance(_)
+        | ActivePending::TerrainCostReduction(_)
+        | ActivePending::CardEndTurnEffect(_)
+        | ActivePending::SubsetSelection(_)
+        | ActivePending::SiteRewardChoice { .. }
+        | ActivePending::TomeOfAllSpells(_)
+        | ActivePending::CircletOfProficiency(_)
+        | ActivePending::ArtifactSelection(_)
+        | ActivePending::CrystalRollColorChoice { .. } => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::setup::create_two_player_game;
+    use mk_types::{
+        enums::{EnemyColor, Hero},
+        ids::UnitInstanceId,
+    };
+    const SCOUT_UNIT: &str = "scouts_1";
+
+    #[test]
+    fn scout_pile_choice_keeps_target_private_in_public_event() {
+        let state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        let pending = ActivePending::UnitAbilityChoice {
+            unit_instance_id: UnitInstanceId::from(SCOUT_UNIT),
+            options: vec![UnitAbilityChoiceOption::ScoutPeekPile {
+                color: EnemyColor::Green,
+                fame_bonus: 0,
+            }],
+            wound_self: false,
+            remaining_choices: 0,
+        };
+        assert_eq!(
+            crate::choice_description::describe_choice_option(
+                &pending,
+                &state.players[0],
+                &state,
+                0
+            )
+            .as_deref(),
+            Some("Scout Green draw pile")
+        );
+        assert_eq!(
+            public_choice_description(&pending, &state.players[0], &state, 0, 0).as_deref(),
+            Some("Scout a draw pile")
+        );
+    }
+
+    #[test]
+    fn scout_hex_choice_keeps_target_private_in_public_event() {
+        let state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        let pending = ActivePending::UnitAbilityChoice {
+            unit_instance_id: UnitInstanceId::from(SCOUT_UNIT),
+            options: vec![UnitAbilityChoiceOption::ScoutPeekHex {
+                coord: mk_types::hex::HexCoord::new(1, -2),
+                enemy_index: 1,
+                fame_bonus: 0,
+            }],
+            wound_self: false,
+            remaining_choices: 0,
+        };
+        assert_eq!(
+            crate::choice_description::describe_choice_option(
+                &pending,
+                &state.players[0],
+                &state,
+                0
+            )
+            .as_deref(),
+            Some("Scout enemy 2 at (1, -2)")
+        );
+        assert_eq!(
+            public_choice_description(&pending, &state.players[0], &state, 0, 0).as_deref(),
+            Some("Scout an enemy")
+        );
+    }
+}
