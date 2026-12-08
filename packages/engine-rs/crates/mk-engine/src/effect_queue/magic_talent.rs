@@ -161,20 +161,4 @@ fn gain_spell(
     state.players[player_idx].discard.push(spell_id);
 }
 
-pub(crate) fn describe_magic_talent_spell(
-    entries: &[(usize, CardId, BasicManaColor)],
-    index: usize,
-) -> Option<String> {
-    entries
-        .get(index)
-        .map(|(_, spell_id, _)| format!("Cast {}", spell_id))
-}
 
-pub(crate) fn describe_magic_talent_gain(
-    entries: &[(usize, CardId, BasicManaColor)],
-    index: usize,
-) -> Option<String> {
-    entries
-        .get(index)
-        .map(|(_, spell_id, color)| format!("Gain {} (spend {:?})", spell_id, color))
-}

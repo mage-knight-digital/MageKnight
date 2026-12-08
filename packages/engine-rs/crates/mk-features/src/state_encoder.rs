@@ -30,8 +30,7 @@ pub fn encode_state(state: &GameState, player_idx: usize) -> StateFeatures {
         extract_combat(state, player); // 10
     let (hex_scalars, current_terrain_id, current_site_type_id) =
         extract_current_hex(state, pos); // 3
-    let neighbor_scalars = extract_neighbors(state, player_idx, pos); // 30
-    let global_spatial = extract_global_spatial(state, pos); // 5
+    let map_hex_features = extract_map_hex_features(state, player_idx, pos);
     let mana_source = extract_mana_source(state); // 7
 
     // Wound-to-deck ratio: wounds across all zones / total cards
@@ -74,8 +73,8 @@ pub fn encode_state(state: &GameState, player_idx: usize) -> StateFeatures {
     scalars.extend_from_slice(&tempo);
     scalars.extend_from_slice(&combat_scalars);
     scalars.extend_from_slice(&hex_scalars);
-    scalars.extend_from_slice(&neighbor_scalars);
-    scalars.extend_from_slice(&global_spatial);
+    scalars.extend_from_slice(&map_hex_features.neighbor_scalars);
+    scalars.extend_from_slice(&map_hex_features.global_spatial);
     scalars.extend_from_slice(&mana_source);
     scalars.push(wound_ratio);
     scalars.push(scale(min_dummy_turns as f32, 12.0));
@@ -93,11 +92,7 @@ pub fn encode_state(state: &GameState, player_idx: usize) -> StateFeatures {
     let discard_card_ids = extract_discard_card_ids(player);
     let (unit_ids, unit_scalars) = extract_units(player);
     let skill_ids = extract_skill_ids(player);
-    let (visible_site_ids, visible_site_scalars) =
-        extract_visible_sites(state, player_idx, pos);
     let (map_enemy_ids, map_enemy_scalars) = extract_map_enemies(state, pos);
-    let (revealed_hex_terrain_ids, revealed_hex_scalars) =
-        extract_revealed_hexes(state, player_idx, pos);
 
     StateFeatures {
         scalars,
@@ -112,12 +107,12 @@ pub fn encode_state(state: &GameState, player_idx: usize) -> StateFeatures {
         combat_enemy_ids,
         combat_enemy_scalars,
         skill_ids,
-        visible_site_ids,
-        visible_site_scalars,
+        visible_site_ids: map_hex_features.visible_site_ids,
+        visible_site_scalars: map_hex_features.visible_site_scalars,
         map_enemy_ids,
         map_enemy_scalars,
-        revealed_hex_terrain_ids,
-        revealed_hex_scalars,
+        revealed_hex_terrain_ids: map_hex_features.revealed_hex_terrain_ids,
+        revealed_hex_scalars: map_hex_features.revealed_hex_scalars,
     }
 }
 
@@ -321,6 +316,38 @@ struct HandPotential {
     special: f32,
 }
 
+/// Exhaustive bitmask tracking seen `CardCategory` variants without discriminant indexing.
+///
+/// Adding a new `CardCategory` variant causes a compile error here instead of a
+/// runtime out-of-bounds panic.
+#[derive(Default)]
+struct SeenCardCategories(u16);
+
+impl SeenCardCategories {
+    fn bit(cat: CardCategory) -> u16 {
+        match cat {
+            CardCategory::Movement => 1 << 0,
+            CardCategory::Combat => 1 << 1,
+            CardCategory::Influence => 1 << 2,
+            CardCategory::Healing => 1 << 3,
+            CardCategory::Special => 1 << 4,
+            CardCategory::Action => 1 << 5,
+            CardCategory::Banner => 1 << 6,
+        }
+    }
+
+    /// Marks `cat` as seen and returns `true` if it was not previously seen.
+    fn insert(&mut self, cat: CardCategory) -> bool {
+        let mask = Self::bit(cat);
+        if self.0 & mask != 0 {
+            false
+        } else {
+            self.0 |= mask;
+            true
+        }
+    }
+}
+
 /// Compute hand potential: for each card in hand, look up its categories and
 /// add a weight based on card type (BasicAction=1, AA=2, Spell=3, Artifact=4).
 fn compute_hand_potential(player: &PlayerState) -> HandPotential {
@@ -348,11 +375,9 @@ fn compute_hand_potential(player: &PlayerState) -> HandPotential {
                 _ => 1.0,
             };
             // Use union of basic + powered categories (card can be used either way)
-            let mut seen = [false; 7]; // Movement, Combat, Influence, Healing, Special, Action, Banner
+            let mut seen = SeenCardCategories::default();
             for &cat in def.basic_categories.iter().chain(def.powered_categories.iter()) {
-                let idx = cat as usize;
-                if !seen[idx] {
-                    seen[idx] = true;
+                if seen.insert(cat) {
                     match cat {
                         CardCategory::Movement => pot.movement += weight,
                         CardCategory::Combat => pot.combat += weight,
@@ -433,6 +458,8 @@ fn extract_combat(
     let mut enemy_scalars = Vec::with_capacity(combat.enemies.len());
 
     let acc = &player.combat_accumulator;
+    let total_eff_damage = compute_effective_damage(acc);
+    let eff_block = compute_effective_block(acc);
 
     for enemy in &combat.enemies {
         let def = get_enemy(enemy.enemy_id.as_str());
@@ -486,8 +513,7 @@ fn extract_combat(
         let is_blocked = if enemy.is_blocked { 1.0 } else { 0.0 };
         let is_defeated = if enemy.is_defeated { 1.0 } else { 0.0 };
 
-        // Attack progress: compute from accumulated attack damage vs enemy armor
-        let total_eff_damage = compute_effective_damage(acc);
+        // Attack progress: compare hoisted accumulated attack damage vs enemy armor
         let can_defeat = if armor > 0.0 && total_eff_damage >= armor { 1.0 } else { 0.0 };
         let damage_progress = if armor > 0.0 {
             (total_eff_damage / armor).min(1.0)
@@ -495,8 +521,8 @@ fn extract_combat(
             0.0
         };
 
-        // Block progress: compute from accumulated block vs enemy attack
-        let (eff_block, req_block, can_block) = compute_block_progress(acc, def);
+        // Block progress: compare hoisted accumulated block vs enemy attack
+        let (req_block, can_block) = compute_block_progress(eff_block, def);
         let block_progress = if req_block > 0.0 {
             (eff_block / req_block).min(1.0)
         } else {
@@ -556,13 +582,19 @@ fn compute_effective_damage(
     (phys + elem) as f32
 }
 
-/// Compute block progress for an enemy.
+/// Compute total available block from the combat accumulator.
+fn compute_effective_block(acc: &mk_types::state::CombatAccumulator) -> f32 {
+    (acc.block
+        + acc.assigned_block
+        + acc.block_elements.total()
+        + acc.assigned_block_elements.total()) as f32
+}
+
+/// Compute block progress for an enemy using precomputed effective block.
 fn compute_block_progress(
-    acc: &mk_types::state::CombatAccumulator,
+    eff_block: f32,
     def: Option<&EnemyDefinition>,
-) -> (f32, f32, f32) {
-    let eff_block = (acc.block + acc.assigned_block
-        + acc.block_elements.total() + acc.assigned_block_elements.total()) as f32;
+) -> (f32, f32) {
     let req_block = if let Some(d) = def {
         // Use primary attack damage as required block
         if let Some(attacks) = d.attacks {
@@ -578,7 +610,7 @@ fn compute_block_progress(
     } else {
         0.0
     };
-    (eff_block, req_block, can_block)
+    (req_block, can_block)
 }
 
 // =============================================================================
@@ -603,80 +635,137 @@ fn extract_current_hex(state: &GameState, pos: HexCoord) -> ([f32; 3], u16, u16)
 }
 
 // =============================================================================
-// Neighbors (30 scalars: 6 directions × 5)
+// Map hex features (single pass: neighbors + global spatial + sites + hexes)
 // =============================================================================
 
-fn extract_neighbors(state: &GameState, player_idx: usize, pos: HexCoord) -> [f32; 30] {
-    let mut result = [0.0f32; 30];
-    let directions = [
-        HexDirection::E,
-        HexDirection::NE,
-        HexDirection::NW,
-        HexDirection::W,
-        HexDirection::SW,
-        HexDirection::SE,
-    ];
-
-    for (i, dir) in directions.iter().enumerate() {
-        let neighbor = pos.neighbor(*dir);
-        let key = neighbor.key();
-        if let Some(hex) = state.map.hexes.get(&key) {
-            let base = i * 5;
-            let move_result = evaluate_move_entry(state, player_idx, neighbor);
-            if let Some(cost) = move_result.cost {
-                result[base] = scale(cost as f32, 10.0); // actual_cost / 10
-                result[base + 4] = 0.0; // not impassable
-            } else {
-                result[base] = 0.0;
-                result[base + 4] = 1.0; // is_impassable
-            }
-            result[base + 1] = if hex.site.is_some() { 1.0 } else { 0.0 };
-            result[base + 2] = if !hex.enemies.is_empty() || !hex.rampaging_enemies.is_empty() {
-                1.0
-            } else {
-                0.0
-            };
-            result[base + 3] = 1.0; // hex exists
-        }
-        // Else: all zeros (hex doesn't exist / not revealed)
-    }
-
-    result
+struct MapHexFeatures {
+    /// 30 scalars: 6 directions (E, NE, NW, W, SW, SE) × 5.
+    neighbor_scalars: [f32; 30],
+    /// 5 scalars: nearest unconquered site distance/dq/dr, unconquered count, hex count.
+    global_spatial: [f32; 5],
+    visible_site_ids: Vec<u16>,
+    visible_site_scalars: Vec<Vec<f32>>,
+    revealed_hex_terrain_ids: Vec<u16>,
+    revealed_hex_scalars: Vec<Vec<f32>>,
 }
 
-// =============================================================================
-// Global Spatial (5 scalars)
-// =============================================================================
-
-fn extract_global_spatial(state: &GameState, pos: HexCoord) -> [f32; 5] {
+/// Extract neighbor, global spatial, visible site, and revealed hex features in a
+/// single pass over `state.map.hexes` so `evaluate_move_entry` runs once per hex.
+fn extract_map_hex_features(
+    state: &GameState,
+    player_idx: usize,
+    pos: HexCoord,
+) -> MapHexFeatures {
+    let neighbor_coords = [
+        pos.neighbor(HexDirection::E),
+        pos.neighbor(HexDirection::NE),
+        pos.neighbor(HexDirection::NW),
+        pos.neighbor(HexDirection::W),
+        pos.neighbor(HexDirection::SW),
+        pos.neighbor(HexDirection::SE),
+    ];
+    let mut neighbor_scalars = [0.0f32; 30];
     let mut nearest_dist: Option<u32> = None;
     let mut nearest_dq = 0i32;
     let mut nearest_dr = 0i32;
     let mut unconquered = 0u32;
 
+    let hex_len = state.map.hexes.len();
+    let mut visible_site_ids = Vec::new();
+    let mut visible_site_scalars = Vec::new();
+    let mut revealed_hex_terrain_ids = Vec::with_capacity(hex_len);
+    let mut revealed_hex_scalars = Vec::with_capacity(hex_len);
+
     for hex in state.map.hexes.values() {
+        let dist_u32 = pos.distance(hex.coord);
+        let dist = dist_u32 as f32;
+        let dq_i32 = hex.coord.q - pos.q;
+        let dr_i32 = hex.coord.r - pos.r;
+        let dq = dq_i32 as f32;
+        let dr = dr_i32 as f32;
+
+        let move_result = evaluate_move_entry(state, player_idx, hex.coord);
+        let (move_cost, is_impassable) = if let Some(c) = move_result.cost {
+            (c as f32, 0.0)
+        } else {
+            (0.0, 1.0)
+        };
+        let has_site = if hex.site.is_some() { 1.0 } else { 0.0 };
+        let has_enemies = if !hex.enemies.is_empty() || !hex.rampaging_enemies.is_empty() {
+            1.0
+        } else {
+            0.0
+        };
+
+        if dist_u32 == 1 {
+            if let Some(dir_idx) = neighbor_coords.iter().position(|&c| c == hex.coord) {
+                let base = dir_idx * 5;
+                neighbor_scalars[base] = scale(move_cost, 10.0); // actual_cost / 10
+                neighbor_scalars[base + 1] = has_site;
+                neighbor_scalars[base + 2] = has_enemies;
+                neighbor_scalars[base + 3] = 1.0; // hex exists
+                neighbor_scalars[base + 4] = is_impassable;
+            }
+        }
+
         if let Some(ref site) = hex.site {
             if !site.is_conquered {
                 unconquered += 1;
-                let d = pos.distance(hex.coord);
-                if nearest_dist.is_none() || d < nearest_dist.unwrap() {
-                    nearest_dist = Some(d);
-                    nearest_dq = hex.coord.q - pos.q;
-                    nearest_dr = hex.coord.r - pos.r;
+                if nearest_dist.is_none_or(|best| dist_u32 < best) {
+                    nearest_dist = Some(dist_u32);
+                    nearest_dq = dq_i32;
+                    nearest_dr = dr_i32;
                 }
             }
+            let enemy_count = hex.enemies.len() as f32 + hex.rampaging_enemies.len() as f32;
+            let is_conquered = if site.is_conquered { 1.0 } else { 0.0 };
+            let is_rampaging = if !hex.rampaging_enemies.is_empty() {
+                1.0
+            } else {
+                0.0
+            };
+
+            visible_site_ids.push(SITE_VOCAB.encode(site_type_to_str(site.site_type)));
+            visible_site_scalars.push(vec![
+                scale(dist, 15.0),
+                scale(dq, 10.0),
+                scale(dr, 10.0),
+                scale(enemy_count, 5.0),
+                is_conquered,
+                is_rampaging,
+                scale(move_cost, 10.0),
+                is_impassable,
+            ]);
         }
+
+        revealed_hex_terrain_ids.push(terrain_str(hex.terrain));
+        revealed_hex_scalars.push(vec![
+            scale(dist, 15.0),
+            scale(dq, 10.0),
+            scale(dr, 10.0),
+            scale(move_cost, 10.0),
+            has_site,
+            has_enemies,
+            is_impassable,
+        ]);
     }
 
-    let hex_count = state.map.hexes.len() as f32;
-
-    [
+    let global_spatial = [
         scale(nearest_dist.unwrap_or(0) as f32, 15.0),
         scale(nearest_dq as f32, 10.0),
         scale(nearest_dr as f32, 10.0),
         scale(unconquered as f32, 20.0),
-        scale(hex_count, 100.0),
-    ]
+        scale(hex_len as f32, 100.0),
+    ];
+
+    MapHexFeatures {
+        neighbor_scalars,
+        global_spatial,
+        visible_site_ids,
+        visible_site_scalars,
+        revealed_hex_terrain_ids,
+        revealed_hex_scalars,
+    }
 }
 
 // =============================================================================
@@ -750,48 +839,8 @@ fn extract_skill_ids(player: &PlayerState) -> Vec<u16> {
 }
 
 // =============================================================================
-// Map pools
+// Map pools (map enemies)
 // =============================================================================
-
-fn extract_visible_sites(
-    state: &GameState,
-    player_idx: usize,
-    pos: HexCoord,
-) -> (Vec<u16>, Vec<Vec<f32>>) {
-    let mut site_ids = Vec::new();
-    let mut site_scalars = Vec::new();
-
-    for hex in state.map.hexes.values() {
-        if let Some(ref site) = hex.site {
-            let dist = pos.distance(hex.coord) as f32;
-            let dq = (hex.coord.q - pos.q) as f32;
-            let dr = (hex.coord.r - pos.r) as f32;
-            let enemy_count = hex.enemies.len() as f32 + hex.rampaging_enemies.len() as f32;
-            let is_conquered = if site.is_conquered { 1.0 } else { 0.0 };
-            let is_rampaging = if !hex.rampaging_enemies.is_empty() { 1.0 } else { 0.0 };
-            let move_result = evaluate_move_entry(state, player_idx, hex.coord);
-            let (move_cost, is_impassable) = if let Some(c) = move_result.cost {
-                (c as f32, 0.0)
-            } else {
-                (0.0, 1.0)
-            };
-
-            site_ids.push(SITE_VOCAB.encode(site_type_to_str(site.site_type)));
-            site_scalars.push(vec![
-                scale(dist, 15.0),
-                scale(dq, 10.0),
-                scale(dr, 10.0),
-                scale(enemy_count, 5.0),
-                is_conquered,
-                is_rampaging,
-                scale(move_cost, 10.0),
-                is_impassable,
-            ]);
-        }
-    }
-
-    (site_ids, site_scalars)
-}
 
 fn extract_map_enemies(
     state: &GameState,
@@ -844,50 +893,6 @@ fn extract_map_enemies(
     }
 
     (enemy_ids, enemy_scalars)
-}
-
-// =============================================================================
-// Revealed Hexes (9th entity pool — all revealed map hexes)
-// =============================================================================
-
-fn extract_revealed_hexes(
-    state: &GameState,
-    player_idx: usize,
-    pos: HexCoord,
-) -> (Vec<u16>, Vec<Vec<f32>>) {
-    let mut terrain_ids = Vec::new();
-    let mut hex_scalars = Vec::new();
-
-    for hex in state.map.hexes.values() {
-        let dist = pos.distance(hex.coord) as f32;
-        let dq = (hex.coord.q - pos.q) as f32;
-        let dr = (hex.coord.r - pos.r) as f32;
-        let move_result = evaluate_move_entry(state, player_idx, hex.coord);
-        let (move_cost, is_impassable) = if let Some(c) = move_result.cost {
-            (c as f32, 0.0)
-        } else {
-            (0.0, 1.0)
-        };
-        let has_site = if hex.site.is_some() { 1.0 } else { 0.0 };
-        let has_enemies = if !hex.enemies.is_empty() || !hex.rampaging_enemies.is_empty() {
-            1.0
-        } else {
-            0.0
-        };
-
-        terrain_ids.push(terrain_str(hex.terrain));
-        hex_scalars.push(vec![
-            scale(dist, 15.0),
-            scale(dq, 10.0),
-            scale(dr, 10.0),
-            scale(move_cost, 10.0),
-            has_site,
-            has_enemies,
-            is_impassable,
-        ]);
-    }
-
-    (terrain_ids, hex_scalars)
 }
 
 // =============================================================================
@@ -1050,5 +1055,182 @@ mod tests {
             features.map_enemy_ids[1], 0,
             "Unrevealed enemy should still encode as UNK (0)"
         );
+    }
+
+    #[test]
+    fn seen_card_categories_tracks_all_variants_idempotently() {
+        let mut seen = SeenCardCategories::default();
+        for cat in [
+            CardCategory::Movement,
+            CardCategory::Combat,
+            CardCategory::Influence,
+            CardCategory::Healing,
+            CardCategory::Special,
+            CardCategory::Action,
+            CardCategory::Banner,
+        ] {
+            assert!(seen.insert(cat), "first insert of {cat:?} should succeed");
+            assert!(!seen.insert(cat), "second insert of {cat:?} should be deduplicated");
+        }
+    }
+
+    #[test]
+    fn combat_encoding_hoisted_damage_and_block_match_per_enemy_thresholds() {
+        use mk_types::ids::{CombatInstanceId, EnemyId};
+        use mk_types::state::{CombatEnemy, CombatState};
+
+        let mut state = create_solo_game(42, Hero::Arythea);
+        place_initial_tiles(&mut state);
+        state.players[0].combat_accumulator.assigned_attack.normal = 4;
+        state.players[0].combat_accumulator.block = 3;
+
+        const PROWLERS: &str = "prowlers"; // armor 3, attack 4
+        const DIGGERS: &str = "diggers"; // armor 3, attack 3
+        const MINOTAUR: &str = "minotaur"; // armor 5, attack 5
+        state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::Attack,
+            enemies: vec![
+                CombatEnemy {
+                    instance_id: CombatInstanceId::from("e0"),
+                    enemy_id: EnemyId::from(DIGGERS),
+                    is_blocked: false,
+                    is_defeated: false,
+                    damage_assigned: false,
+                    is_required_for_conquest: true,
+                    summoned_by_instance_id: None,
+                    is_summoner_hidden: false,
+                    attacks_blocked: vec![false],
+                    attacks_damage_assigned: vec![false],
+                    attacks_cancelled: vec![false],
+                    origin: Default::default(),
+                },
+                CombatEnemy {
+                    instance_id: CombatInstanceId::from("e1"),
+                    enemy_id: EnemyId::from(MINOTAUR),
+                    is_blocked: false,
+                    is_defeated: false,
+                    damage_assigned: false,
+                    is_required_for_conquest: true,
+                    summoned_by_instance_id: None,
+                    is_summoner_hidden: false,
+                    attacks_blocked: vec![false],
+                    attacks_damage_assigned: vec![false],
+                    attacks_cancelled: vec![false],
+                    origin: Default::default(),
+                },
+                CombatEnemy {
+                    instance_id: CombatInstanceId::from("e2"),
+                    enemy_id: EnemyId::from(PROWLERS),
+                    is_blocked: false,
+                    is_defeated: false,
+                    damage_assigned: false,
+                    is_required_for_conquest: true,
+                    summoned_by_instance_id: None,
+                    is_summoner_hidden: false,
+                    attacks_blocked: vec![false],
+                    attacks_damage_assigned: vec![false],
+                    attacks_cancelled: vec![false],
+                    origin: Default::default(),
+                },
+            ],
+            ..CombatState::default()
+        }));
+
+        let features = encode_state(&state, 0);
+        assert_eq!(features.combat_enemy_scalars.len(), 3);
+        // Diggers (armor 3, attack 3): eff_damage=4 >= 3 (can_defeat=1, prog=1), eff_block=3 >= 3 (can_block=1, prog=1)
+        let diggers = &features.combat_enemy_scalars[0];
+        assert_eq!(diggers[13], scale(4.0, 20.0));
+        assert_eq!(diggers[14], 1.0);
+        assert_eq!(diggers[15], 1.0);
+        assert_eq!(diggers[16], scale(3.0, 20.0));
+        assert_eq!(diggers[17], 1.0);
+        assert_eq!(diggers[19], 1.0);
+        // Minotaur (armor 5, attack 5): eff_damage=4 < 5 (can_defeat=0, prog=0.8), eff_block=3 < 5 (can_block=0, prog=0.6)
+        let minotaur = &features.combat_enemy_scalars[1];
+        assert_eq!(minotaur[13], scale(4.0, 20.0));
+        assert_eq!(minotaur[14], 0.0);
+        assert!((minotaur[15] - 0.8).abs() < 1e-6);
+        assert_eq!(minotaur[16], scale(3.0, 20.0));
+        assert_eq!(minotaur[17], 0.0);
+        assert!((minotaur[19] - 0.6).abs() < 1e-6);
+    }
+
+    #[test]
+    fn single_pass_map_features_match_independent_movement_queries() {
+        use mk_types::ids::{ModifierId, SkillId};
+        use mk_types::modifier::{
+            ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+            TerrainOrAll,
+        };
+
+        let mut state = create_solo_game(42, Hero::Arythea);
+        place_initial_tiles(&mut state);
+        let pid = state.players[0].id.clone();
+        const DARK_PATHS: &str = "arythea_dark_paths";
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from("test_forest_mod"),
+            source: ModifierSource::Skill {
+                skill_id: SkillId::from(DARK_PATHS),
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::TerrainCost {
+                terrain: TerrainOrAll::Specific(Terrain::Forest),
+                amount: -1,
+                minimum: 1,
+                replace_cost: None,
+            },
+            created_at_round: 1,
+            created_by_player_id: pid,
+        });
+
+        let pos = state.players[0].position.unwrap_or(HexCoord::new(0, 0));
+        let features = encode_state(&state, 0);
+
+        // Neighbors occupy scalars[48..78] (10 player_core + 13 resources + 12 tempo + 10 combat + 3 hex = 48)
+        let neighbor_slice = &features.scalars[48..78];
+        let directions = [
+            HexDirection::E,
+            HexDirection::NE,
+            HexDirection::NW,
+            HexDirection::W,
+            HexDirection::SW,
+            HexDirection::SE,
+        ];
+        for (i, dir) in directions.iter().enumerate() {
+            let neighbor = pos.neighbor(*dir);
+            let base = i * 5;
+            if let Some(hex) = state.map.hexes.get(&neighbor.key()) {
+                let expected = evaluate_move_entry(&state, 0, neighbor);
+                let (exp_cost, exp_imp) = expected
+                    .cost
+                    .map_or((0.0, 1.0), |c| (scale(c as f32, 10.0), 0.0));
+                assert_eq!(neighbor_slice[base], exp_cost);
+                assert_eq!(neighbor_slice[base + 1], if hex.site.is_some() { 1.0 } else { 0.0 });
+                assert_eq!(neighbor_slice[base + 3], 1.0);
+                assert_eq!(neighbor_slice[base + 4], exp_imp);
+            } else {
+                assert_eq!(&neighbor_slice[base..base + 5], &[0.0; 5]);
+            }
+        }
+
+        // Every revealed hex and visible site matches independent evaluate_move_entry
+        let mut site_idx = 0;
+        for (hex_idx, hex) in state.map.hexes.values().enumerate() {
+            let expected = evaluate_move_entry(&state, 0, hex.coord);
+            let (exp_cost, exp_imp) = expected
+                .cost
+                .map_or((0.0, 1.0), |c| (scale(c as f32, 10.0), 0.0));
+            assert_eq!(features.revealed_hex_scalars[hex_idx][3], exp_cost);
+            assert_eq!(features.revealed_hex_scalars[hex_idx][6], exp_imp);
+            if hex.site.is_some() {
+                assert_eq!(features.visible_site_scalars[site_idx][6], exp_cost);
+                assert_eq!(features.visible_site_scalars[site_idx][7], exp_imp);
+                site_idx += 1;
+            }
+        }
+        assert_eq!(site_idx, features.visible_site_scalars.len());
     }
 }

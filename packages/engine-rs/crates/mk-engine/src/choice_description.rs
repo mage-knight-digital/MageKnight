@@ -1,10 +1,207 @@
 //! Shared, index-preserving descriptions of pending choices.
 
 use mk_data::enemies::get_enemy;
-use mk_types::enums::{BasicManaColor, CombatType, Element};
-use mk_types::ids::CardId;
-use mk_types::pending::{ActivePending, ChoiceResolution};
+use mk_types::effect::CardEffect;
+use mk_types::enums::{AttackElement, BasicManaColor, CombatType, Element, ManaColor};
+use mk_types::ids::{CardId, EnemyId, UnitId};
+use mk_types::modifier::ShapeshiftTarget;
+use mk_types::pending::{
+    ActivePending, CardManaPayment, ChoiceResolution, KnowYourPreyApplyOption, PeacefulMomentOption,
+    PolarizationSourceType, RegenerateManaSource, UnitAbilityChoiceOption,
+};
 use mk_types::state::{GameState, PlayerState};
+
+/// Typed unit-targeting action for a choice option.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChoiceUnitAction {
+    Ready,
+    Heal,
+    Select,
+    ReadyWithBudget { remaining_levels: u32 },
+    OfferSelect,
+}
+
+/// Typed enemy-targeting action for a choice option.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChoiceEnemyAction {
+    Target,
+    Curse,
+    Possess,
+}
+
+/// Mode chosen for a Mysterious Box revealed artifact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MysteriousBoxOptionMode {
+    Basic,
+    Powered,
+    Skip,
+}
+
+/// Typed card-targeting kind for a choice option.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChoiceCardTargetKind {
+    Boost,
+    DiscardThenContinue,
+    ShapeshiftTransform,
+    DiscardForCrystal,
+    InvocationDiscard {
+        is_wound: bool,
+        mana_color: ManaColor,
+    },
+    BloodBasicAa,
+    BloodPoweredAa,
+    MagicTalentSpell {
+        color: BasicManaColor,
+    },
+    MagicTalentGain {
+        color: BasicManaColor,
+    },
+    MysteriousBox {
+        mode: MysteriousBoxOptionMode,
+    },
+}
+
+/// Typed mana/crystal color selection kind for a choice option.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChoiceManaColorKind {
+    GainCrystal,
+    SacrificeCrystals,
+    SpendBasicMana,
+    ManaStormDie(BasicManaColor),
+    ManaClaimDie,
+    ManaClaimMode {
+        is_burst: bool,
+    },
+    SpellForgeCrystal(BasicManaColor),
+    PureMagicConsume,
+    ManaBoltToken {
+        combat_type: CombatType,
+        element: AttackElement,
+        amount: u32,
+    },
+    SacrificePair {
+        color_b: BasicManaColor,
+        combat_type: CombatType,
+        element: AttackElement,
+        amount_per_pair: u32,
+        pair_count: u32,
+    },
+    RegenerateSource(RegenerateManaSource),
+    ManaSourcePayment(CardManaPayment),
+    Polarization {
+        source_type: PolarizationSourceType,
+        target_color: ManaColor,
+    },
+    BloodBasicMana,
+    PayBlueForLake,
+    RerollSourceDie,
+}
+
+/// Typed semantics of a single `ChoiceResolution` option at `choice_index`.
+///
+/// Shared between human-readable descriptions (`describe_choice_resolution`)
+/// and RL feature extraction (`mk-features::action_encoder`) so target IDs,
+/// `Done`/`Skip` offsets, mana colors, and option ordering stay in lockstep.
+#[derive(Debug, Clone)]
+pub enum ChoiceResolutionOptionSemantics {
+    /// Sentinel option that ends an iterative choice loop (e.g., ReadyUnitsBudget,
+    /// WingsOfNight, ForkedLightning, PeacefulMoment).
+    Done,
+    /// Sentinel option that declines an optional choice (e.g., DiscardForCrystal,
+    /// SourceOpening, SecretWays/SongOfWind lake payment).
+    Skip,
+    /// Targets a player-owned or offered unit.
+    UnitTarget {
+        unit_id: UnitId,
+        action: ChoiceUnitAction,
+    },
+    /// Peaceful Moment unit refresh/heal option (unit may be looked up by index).
+    PeacefulMomentUnit {
+        unit_id: Option<UnitId>,
+        is_heal: bool,
+    },
+    /// Peaceful Moment wound-healing option.
+    PeacefulMomentHealWound,
+    /// Targets a combat enemy.
+    EnemyTarget {
+        instance_id: String,
+        enemy_id: Option<EnemyId>,
+        action: ChoiceEnemyAction,
+    },
+    /// Targets a card (in hand, offer, or revealed by Mysterious Box).
+    CardTarget {
+        card_id: CardId,
+        kind: ChoiceCardTargetKind,
+    },
+    /// Selects a mana color, crystal color, die color, or payment source.
+    ManaColorOption {
+        color: ManaColor,
+        kind: ChoiceManaColorKind,
+    },
+    /// Ritual of Pain wound discard count (0 = skip).
+    RitualOfPainDiscard {
+        wound_count: usize,
+    },
+    /// Blood of Ancients powered wound destination.
+    BloodPoweredWoundDestination {
+        to_discard: bool,
+    },
+    /// Curse mode: Attack -2 (`reduce_attack = true`) or Armor -1 (`false`).
+    CurseMode {
+        reduce_attack: bool,
+    },
+    /// Curse multi-attack target index.
+    CurseAttackIndex {
+        enemy_id: Option<EnemyId>,
+        attack_index: usize,
+        damage: Option<u32>,
+        element: Option<Element>,
+    },
+    /// Puppet Master kept enemy token selection.
+    PuppetMasterToken {
+        name: String,
+        enemy_id: EnemyId,
+        attack: u32,
+        armor: u32,
+    },
+    /// Puppet Master attack/block use mode.
+    PuppetMasterUseMode {
+        is_attack: bool,
+        value: u32,
+        element: Element,
+    },
+    /// Shapeshift target type selection.
+    ShapeshiftType {
+        target: ShapeshiftTarget,
+        amount: u32,
+        element: Option<Element>,
+    },
+    /// Know Your Prey attribute-stripping option.
+    KnowYourPrey(KnowYourPreyApplyOption),
+    /// Call to Arms borrowed unit ability effect.
+    CallToArmsAbility {
+        effect: CardEffect,
+    },
+    /// Choice whose semantics live solely in `PendingChoice::options[choice_index]`
+    /// with no resolution-side target, offset, or color metadata.
+    EffectDriven,
+}
+
+/// Typed semantics of an indexed `LegalAction::ResolveChoice` option across
+/// all `ActivePending` variants that emit `ResolveChoice`.
+#[derive(Debug, Clone)]
+pub enum PendingChoiceOptionSemantics {
+    ChoiceResolution(ChoiceResolutionOptionSemantics),
+    DeepMineCrystal(BasicManaColor),
+    UnitAbility {
+        unit_id: Option<UnitId>,
+        option: UnitAbilityChoiceOption,
+    },
+    CombatEnemy {
+        instance_id: String,
+        enemy_id: Option<EnemyId>,
+    },
+}
 
 /// An option retains its original action index when other options are filtered.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -431,82 +628,213 @@ pub(crate) fn describe_unit_choice(option: &mk_types::pending::UnitAbilityChoice
     }
 }
 
-/// Describe specialized resolutions before falling back to their effect descriptions.
-pub(crate) fn describe_choice_resolution(
-    resolution: &mk_types::pending::ChoiceResolution,
+fn lookup_visible_combat_enemy_id(instance_id: &str, state: &GameState) -> Option<EnemyId> {
+    state.combat.as_ref().and_then(|combat| {
+        combat
+            .enemies
+            .iter()
+            .find(|enemy| enemy.instance_id.as_str() == instance_id)
+            .filter(|enemy| !enemy.is_summoner_hidden)
+            .map(|enemy| enemy.enemy_id.clone())
+    })
+}
+
+/// Decode typed semantics for a `LegalAction::ResolveChoice` option across all
+/// `ActivePending` variants.
+pub fn describe_pending_choice_option_semantics(
+    active: &ActivePending,
+    state: &GameState,
+    player_idx: usize,
+    choice_index: usize,
+) -> Option<PendingChoiceOptionSemantics> {
+    let player = state.players.get(player_idx)?;
+    match active {
+        ActivePending::Choice(choice) => {
+            if choice_index >= choice.options.len() {
+                return None;
+            }
+            describe_choice_resolution_semantics(&choice.resolution, choice_index, state, player_idx)
+                .map(PendingChoiceOptionSemantics::ChoiceResolution)
+        }
+        ActivePending::DeepMineChoice { colors } => colors
+            .get(choice_index)
+            .copied()
+            .map(PendingChoiceOptionSemantics::DeepMineCrystal),
+        ActivePending::UnitAbilityChoice {
+            unit_instance_id,
+            options,
+            ..
+        } => {
+            let option = *options.get(choice_index)?;
+            let unit_id = player
+                .units
+                .iter()
+                .find(|u| u.instance_id == *unit_instance_id)
+                .map(|u| u.unit_id.clone());
+            Some(PendingChoiceOptionSemantics::UnitAbility { unit_id, option })
+        }
+        ActivePending::SelectCombatEnemy {
+            eligible_enemy_ids, ..
+        } => {
+            let instance_id = eligible_enemy_ids.get(choice_index)?.clone();
+            let enemy_id = lookup_visible_combat_enemy_id(&instance_id, state);
+            Some(PendingChoiceOptionSemantics::CombatEnemy {
+                instance_id,
+                enemy_id,
+            })
+        }
+        // All other pending variants use dedicated LegalAction variants, not ResolveChoice.
+        ActivePending::DiscardForBonus(_)
+        | ActivePending::Decompose(_)
+        | ActivePending::MaximalEffect(_)
+        | ActivePending::BookOfWisdom(_)
+        | ActivePending::Training(_)
+        | ActivePending::TacticDecision(_)
+        | ActivePending::LevelUpReward(_)
+        | ActivePending::GladeWoundChoice
+        | ActivePending::BannerProtectionChoice
+        | ActivePending::SourceOpeningReroll { .. }
+        | ActivePending::Meditation(_)
+        | ActivePending::PlunderDecision
+        | ActivePending::UnitMaintenance(_)
+        | ActivePending::TerrainCostReduction(_)
+        | ActivePending::CardEndTurnEffect(_)
+        | ActivePending::SubsetSelection(_)
+        | ActivePending::SiteRewardChoice { .. }
+        | ActivePending::TomeOfAllSpells(_)
+        | ActivePending::CircletOfProficiency(_)
+        | ActivePending::ArtifactSelection(_)
+        | ActivePending::CrystalRollColorChoice { .. } => None,
+    }
+}
+
+/// Decode typed semantics for one `ChoiceResolution` option at `choice_index`.
+///
+/// Matches every `ChoiceResolution` variant exhaustively so adding a new
+/// variant requires explicitly classifying its target, offset, and color
+/// semantics in one shared place.
+pub fn describe_choice_resolution_semantics(
+    resolution: &ChoiceResolution,
     choice_index: usize,
     state: &GameState,
     player_idx: usize,
-) -> Option<String> {
-    use mk_types::pending::ChoiceResolution;
+) -> Option<ChoiceResolutionOptionSemantics> {
+    use ChoiceResolutionOptionSemantics as Sem;
+    let player = state.players.get(player_idx)?;
     match resolution {
-        ChoiceResolution::BloodBasicManaSelect { .. }
-        | ChoiceResolution::BloodBasicAaSelect { .. }
-        | ChoiceResolution::BloodPoweredWoundSelect
-        | ChoiceResolution::BloodPoweredAaSelect => {
-            crate::effect_queue::describe_blood_of_ancients_choice(resolution, choice_index, state)
+        ChoiceResolution::BloodBasicManaSelect { mana_options } => {
+            mana_options
+                .get(choice_index)
+                .map(|(_, color)| Sem::ManaColorOption {
+                    color: ManaColor::from(*color),
+                    kind: ChoiceManaColorKind::BloodBasicMana,
+                })
         }
-        ChoiceResolution::PowerOfCrystalsGainColor { eligible_colors }
-        | ChoiceResolution::CrystalMasteryGainColor { eligible_colors } => eligible_colors
+        ChoiceResolution::BloodBasicAaSelect { color } => state
+            .offers
+            .advanced_actions
+            .iter()
+            .filter(|card_id| mk_data::cards::get_card_color(card_id.as_str()) == Some(*color))
+            .nth(choice_index)
+            .map(|card_id| Sem::CardTarget {
+                card_id: card_id.clone(),
+                kind: ChoiceCardTargetKind::BloodBasicAa,
+            }),
+        ChoiceResolution::BloodPoweredWoundSelect => Some(Sem::BloodPoweredWoundDestination {
+            to_discard: choice_index != 0,
+        }),
+        ChoiceResolution::BloodPoweredAaSelect => state
+            .offers
+            .advanced_actions
             .get(choice_index)
-            .map(|c| format!("Gain {:?} crystal", c)),
+            .map(|card_id| Sem::CardTarget {
+                card_id: card_id.clone(),
+                kind: ChoiceCardTargetKind::BloodPoweredAa,
+            }),
+        ChoiceResolution::PowerOfCrystalsGainColor { eligible_colors }
+        | ChoiceResolution::CrystalMasteryGainColor { eligible_colors }
+        | ChoiceResolution::MindReadColorSelect { eligible_colors } => eligible_colors
+            .get(choice_index)
+            .map(|&color| Sem::ManaColorOption {
+                color: ManaColor::from(color),
+                kind: ChoiceManaColorKind::GainCrystal,
+            }),
         ChoiceResolution::ManaMeltdownColorSelect { available_colors } => available_colors
             .get(choice_index)
-            .map(|c| format!("Sacrifice {:?} crystals", c)),
+            .map(|&color| Sem::ManaColorOption {
+                color: ManaColor::from(color),
+                kind: ChoiceManaColorKind::SacrificeCrystals,
+            }),
         ChoiceResolution::UniversalPowerMana { available_colors } => available_colors
             .get(choice_index)
-            .map(|c| format!("Spend {:?} mana", c)),
+            .map(|&color| Sem::ManaColorOption {
+                color: ManaColor::from(color),
+                kind: ChoiceManaColorKind::SpendBasicMana,
+            }),
         ChoiceResolution::ManaStormDieSelect { die_colors, .. } => die_colors
             .get(choice_index)
-            .map(|c| crate::effect_queue::describe_mana_storm_die(*c)),
+            .map(|&color| Sem::ManaColorOption {
+                color: ManaColor::from(color),
+                kind: ChoiceManaColorKind::ManaStormDie(color),
+            }),
         ChoiceResolution::ManaClaimDieSelect { die_colors, .. } => die_colors
             .get(choice_index)
-            .map(|c| format!("Claim {:?} die", c)),
+            .map(|&color| Sem::ManaColorOption {
+                color: ManaColor::from(color),
+                kind: ChoiceManaColorKind::ManaClaimDie,
+            }),
         ChoiceResolution::SpellForgeCrystal { spell_entries, .. } => spell_entries
             .get(choice_index)
-            .map(|(_, c)| crate::effect_queue::describe_spell_forge_crystal(*c)),
+            .map(|&(_, color)| Sem::ManaColorOption {
+                color: ManaColor::from(color),
+                kind: ChoiceManaColorKind::SpellForgeCrystal(color),
+            }),
         ChoiceResolution::ReadyUnitTarget {
             eligible_unit_indices,
-        } => eligible_unit_indices.get(choice_index).and_then(|&idx| {
-            state.players[player_idx]
-                .units
-                .get(idx)
-                .map(|u| format!("Ready {}", u.unit_id))
-        }),
+        } => eligible_unit_indices
+            .get(choice_index)
+            .and_then(|&idx| player.units.get(idx))
+            .map(|u| Sem::UnitTarget {
+                unit_id: u.unit_id.clone(),
+                action: ChoiceUnitAction::Ready,
+            }),
         ChoiceResolution::HealUnitTarget {
             eligible_unit_indices,
-        } => eligible_unit_indices.get(choice_index).and_then(|&idx| {
-            state.players[player_idx]
-                .units
-                .get(idx)
-                .map(|u| format!("Heal {}", u.unit_id))
-        }),
+        } => eligible_unit_indices
+            .get(choice_index)
+            .and_then(|&idx| player.units.get(idx))
+            .map(|u| Sem::UnitTarget {
+                unit_id: u.unit_id.clone(),
+                action: ChoiceUnitAction::Heal,
+            }),
         ChoiceResolution::EnergyFlowTarget {
             eligible_unit_indices,
             ..
         }
         | ChoiceResolution::SelectUnitModifier {
             eligible_unit_indices,
-        } => eligible_unit_indices.get(choice_index).and_then(|&idx| {
-            state.players[player_idx]
-                .units
-                .get(idx)
-                .map(|u| format!("Select {}", u.unit_id))
-        }),
+        } => eligible_unit_indices
+            .get(choice_index)
+            .and_then(|&idx| player.units.get(idx))
+            .map(|u| Sem::UnitTarget {
+                unit_id: u.unit_id.clone(),
+                action: ChoiceUnitAction::Select,
+            }),
         ChoiceResolution::ReadyUnitsBudgetSelect {
             eligible_unit_indices,
             remaining_levels,
         } => {
             if choice_index == 0 {
-                Some("Done".to_string())
+                Some(Sem::Done)
             } else {
                 eligible_unit_indices
                     .get(choice_index - 1)
-                    .and_then(|&idx| {
-                        state.players[player_idx]
-                            .units
-                            .get(idx)
-                            .map(|u| format!("Ready {} (budget: {})", u.unit_id, remaining_levels))
+                    .and_then(|&idx| player.units.get(idx))
+                    .map(|u| Sem::UnitTarget {
+                        unit_id: u.unit_id.clone(),
+                        action: ChoiceUnitAction::ReadyWithBudget {
+                            remaining_levels: *remaining_levels,
+                        },
                     })
             }
         }
@@ -515,19 +843,17 @@ pub(crate) fn describe_choice_resolution(
         }
         | ChoiceResolution::FreeRecruitTarget {
             eligible_unit_indices,
-        } => eligible_unit_indices.get(choice_index).and_then(|&idx| {
-            state
-                .offers
-                .units
-                .get(idx)
-                .map(|offered_unit_id| format!("Select {}", offered_unit_id))
-        }),
+        } => eligible_unit_indices
+            .get(choice_index)
+            .and_then(|&idx| state.offers.units.get(idx))
+            .map(|unit_id| Sem::UnitTarget {
+                unit_id: unit_id.clone(),
+                action: ChoiceUnitAction::OfferSelect,
+            }),
         ChoiceResolution::CallToArmsAbilitySelect { ability_entries } => ability_entries
             .get(choice_index)
-            .map(|(_, effect)| {
-                effect.describe().unwrap_or_else(|| {
-                    crate::effect_queue::describe_call_to_arms_ability(effect)
-                })
+            .map(|(_, effect)| Sem::CallToArmsAbility {
+                effect: effect.clone(),
             }),
         ChoiceResolution::DuelingTarget { eligible_enemy_ids }
         | ChoiceResolution::KnowYourPreyTarget { eligible_enemy_ids }
@@ -535,36 +861,48 @@ pub(crate) fn describe_choice_resolution(
             eligible_enemy_ids, ..
         } => eligible_enemy_ids
             .get(choice_index)
-            .map(|id| format!("Target {}", enemy_name_from_instance(id, state))),
+            .map(|id| Sem::EnemyTarget {
+                instance_id: id.clone(),
+                enemy_id: lookup_visible_combat_enemy_id(id, state),
+                action: ChoiceEnemyAction::Target,
+            }),
         ChoiceResolution::CurseTarget { eligible_enemy_ids } => eligible_enemy_ids
             .get(choice_index)
-            .map(|id| format!("Curse {}", enemy_name_from_instance(id, state))),
+            .map(|id| Sem::EnemyTarget {
+                instance_id: id.clone(),
+                enemy_id: lookup_visible_combat_enemy_id(id, state),
+                action: ChoiceEnemyAction::Curse,
+            }),
         ChoiceResolution::PossessEnemyTarget { eligible_enemy_ids } => eligible_enemy_ids
             .get(choice_index)
-            .map(|id| format!("Possess {}", enemy_name_from_instance(id, state))),
+            .map(|id| Sem::EnemyTarget {
+                instance_id: id.clone(),
+                enemy_id: lookup_visible_combat_enemy_id(id, state),
+                action: ChoiceEnemyAction::Possess,
+            }),
         ChoiceResolution::ForkedLightningTarget {
             remaining,
             already_targeted,
         } => {
-            if let Some(ref combat) = state.combat {
-                let eligible: Vec<String> = combat
-                    .enemies
-                    .iter()
-                    .filter(|e| {
-                        !e.is_defeated
-                            && !already_targeted.contains(&e.instance_id.as_str().to_string())
-                    })
-                    .map(|e| e.instance_id.as_str().to_string())
-                    .collect();
-                if *remaining < 3 && choice_index == eligible.len() {
-                    Some("Done".to_string())
-                } else {
-                    eligible
-                        .get(choice_index)
-                        .map(|id| format!("Target {}", enemy_name_from_instance(id, state)))
-                }
+            let combat = state.combat.as_ref()?;
+            let eligible: Vec<_> = combat
+                .enemies
+                .iter()
+                .filter(|e| {
+                    !e.is_defeated
+                        && !already_targeted
+                            .iter()
+                            .any(|targeted| targeted.as_str() == e.instance_id.as_str())
+                })
+                .collect();
+            if *remaining < 3 && choice_index == eligible.len() {
+                Some(Sem::Done)
             } else {
-                None
+                eligible.get(choice_index).map(|e| Sem::EnemyTarget {
+                    instance_id: e.instance_id.as_str().to_string(),
+                    enemy_id: (!e.is_summoner_hidden).then(|| e.enemy_id.clone()),
+                    action: ChoiceEnemyAction::Target,
+                })
             }
         }
         ChoiceResolution::WingsOfNightTarget {
@@ -572,140 +910,190 @@ pub(crate) fn describe_choice_resolution(
             targets_so_far,
         } => {
             if *targets_so_far > 0 && choice_index == 0 {
-                Some("Done".to_string())
+                Some(Sem::Done)
             } else {
                 let offset = if *targets_so_far > 0 { 1 } else { 0 };
                 eligible_enemy_ids
                     .get(choice_index - offset)
-                    .map(|id| format!("Target {}", enemy_name_from_instance(id, state)))
+                    .map(|id| Sem::EnemyTarget {
+                        instance_id: id.clone(),
+                        enemy_id: lookup_visible_combat_enemy_id(id, state),
+                        action: ChoiceEnemyAction::Target,
+                    })
             }
         }
-        // Card-targeting resolutions
         ChoiceResolution::BoostTarget {
             eligible_hand_indices,
-        } => eligible_hand_indices.get(choice_index).and_then(|&idx| {
-            state.players[player_idx]
-                .hand
-                .get(idx)
-                .map(|cid| format!("Boost {}", cid))
-        }),
-        ChoiceResolution::DiscardThenContinue { eligible_indices } => {
-            eligible_indices.get(choice_index).and_then(|&idx| {
-                state.players[player_idx]
-                    .hand
-                    .get(idx)
-                    .map(|cid| format!("Discard {}", card_display_name(cid)))
+        } => eligible_hand_indices
+            .get(choice_index)
+            .and_then(|&idx| player.hand.get(idx))
+            .map(|card_id| Sem::CardTarget {
+                card_id: card_id.clone(),
+                kind: ChoiceCardTargetKind::Boost,
+            }),
+        ChoiceResolution::DiscardThenContinue { eligible_indices } => eligible_indices
+            .get(choice_index)
+            .and_then(|&idx| player.hand.get(idx))
+            .map(|card_id| Sem::CardTarget {
+                card_id: card_id.clone(),
+                kind: ChoiceCardTargetKind::DiscardThenContinue,
+            }),
+        ChoiceResolution::ShapeshiftCardSelect { options } => {
+            options.get(choice_index).map(|opt| Sem::CardTarget {
+                card_id: opt.card_id.clone(),
+                kind: ChoiceCardTargetKind::ShapeshiftTransform,
             })
         }
-        ChoiceResolution::ShapeshiftCardSelect { options } => options
-            .get(choice_index)
-            .map(|opt| format!("Transform {}", opt.card_id)),
         ChoiceResolution::DiscardForCrystalSelect {
             eligible_card_ids,
             optional,
         } => {
             if *optional && choice_index == 0 {
-                Some("Skip".to_string())
+                Some(Sem::Skip)
             } else {
                 let offset = if *optional { 1 } else { 0 };
                 eligible_card_ids
                     .get(choice_index - offset)
-                    .map(|cid| format!("Discard {}", cid))
+                    .map(|card_id| Sem::CardTarget {
+                        card_id: card_id.clone(),
+                        kind: ChoiceCardTargetKind::DiscardForCrystal,
+                    })
             }
         }
-        ChoiceResolution::InvocationDiscard { options } => options
+        ChoiceResolution::InvocationDiscard { options } => {
+            options.get(choice_index).map(|opt| Sem::CardTarget {
+                card_id: opt.card_id.clone(),
+                kind: ChoiceCardTargetKind::InvocationDiscard {
+                    is_wound: opt.is_wound,
+                    mana_color: opt.mana_color,
+                },
+            })
+        }
+        ChoiceResolution::MagicTalentSpellSelect { spell_entries } => spell_entries
             .get(choice_index)
-            .map(|opt| {
-                let action = if opt.is_wound { "Throw away" } else { "Discard" };
-                format!("{} {} for {:?} mana", action, opt.card_id, opt.mana_color)
+            .map(|(_, spell_id, color)| Sem::CardTarget {
+                card_id: spell_id.clone(),
+                kind: ChoiceCardTargetKind::MagicTalentSpell { color: *color },
             }),
-        ChoiceResolution::MagicTalentSpellSelect { spell_entries } => {
-            crate::effect_queue::describe_magic_talent_spell(spell_entries, choice_index)
-        }
-        ChoiceResolution::MagicTalentGainSelect { gain_entries } => {
-            crate::effect_queue::describe_magic_talent_gain(gain_entries, choice_index)
-        }
-        // Mana/token-targeting resolutions
+        ChoiceResolution::MagicTalentGainSelect { gain_entries } => gain_entries
+            .get(choice_index)
+            .map(|(_, spell_id, color)| Sem::CardTarget {
+                card_id: spell_id.clone(),
+                kind: ChoiceCardTargetKind::MagicTalentGain { color: *color },
+            }),
         ChoiceResolution::PureMagicConsume { token_colors } => token_colors
             .get(choice_index)
-            .map(|c| format!("Spend {:?} mana", c)),
+            .map(|&color| Sem::ManaColorOption {
+                color,
+                kind: ChoiceManaColorKind::PureMagicConsume,
+            }),
         ChoiceResolution::ManaBoltTokenSelect { token_options } => token_options
             .get(choice_index)
-            .map(|(color, combat_type, element, amount)| {
-                format!(
-                    "Spend {:?} mana → {} {:?} {:?} Attack",
-                    color, amount, combat_type, element
-                )
+            .map(|&(color, combat_type, element, amount)| Sem::ManaColorOption {
+                color,
+                kind: ChoiceManaColorKind::ManaBoltToken {
+                    combat_type,
+                    element,
+                    amount,
+                },
             }),
         ChoiceResolution::SacrificePairSelect { pair_options } => pair_options
             .get(choice_index)
-            .map(|(a, b, combat_type, element, amount, count)| {
-                format!(
-                    "Sacrifice {} {:?}+{:?} pair(s) → {} {:?} {:?} Attack",
-                    count,
-                    a,
-                    b,
-                    amount * count,
-                    combat_type,
-                    element
-                )
+            .map(|&(color_a, color_b, combat_type, element, amount_per_pair, pair_count)| {
+                Sem::ManaColorOption {
+                    color: ManaColor::from(color_a),
+                    kind: ChoiceManaColorKind::SacrificePair {
+                        color_b,
+                        combat_type,
+                        element,
+                        amount_per_pair,
+                        pair_count,
+                    },
+                }
             }),
         ChoiceResolution::RegenerateMana { sources, .. } => {
-            sources.get(choice_index).map(|src| match src {
-                mk_types::pending::RegenerateManaSource::Token(c) => format!("Spend {:?} token", c),
-                mk_types::pending::RegenerateManaSource::Crystal(c) => {
-                    format!("Spend {:?} crystal", c)
-                }
-                mk_types::pending::RegenerateManaSource::SourceDie(c) => {
-                    format!("Take {:?} die", c)
+            sources.get(choice_index).map(|src| {
+                let color = match src {
+                    RegenerateManaSource::Token(c) | RegenerateManaSource::SourceDie(c) => *c,
+                    RegenerateManaSource::Crystal(c) => ManaColor::from(*c),
+                };
+                Sem::ManaColorOption {
+                    color,
+                    kind: ChoiceManaColorKind::RegenerateSource(src.clone()),
                 }
             })
         }
         ChoiceResolution::ManaSourceSelect { payments, .. } => payments
             .get(choice_index)
-            .map(mk_types::pending::CardManaPayment::describe),
-        ChoiceResolution::PolarizationConvert { options } => options.get(choice_index).map(|opt| {
-            format!(
-                "{:?} {:?} → {:?}",
-                opt.source_type, opt.source_color, opt.target_color
-            )
-        }),
-        ChoiceResolution::MindReadColorSelect { eligible_colors } => eligible_colors
-            .get(choice_index)
-            .map(|color| format!("Gain {:?} crystal", color)),
-        ChoiceResolution::ManaClaimModeSelect { color, .. } => Some(if choice_index == 0 {
-            format!("Burst: gain 3 {:?} tokens", color)
-        } else {
-            format!("Sustained: gain 1 {:?} token/turn", color)
+            .map(|payment| Sem::ManaColorOption {
+                color: payment.colored_source().color(),
+                kind: ChoiceManaColorKind::ManaSourcePayment(payment.clone()),
+            }),
+        ChoiceResolution::PolarizationConvert { options } => {
+            options.get(choice_index).map(|opt| Sem::ManaColorOption {
+                color: opt.source_color,
+                kind: ChoiceManaColorKind::Polarization {
+                    source_type: opt.source_type,
+                    target_color: opt.target_color,
+                },
+            })
+        }
+        ChoiceResolution::ManaClaimModeSelect { color, .. } => Some(Sem::ManaColorOption {
+            color: ManaColor::from(*color),
+            kind: ChoiceManaColorKind::ManaClaimMode {
+                is_burst: choice_index == 0,
+            },
         }),
         ChoiceResolution::SecretWaysLake | ChoiceResolution::SongOfWindLake => {
-            Some(if choice_index == 0 {
-                "Skip".to_string()
+            if choice_index == 0 {
+                Some(Sem::Skip)
             } else {
-                "Pay Blue mana for lake movement".to_string()
+                Some(Sem::ManaColorOption {
+                    color: ManaColor::Blue,
+                    kind: ChoiceManaColorKind::PayBlueForLake,
+                })
+            }
+        }
+        ChoiceResolution::RitualOfPainDiscard { .. } => Some(Sem::RitualOfPainDiscard {
+            wound_count: choice_index,
+        }),
+        ChoiceResolution::CurseMode { .. } => Some(Sem::CurseMode {
+            reduce_attack: choice_index == 0,
+        }),
+        ChoiceResolution::CurseAttackIndex {
+            enemy_instance_id, ..
+        } => {
+            let enemy_id = lookup_visible_combat_enemy_id(enemy_instance_id, state);
+            let (damage, element) = state
+                .combat
+                .as_ref()
+                .and_then(|combat| {
+                    combat
+                        .enemies
+                        .iter()
+                        .find(|e| e.instance_id.as_str() == enemy_instance_id.as_str())
+                })
+                .and_then(|e| get_enemy(e.enemy_id.as_str()))
+                .and_then(|def| def.attacks)
+                .and_then(|attacks| attacks.get(choice_index))
+                .map(|atk| (Some(atk.damage), Some(atk.element)))
+                .unwrap_or((None, None));
+            Some(Sem::CurseAttackIndex {
+                enemy_id,
+                attack_index: choice_index,
+                damage,
+                element,
             })
         }
-        ChoiceResolution::RitualOfPainDiscard { .. } => Some(if choice_index == 0 {
-            "Skip".to_string()
-        } else {
-            format!("Discard {} wound(s)", choice_index)
-        }),
-        ChoiceResolution::CurseMode { .. } => Some(if choice_index == 0 {
-            "Attack -2".to_string()
-        } else {
-            "Armor -1".to_string()
-        }),
-        ChoiceResolution::CurseAttackIndex { .. } => {
-            Some(format!("Target attack {}", choice_index + 1))
-        }
-        ChoiceResolution::PuppetMasterSelectToken { token_indices } => {
-            token_indices.get(choice_index).and_then(|&idx| {
-                state.players[player_idx]
-                    .kept_enemy_tokens
-                    .get(idx)
-                    .map(|eid| format!("Use {} token", eid.name))
-            })
-        }
+        ChoiceResolution::PuppetMasterSelectToken { token_indices } => token_indices
+            .get(choice_index)
+            .and_then(|&idx| player.kept_enemy_tokens.get(idx))
+            .map(|token| Sem::PuppetMasterToken {
+                name: token.name.clone(),
+                enemy_id: token.enemy_id.clone(),
+                attack: token.attack,
+                armor: token.armor,
+            }),
         ChoiceResolution::PuppetMasterUseMode {
             attack_value,
             attack_element,
@@ -713,62 +1101,257 @@ pub(crate) fn describe_choice_resolution(
             block_element,
             ..
         } => Some(if choice_index == 0 {
-            format!("{} {:?} Attack", attack_value, attack_element)
+            Sem::PuppetMasterUseMode {
+                is_attack: true,
+                value: *attack_value,
+                element: *attack_element,
+            }
         } else {
-            format!("{} {:?} Block", block_value, block_element)
+            Sem::PuppetMasterUseMode {
+                is_attack: false,
+                value: *block_value,
+                element: *block_element,
+            }
         }),
         ChoiceResolution::ShapeshiftTypeSelect {
             original_type,
             amount,
+            element,
             ..
         } => {
-            use mk_types::modifier::ShapeshiftTarget;
             let all = [
                 ShapeshiftTarget::Move,
                 ShapeshiftTarget::Attack,
                 ShapeshiftTarget::Block,
             ];
-            let available: Vec<_> = all.iter().filter(|&&t| t != *original_type).collect();
-            available
-                .get(choice_index)
-                .map(|t| format!("{} {:?}", amount, t))
+            let target = all
+                .into_iter()
+                .filter(|&t| t != *original_type)
+                .nth(choice_index)?;
+            Some(Sem::ShapeshiftType {
+                target,
+                amount: *amount,
+                element: *element,
+            })
         }
         ChoiceResolution::KnowYourPreyOption { options, .. } => {
-            options.get(choice_index).map(ToString::to_string)
+            options.get(choice_index).cloned().map(Sem::KnowYourPrey)
         }
         ChoiceResolution::SourceOpeningDieSelect { die_ids } => {
             if choice_index == 0 {
-                Some("Skip".to_string())
+                Some(Sem::Skip)
             } else {
-                die_ids.get(choice_index - 1).and_then(|die_id| {
-                    state
-                        .source
-                        .dice
-                        .iter()
-                        .find(|d| d.id.as_str() == die_id.as_str())
-                        .map(|die| format!("Reroll {:?} die", die.color))
-                })
+                die_ids
+                    .get(choice_index - 1)
+                    .and_then(|die_id| {
+                        state
+                            .source
+                            .dice
+                            .iter()
+                            .find(|d| d.id.as_str() == die_id.as_str())
+                    })
+                    .map(|die| Sem::ManaColorOption {
+                        color: die.color,
+                        kind: ChoiceManaColorKind::RerollSourceDie,
+                    })
             }
         }
         ChoiceResolution::PeacefulMomentConversion { option_map, .. } => {
-            crate::effect_queue::describe_peaceful_moment_choice(
-                option_map,
-                choice_index,
-                state,
-                player_idx,
-            )
+            option_map.get(choice_index).map(|opt| match opt {
+                PeacefulMomentOption::Done => Sem::Done,
+                PeacefulMomentOption::HealWound => Sem::PeacefulMomentHealWound,
+                PeacefulMomentOption::RefreshUnit { unit_index } => Sem::PeacefulMomentUnit {
+                    unit_id: player.units.get(*unit_index).map(|u| u.unit_id.clone()),
+                    is_heal: false,
+                },
+                PeacefulMomentOption::HealUnit { unit_index } => Sem::PeacefulMomentUnit {
+                    unit_id: player.units.get(*unit_index).map(|u| u.unit_id.clone()),
+                    is_heal: true,
+                },
+            })
         }
         ChoiceResolution::MysteriousBoxUse {
             revealed_artifact_id,
-        } => Some(match choice_index {
-            0 => format!("Use {} (basic)", revealed_artifact_id),
-            1 => format!("Use {} (powered)", revealed_artifact_id),
-            _ => format!("Skip {}", revealed_artifact_id),
+        } => Some(Sem::CardTarget {
+            card_id: revealed_artifact_id.clone(),
+            kind: ChoiceCardTargetKind::MysteriousBox {
+                mode: match choice_index {
+                    0 => MysteriousBoxOptionMode::Basic,
+                    1 => MysteriousBoxOptionMode::Powered,
+                    _ => MysteriousBoxOptionMode::Skip,
+                },
+            },
         }),
         ChoiceResolution::Standard
         | ChoiceResolution::CrystallizeConsume
         | ChoiceResolution::ManaDrawTakeDie { .. }
         | ChoiceResolution::ManaOverloadColorSelect
-        | ChoiceResolution::MasterOfChaosGoldChoice => None,
+        | ChoiceResolution::MasterOfChaosGoldChoice => Some(Sem::EffectDriven),
+    }
+}
+
+/// Describe specialized resolutions before falling back to their effect descriptions.
+pub(crate) fn describe_choice_resolution(
+    resolution: &mk_types::pending::ChoiceResolution,
+    choice_index: usize,
+    state: &GameState,
+    player_idx: usize,
+) -> Option<String> {
+    use ChoiceResolutionOptionSemantics as Sem;
+    let semantics =
+        describe_choice_resolution_semantics(resolution, choice_index, state, player_idx)?;
+    match semantics {
+        Sem::Done => Some("Done".to_string()),
+        Sem::Skip => Some("Skip".to_string()),
+        Sem::UnitTarget { unit_id, action } => Some(match action {
+            ChoiceUnitAction::Ready => format!("Ready {}", unit_id),
+            ChoiceUnitAction::Heal => format!("Heal {}", unit_id),
+            ChoiceUnitAction::Select | ChoiceUnitAction::OfferSelect => {
+                format!("Select {}", unit_id)
+            }
+            ChoiceUnitAction::ReadyWithBudget { remaining_levels } => {
+                format!("Ready {} (budget: {})", unit_id, remaining_levels)
+            }
+        }),
+        Sem::PeacefulMomentUnit { unit_id, is_heal } => Some(if is_heal {
+            unit_id
+                .map(|id| format!("Heal {}", id))
+                .unwrap_or_else(|| "Heal unit".to_string())
+        } else {
+            "Refresh unit".to_string()
+        }),
+        Sem::PeacefulMomentHealWound => Some("Heal wound".to_string()),
+        Sem::EnemyTarget {
+            instance_id,
+            action,
+            ..
+        } => {
+            let name = enemy_name_from_instance(&instance_id, state);
+            Some(match action {
+                ChoiceEnemyAction::Target => format!("Target {}", name),
+                ChoiceEnemyAction::Curse => format!("Curse {}", name),
+                ChoiceEnemyAction::Possess => format!("Possess {}", name),
+            })
+        }
+        Sem::CardTarget { card_id, kind } => match kind {
+            ChoiceCardTargetKind::Boost => Some(format!("Boost {}", card_id)),
+            ChoiceCardTargetKind::DiscardThenContinue => {
+                Some(format!("Discard {}", card_display_name(&card_id)))
+            }
+            ChoiceCardTargetKind::ShapeshiftTransform => Some(format!("Transform {}", card_id)),
+            ChoiceCardTargetKind::DiscardForCrystal => Some(format!("Discard {}", card_id)),
+            ChoiceCardTargetKind::InvocationDiscard {
+                is_wound,
+                mana_color,
+            } => {
+                let action = if is_wound { "Throw away" } else { "Discard" };
+                Some(format!("{} {} for {:?} mana", action, card_id, mana_color))
+            }
+            ChoiceCardTargetKind::BloodBasicAa => mk_data::cards::get_card(card_id.as_str())
+                .map(|def| format!("Gain {}", def.name)),
+            ChoiceCardTargetKind::BloodPoweredAa => mk_data::cards::get_card(card_id.as_str())
+                .map(|def| format!("Use {}'s powered effect", def.name)),
+            ChoiceCardTargetKind::MagicTalentSpell { .. } => Some(format!("Cast {}", card_id)),
+            ChoiceCardTargetKind::MagicTalentGain { color } => {
+                Some(format!("Gain {} (spend {:?})", card_id, color))
+            }
+            ChoiceCardTargetKind::MysteriousBox { mode } => Some(match mode {
+                MysteriousBoxOptionMode::Basic => format!("Use {} (basic)", card_id),
+                MysteriousBoxOptionMode::Powered => format!("Use {} (powered)", card_id),
+                MysteriousBoxOptionMode::Skip => format!("Skip {}", card_id),
+            }),
+        },
+        Sem::ManaColorOption { color, kind } => Some(match kind {
+            ChoiceManaColorKind::GainCrystal => format!("Gain {:?} crystal", color),
+            ChoiceManaColorKind::SacrificeCrystals => format!("Sacrifice {:?} crystals", color),
+            ChoiceManaColorKind::SpendBasicMana
+            | ChoiceManaColorKind::PureMagicConsume
+            | ChoiceManaColorKind::BloodBasicMana => format!("Spend {:?} mana", color),
+            ChoiceManaColorKind::ManaStormDie(basic) => {
+                crate::effect_queue::describe_mana_storm_die(basic)
+            }
+            ChoiceManaColorKind::ManaClaimDie => format!("Claim {:?} die", color),
+            ChoiceManaColorKind::ManaClaimMode { is_burst } => {
+                if is_burst {
+                    format!("Burst: gain 3 {:?} tokens", color)
+                } else {
+                    format!("Sustained: gain 1 {:?} token/turn", color)
+                }
+            }
+            ChoiceManaColorKind::SpellForgeCrystal(basic) => {
+                crate::effect_queue::describe_spell_forge_crystal(basic)
+            }
+            ChoiceManaColorKind::ManaBoltToken {
+                combat_type,
+                element,
+                amount,
+            } => format!(
+                "Spend {:?} mana → {} {:?} {:?} Attack",
+                color, amount, combat_type, element
+            ),
+            ChoiceManaColorKind::SacrificePair {
+                color_b,
+                combat_type,
+                element,
+                amount_per_pair,
+                pair_count,
+            } => format!(
+                "Sacrifice {} {:?}+{:?} pair(s) → {} {:?} {:?} Attack",
+                pair_count,
+                color,
+                color_b,
+                amount_per_pair * pair_count,
+                combat_type,
+                element
+            ),
+            ChoiceManaColorKind::RegenerateSource(src) => match src {
+                RegenerateManaSource::Token(c) => format!("Spend {:?} token", c),
+                RegenerateManaSource::Crystal(c) => format!("Spend {:?} crystal", c),
+                RegenerateManaSource::SourceDie(c) => format!("Take {:?} die", c),
+            },
+            ChoiceManaColorKind::ManaSourcePayment(payment) => payment.describe(),
+            ChoiceManaColorKind::Polarization {
+                source_type,
+                target_color,
+            } => format!("{:?} {:?} → {:?}", source_type, color, target_color),
+            ChoiceManaColorKind::PayBlueForLake => "Pay Blue mana for lake movement".to_string(),
+            ChoiceManaColorKind::RerollSourceDie => format!("Reroll {:?} die", color),
+        }),
+        Sem::RitualOfPainDiscard { wound_count } => Some(if wound_count == 0 {
+            "Skip".to_string()
+        } else {
+            format!("Discard {} wound(s)", wound_count)
+        }),
+        Sem::BloodPoweredWoundDestination { to_discard } => Some(if to_discard {
+            "Wound to discard".to_string()
+        } else {
+            "Wound to hand".to_string()
+        }),
+        Sem::CurseMode { reduce_attack } => Some(if reduce_attack {
+            "Attack -2".to_string()
+        } else {
+            "Armor -1".to_string()
+        }),
+        Sem::CurseAttackIndex { attack_index, .. } => {
+            Some(format!("Target attack {}", attack_index + 1))
+        }
+        Sem::PuppetMasterToken { name, .. } => Some(format!("Use {} token", name)),
+        Sem::PuppetMasterUseMode {
+            is_attack,
+            value,
+            element,
+        } => Some(if is_attack {
+            format!("{} {:?} Attack", value, element)
+        } else {
+            format!("{} {:?} Block", value, element)
+        }),
+        Sem::ShapeshiftType { target, amount, .. } => Some(format!("{} {:?}", amount, target)),
+        Sem::KnowYourPrey(opt) => Some(opt.to_string()),
+        Sem::CallToArmsAbility { effect } => Some(
+            effect
+                .describe()
+                .unwrap_or_else(|| crate::effect_queue::describe_call_to_arms_ability(&effect)),
+        ),
+        Sem::EffectDriven => None,
     }
 }
