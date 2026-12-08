@@ -3,7 +3,6 @@
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::ids::{CardId, SourceDieId, UnitId};
-use mk_types::modifier::RuleOverride;
 use mk_types::pending::{
     ChoiceResolution, ContinuationEntry,
 };
@@ -237,110 +236,16 @@ pub(super) fn consume_mana_source(
     }
 }
 
-enum LakeManaPayment {
-    Token { index: usize, color: ManaColor },
-    Die { id: SourceDieId, color: ManaColor },
-    BlueCrystal,
-}
-
-fn find_preferred_token(tokens: &[ManaToken], color: ManaColor) -> Option<usize> {
-    tokens
-        .iter()
-        .position(|token| token.color == color && token.cannot_power_spells)
-        .or_else(|| tokens.iter().position(|token| token.color == color))
-}
-
-fn find_preferred_die(
-    state: &GameState,
-    player_idx: usize,
-    remaining_dice: usize,
-    color: ManaColor,
-) -> Option<SourceDieId> {
-    let is_eligible = |die: &&SourceDie| {
-        die.color == color
-            && crate::card_play::is_die_available_with_overrides(die, state, player_idx)
-    };
-    crate::mana::spendable_source_dice(state, player_idx, remaining_dice)
-        .filter(is_eligible)
-        .find(|die| crate::mana::is_in_source(state, die))
-        .or_else(|| {
-            crate::mana::spendable_source_dice(state, player_idx, remaining_dice).find(is_eligible)
-        })
-        .map(|die| die.id.clone())
-}
-
-fn select_blue_lake_mana(state: &GameState, player_idx: usize) -> Option<LakeManaPayment> {
-    let player = &state.players[player_idx];
-    let night = state.time_of_day == TimeOfDay::Night
-        || state
-            .combat
-            .as_ref()
-            .is_some_and(|combat| combat.night_mana_rules);
-    let allow_gold = !night
-        || crate::card_play::is_rule_active(state, player_idx, RuleOverride::AllowGoldAtNight);
-
-    if let Some(index) = find_preferred_token(&player.pure_mana, ManaColor::Blue) {
-        return Some(LakeManaPayment::Token {
-            index,
-            color: ManaColor::Blue,
-        });
-    }
-    if allow_gold {
-        if let Some(index) = find_preferred_token(&player.pure_mana, ManaColor::Gold) {
-            return Some(LakeManaPayment::Token {
-                index,
-                color: ManaColor::Gold,
-            });
-        }
-    }
-
-    let remaining_dice = crate::mana::source_dice_remaining(state, player_idx, false);
-    if let Some(id) = find_preferred_die(state, player_idx, remaining_dice, ManaColor::Blue) {
-        return Some(LakeManaPayment::Die {
-            id,
-            color: ManaColor::Blue,
-        });
-    }
-    if allow_gold {
-        if let Some(id) = find_preferred_die(state, player_idx, remaining_dice, ManaColor::Gold) {
-            return Some(LakeManaPayment::Die {
-                id,
-                color: ManaColor::Gold,
-            });
-        }
-    }
-
-    if player.crystals.blue > 0 {
-        return Some(LakeManaPayment::BlueCrystal);
-    }
-
-    None
-}
-
 /// Whether the player can pay the optional Blue mana cost for lake movement
 /// (`SongOfWindLake` / `SecretWaysLake`), including wild Gold mana when allowed.
 pub(crate) fn can_pay_blue_lake_mana(state: &GameState, player_idx: usize) -> bool {
-    select_blue_lake_mana(state, player_idx).is_some()
+    crate::mana::can_afford_mana_cost(state, player_idx, ManaColor::Blue)
 }
 
 /// Pay the optional Blue mana cost for lake movement (`token -> source die -> crystal`),
 /// returning the consumed `ManaColor` (`Blue` or `Gold`) when successful.
 pub(crate) fn consume_blue_lake_mana(state: &mut GameState, player_idx: usize) -> Option<ManaColor> {
-    match select_blue_lake_mana(state, player_idx)? {
-        LakeManaPayment::Token { index, color } => {
-            state.players[player_idx].pure_mana.remove(index);
-            Some(color)
-        }
-        LakeManaPayment::Die { id, color } => {
-            crate::mana::spend_source_die(state, player_idx, id.as_str(), false).then_some(color)
-        }
-        LakeManaPayment::BlueCrystal => {
-            let player = &mut state.players[player_idx];
-            player.crystals.blue -= 1;
-            player.spent_crystals_this_turn.blue += 1;
-            Some(ManaColor::Blue)
-        }
-    }
+    crate::mana::consume_mana_cost(state, player_idx, ManaColor::Blue)
 }
 
 pub(super) fn increment_crystal(c: &mut Crystals, color: BasicManaColor) {

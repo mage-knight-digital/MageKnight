@@ -3833,6 +3833,9 @@ fn issue_1209_early_return_unit_abilities_mark_dueling_involvement() {
         let mut state = setup_combat_game(&["prowlers"]);
         state.combat.as_mut().unwrap().phase = CombatPhase::Block;
         if let Some(color) = mana {
+            if color == ManaColor::Black {
+                state.time_of_day = TimeOfDay::Night;
+            }
             state.players[0].pure_mana.push(ManaToken {
                 color,
                 source: ManaTokenSource::Effect,

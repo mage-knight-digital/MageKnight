@@ -4469,7 +4469,8 @@ fn spell_mana_crystal_works() {
     let coord = place_player_on_site(&mut state, SiteType::MageTower);
     state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_conquered = true;
     state.players[0].influence_points = 10;
-    // Red crystal instead of token
+    // Red crystal instead of token or source die
+    state.source.dice.clear();
     state.players[0].crystals.red = 1;
     state.offers.spells = vec![CardId::from("fireball")]; // Red spell
 
@@ -4516,6 +4517,7 @@ fn spell_mana_applies_at_blue_city_too() {
     // No mana at all
     state.players[0].pure_mana.clear();
     state.players[0].crystals = Crystals::default();
+    state.source.dice.clear();
     state.offers.spells = vec![CardId::from("fireball")]; // Red spell
 
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);

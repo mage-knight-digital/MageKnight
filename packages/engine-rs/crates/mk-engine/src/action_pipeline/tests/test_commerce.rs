@@ -647,6 +647,7 @@ fn rejected_spell_and_monastery_purchases_preserve_state_and_undo_stack() {
         state.players[0].influence_points = 10;
         state.players[0].pure_mana.clear();
         state.players[0].crystals = Crystals::default();
+        state.source.dice.clear();
         state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
         state.decks.spell_deck = vec![CardId::from(CARD_SNOWSTORM)];
 
