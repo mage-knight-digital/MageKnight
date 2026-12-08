@@ -225,6 +225,41 @@ pub(super) fn roll_mana_die_color(rng: &mut mk_types::rng::RngState) -> ManaColo
     }
 }
 
+/// Build the list of skills eligible to be borrowed via Circlet of Proficiency (basic).
+pub(super) fn circlet_basic_available_skills(
+    state: &GameState,
+    player_idx: usize,
+    excluded_hand_index: Option<usize>,
+) -> Vec<SkillId> {
+    let mut available_skills: Vec<SkillId> = Vec::new();
+
+    for skill_id in &state.offers.common_skills {
+        if crate::skills::activation::can_borrow_skill(
+            state,
+            player_idx,
+            skill_id,
+            excluded_hand_index,
+        ) && !available_skills.contains(skill_id)
+        {
+            available_skills.push(skill_id.clone());
+        }
+    }
+
+    for skill_id in &state.players[player_idx].skills {
+        if crate::skills::activation::can_borrow_skill(
+            state,
+            player_idx,
+            skill_id,
+            excluded_hand_index,
+        ) && !available_skills.contains(skill_id)
+        {
+            available_skills.push(skill_id.clone());
+        }
+    }
+
+    available_skills
+}
+
 pub(super) fn apply_circlet_of_proficiency(
     state: &mut GameState,
     player_idx: usize,
@@ -233,31 +268,36 @@ pub(super) fn apply_circlet_of_proficiency(
     use mk_data::skills::{get_skill, SkillUsageType};
     use mk_types::pending::PendingCircletOfProficiency;
 
-    // Build available skills: common + player skills, filtered to non-interactive, non-passive
-    let mut available_skills: Vec<SkillId> = Vec::new();
-
-    // Common skills
-    for skill_id in &state.offers.common_skills {
-        if let Some(def) = get_skill(skill_id.as_str()) {
-            if matches!(def.usage_type, SkillUsageType::OncePerTurn | SkillUsageType::OncePerRound)
-                && def.effect.is_some()
-            {
-                available_skills.push(skill_id.clone());
+    let available_skills: Vec<SkillId> = match mode {
+        EffectMode::Basic => circlet_basic_available_skills(state, player_idx, None),
+        EffectMode::Powered => {
+            let mut skills: Vec<SkillId> = Vec::new();
+            for skill_id in &state.offers.common_skills {
+                if let Some(def) = get_skill(skill_id.as_str()) {
+                    if matches!(
+                        def.usage_type,
+                        SkillUsageType::OncePerTurn | SkillUsageType::OncePerRound
+                    ) && def.effect.is_some()
+                    {
+                        skills.push(skill_id.clone());
+                    }
+                }
             }
-        }
-    }
-
-    // Player skills
-    for skill_id in &state.players[player_idx].skills {
-        if let Some(def) = get_skill(skill_id.as_str()) {
-            if matches!(def.usage_type, SkillUsageType::OncePerTurn | SkillUsageType::OncePerRound)
-                && def.effect.is_some()
-                && !available_skills.contains(skill_id)
-            {
-                available_skills.push(skill_id.clone());
+            for skill_id in &state.players[player_idx].skills {
+                if let Some(def) = get_skill(skill_id.as_str()) {
+                    if matches!(
+                        def.usage_type,
+                        SkillUsageType::OncePerTurn | SkillUsageType::OncePerRound
+                    ) && def.effect.is_some()
+                        && !skills.contains(skill_id)
+                    {
+                        skills.push(skill_id.clone());
+                    }
+                }
             }
+            skills
         }
-    }
+    };
 
     if available_skills.is_empty() {
         return ResolveResult::Skipped;

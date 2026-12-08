@@ -269,6 +269,23 @@ pub(super) fn resolve_one(
         CardEffect::BookOfWisdom { mode } => apply_book_of_wisdom(state, player_idx, *mode, source_card_id),
         CardEffect::TomeOfAllSpells { mode } => apply_tome_of_all_spells(state, player_idx, *mode, source_card_id),
         CardEffect::CircletOfProficiencyBasic => apply_circlet_of_proficiency(state, player_idx, EffectMode::Basic),
+        CardEffect::ResolveCircletBasicSkill { skill_id } => {
+            match crate::skills::activation::resolve_borrowed_skill_step(
+                state,
+                player_idx,
+                skill_id,
+                undo,
+            ) {
+                crate::skills::activation::BorrowedSkillStep::Applied => ResolveResult::Applied,
+                crate::skills::activation::BorrowedSkillStep::Skipped => ResolveResult::Skipped,
+                crate::skills::activation::BorrowedSkillStep::PendingSet => {
+                    ResolveResult::PendingSet
+                }
+                crate::skills::activation::BorrowedSkillStep::Decomposed(sub_effect) => {
+                    ResolveResult::Decomposed(vec![sub_effect])
+                }
+            }
+        }
         CardEffect::CircletOfProficiencyPowered => apply_circlet_of_proficiency(state, player_idx, EffectMode::Powered),
         CardEffect::MysteriousBox => apply_mysterious_box(state, player_idx, undo),
         CardEffect::DruidicStaffBasic => apply_druidic_staff_basic(state, player_idx),

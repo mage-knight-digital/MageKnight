@@ -92,8 +92,8 @@ pub(super) fn resolve_choice(
                             .queue
                             .drain(..)
                             .map(|q| ContinuationEntry {
-                                effect: q.effect,
-                                source_card_id: q.source_card_id,
+                                effect: q.queued.effect,
+                                source_card_id: q.queued.source_card_id,
                             })
                             .collect();
                         state.players[player_idx].pending.active =

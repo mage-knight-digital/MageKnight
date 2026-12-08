@@ -2987,6 +2987,7 @@ fn effect_can_exceed_score_bound(effect: &mk_types::effect::CardEffect) -> bool 
         | CardEffect::Sacrifice
         | CardEffect::RollForCrystals { .. }
         | CardEffect::CircletOfProficiencyBasic
+        | CardEffect::ResolveCircletBasicSkill { .. }
         | CardEffect::MysteriousBox
         | CardEffect::DruidicStaffBasic
         | CardEffect::DruidicStaffPowered
