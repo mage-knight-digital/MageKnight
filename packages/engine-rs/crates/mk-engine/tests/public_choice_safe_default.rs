@@ -57,12 +57,17 @@ fn undescribed_standard_effect_cannot_leak_its_private_debug_fields() {
     let action = LegalAction::ResolveChoice { choice_index: 0 };
     assert!(legal.actions.contains(&action));
     let result = apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).unwrap();
-    let public_description = result.events.iter().find_map(|event| match event {
+    let event = result
+        .events
+        .iter()
+        .find(|event| matches!(event, GameEvent::ChoiceResolved { .. }))
+        .expect("resolving the choice should emit a public event");
+    let public_description = match event {
         GameEvent::ChoiceResolved {
             chosen_description, ..
         } => chosen_description.as_deref(),
-        _ => None,
-    });
+        _ => unreachable!(),
+    };
     assert!(
         !public_description
             .unwrap_or_default()
