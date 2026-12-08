@@ -203,6 +203,7 @@ pub(crate) fn ability_is_playable_in_combat(
     player: &PlayerState,
     combat: &CombatState,
     slot: &mk_data::units::UnitAbilitySlot,
+    allow_gold: bool,
 ) -> bool {
     if matches!(slot.ability, UnitAbility::Other { .. }) || !is_combat_ability(&slot.ability) {
         return false;
@@ -216,7 +217,7 @@ pub(crate) fn ability_is_playable_in_combat(
         return false;
     }
     slot.mana_cost
-        .is_none_or(|color| can_afford_mana(player, color))
+        .is_none_or(|color| can_afford_mana(player, color, allow_gold))
 }
 
 /// Enumerate `ActivateUnit` actions for all ready, unwounded units.
@@ -262,7 +263,9 @@ pub(super) fn enumerate_unit_activations(
 
         for (idx, slot) in unit_def.abilities.iter().enumerate() {
             if let Some(combat) = combat {
-                if !ability_is_playable_in_combat(player, combat, slot) {
+                if !ability_is_playable_in_combat(
+                    player, combat, slot, crate::mana::gold_mana_available(state, player_idx),
+                ) {
                     continue;
                 }
             } else {
@@ -307,7 +310,9 @@ pub(super) fn enumerate_unit_activations(
 
                 // Mana cost check
                 if let Some(color) = slot.mana_cost {
-                    if !can_afford_mana(player, color) {
+                    if !can_afford_mana(
+                        player, color, crate::mana::gold_mana_available(state, player_idx),
+                    ) {
                         continue;
                     }
                 }
@@ -451,8 +456,8 @@ mod tests {
             source: mk_types::state::ManaTokenSource::Die,
             cannot_power_spells: false,
         });
-        assert!(can_afford_mana(&player, BasicManaColor::Red));
-        assert!(!can_afford_mana(&player, BasicManaColor::Blue));
+        assert!(can_afford_mana(&player, BasicManaColor::Red, true));
+        assert!(!can_afford_mana(&player, BasicManaColor::Blue, true));
     }
 
     #[test]
@@ -464,8 +469,8 @@ mod tests {
             source: mk_types::state::ManaTokenSource::Die,
             cannot_power_spells: false,
         });
-        assert!(can_afford_mana(&player, BasicManaColor::Red));
-        assert!(can_afford_mana(&player, BasicManaColor::Blue));
+        assert!(can_afford_mana(&player, BasicManaColor::Red, true));
+        assert!(can_afford_mana(&player, BasicManaColor::Blue, true));
     }
 
     #[test]
@@ -473,8 +478,8 @@ mod tests {
         let mut player = test_player();
         player.pure_mana.clear();
         player.crystals.blue = 1;
-        assert!(can_afford_mana(&player, BasicManaColor::Blue));
-        assert!(!can_afford_mana(&player, BasicManaColor::Red));
+        assert!(can_afford_mana(&player, BasicManaColor::Blue, true));
+        assert!(!can_afford_mana(&player, BasicManaColor::Red, true));
     }
 
     // --- phase_allows_ability ---

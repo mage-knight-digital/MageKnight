@@ -347,7 +347,7 @@ pub(crate) fn enumerate_spell_purchases(
     let player = &state.players[player_idx];
     for (idx, card_id) in state.offers.spells.iter().enumerate() {
         if let Some(color) = get_spell_color(card_id.as_str()) {
-            if can_afford_basic_mana(player, color) {
+            if can_afford_basic_mana(player, color, crate::mana::gold_mana_available(state, player_idx)) {
                 actions.push(LegalAction::BuySpell {
                     card_id: card_id.clone(),
                     offer_index: idx,
@@ -469,7 +469,7 @@ pub(crate) fn validate_buy_spell(
         ));
     }
 
-    if !can_afford_basic_mana(player, mana_color) {
+    if !can_afford_basic_mana(player, mana_color, crate::mana::gold_mana_available(state, player_idx)) {
         return Err("BuySpell: cannot afford mana cost".into());
     }
 

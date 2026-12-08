@@ -1341,7 +1341,7 @@ pub(crate) fn validate_pay_heroes_assault_influence(
             && mk_data::units::get_unit(unit.unit_id.as_str()).is_some_and(|def| {
                 def.abilities.iter().any(|slot| {
                     crate::legal_actions::units::ability_is_playable_in_combat(
-                        player, combat, slot,
+                        player, combat, slot, crate::mana::gold_mana_available(state, player_idx),
                     )
                 })
             })

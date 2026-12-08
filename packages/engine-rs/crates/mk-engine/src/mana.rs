@@ -345,6 +345,13 @@ pub fn gain_crystal(player: &mut PlayerState, color: BasicManaColor) -> bool {
     }
 }
 
+/// Whether gold mana may substitute for a basic color in the current context.
+pub(crate) fn gold_mana_available(state: &GameState, player_idx: usize) -> bool {
+    let night = state.time_of_day == TimeOfDay::Night
+        || state.combat.as_ref().is_some_and(|combat| combat.night_mana_rules);
+    !night || is_rule_active(state, player_idx, RuleOverride::AllowGoldAtNight)
+}
+
 /// Selected personal-supply mana source for paying a single basic mana cost.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BasicManaPayment {
@@ -357,6 +364,7 @@ pub(crate) enum BasicManaPayment {
 pub(crate) fn select_basic_mana_payment(
     player: &PlayerState,
     color: BasicManaColor,
+    allow_gold: bool,
 ) -> Option<BasicManaPayment> {
     let target = ManaColor::from(color);
 
@@ -369,7 +377,7 @@ pub(crate) fn select_basic_mana_payment(
     if let Some(index) = player
         .pure_mana
         .iter()
-        .position(|t| t.color == ManaColor::Gold)
+        .position(|t| allow_gold && t.color == ManaColor::Gold)
     {
         return Some(BasicManaPayment::Token {
             index,
@@ -387,8 +395,12 @@ pub(crate) fn select_basic_mana_payment(
 }
 
 /// Check if a player can afford a basic mana color (matching token > gold token > crystal).
-pub(crate) fn can_afford_basic_mana(player: &PlayerState, color: BasicManaColor) -> bool {
-    select_basic_mana_payment(player, color).is_some()
+pub(crate) fn can_afford_basic_mana(
+    player: &PlayerState,
+    color: BasicManaColor,
+    allow_gold: bool,
+) -> bool {
+    select_basic_mana_payment(player, color, allow_gold).is_some()
 }
 
 // =============================================================================

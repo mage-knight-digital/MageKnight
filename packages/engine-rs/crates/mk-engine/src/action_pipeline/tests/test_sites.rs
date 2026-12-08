@@ -4464,6 +4464,31 @@ fn spell_mana_gold_token_works() {
 }
 
 #[test]
+fn spell_purchase_rejects_gold_at_night_without_spending_it() {
+    const FIREBALL: &str = "fireball";
+    const MARCH: &str = "march";
+    let mut state = setup_playing_game(vec![MARCH]);
+    let coord = place_player_on_site(&mut state, SiteType::MageTower);
+    state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_conquered = true;
+    state.players[0].influence_points = 10;
+    state.players[0].pure_mana = vec![ManaToken { color: ManaColor::Gold, source: ManaTokenSource::Effect, cannot_power_spells: false }];
+    state.players[0].crystals = Crystals::default();
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.offers.spells = vec![CardId::from(FIREBALL)];
+    let action = LegalAction::BuySpell { card_id: CardId::from(FIREBALL), offer_index: 0, mana_color: BasicManaColor::Red };
+
+    assert!(enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new()).actions.contains(&action));
+    state.time_of_day = TimeOfDay::Night;
+    assert!(!enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new()).actions.contains(&action));
+    let before = serde_json::to_value(&state).unwrap();
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    assert!(apply_legal_action(&mut state, &mut undo, 0, &action, epoch).is_err());
+    assert_eq!(serde_json::to_value(&state).unwrap(), before);
+    assert_eq!(undo.depth(), 0);
+}
+
+#[test]
 fn spell_mana_crystal_works() {
     let mut state = setup_playing_game(vec!["march"]);
     let coord = place_player_on_site(&mut state, SiteType::MageTower);

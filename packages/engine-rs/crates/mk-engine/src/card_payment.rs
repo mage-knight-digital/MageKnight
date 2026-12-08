@@ -165,8 +165,7 @@ fn sources(
             .combat
             .as_ref()
             .is_some_and(|combat| combat.night_mana_rules);
-    let gold_available =
-        !is_spell || !night || is_rule_active(state, player_idx, RuleOverride::AllowGoldAtNight);
+    let gold_available = mana::gold_mana_available(state, player_idx);
     let black_available = night || is_rule_active(state, player_idx, RuleOverride::AllowBlackAtDay);
     let can_use_color = color != ManaColor::Black || black_available;
     let is_matching = move |source_color| {
