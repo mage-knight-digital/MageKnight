@@ -2,22 +2,9 @@
 //!
 //! Produces `UseSkill` legal actions for skills the player can currently activate.
 
-use mk_data::skills::{get_skill, is_motivation_skill, SkillPhaseRestriction, SkillUsageType};
-use mk_types::enums::{CombatPhase, ManaColor};
+use mk_data::skills::{get_skill, SkillUsageType};
 use mk_types::legal_action::LegalAction;
-use mk_types::modifier::ModifierSource;
-use mk_types::state::{GameState, PlayerFlags};
-
-use super::cards::is_influence_only;
-
-/// Skills that modify sideways card values — mutually exclusive.
-const SIDEWAYS_SKILLS: &[&str] = &[
-    "arythea_power_of_pain",
-    "tovak_i_dont_give_a_damn",
-    "tovak_who_needs_magic",
-    "goldyx_universal_power",
-    "wolfhawk_wolfs_howl",
-];
+use mk_types::state::GameState;
 
 /// Enumerate all skill activations available to the player.
 pub(super) fn enumerate_skill_activations(
@@ -26,16 +13,6 @@ pub(super) fn enumerate_skill_activations(
     actions: &mut Vec<LegalAction>,
 ) {
     let player = &state.players[player_idx];
-    let in_combat = state.combat.is_some();
-    let combat_phase = state.combat.as_ref().map(|c| c.phase);
-
-    // Pre-check: has any player already used a motivation this round?
-    let motivation_used_this_round = state.players.iter().any(|p| {
-        p.skill_cooldowns
-            .used_this_round
-            .iter()
-            .any(|id| is_motivation_skill(id.as_str()))
-    });
 
     for skill_id in &player.skills {
         let Some(def) = get_skill(skill_id.as_str()) else {
@@ -83,166 +60,12 @@ pub(super) fn enumerate_skill_activations(
             _ => {}
         }
 
-        // Motivation cross-player cooldown
-        if def.is_motivation && motivation_used_this_round {
+        // Shared contextual eligibility (phase, motivation cross-cooldown,
+        // sideways exclusivity, preconditions, and interaction gating).
+        if !crate::skills::activation::is_skill_usable_in_context(
+            state, player_idx, skill_id, &def, None,
+        ) {
             continue;
-        }
-
-        // Phase restriction check
-        if !phase_allows_skill(def.phase_restriction, in_combat, combat_phase) {
-            continue;
-        }
-
-        // Sideways skills mutual exclusivity: can't activate if another sideways skill
-        // already has active modifiers.
-        if SIDEWAYS_SKILLS.contains(&skill_id.as_str()) {
-            let has_conflict = state.active_modifiers.iter().any(|m| {
-                matches!(&m.source, ModifierSource::Skill { skill_id: sid, .. }
-                    if SIDEWAYS_SKILLS.contains(&sid.as_str()) && *sid != *skill_id)
-            });
-            if has_conflict {
-                continue;
-            }
-        }
-
-        // Universal Power requires having at least one basic mana token.
-        if skill_id.as_str() == "goldyx_universal_power" {
-            let has_basic_mana = player.pure_mana.iter().any(|t| {
-                matches!(
-                    t.color,
-                    ManaColor::Red | ManaColor::Blue | ManaColor::Green | ManaColor::White
-                )
-            });
-            if !has_basic_mana {
-                continue;
-            }
-        }
-
-        // Regenerate requires: wound in hand AND available mana (token/crystal/die).
-        if skill_id.as_str() == "krang_regenerate" || skill_id.as_str() == "braevalar_regenerate" {
-            let has_wound = player.hand.iter().any(|c| c.as_str() == "wound");
-            if !has_wound {
-                continue;
-            }
-            let has_mana = !player.pure_mana.is_empty()
-                || player.crystals.red > 0
-                || player.crystals.blue > 0
-                || player.crystals.green > 0
-                || player.crystals.white > 0
-                || crate::mana::exact_source_dice(state, player_idx).next().is_some();
-            if !has_mana {
-                continue;
-            }
-        }
-
-        // Dueling requires: at least one eligible enemy assigned to player.
-        if skill_id.as_str() == "wolfhawk_dueling" {
-            if let Some(ref combat) = state.combat {
-                let has_eligible = combat.enemies.iter().any(|e| {
-                    crate::combat_resolution::is_eligible_dueling_target(
-                        combat,
-                        e,
-                        &player.id,
-                        &state.active_modifiers,
-                    )
-                });
-                if !has_eligible {
-                    continue;
-                }
-            } else {
-                continue;
-            }
-        }
-
-        // Invocation requires: at least one card in hand.
-        if skill_id.as_str() == "arythea_invocation" && player.hand.is_empty() {
-            continue;
-        }
-
-        // Polarization requires: at least one convertible mana source.
-        if skill_id.as_str() == "arythea_polarization"
-            && !crate::skills::skills_complex::has_polarization_options(state, player_idx)
-        {
-            continue;
-        }
-
-        // Curse requires: at least one eligible (alive, not fortified in R/S) enemy.
-        if skill_id.as_str() == "krang_curse" {
-            if let Some(ref combat) = state.combat {
-                let is_ranged_siege = combat.phase == CombatPhase::RangedSiege;
-                let has_eligible = combat.enemies.iter().any(|e| {
-                    !e.is_defeated
-                        && (!is_ranged_siege
-                            || !mk_data::enemies::get_enemy(e.enemy_id.as_str())
-                                .map(|d| d.abilities.contains(&mk_types::enums::EnemyAbilityType::Fortified))
-                                .unwrap_or(false))
-                });
-                if !has_eligible {
-                    continue;
-                }
-            } else {
-                continue;
-            }
-        }
-
-        // Forked Lightning requires: at least one alive enemy.
-        if skill_id.as_str() == "braevalar_forked_lightning" {
-            if let Some(ref combat) = state.combat {
-                if !combat.enemies.iter().any(|e| !e.is_defeated) {
-                    continue;
-                }
-            } else {
-                continue;
-            }
-        }
-
-        if skill_id.as_str() == mk_data::skills::WOLFHAWK_KNOW_YOUR_PREY
-            && state.combat.as_ref().is_none_or(|combat| {
-                crate::skills::skills_complex::know_your_prey_targets(combat, player.id.as_str())
-                    .next()
-                    .is_none()
-            })
-        {
-            continue;
-        }
-
-        // Puppet Master requires: in combat + at least one kept enemy token.
-        if skill_id.as_str() == "krang_puppet_master" && player.kept_enemy_tokens.is_empty() {
-            continue;
-        }
-
-        // Shapeshift requires: in combat + at least one basic action card in hand.
-        if skill_id.as_str() == mk_data::skills::BRAEVALAR_SHAPESHIFT && !crate::skills::skills_complex::has_shapeshift_eligible_cards(state, player_idx) {
-            continue;
-        }
-
-        // Nature's Vengeance requires: in combat + at least one alive non-summoner enemy.
-        if skill_id.as_str() == "braevalar_natures_vengeance" {
-            if let Some(ref combat) = state.combat {
-                let has_eligible = combat.enemies.iter().any(|e| {
-                    !e.is_defeated && !e.is_summoner_hidden
-                    && mk_data::enemies::get_enemy(e.enemy_id.as_str()).is_some_and( |def| {
-                        !crate::combat_resolution::has_ability(def, mk_types::enums::EnemyAbilityType::Summon)
-                        && !crate::combat_resolution::has_ability(def, mk_types::enums::EnemyAbilityType::SummonGreen)
-                    })
-                });
-                if !has_eligible { continue; }
-            } else {
-                continue;
-            }
-        }
-
-        // Suppress influence-only skills when player is not interacting (same as cards).
-        let is_interacting = (player.flags.contains(PlayerFlags::IS_INTERACTING)
-            && !player.flags.contains(PlayerFlags::IS_RESTING)
-            && !player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN))
-            || player.flags.contains(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING);
-        if !is_interacting {
-            if let Some(ref effect) = def.effect {
-                if is_influence_only(effect) {
-                    continue;
-                }
-            }
         }
 
         actions.push(LegalAction::UseSkill {
@@ -283,29 +106,6 @@ pub(super) fn enumerate_card_drawing_skills(
             if CARD_DRAWING_SKILLS.contains(&skill_id.as_str()) {
                 actions.push(action);
             }
-        }
-    }
-}
-
-/// Check if the current game context allows a skill with the given phase restriction.
-fn phase_allows_skill(
-    restriction: SkillPhaseRestriction,
-    in_combat: bool,
-    combat_phase: Option<CombatPhase>,
-) -> bool {
-    match restriction {
-        SkillPhaseRestriction::None => true,
-        SkillPhaseRestriction::NoCombat => !in_combat,
-        SkillPhaseRestriction::CombatOnly => in_combat,
-        SkillPhaseRestriction::MeleeAttackOnly => {
-            combat_phase == Some(CombatPhase::Attack)
-        }
-        SkillPhaseRestriction::RangedSiegeOrAttack => matches!(
-            combat_phase,
-            Some(CombatPhase::RangedSiege) | Some(CombatPhase::Attack)
-        ),
-        SkillPhaseRestriction::BlockOnly => {
-            combat_phase == Some(CombatPhase::Block)
         }
     }
 }

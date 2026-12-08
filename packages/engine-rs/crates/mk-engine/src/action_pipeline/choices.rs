@@ -105,6 +105,8 @@ pub(super) fn apply_resolve_circlet_of_proficiency(
     };
 
     if selection_index >= pending.available_skills.len() {
+        state.players[player_idx].pending.active =
+            Some(ActivePending::CircletOfProficiency(pending));
         return Err(ApplyError::InternalError(
             "ResolveCircletOfProficiency: selection_index out of range".to_string(),
         ));
@@ -114,18 +116,8 @@ pub(super) fn apply_resolve_circlet_of_proficiency(
 
     match pending.mode {
         mk_types::pending::EffectMode::Basic => {
-            // One-shot use: resolve the skill's effect through the queue
-            if let Some(def) = mk_data::skills::get_skill(skill_id.as_str()) {
-                if let Some(effect) = def.effect {
-                    effect_queue::continuation::run_effect(
-                        state, player_idx,
-                        effect_queue::QueuedEffect { effect, source_card_id: None },
-                        Vec::new(),
-                        effect_queue::continuation::PendingChoiceAttribution::none(),
-                        Some(undo_stack),
-                    );
-                }
-            }
+            // One-shot borrowed use: dispatch through the skill owner without marking cooldowns.
+            return skills::apply_borrowed_skill(state, player_idx, skill_id, undo_stack);
         }
         mk_types::pending::EffectMode::Powered => {
             // Permanent acquisition: add skill to player, remove from common pool

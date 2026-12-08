@@ -174,3 +174,29 @@ fn manual_choice_event_keeps_visible_card_and_skill_sources() {
     assert!(serialized.contains(PUBLIC_SKILL));
     assert!(serialized.contains("Move 2"));
 }
+
+#[test]
+fn manual_choice_event_keeps_public_skill_offer_source() {
+    use mk_types::ids::SkillId;
+    const OFFER_SKILL: &str = "arythea_invocation";
+    let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.players[0].skills.clear();
+    state.offers.common_skills.push(SkillId::from(OFFER_SKILL));
+    state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: None,
+        skill_id: Some(SkillId::from(OFFER_SKILL)),
+        unit_instance_id: None,
+        options: vec![CardEffect::GainMove { amount: 2 }],
+        continuation: vec![],
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::Standard,
+    }));
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let action = LegalAction::ResolveChoice { choice_index: 0 };
+    let result = apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).unwrap();
+    assert!(result.events.iter().any(|event| matches!(event,
+        GameEvent::ChoiceResolved { skill_id: Some(id), .. } if id.as_str() == OFFER_SKILL
+    )));
+}

@@ -26,10 +26,11 @@ pub(crate) fn public_card_source(state: &GameState, card: Option<&CardId>) -> Op
 pub(crate) fn public_skill_source(state: &GameState, skill: Option<&SkillId>) -> Option<SkillId> {
     skill
         .filter(|id| {
-            state
-                .players
-                .iter()
-                .any(|player| player.skills.contains(id))
+            state.offers.common_skills.contains(id)
+                || state
+                    .players
+                    .iter()
+                    .any(|player| player.skills.contains(id))
         })
         .cloned()
 }

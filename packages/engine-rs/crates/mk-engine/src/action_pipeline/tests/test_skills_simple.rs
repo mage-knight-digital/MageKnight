@@ -85,7 +85,10 @@ fn flipped_battle_frenzy_not_activatable() {
     state.phase = GamePhase::Round;
     state.players[0].skills.push(SkillId::from("krang_battle_frenzy"));
     state.players[0].skill_flip_state.flipped_skills.push(SkillId::from("krang_battle_frenzy"));
-    state.combat = Some(Box::new(CombatState::default()));
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        ..CombatState::default()
+    }));
 
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(
@@ -402,20 +405,30 @@ fn circlet_basic_with_spirit_guides_creates_block_boost_modifier() {
         epoch,
     ).unwrap();
 
-    // Should have: Move +1 and CombatValue::Block modifier
-    assert!(state.players[0].move_points >= 1, "Should gain Move 1 from Spirit Guides via Circlet");
-    assert!(
-        state.active_modifiers.iter().any(|m|
-            matches!(&m.effect, mk_types::modifier::ModifierEffect::CombatValue {
+    // Spirit Guides is once-per-turn, so Circlet basic applies it twice:
+    // Move +2 total and two CombatValue::Block(+1) modifiers.
+    assert_eq!(
+        state.players[0].move_points, 2,
+        "Should gain Move 2 (Spirit Guides twice) via Circlet"
+    );
+    let block_boost_count: i32 = state
+        .active_modifiers
+        .iter()
+        .filter_map(|m| match &m.effect {
+            mk_types::modifier::ModifierEffect::CombatValue {
                 value_type: mk_types::modifier::CombatValueType::Block,
                 element: None,
                 amount,
-            } if *amount == 1)
-        ),
-        "Should have CombatValue::Block modifier from Spirit Guides via Circlet"
+            } => Some(*amount),
+            _ => None,
+        })
+        .sum();
+    assert_eq!(
+        block_boost_count, 2,
+        "Should have total Block boost amount 2 from Spirit Guides twice via Circlet"
     );
 
-    // Now enter block phase with some accumulated block
+    // Now enter block phase with some accumulated block and verify two boosts work.
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Block,
         ..CombatState::default()
@@ -427,6 +440,25 @@ fn circlet_basic_with_spirit_guides_creates_block_boost_modifier() {
     assert!(
         actions.actions.iter().any(|a| matches!(a, LegalAction::ApplyBlockBoost { element: Element::Physical })),
         "ApplyBlockBoost should be available after Circlet + Spirit Guides"
+    );
+    for expected_block in [3, 4] {
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ApplyBlockBoost {
+                element: Element::Physical,
+            },
+            epoch,
+        )
+        .unwrap();
+        assert_eq!(state.players[0].combat_accumulator.block, expected_block);
+    }
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &crate::undo::UndoStack::new());
+    assert!(
+        !actions.actions.iter().any(|a| matches!(a, LegalAction::ApplyBlockBoost { .. })),
+        "ApplyBlockBoost should be exhausted after both Spirit Guides boosts"
     );
 }
 
@@ -1867,4 +1899,1049 @@ fn circlet_borrowed_thunderstorm_preserves_both_choices() {
         assert!(state.players[0].pure_mana.iter().any(|token| token.color == color));
     }
     assert!(state.players[0].pending.active.is_none());
+}
+
+#[test]
+fn circlet_basic_borrowing_polarization_produces_conversion_choice() {
+    const CIRCLET: &str = "circlet_of_proficiency";
+    const POLARIZATION: &str = "arythea_polarization";
+
+    let mut state = crate::setup::create_solo_game(42, Hero::Krang);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.time_of_day = TimeOfDay::Day;
+    state.source.dice.clear();
+    state.offers.common_skills = vec![SkillId::from(POLARIZATION)];
+    state.players[0].hand = vec![CardId::from(CIRCLET)];
+    state.players[0].pure_mana = vec![
+        ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        },
+        ManaToken {
+            color: ManaColor::Green,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        },
+    ];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CIRCLET),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let selection_index = match &state.players[0].pending.active {
+        Some(ActivePending::CircletOfProficiency(p)) => p
+            .available_skills
+            .iter()
+            .position(|s| s.as_str() == POLARIZATION)
+            .expect("Polarization should be borrowable when convertible mana exists"),
+        other => panic!("expected Circlet pending, got {other:?}"),
+    };
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index },
+        epoch,
+    )
+    .unwrap();
+
+    match &state.players[0].pending.active {
+        Some(ActivePending::Choice(pc)) => {
+            assert_eq!(pc.skill_id.as_ref().map(SkillId::as_str), Some(POLARIZATION));
+            assert!(
+                matches!(
+                    pc.resolution,
+                    mk_types::pending::ChoiceResolution::PolarizationConvert { .. }
+                ),
+                "expected PolarizationConvert choice, got {:?}",
+                pc.resolution
+            );
+        }
+        other => panic!("expected PolarizationConvert pending choice, got {other:?}"),
+    }
+    assert!(
+        state.players[0].skill_cooldowns.used_this_turn.is_empty(),
+        "borrowing Polarization must not mark player's own cooldowns"
+    );
+
+    // Polarization is once-per-turn, so resolving the first conversion triggers a second.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    // First conversion turned Red -> Blue; tokens are now [Green, Blue], so a second choice opens.
+    match &state.players[0].pending.active {
+        Some(ActivePending::Choice(pc)) => {
+            assert_eq!(pc.skill_id.as_ref().map(SkillId::as_str), Some(POLARIZATION));
+            assert!(matches!(
+                pc.resolution,
+                mk_types::pending::ChoiceResolution::PolarizationConvert { .. }
+            ));
+        }
+        other => panic!("expected second PolarizationConvert choice, got {other:?}"),
+    }
+
+    // Resolve the second conversion (Green -> White): now tokens are [Blue, White] and pending clears.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.players[0].pending.active.is_none());
+    let colors: Vec<ManaColor> = state.players[0].pure_mana.iter().map(|t| t.color).collect();
+    assert!(colors.contains(&ManaColor::Blue), "expected Blue from Red->Blue, got {colors:?}");
+    assert!(colors.contains(&ManaColor::White), "expected White from Green->White, got {colors:?}");
+    assert!(state.players[0].skill_cooldowns.used_this_turn.is_empty());
+}
+
+#[test]
+fn circlet_basic_polarization_second_use_skips_cleanly_when_no_options_remain() {
+    const CIRCLET: &str = "circlet_of_proficiency";
+    const POLARIZATION: &str = "arythea_polarization";
+
+    // Night + single Gold token: first use auto-converts Gold -> Black; Black is not
+    // convertible at Night, so the second use must skip cleanly without error.
+    let mut state = crate::setup::create_solo_game(42, Hero::Krang);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.time_of_day = TimeOfDay::Night;
+    state.source.dice.clear();
+    state.offers.common_skills = vec![SkillId::from(POLARIZATION)];
+    state.players[0].hand = vec![CardId::from(CIRCLET)];
+    state.players[0].pure_mana = vec![ManaToken {
+        color: ManaColor::Gold,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    }];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CIRCLET),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(state.players[0].pending.active.is_none());
+    assert_eq!(state.players[0].pure_mana.len(), 1);
+    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Black);
+    assert!(state.players[0].skill_cooldowns.used_this_turn.is_empty());
+}
+
+#[test]
+fn circlet_basic_once_per_round_custom_skill_resolves_once_without_cooldown() {
+    const CIRCLET: &str = "circlet_of_proficiency";
+    const UNIVERSAL_POWER: &str = "goldyx_universal_power";
+
+    let mut state = crate::setup::create_solo_game(42, Hero::Goldyx);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.offers.common_skills = vec![SkillId::from(UNIVERSAL_POWER)];
+    state.players[0].skills = vec![SkillId::from(UNIVERSAL_POWER)];
+    state.players[0].hand = vec![CardId::from(CIRCLET)];
+    state.players[0].pure_mana = vec![
+        ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        },
+        ManaToken {
+            color: ManaColor::Blue,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        },
+    ];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CIRCLET),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+
+    // Should install UniversalPowerMana choice attributed to Universal Power.
+    match &state.players[0].pending.active {
+        Some(ActivePending::Choice(pc)) => {
+            assert_eq!(pc.skill_id.as_ref().map(SkillId::as_str), Some(UNIVERSAL_POWER));
+            assert!(matches!(
+                pc.resolution,
+                mk_types::pending::ChoiceResolution::UniversalPowerMana { .. }
+            ));
+        }
+        other => panic!("expected UniversalPowerMana choice, got {other:?}"),
+    }
+
+    // Resolve once (Red): because Universal Power is OncePerRound, it must NOT run a second time.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(state.players[0].pending.active.is_none());
+    assert_eq!(
+        state.players[0].pure_mana.len(),
+        1,
+        "OncePerRound skill must only consume 1 mana token"
+    );
+    assert!(
+        state.players[0].skill_cooldowns.used_this_round.is_empty(),
+        "borrowing player's own OncePerRound skill must not mark used_this_round"
+    );
+    assert!(
+        state.active_modifiers.iter().any(|m| matches!(
+            m.effect,
+            mk_types::modifier::ModifierEffect::SidewaysValue { new_value: 3, .. }
+        )),
+        "Universal Power modifiers should be applied"
+    );
+}
+
+#[test]
+fn circlet_basic_multi_step_custom_skill_curse_runs_twice() {
+    const CIRCLET: &str = "circlet_of_proficiency";
+    const CURSE: &str = "krang_curse";
+    const ORC_PROWLERS: &str = "prowlers";
+    const ENEMY_0: &str = "enemy_0";
+    const ENEMY_1: &str = "enemy_1";
+
+    let mut state = crate::setup::create_solo_game(42, Hero::Arythea);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.offers.common_skills = vec![SkillId::from(CURSE)];
+    state.players[0].hand = vec![CardId::from(CIRCLET)];
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Block,
+        enemies: vec![
+            CombatEnemy {
+                instance_id: mk_types::ids::CombatInstanceId::from(ENEMY_0),
+                enemy_id: mk_types::ids::EnemyId::from(ORC_PROWLERS),
+                is_blocked: false,
+                is_defeated: false,
+                damage_assigned: false,
+                is_required_for_conquest: false,
+                summoned_by_instance_id: None,
+                is_summoner_hidden: false,
+                attacks_blocked: vec![false],
+                attacks_damage_assigned: vec![false],
+                attacks_cancelled: vec![false],
+                origin: CombatEnemyOrigin::default(),
+            },
+            CombatEnemy {
+                instance_id: mk_types::ids::CombatInstanceId::from(ENEMY_1),
+                enemy_id: mk_types::ids::EnemyId::from(ORC_PROWLERS),
+                is_blocked: false,
+                is_defeated: false,
+                damage_assigned: false,
+                is_required_for_conquest: false,
+                summoned_by_instance_id: None,
+                is_summoner_hidden: false,
+                attacks_blocked: vec![false],
+                attacks_damage_assigned: vec![false],
+                attacks_cancelled: vec![false],
+                origin: CombatEnemyOrigin::default(),
+            },
+        ],
+        ..CombatState::default()
+    }));
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CIRCLET),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+
+    // First Curse: select enemy_0, then choose Attack -2 (index 0).
+    assert!(matches!(
+        &state.players[0].pending.active,
+        Some(ActivePending::Choice(pc))
+            if matches!(pc.resolution, mk_types::pending::ChoiceResolution::CurseTarget { .. })
+    ));
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveChoice { choice_index: 0 }, epoch).unwrap();
+    assert!(matches!(
+        &state.players[0].pending.active,
+        Some(ActivePending::Choice(pc))
+            if matches!(pc.resolution, mk_types::pending::ChoiceResolution::CurseMode { .. })
+    ));
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveChoice { choice_index: 0 }, epoch).unwrap();
+
+    // Second Curse must now open CurseTarget again: select enemy_1, then Armor -1 (index 1).
+    assert!(matches!(
+        &state.players[0].pending.active,
+        Some(ActivePending::Choice(pc))
+            if matches!(pc.resolution, mk_types::pending::ChoiceResolution::CurseTarget { .. })
+    ));
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveChoice { choice_index: 1 }, epoch).unwrap();
+    assert!(matches!(
+        &state.players[0].pending.active,
+        Some(ActivePending::Choice(pc))
+            if matches!(pc.resolution, mk_types::pending::ChoiceResolution::CurseMode { .. })
+    ));
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveChoice { choice_index: 1 }, epoch).unwrap();
+
+    assert!(state.players[0].pending.active.is_none());
+    let curse_mod_count = state
+        .active_modifiers
+        .iter()
+        .filter(|m| matches!(&m.source, mk_types::modifier::ModifierSource::Skill { skill_id, .. } if skill_id.as_str() == CURSE))
+        .count();
+    assert_eq!(curse_mod_count, 2, "both Curse executions should apply modifiers");
+    assert!(state.players[0].skill_cooldowns.used_this_turn.is_empty());
+}
+
+#[test]
+fn circlet_basic_excludes_unborrowable_skills_from_available_skills() {
+    const CIRCLET: &str = "circlet_of_proficiency";
+    const DARK_PATHS: &str = "arythea_dark_paths";
+    const CURSE: &str = "krang_curse";
+    const POLARIZATION: &str = "arythea_polarization";
+    const PUPPET_MASTER: &str = "krang_puppet_master";
+    const BONDS_OF_LOYALTY: &str = "norowas_bonds_of_loyalty";
+    const PRAYER_OF_WEATHER: &str = "norowas_prayer_of_weather";
+    const DARK_NEGOTIATION: &str = "arythea_dark_negotiation";
+
+    // Outside combat, not interacting, no mana, no kept tokens:
+    // only DARK_PATHS is meaningfully borrowable.
+    let mut state = crate::setup::create_solo_game(42, Hero::Krang);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.source.dice.clear();
+    state.players[0].pure_mana.clear();
+    state.players[0].crystals = Crystals::default();
+    state.offers.common_skills = vec![
+        SkillId::from(DARK_PATHS),
+        SkillId::from(CURSE),            // CombatOnly
+        SkillId::from(POLARIZATION),     // Needs convertible mana
+        SkillId::from(PUPPET_MASTER),    // CombatOnly + kept enemy tokens
+        SkillId::from(BONDS_OF_LOYALTY), // Passive
+        SkillId::from(PRAYER_OF_WEATHER),// Interactive
+        SkillId::from(DARK_NEGOTIATION), // Influence-only outside interaction
+    ];
+    state.players[0].hand = vec![CardId::from(CIRCLET)];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CIRCLET),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    match &state.players[0].pending.active {
+        Some(ActivePending::CircletOfProficiency(c)) => {
+            let ids: Vec<&str> = c.available_skills.iter().map(SkillId::as_str).collect();
+            assert_eq!(ids, vec![DARK_PATHS]);
+        }
+        other => panic!("expected CircletOfProficiency pending, got {other:?}"),
+    }
+}
+
+#[test]
+fn circlet_basic_battle_frenzy_grants_attack_4_without_flipping_owned_skill() {
+    const CIRCLET: &str = "circlet_of_proficiency";
+    const BATTLE_FRENZY: &str = "krang_battle_frenzy";
+
+    let mut state = crate::setup::create_solo_game(42, Hero::Krang);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        ..CombatState::default()
+    }));
+    state.offers.common_skills = vec![SkillId::from(BATTLE_FRENZY)];
+    state.players[0].skills = vec![SkillId::from(BATTLE_FRENZY)];
+    state.players[0].hand = vec![CardId::from(CIRCLET)];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CIRCLET),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(state.players[0].pending.active.is_none());
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+    assert!(
+        state.players[0].skill_flip_state.flipped_skills.is_empty(),
+        "borrowing Battle Frenzy must not flip the player's own Battle Frenzy"
+    );
+    assert!(state.players[0].skill_cooldowns.used_this_turn.is_empty());
+}
+
+#[test]
+fn circlet_basic_master_of_chaos_takes_next_two_clockwise_without_mutating_owned_wheel() {
+    const CIRCLET: &str = "circlet_of_proficiency";
+    const MASTER_OF_CHAOS: &str = "krang_master_of_chaos";
+
+    let mut state = crate::setup::create_solo_game(42, Hero::Krang);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        ..CombatState::default()
+    }));
+    state.offers.common_skills = vec![SkillId::from(MASTER_OF_CHAOS)];
+    state.players[0].hand = vec![CardId::from(CIRCLET)];
+    state.players[0].master_of_chaos_state = Some(MasterOfChaosState {
+        position: ManaColor::Red,
+        free_rotate_available: true,
+    });
+
+    // Predict the rolled position and next two clockwise effects from RNG.
+    let mut probe_rng = state.rng.clone();
+    let rolled = crate::skills::skills_interactive::roll_master_of_chaos_initial_position(&mut probe_rng);
+    let pos1 = crate::skills::skills_interactive::rotate_clockwise(rolled);
+    let pos2 = crate::skills::skills_interactive::rotate_clockwise(pos1);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CIRCLET),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+
+    // Must set undo checkpoint because spare die RNG was consumed, and keep owned wheel untouched.
+    assert!(undo.is_checkpoint_active());
+    let wheel = state.players[0].master_of_chaos_state.as_ref().unwrap();
+    assert_eq!(wheel.position, ManaColor::Red);
+    assert!(wheel.free_rotate_available);
+
+    // If either pos1 or pos2 was Gold, resolve its choice so both clockwise effects complete.
+    if let Some(ActivePending::Choice(_)) = &state.players[0].pending.active {
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveChoice { choice_index: 0 }, epoch).unwrap();
+    }
+    assert!(state.players[0].pending.active.is_none());
+
+    // At least one non-Gold clockwise effect should have been applied.
+    let mut expected_move = 0u32;
+    let mut expected_influence = 0u32;
+    let mut expected_block = 0u32;
+    let mut expected_attack = 0u32;
+    for pos in [pos1, pos2] {
+        match pos {
+            ManaColor::Green => expected_move += 1,
+            ManaColor::White => expected_influence += 2,
+            ManaColor::Blue => expected_block += 3,
+            ManaColor::Red => expected_attack += 2,
+            ManaColor::Black => expected_attack += 1,
+            ManaColor::Gold => {}
+        }
+    }
+    assert!(state.players[0].move_points >= expected_move);
+    assert!(state.players[0].influence_points >= expected_influence);
+    assert!(state.players[0].combat_accumulator.block >= expected_block);
+    assert!(
+        state.players[0].combat_accumulator.attack.normal
+            + state.players[0].combat_accumulator.attack.ranged
+            >= expected_attack
+    );
+}
+
+#[test]
+fn circlet_basic_power_of_pain_allows_two_wounds_played_sideways() {
+    const CIRCLET: &str = "circlet_of_proficiency";
+    const POWER_OF_PAIN: &str = "arythea_power_of_pain";
+    const WOUND: &str = "wound";
+
+    let mut state = crate::setup::create_solo_game(42, Hero::Krang);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.offers.common_skills = vec![SkillId::from(POWER_OF_PAIN)];
+    state.players[0].hand = vec![
+        CardId::from(CIRCLET),
+        CardId::from(WOUND),
+        CardId::from(WOUND),
+        CardId::from(WOUND),
+    ];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CIRCLET),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+
+    // Play two wounds sideways as Move (each worth 2).
+    for expected_move in [2, 4] {
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardSideways {
+                hand_index: 0,
+                card_id: CardId::from(WOUND),
+                sideways_as: SidewaysAs::Move,
+            },
+            epoch,
+        )
+        .unwrap();
+        assert_eq!(state.players[0].move_points, expected_move);
+    }
+
+    // Third wound should no longer be playable sideways.
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !actions.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardSideways { card_id, .. } if card_id.as_str() == WOUND
+        )),
+        "third wound should not be playable sideways after both Power of Pain uses are consumed"
+    );
+}
+
+#[test]
+fn mysterious_box_circlet_basic_polarization_resumes_fame_continuation_after_both_uses() {
+    const MYSTERIOUS_BOX: &str = "mysterious_box";
+    const CIRCLET: &str = "circlet_of_proficiency";
+    const POLARIZATION: &str = "arythea_polarization";
+
+    let mut state = crate::setup::create_solo_game(42, Hero::Krang);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.time_of_day = TimeOfDay::Day;
+    state.source.dice.clear();
+    state.offers.artifacts = vec![CardId::from(CIRCLET)];
+    state.offers.common_skills = vec![SkillId::from(POLARIZATION)];
+    state.players[0].hand = vec![CardId::from(MYSTERIOUS_BOX)];
+    state.players[0].pure_mana = vec![
+        ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        },
+        ManaToken {
+            color: ManaColor::Green,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        },
+    ];
+    let fame_before = state.players[0].fame;
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(MYSTERIOUS_BOX),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Option 0 = use revealed artifact (Circlet) basic + Fame +1 continuation.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveChoice { choice_index: 0 }, epoch).unwrap();
+    // Select Polarization from Circlet.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveCircletOfProficiency { selection_index: 0 }, epoch).unwrap();
+    // Fame +1 must wait until both Polarization conversions finish.
+    assert_eq!(state.players[0].fame, fame_before);
+
+    // Resolve first Polarization conversion.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveChoice { choice_index: 0 }, epoch).unwrap();
+    assert_eq!(state.players[0].fame, fame_before);
+
+    // Resolve second Polarization conversion -> Mysterious Box Fame +1 now runs!
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveChoice { choice_index: 0 }, epoch).unwrap();
+    assert!(state.players[0].pending.active.is_none());
+    assert_eq!(state.players[0].fame, fame_before + 1);
+}
+
+#[test]
+fn circlet_basic_dueling_runs_twice_and_grants_double_block_attack_and_fame() {
+    const CIRCLET: &str = "circlet_of_proficiency";
+    const DUELING: &str = "wolfhawk_dueling";
+    const ORC_PROWLERS: &str = "prowlers";
+    const ENEMY_0: &str = "enemy_0";
+
+    let mut state = crate::setup::create_solo_game(42, Hero::Krang);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.offers.common_skills = vec![SkillId::from(DUELING)];
+    state.players[0].hand = vec![CardId::from(CIRCLET)];
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Block,
+        enemies: vec![CombatEnemy {
+            instance_id: mk_types::ids::CombatInstanceId::from(ENEMY_0),
+            enemy_id: mk_types::ids::EnemyId::from(ORC_PROWLERS),
+            is_blocked: false,
+            is_defeated: false,
+            damage_assigned: false,
+            is_required_for_conquest: false,
+            summoned_by_instance_id: None,
+            is_summoner_hidden: false,
+            attacks_blocked: vec![false],
+            attacks_damage_assigned: vec![false],
+            attacks_cancelled: vec![false],
+            origin: CombatEnemyOrigin::default(),
+        }],
+        ..CombatState::default()
+    }));
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CIRCLET),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+
+    // Single enemy auto-targets twice -> Block 2 Physical and 2 DuelingTarget modifiers.
+    assert!(state.players[0].pending.active.is_none());
+    assert_eq!(state.players[0].combat_accumulator.block, 2);
+    assert_eq!(state.players[0].combat_accumulator.block_elements.physical, 2);
+
+    // Applying Attack phase transition bonus should grant +2 Attack bound to enemy_0.
+    crate::skills::skills_complex::apply_dueling_attack_bonus(&mut state, 0);
+    let per_enemy = state
+        .combat
+        .as_ref()
+        .unwrap()
+        .per_enemy_attack
+        .get(ENEMY_0)
+        .expect("expected per-enemy attack for enemy_0");
+    assert_eq!(per_enemy.normal, 2);
+
+    // Defeating enemy_0 without unit involvement should award +2 Fame.
+    state.combat.as_mut().unwrap().enemies[0].is_defeated = true;
+    let fame_before = state.players[0].fame;
+    let gained = crate::skills::skills_complex::resolve_dueling_fame_bonus(&mut state, 0);
+    assert_eq!(gained, 2);
+    assert_eq!(state.players[0].fame, fame_before + 2);
+}
+
+#[test]
+fn circlet_basic_not_enumerated_when_no_skills_are_borrowable() {
+    const CIRCLET: &str = "circlet_of_proficiency";
+    const CURSE: &str = "krang_curse";
+
+    // Outside combat with only a CombatOnly skill in common_skills -> PlayCardBasic not offered.
+    let mut state = crate::setup::create_solo_game(42, Hero::Krang);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.offers.common_skills = vec![SkillId::from(CURSE)];
+    state.players[0].skills.clear();
+    state.players[0].hand = vec![CardId::from(CIRCLET)];
+
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+    assert!(
+        !actions.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CIRCLET
+        )),
+        "Circlet basic should not be enumerated when no skills can be borrowed"
+    );
+}
+
+#[test]
+fn circlet_basic_arcane_disguise_available_outside_and_during_interaction() {
+    const CIRCLET: &str = "circlet_of_proficiency";
+    const ARCANE_DISGUISE: &str = "krang_arcane_disguise";
+
+    // Outside interaction: Arcane Disguise must stay borrowable for its IgnoreReputation mode,
+    // while pending-choice enumeration hides option 0 (Influence 4) and retains option 1.
+    let mut state = crate::setup::create_solo_game(42, Hero::Krang);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.offers.common_skills = vec![SkillId::from(ARCANE_DISGUISE)];
+    state.players[0].hand = vec![CardId::from(CIRCLET)];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CIRCLET),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !actions
+            .actions
+            .contains(&LegalAction::ResolveChoice { choice_index: 0 }),
+        "Influence option should be hidden outside interaction"
+    );
+    assert!(
+        actions
+            .actions
+            .contains(&LegalAction::ResolveChoice { choice_index: 1 }),
+        "IgnoreReputation option should remain available outside interaction"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 1 },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        m.effect,
+        mk_types::modifier::ModifierEffect::RuleOverride {
+            rule: mk_types::modifier::RuleOverride::IgnoreReputation
+        }
+    )));
+
+    // During interaction: both options are offered, and option 0 grants Influence 4 (doubled).
+    let mut state = crate::setup::create_solo_game(42, Hero::Krang);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.offers.common_skills = vec![SkillId::from(ARCANE_DISGUISE)];
+    state.players[0].hand = vec![CardId::from(CIRCLET)];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CIRCLET),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(actions
+        .actions
+        .contains(&LegalAction::ResolveChoice { choice_index: 0 }));
+    assert!(actions
+        .actions
+        .contains(&LegalAction::ResolveChoice { choice_index: 1 }));
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].influence_points, 4);
+}
+
+#[test]
+fn circlet_basic_excludes_shapeshift_until_card_play_applies_conversion() {
+    const CIRCLET: &str = "circlet_of_proficiency";
+    const DARK_PATHS: &str = "arythea_dark_paths";
+    const MARCH: &str = "march";
+
+    let mut state = crate::setup::create_solo_game(42, Hero::Krang);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        ..CombatState::default()
+    }));
+    state.offers.common_skills = vec![
+        SkillId::from(mk_data::skills::BRAEVALAR_SHAPESHIFT),
+        SkillId::from(DARK_PATHS),
+    ];
+    state.players[0].hand = vec![CardId::from(CIRCLET), CardId::from(MARCH)];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CIRCLET),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    match &state.players[0].pending.active {
+        Some(ActivePending::CircletOfProficiency(c)) => {
+            let ids: Vec<&str> = c.available_skills.iter().map(SkillId::as_str).collect();
+            assert_eq!(ids, vec![DARK_PATHS]);
+        }
+        other => panic!("expected CircletOfProficiency pending, got {other:?}"),
+    }
+}
+
+#[test]
+fn battle_frenzy_eligibility_requires_attack_or_add_siege_to_attacks() {
+    const CIRCLET: &str = "circlet_of_proficiency";
+    const BATTLE_FRENZY: &str = "krang_battle_frenzy";
+    const DARK_PATHS: &str = "arythea_dark_paths";
+
+    // In Ranged/Siege without AddSiegeToAttacks: excluded for both UseSkill and Circlet.
+    let mut state = crate::setup::create_solo_game(42, Hero::Krang);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::RangedSiege,
+        ..CombatState::default()
+    }));
+    state.offers.common_skills = vec![SkillId::from(BATTLE_FRENZY), SkillId::from(DARK_PATHS)];
+    state.players[0].skills = vec![SkillId::from(BATTLE_FRENZY)];
+    state.players[0].hand = vec![CardId::from(CIRCLET)];
+
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+    assert!(
+        !actions.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == BATTLE_FRENZY
+        )),
+        "owned Battle Frenzy should not be offered in RangedSiege without AddSiegeToAttacks"
+    );
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CIRCLET),
+        },
+        epoch,
+    )
+    .unwrap();
+    match &state.players[0].pending.active {
+        Some(ActivePending::CircletOfProficiency(c)) => {
+            let ids: Vec<&str> = c.available_skills.iter().map(SkillId::as_str).collect();
+            assert_eq!(ids, vec![DARK_PATHS]);
+        }
+        other => panic!("expected CircletOfProficiency pending, got {other:?}"),
+    }
+
+    // With AddSiegeToAttacks active in RangedSiege: allowed for both UseSkill and Circlet.
+    state.players[0].pending.active = None;
+    state.players[0].hand = vec![CardId::from(CIRCLET)];
+    let pid = state.players[0].id.clone();
+    crate::modifiers::push_modifier(
+        &mut state,
+        0,
+        "add_siege",
+        mk_types::modifier::ModifierSource::Unit {
+            unit_index: 0,
+            player_id: pid,
+        },
+        mk_types::modifier::ModifierDuration::Combat,
+        mk_types::modifier::ModifierScope::SelfScope,
+        mk_types::modifier::ModifierEffect::AddSiegeToAttacks,
+    );
+
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+    assert!(
+        actions.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == BATTLE_FRENZY
+        )),
+        "owned Battle Frenzy should be offered in RangedSiege with AddSiegeToAttacks"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CIRCLET),
+        },
+        epoch,
+    )
+    .unwrap();
+    match &state.players[0].pending.active {
+        Some(ActivePending::CircletOfProficiency(c)) => {
+            assert!(
+                c.available_skills
+                    .iter()
+                    .any(|s| s.as_str() == BATTLE_FRENZY),
+                "Circlet should offer Battle Frenzy in RangedSiege with AddSiegeToAttacks"
+            );
+        }
+        other => panic!("expected CircletOfProficiency pending, got {other:?}"),
+    }
 }

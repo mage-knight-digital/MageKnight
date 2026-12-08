@@ -57,7 +57,7 @@ mod tests;
 use std::collections::VecDeque;
 
 use mk_types::effect::*;
-use mk_types::ids::CardId;
+use mk_types::ids::{CardId, SkillId};
 use mk_types::pending::{
     ActivePending, ChoiceResolution, ContinuationEntry,
 };
@@ -162,11 +162,19 @@ enum ResolveResult {
     },
 }
 
+/// Internal queue entry retaining transient skill attribution across decompositions.
+#[derive(Debug, Clone)]
+struct QueueItem {
+    queued: QueuedEffect,
+    source_skill_id: Option<SkillId>,
+}
+
 /// The effect queue. Created per-action, not persisted in game state.
 #[derive(Debug, Default)]
 pub struct EffectQueue {
-    queue: VecDeque<QueuedEffect>,
+    queue: VecDeque<QueueItem>,
     paused_source: Option<CardId>,
+    paused_skill_id: Option<SkillId>,
 }
 
 impl EffectQueue {
@@ -174,14 +182,18 @@ impl EffectQueue {
         Self {
             queue: VecDeque::new(),
             paused_source: None,
+            paused_skill_id: None,
         }
     }
 
     /// Push a single effect to the back of the queue.
     pub fn push(&mut self, effect: CardEffect, source_card_id: Option<CardId>) {
-        self.queue.push_back(QueuedEffect {
-            effect,
-            source_card_id,
+        self.queue.push_back(QueueItem {
+            queued: QueuedEffect {
+                effect,
+                source_card_id,
+            },
+            source_skill_id: None,
         });
     }
 
@@ -192,9 +204,12 @@ impl EffectQueue {
         source_card_id: Option<CardId>,
     ) {
         for effect in effects {
-            self.queue.push_back(QueuedEffect {
-                effect,
-                source_card_id: source_card_id.clone(),
+            self.queue.push_back(QueueItem {
+                queued: QueuedEffect {
+                    effect,
+                    source_card_id: source_card_id.clone(),
+                },
+                source_skill_id: None,
             });
         }
     }
@@ -202,7 +217,10 @@ impl EffectQueue {
     /// Push a continuation (previously saved remaining effects) to the back.
     pub fn push_continuation(&mut self, continuation: Vec<QueuedEffect>) {
         for entry in continuation {
-            self.queue.push_back(entry);
+            self.queue.push_back(QueueItem {
+                queued: entry,
+                source_skill_id: None,
+            });
         }
     }
 
@@ -221,8 +239,14 @@ impl EffectQueue {
     ) -> DrainResult {
         let mut undo_holder = undo;
         self.paused_source = None;
-        while let Some(queued) = self.queue.pop_front() {
+        self.paused_skill_id = None;
+        while let Some(item) = self.queue.pop_front() {
+            let queued = item.queued;
             let source = queued.source_card_id.clone();
+            let skill_source = match &queued.effect {
+                CardEffect::ResolveCircletBasicSkill { skill_id } => Some(skill_id.clone()),
+                _ => item.source_skill_id,
+            };
             match resolve::resolve_one(
                 state,
                 player_idx,
@@ -241,23 +265,28 @@ impl EffectQueue {
                                 player_id: state.players[player_idx].id.clone(),
                                 choice_index: 0,
                                 card_id: crate::public_choice_event::public_card_source(state, source.as_ref()),
-                                skill_id: None,
+                                skill_id: crate::public_choice_event::public_skill_source(state, skill_source.as_ref()),
                                 chosen_description: Some(desc),
                             });
                         }
                     }
                     // Push sub-effects to FRONT of queue (they should resolve next).
                     for effect in sub_effects.into_iter().rev() {
-                        self.queue.push_front(QueuedEffect {
-                            effect,
-                            source_card_id: source.clone(),
+                        self.queue.push_front(QueueItem {
+                            queued: QueuedEffect {
+                                effect,
+                                source_card_id: source.clone(),
+                            },
+                            source_skill_id: skill_source.clone(),
                         });
                     }
                 }
                 ResolveResult::NeedsChoice(options) => {
                     // Remaining queue entries become the continuation.
                     self.paused_source = source;
-                    let continuation: Vec<QueuedEffect> = self.queue.drain(..).collect();
+                    self.paused_skill_id = skill_source;
+                    let continuation: Vec<QueuedEffect> =
+                        self.queue.drain(..).map(|entry| entry.queued).collect();
                     return DrainResult::NeedsChoice {
                         options,
                         continuation,
@@ -266,7 +295,9 @@ impl EffectQueue {
                 }
                 ResolveResult::NeedsChoiceWith(options, resolution) => {
                     self.paused_source = source;
-                    let continuation: Vec<QueuedEffect> = self.queue.drain(..).collect();
+                    self.paused_skill_id = skill_source;
+                    let continuation: Vec<QueuedEffect> =
+                        self.queue.drain(..).map(|entry| entry.queued).collect();
                     return DrainResult::NeedsChoice {
                         options,
                         continuation,
@@ -274,8 +305,13 @@ impl EffectQueue {
                     };
                 }
                 ResolveResult::PendingSet => {
-                    let mut continuation: Vec<ContinuationEntry> = self.queue.drain(..)
-                        .map(|q| ContinuationEntry { effect: q.effect, source_card_id: q.source_card_id })
+                    let mut continuation: Vec<ContinuationEntry> = self
+                        .queue
+                        .drain(..)
+                        .map(|entry| ContinuationEntry {
+                            effect: entry.queued.effect,
+                            source_card_id: entry.queued.source_card_id,
+                        })
                         .collect();
                     let pending = &mut state.players[player_idx].pending;
                     if let Some(ActivePending::Choice(choice)) = &mut pending.active {
@@ -288,11 +324,14 @@ impl EffectQueue {
                 }
                 ResolveResult::NeedsSelectCombatEnemy { eligible_enemy_ids, template } => {
                     // Save remaining queue as continuation before setting pending.
-                    let continuation: Vec<ContinuationEntry> =
-                        self.queue.drain(..).map(|q| ContinuationEntry {
-                            effect: q.effect,
-                            source_card_id: q.source_card_id,
-                        }).collect();
+                    let continuation: Vec<ContinuationEntry> = self
+                        .queue
+                        .drain(..)
+                        .map(|entry| ContinuationEntry {
+                            effect: entry.queued.effect,
+                            source_card_id: entry.queued.source_card_id,
+                        })
+                        .collect();
                     state.players[player_idx].pending.active =
                         Some(ActivePending::SelectCombatEnemy {
                             unit_instance_id: None,

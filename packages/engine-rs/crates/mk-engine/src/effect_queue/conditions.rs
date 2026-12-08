@@ -250,7 +250,23 @@ pub(crate) fn is_resolvable_excluding_hand_index(
         CardEffect::RollForCrystals { .. } => true,
         CardEffect::BookOfWisdom { .. } => super::book_of_wisdom::is_resolvable(state, player_idx),
         CardEffect::TomeOfAllSpells { .. } => super::tome_of_all_spells::is_resolvable(state, player_idx),
-        CardEffect::CircletOfProficiencyBasic | CardEffect::CircletOfProficiencyPowered => true,
+        CardEffect::CircletOfProficiencyBasic => {
+            !super::artifacts::circlet_basic_available_skills(
+                state,
+                player_idx,
+                excluded_hand_index,
+            )
+            .is_empty()
+        }
+        CardEffect::ResolveCircletBasicSkill { skill_id } => {
+            crate::skills::activation::can_borrow_skill(
+                state,
+                player_idx,
+                skill_id,
+                excluded_hand_index,
+            )
+        }
+        CardEffect::CircletOfProficiencyPowered => true,
         CardEffect::MysteriousBox => !state.offers.artifacts.is_empty(),
         CardEffect::DruidicStaffBasic => {
             // Need non-wound card in hand to discard
