@@ -177,40 +177,19 @@ pub(super) fn apply_activate_unit(
     }
 
     if let Some(ref combat) = state.combat {
-        if !crate::legal_actions::is_active_player(state, player_idx) {
-            return Err(ApplyError::InternalError(
-                "ActivateUnit: not active player in combat".into(),
-            ));
+        if combat_resolution::unit_requires_heroes_assault_payment(combat, unit_id.as_str())
+            && !crate::legal_actions::units::ability_is_playable_in_combat(
+                state, player_idx, combat, slot,
+            )
+        {
+            return Err(ApplyError::InternalError(format!(
+                "ActivateUnit: Heroes ability {} on '{}' is not playable in current combat phase",
+                ability_index,
+                unit_id.as_str()
+            )));
         }
-        if !combat.units_allowed {
-            return Err(ApplyError::InternalError(
-                "ActivateUnit: units are not allowed in this combat".into(),
-            ));
-        }
-        if combat.phase == CombatPhase::AssignDamage {
-            return Err(ApplyError::InternalError(
-                "ActivateUnit: cannot activate unit during AssignDamage phase".into(),
-            ));
-        }
-        if combat_resolution::unit_requires_heroes_assault_payment(combat, unit_id.as_str()) {
-            if !crate::legal_actions::units::ability_is_playable_in_combat(
-                state,
-                player_idx,
-                combat,
-                slot,
-            ) {
-                return Err(ApplyError::InternalError(format!(
-                    "ActivateUnit: Heroes ability {} on '{}' is not playable in current combat phase",
-                    ability_index,
-                    unit_id.as_str()
-                )));
-            }
-            if !combat.paid_heroes_assault_influence {
-                return Err(ApplyError::InternalError(
-                    "ActivateUnit: Heroes require 2 influence payment during assault".into(),
-                ));
-            }
-        }
+        crate::legal_actions::units::unit_combat_gate(state, player_idx, combat, unit_id.as_str())
+            .map_err(|reason| ApplyError::InternalError(format!("ActivateUnit: {reason}")))?;
     }
 
     if matches!(

@@ -232,6 +232,34 @@ fn ability_is_playable_in_combat_with(
         .is_none_or(|color| can_afford(ManaColor::from(color)))
 }
 
+/// Combat-wide conditions for using any ability of `unit_id` in `combat`:
+/// the player must be active, units must be allowed (not in a Dungeon/Tomb),
+/// the phase must not be Assign Damage, and Heroes in an assault need their
+/// 2 Influence paid. Shared by enumeration, `apply_activate_unit` and
+/// Call to Arms so a new restriction applies to all of them.
+pub(crate) fn unit_combat_gate(
+    state: &GameState,
+    player_idx: usize,
+    combat: &CombatState,
+    unit_id: &str,
+) -> Result<(), &'static str> {
+    if !super::is_active_player(state, player_idx) {
+        return Err("not active player in combat");
+    }
+    if !combat.units_allowed {
+        return Err("units are not allowed in this combat");
+    }
+    if combat.phase == CombatPhase::AssignDamage {
+        return Err("cannot activate unit during AssignDamage phase");
+    }
+    if crate::combat_resolution::unit_requires_heroes_assault_payment(combat, unit_id)
+        && !combat.paid_heroes_assault_influence
+    {
+        return Err("Heroes require 2 influence payment during assault");
+    }
+    Ok(())
+}
+
 /// Whether a unit ability slot can be used right now, ignoring the unit's own
 /// readiness and the combat's `units_allowed` / Heroes assault gates.
 ///
@@ -288,13 +316,6 @@ pub(super) fn enumerate_unit_activations(
     let player = &state.players[player_idx];
     let combat = state.combat.as_deref();
 
-    // In combat: check units_allowed
-    if let Some(combat) = combat {
-        if !combat.units_allowed {
-            return;
-        }
-    }
-
     for unit in &player.units {
         // Skip spent or wounded units
         if unit.state != UnitState::Ready || unit.wounded {
@@ -302,11 +323,7 @@ pub(super) fn enumerate_unit_activations(
         }
 
         if let Some(combat) = combat {
-            if crate::combat_resolution::unit_requires_heroes_assault_payment(
-                combat,
-                unit.unit_id.as_str(),
-            ) && !combat.paid_heroes_assault_influence
-            {
+            if unit_combat_gate(state, player_idx, combat, unit.unit_id.as_str()).is_err() {
                 continue;
             }
         }

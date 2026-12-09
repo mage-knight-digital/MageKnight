@@ -8,6 +8,7 @@ use mk_types::{
     enums::{CombatPhase, Hero, ManaColor, RoundPhase},
     ids::{CardId, CombatInstanceId, EnemyId, UnitId},
     legal_action::LegalAction,
+    modifier::{EnemyStat, ModifierEffect, ModifierScope},
     pending::{ActivePending, ChoiceResolution, ContinuationEntry},
     state::{CombatEnemy, CombatState, GameState, ManaToken, ManaTokenSource},
 };
@@ -24,6 +25,7 @@ const DELPHANA_MASTERS: &str = "delphana_masters";
 const MAGIC_FAMILIARS: &str = "magic_familiars";
 const PROWLERS: &str = "prowlers";
 const ENEMY_INST_0: &str = "enemy_0";
+const ENEMY_INST_1: &str = "enemy_1";
 
 fn token(color: ManaColor) -> ManaToken {
     ManaToken {
@@ -64,6 +66,20 @@ fn enter_combat(state: &mut GameState, phase: CombatPhase, units_allowed: bool) 
         }],
         ..CombatState::default()
     }));
+}
+
+fn add_second_enemy(state: &mut GameState) {
+    let combat = state.combat.as_mut().unwrap();
+    let mut second = combat.enemies[0].clone();
+    second.instance_id = CombatInstanceId::from(ENEMY_INST_1);
+    combat.enemies.push(second);
+}
+
+fn has_enemy_stat_modifier(state: &GameState, enemy: &str, stat: EnemyStat, amount: i32) -> bool {
+    state.active_modifiers.iter().any(|m| {
+        matches!(&m.scope, ModifierScope::OneEnemy { enemy_id } if enemy_id == enemy)
+            && matches!(m.effect, ModifierEffect::EnemyStat { stat: s, amount: a, .. } if s == stat && a == amount)
+    })
 }
 
 fn can_cast(state: &GameState) -> bool {
@@ -179,13 +195,33 @@ fn combat_offers_only_abilities_for_the_current_phase() {
 }
 
 #[test]
-fn delphana_masters_and_magic_familiars_are_never_borrowed() {
-    let mut state = setup(&[DELPHANA_MASTERS, MAGIC_FAMILIARS]);
-    enter_combat(&mut state, CombatPhase::RangedSiege, true);
+fn delphana_masters_are_never_borrowed() {
+    // Block phase: their enemy-targeting abilities fit any phase and every color is affordable.
+    let mut state = setup(&[DELPHANA_MASTERS]);
+    enter_combat(&mut state, CombatPhase::Block, true);
     for color in [ManaColor::White, ManaColor::Blue, ManaColor::Red, ManaColor::Green] {
         state.players[0].pure_mana.push(token(color));
     }
     assert!(!can_cast(&state));
+}
+
+#[test]
+fn magic_familiars_are_never_borrowed_in_combat() {
+    // Block phase: Magic Familiars' free Block 4 would otherwise be usable.
+    let mut state = setup(&[MAGIC_FAMILIARS]);
+    enter_combat(&mut state, CombatPhase::Block, true);
+    assert!(!can_cast(&state));
+}
+
+#[test]
+fn borrowed_heroes_need_the_assault_payment() {
+    let mut state = setup(&[mk_data::units::UNIT_HEROES]);
+    enter_combat(&mut state, CombatPhase::Block, true);
+    state.combat.as_mut().unwrap().is_at_fortified_site = true;
+    assert!(!can_cast(&state));
+
+    state.combat.as_mut().unwrap().paid_heroes_assault_influence = true;
+    assert!(can_cast(&state));
 }
 
 #[test]
@@ -196,11 +232,44 @@ fn shocktroops_taunt_is_not_offered() {
     apply(&mut state, &mut undo, cast_basic());
     apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
 
-    // Coordinated Fire is ranged-phase only and Taunt needs the unit in your army,
-    // so Weaken resolves on its own against the single enemy.
+    // Coordinated Fire is ranged-phase only and the `damage_redirect_from_unit`
+    // guard drops Taunt, so Weaken resolves on its own against the single enemy.
     assert!(!state.players[0].pending.has_active());
     let combat = state.combat.as_deref().unwrap();
     assert!(combat.damage_redirects.is_empty());
+    assert!(has_enemy_stat_modifier(&state, ENEMY_INST_0, EnemyStat::Armor, -1));
+    assert!(has_enemy_stat_modifier(&state, ENEMY_INST_0, EnemyStat::Attack, -1));
+}
+
+#[test]
+fn borrowed_enemy_selection_keeps_the_casting_cards_remaining_effects() {
+    let mut state = setup(&[SHOCKTROOPS]);
+    enter_combat(&mut state, CombatPhase::Block, true);
+    add_second_enemy(&mut state);
+    let mut undo = UndoStack::new();
+    apply(&mut state, &mut undo, cast_basic());
+    let Some(ActivePending::Choice(choice)) = state.players[0].pending.active.as_mut() else {
+        panic!("expected unit choice")
+    };
+    choice.continuation.push(ContinuationEntry {
+        effect: CardEffect::GainMana {
+            color: ManaColor::Red,
+            amount: 1,
+        },
+        source_card_id: Some(CardId::from(CALL)),
+    });
+    apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+
+    // Weaken has two targets, so it waits for an enemy choice.
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::SelectCombatEnemy { .. })
+    ));
+    assert!(state.players[0].pure_mana.is_empty(), "continuation waits for the enemy choice");
+
+    apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 1 });
+    assert!(has_enemy_stat_modifier(&state, ENEMY_INST_1, EnemyStat::Armor, -1));
+    assert!(state.players[0].pure_mana.iter().any(|t| t.color == ManaColor::Red));
 }
 
 #[test]
@@ -233,6 +302,33 @@ fn borrowed_unit_choice_resumes_the_casting_cards_remaining_effects() {
     // Option 1 is Block 6.
     apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 1 });
     assert_eq!(state.players[0].combat_accumulator.block, 6);
-    assert!(state.players[0].units.is_empty());
+    assert_eq!(
+        state.offers.units,
+        vec![UnitId::from(UTEM_SWORDSMEN)],
+        "the borrowed unit stays in the offer"
+    );
     assert!(state.players[0].pure_mana.iter().any(|t| t.color == ManaColor::Red));
+}
+
+#[test]
+fn second_borrowed_unit_gets_the_first_borrowed_coordinated_fire_bonus() {
+    // Two casts in one combat (e.g. via spell-copying effects): Shocktroops'
+    // Coordinated Fire gives every other unit +1, including a later borrowed one.
+    let mut state = setup(&[SHOCKTROOPS, UTEM_CROSSBOWMEN]);
+    state.players[0].hand = vec![CardId::from(CALL), CardId::from(CALL)];
+    state.players[0].pure_mana.push(token(ManaColor::White));
+    enter_combat(&mut state, CombatPhase::RangedSiege, true);
+    let mut undo = UndoStack::new();
+
+    apply(&mut state, &mut undo, cast_basic());
+    apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+    // Coordinated Fire (Ranged 1) or Weaken; Taunt is never offered.
+    assert_eq!(offered_ability_indices(&state), vec![0, 1]);
+    apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 1);
+
+    apply(&mut state, &mut undo, cast_basic());
+    // Utem Crossbowmen's Ranged 2 is their only ranged-phase ability.
+    apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 1 });
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 1 + 2 + 1);
 }

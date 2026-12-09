@@ -17,20 +17,21 @@ use super::choice_resolution::ResolveChoiceError;
 use super::utils::{eligible_unit_offer_indices, resume_continuation};
 use super::ResolveResult;
 use crate::action_pipeline::{execute_unit_ability, UnitAbilityActor};
-use crate::legal_actions::units::unit_ability_usable_now;
+use crate::legal_actions::units::{unit_ability_usable_now, unit_combat_gate};
 use crate::undo::UndoStack;
 use mk_data::units::{UnitAbility, UnitDefinition, DELPHANA_MASTERS_UNIT_ID};
 use mk_types::effect::CardEffect;
-use mk_types::enums::{CombatPhase, ManaColor};
+use mk_types::enums::ManaColor;
 use mk_types::ids::{CardId, UnitId, UnitInstanceId};
 use mk_types::pending::{
     ActivePending, ChoiceResolution, ContinuationEntry, PendingChoice,
 };
 use mk_types::state::GameState;
 
-/// Instance id recorded on pendings and modifiers created by a borrowed unit,
-/// which has no army slot of its own.
-pub(crate) const CALL_TO_ARMS_UNIT_INSTANCE_ID: &str = "call_to_arms_unit";
+/// Prefix of the instance id minted for each borrowed activation. A borrowed
+/// unit has no army slot, but pendings and modifiers it creates (such as
+/// Coordinated Fire's "every other unit" bonus) still need its own identity.
+const CALL_TO_ARMS_UNIT_INSTANCE_PREFIX: &str = "call_to_arms_unit";
 
 /// Whether `slot` of an offered unit can be borrowed right now.
 fn ability_is_borrowable(
@@ -46,12 +47,7 @@ fn ability_is_borrowable(
         }
     }
     if let Some(combat) = state.combat.as_deref() {
-        if !combat.units_allowed
-            || combat.phase == CombatPhase::AssignDamage
-            || !crate::legal_actions::is_active_player(state, player_idx)
-            || (crate::combat_resolution::unit_requires_heroes_assault_payment(combat, unit.id)
-                && !combat.paid_heroes_assault_influence)
-        {
+        if unit_combat_gate(state, player_idx, combat, unit.id).is_err() {
             return false;
         }
     }
@@ -212,7 +208,11 @@ fn use_borrowed_ability(
         )));
     }
 
-    let instance_id = UnitInstanceId::from(CALL_TO_ARMS_UNIT_INSTANCE_ID);
+    let instance_id = UnitInstanceId::from(format!(
+        "{CALL_TO_ARMS_UNIT_INSTANCE_PREFIX}_{}",
+        state.next_instance_counter
+    ));
+    state.next_instance_counter += 1;
     execute_unit_ability(
         state,
         player_idx,
@@ -227,23 +227,11 @@ fn use_borrowed_ability(
     .map_err(|err| ResolveChoiceError::InternalError(format!("Call to Arms: {err:?}")))?;
 
     // An ability that pauses for its own choice keeps the rest of the card's
-    // effects behind that choice, as `EffectQueue::drain` does for `PendingSet`.
-    if !state.players[player_idx].pending.has_active() {
+    // effects behind that choice.
+    if state.players[player_idx].pending.has_active() {
+        super::continuation::park_continuation(&mut state.players[player_idx].pending, continuation);
+    } else {
         resume_continuation(state, player_idx, source_card_id, continuation, undo);
-        return Ok(());
-    }
-    let pending = &mut state.players[player_idx].pending;
-    match &mut pending.active {
-        Some(ActivePending::Choice(choice)) => choice.continuation.extend(continuation),
-        Some(ActivePending::SelectCombatEnemy {
-            continuation: enemy_continuation,
-            ..
-        }) => enemy_continuation.extend(continuation),
-        _ => {
-            let mut parked = continuation;
-            parked.append(&mut pending.continuation);
-            pending.continuation = parked;
-        }
     }
     Ok(())
 }

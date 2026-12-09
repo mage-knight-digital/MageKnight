@@ -4,7 +4,9 @@
 //! The effect source and the pending-choice source are intentionally independent.
 
 use mk_types::ids::{CardId, SkillId, UnitInstanceId};
-use mk_types::pending::{ActivePending, ChoiceResolution, ContinuationEntry, PendingChoice};
+use mk_types::pending::{
+    ActivePending, ChoiceResolution, ContinuationEntry, PendingChoice, PendingQueue,
+};
 use mk_types::state::GameState;
 
 use crate::undo::UndoStack;
@@ -129,6 +131,23 @@ pub(crate) fn run_continuation(
         source_card_id: entry.source_card_id,
     }).collect();
     run_effects(state, player_idx, effects, attribution, undo)
+}
+
+/// Keep `continuation` behind the pending that just paused resolution: inside
+/// a choice or combat enemy selection, otherwise ahead of the sequence a custom
+/// pending already saved in `PendingQueue::continuation`.
+pub(crate) fn park_continuation(pending: &mut PendingQueue, mut continuation: Vec<ContinuationEntry>) {
+    match &mut pending.active {
+        Some(ActivePending::Choice(choice)) => choice.continuation.append(&mut continuation),
+        Some(ActivePending::SelectCombatEnemy {
+            continuation: enemy_continuation,
+            ..
+        }) => enemy_continuation.append(&mut continuation),
+        _ => {
+            continuation.append(&mut pending.continuation);
+            pending.continuation = continuation;
+        }
+    }
 }
 
 /// Move a completed custom pending's outer sequence behind any nested pending,
