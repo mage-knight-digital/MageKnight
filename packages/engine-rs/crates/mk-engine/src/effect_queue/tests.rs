@@ -1181,14 +1181,27 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                 resolution,
                 ..
             } => {
-                assert_eq!(options.len(), 4); // R, B, G, W
-                                              // Each option should grant 2 mana tokens
-                for opt in &options {
-                    match opt {
-                        CardEffect::GainMana { amount, .. } => assert_eq!(*amount, 2),
+                // Any basic color or black, never gold (Mana Draw S6); 2 tokens each.
+                let colors: Vec<ManaColor> = options
+                    .iter()
+                    .map(|opt| match opt {
+                        CardEffect::GainMana { color, amount } => {
+                            assert_eq!(*amount, 2);
+                            *color
+                        }
                         _ => panic!("Expected GainMana options"),
-                    }
-                }
+                    })
+                    .collect();
+                assert_eq!(
+                    colors,
+                    vec![
+                        ManaColor::Red,
+                        ManaColor::Blue,
+                        ManaColor::Green,
+                        ManaColor::White,
+                        ManaColor::Black,
+                    ]
+                );
                 // Resolution should be ManaDrawTakeDie
                 assert!(matches!(
                     resolution,

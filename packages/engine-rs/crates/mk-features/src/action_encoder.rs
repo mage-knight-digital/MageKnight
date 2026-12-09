@@ -1053,6 +1053,7 @@ fn enrich_choice_resolution_semantics(
                 | ChoiceManaColorKind::SpendBasicMana
                 | ChoiceManaColorKind::ManaStormDie(_)
                 | ChoiceManaColorKind::ManaClaimDie
+                | ChoiceManaColorKind::ManaDrawDie
                 | ChoiceManaColorKind::SpellForgeCrystal(_)
                 | ChoiceManaColorKind::PureMagicConsume
                 | ChoiceManaColorKind::ManaBoltToken { .. }

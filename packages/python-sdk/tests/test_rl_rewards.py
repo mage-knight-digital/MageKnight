@@ -534,19 +534,24 @@ class CrossCollectorRewardConsistencyTest(unittest.TestCase):
             tile_explore_bonus=0.75,
         )
 
+        # A uniform random walk that ends the game naturally with fame earned and non-wound
+        # cards left in hand. The seed is data, not a rule: an engine change to any legal
+        # action set reroutes the walk, so then pick another seed that still meets both.
+        seed = 20
+
         def make_selector():
-            sel_rng = random.Random(13)
+            sel_rng = random.Random(seed)
             return lambda n_actions, _step_idx: sel_rng.randrange(n_actions)
 
         reinforce_result, reinforce_stats = run_native_rl_game(
-            seed=13,
+            seed=seed,
             hero="arythea",
             policy=_DeterministicTestPolicy(make_selector()),
             reward_config=rewards,
             max_steps=1000,
         )
         native_result, native_transitions, native_terminated = run_native_rl_game_ppo(
-            seed=13,
+            seed=seed,
             hero="arythea",
             policy=_DeterministicTestPolicy(make_selector()),
             reward_config=rewards,
@@ -554,7 +559,7 @@ class CrossCollectorRewardConsistencyTest(unittest.TestCase):
         )
         vec_env = PyVecEnv(
             num_envs=1,
-            base_seed=13,
+            base_seed=seed,
             hero="arythea",
             max_steps=1000,
             combat_oracle=False,

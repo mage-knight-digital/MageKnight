@@ -99,9 +99,13 @@ pub(crate) fn is_resolvable_excluding_hand_index(
             has_heal_unit_target(&player.units, *max_level)
         }
 
+        // Mana Draw / Mana Pull powered: need a die still in the Source (depleted counts).
+        CardEffect::ManaDrawPowered { .. } => {
+            !super::multi_step::mana_draw_takeable_dice(state).is_empty()
+        }
+
         // Multi-step effects: resolvable by default (will be filtered at resolve time)
         CardEffect::CardBoost { .. }
-        | CardEffect::ManaDrawPowered { .. }
         | CardEffect::DiscardCost { .. }
         | CardEffect::ApplyModifier { .. }
         | CardEffect::HandLimitBonus { .. }
@@ -298,6 +302,7 @@ pub(crate) enum PostPaymentResourceCheck {
     Sacrifice,
     ManaMeltdownPowered,
     ManaClaim,
+    ManaDrawPowered,
     MindRead,
 }
 
@@ -311,6 +316,7 @@ pub(crate) fn post_payment_resource_check(effect: &CardEffect) -> PostPaymentRes
             PostPaymentResourceCheck::ManaMeltdownPowered
         }
         CardEffect::ManaClaim { .. } => PostPaymentResourceCheck::ManaClaim,
+        CardEffect::ManaDrawPowered { .. } => PostPaymentResourceCheck::ManaDrawPowered,
         CardEffect::MindRead { .. } => PostPaymentResourceCheck::MindRead,
         _ => PostPaymentResourceCheck::None,
     }
@@ -402,6 +408,10 @@ impl PostPaymentResourceCheck {
                     && !d.is_depleted
                     && d.color.is_basic()
                     && !payment_spends_die(payment, d.id.as_str())
+            }),
+            // The die that pays to power the card can't also be the die it takes.
+            Self::ManaDrawPowered => state.source.dice.iter().any(|d| {
+                crate::mana::is_in_source(state, d) && !payment_spends_die(payment, d.id.as_str())
             }),
             Self::MindRead => {
                 let c = crystals_after_payment(&player.crystals, payment);
