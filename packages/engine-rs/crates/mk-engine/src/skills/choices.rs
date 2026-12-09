@@ -3,7 +3,6 @@
 
 use crate::undo::UndoStack;
 use mk_data::skills::{BRAEVALAR_SHAPESHIFT, WOLFHAWK_KNOW_YOUR_PREY};
-use mk_types::enums::ManaColor;
 use mk_types::pending::{ChoiceResolution, PendingChoice};
 use mk_types::state::GameState;
 
@@ -24,13 +23,9 @@ pub(crate) fn resolve(
 ) -> Result<(), String> {
     match resolution {
         ChoiceResolution::UniversalPowerMana { available_colors } => {
-            // Consume the basic mana token of the chosen color and push modifiers.
-            if choice_index < available_colors.len() {
-                let color = available_colors[choice_index];
-                let mana_color = ManaColor::from(color);
-                let player = &mut state.players[player_idx];
-                if let Some(idx) = player.pure_mana.iter().position(|t| t.color == mana_color) {
-                    player.pure_mana.remove(idx);
+            if let Some(&color) = available_colors.get(choice_index) {
+                if crate::mana::consume_mana_cost(state, player_idx, color).is_none() {
+                    return Err("Universal Power mana is no longer available".into());
                 }
                 // Push Universal Power modifiers via the skill activation helper
                 let skill_id = choice

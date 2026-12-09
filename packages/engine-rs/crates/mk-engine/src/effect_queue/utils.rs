@@ -209,33 +209,6 @@ pub(super) fn draw_one_card(player: &mut PlayerState) -> bool {
     }
 }
 
-/// Consume a mana source (token, crystal, or die).
-pub(super) fn consume_mana_source(
-    state: &mut GameState,
-    player_idx: usize,
-    source: &mk_types::legal_action::ManaSourceInfo,
-) {
-    let player = &mut state.players[player_idx];
-    match source.source_type {
-        ManaSourceType::Token => {
-            if let Some(idx) = player.pure_mana.iter().position(|t| t.color == source.color) {
-                player.pure_mana.remove(idx);
-            }
-        }
-        ManaSourceType::Crystal => {
-            if let Some(basic) = to_basic_mana_color(source.color) {
-                decrement_crystal(&mut player.crystals, basic);
-                increment_crystal(&mut player.spent_crystals_this_turn, basic);
-            }
-        }
-        ManaSourceType::Die => {
-            if let Some(die_id) = &source.die_id {
-                crate::mana::spend_source_die(state, player_idx, die_id, false);
-            }
-        }
-    }
-}
-
 /// Whether the player can pay the optional Blue mana cost for lake movement
 /// (`SongOfWindLake` / `SecretWaysLake`), including wild Gold mana when allowed.
 pub(crate) fn can_pay_blue_lake_mana(state: &GameState, player_idx: usize) -> bool {
@@ -308,22 +281,6 @@ pub(super) fn add_to_elemental(values: &mut ElementalValues, element: Element, a
         Element::Ice => values.ice += amount,
         Element::ColdFire => values.cold_fire += amount,
     }
-}
-
-/// Collect unique basic token colors in `player.pure_mana`, plus whether a Gold token is present.
-pub(super) fn basic_tokens(player: &PlayerState) -> (Vec<BasicManaColor>, bool) {
-    let mut colors = Vec::new();
-    let mut gold = false;
-    for token in &player.pure_mana {
-        if token.color == ManaColor::Gold {
-            gold = true;
-        } else if let Some(color) = to_basic_mana_color(token.color) {
-            if !colors.contains(&color) {
-                colors.push(color);
-            }
-        }
-    }
-    (colors, gold)
 }
 
 /// Return true if a combat enemy is active, visible, and not Arcane Immune.

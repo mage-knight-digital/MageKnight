@@ -774,7 +774,7 @@ pub fn describe_choice_resolution_semantics(
         ChoiceResolution::UniversalPowerMana { available_colors } => available_colors
             .get(choice_index)
             .map(|&color| Sem::ManaColorOption {
-                color: ManaColor::from(color),
+                color,
                 kind: ChoiceManaColorKind::SpendBasicMana,
             }),
         ChoiceResolution::ManaStormDieSelect { die_colors, .. } => die_colors

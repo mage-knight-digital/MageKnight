@@ -179,7 +179,7 @@ Three mana sources:
 2. **Tokens**: Temporary mana from card effects. Returned at end of turn.
 3. **Crystals**: Permanent storage (max 3 per color). Can convert to/from tokens.
 
-Payment priority (automatic non-card costs — unit abilities, BuySpell, Altar tribute, lake movement): matching-color token → gold token (wild, day/override) → matching-color Source die (shared pool before Mana Steal) → gold Source die (wild, day/override) → matching-color crystal.
+Payment priority (automatic non-card costs — unit abilities, BuySpell, Altar tribute, lake movement, and the extra mana for Pure Magic, Mana Bolt, Crystallize, and Universal Power): matching-color token → gold token (wild, day/override) → matching-color Source die (shared pool before Mana Steal) → gold Source die (wild, day/override) → matching-color crystal.
 
 ### Modifier System
 

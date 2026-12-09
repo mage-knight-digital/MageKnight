@@ -475,47 +475,9 @@ pub(crate) fn apply_regenerate(
     undo: Option<&mut UndoStack>,
 ) -> Result<ApplyResult, ApplyError> {
     use mk_types::effect::CardEffect;
-    use mk_types::pending::{ChoiceResolution, PendingChoice, RegenerateManaSource};
+    use mk_types::pending::{ChoiceResolution, PendingChoice};
 
-    // Collect every individual mana source the player can spend.
-    // Unlike the old color-dedup approach, each source (token, crystal, die) is
-    // listed separately so the player/agent chooses the exact source.
-    let player = &state.players[player_idx];
-    let mut sources: Vec<RegenerateManaSource> = Vec::new();
-
-    // Deduplicate tokens by color (multiple tokens of the same color → one entry)
-    let mut seen_token = [false; 6]; // R, B, G, W, Gold, Black
-    for token in &player.pure_mana {
-        if let Some(i) = mana_color_to_index(token.color) {
-            if !seen_token[i] {
-                seen_token[i] = true;
-                sources.push(RegenerateManaSource::Token(token.color));
-            }
-        }
-    }
-
-    // Crystals (basic colors only)
-    for (color, count) in [
-        (BasicManaColor::Red, player.crystals.red),
-        (BasicManaColor::Blue, player.crystals.blue),
-        (BasicManaColor::Green, player.crystals.green),
-        (BasicManaColor::White, player.crystals.white),
-    ] {
-        if count > 0 {
-            sources.push(RegenerateManaSource::Crystal(color));
-        }
-    }
-
-    // Source dice
-    let mut seen_die = [false; 6];
-    for die in crate::mana::exact_source_dice(state, player_idx) {
-        if let Some(i) = mana_color_to_index(die.color) {
-            if !seen_die[i] {
-                seen_die[i] = true;
-                sources.push(RegenerateManaSource::SourceDie(die.color));
-            }
-        }
-    }
+    let sources = regenerate_sources(state, player_idx);
 
     if sources.is_empty() {
         return Err(ApplyError::InternalError(
@@ -555,6 +517,58 @@ pub(crate) fn apply_regenerate(
 }
 
 
+/// Every distinct mana source Regenerate may spend: tokens, crystals and usable
+/// Source dice of any color allowed right now. Black needs night rules and Gold
+/// needs day rules (Regenerate S2, Mana S3); depleted dice never pay.
+pub(crate) fn regenerate_sources(
+    state: &GameState,
+    player_idx: usize,
+) -> Vec<mk_types::pending::RegenerateManaSource> {
+    use mk_types::pending::RegenerateManaSource;
+
+    let player = &state.players[player_idx];
+    let mut sources: Vec<RegenerateManaSource> = Vec::new();
+
+    // Deduplicate tokens by color (multiple tokens of the same color → one entry)
+    let mut seen_token = [false; 6]; // R, B, G, W, Gold, Black
+    for token in &player.pure_mana {
+        if !crate::mana::is_mana_color_allowed(state, player_idx, token.color) {
+            continue;
+        }
+        if let Some(i) = mana_color_to_index(token.color) {
+            if !seen_token[i] {
+                seen_token[i] = true;
+                sources.push(RegenerateManaSource::Token(token.color));
+            }
+        }
+    }
+
+    // Crystals (basic colors only)
+    for (color, count) in [
+        (BasicManaColor::Red, player.crystals.red),
+        (BasicManaColor::Blue, player.crystals.blue),
+        (BasicManaColor::Green, player.crystals.green),
+        (BasicManaColor::White, player.crystals.white),
+    ] {
+        if count > 0 {
+            sources.push(RegenerateManaSource::Crystal(color));
+        }
+    }
+
+    // Source dice
+    let mut seen_die = [false; 6];
+    for die in crate::mana::usable_source_dice(state, player_idx) {
+        if let Some(i) = mana_color_to_index(die.color) {
+            if !seen_die[i] {
+                seen_die[i] = true;
+                sources.push(RegenerateManaSource::SourceDie(die.color));
+            }
+        }
+    }
+
+    sources
+}
+
 pub(crate) fn mana_color_to_index(color: ManaColor) -> Option<usize> {
     match color {
         ManaColor::Red => Some(0),
@@ -584,6 +598,11 @@ pub(crate) fn execute_regenerate(
 
     match source {
         RegenerateManaSource::Token(color) => {
+            if !crate::mana::is_mana_color_allowed(state, player_idx, *color) {
+                return Err(ApplyError::InternalError(
+                    "Regenerate: chosen token color can't be used now".into(),
+                ));
+            }
             let player = &mut state.players[player_idx];
             if let Some(pos) = player.pure_mana.iter().position(|t| t.color == *color) {
                 player.pure_mana.remove(pos);
@@ -616,7 +635,7 @@ pub(crate) fn execute_regenerate(
             }
         }
         RegenerateManaSource::SourceDie(color) => {
-            if !crate::mana::spend_exact_die_face(state, player_idx, *color) {
+            if !crate::mana::spend_usable_die_face(state, player_idx, *color) {
                 return Err(ApplyError::InternalError(
                     "Regenerate: chosen source die not available".into(),
                 ));
@@ -631,8 +650,10 @@ pub(crate) fn execute_regenerate(
         state.wound_pile_count = Some(state.wound_pile_count.unwrap_or(0) + 1);
     }
 
-    // Check bonus draw: mana color matches bonus_color OR strictly lowest fame
-    let is_bonus_color = mana_color.to_basic() == Some(bonus_color);
+    // Check bonus draw: mana color matches bonus_color OR strictly lowest fame.
+    // Gold can only be spent when allowed, and then stands in for the bonus color.
+    let is_bonus_color =
+        mana_color == ManaColor::Gold || mana_color.to_basic() == Some(bonus_color);
     let is_lowest = has_strictly_lowest_fame(state, player_idx);
 
     if is_bonus_color || is_lowest {

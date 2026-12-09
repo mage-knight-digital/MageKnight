@@ -3,16 +3,69 @@
 //! The legacy pending representations, choice order, source attribution and
 //! automatic-selection behavior are compatibility boundaries.
 use super::choice_resolution::ResolveChoiceError;
-use super::utils::{
-    colored_card_offer_entries, consume_mana_source, crystal_count, replenish_aa_offer,
-};
+use super::utils::{colored_card_offer_entries, replenish_aa_offer};
 use super::{QueuedEffect, ResolveResult, WOUND_CARD_ID};
 use crate::undo::UndoStack;
 use mk_types::effect::CardEffect;
-use mk_types::enums::{BasicManaColor, ManaColor, ManaSourceType};
+use mk_types::enums::{BasicManaColor, ManaColor, ALL_BASIC_MANA_COLORS};
+use mk_types::legal_action::ManaSourceInfo;
 use mk_types::ids::CardId;
 use mk_types::pending::{ActivePending, ChoiceResolution, ContinuationEntry, PendingChoice};
 use mk_types::state::GameState;
+
+/// Every (payment source, AA color) the basic effect can use: each distinct way to pay
+/// a basic color that has a matching card in the Advanced Action offer. Tokens,
+/// crystals and usable Source dice all pay, and Gold stands in for a basic color
+/// when allowed (Mana A10/S4/S12).
+fn basic_mana_options(
+    state: &GameState,
+    player_idx: usize,
+) -> Vec<(ManaSourceInfo, BasicManaColor)> {
+    let offer_colors = advanced_action_offer_colors(state);
+    ALL_BASIC_MANA_COLORS
+        .into_iter()
+        .filter(|color| offer_colors.contains(color))
+        .flat_map(|color| {
+            crate::mana::mana_payment_options(state, player_idx, ManaColor::from(color))
+                .into_iter()
+                .map(move |source| (source.to_source_info(), color))
+        })
+        .collect()
+}
+
+fn advanced_action_offer_colors(state: &GameState) -> Vec<BasicManaColor> {
+    colored_card_offer_entries(
+        &state.offers.advanced_actions,
+        mk_data::cards::get_card_color,
+    )
+    .into_iter()
+    .map(|(_, _, color)| color)
+    .collect()
+}
+
+/// The basic effect needs a payable mana whose color matches an offered Advanced Action.
+pub(super) fn is_basic_resolvable(state: &GameState, player_idx: usize) -> bool {
+    advanced_action_offer_colors(state).into_iter().any(|color| {
+        crate::mana::can_afford_mana_cost(state, player_idx, ManaColor::from(color))
+    })
+}
+
+/// Pay `source` as one mana of `color`, validating it is still spendable.
+fn pay_basic_mana(
+    state: &mut GameState,
+    player_idx: usize,
+    source: &ManaSourceInfo,
+    color: BasicManaColor,
+) -> bool {
+    crate::mana::validate_mana_sources_for_costs(
+        state,
+        player_idx,
+        &[ManaColor::from(color)],
+        std::slice::from_ref(source),
+    )
+    .and_then(|plan| crate::mana::consume_mana_payment_plan(state, player_idx, &plan))
+    .is_ok()
+}
 
 pub(super) fn apply_blood_of_ancients_basic(
     state: &mut GameState,
@@ -25,51 +78,11 @@ pub(super) fn apply_blood_of_ancients_basic(
         .push(CardId::from(WOUND_CARD_ID));
     state.players[player_idx].wounds_received_this_turn.hand += 1;
 
-    // Build mana options: for each basic color with available mana AND matching AAs
     let advanced_action_entries = colored_card_offer_entries(
         &state.offers.advanced_actions,
         mk_data::cards::get_card_color,
     );
-    let player = &state.players[player_idx];
-    let mut mana_options: Vec<(mk_types::legal_action::ManaSourceInfo, BasicManaColor)> = Vec::new();
-
-    for &color in &[
-        BasicManaColor::Red,
-        BasicManaColor::Blue,
-        BasicManaColor::Green,
-        BasicManaColor::White,
-    ] {
-        let has_matching_aa = advanced_action_entries
-            .iter()
-            .any(|(_, _, aa_color)| *aa_color == color);
-        if !has_matching_aa {
-            continue;
-        }
-
-        let target_mana = ManaColor::from(color);
-        // Check token
-        if player.pure_mana.iter().any(|t| t.color == target_mana) {
-            mana_options.push((
-                mk_types::legal_action::ManaSourceInfo {
-                    source_type: ManaSourceType::Token,
-                    color: target_mana,
-                    die_id: None,
-                },
-                color,
-            ));
-        }
-        // Check crystal
-        if crystal_count(&player.crystals, color) > 0 {
-            mana_options.push((
-                mk_types::legal_action::ManaSourceInfo {
-                    source_type: ManaSourceType::Crystal,
-                    color: target_mana,
-                    die_id: None,
-                },
-                color,
-            ));
-        }
-    }
+    let mana_options = basic_mana_options(state, player_idx);
 
     if mana_options.is_empty() {
         return ResolveResult::Applied; // Wound taken but no AAs available
@@ -78,7 +91,9 @@ pub(super) fn apply_blood_of_ancients_basic(
     if mana_options.len() == 1 {
         // Auto-select the single mana option
         let (ref mana_source, aa_color) = mana_options[0];
-        consume_mana_source(state, player_idx, mana_source);
+        if !pay_basic_mana(state, player_idx, mana_source, aa_color) {
+            return ResolveResult::Applied;
+        }
         // Find matching AAs
         let matching: Vec<(usize, CardId)> = advanced_action_entries
             .iter()
@@ -144,8 +159,12 @@ pub(super) fn resolve_choice(
         ChoiceResolution::BloodBasicManaSelect { mana_options } => {
             if choice_index < mana_options.len() {
                 let (ref mana_source, aa_color) = mana_options[choice_index];
-                // Consume the mana source
-                consume_mana_source(state, player_idx, mana_source);
+                if !pay_basic_mana(state, player_idx, mana_source, aa_color) {
+                    state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                    return Err(ResolveChoiceError::InternalError(
+                        "Blood of Ancients mana source is no longer available".into(),
+                    ));
+                }
                 // Find matching AAs in offer
                 let matching_aas: Vec<(usize, mk_types::ids::CardId)> = colored_card_offer_entries(
                     &state.offers.advanced_actions,

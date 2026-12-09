@@ -181,58 +181,47 @@ pub(super) fn apply_discard_for_attack(
     )
 }
 
-/// Apply Pure Magic effect — pay a mana token, gain effect based on its color.
+/// Basic colors Pure Magic grants an effect for right now (Blue/Red need Combat),
+/// filtered to those `is_payable` accepts.
+pub(super) fn pure_magic_payable_colors(
+    state: &GameState,
+    is_payable: impl Fn(ManaColor) -> bool,
+) -> impl Iterator<Item = BasicManaColor> {
+    let in_combat = state.combat.is_some();
+    ALL_BASIC_MANA_COLORS.into_iter().filter(move |&color| {
+        pure_magic_effect_for_color(color, 0, in_combat).is_some()
+            && is_payable(ManaColor::from(color))
+    })
+}
+
+/// Apply Pure Magic effect — pay a basic-color mana, gain the effect for that color.
 ///
 /// Green→Move, White→Influence, Blue→Block(combat), Red→Attack(combat).
-/// Gold allows all four choices. Token consumption via PureMagicConsume resolution.
+/// Any token, crystal or usable Source die pays, and Gold stands in for a basic
+/// color when allowed (Pure Magic S2, Mana A10/S4/S12). The source for the chosen
+/// color is picked by the shared payment priority in `mana::select_mana_payment`.
 pub(super) fn apply_pure_magic(
     state: &mut GameState,
     player_idx: usize,
     amount: u32,
 ) -> ResolveResult {
-    let player = &state.players[player_idx];
     let in_combat = state.combat.is_some();
-
-    if player.pure_mana.is_empty() {
-        return ResolveResult::Skipped;
-    }
-
-    let (available_colors, has_gold) = basic_tokens(player);
-
-    // Build parallel arrays: options (gain effects) + token_colors (which token to consume)
-    let mut options: Vec<CardEffect> = Vec::new();
-    let mut token_colors: Vec<ManaColor> = Vec::new();
-
-    for &basic_color in &available_colors {
-        if let Some(eff) = pure_magic_effect_for_color(basic_color, amount, in_combat) {
-            options.push(eff);
-            token_colors.push(ManaColor::from(basic_color));
-        }
-    }
-
-    // Gold: one option per basic color not already covered
-    if has_gold {
-        for &basic_color in &ALL_BASIC_MANA_COLORS {
-            if available_colors.contains(&basic_color) {
-                continue;
-            }
-            if let Some(eff) = pure_magic_effect_for_color(basic_color, amount, in_combat) {
-                options.push(eff);
-                token_colors.push(ManaColor::Gold);
-            }
-        }
-    }
+    let (paid_colors, options): (Vec<ManaColor>, Vec<CardEffect>) =
+        pure_magic_payable_colors(state, |color| {
+            crate::mana::can_afford_mana_cost(state, player_idx, color)
+        })
+        .filter_map(|color| {
+            pure_magic_effect_for_color(color, amount, in_combat)
+                .map(|effect| (ManaColor::from(color), effect))
+        })
+        .unzip();
 
     resolve_choice_options(
-        token_colors,
+        paid_colors,
         options,
-        |color, effect| {
-            // Auto-select: consume the token and decompose
-            let player = &mut state.players[player_idx];
-            if let Some(idx) = player.pure_mana.iter().position(|t| t.color == color) {
-                player.pure_mana.remove(idx);
-            }
-            ResolveResult::Decomposed(vec![effect])
+        |color, effect| match crate::mana::consume_mana_cost(state, player_idx, color) {
+            Some(_) => ResolveResult::Decomposed(vec![effect]),
+            None => ResolveResult::Skipped,
         },
         |token_colors| ChoiceResolution::PureMagicConsume { token_colors },
     )
@@ -276,38 +265,39 @@ pub(super) fn pure_magic_effect_for_color(
 // Multi-step / cost effect handlers
 // =============================================================================
 
-/// Consume the selected color, preferring a token over a matching Source die.
-pub(super) fn consume_crystallize_source(state: &mut GameState, player_idx: usize, color: BasicManaColor) -> bool {
-    let token_idx = state.players[player_idx].pure_mana.iter().position(|token| token.color.to_basic() == Some(color));
-    if let Some(index) = token_idx {
-        state.players[player_idx].pure_mana.remove(index);
-        return true;
-    }
-    crate::mana::spend_exact_die_face(state, player_idx, color.into())
+/// The token or Source die that pays Crystallize for `color`, Gold standing in when
+/// allowed (Mana S5). Crystals are excluded: re-crystallizing one gains nothing.
+/// Crystals are the last payment priority, so dropping a crystal pick is exact.
+fn crystallize_payment(
+    state: &GameState,
+    player_idx: usize,
+    color: BasicManaColor,
+) -> Option<crate::mana::ManaPaymentSource> {
+    crate::mana::select_mana_payment(state, player_idx, color.into())
+        .filter(|source| !matches!(source, crate::mana::ManaPaymentSource::Crystal(_)))
 }
 
-/// Convert one mana source (token or source die) to a crystal of the same color.
-/// If no sources, skip. If one color, auto-crystallize. If multiple, offer choice.
+/// Whether Crystallize can turn some mana into a crystal of a basic color.
+pub(super) fn can_crystallize(state: &GameState, player_idx: usize) -> bool {
+    ALL_BASIC_MANA_COLORS
+        .into_iter()
+        .any(|color| crystallize_payment(state, player_idx, color).is_some())
+}
+
+/// Pay Crystallize's mana for `color`.
+pub(super) fn consume_crystallize_source(state: &mut GameState, player_idx: usize, color: BasicManaColor) -> bool {
+    crystallize_payment(state, player_idx, color).is_some_and(|source| {
+        crate::mana::consume_mana_payment_plan(state, player_idx, &[source]).is_ok()
+    })
+}
+
+/// Convert one mana (token or usable Source die, Gold as any basic color when allowed)
+/// to a crystal. If no sources, skip. If one color, auto-crystallize. If multiple, offer choice.
 pub(super) fn apply_convert_mana_to_crystal(state: &mut GameState, player_idx: usize) -> ResolveResult {
-    let player = &state.players[player_idx];
-
-    // Collect unique basic colors from tokens
-    let mut available_colors: Vec<BasicManaColor> = Vec::new();
-    for token in &player.pure_mana {
-        if let Some(basic) = to_basic_mana_color(token.color) {
-            if !available_colors.contains(&basic) {
-                available_colors.push(basic);
-            }
-        }
-    }
-
-    for die in crate::mana::exact_source_dice(state, player_idx) {
-        if let Some(basic) = to_basic_mana_color(die.color) {
-            if !available_colors.contains(&basic) {
-                available_colors.push(basic);
-            }
-        }
-    }
+    let available_colors: Vec<BasicManaColor> = ALL_BASIC_MANA_COLORS
+        .into_iter()
+        .filter(|&color| crystallize_payment(state, player_idx, color).is_some())
+        .collect();
 
     let options: Vec<CardEffect> = available_colors
         .iter()
