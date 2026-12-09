@@ -105,6 +105,9 @@ fn who_needs_magic_plus2_after_mana() {
 #[test]
 fn universal_power_mana_choice() {
     let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, "goldyx_universal_power");
+    // Source dice and crystals also pay Universal Power; isolate the token cases.
+    state.source.dice.clear();
+    state.players[0].crystals = Default::default();
     // Give player 2 basic mana tokens (red and blue)
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Red, source: ManaTokenSource::Effect, cannot_power_spells: false,
@@ -143,6 +146,9 @@ fn universal_power_mana_choice() {
 #[test]
 fn universal_power_auto_consume_single_mana() {
     let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, "goldyx_universal_power");
+    // Source dice and crystals also pay Universal Power; isolate the token cases.
+    state.source.dice.clear();
+    state.players[0].crystals = Default::default();
     // Give player 1 basic mana token (green only)
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Green, source: ManaTokenSource::Effect, cannot_power_spells: false,
@@ -162,6 +168,9 @@ fn universal_power_auto_consume_single_mana() {
 #[test]
 fn universal_power_color_match_plus4() {
     let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, "goldyx_universal_power");
+    // Source dice and crystals also pay Universal Power; isolate the token cases.
+    state.source.dice.clear();
+    state.players[0].crystals = Default::default();
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Green, source: ManaTokenSource::Effect, cannot_power_spells: false,
     });

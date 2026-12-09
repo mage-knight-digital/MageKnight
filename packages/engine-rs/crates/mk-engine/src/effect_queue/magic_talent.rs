@@ -33,7 +33,7 @@ use mk_types::effect::CardEffect;
 use mk_types::enums::{BasicManaColor, CombatPhase, ManaColor};
 use mk_types::ids::CardId;
 use mk_types::pending::{
-    ActivePending, CardManaPayment, CardManaSource, ChoiceResolution, ContinuationEntry,
+    ActivePending, CardManaPayment, ChoiceResolution, ContinuationEntry,
     EffectMode, MagicTalentSpellEntry, PendingChoice,
 };
 use mk_types::state::{GameState, PlayerFlags};
@@ -362,14 +362,15 @@ pub(crate) fn is_powered_resolvable_after_payment(
     player_idx: usize,
     payment: &CardManaPayment,
 ) -> bool {
-    let spent_source = match payment.colored_source() {
-        CardManaSource::Spend(info) => Some(info),
-        CardManaSource::Endless { .. } => None,
-    };
     colored_card_offer_entries(&state.offers.spells, mk_data::cards::get_spell_color)
         .iter()
         .any(|(_, _, color)| {
-            mana::can_afford_basic_mana_after_source(state, player_idx, *color, spent_source)
+            super::conditions::can_afford_mana_cost_after_payment(
+                state,
+                player_idx,
+                ManaColor::from(*color),
+                payment,
+            )
         })
 }
 

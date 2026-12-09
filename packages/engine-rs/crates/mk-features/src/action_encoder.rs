@@ -1061,7 +1061,7 @@ fn enrich_choice_resolution_semantics(
                 | ChoiceManaColorKind::RegenerateSource(_)
                 | ChoiceManaColorKind::ManaSourcePayment(_)
                 | ChoiceManaColorKind::Polarization { .. }
-                | ChoiceManaColorKind::BloodBasicMana
+                | ChoiceManaColorKind::BloodBasicMana(_)
                 | ChoiceManaColorKind::PayBlueForLake
                 | ChoiceManaColorKind::RerollSourceDie => {
                     // Explicit omission: color one-hot (plus direct option effect scalars when present)

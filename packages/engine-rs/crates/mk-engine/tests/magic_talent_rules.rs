@@ -1136,8 +1136,9 @@ fn magic_talent_basic_checks_post_payment_resolvability() {
     give_token(&mut one_blue, ManaColor::Blue);
     assert!(!has_play_basic(&one_blue, 0));
 
-    // 2. Mana Bolt with Blue crystal + Blue token: omits the Blue token payment, auto-pays the
-    //    Blue crystal, and consumes the remaining Blue token for Ice Attack 8.
+    // 2. Mana Bolt with Blue crystal + Blue token: either can cast it, since the other pays
+    //    Mana Bolt's second mana (#1319), so the cast asks for its source, then the remaining
+    //    Blue mana pays for Ice Attack 8.
     let mut crystal_and_token = setup_state(&[MAGIC_TALENT, DETERMINATION], &[MANA_BOLT]);
     enter_test_combat(&mut crystal_and_token, CombatPhase::RangedSiege, false);
     crystal_and_token.players[0].crystals.blue = 1;
@@ -1151,6 +1152,19 @@ fn magic_talent_basic_checks_post_payment_resolvability() {
             hand_index: 0,
             card_id: CardId::from(MAGIC_TALENT),
         },
+    );
+    assert!(matches!(
+        &crystal_and_token.players[0].pending.active,
+        Some(ActivePending::Choice(PendingChoice {
+            resolution: ChoiceResolution::ManaSourceSelect { .. },
+            options,
+            ..
+        })) if options.len() == 2
+    ));
+    apply_action(
+        &mut crystal_and_token,
+        &mut undo,
+        LegalAction::ResolveChoice { choice_index: 0 },
     );
     assert!(!crystal_and_token.players[0].pending.has_active());
     assert_eq!(crystal_and_token.players[0].crystals.blue, 0);

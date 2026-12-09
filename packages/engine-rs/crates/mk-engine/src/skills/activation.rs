@@ -89,12 +89,9 @@ fn is_custom_skill_precondition_met(
 ) -> bool {
     let player = &state.players[player_idx];
     match skill_id.as_str() {
-        GOLDYX_UNIVERSAL_POWER_SKILL_ID => player.pure_mana.iter().any(|t| {
-            matches!(
-                t.color,
-                ManaColor::Red | ManaColor::Blue | ManaColor::Green | ManaColor::White
-            )
-        }),
+        GOLDYX_UNIVERSAL_POWER_SKILL_ID => universal_power_colors(state, player_idx)
+            .next()
+            .is_some(),
         KRANG_REGENERATE_SKILL_ID | BRAEVALAR_REGENERATE_SKILL_ID => {
             let has_wound = player.hand.iter().enumerate().any(|(idx, c)| {
                 excluded_hand_index != Some(idx) && c.as_str() == effect_queue::WOUND_CARD_ID
@@ -102,14 +99,7 @@ fn is_custom_skill_precondition_met(
             if !has_wound {
                 return false;
             }
-            !player.pure_mana.is_empty()
-                || player.crystals.red > 0
-                || player.crystals.blue > 0
-                || player.crystals.green > 0
-                || player.crystals.white > 0
-                || crate::mana::exact_source_dice(state, player_idx)
-                    .next()
-                    .is_some()
+            !skills_complex::regenerate_sources(state, player_idx).is_empty()
         }
         WOLFHAWK_DUELING_SKILL_ID => state.combat.as_ref().is_some_and(|combat| {
             combat.enemies.iter().any(|e| {
@@ -874,6 +864,22 @@ pub(crate) fn apply_who_needs_magic(
 }
 
 
+/// Mana colors Universal Power can add to a sideways card right now: any basic color
+/// (tokens, crystals, usable Source dice, Gold standing in when allowed) and Black
+/// under night rules. Depleted dice never pay (Universal Power S4).
+fn universal_power_colors(state: &GameState, player_idx: usize) -> impl Iterator<Item = ManaColor> + '_ {
+    const UNIVERSAL_POWER_COLORS: [ManaColor; 5] = [
+        ManaColor::Red,
+        ManaColor::Blue,
+        ManaColor::Green,
+        ManaColor::White,
+        ManaColor::Black,
+    ];
+    UNIVERSAL_POWER_COLORS
+        .into_iter()
+        .filter(move |&color| crate::mana::can_afford_mana_cost(state, player_idx, color))
+}
+
 pub(crate) fn apply_universal_power(
     state: &mut GameState,
     player_idx: usize,
@@ -882,44 +888,20 @@ pub(crate) fn apply_universal_power(
     use mk_types::effect::CardEffect;
     use mk_types::pending::{ChoiceResolution, PendingChoice};
 
-    // Collect available basic mana colors from tokens
-    let player = &state.players[player_idx];
-    let mut available_colors: Vec<BasicManaColor> = Vec::new();
-    let mut seen = [false; 4];
-    for token in &player.pure_mana {
-        let idx = match token.color {
-            ManaColor::Red => Some(0),
-            ManaColor::Blue => Some(1),
-            ManaColor::Green => Some(2),
-            ManaColor::White => Some(3),
-            _ => None,
-        };
-        if let Some(i) = idx {
-            if !seen[i] {
-                seen[i] = true;
-                available_colors.push(match i {
-                    0 => BasicManaColor::Red,
-                    1 => BasicManaColor::Blue,
-                    2 => BasicManaColor::Green,
-                    _ => BasicManaColor::White,
-                });
-            }
-        }
-    }
-
+    let available_colors: Vec<ManaColor> = universal_power_colors(state, player_idx).collect();
     if available_colors.is_empty() {
         return Err(ApplyError::InternalError(
-            "Universal Power: no basic mana tokens available".into(),
+            "Universal Power: no mana available".into(),
         ));
     }
 
     if available_colors.len() == 1 {
         // Auto-consume the single option
         let color = available_colors[0];
-        let mana_color = ManaColor::from(color);
-        let player = &mut state.players[player_idx];
-        if let Some(pos) = player.pure_mana.iter().position(|t| t.color == mana_color) {
-            player.pure_mana.remove(pos);
+        if crate::mana::consume_mana_cost(state, player_idx, color).is_none() {
+            return Err(ApplyError::InternalError(
+                "Universal Power: mana is no longer available".into(),
+            ));
         }
         push_universal_power_modifiers(state, player_idx, skill_id, color);
     } else {
@@ -950,11 +932,12 @@ pub(crate) fn apply_universal_power(
 }
 
 
+/// Black mana gives only the base +3, even on a Spell (Universal Power S5).
 pub(crate) fn push_universal_power_modifiers(
     state: &mut GameState,
     player_idx: usize,
     skill_id: &SkillId,
-    color: BasicManaColor,
+    color: ManaColor,
 ) {
     use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope, SidewaysCondition};
 
@@ -973,6 +956,9 @@ pub(crate) fn push_universal_power_modifiers(
             for_card_types: vec![],
         },
     );
+    let Some(color) = color.to_basic() else {
+        return;
+    };
     // Bonus: +4 if card color matches spent mana color (BasicAction, AA, Spell)
     push_skill_modifier(
         state,

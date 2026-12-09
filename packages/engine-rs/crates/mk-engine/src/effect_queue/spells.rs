@@ -51,57 +51,47 @@ pub(super) fn apply_energy_flow(state: &mut GameState, player_idx: usize, heal: 
     )
 }
 
-/// Mana Bolt: pay 1 mana token → attack based on token color.
+/// Basic colors Mana Bolt can be paid with right now, filtered by `is_payable`.
+/// Mana Bolt is usable only in Combat (Mana Bolt S1).
+pub(super) fn mana_bolt_payable_colors(
+    state: &GameState,
+    is_payable: impl Fn(ManaColor) -> bool,
+) -> impl Iterator<Item = BasicManaColor> {
+    let in_combat = state.combat.is_some();
+    ALL_BASIC_MANA_COLORS
+        .into_iter()
+        .filter(move |&color| in_combat && is_payable(ManaColor::from(color)))
+}
+
+/// Mana Bolt: pay a second basic-color mana → attack based on its color (Mana Bolt S1).
 /// Blue=Melee Ice base, Red=Melee ColdFire base-1, White=Ranged Ice base-2, Green=Siege Ice base-3.
+/// Any token, crystal or usable Source die pays, and Gold stands in for a basic
+/// color when allowed (Mana S4/S12). The source for the chosen color is picked by
+/// the shared payment priority in `mana::select_mana_payment`.
 pub(super) fn apply_mana_bolt(state: &mut GameState, player_idx: usize, base_value: u32) -> ResolveResult {
-    if state.combat.is_none() {
-        return ResolveResult::Skipped;
-    }
-
-    let player = &state.players[player_idx];
-
-    let (available_basics, has_gold) = basic_tokens(player);
-
-    // Build options: (token_color, combat_type, element, attack_value)
-    let mut options: Vec<CardEffect> = Vec::new();
-    let mut token_opts: Vec<(ManaColor, CombatType, AttackElement, u32)> = Vec::new();
-
-    for &basic_color in &available_basics {
-        let (ct, elem, value) = mana_bolt_params(basic_color, base_value);
-        options.push(CardEffect::GainAttack {
+    let token_opts: Vec<_> = mana_bolt_payable_colors(state, |color| {
+        crate::mana::can_afford_mana_cost(state, player_idx, color)
+    })
+    .map(|color| {
+        let (ct, elem, value) = mana_bolt_params(color, base_value);
+        (ManaColor::from(color), ct, elem, value)
+    })
+    .collect();
+    let options = token_opts
+        .iter()
+        .map(|&(_, ct, elem, value)| CardEffect::GainAttack {
             amount: value,
             combat_type: ct,
             element: attack_element_to_element(elem),
-        });
-        token_opts.push((ManaColor::from(basic_color), ct, elem, value));
-    }
-
-    // Gold: pick best option not already covered by basic tokens
-    if has_gold {
-        for &basic_color in &ALL_BASIC_MANA_COLORS {
-            if available_basics.contains(&basic_color) {
-                continue;
-            }
-            let (ct, elem, value) = mana_bolt_params(basic_color, base_value);
-            options.push(CardEffect::GainAttack {
-                amount: value,
-                combat_type: ct,
-                element: attack_element_to_element(elem),
-            });
-            token_opts.push((ManaColor::Gold, ct, elem, value));
-        }
-    }
+        })
+        .collect();
 
     resolve_choice_options(
         token_opts,
         options,
-        |(color, _, _, _), effect| {
-            // Auto-select: consume the token
-            let player = &mut state.players[player_idx];
-            if let Some(idx) = player.pure_mana.iter().position(|t| t.color == color) {
-                player.pure_mana.remove(idx);
-            }
-            ResolveResult::Decomposed(vec![effect])
+        |(color, _, _, _), effect| match crate::mana::consume_mana_cost(state, player_idx, color) {
+            Some(_) => ResolveResult::Decomposed(vec![effect]),
+            None => ResolveResult::Skipped,
         },
         |token_options| ChoiceResolution::ManaBoltTokenSelect { token_options },
     )

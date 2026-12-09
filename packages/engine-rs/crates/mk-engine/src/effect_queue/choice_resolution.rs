@@ -184,13 +184,14 @@ pub(crate) fn resolve_pending_choice_with_undo(
             }
         }
         ChoiceResolution::PureMagicConsume { token_colors } => {
-            // Consume a mana token of the color at token_colors[choice_index]
-            if choice_index < token_colors.len() {
-                let color = token_colors[choice_index];
-                let player = &mut state.players[player_idx];
-                if let Some(idx) = player.pure_mana.iter().position(|t| t.color == color) {
-                    player.pure_mana.remove(idx);
-                }
+            let paid = token_colors
+                .get(choice_index)
+                .and_then(|&color| crate::mana::consume_mana_cost(state, player_idx, color));
+            if paid.is_none() {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InternalError(
+                    "Pure Magic mana is no longer available".into(),
+                ));
             }
         }
         ChoiceResolution::UniversalPowerMana { .. }
@@ -307,15 +308,16 @@ pub(crate) fn resolve_pending_choice_with_undo(
             }
         }
         ChoiceResolution::ManaBoltTokenSelect { ref token_options } => {
-            if choice_index < token_options.len() {
-                let (token_color, _ct, _elem, _value) = token_options[choice_index];
-                // Consume the mana token
-                let player = &mut state.players[player_idx];
-                if let Some(idx) = player.pure_mana.iter().position(|t| t.color == token_color) {
-                    player.pure_mana.remove(idx);
-                }
-                // The chosen_effect (GainAttack) will be enqueued by the standard path below
+            let paid = token_options.get(choice_index).and_then(|&(color, _, _, _)| {
+                crate::mana::consume_mana_cost(state, player_idx, color)
+            });
+            if paid.is_none() {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InternalError(
+                    "Mana Bolt mana is no longer available".into(),
+                ));
             }
+            // The chosen_effect (GainAttack) will be enqueued by the standard path below
         }
         ChoiceResolution::SacrificePairSelect { ref pair_options } => {
             if choice_index < pair_options.len() {

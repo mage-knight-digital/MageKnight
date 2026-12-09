@@ -111,7 +111,6 @@ fn blood_matches_main_baseline() {
     let expected: Value =
         serde_json::from_str(include_str!("fixtures/blood_of_ancients_main.json")).unwrap();
     for (key, actual) in [
-        ("basic_none", Value::Array(play_trace(&[RAGE], &[], 0, false, &[]))),
         (
             "basic_single",
             Value::Array(play_trace(&[RAGE], &[ManaColor::Red], 0, false, &[])),
@@ -142,6 +141,19 @@ fn blood_matches_main_baseline() {
     ] {
         assert_eq!(actual, expected[key], "scenario {key} diverged from baseline");
     }
+
+    // Issue #1319: the basic effect is no longer playable when its mana can't be paid
+    // (it used to give a Wound and nothing else), so `basic_none` left the baseline.
+    let unpaid = setup(&[RAGE], &[], 0);
+    assert!(
+        !enumerate_legal_actions_with_undo(&unpaid, 0, &UndoStack::new())
+            .actions
+            .contains(&LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(BLOOD),
+            }),
+        "Blood of Ancients basic must not be playable without payable mana"
+    );
 
     // Issue #1210 fixed `basic_single_multiple_aa`: with 1 mana option and multiple matching AAs,
     // Blood of Ancients now presents BloodBasicAaSelect instead of spending mana and granting nothing.

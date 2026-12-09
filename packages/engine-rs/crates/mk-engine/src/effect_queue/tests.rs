@@ -934,20 +934,39 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     }
 
     #[test]
-    fn convert_mana_gold_not_crystallizable() {
+    fn convert_mana_gold_token_crystallizes_any_basic_color_by_day() {
         let mut state = test_state();
-        // Only gold mana — not crystallizable
-        state.players[0].pure_mana.push(ManaToken {
-            color: ManaColor::Gold,
-            source: ManaTokenSource::Effect,
-            cannot_power_spells: false,
-        });
+        state.players[0].pure_mana.push(make_mana_token(ManaColor::Gold));
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::ConvertManaToCrystal, None);
-        let result = queue.drain(&mut state, 0);
-        assert!(matches!(result, DrainResult::Complete));
-        // No crystal gained
-        assert_eq!(state.players[0].crystals.red, 0);
+        match queue.drain(&mut state, 0) {
+            DrainResult::NeedsChoice { options, resolution, .. } => {
+                // Mana S5: gold can become a crystal of any basic color during the day.
+                let colors: Vec<_> = options
+                    .iter()
+                    .map(|option| match option {
+                        CardEffect::GainCrystal { color: Some(color) } => *color,
+                        other => panic!("unexpected option {other:?}"),
+                    })
+                    .collect();
+                assert_eq!(colors, ALL_BASIC_MANA_COLORS.to_vec());
+                assert!(matches!(resolution, ChoiceResolution::CrystallizeConsume));
+            }
+            other => panic!("Expected NeedsChoice, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn convert_mana_gold_token_not_crystallizable_at_night() {
+        let mut state = test_state();
+        state.time_of_day = TimeOfDay::Night;
+        state.players[0].pure_mana.push(make_mana_token(ManaColor::Gold));
+        assert!(!is_resolvable(&state, 0, &CardEffect::ConvertManaToCrystal));
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::ConvertManaToCrystal, None);
+        assert!(matches!(queue.drain(&mut state, 0), DrainResult::Complete));
+        assert_eq!(state.players[0].pure_mana.len(), 1);
+        assert_eq!(state.players[0].crystals, Crystals::default());
     }
 
     #[test]
@@ -1045,9 +1064,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     }
 
     #[test]
-    fn crystallize_gold_die_excluded() {
+    fn crystallize_gold_die_by_day_becomes_chosen_crystal() {
         let mut state = test_state();
-        // No tokens, only a gold die → not crystallizable
         state.source.dice.push(SourceDie {
             id: SourceDieId::from("die_gold"),
             color: ManaColor::Gold,
@@ -1056,9 +1074,28 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         });
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::ConvertManaToCrystal, None);
-        let result = queue.drain(&mut state, 0);
-        assert!(matches!(result, DrainResult::Complete)); // Skipped
-        assert_eq!(state.players[0].crystals.red, 0);
+        let DrainResult::NeedsChoice { options, resolution, .. } = queue.drain(&mut state, 0)
+        else {
+            panic!("Expected a crystal color choice for a gold die");
+        };
+        assert_eq!(options.len(), 4);
+        let red_index = options
+            .iter()
+            .position(|o| matches!(o, CardEffect::GainCrystal { color: Some(BasicManaColor::Red) }))
+            .expect("red crystal option");
+        state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options,
+            continuation: Vec::new(),
+            movement_bonus_applied: false,
+            resolution,
+        }));
+        resolve_pending_choice(&mut state, 0, red_index).unwrap();
+        // Mana S5: take a gold die by day and Crystallize it into a red crystal.
+        assert_eq!(state.players[0].crystals.red, 1);
+        assert!(state.source.dice[0].taken_by_player_id.is_some());
     }
 
     #[test]
@@ -2740,24 +2777,28 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                 assert_eq!(options.len(), 2);
                 assert!(matches!(options[0], CardEffect::GainMove { amount: 4 }));
                 assert!(matches!(options[1], CardEffect::GainInfluence { amount: 4 }));
-                // Check token_colors
-                if let ChoiceResolution::PureMagicConsume { token_colors } = &resolution {
-                    assert_eq!(token_colors[0], ManaColor::Green);
-                    assert_eq!(token_colors[1], ManaColor::Gold);
-                }
+                // Options are keyed by the basic color paid; gold stands in for White.
+                assert!(matches!(
+                    &resolution,
+                    ChoiceResolution::PureMagicConsume { token_colors }
+                        if *token_colors == vec![ManaColor::Green, ManaColor::White]
+                ));
             }
             _ => panic!("Expected NeedsChoice"),
         }
     }
 
     #[test]
-    fn pure_magic_is_resolvable() {
-        let state = test_state();
-        assert!(is_resolvable(
-            &state,
-            0,
-            &CardEffect::PureMagic { amount: 4 }
-        ));
+    fn pure_magic_needs_payable_mana_to_resolve() {
+        let mut state = test_state();
+        let effect = CardEffect::PureMagic { amount: 4 };
+        assert!(!is_resolvable(&state, 0, &effect));
+        // Mana A10: a crystal pays.
+        state.players[0].crystals.green = 1;
+        assert!(is_resolvable(&state, 0, &effect));
+        // Outside Combat only Green/White grant an effect (Pure Magic S2).
+        state.players[0].crystals = Crystals { red: 1, blue: 1, ..Crystals::default() };
+        assert!(!is_resolvable(&state, 0, &effect));
     }
 
     #[test]
@@ -3179,11 +3220,12 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                 ..
             } => {
                 assert_eq!(options.len(), 4);
+                // Options are keyed by the basic color paid; gold stands in for each.
                 assert!(matches!(
                     resolution,
                     ChoiceResolution::ManaBoltTokenSelect { token_options }
-                        if token_options.len() == 4
-                            && token_options.iter().all(|option| option.0 == ManaColor::Gold)
+                        if token_options.iter().map(|option| option.0).collect::<Vec<_>>()
+                            == ALL_BASIC_MANA_COLORS.map(ManaColor::from).to_vec()
                 ));
             }
             _ => panic!("Expected NeedsChoice for gold token with all 4 options"),
@@ -3209,7 +3251,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                     resolution,
                     ChoiceResolution::ManaBoltTokenSelect { token_options }
                         if token_options.iter().map(|option| option.0).collect::<Vec<_>>()
-                            == vec![ManaColor::Blue, ManaColor::Red]
+                            == vec![ManaColor::Red, ManaColor::Blue]
                 ));
             }
             _ => panic!("Expected NeedsChoice"),

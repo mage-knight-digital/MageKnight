@@ -291,8 +291,9 @@ pub enum ChoiceResolution {
     HealUnitTarget { eligible_unit_indices: Vec<usize> },
     /// PureMagic: consume a mana token of the color at `token_colors[choice_index]`.
     PureMagicConsume { token_colors: Vec<ManaColor> },
-    /// Universal Power: consume a basic mana token of the chosen color, then push modifiers.
-    UniversalPowerMana { available_colors: Vec<BasicManaColor> },
+    /// Universal Power: pay one mana of the chosen color (basic, or Black at night for
+    /// +3 only), then push modifiers.
+    UniversalPowerMana { available_colors: Vec<ManaColor> },
     /// Secret Ways: choosing option 1 consumes 1 Blue mana and applies lake modifiers.
     SecretWaysLake,
     /// Regenerate: consume 1 mana from the chosen source, remove wound, conditionally draw.

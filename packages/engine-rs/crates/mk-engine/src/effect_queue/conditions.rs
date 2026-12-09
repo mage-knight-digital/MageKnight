@@ -1,5 +1,6 @@
 //! Resolvability checks and condition/scaling evaluators.
 
+use arrayvec::ArrayVec;
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::legal_action::ManaSourceInfo;
@@ -82,12 +83,9 @@ pub(crate) fn is_resolvable_excluding_hand_index(
             is_resolvable_excluding_hand_index(state, player_idx, base_effect, excluded_hand_index)
         }
 
-        // Crystallize: resolvable if player has a basic-color mana token OR an available
-        // basic-color source die (gold/black excluded — no gold/black crystal exists)
-        CardEffect::ConvertManaToCrystal => {
-            player.pure_mana.iter().any(|token| token.color.is_basic())
-                || crate::mana::exact_source_dice(state, player_idx).any(|die| die.color.is_basic())
-        }
+        // Crystallize: a token or usable Source die of a basic color, or Gold standing in
+        // for one when allowed (Mana S5). No black crystal exists (Crystallize S1).
+        CardEffect::ConvertManaToCrystal => super::multi_step::can_crystallize(state, player_idx),
 
         // ReadyUnit: only resolvable if there are spent units at or below max_level
         CardEffect::ReadyUnit { max_level } => {
@@ -111,8 +109,15 @@ pub(crate) fn is_resolvable_excluding_hand_index(
         | CardEffect::HandLimitBonus { .. }
         | CardEffect::DiscardForBonus { .. }
         | CardEffect::Decompose { .. }
-        | CardEffect::DiscardForAttack { .. }
-        | CardEffect::PureMagic { .. } => true,
+        | CardEffect::DiscardForAttack { .. } => true,
+
+        // Pure Magic / Mana Bolt: the extra basic-color mana must be payable (Pure Magic S2,
+        // Mana Bolt S1).
+        CardEffect::PureMagic { .. } => super::multi_step::pure_magic_payable_colors(state, |color| {
+            crate::mana::can_afford_mana_cost(state, player_idx, color)
+        })
+        .next()
+        .is_some(),
 
         // Training/MaximalEffect: need at least one non-wound action card in hand
         // besides the source card itself (which will move to play area on resolution).
@@ -134,17 +139,11 @@ pub(crate) fn is_resolvable_excluding_hand_index(
         // Energy Flow: need at least one spent unit
         CardEffect::EnergyFlow { .. } => player.units.iter().any(|u| u.state == UnitState::Spent),
 
-        // Mana Bolt: need at least one mana token (non-Black)
-        CardEffect::ManaBolt { .. } => player.pure_mana.iter().any(|t| {
-            matches!(
-                t.color,
-                ManaColor::Red
-                    | ManaColor::Blue
-                    | ManaColor::Green
-                    | ManaColor::White
-                    | ManaColor::Gold
-            )
-        }),
+        CardEffect::ManaBolt { .. } => super::spells::mana_bolt_payable_colors(state, |color| {
+            crate::mana::can_afford_mana_cost(state, player_idx, color)
+        })
+        .next()
+        .is_some(),
 
         CardEffect::DiscardForCrystal { optional } => {
             *optional
@@ -207,7 +206,9 @@ pub(crate) fn is_resolvable_excluding_hand_index(
             super::magic_talent::is_basic_resolvable(state, player_idx, excluded_hand_index)
         }
         CardEffect::MagicTalentPowered => super::magic_talent::is_powered_resolvable(state, player_idx),
-        CardEffect::BloodOfAncientsBasic => true, // Always resolvable (wound is taken regardless)
+        CardEffect::BloodOfAncientsBasic => {
+            super::blood_of_ancients::is_basic_resolvable(state, player_idx)
+        }
         CardEffect::BloodOfAncientsPowered => super::blood_of_ancients::is_powered_resolvable(state),
         CardEffect::PeacefulMomentAction { .. } => state.combat.is_none(),
         CardEffect::PeacefulMomentConvert { .. } => true,
@@ -298,6 +299,7 @@ pub(crate) fn is_resolvable_excluding_hand_index(
 pub(crate) enum PostPaymentResourceCheck {
     None,
     MagicTalentPowered,
+    PureMagic,
     ManaBolt,
     Sacrifice,
     ManaMeltdownPowered,
@@ -310,6 +312,7 @@ pub(crate) enum PostPaymentResourceCheck {
 pub(crate) fn post_payment_resource_check(effect: &CardEffect) -> PostPaymentResourceCheck {
     match effect {
         CardEffect::MagicTalentPowered => PostPaymentResourceCheck::MagicTalentPowered,
+        CardEffect::PureMagic { .. } => PostPaymentResourceCheck::PureMagic,
         CardEffect::ManaBolt { .. } => PostPaymentResourceCheck::ManaBolt,
         CardEffect::Sacrifice => PostPaymentResourceCheck::Sacrifice,
         CardEffect::ManaMeltdown { powered: true } => {
@@ -335,6 +338,19 @@ fn payment_spend_sources(payment: &CardManaPayment) -> [Option<&ManaSourceInfo>;
         },
     };
     [colored, black]
+}
+
+/// Whether one more mana of `color` is still affordable after spending `payment`
+/// (the mana that powered or cast the card).
+pub(crate) fn can_afford_mana_cost_after_payment(
+    state: &GameState,
+    player_idx: usize,
+    color: ManaColor,
+    payment: &CardManaPayment,
+) -> bool {
+    let spent: ArrayVec<&ManaSourceInfo, 2> =
+        payment_spend_sources(payment).into_iter().flatten().collect();
+    crate::mana::can_afford_mana_cost_after_sources(state, player_idx, color, &spent)
 }
 
 fn crystals_after_payment(crystals: &Crystals, payment: &CardManaPayment) -> Crystals {
@@ -376,21 +392,16 @@ impl PostPaymentResourceCheck {
             Self::MagicTalentPowered => {
                 super::magic_talent::is_powered_resolvable_after_payment(state, player_idx, payment)
             }
-            Self::ManaBolt => {
-                let spent_non_black = payment_spend_sources(payment)
-                    .into_iter()
-                    .flatten()
-                    .filter(|info| {
-                        info.source_type == ManaSourceType::Token && info.color != ManaColor::Black
-                    })
-                    .count();
-                let total_non_black = player
-                    .pure_mana
-                    .iter()
-                    .filter(|t| t.color != ManaColor::Black)
-                    .count();
-                total_non_black > spent_non_black
-            }
+            Self::PureMagic => super::multi_step::pure_magic_payable_colors(state, |color| {
+                can_afford_mana_cost_after_payment(state, player_idx, color, payment)
+            })
+            .next()
+            .is_some(),
+            Self::ManaBolt => super::spells::mana_bolt_payable_colors(state, |color| {
+                can_afford_mana_cost_after_payment(state, player_idx, color, payment)
+            })
+            .next()
+            .is_some(),
             Self::Sacrifice => {
                 let c = crystals_after_payment(&player.crystals, payment);
                 let has_pair = |a: u8, b: u8| a > 0 && b > 0;

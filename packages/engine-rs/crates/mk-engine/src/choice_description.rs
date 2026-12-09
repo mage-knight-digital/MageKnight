@@ -97,7 +97,8 @@ pub enum ChoiceManaColorKind {
         source_type: PolarizationSourceType,
         target_color: ManaColor,
     },
-    BloodBasicMana,
+    /// The exact source paid for an Advanced Action of the option's color.
+    BloodBasicMana(mk_types::legal_action::ManaSourceInfo),
     PayBlueForLake,
     RerollSourceDie,
 }
@@ -731,9 +732,9 @@ pub fn describe_choice_resolution_semantics(
         ChoiceResolution::BloodBasicManaSelect { mana_options } => {
             mana_options
                 .get(choice_index)
-                .map(|(_, color)| Sem::ManaColorOption {
+                .map(|(source, color)| Sem::ManaColorOption {
                     color: ManaColor::from(*color),
-                    kind: ChoiceManaColorKind::BloodBasicMana,
+                    kind: ChoiceManaColorKind::BloodBasicMana(source.clone()),
                 })
         }
         ChoiceResolution::BloodBasicAaSelect { color } => state
@@ -774,7 +775,7 @@ pub fn describe_choice_resolution_semantics(
         ChoiceResolution::UniversalPowerMana { available_colors } => available_colors
             .get(choice_index)
             .map(|&color| Sem::ManaColorOption {
-                color: ManaColor::from(color),
+                color,
                 kind: ChoiceManaColorKind::SpendBasicMana,
             }),
         ChoiceResolution::ManaStormDieSelect { die_colors, .. } => die_colors
@@ -1298,8 +1299,11 @@ pub(crate) fn describe_choice_resolution(
             ChoiceManaColorKind::GainCrystal => format!("Gain {:?} crystal", color),
             ChoiceManaColorKind::SacrificeCrystals => format!("Sacrifice {:?} crystals", color),
             ChoiceManaColorKind::SpendBasicMana
-            | ChoiceManaColorKind::PureMagicConsume
-            | ChoiceManaColorKind::BloodBasicMana => format!("Spend {:?} mana", color),
+            | ChoiceManaColorKind::PureMagicConsume => format!("Spend {:?} mana", color),
+            ChoiceManaColorKind::BloodBasicMana(source) => format!(
+                "Spend {:?} {:?} for {:?} Advanced Action",
+                source.color, source.source_type, color
+            ),
             ChoiceManaColorKind::ManaStormDie(basic) => {
                 crate::effect_queue::describe_mana_storm_die(basic)
             }

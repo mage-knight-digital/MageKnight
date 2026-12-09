@@ -1286,8 +1286,9 @@ fn attack_and_bow_resolved_share_coldfire_and_siege_mirror_end_to_end() {
 #[test]
 fn pure_magic_and_mana_bolt_share_basic_token_filtering_end_to_end() {
     // Pure Magic in combat with Black (ignored), Green (cannot_power_spells=true), and Gold:
-    // Pending choice has 4 options [Green(Move), Gold(Red=Attack), Gold(Blue=Block), Gold(White=Influence)];
-    // Attack phase enumeration prunes non-attack options down to the single Attack choice (index 1).
+    // Pending choice has one option per payable basic color, in basic color order
+    // [Red=Attack (Gold), Blue=Block (Gold), Green=Move (Green), White=Influence (Gold)];
+    // Attack phase enumeration prunes non-attack options down to the single Attack choice (index 0).
     let mut pm_state = solo_turn_state(&[PURE_MAGIC], TimeOfDay::Day);
     pm_state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Attack,
@@ -1308,11 +1309,11 @@ fn pure_magic_and_mana_bolt_share_basic_token_filtering_end_to_end() {
             if matches!(
                 &c.resolution,
                 ChoiceResolution::PureMagicConsume { token_colors }
-                    if token_colors == &[ManaColor::Green, ManaColor::Gold, ManaColor::Gold, ManaColor::Gold]
+                    if token_colors == &[ManaColor::Red, ManaColor::Blue, ManaColor::Green, ManaColor::White]
             )
     ));
     let pm_choices = enumerate_legal_actions(&pm_state, 0).actions;
-    assert_eq!(pm_choices, vec![LegalAction::ResolveChoice { choice_index: 1 }]);
+    assert_eq!(pm_choices, vec![LegalAction::ResolveChoice { choice_index: 0 }]);
     apply_action(&mut pm_state, &mut undo, &pm_choices[0]);
     assert_eq!(pm_state.players[0].combat_accumulator.attack.normal, 4);
     assert_eq!(pm_state.players[0].pure_mana.len(), 2, "Gold token consumed, Black + Green remain");
