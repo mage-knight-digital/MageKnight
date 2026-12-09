@@ -66,6 +66,16 @@ The Rust CI job sets `MK_WS_CONTRACT_FIXTURE`, produces the fixture, and runs `R
 
 A **matched client/server deployment is mandatory before real users load the first client**; already-open tabs cannot be retrofitted. Use one exact integer `PROTOCOL_VERSION`; the server rejects missing or mismatched versions with refresh text in the WebSocket 1008 close reason. Today’s client already treats 1008 as terminal and does not auto-reconnect, so server rejection of versionless clients needs no client change; verify refresh messaging in each mode. A client-side matching-acknowledgment check is defense in depth. Serve `index.html` with `Cache-Control: no-cache`. Separate build jobs currently publish `:latest` images that the VM polls independently; the Hetzner module ignores `user_data` changes and bootstrap Compose renders fixed `:latest` images, so the matched deployment must account for both on existing VMs.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:8e53f8dd66a224ff0f166b97fc3fb4f247c5208547fc38bd41cc54bbfa2b064b -->
+
+After versioning is introduced, increment `PROTOCOL_VERSION` whenever a wire change prevents an old client from safely communicating with a new server, or a new client from safely communicating with an old server. This includes changes to message or action discriminants, field names, types, requiredness, omission or null behavior, encoding, or meaning when the other peer cannot handle them. Adding a variant or field also requires an increment if an existing receiver cannot safely handle it; compatible additions need no increment when both peer directions can handle them. Update the version used by both client and server in the same change. Shared replay payloads retain the separate compatibility requirements above.
+
+Enforce this through PR review: the author identifies wire-visible changes and assesses compatibility in both directions against the base contract, and a reviewer verifies the assessment and requires an increment before approving an incompatible change. Review serializer, deserializer, and behavioral changes as well as generated types; the generated-output drift check does not enforce version increments. This review policy is required with the version handshake before the first public deployment.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
 ## Independently deliverable action flows
 
 Existing exact legal tokens can be dispatched without waiting for type generation. #1242 shipped in #1263, which also changed the wire by adding owner-visible choice data and `viewerPlayerId`; #1254 can proceed where public tokens already carry the data. Do not make all of #1230 depend on this RFC.
