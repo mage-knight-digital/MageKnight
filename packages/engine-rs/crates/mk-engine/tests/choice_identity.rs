@@ -5,19 +5,26 @@ use mk_engine::{
 };
 use mk_types::{
     enums::{Hero, RoundPhase},
-    ids::CardId,
+    ids::{CardId, SkillId},
     legal_action::LegalAction,
     pending::{
-        ActivePending, BookOfWisdomPhase, EffectMode, PendingBookOfWisdom, PendingTacticDecision,
-        PendingTraining, SubsetSelectionKind, SubsetSelectionState,
+        ActivePending, BookOfWisdomPhase, EffectMode, PendingBookOfWisdom,
+        PendingCircletOfProficiency, PendingTacticDecision, PendingTomeOfAllSpells,
+        PendingTraining, SubsetSelectionKind, SubsetSelectionState, TomeOfAllSpellsPhase,
     },
     state::GameState,
 };
 
 const MARCH: &str = "march";
+const RAGE: &str = "rage";
 const WOUND: &str = "wound";
+const FIREBALL: &str = "fireball";
+const FLAME_WALL: &str = "flame_wall";
 const BOOK_OF_WISDOM: &str = "book_of_wisdom";
 const TRAINING: &str = "training";
+const TOME_OF_ALL_SPELLS: &str = "tome_of_all_spells";
+const DARK_PATHS: &str = "arythea_dark_paths";
+const DARK_NEGOTIATION: &str = "arythea_dark_negotiation";
 
 fn label_and_legal(state: &GameState, position: usize, action: LegalAction) {
     let player = &state.players[0];
@@ -199,4 +206,124 @@ fn resolve_choice_identity_preserves_filtered_original_index() {
     assert!(!enumerate_legal_actions(&state, 0)
         .actions
         .contains(&LegalAction::ResolveChoice { choice_index: 0 }));
+}
+
+#[test]
+fn tome_of_all_spells_options_preserve_sparse_hand_indexes_and_spell_order() {
+    let mut state = create_solo_game(42, Hero::Arythea);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.players[0].hand = vec![
+        CardId::from(WOUND),
+        CardId::from(TOME_OF_ALL_SPELLS),
+        CardId::from(FIREBALL),
+        CardId::from(RAGE),
+        CardId::from(MARCH),
+    ];
+    state.players[0].pending.active = Some(ActivePending::TomeOfAllSpells(
+        PendingTomeOfAllSpells {
+            source_card_id: CardId::from(TOME_OF_ALL_SPELLS),
+            mode: EffectMode::Basic,
+            phase: TomeOfAllSpellsPhase::SelectCard,
+            discarded_color: None,
+            available_spells: Vec::new(),
+        },
+    ));
+
+    let legal = enumerate_legal_actions(&state, 0).actions;
+    for filtered_index in [0, 1, 2] {
+        assert!(!legal.contains(&LegalAction::ResolveTomeOfAllSpells {
+            selection_index: filtered_index,
+        }));
+    }
+    label_and_legal(
+        &state,
+        3,
+        LegalAction::ResolveTomeOfAllSpells { selection_index: 3 },
+    );
+    label_and_legal(
+        &state,
+        4,
+        LegalAction::ResolveTomeOfAllSpells { selection_index: 4 },
+    );
+    let pending = state.players[0].pending.active.as_ref().unwrap();
+    let desc = describe_pending(pending, &state.players[0], &state);
+    assert_eq!(desc.options[3].label, "Discard Rage");
+    assert_eq!(desc.options[4].label, "Discard March");
+    assert_eq!(option_action_identity(pending, &state.players[0], 5), None);
+
+    state.players[0].pending.active = Some(ActivePending::TomeOfAllSpells(
+        PendingTomeOfAllSpells {
+            source_card_id: CardId::from(TOME_OF_ALL_SPELLS),
+            mode: EffectMode::Powered,
+            phase: TomeOfAllSpellsPhase::SelectSpell,
+            discarded_color: None,
+            available_spells: vec![CardId::from(FIREBALL), CardId::from(FLAME_WALL)],
+        },
+    ));
+    label_and_legal(
+        &state,
+        0,
+        LegalAction::ResolveTomeOfAllSpells { selection_index: 0 },
+    );
+    label_and_legal(
+        &state,
+        1,
+        LegalAction::ResolveTomeOfAllSpells { selection_index: 1 },
+    );
+    let pending = state.players[0].pending.active.as_ref().unwrap();
+    let desc = describe_pending(pending, &state.players[0], &state);
+    assert_eq!(desc.options[0].label, "Cast Fireball");
+    assert_eq!(desc.options[1].label, "Cast Flame Wall");
+    assert_eq!(option_action_identity(pending, &state.players[0], 2), None);
+}
+
+#[test]
+fn circlet_of_proficiency_options_map_one_to_one_to_available_skills() {
+    let mut state = create_solo_game(42, Hero::Arythea);
+    state.round_phase = RoundPhase::PlayerTurns;
+    let skills = vec![SkillId::from(DARK_PATHS), SkillId::from(DARK_NEGOTIATION)];
+
+    state.players[0].pending.active = Some(ActivePending::CircletOfProficiency(
+        PendingCircletOfProficiency {
+            mode: EffectMode::Basic,
+            available_skills: skills.clone(),
+        },
+    ));
+    label_and_legal(
+        &state,
+        0,
+        LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+    );
+    label_and_legal(
+        &state,
+        1,
+        LegalAction::ResolveCircletOfProficiency { selection_index: 1 },
+    );
+    let pending = state.players[0].pending.active.as_ref().unwrap();
+    let desc = describe_pending(pending, &state.players[0], &state);
+    assert_eq!(desc.options[0].label, "Use Arythea Dark Paths");
+    assert_eq!(desc.options[1].label, "Use Arythea Dark Negotiation");
+    assert_eq!(option_action_identity(pending, &state.players[0], 2), None);
+
+    state.players[0].pending.active = Some(ActivePending::CircletOfProficiency(
+        PendingCircletOfProficiency {
+            mode: EffectMode::Powered,
+            available_skills: skills,
+        },
+    ));
+    label_and_legal(
+        &state,
+        0,
+        LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+    );
+    label_and_legal(
+        &state,
+        1,
+        LegalAction::ResolveCircletOfProficiency { selection_index: 1 },
+    );
+    let pending = state.players[0].pending.active.as_ref().unwrap();
+    let desc = describe_pending(pending, &state.players[0], &state);
+    assert_eq!(desc.options[0].label, "Gain Arythea Dark Paths");
+    assert_eq!(desc.options[1].label, "Gain Arythea Dark Negotiation");
+    assert_eq!(option_action_identity(pending, &state.players[0], 2), None);
 }

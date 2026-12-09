@@ -1,7 +1,9 @@
 //! Mapping from displayed pending-option positions to executable action identities.
 
 use mk_types::legal_action::LegalAction;
-use mk_types::pending::{ActivePending, BookOfWisdomPhase, SubsetSelectionKind};
+use mk_types::pending::{
+    ActivePending, BookOfWisdomPhase, SubsetSelectionKind, TomeOfAllSpellsPhase,
+};
 use mk_types::state::PlayerState;
 
 /// Return the action identified by a displayed option, without asserting that
@@ -59,6 +61,22 @@ pub fn option_action_identity(
                 selection_index: index,
             })
         }
+        ActivePending::TomeOfAllSpells(tome) => {
+            let option_count = match tome.phase {
+                TomeOfAllSpellsPhase::SelectCard => player.hand.len(),
+                TomeOfAllSpellsPhase::SelectSpell => tome.available_spells.len(),
+            };
+            (index < option_count).then_some(LegalAction::ResolveTomeOfAllSpells {
+                selection_index: index,
+            })
+        }
+        ActivePending::CircletOfProficiency(circlet) => {
+            (index < circlet.available_skills.len()).then_some(
+                LegalAction::ResolveCircletOfProficiency {
+                    selection_index: index,
+                },
+            )
+        }
         ActivePending::SubsetSelection(selection) => match &selection.kind {
             SubsetSelectionKind::ManaSearch {
                 rerollable_die_indices,
@@ -82,8 +100,6 @@ pub fn option_action_identity(
         | ActivePending::TerrainCostReduction(_)
         | ActivePending::CardEndTurnEffect(_)
         | ActivePending::SiteRewardChoice { .. }
-        | ActivePending::TomeOfAllSpells(_)
-        | ActivePending::CircletOfProficiency(_)
         | ActivePending::ArtifactSelection(_)
         | ActivePending::CrystalRollColorChoice { .. } => None,
     }

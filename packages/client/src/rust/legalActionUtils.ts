@@ -258,10 +258,17 @@ export interface IndexedSelectionOption {
   action: LegalAction;
 }
 
-export function extractTrainingOptions(actions: LegalAction[]): IndexedSelectionOption[] {
+function extractIndexedSelectionOptions(
+  actions: LegalAction[],
+  expectedActionType:
+    | "ResolveTraining"
+    | "ResolveBookOfWisdom"
+    | "ResolveTomeOfAllSpells"
+    | "ResolveCircletOfProficiency",
+): IndexedSelectionOption[] {
   const result: IndexedSelectionOption[] = [];
   for (const action of actions) {
-    if (actionType(action) !== "ResolveTraining") continue;
+    if (actionType(action) !== expectedActionType) continue;
     const data = actionData(action);
     const selectionIndex = data?.["selection_index"];
     if (typeof selectionIndex === "number") {
@@ -271,17 +278,20 @@ export function extractTrainingOptions(actions: LegalAction[]): IndexedSelection
   return result;
 }
 
+export function extractTrainingOptions(actions: LegalAction[]): IndexedSelectionOption[] {
+  return extractIndexedSelectionOptions(actions, "ResolveTraining");
+}
+
 export function extractBookOfWisdomOptions(actions: LegalAction[]): IndexedSelectionOption[] {
-  const result: IndexedSelectionOption[] = [];
-  for (const action of actions) {
-    if (actionType(action) !== "ResolveBookOfWisdom") continue;
-    const data = actionData(action);
-    const selectionIndex = data?.["selection_index"];
-    if (typeof selectionIndex === "number") {
-      result.push({ selectionIndex, action });
-    }
-  }
-  return result;
+  return extractIndexedSelectionOptions(actions, "ResolveBookOfWisdom");
+}
+
+export function extractTomeOfAllSpellsOptions(actions: LegalAction[]): IndexedSelectionOption[] {
+  return extractIndexedSelectionOptions(actions, "ResolveTomeOfAllSpells");
+}
+
+export function extractCircletOfProficiencyOptions(actions: LegalAction[]): IndexedSelectionOption[] {
+  return extractIndexedSelectionOptions(actions, "ResolveCircletOfProficiency");
 }
 
 export interface ManaSearchOptions {

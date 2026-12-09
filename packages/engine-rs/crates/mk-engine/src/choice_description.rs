@@ -3,7 +3,7 @@
 use mk_data::enemies::get_enemy;
 use mk_types::effect::CardEffect;
 use mk_types::enums::{AttackElement, BasicManaColor, CombatType, Element, ManaColor};
-use mk_types::ids::{CardId, EnemyId, UnitId};
+use mk_types::ids::{CardId, EnemyId, SkillId, UnitId};
 use mk_types::modifier::ShapeshiftTarget;
 use mk_types::pending::{
     ActivePending, CardManaPayment, ChoiceResolution, EffectMode, KnowYourPreyApplyOption,
@@ -383,8 +383,19 @@ pub fn pending_label(active: &ActivePending) -> &'static str {
             | mk_types::pending::SiteReward::Compound { .. }
             | mk_types::pending::SiteReward::DungeonRoll => "Select reward",
         },
-        ActivePending::TomeOfAllSpells(_) => "Tome of All Spells",
-        ActivePending::CircletOfProficiency(_) => "Circlet of Proficiency",
+        ActivePending::TomeOfAllSpells(tome) => match tome.phase {
+            mk_types::pending::TomeOfAllSpellsPhase::SelectCard => {
+                "Tome of All Spells: Choose a card to discard"
+            }
+            mk_types::pending::TomeOfAllSpellsPhase::SelectSpell => match tome.mode {
+                EffectMode::Basic => "Tome of All Spells: Choose a Spell (basic)",
+                EffectMode::Powered => "Tome of All Spells: Choose a Spell (powered)",
+            },
+        },
+        ActivePending::CircletOfProficiency(circlet) => match circlet.mode {
+            EffectMode::Basic => "Circlet of Proficiency: Choose a skill to use",
+            EffectMode::Powered => "Circlet of Proficiency: Choose a skill to gain",
+        },
         ActivePending::ArtifactSelection(_) => "Select artifact to keep",
         ActivePending::CrystalRollColorChoice { .. } => "Choose crystal color",
     }
@@ -487,6 +498,29 @@ fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameSta
             | mk_types::pending::SubsetSelectionKind::AttackTargets { .. }
             | mk_types::pending::SubsetSelectionKind::RestWoundDiscard { .. } => Vec::new(),
         },
+        ActivePending::TomeOfAllSpells(tome) => match tome.phase {
+            mk_types::pending::TomeOfAllSpellsPhase::SelectCard => player
+                .hand
+                .iter()
+                .map(|cid| format!("Discard {}", card_display_name(cid)))
+                .collect(),
+            mk_types::pending::TomeOfAllSpellsPhase::SelectSpell => tome
+                .available_spells
+                .iter()
+                .map(|cid| format!("Cast {}", card_display_name(cid)))
+                .collect(),
+        },
+        ActivePending::CircletOfProficiency(circlet) => {
+            let verb = match circlet.mode {
+                EffectMode::Basic => "Use",
+                EffectMode::Powered => "Gain",
+            };
+            circlet
+                .available_skills
+                .iter()
+                .map(|sid| format!("{verb} {}", skill_display_name(sid)))
+                .collect()
+        }
         // These pending kinds use other action identities and expose no indexed labels.
         ActivePending::DiscardForBonus(_)
         | ActivePending::Decompose(_)
@@ -504,8 +538,6 @@ fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameSta
         | ActivePending::TerrainCostReduction(_)
         | ActivePending::CardEndTurnEffect(_)
         | ActivePending::SiteRewardChoice { .. }
-        | ActivePending::TomeOfAllSpells(_)
-        | ActivePending::CircletOfProficiency(_)
         | ActivePending::ArtifactSelection(_)
         | ActivePending::CrystalRollColorChoice { .. } => Vec::new(),
     }
@@ -515,6 +547,27 @@ fn card_display_name(card_id: &CardId) -> String {
     mk_data::cards::get_card(card_id.as_str())
         .map(|def| def.name.to_string())
         .unwrap_or_else(|| card_id.to_string())
+}
+
+fn skill_display_name(skill_id: &SkillId) -> String {
+    skill_id
+        .as_str()
+        .split('_')
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => {
+                    let mut word = String::with_capacity(part.len());
+                    word.extend(first.to_uppercase());
+                    word.push_str(chars.as_str());
+                    word
+                }
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn enemy_name_from_instance(instance_id: &str, state: &GameState) -> String {

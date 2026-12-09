@@ -1,11 +1,13 @@
-import type { ClientPlayer } from "@mage-knight/shared";
+import type { ClientPlayer, SkillId } from "@mage-knight/shared";
 import type { IndexedSelectionOption } from "../../rust/legalActionUtils";
 import { findAction } from "../../rust/legalActionUtils";
 import type { LegalAction } from "../../rust/types";
+import { skillImagePath } from "../../utils/skillImagePath";
 
 export interface IndexedCardChoiceItem {
   readonly selectionIndex: number;
   readonly cardId?: string;
+  readonly skillId?: SkillId;
   readonly label: string;
   readonly action: LegalAction;
 }
@@ -13,6 +15,7 @@ export interface IndexedCardChoiceItem {
 export interface IndexedCardChoiceViewModel {
   readonly isActive: boolean;
   readonly title: string;
+  readonly phase?: string;
   readonly items: readonly IndexedCardChoiceItem[];
   readonly undoAction?: LegalAction;
 }
@@ -89,7 +92,11 @@ export function IndexedCardChoiceView({
   }
 
   return (
-    <div className="overlay" data-testid={`${testIdPrefix}-overlay`}>
+    <div
+      className="overlay"
+      data-testid={`${testIdPrefix}-overlay`}
+      data-phase={model.phase}
+    >
       <div className="overlay__content choice-selection">
         <h2 className="choice-selection__title">{model.title}</h2>
         <div
@@ -108,8 +115,13 @@ export function IndexedCardChoiceView({
               key={item.selectionIndex}
               type="button"
               data-testid={`${testIdPrefix}-option-${item.selectionIndex}`}
+              data-card-id={item.cardId}
+              data-skill-id={item.skillId}
               onClick={() => onDispatch(item.action, epoch)}
               style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "0.6rem",
                 padding: "0.9rem 1.4rem",
                 borderRadius: "8px",
                 background: accentColor,
@@ -120,7 +132,19 @@ export function IndexedCardChoiceView({
                 fontWeight: 600,
               }}
             >
-              {item.label}
+              {item.skillId && (
+                <img
+                  src={skillImagePath(item.skillId)}
+                  alt=""
+                  style={{
+                    width: "32px",
+                    height: "32px",
+                    borderRadius: "50%",
+                    objectFit: "cover",
+                  }}
+                />
+              )}
+              <span>{item.label}</span>
             </button>
           ))}
         </div>

@@ -2285,6 +2285,180 @@ mod tests {
     }
 
     #[test]
+    fn issue_1328_tome_and_circlet_owner_visible_wire_and_opponent_redaction() {
+        const TOME: &str = "tome_of_all_spells";
+        const CIRCLET: &str = "circlet_of_proficiency";
+        const WOUND: &str = "wound";
+        const SWIFTNESS: &str = "swiftness";
+        const WINGS_OF_WIND: &str = "wings_of_wind";
+        const CHARM: &str = "charm";
+        const RESTORATION: &str = "restoration";
+        const DARK_PATHS: &str = "arythea_dark_paths";
+        const DARK_NEGOTIATION: &str = "arythea_dark_negotiation";
+        const RED_CRYSTAL_CRAFT: &str = "goldyx_red_crystal_craft";
+        const BONDS_OF_LOYALTY: &str = "norowas_bonds_of_loyalty";
+
+        // 1. Tome of All Spells two-phase live wire
+        let mut session = GameSession::new_solo_scenario(
+            42,
+            Hero::Arythea,
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+            &[],
+        )
+        .unwrap();
+        session.state.round_phase = RoundPhase::PlayerTurns;
+        session.state.players[0].selected_tactic =
+            Some(mk_types::ids::TacticId::from("early_bird"));
+        session.state.players[0].hand = vec![
+            mk_types::ids::CardId::from(TOME),
+            mk_types::ids::CardId::from(WOUND),
+            mk_types::ids::CardId::from(WINGS_OF_WIND),
+            mk_types::ids::CardId::from(SWIFTNESS),
+        ];
+        session.state.offers.spells = vec![
+            mk_types::ids::CardId::from(RESTORATION),
+            mk_types::ids::CardId::from(WINGS_OF_WIND),
+            mk_types::ids::CardId::from(CHARM),
+        ];
+
+        let snap0 = serde_json::to_value(session.make_update()).unwrap();
+        let epoch0 = snap0["epoch"].as_u64().unwrap();
+        let play_tome = snap0["legal_actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["PlayCardBasic"]["card_id"] == TOME)
+            .expect("must offer PlayCardBasic for Tome")
+            .clone();
+
+        let snap1 = apply_wire_action_json(&mut session, &play_tome, epoch0).unwrap();
+        let epoch1 = snap1["epoch"].as_u64().unwrap();
+        let pending1 = &snap1["state"]["players"][0]["pending"];
+        assert_eq!(pending1["kind"], "tome_of_all_spells");
+        assert_eq!(
+            pending1["phase"],
+            mk_engine::client_state::PENDING_PHASE_SELECT_CARD
+        );
+        assert_eq!(
+            pending1["cardIds"],
+            serde_json::json!([WOUND, WINGS_OF_WIND, SWIFTNESS])
+        );
+        assert_eq!(
+            pending1["options"],
+            serde_json::json!(["Discard Wound", "Discard Wings of Wind", "Discard Swiftness"])
+        );
+        assert!(pending1.get("skillIds").is_none());
+
+        let opponent_view1 = serde_json::to_value(mk_engine::client_state::to_client_state(
+            &session.state,
+            &mk_types::ids::PlayerId::from("other_player"),
+        ))
+        .unwrap();
+        let opp_pending1 = &opponent_view1["players"][0]["pending"];
+        assert_eq!(opp_pending1["kind"], "tome_of_all_spells");
+        assert_eq!(opp_pending1["label"], "Tome of All Spells");
+        assert_eq!(opp_pending1["options"], serde_json::json!([]));
+        assert!(opp_pending1.get("cardIds").is_none());
+        assert!(opp_pending1.get("phase").is_none());
+
+        let pick_swiftness = snap1["legal_actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["ResolveTomeOfAllSpells"]["selection_index"] == 2)
+            .expect("must offer Swiftness at sparse hand index 2")
+            .clone();
+        let snap2 = apply_wire_action_json(&mut session, &pick_swiftness, epoch1).unwrap();
+        let epoch2 = snap2["epoch"].as_u64().unwrap();
+        let pending2 = &snap2["state"]["players"][0]["pending"];
+        assert_eq!(
+            pending2["phase"],
+            mk_engine::client_state::PENDING_PHASE_SELECT_SPELL
+        );
+        assert_eq!(pending2["cardIds"], serde_json::json!([WINGS_OF_WIND, CHARM]));
+        assert_eq!(
+            pending2["options"],
+            serde_json::json!(["Cast Wings of Wind", "Cast Charm"])
+        );
+
+        let pick_charm = snap2["legal_actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["ResolveTomeOfAllSpells"]["selection_index"] == 1)
+            .expect("must offer Charm at index 1")
+            .clone();
+        let snap3 = apply_wire_action_json(&mut session, &pick_charm, epoch2).unwrap();
+        assert_eq!(session.state.players[0].influence_points, 4);
+        // Resolve Charm's site-bonus choice (player starts on Portal hex) so the turn is clear.
+        let epoch3 = snap3["epoch"].as_u64().unwrap();
+        let pick_charm_bonus = snap3["legal_actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["ResolveChoice"]["choice_index"] == 0)
+            .expect("Charm at Portal hex opens a bonus choice")
+            .clone();
+        let snap3_done = apply_wire_action_json(&mut session, &pick_charm_bonus, epoch3).unwrap();
+        assert!(snap3_done["state"]["players"][0]["pending"].is_null());
+
+        // 2. Circlet of Proficiency live wire
+        session.state.players[0].hand = vec![mk_types::ids::CardId::from(CIRCLET)];
+        session.state.offers.common_skills = vec![
+            mk_types::ids::SkillId::from(BONDS_OF_LOYALTY),
+            mk_types::ids::SkillId::from(DARK_PATHS),
+            mk_types::ids::SkillId::from(DARK_NEGOTIATION),
+            mk_types::ids::SkillId::from(RED_CRYSTAL_CRAFT),
+        ];
+        let blue_before = session.state.players[0].crystals.blue;
+        let snap4 = serde_json::to_value(session.make_update()).unwrap();
+        let epoch4 = snap4["epoch"].as_u64().unwrap();
+        let play_circlet = snap4["legal_actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["PlayCardBasic"]["card_id"] == CIRCLET)
+            .expect("must offer PlayCardBasic for Circlet")
+            .clone();
+        let snap5 = apply_wire_action_json(&mut session, &play_circlet, epoch4).unwrap();
+        let epoch5 = snap5["epoch"].as_u64().unwrap();
+        let circlet_pending = &snap5["state"]["players"][0]["pending"];
+        assert_eq!(circlet_pending["kind"], "circlet_of_proficiency");
+        assert_eq!(
+            circlet_pending["skillIds"],
+            serde_json::json!([DARK_PATHS, RED_CRYSTAL_CRAFT])
+        );
+        assert_eq!(
+            circlet_pending["options"],
+            serde_json::json!(["Use Arythea Dark Paths", "Use Goldyx Red Crystal Craft"])
+        );
+        assert!(circlet_pending.get("cardIds").is_none());
+        assert!(circlet_pending.get("phase").is_none());
+
+        let opp_circlet_view = serde_json::to_value(mk_engine::client_state::to_client_state(
+            &session.state,
+            &mk_types::ids::PlayerId::from("other_player"),
+        ))
+        .unwrap();
+        let opp_circlet = &opp_circlet_view["players"][0]["pending"];
+        assert_eq!(opp_circlet["label"], "Circlet of Proficiency");
+        assert_eq!(opp_circlet["options"], serde_json::json!([]));
+        assert!(opp_circlet.get("skillIds").is_none());
+
+        let pick_crystal_craft = snap5["legal_actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["ResolveCircletOfProficiency"]["selection_index"] == 1)
+            .expect("must offer Red Crystal Craft at index 1")
+            .clone();
+        let snap6 = apply_wire_action_json(&mut session, &pick_crystal_craft, epoch5).unwrap();
+        assert!(snap6["state"]["players"][0]["pending"].is_null());
+        assert_eq!(session.state.players[0].crystals.blue, blue_before + 1);
+        assert_eq!(session.state.players[0].move_points, 0);
+    }
+
+    #[test]
     fn issue_1242_mana_search_initiate_select_confirm_live_wire() {
         let mut session = GameSession::new_solo_scenario(
             42,
