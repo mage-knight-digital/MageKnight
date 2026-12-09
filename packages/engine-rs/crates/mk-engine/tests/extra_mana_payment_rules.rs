@@ -33,6 +33,7 @@ const ICE_BOLT: &str = "ice_bolt";
 const UNIVERSAL_POWER: &str = "goldyx_universal_power";
 const KRANG_REGENERATE: &str = "krang_regenerate";
 const DIE_0: &str = "die_0";
+const DIE_1: &str = "die_1";
 const ENEMY_INST_0: &str = "enemy_0";
 const PROWLERS: &str = "prowlers";
 
@@ -66,8 +67,12 @@ fn give_token(state: &mut GameState, color: ManaColor) {
 }
 
 fn add_die(state: &mut GameState, color: ManaColor, is_depleted: bool) {
+    add_die_with_id(state, DIE_0, color, is_depleted);
+}
+
+fn add_die_with_id(state: &mut GameState, id: &str, color: ManaColor, is_depleted: bool) {
     state.source.dice.push(SourceDie {
-        id: SourceDieId::from(DIE_0),
+        id: SourceDieId::from(id),
         color,
         is_depleted,
         taken_by_player_id: None,
@@ -263,6 +268,39 @@ fn mana_bolt_pays_with_two_blue_crystals() {
     );
 }
 
+#[test]
+fn mana_thunderbolt_needs_a_basic_mana_beyond_its_blue_and_black() {
+    let mut state = setup_state(Hero::Arythea, &[MANA_BOLT, MARCH]);
+    state.time_of_day = TimeOfDay::Night;
+    enter_combat(&mut state, CombatPhase::Attack);
+    give_token(&mut state, ManaColor::Blue);
+    add_die_with_id(&mut state, DIE_0, ManaColor::Black, false);
+    add_die_with_id(&mut state, DIE_1, ManaColor::Red, false);
+    // The black die uses the one-die allowance, so the red die can't pay the third mana.
+    assert!(
+        !legal_actions(&state).contains(&play_powered_blue(MANA_BOLT, 0)),
+        "Mana Bolt S1: Mana Thunderbolt needs blue, black and a basic-color mana"
+    );
+
+    state.players[0].crystals.red = 1;
+    let mut undo = UndoStack::new();
+    apply_action(&mut state, &mut undo, play_powered_blue(MANA_BOLT, 0));
+
+    assert!(state.players[0].pure_mana.is_empty());
+    assert!(
+        state.source.dice[0].taken_by_player_id.is_some(),
+        "black die paid"
+    );
+    assert!(
+        state.source.dice[1].taken_by_player_id.is_none(),
+        "red die untouched"
+    );
+    assert_eq!(state.players[0].crystals.red, 0);
+    let attack = &state.players[0].combat_accumulator.attack;
+    assert_eq!(attack.normal, 10);
+    assert_eq!(attack.normal_elements.cold_fire, 10);
+}
+
 // =============================================================================
 // Blood of Ancients (basic)
 // =============================================================================
@@ -336,6 +374,16 @@ fn blood_of_ancients_basic_not_playable_with_gold_at_night_or_unmatched_mana() {
 // Universal Power
 // =============================================================================
 
+fn sideways_value(state: &GameState, card_type: DeedCardType, color: BasicManaColor) -> u32 {
+    mk_engine::card_play::get_effective_sideways_value(state, 0, false, card_type, Some(color))
+}
+
+/// Universal Power with `color`: +4 for a matching Basic Action, +3 otherwise.
+fn assert_universal_power_matches(state: &GameState, color: BasicManaColor, other: BasicManaColor) {
+    assert_eq!(sideways_value(state, DeedCardType::BasicAction, color), 4);
+    assert_eq!(sideways_value(state, DeedCardType::BasicAction, other), 3);
+}
+
 fn universal_power_bonuses(state: &GameState) -> Vec<u32> {
     state
         .active_modifiers
@@ -368,9 +416,10 @@ fn universal_power_offers_every_basic_color_for_gold_by_day() {
         ]
     );
 
+    // Choose Green: the gold token stands in for green mana.
     resolve_choice(&mut state, &mut undo, 2);
     assert!(state.players[0].pure_mana.is_empty());
-    assert_eq!(universal_power_bonuses(&state), vec![3, 4]);
+    assert_universal_power_matches(&state, BasicManaColor::Green, BasicManaColor::Red);
 }
 
 #[test]
@@ -382,20 +431,19 @@ fn universal_power_pays_with_a_crystal() {
     apply_action(&mut state, &mut undo, use_skill(UNIVERSAL_POWER));
 
     assert_eq!(state.players[0].crystals.green, 0);
-    assert_eq!(universal_power_bonuses(&state), vec![3, 4]);
+    assert_universal_power_matches(&state, BasicManaColor::Green, BasicManaColor::Red);
 }
 
 #[test]
 fn universal_power_rejects_depleted_dice() {
     let mut state = setup_with_skill(Hero::Goldyx, UNIVERSAL_POWER, &[MARCH]);
     state.time_of_day = TimeOfDay::Night;
-    add_die(&mut state, ManaColor::Gold, true);
+    add_die(&mut state, ManaColor::Green, true);
     assert!(
         !legal_actions(&state).contains(&use_skill(UNIVERSAL_POWER)),
-        "Universal Power S4: a depleted gold die can't be used at night"
+        "Universal Power S4: depleted dice can't be used"
     );
 
-    state.source.dice[0].color = ManaColor::Green;
     state.source.dice[0].is_depleted = false;
     let mut undo = UndoStack::new();
     apply_action(&mut state, &mut undo, use_skill(UNIVERSAL_POWER));
@@ -493,6 +541,26 @@ fn regenerate_counts_gold_by_day_as_red_for_the_draw() {
     assert!(
         hand_contains(&state, MARCH),
         "gold used as red should trigger Krang's red-mana draw"
+    );
+}
+
+#[test]
+fn regenerate_pays_with_a_gold_die_by_day_and_rejects_it_depleted_at_night() {
+    let mut state = setup_regenerate();
+    state.time_of_day = TimeOfDay::Night;
+    add_die(&mut state, ManaColor::Gold, true);
+    assert!(!legal_actions(&state).contains(&use_skill(KRANG_REGENERATE)));
+
+    state.time_of_day = TimeOfDay::Day;
+    state.source.dice[0].is_depleted = false;
+    let mut undo = UndoStack::new();
+    apply_action(&mut state, &mut undo, use_skill(KRANG_REGENERATE));
+
+    assert!(die_taken(&state));
+    assert!(!hand_contains(&state, WOUND));
+    assert!(
+        hand_contains(&state, MARCH),
+        "a gold die used as red should trigger Krang's red-mana draw"
     );
 }
 
