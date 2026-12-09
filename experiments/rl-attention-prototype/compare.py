@@ -62,7 +62,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--device", choices=["cpu", "mps"], default="cpu")
     parser.add_argument("--iterations", type=int, default=1000)
+    parser.add_argument("--samples", type=int, default=4)
     args = parser.parse_args()
+    if args.iterations < 1 or args.samples < 2:
+        parser.error("iterations must be positive and samples must be at least two")
     torch.set_num_threads(1)
     initial = [0.7 if i // D == i % D else (i - 7) * 0.015 for i in range(D * D)]
     weight = torch.tensor(initial, device=args.device, requires_grad=True).reshape(D, D)
@@ -70,34 +73,53 @@ def main():
     gradient = torch.autograd.grad(loss, weight)[0]
     assert torch.isfinite(gradient).all() and gradient.abs().max() > 0
     candle_device = "metal" if args.device == "mps" else "cpu"
-    reference = json.loads(
-        subprocess.check_output(
-            [
-                str(Path(__file__).parent / "target/release/rl-attention-prototype"),
-                str(args.iterations),
-                candle_device,
-            ],
-            text=True,
-        )
-    )
     differences = {}
-    for name, actual in [
-        ("logits", logits.flatten()),
-        ("values", values),
-        ("loss", loss),
-        ("gradient", gradient.flatten()),
-    ]:
-        expected = torch.tensor(reference[name], device=args.device)
-        differences[name] = (actual - expected).abs().max().item()
-        torch.testing.assert_close(actual, expected, rtol=1e-4, atol=2e-6)
-    for _ in range(20):
-        torch.autograd.grad(compute(weight, args.device)[2], weight)
-    synchronize(args.device)
-    start = time.perf_counter()
-    for _ in range(args.iterations):
-        torch.autograd.grad(compute(weight, args.device)[2], weight)
-    synchronize(args.device)
-    elapsed = time.perf_counter() - start
+
+    def measure_candle():
+        reference = json.loads(
+            subprocess.check_output(
+                [
+                    str(
+                        Path(__file__).parent / "target/release/rl-attention-prototype"
+                    ),
+                    str(args.iterations),
+                    candle_device,
+                ],
+                text=True,
+            )
+        )
+        for name, actual in [
+            ("logits", logits.flatten()),
+            ("values", values),
+            ("loss", loss),
+            ("gradient", gradient.flatten()),
+        ]:
+            expected = torch.tensor(reference[name], device=args.device)
+            differences[name] = max(
+                differences.get(name, 0.0), (actual - expected).abs().max().item()
+            )
+            torch.testing.assert_close(actual, expected, rtol=1e-4, atol=2e-6)
+        return reference["seconds"]
+
+    def measure_pytorch():
+        for _ in range(20):
+            torch.autograd.grad(compute(weight, args.device)[2], weight)
+        synchronize(args.device)
+        start = time.perf_counter()
+        for _ in range(args.iterations):
+            torch.autograd.grad(compute(weight, args.device)[2], weight)
+        synchronize(args.device)
+        return time.perf_counter() - start
+
+    samples = []
+    for index in range(args.samples):
+        order = ["candle", "pytorch"] if index % 2 == 0 else ["pytorch", "candle"]
+        sample = {"order": order}
+        for framework in order:
+            sample[f"{framework}_seconds"] = (
+                measure_candle() if framework == "candle" else measure_pytorch()
+            )
+        samples.append(sample)
     print(
         json.dumps(
             {
@@ -105,8 +127,7 @@ def main():
                 "torch": torch.__version__,
                 "max_abs_differences": differences,
                 "iterations": args.iterations,
-                "pytorch_seconds": elapsed,
-                "candle_seconds": reference["seconds"],
+                "samples": samples,
             },
             indent=2,
         )

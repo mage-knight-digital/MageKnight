@@ -65,10 +65,10 @@ shapes, counts, padding and ordering, not just lengths:
 | Search | Fork roots and repeated parents, step branches with each combat mode, encode and drop handles; parent/live state, RNG, other branches, handle lifetime and errors stay isolated. |
 | Contract | Compare all `BatchOutput` fields, nine pools and counts, scalars, action IDs and target CSR offsets, terminal reward/evaluation signals, and live/search/bootstrap Python dictionaries. Exercise rollout, evaluation and replay. |
 
-`mk-env` currently marks any done state without `game_ended` truncated even
-when the separate cause indicates engine failure; preserve observable behavior
-until an independently reviewed contract change specifies otherwise. The
-parity gate must not silently equate failure with a normal time limit.
+`mk-env` marks caught action errors and panics as `game_ended`, reports
+`truncated=false`, and records the separate engine-failure cause. Preserve
+these observable flags until an independently reviewed contract change
+specifies otherwise; the parity gate must distinguish failure from natural end.
 
 ## Model framework options
 
@@ -96,19 +96,28 @@ entity embeddings, nine-pool architecture, transformer layers, GAE, optimizer
 state or full training loop. Reproduction commands and the exact fixture are in
 the experiment README.
 
-One run on Apple M4 Pro, macOS 26.7.3, Rust 1.95.0, Candle 0.11.0 and
-PyTorch 2.10.0 used 20 warmups and one CPU thread (`RAYON_NUM_THREADS=1`,
-PyTorch threads 1). The GPU measurement used Candle Metal and PyTorch MPS;
-both synchronize before and after the timed loop. Timings include fixture and
-autograd graph creation and exclude optimizer steps and engine interaction.
+Four samples on Apple M4 Pro, macOS 26.7.3, Rust 1.95.0, Candle 0.11.0 and
+PyTorch 2.10.0 used 20 warmups per framework and sample and one CPU thread
+(`RAYON_NUM_THREADS=1`, PyTorch threads 1). The GPU measurement used Candle
+Metal and PyTorch MPS; both synchronize before and after the timed loop. Timings
+include fixture and autograd graph creation and exclude optimizer steps and
+engine interaction. Raw seconds are shown in execution order:
 
-| Device | Iterations | Candle batches/s | PyTorch batches/s | Max absolute error (logits / values / loss / gradient) |
-| --- | ---: | ---: | ---: | --- |
-| CPU | 1,000 | 8,868 | 3,457 | 7.46e-9 / 7.46e-9 / 1.50e-8 / 1.87e-9 |
-| Apple GPU | 200 | 110 | 198 | 7.46e-9 / 1.50e-8 / 1.50e-8 / 3.73e-9 |
+| Device | Iterations per sample | Order | Candle seconds | PyTorch seconds |
+| --- | ---: | --- | ---: | ---: |
+| CPU | 1,000 | Candle, PyTorch | 0.085519500 | 0.204274166 |
+| CPU | 1,000 | PyTorch, Candle | 0.087915542 | 0.199247417 |
+| CPU | 1,000 | Candle, PyTorch | 0.087247916 | 0.206022458 |
+| CPU | 1,000 | PyTorch, Candle | 0.087434042 | 0.202277250 |
+| Apple GPU | 200 | Candle, PyTorch | 1.403621833 | 0.584333666 |
+| Apple GPU | 200 | PyTorch, Candle | 1.367043959 | 0.574371583 |
+| Apple GPU | 200 | Candle, PyTorch | 1.382547375 | 0.577653833 |
+| Apple GPU | 200 | PyTorch, Candle | 1.345766708 | 0.533792208 |
 
-This is one short run at a very small shape, with no statistical confidence
-interval. CPU and GPU results are separate, not a framework ranking. Both
+Maximum absolute errors for logits, values, loss and gradient were respectively
+7.46e-9, 7.46e-9, 1.50e-8 and 1.87e-9 on CPU; 7.46e-9, 1.50e-8,
+1.50e-8 and 3.73e-9 on GPU. These are short samples at a very small shape, with
+no statistical confidence interval. CPU and GPU results are separate, not a framework ranking. Both
 implementations met the fixture's `atol=2e-6`, `rtol=1e-4` comparison; the
 Candle gradient was finite and nonzero and padded-input perturbations did not
 change outputs. The experiment does not establish parity or throughput for the
