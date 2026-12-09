@@ -758,7 +758,10 @@ impl CardEffect {
             CardEffect::PureMagic { amount } => Some(format!("Pure Magic ({amount})")),
             CardEffect::ManaDrawPowered { dice_count, tokens_per_die } => {
                 let die_word = if *dice_count == 1 { "die" } else { "dice" };
-                Some(format!("Mana Draw ({dice_count} {die_word}, {tokens_per_die} tokens)"))
+                let token_word = if *tokens_per_die == 1 { "token" } else { "tokens" };
+                Some(format!(
+                    "Mana Draw ({dice_count} {die_word}, {tokens_per_die} {token_word} each)"
+                ))
             }
             CardEffect::DiscardCost { then_effect, .. } => {
                 then_effect.describe()

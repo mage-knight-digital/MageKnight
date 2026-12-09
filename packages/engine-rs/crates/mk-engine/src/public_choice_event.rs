@@ -272,6 +272,7 @@ pub(crate) fn public_choice_description(
                 | ChoiceResolution::ManaBoltTokenSelect { .. }
                 | ChoiceResolution::SacrificePairSelect { .. }
                 | ChoiceResolution::ManaClaimDieSelect { .. }
+                | ChoiceResolution::ManaDrawDieSelect { .. }
                 | ChoiceResolution::ManaClaimModeSelect { .. }
                 | ChoiceResolution::ManaSourceSelect { .. }
                 | ChoiceResolution::SongOfWindLake

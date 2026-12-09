@@ -73,6 +73,7 @@ pub enum ChoiceManaColorKind {
     SpendBasicMana,
     ManaStormDie(BasicManaColor),
     ManaClaimDie,
+    ManaDrawDie,
     ManaClaimMode {
         is_burst: bool,
     },
@@ -788,6 +789,12 @@ pub fn describe_choice_resolution_semantics(
                 color: ManaColor::from(color),
                 kind: ChoiceManaColorKind::ManaClaimDie,
             }),
+        ChoiceResolution::ManaDrawDieSelect { die_colors, .. } => die_colors
+            .get(choice_index)
+            .map(|&color| Sem::ManaColorOption {
+                color,
+                kind: ChoiceManaColorKind::ManaDrawDie,
+            }),
         ChoiceResolution::SpellForgeCrystal { spell_entries, .. } => spell_entries
             .get(choice_index)
             .map(|&(_, color)| Sem::ManaColorOption {
@@ -1297,6 +1304,7 @@ pub(crate) fn describe_choice_resolution(
                 crate::effect_queue::describe_mana_storm_die(basic)
             }
             ChoiceManaColorKind::ManaClaimDie => format!("Claim {:?} die", color),
+            ChoiceManaColorKind::ManaDrawDie => format!("Take {:?} die", color),
             ChoiceManaColorKind::ManaClaimMode { is_burst } => {
                 if is_burst {
                     format!("Burst: gain 3 {:?} tokens", color)

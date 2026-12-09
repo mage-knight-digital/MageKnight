@@ -267,11 +267,18 @@ pub enum ChoiceResolution {
     /// Discard a card before enqueueing the then_effect.
     /// `eligible_indices` are the hand indices eligible for discard.
     DiscardThenContinue { eligible_indices: Vec<usize> },
-    /// ManaDrawPowered: mark a die as taken, set its color, then gain tokens.
+    /// ManaDrawPowered step 1: choose which Source die to take (depleted dice included).
+    /// One entry per distinguishable die (same color and depletion are interchangeable).
+    ManaDrawDieSelect {
+        die_ids: Vec<SourceDieId>,
+        die_colors: Vec<ManaColor>,
+        tokens_per_die: u32,
+    },
+    /// ManaDrawPowered step 2: mark the die as taken, set it to the chosen color,
+    /// then gain `tokens_per_die` tokens of that color.
     ManaDrawTakeDie {
         die_id: SourceDieId,
         tokens_per_die: u32,
-        remaining_dice: u32,
     },
     /// CardBoost: move the selected card from hand to play_area.
     /// `eligible_hand_indices` are the hand indices of eligible cards.

@@ -90,14 +90,9 @@ pub(super) fn resolve_one(
         CardEffect::ConvertManaToCrystal => apply_convert_mana_to_crystal(state, player_idx),
         CardEffect::CardBoost { bonus } => apply_card_boost(state, player_idx, *bonus),
         CardEffect::ManaDrawPowered {
-            dice_count: _,
+            dice_count,
             tokens_per_die,
-        } => {
-            // Simplified: gain one mana token of each basic color per token_per_die.
-            // Full implementation would involve die selection from source.
-            // For now, offer a color choice for each token gained.
-            apply_mana_draw_powered_simplified(state, player_idx, *tokens_per_die)
-        }
+        } => apply_mana_draw_powered(state, *dice_count, *tokens_per_die),
         CardEffect::DiscardCost {
             count,
             filter_wounds,

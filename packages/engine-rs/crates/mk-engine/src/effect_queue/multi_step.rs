@@ -2,7 +2,7 @@
 
 use mk_types::effect::*;
 use mk_types::enums::*;
-use mk_types::ids::CardId;
+use mk_types::ids::{CardId, SourceDieId};
 use mk_types::pending::{
     ActivePending, AttackDefeatFameTracker, ChoiceResolution, DeferredPending,
     PendingDecompose, PendingMaximalEffect, EffectMode,
@@ -372,63 +372,99 @@ pub(super) fn apply_card_boost(state: &mut GameState, player_idx: usize, bonus: 
     )
 }
 
-/// Mana Draw Powered — pick an available source die, then choose a color.
+/// Colors a Mana Draw / Mana Pull die may be set to: any basic color or black, never gold
+/// (Mana Draw S6). Black tokens stay limited by the normal day/night rules.
+const MANA_DRAW_COLORS: [ManaColor; 5] = [
+    ManaColor::Red,
+    ManaColor::Blue,
+    ManaColor::Green,
+    ManaColor::White,
+    ManaColor::Black,
+];
+
+/// Mana Draw / Mana Pull powered: take `dice_count` Source dice one at a time.
 ///
-/// Finds the first available (not taken, not depleted) die, presents 4 basic
-/// color options. The die is marked as taken via ManaDrawTakeDie resolution.
-pub(super) fn apply_mana_draw_powered_simplified(
-    state: &mut GameState,
-    _player_idx: usize,
+/// Each step lets the player pick a die still in the Source (depleted dice included,
+/// Mana Draw S7), then pick its new color. A later step sees the dice already taken, and
+/// is skipped when none remain, so Mana Pull still resolves with one die (Mana Pull O2).
+pub(super) fn apply_mana_draw_powered(
+    state: &GameState,
+    dice_count: u32,
     tokens_per_die: u32,
 ) -> ResolveResult {
-    // Find an available die
-    let available_die = state
+    if dice_count > 1 {
+        return ResolveResult::Decomposed(vec![
+            CardEffect::ManaDrawPowered {
+                dice_count: 1,
+                tokens_per_die,
+            },
+            CardEffect::ManaDrawPowered {
+                dice_count: dice_count - 1,
+                tokens_per_die,
+            },
+        ]);
+    }
+    if dice_count == 0 {
+        return ResolveResult::Skipped;
+    }
+
+    resolve_eligible_noop_choice(
+        mana_draw_takeable_dice(state),
+        |(die_id, _)| {
+            let (options, resolution) = mana_draw_color_choice(die_id, tokens_per_die);
+            ResolveResult::NeedsChoiceWith(options, resolution)
+        },
+        |dice| {
+            let (die_ids, die_colors) = dice.into_iter().unzip();
+            ChoiceResolution::ManaDrawDieSelect {
+                die_ids,
+                die_colors,
+                tokens_per_die,
+            }
+        },
+    )
+}
+
+/// Source dice Mana Draw can take, one per distinguishable die.
+///
+/// Dice with the same color and depletion are interchangeable, so only the first of each is
+/// offered. Taken, used, stored, and claimed dice are excluded by `is_in_source`.
+pub(super) fn mana_draw_takeable_dice(state: &GameState) -> Vec<(SourceDieId, ManaColor)> {
+    let mut seen: Vec<(ManaColor, bool)> = Vec::new();
+    state
         .source
         .dice
         .iter()
-        .find(|d| crate::mana::is_in_source(state, d) && !d.is_depleted);
+        .filter(|die| crate::mana::is_in_source(state, die))
+        .filter(|die| {
+            let key = (die.color, die.is_depleted);
+            let is_new = !seen.contains(&key);
+            if is_new {
+                seen.push(key);
+            }
+            is_new
+        })
+        .map(|die| (die.id.clone(), die.color))
+        .collect()
+}
 
-    let die = match available_die {
-        Some(d) => d,
-        None => return ResolveResult::Skipped,
-    };
-
-    let die_id = die.id.clone();
-
-    // Count remaining available dice (excluding the one we're about to take)
-    let remaining = state
-        .source
-        .dice
+/// The color step for one taken die: each option gains `tokens_per_die` tokens of its color.
+pub(super) fn mana_draw_color_choice(
+    die_id: SourceDieId,
+    tokens_per_die: u32,
+) -> (Vec<CardEffect>, ChoiceResolution) {
+    let options = MANA_DRAW_COLORS
         .iter()
-        .filter(|d| crate::mana::is_in_source(state, d) && !d.is_depleted && d.id != die_id)
-        .count() as u32;
-
-    // Offer a choice of basic mana colors, each giving `tokens_per_die` tokens
-    let options: Vec<CardEffect> = vec![
-        CardEffect::GainMana {
-            color: ManaColor::Red,
+        .map(|&color| CardEffect::GainMana {
+            color,
             amount: tokens_per_die,
-        },
-        CardEffect::GainMana {
-            color: ManaColor::Blue,
-            amount: tokens_per_die,
-        },
-        CardEffect::GainMana {
-            color: ManaColor::Green,
-            amount: tokens_per_die,
-        },
-        CardEffect::GainMana {
-            color: ManaColor::White,
-            amount: tokens_per_die,
-        },
-    ];
-
-    ResolveResult::NeedsChoiceWith(
+        })
+        .collect();
+    (
         options,
         ChoiceResolution::ManaDrawTakeDie {
             die_id,
             tokens_per_die,
-            remaining_dice: remaining,
         },
     )
 }

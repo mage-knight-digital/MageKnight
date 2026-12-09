@@ -319,9 +319,12 @@ fn normal_end_turn_rerolls_spent_dice_but_returns_mana_draw_on_its_chosen_face()
     });
 
     powered(&mut state, &mut undo, MANA_DRAW);
-    apply(&mut state, &mut undo, 0, |action| {
-        matches!(action, LegalAction::ResolveChoice { choice_index: 0 })
-    });
+    // Take the blue die, then set it to red.
+    for _ in 0..2 {
+        apply(&mut state, &mut undo, 0, |action| {
+            matches!(action, LegalAction::ResolveChoice { choice_index: 0 })
+        });
+    }
     powered(&mut state, &mut undo, MARCH);
     let before = state.rng.counter;
     apply(&mut state, &mut undo, 0, |action| {
