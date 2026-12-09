@@ -753,6 +753,45 @@ struct HeadlineValues {
     element: Option<Element>,
 }
 
+/// Headline values of a unit ability's stat effect (none for utility abilities).
+fn unit_ability_headline_values(ability: &mk_data::units::UnitAbility) -> HeadlineValues {
+    use mk_data::units::UnitAbility;
+    let mut h = HeadlineValues::default();
+    let mut attack = |value: u32, combat_type: CombatType, element: Element| {
+        h.attack_val = value;
+        h.combat_type = Some(combat_type);
+        h.element = Some(element);
+    };
+    match *ability {
+        UnitAbility::Attack { value, element }
+        | UnitAbility::AttackWithRepCost { value, element, .. } => {
+            attack(value, CombatType::Melee, element)
+        }
+        UnitAbility::RangedAttack { value, element } => attack(value, CombatType::Ranged, element),
+        UnitAbility::CoordinatedFire {
+            ranged_value,
+            element,
+            ..
+        } => attack(ranged_value, CombatType::Ranged, element),
+        UnitAbility::SiegeAttack { value, element } => attack(value, CombatType::Siege, element),
+        UnitAbility::Block { value, element } => {
+            h.block_val = value;
+            h.element = Some(element);
+        }
+        UnitAbility::Move { value }
+        | UnitAbility::MoveWithTerrainReduction {
+            move_value: value, ..
+        }
+        | UnitAbility::MoveWithExtendedExplore { move_value: value } => h.move_val = value,
+        UnitAbility::Influence { value } | UnitAbility::InfluenceWithRepCost { value, .. } => {
+            h.influence_val = value
+        }
+        UnitAbility::Heal { value } => h.heal_val = value,
+        _ => {}
+    }
+    h
+}
+
 /// Recursively extract headline values from a CardEffect tree.
 fn extract_headline_values(effect: &CardEffect) -> HeadlineValues {
     let mut h = HeadlineValues::default();
@@ -1150,9 +1189,20 @@ fn enrich_choice_resolution_semantics(
                 set_element_one_hot(scalars, to);
             }
         },
-        Sem::CallToArmsAbility { effect } => {
-            let h = extract_headline_values(&effect);
-            apply_headline_scalars(scalars, &h);
+        Sem::CallToArmsAbility {
+            unit_id,
+            ability_index,
+        } => {
+            entities.unit_id = UNIT_VOCAB.encode(unit_id.as_str());
+            scalars[SLOT_HAS_UNIT] = 1.0;
+            if let Some(slot) = mk_data::units::get_unit(unit_id.as_str())
+                .and_then(|unit| unit.abilities.get(ability_index))
+            {
+                apply_headline_scalars(scalars, &unit_ability_headline_values(&slot.ability));
+                if slot.mana_cost.is_some() {
+                    scalars[SLOT_COST] = scale(1.0, 10.0);
+                }
+            }
         }
         Sem::EffectDriven => {
             // Explicit omission: Standard, CrystallizeConsume, ManaDrawTakeDie,

@@ -1,7 +1,6 @@
 //! Shared, index-preserving descriptions of pending choices.
 
 use mk_data::enemies::get_enemy;
-use mk_types::effect::CardEffect;
 use mk_types::enums::{AttackElement, BasicManaColor, CombatType, Element, ManaColor};
 use mk_types::ids::{CardId, EnemyId, UnitId};
 use mk_types::modifier::ShapeshiftTarget;
@@ -184,9 +183,10 @@ pub enum ChoiceResolutionOptionSemantics {
     },
     /// Know Your Prey attribute-stripping option.
     KnowYourPrey(KnowYourPreyApplyOption),
-    /// Call to Arms borrowed unit ability effect.
+    /// Call to Arms borrowed ability: a slot of a unit in the Unit Offer.
     CallToArmsAbility {
-        effect: CardEffect,
+        unit_id: UnitId,
+        ability_index: usize,
     },
     /// Choice whose semantics live solely in `PendingChoice::options[choice_index]`
     /// with no resolution-side target, offset, or color metadata.
@@ -863,10 +863,14 @@ pub fn describe_choice_resolution_semantics(
                 unit_id: unit_id.clone(),
                 action: ChoiceUnitAction::OfferSelect,
             }),
-        ChoiceResolution::CallToArmsAbilitySelect { ability_entries } => ability_entries
+        ChoiceResolution::CallToArmsAbilitySelect {
+            unit_id,
+            ability_indices,
+        } => ability_indices
             .get(choice_index)
-            .map(|(_, effect)| Sem::CallToArmsAbility {
-                effect: effect.clone(),
+            .map(|&ability_index| Sem::CallToArmsAbility {
+                unit_id: unit_id.clone(),
+                ability_index,
             }),
         ChoiceResolution::DuelingTarget { eligible_enemy_ids }
         | ChoiceResolution::KnowYourPreyTarget { eligible_enemy_ids }
@@ -1385,11 +1389,10 @@ pub(crate) fn describe_choice_resolution(
         }),
         Sem::ShapeshiftType { target, amount, .. } => Some(format!("{} {:?}", amount, target)),
         Sem::KnowYourPrey(opt) => Some(opt.to_string()),
-        Sem::CallToArmsAbility { effect } => Some(
-            effect
-                .describe()
-                .unwrap_or_else(|| crate::effect_queue::describe_call_to_arms_ability(&effect)),
-        ),
+        Sem::CallToArmsAbility {
+            unit_id,
+            ability_index,
+        } => crate::effect_queue::describe_call_to_arms_ability(&unit_id, ability_index),
         Sem::EffectDriven => None,
     }
 }

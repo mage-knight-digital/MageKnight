@@ -232,6 +232,57 @@ pub(super) fn apply_activate_unit(
 
     undo_stack.save(state);
 
+    execute_unit_ability(
+        state,
+        player_idx,
+        UnitAbilityActor {
+            instance_id: unit_instance_id,
+            unit_idx: Some(unit_idx),
+            unit_id: unit_id.as_str(),
+        },
+        slot,
+        Some(undo_stack),
+    )?;
+
+    // Mark unit spent
+    state.players[player_idx].units[unit_idx].state = UnitState::Spent;
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
+}
+
+/// The unit whose ability is being used.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct UnitAbilityActor<'a> {
+    /// Instance id recorded on pendings and modifiers the ability creates.
+    pub instance_id: &'a mk_types::ids::UnitInstanceId,
+    /// Index into the player's units, or `None` for a unit that stays in the
+    /// Unit Offer (Call to Arms) and so has no army slot.
+    pub unit_idx: Option<usize>,
+    pub unit_id: &'a str,
+}
+
+/// Pay for and apply one unit ability, without validating or spending the unit.
+///
+/// Callers check the ability is usable first (`unit_ability_usable_now`) and
+/// handle the unit's own state: `apply_activate_unit` spends a recruited unit,
+/// while Call to Arms leaves the offered unit where it is. Abilities that
+/// pause for a choice install their pending and return.
+pub(crate) fn execute_unit_ability(
+    state: &mut GameState,
+    player_idx: usize,
+    actor: UnitAbilityActor<'_>,
+    slot: &mk_data::units::UnitAbilitySlot,
+    undo_stack: Option<&mut UndoStack>,
+) -> Result<(), ApplyError> {
+    let unit_instance_id = actor.instance_id;
+    // Modifier sources only record which unit created them. A borrowed unit has
+    // no army slot, so it falls back to index 0 like `apply_select_enemy_effects`.
+    let source_unit_index = actor.unit_idx.unwrap_or(0) as u32;
+
     // Consume mana if needed
     if let Some(color) = slot.mana_cost {
         let consumed_color = consume_mana_for_unit(state, player_idx, color)?;
@@ -241,7 +292,7 @@ pub(super) fn apply_activate_unit(
 
     // Compute UnitCombatBonus, UnitAttackBonus, and UnitBlockBonus from active modifiers
     let (unit_attack_bonus, unit_block_bonus) =
-        compute_unit_combat_bonuses(state, player_idx, Some(unit_idx), unit_instance_id);
+        compute_unit_combat_bonuses(state, player_idx, actor.unit_idx, unit_instance_id);
 
     // Apply the ability effect
     use mk_data::units::UnitAbility;
@@ -302,7 +353,9 @@ pub(super) fn apply_activate_unit(
                 let drawn: Vec<mk_types::ids::CardId> = player.deck.drain(..draw_count).collect();
                 player.hand.extend(drawn);
                 if draw_count > 0 {
-                    undo_stack.set_checkpoint();
+                    if let Some(undo) = undo_stack {
+                        undo.set_checkpoint();
+                    }
                 }
             }
         }
@@ -417,7 +470,7 @@ pub(super) fn apply_activate_unit(
                 player_idx,
                 "mod",
                 ModifierSource::Unit {
-                    unit_index: unit_idx as u32,
+                    unit_index: source_unit_index,
                     player_id,
                 },
                 ModifierDuration::Combat,
@@ -438,7 +491,7 @@ pub(super) fn apply_activate_unit(
                 player_idx,
                 "mod",
                 ModifierSource::Unit {
-                    unit_index: unit_idx as u32,
+                    unit_index: source_unit_index,
                     player_id,
                 },
                 ModifierDuration::Turn,
@@ -466,7 +519,7 @@ pub(super) fn apply_activate_unit(
                     player_idx,
                     "mod",
                     ModifierSource::Unit {
-                        unit_index: unit_idx as u32,
+                        unit_index: source_unit_index,
                         player_id: player_id.clone(),
                     },
                     ModifierDuration::Turn,
@@ -493,7 +546,7 @@ pub(super) fn apply_activate_unit(
                 player_idx,
                 "mod",
                 ModifierSource::Unit {
-                    unit_index: unit_idx as u32,
+                    unit_index: source_unit_index,
                     player_id,
                 },
                 ModifierDuration::Turn,
@@ -594,27 +647,33 @@ pub(super) fn apply_activate_unit(
         }
     }
 
-    // Mark unit spent
-    state.players[player_idx].units[unit_idx].state = UnitState::Spent;
-
     // Consume Heroes assault payment credit and mark Dueling unit involvement
     if let Some(ref mut combat) = state.combat {
-        if combat_resolution::unit_requires_heroes_assault_payment(combat, unit_id.as_str()) {
+        if combat_resolution::unit_requires_heroes_assault_payment(combat, actor.unit_id) {
             combat.paid_heroes_assault_influence = false;
         }
         skills_complex::mark_dueling_unit_involvement(state, player_idx);
     }
 
-    Ok(ApplyResult {
-        needs_reenumeration: true,
-        game_ended: false,
-        events: Vec::new(),
-    })
+    Ok(())
 }
 
 
 /// Resolve a UnitAbilityChoice pending (MoveOrInfluence, AttackOrBlockWoundSelf).
 pub(super) fn apply_resolve_unit_ability_choice(
+    state: &mut GameState,
+    player_idx: usize,
+    choice_index: usize,
+    undo_stack: &mut UndoStack,
+) -> Result<ApplyResult, ApplyError> {
+    let result = resolve_unit_ability_choice_option(state, player_idx, choice_index, undo_stack)?;
+    // A borrowed (Call to Arms) ability parks the casting card's remaining
+    // effects behind its choice; resume them once no choice is left.
+    crate::effect_queue::continuation::resume_custom_pending(state, player_idx, Some(undo_stack));
+    Ok(result)
+}
+
+fn resolve_unit_ability_choice_option(
     state: &mut GameState,
     player_idx: usize,
     choice_index: usize,

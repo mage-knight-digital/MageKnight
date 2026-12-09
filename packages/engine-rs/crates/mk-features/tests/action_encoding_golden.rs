@@ -1163,12 +1163,15 @@ fn effect_driven_and_remaining_choice_resolutions_encode_cleanly() {
     state.players[0].pending.active = Some(make_choice(
         vec![CardEffect::Noop],
         ChoiceResolution::CallToArmsAbilitySelect {
-            ability_entries: vec![(0, CardEffect::GainMove { amount: 3 })],
+            unit_id: UnitId::from(UNIT_PEASANTS),
+            // Peasants' fourth ability is Move 2.
+            ability_indices: vec![3],
         },
     ));
     let encoded = encode_actions(&state, 0, &[LegalAction::ResolveChoice { choice_index: 0 }]);
-    assert_eq!(encoded[0].scalars[SLOT_MOVE_VALUE], scale(3.0, 10.0));
-    assert_eq!(encoded[0].scalars[SLOT_AMOUNT], scale(3.0, 10.0));
+    assert_eq!(encoded[0].scalars[SLOT_MOVE_VALUE], scale(2.0, 10.0));
+    assert_eq!(encoded[0].scalars[SLOT_AMOUNT], scale(2.0, 10.0));
+    assert_eq!(encoded[0].scalars[SLOT_HAS_UNIT], 1.0);
 
     state.players[0].pending.active = Some(make_choice(
         vec![CardEffect::Noop],

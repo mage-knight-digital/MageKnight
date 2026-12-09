@@ -6,12 +6,13 @@ use mk_types::{
 };
 
 const TEST_UNIT: &str = "test_unit";
+const GUARDIAN_GOLEMS: &str = "guardian_golems";
 
 #[test]
 fn call_to_arms_ability_labels_are_readable_and_distinct() {
     use mk_types::{
         effect::CardEffect,
-        enums::{CombatType, Element},
+        ids::UnitId,
         pending::{ChoiceResolution, PendingChoice},
     };
     let mut state = create_solo_game(42, Hero::Arythea);
@@ -19,34 +20,18 @@ fn call_to_arms_ability_labels_are_readable_and_distinct() {
         card_id: None,
         skill_id: None,
         unit_instance_id: None,
-        options: vec![CardEffect::Noop; 2],
+        options: vec![CardEffect::Noop; 3],
         continuation: vec![],
         movement_bonus_applied: false,
         resolution: ChoiceResolution::CallToArmsAbilitySelect {
-            ability_entries: vec![
-                (
-                    0,
-                    CardEffect::GainAttack {
-                        amount: 3,
-                        combat_type: CombatType::Melee,
-                        element: Element::Physical,
-                    },
-                ),
-                (
-                    1,
-                    CardEffect::GainAttack {
-                        amount: 2,
-                        combat_type: CombatType::Ranged,
-                        element: Element::Physical,
-                    },
-                ),
-            ],
+            unit_id: UnitId::from(GUARDIAN_GOLEMS),
+            ability_indices: vec![0, 2, 3],
         },
     }));
     let view = to_client_state(&state, &state.players[0].id);
     assert_eq!(
         view.players[0].pending.as_ref().unwrap().options,
-        ["Attack 3", "Ranged Attack 2"]
+        ["Attack 2 Physical", "Block 4 Fire (Red mana)", "Block 4 Ice (Blue mana)"]
     );
 }
 

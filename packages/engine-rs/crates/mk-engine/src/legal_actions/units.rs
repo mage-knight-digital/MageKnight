@@ -206,6 +206,17 @@ pub(crate) fn ability_is_playable_in_combat(
     combat: &CombatState,
     slot: &mk_data::units::UnitAbilitySlot,
 ) -> bool {
+    ability_is_playable_in_combat_with(combat, slot, |color| {
+        crate::mana::can_afford_mana_cost(state, player_idx, color)
+    })
+}
+
+/// `ability_is_playable_in_combat` with a caller-supplied mana affordability check.
+fn ability_is_playable_in_combat_with(
+    combat: &CombatState,
+    slot: &mk_data::units::UnitAbilitySlot,
+    can_afford: impl Fn(ManaColor) -> bool,
+) -> bool {
     if matches!(slot.ability, UnitAbility::Other { .. }) || !is_combat_ability(&slot.ability) {
         return false;
     }
@@ -213,12 +224,55 @@ pub(crate) fn ability_is_playable_in_combat(
         return false;
     }
     if matches!(slot.ability, UnitAbility::AltemMagesAttackModifier)
-        && !can_afford_black_mana(state, player_idx)
+        && !can_afford(ManaColor::Black)
     {
         return false;
     }
     slot.mana_cost
-        .is_none_or(|color| can_afford_mana(state, player_idx, color))
+        .is_none_or(|color| can_afford(ManaColor::from(color)))
+}
+
+/// Whether a unit ability slot can be used right now, ignoring the unit's own
+/// readiness and the combat's `units_allowed` / Heroes assault gates.
+///
+/// In combat this is `ability_is_playable_in_combat`; outside combat only
+/// non-combat abilities that have a target (wounds to heal, a unit to ready,
+/// a token to peek at) and whose mana can be paid are usable. `can_afford`
+/// decides whether one mana of a color can be paid.
+pub(crate) fn unit_ability_usable_now(
+    state: &GameState,
+    player_idx: usize,
+    slot: &mk_data::units::UnitAbilitySlot,
+    can_afford: impl Fn(ManaColor) -> bool,
+) -> bool {
+    if let Some(combat) = state.combat.as_deref() {
+        return ability_is_playable_in_combat_with(combat, slot, can_afford);
+    }
+    let player = &state.players[player_idx];
+    if matches!(slot.ability, UnitAbility::Other { .. }) || !is_noncombat_ability(&slot.ability) {
+        return false;
+    }
+    let has_target = match slot.ability {
+        UnitAbility::Heal { .. } => {
+            player.hand.iter().any(|c| c.as_str() == crate::effect_queue::WOUND_CARD_ID)
+                || player.units.iter().any(|u| u.wounded)
+        }
+        UnitAbility::ReadyUnit { max_level } => has_ready_unit_target(&player.units, max_level),
+        UnitAbility::ScoutPeek { distance, .. } => {
+            has_scout_peek_targets(state, player_idx, distance)
+        }
+        _ => true,
+    };
+    if !has_target {
+        return false;
+    }
+    if matches!(slot.ability, UnitAbility::AltemMagesAttackModifier)
+        && !can_afford(ManaColor::Black)
+    {
+        return false;
+    }
+    slot.mana_cost
+        .is_none_or(|color| can_afford(ManaColor::from(color)))
 }
 
 /// Enumerate `ActivateUnit` actions for all ready, unwounded units.
@@ -263,56 +317,10 @@ pub(super) fn enumerate_unit_activations(
         };
 
         for (idx, slot) in unit_def.abilities.iter().enumerate() {
-            if let Some(combat) = combat {
-                if !ability_is_playable_in_combat(state, player_idx, combat, slot) {
-                    continue;
-                }
-            } else {
-                // Skip Other (complex) abilities
-                if matches!(slot.ability, UnitAbility::Other { .. }) {
-                    continue;
-                }
-                // Only non-combat abilities allowed outside combat
-                if !is_noncombat_ability(&slot.ability) {
-                    continue;
-                }
-
-                // Heal: skip if no wounds in hand AND no wounded units
-                if matches!(slot.ability, UnitAbility::Heal { .. }) {
-                    let has_wounds = player.hand.iter().any(|c| c.as_str() == crate::effect_queue::WOUND_CARD_ID);
-                    let has_wounded_unit = player.units.iter().any(|u| u.wounded);
-                    if !has_wounds && !has_wounded_unit {
-                        continue;
-                    }
-                }
-
-                // ReadyUnit: skip if no spent units at or below max_level
-                if let UnitAbility::ReadyUnit { max_level } = slot.ability {
-                    if !has_ready_unit_target(&player.units, max_level) {
-                        continue;
-                    }
-                }
-
-                // ScoutPeek: skip if no valid targets
-                if let UnitAbility::ScoutPeek { distance, .. } = slot.ability {
-                    if !has_scout_peek_targets(state, player_idx, distance) {
-                        continue;
-                    }
-                }
-
-                // AltemMagesAttackModifier: requires black mana (not via mana_cost field)
-                if matches!(slot.ability, UnitAbility::AltemMagesAttackModifier)
-                    && !can_afford_black_mana(state, player_idx)
-                {
-                    continue;
-                }
-
-                // Mana cost check
-                if let Some(color) = slot.mana_cost {
-                    if !can_afford_mana(state, player_idx, color) {
-                        continue;
-                    }
-                }
+            if !unit_ability_usable_now(state, player_idx, slot, |color| {
+                crate::mana::can_afford_mana_cost(state, player_idx, color)
+            }) {
+                continue;
             }
 
             actions.push(LegalAction::ActivateUnit {
