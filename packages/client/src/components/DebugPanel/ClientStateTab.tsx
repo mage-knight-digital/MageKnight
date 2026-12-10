@@ -7,14 +7,10 @@ import { writeToClipboard } from "../../utils/clipboard";
 import {
   buildDebugReport,
   describeDebugLegalAction,
+  type DebugFeedbackState,
   type FormattedDebugAction,
   type RustDiagnosticState,
 } from "./debugReport";
-
-interface FeedbackState {
-  readonly isError: boolean;
-  readonly message: string;
-}
 
 interface GroupedActionItem {
   readonly index: number;
@@ -37,7 +33,7 @@ export function ClientStateTab() {
   } = useGame();
   const replay = useReplay();
   const [actionFilter, setActionFilter] = useState("");
-  const [feedback, setFeedback] = useState<FeedbackState | null>(null);
+  const [feedback, setFeedback] = useState<DebugFeedbackState | null>(null);
 
   const diagnosticState = state as RustDiagnosticState | null;
   const viewerPlayerId = diagnosticState?.viewerPlayerId ?? null;
@@ -213,7 +209,7 @@ export function ClientStateTab() {
           {scenarioId && (
             <>
               <dt>Scenario</dt>
-              <dd>{scenarioId}</dd>
+              <dd data-testid="debug-scenario">{scenarioId}</dd>
             </>
           )}
 

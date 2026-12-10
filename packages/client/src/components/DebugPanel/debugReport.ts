@@ -19,6 +19,11 @@ const DEBUG_VARIANT_PREFIX_PATTERN = /^([A-Za-z0-9_]+)/;
 export type RustDiagnosticState = ClientGameState &
   Partial<Pick<WireClientGameState, "viewerPlayerId" | "totalRounds" | "gameEnded">>;
 
+export interface DebugFeedbackState {
+  readonly isError: boolean;
+  readonly message: string;
+}
+
 export interface DebugReportReplayInfo {
   readonly frameIndex: number;
   readonly totalFrames: number;

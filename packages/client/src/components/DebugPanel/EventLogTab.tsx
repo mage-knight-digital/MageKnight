@@ -17,12 +17,7 @@ import {
 import { useGame } from "../../hooks/useGame";
 import { SESSION_MODE_REPLAY, actionType, type LegalAction } from "../../rust/types";
 import { writeToClipboard } from "../../utils/clipboard";
-import { isWireLegalAction } from "./debugReport";
-
-interface CopyFeedbackState {
-  readonly isError: boolean;
-  readonly message: string;
-}
+import { isWireLegalAction, type DebugFeedbackState } from "./debugReport";
 
 export function EventLogTab() {
   const {
@@ -35,7 +30,7 @@ export function EventLogTab() {
   const logContainerRef = useRef<HTMLDivElement>(null);
   const [autoScroll, setAutoScroll] = useState(true);
   const [expandedEntries, setExpandedEntries] = useState<Set<number>>(new Set());
-  const [copyFeedback, setCopyFeedback] = useState<CopyFeedbackState | null>(null);
+  const [copyFeedback, setCopyFeedback] = useState<DebugFeedbackState | null>(null);
 
   const isReplay = sessionMode === SESSION_MODE_REPLAY;
 

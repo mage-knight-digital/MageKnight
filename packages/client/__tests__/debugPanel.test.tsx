@@ -40,6 +40,7 @@ import {
   SESSION_MODE_LOCAL,
   SESSION_MODE_ONLINE,
   SESSION_MODE_REPLAY,
+  WS_CLOSE_POLICY_VIOLATION,
   type ClientMessage,
   type GameEvent,
   type LegalAction,
@@ -296,6 +297,9 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
         "player_0"
       );
       expect(harness.dom.query('[data-testid="debug-seed"]')?.textContent).toBe("424242");
+      expect(harness.dom.query('[data-testid="debug-scenario"]')?.textContent).toBe(
+        SCENARIO_SOLO_CONQUEST
+      );
       expect(harness.dom.query('[data-testid="debug-pending"]')?.textContent).toContain(
         "choice: Choose bonus [2 opts]"
       );
@@ -308,7 +312,15 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       expect(actionsText).toContain("Move to (1,0)");
       expect(actionsText).toContain("End Turn");
 
-      // Filter legal actions and clear filter
+      // Filter legal actions via trimmed rawData JSON match (not present in human label) and label match
+      harness.dom.setInputValue('input[aria-label="Filter legal actions"]', '  "hand_index":0  ');
+      const rawFilteredText =
+        harness.dom.query('[data-testid="debug-legal-actions"]')?.textContent ?? "";
+      expect(rawFilteredText).toContain("Play March (basic)");
+      expect(rawFilteredText).not.toContain("Move to (1,0)");
+      expect(rawFilteredText).not.toContain("End Turn");
+      expect(harness.dom.container.textContent).toContain("Legal Actions (1 / 3)");
+
       harness.dom.setInputValue('input[aria-label="Filter legal actions"]', "march");
       const filteredText =
         harness.dom.query('[data-testid="debug-legal-actions"]')?.textContent ?? "";
@@ -335,6 +347,9 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       expect(reportLog?.[1]).toMatchObject({
         schemaVersion: DEBUG_REPORT_SCHEMA_VERSION,
         mode: SESSION_MODE_LOCAL,
+        connectionStatus: "connected",
+        scenarioId: SCENARIO_SOLO_CONQUEST,
+        launchMode: GAME_LAUNCH_MODE_SOLO,
         epoch: 3,
         myPlayerId: "player_0",
         viewerPlayerId: "player_0",
@@ -404,7 +419,7 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
 
     try {
       onlineRedactedHarness.sockets[0]!.open();
-      onlineRedactedHarness.sockets[0]!.ctx.deliver({
+      onlineRedactedHarness.sockets[0]!.deliver({
         type: "state_update",
         state: createWireState(),
         legal_actions: ["EndTurn"],
@@ -418,6 +433,31 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       expect(onlineRedactedHarness.getCtx()?.seed).toBeNull();
     } finally {
       onlineRedactedHarness.dispose();
+    }
+
+    // Non-zero online seed in initial gameStarted event is surfaced normally.
+    const onlineSeedHarness = mountDebugPanelWithGameProvider({
+      onlineSession: {
+        gameId: "ROOM56",
+        playerId: "player_0",
+        sessionToken: "secret-token-6789",
+        initialLobby: { ...lobby, gameId: "ROOM56" },
+      },
+    });
+    try {
+      onlineSeedHarness.sockets[0]!.open();
+      onlineSeedHarness.sockets[0]!.deliver({
+        type: "state_update",
+        state: createWireState(),
+        legal_actions: ["EndTurn"],
+        epoch: 1,
+        events: [{ type: RUST_EVENT_GAME_STARTED, seed: 6789, hero: HERO_ARYTHEA }],
+      });
+      onlineSeedHarness.dom.clickText("button", "Debug");
+      expect(onlineSeedHarness.dom.query('[data-testid="debug-seed"]')?.textContent).toBe("6789");
+      expect(onlineSeedHarness.getCtx()?.seed).toBe(6789);
+    } finally {
+      onlineSeedHarness.dispose();
     }
   });
 
@@ -479,10 +519,28 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       harness.dom.clickText("button", "Collapse All");
       expect(harness.dom.query(".event-log-entry__data")).toBeNull();
 
-      // Push > 200 additional event updates and verify bounded FIFO cap at 200 entries
+      // Disable logging: subsequent actions and server event batches must not be appended
+      const loggingToggle = harness.dom.query(
+        ".event-log-tab__toggle input[type='checkbox']"
+      ) as HTMLInputElement | null;
+      expect(loggingToggle?.checked).toBe(true);
+      act(() => {
+        loggingToggle?.click();
+      });
+      expect(harness.getCtx()?.isActionLogEnabled).toBe(false);
+      act(() => {
+        harness.dom.query('[data-testid="send-test-action"]')?.click();
+      });
+      expect(harness.getCtx()?.actionLog).toHaveLength(3);
+
+      // Re-enable logging and push > 200 event updates to verify bounded FIFO cap at 200 entries
+      act(() => {
+        loggingToggle?.click();
+      });
+      expect(harness.getCtx()?.isActionLogEnabled).toBe(true);
       for (let i = 0; i < ACTION_LOG_MAX_ENTRIES + 5; i++) {
         epoch += 1;
-        harness.sockets[0]!.ctx.deliver({
+        harness.sockets[0]!.deliver({
           type: "state_update",
           state: createWireState(),
           legal_actions: ["EndTurn"],
@@ -497,6 +555,21 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       expect(lastEvents[0]).toMatchObject({ action_type: `step_${ACTION_LOG_MAX_ENTRIES + 4}` });
       const firstEntryData = logEntries[0]?.data;
       expect(JSON.stringify(firstEntryData)).not.toContain("step_0");
+
+      // Fresh local game replacement while logging is disabled clears the stale log
+      act(() => {
+        loggingToggle?.click();
+      });
+      expect(harness.getCtx()?.isActionLogEnabled).toBe(false);
+      harness.sockets[0]!.deliver({
+        type: "local_session_created",
+        sessionId: "sess_clear_test",
+        sessionToken: "tok_clear_test",
+      });
+      harness.sockets[0]!.closeFromServer(WS_CLOSE_POLICY_VIOLATION, "closed for restart test");
+      harness.dom.clickButton("restart-local-game-button");
+      harness.sockets[1]!.open();
+      expect(harness.getCtx()?.actionLog).toEqual([]);
     } finally {
       harness.dispose();
     }
@@ -523,14 +596,14 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
     const onlineHarness = mountDebugPanelWithGameProvider({ onlineSession });
     try {
       onlineHarness.sockets[0]!.open();
-      onlineHarness.sockets[0]!.ctx.deliver({
+      onlineHarness.sockets[0]!.deliver({
         type: "session_joined",
         gameId: "ROOM99",
         playerId: "player_0",
         sessionToken: "secret-token-xyz",
         lobby,
       });
-      onlineHarness.sockets[0]!.ctx.deliver({
+      onlineHarness.sockets[0]!.deliver({
         type: "state_update",
         state: createWireState(),
         legal_actions: ["EndTurn"],
@@ -586,6 +659,8 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
         const parsed = JSON.parse(serialized) as DebugReportV1;
         expect(parsed.schemaVersion).toBe(DEBUG_REPORT_SCHEMA_VERSION);
         expect(parsed.mode).toBe(SESSION_MODE_ONLINE);
+        expect(parsed.connectionStatus).toBe("connected");
+        expect(parsed.scenarioId).toBe(SCENARIO_FULL_CONQUEST_2P);
         expect(parsed.seed).toBeNull();
         expect(parsed.epoch).toBe(4);
         expect(parsed.myPlayerId).toBe("player_0");
@@ -821,6 +896,7 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       await clickAsyncButton(dom, "Copy Bug Report");
       const report = JSON.parse(copiedJson) as DebugReportV1;
       expect(report.mode).toBe(SESSION_MODE_REPLAY);
+      expect(report.connectionStatus).toBeNull();
       expect(report.seed).toBe(9001);
       expect(report.replay).toEqual({
         frameIndex: 0,

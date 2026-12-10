@@ -19,6 +19,7 @@ import {
   type LegalAction,
   type LiveSessionMode,
 } from "../types";
+import { installFakeWebSocket } from "../../../__tests__/helpers/fakeWebSocketHarness";
 import { formatAction } from "../../utils/formatAction";
 
 const STALE_EPOCH = "stale_epoch";
@@ -86,23 +87,7 @@ function typecheckAgainstGeneratedWireTypes(sourceText: string): string[] {
 }
 
 function openConnection(sessionMode?: LiveSessionMode) {
-  const originalWebSocket = globalThis.WebSocket;
-  const sent = mock((_frame: string) => {});
-  let receive: ((data: unknown) => void) | undefined;
-
-  class TestSocket {
-    static readonly OPEN = 1;
-    readonly readyState = TestSocket.OPEN;
-    onmessage: ((event: { data: unknown }) => void) | null = null;
-    send = sent;
-    close = () => {};
-
-    constructor() {
-      receive = (data) => this.onmessage?.({ data });
-    }
-  }
-
-  globalThis.WebSocket = TestSocket as unknown as typeof WebSocket;
+  const wsHarness = installFakeWebSocket({ initialReadyState: 1 });
   const options = {
     serverUrl: "ws://localhost/ws",
     sessionMode,
@@ -118,13 +103,13 @@ function openConnection(sessionMode?: LiveSessionMode) {
   try {
     connection.connect();
   } finally {
-    globalThis.WebSocket = originalWebSocket;
+    wsHarness.restore();
   }
   return {
     connection,
     options,
-    sent,
-    deliver: (data: unknown) => receive?.(data),
+    sent: wsHarness.sentRawFrames,
+    deliver: (data: unknown) => wsHarness.sockets[0]!.deliverRaw(data),
   };
 }
 
@@ -236,13 +221,13 @@ test("production action utilities and connection dispatch handle corrected Legal
   const { connection, sent } = openConnection();
   try {
     expect(connection.sendAction(payHeroes!, 3)).toBe(true);
-    expect(JSON.parse(sent.mock.calls[0]![0])).toEqual({
+    expect(JSON.parse(sent[0]!)).toEqual({
       type: "action",
       action: PAY_HEROES_ASSAULT_INFLUENCE,
       epoch: 3,
     });
     expect(connection.sendAction(blockBoost!, 4)).toBe(true);
-    expect(JSON.parse(sent.mock.calls[1]![0])).toEqual({
+    expect(JSON.parse(sent[1]!)).toEqual({
       type: "action",
       action: { ApplyBlockBoost: { element: "fire" } },
       epoch: 4,
@@ -295,7 +280,7 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
     );
     if (!selectRethink) throw new Error("Expected the Rethink tactic in the initial snapshot");
     expect(solo.connection.sendAction(selectRethink, initialEpoch)).toBe(true);
-    expect(JSON.parse(solo.sent.mock.calls[0]![0])).toEqual(fixture["action"]);
+    expect(JSON.parse(solo.sent[0]!)).toEqual(fixture["action"]);
 
     solo.deliver(JSON.stringify(fixture["pending"]));
     expect(solo.options.onGameUpdate).toHaveBeenCalledTimes(2);
@@ -307,7 +292,7 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
     const confirm = pendingActions.find((action) => action === SUBSET_CONFIRM);
     if (!confirm) throw new Error("Expected a confirm action during Rethink");
     expect(solo.connection.sendAction(confirm, pendingEpoch)).toBe(true);
-    expect(JSON.parse(solo.sent.mock.calls[1]![0])).toEqual(fixture["confirm"]);
+    expect(JSON.parse(solo.sent[1]!)).toEqual(fixture["confirm"]);
 
     solo.deliver(JSON.stringify(fixture["staleError"]));
     expect(solo.options.onError).toHaveBeenLastCalledWith(expect.any(String), STALE_EPOCH);

@@ -7,14 +7,7 @@ export interface FakeSocketContext {
   open(): void;
   deliver(msg: ServerMessage): void;
   deliverImmediate(msg: ServerMessage): void;
-  closeFromServer(code?: number, reason?: string): void;
-}
-
-export interface FakeSocketInstance {
-  readonly connectionIndex: number;
-  readonly url: string;
-  readonly ctx: FakeSocketContext;
-  open(): void;
+  deliverRaw(data: unknown): void;
   closeFromServer(code?: number, reason?: string): void;
 }
 
@@ -24,7 +17,8 @@ export function installFakeWebSocket(options: {
   readonly onClientMessage?: (msg: ClientMessage, ctx: FakeSocketContext) => void;
 }) {
   const sentFrames: ClientMessage[] = [];
-  const sockets: FakeSocketInstance[] = [];
+  const sentRawFrames: string[] = [];
+  const sockets: FakeSocketContext[] = [];
   let connectionSeq = 0;
 
   class FakeWebSocket {
@@ -34,7 +28,7 @@ export function installFakeWebSocket(options: {
 
     readyState = options.initialReadyState ?? FakeWebSocket.CONNECTING;
     onopen: (() => void) | null = null;
-    onmessage: ((event: { data: string }) => void) | null = null;
+    onmessage: ((event: { data: unknown }) => void) | null = null;
     onclose: ((event: { code: number; reason: string }) => void) | null = null;
     onerror: (() => void) | null = null;
 
@@ -57,6 +51,9 @@ export function installFakeWebSocket(options: {
         deliverImmediate: (msg: ServerMessage) => {
           this.onmessage?.({ data: JSON.stringify(msg) });
         },
+        deliverRaw: (data: unknown) => {
+          this.onmessage?.({ data });
+        },
         closeFromServer: (code = 1006, reason = "") => {
           if (this.readyState === FakeWebSocket.CLOSED) return;
           this.readyState = FakeWebSocket.CLOSED;
@@ -65,7 +62,7 @@ export function installFakeWebSocket(options: {
           });
         },
       };
-      sockets.push(this);
+      sockets.push(this.ctx);
       options.onConnect?.(this.ctx);
     }
 
@@ -81,6 +78,7 @@ export function installFakeWebSocket(options: {
     }
 
     send(raw: string): void {
+      sentRawFrames.push(raw);
       const parsed = JSON.parse(raw) as ClientMessage;
       sentFrames.push(parsed);
       options.onClientMessage?.(parsed, this.ctx);
@@ -97,6 +95,7 @@ export function installFakeWebSocket(options: {
   return {
     sockets,
     sentFrames,
+    sentRawFrames,
     restore(): void {
       (globalThis as unknown as { WebSocket: unknown }).WebSocket = originalWebSocket;
     },
