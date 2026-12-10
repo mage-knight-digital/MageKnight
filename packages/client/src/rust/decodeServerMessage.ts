@@ -7,7 +7,8 @@ import {
   SERVER_MSG_PONG,
   SERVER_MSG_SESSION_JOINED,
   SERVER_MSG_STATE_UPDATE,
-  isPlainRecord as isRecord,
+  isNonNegativeInt,
+  isPlainRecord,
   isWireActionEnvelope,
   type ServerMessage,
 } from "./types";
@@ -16,19 +17,15 @@ function isId(value: unknown): value is string {
   return typeof value === "string" && value.length > 0;
 }
 
-function isCounter(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
 function isLobby(value: unknown): boolean {
-  return isRecord(value) &&
+  return isPlainRecord(value) &&
     isId(value["gameId"]) &&
     isId(value["scenarioId"]) &&
     (value["status"] === LOBBY_STATUS_LOBBY || value["status"] === LOBBY_STATUS_STARTED) &&
     Array.isArray(value["slots"]) &&
     value["playerCount"] === value["slots"].length &&
     value["slots"].every((slot: unknown) =>
-      isRecord(slot) &&
+      isPlainRecord(slot) &&
       (slot["playerId"] === null || isId(slot["playerId"])) &&
       (slot["heroId"] === null || isId(slot["heroId"])) &&
       typeof slot["ready"] === "boolean"
@@ -38,7 +35,7 @@ function isLobby(value: unknown): boolean {
 // Validate the snapshot containers the client needs to consume an update.
 // The contents of the Rust game snapshot may grow independently of the envelope.
 function isSnapshot(value: unknown): boolean {
-  if (!isRecord(value)) return false;
+  if (!isPlainRecord(value)) return false;
   const {
     phase, roundPhase, timeOfDay, round, currentPlayerId, viewerPlayerId,
     turnOrder, players, map, source, offers, deckCounts, combat,
@@ -46,29 +43,29 @@ function isSnapshot(value: unknown): boolean {
   return isId(phase) &&
     isId(roundPhase) &&
     isId(timeOfDay) &&
-    isCounter(round) &&
+    isNonNegativeInt(round) &&
     typeof currentPlayerId === "string" &&
     (viewerPlayerId === undefined || isId(viewerPlayerId)) &&
     Array.isArray(turnOrder) && turnOrder.every(isId) &&
     Array.isArray(players) &&
-    players.every((player: unknown) => isRecord(player) && isId(player["id"])) &&
-    isRecord(map) && isRecord(map["hexes"]) && Array.isArray(map["tiles"]) &&
-    isRecord(source) && Array.isArray(source["dice"]) &&
-    isRecord(offers) &&
-    isRecord(deckCounts) &&
-    (combat === null || isRecord(combat));
+    players.every((player: unknown) => isPlainRecord(player) && isId(player["id"])) &&
+    isPlainRecord(map) && isPlainRecord(map["hexes"]) && Array.isArray(map["tiles"]) &&
+    isPlainRecord(source) && Array.isArray(source["dice"]) &&
+    isPlainRecord(offers) &&
+    isPlainRecord(deckCounts) &&
+    (combat === null || isPlainRecord(combat));
 }
 
 function isServerMessage(value: unknown): value is ServerMessage {
-  if (!isRecord(value)) return false;
+  if (!isPlainRecord(value)) return false;
   switch (value["type"]) {
     case SERVER_MSG_STATE_UPDATE:
       return isSnapshot(value["state"]) &&
-        isCounter(value["epoch"]) &&
+        isNonNegativeInt(value["epoch"]) &&
         Array.isArray(value["legal_actions"]) &&
         value["legal_actions"].every((token) => isWireActionEnvelope(token)) &&
         Array.isArray(value["events"]) &&
-        value["events"].every((event: unknown) => isRecord(event) && isId(event["type"]));
+        value["events"].every((event: unknown) => isPlainRecord(event) && isId(event["type"]));
     case SERVER_MSG_LOCAL_SESSION_CREATED:
       return isId(value["sessionId"]) && isId(value["sessionToken"]);
     case SERVER_MSG_SESSION_JOINED:

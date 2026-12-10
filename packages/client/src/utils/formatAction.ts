@@ -1,5 +1,11 @@
 import type { LegalAction } from "../rust/types";
-import { actionData, actionType, isPlainRecord, isWireLegalAction } from "../rust/types";
+import {
+  actionData,
+  actionType,
+  isNonNegativeInt,
+  isPlainRecord,
+  isWireLegalAction,
+} from "../rust/types";
 
 const DEBUG_VARIANT_PREFIX_PATTERN = /^([A-Za-z0-9_]+)/;
 
@@ -8,10 +14,6 @@ export interface FormattedDebugAction {
   readonly variant: string;
   readonly label: string;
   readonly rawData?: Record<string, unknown>;
-}
-
-function isNonNegativeInt(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
 function isValidHexCoord(value: unknown): value is { q: number; r: number } {

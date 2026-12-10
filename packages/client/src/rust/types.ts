@@ -106,6 +106,11 @@ export function isPlainRecord(value: unknown): value is Record<string, unknown> 
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Check whether a value is a non-negative safe integer (wire index/counter). */
+export function isNonNegativeInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 /** Check whether a value matches a Rust serde externally-tagged action token envelope. */
 export function isWireActionEnvelope(value: unknown, requirePascalCase = false): boolean {
   if (typeof value === "string") {

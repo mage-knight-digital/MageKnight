@@ -16,7 +16,7 @@ import {
   type GameContextValue,
 } from "./GameContext";
 import { SESSION_MODE_REPLAY, type LegalAction } from "../rust";
-import { isWireLegalAction } from "../rust/types";
+import { isNonNegativeInt, isWireLegalAction } from "../rust/types";
 import { describeDebugLegalAction } from "../utils/formatAction";
 import {
   REPLAY_ACTION_FORMAT_DEBUG_STRING,
@@ -136,21 +136,14 @@ function extractFrames(
       const rawEvents = Array.isArray(entry.payload.events)
         ? entry.payload.events
         : [];
-      const chosenActionIndex =
-        typeof entry.payload.chosen_action_index === "number" &&
-        Number.isSafeInteger(entry.payload.chosen_action_index) &&
-        entry.payload.chosen_action_index >= 0
-          ? entry.payload.chosen_action_index
-          : null;
-
-      let legalActions: readonly unknown[] = EMPTY_REPLAY_LEGAL_ACTIONS;
-      let displayLegalActions: readonly string[] = [];
-      let chosenActionDisplay: string | null = null;
-
-      // Element shapes are already enforced at the load boundary by validateReplayArtifact.
+      // Element shapes and chosen_action_index are enforced at the load boundary by validateReplayArtifact.
+      const chosenActionIndex = entry.payload.chosen_action_index ?? null;
       const rawLegalActions: readonly unknown[] = Array.isArray(entry.payload.legal_actions)
         ? entry.payload.legal_actions
         : [];
+      let legalActions: readonly unknown[] = EMPTY_REPLAY_LEGAL_ACTIONS;
+      let displayLegalActions: readonly string[] = [];
+      let chosenActionDisplay: string | null = null;
       if (actionFormat === REPLAY_ACTION_FORMAT_LEGAL_ACTION) {
         legalActions = rawLegalActions;
         chosenActionDisplay =
@@ -469,12 +462,7 @@ export function validateReplayArtifact(data: unknown): ReplayArtifactValidationR
     const rawChosenAction: unknown = entry.payload.chosen_action;
     const rawChosenIndex: unknown = entry.payload.chosen_action_index;
 
-    if (
-      rawChosenIndex !== undefined &&
-      (typeof rawChosenIndex !== "number" ||
-        !Number.isSafeInteger(rawChosenIndex) ||
-        rawChosenIndex < 0)
-    ) {
+    if (rawChosenIndex !== undefined && !isNonNegativeInt(rawChosenIndex)) {
       return {
         ok: false,
         code: REPLAY_ERROR_INVALID_STRUCTURE,
