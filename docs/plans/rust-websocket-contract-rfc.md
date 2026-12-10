@@ -60,7 +60,7 @@ Replay artifacts have a **separate envelope and lifecycle**, but reuse live `Cli
 
 The Rust CI job sets `MK_WS_CONTRACT_FIXTURE`, produces the fixture, and runs `RustGameConnection.test.ts`; the test fails if the specified file is missing. Ordinary client tests skip it when the variable is unset. #1341 widened the job's path filter to cover `packages/shared/**`, `ReplayProvider.tsx`, the client package and TypeScript configuration, and `bun.lock`, in addition to the engine, Python SDK, client wire code, and the workflow. It also added the client typecheck and the generated-output drift check.
 
-`packages/shared` still generates deep and network schemas during normal builds, and `check:network-version` protects the legacy TypeScript protocol rather than Rust messages. #1216 is closed, but that does not complete this cutover. Inventory imports, builds, replay, and external consumers; migrate supported consumers, then remove the shared deep/network schemas and `check:network-version` (#1327). The deterministic generated-output drift check and required fixture replace that legacy guard; they are not a protocol-version guard.
+`packages/shared` previously generated deep and network schemas during normal builds while `check:network-version` guarded the legacy TypeScript protocol rather than Rust messages. Following the #1216 and #1325 cutover, #1327 inventoried consumers and retired the shared deep/network schemas, `networkProtocol.ts`, `schemaTypes.ts`, `check:network-version`, and the legacy `docs/reference/websocket-protocol.md` page, leaving `@mage-knight/shared` building via `bunup` only. The deterministic generated-output drift check and required fixture are the remaining wire-contract checks; they are not a protocol-version guard.
 
 ## Before first public deployment
 
@@ -82,7 +82,7 @@ Owner-visible choice data for Circlet of Proficiency and Tome of All Spells (#13
 | --- | --- | --- |
 | Generate and commit ts-rs wire types; fix skipped-field optionality; add the drift check and fixture coverage | #1325 | Merged in #1341 |
 | Migrate client consumers off the legacy shared `ClientGameState` and remove the cast | #1326 | Open |
-| Inventory consumers; retire the legacy shared deep/network schemas and `check:network-version` | #1327 | Open |
+| Inventory consumers; retire the legacy shared deep/network schemas and `check:network-version` | #1327 | Open (implemented in #1354) |
 | Per-viewer choice data for Circlet and Tome | #1328 | Merged in #1337 |
 | Protocol version check and matched client/server deployment | #1329 | Open; due before the first public deployment |
 | Treat `mk-cli` debug-string replay actions as display-only data | #1345 | Open |
