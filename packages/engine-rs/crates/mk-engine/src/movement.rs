@@ -200,7 +200,7 @@ pub fn get_effective_terrain_cost(
     let base_cost = get_terrain_cost(terrain, time_of_day);
     let mut best_replace: Option<(TerrainModifierSpecificity, u32)> = None;
     let mut reductions: Vec<(i32, u32)> = Vec::new();
-    let mut increases: i32 = 0;
+    let mut increases: i64 = 0;
 
     for m in modifiers_for(modifiers, ModifierTarget::Player(player_id)) {
         if let ModifierEffect::TerrainCost {
@@ -227,26 +227,26 @@ pub fn get_effective_terrain_cost(
             } else if *amount < 0 {
                 reductions.push((*amount, *minimum));
             } else if *amount > 0 {
-                increases += *amount;
+                increases = increases.saturating_add(i64::from(*amount));
             }
         }
     }
 
     let start_cost = match (best_replace, base_cost) {
-        (Some((_, rc)), _) => rc as i32,
-        (None, Some(c)) => c as i32,
+        (Some((_, rc)), _) => i64::from(rc),
+        (None, Some(c)) => i64::from(c),
         (None, None) => return None,
     };
 
-    let mut cost = start_cost + increases;
+    let mut cost = start_cost.saturating_add(increases);
 
     reductions.sort_by_key(|&(_, minimum)| std::cmp::Reverse(minimum));
     for (amount, minimum) in reductions {
-        let floor = cost.min(minimum as i32);
-        cost = (cost + amount).max(floor);
+        let floor = cost.min(i64::from(minimum));
+        cost = cost.saturating_add(i64::from(amount)).max(floor);
     }
 
-    Some(cost.max(0) as u32)
+    Some(cost.clamp(0, i64::from(u32::MAX)) as u32)
 }
 
 /// Get the effective explore cost after applying ExploreCostReduction modifiers.

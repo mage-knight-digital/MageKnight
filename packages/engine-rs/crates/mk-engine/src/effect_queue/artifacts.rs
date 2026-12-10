@@ -589,7 +589,7 @@ pub(super) fn apply_select_hex_for_cost_reduction(
     state.players[player_idx].pending.active =
         Some(ActivePending::TerrainCostReduction(PendingTerrainCostReduction {
             mode: TerrainCostReductionMode::Hex,
-            reduction: -2,
+            reduction: -1,
             minimum_cost: 2,
             available_coordinates,
             available_terrains: Vec::new(),
@@ -615,7 +615,7 @@ pub(super) fn apply_select_terrain_for_cost_reduction(
     state.players[player_idx].pending.active =
         Some(ActivePending::TerrainCostReduction(PendingTerrainCostReduction {
             mode: TerrainCostReductionMode::Terrain,
-            reduction: -2,
+            reduction: -1,
             minimum_cost: 2,
             available_coordinates: Vec::new(),
             available_terrains,

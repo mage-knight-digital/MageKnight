@@ -125,8 +125,8 @@ fn resolve_hex_cost_reduction_only_affects_selected_coordinate() {
 
     assert_eq!(
         evaluate_move_entry(&state, 0, target_swamp).cost,
-        Some(3),
-        "Selected Swamp hex should be reduced from 5 by -2 to 3"
+        Some(4),
+        "Selected Swamp hex should be reduced from 5 by -1 to 4"
     );
     assert_eq!(
         evaluate_move_entry(&state, 0, other_swamp).cost,
@@ -134,23 +134,23 @@ fn resolve_hex_cost_reduction_only_affects_selected_coordinate() {
         "Unselected Swamp hex must keep its base cost of 5"
     );
 
-    // Legal move enumeration agrees with evaluate_move_entry: with 3 move points,
+    // Legal move enumeration agrees with evaluate_move_entry: with 4 move points,
     // only target_swamp is affordable.
-    state.players[0].move_points = 3;
+    state.players[0].move_points = 4;
     let legal_moves = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(
         legal_moves.actions.iter().any(|a| matches!(
             a,
-            LegalAction::Move { target, cost } if *target == target_swamp && *cost == 3
+            LegalAction::Move { target, cost } if *target == target_swamp && *cost == 4
         )),
-        "Selected Swamp hex should be legally enterable at cost 3"
+        "Selected Swamp hex should be legally enterable at cost 4"
     );
     assert!(
         !legal_moves
             .actions
             .iter()
             .any(|a| matches!(a, LegalAction::Move { target, .. } if *target == other_swamp)),
-        "Unselected Swamp hex (cost 5) must not be legally enterable with 3 move points"
+        "Unselected Swamp hex (cost 5) must not be legally enterable with 4 move points"
     );
 
     // Turn-end expiration removes the coordinate-specific modifier.
@@ -166,17 +166,19 @@ fn resolve_hex_cost_reduction_only_affects_selected_coordinate() {
 #[test]
 fn resolve_hex_cost_reduction_clamps_minimum_and_keeps_impassable_blocked() {
     let origin = HexCoord::new(0, 0);
-    let target_forest = HexCoord::new(1, 0);
-    let other_forest = HexCoord::new(0, 1);
+    let target_plains = HexCoord::new(1, 0);
+    let target_forest = HexCoord::new(0, 1);
+    let other_forest = HexCoord::new(1, -1);
     let target_mountain = HexCoord::new(-1, 0);
     let mut state = setup_braevalar_state(&[
         (origin, Terrain::Plains),
+        (target_plains, Terrain::Plains),
         (target_forest, Terrain::Forest),
         (other_forest, Terrain::Forest),
         (target_mountain, Terrain::Mountain),
     ]);
 
-    // Resolve Forest (Day base cost 3) with -2 min 2 -> clamped to 2, other Forest remains 3.
+    // Resolve Plains (Day base cost 2) with -1 min 2 -> clamped at 2, not reduced to 1.
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -196,6 +198,33 @@ fn resolve_hex_cost_reduction_clamps_minimum_and_keeps_impassable_blocked() {
         &mut undo,
         0,
         &LegalAction::ResolveHexCostReduction {
+            coordinate: target_plains,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(
+        evaluate_move_entry(&state, 0, target_plains).cost,
+        Some(2),
+        "Plains (cost 2) reduced by -1 with minimum 2 must stay clamped at 2"
+    );
+
+    // Resolve Forest (Day base cost 3) with -1 min 2 -> 2, while other_forest stays 3.
+    state.players[0].pending.active = Some(ActivePending::TerrainCostReduction(
+        PendingTerrainCostReduction {
+            mode: TerrainCostReductionMode::Hex,
+            reduction: -1,
+            minimum_cost: 2,
+            available_coordinates: vec![target_forest],
+            available_terrains: Vec::new(),
+        },
+    ));
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveHexCostReduction {
             coordinate: target_forest,
         },
         epoch,
@@ -208,7 +237,7 @@ fn resolve_hex_cost_reduction_clamps_minimum_and_keeps_impassable_blocked() {
     state.players[0].pending.active = Some(ActivePending::TerrainCostReduction(
         PendingTerrainCostReduction {
             mode: TerrainCostReductionMode::Hex,
-            reduction: -2,
+            reduction: -1,
             minimum_cost: 2,
             available_coordinates: vec![target_mountain],
             available_terrains: Vec::new(),
@@ -277,8 +306,8 @@ fn resolve_terrain_cost_reduction_reduces_terrain_instead_of_replacing_cost() {
     )
     .unwrap();
 
-    assert_eq!(evaluate_move_entry(&state, 0, swamp_a).cost, Some(3));
-    assert_eq!(evaluate_move_entry(&state, 0, swamp_b).cost, Some(3));
+    assert_eq!(evaluate_move_entry(&state, 0, swamp_a).cost, Some(4));
+    assert_eq!(evaluate_move_entry(&state, 0, swamp_b).cost, Some(4));
     assert_eq!(evaluate_move_entry(&state, 0, forest).cost, Some(3));
 }
 
@@ -766,6 +795,49 @@ fn terrain_type_vs_coordinate_modifier_priority_and_stacking() {
             "Plains (2) + 2 - 1 (min 2) should equal 3 regardless of insertion order"
         );
     }
+
+    // 8. Large unsigned replacement costs and minimum floors above i32::MAX do not wrap negative.
+    let high_replace_value = (i32::MAX as u32) + 1;
+    let high_replace = terrain_cost_modifier(
+        MOD_A,
+        PLAYER_0_ID,
+        TerrainOrAll::All,
+        0,
+        0,
+        Some(high_replace_value),
+        Some(target),
+    );
+    assert_eq!(
+        get_effective_terrain_cost(
+            Terrain::Forest,
+            TimeOfDay::Day,
+            Some(target),
+            std::slice::from_ref(&high_replace),
+            &pid
+        ),
+        Some(high_replace_value),
+        "Replacement cost above i32::MAX must remain unsigned"
+    );
+    let high_minimum_reduction = terrain_cost_modifier(
+        MOD_B,
+        PLAYER_0_ID,
+        TerrainOrAll::All,
+        -1,
+        high_replace_value,
+        None,
+        Some(target),
+    );
+    assert_eq!(
+        get_effective_terrain_cost(
+            Terrain::Forest,
+            TimeOfDay::Day,
+            Some(target),
+            std::slice::from_ref(&high_minimum_reduction),
+            &pid
+        ),
+        Some(3),
+        "Minimum floor above i32::MAX must not wrap negative and reduce Forest below 3"
+    );
 }
 
 #[test]
@@ -804,7 +876,7 @@ fn undo_after_cost_reduction_restores_pending_and_allows_reselection() {
         epoch,
     )
     .unwrap();
-    assert_eq!(evaluate_move_entry(&state, 0, swamp_a).cost, Some(3));
+    assert_eq!(evaluate_move_entry(&state, 0, swamp_a).cost, Some(4));
     assert_eq!(evaluate_move_entry(&state, 0, swamp_b).cost, Some(5));
     assert!(undo.can_undo(), "Successful hex resolution should push an undo snapshot");
 
@@ -834,7 +906,7 @@ fn undo_after_cost_reduction_restores_pending_and_allows_reselection() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &resolve_b, epoch).unwrap();
     assert_eq!(evaluate_move_entry(&state, 0, swamp_a).cost, Some(5));
-    assert_eq!(evaluate_move_entry(&state, 0, swamp_b).cost, Some(3));
+    assert_eq!(evaluate_move_entry(&state, 0, swamp_b).cost, Some(4));
 
     // 2. Terrain mode: resolve Swamp, undo, confirm pending returns & modifier disappears, then resolve Desert.
     let desert = HexCoord::new(-1, 0);
@@ -874,7 +946,7 @@ fn undo_after_cost_reduction_restores_pending_and_allows_reselection() {
         epoch,
     )
     .unwrap();
-    assert_eq!(evaluate_move_entry(&state, 0, swamp_a).cost, Some(3));
+    assert_eq!(evaluate_move_entry(&state, 0, swamp_a).cost, Some(4));
     assert_eq!(evaluate_move_entry(&state, 0, desert).cost, Some(5));
 
     let epoch = state.action_epoch;
@@ -900,5 +972,5 @@ fn undo_after_cost_reduction_restores_pending_and_allows_reselection() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &resolve_desert, epoch).unwrap();
     assert_eq!(evaluate_move_entry(&state, 0, swamp_a).cost, Some(5));
-    assert_eq!(evaluate_move_entry(&state, 0, desert).cost, Some(3));
+    assert_eq!(evaluate_move_entry(&state, 0, desert).cost, Some(4));
 }
