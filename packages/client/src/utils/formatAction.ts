@@ -163,11 +163,6 @@ function formatKnownWireAction(action: LegalAction): string | null {
   return label;
 }
 
-/** Format a LegalAction into a concise human-readable label. */
-export function formatAction(action: LegalAction): string {
-  return formatKnownWireAction(action) ?? humanizeVariant(actionType(action));
-}
-
 /** Format a display-only replay action string without guessing or wire promotion. */
 export function describeDisplayOnlyReplayAction(rawText: string): FormattedDebugAction {
   const match = DEBUG_VARIANT_PREFIX_PATTERN.exec(rawText.trim());
@@ -184,18 +179,14 @@ export function describeDebugLegalAction(entry: unknown): FormattedDebugAction {
     const wire = entry as LegalAction;
     const variant = actionType(wire);
     const rawData = actionData(wire);
-    try {
-      const label = formatKnownWireAction(wire);
-      if (label !== null) {
-        return {
-          isWire: true,
-          variant,
-          label,
-          ...(rawData !== undefined ? { rawData } : {}),
-        };
-      }
-    } catch {
-      // Malformed payload falls through to JSON display fallback below.
+    const label = formatKnownWireAction(wire);
+    if (label !== null) {
+      return {
+        isWire: true,
+        variant,
+        label,
+        ...(rawData !== undefined ? { rawData } : {}),
+      };
     }
     return {
       isWire: false,

@@ -20,7 +20,7 @@ import {
   type LiveSessionMode,
 } from "../types";
 import { installFakeWebSocket } from "../../../__tests__/helpers/fakeWebSocketHarness";
-import { formatAction } from "../../utils/formatAction";
+import { describeDebugLegalAction } from "../../utils/formatAction";
 
 const STALE_EPOCH = "stale_epoch";
 const SUBSET_CONFIRM = "SubsetConfirm";
@@ -210,10 +210,10 @@ test("production action utilities and connection dispatch handle corrected Legal
   expect(hasAction(actions, PAY_HEROES_ASSAULT_INFLUENCE)).toBe(true);
   expect(actionType(payHeroes!)).toBe(PAY_HEROES_ASSAULT_INFLUENCE);
   expect(actionData(payHeroes!)).toBeUndefined();
-  expect(formatAction(payHeroes!)).toBe("Pay Heroes Assault Influence");
+  expect(describeDebugLegalAction(payHeroes!).label).toBe("Pay Heroes Assault Influence");
 
   expect(peacefulHealing).toBe(BEGIN_PEACEFUL_MOMENT_HEALING);
-  expect(formatAction(peacefulHealing!)).toBe("Begin Peaceful Moment Healing");
+  expect(describeDebugLegalAction(peacefulHealing!).label).toBe("Begin Peaceful Moment Healing");
 
   expect(blockBoost).toEqual({ ApplyBlockBoost: { element: "fire" } });
   expect(actionData(blockBoost!)).toEqual({ element: "fire" });
