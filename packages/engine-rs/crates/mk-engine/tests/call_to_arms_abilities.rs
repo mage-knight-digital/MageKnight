@@ -23,6 +23,7 @@ const UTEM_SWORDSMEN: &str = "utem_swordsmen";
 const SHOCKTROOPS: &str = "shocktroops";
 const DELPHANA_MASTERS: &str = "delphana_masters";
 const MAGIC_FAMILIARS: &str = "magic_familiars";
+const ALTEM_MAGES: &str = "altem_mages";
 const PROWLERS: &str = "prowlers";
 const ENEMY_INST_0: &str = "enemy_0";
 const ENEMY_INST_1: &str = "enemy_1";
@@ -308,6 +309,46 @@ fn borrowed_unit_choice_resumes_the_casting_cards_remaining_effects() {
         "the borrowed unit stays in the offer"
     );
     assert!(state.players[0].pure_mana.iter().any(|t| t.color == ManaColor::Red));
+}
+
+#[test]
+fn borrowed_two_step_ability_resumes_the_casting_cards_effects_once_after_both_steps() {
+    let mut state = setup(&[ALTEM_MAGES]);
+    let mut undo = UndoStack::new();
+    apply(&mut state, &mut undo, cast_basic());
+    let Some(ActivePending::Choice(choice)) = state.players[0].pending.active.as_mut() else {
+        panic!("expected Call to Arms choice")
+    };
+    choice.continuation.push(ContinuationEntry {
+        effect: CardEffect::GainMana {
+            color: ManaColor::Green,
+            amount: 1,
+        },
+        source_card_id: Some(CardId::from(CALL)),
+    });
+    // Outside combat only Altem Mages' "gain two mana tokens" ability is usable.
+    while matches!(state.players[0].pending.active, Some(ActivePending::Choice(_))) {
+        apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+    }
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::UnitAbilityChoice { remaining_choices: 1, .. })
+    ));
+
+    // First color (Red): the casting card's Green mana still waits.
+    apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::UnitAbilityChoice { remaining_choices: 0, .. })
+    ));
+    assert_eq!(green_tokens(&state), 0, "continuation waits for the second color");
+
+    // Second color (Blue): the continuation runs exactly once.
+    apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 1 });
+    assert_eq!(green_tokens(&state), 1);
+    let colors: Vec<ManaColor> = state.players[0].pure_mana.iter().map(|t| t.color).collect();
+    assert!(colors.contains(&ManaColor::Red) && colors.contains(&ManaColor::Blue));
+    assert!(state.players[0].pending.is_empty());
 }
 
 #[test]
