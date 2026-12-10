@@ -12,6 +12,7 @@ use mk_data::heroes::{
 };
 use mk_data::enemy_piles::create_enemy_token_piles;
 use mk_data::offers::{create_aa_deck_and_offer, create_spell_deck_and_offer_excluding};
+use mk_data::tactics::DAY_TACTIC_IDS;
 use mk_data::unit_offers::create_unit_deck_and_offer;
 use mk_data::tiles::{find_portal, get_tile_hexes, starting_tile_hexes};
 use mk_types::enums::*;
@@ -22,20 +23,6 @@ use mk_types::scoring::ExpansionId;
 use mk_types::state::*;
 
 use crate::dummy_player;
-
-// =============================================================================
-// Day tactic IDs (matches TS DAY_TACTIC_IDS)
-// =============================================================================
-
-/// The 6 day tactics, in canonical order.
-pub const DAY_TACTIC_IDS: [&str; 6] = [
-    "early_bird",
-    "rethink",
-    "mana_steal",
-    "planning",
-    "great_start",
-    "the_right_moment",
-];
 
 // =============================================================================
 // Mana source creation

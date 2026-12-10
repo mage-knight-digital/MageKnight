@@ -1,4 +1,5 @@
 use mk_data::cards::CARD_WOUND;
+use mk_data::tactics::TACTIC_MANA_SEARCH;
 use mk_types::legal_action::LegalAction;
 use mk_types::enums::UnitState;
 use mk_types::state::{GameState, PlayerFlags};
@@ -154,7 +155,7 @@ fn can_initiate_mana_search(state: &GameState, player_idx: usize) -> bool {
     let player = &state.players[player_idx];
 
     // Must have "mana_search" selected and not used this turn
-    if player.selected_tactic.as_ref().map(|t| t.as_str()) != Some("mana_search") {
+    if player.selected_tactic.as_ref().map(|t| t.as_str()) != Some(TACTIC_MANA_SEARCH) {
         return false;
     }
     if player.tactic_state.mana_search_used_this_turn {

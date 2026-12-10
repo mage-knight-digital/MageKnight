@@ -14,6 +14,7 @@ use mk_data::cards::CARD_WOUND;
 use mk_data::levels::{get_level_from_fame, get_level_stats, is_skill_level_up};
 use mk_data::tactics::{
     get_tactics_for_time, LONG_NIGHT_DECK_REFILL_COUNT, TACTIC_LONG_NIGHT, TACTIC_PLANNING,
+    TACTIC_SPARING_POWER,
 };
 use mk_types::enums::*;
 use mk_types::ids::*;
@@ -1056,7 +1057,7 @@ fn advance_turn(state: &mut GameState, current_player_idx: usize, is_time_bendin
     // Sparing Power before-turn setup: if next player has sparing_power and hasn't flipped
     {
         let next_player = &state.players[next_player_idx];
-        if next_player.selected_tactic.as_ref().map(|t| t.as_str()) == Some("sparing_power")
+        if next_player.selected_tactic.as_ref().map(|t| t.as_str()) == Some(TACTIC_SPARING_POWER)
             && !next_player.flags.contains(PlayerFlags::TACTIC_FLIPPED)
         {
             let player = &mut state.players[next_player_idx];

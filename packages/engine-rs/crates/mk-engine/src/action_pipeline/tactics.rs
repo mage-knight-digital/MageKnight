@@ -1,7 +1,8 @@
 //! Tactic selection, decision resolution, subset selection, and activation.
 
 use mk_data::tactics::{
-    tactic_turn_order, TACTIC_LONG_NIGHT, TACTIC_MIDNIGHT_MEDITATION, TACTIC_THE_RIGHT_MOMENT,
+    tactic_turn_order, TACTIC_GREAT_START, TACTIC_LONG_NIGHT, TACTIC_MANA_STEAL,
+    TACTIC_MIDNIGHT_MEDITATION, TACTIC_PREPARATION, TACTIC_RETHINK, TACTIC_THE_RIGHT_MOMENT,
 };
 use mk_types::enums::*;
 use mk_types::events::GameEvent;
@@ -149,7 +150,7 @@ pub(super) fn apply_tactic_on_pick_effects(
 ) {
     let tid = tactic_id.as_str();
     match tid {
-        "great_start" => {
+        TACTIC_GREAT_START => {
             // Draw 2 cards immediately
             let player = &mut state.players[player_idx];
             let draw_count = 2.min(player.deck.len());
@@ -158,7 +159,7 @@ pub(super) fn apply_tactic_on_pick_effects(
                 player.hand.push(card);
             }
         }
-        "rethink" => {
+        TACTIC_RETHINK => {
             let hand_len = state.players[player_idx].hand.len();
             if hand_len > 0 {
                 state.players[player_idx].pending.active =
@@ -171,7 +172,7 @@ pub(super) fn apply_tactic_on_pick_effects(
                     }));
             }
         }
-        "mana_steal" => {
+        TACTIC_MANA_STEAL => {
             let has_available = state.source.dice.iter()
                 .any(|die| mana::can_select_mana_steal_die(state, player_idx, die));
             if has_available {
@@ -179,7 +180,7 @@ pub(super) fn apply_tactic_on_pick_effects(
                     Some(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal));
             }
         }
-        "preparation" => {
+        TACTIC_PREPARATION => {
             let deck_snapshot: Vec<CardId> = state.players[player_idx].deck.clone();
             if !deck_snapshot.is_empty() {
                 state.players[player_idx].pending.active =
