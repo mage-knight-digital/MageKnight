@@ -18,12 +18,14 @@ import {
   computeHealingBudget,
   evaluateHealingAllocation,
   extractArtifactSelectionOptions,
+  extractCircletOfProficiencyOptions,
   extractCrystalRollColorOptions,
   extractDamageToHeroOptions,
   extractDamageToUnitOptions,
   extractRewardSelectionActions,
   extractSiteActions,
   extractThugsDamagePayment,
+  extractTomeOfAllSpellsOptions,
   getEnemyDamageAssignment,
   getSiteHealingCost,
   groupCardActions,
@@ -469,6 +471,23 @@ describe("getEnemyDamageAssignment", () => {
         unitInstanceId: "unit_thug_2",
         action: { PayThugsDamageInfluence: { unit_instance_id: "unit_thug_2" } },
       },
+    ]);
+  });
+
+  it("extracts ResolveTomeOfAllSpells and ResolveCircletOfProficiency options preserving sparse indices", () => {
+    const tome2: LegalAction = { ResolveTomeOfAllSpells: { selection_index: 2 } };
+    const tome4: LegalAction = { ResolveTomeOfAllSpells: { selection_index: 4 } };
+    const circlet0: LegalAction = { ResolveCircletOfProficiency: { selection_index: 0 } };
+    const circlet1: LegalAction = { ResolveCircletOfProficiency: { selection_index: 1 } };
+    const actions: LegalAction[] = [tome2, circlet0, "Undo", tome4, circlet1];
+
+    expect(extractTomeOfAllSpellsOptions(actions)).toEqual([
+      { selectionIndex: 2, action: tome2 },
+      { selectionIndex: 4, action: tome4 },
+    ]);
+    expect(extractCircletOfProficiencyOptions(actions)).toEqual([
+      { selectionIndex: 0, action: circlet0 },
+      { selectionIndex: 1, action: circlet1 },
     ]);
   });
 });

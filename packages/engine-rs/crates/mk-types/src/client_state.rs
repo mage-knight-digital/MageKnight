@@ -176,6 +176,12 @@ pub struct ClientPendingInfo {
     /// For meditation/crystal joy: discard pile card IDs. For preparation: deck card IDs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub card_ids: Vec<CardId>,
+    /// Skill IDs for pendings that select a skill by index (Circlet of Proficiency).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skill_ids: Vec<SkillId>,
+    /// Owner-visible phase for multi-phase pendings (e.g., Tome of All Spells).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<String>,
 }
 
 /// Level-up reward data sent to the client for the selection UI.

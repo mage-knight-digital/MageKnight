@@ -3,6 +3,8 @@ import { act, useContext, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import {
+  CARD_MARCH,
+  CARD_RAGE,
   CARD_WOUND,
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
@@ -15,6 +17,7 @@ import {
   type ClientGameState,
   type ClientPlayer,
   type GameConfig,
+  type SkillId,
 } from "@mage-knight/shared";
 import { GameContext, type GameContextValue } from "../src/context/GameContext";
 import {
@@ -27,18 +30,25 @@ import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
 import { BannerProtectionDecision } from "../src/components/Overlays/BannerProtectionDecision";
 import { BookOfWisdomDecision } from "../src/components/Overlays/BookOfWisdomDecision";
+import { CircletOfProficiencyDecision } from "../src/components/Overlays/CircletOfProficiencyDecision";
 import { ManaSearchReroll } from "../src/components/Overlays/ManaSearchReroll";
+import { TomeOfAllSpellsDecision } from "../src/components/Overlays/TomeOfAllSpellsDecision";
 import { TrainingDecision } from "../src/components/Overlays/TrainingDecision";
 import { TurnActions } from "../src/components/TurnActions/TurnActions";
 import { WaitingOverlay } from "../src/components/WaitingOverlay";
 import {
   PENDING_KIND_BANNER_PROTECTION,
   PENDING_KIND_BOOK_OF_WISDOM,
+  PENDING_KIND_CIRCLET_OF_PROFICIENCY,
   PENDING_KIND_MANA_SEARCH,
+  PENDING_KIND_TOME_OF_ALL_SPELLS,
   PENDING_KIND_TRAINING,
+  PENDING_PHASE_SELECT_CARD,
+  PENDING_PHASE_SELECT_SPELL,
   type ClientMessage,
   type LegalAction,
   type RustClientGameStateFields,
+  type RustClientPendingInfo,
   type RustClientPlayerFields,
   type ServerMessage,
 } from "../src/rust/types";
@@ -1464,5 +1474,414 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
     } finally {
       mounted.dispose();
     }
+  });
+});
+
+describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", () => {
+  const CARD_SWIFTNESS = "swiftness" as CardId;
+  const CARD_WINGS_OF_WIND = "wings_of_wind" as CardId;
+  const CARD_CHARM = "charm" as CardId;
+  const SKILL_DARK_PATHS = "arythea_dark_paths" as SkillId;
+  const SKILL_DARK_NEGOTIATION = "arythea_dark_negotiation" as SkillId;
+
+  it("clicks through Tome of All Spells SelectCard (sparse hand indices) and SelectSpell via GameProvider", () => {
+    const selectMarch: LegalAction = { ResolveTomeOfAllSpells: { selection_index: 2 } };
+    const selectSwiftness: LegalAction = { ResolveTomeOfAllSpells: { selection_index: 3 } };
+    const castWings: LegalAction = { ResolveTomeOfAllSpells: { selection_index: 0 } };
+    const castCharm: LegalAction = { ResolveTomeOfAllSpells: { selection_index: 1 } };
+
+    const mounted = mountGameProviderWithFakeSocket({
+      initialSnapshot: {
+        epoch: 50,
+        legalActions: [selectMarch, selectSwiftness, "Undo"],
+        state: makeState({
+          players: [
+            makePlayer({
+              hand: [CARD_WOUND, CARD_WINGS_OF_WIND, CARD_MARCH, CARD_SWIFTNESS],
+              pending: {
+                kind: PENDING_KIND_TOME_OF_ALL_SPELLS,
+                label: "Tome of All Spells: Choose a card to discard",
+                phase: PENDING_PHASE_SELECT_CARD,
+                options: [
+                  "Discard Wound",
+                  "Discard Wings of Wind",
+                  "Discard March",
+                  "Discard Swiftness",
+                ],
+                cardIds: [CARD_WOUND, CARD_WINGS_OF_WIND, CARD_MARCH, CARD_SWIFTNESS],
+              } as RustClientPendingInfo,
+            }),
+          ],
+        }),
+      },
+      onServerAction: (action, cur) => {
+        if (typeof action !== "object" || !("ResolveTomeOfAllSpells" in action)) return null;
+        if (cur.epoch === 50 && action.ResolveTomeOfAllSpells.selection_index === 3) {
+          return {
+            epoch: 51,
+            legalActions: [castWings, castCharm, "Undo"],
+            state: makeState({
+              players: [
+                makePlayer({
+                  hand: [CARD_WOUND, CARD_WINGS_OF_WIND, CARD_MARCH],
+                  pending: {
+                    kind: PENDING_KIND_TOME_OF_ALL_SPELLS,
+                    label: "Tome of All Spells: Choose a Spell (basic)",
+                    phase: PENDING_PHASE_SELECT_SPELL,
+                    options: ["Cast Wings of Wind", "Cast Charm"],
+                    cardIds: [CARD_WINGS_OF_WIND, CARD_CHARM],
+                  } as RustClientPendingInfo,
+                }),
+              ],
+            }),
+          };
+        }
+        if (cur.epoch === 51 && action.ResolveTomeOfAllSpells.selection_index === 1) {
+          return {
+            epoch: 52,
+            legalActions: ["EndTurn"],
+            state: makeState({
+              players: [
+                makePlayer({
+                  hand: [CARD_WOUND, CARD_WINGS_OF_WIND, CARD_MARCH],
+                  influencePoints: 4,
+                  pending: null,
+                }),
+              ],
+            }),
+          };
+        }
+        return null;
+      },
+      children: <TomeOfAllSpellsDecision />,
+    });
+
+    try {
+      const phase1Overlay = mounted.dom.container.querySelector(
+        '[data-testid="tome-of-all-spells-overlay"]'
+      );
+      expect(phase1Overlay?.getAttribute("data-phase")).toBe(PENDING_PHASE_SELECT_CARD);
+      expect(mounted.dom.queryButton("tome-of-all-spells-option-0")).toBeNull();
+      expect(mounted.dom.queryButton("tome-of-all-spells-option-1")).toBeNull();
+      expect(
+        mounted.dom.queryButton("tome-of-all-spells-option-2")?.getAttribute("data-card-id")
+      ).toBe(CARD_MARCH);
+      expect(
+        mounted.dom.queryButton("tome-of-all-spells-option-3")?.getAttribute("data-card-id")
+      ).toBe(CARD_SWIFTNESS);
+      expect(mounted.dom.container.textContent).toContain("Discard Swiftness");
+
+      mounted.dom.clickButton("tome-of-all-spells-option-3");
+      mounted.flush();
+
+      const phase2Overlay = mounted.dom.container.querySelector(
+        '[data-testid="tome-of-all-spells-overlay"]'
+      );
+      expect(phase2Overlay?.getAttribute("data-phase")).toBe(PENDING_PHASE_SELECT_SPELL);
+      expect(mounted.dom.container.textContent).toContain(
+        "Tome of All Spells: Choose a Spell (basic)"
+      );
+      expect(
+        mounted.dom.queryButton("tome-of-all-spells-option-0")?.getAttribute("data-card-id")
+      ).toBe(CARD_WINGS_OF_WIND);
+      expect(
+        mounted.dom.queryButton("tome-of-all-spells-option-1")?.getAttribute("data-card-id")
+      ).toBe(CARD_CHARM);
+      expect(mounted.dom.container.textContent).toContain("Cast Charm");
+
+      mounted.dom.clickButton("tome-of-all-spells-option-1");
+      mounted.flush();
+
+      expect(mounted.sentActions).toEqual([
+        { type: "action", action: { ResolveTomeOfAllSpells: { selection_index: 3 } }, epoch: 50 },
+        { type: "action", action: { ResolveTomeOfAllSpells: { selection_index: 1 } }, epoch: 51 },
+      ]);
+      expect(mounted.dom.queryButton("tome-of-all-spells-option-1")).toBeNull();
+    } finally {
+      mounted.dispose();
+    }
+  });
+
+  it("shows Circlet of Proficiency skill options with skill IDs and dispatches exact legal token", () => {
+    const pickDarkPaths: LegalAction = { ResolveCircletOfProficiency: { selection_index: 0 } };
+    const pickDarkNegotiation: LegalAction = { ResolveCircletOfProficiency: { selection_index: 1 } };
+
+    const mounted = mountGameProviderWithFakeSocket({
+      initialSnapshot: {
+        epoch: 60,
+        legalActions: [pickDarkPaths, pickDarkNegotiation, "Undo"],
+        state: makeState({
+          players: [
+            makePlayer({
+              hand: [CARD_MARCH, CARD_RAGE],
+              pending: {
+                kind: PENDING_KIND_CIRCLET_OF_PROFICIENCY,
+                label: "Circlet of Proficiency: Choose a skill to use",
+                options: ["Use Arythea Dark Paths", "Use Arythea Dark Negotiation"],
+                skillIds: [SKILL_DARK_PATHS, SKILL_DARK_NEGOTIATION],
+              } as RustClientPendingInfo,
+            }),
+          ],
+        }),
+      },
+      onServerAction: (action, cur) => {
+        if (
+          typeof action === "object" &&
+          "ResolveCircletOfProficiency" in action &&
+          action.ResolveCircletOfProficiency.selection_index === 1
+        ) {
+          return {
+            epoch: cur.epoch + 1,
+            legalActions: ["EndTurn"],
+            state: makeState({
+              players: [makePlayer({ influencePoints: 2, pending: null })],
+            }),
+          };
+        }
+        return null;
+      },
+      children: <CircletOfProficiencyDecision />,
+    });
+
+    try {
+      const btn0 = mounted.dom.queryButton("circlet-of-proficiency-option-0");
+      const btn1 = mounted.dom.queryButton("circlet-of-proficiency-option-1");
+      expect(btn0?.getAttribute("data-skill-id")).toBe(SKILL_DARK_PATHS);
+      expect(btn1?.getAttribute("data-skill-id")).toBe(SKILL_DARK_NEGOTIATION);
+      expect(btn1?.getAttribute("data-card-id")).toBeNull();
+      expect(btn1?.querySelector("img")?.getAttribute("src")).toContain(
+        "skills/arythea_dark_negotiation.jpg"
+      );
+      expect(btn1?.textContent).toContain("Use Arythea Dark Negotiation");
+
+      mounted.dom.clickButton("circlet-of-proficiency-option-1");
+      mounted.flush();
+
+      expect(mounted.sentActions).toEqual([
+        {
+          type: "action",
+          action: { ResolveCircletOfProficiency: { selection_index: 1 } },
+          epoch: 60,
+        },
+      ]);
+      expect(mounted.dom.queryButton("circlet-of-proficiency-option-1")).toBeNull();
+    } finally {
+      mounted.dispose();
+    }
+  });
+
+  it("fails closed without guessing when Tome phase/cardIds/labels or Circlet skillIds/labels are missing", () => {
+    const tomeMissingPhase = mountGameProviderWithFakeSocket({
+      initialSnapshot: {
+        epoch: 70,
+        legalActions: [{ ResolveTomeOfAllSpells: { selection_index: 0 } }],
+        state: makeState({
+          players: [
+            makePlayer({
+              hand: [CARD_MARCH],
+              pending: {
+                kind: PENDING_KIND_TOME_OF_ALL_SPELLS,
+                label: "Tome of All Spells",
+                options: ["Discard March"],
+                cardIds: [CARD_MARCH],
+              },
+            }),
+          ],
+        }),
+      },
+      children: <TomeOfAllSpellsDecision />,
+    });
+    try {
+      expect(
+        tomeMissingPhase.dom.container.querySelector('[data-testid="tome-of-all-spells-overlay"]')
+      ).toBeNull();
+    } finally {
+      tomeMissingPhase.dispose();
+    }
+
+    const tomeMissingCardIds = mountGameProviderWithFakeSocket({
+      initialSnapshot: {
+        epoch: 71,
+        legalActions: [{ ResolveTomeOfAllSpells: { selection_index: 0 } }],
+        state: makeState({
+          players: [
+            makePlayer({
+              hand: [CARD_MARCH],
+              pending: {
+                kind: PENDING_KIND_TOME_OF_ALL_SPELLS,
+                label: "Tome of All Spells: Choose a Spell (basic)",
+                phase: PENDING_PHASE_SELECT_SPELL,
+                options: ["Cast Charm"],
+              } as RustClientPendingInfo,
+            }),
+          ],
+        }),
+      },
+      children: <TomeOfAllSpellsDecision />,
+    });
+    try {
+      expect(
+        tomeMissingCardIds.dom.container.querySelector('[data-testid="tome-of-all-spells-overlay"]')
+      ).toBeNull();
+    } finally {
+      tomeMissingCardIds.dispose();
+    }
+
+    const tomeMissingLabel = mountGameProviderWithFakeSocket({
+      initialSnapshot: {
+        epoch: 72,
+        legalActions: [{ ResolveTomeOfAllSpells: { selection_index: 0 } }],
+        state: makeState({
+          players: [
+            makePlayer({
+              hand: [CARD_MARCH],
+              pending: {
+                kind: PENDING_KIND_TOME_OF_ALL_SPELLS,
+                label: "Tome of All Spells: Choose a Spell (basic)",
+                phase: PENDING_PHASE_SELECT_SPELL,
+                options: [],
+                cardIds: [CARD_CHARM],
+              } as RustClientPendingInfo,
+            }),
+          ],
+        }),
+      },
+      children: <TomeOfAllSpellsDecision />,
+    });
+    try {
+      expect(
+        tomeMissingLabel.dom.container.querySelector('[data-testid="tome-of-all-spells-overlay"]')
+      ).toBeNull();
+    } finally {
+      tomeMissingLabel.dispose();
+    }
+
+    const circletMissingSkillIds = mountGameProviderWithFakeSocket({
+      initialSnapshot: {
+        epoch: 73,
+        legalActions: [{ ResolveCircletOfProficiency: { selection_index: 0 } }],
+        state: makeState({
+          players: [
+            makePlayer({
+              hand: [CARD_MARCH],
+              pending: {
+                kind: PENDING_KIND_CIRCLET_OF_PROFICIENCY,
+                label: "Circlet of Proficiency: Choose a skill to use",
+                options: ["Use Arythea Dark Paths"],
+              },
+            }),
+          ],
+        }),
+      },
+      children: <CircletOfProficiencyDecision />,
+    });
+    try {
+      expect(
+        circletMissingSkillIds.dom.container.querySelector(
+          '[data-testid="circlet-of-proficiency-overlay"]'
+        )
+      ).toBeNull();
+    } finally {
+      circletMissingSkillIds.dispose();
+    }
+
+    const circletMissingLabel = mountGameProviderWithFakeSocket({
+      initialSnapshot: {
+        epoch: 74,
+        legalActions: [{ ResolveCircletOfProficiency: { selection_index: 0 } }],
+        state: makeState({
+          players: [
+            makePlayer({
+              hand: [CARD_MARCH],
+              pending: {
+                kind: PENDING_KIND_CIRCLET_OF_PROFICIENCY,
+                label: "Circlet of Proficiency: Choose a skill to use",
+                options: [],
+                skillIds: [SKILL_DARK_PATHS],
+              } as RustClientPendingInfo,
+            }),
+          ],
+        }),
+      },
+      children: <CircletOfProficiencyDecision />,
+    });
+    try {
+      expect(
+        circletMissingLabel.dom.container.querySelector(
+          '[data-testid="circlet-of-proficiency-overlay"]'
+        )
+      ).toBeNull();
+    } finally {
+      circletMissingLabel.dispose();
+    }
+
+    const circletRedacted = mountGameProviderWithFakeSocket({
+      initialSnapshot: {
+        epoch: 75,
+        legalActions: [{ ResolveCircletOfProficiency: { selection_index: 0 } }],
+        state: makeState({
+          players: [
+            makePlayer({
+              hand: [CARD_MARCH],
+              pending: {
+                kind: PENDING_KIND_CIRCLET_OF_PROFICIENCY,
+                label: "Circlet of Proficiency",
+                options: [],
+              },
+            }),
+          ],
+        }),
+      },
+      children: <CircletOfProficiencyDecision />,
+    });
+    try {
+      expect(
+        circletRedacted.dom.container.querySelector(
+          '[data-testid="circlet-of-proficiency-overlay"]'
+        )
+      ).toBeNull();
+    } finally {
+      circletRedacted.dispose();
+    }
+  });
+
+  it("detects unredacted Circlet skillIds and Tome phase in hotseat viewer fallback", () => {
+    const circletState = makeState({
+      viewerPlayerId: undefined,
+      currentPlayerId: "player_0",
+      players: [
+        makePlayer({ id: "player_0", hand: [], pending: null }),
+        makePlayer({
+          id: "player_1",
+          hand: [],
+          pending: {
+            kind: PENDING_KIND_CIRCLET_OF_PROFICIENCY,
+            label: "Circlet of Proficiency: Choose a skill to use",
+            options: [],
+            skillIds: [SKILL_DARK_PATHS],
+          } as RustClientPendingInfo,
+        }),
+      ],
+    });
+    expect(resolveHotseatViewerPlayerId(circletState)).toBe("player_1");
+
+    const tomeState = makeState({
+      viewerPlayerId: undefined,
+      currentPlayerId: "player_0",
+      players: [
+        makePlayer({ id: "player_0", hand: [], pending: null }),
+        makePlayer({
+          id: "player_1",
+          hand: [],
+          pending: {
+            kind: PENDING_KIND_TOME_OF_ALL_SPELLS,
+            label: "Tome of All Spells",
+            options: [],
+            phase: PENDING_PHASE_SELECT_SPELL,
+          } as RustClientPendingInfo,
+        }),
+      ],
+    });
+    expect(resolveHotseatViewerPlayerId(tomeState)).toBe("player_1");
   });
 });

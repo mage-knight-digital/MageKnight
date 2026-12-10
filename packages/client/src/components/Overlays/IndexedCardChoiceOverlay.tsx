@@ -1,11 +1,13 @@
-import type { ClientPlayer } from "@mage-knight/shared";
+import type { ClientPlayer, SkillId } from "@mage-knight/shared";
 import type { IndexedSelectionOption } from "../../rust/legalActionUtils";
 import { findAction } from "../../rust/legalActionUtils";
-import type { LegalAction } from "../../rust/types";
+import type { LegalAction, RustClientPendingInfo } from "../../rust/types";
+import { skillImagePath } from "../../utils/skillImagePath";
 
 export interface IndexedCardChoiceItem {
   readonly selectionIndex: number;
   readonly cardId?: string;
+  readonly skillId?: SkillId;
   readonly label: string;
   readonly action: LegalAction;
 }
@@ -13,6 +15,7 @@ export interface IndexedCardChoiceItem {
 export interface IndexedCardChoiceViewModel {
   readonly isActive: boolean;
   readonly title: string;
+  readonly phase?: string;
   readonly items: readonly IndexedCardChoiceItem[];
   readonly undoAction?: LegalAction;
 }
@@ -24,46 +27,91 @@ function formatCardName(cardId: string): string {
     .join(" ");
 }
 
+export interface IndexedCardChoiceConfig {
+  readonly idSource?: "card_or_hand" | "card_strict" | "skill_strict";
+  readonly allowedPhases?: readonly string[];
+  readonly requireExplicitLabel?: boolean;
+}
+
+function inactiveModel(defaultTitle: string): IndexedCardChoiceViewModel {
+  return {
+    isActive: false,
+    title: defaultTitle,
+    items: [],
+  };
+}
+
 export function buildIndexedCardChoiceModel(
   player: ClientPlayer | null,
   expectedKind: string,
   defaultTitle: string,
   options: readonly IndexedSelectionOption[],
-  legalActions: LegalAction[]
+  legalActions: LegalAction[],
+  config: IndexedCardChoiceConfig = {},
 ): IndexedCardChoiceViewModel {
-  const pending = player?.pending;
+  const pending = player?.pending as RustClientPendingInfo | null | undefined;
   const isActive = pending?.kind === expectedKind && options.length > 0;
   if (!isActive || !pending) {
-    return {
-      isActive: false,
-      title: defaultTitle,
-      items: [],
-    };
+    return inactiveModel(defaultTitle);
   }
 
+  let phase: string | undefined;
+  if (config.allowedPhases) {
+    if (!pending.phase || !config.allowedPhases.includes(pending.phase)) {
+      return inactiveModel(defaultTitle);
+    }
+    phase = pending.phase;
+  }
+
+  const idSource = config.idSource ?? "card_or_hand";
   const hand = Array.isArray(player?.hand) ? player.hand : [];
   const cardIds = pending.cardIds ?? [];
+  const skillIds = pending.skillIds ?? [];
 
-  const items: IndexedCardChoiceItem[] = options.map((opt) => {
-    const cardId = cardIds[opt.selectionIndex] ?? hand[opt.selectionIndex];
+  const items: IndexedCardChoiceItem[] = [];
+  for (const opt of options) {
     const explicitLabel = pending.options[opt.selectionIndex];
+    if (config.requireExplicitLabel && (!explicitLabel || explicitLabel.length === 0)) {
+      return inactiveModel(defaultTitle);
+    }
+
+    let cardId: string | undefined;
+    let skillId: SkillId | undefined;
+    if (idSource === "skill_strict") {
+      skillId = skillIds[opt.selectionIndex];
+      if (!skillId) {
+        return inactiveModel(defaultTitle);
+      }
+    } else {
+      cardId =
+        idSource === "card_strict"
+          ? cardIds[opt.selectionIndex]
+          : (cardIds[opt.selectionIndex] ?? hand[opt.selectionIndex]);
+      if (idSource === "card_strict" && !cardId) {
+        return inactiveModel(defaultTitle);
+      }
+    }
+
+    const fallbackId = skillId ?? cardId;
     const label =
       explicitLabel && explicitLabel.length > 0
         ? explicitLabel
-        : cardId
-          ? formatCardName(cardId)
+        : fallbackId
+          ? formatCardName(fallbackId)
           : `Option ${opt.selectionIndex + 1}`;
-    return {
+    items.push({
       selectionIndex: opt.selectionIndex,
       cardId,
+      skillId,
       label,
       action: opt.action,
-    };
-  });
+    });
+  }
 
   return {
     isActive: true,
     title: pending.label || defaultTitle,
+    phase,
     items,
     undoAction: findAction(legalActions, "Undo"),
   };
@@ -89,7 +137,11 @@ export function IndexedCardChoiceView({
   }
 
   return (
-    <div className="overlay" data-testid={`${testIdPrefix}-overlay`}>
+    <div
+      className="overlay"
+      data-testid={`${testIdPrefix}-overlay`}
+      data-phase={model.phase}
+    >
       <div className="overlay__content choice-selection">
         <h2 className="choice-selection__title">{model.title}</h2>
         <div
@@ -108,8 +160,13 @@ export function IndexedCardChoiceView({
               key={item.selectionIndex}
               type="button"
               data-testid={`${testIdPrefix}-option-${item.selectionIndex}`}
+              data-card-id={item.cardId}
+              data-skill-id={item.skillId}
               onClick={() => onDispatch(item.action, epoch)}
               style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "0.6rem",
                 padding: "0.9rem 1.4rem",
                 borderRadius: "8px",
                 background: accentColor,
@@ -120,7 +177,19 @@ export function IndexedCardChoiceView({
                 fontWeight: 600,
               }}
             >
-              {item.label}
+              {item.skillId && (
+                <img
+                  src={skillImagePath(item.skillId)}
+                  alt=""
+                  style={{
+                    width: "32px",
+                    height: "32px",
+                    borderRadius: "50%",
+                    objectFit: "cover",
+                  }}
+                />
+              )}
+              <span>{item.label}</span>
             </button>
           ))}
         </div>

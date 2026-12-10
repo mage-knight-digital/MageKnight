@@ -1,3 +1,5 @@
+import type { ClientPendingInfo, SkillId } from "@mage-knight/shared";
+
 /**
  * Wire protocol types for the Rust mk-server WebSocket API.
  *
@@ -16,7 +18,12 @@ export const TACTIC_DECISION_DATA_LONG_NIGHT_SKIP = "long_night_skip" as const;
 export const PENDING_KIND_BANNER_PROTECTION = "banner_protection" as const;
 export const PENDING_KIND_TRAINING = "training" as const;
 export const PENDING_KIND_BOOK_OF_WISDOM = "book_of_wisdom" as const;
+export const PENDING_KIND_TOME_OF_ALL_SPELLS = "tome_of_all_spells" as const;
+export const PENDING_KIND_CIRCLET_OF_PROFICIENCY = "circlet_of_proficiency" as const;
 export const PENDING_KIND_MANA_SEARCH = "mana_search" as const;
+
+export const PENDING_PHASE_SELECT_CARD = "select_card" as const;
+export const PENDING_PHASE_SELECT_SPELL = "select_spell" as const;
 
 export type TacticDecisionData =
   | { type: "mana_steal"; die_index: number }
@@ -263,6 +270,13 @@ export interface RustClientPlayerFields {
   readonly isInteracting?: boolean;
   readonly reputationBonusAppliedThisTurn?: boolean;
 }
+
+export interface RustClientPendingFields {
+  readonly skillIds?: readonly SkillId[];
+  readonly phase?: string;
+}
+
+export type RustClientPendingInfo = ClientPendingInfo & RustClientPendingFields;
 
 export interface RustClientGameStateFields {
   readonly viewerPlayerId?: string;

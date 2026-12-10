@@ -6,8 +6,11 @@
 use mk_data::enemies::get_enemy;
 use mk_types::client_state::*;
 use mk_types::enums::*;
-use mk_types::ids::{CardId, PlayerId, TacticId};
-use mk_types::pending::ActivePending;
+use mk_types::ids::{CardId, PlayerId, SkillId, TacticId};
+use mk_types::pending::{ActivePending, TomeOfAllSpellsPhase};
+
+pub const PENDING_PHASE_SELECT_CARD: &str = "select_card";
+pub const PENDING_PHASE_SELECT_SPELL: &str = "select_spell";
 use mk_types::state::*;
 
 /// Convert full game state to a client-visible view for a specific player.
@@ -180,7 +183,7 @@ fn to_client_pending(
     state: &GameState,
 ) -> ClientPendingInfo {
     let kind = pending_kind(active).to_string();
-    let label = crate::choice_description::pending_label(active).to_string();
+    let label = crate::choice_description::pending_label_for_viewer(active, is_self).to_string();
     let options = if is_self {
         let description = crate::choice_description::describe_pending(active, player, state);
         if description.transport_payload.is_empty() {
@@ -212,6 +215,8 @@ fn to_client_pending(
         None
     };
     let card_ids = pending_card_ids(active, player, is_self);
+    let skill_ids = pending_skill_ids(active, is_self);
+    let phase = pending_phase(active, is_self);
     ClientPendingInfo {
         kind,
         label,
@@ -219,6 +224,8 @@ fn to_client_pending(
         selected,
         level_up_data,
         card_ids,
+        skill_ids,
+        phase,
     }
 }
 
@@ -258,8 +265,39 @@ fn pending_card_ids(active: &ActivePending, player: &PlayerState, is_self: bool)
                 bow.available_offer_cards.to_vec()
             }
         },
+        ActivePending::TomeOfAllSpells(tome) if is_self => match tome.phase {
+            TomeOfAllSpellsPhase::SelectCard => player.hand.clone(),
+            TomeOfAllSpellsPhase::SelectSpell => tome.available_spells.clone(),
+        },
         ActivePending::ArtifactSelection(sel) if is_self => sel.choices.to_vec(),
         _ => Vec::new(),
+    }
+}
+
+/// Expose skill IDs for pendings that select a skill by index (owner-only).
+fn pending_skill_ids(active: &ActivePending, is_self: bool) -> Vec<SkillId> {
+    match active {
+        ActivePending::CircletOfProficiency(circlet) if is_self => {
+            circlet.available_skills.clone()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Expose phase identifiers for multi-phase pendings whose index domain changes by phase.
+fn pending_phase(active: &ActivePending, is_self: bool) -> Option<String> {
+    if !is_self {
+        return None;
+    }
+    match active {
+        ActivePending::TomeOfAllSpells(tome) => Some(
+            match tome.phase {
+                TomeOfAllSpellsPhase::SelectCard => PENDING_PHASE_SELECT_CARD,
+                TomeOfAllSpellsPhase::SelectSpell => PENDING_PHASE_SELECT_SPELL,
+            }
+            .to_string(),
+        ),
+        _ => None,
     }
 }
 

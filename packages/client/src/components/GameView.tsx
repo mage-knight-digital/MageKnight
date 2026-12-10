@@ -25,6 +25,8 @@ import { GladeWoundDecision } from "./Overlays/GladeWoundDecision";
 import { BannerProtectionDecision } from "./Overlays/BannerProtectionDecision";
 import { TrainingDecision } from "./Overlays/TrainingDecision";
 import { BookOfWisdomDecision } from "./Overlays/BookOfWisdomDecision";
+import { TomeOfAllSpellsDecision } from "./Overlays/TomeOfAllSpellsDecision";
+import { CircletOfProficiencyDecision } from "./Overlays/CircletOfProficiencyDecision";
 import { CrystalJoyReclaimDecision } from "./Overlays/CrystalJoyReclaimDecision";
 import { MeditationDecision } from "./Overlays/MeditationDecision";
 import { RestCompletionOverlay } from "./Overlays/RestCompletionOverlay";
@@ -127,6 +129,8 @@ export function GameView() {
       <BannerProtectionDecision />
       <TrainingDecision />
       <BookOfWisdomDecision />
+      <TomeOfAllSpellsDecision />
+      <CircletOfProficiencyDecision />
       <GladeWoundDecision />
       <CrystalJoyReclaimDecision />
       <MeditationDecision />

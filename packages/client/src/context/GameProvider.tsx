@@ -32,6 +32,7 @@ import {
   type LobbyState,
   type OnlineSessionParams,
   type RustClientGameStateFields,
+  type RustClientPendingInfo,
 } from "../rust";
 import { buildOnlineWsUrl } from "../runtime/rustServerUrl";
 import { HotseatPassScreen } from "../components/HotseatPassScreen";
@@ -63,13 +64,15 @@ let nextLogId = 1;
 const DEFAULT_PLAYER_ID = "player_0" as const;
 
 function hasUnredactedPending(player: ClientGameState["players"][number]): boolean {
-  const pending = player.pending;
+  const pending = player.pending as RustClientPendingInfo | null;
   if (!pending) return false;
   return (
     pending.options.length > 0 ||
     (pending.cardIds?.length ?? 0) > 0 ||
+    (pending.skillIds?.length ?? 0) > 0 ||
     (pending.selected?.length ?? 0) > 0 ||
-    pending.levelUpData != null
+    pending.levelUpData != null ||
+    pending.phase != null
   );
 }
 
