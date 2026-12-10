@@ -11,7 +11,12 @@ import {
   type CardId,
   type GameConfig,
 } from "@mage-knight/shared";
-import { GameContext, type GameContextValue } from "../src/context/GameContext";
+import {
+  ACTION_LOG_TYPE_ACTION,
+  ACTION_LOG_TYPE_EVENTS,
+  GameContext,
+  type GameContextValue,
+} from "../src/context/GameContext";
 import { GameProvider } from "../src/context/GameProvider";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
@@ -361,7 +366,11 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       harness.dom.clickButton("end-turn-btn");
       expect(harness.getCtx()?.epoch).toBe(1);
       expect(harness.getCtx()?.events).toHaveLength(3);
-      expect(harness.getCtx()?.actionLog).toHaveLength(1);
+      expect(harness.getCtx()?.actionLog.map((entry) => entry.type)).toEqual([
+        ACTION_LOG_TYPE_EVENTS,
+        ACTION_LOG_TYPE_ACTION,
+        ACTION_LOG_TYPE_EVENTS,
+      ]);
 
       // Drop socket #1 unexpectedly
       harness.sockets[0]!.closeFromServer();
@@ -575,7 +584,10 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       harness.sockets[0]!.open();
       harness.dom.clickButton("end-turn-btn");
       expect(harness.getCtx()?.events).toEqual([sampleEvent("fresh_game_1")]);
-      expect(harness.getCtx()?.actionLog).toHaveLength(1);
+      expect(harness.getCtx()?.actionLog.map((entry) => entry.type)).toEqual([
+        ACTION_LOG_TYPE_EVENTS,
+        ACTION_LOG_TYPE_ACTION,
+      ]);
       expect(harness.dom.query(".hotseat-pass")).not.toBeNull();
 
       // Disconnect: no second socket or silent new_game; lost-session overlay shown
@@ -595,7 +607,11 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       expect(harness.dom.query(".hotseat-pass")).toBeNull();
       expect(harness.getCtx()?.epoch).toBe(0);
       expect(harness.getCtx()?.myPlayerId).toBe("player_0");
-      expect(harness.getCtx()?.actionLog).toEqual([]);
+      expect(harness.getCtx()?.actionLog).toHaveLength(1);
+      expect(harness.getCtx()?.actionLog[0]).toMatchObject({
+        type: ACTION_LOG_TYPE_EVENTS,
+        data: [sampleEvent("fresh_game_2")],
+      });
       expect(harness.getCtx()?.events).toEqual([sampleEvent("fresh_game_2")]);
     } finally {
       harness.dispose();
@@ -1029,7 +1045,11 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
         sampleEvent("prev_game_event"),
         sampleEvent("prev_action_event"),
       ]);
-      expect(harness.getCtx()?.actionLog).toHaveLength(1);
+      expect(harness.getCtx()?.actionLog.map((entry) => entry.type)).toEqual([
+        ACTION_LOG_TYPE_EVENTS,
+        ACTION_LOG_TYPE_ACTION,
+        ACTION_LOG_TYPE_EVENTS,
+      ]);
 
       // Exhaust reconnect attempts to reach the Connection Lost screen over a disconnected socket.
       harness.sockets[0]!.closeFromServer();
@@ -1074,7 +1094,11 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
         sampleEvent("prev_game_event"),
         sampleEvent("prev_action_event"),
       ]);
-      expect(harness.getCtx()?.actionLog).toHaveLength(1);
+      expect(harness.getCtx()?.actionLog.map((entry) => entry.type)).toEqual([
+        ACTION_LOG_TYPE_EVENTS,
+        ACTION_LOG_TYPE_ACTION,
+        ACTION_LOG_TYPE_EVENTS,
+      ]);
       expect(harness.dom.queryButton("end-turn-btn")?.disabled).toBe(false);
     } finally {
       harness.dispose();
@@ -1310,7 +1334,11 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
         epoch: 2,
         events: [sampleEvent("game_a_turn")],
       });
-      expect(harness.getCtx()?.actionLog).toHaveLength(1);
+      expect(harness.getCtx()?.actionLog.map((entry) => entry.type)).toEqual([
+        ACTION_LOG_TYPE_EVENTS,
+        ACTION_LOG_TYPE_ACTION,
+        ACTION_LOG_TYPE_EVENTS,
+      ]);
 
       harness.sockets[0]!.closeFromServer();
       for (let attempt = 1; attempt <= 5; attempt++) {
@@ -1346,7 +1374,11 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       });
       expect(harness.dom.query('[data-testid="session-lost-overlay"]')).toBeNull();
       expect(harness.getCtx()?.events).toEqual([sampleEvent("game_b_start")]);
-      expect(harness.getCtx()?.actionLog).toEqual([]);
+      expect(harness.getCtx()?.actionLog).toHaveLength(1);
+      expect(harness.getCtx()?.actionLog[0]).toMatchObject({
+        type: ACTION_LOG_TYPE_EVENTS,
+        data: [sampleEvent("game_b_start")],
+      });
       expect(harness.getCtx()?.state?.round).toBe(1);
     } finally {
       harness.dispose();

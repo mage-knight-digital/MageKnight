@@ -81,6 +81,8 @@ export const SERVER_MSG_GAME_STARTED = "game_started" as const;
 export const SERVER_MSG_ERROR = "error" as const;
 export const SERVER_MSG_PONG = "pong" as const;
 
+export const RUST_EVENT_GAME_STARTED = "gameStarted" as const;
+
 // =============================================================================
 // Helper functions
 // =============================================================================

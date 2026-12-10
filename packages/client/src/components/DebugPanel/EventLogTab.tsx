@@ -1,25 +1,53 @@
 /**
- * EventLogTab - Debug view of all actions and server responses
+ * EventLogTab - Debug view of all actions and server event batches
  *
  * Shows a chronological log of:
  * - Actions sent to the server (blue)
- * - Events received from the server (green)
+ * - Event batches received from the server or replay frame (green)
  *
  * Useful for debugging issues where the UI doesn't respond as expected.
  */
 
-import { useRef, useEffect, useState } from "react";
-import { useGame } from "../../hooks/useGame";
-import type { ActionLogEntry } from "../../context/GameContext";
+import { useEffect, useRef, useState } from "react";
 import type { RustEvent } from "@mage-knight/shared";
-import type { LegalAction } from "../../rust/types";
-import { actionType } from "../../rust/types";
+import {
+  ACTION_LOG_TYPE_ACTION,
+  SESSION_MODE_REPLAY,
+  type ActionLogEntry,
+} from "../../context/GameContext";
+import { useGame } from "../../hooks/useGame";
+import { useReplay } from "../../hooks/useReplay";
+import { actionType, type LegalAction } from "../../rust/types";
+import { isWireLegalAction, writeToClipboard } from "./debugReport";
+
+interface CopyFeedbackState {
+  readonly isError: boolean;
+  readonly message: string;
+}
 
 export function EventLogTab() {
-  const { actionLog, clearActionLog, isActionLogEnabled, setActionLogEnabled } = useGame();
+  const {
+    actionLog,
+    clearActionLog,
+    isActionLogEnabled,
+    setActionLogEnabled,
+    sessionMode,
+  } = useGame();
+  const replay = useReplay();
   const logContainerRef = useRef<HTMLDivElement>(null);
+  const isMountedRef = useRef(true);
   const [autoScroll, setAutoScroll] = useState(true);
   const [expandedEntries, setExpandedEntries] = useState<Set<number>>(new Set());
+  const [copyFeedback, setCopyFeedback] = useState<CopyFeedbackState | null>(null);
+
+  const isReplay = sessionMode === SESSION_MODE_REPLAY || replay !== null;
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   // Auto-scroll to bottom when new entries are added
   useEffect(() => {
@@ -48,20 +76,34 @@ export function EventLogTab() {
     setExpandedEntries(new Set());
   };
 
-  const copyLogToClipboard = () => {
+  const formatEntryTime = (entry: ActionLogEntry): string => {
+    return isReplay ? `Frame ${entry.id - 1}` : entry.timestamp.toLocaleTimeString();
+  };
+
+  const copyLogToClipboard = async () => {
     const logText = actionLog
       .map((entry) => {
-        const time = entry.timestamp.toLocaleTimeString();
+        const time = formatEntryTime(entry);
         const type = entry.type.toUpperCase();
         const data = JSON.stringify(entry.data, null, 2);
         return `[${time}] ${type}:\n${data}`;
       })
       .join("\n\n");
-    navigator.clipboard.writeText(logText);
+
+    const result = await writeToClipboard(logText);
+    if (!isMountedRef.current) return;
+    if (result.ok) {
+      setCopyFeedback({ isError: false, message: "Copied event log to clipboard." });
+    } else {
+      setCopyFeedback({
+        isError: true,
+        message: `${result.reason} Expand entries below or use Client State → Download JSON.`,
+      });
+    }
   };
 
   const formatActionSummary = (action: LegalAction): string => {
-    return actionType(action);
+    return isWireLegalAction(action) ? actionType(action) : String(action);
   };
 
   const formatEventsSummary = (events: readonly RustEvent[]): string => {
@@ -70,15 +112,14 @@ export function EventLogTab() {
       const event = events[0];
       return event ? event.type : "Unknown event";
     }
-    // Show first event type and count
     const first = events[0];
     return `${first?.type || "Unknown"} +${events.length - 1} more`;
   };
 
   const renderEntry = (entry: ActionLogEntry) => {
     const isExpanded = expandedEntries.has(entry.id);
-    const time = entry.timestamp.toLocaleTimeString();
-    const isAction = entry.type === "action";
+    const time = formatEntryTime(entry);
+    const isAction = entry.type === ACTION_LOG_TYPE_ACTION;
 
     const summary = isAction
       ? formatActionSummary(entry.data as LegalAction)
@@ -89,10 +130,11 @@ export function EventLogTab() {
         key={entry.id}
         className={`event-log-entry event-log-entry--${entry.type}`}
       >
-        <div
+        <button
+          type="button"
           className="event-log-entry__header"
           onClick={() => toggleEntry(entry.id)}
-          style={{ cursor: "pointer" }}
+          aria-expanded={isExpanded}
         >
           <span className="event-log-entry__expand">
             {isExpanded ? "▼" : "▶"}
@@ -102,7 +144,7 @@ export function EventLogTab() {
             {isAction ? "ACTION" : "EVENTS"}
           </span>
           <span className="event-log-entry__summary">{summary}</span>
-        </div>
+        </button>
         {isExpanded && (
           <pre className="event-log-entry__data">
             {JSON.stringify(entry.data, null, 2)}
@@ -112,13 +154,20 @@ export function EventLogTab() {
     );
   };
 
+  const actionCount = actionLog.filter((e) => e.type === ACTION_LOG_TYPE_ACTION).length;
+  const eventBatchCount = actionLog.length - actionCount;
+
   return (
     <div className="event-log-tab">
       <div className="event-log-tab__controls">
-        <label className="event-log-tab__toggle">
+        <label
+          className="event-log-tab__toggle"
+          title={isReplay ? "Replay event log is read-only" : undefined}
+        >
           <input
             type="checkbox"
             checked={isActionLogEnabled}
+            disabled={isReplay}
             onChange={(e) => setActionLogEnabled(e.target.checked)}
           />
           Logging Enabled
@@ -137,148 +186,52 @@ export function EventLogTab() {
         <button type="button" onClick={collapseAll}>
           Collapse All
         </button>
-        <button type="button" onClick={copyLogToClipboard}>
+        <button
+          type="button"
+          onClick={() => {
+            void copyLogToClipboard();
+          }}
+        >
           Copy Log
         </button>
-        <button type="button" onClick={clearActionLog}>
+        <button
+          type="button"
+          onClick={clearActionLog}
+          disabled={isReplay}
+          title={isReplay ? "Replay event log is read-only" : undefined}
+        >
           Clear
         </button>
       </div>
 
-      <div className="event-log-tab__stats">
-        {actionLog.length} entries ({actionLog.filter((e) => e.type === "action").length} actions,{" "}
-        {actionLog.filter((e) => e.type === "events").length} event batches)
+      {copyFeedback && (
+        <div
+          className={`debug-panel__feedback ${
+            copyFeedback.isError ? "debug-panel__feedback--error" : "debug-panel__feedback--ok"
+          }`}
+          role={copyFeedback.isError ? "alert" : "status"}
+          data-testid="event-log-copy-feedback"
+        >
+          {copyFeedback.message}
+        </div>
+      )}
+
+      <div className="event-log-tab__stats" data-testid="event-log-stats">
+        {actionLog.length} entries ({actionCount} actions, {eventBatchCount} event batches)
+        {isReplay && <span className="debug-panel__badge debug-panel__badge--replay">Read-only replay</span>}
       </div>
 
       <div className="event-log-tab__log" ref={logContainerRef}>
         {actionLog.length === 0 ? (
           <div className="event-log-tab__empty">
-            No log entries yet. Perform actions to see them logged here.
+            {isReplay
+              ? "No events recorded in the loaded replay frames yet."
+              : "No log entries yet. Perform actions to see them logged here."}
           </div>
         ) : (
           actionLog.map(renderEntry)
         )}
       </div>
-
-      <style>{`
-        .event-log-tab {
-          display: flex;
-          flex-direction: column;
-          height: 100%;
-          gap: 8px;
-        }
-
-        .event-log-tab__controls {
-          display: flex;
-          gap: 8px;
-          flex-wrap: wrap;
-          align-items: center;
-        }
-
-        .event-log-tab__controls button {
-          padding: 4px 8px;
-          font-size: 12px;
-        }
-
-        .event-log-tab__toggle {
-          display: flex;
-          align-items: center;
-          gap: 4px;
-          font-size: 12px;
-        }
-
-        .event-log-tab__stats {
-          font-size: 11px;
-          color: #888;
-        }
-
-        .event-log-tab__log {
-          flex: 1;
-          overflow-y: auto;
-          background: #1a1a1a;
-          border: 1px solid #333;
-          border-radius: 4px;
-          padding: 8px;
-          font-family: monospace;
-          font-size: 11px;
-          min-height: 200px;
-          max-height: 400px;
-        }
-
-        .event-log-tab__empty {
-          color: #666;
-          text-align: center;
-          padding: 20px;
-        }
-
-        .event-log-entry {
-          margin-bottom: 4px;
-          border-radius: 4px;
-          overflow: hidden;
-        }
-
-        .event-log-entry--action {
-          background: rgba(100, 150, 255, 0.1);
-          border-left: 3px solid #6496ff;
-        }
-
-        .event-log-entry--events {
-          background: rgba(100, 255, 150, 0.1);
-          border-left: 3px solid #64ff96;
-        }
-
-        .event-log-entry__header {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          padding: 4px 8px;
-        }
-
-        .event-log-entry__header:hover {
-          background: rgba(255, 255, 255, 0.05);
-        }
-
-        .event-log-entry__expand {
-          width: 12px;
-          color: #888;
-        }
-
-        .event-log-entry__time {
-          color: #888;
-          min-width: 70px;
-        }
-
-        .event-log-entry__type {
-          font-weight: bold;
-          min-width: 60px;
-        }
-
-        .event-log-entry__type--action {
-          color: #6496ff;
-        }
-
-        .event-log-entry__type--events {
-          color: #64ff96;
-        }
-
-        .event-log-entry__summary {
-          color: #ccc;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-        }
-
-        .event-log-entry__data {
-          margin: 0;
-          padding: 8px;
-          background: rgba(0, 0, 0, 0.3);
-          overflow-x: auto;
-          white-space: pre-wrap;
-          word-break: break-all;
-          color: #aaa;
-          border-top: 1px solid rgba(255, 255, 255, 0.1);
-        }
-      `}</style>
     </div>
   );
 }

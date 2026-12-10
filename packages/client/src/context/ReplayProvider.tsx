@@ -7,7 +7,15 @@ import {
   type ReactNode,
 } from "react";
 import { isRustEvent, type ClientGameState, type RustEvent } from "@mage-knight/shared";
-import { GameContext, type GameContextValue } from "./GameContext";
+import {
+  ACTION_LOG_TYPE_EVENTS,
+  GameContext,
+  SESSION_MODE_REPLAY,
+  capActionLogEntries,
+  deriveSeedFromEvents,
+  type ActionLogEntry,
+  type GameContextValue,
+} from "./GameContext";
 import type { LegalAction } from "../rust/types";
 import { ReplayContext, type ReplayContextValue } from "./ReplayContext";
 
@@ -506,20 +514,45 @@ export function ReplayProvider({ artifact, playerId, artifactName, children }: R
     return all;
   }, [frames, frameIndex]);
 
+  const replayActionLog: ActionLogEntry[] = useMemo(() => {
+    if (frames.length === 0) return [];
+    const entries: ActionLogEntry[] = [];
+    for (let i = 0; i <= frameIndex; i++) {
+      const frame = frames[i]!;
+      if (frame.events.length > 0) {
+        entries.push({
+          id: i + 1,
+          timestamp: new Date(0),
+          type: ACTION_LOG_TYPE_EVENTS,
+          data: frame.events,
+        });
+      }
+    }
+    return capActionLogEntries(entries);
+  }, [frames, frameIndex]);
+
+  const replaySeed =
+    typeof artifact.run.seed === "number" && Number.isFinite(artifact.run.seed)
+      ? artifact.run.seed
+      : deriveSeedFromEvents(accumulatedEvents, false);
+
   const gameValue: GameContextValue = useMemo(
     () => ({
       state: currentState,
       events: accumulatedEvents,
       sendAction: NOOP_SEND_ACTION,
       myPlayerId: playerId,
-      actionLog: [],
+      actionLog: replayActionLog,
       clearActionLog: NOOP_CLEAR_LOG,
-      isActionLogEnabled: false,
+      isActionLogEnabled: true,
       setActionLogEnabled: NOOP_CLEAR_LOG,
       legalActions: currentLegalActions,
       epoch: 0,
+      sessionMode: SESSION_MODE_REPLAY,
+      connectionStatus: null,
+      seed: replaySeed,
     }),
-    [currentState, accumulatedEvents, playerId, currentLegalActions]
+    [currentState, accumulatedEvents, playerId, replayActionLog, currentLegalActions, replaySeed]
   );
 
   // Build ReplayContext value

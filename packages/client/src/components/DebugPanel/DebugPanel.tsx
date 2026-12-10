@@ -1,10 +1,11 @@
 /**
- * DebugPanel - Development tools for testing the game
+ * DebugPanel - Read-only Rust diagnostics, event log, display, and audio controls.
  *
- * Tabbed interface providing debug controls for:
- * - Client State: Log or download a snapshot
+ * Tabbed interface providing controls for:
+ * - Client State: Live Rust snapshot summary, filterable legal actions, and bug-report export
  * - Audio: Sound effects, ambient music
- * - Display and Event Log: Board and session diagnostics
+ * - Display: Map debug display toggles
+ * - Event Log: Chronological action and event-batch diagnostics
  */
 
 import { useState } from "react";
@@ -54,7 +55,7 @@ export function DebugPanel() {
   const renderTab = () => {
     switch (activeTab) {
       case DEBUG_TAB.CLIENT_STATE:
-        return <ClientStateTab state={state} />;
+        return <ClientStateTab />;
       case DEBUG_TAB.AUDIO:
         return <AudioTab />;
       case DEBUG_TAB.DISPLAY:
@@ -65,26 +66,37 @@ export function DebugPanel() {
   };
 
   return (
-    <div className="debug-panel">
+    <div className="debug-panel" data-testid="debug-panel">
       <div className="debug-panel__header">
         <h3>Debug Panel</h3>
-        <button type="button" onClick={() => setIsOpen(false)}>X</button>
+        <button
+          type="button"
+          onClick={() => setIsOpen(false)}
+          aria-label="Close Debug Panel"
+        >
+          ×
+        </button>
       </div>
 
-      <div className="debug-panel__tabs">
-        {TABS.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            className={`debug-panel__tab ${activeTab === tab.id ? "debug-panel__tab--active" : ""}`}
-            onClick={() => setActiveTab(tab.id)}
-          >
-            {tab.label}
-          </button>
-        ))}
+      <div className="debug-panel__tabs" role="tablist" aria-label="Debug Panel Tabs">
+        {TABS.map((tab) => {
+          const isSelected = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              className={`debug-panel__tab ${isSelected ? "debug-panel__tab--active" : ""}`}
+              onClick={() => setActiveTab(tab.id)}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
-      <div className="debug-panel__content">
+      <div className="debug-panel__content" role="tabpanel">
         {renderTab()}
       </div>
     </div>

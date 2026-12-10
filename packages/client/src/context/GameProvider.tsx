@@ -1,19 +1,30 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
 import {
   GAME_LAUNCH_MODE_HOTSEAT,
+  GAME_LAUNCH_MODE_ONLINE,
   ROUND_PHASE_PLAYER_TURNS,
   type ClientGameState,
   type GameConfig,
   type HeroId,
   type RustEvent,
 } from "@mage-knight/shared";
-import { GameContext, type ActionLogEntry, type GameAction, type GameContextValue } from "./GameContext";
+import {
+  ACTION_LOG_TYPE_ACTION,
+  ACTION_LOG_TYPE_EVENTS,
+  GameContext,
+  capActionLogEntries,
+  deriveSeedFromEvents,
+  type ActionLogEntry,
+  type GameAction,
+  type GameContextValue,
+} from "./GameContext";
 import {
   ERR_GAME_NOT_FOUND,
   ERR_INVALID_SESSION,
@@ -275,6 +286,20 @@ export function GameProvider(props: GameProviderProps) {
         setEvents([...update.events]);
       } else if (update.events.length > 0) {
         setEvents((prev) => [...prev, ...update.events]);
+      }
+
+      if (isActionLogEnabledRef.current && update.events.length > 0) {
+        const eventEntry: ActionLogEntry = {
+          id: nextLogId++,
+          timestamp: new Date(),
+          type: ACTION_LOG_TYPE_EVENTS,
+          data: update.events,
+        };
+        setActionLog((prev) =>
+          replaceEvents ? [eventEntry] : capActionLogEntries([...prev, eventEntry])
+        );
+      } else if (replaceEvents) {
+        setActionLog([]);
       }
 
       if (import.meta.env.DEV) {
@@ -570,15 +595,13 @@ export function GameProvider(props: GameProviderProps) {
     }
 
     if (isActionLogEnabledRef.current) {
-      setActionLog((prev) => [
-        ...prev,
-        {
-          id: nextLogId++,
-          timestamp: new Date(),
-          type: "action",
-          data: action,
-        },
-      ]);
+      const actionEntry: ActionLogEntry = {
+        id: nextLogId++,
+        timestamp: new Date(),
+        type: ACTION_LOG_TYPE_ACTION,
+        data: action,
+      };
+      setActionLog((prev) => capActionLogEntries([...prev, actionEntry]));
     }
 
     if (rustConnectionRef.current) {
@@ -600,6 +623,11 @@ export function GameProvider(props: GameProviderProps) {
     terminalError
   );
 
+  const resolvedSeed = useMemo(
+    () => deriveSeedFromEvents(events, isOnline) ?? (isOnline ? null : seed ?? null),
+    [events, isOnline, seed]
+  );
+
   const value: GameContextValue = {
     state,
     events,
@@ -611,6 +639,12 @@ export function GameProvider(props: GameProviderProps) {
     setActionLogEnabled,
     legalActions: isSessionReady ? legalActions : [],
     epoch,
+    sessionMode: isOnline ? SESSION_MODE_ONLINE : SESSION_MODE_LOCAL,
+    connectionStatus: rustConnectionStatus,
+    scenarioId:
+      lobbyState?.scenarioId ?? onlineSession?.initialLobby?.scenarioId ?? gameConfig?.scenarioId,
+    launchMode: isOnline ? GAME_LAUNCH_MODE_ONLINE : gameConfig?.launchMode,
+    seed: resolvedSeed,
   };
 
   const pendingHotseatPlayerId = pendingHotseatUpdate
