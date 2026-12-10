@@ -182,17 +182,19 @@ test("generated wire types enforce drifted variants and optionality at compile t
       { type: "new_game" },
       { type: "new_game", hero: null, seed: null },
       { type: "action", action: "PayHeroesAssaultInfluence", epoch: 0 },
+      { type: "action", action: "Undo", epoch: 0 },
     ];
   `);
   expect(validDiagnostics).toEqual([]);
 
   // Guardrail: prove the virtual tsc checker actually rejects drifted shapes and null violations.
   const badDiagnostics = typecheckAgainstGeneratedWireTypes(`
-    import type { LegalAction, ServerMessage } from "${importPath}";
+    import type { ClientMessage, LegalAction, ServerMessage } from "${importPath}";
     export const wrongPayHeroes: LegalAction = { PayHeroesAssaultInfluence: {} };
     export const wrongErrorCodeNull: ServerMessage = { type: "error", message: "boom", errorCode: null };
+    export const legacyUndoFrame: ClientMessage = { type: "undo" };
   `);
-  expect(badDiagnostics.length).toBeGreaterThanOrEqual(2);
+  expect(badDiagnostics.length).toBeGreaterThanOrEqual(3);
 });
 
 test("production action utilities and connection dispatch handle corrected LegalAction variants", () => {

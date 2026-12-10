@@ -922,35 +922,6 @@ async fn handle_ws_text_frame(
         }
 
         ClientMessage::Ping => vec![ServerMessage::Pong],
-
-        ClientMessage::Undo => {
-            if let Some(binding) = slot.room_binding.as_ref() {
-                let res = {
-                    let mut reg = registry.lock().await;
-                    reg.undo(&binding.game_id, &binding.player_id, binding.conn_id)
-                };
-                let (msgs, close_reason) = resolve_room_frame_result(res, &mut slot.room_close_rx);
-                close_after_error = close_reason;
-                msgs
-            } else {
-                let msg = match slot.local_binding.as_ref() {
-                    None => ServerMessage::error("No active game. Send new_game first."),
-                    Some(binding) => {
-                        let res = local_sessions.lock().await.undo(binding, Instant::now());
-                        match res {
-                            Ok(update) => update,
-                            Err(err) => {
-                                if matches!(err, LocalSessionError::SessionSuperseded) {
-                                    close_after_error = Some(ConnectionCloseReason::Superseded);
-                                }
-                                err.to_server_error()
-                            }
-                        }
-                    }
-                };
-                vec![msg]
-            }
-        }
     };
 
     WsFrameOutcome {
@@ -1078,14 +1049,15 @@ mod tests {
         make_player_state_update, resolve_seed, ManualClock, RoomLifecycleConfig,
         CONNECTION_QUEUE_CAPACITY,
     };
-    use crate::local_sessions::{GameSession, SessionActionError};
+    use crate::local_sessions::GameSession;
     use crate::protocol::{
         LaunchMode, LobbySlot, LobbyState, LobbyStatus, NewGamePlayer, DEFAULT_PLAYER_ID,
-        ERR_GAME_ALREADY_STARTED, ERR_GAME_FULL, ERR_GAME_NOT_FOUND, ERR_INVALID_PLAYER_COUNT,
-        ERR_INVALID_SCENARIO, ERR_INVALID_SESSION, ERR_LOCAL_SESSION_NOT_FOUND,
-        ERR_SERVER_AT_CAPACITY, ERR_STALE_EPOCH, SCENARIO_FULL_CONQUEST_2P,
-        SCENARIO_FULL_CONQUEST_3P,
+        ERR_ACTION_NOT_LEGAL, ERR_GAME_ALREADY_STARTED, ERR_GAME_FULL, ERR_GAME_NOT_FOUND,
+        ERR_INVALID_PLAYER_COUNT, ERR_INVALID_SCENARIO, ERR_INVALID_SESSION,
+        ERR_LOCAL_SESSION_NOT_FOUND, ERR_SERVER_AT_CAPACITY, ERR_STALE_EPOCH,
+        SCENARIO_FULL_CONQUEST_2P, SCENARIO_FULL_CONQUEST_3P,
     };
+    use mk_engine::action_pipeline::CheckedApplyError;
     use mk_types::enums::{Hero, RoundPhase};
     use mk_types::ids::{PlayerId, TacticId};
     use mk_types::legal_action::LegalAction;
@@ -1984,7 +1956,7 @@ mod tests {
         session: &mut GameSession,
         action_json: &serde_json::Value,
         epoch: u64,
-    ) -> Result<serde_json::Value, SessionActionError> {
+    ) -> Result<serde_json::Value, CheckedApplyError> {
         let client_json = serde_json::json!({
             "type": "action",
             "action": action_json,
@@ -2067,7 +2039,7 @@ mod tests {
         let stale_err = apply_wire_action_json(&mut session, &keep_action, epoch).unwrap_err();
         assert_eq!(
             stale_err,
-            SessionActionError::StaleEpoch {
+            CheckedApplyError::StaleActionSet {
                 expected: epoch + 1,
                 got: epoch,
             }
@@ -2076,7 +2048,7 @@ mod tests {
         // Sending ResolveBannerProtection at current epoch when no pending is active is rejected
         let illegal_err =
             apply_wire_action_json(&mut session, &keep_action, epoch + 1).unwrap_err();
-        assert_eq!(illegal_err, SessionActionError::ActionNotLegal);
+        assert_eq!(illegal_err, CheckedApplyError::ActionNotLegal);
 
         // Keep path (`remove_all: false`): keeps wounds and Banner of Protection, advances turn
         let mut keep_session = GameSession::new_solo_scenario(
@@ -2679,8 +2651,22 @@ mod tests {
             .unwrap();
         assert_eq!(session.view_player_idx(), 1);
         assert!(session.undo_stack.can_undo());
-        assert!(!session.undo());
+        let _ = session.make_update();
+        let blocked_epoch = session.state.action_epoch;
+        let pre_snapshot = serde_json::to_value(session.make_snapshot_update(None)).unwrap();
+        assert_eq!(
+            session
+                .apply_action(&LegalAction::Undo, blocked_epoch)
+                .unwrap_err(),
+            CheckedApplyError::ActionNotLegal
+        );
         assert_eq!(session.view_player_idx(), 1);
+        assert_eq!(session.state.action_epoch, blocked_epoch);
+        assert!(session.undo_stack.can_undo());
+        assert_eq!(
+            serde_json::to_value(session.make_snapshot_update(None)).unwrap(),
+            pre_snapshot
+        );
         assert!(session.state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0]);
     }
 
@@ -4734,7 +4720,7 @@ mod tests {
 
         // An inbound frame sent on slot0 before noticing the close signal gets ERR_SLOW_CLIENT + SlowClient close.
         let stale_action = handle_ws_text_frame(
-            r#"{"type":"undo"}"#,
+            r#"{"type":"action","action":"Undo","epoch":0}"#,
             &registry,
             &local_sessions,
             &mut slot0,
@@ -4817,7 +4803,7 @@ mod tests {
             }
         }
 
-        // Player 0 reconnects on slot0_re BEFORE slot0 processes its inbound Undo frame.
+        // Player 0 reconnects on slot0_re BEFORE slot0 processes its inbound Action frame.
         let old_binding = slot0.room_binding.as_ref().unwrap().clone();
         let mut slot0_re = SocketSessionSlot::new("caller_0".to_string());
         let rejoin_outcome = handle_ws_text_frame(
@@ -4841,9 +4827,9 @@ mod tests {
         assert_eq!(new_binding.player_id, old_binding.player_id);
         assert_ne!(new_binding.conn_id, old_binding.conn_id);
 
-        // slot0's Undo frame still reports SlowClient (its recorded eviction reason), not SessionSuperseded.
+        // slot0's Action frame still reports SlowClient (its recorded eviction reason), not SessionSuperseded.
         let stale_undo = handle_ws_text_frame(
-            r#"{"type":"undo"}"#,
+            r#"{"type":"action","action":"Undo","epoch":0}"#,
             &registry,
             &local_sessions,
             &mut slot0,
@@ -5038,5 +5024,530 @@ mod tests {
         }
 
         server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn issue_1250_legacy_undo_frame_rejected_without_mutation() {
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let mut slot = SocketSessionSlot::new("caller_legacy_undo".to_string());
+
+        // Start a solo session and advance to a reversible state with a non-empty undo stack.
+        let start = handle_ws_text_frame(
+            r#"{"type":"new_game","hero":"arythea","seed":42}"#,
+            &registry,
+            &local_sessions,
+            &mut slot,
+        )
+        .await;
+        let (session_id, session_token) = match &start.direct_responses[0] {
+            ServerMessage::LocalSessionCreated {
+                session_id,
+                session_token,
+            } => (session_id.clone(), session_token.clone()),
+            other => panic!("expected LocalSessionCreated, got {other:?}"),
+        };
+        let (epoch0, tactic) = match &start.direct_responses[1] {
+            ServerMessage::StateUpdate {
+                epoch,
+                legal_actions,
+                ..
+            } => (
+                *epoch,
+                legal_actions
+                    .iter()
+                    .find(|a| matches!(a, LegalAction::SelectTactic { tactic_id } if tactic_id.as_str() == mk_data::tactics::TACTIC_EARLY_BIRD))
+                    .cloned()
+                    .expect("early_bird tactic must be available"),
+            ),
+            other => panic!("expected initial StateUpdate, got {other:?}"),
+        };
+
+        let after_tactic = handle_ws_text_frame(
+            &serde_json::json!({ "type": "action", "action": tactic, "epoch": epoch0 }).to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot,
+        )
+        .await;
+        let (epoch1, sideways) = match &after_tactic.direct_responses[0] {
+            ServerMessage::StateUpdate {
+                epoch,
+                legal_actions,
+                ..
+            } => (
+                *epoch,
+                legal_actions
+                    .iter()
+                    .find(|a| matches!(a, LegalAction::PlayCardSideways { .. }))
+                    .cloned()
+                    .expect("sideways action must be available"),
+            ),
+            other => panic!("expected StateUpdate after tactic, got {other:?}"),
+        };
+
+        let after_play = handle_ws_text_frame(
+            &serde_json::json!({ "type": "action", "action": sideways, "epoch": epoch1 })
+                .to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot,
+        )
+        .await;
+        let (epoch2, legal_before) = match &after_play.direct_responses[0] {
+            ServerMessage::StateUpdate {
+                epoch,
+                legal_actions,
+                ..
+            } => (*epoch, legal_actions.clone()),
+            other => panic!("expected StateUpdate after sideways play, got {other:?}"),
+        };
+        assert!(legal_before.contains(&LegalAction::Undo));
+
+        // Legacy {"type":"undo"} frame must fail deserialization cleanly without mutating state.
+        let legacy_outcome = handle_ws_text_frame(
+            r#"{"type":"undo"}"#,
+            &registry,
+            &local_sessions,
+            &mut slot,
+        )
+        .await;
+        assert!(legacy_outcome.close_after_error.is_none());
+        match &legacy_outcome.direct_responses[0] {
+            ServerMessage::Error { error_code, .. } => {
+                assert_eq!(error_code.as_deref(), Some(ERR_INVALID_PAYLOAD));
+            }
+            other => panic!("expected ERR_INVALID_PAYLOAD, got {other:?}"),
+        }
+
+        // Resuming confirms state, epoch, and undo availability were completely untouched.
+        let mut resume_slot = SocketSessionSlot::new("caller_legacy_undo".to_string());
+        let resumed = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "resume_local_game",
+                "sessionId": session_id,
+                "sessionToken": session_token,
+                "lastEpoch": epoch2,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut resume_slot,
+        )
+        .await;
+        match &resumed.direct_responses[0] {
+            ServerMessage::StateUpdate {
+                epoch,
+                legal_actions,
+                events,
+                ..
+            } => {
+                assert_eq!(*epoch, epoch2);
+                assert!(events.is_empty());
+                assert!(legal_actions.contains(&LegalAction::Undo));
+            }
+            other => panic!("expected StateUpdate on resume, got {other:?}"),
+        }
+
+        // Online room: raw {"type":"undo"} also fails deserialization cleanly without mutating room state.
+        let mut p0_slot = SocketSessionSlot::new("caller_online_0".to_string());
+        let _ = handle_ws_text_frame(
+            r#"{"type":"create_room","playerCount":2,"seed":42,"heroId":"arythea"}"#,
+            &registry,
+            &local_sessions,
+            &mut p0_slot,
+        )
+        .await;
+        let game_id = p0_slot.room_binding.as_ref().unwrap().game_id.clone();
+        let p1_token = {
+            let mut reg = registry.lock().await;
+            reg.join_or_rejoin_room(&game_id, None).unwrap().0.session_token
+        };
+        let mut p1_slot = SocketSessionSlot::new("caller_online_1".to_string());
+        let _ = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "join_game",
+                "gameId": game_id,
+                "sessionToken": p1_token,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut p1_slot,
+        )
+        .await;
+        let _ = handle_ws_text_frame(
+            r#"{"type":"select_hero","heroId":"tovak"}"#,
+            &registry,
+            &local_sessions,
+            &mut p1_slot,
+        )
+        .await;
+        while p0_slot.room_rx.as_mut().unwrap().try_recv().is_ok() {}
+        let epoch_before = registry
+            .lock()
+            .await
+            .inspect_room_game(&game_id, |s| s.action_epoch);
+        let online_legacy = handle_ws_text_frame(
+            r#"{"type":"undo"}"#,
+            &registry,
+            &local_sessions,
+            &mut p0_slot,
+        )
+        .await;
+        assert!(online_legacy.close_after_error.is_none());
+        match &online_legacy.direct_responses[0] {
+            ServerMessage::Error { error_code, .. } => {
+                assert_eq!(error_code.as_deref(), Some(ERR_INVALID_PAYLOAD));
+            }
+            other => panic!("expected ERR_INVALID_PAYLOAD for online room, got {other:?}"),
+        }
+        assert_eq!(
+            registry
+                .lock()
+                .await
+                .inspect_room_game(&game_id, |s| s.action_epoch),
+            epoch_before
+        );
+        assert!(p0_slot.room_rx.as_mut().unwrap().try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn issue_1250_local_undo_monotonic_epoch_noop_rejections_and_resume_replay() {
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let mut slot = SocketSessionSlot::new("caller_local_undo".to_string());
+
+        let start = handle_ws_text_frame(
+            r#"{"type":"new_game","hero":"arythea","seed":42}"#,
+            &registry,
+            &local_sessions,
+            &mut slot,
+        )
+        .await;
+        let (session_id, session_token) = match &start.direct_responses[0] {
+            ServerMessage::LocalSessionCreated {
+                session_id,
+                session_token,
+            } => (session_id.clone(), session_token.clone()),
+            other => panic!("expected LocalSessionCreated, got {other:?}"),
+        };
+        let (epoch0, tactic) = match &start.direct_responses[1] {
+            ServerMessage::StateUpdate {
+                epoch,
+                legal_actions,
+                ..
+            } => (
+                *epoch,
+                legal_actions
+                    .iter()
+                    .find(|a| matches!(a, LegalAction::SelectTactic { tactic_id } if tactic_id.as_str() == mk_data::tactics::TACTIC_EARLY_BIRD))
+                    .cloned()
+                    .expect("early_bird tactic must be available"),
+            ),
+            other => panic!("expected initial StateUpdate, got {other:?}"),
+        };
+
+        let after_tactic = handle_ws_text_frame(
+            &serde_json::json!({ "type": "action", "action": tactic, "epoch": epoch0 }).to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot,
+        )
+        .await;
+        let (turn_epoch, sideways) = match &after_tactic.direct_responses[0] {
+            ServerMessage::StateUpdate {
+                epoch,
+                legal_actions,
+                ..
+            } => (
+                *epoch,
+                legal_actions
+                    .iter()
+                    .find(|a| matches!(a, LegalAction::PlayCardSideways { .. }))
+                    .cloned()
+                    .expect("sideways action must be available"),
+            ),
+            other => panic!("expected StateUpdate after tactic, got {other:?}"),
+        };
+
+        // Nothing to undo -> ERR_ACTION_NOT_LEGAL without mutating epoch or retained events.
+        let empty_undo = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "action",
+                "action": LegalAction::Undo,
+                "epoch": turn_epoch,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot,
+        )
+        .await;
+        match &empty_undo.direct_responses[0] {
+            ServerMessage::Error { error_code, .. } => {
+                assert_eq!(error_code.as_deref(), Some(ERR_ACTION_NOT_LEGAL));
+            }
+            other => panic!("expected ERR_ACTION_NOT_LEGAL, got {other:?}"),
+        }
+
+        // Play reversible sideways card.
+        let after_play = handle_ws_text_frame(
+            &serde_json::json!({ "type": "action", "action": sideways, "epoch": turn_epoch })
+                .to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot,
+        )
+        .await;
+        let pre_undo_epoch = match &after_play.direct_responses[0] {
+            ServerMessage::StateUpdate {
+                epoch,
+                legal_actions,
+                ..
+            } => {
+                assert!(legal_actions.contains(&LegalAction::Undo));
+                *epoch
+            }
+            other => panic!("expected StateUpdate after play, got {other:?}"),
+        };
+        assert_eq!(pre_undo_epoch, turn_epoch + 1);
+
+        // Stale-epoch Undo is rejected with ERR_STALE_EPOCH and does not pop undo_stack.
+        let stale_undo = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "action",
+                "action": LegalAction::Undo,
+                "epoch": turn_epoch,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot,
+        )
+        .await;
+        match &stale_undo.direct_responses[0] {
+            ServerMessage::Error { error_code, .. } => {
+                assert_eq!(error_code.as_deref(), Some(ERR_STALE_EPOCH));
+            }
+            other => panic!("expected ERR_STALE_EPOCH, got {other:?}"),
+        }
+
+        // Valid epoch-bound Undo succeeds, emits only [Undone], and advances epoch by 1.
+        let undone = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "action",
+                "action": LegalAction::Undo,
+                "epoch": pre_undo_epoch,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot,
+        )
+        .await;
+        let post_undo_epoch = match &undone.direct_responses[0] {
+            ServerMessage::StateUpdate {
+                epoch,
+                events,
+                legal_actions,
+                ..
+            } => {
+                assert_eq!(*epoch, pre_undo_epoch + 1);
+                assert_eq!(
+                    events,
+                    &vec![mk_types::events::GameEvent::Undone {
+                        player_id: PlayerId::from(DEFAULT_PLAYER_ID),
+                    }]
+                );
+                assert!(!legal_actions.contains(&LegalAction::Undo));
+                *epoch
+            }
+            other => panic!("expected StateUpdate after undo, got {other:?}"),
+        };
+
+        // Reattach with lastEpoch = pre_undo_epoch -> replays only the post-undo Undone event.
+        let mut reattach_missed = SocketSessionSlot::new("caller_local_undo".to_string());
+        let replay = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "resume_local_game",
+                "sessionId": session_id,
+                "sessionToken": session_token,
+                "lastEpoch": pre_undo_epoch,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut reattach_missed,
+        )
+        .await;
+        match &replay.direct_responses[0] {
+            ServerMessage::StateUpdate { epoch, events, .. } => {
+                assert_eq!(*epoch, post_undo_epoch);
+                assert_eq!(
+                    events,
+                    &vec![mk_types::events::GameEvent::Undone {
+                        player_id: PlayerId::from(DEFAULT_PLAYER_ID),
+                    }]
+                );
+            }
+            other => panic!("expected StateUpdate on resume with missed undo, got {other:?}"),
+        }
+
+        // Reattach with lastEpoch = post_undo_epoch -> up to date, zero replayed events.
+        let mut reattach_caught_up = SocketSessionSlot::new("caller_local_undo".to_string());
+        let caught_up = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "resume_local_game",
+                "sessionId": session_id,
+                "sessionToken": session_token,
+                "lastEpoch": post_undo_epoch,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut reattach_caught_up,
+        )
+        .await;
+        match &caught_up.direct_responses[0] {
+            ServerMessage::StateUpdate { epoch, events, .. } => {
+                assert_eq!(*epoch, post_undo_epoch);
+                assert!(events.is_empty());
+            }
+            other => panic!("expected StateUpdate on caught-up resume, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn issue_1250_hotseat_return_interactive_skill_and_coop_response_attribute_acting_player() {
+        use mk_data::skills::SKILL_NOROWAS_PRAYER_OF_WEATHER;
+        use mk_types::ids::SkillId;
+
+        let players = vec![
+            NewGamePlayer {
+                player_id: DEFAULT_PLAYER_ID.to_string(),
+                hero: Hero::Norowas,
+            },
+            NewGamePlayer {
+                player_id: TEST_PLAYER_1.to_string(),
+                hero: Hero::Tovak,
+            },
+        ];
+        let mut session =
+            GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[]).unwrap();
+        session.state.round_phase = RoundPhase::PlayerTurns;
+        session.state.turn_order = vec![
+            PlayerId::from(DEFAULT_PLAYER_ID),
+            PlayerId::from(TEST_PLAYER_1),
+        ];
+        session.state.current_player_index = 0;
+
+        let skill_id = SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER);
+        session.state.players[0].skills.push(skill_id.clone());
+
+        // Player 0 activates Prayer of Weather, placing it in the center for other players.
+        let epoch0 = session.state.action_epoch;
+        session
+            .apply_action(
+                &LegalAction::UseSkill {
+                    skill_id: skill_id.clone(),
+                },
+                epoch0,
+            )
+            .unwrap();
+        let _ = session.make_update();
+
+        // While hotseat focus stays on player_0, player_1 returning the interactive skill
+        // must still succeed via the hotseat fallback and attribute player_1.
+        assert_eq!(session.view_player_idx(), 0);
+        let return_action = LegalAction::ReturnInteractiveSkill {
+            skill_id: skill_id.clone(),
+        };
+        let epoch1 = session.state.action_epoch;
+        let pre_reject_snapshot = serde_json::to_value(session.make_snapshot_update(None)).unwrap();
+        assert_eq!(
+            session.apply_action(&return_action, epoch0).unwrap_err(),
+            CheckedApplyError::StaleActionSet {
+                expected: epoch1,
+                got: epoch0,
+            }
+        );
+        assert_eq!(
+            session
+                .apply_action(
+                    &LegalAction::ReturnInteractiveSkill {
+                        skill_id: SkillId::from(mk_data::skills::SKILL_GOLDYX_SOURCE_OPENING),
+                    },
+                    epoch1,
+                )
+                .unwrap_err(),
+            CheckedApplyError::ActionNotLegal
+        );
+        assert_eq!(
+            serde_json::to_value(session.make_snapshot_update(None)).unwrap(),
+            pre_reject_snapshot
+        );
+
+        session.apply_action(&return_action, epoch1).unwrap();
+        let update = session.make_update();
+        match update {
+            ServerMessage::StateUpdate { epoch, events, .. } => {
+                assert_eq!(epoch, epoch1 + 1);
+                assert_eq!(
+                    events,
+                    vec![mk_types::events::GameEvent::InteractiveSkillReturned {
+                        player_id: PlayerId::from(TEST_PLAYER_1),
+                        skill_id: skill_id.clone(),
+                    }],
+                    "ReturnInteractiveSkill fallback must attribute {TEST_PLAYER_1}"
+                );
+            }
+            other => panic!("expected StateUpdate, got {other:?}"),
+        }
+        assert!(
+            session.state.active_modifiers.iter().any(|m| matches!(
+                &m.source,
+                mk_types::modifier::ModifierSource::Skill { player_id, skill_id: sid }
+                    if player_id.as_str() == TEST_PLAYER_1 && sid == &skill_id
+            )),
+            "returned skill modifier must be owned by {TEST_PLAYER_1}"
+        );
+        assert!(
+            !session.undo_stack.can_undo(),
+            "cross-player interactive skill return must set an undo checkpoint"
+        );
+
+        // Cooperative proposal response while hotseat focuses invited player_1 attributes player_1.
+        session.state.pending_cooperative_assault =
+            Some(mk_types::state::CooperativeAssaultProposal {
+                proposer_idx: 0,
+                hex_coord: mk_types::hex::HexCoord::new(1, 0),
+                invited_player_idxs: vec![1],
+                accepted_player_idxs: vec![],
+                distribution: vec![(0, 1), (1, 1)],
+            });
+        assert_eq!(session.view_player_idx(), 1);
+        let coop_epoch = session.state.action_epoch;
+        session
+            .apply_action(
+                &LegalAction::RespondToCooperativeProposal { accept: false },
+                coop_epoch,
+            )
+            .unwrap();
+        assert!(session.state.pending_cooperative_assault.is_none());
+        match session.make_update() {
+            ServerMessage::StateUpdate { epoch, events, .. } => {
+                assert_eq!(epoch, coop_epoch + 1);
+                assert!(
+                    events.iter().any(|ev| matches!(
+                        ev,
+                        mk_types::events::GameEvent::ActionTaken { player_id, .. }
+                            if player_id.as_str() == TEST_PLAYER_1
+                    )),
+                    "cooperative proposal response must attribute {TEST_PLAYER_1}, got {events:?}"
+                );
+            }
+            other => panic!("expected StateUpdate, got {other:?}"),
+        }
     }
 }

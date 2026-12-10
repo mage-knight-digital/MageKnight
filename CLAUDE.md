@@ -170,6 +170,8 @@ When resolution pauses, remaining queue entries become a source-attributed conti
 
 Every action flows through: validate → execute → compute valid actions.
 
+Untrusted external inputs (`mk-server`) enter through `apply_checked_action()`, which validates `action_epoch` and current legality via `enumerate_legal_actions_with_undo()` before delegating to `apply_legal_action()`.
+
 `LegalActionSet` is computed after each action and sent to the client. The client uses it to enable/disable UI elements.
 
 ### Mana System

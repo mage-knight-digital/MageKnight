@@ -2,7 +2,7 @@
  * WebSocket client for the Rust mk-server.
  *
  * Protocol:
- *   Client -> Server: new_game | resume_local_game | create_room | join_game | select_hero | action | ping | undo
+ *   Client -> Server: new_game | resume_local_game | create_room | join_game | select_hero | action | ping
  *   Server -> Client: state_update | local_session_created | session_joined | lobby_update | game_started | error | pong
  */
 
@@ -71,7 +71,6 @@ const CLIENT_MSG_RESUME_LOCAL_GAME = "resume_local_game" as const;
 const CLIENT_MSG_SELECT_HERO = "select_hero" as const;
 const CLIENT_MSG_ACTION = "action" as const;
 const CLIENT_MSG_PING = "ping" as const;
-const CLIENT_MSG_UNDO = "undo" as const;
 
 type NewGameMessage = Extract<ClientMessage, { type: "new_game" }>;
 
@@ -410,10 +409,6 @@ export class RustGameConnection {
 
   sendAction(action: LegalAction, epoch: number): boolean {
     return this.sendRaw({ type: CLIENT_MSG_ACTION, action, epoch });
-  }
-
-  sendUndo(): void {
-    this.sendRaw({ type: CLIENT_MSG_UNDO });
   }
 
   private sendRaw(msg: ClientMessage): boolean {
