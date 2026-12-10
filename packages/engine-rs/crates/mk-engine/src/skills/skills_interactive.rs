@@ -156,7 +156,7 @@ pub(crate) fn execute_ritual_of_pain_discard(
 ) {
     let skill_id = SkillId::from(skills::ARYTHEA_RITUAL_OF_PAIN_SKILL_ID);
 
-    // Discard `choice_index` wounds from hand and count actual removals
+    // Discard `choice_index` wounds from hand
     let mut wounds_to_remove = choice_index;
     let player = &mut state.players[player_idx];
     player.hand.retain(|c| {
@@ -168,9 +168,8 @@ pub(crate) fn execute_ritual_of_pain_discard(
         }
     });
 
-    let removed_wounds = u32::try_from(choice_index.saturating_sub(wounds_to_remove)).unwrap_or(u32::MAX);
     if let Some(ref mut count) = state.wound_pile_count {
-        *count = count.saturating_add(removed_wounds);
+        *count += (choice_index - wounds_to_remove) as u32;
     }
 
     place_skill_in_center(state, player_idx, &skill_id);
