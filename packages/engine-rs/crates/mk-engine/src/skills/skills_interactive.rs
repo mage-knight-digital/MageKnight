@@ -6,11 +6,14 @@ use mk_types::ids::{SkillId, SourceDieId};
 use mk_types::state::*;
 use mk_types::pending::ActivePending;
 
+use crate::effect_queue::WOUND_CARD_ID;
 use crate::{combat_resolution, effect_queue};
 use crate::undo::UndoStack;
 
 use crate::action_result::{ApplyError, ApplyResult};
 use super::activation as skills;
+
+pub(crate) const ARYTHEA_RITUAL_OF_PAIN_SKILL_ID: &str = "arythea_ritual_of_pain";
 
 
 // =============================================================================
@@ -43,7 +46,7 @@ pub(crate) fn place_skill_in_center(state: &mut GameState, player_idx: usize, sk
                     terrain: TerrainOrAll::All, amount: 0, minimum: 0, replace_cost: None,
                 });
         }
-        "arythea_ritual_of_pain" => {
+        ARYTHEA_RITUAL_OF_PAIN_SKILL_ID => {
             skills::push_skill_modifier(state, player_idx, skill_id,
                 ModifierDuration::Round, ModifierScope::OtherPlayers,
                 ModifierEffect::RuleOverride { rule: RuleOverride::WoundsPlayableSideways });
@@ -115,7 +118,7 @@ pub(crate) fn apply_ritual_of_pain(
     use mk_types::pending::ChoiceResolution;
 
     let wound_count = state.players[player_idx].hand.iter()
-        .filter(|c| c.as_str() == "wound")
+        .filter(|c| c.as_str() == WOUND_CARD_ID)
         .count();
 
     if wound_count == 0 {
@@ -153,19 +156,25 @@ pub(crate) fn execute_ritual_of_pain_discard(
     choice_index: usize,
     _max_wounds: usize,
 ) {
-    let skill_id = SkillId::from("arythea_ritual_of_pain");
+    let skill_id = SkillId::from(ARYTHEA_RITUAL_OF_PAIN_SKILL_ID);
 
-    // Discard `choice_index` wounds from hand
+    // Discard `choice_index` wounds from hand and count actual removals
     let mut wounds_to_remove = choice_index;
+    let mut removed_wounds = 0u32;
     let player = &mut state.players[player_idx];
     player.hand.retain(|c| {
-        if wounds_to_remove > 0 && c.as_str() == "wound" {
+        if wounds_to_remove > 0 && c.as_str() == WOUND_CARD_ID {
             wounds_to_remove -= 1;
+            removed_wounds = removed_wounds.saturating_add(1);
             false
         } else {
             true
         }
     });
+
+    if let Some(ref mut count) = state.wound_pile_count {
+        *count = count.saturating_add(removed_wounds);
+    }
 
     place_skill_in_center(state, player_idx, &skill_id);
 }
@@ -330,7 +339,7 @@ pub(crate) fn apply_return_interactive_skill(
                     terrain: TerrainOrAll::All, amount: -1, minimum: 1, replace_cost: None,
                 });
         }
-        "arythea_ritual_of_pain" => {
+        ARYTHEA_RITUAL_OF_PAIN_SKILL_ID => {
             skills::push_skill_modifier(state, player_idx, skill_id,
                 ModifierDuration::Turn, ModifierScope::SelfScope,
                 ModifierEffect::RuleOverride { rule: RuleOverride::WoundsPlayableSideways });

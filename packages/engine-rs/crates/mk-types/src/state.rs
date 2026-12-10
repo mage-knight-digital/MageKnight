@@ -1025,6 +1025,8 @@ pub struct GameState {
     pub rng: RngState,
 
     // Wound pile
+    /// Tracked Wound pile card count when `Some(n)`, or `None` for the default unlimited
+    /// supply initialized at setup. Not all wound gain/heal paths maintain `Some(n)`.
     pub wound_pile_count: Option<u32>,
 
     // Scenario
