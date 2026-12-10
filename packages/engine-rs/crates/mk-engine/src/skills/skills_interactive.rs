@@ -13,8 +13,6 @@ use crate::undo::UndoStack;
 use crate::action_result::{ApplyError, ApplyResult};
 use super::activation as skills;
 
-pub(crate) const ARYTHEA_RITUAL_OF_PAIN_SKILL_ID: &str = "arythea_ritual_of_pain";
-
 
 // =============================================================================
 // Interactive skill handlers
@@ -46,7 +44,7 @@ pub(crate) fn place_skill_in_center(state: &mut GameState, player_idx: usize, sk
                     terrain: TerrainOrAll::All, amount: 0, minimum: 0, replace_cost: None,
                 });
         }
-        ARYTHEA_RITUAL_OF_PAIN_SKILL_ID => {
+        skills::ARYTHEA_RITUAL_OF_PAIN_SKILL_ID => {
             skills::push_skill_modifier(state, player_idx, skill_id,
                 ModifierDuration::Round, ModifierScope::OtherPlayers,
                 ModifierEffect::RuleOverride { rule: RuleOverride::WoundsPlayableSideways });
@@ -156,7 +154,7 @@ pub(crate) fn execute_ritual_of_pain_discard(
     choice_index: usize,
     _max_wounds: usize,
 ) {
-    let skill_id = SkillId::from(ARYTHEA_RITUAL_OF_PAIN_SKILL_ID);
+    let skill_id = SkillId::from(skills::ARYTHEA_RITUAL_OF_PAIN_SKILL_ID);
 
     // Discard `choice_index` wounds from hand and count actual removals
     let mut wounds_to_remove = choice_index;
@@ -339,7 +337,7 @@ pub(crate) fn apply_return_interactive_skill(
                     terrain: TerrainOrAll::All, amount: -1, minimum: 1, replace_cost: None,
                 });
         }
-        ARYTHEA_RITUAL_OF_PAIN_SKILL_ID => {
+        skills::ARYTHEA_RITUAL_OF_PAIN_SKILL_ID => {
             skills::push_skill_modifier(state, player_idx, skill_id,
                 ModifierDuration::Turn, ModifierScope::SelfScope,
                 ModifierEffect::RuleOverride { rule: RuleOverride::WoundsPlayableSideways });

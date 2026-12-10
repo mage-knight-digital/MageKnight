@@ -15,7 +15,7 @@ use super::skills_interactive;
 const ARYTHEA_POWER_OF_PAIN_SKILL_ID: &str = "arythea_power_of_pain";
 const ARYTHEA_INVOCATION_SKILL_ID: &str = "arythea_invocation";
 const ARYTHEA_POLARIZATION_SKILL_ID: &str = "arythea_polarization";
-const ARYTHEA_RITUAL_OF_PAIN_SKILL_ID: &str = "arythea_ritual_of_pain";
+pub(crate) const ARYTHEA_RITUAL_OF_PAIN_SKILL_ID: &str = "arythea_ritual_of_pain";
 const TOVAK_I_DONT_GIVE_A_DAMN_SKILL_ID: &str = "tovak_i_dont_give_a_damn";
 const TOVAK_WHO_NEEDS_MAGIC_SKILL_ID: &str = "tovak_who_needs_magic";
 const TOVAK_MANA_OVERLOAD_SKILL_ID: &str = "tovak_mana_overload";
