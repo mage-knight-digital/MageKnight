@@ -1,7 +1,6 @@
 //! Unit recruitment, activation, ability resolution, and combat enemy selection.
 
 use metrics::counter;
-use mk_data::enemies::get_enemy;
 use mk_types::enums::*;
 use mk_types::pending::ActivePending;
 use mk_types::state::*;
@@ -13,7 +12,9 @@ use crate::unit_eligibility::ready_unit_target_indices;
 use crate::undo::UndoStack;
 
 use super::{ApplyError, ApplyResult};
-use crate::select_enemy::{apply_select_enemy_effects, compute_unit_combat_bonuses};
+use crate::select_enemy::{
+    apply_select_enemy_effects, compute_unit_combat_bonuses, unit_select_enemy_eligible_ids,
+};
 use crate::skills::skills_complex;
 
 
@@ -800,61 +801,12 @@ pub(super) fn apply_select_combat_enemy_activation(
         .as_ref()
         .ok_or_else(|| ApplyError::InternalError("SelectCombatEnemy: no combat".into()))?;
 
-    // Filter eligible enemies
-    let mut eligible_ids: Vec<String> = Vec::new();
-    let player_id = state.players[player_idx].id.as_str();
-    for enemy in &combat.enemies {
-        if enemy.is_defeated
-            || enemy.is_summoner_hidden
-            || !combat_resolution::player_faces_enemy(combat, player_id, enemy)
-        {
-            continue;
-        }
-
-        let def = match get_enemy(enemy.enemy_id.as_str()) {
-            Some(d) => d,
-            None => continue,
-        };
-
-        // Apply template filters
-        if template.exclude_fortified
-            && !combat_resolution::enemy_fortification(
-                combat,
-                enemy,
-                def,
-                &state.active_modifiers,
-                Some(&state.players[player_idx].id),
-            )
-            .allows(CombatType::Ranged)
-        {
-            continue;
-        }
-
-        if template.exclude_arcane_immune
-            && combat_resolution::has_ability(def, EnemyAbilityType::ArcaneImmunity)
-        {
-            continue;
-        }
-
-        if template.exclude_summoners
-            && (combat_resolution::has_ability(def, EnemyAbilityType::Summon)
-                || combat_resolution::has_ability(def, EnemyAbilityType::SummonGreen))
-        {
-            continue;
-        }
-
-        if let Some(resist) = template.exclude_resistance {
-            if def.resistances.contains(&resist) {
-                continue;
-            }
-        }
-
-        eligible_ids.push(enemy.instance_id.as_str().to_string());
-    }
+    let eligible_ids = unit_select_enemy_eligible_ids(state, player_idx, combat, &template);
 
     match eligible_ids.len() {
         0 => {
-            // No eligible enemies — ability fizzles (unit still spent)
+            // Usability requires a target, so this only happens if the
+            // combat changed between enumeration and activation.
         }
         1 => {
             // Auto-resolve with the single eligible enemy

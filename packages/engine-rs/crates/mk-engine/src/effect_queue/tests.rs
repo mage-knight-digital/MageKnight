@@ -7702,6 +7702,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.offers.units = vec![UnitId::from(TEST_ANY_PHASE_UNIT_ID)];
         state.combat = Some(Box::new(CombatState {
             phase: CombatPhase::Block,
+            enemies: vec![make_combat_enemy("enemy_0", "prowlers", false)],
             ..CombatState::default()
         }));
         assert!(is_resolvable(&state, 0, &CardEffect::CallToArms));
