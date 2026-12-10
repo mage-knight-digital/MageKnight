@@ -9,8 +9,7 @@ export interface HappyDomSession {
 }
 
 export function installHappyDomGlobals(
-  windowOptions?: ConstructorParameters<typeof Window>[0],
-  extraGlobals: Record<string, unknown> = {}
+  windowOptions?: ConstructorParameters<typeof Window>[0]
 ): HappyDomSession {
   const happyWindow = new Window(windowOptions);
   const globals: Record<string, unknown> = {
@@ -31,7 +30,6 @@ export function installHappyDomGlobals(
       return 0;
     },
     IS_REACT_ACT_ENVIRONMENT: true,
-    ...extraGlobals,
   };
   const previousGlobals = Object.fromEntries(
     Object.keys(globals).map((key) => [key, Reflect.get(globalThis, key)])

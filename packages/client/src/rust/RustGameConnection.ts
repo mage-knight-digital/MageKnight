@@ -27,23 +27,22 @@ import {
   SERVER_MSG_PONG,
   SERVER_MSG_SESSION_JOINED,
   SERVER_MSG_STATE_UPDATE,
+  SESSION_MODE_LOCAL,
+  SESSION_MODE_ONLINE,
   type ClientGameState,
   type ClientMessage,
   type GameEvent,
   type Hero,
   type LegalAction,
+  type LiveSessionMode,
   type LobbyState,
 } from "./types";
 
 export type ConnectionStatus = "connecting" | "connected" | "reconnecting" | "disconnected" | "error";
 
-export const SESSION_MODE_LOCAL = "local" as const;
-export const SESSION_MODE_ONLINE = "online" as const;
-export type SessionMode = typeof SESSION_MODE_LOCAL | typeof SESSION_MODE_ONLINE;
-
 export interface RustGameConnectionOptions {
   serverUrl: string;
-  sessionMode?: SessionMode;
+  sessionMode?: LiveSessionMode;
   reconnectBaseDelayMs?: number;
   maxReconnectAttempts?: number;
   onGameUpdate: (
@@ -94,7 +93,7 @@ function isLocalResumeTerminalError(errorCode: string | undefined): boolean {
 export class RustGameConnection {
   private ws: WebSocket | null = null;
   private options: RustGameConnectionOptions;
-  private readonly sessionMode: SessionMode;
+  private readonly sessionMode: LiveSessionMode;
   private readonly reconnectBaseDelayMs: number;
   private readonly maxReconnectAttempts: number;
   private reconnectAttempts = 0;

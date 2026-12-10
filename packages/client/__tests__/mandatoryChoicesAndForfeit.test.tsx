@@ -14,7 +14,6 @@ import {
 } from "@mage-knight/shared";
 import { GameContext, type GameContextValue } from "../src/context/GameContext";
 import {
-  GameProvider,
   evaluateActionDispatch,
   resolveHotseatViewerPlayerId,
 } from "../src/context/GameProvider";
@@ -48,11 +47,9 @@ import {
   createWirePlayer,
   createWireState,
 } from "./helpers/clientStateFixtures";
-import { mountInDom, type MountedDom } from "./helpers/domTestHarness";
-import {
-  installFakeWebSocket,
-  type FakeSocketContext,
-} from "./helpers/fakeWebSocketHarness";
+import { mountInDom } from "./helpers/domTestHarness";
+import type { FakeSocketContext } from "./helpers/fakeWebSocketHarness";
+import { mountGameProviderHarness } from "./helpers/gameProviderTestHarness";
 
 // =============================================================================
 // Fixture builders
@@ -106,12 +103,13 @@ function mountGameProviderWithFakeSocket(options: {
     queuedDeliveries.push(() => ctx.deliverImmediate(msg));
   };
 
-  const wsHarness = installFakeWebSocket({
+  const harness = mountGameProviderHarness({
+    gameConfig: options.gameConfig ?? SOLO_CONFIG,
     initialReadyState: 1,
     onConnect: (ctx) => {
       activeCtx = ctx;
       queuedDeliveries.push(() => {
-        wsHarness.sockets[ctx.connectionIndex - 1]?.open();
+        ctx.open();
         ctx.deliverImmediate({
           type: "state_update",
           state: activeSnapshot.state,
@@ -152,6 +150,13 @@ function mountGameProviderWithFakeSocket(options: {
         events: [],
       });
     },
+    children: (
+      <AnimationDispatcherProvider>
+        <GameIntroProvider initialComplete>
+          <OverlayProvider>{options.children}</OverlayProvider>
+        </GameIntroProvider>
+      </AnimationDispatcherProvider>
+    ),
   });
 
   const flush = (): void => {
@@ -163,40 +168,18 @@ function mountGameProviderWithFakeSocket(options: {
     });
   };
 
-  let dom: MountedDom | null = null;
-  const dispose = (): void => {
-    try {
-      dom?.unmount();
-    } finally {
-      wsHarness.restore();
-    }
-  };
-
   try {
-    dom = mountInDom(
-      <GameProvider
-        serverUrl="ws://localhost:3030/ws"
-        gameConfig={options.gameConfig ?? SOLO_CONFIG}
-      >
-        <AnimationDispatcherProvider>
-          <GameIntroProvider initialComplete>
-            <OverlayProvider>{options.children}</OverlayProvider>
-          </GameIntroProvider>
-        </AnimationDispatcherProvider>
-      </GameProvider>
-    );
-
     // Deliver initial state_update from server
     flush();
   } catch (err) {
-    dispose();
+    harness.dispose();
     throw err;
   }
 
   return {
-    dom,
+    dom: harness.dom,
     sentActions,
-    allSentFrames: wsHarness.sentFrames,
+    allSentFrames: harness.sentFrames,
     flush,
     pushServerSnapshot(next: WireSnapshot): void {
       activeSnapshot = next;
@@ -210,7 +193,7 @@ function mountGameProviderWithFakeSocket(options: {
         });
       });
     },
-    dispose,
+    dispose: harness.dispose,
   };
 }
 

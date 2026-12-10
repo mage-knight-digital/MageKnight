@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { act, useContext } from "react";
+import { act } from "react";
 import {
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
@@ -12,10 +12,7 @@ import {
 import {
   ACTION_LOG_TYPE_ACTION,
   ACTION_LOG_TYPE_EVENTS,
-  GameContext,
-  type GameContextValue,
 } from "../src/context/GameContext";
-import { GameProvider } from "../src/context/GameProvider";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { TurnActions } from "../src/components/TurnActions/TurnActions";
@@ -29,11 +26,8 @@ import {
   type OnlineSessionParams,
 } from "../src/rust";
 import { createWirePlayer, createWireState } from "./helpers/clientStateFixtures";
-import { mountInDom, type MountedDom } from "./helpers/domTestHarness";
-import {
-  installFakeWebSocket,
-  type FakeSocketContext,
-} from "./helpers/fakeWebSocketHarness";
+import type { FakeSocketContext } from "./helpers/fakeWebSocketHarness";
+import { mountGameProviderHarness } from "./helpers/gameProviderTestHarness";
 
 // =============================================================================
 // Fixture builders
@@ -75,55 +69,20 @@ function mountRecoveryHarness(options: {
   readonly onClientMessage: (msg: ClientMessage, ctx: FakeSocketContext) => void;
   readonly onExitLocal?: () => void;
 }) {
-  let latestCtx: GameContextValue | null = null;
-
-  function ContextSpy() {
-    latestCtx = useContext(GameContext);
-    return <TurnActions />;
-  }
-
-  const wsHarness = installFakeWebSocket({
+  return mountGameProviderHarness({
+    gameConfig: options.gameConfig,
+    onlineSession: options.onlineSession,
+    onExitLocal: options.onExitLocal,
     onConnect: options.onConnect,
     onClientMessage: options.onClientMessage,
+    children: (
+      <AnimationDispatcherProvider>
+        <GameIntroProvider initialComplete>
+          <TurnActions />
+        </GameIntroProvider>
+      </AnimationDispatcherProvider>
+    ),
   });
-
-  let dom: MountedDom | null = null;
-  const dispose = (): void => {
-    try {
-      dom?.unmount();
-    } finally {
-      wsHarness.restore();
-    }
-  };
-
-  try {
-    dom = mountInDom(
-      <GameProvider
-        serverUrl="ws://localhost:3030/ws"
-        gameConfig={options.gameConfig}
-        onlineSession={options.onlineSession}
-        reconnectBaseDelayMs={1}
-        onExitLocal={options.onExitLocal}
-      >
-        <AnimationDispatcherProvider>
-          <GameIntroProvider initialComplete>
-            <ContextSpy />
-          </GameIntroProvider>
-        </AnimationDispatcherProvider>
-      </GameProvider>
-    );
-  } catch (err) {
-    dispose();
-    throw err;
-  }
-
-  return {
-    dom,
-    sentFrames: wsHarness.sentFrames,
-    sockets: wsHarness.sockets,
-    getCtx: () => latestCtx,
-    dispose,
-  };
 }
 
 async function waitForSocketCount(sockets: readonly unknown[], expected: number): Promise<void> {

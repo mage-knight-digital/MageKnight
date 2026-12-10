@@ -4,6 +4,7 @@ import type { ClientMessage, ServerMessage } from "../../src/rust";
 export interface FakeSocketContext {
   readonly connectionIndex: number;
   readonly url: string;
+  open(): void;
   deliver(msg: ServerMessage): void;
   deliverImmediate(msg: ServerMessage): void;
   closeFromServer(code?: number, reason?: string): void;
@@ -47,6 +48,7 @@ export function installFakeWebSocket(options: {
       this.ctx = {
         connectionIndex: this.connectionIndex,
         url,
+        open: () => this.open(),
         deliver: (msg: ServerMessage) => {
           act(() => {
             this.onmessage?.({ data: JSON.stringify(msg) });

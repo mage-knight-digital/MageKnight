@@ -26,13 +26,11 @@ import {
   ACTION_LOG_TYPE_ACTION,
   ACTION_LOG_TYPE_EVENTS,
   GameContext,
-  SESSION_MODE_REPLAY,
   capActionLogEntries,
   deriveSeedFromEvents,
   type ActionLogEntry,
   type GameContextValue,
 } from "../src/context/GameContext";
-import { GameProvider } from "../src/context/GameProvider";
 import { ReplayProvider, type ArtifactData } from "../src/context/ReplayProvider";
 import { DebugDisplayProvider, useDebugDisplay } from "../src/contexts/DebugDisplayContext";
 import { useReplay } from "../src/hooks/useReplay";
@@ -41,6 +39,7 @@ import {
   RUST_EVENT_GAME_STARTED,
   SESSION_MODE_LOCAL,
   SESSION_MODE_ONLINE,
+  SESSION_MODE_REPLAY,
   type ClientMessage,
   type GameEvent,
   type LegalAction,
@@ -55,10 +54,8 @@ import {
   createWireState,
 } from "./helpers/clientStateFixtures";
 import { mountInDom, type MountedDom } from "./helpers/domTestHarness";
-import {
-  installFakeWebSocket,
-  type FakeSocketContext,
-} from "./helpers/fakeWebSocketHarness";
+import type { FakeSocketContext } from "./helpers/fakeWebSocketHarness";
+import { mountGameProviderHarness } from "./helpers/gameProviderTestHarness";
 
 const SOLO_CONFIG: GameConfig = {
   launchMode: GAME_LAUNCH_MODE_SOLO,
@@ -87,11 +84,10 @@ function mountDebugPanelWithGameProvider(options: {
   readonly seed?: number;
   readonly onClientMessage?: (msg: ClientMessage, ctx: FakeSocketContext) => void;
 }) {
-  let latestCtx: GameContextValue | null = null;
   let latestDisplaySettings: ReturnType<typeof useDebugDisplay>["settings"] | null = null;
 
   function SpyHarness() {
-    latestCtx = useContext(GameContext);
+    const ctx = useContext(GameContext);
     latestDisplaySettings = useDebugDisplay().settings;
     return (
       <>
@@ -99,7 +95,7 @@ function mountDebugPanelWithGameProvider(options: {
           type="button"
           data-testid="send-test-action"
           onClick={() =>
-            latestCtx?.sendAction({
+            ctx?.sendAction({
               PlayCardBasic: { hand_index: 0, card_id: CARD_MARCH },
             })
           }
@@ -111,45 +107,21 @@ function mountDebugPanelWithGameProvider(options: {
     );
   }
 
-  const wsHarness = installFakeWebSocket({
+  const harness = mountGameProviderHarness({
+    gameConfig: options.gameConfig,
+    onlineSession: options.onlineSession,
+    seed: options.seed,
     onClientMessage: options.onClientMessage,
+    children: (
+      <DebugDisplayProvider>
+        <SpyHarness />
+      </DebugDisplayProvider>
+    ),
   });
 
-  let dom: MountedDom | null = null;
-  const dispose = (): void => {
-    try {
-      dom?.unmount();
-    } finally {
-      wsHarness.restore();
-    }
-  };
-
-  try {
-    dom = mountInDom(
-      <GameProvider
-        serverUrl="ws://localhost:3030/ws"
-        gameConfig={options.gameConfig}
-        onlineSession={options.onlineSession}
-        seed={options.seed}
-        reconnectBaseDelayMs={1}
-      >
-        <DebugDisplayProvider>
-          <SpyHarness />
-        </DebugDisplayProvider>
-      </GameProvider>
-    );
-  } catch (err) {
-    dispose();
-    throw err;
-  }
-
   return {
-    dom,
-    sockets: wsHarness.sockets,
-    sentFrames: wsHarness.sentFrames,
-    getCtx: () => latestCtx,
+    ...harness,
     getDisplaySettings: () => latestDisplaySettings,
-    dispose,
   };
 }
 
@@ -373,6 +345,79 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       expect(loggedArgs.some((args) => args[0] === "=== RUST CLIENT STATE ===")).toBe(true);
     } finally {
       harness.dispose();
+    }
+  });
+
+  it("falls back to configured local seed when events omit gameStarted, while keeping online seed redacted", async () => {
+    const localSeedHarness = mountDebugPanelWithGameProvider({
+      gameConfig: SOLO_CONFIG,
+      seed: 5555,
+      onClientMessage: (msg, ctx) => {
+        if (msg.type === "new_game") {
+          ctx.deliver({
+            type: "state_update",
+            state: createWireState(),
+            legal_actions: ["EndTurn"],
+            epoch: 1,
+            events: [],
+          });
+        }
+      },
+    });
+
+    try {
+      localSeedHarness.sockets[0]!.open();
+      localSeedHarness.dom.clickText("button", "Debug");
+      expect(localSeedHarness.dom.query('[data-testid="debug-seed"]')?.textContent).toBe("5555");
+
+      let copiedJson = "";
+      setClipboardMock(localSeedHarness.dom.happyWindow, {
+        writeText: async (text: string) => {
+          copiedJson = text;
+        },
+      });
+      await clickAsyncButton(localSeedHarness.dom, "Copy Bug Report");
+      const parsed = JSON.parse(copiedJson) as DebugReportV1;
+      expect(parsed.mode).toBe(SESSION_MODE_LOCAL);
+      expect(parsed.seed).toBe(5555);
+    } finally {
+      localSeedHarness.dispose();
+    }
+
+    // Even if a seed prop is provided, an online session with redacted seed: 0 keeps seed null.
+    const lobby: LobbyState = {
+      gameId: "ROOM55",
+      scenarioId: SCENARIO_SOLO_CONQUEST,
+      playerCount: 1,
+      status: LOBBY_STATUS_STARTED,
+      slots: [{ playerId: "player_0", heroId: HERO_ARYTHEA, ready: true }],
+    };
+    const onlineRedactedHarness = mountDebugPanelWithGameProvider({
+      seed: 5555,
+      onlineSession: {
+        gameId: "ROOM55",
+        playerId: "player_0",
+        sessionToken: "secret-token-5555",
+        initialLobby: lobby,
+      },
+    });
+
+    try {
+      onlineRedactedHarness.sockets[0]!.open();
+      onlineRedactedHarness.sockets[0]!.ctx.deliver({
+        type: "state_update",
+        state: createWireState(),
+        legal_actions: ["EndTurn"],
+        epoch: 1,
+        events: [{ type: RUST_EVENT_GAME_STARTED, seed: 0, hero: HERO_ARYTHEA }],
+      });
+      onlineRedactedHarness.dom.clickText("button", "Debug");
+      expect(onlineRedactedHarness.dom.query('[data-testid="debug-seed"]')?.textContent).toBe(
+        "Redacted (online)"
+      );
+      expect(onlineRedactedHarness.getCtx()?.seed).toBeNull();
+    } finally {
+      onlineRedactedHarness.dispose();
     }
   });
 
@@ -671,7 +716,8 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
           message_type: "state_update",
           payload: {
             state: replayState,
-            events: [{ type: RUST_EVENT_GAME_STARTED, seed: 9001, hero: HERO_ARYTHEA }],
+            // Intentionally distinct from run.seed (9001) to prove run.seed takes precedence.
+            events: [{ type: RUST_EVENT_GAME_STARTED, seed: 1234, hero: HERO_ARYTHEA }],
             legal_actions: [
               debugActionStr as unknown as LegalAction,
               { Move: {} } as unknown as LegalAction,

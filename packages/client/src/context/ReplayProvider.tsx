@@ -10,13 +10,12 @@ import { isRustEvent, type ClientGameState, type RustEvent } from "@mage-knight/
 import {
   ACTION_LOG_TYPE_EVENTS,
   GameContext,
-  SESSION_MODE_REPLAY,
   capActionLogEntries,
   deriveSeedFromEvents,
   type ActionLogEntry,
   type GameContextValue,
 } from "./GameContext";
-import type { LegalAction } from "../rust/types";
+import { SESSION_MODE_REPLAY, type LegalAction } from "../rust";
 import { ReplayContext, type ReplayContextValue } from "./ReplayContext";
 
 // ---------------------------------------------------------------------------

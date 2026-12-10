@@ -6,18 +6,18 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   RustGameConnection,
-  SESSION_MODE_ONLINE,
   type RustGameConnectionOptions,
-  type SessionMode,
 } from "../RustGameConnection";
 import { findAction, hasAction } from "../legalActionUtils";
 import { LOBBY_STATUS_LOBBY } from "../onlineRoomApi";
 import {
   SERVER_MSG_SESSION_JOINED,
   SERVER_MSG_STATE_UPDATE,
+  SESSION_MODE_ONLINE,
   actionData,
   actionType,
   type LegalAction,
+  type LiveSessionMode,
 } from "../types";
 import { formatAction } from "../../utils/formatAction";
 
@@ -85,7 +85,7 @@ function typecheckAgainstGeneratedWireTypes(sourceText: string): string[] {
   }
 }
 
-function openConnection(sessionMode?: SessionMode) {
+function openConnection(sessionMode?: LiveSessionMode) {
   const originalWebSocket = globalThis.WebSocket;
   const sent = mock((_frame: string) => {});
   let receive: ((data: unknown) => void) | undefined;

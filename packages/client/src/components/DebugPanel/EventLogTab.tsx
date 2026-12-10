@@ -12,11 +12,10 @@ import { useEffect, useRef, useState } from "react";
 import type { RustEvent } from "@mage-knight/shared";
 import {
   ACTION_LOG_TYPE_ACTION,
-  SESSION_MODE_REPLAY,
   type ActionLogEntry,
 } from "../../context/GameContext";
 import { useGame } from "../../hooks/useGame";
-import { actionType, type LegalAction } from "../../rust/types";
+import { SESSION_MODE_REPLAY, actionType, type LegalAction } from "../../rust/types";
 import { writeToClipboard } from "../../utils/clipboard";
 import { isWireLegalAction } from "./debugReport";
 

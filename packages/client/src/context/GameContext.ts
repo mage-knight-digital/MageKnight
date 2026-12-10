@@ -5,21 +5,14 @@ import type {
 } from "@mage-knight/shared";
 import {
   RUST_EVENT_GAME_STARTED,
-  SESSION_MODE_LOCAL,
-  SESSION_MODE_ONLINE,
   type ConnectionStatus,
   type LegalAction,
+  type SessionMode,
 } from "../rust";
 
 export const ACTION_LOG_MAX_ENTRIES = 200;
 export const ACTION_LOG_TYPE_ACTION = "action" as const;
 export const ACTION_LOG_TYPE_EVENTS = "events" as const;
-export const SESSION_MODE_REPLAY = "replay" as const;
-
-export type GameSessionMode =
-  | typeof SESSION_MODE_LOCAL
-  | typeof SESSION_MODE_ONLINE
-  | typeof SESSION_MODE_REPLAY;
 
 /** Action type accepted by sendAction — strictly narrowed to Rust LegalAction. */
 export type GameAction = LegalAction;
@@ -47,7 +40,7 @@ export interface GameContextValue {
   /** Epoch counter for stale-action detection. */
   epoch: number;
   /** Session mode for read-only diagnostics. */
-  sessionMode: GameSessionMode;
+  sessionMode: SessionMode;
   /** Current WebSocket status, or null in replay mode. */
   connectionStatus: ConnectionStatus | null;
   /** Scenario identifier when available. */

@@ -1,5 +1,5 @@
 import type { ClientGameState, RustEvent } from "@mage-knight/shared";
-import type { ActionLogEntry, GameSessionMode } from "../../context/GameContext";
+import type { ActionLogEntry } from "../../context/GameContext";
 import type { ReplayContextValue } from "../../context/ReplayContext";
 import {
   actionData,
@@ -7,6 +7,7 @@ import {
   type ClientGameState as WireClientGameState,
   type ConnectionStatus,
   type LegalAction,
+  type SessionMode,
 } from "../../rust";
 import { formatAction } from "../../utils/formatAction";
 
@@ -37,7 +38,7 @@ export interface DebugReportActionLogEntry {
 export interface DebugReportV1 {
   readonly schemaVersion: typeof DEBUG_REPORT_SCHEMA_VERSION;
   readonly exportedAt: string;
-  readonly mode: GameSessionMode;
+  readonly mode: SessionMode;
   readonly connectionStatus: ConnectionStatus | null;
   readonly scenarioId?: string;
   readonly launchMode?: string;
@@ -59,7 +60,7 @@ export interface BuildDebugReportInput {
   readonly actionLog: readonly ActionLogEntry[];
   readonly epoch: number;
   readonly myPlayerId: string;
-  readonly sessionMode: GameSessionMode;
+  readonly sessionMode: SessionMode;
   readonly connectionStatus: ConnectionStatus | null;
   readonly scenarioId?: string;
   readonly launchMode?: string;

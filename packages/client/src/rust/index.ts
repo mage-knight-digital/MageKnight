@@ -22,6 +22,11 @@ export {
   RUST_EVENT_TURN_STARTED,
   RUST_EVENT_TURN_ENDED,
   RUST_EVENT_ROUND_ENDED,
+  SESSION_MODE_LOCAL,
+  SESSION_MODE_ONLINE,
+  SESSION_MODE_REPLAY,
+  type LiveSessionMode,
+  type SessionMode,
 } from "./types";
 export {
   groupCardActions,
@@ -54,11 +59,8 @@ export {
 } from "./legalActionUtils";
 export {
   RustGameConnection,
-  SESSION_MODE_LOCAL,
-  SESSION_MODE_ONLINE,
   type ConnectionStatus,
   type RustGameConnectionOptions,
-  type SessionMode,
 } from "./RustGameConnection";
 export {
   LOBBY_STATUS_LOBBY,
