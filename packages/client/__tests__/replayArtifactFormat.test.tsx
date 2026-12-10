@@ -479,6 +479,7 @@ describe("replay artifact boundary validation and format fixtures", () => {
     });
     const tacticAction: LegalAction = { SelectTactic: { tactic_id: "early_bird" } };
     const playAction: LegalAction = { PlayCardBasic: { hand_index: 0, card_id: CARD_MARCH } };
+    const moveAction: LegalAction = { Move: { target: { q: 1, r: 0 }, cost: 2 } };
     const endTurnAction: LegalAction = "EndTurn";
 
     const v2Artifact = {
@@ -511,8 +512,8 @@ describe("replay artifact boundary validation and format fixtures", () => {
           payload: {
             events: [{ type: "turnEnded", player_id: "player_0" }],
             state: baseState,
-            legal_actions: [playAction, endTurnAction],
-            chosen_action_index: 1,
+            legal_actions: [playAction, moveAction, endTurnAction],
+            chosen_action_index: 2,
             chosen_action: endTurnAction,
           },
         },
@@ -568,7 +569,7 @@ describe("replay artifact boundary validation and format fixtures", () => {
       act(() => {
         observed.replay?.goToFrame(2);
       });
-      expect(observed.game?.legalActions).toEqual([playAction, endTurnAction]);
+      expect(observed.game?.legalActions).toEqual([playAction, moveAction, endTurnAction]);
       expect(observed.replay?.chosenLegalAction).toBe(endTurnAction);
       expect(observed.replay?.chosenActionDisplay).toBe("End Turn");
       expect(mounted.container.querySelector('[data-testid="replay-chosen-action"]')?.textContent).toBe(
@@ -624,6 +625,49 @@ describe("replay artifact boundary validation and format fixtures", () => {
       ],
     });
     expect(debugChosenInV2.ok).toBe(false);
+
+    // Reject incomplete struct variants (e.g. Move without target/cost) and invalid bare strings
+    for (const invalidAction of [
+      { Move: {} },
+      { Move: { target: { q: 1, r: 0 } } },
+      { PlayCardBasic: { hand_index: 0 } },
+      "PlayCardBasic",
+      "UnknownActionVariant",
+    ]) {
+      const invalidLegalActions = validateReplayArtifact({
+        artifact_version: REPLAY_ARTIFACT_VERSION_CURRENT,
+        action_format: REPLAY_ACTION_FORMAT_LEGAL_ACTION,
+        run: { seed: 1, outcome: "ended", steps: 1 },
+        messageLog: [
+          {
+            player_id: "player_0",
+            message_type: "state_update",
+            payload: {
+              state: baseState,
+              legal_actions: [invalidAction],
+            },
+          },
+        ],
+      });
+      expect(invalidLegalActions.ok).toBe(false);
+
+      const invalidChosenAction = validateReplayArtifact({
+        artifact_version: REPLAY_ARTIFACT_VERSION_CURRENT,
+        action_format: REPLAY_ACTION_FORMAT_LEGAL_ACTION,
+        run: { seed: 1, outcome: "ended", steps: 1 },
+        messageLog: [
+          {
+            player_id: "player_0",
+            message_type: "state_update",
+            payload: {
+              state: baseState,
+              chosen_action: invalidAction,
+            },
+          },
+        ],
+      });
+      expect(invalidChosenAction.ok).toBe(false);
+    }
 
     const unknownActionFormat = validateReplayArtifact({
       action_format: "unknown_future_format",

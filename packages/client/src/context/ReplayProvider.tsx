@@ -116,6 +116,169 @@ interface ReplayFrame {
   policyInfo?: PolicyInfo;
 }
 
+type ActionFieldKind =
+  | "string"
+  | "number"
+  | "boolean"
+  | "hex"
+  | "string_or_null"
+  | "number_or_null"
+  | "boolean_or_null"
+  | "array"
+  | "object";
+
+const UNIT_LEGAL_ACTION_VARIANTS = new Set<string>([
+  "ActivateTactic",
+  "InitiateManaSearch",
+  "BeginInteraction",
+  "BeginPeacefulMomentHealing",
+  "EnterSite",
+  "PlunderSite",
+  "DeclinePlunder",
+  "SubsetConfirm",
+  "EndTurn",
+  "DeclareRest",
+  "MeditationDoneSelecting",
+  "ResolveAttack",
+  "EndCombatPhase",
+  "AnnounceEndOfRound",
+  "CancelCooperativeProposal",
+  "BurnMonastery",
+  "BuyArtifact",
+  "BuyCityAdvancedActionFromDeck",
+  "AddEliteToOffer",
+  "PayHeroesAssaultInfluence",
+  "ForfeitUnitReward",
+  "ForfeitTurn",
+  "Undo",
+]);
+
+const STRUCT_LEGAL_ACTION_SCHEMAS: Record<string, Readonly<Record<string, ActionFieldKind>>> = {
+  SelectTactic: { tactic_id: "string" },
+  PlayCardBasic: { hand_index: "number", card_id: "string" },
+  PlayCardPowered: { hand_index: "number", card_id: "string", mana_color: "string_or_null" },
+  PlayCardSideways: { hand_index: "number", card_id: "string", sideways_as: "string" },
+  Move: { target: "hex", cost: "number" },
+  Explore: { target_center: "hex" },
+  ResolveChoice: { choice_index: "number" },
+  ResolveDiscardForBonus: { choice_index: "number", discard_count: "number" },
+  ResolveDecompose: { hand_index: "number" },
+  ChallengeRampaging: { hex: "hex" },
+  DeclareBlock: { enemy_instance_id: "string", attack_index: "number" },
+  SpendMoveOnCumbersome: { enemy_instance_id: "string" },
+  ResolveTacticDecision: { data: "object" },
+  InteractSite: { healing: "number" },
+  HealUnitAtSite: { unit_instance_id: "string" },
+  SpendHealingOnUnit: { unit_instance_id: "string" },
+  ResolveGladeWound: { choice: "string" },
+  RecruitUnit: { unit_id: "string", offer_index: "number", influence_cost: "number" },
+  ActivateUnit: { unit_instance_id: "string", ability_index: "number" },
+  AssignDamageToHero: { enemy_index: "number", attack_index: "number" },
+  AssignDamageToUnit: { enemy_index: "number", attack_index: "number", unit_instance_id: "string" },
+  ChooseLevelUpSkill: { skill_index: "number", from_common_pool: "boolean" },
+  ChooseLevelUpAdvancedAction: { advanced_action_id: "string" },
+  SubsetSelect: { index: "number" },
+  ResolveCardEndTurnEffect: { decision: "object" },
+  ResolveBannerProtection: { remove_all: "boolean" },
+  CompleteRest: { discard_hand_index: "number_or_null" },
+  UseSkill: { skill_id: "string" },
+  ReturnInteractiveSkill: { skill_id: "string" },
+  ResolveSourceOpeningReroll: { reroll: "boolean" },
+  ResolveTraining: { selection_index: "number" },
+  ResolveBookOfWisdom: { selection_index: "number" },
+  ResolveTomeOfAllSpells: { selection_index: "number" },
+  ResolveCircletOfProficiency: { selection_index: "number" },
+  ResolveMaximalEffect: { hand_index: "number" },
+  ResolveMeditation: { selection_index: "number", place_on_top: "boolean_or_null" },
+  ProposeCooperativeAssault: {
+    hex_coord: "hex",
+    invited_player_idxs: "array",
+    distribution: "array",
+  },
+  RespondToCooperativeProposal: { accept: "boolean" },
+  BuySpell: { card_id: "string", offer_index: "number", mana_color: "string" },
+  LearnAdvancedAction: { card_id: "string", offer_index: "number" },
+  SelectReward: { card_id: "string", reward_index: "number", unit_id: "string_or_null" },
+  AltarTribute: { mana_sources: "array" },
+  AssignBanner: { hand_index: "number", card_id: "string", unit_instance_id: "string" },
+  UseBannerCourage: { unit_instance_id: "string" },
+  UseBannerFear: {
+    unit_instance_id: "string",
+    enemy_instance_id: "string",
+    attack_index: "number",
+  },
+  BuyCityAdvancedAction: { card_id: "string", offer_index: "number" },
+  ConvertMoveToAttack: { move_points: "number", attack_type: "string" },
+  ConvertInfluenceToBlock: { influence_points: "number", element: "string_or_null" },
+  ApplyBlockBoost: { element: "string" },
+  PayThugsDamageInfluence: { unit_instance_id: "string" },
+  ResolveUnitMaintenance: {
+    unit_instance_id: "string",
+    keep_unit: "boolean",
+    crystal_color: "string_or_null",
+    new_mana_token_color: "string_or_null",
+  },
+  ResolveHexCostReduction: { coordinate: "hex" },
+  ResolveTerrainCostReduction: { terrain: "string" },
+  ResolveCrystalRollColor: { color: "string" },
+  SelectArtifact: { card_id: "string" },
+  DisbandUnitForReward: { unit_instance_id: "string", reward_unit_id: "string" },
+};
+
+function isActionFieldValid(value: unknown, kind: ActionFieldKind): boolean {
+  switch (kind) {
+    case "string":
+      return typeof value === "string" && value.length > 0;
+    case "number":
+      return typeof value === "number" && Number.isFinite(value);
+    case "boolean":
+      return typeof value === "boolean";
+    case "hex": {
+      if (typeof value !== "object" || value === null || Array.isArray(value)) {
+        return false;
+      }
+      const hex = value as Record<string, unknown>;
+      return (
+        typeof hex["q"] === "number" &&
+        Number.isFinite(hex["q"]) &&
+        typeof hex["r"] === "number" &&
+        Number.isFinite(hex["r"])
+      );
+    }
+    case "string_or_null":
+      return value === null || (typeof value === "string" && value.length > 0);
+    case "number_or_null":
+      return value === null || (typeof value === "number" && Number.isFinite(value));
+    case "boolean_or_null":
+      return value === null || typeof value === "boolean";
+    case "array":
+      return Array.isArray(value);
+    case "object":
+      return typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+}
+
+export function isValidReplayLegalAction(entry: unknown): entry is LegalAction {
+  if (!isWireLegalAction(entry)) {
+    return false;
+  }
+  if (typeof entry === "string") {
+    return UNIT_LEGAL_ACTION_VARIANTS.has(entry);
+  }
+  const [variant] = Object.keys(entry);
+  if (!variant || !Object.hasOwn(STRUCT_LEGAL_ACTION_SCHEMAS, variant)) {
+    return false;
+  }
+  const schema = STRUCT_LEGAL_ACTION_SCHEMAS[variant]!;
+  const payload = (entry as Record<string, unknown>)[variant] as Record<string, unknown>;
+  for (const [field, kind] of Object.entries(schema)) {
+    if (!isActionFieldValid(payload[field], kind)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 const STATE_UPDATE_MESSAGE_TYPE = "state_update" as const;
 
 export function resolveArtifactActionFormat(artifact: ArtifactData): ReplayActionFormat {
@@ -167,9 +330,9 @@ function extractFrames(
         const rawLegalActions: readonly unknown[] = Array.isArray(entry.payload.legal_actions)
           ? entry.payload.legal_actions
           : [];
-        legalActions = rawLegalActions.filter(isWireLegalAction);
+        legalActions = rawLegalActions.filter(isValidReplayLegalAction);
         const rawChosen: unknown = entry.payload.chosen_action;
-        if (isWireLegalAction(rawChosen)) {
+        if (isValidReplayLegalAction(rawChosen)) {
           chosenLegalAction = rawChosen;
           chosenActionDisplay = describeDebugLegalAction(rawChosen).label;
         }
@@ -509,7 +672,7 @@ export function validateReplayArtifact(data: unknown): ReplayArtifactValidationR
     if (rawActionFormat === REPLAY_ACTION_FORMAT_LEGAL_ACTION) {
       if (
         rawLegalActions !== undefined &&
-        (!Array.isArray(rawLegalActions) || !rawLegalActions.every(isWireLegalAction))
+        (!Array.isArray(rawLegalActions) || !rawLegalActions.every(isValidReplayLegalAction))
       ) {
         return {
           ok: false,
@@ -518,7 +681,7 @@ export function validateReplayArtifact(data: unknown): ReplayArtifactValidationR
             "Invalid artifact format: action_format 'legal_action' requires wire LegalAction values in legal_actions.",
         };
       }
-      if (rawChosenAction !== undefined && !isWireLegalAction(rawChosenAction)) {
+      if (rawChosenAction !== undefined && !isValidReplayLegalAction(rawChosenAction)) {
         return {
           ok: false,
           code: REPLAY_ERROR_INVALID_STRUCTURE,
