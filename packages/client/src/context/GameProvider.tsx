@@ -27,12 +27,12 @@ import {
   WS_CLOSE_SESSION_SUPERSEDED,
   clearOnlineSession,
   formatOnlineError,
-  type ClientGameStateView,
-  type ClientPlayerView,
   type ConnectionStatus,
   type LegalAction,
   type LobbyState,
   type OnlineSessionParams,
+  type RustClientGameState,
+  type RustClientPlayer,
 } from "../rust";
 import { buildOnlineWsUrl } from "../runtime/rustServerUrl";
 import { HotseatPassScreen } from "../components/HotseatPassScreen";
@@ -54,7 +54,7 @@ interface GameProviderProps {
 }
 
 interface GameUpdatePayload {
-  readonly state: ClientGameState;
+  readonly state: RustClientGameState;
   readonly legalActions: LegalAction[];
   readonly epoch: number;
   readonly events: readonly RustEvent[];
@@ -63,18 +63,16 @@ interface GameUpdatePayload {
 let nextLogId = 1;
 const DEFAULT_PLAYER_ID = "player_0" as const;
 
-function hasUnredactedPending(player: ClientPlayerView): boolean {
+function hasUnredactedPending(player: RustClientPlayer): boolean {
   const pending = player.pending;
   if (!pending) return false;
-  const skillIds = "skillIds" in pending ? pending.skillIds : undefined;
-  const phase = "phase" in pending ? pending.phase : undefined;
   return (
     pending.options.length > 0 ||
     (pending.cardIds?.length ?? 0) > 0 ||
-    (skillIds?.length ?? 0) > 0 ||
+    (pending.skillIds?.length ?? 0) > 0 ||
     (pending.selected?.length ?? 0) > 0 ||
     pending.levelUpData != null ||
-    phase != null
+    pending.phase != null
   );
 }
 
@@ -86,23 +84,20 @@ function hasUnredactedPending(player: ClientPlayerView): boolean {
  * and `currentPlayerId` when `viewerPlayerId` is absent.
  */
 export function resolveHotseatViewerPlayerId(
-  state: ClientGameStateView
+  state: RustClientGameState
 ): string {
-  const viewerPlayerId =
-    "viewerPlayerId" in state ? state.viewerPlayerId : undefined;
-  if (viewerPlayerId && viewerPlayerId.length > 0) {
-    return viewerPlayerId;
+  if (state.viewerPlayerId && state.viewerPlayerId.length > 0) {
+    return state.viewerPlayerId;
   }
 
   if (state.roundPhase === ROUND_PHASE_PLAYER_TURNS) {
-    for (const player of state.players) {
-      if (
+    const revealedOtherPlayer = state.players.find(
+      (player) =>
         player.id !== state.currentPlayerId &&
-        (hasUnredactedPending(player) ||
-          (Array.isArray(player.hand) && player.hand.length > 0))
-      ) {
-        return player.id;
-      }
+        (hasUnredactedPending(player) || player.hand.length > 0)
+    );
+    if (revealedOtherPlayer) {
+      return revealedOtherPlayer.id;
     }
   }
 
@@ -223,7 +218,7 @@ export function GameProvider(props: GameProviderProps) {
   const epochRef = useRef(0);
   const inFlightEpochRef = useRef<number | null>(null);
   const pendingHotseatUpdateRef = useRef<GameUpdatePayload | null>(null);
-  const stateRef = useRef<ClientGameState | null>(null);
+  const stateRef = useRef<RustClientGameState | null>(null);
   const visiblePlayerIdRef = useRef(visiblePlayerId);
   const rustConnectionStatusRef = useRef<ConnectionStatus | null>(null);
   const awaitingAuthoritativeSnapshotRef = useRef(true);
@@ -260,9 +255,10 @@ export function GameProvider(props: GameProviderProps) {
 
   const applyGameUpdate = useCallback(
     (update: GameUpdatePayload, replaceEvents = false) => {
+      const legacyState = update.state as unknown as ClientGameState;
       stateRef.current = update.state;
       inFlightEpochRef.current = null;
-      setState(update.state);
+      setState(legacyState);
       setLegalActions([...update.legalActions]);
       setEpoch(update.epoch);
       epochRef.current = update.epoch;
@@ -283,7 +279,7 @@ export function GameProvider(props: GameProviderProps) {
 
       if (import.meta.env.DEV) {
         (window as unknown as { __MAGE_KNIGHT_STATE__: ClientGameState }).
-          __MAGE_KNIGHT_STATE__ = update.state;
+          __MAGE_KNIGHT_STATE__ = legacyState;
       }
     },
     [isHotseat, isOnline]
@@ -337,9 +333,8 @@ export function GameProvider(props: GameProviderProps) {
         setCanRetryLocalReconnect(false);
         syncSessionReadiness();
 
-        const gameState = rawState as unknown as ClientGameState;
         const update: GameUpdatePayload = {
-          state: gameState,
+          state: rawState,
           legalActions: actions,
           epoch: newEpoch,
           events: rawEvents as RustEvent[],
@@ -353,8 +348,8 @@ export function GameProvider(props: GameProviderProps) {
           setVisiblePlayerId(defaultLocalPlayerIdRef.current);
         }
         const incomingPlayerId = isHotseat
-          ? resolveHotseatViewerPlayerId(gameState)
-          : gameState.currentPlayerId || gameState.players[0]?.id || DEFAULT_PLAYER_ID;
+          ? resolveHotseatViewerPlayerId(rawState)
+          : rawState.currentPlayerId || rawState.players[0]?.id || DEFAULT_PLAYER_ID;
 
         if (
           isHotseat &&
@@ -395,15 +390,15 @@ export function GameProvider(props: GameProviderProps) {
         );
 
         if (import.meta.env.DEV) {
-          const player = gameState.players?.[0];
+          const player = rawState.players[0];
           console.log(
-            `[Rust Update] epoch=${newEpoch} phase=${gameState.phase} roundPhase=${gameState.roundPhase}`,
-            `currentPlayer=${gameState.currentPlayerId}`,
+            `[Rust Update] epoch=${newEpoch} phase=${rawState.phase} roundPhase=${rawState.roundPhase}`,
+            `currentPlayer=${rawState.currentPlayerId}`,
             `pending=${player?.pending?.kind ?? "none"}`,
-            `hand=${Array.isArray(player?.hand) ? player.hand.length : player?.hand} cards`,
+            `hand=${player?.hand.length ?? 0} cards`,
             `actions=${actions.length}`,
           );
-          console.log("[Rust State]", gameState);
+          console.log("[Rust State]", rawState);
           console.log("[Rust LegalActions]", actions);
         }
       },

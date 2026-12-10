@@ -17,8 +17,6 @@ export {
   type HttpErrorResponse,
   type ClientMessage,
   type ServerMessage,
-  type ClientGameStateView,
-  type ClientPlayerView,
   type RustClientGameState,
   type RustClientPlayer,
   type RustClientPlayerUnit,

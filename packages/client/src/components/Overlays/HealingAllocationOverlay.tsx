@@ -20,6 +20,7 @@ import {
   pickNextHealingAction,
   type HealingAllocationDraft,
 } from "../../rust/legalActionUtils";
+import type { RustClientPlayer } from "../../rust/types";
 import "./HealingAllocationOverlay.css";
 
 const ROMAN_LEVELS: Record<number, string> = {
@@ -74,8 +75,9 @@ function HealingAllocationDialog({ onClose }: { onClose: () => void }) {
 
   const budget = useMemo(() => {
     if (!player) return null;
+    // #1326: useMyPlayer still returns legacy ClientPlayer until GameContext migrates
     return computeHealingBudget(
-      player,
+      player as unknown as RustClientPlayer,
       currentSiteType,
       legalActions,
     );

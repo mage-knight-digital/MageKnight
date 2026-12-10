@@ -1,6 +1,6 @@
 import type { IndexedSelectionOption } from "../../rust/legalActionUtils";
 import { findAction } from "../../rust/legalActionUtils";
-import type { ClientPlayerView, LegalAction, RustSkillId } from "../../rust/types";
+import type { LegalAction, RustClientPlayer, RustSkillId } from "../../rust/types";
 import { skillImagePath } from "../../utils/skillImagePath";
 
 export interface IndexedCardChoiceItem {
@@ -41,7 +41,7 @@ function inactiveModel(defaultTitle: string): IndexedCardChoiceViewModel {
 }
 
 export function buildIndexedCardChoiceModel(
-  player: ClientPlayerView | null,
+  player: RustClientPlayer | null,
   expectedKind: string,
   defaultTitle: string,
   options: readonly IndexedSelectionOption[],
@@ -49,25 +49,22 @@ export function buildIndexedCardChoiceModel(
   config: IndexedCardChoiceConfig = {},
 ): IndexedCardChoiceViewModel {
   const pending = player?.pending;
-  const isActive = pending?.kind === expectedKind && options.length > 0;
-  if (!isActive || !pending) {
+  if (!player || !pending || pending.kind !== expectedKind || options.length === 0) {
     return inactiveModel(defaultTitle);
   }
 
   let phase: string | undefined;
   if (config.allowedPhases) {
-    const pendingPhase = "phase" in pending ? pending.phase : undefined;
-    if (!pendingPhase || !config.allowedPhases.includes(pendingPhase)) {
+    if (!pending.phase || !config.allowedPhases.includes(pending.phase)) {
       return inactiveModel(defaultTitle);
     }
-    phase = pendingPhase;
+    phase = pending.phase;
   }
 
   const idSource = config.idSource ?? "card_or_hand";
-  const hand: readonly string[] = Array.isArray(player?.hand) ? player.hand : [];
-  const cardIds: readonly string[] = pending.cardIds ?? [];
-  const skillIds: readonly RustSkillId[] =
-    "skillIds" in pending ? (pending.skillIds ?? []) : [];
+  const hand = player.hand;
+  const cardIds = pending.cardIds ?? [];
+  const skillIds = pending.skillIds ?? [];
 
   const items: IndexedCardChoiceItem[] = [];
   for (const opt of options) {

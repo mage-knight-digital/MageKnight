@@ -11,12 +11,12 @@ import {
   RECRUIT_SITE_MONASTERY,
   RECRUIT_SITE_VILLAGE,
   UNITS,
-  type UnitDefinition,
+  type UnitId,
   type UnitState,
 } from "@mage-knight/shared";
 import {
-  type ClientPlayerView,
   type LegalAction,
+  type RustClientPlayer,
   type RustClientPlayerUnit,
   actionType,
   actionData,
@@ -999,12 +999,8 @@ export interface HealingAllocationEvaluation {
   readonly canConfirm: boolean;
 }
 
-const UNITS_BY_ID: ReadonlyMap<string, UnitDefinition> = new Map(
-  Object.entries(UNITS),
-);
-
 function formatUnitDisplayName(unitId: string): string {
-  return UNITS_BY_ID.get(unitId)?.name
+  return UNITS[unitId as UnitId]?.name
     ?? unitId
       .split("_")
       .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
@@ -1013,24 +1009,20 @@ function formatUnitDisplayName(unitId: string): string {
 
 /** Compute healing budget and targets for the Healing Allocation UI. */
 export function computeHealingBudget(
-  player: ClientPlayerView,
+  player: RustClientPlayer,
   siteType: string | null | undefined,
   legalActions: readonly LegalAction[],
 ): HealingBudgetSummary {
   const siteInfo = extractSiteActions([...legalActions]);
   const healCost = getSiteHealingCost(siteType);
-  const isInteracting = "isInteracting" in player && player.isInteracting;
   const isSiteMode =
     healCost !== null &&
     !player.isResting &&
     player.reputation !== -7 &&
-    (isInteracting || siteInfo.canHealAtSite);
+    (player.isInteracting || siteInfo.canHealAtSite);
 
-  const reputationBonusApplied =
-    "reputationBonusAppliedThisTurn" in player &&
-    player.reputationBonusAppliedThisTurn;
   const repPending =
-    isSiteMode && !reputationBonusApplied
+    isSiteMode && !player.reputationBonusAppliedThisTurn
       ? reputationInfluenceBonus(player.reputation)
       : 0;
   const effectiveInfluence = isSiteMode
@@ -1038,26 +1030,21 @@ export function computeHealingBudget(
     : 0;
   const buyableHealingPoints =
     isSiteMode && healCost !== null ? Math.floor(effectiveInfluence / healCost) : 0;
-  const poolHealingPoints = Math.max(0, player.healingPoints ?? 0);
+  const poolHealingPoints = Math.max(0, player.healingPoints);
   const totalAvailablePoints = buyableHealingPoints + poolHealingPoints;
 
-  const hand: readonly string[] = Array.isArray(player.hand) ? player.hand : [];
-  const heroWoundsInHand = hand.filter((card) => card === CARD_WOUND).length;
+  const heroWoundsInHand = player.hand.filter((card) => card === CARD_WOUND).length;
 
   const woundedUnits: WoundedUnitHealingInfo[] = [];
   for (const unit of player.units) {
-    const rawWoundCount = "woundCount" in unit ? unit.woundCount : undefined;
-    const woundCount = rawWoundCount ?? (unit.wounded ? 1 : 0);
-    if (!unit.wounded || woundCount <= 0) continue;
-    const unitLevel = "level" in unit ? unit.level : undefined;
-    const level = unitLevel ?? UNITS_BY_ID.get(unit.unitId)?.level ?? 1;
+    if (!unit.wounded || unit.woundCount <= 0) continue;
     woundedUnits.push({
       instanceId: unit.instanceId,
       unitId: unit.unitId,
       name: formatUnitDisplayName(unit.unitId),
-      level,
-      woundCount,
-      isPoisoned: woundCount >= 2,
+      level: unit.level,
+      woundCount: unit.woundCount,
+      isPoisoned: unit.woundCount >= 2,
       state: unit.state,
     });
   }

@@ -15,7 +15,7 @@ path = "src/bin/mk_ts_gen.rs"
 required-features = ["ts-export"]
 
 [features]
-ts-export = ["mk-types/ts-export", "dep:ts-rs"]
+ts-export = ["mk-types/ts-export", "dep:ts-rs", "dep:tempfile"]
 
 [dependencies]
 mk-types = { workspace = true }
@@ -25,6 +25,7 @@ mk-env = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 ts-rs = { workspace = true, optional = true }
+tempfile = { version = "3", optional = true }
 axum = { version = "0.8", features = ["ws"] }
 tokio = { version = "1", features = ["full"] }
 tower-http = { version = "0.7", features = ["cors"] }

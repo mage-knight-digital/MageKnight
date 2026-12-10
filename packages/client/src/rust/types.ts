@@ -1,12 +1,4 @@
-import type {
-  ClientGameState as LegacyClientGameState,
-  ClientPlayer as LegacyClientPlayer,
-} from "@mage-knight/shared";
-import type {
-  ClientGameState as RustClientGameState,
-  ClientPlayer as RustClientPlayer,
-  LegalAction,
-} from "./generated";
+import type { LegalAction } from "./generated";
 
 /**
  * Wire protocol types for the Rust `mk-server` WebSocket and HTTP APIs.
@@ -23,11 +15,11 @@ import type {
 // Generated wire protocol types
 // =============================================================================
 
-export type { RustClientGameState, RustClientPlayer };
-
 export type {
   CardEndTurnDecision,
+  ClientGameState as RustClientGameState,
   ClientMessage,
+  ClientPlayer as RustClientPlayer,
   ClientPlayerUnit as RustClientPlayerUnit,
   CreateGameRequest,
   GameEvent,
@@ -47,22 +39,6 @@ export type {
   SkillId as RustSkillId,
   TacticDecisionData,
 } from "./generated";
-
-// =============================================================================
-// Legacy-to-generated transition unions (removed in #1326)
-// =============================================================================
-
-/**
- * Accepts either the generated Rust wire player or the legacy `@mage-knight/shared`
- * player type until #1326 migrates all UI consumers off legacy `ClientPlayer`.
- */
-export type ClientPlayerView = RustClientPlayer | LegacyClientPlayer;
-
-/**
- * Accepts either the generated Rust wire game state or the legacy `@mage-knight/shared`
- * game state until #1326 migrates all UI consumers off legacy `ClientGameState`.
- */
-export type ClientGameStateView = RustClientGameState | LegacyClientGameState;
 
 // =============================================================================
 // Runtime protocol constants (erased from TypeScript types)
