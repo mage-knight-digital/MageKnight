@@ -913,6 +913,24 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             self.assertIn("vocabulary_version=3", eval_stderr.getvalue())
             self.assertFalse(eval_out.exists())
 
+            # 4. Fresh train_rl run rejects a stale mk_python extension before creating run dir.
+            from types import SimpleNamespace
+
+            fresh_run_dir = root / "fresh_stale_ext_dir"
+            fresh_stderr = io.StringIO()
+            stale_ext = SimpleNamespace(FEATURE_ENCODING_VERSION=4, FEATURE_VOCABULARY_VERSION=3)
+            with patch.dict(sys.modules, {"mk_python": stale_ext}), redirect_stderr(fresh_stderr):
+                rc = train_rl_main([
+                    "--ppo",
+                    "--episodes",
+                    "1",
+                    "--checkpoint-dir",
+                    str(fresh_run_dir),
+                ])
+            self.assertEqual(rc, 2)
+            self.assertIn("FEATURE_VOCABULARY_VERSION", fresh_stderr.getvalue())
+            self.assertFalse(fresh_run_dir.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

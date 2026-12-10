@@ -57,7 +57,7 @@ _EXPECTED_EMBEDDING_VOCABS: tuple[tuple[str, Vocabulary], ...] = (
 )
 
 
-def _verify_mk_python_versions() -> None:
+def verify_mk_python_versions() -> None:
     """Verify the installed mk_python extension matches expected encoding and vocabulary versions."""
     try:
         import mk_python
@@ -83,7 +83,7 @@ def _load_and_validate_checkpoint_payload(
     path: str | Path,
 ) -> tuple[dict[str, Any], PolicyGradientConfig]:
     """Load and validate checkpoint version metadata, config, and embedding table shapes."""
-    _verify_mk_python_versions()
+    verify_mk_python_versions()
     checkpoint_path = Path(path)
     payload = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
     if not isinstance(payload, dict):
@@ -1578,7 +1578,7 @@ class ReinforcePolicy:
         metadata: dict[str, Any] | None = None,
         reward_normalizer_state: dict[str, float | int] | None = None,
     ) -> None:
-        _verify_mk_python_versions()
+        verify_mk_python_versions()
         target = Path(path)
         target.parent.mkdir(parents=True, exist_ok=True)
         payload: dict[str, Any] = {

@@ -213,15 +213,17 @@ cmd_start() {
     if ! "$python_bin" -c '
 import sys
 from mage_knight_sdk.cli.train_rl import _build_parser
+from mage_knight_sdk.sim.rl.policy_gradient import ReinforcePolicy, verify_mk_python_versions
 
 args = _build_parser().parse_args(sys.argv[1:])
-if args.resume:
-    from mage_knight_sdk.sim.rl.policy_gradient import ReinforcePolicy
-    try:
+try:
+    if args.resume:
         ReinforcePolicy.validate_checkpoint(args.resume)
-    except (FileNotFoundError, ValueError) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
-        raise SystemExit(2)
+    else:
+        verify_mk_python_versions()
+except (FileNotFoundError, ValueError) as exc:
+    print(f"ERROR: {exc}", file=sys.stderr)
+    raise SystemExit(2)
 ' "${flags[@]}"; then
         exit 2
     fi
