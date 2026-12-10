@@ -1,9 +1,5 @@
 import type { ClientGameState, RustEvent } from "@mage-knight/shared";
-import {
-  SESSION_MODE_REPLAY,
-  type ActionLogEntry,
-  type GameSessionMode,
-} from "../../context/GameContext";
+import type { ActionLogEntry, GameSessionMode } from "../../context/GameContext";
 import type { ReplayContextValue } from "../../context/ReplayContext";
 import {
   actionData,
@@ -79,10 +75,6 @@ export interface FormattedDebugAction {
   readonly rawData?: Record<string, unknown>;
 }
 
-export type ClipboardWriteResult =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly reason: string };
-
 /**
  * Distinguish typed wire `LegalAction` payloads from `#1345` `mk-cli` Debug-formatted strings
  * such as `"PlayCardBasic { hand_index: 0, card_id: CardId(\"march\") }"`.
@@ -139,20 +131,18 @@ export function describeDebugLegalAction(entry: unknown): FormattedDebugAction {
 export function buildDebugReport(input: BuildDebugReportInput): DebugReportV1 {
   const wireState = input.state as RustDiagnosticState | null;
   const viewerPlayerId = wireState?.viewerPlayerId ?? null;
-  const mode: GameSessionMode = input.replay ? SESSION_MODE_REPLAY : input.sessionMode;
-  const seed = input.seed ?? input.replay?.runMetadata.seed ?? null;
 
   return {
     schemaVersion: DEBUG_REPORT_SCHEMA_VERSION,
     exportedAt: input.exportedAt ?? new Date().toISOString(),
-    mode,
+    mode: input.sessionMode,
     connectionStatus: input.connectionStatus,
     ...(input.scenarioId !== undefined ? { scenarioId: input.scenarioId } : {}),
     ...(input.launchMode !== undefined ? { launchMode: input.launchMode } : {}),
     epoch: input.epoch,
     myPlayerId: input.myPlayerId,
     viewerPlayerId,
-    seed,
+    seed: input.seed,
     state: input.state,
     legalActions: [...input.legalActions],
     events: [...input.events],
@@ -180,18 +170,4 @@ export function buildDebugReport(input: BuildDebugReportInput): DebugReportV1 {
         }
       : {}),
   };
-}
-
-/** Write text to the browser clipboard without throwing or leaking unhandled rejections. */
-export async function writeToClipboard(text: string): Promise<ClipboardWriteResult> {
-  if (typeof navigator === "undefined" || typeof navigator.clipboard?.writeText !== "function") {
-    return { ok: false, reason: "Clipboard API is unavailable in this environment." };
-  }
-  try {
-    await navigator.clipboard.writeText(text);
-    return { ok: true };
-  } catch (err) {
-    const reason = err instanceof Error && err.message ? err.message : "Clipboard write failed.";
-    return { ok: false, reason };
-  }
 }

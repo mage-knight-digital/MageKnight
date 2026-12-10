@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { act, useContext, type ReactNode } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { Window } from "happy-dom";
+import { act, useContext } from "react";
+import type { Window } from "happy-dom";
 import {
   CARD_MARCH,
   GAME_LAUNCH_MODE_HOTSEAT,
@@ -28,11 +27,15 @@ import {
   ACTION_LOG_TYPE_EVENTS,
   GameContext,
   SESSION_MODE_REPLAY,
+  capActionLogEntries,
+  deriveSeedFromEvents,
+  type ActionLogEntry,
   type GameContextValue,
 } from "../src/context/GameContext";
 import { GameProvider } from "../src/context/GameProvider";
 import { ReplayProvider, type ArtifactData } from "../src/context/ReplayProvider";
 import { DebugDisplayProvider, useDebugDisplay } from "../src/contexts/DebugDisplayContext";
+import { useReplay } from "../src/hooks/useReplay";
 import {
   LOBBY_STATUS_STARTED,
   RUST_EVENT_GAME_STARTED,
@@ -43,151 +46,19 @@ import {
   type LegalAction,
   type LobbyState,
   type OnlineSessionParams,
-  type ServerMessage,
 } from "../src/rust";
+import { writeToClipboard } from "../src/utils/clipboard";
 import {
   createMinimalPlayer,
   createMinimalState,
   createWirePlayer,
   createWireState,
 } from "./helpers/clientStateFixtures";
-
-interface MountedDom {
-  readonly happyWindow: Window;
-  readonly container: HTMLElement;
-  query(selector: string): HTMLElement | null;
-  queryAll(selector: string): HTMLElement[];
-  clickText(tag: string, text: string): void;
-  setInputValue(selector: string, value: string): void;
-  unmount(): void;
-}
-
-function mountInDom(initialNode: ReactNode): MountedDom {
-  const happyWindow = new Window();
-  const prevGlobals = {
-    window: globalThis.window,
-    document: globalThis.document,
-    navigator: globalThis.navigator,
-    HTMLElement: globalThis.HTMLElement,
-    HTMLInputElement: globalThis.HTMLInputElement,
-    HTMLAnchorElement: globalThis.HTMLAnchorElement,
-    Node: globalThis.Node,
-    Event: globalThis.Event,
-    KeyboardEvent: globalThis.KeyboardEvent,
-    Blob: globalThis.Blob,
-    URL: globalThis.URL,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>)["IS_REACT_ACT_ENVIRONMENT"],
-  };
-
-  Object.assign(globalThis, {
-    window: happyWindow,
-    document: happyWindow.document,
-    navigator: happyWindow.navigator,
-    HTMLElement: happyWindow.HTMLElement,
-    HTMLInputElement: happyWindow.HTMLInputElement,
-    HTMLAnchorElement: happyWindow.HTMLAnchorElement,
-    Node: happyWindow.Node,
-    Event: happyWindow.Event,
-    KeyboardEvent: happyWindow.KeyboardEvent,
-    Blob: happyWindow.Blob,
-    URL: happyWindow.URL,
-    IS_REACT_ACT_ENVIRONMENT: true,
-  });
-
-  const restoreGlobals = (): void => {
-    try {
-      void happyWindow.close();
-    } finally {
-      Object.assign(globalThis, prevGlobals);
-    }
-  };
-
-  let root: Root | null = null;
-  let container: ReturnType<Window["document"]["createElement"]>;
-  try {
-    container = happyWindow.document.createElement("div");
-    happyWindow.document.body.appendChild(container);
-    act(() => {
-      root = createRoot(container as unknown as Element);
-      root.render(initialNode);
-    });
-  } catch (err) {
-    try {
-      act(() => {
-        root?.unmount();
-      });
-    } finally {
-      restoreGlobals();
-    }
-    throw err;
-  }
-
-  const findByText = (tag: string, text: string): HTMLElement => {
-    const els = Array.from(container.querySelectorAll(tag)) as unknown as HTMLElement[];
-    const match = els.find((el) => el.textContent?.trim() === text);
-    if (!match) {
-      throw new Error(`Could not find <${tag}> with exact text "${text}"`);
-    }
-    return match;
-  };
-
-  return {
-    happyWindow,
-    container: container as unknown as HTMLElement,
-    query(selector: string): HTMLElement | null {
-      return container.querySelector(selector) as unknown as HTMLElement | null;
-    },
-    queryAll(selector: string): HTMLElement[] {
-      return Array.from(container.querySelectorAll(selector)) as unknown as HTMLElement[];
-    },
-    clickText(tag: string, text: string) {
-      const el = findByText(tag, text);
-      act(() => {
-        el.click();
-      });
-    },
-    setInputValue(selector: string, value: string) {
-      const input = container.querySelector(selector) as
-        | (HTMLInputElement & { attachEvent?: () => void; detachEvent?: () => void })
-        | null;
-      if (!input) {
-        throw new Error(`Could not find input "${selector}"`);
-      }
-      // React evaluates `isEventSupported("input")` at import time; when happy-dom is mounted
-      // per-test after react-dom loads, React falls back to the focusin/keyup polyfill.
-      input.attachEvent ??= () => {};
-      input.detachEvent ??= () => {};
-      const setter = Object.getOwnPropertyDescriptor(
-        happyWindow.HTMLInputElement.prototype,
-        "value"
-      )?.set;
-      act(() => {
-        input.dispatchEvent(
-          new happyWindow.Event("focusin", { bubbles: true }) as unknown as Event
-        );
-        setter?.call(input, value);
-        input.dispatchEvent(
-          new happyWindow.Event("input", { bubbles: true }) as unknown as Event
-        );
-        input.dispatchEvent(
-          new happyWindow.Event("keyup", { bubbles: true }) as unknown as Event
-        );
-        input.dispatchEvent(
-          new happyWindow.Event("focusout", { bubbles: true }) as unknown as Event
-        );
-      });
-    },
-    unmount() {
-      try {
-        act(() => {
-          root?.unmount();
-        });
-      } finally {
-        restoreGlobals();
-      }
-    },
-  };
-}
+import { mountInDom, type MountedDom } from "./helpers/domTestHarness";
+import {
+  installFakeWebSocket,
+  type FakeSocketContext,
+} from "./helpers/fakeWebSocketHarness";
 
 const SOLO_CONFIG: GameConfig = {
   launchMode: GAME_LAUNCH_MODE_SOLO,
@@ -210,66 +81,14 @@ const HOTSEAT_CONFIG: GameConfig = {
   ],
 };
 
-interface SocketScriptContext {
-  deliver(msg: ServerMessage): void;
-}
-
 function mountDebugPanelWithGameProvider(options: {
   readonly gameConfig?: GameConfig;
   readonly onlineSession?: OnlineSessionParams;
   readonly seed?: number;
-  readonly onClientMessage?: (msg: ClientMessage, ctx: SocketScriptContext) => void;
+  readonly onClientMessage?: (msg: ClientMessage, ctx: FakeSocketContext) => void;
 }) {
-  const sentFrames: ClientMessage[] = [];
-  const sockets: Array<{
-    open(): void;
-    ctx: SocketScriptContext;
-  }> = [];
   let latestCtx: GameContextValue | null = null;
   let latestDisplaySettings: ReturnType<typeof useDebugDisplay>["settings"] | null = null;
-
-  class FakeWebSocket {
-    static readonly CONNECTING = 0;
-    static readonly OPEN = 1;
-    static readonly CLOSED = 3;
-
-    readyState = FakeWebSocket.CONNECTING;
-    onopen: (() => void) | null = null;
-    onmessage: ((event: { data: string }) => void) | null = null;
-    onclose: ((event: { code: number; reason: string }) => void) | null = null;
-    onerror: (() => void) | null = null;
-
-    readonly ctx: SocketScriptContext;
-
-    constructor(_url: string) {
-      this.ctx = {
-        deliver: (msg: ServerMessage) => {
-          act(() => {
-            this.onmessage?.({ data: JSON.stringify(msg) });
-          });
-        },
-      };
-      sockets.push({
-        open: () => {
-          this.readyState = FakeWebSocket.OPEN;
-          act(() => {
-            this.onopen?.();
-          });
-        },
-        ctx: this.ctx,
-      });
-    }
-
-    send(raw: string): void {
-      const parsed = JSON.parse(raw) as ClientMessage;
-      sentFrames.push(parsed);
-      options.onClientMessage?.(parsed, this.ctx);
-    }
-
-    close(): void {
-      this.readyState = FakeWebSocket.CLOSED;
-    }
-  }
 
   function SpyHarness() {
     latestCtx = useContext(GameContext);
@@ -292,15 +111,16 @@ function mountDebugPanelWithGameProvider(options: {
     );
   }
 
-  const originalWebSocket = globalThis.WebSocket;
-  (globalThis as unknown as { WebSocket: unknown }).WebSocket = FakeWebSocket;
+  const wsHarness = installFakeWebSocket({
+    onClientMessage: options.onClientMessage,
+  });
 
   let dom: MountedDom | null = null;
   const dispose = (): void => {
     try {
       dom?.unmount();
     } finally {
-      (globalThis as unknown as { WebSocket: unknown }).WebSocket = originalWebSocket;
+      wsHarness.restore();
     }
   };
 
@@ -325,8 +145,8 @@ function mountDebugPanelWithGameProvider(options: {
 
   return {
     dom,
-    sockets,
-    sentFrames,
+    sockets: wsHarness.sockets,
+    sentFrames: wsHarness.sentFrames,
     getCtx: () => latestCtx,
     getDisplaySettings: () => latestDisplaySettings,
     dispose,
@@ -394,6 +214,33 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       variant: "Move",
       label: '{"Move":{}}',
     });
+  });
+
+  it("handles capActionLogEntries non-positive bounds and deriveSeedFromEvents edge cases", () => {
+    const sample: ActionLogEntry[] = [
+      { id: 1, timestamp: new Date(0), type: ACTION_LOG_TYPE_ACTION, data: "EndTurn" },
+    ];
+    expect(capActionLogEntries(sample, 0)).toEqual([]);
+    expect(capActionLogEntries(sample, -5)).toEqual([]);
+
+    expect(
+      deriveSeedFromEvents(
+        [{ type: RUST_EVENT_GAME_STARTED, seed: Number.NaN, hero: HERO_ARYTHEA }],
+        false
+      )
+    ).toBeNull();
+    expect(
+      deriveSeedFromEvents(
+        [{ type: RUST_EVENT_GAME_STARTED, seed: Number.POSITIVE_INFINITY, hero: HERO_ARYTHEA }],
+        false
+      )
+    ).toBeNull();
+    expect(
+      deriveSeedFromEvents([{ type: RUST_EVENT_GAME_STARTED, seed: 0, hero: HERO_ARYTHEA }], false)
+    ).toBe(0);
+    expect(
+      deriveSeedFromEvents([{ type: RUST_EVENT_GAME_STARTED, seed: 0, hero: HERO_ARYTHEA }], true)
+    ).toBeNull();
   });
 
   it("renders live Rust epoch, state summary, and filterable legalActions without state.validActions", () => {
@@ -797,14 +644,14 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
     }
   });
 
-  it("renders #1345 mk-cli debug-string legal_actions as Display-only (replay) and shows read-only replay events", async () => {
+  it("renders #1345 mk-cli debug-string legal_actions as Display-only (replay) and tracks frame-bounded replay events across scrubbing and 200-entry cap", async () => {
     const debugActionStr = 'PlayCardBasic { hand_index: 0, card_id: CardId("march") }';
     const replayState = createMinimalState({
       turnOrder: ["player_0"],
       players: [createMinimalPlayer({ id: "player_0", hand: [CARD_MARCH] })],
     });
     const artifact: ArtifactData = {
-      run: { seed: 9001, outcome: "ended", steps: 1 },
+      run: { seed: 9001, outcome: "ended", steps: 3 },
       messageLog: [
         {
           player_id: "player_0",
@@ -818,13 +665,79 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
             ],
           },
         },
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: {
+            state: replayState,
+            events: [],
+            legal_actions: ["EndTurn"],
+          },
+        },
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: {
+            state: replayState,
+            events: [
+              {
+                type: "cardPlayed",
+                player_id: "player_0",
+                card_id: CARD_MARCH,
+                mode: "basic",
+              },
+            ],
+            legal_actions: ["EndTurn"],
+          },
+        },
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: {
+            state: replayState,
+            events: [{ type: "turnEnded", player_id: "player_0" }],
+            legal_actions: [],
+          },
+        },
       ],
     };
+
+    const ctxRef: { current: GameContextValue | null } = { current: null };
+    function ReplayNavHarness() {
+      ctxRef.current = useContext(GameContext);
+      const replay = useReplay();
+      return (
+        <>
+          <button
+            type="button"
+            data-testid="replay-next"
+            onClick={() => replay?.stepForward()}
+          >
+            Next Frame
+          </button>
+          <button
+            type="button"
+            data-testid="replay-prev"
+            onClick={() => replay?.stepBack()}
+          >
+            Prev Frame
+          </button>
+          <button
+            type="button"
+            data-testid="replay-jump-end"
+            onClick={() => replay?.goToFrame((replay?.totalFrames ?? 1) - 1)}
+          >
+            Jump End
+          </button>
+          <DebugPanel />
+        </>
+      );
+    }
 
     const dom = mountInDom(
       <ReplayProvider artifact={artifact} playerId="player_0" artifactName="mk-cli-sample.json">
         <DebugDisplayProvider>
-          <DebugPanel />
+          <ReplayNavHarness />
         </DebugDisplayProvider>
       </ReplayProvider>
     );
@@ -852,27 +765,99 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       expect(report.seed).toBe(9001);
       expect(report.replay).toEqual({
         frameIndex: 0,
-        totalFrames: 1,
+        totalFrames: 4,
         outcome: "ended",
-        steps: 1,
+        steps: 3,
         artifactName: "mk-cli-sample.json",
       });
 
-      // Event Log tab shows read-only replay event batches and disables Clear/Logging toggle
+      // Frame 0: Event Log shows only frame 0's batch; future frames stay out of the log
       dom.clickText("button", "Event Log");
-      const statsText = dom.query('[data-testid="event-log-stats"]')?.textContent ?? "";
-      expect(statsText).toContain("1 entries (0 actions, 1 event batches)");
-      expect(statsText).toContain("Read-only replay");
+      expect(dom.query('[data-testid="event-log-stats"]')?.textContent).toContain(
+        "1 entries (0 actions, 1 event batches)"
+      );
+      expect(dom.query('[data-testid="event-log-stats"]')?.textContent).toContain(
+        "Read-only replay"
+      );
       const clearBtn = dom.queryAll("button").find((b) => b.textContent?.trim() === "Clear") as
         | HTMLButtonElement
         | undefined;
       expect(clearBtn?.disabled).toBe(true);
+      dom.clickText("button", "Expand All");
+      expect(dom.container.textContent).toContain("gameStarted");
+      expect(dom.container.textContent).not.toContain("cardPlayed");
+      expect(dom.container.textContent).not.toContain("turnEnded");
+
+      // Step to Frame 1 (empty events: []): must skip empty-events frames
+      dom.clickButton("replay-next");
+      expect(dom.query('[data-testid="event-log-stats"]')?.textContent).toContain(
+        "1 entries (0 actions, 1 event batches)"
+      );
+      expect(ctxRef.current?.actionLog).toHaveLength(1);
+
+      // Step to Frame 2 (cardPlayed): frame 0 + frame 2 batches appear in order; frame 3 absent
+      dom.clickButton("replay-next");
+      expect(dom.query('[data-testid="event-log-stats"]')?.textContent).toContain(
+        "2 entries (0 actions, 2 event batches)"
+      );
+      expect(ctxRef.current?.actionLog.map((e) => e.id)).toEqual([1, 3]);
+      dom.clickText("button", "Expand All");
+      expect(dom.container.textContent).toContain("cardPlayed");
+      expect(dom.container.textContent).not.toContain("turnEnded");
+
+      // Step back to Frame 1: frame 2 batch leaves the log
+      dom.clickButton("replay-prev");
+      expect(dom.query('[data-testid="event-log-stats"]')?.textContent).toContain(
+        "1 entries (0 actions, 1 event batches)"
+      );
+      expect(ctxRef.current?.actionLog.map((e) => e.id)).toEqual([1]);
     } finally {
       dom.unmount();
     }
+
+    // Replay >200 frames cap & missing run.seed fallback to gameStarted event
+    const totalManyFrames = ACTION_LOG_MAX_ENTRIES + 5;
+    const largeArtifact: ArtifactData = {
+      run: {
+        seed: undefined as unknown as number,
+        outcome: "ended",
+        steps: totalManyFrames,
+      },
+      messageLog: Array.from({ length: totalManyFrames }, (_, i) => ({
+        player_id: "player_0",
+        message_type: "state_update",
+        payload: {
+          state: replayState,
+          events:
+            i === 0
+              ? [{ type: RUST_EVENT_GAME_STARTED, seed: 8888, hero: HERO_ARYTHEA }]
+              : [{ type: "actionTaken", player_id: "player_0", action_type: `frame_${i}` }],
+          legal_actions: [],
+        },
+      })),
+    };
+
+    const largeDom = mountInDom(
+      <ReplayProvider artifact={largeArtifact} playerId="player_0">
+        <DebugDisplayProvider>
+          <ReplayNavHarness />
+        </DebugDisplayProvider>
+      </ReplayProvider>
+    );
+
+    try {
+      largeDom.clickText("button", "Debug");
+      expect(largeDom.query('[data-testid="debug-seed"]')?.textContent).toBe("8888");
+      largeDom.clickButton("replay-jump-end");
+      expect(ctxRef.current?.actionLog).toHaveLength(ACTION_LOG_MAX_ENTRIES);
+      expect(ctxRef.current?.actionLog[0]?.id).toBe(6);
+      expect(ctxRef.current?.actionLog[ACTION_LOG_MAX_ENTRIES - 1]?.id).toBe(totalManyFrames);
+    } finally {
+      largeDom.unmount();
+    }
   });
 
-  it("shows inline error feedback with fallback hint when clipboard rejects or is unavailable", async () => {
+  it("supports execCommand fallback, shows inline error on clipboard failure, and ignores unmount-late resolves", async () => {
     const harness = mountDebugPanelWithGameProvider({
       gameConfig: SOLO_CONFIG,
       onClientMessage: (msg, ctx) => {
@@ -888,14 +873,34 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       },
     });
 
+    let disposeCalled = false;
     try {
       harness.sockets[0]!.open();
       harness.dom.clickText("button", "Debug");
 
-      // Case 1: navigator.clipboard.writeText rejects
+      // Case 0: writeText rejects, execCommand("copy") fallback succeeds (shared with LobbyScreen)
       setClipboardMock(harness.dom.happyWindow, {
         writeText: async () => Promise.reject(new Error("Clipboard permission denied")),
       });
+      let fallbackCopied = false;
+      Object.defineProperty(harness.dom.happyWindow.document, "execCommand", {
+        configurable: true,
+        value: (cmd: string) => {
+          fallbackCopied = cmd === "copy";
+          return true;
+        },
+      });
+      const okFallback = await writeToClipboard("fallback-payload");
+      expect(okFallback).toEqual({ ok: true });
+      expect(fallbackCopied).toBe(true);
+
+      // Disable execCommand for failure-path verification
+      Object.defineProperty(harness.dom.happyWindow.document, "execCommand", {
+        configurable: true,
+        value: undefined,
+      });
+
+      // Case 1: navigator.clipboard.writeText rejects and no fallback succeeds
       await clickAsyncButton(harness.dom, "Copy Bug Report");
 
       const reportFeedback = harness.dom.query('[data-testid="bug-report-feedback"]');
@@ -922,12 +927,35 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       expect(logFeedback?.getAttribute("role")).toBe("alert");
       expect(logFeedback?.textContent).toContain("Log copy denied");
       expect(logFeedback?.textContent).toContain("Download JSON");
-    } finally {
+
+      // Case 4: Delayed clipboard resolution after unmount does not throw or update unmounted state
+      let resolveDelayed: (() => void) | null = null;
+      setClipboardMock(harness.dom.happyWindow, {
+        writeText: () =>
+          new Promise<void>((resolve) => {
+            resolveDelayed = resolve;
+          }),
+      });
+      const copyLogBtn = harness.dom
+        .queryAll("button")
+        .find((b) => b.textContent?.trim() === "Copy Log");
+      act(() => {
+        copyLogBtn?.click();
+      });
       harness.dispose();
+      disposeCalled = true;
+      await act(async () => {
+        resolveDelayed?.();
+        await Promise.resolve();
+      });
+    } finally {
+      if (!disposeCalled) {
+        harness.dispose();
+      }
     }
   });
 
-  it("preserves DisplayTab toggles updating DebugDisplayContext and renders AudioTab intact", () => {
+  it("preserves DisplayTab toggles, AudioTab rendering, and full Arrow/Home/End keyboard tab navigation", () => {
     const harness = mountDebugPanelWithGameProvider({
       gameConfig: SOLO_CONFIG,
       onClientMessage: (msg, ctx) => {
@@ -976,21 +1004,50 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       expect(panelText).toContain("Mute");
       expect(panelText).toContain("Play All");
 
-      // Keyboard ArrowRight / ArrowLeft roving tabIndex navigation across tabs
-      const audioTab = harness.dom.query('#debug-tab-audio') as HTMLButtonElement | null;
-      expect(audioTab?.getAttribute("tabindex")).toBe("0");
-      expect(harness.dom.query('#debug-tab-display')?.getAttribute("tabindex")).toBe("-1");
-      act(() => {
-        audioTab?.dispatchEvent(
-          new harness.dom.happyWindow.KeyboardEvent("keydown", {
-            key: "ArrowRight",
-            bubbles: true,
-          }) as unknown as Event
-        );
-      });
-      expect(harness.dom.query('#debug-tab-display')?.getAttribute("aria-selected")).toBe("true");
-      expect(harness.dom.query('#debug-tab-display')?.getAttribute("tabindex")).toBe("0");
-      expect(audioTab?.getAttribute("tabindex")).toBe("-1");
+      // Keyboard ArrowRight, ArrowLeft (wrap), Home, and End navigation with roving tabIndex
+      const sendTabKey = (selector: string, key: string) => {
+        const el = harness.dom.query(selector);
+        expect(el).not.toBeNull();
+        act(() => {
+          el?.dispatchEvent(
+            new harness.dom.happyWindow.KeyboardEvent("keydown", {
+              key,
+              bubbles: true,
+            }) as unknown as Event
+          );
+        });
+      };
+
+      expect(harness.dom.query("#debug-tab-audio")?.getAttribute("tabindex")).toBe("0");
+      expect(harness.dom.query("#debug-tab-display")?.getAttribute("tabindex")).toBe("-1");
+
+      // Audio -> ArrowRight -> Display
+      sendTabKey("#debug-tab-audio", "ArrowRight");
+      expect(harness.dom.query("#debug-tab-display")?.getAttribute("aria-selected")).toBe("true");
+      expect(harness.dom.query("#debug-tab-display")?.getAttribute("tabindex")).toBe("0");
+      expect(harness.dom.query("#debug-tab-audio")?.getAttribute("tabindex")).toBe("-1");
+
+      // Home -> Client State
+      sendTabKey("#debug-tab-display", "Home");
+      expect(harness.dom.query("#debug-tab-client-state")?.getAttribute("aria-selected")).toBe(
+        "true"
+      );
+      expect(harness.dom.query("#debug-tab-client-state")?.getAttribute("tabindex")).toBe("0");
+
+      // Client State -> ArrowLeft wraps to Event Log
+      sendTabKey("#debug-tab-client-state", "ArrowLeft");
+      expect(harness.dom.query("#debug-tab-eventlog")?.getAttribute("aria-selected")).toBe("true");
+      expect(harness.dom.query("#debug-tab-eventlog")?.getAttribute("tabindex")).toBe("0");
+
+      // Event Log -> ArrowRight wraps to Client State
+      sendTabKey("#debug-tab-eventlog", "ArrowRight");
+      expect(harness.dom.query("#debug-tab-client-state")?.getAttribute("aria-selected")).toBe(
+        "true"
+      );
+
+      // End -> Event Log
+      sendTabKey("#debug-tab-client-state", "End");
+      expect(harness.dom.query("#debug-tab-eventlog")?.getAttribute("aria-selected")).toBe("true");
     } finally {
       harness.dispose();
     }

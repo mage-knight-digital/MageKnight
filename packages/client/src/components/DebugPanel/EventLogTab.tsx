@@ -16,9 +16,9 @@ import {
   type ActionLogEntry,
 } from "../../context/GameContext";
 import { useGame } from "../../hooks/useGame";
-import { useReplay } from "../../hooks/useReplay";
 import { actionType, type LegalAction } from "../../rust/types";
-import { isWireLegalAction, writeToClipboard } from "./debugReport";
+import { writeToClipboard } from "../../utils/clipboard";
+import { isWireLegalAction } from "./debugReport";
 
 interface CopyFeedbackState {
   readonly isError: boolean;
@@ -33,14 +33,13 @@ export function EventLogTab() {
     setActionLogEnabled,
     sessionMode,
   } = useGame();
-  const replay = useReplay();
   const logContainerRef = useRef<HTMLDivElement>(null);
   const isMountedRef = useRef(true);
   const [autoScroll, setAutoScroll] = useState(true);
   const [expandedEntries, setExpandedEntries] = useState<Set<number>>(new Set());
   const [copyFeedback, setCopyFeedback] = useState<CopyFeedbackState | null>(null);
 
-  const isReplay = sessionMode === SESSION_MODE_REPLAY || replay !== null;
+  const isReplay = sessionMode === SESSION_MODE_REPLAY;
 
   useEffect(() => {
     isMountedRef.current = true;

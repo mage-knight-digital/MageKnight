@@ -1,7 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { act, useContext, type ReactNode } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { Window } from "happy-dom";
+import { act, useContext } from "react";
 import {
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
@@ -29,113 +27,13 @@ import {
   type GameEvent,
   type LobbyState,
   type OnlineSessionParams,
-  type ServerMessage,
 } from "../src/rust";
 import { createWirePlayer, createWireState } from "./helpers/clientStateFixtures";
-
-// =============================================================================
-// Happy-DOM test environment helpers
-// =============================================================================
-
-interface MountedDom {
-  readonly container: HTMLElement;
-  query(selector: string): HTMLElement | null;
-  queryButton(testId: string): HTMLButtonElement | null;
-  clickButton(testId: string): void;
-  clickSelector(selector: string): void;
-  unmount(): void;
-}
-
-function mountInDom(initialNode: ReactNode): MountedDom {
-  const happyWindow = new Window();
-  const prevGlobals = {
-    window: globalThis.window,
-    document: globalThis.document,
-    navigator: globalThis.navigator,
-    HTMLElement: globalThis.HTMLElement,
-    Node: globalThis.Node,
-    Event: globalThis.Event,
-    KeyboardEvent: globalThis.KeyboardEvent,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>)["IS_REACT_ACT_ENVIRONMENT"],
-  };
-
-  Object.assign(globalThis, {
-    window: happyWindow,
-    document: happyWindow.document,
-    navigator: happyWindow.navigator,
-    HTMLElement: happyWindow.HTMLElement,
-    Node: happyWindow.Node,
-    Event: happyWindow.Event,
-    KeyboardEvent: happyWindow.KeyboardEvent,
-    IS_REACT_ACT_ENVIRONMENT: true,
-  });
-
-  const restoreGlobals = (): void => {
-    try {
-      void happyWindow.close();
-    } finally {
-      Object.assign(globalThis, prevGlobals);
-    }
-  };
-
-  let root: Root | null = null;
-  let container: ReturnType<Window["document"]["createElement"]>;
-  try {
-    container = happyWindow.document.createElement("div");
-    happyWindow.document.body.appendChild(container);
-    act(() => {
-      root = createRoot(container as unknown as Element);
-      root.render(initialNode);
-    });
-  } catch (err) {
-    try {
-      act(() => {
-        root?.unmount();
-      });
-    } finally {
-      restoreGlobals();
-    }
-    throw err;
-  }
-
-  return {
-    container: container as unknown as HTMLElement,
-    query(selector: string): HTMLElement | null {
-      return container.querySelector(selector) as unknown as HTMLElement | null;
-    },
-    queryButton(testId: string): HTMLButtonElement | null {
-      return container.querySelector(
-        `button[data-testid="${testId}"]`
-      ) as unknown as HTMLButtonElement | null;
-    },
-    clickButton(testId: string) {
-      const btn = container.querySelector(
-        `button[data-testid="${testId}"]`
-      ) as unknown as HTMLButtonElement | null;
-      expect(btn).not.toBeNull();
-      expect(btn?.disabled).toBe(false);
-      act(() => {
-        btn?.click();
-      });
-    },
-    clickSelector(selector: string) {
-      const btn = container.querySelector(selector) as unknown as HTMLButtonElement | null;
-      expect(btn).not.toBeNull();
-      act(() => {
-        btn?.click();
-      });
-    },
-    unmount() {
-      try {
-        act(() => {
-          root?.unmount();
-        });
-      } finally {
-        restoreGlobals();
-      }
-    },
-  };
-}
+import { mountInDom, type MountedDom } from "./helpers/domTestHarness";
+import {
+  installFakeWebSocket,
+  type FakeSocketContext,
+} from "./helpers/fakeWebSocketHarness";
 
 // =============================================================================
 // Fixture builders
@@ -170,99 +68,31 @@ function sampleEvent(actionType: string, playerId = "player_0"): GameEvent {
 // FakeWebSocket harness
 // =============================================================================
 
-interface SocketScriptContext {
-  readonly connectionIndex: number;
-  readonly url: string;
-  deliver(msg: ServerMessage): void;
-  closeFromServer(code?: number, reason?: string): void;
-}
-
 function mountRecoveryHarness(options: {
   readonly gameConfig?: GameConfig;
   readonly onlineSession?: OnlineSessionParams;
-  readonly onConnect: (ctx: SocketScriptContext) => void;
-  readonly onClientMessage: (msg: ClientMessage, ctx: SocketScriptContext) => void;
+  readonly onConnect: (ctx: FakeSocketContext) => void;
+  readonly onClientMessage: (msg: ClientMessage, ctx: FakeSocketContext) => void;
   readonly onExitLocal?: () => void;
 }) {
-  const sentFrames: ClientMessage[] = [];
-  const sockets: FakeWebSocket[] = [];
-  let connectionSeq = 0;
   let latestCtx: GameContextValue | null = null;
-
-  class FakeWebSocket {
-    static readonly CONNECTING = 0;
-    static readonly OPEN = 1;
-    static readonly CLOSED = 3;
-
-    readyState = FakeWebSocket.CONNECTING;
-    onopen: (() => void) | null = null;
-    onmessage: ((event: { data: string }) => void) | null = null;
-    onclose: ((event: { code: number; reason: string }) => void) | null = null;
-    onerror: (() => void) | null = null;
-
-    readonly connectionIndex: number;
-    readonly url: string;
-    readonly ctx: SocketScriptContext;
-
-    constructor(url: string) {
-      this.connectionIndex = ++connectionSeq;
-      this.url = url;
-      sockets.push(this);
-      this.ctx = {
-        connectionIndex: this.connectionIndex,
-        url,
-        deliver: (msg: ServerMessage) => {
-          act(() => {
-            this.onmessage?.({ data: JSON.stringify(msg) });
-          });
-        },
-        closeFromServer: (code = 1006, reason = "") => {
-          if (this.readyState === FakeWebSocket.CLOSED) return;
-          this.readyState = FakeWebSocket.CLOSED;
-          act(() => {
-            this.onclose?.({ code, reason });
-          });
-        },
-      };
-      options.onConnect(this.ctx);
-    }
-
-    open(): void {
-      this.readyState = FakeWebSocket.OPEN;
-      act(() => {
-        this.onopen?.();
-      });
-    }
-
-    closeFromServer(code = 1006, reason = ""): void {
-      this.ctx.closeFromServer(code, reason);
-    }
-
-    send(raw: string): void {
-      const parsed = JSON.parse(raw) as ClientMessage;
-      sentFrames.push(parsed);
-      options.onClientMessage(parsed, this.ctx);
-    }
-
-    close(): void {
-      this.readyState = FakeWebSocket.CLOSED;
-    }
-  }
 
   function ContextSpy() {
     latestCtx = useContext(GameContext);
     return <TurnActions />;
   }
 
-  const originalWebSocket = globalThis.WebSocket;
-  (globalThis as unknown as { WebSocket: unknown }).WebSocket = FakeWebSocket;
+  const wsHarness = installFakeWebSocket({
+    onConnect: options.onConnect,
+    onClientMessage: options.onClientMessage,
+  });
 
   let dom: MountedDom | null = null;
   const dispose = (): void => {
     try {
       dom?.unmount();
     } finally {
-      (globalThis as unknown as { WebSocket: unknown }).WebSocket = originalWebSocket;
+      wsHarness.restore();
     }
   };
 
@@ -289,8 +119,8 @@ function mountRecoveryHarness(options: {
 
   return {
     dom,
-    sentFrames,
-    sockets,
+    sentFrames: wsHarness.sentFrames,
+    sockets: wsHarness.sockets,
     getCtx: () => latestCtx,
     dispose,
   };

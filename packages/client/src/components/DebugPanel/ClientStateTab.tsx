@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { SESSION_MODE_REPLAY } from "../../context/GameContext";
 import { useGame } from "../../hooks/useGame";
 import { useReplay } from "../../hooks/useReplay";
 import { SESSION_MODE_ONLINE } from "../../rust";
 import type { RustClientPendingInfo } from "../../rust/types";
+import { writeToClipboard } from "../../utils/clipboard";
 import {
   buildDebugReport,
   describeDebugLegalAction,
-  writeToClipboard,
   type FormattedDebugAction,
   type RustDiagnosticState,
 } from "./debugReport";
@@ -49,7 +48,6 @@ export function ClientStateTab() {
   }, []);
 
   const diagnosticState = state as RustDiagnosticState | null;
-  const effectiveMode = replay ? SESSION_MODE_REPLAY : sessionMode;
   const viewerPlayerId = diagnosticState?.viewerPlayerId ?? null;
   const totalRounds = diagnosticState?.totalRounds;
 
@@ -163,11 +161,10 @@ export function ClientStateTab() {
       })`
     : "None";
 
-  const effectiveSeed = seed ?? replay?.runMetadata.seed ?? null;
   const seedLabel =
-    effectiveSeed !== null
-      ? String(effectiveSeed)
-      : effectiveMode === SESSION_MODE_ONLINE
+    seed !== null
+      ? String(seed)
+      : sessionMode === SESSION_MODE_ONLINE
         ? "Redacted (online)"
         : "Unavailable";
 
@@ -183,8 +180,8 @@ export function ClientStateTab() {
         <dl className="debug-panel__summary-grid">
           <dt>Mode</dt>
           <dd>
-            {effectiveMode}
-            {launchMode && launchMode !== effectiveMode ? ` (${launchMode})` : ""}
+            {sessionMode}
+            {launchMode && launchMode !== sessionMode ? ` (${launchMode})` : ""}
           </dd>
 
           <dt>{replay ? "Replay Frame" : "Connection"}</dt>

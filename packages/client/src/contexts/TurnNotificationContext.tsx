@@ -19,6 +19,12 @@ import {
 } from "react";
 import type { ClientGameState } from "@mage-knight/shared";
 import { useGame } from "../hooks/useGame";
+import {
+  RUST_EVENT_GAME_STARTED,
+  RUST_EVENT_ROUND_ENDED,
+  RUST_EVENT_TURN_ENDED,
+  RUST_EVENT_TURN_STARTED,
+} from "../rust";
 import "./TurnNotificationToast.css";
 
 /** Duration in ms before toast auto-dismisses */
@@ -29,11 +35,13 @@ export const NOTIFICATION_TURN_CHANGE = "turn-change" as const;
 /** Notification type for round endings */
 export const NOTIFICATION_ROUND_END = "round-end" as const;
 
-/** Rust engine lifecycle event discriminators */
-export const RUST_EVENT_GAME_STARTED = "gameStarted" as const;
-export const RUST_EVENT_TURN_STARTED = "turnStarted" as const;
-export const RUST_EVENT_TURN_ENDED = "turnEnded" as const;
-export const RUST_EVENT_ROUND_ENDED = "roundEnded" as const;
+/** Rust engine lifecycle event discriminators (canonical definitions live in rust/types.ts). */
+export {
+  RUST_EVENT_GAME_STARTED,
+  RUST_EVENT_TURN_STARTED,
+  RUST_EVENT_TURN_ENDED,
+  RUST_EVENT_ROUND_ENDED,
+};
 
 export type NotificationType =
   | typeof NOTIFICATION_TURN_CHANGE
