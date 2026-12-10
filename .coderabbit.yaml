@@ -8,6 +8,7 @@ reviews:
       - "!bun.lock"
       - "!packages/engine-rs/Cargo.lock"
       - "!packages/client/public/**"
+      - "!packages/client/src/rust/generated/**"
       - "!**/dist/**"
     code_guidelines:
       enabled: true
