@@ -9,9 +9,6 @@ import {
   CARD_WOUND,
   COMBAT_PHASE_RANGED_SIEGE,
   ENEMY_ORC,
-  GAME_PHASE_ROUND,
-  HERO_KRANG,
-  ROUND_PHASE_PLAYER_TURNS,
   ROUND_PHASE_TACTICS_SELECTION,
   TACTIC_EARLY_BIRD,
   TACTIC_PLANNING,
@@ -23,14 +20,12 @@ import {
   UNIT_UTEM_SWORDSMEN,
   type CardId,
   type ClientCombatState,
-  type ClientGameState,
   type ClientHexEnemy,
   type ClientHexState,
-  type ClientPlayer,
   type ClientSite,
 } from "@mage-knight/shared";
 import { CardMenuPositionProvider } from "../src/context/CardMenuPositionContext";
-import { GameContext, type GameContextValue } from "../src/context/GameContext";
+import { GameContext } from "../src/context/GameContext";
 import {
   AnimationDispatcherProvider,
   useAnimationDispatcher,
@@ -55,6 +50,11 @@ import { PixiCardSelectionOverlay } from "../src/components/Overlays/PixiCardSel
 import type { LegalAction } from "../src/rust/types";
 import { loadAtlas } from "../src/utils/cardAtlas";
 import { disposeAllTextures } from "../src/utils/pixiTextureLoader";
+import {
+  createMinimalPlayer,
+  createMinimalState,
+  createMockGameContext,
+} from "./helpers/clientStateFixtures";
 
 const noop = () => {};
 const SITE_DUNGEON = "dungeon" as const;
@@ -304,107 +304,6 @@ function PixiTestBinder({
     };
   }, [app, overlayLayer, setApp, setOverlayLayer]);
   return <>{children}</>;
-}
-
-function createMinimalPlayer(overrides: Partial<ClientPlayer> = {}): ClientPlayer {
-  return {
-    id: "player_0",
-    hero: HERO_KRANG,
-    position: { q: 0, r: 0 },
-    fame: 0,
-    level: 1,
-    reputation: 0,
-    armor: 2,
-    handLimit: 5,
-    commandTokens: 2,
-    hand: [CARD_MARCH],
-    handCount: 1,
-    deckCount: 10,
-    discardCount: 0,
-    playArea: [],
-    units: [],
-    attachedBanners: [],
-    skills: [],
-    crystals: { red: 0, blue: 0, green: 0, white: 0 },
-    manaTokens: [],
-    keptEnemyTokens: [],
-    movePoints: 0,
-    influencePoints: 0,
-    healingPoints: 0,
-    combatAccumulator: {
-      attack: {
-        normal: 0,
-        ranged: 0,
-        siege: 0,
-        normalElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-        rangedElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-        siegeElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-      },
-      block: 0,
-      blockElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-    },
-    selectedTactic: null,
-    tacticFlipped: false,
-    stolenManaDie: null,
-    hasMovedThisTurn: false,
-    hasTakenActionThisTurn: false,
-    hasCombattedThisTurn: false,
-    usedManaFromSource: false,
-    playedCardFromHandThisTurn: false,
-    isResting: false,
-    knockedOut: false,
-    pending: null,
-    ...overrides,
-  } as ClientPlayer;
-}
-
-function createMinimalState(overrides: Partial<ClientGameState> = {}): ClientGameState {
-  return {
-    phase: GAME_PHASE_ROUND,
-    roundPhase: ROUND_PHASE_PLAYER_TURNS,
-    timeOfDay: TIME_OF_DAY_DAY,
-    round: 1,
-    turnOrder: ["player_0"],
-    currentPlayerId: "player_0",
-    endOfRoundAnnouncedBy: null,
-    players: [createMinimalPlayer()],
-    map: { hexes: {}, tiles: [], tileSlots: {} },
-    source: { dice: [] },
-    offers: {
-      units: [UNIT_PEASANTS],
-      advancedActions: [],
-      spells: [],
-      commonSkills: [],
-      monasteryAdvancedActions: [],
-    },
-    deckCounts: { spells: 10, advancedActions: 10, artifacts: 10, units: 10 },
-    combat: null,
-    woundPileCount: 16,
-    scenarioEndTriggered: false,
-    gameEnded: false,
-    totalRounds: 6,
-    dummyPlayer: null,
-    ...overrides,
-  } as unknown as ClientGameState;
-}
-
-function createGameContextValue(
-  state: ClientGameState,
-  legalActions: LegalAction[],
-  sendAction: (action: LegalAction) => void = noop
-): GameContextValue {
-  return {
-    state,
-    events: [],
-    myPlayerId: "player_0",
-    legalActions,
-    epoch: 1,
-    actionLog: [],
-    clearActionLog: noop,
-    isActionLogEnabled: false,
-    setActionLogEnabled: noop,
-    sendAction,
-  };
 }
 
 function collectDescendants<T>(
@@ -853,11 +752,13 @@ describe("PixiTacticCarousel new-round selection reset", () => {
 
     const state = createMinimalState({
       roundPhase: ROUND_PHASE_TACTICS_SELECTION,
+      turnOrder: ["player_0"],
+      players: [createMinimalPlayer()],
     });
 
     try {
       const renderCarousel = (legalActions: LegalAction[]) => (
-        <GameContext.Provider value={createGameContextValue(state, legalActions, sendAction)}>
+        <GameContext.Provider value={createMockGameContext(state, legalActions, sendAction)}>
           <AnimationDispatcherProvider>
             <GameIntroProvider>
               <PixiAppProvider>
@@ -984,6 +885,7 @@ describe("PixiHexGrid site action list lifecycle", () => {
 
     const renderGrid = (position: { q: number; r: number }, combat: ClientCombatState | null) => {
       const state = createMinimalState({
+        turnOrder: ["player_0"],
         players: [createMinimalPlayer({ position })],
         map: {
           hexes: { "0,0": villageHex },
@@ -994,7 +896,7 @@ describe("PixiHexGrid site action list lifecycle", () => {
       });
 
       return (
-        <GameContext.Provider value={createGameContextValue(state, siteLegalActions)}>
+        <GameContext.Provider value={createMockGameContext(state, siteLegalActions)}>
           <AnimationDispatcherProvider>
             <GameIntroProvider>
               <CinematicProvider>
@@ -1048,10 +950,16 @@ describe("PixiHexGrid site action list lifecycle", () => {
       await pressSpace();
       expect(harness.host.querySelector(".site-action-list")).not.toBeNull();
 
-      const combatState = {
+      const combatState: ClientCombatState = {
         phase: COMBAT_PHASE_RANGED_SIEGE,
         enemies: [],
-      } as unknown as ClientCombatState;
+        woundsThisCombat: 0,
+        fameGained: 0,
+        isAtFortifiedSite: false,
+        declaredAttackTargets: null,
+        declaredAttackType: null,
+        declaredAttackArmorNeeded: null,
+      };
       await act(async () => {
         harness.root.render(renderGrid({ q: 0, r: 0 }, combatState));
       });
@@ -1075,8 +983,11 @@ describe("PlayerHand unit click with updated playerUnits", () => {
 
     const makeState = (unitId: typeof UNIT_PEASANTS | typeof UNIT_UTEM_SWORDSMEN) =>
       createMinimalState({
+        turnOrder: ["player_0"],
         players: [
           createMinimalPlayer({
+            commandTokens: 2,
+            hand: [CARD_MARCH],
             units: [
               {
                 instanceId: "unit_0",
@@ -1094,7 +1005,7 @@ describe("PlayerHand unit click with updated playerUnits", () => {
     ];
 
     const renderHand = (unitId: typeof UNIT_PEASANTS | typeof UNIT_UTEM_SWORDSMEN) => (
-      <GameContext.Provider value={createGameContextValue(makeState(unitId), unitActions)}>
+      <GameContext.Provider value={createMockGameContext(makeState(unitId), unitActions)}>
         <AnimationDispatcherProvider>
           <GameIntroProvider>
             <OverlayProvider>

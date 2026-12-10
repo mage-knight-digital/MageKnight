@@ -15,7 +15,7 @@ import {
   type ClientGameState,
   type ClientPlayer,
 } from "@mage-knight/shared";
-import { GameContext, type GameContextValue } from "../src/context/GameContext";
+import { GameContext } from "../src/context/GameContext";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { PixiAppProvider } from "../src/contexts/PixiAppContext";
@@ -31,110 +31,11 @@ import {
   deriveTurnNotification,
 } from "../src/contexts/TurnNotificationContext";
 import type { LegalAction } from "../src/rust/types";
-
-function createMinimalPlayer(overrides: Partial<ClientPlayer> = {}): ClientPlayer {
-  return {
-    id: "player_0",
-    hero: "krang",
-    position: { q: 0, r: 0 },
-    fame: 0,
-    level: 1,
-    reputation: 0,
-    armor: 2,
-    handLimit: 5,
-    commandTokens: 1,
-    hand: [],
-    handCount: 0,
-    deckCount: 10,
-    discardCount: 0,
-    playArea: [],
-    units: [],
-    attachedBanners: [],
-    skills: [],
-    crystals: { red: 0, blue: 0, green: 0, white: 0 },
-    manaTokens: [],
-    keptEnemyTokens: [],
-    movePoints: 0,
-    influencePoints: 0,
-    healingPoints: 0,
-    combatAccumulator: {
-      attack: {
-        normal: 0,
-        ranged: 6,
-        siege: 0,
-        normalElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-        rangedElements: { physical: 0, fire: 2, ice: 2, coldFire: 2 },
-        siegeElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-      },
-      block: 0,
-      blockElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-    },
-    selectedTactic: null,
-    tacticFlipped: false,
-    stolenManaDie: null,
-    hasMovedThisTurn: false,
-    hasTakenActionThisTurn: false,
-    hasCombattedThisTurn: false,
-    usedManaFromSource: false,
-    playedCardFromHandThisTurn: false,
-    isResting: false,
-    knockedOut: false,
-    pending: null,
-    ...overrides,
-  } as ClientPlayer;
-}
-
-function createMinimalState(overrides: Partial<ClientGameState> = {}): ClientGameState {
-  return {
-    phase: "round",
-    roundPhase: "player_turns",
-    timeOfDay: "day",
-    round: 1,
-    turnOrder: ["player_0", "player_1"],
-    currentPlayerId: "player_0",
-    endOfRoundAnnouncedBy: null,
-    players: [
-      createMinimalPlayer({ id: "player_0", hero: "krang" }),
-      createMinimalPlayer({ id: "player_1", hero: "arythea" }),
-    ],
-    map: { hexes: {}, tiles: [], tileSlots: {} },
-    source: { dice: [] },
-    offers: {
-      units: [UNIT_PEASANTS],
-      advancedActions: ["ambush" as never],
-      spells: ["fireball" as never],
-      commonSkills: [],
-      monasteryAdvancedActions: [],
-    },
-    deckCounts: { spells: 10, advancedActions: 10, artifacts: 10, units: 10 },
-    combat: null,
-    woundPileCount: 16,
-    scenarioEndTriggered: false,
-    gameEnded: false,
-    totalRounds: 6,
-    dummyPlayer: null,
-    ...overrides,
-  } as unknown as ClientGameState;
-}
-
-function createMockGameContext(
-  state: ClientGameState,
-  legalActions: LegalAction[],
-  sendAction: (action: LegalAction) => void = () => {}
-): GameContextValue {
-  return {
-    state,
-    events: [],
-    sendAction: sendAction as GameContextValue["sendAction"],
-    myPlayerId: "player_0",
-    actionLog: [],
-    clearActionLog: () => {},
-    isActionLogEnabled: false,
-    setActionLogEnabled: () => {},
-    legalActions,
-    epoch: 1,
-  };
-}
+import {
+  createMinimalPlayer,
+  createMinimalState,
+  createMockGameContext,
+} from "./helpers/clientStateFixtures";
 
 describe("issue #1212 client runtime bug fixes", () => {
   it("aligns shared UNITS ability slots with Rust ability_index and renders UnitAbilityMenu buttons", () => {
