@@ -635,20 +635,31 @@ describe("replay artifact boundary validation and format fixtures", () => {
       overlayMounted.unmount();
     }
 
-    // Incomplete outer-wire-shaped payload in v2 artifact stays unvalidated and falls back safely
+    // Incomplete outer-wire-shaped payloads in v2 artifacts stay unvalidated and fall back safely,
+    // while free-powered artifacts (mana_color: null) format properly.
     const incompletePayloadArtifact: ArtifactData = {
       artifact_version: REPLAY_ARTIFACT_VERSION_CURRENT,
       action_format: REPLAY_ACTION_FORMAT_LEGAL_ACTION,
-      run: { seed: 78, outcome: "ended", steps: 1 },
+      run: { seed: 78, outcome: "ended", steps: 2 },
       messageLog: [
         {
           player_id: "player_0",
           message_type: "state_update",
           payload: {
             state: baseState,
-            legal_actions: [{ PlayCardBasic: {} }],
+            legal_actions: [{ PlayCardBasic: { card_id: CARD_MARCH } }],
             chosen_action_index: 0,
-            chosen_action: { PlayCardBasic: {} },
+            chosen_action: { PlayCardBasic: { card_id: CARD_MARCH } },
+          },
+        },
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: {
+            state: baseState,
+            legal_actions: [{ PlayCardPowered: { hand_index: 0, card_id: "ruby_ring", mana_color: null } }],
+            chosen_action_index: 0,
+            chosen_action: { PlayCardPowered: { hand_index: 0, card_id: "ruby_ring", mana_color: null } },
           },
         },
       ],
@@ -669,8 +680,13 @@ describe("replay artifact boundary validation and format fixtures", () => {
     );
     try {
       expect(incompleteObserved.game?.legalActions).toEqual([]);
-      expect(incompleteObserved.replay?.legalActions).toEqual([{ PlayCardBasic: {} }]);
-      expect(incompleteObserved.replay?.chosenActionDisplay).toBe('{"PlayCardBasic":{}}');
+      expect(incompleteObserved.replay?.legalActions).toEqual([{ PlayCardBasic: { card_id: CARD_MARCH } }]);
+      expect(incompleteObserved.replay?.chosenActionDisplay).toBe('{"PlayCardBasic":{"card_id":"march"}}');
+
+      act(() => {
+        incompleteObserved.replay?.goToFrame(1);
+      });
+      expect(incompleteObserved.replay?.chosenActionDisplay).toBe("Play Ruby Ring (free powered)");
     } finally {
       incompleteMounted.unmount();
     }
@@ -793,6 +809,9 @@ describe("replay artifact boundary validation and format fixtures", () => {
       ],
     });
     expect(badVersionMismatch.ok).toBe(false);
+    if (!badVersionMismatch.ok) {
+      expect(badVersionMismatch.code).toBe(REPLAY_ERROR_INVALID_STRUCTURE);
+    }
 
     const v2MissingFormat = validateReplayArtifact({
       artifact_version: REPLAY_ARTIFACT_VERSION_CURRENT,
@@ -806,6 +825,9 @@ describe("replay artifact boundary validation and format fixtures", () => {
       ],
     });
     expect(v2MissingFormat.ok).toBe(false);
+    if (!v2MissingFormat.ok) {
+      expect(v2MissingFormat.code).toBe(REPLAY_ERROR_INVALID_STRUCTURE);
+    }
 
     const objectInLegacy = validateReplayArtifact({
       run: { seed: 1, outcome: "ended", steps: 1 },
@@ -821,6 +843,9 @@ describe("replay artifact boundary validation and format fixtures", () => {
       ],
     });
     expect(objectInLegacy.ok).toBe(false);
+    if (!objectInLegacy.ok) {
+      expect(objectInLegacy.code).toBe(REPLAY_ERROR_INVALID_STRUCTURE);
+    }
 
     for (const invalidIndex of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
       const badIndex = validateReplayArtifact({
@@ -839,6 +864,9 @@ describe("replay artifact boundary validation and format fixtures", () => {
         ],
       });
       expect(badIndex.ok).toBe(false);
+      if (!badIndex.ok) {
+        expect(badIndex.code).toBe(REPLAY_ERROR_INVALID_STRUCTURE);
+      }
     }
 
     // Multi-player interleaved messageLog aligns per-player frames without cross-player index skew

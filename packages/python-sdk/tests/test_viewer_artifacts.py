@@ -263,6 +263,41 @@ class TestViewerArtifacts(unittest.TestCase):
                 u_entries[0]["action"],
                 {"type": "display_only", "description": "EndTurn"},
             )
+
+            # Multi-key dict in v2 chosen_action falls back to display_only instead of mis-parsing
+            multi_key_path = root / "multi_key.json"
+            multi_key_path.write_text(
+                json.dumps({
+                    "artifact_version": 2,
+                    "action_format": ACTION_FORMAT_LEGAL_ACTION,
+                    "run": {"seed": 8, "outcome": "ended", "steps": 1},
+                    "messageLog": [
+                        {
+                            "player_id": "player_0",
+                            "message_type": "state_update",
+                            "payload": {"events": [], "state": _minimal_state()},
+                        },
+                        {
+                            "player_id": "player_0",
+                            "message_type": "state_update",
+                            "payload": {
+                                "events": [],
+                                "state": _minimal_state(),
+                                "chosen_action": {"A": 1, "B": 2},
+                            },
+                        },
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            mk_ndjson = root / "multi_key.json.ndjson"
+            mk_ndjson_idx = root / "multi_key.json.ndjson.idx"
+            build_ndjson_from_message_log(multi_key_path, mk_ndjson, mk_ndjson_idx)
+            mk_entries = read_slice(mk_ndjson, mk_ndjson_idx, 0, 10)
+            self.assertEqual(
+                mk_entries[0]["action"],
+                {"type": "display_only", "description": '{"A": 1, "B": 2}'},
+            )
             build_states_ndjson(unit_only_unmarked_path, u_states, u_states_idx)
             self.assertEqual(read_states_action_format(u_states_idx), ACTION_FORMAT_DEBUG_STRING)
             self.assertIsNone(read_states_action_format(root / "missing.states.ndjson.idx"))

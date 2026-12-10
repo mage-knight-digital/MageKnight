@@ -1,7 +1,6 @@
 import type { LegalAction } from "../rust/types";
-import { actionType, actionData } from "../rust/types";
+import { actionData, actionType, isPlainRecord, isWireLegalAction } from "../rust/types";
 
-const WIRE_ACTION_VARIANT_PATTERN = /^[A-Z][A-Za-z0-9]*$/;
 const DEBUG_VARIANT_PREFIX_PATTERN = /^([A-Za-z0-9_]+)/;
 
 export interface FormattedDebugAction {
@@ -11,24 +10,18 @@ export interface FormattedDebugAction {
   readonly rawData?: Record<string, unknown>;
 }
 
-/**
- * Distinguish wire-shaped `LegalAction` payloads from `#1345` `mk-cli` Debug-formatted strings
- * such as `"PlayCardBasic { hand_index: 0, card_id: CardId(\"march\") }"`.
- * Validates outer serde envelope shape only, without asserting full payload schema safety.
- */
-export function isWireLegalAction(entry: unknown): boolean {
-  if (typeof entry === "string") {
-    return WIRE_ACTION_VARIANT_PATTERN.test(entry);
-  }
-  if (typeof entry === "object" && entry !== null && !Array.isArray(entry)) {
-    const keys = Object.keys(entry);
-    if (keys.length !== 1) return false;
-    const key = keys[0]!;
-    if (!WIRE_ACTION_VARIANT_PATTERN.test(key)) return false;
-    const payload = (entry as Record<string, unknown>)[key];
-    return typeof payload === "object" && payload !== null && !Array.isArray(payload);
-  }
-  return false;
+function isNonNegativeInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isValidHexCoord(value: unknown): value is { q: number; r: number } {
+  return (
+    isPlainRecord(value) &&
+    typeof value["q"] === "number" &&
+    Number.isFinite(value["q"]) &&
+    typeof value["r"] === "number" &&
+    Number.isFinite(value["r"])
+  );
 }
 
 /** Convert underscore_case ID to Title Case display name. */
@@ -62,22 +55,33 @@ function formatKnownWireAction(action: LegalAction): string | null {
   }
 
   if ("PlayCardBasic" in action) {
-    return typeof action.PlayCardBasic?.card_id === "string"
-      ? `Play ${humanizeId(action.PlayCardBasic.card_id)} (basic)`
+    const data = action.PlayCardBasic;
+    return isNonNegativeInt(data?.hand_index) && typeof data?.card_id === "string"
+      ? `Play ${humanizeId(data.card_id)} (basic)`
       : null;
   }
   if ("PlayCardPowered" in action) {
     const data = action.PlayCardPowered;
-    return typeof data?.card_id === "string" && typeof data?.mana_color === "string"
-      ? `Play ${humanizeId(data.card_id)} (${data.mana_color} powered)`
-      : null;
+    if (
+      !isNonNegativeInt(data?.hand_index) ||
+      typeof data?.card_id !== "string" ||
+      (typeof data?.mana_color !== "string" && data?.mana_color !== null)
+    ) {
+      return null;
+    }
+    const suffix = data.mana_color !== null ? `${data.mana_color} powered` : "free powered";
+    return `Play ${humanizeId(data.card_id)} (${suffix})`;
   }
   if ("PlayCardSideways" in action) {
     const data = action.PlayCardSideways;
-    if (typeof data?.card_id !== "string") return null;
-    const sideways = data.sideways_as;
-    const suffix = typeof sideways === "string" ? ` → ${humanizeId(sideways)}` : "";
-    return `${humanizeId(data.card_id)} sideways${suffix}`;
+    if (
+      !isNonNegativeInt(data?.hand_index) ||
+      typeof data?.card_id !== "string" ||
+      typeof data?.sideways_as !== "string"
+    ) {
+      return null;
+    }
+    return `${humanizeId(data.card_id)} sideways → ${humanizeId(data.sideways_as)}`;
   }
   if ("SelectTactic" in action) {
     return typeof action.SelectTactic?.tactic_id === "string"
@@ -85,21 +89,21 @@ function formatKnownWireAction(action: LegalAction): string | null {
       : null;
   }
   if ("Move" in action) {
-    const target = action.Move?.target;
-    return typeof target?.q === "number" && typeof target?.r === "number"
-      ? `Move to (${target.q},${target.r})`
+    const data = action.Move;
+    return isValidHexCoord(data?.target) && typeof data?.cost === "number" && Number.isFinite(data.cost)
+      ? `Move to (${data.target.q},${data.target.r})`
       : null;
   }
   if ("Explore" in action) {
-    return "Explore";
+    return isValidHexCoord(action.Explore?.target_center) ? "Explore" : null;
   }
   if ("ResolveChoice" in action) {
-    return typeof action.ResolveChoice?.choice_index === "number"
+    return isNonNegativeInt(action.ResolveChoice?.choice_index)
       ? `Choose option ${action.ResolveChoice.choice_index}`
       : null;
   }
   if ("ChallengeRampaging" in action) {
-    return "Challenge rampaging";
+    return isValidHexCoord(action.ChallengeRampaging?.hex) ? "Challenge rampaging" : null;
   }
   if ("UseSkill" in action) {
     return typeof action.UseSkill?.skill_id === "string"
@@ -107,26 +111,36 @@ function formatKnownWireAction(action: LegalAction): string | null {
       : null;
   }
   if ("RecruitUnit" in action) {
-    return typeof action.RecruitUnit?.unit_id === "string"
-      ? `Recruit ${humanizeId(action.RecruitUnit.unit_id)}`
+    const data = action.RecruitUnit;
+    return typeof data?.unit_id === "string" &&
+      isNonNegativeInt(data?.offer_index) &&
+      isNonNegativeInt(data?.influence_cost)
+      ? `Recruit ${humanizeId(data.unit_id)}`
       : null;
   }
   if ("ActivateUnit" in action) {
-    return "Activate unit";
+    const data = action.ActivateUnit;
+    return typeof data?.unit_instance_id === "string" && isNonNegativeInt(data?.ability_index)
+      ? "Activate unit"
+      : null;
   }
   if ("BuySpell" in action) {
-    return typeof action.BuySpell?.card_id === "string"
-      ? `Buy spell: ${humanizeId(action.BuySpell.card_id)}`
+    const data = action.BuySpell;
+    return typeof data?.card_id === "string" &&
+      isNonNegativeInt(data?.offer_index) &&
+      typeof data?.mana_color === "string"
+      ? `Buy spell: ${humanizeId(data.card_id)}`
       : null;
   }
   if ("LearnAdvancedAction" in action) {
-    return typeof action.LearnAdvancedAction?.card_id === "string"
-      ? `Learn AA: ${humanizeId(action.LearnAdvancedAction.card_id)}`
+    const data = action.LearnAdvancedAction;
+    return typeof data?.card_id === "string" && isNonNegativeInt(data?.offer_index)
+      ? `Learn AA: ${humanizeId(data.card_id)}`
       : null;
   }
   if ("ChooseLevelUpSkill" in action) {
     const data = action.ChooseLevelUpSkill;
-    return typeof data?.skill_index === "number"
+    return isNonNegativeInt(data?.skill_index) && typeof data?.from_common_pool === "boolean"
       ? `Level skill #${data.skill_index}${data.from_common_pool ? " (common)" : ""}`
       : null;
   }

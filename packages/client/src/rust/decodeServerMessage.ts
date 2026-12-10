@@ -7,12 +7,10 @@ import {
   SERVER_MSG_PONG,
   SERVER_MSG_SESSION_JOINED,
   SERVER_MSG_STATE_UPDATE,
+  isPlainRecord as isRecord,
+  isWireActionEnvelope,
   type ServerMessage,
 } from "./types";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function isId(value: unknown): value is string {
   return typeof value === "string" && value.length > 0;
@@ -61,22 +59,14 @@ function isSnapshot(value: unknown): boolean {
     (combat === null || isRecord(combat));
 }
 
-// Action tokens stay opaque so the exact value can be sent back to Rust.
-function isActionToken(value: unknown): boolean {
-  if (isId(value)) return true;
-  if (!isRecord(value)) return false;
-  const keys = Object.keys(value);
-  const [variant] = keys;
-  return keys.length === 1 && isId(variant) && isRecord(value[variant]);
-}
-
 function isServerMessage(value: unknown): value is ServerMessage {
   if (!isRecord(value)) return false;
   switch (value["type"]) {
     case SERVER_MSG_STATE_UPDATE:
       return isSnapshot(value["state"]) &&
         isCounter(value["epoch"]) &&
-        Array.isArray(value["legal_actions"]) && value["legal_actions"].every(isActionToken) &&
+        Array.isArray(value["legal_actions"]) &&
+        value["legal_actions"].every((token) => isWireActionEnvelope(token)) &&
         Array.isArray(value["events"]) &&
         value["events"].every((event: unknown) => isRecord(event) && isId(event["type"]));
     case SERVER_MSG_LOCAL_SESSION_CREATED:

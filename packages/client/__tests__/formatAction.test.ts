@@ -10,6 +10,9 @@ describe("formatAction", () => {
       formatAction({ PlayCardPowered: { hand_index: 1, card_id: "swiftness", mana_color: "white" } })
     ).toBe("Play Swiftness (white powered)");
     expect(
+      formatAction({ PlayCardPowered: { hand_index: 0, card_id: "ruby_ring", mana_color: null } })
+    ).toBe("Play Ruby Ring (free powered)");
+    expect(
       formatAction({ PlayCardSideways: { hand_index: 2, card_id: "rage", sideways_as: "move" } })
     ).toBe("Rage sideways → Move");
   });
@@ -37,6 +40,7 @@ describe("formatAction", () => {
 
   it("handles incomplete struct payloads safely without fabricating placeholders or throwing", () => {
     expect(formatAction({ PlayCardBasic: {} } as never)).toBe("Play Card Basic");
+    expect(formatAction({ PlayCardBasic: { card_id: "march" } } as never)).toBe("Play Card Basic");
     expect(formatAction({ Move: {} } as never)).toBe("Move");
   });
 });

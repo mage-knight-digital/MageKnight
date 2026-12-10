@@ -99,6 +99,36 @@ export const RUST_EVENT_ROUND_ENDED = "roundEnded" as const;
 // Helper functions
 // =============================================================================
 
+const WIRE_ACTION_VARIANT_PATTERN = /^[A-Z][A-Za-z0-9]*$/;
+
+/** Check whether a value is a plain non-array JSON record. */
+export function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Check whether a value matches a Rust serde externally-tagged action token envelope. */
+export function isWireActionEnvelope(value: unknown, requirePascalCase = false): boolean {
+  if (typeof value === "string") {
+    return requirePascalCase ? WIRE_ACTION_VARIANT_PATTERN.test(value) : value.length > 0;
+  }
+  if (!isPlainRecord(value)) return false;
+  const keys = Object.keys(value);
+  if (keys.length !== 1) return false;
+  const variant = keys[0]!;
+  const validVariant = requirePascalCase
+    ? WIRE_ACTION_VARIANT_PATTERN.test(variant)
+    : variant.length > 0;
+  return validVariant && isPlainRecord(value[variant]);
+}
+
+/**
+ * Distinguish wire-shaped `LegalAction` payloads from `#1345` `mk-cli` Debug-formatted strings.
+ * Validates outer serde envelope shape (PascalCase unit variant or single-key struct object).
+ */
+export function isWireLegalAction(entry: unknown): boolean {
+  return isWireActionEnvelope(entry, true);
+}
+
 /** Get the variant name from a LegalAction. */
 export function actionType(action: LegalAction): string {
   if (typeof action === "string") return action;

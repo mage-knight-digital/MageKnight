@@ -16,10 +16,8 @@ import {
   type GameContextValue,
 } from "./GameContext";
 import { SESSION_MODE_REPLAY, type LegalAction } from "../rust";
-import {
-  describeDebugLegalAction,
-  isWireLegalAction,
-} from "../utils/formatAction";
+import { isWireLegalAction } from "../rust/types";
+import { describeDebugLegalAction } from "../utils/formatAction";
 import {
   REPLAY_ACTION_FORMAT_DEBUG_STRING,
   REPLAY_ACTION_FORMAT_LEGAL_ACTION,
@@ -149,24 +147,19 @@ function extractFrames(
       let displayLegalActions: readonly string[] = [];
       let chosenActionDisplay: string | null = null;
 
+      // Element shapes are already enforced at the load boundary by validateReplayArtifact.
+      const rawLegalActions: readonly unknown[] = Array.isArray(entry.payload.legal_actions)
+        ? entry.payload.legal_actions
+        : [];
       if (actionFormat === REPLAY_ACTION_FORMAT_LEGAL_ACTION) {
-        const rawLegalActions: readonly unknown[] = Array.isArray(entry.payload.legal_actions)
-          ? entry.payload.legal_actions
-          : [];
-        legalActions = rawLegalActions.filter(isWireLegalAction);
-        const rawChosen: unknown = entry.payload.chosen_action;
-        if (isWireLegalAction(rawChosen)) {
-          chosenActionDisplay = describeDebugLegalAction(rawChosen).label;
-        }
+        legalActions = rawLegalActions;
+        chosenActionDisplay =
+          entry.payload.chosen_action !== undefined
+            ? describeDebugLegalAction(entry.payload.chosen_action).label
+            : null;
       } else {
-        const rawLegalActions: readonly unknown[] = Array.isArray(entry.payload.legal_actions)
-          ? entry.payload.legal_actions
-          : [];
-        displayLegalActions = rawLegalActions.filter(
-          (item): item is string => typeof item === "string"
-        );
-        const rawChosen: unknown = entry.payload.chosen_action;
-        chosenActionDisplay = typeof rawChosen === "string" ? rawChosen : null;
+        displayLegalActions = rawLegalActions as readonly string[];
+        chosenActionDisplay = (entry.payload.chosen_action as string | undefined) ?? null;
       }
 
       frames.push({

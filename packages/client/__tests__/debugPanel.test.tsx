@@ -18,10 +18,8 @@ import {
   buildDebugReport,
   type DebugReportV1,
 } from "../src/components/DebugPanel/debugReport";
-import {
-  describeDebugLegalAction,
-  isWireLegalAction,
-} from "../src/utils/formatAction";
+import { describeDebugLegalAction } from "../src/utils/formatAction";
+import { isWireLegalAction } from "../src/rust/types";
 import {
   ACTION_LOG_MAX_ENTRIES,
   ACTION_LOG_TYPE_ACTION,
@@ -176,7 +174,19 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       label: debugString,
     });
 
-    // Malformed wire-shaped replay payloads (e.g. missing required target/card_id) fall back safely
+    // Free-powered artifact (mana_color: null per LegalAction.ts) formats cleanly as wire
+    expect(
+      describeDebugLegalAction({
+        PlayCardPowered: { hand_index: 0, card_id: "ruby_ring", mana_color: null },
+      })
+    ).toEqual({
+      isWire: true,
+      variant: "PlayCardPowered",
+      label: "Play Ruby Ring (free powered)",
+      rawData: { hand_index: 0, card_id: "ruby_ring", mana_color: null },
+    });
+
+    // Incomplete wire-shaped replay payloads fall back safely to JSON instead of guessing or "?"
     expect(describeDebugLegalAction({ Move: {} })).toEqual({
       isWire: false,
       variant: "Move",
@@ -186,6 +196,11 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       isWire: false,
       variant: "PlayCardBasic",
       label: '{"PlayCardBasic":{}}',
+    });
+    expect(describeDebugLegalAction({ PlayCardBasic: { card_id: CARD_MARCH } })).toEqual({
+      isWire: false,
+      variant: "PlayCardBasic",
+      label: '{"PlayCardBasic":{"card_id":"march"}}',
     });
   });
 
