@@ -20,6 +20,7 @@ use crate::state::{AccumulatedAttack, BannerAttachment, Crystals, ElementalValue
 
 /// Filtered game state sent to a specific player.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientGameState {
     pub phase: GamePhase,
@@ -29,6 +30,7 @@ pub struct ClientGameState {
     pub current_player_id: PlayerId,
     /// The player whose private view this filtered snapshot was built for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub viewer_player_id: Option<PlayerId>,
     pub turn_order: Vec<PlayerId>,
     pub end_of_round_announced_by: Option<PlayerId>,
@@ -53,6 +55,7 @@ pub struct ClientGameState {
 
 /// Filtered player state. Other players' hands show count only.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientPlayer {
     pub id: PlayerId,
@@ -120,12 +123,14 @@ pub struct ClientPlayer {
 
 /// Minimal mana token info for client display.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct ClientManaToken {
     pub color: ManaColor,
 }
 
 /// Filtered combat accumulator — only surface-level totals.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientCombatAccumulator {
     pub attack: AccumulatedAttack,
@@ -135,6 +140,7 @@ pub struct ClientCombatAccumulator {
 
 /// Stolen mana die info.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientStolenDie {
     pub die_id: SourceDieId,
@@ -143,6 +149,7 @@ pub struct ClientStolenDie {
 
 /// Client-visible unit info.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientPlayerUnit {
     pub instance_id: UnitInstanceId,
@@ -157,6 +164,7 @@ pub struct ClientPlayerUnit {
 
 /// Description of pending state for UI display.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientPendingInfo {
     /// Machine-readable kind, e.g. "rethink", "midnight_meditation", "choice".
@@ -171,6 +179,7 @@ pub struct ClientPendingInfo {
     pub selected: Vec<usize>,
     /// Extra data for level-up reward selection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub level_up_data: Option<ClientLevelUpData>,
     /// Card IDs for pendings that need to display cards (meditation, crystal joy reclaim, preparation).
     /// For meditation/crystal joy: discard pile card IDs. For preparation: deck card IDs.
@@ -181,11 +190,13 @@ pub struct ClientPendingInfo {
     pub skill_ids: Vec<SkillId>,
     /// Owner-visible phase for multi-phase pendings (e.g., Tome of All Spells).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub phase: Option<String>,
 }
 
 /// Level-up reward data sent to the client for the selection UI.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientLevelUpData {
     pub level: u8,
@@ -199,6 +210,7 @@ pub struct ClientLevelUpData {
 
 /// Filtered map state.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientMapState {
     pub hexes: std::collections::BTreeMap<String, ClientHexState>,
@@ -210,6 +222,7 @@ pub struct ClientMapState {
 
 /// A tile slot position for rendering ghost outlines on the map.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientTileSlot {
     pub coord: HexCoord,
@@ -219,6 +232,7 @@ pub struct ClientTileSlot {
 
 /// Filtered hex state.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientHexState {
     pub coord: HexCoord,
@@ -231,6 +245,7 @@ pub struct ClientHexState {
 
 /// Filtered hex enemy — token_id hidden when unrevealed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientHexEnemy {
     pub color: EnemyColor,
@@ -241,6 +256,7 @@ pub struct ClientHexEnemy {
 
 /// Filtered site — no deep mine colors (communicated via pending).
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientSite {
     pub site_type: SiteType,
@@ -253,6 +269,7 @@ pub struct ClientSite {
 
 /// Filtered tile placement — tile_id hidden when unrevealed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientTilePlacement {
     pub center_coord: HexCoord,
@@ -267,12 +284,14 @@ pub struct ClientTilePlacement {
 
 /// Filtered mana source.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct ClientManaSource {
     pub dice: Vec<ClientSourceDie>,
 }
 
 /// Filtered source die with computed stolen flag.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientSourceDie {
     pub id: SourceDieId,
@@ -289,6 +308,7 @@ pub struct ClientSourceDie {
 
 /// Filtered combat state — enemy definitions hydrated, internals stripped.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientCombatState {
     pub phase: CombatPhase,
@@ -306,6 +326,7 @@ pub struct ClientCombatState {
 
 /// Combat enemy with hydrated definition fields.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientCombatEnemy {
     pub instance_id: CombatInstanceId,
@@ -330,6 +351,7 @@ pub struct ClientCombatEnemy {
 
 /// Individual attack entry for multi-attack enemies.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct ClientEnemyAttack {
     pub damage: u32,
     pub element: Element,
@@ -342,6 +364,7 @@ pub struct ClientEnemyAttack {
 
 /// Offers visible to all players.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientOffers {
     pub units: Vec<UnitId>,
@@ -351,6 +374,7 @@ pub struct ClientOffers {
 
 /// Deck counts (contents never revealed).
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientDeckCounts {
     pub spells: usize,
@@ -365,6 +389,7 @@ pub struct ClientDeckCounts {
 
 /// Minimal dummy player info for solo mode display.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientDummyPlayer {
     pub hero: Hero,

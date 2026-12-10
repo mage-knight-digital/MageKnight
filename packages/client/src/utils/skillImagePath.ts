@@ -1,9 +1,8 @@
-import type { SkillId } from "@mage-knight/shared";
 import { assetUrl } from "../assets/assetPaths";
 
 /**
  * Skill portraits live under skills/ as `{stem}.jpg` in the static asset tree.
- * Some scans use a `_co-op` suffix or a different base name than the engine {@link SkillId}.
+ * Some scans use a `_co-op` suffix or a different base name than the engine skill ID.
  */
 const SKILL_IMAGE_STEM_BY_ID = {
   arythea_ritual_of_pain: "arythea_ritual_of_pain_co-op",
@@ -15,7 +14,7 @@ const SKILL_IMAGE_STEM_BY_ID = {
   wolfhawk_wolfs_howl: "wolfhawk_howl_of_the_pack_co-op",
 } as const satisfies Record<string, string>;
 
-export function skillImagePath(skillId: SkillId): string {
+export function skillImagePath(skillId: string): string {
   const stem =
     skillId in SKILL_IMAGE_STEM_BY_ID
       ? SKILL_IMAGE_STEM_BY_ID[skillId as keyof typeof SKILL_IMAGE_STEM_BY_ID]

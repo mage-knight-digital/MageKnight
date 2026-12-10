@@ -13,11 +13,8 @@ import {
   ROUND_PHASE_TACTICS_SELECTION,
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_SOLO_CONQUEST,
-  type CardId,
   type ClientGameState,
-  type ClientPlayer,
   type GameConfig,
-  type SkillId,
 } from "@mage-knight/shared";
 import { GameContext, type GameContextValue } from "../src/context/GameContext";
 import {
@@ -45,11 +42,10 @@ import {
   PENDING_KIND_TRAINING,
   PENDING_PHASE_SELECT_CARD,
   PENDING_PHASE_SELECT_SPELL,
+  type ClientGameState as WireClientGameState,
   type ClientMessage,
+  type ClientPlayer,
   type LegalAction,
-  type RustClientGameStateFields,
-  type RustClientPendingInfo,
-  type RustClientPlayerFields,
   type ServerMessage,
 } from "../src/rust/types";
 
@@ -177,7 +173,7 @@ const HOTSEAT_CONFIG: GameConfig = {
 };
 
 function makePlayer(
-  overrides: Partial<ClientPlayer & RustClientPlayerFields> = {}
+  overrides: Partial<ClientPlayer> = {}
 ): ClientPlayer {
   return {
     id: "player_0",
@@ -215,7 +211,7 @@ function makePlayer(
       block: 0,
       blockElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
     },
-    selectedTactic: "mana_search" as ClientPlayer["selectedTactic"],
+    selectedTactic: "mana_search",
     tacticFlipped: false,
     stolenManaDie: null,
     hasMovedThisTurn: false,
@@ -225,14 +221,16 @@ function makePlayer(
     playedCardFromHandThisTurn: false,
     isResting: false,
     knockedOut: false,
+    isInteracting: false,
+    reputationBonusAppliedThisTurn: false,
     pending: null,
     ...overrides,
-  } as ClientPlayer;
+  };
 }
 
 function makeState(
-  overrides: Partial<ClientGameState & RustClientGameStateFields> = {}
-): ClientGameState & RustClientGameStateFields {
+  overrides: Partial<WireClientGameState> = {}
+): WireClientGameState {
   return {
     phase: "round",
     roundPhase: ROUND_PHASE_PLAYER_TURNS,
@@ -253,10 +251,8 @@ function makeState(
     },
     offers: {
       units: [],
-      advancedActions: ["blood_rage" as CardId, "fire_bolt" as CardId],
-      spells: ["fireball" as CardId, "flame_wall" as CardId],
-      commonSkills: [],
-      monasteryAdvancedActions: [],
+      advancedActions: ["blood_rage", "fire_bolt"],
+      spells: ["fireball", "flame_wall"],
     },
     deckCounts: { spells: 10, advancedActions: 10, artifacts: 10, units: 10 },
     combat: null,
@@ -266,18 +262,19 @@ function makeState(
     totalRounds: 6,
     dummyPlayer: null,
     ...overrides,
-  } as unknown as ClientGameState & RustClientGameStateFields;
+  };
 }
 
 function makeCtx(
-  state: ClientGameState,
+  state: WireClientGameState,
   legalActions: LegalAction[],
   sendAction: GameContextValue["sendAction"] = () => {},
   epoch = 5,
   myPlayerId = "player_0"
 ): GameContextValue {
   return {
-    state,
+    // Legacy GameContextValue still uses @mage-knight/shared ClientGameState until #1326.
+    state: state as unknown as ClientGameState,
     events: [],
     sendAction,
     myPlayerId,
@@ -291,7 +288,7 @@ function makeCtx(
 }
 
 interface WireSnapshot {
-  readonly state: ClientGameState & RustClientGameStateFields;
+  readonly state: WireClientGameState;
   readonly legalActions: LegalAction[];
   readonly epoch: number;
 }
@@ -328,7 +325,7 @@ function mountGameProviderWithFakeSocket(options: {
         this.onopen?.();
         this.deliverServerFrame({
           type: "state_update",
-          state: activeSnapshot.state as unknown as Record<string, unknown>,
+          state: activeSnapshot.state,
           legal_actions: activeSnapshot.legalActions,
           epoch: activeSnapshot.epoch,
           events: [],
@@ -371,7 +368,7 @@ function mountGameProviderWithFakeSocket(options: {
       activeSnapshot = next;
       this.queueServerFrame({
         type: "state_update",
-        state: activeSnapshot.state as unknown as Record<string, unknown>,
+        state: activeSnapshot.state,
         legal_actions: activeSnapshot.legalActions,
         epoch: activeSnapshot.epoch,
         events: [],
@@ -435,7 +432,7 @@ function mountGameProviderWithFakeSocket(options: {
       act(() => {
         activeSocket?.deliverServerFrame({
           type: "state_update",
-          state: next.state as unknown as Record<string, unknown>,
+          state: next.state,
           legal_actions: next.legalActions,
           epoch: next.epoch,
           events: [],
@@ -460,8 +457,8 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
       state: makeState({
         players: [
           makePlayer({
-            hand: [CARD_WOUND, "march" as CardId],
-            playArea: ["banner_of_protection" as CardId],
+            hand: [CARD_WOUND, "march"],
+            playArea: ["banner_of_protection"],
             pending: {
               kind: PENDING_KIND_BANNER_PROTECTION,
               label: "Banner of Protection",
@@ -489,7 +486,7 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
             state: makeState({
               players: [
                 makePlayer({
-                  hand: ["march" as CardId],
+                  hand: ["march"],
                   playArea: [],
                   pending: null,
                 }),
@@ -537,8 +534,8 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
             state: makeState({
               players: [
                 makePlayer({
-                  hand: [CARD_WOUND, "march" as CardId],
-                  playArea: ["banner_of_protection" as CardId],
+                  hand: [CARD_WOUND, "march"],
+                  playArea: ["banner_of_protection"],
                   pending: null,
                 }),
               ],
@@ -579,12 +576,12 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
         state: makeState({
           players: [
             makePlayer({
-              hand: [CARD_WOUND, "rage" as CardId, "swiftness" as CardId],
+              hand: [CARD_WOUND, "rage", "swiftness"],
               pending: {
                 kind: PENDING_KIND_TRAINING,
                 label: "Training: Choose a card to throw away",
                 options: ["Throw away Wound", "Throw away Rage", "Throw away Swiftness"],
-                cardIds: [CARD_WOUND, "rage" as CardId, "swiftness" as CardId],
+                cardIds: [CARD_WOUND, "rage", "swiftness"],
               },
             }),
           ],
@@ -599,12 +596,12 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
             state: makeState({
               players: [
                 makePlayer({
-                  hand: [CARD_WOUND, "swiftness" as CardId],
+                  hand: [CARD_WOUND, "swiftness"],
                   pending: {
                     kind: PENDING_KIND_TRAINING,
                     label: "Training: Choose an Advanced Action (to discard)",
                     options: ["Gain Blood Rage", "Gain Fire Bolt"],
-                    cardIds: ["blood_rage" as CardId, "fire_bolt" as CardId],
+                    cardIds: ["blood_rage", "fire_bolt"],
                   },
                 }),
               ],
@@ -618,7 +615,7 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
             state: makeState({
               players: [
                 makePlayer({
-                  hand: [CARD_WOUND, "swiftness" as CardId],
+                  hand: [CARD_WOUND, "swiftness"],
                   discardCount: 6,
                   pending: null,
                 }),
@@ -668,12 +665,12 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
         state: makeState({
           players: [
             makePlayer({
-              hand: [CARD_WOUND, "book_of_wisdom" as CardId, "rage" as CardId],
+              hand: [CARD_WOUND, "book_of_wisdom", "rage"],
               pending: {
                 kind: PENDING_KIND_BOOK_OF_WISDOM,
                 label: "Book of Wisdom: Choose a card to throw away",
                 options: ["Throw away Wound", "Throw away Book of Wisdom", "Throw away Rage"],
-                cardIds: [CARD_WOUND, "book_of_wisdom" as CardId, "rage" as CardId],
+                cardIds: [CARD_WOUND, "book_of_wisdom", "rage"],
               },
             }),
           ],
@@ -688,12 +685,12 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
             state: makeState({
               players: [
                 makePlayer({
-                  hand: [CARD_WOUND, "book_of_wisdom" as CardId],
+                  hand: [CARD_WOUND, "book_of_wisdom"],
                   pending: {
                     kind: PENDING_KIND_BOOK_OF_WISDOM,
                     label: "Book of Wisdom: Choose a Spell",
                     options: ["Gain Fireball", "Gain Flame Wall"],
-                    cardIds: ["fireball" as CardId, "flame_wall" as CardId],
+                    cardIds: ["fireball", "flame_wall"],
                   },
                 }),
               ],
@@ -707,7 +704,7 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
             state: makeState({
               players: [
                 makePlayer({
-                  hand: [CARD_WOUND, "book_of_wisdom" as CardId],
+                  hand: [CARD_WOUND, "book_of_wisdom"],
                   crystals: { red: 1, blue: 0, green: 0, white: 0 },
                   pending: null,
                 }),
@@ -987,7 +984,7 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
     const controls: Array<{
       readonly name: string;
       readonly epoch: number;
-      readonly state: ClientGameState;
+      readonly state: WireClientGameState;
       readonly legalActions: LegalAction[];
       readonly node: ReactNode;
       readonly buttonTestId: string;
@@ -1021,12 +1018,12 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
         state: makeState({
           players: [
             makePlayer({
-              hand: [CARD_WOUND, "march" as CardId],
+              hand: [CARD_WOUND, "march"],
               pending: {
                 kind: PENDING_KIND_TRAINING,
                 label: "Training: Choose a card to throw away",
                 options: ["Throw away Wound", "Throw away March"],
-                cardIds: [CARD_WOUND, "march" as CardId],
+                cardIds: [CARD_WOUND, "march"],
               },
             }),
           ],
@@ -1042,12 +1039,12 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
         state: makeState({
           players: [
             makePlayer({
-              hand: [CARD_WOUND, "book_of_wisdom" as CardId, "rage" as CardId],
+              hand: [CARD_WOUND, "book_of_wisdom", "rage"],
               pending: {
                 kind: PENDING_KIND_BOOK_OF_WISDOM,
                 label: "Book of Wisdom: Choose a card to throw away",
                 options: ["Throw away Wound", "Throw away Book of Wisdom", "Throw away Rage"],
-                cardIds: [CARD_WOUND, "book_of_wisdom" as CardId, "rage" as CardId],
+                cardIds: [CARD_WOUND, "book_of_wisdom", "rage"],
               },
             }),
           ],
@@ -1175,7 +1172,7 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
           kind: PENDING_KIND_TRAINING,
           label: "Training: Choose a card to throw away",
           options: ["Throw away Wound", "Throw away March"],
-          cardIds: [CARD_WOUND, "march" as CardId],
+          cardIds: [CARD_WOUND, "march"],
         },
         legalActions: [{ ResolveTraining: { selection_index: 1 } }],
         node: <TrainingDecision />,
@@ -1186,7 +1183,7 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
           kind: PENDING_KIND_BOOK_OF_WISDOM,
           label: "Book of Wisdom: Choose a card to throw away",
           options: ["Throw away Wound", "Throw away Book of Wisdom", "Throw away Rage"],
-          cardIds: [CARD_WOUND, "book_of_wisdom" as CardId, "rage" as CardId],
+          cardIds: [CARD_WOUND, "book_of_wisdom", "rage"],
         },
         legalActions: [{ ResolveBookOfWisdom: { selection_index: 2 } }],
         node: <BookOfWisdomDecision />,
@@ -1215,7 +1212,7 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
         players: [
           makePlayer({
             id: "player_0",
-            hand: [CARD_WOUND, "march" as CardId, "rage" as CardId],
+            hand: [CARD_WOUND, "march", "rage"],
             pending: c.pending,
           }),
           makePlayer({ id: "player_1", hero: "tovak", pending: null }),
@@ -1266,7 +1263,7 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
         currentPlayerId: "player_0",
         viewerPlayerId: "player_0",
         players: [
-          makePlayer({ id: "player_0", hero: "arythea", hand: ["stamina" as CardId], handCount: 1 }),
+          makePlayer({ id: "player_0", hero: "arythea", hand: ["stamina"], handCount: 1 }),
           makePlayer({ id: "player_1", hero: "tovak", hand: [], handCount: 1, pending: null }),
         ],
       }),
@@ -1284,13 +1281,13 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
           makePlayer({
             id: "player_1",
             hero: "tovak",
-            hand: ["march" as CardId],
+            hand: ["march"],
             handCount: 1,
             pending: {
               kind: PENDING_KIND_TRAINING,
               label: "Training: Choose a card to throw away",
               options: ["Throw away March"],
-              cardIds: ["march" as CardId],
+              cardIds: ["march"],
             },
           }),
         ],
@@ -1478,11 +1475,11 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
 });
 
 describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", () => {
-  const CARD_SWIFTNESS = "swiftness" as CardId;
-  const CARD_WINGS_OF_WIND = "wings_of_wind" as CardId;
-  const CARD_CHARM = "charm" as CardId;
-  const SKILL_DARK_PATHS = "arythea_dark_paths" as SkillId;
-  const SKILL_DARK_NEGOTIATION = "arythea_dark_negotiation" as SkillId;
+  const CARD_SWIFTNESS = "swiftness";
+  const CARD_WINGS_OF_WIND = "wings_of_wind";
+  const CARD_CHARM = "charm";
+  const SKILL_DARK_PATHS = "arythea_dark_paths";
+  const SKILL_DARK_NEGOTIATION = "arythea_dark_negotiation";
 
   it("clicks through Tome of All Spells SelectCard (sparse hand indices) and SelectSpell via GameProvider", () => {
     const selectMarch: LegalAction = { ResolveTomeOfAllSpells: { selection_index: 2 } };
@@ -1509,7 +1506,7 @@ describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", 
                   "Discard Swiftness",
                 ],
                 cardIds: [CARD_WOUND, CARD_WINGS_OF_WIND, CARD_MARCH, CARD_SWIFTNESS],
-              } as RustClientPendingInfo,
+              },
             }),
           ],
         }),
@@ -1530,7 +1527,7 @@ describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", 
                     phase: PENDING_PHASE_SELECT_SPELL,
                     options: ["Cast Wings of Wind", "Cast Charm"],
                     cardIds: [CARD_WINGS_OF_WIND, CARD_CHARM],
-                  } as RustClientPendingInfo,
+                  },
                 }),
               ],
             }),
@@ -1619,7 +1616,7 @@ describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", 
                 label: "Circlet of Proficiency: Choose a skill to use",
                 options: ["Use Arythea Dark Paths", "Use Arythea Dark Negotiation"],
                 skillIds: [SKILL_DARK_PATHS, SKILL_DARK_NEGOTIATION],
-              } as RustClientPendingInfo,
+              },
             }),
           ],
         }),
@@ -1712,7 +1709,7 @@ describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", 
                 label: "Tome of All Spells: Choose a Spell (basic)",
                 phase: PENDING_PHASE_SELECT_SPELL,
                 options: ["Cast Charm"],
-              } as RustClientPendingInfo,
+              },
             }),
           ],
         }),
@@ -1741,7 +1738,7 @@ describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", 
                 phase: PENDING_PHASE_SELECT_SPELL,
                 options: [],
                 cardIds: [CARD_CHARM],
-              } as RustClientPendingInfo,
+              },
             }),
           ],
         }),
@@ -1798,7 +1795,7 @@ describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", 
                 label: "Circlet of Proficiency: Choose a skill to use",
                 options: [],
                 skillIds: [SKILL_DARK_PATHS],
-              } as RustClientPendingInfo,
+              },
             }),
           ],
         }),
@@ -1859,7 +1856,7 @@ describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", 
             label: "Circlet of Proficiency: Choose a skill to use",
             options: [],
             skillIds: [SKILL_DARK_PATHS],
-          } as RustClientPendingInfo,
+          },
         }),
       ],
     });
@@ -1878,7 +1875,7 @@ describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", 
             label: "Tome of All Spells",
             options: [],
             phase: PENDING_PHASE_SELECT_SPELL,
-          } as RustClientPendingInfo,
+          },
         }),
       ],
     });

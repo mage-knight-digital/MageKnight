@@ -1,7 +1,7 @@
-import type { ClientPlayer, SkillId } from "@mage-knight/shared";
+import type { ClientPlayer } from "@mage-knight/shared";
 import type { IndexedSelectionOption } from "../../rust/legalActionUtils";
 import { findAction } from "../../rust/legalActionUtils";
-import type { LegalAction, RustClientPendingInfo } from "../../rust/types";
+import type { LegalAction, RustClientPendingInfo, SkillId } from "../../rust/types";
 import { skillImagePath } from "../../utils/skillImagePath";
 
 export interface IndexedCardChoiceItem {

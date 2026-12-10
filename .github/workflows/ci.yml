@@ -154,7 +154,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Paths filter — run Rust job only if engine-rs or this workflow changed
+      - name: Paths filter — run Rust job on engine, Python, shared, or wire-contract changes
         id: rust-changes
         uses: dorny/paths-filter@v4
         with:
@@ -162,7 +162,13 @@ jobs:
             rust:
               - 'packages/engine-rs/**'
               - 'packages/python-sdk/**'
+              - 'packages/shared/**'
               - 'packages/client/src/rust/**'
+              - 'packages/client/src/context/ReplayProvider.tsx'
+              - 'packages/client/package.json'
+              - 'packages/client/tsconfig.json'
+              - 'tsconfig.json'
+              - 'bun.lock'
               - '.github/workflows/ci.yml'
 
       - name: rustup stable + clippy + llvm-tools
@@ -187,6 +193,25 @@ jobs:
         working-directory: packages/engine-rs
         run: cargo clippy --workspace -- -D warnings
 
+      - name: Verify ts-rs is gated out of default, RL, and PyO3 builds
+        if: steps.rust-changes.outputs.rust == 'true'
+        working-directory: packages/engine-rs
+        run: |
+          for pkg in mk-python mk-env mk-server; do
+            if cargo tree --locked -p "$pkg" -i ts-rs >/dev/null 2>&1; then
+              echo "ERROR: $pkg unexpectedly depends on ts-rs without ts-export feature" >&2
+              exit 1
+            fi
+          done
+
+      - name: Check generated TypeScript wire types (ts-rs)
+        if: steps.rust-changes.outputs.rust == 'true'
+        working-directory: packages/engine-rs
+        run: |
+          cargo clippy --locked -p mk-server --features ts-export --all-targets -- -D warnings
+          cargo test --locked -p mk-server --features ts-export --bin mk-ts-gen
+          cargo run --locked -p mk-server --features ts-export --bin mk-ts-gen -- --check
+
       - name: cargo llvm-cov — unit tests (mk-python excluded from coverage)
         if: steps.rust-changes.outputs.rust == 'true'
         working-directory: packages/engine-rs
@@ -207,6 +232,7 @@ jobs:
         run: |
           bun install --frozen-lockfile
           bun run --filter @mage-knight/shared build
+          bun run --filter @mage-knight/client typecheck
           cd packages/client
           bun test src/rust/__tests__/RustGameConnection.test.ts
 

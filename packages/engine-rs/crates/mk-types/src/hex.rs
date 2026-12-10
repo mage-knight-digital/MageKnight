@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 /// Axial hex coordinate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct HexCoord {
     pub q: i32,
     pub r: i32,

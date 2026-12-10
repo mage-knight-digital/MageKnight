@@ -20,6 +20,7 @@ use crate::ids::{CardId, EnemyId, PlayerId, SkillId, TacticId, UnitId};
 ///
 /// Serializes with `{ "type": "variantName", ...fields }` using camelCase.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum GameEvent {
     /// A new game has started.
@@ -52,10 +53,12 @@ pub enum GameEvent {
         card_id: CardId,
         mode: CardPlayMode,
         /// Human-readable effect description (e.g. "Attack 4 Fire").
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
         effect_description: Option<String>,
         /// Mana color used for powered plays.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
         mana_color: Option<BasicManaColor>,
     },
 
@@ -78,7 +81,8 @@ pub enum GameEvent {
         player_id: PlayerId,
         hex: HexCoord,
         /// Enemy IDs in this combat.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
         enemy_ids: Option<Vec<EnemyId>>,
     },
 
@@ -86,13 +90,16 @@ pub enum GameEvent {
     CombatEnded {
         player_id: PlayerId,
         /// Whether all enemies were defeated.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
         victory: Option<bool>,
         /// Total fame earned during this combat.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
         total_fame_gained: Option<u32>,
         /// Number of enemies defeated.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
         enemies_defeated: Option<u32>,
     },
 
@@ -100,7 +107,8 @@ pub enum GameEvent {
     SiteEntered {
         player_id: PlayerId,
         hex: HexCoord,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
         site_type: Option<SiteType>,
     },
 
@@ -117,10 +125,12 @@ pub enum GameEvent {
         /// What was purchased/done (e.g. "BuySpell", "LearnAdvancedAction", "Heal").
         interaction: String,
         /// Card gained from this interaction, if any.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
         card_id: Option<CardId>,
         /// Number of wounds healed, if applicable.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
         healing: Option<u32>,
     },
 
@@ -130,13 +140,16 @@ pub enum GameEvent {
         /// Zeroed for private Scout targets; action resolution uses the actual index.
         choice_index: usize,
         /// Source card that created this choice, if any.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
         card_id: Option<CardId>,
         /// Source skill that created this choice, if any.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
         skill_id: Option<SkillId>,
         /// Human-readable description of the chosen option.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
         chosen_description: Option<String>,
     },
 
@@ -150,7 +163,8 @@ pub enum GameEvent {
         player_id: PlayerId,
         enemy_id: EnemyId,
         /// Fame earned from defeating this enemy.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
         fame_gained: Option<u32>,
     },
 
@@ -188,7 +202,8 @@ pub enum GameEvent {
         player_id: PlayerId,
         unit_id: UnitId,
         /// Human-readable description of the ability effect (e.g. "Attack 3 Fire").
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
         effect_description: Option<String>,
     },
 
@@ -221,6 +236,7 @@ pub enum GameEvent {
     CombatPhaseChanged {
         phase: CombatPhase,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
         summary: Option<String>,
     },
 
@@ -229,6 +245,7 @@ pub enum GameEvent {
         player_id: PlayerId,
         phase: CombatPhase,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
         summary: Option<String>,
     },
 
@@ -262,6 +279,7 @@ pub enum GameEvent {
         damage: u32,
         /// Unit that absorbed the damage, or None if assigned to the hero.
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
         target_unit_id: Option<UnitId>,
         wounds: u32,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -305,7 +323,8 @@ pub enum GameEvent {
         player_id: PlayerId,
         skill_id: SkillId,
         /// Human-readable description of the skill's effect.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
         effect_description: Option<String>,
     },
 
@@ -333,7 +352,8 @@ pub enum GameEvent {
         player_id: PlayerId,
         action_type: String,
         /// Human-readable detail about the action (e.g. terrain type, hex coord, color).
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
         detail: Option<String>,
     },
 
@@ -350,6 +370,7 @@ pub enum GameEvent {
 
 /// How a card was played.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum CardPlayMode {
     Basic,

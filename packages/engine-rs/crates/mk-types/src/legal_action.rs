@@ -14,17 +14,20 @@ use crate::modifier::CombatValueType;
 
 /// Info about a mana source used to power a card.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct ManaSourceInfo {
     #[serde(rename = "type")]
     pub source_type: ManaSourceType,
     pub color: ManaColor,
     /// Required when source_type is `Die`.
-    #[serde(rename = "dieId", skip_serializing_if = "Option::is_none")]
+    #[serde(default, rename = "dieId", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub die_id: Option<String>,
 }
 
 /// Data for a tactic decision resolution.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TacticDecisionData {
     /// Mana Steal: take this die from the source.
@@ -43,6 +46,7 @@ pub enum TacticDecisionData {
 
 /// Player decision for a scheduled card end-turn effect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum CardEndTurnDecision {
     Accept,
@@ -56,6 +60,7 @@ pub enum CardEndTurnDecision {
 /// lookups or validation required. Enumerated by `enumerate_legal_actions()`
 /// in mk-engine, consumed by `apply_legal_action()`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum LegalAction {
     SelectTactic {
         tactic_id: TacticId,

@@ -1,7 +1,26 @@
 use super::{
     build_router, ws_recv_json, ws_send_json, LocalSessionRegistry, RoomRegistry, ERR_STALE_EPOCH,
 };
+use mk_server::protocol::{
+    ClientMessage, CreateGameRequest, HttpErrorResponse, JoinGameRequest, LobbySlot, LobbyState,
+    LobbyStatus, RoomBootstrapResponse, RoomStateResponse, ERR_INVALID_PAYLOAD,
+    SCENARIO_FULL_CONQUEST_2P,
+};
+use mk_types::enums::{
+    BasicManaColor, CombatPhase, CombatType, Element, GladeWoundChoice, Hero, ManaColor,
+    ManaSourceType, SidewaysAs, SiteType, Terrain, TileId, TimeOfDay,
+};
+use mk_types::events::{CardPlayMode, GameEvent};
+use mk_types::hex::HexCoord;
+use mk_types::ids::{
+    CardId, CombatInstanceId, EnemyId, PlayerId, SkillId, TacticId, UnitId, UnitInstanceId,
+};
+use mk_types::legal_action::{
+    CardEndTurnDecision, LegalAction, ManaSourceInfo, TacticDecisionData,
+};
+use mk_types::modifier::CombatValueType;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use tokio::{net::TcpListener, sync::Mutex};
 use tokio_tungstenite::connect_async;
@@ -14,13 +33,807 @@ const MSG_STATE_UPDATE: &str = "state_update";
 const TACTIC_RETHINK: &str = "rethink";
 const SUBSET_CONFIRM: &str = "SubsetConfirm";
 
+const SAMPLE_PLAYER_ID: &str = "player_0";
+const SAMPLE_CARD_ID: &str = "march";
+const SAMPLE_SPELL_ID: &str = "fireball";
+const SAMPLE_ARTIFACT_ID: &str = "banner_of_command";
+const SAMPLE_SKILL_ID: &str = "arythea_dark_paths";
+const SAMPLE_UNIT_ID: &str = "peasants";
+const SAMPLE_UNIT_INSTANCE_ID: &str = "unit_0";
+const SAMPLE_ENEMY_ID: &str = "prowlers";
+const SAMPLE_COMBAT_INSTANCE_ID: &str = "enemy_0";
+const SAMPLE_DIE_ID: &str = "die_0";
+const SAMPLE_INTERACTION: &str = "BuySpell";
+const SAMPLE_SUBSET_KIND: &str = "rethink";
+const SAMPLE_ACTION_TYPE: &str = "Explore";
+const SAMPLE_REASON: &str = "round_limit";
+const SAMPLE_DESCRIPTION: &str = "Move 2";
+const SAMPLE_SUMMARY: &str = "Skipped";
+
 fn replace_generated_id(value: &mut Value, replacement: &str) {
     assert!(value.as_str().is_some_and(|id| !id.is_empty()));
     *value = json!(replacement);
 }
 
+/// Exhaustive discriminant tag for `LegalAction` so adding a variant forces updating the fixture.
+fn legal_action_tag(action: &LegalAction) -> &'static str {
+    match action {
+        LegalAction::SelectTactic { .. } => "SelectTactic",
+        LegalAction::PlayCardBasic { .. } => "PlayCardBasic",
+        LegalAction::PlayCardPowered { .. } => "PlayCardPowered",
+        LegalAction::PlayCardSideways { .. } => "PlayCardSideways",
+        LegalAction::Move { .. } => "Move",
+        LegalAction::Explore { .. } => "Explore",
+        LegalAction::ResolveChoice { .. } => "ResolveChoice",
+        LegalAction::ResolveDiscardForBonus { .. } => "ResolveDiscardForBonus",
+        LegalAction::ResolveDecompose { .. } => "ResolveDecompose",
+        LegalAction::ChallengeRampaging { .. } => "ChallengeRampaging",
+        LegalAction::DeclareBlock { .. } => "DeclareBlock",
+        LegalAction::SpendMoveOnCumbersome { .. } => "SpendMoveOnCumbersome",
+        LegalAction::ResolveTacticDecision { .. } => "ResolveTacticDecision",
+        LegalAction::ActivateTactic => "ActivateTactic",
+        LegalAction::InitiateManaSearch => "InitiateManaSearch",
+        LegalAction::BeginInteraction => "BeginInteraction",
+        LegalAction::BeginPeacefulMomentHealing => "BeginPeacefulMomentHealing",
+        LegalAction::EnterSite => "EnterSite",
+        LegalAction::InteractSite { .. } => "InteractSite",
+        LegalAction::HealUnitAtSite { .. } => "HealUnitAtSite",
+        LegalAction::SpendHealingOnUnit { .. } => "SpendHealingOnUnit",
+        LegalAction::PlunderSite => "PlunderSite",
+        LegalAction::DeclinePlunder => "DeclinePlunder",
+        LegalAction::ResolveGladeWound { .. } => "ResolveGladeWound",
+        LegalAction::RecruitUnit { .. } => "RecruitUnit",
+        LegalAction::ActivateUnit { .. } => "ActivateUnit",
+        LegalAction::AssignDamageToHero { .. } => "AssignDamageToHero",
+        LegalAction::AssignDamageToUnit { .. } => "AssignDamageToUnit",
+        LegalAction::ChooseLevelUpSkill { .. } => "ChooseLevelUpSkill",
+        LegalAction::ChooseLevelUpAdvancedAction { .. } => "ChooseLevelUpAdvancedAction",
+        LegalAction::SubsetSelect { .. } => "SubsetSelect",
+        LegalAction::SubsetConfirm => "SubsetConfirm",
+        LegalAction::ResolveCardEndTurnEffect { .. } => "ResolveCardEndTurnEffect",
+        LegalAction::ResolveBannerProtection { .. } => "ResolveBannerProtection",
+        LegalAction::EndTurn => "EndTurn",
+        LegalAction::DeclareRest => "DeclareRest",
+        LegalAction::CompleteRest { .. } => "CompleteRest",
+        LegalAction::UseSkill { .. } => "UseSkill",
+        LegalAction::ReturnInteractiveSkill { .. } => "ReturnInteractiveSkill",
+        LegalAction::ResolveSourceOpeningReroll { .. } => "ResolveSourceOpeningReroll",
+        LegalAction::ResolveTraining { .. } => "ResolveTraining",
+        LegalAction::ResolveBookOfWisdom { .. } => "ResolveBookOfWisdom",
+        LegalAction::ResolveTomeOfAllSpells { .. } => "ResolveTomeOfAllSpells",
+        LegalAction::ResolveCircletOfProficiency { .. } => "ResolveCircletOfProficiency",
+        LegalAction::ResolveMaximalEffect { .. } => "ResolveMaximalEffect",
+        LegalAction::ResolveMeditation { .. } => "ResolveMeditation",
+        LegalAction::MeditationDoneSelecting => "MeditationDoneSelecting",
+        LegalAction::ResolveAttack => "ResolveAttack",
+        LegalAction::EndCombatPhase => "EndCombatPhase",
+        LegalAction::AnnounceEndOfRound => "AnnounceEndOfRound",
+        LegalAction::ProposeCooperativeAssault { .. } => "ProposeCooperativeAssault",
+        LegalAction::RespondToCooperativeProposal { .. } => "RespondToCooperativeProposal",
+        LegalAction::CancelCooperativeProposal => "CancelCooperativeProposal",
+        LegalAction::BuySpell { .. } => "BuySpell",
+        LegalAction::LearnAdvancedAction { .. } => "LearnAdvancedAction",
+        LegalAction::BurnMonastery => "BurnMonastery",
+        LegalAction::SelectReward { .. } => "SelectReward",
+        LegalAction::AltarTribute { .. } => "AltarTribute",
+        LegalAction::AssignBanner { .. } => "AssignBanner",
+        LegalAction::UseBannerCourage { .. } => "UseBannerCourage",
+        LegalAction::UseBannerFear { .. } => "UseBannerFear",
+        LegalAction::BuyArtifact => "BuyArtifact",
+        LegalAction::BuyCityAdvancedAction { .. } => "BuyCityAdvancedAction",
+        LegalAction::BuyCityAdvancedActionFromDeck => "BuyCityAdvancedActionFromDeck",
+        LegalAction::AddEliteToOffer => "AddEliteToOffer",
+        LegalAction::ConvertMoveToAttack { .. } => "ConvertMoveToAttack",
+        LegalAction::ConvertInfluenceToBlock { .. } => "ConvertInfluenceToBlock",
+        LegalAction::ApplyBlockBoost { .. } => "ApplyBlockBoost",
+        LegalAction::PayHeroesAssaultInfluence => "PayHeroesAssaultInfluence",
+        LegalAction::PayThugsDamageInfluence { .. } => "PayThugsDamageInfluence",
+        LegalAction::ResolveUnitMaintenance { .. } => "ResolveUnitMaintenance",
+        LegalAction::ResolveHexCostReduction { .. } => "ResolveHexCostReduction",
+        LegalAction::ResolveTerrainCostReduction { .. } => "ResolveTerrainCostReduction",
+        LegalAction::ResolveCrystalRollColor { .. } => "ResolveCrystalRollColor",
+        LegalAction::SelectArtifact { .. } => "SelectArtifact",
+        LegalAction::ForfeitUnitReward => "ForfeitUnitReward",
+        LegalAction::DisbandUnitForReward { .. } => "DisbandUnitForReward",
+        LegalAction::ForfeitTurn => "ForfeitTurn",
+        LegalAction::Undo => "Undo",
+    }
+}
+
+fn all_legal_action_samples() -> Vec<LegalAction> {
+    let coord = HexCoord::new(1, -1);
+    let card_id = CardId::from(SAMPLE_CARD_ID);
+    let spell_id = CardId::from(SAMPLE_SPELL_ID);
+    let artifact_id = CardId::from(SAMPLE_ARTIFACT_ID);
+    let skill_id = SkillId::from(SAMPLE_SKILL_ID);
+    let unit_id = UnitId::from(SAMPLE_UNIT_ID);
+    let unit_instance_id = UnitInstanceId::from(SAMPLE_UNIT_INSTANCE_ID);
+    let enemy_instance_id = CombatInstanceId::from(SAMPLE_COMBAT_INSTANCE_ID);
+    let tactic_id = TacticId::from(TACTIC_RETHINK);
+
+    let samples = vec![
+        LegalAction::SelectTactic { tactic_id },
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: card_id.clone(),
+        },
+        LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: card_id.clone(),
+            mana_color: Some(BasicManaColor::Red),
+        },
+        LegalAction::PlayCardPowered {
+            hand_index: 1,
+            card_id: artifact_id.clone(),
+            mana_color: None,
+        },
+        LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: card_id.clone(),
+            sideways_as: SidewaysAs::Move,
+        },
+        LegalAction::Move {
+            target: coord,
+            cost: 2,
+        },
+        LegalAction::Explore {
+            target_center: coord,
+        },
+        LegalAction::ResolveChoice { choice_index: 0 },
+        LegalAction::ResolveDiscardForBonus {
+            choice_index: 0,
+            discard_count: 1,
+        },
+        LegalAction::ResolveDecompose { hand_index: 0 },
+        LegalAction::ChallengeRampaging { hex: coord },
+        LegalAction::DeclareBlock {
+            enemy_instance_id: enemy_instance_id.clone(),
+            attack_index: 0,
+        },
+        LegalAction::SpendMoveOnCumbersome {
+            enemy_instance_id: enemy_instance_id.clone(),
+        },
+        LegalAction::ResolveTacticDecision {
+            data: TacticDecisionData::ManaSteal { die_index: 0 },
+        },
+        LegalAction::ResolveTacticDecision {
+            data: TacticDecisionData::Preparation { deck_card_index: 0 },
+        },
+        LegalAction::ResolveTacticDecision {
+            data: TacticDecisionData::SparingPowerStash,
+        },
+        LegalAction::ResolveTacticDecision {
+            data: TacticDecisionData::SparingPowerTake,
+        },
+        LegalAction::ResolveTacticDecision {
+            data: TacticDecisionData::LongNightActivate,
+        },
+        LegalAction::ResolveTacticDecision {
+            data: TacticDecisionData::LongNightSkip,
+        },
+        LegalAction::ActivateTactic,
+        LegalAction::InitiateManaSearch,
+        LegalAction::BeginInteraction,
+        LegalAction::BeginPeacefulMomentHealing,
+        LegalAction::EnterSite,
+        LegalAction::InteractSite { healing: 1 },
+        LegalAction::HealUnitAtSite {
+            unit_instance_id: unit_instance_id.clone(),
+        },
+        LegalAction::SpendHealingOnUnit {
+            unit_instance_id: unit_instance_id.clone(),
+        },
+        LegalAction::PlunderSite,
+        LegalAction::DeclinePlunder,
+        LegalAction::ResolveGladeWound {
+            choice: GladeWoundChoice::Hand,
+        },
+        LegalAction::RecruitUnit {
+            unit_id: unit_id.clone(),
+            offer_index: 0,
+            influence_cost: 4,
+        },
+        LegalAction::ActivateUnit {
+            unit_instance_id: unit_instance_id.clone(),
+            ability_index: 0,
+        },
+        LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: unit_instance_id.clone(),
+        },
+        LegalAction::ChooseLevelUpSkill {
+            skill_index: 0,
+            from_common_pool: false,
+        },
+        LegalAction::ChooseLevelUpAdvancedAction {
+            advanced_action_id: card_id.clone(),
+        },
+        LegalAction::SubsetSelect { index: 0 },
+        LegalAction::SubsetConfirm,
+        LegalAction::ResolveCardEndTurnEffect {
+            decision: CardEndTurnDecision::Accept,
+        },
+        LegalAction::ResolveCardEndTurnEffect {
+            decision: CardEndTurnDecision::Skip,
+        },
+        LegalAction::ResolveCardEndTurnEffect {
+            decision: CardEndTurnDecision::SelectDiscard {
+                discard_index: Some(0),
+            },
+        },
+        LegalAction::ResolveCardEndTurnEffect {
+            decision: CardEndTurnDecision::SelectDiscard {
+                discard_index: None,
+            },
+        },
+        LegalAction::ResolveBannerProtection { remove_all: true },
+        LegalAction::EndTurn,
+        LegalAction::DeclareRest,
+        LegalAction::CompleteRest {
+            discard_hand_index: Some(0),
+        },
+        LegalAction::CompleteRest {
+            discard_hand_index: None,
+        },
+        LegalAction::UseSkill {
+            skill_id: skill_id.clone(),
+        },
+        LegalAction::ReturnInteractiveSkill { skill_id },
+        LegalAction::ResolveSourceOpeningReroll { reroll: true },
+        LegalAction::ResolveTraining { selection_index: 0 },
+        LegalAction::ResolveBookOfWisdom { selection_index: 0 },
+        LegalAction::ResolveTomeOfAllSpells { selection_index: 0 },
+        LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        LegalAction::ResolveMaximalEffect { hand_index: 0 },
+        LegalAction::ResolveMeditation {
+            selection_index: 0,
+            place_on_top: Some(true),
+        },
+        LegalAction::ResolveMeditation {
+            selection_index: 0,
+            place_on_top: None,
+        },
+        LegalAction::MeditationDoneSelecting,
+        LegalAction::ResolveAttack,
+        LegalAction::EndCombatPhase,
+        LegalAction::AnnounceEndOfRound,
+        LegalAction::ProposeCooperativeAssault {
+            hex_coord: coord,
+            invited_player_idxs: vec![1],
+            distribution: vec![(0, 1), (1, 1)],
+        },
+        LegalAction::RespondToCooperativeProposal { accept: true },
+        LegalAction::CancelCooperativeProposal,
+        LegalAction::BuySpell {
+            card_id: spell_id,
+            offer_index: 0,
+            mana_color: BasicManaColor::Red,
+        },
+        LegalAction::LearnAdvancedAction {
+            card_id: card_id.clone(),
+            offer_index: 0,
+        },
+        LegalAction::BurnMonastery,
+        LegalAction::SelectReward {
+            card_id: card_id.clone(),
+            reward_index: 0,
+            unit_id: Some(unit_id.clone()),
+        },
+        LegalAction::SelectReward {
+            card_id: card_id.clone(),
+            reward_index: 1,
+            unit_id: None,
+        },
+        LegalAction::AltarTribute {
+            mana_sources: vec![
+                ManaSourceInfo {
+                    source_type: ManaSourceType::Crystal,
+                    color: ManaColor::Red,
+                    die_id: None,
+                },
+                ManaSourceInfo {
+                    source_type: ManaSourceType::Die,
+                    color: ManaColor::Blue,
+                    die_id: Some(SAMPLE_DIE_ID.to_string()),
+                },
+            ],
+        },
+        LegalAction::AssignBanner {
+            hand_index: 0,
+            card_id: artifact_id.clone(),
+            unit_instance_id: unit_instance_id.clone(),
+        },
+        LegalAction::UseBannerCourage {
+            unit_instance_id: unit_instance_id.clone(),
+        },
+        LegalAction::UseBannerFear {
+            unit_instance_id: unit_instance_id.clone(),
+            enemy_instance_id,
+            attack_index: 0,
+        },
+        LegalAction::BuyArtifact,
+        LegalAction::BuyCityAdvancedAction {
+            card_id,
+            offer_index: 0,
+        },
+        LegalAction::BuyCityAdvancedActionFromDeck,
+        LegalAction::AddEliteToOffer,
+        LegalAction::ConvertMoveToAttack {
+            move_points: 2,
+            attack_type: CombatValueType::Attack,
+        },
+        LegalAction::ConvertInfluenceToBlock {
+            influence_points: 2,
+            element: Some(Element::Fire),
+        },
+        LegalAction::ConvertInfluenceToBlock {
+            influence_points: 2,
+            element: None,
+        },
+        LegalAction::ApplyBlockBoost {
+            element: Element::Ice,
+        },
+        LegalAction::PayHeroesAssaultInfluence,
+        LegalAction::PayThugsDamageInfluence {
+            unit_instance_id: unit_instance_id.clone(),
+        },
+        LegalAction::ResolveUnitMaintenance {
+            unit_instance_id: unit_instance_id.clone(),
+            keep_unit: true,
+            crystal_color: Some(BasicManaColor::Blue),
+            new_mana_token_color: None,
+        },
+        LegalAction::ResolveHexCostReduction { coordinate: coord },
+        LegalAction::ResolveTerrainCostReduction {
+            terrain: Terrain::Forest,
+        },
+        LegalAction::ResolveCrystalRollColor {
+            color: BasicManaColor::Green,
+        },
+        LegalAction::SelectArtifact {
+            card_id: artifact_id,
+        },
+        LegalAction::ForfeitUnitReward,
+        LegalAction::DisbandUnitForReward {
+            unit_instance_id,
+            reward_unit_id: unit_id,
+        },
+        LegalAction::ForfeitTurn,
+        LegalAction::Undo,
+    ];
+
+    let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
+    assert_eq!(unique_tags.len(), 79);
+
+    for action in &samples {
+        let serialized = serde_json::to_value(action).unwrap();
+        let round_tripped: LegalAction = serde_json::from_value(serialized).unwrap();
+        assert_eq!(&round_tripped, action);
+    }
+
+    samples
+}
+
+/// Exhaustive discriminant tag for `GameEvent` so adding a variant forces updating the fixture.
+fn game_event_tag(event: &GameEvent) -> &'static str {
+    match event {
+        GameEvent::GameStarted { .. } => "gameStarted",
+        GameEvent::TurnStarted { .. } => "turnStarted",
+        GameEvent::TurnEnded { .. } => "turnEnded",
+        GameEvent::TacticSelected { .. } => "tacticSelected",
+        GameEvent::CardPlayed { .. } => "cardPlayed",
+        GameEvent::PlayerMoved { .. } => "playerMoved",
+        GameEvent::TileExplored { .. } => "tileExplored",
+        GameEvent::CombatStarted { .. } => "combatStarted",
+        GameEvent::CombatEnded { .. } => "combatEnded",
+        GameEvent::SiteEntered { .. } => "siteEntered",
+        GameEvent::SiteInteractionStarted { .. } => "siteInteractionStarted",
+        GameEvent::SiteInteractionCompleted { .. } => "siteInteractionCompleted",
+        GameEvent::ChoiceResolved { .. } => "choiceResolved",
+        GameEvent::RoundEnded { .. } => "roundEnded",
+        GameEvent::EnemyDefeated { .. } => "enemyDefeated",
+        GameEvent::FameGained { .. } => "fameGained",
+        GameEvent::WoundTaken { .. } => "woundTaken",
+        GameEvent::LevelUp { .. } => "levelUp",
+        GameEvent::CrystalGained { .. } => "crystalGained",
+        GameEvent::UnitRecruited { .. } => "unitRecruited",
+        GameEvent::UnitActivated { .. } => "unitActivated",
+        GameEvent::UnitWounded { .. } => "unitWounded",
+        GameEvent::UnitDestroyed { .. } => "unitDestroyed",
+        GameEvent::SkillGained { .. } => "skillGained",
+        GameEvent::ReputationChanged { .. } => "reputationChanged",
+        GameEvent::CombatPhaseChanged { .. } => "combatPhaseChanged",
+        GameEvent::CombatPhaseEnded { .. } => "combatPhaseEnded",
+        GameEvent::BlockDeclared { .. } => "blockDeclared",
+        GameEvent::AttackResolved { .. } => "attackResolved",
+        GameEvent::DamageAssigned { .. } => "damageAssigned",
+        GameEvent::SiteConquered { .. } => "siteConquered",
+        GameEvent::RewardSelected { .. } => "rewardSelected",
+        GameEvent::CardGained { .. } => "cardGained",
+        GameEvent::Rested { .. } => "rested",
+        GameEvent::RestCompleted { .. } => "restCompleted",
+        GameEvent::SkillUsed { .. } => "skillUsed",
+        GameEvent::InteractiveSkillReturned { .. } => "interactiveSkillReturned",
+        GameEvent::SubsetSelectionStarted { .. } => "subsetSelectionStarted",
+        GameEvent::SubsetSelectionConfirmed { .. } => "subsetSelectionConfirmed",
+        GameEvent::ActionTaken { .. } => "actionTaken",
+        GameEvent::Undone { .. } => "undone",
+        GameEvent::GameEnded { .. } => "gameEnded",
+    }
+}
+
+fn all_game_event_samples() -> Vec<GameEvent> {
+    let player_id = PlayerId::from(SAMPLE_PLAYER_ID);
+    let card_id = CardId::from(SAMPLE_CARD_ID);
+    let skill_id = SkillId::from(SAMPLE_SKILL_ID);
+    let unit_id = UnitId::from(SAMPLE_UNIT_ID);
+    let enemy_id = EnemyId::from(SAMPLE_ENEMY_ID);
+    let tactic_id = TacticId::from(TACTIC_RETHINK);
+    let from = HexCoord::new(0, 0);
+    let to = HexCoord::new(1, -1);
+
+    let samples = vec![
+        GameEvent::GameStarted {
+            seed: 42,
+            hero: Hero::Arythea,
+        },
+        GameEvent::TurnStarted {
+            player_id: player_id.clone(),
+            round: 1,
+            time_of_day: TimeOfDay::Day,
+        },
+        GameEvent::TurnEnded {
+            player_id: player_id.clone(),
+        },
+        GameEvent::TacticSelected {
+            player_id: player_id.clone(),
+            tactic_id,
+        },
+        // Optional skipped fields omitted
+        GameEvent::CardPlayed {
+            player_id: player_id.clone(),
+            card_id: card_id.clone(),
+            mode: CardPlayMode::Basic,
+            effect_description: None,
+            mana_color: None,
+        },
+        // Optional skipped fields populated + sideways tuple mode
+        GameEvent::CardPlayed {
+            player_id: player_id.clone(),
+            card_id: card_id.clone(),
+            mode: CardPlayMode::Sideways(SidewaysAs::Move),
+            effect_description: Some(SAMPLE_DESCRIPTION.to_string()),
+            mana_color: Some(BasicManaColor::Green),
+        },
+        GameEvent::PlayerMoved {
+            player_id: player_id.clone(),
+            from,
+            to,
+        },
+        GameEvent::TileExplored {
+            player_id: player_id.clone(),
+            tile_id: TileId::Countryside1,
+            center: to,
+        },
+        GameEvent::CombatStarted {
+            player_id: player_id.clone(),
+            hex: to,
+            enemy_ids: None,
+        },
+        GameEvent::CombatStarted {
+            player_id: player_id.clone(),
+            hex: to,
+            enemy_ids: Some(vec![enemy_id.clone()]),
+        },
+        GameEvent::CombatEnded {
+            player_id: player_id.clone(),
+            victory: None,
+            total_fame_gained: None,
+            enemies_defeated: None,
+        },
+        GameEvent::CombatEnded {
+            player_id: player_id.clone(),
+            victory: Some(true),
+            total_fame_gained: Some(3),
+            enemies_defeated: Some(1),
+        },
+        GameEvent::SiteEntered {
+            player_id: player_id.clone(),
+            hex: to,
+            site_type: None,
+        },
+        GameEvent::SiteEntered {
+            player_id: player_id.clone(),
+            hex: to,
+            site_type: Some(SiteType::Village),
+        },
+        GameEvent::SiteInteractionStarted {
+            player_id: player_id.clone(),
+            site_type: SiteType::MageTower,
+        },
+        GameEvent::SiteInteractionCompleted {
+            player_id: player_id.clone(),
+            site_type: SiteType::MageTower,
+            interaction: SAMPLE_INTERACTION.to_string(),
+            card_id: None,
+            healing: None,
+        },
+        GameEvent::SiteInteractionCompleted {
+            player_id: player_id.clone(),
+            site_type: SiteType::Village,
+            interaction: SAMPLE_INTERACTION.to_string(),
+            card_id: Some(card_id.clone()),
+            healing: Some(1),
+        },
+        GameEvent::ChoiceResolved {
+            player_id: player_id.clone(),
+            choice_index: 0,
+            card_id: None,
+            skill_id: None,
+            chosen_description: None,
+        },
+        GameEvent::ChoiceResolved {
+            player_id: player_id.clone(),
+            choice_index: 1,
+            card_id: Some(card_id.clone()),
+            skill_id: Some(skill_id.clone()),
+            chosen_description: Some(SAMPLE_DESCRIPTION.to_string()),
+        },
+        GameEvent::RoundEnded { round: 1 },
+        GameEvent::EnemyDefeated {
+            player_id: player_id.clone(),
+            enemy_id: enemy_id.clone(),
+            fame_gained: None,
+        },
+        GameEvent::EnemyDefeated {
+            player_id: player_id.clone(),
+            enemy_id: enemy_id.clone(),
+            fame_gained: Some(3),
+        },
+        GameEvent::FameGained {
+            player_id: player_id.clone(),
+            amount: 2,
+        },
+        GameEvent::WoundTaken {
+            player_id: player_id.clone(),
+        },
+        GameEvent::LevelUp {
+            player_id: player_id.clone(),
+            new_level: 2,
+        },
+        GameEvent::CrystalGained {
+            player_id: player_id.clone(),
+            color: BasicManaColor::Red,
+        },
+        GameEvent::UnitRecruited {
+            player_id: player_id.clone(),
+            unit_id: unit_id.clone(),
+        },
+        GameEvent::UnitActivated {
+            player_id: player_id.clone(),
+            unit_id: unit_id.clone(),
+            effect_description: None,
+        },
+        GameEvent::UnitActivated {
+            player_id: player_id.clone(),
+            unit_id: unit_id.clone(),
+            effect_description: Some(SAMPLE_DESCRIPTION.to_string()),
+        },
+        GameEvent::UnitWounded {
+            player_id: player_id.clone(),
+            unit_id: unit_id.clone(),
+        },
+        GameEvent::UnitDestroyed {
+            player_id: player_id.clone(),
+            unit_id: unit_id.clone(),
+        },
+        GameEvent::SkillGained {
+            player_id: player_id.clone(),
+            skill_id: skill_id.clone(),
+        },
+        GameEvent::ReputationChanged {
+            player_id: player_id.clone(),
+            old_value: 0,
+            new_value: 1,
+        },
+        GameEvent::CombatPhaseChanged {
+            phase: CombatPhase::Block,
+            summary: None,
+        },
+        GameEvent::CombatPhaseChanged {
+            phase: CombatPhase::Attack,
+            summary: Some(SAMPLE_SUMMARY.to_string()),
+        },
+        GameEvent::CombatPhaseEnded {
+            player_id: player_id.clone(),
+            phase: CombatPhase::RangedSiege,
+            summary: None,
+        },
+        GameEvent::BlockDeclared {
+            player_id: player_id.clone(),
+            enemy_id: enemy_id.clone(),
+            attack_index: 0,
+            block_used: 3,
+            required_block: 3,
+            success: true,
+            enemy_fully_blocked: true,
+        },
+        GameEvent::AttackResolved {
+            player_id: player_id.clone(),
+            attack_type: CombatType::Melee,
+            enemy_ids: vec![enemy_id.clone()],
+            effective_attack: 4,
+            total_armor: 3,
+            defeated: true,
+            fame_gained: 2,
+        },
+        GameEvent::DamageAssigned {
+            player_id: player_id.clone(),
+            enemy_id: enemy_id.clone(),
+            attack_index: 0,
+            damage: 3,
+            target_unit_id: None,
+            wounds: 1,
+            unit_destroyed: false,
+            poison: false,
+            paralyze: false,
+        },
+        GameEvent::DamageAssigned {
+            player_id: player_id.clone(),
+            enemy_id,
+            attack_index: 0,
+            damage: 4,
+            target_unit_id: Some(unit_id),
+            wounds: 2,
+            unit_destroyed: true,
+            poison: true,
+            paralyze: true,
+        },
+        GameEvent::SiteConquered {
+            player_id: player_id.clone(),
+            site_type: SiteType::Keep,
+        },
+        GameEvent::RewardSelected {
+            player_id: player_id.clone(),
+            card_id: card_id.clone(),
+        },
+        GameEvent::CardGained {
+            player_id: player_id.clone(),
+            card_id,
+        },
+        GameEvent::Rested {
+            player_id: player_id.clone(),
+        },
+        GameEvent::RestCompleted {
+            player_id: player_id.clone(),
+        },
+        GameEvent::SkillUsed {
+            player_id: player_id.clone(),
+            skill_id: skill_id.clone(),
+            effect_description: None,
+        },
+        GameEvent::SkillUsed {
+            player_id: player_id.clone(),
+            skill_id: skill_id.clone(),
+            effect_description: Some(SAMPLE_DESCRIPTION.to_string()),
+        },
+        GameEvent::InteractiveSkillReturned {
+            player_id: player_id.clone(),
+            skill_id,
+        },
+        GameEvent::SubsetSelectionStarted {
+            player_id: player_id.clone(),
+            kind: SAMPLE_SUBSET_KIND.to_string(),
+        },
+        GameEvent::SubsetSelectionConfirmed {
+            player_id: player_id.clone(),
+            kind: SAMPLE_SUBSET_KIND.to_string(),
+            count: 2,
+        },
+        GameEvent::ActionTaken {
+            player_id: player_id.clone(),
+            action_type: SAMPLE_ACTION_TYPE.to_string(),
+            detail: None,
+        },
+        GameEvent::ActionTaken {
+            player_id: player_id.clone(),
+            action_type: SAMPLE_ACTION_TYPE.to_string(),
+            detail: Some(SAMPLE_DESCRIPTION.to_string()),
+        },
+        GameEvent::Undone { player_id },
+        GameEvent::GameEnded {
+            reason: SAMPLE_REASON.to_string(),
+        },
+    ];
+
+    let unique_tags: BTreeSet<&str> = samples.iter().map(game_event_tag).collect();
+    assert_eq!(unique_tags.len(), 42);
+
+    for event in &samples {
+        let serialized = serde_json::to_value(event).unwrap();
+        let round_tripped: GameEvent = serde_json::from_value(serialized).unwrap();
+        assert_eq!(&round_tripped, event);
+    }
+
+    samples
+}
+
+fn verify_inbound_omission_and_null_deserialization() {
+    // Inbound DTOs with `#[serde(default)]` must accept both omitted keys and explicit null.
+    let create_omitted: CreateGameRequest = serde_json::from_value(json!({
+        "playerCount": 2
+    }))
+    .unwrap();
+    assert_eq!(create_omitted.player_count, 2);
+    assert!(create_omitted.scenario_id.is_none());
+    assert!(create_omitted.seed.is_none());
+    assert!(create_omitted.hero_id.is_none());
+
+    let create_null: CreateGameRequest = serde_json::from_value(json!({
+        "playerCount": 2,
+        "scenarioId": null,
+        "seed": null,
+        "heroId": null
+    }))
+    .unwrap();
+    assert_eq!(create_null.player_count, 2);
+    assert!(create_null.hero_id.is_none());
+
+    let join_omitted: JoinGameRequest = serde_json::from_value(json!({})).unwrap();
+    assert!(join_omitted.session_token.is_none());
+    let join_null: JoinGameRequest = serde_json::from_value(json!({
+        "sessionToken": null
+    }))
+    .unwrap();
+    assert!(join_null.session_token.is_none());
+
+    let new_game_omitted: ClientMessage = serde_json::from_value(json!({
+        "type": "new_game"
+    }))
+    .unwrap();
+    assert!(matches!(new_game_omitted, ClientMessage::NewGame { .. }));
+
+    let new_game_null: ClientMessage = serde_json::from_value(json!({
+        "type": "new_game",
+        "hero": null,
+        "seed": null,
+        "scenario": null,
+        "launchMode": null,
+        "scenarioId": null,
+        "players": null,
+        "enabledExpansions": null,
+        "abandonSessionId": null,
+        "abandonSessionToken": null
+    }))
+    .unwrap();
+    assert!(matches!(new_game_null, ClientMessage::NewGame { .. }));
+
+    let pay_heroes: ClientMessage = serde_json::from_value(json!({
+        "type": "action",
+        "action": "PayHeroesAssaultInfluence",
+        "epoch": 0
+    }))
+    .unwrap();
+    assert!(matches!(
+        pay_heroes,
+        ClientMessage::Action {
+            action: LegalAction::PayHeroesAssaultInfluence,
+            epoch: 0
+        }
+    ));
+}
+
 #[tokio::test]
 async fn websocket_contract_fixture() {
+    verify_inbound_omission_and_null_deserialization();
+    let legal_actions = all_legal_action_samples();
+    let events = all_game_event_samples();
+
     let app = build_router(
         Arc::new(Mutex::new(RoomRegistry::new())),
         Arc::new(Mutex::new(LocalSessionRegistry::new())),
@@ -96,10 +909,56 @@ async fn websocket_contract_fixture() {
     assert_eq!(lobby_update["type"], "lobby_update");
     assert_eq!(joined["gameId"], joined["lobby"]["gameId"]);
     assert_eq!(joined["lobby"], lobby_update["lobby"]);
+    let actual_room_id = joined["gameId"].as_str().unwrap().to_string();
+
+    // Complete 2-player online startup to capture `game_started` and a redacted opponent snapshot.
+    ws_send_json(&mut online, json!({ "type": "select_hero", "heroId": "arythea" })).await;
+    let p0_lobby_after_hero = ws_recv_json(&mut online).await;
+    assert_eq!(p0_lobby_after_hero["type"], "lobby_update");
+
+    let (mut online_p2, _) = connect_async(&url).await.unwrap();
+    ws_send_json(
+        &mut online_p2,
+        json!({ "type": "join_game", "gameId": actual_room_id }),
+    )
+    .await;
+    let p2_joined = ws_recv_json(&mut online_p2).await;
+    let p2_lobby = ws_recv_json(&mut online_p2).await;
+    assert_eq!(p2_joined["type"], "session_joined");
+    assert_eq!(p2_lobby["type"], "lobby_update");
+    let p0_lobby_after_p2_join = ws_recv_json(&mut online).await;
+    assert_eq!(p0_lobby_after_p2_join["type"], "lobby_update");
+
+    ws_send_json(&mut online_p2, json!({ "type": "select_hero", "heroId": "tovak" })).await;
+    let p0_lobby_started = ws_recv_json(&mut online).await;
+    assert_eq!(p0_lobby_started["type"], "lobby_update");
+    let mut game_started = ws_recv_json(&mut online).await;
+    assert_eq!(game_started["type"], "game_started");
+    let redacted_state_update = ws_recv_json(&mut online).await;
+    assert_eq!(redacted_state_update["type"], MSG_STATE_UPDATE);
+    assert_eq!(redacted_state_update["state"]["viewerPlayerId"], SAMPLE_PLAYER_ID);
+    assert!(
+        !redacted_state_update["state"]["players"][0]["hand"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(redacted_state_update["state"]["players"][1]["hand"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert!(
+        redacted_state_update["state"]["players"][1]["handCount"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+
     replace_generated_id(&mut joined["gameId"], FIXTURE_ROOM_ID);
     replace_generated_id(&mut joined["sessionToken"], FIXTURE_SESSION_TOKEN);
     replace_generated_id(&mut joined["lobby"]["gameId"], FIXTURE_ROOM_ID);
     replace_generated_id(&mut lobby_update["lobby"]["gameId"], FIXTURE_ROOM_ID);
+    replace_generated_id(&mut game_started["gameId"], FIXTURE_ROOM_ID);
 
     let (mut idle, _) = connect_async(&url).await.unwrap();
     ws_send_json(&mut idle, action_frame.clone()).await;
@@ -107,6 +966,38 @@ async fn websocket_contract_fixture() {
     assert_eq!(plain_error["type"], "error");
     assert!(plain_error.get("errorCode").is_none());
     server.abort();
+
+    let sample_lobby = LobbyState {
+        game_id: FIXTURE_ROOM_ID.to_string(),
+        scenario_id: SCENARIO_FULL_CONQUEST_2P.to_string(),
+        player_count: 2,
+        status: LobbyStatus::Lobby,
+        slots: vec![
+            LobbySlot {
+                player_id: Some(SAMPLE_PLAYER_ID.to_string()),
+                hero_id: Some(Hero::Arythea),
+                ready: true,
+            },
+            LobbySlot {
+                player_id: None,
+                hero_id: None,
+                ready: false,
+            },
+        ],
+    };
+    let http_bootstrap = RoomBootstrapResponse {
+        game_id: FIXTURE_ROOM_ID.to_string(),
+        player_id: SAMPLE_PLAYER_ID.to_string(),
+        session_token: FIXTURE_SESSION_TOKEN.to_string(),
+        lobby: sample_lobby.clone(),
+    };
+    let http_room_state = RoomStateResponse {
+        lobby: sample_lobby,
+    };
+    let http_error = HttpErrorResponse {
+        error: ERR_INVALID_PAYLOAD.to_string(),
+        message: "invalid payload".to_string(),
+    };
 
     if let Some(path) = std::env::var_os(FIXTURE_PATH_ENV) {
         let fixture = json!({
@@ -120,7 +1011,16 @@ async fn websocket_contract_fixture() {
             "pong": pong,
             "joined": joined,
             "lobbyUpdate": lobby_update,
-            "plainError": plain_error
+            "gameStarted": game_started,
+            "redactedStateUpdate": redacted_state_update,
+            "plainError": plain_error,
+            "contractSamples": {
+                "legalActions": legal_actions,
+                "events": events,
+                "httpBootstrap": http_bootstrap,
+                "httpRoomState": http_room_state,
+                "httpError": http_error
+            }
         });
         std::fs::write(path, fixture.to_string()).expect("write Rust WebSocket fixture");
     }

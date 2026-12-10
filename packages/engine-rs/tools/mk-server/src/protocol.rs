@@ -61,6 +61,7 @@ pub fn default_multiplayer_scenario_id(player_count: usize) -> Option<&'static s
 // =============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum LobbyStatus {
     Lobby,
@@ -68,6 +69,7 @@ pub enum LobbyStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct LobbySlot {
     pub player_id: Option<String>,
@@ -76,6 +78,7 @@ pub struct LobbySlot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct LobbyState {
     pub game_id: String,
@@ -86,6 +89,7 @@ pub struct LobbyState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RoomBootstrapResponse {
     pub game_id: String,
@@ -95,31 +99,39 @@ pub struct RoomBootstrapResponse {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RoomStateResponse {
     pub lobby: LobbyState,
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CreateGameRequest {
     pub player_count: usize,
     #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub scenario_id: Option<String>,
     #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub seed: Option<u32>,
     #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub hero_id: Option<Hero>,
 }
 
 #[derive(Debug, Default, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct JoinGameRequest {
     #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub session_token: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct HttpErrorResponse {
     pub error: String,
@@ -131,6 +143,7 @@ pub struct HttpErrorResponse {
 // =============================================================================
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum LaunchMode {
     Solo,
@@ -139,6 +152,7 @@ pub enum LaunchMode {
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct NewGamePlayer {
     pub player_id: String,
@@ -146,27 +160,37 @@ pub struct NewGamePlayer {
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMessage {
     NewGame {
         #[serde(default)]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         hero: Option<Hero>,
         #[serde(default)]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         seed: Option<u32>,
         /// Optional JSON string for TrainingScenario (e.g. ExplorationDrill).
         #[serde(default)]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         scenario: Option<String>,
         #[serde(default, rename = "launchMode")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         launch_mode: Option<LaunchMode>,
         #[serde(default, rename = "scenarioId")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         scenario_id: Option<String>,
         #[serde(default)]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         players: Option<Vec<NewGamePlayer>>,
         #[serde(default, rename = "enabledExpansions")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         enabled_expansions: Option<Vec<ExpansionId>>,
         #[serde(default, rename = "abandonSessionId")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         abandon_session_id: Option<String>,
         #[serde(default, rename = "abandonSessionToken")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         abandon_session_token: Option<String>,
     },
     Action {
@@ -179,16 +203,20 @@ pub enum ClientMessage {
         #[serde(rename = "playerCount")]
         player_count: usize,
         #[serde(default, rename = "scenarioId")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         scenario_id: Option<String>,
         #[serde(default)]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         seed: Option<u32>,
         #[serde(default, rename = "heroId")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         hero_id: Option<Hero>,
     },
     JoinGame {
         #[serde(rename = "gameId")]
         game_id: String,
         #[serde(default, rename = "sessionToken")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         session_token: Option<String>,
     },
     SelectHero {
@@ -201,11 +229,13 @@ pub enum ClientMessage {
         #[serde(rename = "sessionToken")]
         session_token: String,
         #[serde(default, rename = "lastEpoch")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         last_epoch: Option<u64>,
     },
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMessage {
     StateUpdate {
@@ -222,7 +252,8 @@ pub enum ServerMessage {
     },
     Error {
         message: String,
-        #[serde(skip_serializing_if = "Option::is_none", rename = "errorCode")]
+        #[serde(default, skip_serializing_if = "Option::is_none", rename = "errorCode")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
         error_code: Option<String>,
     },
     Pong,

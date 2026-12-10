@@ -6,6 +6,7 @@
 import { getRustServerHttpUrl } from "../runtime/rustServerUrl";
 import type {
   CreateGameRequest,
+  Hero,
   HttpErrorResponse,
   JoinGameRequest,
   LobbyState,
@@ -55,7 +56,7 @@ export interface OnlineSessionParams {
   readonly playerId: string;
   readonly sessionToken: string;
   readonly initialLobby?: LobbyState;
-  readonly initialHeroSelection?: string;
+  readonly initialHeroSelection?: Hero;
 }
 
 export class OnlineRoomApiError extends Error {
