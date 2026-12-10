@@ -150,6 +150,11 @@ export function PixiHexGrid({
   } = useHexHover({ delay: 650 });
 
 
+  const combat = state?.combat;
+  const hexes = state?.map.hexes;
+  const inCombat = combat !== null;
+  const playerPosition = player?.position;
+
   // Site Panel state (detailed info panel)
   const [isSitePanelOpen, setIsSitePanelOpen] = useState(false);
   const [sitePanelHex, setSitePanelHex] = useState<HexCoord | null>(null);
@@ -158,24 +163,35 @@ export function PixiHexGrid({
   const [showSiteActionList, setShowSiteActionList] = useState(false);
   const [actionListPosition, setActionListPosition] = useState<{ x: number; y: number } | null>(null);
 
+  // Close site action list when player moves or enters combat
+  const siteActionContextKey = `${playerPosition?.q ?? ""}:${playerPosition?.r ?? ""}:${inCombat ? 1 : 0}`;
+  const [prevSiteActionContextKey, setPrevSiteActionContextKey] = useState(siteActionContextKey);
+  if (prevSiteActionContextKey !== siteActionContextKey) {
+    setPrevSiteActionContextKey(siteActionContextKey);
+    if (showSiteActionList) {
+      setShowSiteActionList(false);
+      setActionListPosition(null);
+    }
+  }
+
   // Handler to open the site panel (from right-click on hex)
   const handleOpenSitePanel = useCallback((coord: HexCoord) => {
-    if (isOverlayActive || state?.combat !== null) return;
+    if (isOverlayActive || combat !== null) return;
 
     // Only open if the hex has a site
-    const hex = state?.map.hexes[hexKey(coord)];
+    const hex = hexes?.[hexKey(coord)];
     if (!hex?.site) return;
 
     setSitePanelHex(coord);
     setIsSitePanelOpen(true);
     handleHexTooltipLeave();
-  }, [handleHexTooltipLeave, isOverlayActive, state?.combat, state?.map.hexes]);
+  }, [handleHexTooltipLeave, isOverlayActive, combat, hexes]);
 
   // Handler for right-click on hero token (opens site panel for hero's current location)
   const handleHeroRightClick = useCallback(() => {
-    if (!player?.position) return;
-    handleOpenSitePanel(player.position);
-  }, [player?.position, handleOpenSitePanel]);
+    if (!playerPosition) return;
+    handleOpenSitePanel(playerPosition);
+  }, [playerPosition, handleOpenSitePanel]);
 
   // Handler to close the site panel
   const handleCloseSitePanel = useCallback(() => {
@@ -198,8 +214,8 @@ export function PixiHexGrid({
         sendAction(action.action);
         break;
       case "openDetails":
-        if (player?.position) {
-          handleOpenSitePanel(player.position);
+        if (playerPosition) {
+          handleOpenSitePanel(playerPosition);
         }
         break;
       case "openHealing":
@@ -216,14 +232,14 @@ export function PixiHexGrid({
         break;
     }
     handleCloseSiteActionList();
-  }, [isMyTurn, sendAction, player?.position, handleOpenSitePanel, handleCloseSiteActionList, onNavigateToUnitOffer, onNavigateToSpellOffer, onOpenHealing]);
+  }, [isMyTurn, sendAction, playerPosition, handleOpenSitePanel, handleCloseSiteActionList, onNavigateToUnitOffer, onNavigateToSpellOffer, onOpenHealing]);
 
   // Calculate screen position for hero (for action list)
   const getHeroScreenPosition = useCallback((): { x: number; y: number } | null => {
-    if (!player?.position || !worldRef.current || !appRef.current) return null;
+    if (!playerPosition || !worldRef.current || !appRef.current) return null;
 
     // Get world position of hero
-    const worldPos = hexToPixel(player.position);
+    const worldPos = hexToPixel(playerPosition);
 
     // Convert to screen position using the world container's transform
     const world = worldRef.current;
@@ -239,7 +255,7 @@ export function PixiHexGrid({
       x: globalPos.x + screenHexRadius + 10,
       y: globalPos.y,
     };
-  }, [player?.position]);
+  }, [playerPosition]);
 
   // Derive site action info from legal actions
   const siteInfo = useMemo(
@@ -346,9 +362,6 @@ export function PixiHexGrid({
     resetRendererRef.current = resetRenderer;
   }, [resetRenderer]);
 
-  // Hide world and background when in combat (so hand overlay shows through transparent canvas)
-  const inCombat = state?.combat !== null;
-
   // Hex interaction handlers
   const { getMoveHighlight, handleHexClick, handleExploreClick } = useHexInteraction({
     validMoveTargets,
@@ -379,15 +392,6 @@ export function PixiHexGrid({
       background.getContainer().visible = !inCombat;
     }
   }, [isInitialized, inCombat, isIntroComplete]);
-
-  // Close site action list when player moves or enters combat
-  useEffect(() => {
-    if (showSiteActionList) {
-      handleCloseSiteActionList();
-    }
-    // Intentionally only trigger on player position or combat change
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [player?.position?.q, player?.position?.r, inCombat]);
 
   /**
    * Handle tooltip hover events from hex overlays

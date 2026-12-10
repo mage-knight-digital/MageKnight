@@ -262,13 +262,15 @@ export function PlayerHand({ onOfferViewChange }: PlayerHandProps = {}) {
     }
   }, [isMyTurn, handArray, playableCardMap, cardActions, activeMenuState, cardInteractionDispatch, epoch]);
 
+  const playerUnits = player?.units;
+
   // Handle unit click - show ability selection menu
   const handleUnitClick = useCallback((info: UnitClickInfo) => {
     // Block interaction if not player's turn
     if (!isMyTurn) return;
 
     const { unitIndex, unitInstanceId, rect } = info;
-    const unit = player?.units[unitIndex];
+    const unit = playerUnits?.[unitIndex];
     if (!unit) return;
 
     // Find legal activations for this unit
@@ -288,7 +290,7 @@ export function PlayerHand({ onOfferViewChange }: PlayerHandProps = {}) {
         sourceRect: rect,
       });
     }
-  }, [isMyTurn, player?.units, unitActions, activeMenuState]);
+  }, [isMyTurn, playerUnits, unitActions, activeMenuState]);
 
   // Close unit menu callback
   const handleCloseUnitMenu = useCallback(() => {

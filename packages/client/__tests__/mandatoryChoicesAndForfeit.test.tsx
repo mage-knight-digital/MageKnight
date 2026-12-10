@@ -9,11 +9,9 @@ import {
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
   GAME_SEAT_CONTROLLER_LOCAL,
-  ROUND_PHASE_PLAYER_TURNS,
   ROUND_PHASE_TACTICS_SELECTION,
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_SOLO_CONQUEST,
-  type ClientGameState,
   type GameConfig,
 } from "@mage-knight/shared";
 import { GameContext, type GameContextValue } from "../src/context/GameContext";
@@ -48,6 +46,11 @@ import {
   type LegalAction,
   type ServerMessage,
 } from "../src/rust/types";
+import {
+  createMockGameContext,
+  createWirePlayer,
+  createWireState,
+} from "./helpers/clientStateFixtures";
 
 // =============================================================================
 // Happy-DOM test environment helpers
@@ -171,121 +174,6 @@ const HOTSEAT_CONFIG: GameConfig = {
     { playerId: "player_1", heroId: "tovak", controller: GAME_SEAT_CONTROLLER_LOCAL },
   ],
 };
-
-function makePlayer(
-  overrides: Partial<ClientPlayer> = {}
-): ClientPlayer {
-  return {
-    id: "player_0",
-    hero: "arythea",
-    position: { q: 0, r: 0 },
-    fame: 0,
-    level: 1,
-    reputation: 0,
-    armor: 2,
-    handLimit: 5,
-    commandTokens: 1,
-    hand: [],
-    handCount: 0,
-    deckCount: 0,
-    discardCount: 5,
-    playArea: [],
-    units: [],
-    attachedBanners: [],
-    skills: [],
-    crystals: { red: 0, blue: 0, green: 0, white: 0 },
-    manaTokens: [],
-    keptEnemyTokens: [],
-    movePoints: 0,
-    influencePoints: 0,
-    healingPoints: 0,
-    combatAccumulator: {
-      attack: {
-        normal: 0,
-        ranged: 0,
-        siege: 0,
-        normalElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-        rangedElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-        siegeElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-      },
-      block: 0,
-      blockElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-    },
-    selectedTactic: "mana_search",
-    tacticFlipped: false,
-    stolenManaDie: null,
-    hasMovedThisTurn: false,
-    hasTakenActionThisTurn: false,
-    hasCombattedThisTurn: false,
-    usedManaFromSource: false,
-    playedCardFromHandThisTurn: false,
-    isResting: false,
-    knockedOut: false,
-    isInteracting: false,
-    reputationBonusAppliedThisTurn: false,
-    pending: null,
-    ...overrides,
-  };
-}
-
-function makeState(
-  overrides: Partial<WireClientGameState> = {}
-): WireClientGameState {
-  return {
-    phase: "round",
-    roundPhase: ROUND_PHASE_PLAYER_TURNS,
-    timeOfDay: "day",
-    round: 1,
-    turnOrder: ["player_0"],
-    currentPlayerId: "player_0",
-    viewerPlayerId: "player_0",
-    endOfRoundAnnouncedBy: null,
-    players: [makePlayer()],
-    map: { hexes: {}, tiles: [], tileSlots: {} },
-    source: {
-      dice: [
-        { id: "die_0", color: "red", isDepleted: false, takenByPlayerId: "player_0", isStolenByTactic: false },
-        { id: "die_1", color: "blue", isDepleted: false, takenByPlayerId: null, isStolenByTactic: false },
-        { id: "die_2", color: "green", isDepleted: false, takenByPlayerId: null, isStolenByTactic: false },
-      ],
-    },
-    offers: {
-      units: [],
-      advancedActions: ["blood_rage", "fire_bolt"],
-      spells: ["fireball", "flame_wall"],
-    },
-    deckCounts: { spells: 10, advancedActions: 10, artifacts: 10, units: 10 },
-    combat: null,
-    woundPileCount: 16,
-    scenarioEndTriggered: false,
-    gameEnded: false,
-    totalRounds: 6,
-    dummyPlayer: null,
-    ...overrides,
-  };
-}
-
-function makeCtx(
-  state: WireClientGameState,
-  legalActions: LegalAction[],
-  sendAction: GameContextValue["sendAction"] = () => {},
-  epoch = 5,
-  myPlayerId = "player_0"
-): GameContextValue {
-  return {
-    // Legacy GameContextValue still uses @mage-knight/shared ClientGameState until #1326.
-    state: state as unknown as ClientGameState,
-    events: [],
-    sendAction,
-    myPlayerId,
-    actionLog: [],
-    clearActionLog: () => {},
-    isActionLogEnabled: false,
-    setActionLogEnabled: () => {},
-    legalActions,
-    epoch,
-  };
-}
 
 interface WireSnapshot {
   readonly state: WireClientGameState;
@@ -454,9 +342,9 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
     const initial: WireSnapshot = {
       epoch: 12,
       legalActions: [removeAction, keepAction],
-      state: makeState({
+      state: createWireState({
         players: [
-          makePlayer({
+          createWirePlayer({
             hand: [CARD_WOUND, "march"],
             playArea: ["banner_of_protection"],
             pending: {
@@ -483,9 +371,9 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
           return {
             epoch: cur.epoch + 1,
             legalActions: ["EndTurn"],
-            state: makeState({
+            state: createWireState({
               players: [
-                makePlayer({
+                createWirePlayer({
                   hand: ["march"],
                   playArea: [],
                   pending: null,
@@ -531,9 +419,9 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
           return {
             epoch: cur.epoch + 1,
             legalActions: ["EndTurn"],
-            state: makeState({
+            state: createWireState({
               players: [
-                makePlayer({
+                createWirePlayer({
                   hand: [CARD_WOUND, "march"],
                   playArea: ["banner_of_protection"],
                   pending: null,
@@ -573,9 +461,9 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
       initialSnapshot: {
         epoch: 20,
         legalActions: [selectRage, selectSwiftness, "Undo"],
-        state: makeState({
+        state: createWireState({
           players: [
-            makePlayer({
+            createWirePlayer({
               hand: [CARD_WOUND, "rage", "swiftness"],
               pending: {
                 kind: PENDING_KIND_TRAINING,
@@ -593,9 +481,9 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
           return {
             epoch: 21,
             legalActions: [pickOffer0, pickOffer1, "Undo"],
-            state: makeState({
+            state: createWireState({
               players: [
-                makePlayer({
+                createWirePlayer({
                   hand: [CARD_WOUND, "swiftness"],
                   pending: {
                     kind: PENDING_KIND_TRAINING,
@@ -612,9 +500,9 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
           return {
             epoch: 22,
             legalActions: ["EndTurn"],
-            state: makeState({
+            state: createWireState({
               players: [
-                makePlayer({
+                createWirePlayer({
                   hand: [CARD_WOUND, "swiftness"],
                   discardCount: 6,
                   pending: null,
@@ -662,9 +550,9 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
       initialSnapshot: {
         epoch: 30,
         legalActions: [selectRage, "Undo"],
-        state: makeState({
+        state: createWireState({
           players: [
-            makePlayer({
+            createWirePlayer({
               hand: [CARD_WOUND, "book_of_wisdom", "rage"],
               pending: {
                 kind: PENDING_KIND_BOOK_OF_WISDOM,
@@ -682,9 +570,9 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
           return {
             epoch: 31,
             legalActions: [pickFireball, pickFlameWall],
-            state: makeState({
+            state: createWireState({
               players: [
-                makePlayer({
+                createWirePlayer({
                   hand: [CARD_WOUND, "book_of_wisdom"],
                   pending: {
                     kind: PENDING_KIND_BOOK_OF_WISDOM,
@@ -701,9 +589,9 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
           return {
             epoch: 32,
             legalActions: ["EndTurn"],
-            state: makeState({
+            state: createWireState({
               players: [
-                makePlayer({
+                createWirePlayer({
                   hand: [CARD_WOUND, "book_of_wisdom"],
                   crystals: { red: 1, blue: 0, green: 0, white: 0 },
                   pending: null,
@@ -746,7 +634,7 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
       initialSnapshot: {
         epoch: 40,
         legalActions: ["InitiateManaSearch", "EndTurn"],
-        state: makeState(),
+        state: createWireState(),
       },
       onServerAction: (action, cur) => {
         if (cur.epoch === 40 && action === "InitiateManaSearch") {
@@ -757,9 +645,9 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
               { SubsetSelect: { index: 1 } },
               "Undo",
             ],
-            state: makeState({
+            state: createWireState({
               players: [
-                makePlayer({
+                createWirePlayer({
                   pending: {
                     kind: PENDING_KIND_MANA_SEARCH,
                     label: "Select dice to reroll",
@@ -780,9 +668,9 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
           return {
             epoch: 42,
             legalActions: [{ SubsetSelect: { index: 1 } }, "SubsetConfirm", "Undo"],
-            state: makeState({
+            state: createWireState({
               players: [
-                makePlayer({
+                createWirePlayer({
                   pending: {
                     kind: PENDING_KIND_MANA_SEARCH,
                     label: "Select dice to reroll",
@@ -798,8 +686,8 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
           return {
             epoch: 43,
             legalActions: ["EndTurn"],
-            state: makeState({
-              players: [makePlayer({ pending: null })],
+            state: createWireState({
+              players: [createWirePlayer({ pending: null })],
             }),
           };
         }
@@ -842,8 +730,8 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
       initialSnapshot: {
         epoch: 50,
         legalActions: ["ForfeitTurn"],
-        state: makeState({
-          players: [makePlayer({ hand: [], handCount: 0, deckCount: 0 })],
+        state: createWireState({
+          players: [createWirePlayer({ hand: [], handCount: 0, deckCount: 0 })],
         }),
       },
       onServerAction: (action, cur) => {
@@ -851,10 +739,10 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
           return {
             epoch: cur.epoch + 1,
             legalActions: [{ SelectTactic: { tactic_id: "early_bird" } }],
-            state: makeState({
+            state: createWireState({
               round: 2,
               roundPhase: ROUND_PHASE_TACTICS_SELECTION,
-              players: [makePlayer({ selectedTactic: null })],
+              players: [createWirePlayer({ selectedTactic: null })],
             }),
           };
         }
@@ -880,14 +768,14 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
       initialSnapshot: {
         epoch: 60,
         legalActions: ["ForfeitTurn"],
-        state: makeState({
+        state: createWireState({
           turnOrder: ["player_0", "player_1"],
           currentPlayerId: "player_1",
           viewerPlayerId: "player_1",
           endOfRoundAnnouncedBy: "player_0",
           players: [
-            makePlayer({ id: "player_0", hero: "arythea" }),
-            makePlayer({ id: "player_1", hero: "tovak", hand: [], handCount: 0, deckCount: 0 }),
+            createWirePlayer({ id: "player_0", hero: "arythea" }),
+            createWirePlayer({ id: "player_1", hero: "tovak", hand: [], handCount: 0, deckCount: 0 }),
           ],
         }),
       },
@@ -896,7 +784,7 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
           return {
             epoch: cur.epoch + 1,
             legalActions: [{ SelectTactic: { tactic_id: "early_bird" } }],
-            state: makeState({
+            state: createWireState({
               round: 2,
               roundPhase: ROUND_PHASE_TACTICS_SELECTION,
               turnOrder: ["player_0", "player_1"],
@@ -904,8 +792,8 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
               viewerPlayerId: "player_0",
               endOfRoundAnnouncedBy: null,
               players: [
-                makePlayer({ id: "player_0", hero: "arythea", selectedTactic: null }),
-                makePlayer({ id: "player_1", hero: "tovak", selectedTactic: null }),
+                createWirePlayer({ id: "player_0", hero: "arythea", selectedTactic: null }),
+                createWirePlayer({ id: "player_1", hero: "tovak", selectedTactic: null }),
               ],
             }),
           };
@@ -932,14 +820,14 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
       initialSnapshot: {
         epoch: 70,
         legalActions: ["AnnounceEndOfRound"],
-        state: makeState({
+        state: createWireState({
           turnOrder: ["player_0", "player_1"],
           currentPlayerId: "player_0",
           viewerPlayerId: "player_0",
           endOfRoundAnnouncedBy: null,
           players: [
-            makePlayer({ id: "player_0", hand: [], handCount: 0, deckCount: 0 }),
-            makePlayer({ id: "player_1", hero: "tovak" }),
+            createWirePlayer({ id: "player_0", hand: [], handCount: 0, deckCount: 0 }),
+            createWirePlayer({ id: "player_1", hero: "tovak" }),
           ],
         }),
       },
@@ -948,14 +836,14 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
           return {
             epoch: cur.epoch + 1,
             legalActions: ["ForfeitTurn"],
-            state: makeState({
+            state: createWireState({
               turnOrder: ["player_0", "player_1"],
               currentPlayerId: "player_0",
               viewerPlayerId: "player_0",
               endOfRoundAnnouncedBy: "player_0",
               players: [
-                makePlayer({ id: "player_0", hand: [], handCount: 0, deckCount: 0 }),
-                makePlayer({ id: "player_1", hero: "tovak" }),
+                createWirePlayer({ id: "player_0", hand: [], handCount: 0, deckCount: 0 }),
+                createWirePlayer({ id: "player_1", hero: "tovak" }),
               ],
             }),
           };
@@ -993,9 +881,9 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
       {
         name: "BannerProtectionDecision",
         epoch: 11,
-        state: makeState({
+        state: createWireState({
           players: [
-            makePlayer({
+            createWirePlayer({
               pending: {
                 kind: PENDING_KIND_BANNER_PROTECTION,
                 label: "Banner of Protection",
@@ -1015,9 +903,9 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
       {
         name: "TrainingDecision",
         epoch: 22,
-        state: makeState({
+        state: createWireState({
           players: [
-            makePlayer({
+            createWirePlayer({
               hand: [CARD_WOUND, "march"],
               pending: {
                 kind: PENDING_KIND_TRAINING,
@@ -1036,9 +924,9 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
       {
         name: "BookOfWisdomDecision",
         epoch: 33,
-        state: makeState({
+        state: createWireState({
           players: [
-            makePlayer({
+            createWirePlayer({
               hand: [CARD_WOUND, "book_of_wisdom", "rage"],
               pending: {
                 kind: PENDING_KIND_BOOK_OF_WISDOM,
@@ -1057,7 +945,7 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
       {
         name: "ManaSearchReroll (initiate)",
         epoch: 44,
-        state: makeState(),
+        state: createWireState(),
         legalActions: ["InitiateManaSearch"],
         node: <ManaSearchReroll />,
         buttonTestId: "mana-search-initiate-btn",
@@ -1066,9 +954,9 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
       {
         name: "ManaSearchReroll (select & confirm)",
         epoch: 45,
-        state: makeState({
+        state: createWireState({
           players: [
-            makePlayer({
+            createWirePlayer({
               pending: {
                 kind: PENDING_KIND_MANA_SEARCH,
                 label: "Select dice to reroll",
@@ -1086,8 +974,8 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
       {
         name: "TurnActions (Forfeit seal)",
         epoch: 55,
-        state: makeState({
-          players: [makePlayer({ hand: [], handCount: 0, deckCount: 0 })],
+        state: createWireState({
+          players: [createWirePlayer({ hand: [], handCount: 0, deckCount: 0 })],
         }),
         legalActions: ["ForfeitTurn"],
         node: <TurnActions />,
@@ -1100,13 +988,13 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
       const received: Array<{ action: LegalAction; actionEpoch: number | undefined }> = [];
       const dom = mountInDom(
         <GameContext.Provider
-          value={makeCtx(
+          value={createMockGameContext(
             control.state,
             control.legalActions,
             (action, actionEpoch) => {
               received.push({ action, actionEpoch });
             },
-            control.epoch
+            { epoch: control.epoch }
           )}
         >
           <AnimationDispatcherProvider>
@@ -1206,22 +1094,27 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
     ];
 
     for (const c of cases) {
-      const state = makeState({
+      const state = createWireState({
         turnOrder: ["player_0", "player_1"],
         currentPlayerId: "player_0",
         players: [
-          makePlayer({
+          createWirePlayer({
             id: "player_0",
             hand: [CARD_WOUND, "march", "rage"],
             pending: c.pending,
           }),
-          makePlayer({ id: "player_1", hero: "tovak", pending: null }),
+          createWirePlayer({ id: "player_1", hero: "tovak", pending: null }),
         ],
       });
 
       // 1. Owner sees actionable controls
       const ownerDom = mountInDom(
-        <GameContext.Provider value={makeCtx(state, c.legalActions, () => {}, 10, "player_0")}>
+        <GameContext.Provider
+          value={createMockGameContext(state, c.legalActions, () => {}, {
+            epoch: 10,
+            myPlayerId: "player_0",
+          })}
+        >
           <AnimationDispatcherProvider>
             <GameIntroProvider initialComplete>
               <OverlayProvider>{c.node}</OverlayProvider>
@@ -1237,7 +1130,12 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
 
       // 2. Non-owner with the EXACT same state & legalActions renders nothing
       const nonOwnerDom = mountInDom(
-        <GameContext.Provider value={makeCtx(state, c.legalActions, () => {}, 10, "player_1")}>
+        <GameContext.Provider
+          value={createMockGameContext(state, c.legalActions, () => {}, {
+            epoch: 10,
+            myPlayerId: "player_1",
+          })}
+        >
           <AnimationDispatcherProvider>
             <GameIntroProvider initialComplete>
               <OverlayProvider>{c.node}</OverlayProvider>
@@ -1258,13 +1156,13 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
     const p0Snapshot: WireSnapshot = {
       epoch: 1,
       legalActions: ["EndTurn"],
-      state: makeState({
+      state: createWireState({
         turnOrder: ["player_0", "player_1"],
         currentPlayerId: "player_0",
         viewerPlayerId: "player_0",
         players: [
-          makePlayer({ id: "player_0", hero: "arythea", hand: ["stamina"], handCount: 1 }),
-          makePlayer({ id: "player_1", hero: "tovak", hand: [], handCount: 1, pending: null }),
+          createWirePlayer({ id: "player_0", hero: "arythea", hand: ["stamina"], handCount: 1 }),
+          createWirePlayer({ id: "player_1", hero: "tovak", hand: [], handCount: 1, pending: null }),
         ],
       }),
     };
@@ -1272,13 +1170,13 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
     const p1OutOfTurnPendingSnapshot: WireSnapshot = {
       epoch: 2,
       legalActions: [{ ResolveTraining: { selection_index: 0 } }],
-      state: makeState({
+      state: createWireState({
         turnOrder: ["player_0", "player_1"],
         currentPlayerId: "player_0",
         viewerPlayerId: "player_1",
         players: [
-          makePlayer({ id: "player_0", hero: "arythea", hand: [], handCount: 1, pending: null }),
-          makePlayer({
+          createWirePlayer({ id: "player_0", hero: "arythea", hand: [], handCount: 1, pending: null }),
+          createWirePlayer({
             id: "player_1",
             hero: "tovak",
             hand: ["march"],
@@ -1354,13 +1252,13 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
     }
 
     // Also verify empty-hand cooperative assault responder resolves to player_1 via viewerPlayerId
-    const emptyHandCoopState = makeState({
+    const emptyHandCoopState = createWireState({
       turnOrder: ["player_0", "player_1"],
       currentPlayerId: "player_0",
       viewerPlayerId: "player_1",
       players: [
-        makePlayer({ id: "player_0", hero: "arythea", hand: [], handCount: 5, pending: null }),
-        makePlayer({ id: "player_1", hero: "tovak", hand: [], handCount: 0, pending: null }),
+        createWirePlayer({ id: "player_0", hero: "arythea", hand: [], handCount: 5, pending: null }),
+        createWirePlayer({ id: "player_1", hero: "tovak", hand: [], handCount: 0, pending: null }),
       ],
     });
     expect(resolveHotseatViewerPlayerId(emptyHandCoopState)).toBe("player_1");
@@ -1382,9 +1280,9 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
       initialSnapshot: {
         epoch: 100,
         legalActions: [removeAction, keepAction],
-        state: makeState({
+        state: createWireState({
           players: [
-            makePlayer({
+            createWirePlayer({
               pending: {
                 kind: PENDING_KIND_BANNER_PROTECTION,
                 label: "Banner of Protection",
@@ -1403,14 +1301,14 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
           return {
             epoch: cur.epoch + 1,
             legalActions: ["EndTurn"],
-            state: makeState({ players: [makePlayer({ pending: null })] }),
+            state: createWireState({ players: [createWirePlayer({ pending: null })] }),
           };
         }
         if (cur.epoch === 101 && action === "EndTurn") {
           return {
             epoch: cur.epoch + 1,
             legalActions: [],
-            state: makeState({ players: [makePlayer({ pending: null })] }),
+            state: createWireState({ players: [createWirePlayer({ pending: null })] }),
           };
         }
         return null;
@@ -1491,9 +1389,9 @@ describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", 
       initialSnapshot: {
         epoch: 50,
         legalActions: [selectMarch, selectSwiftness, "Undo"],
-        state: makeState({
+        state: createWireState({
           players: [
-            makePlayer({
+            createWirePlayer({
               hand: [CARD_WOUND, CARD_WINGS_OF_WIND, CARD_MARCH, CARD_SWIFTNESS],
               pending: {
                 kind: PENDING_KIND_TOME_OF_ALL_SPELLS,
@@ -1517,9 +1415,9 @@ describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", 
           return {
             epoch: 51,
             legalActions: [castWings, castCharm, "Undo"],
-            state: makeState({
+            state: createWireState({
               players: [
-                makePlayer({
+                createWirePlayer({
                   hand: [CARD_WOUND, CARD_WINGS_OF_WIND, CARD_MARCH],
                   pending: {
                     kind: PENDING_KIND_TOME_OF_ALL_SPELLS,
@@ -1537,9 +1435,9 @@ describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", 
           return {
             epoch: 52,
             legalActions: ["EndTurn"],
-            state: makeState({
+            state: createWireState({
               players: [
-                makePlayer({
+                createWirePlayer({
                   hand: [CARD_WOUND, CARD_WINGS_OF_WIND, CARD_MARCH],
                   influencePoints: 4,
                   pending: null,
@@ -1607,9 +1505,9 @@ describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", 
       initialSnapshot: {
         epoch: 60,
         legalActions: [pickDarkPaths, pickDarkNegotiation, "Undo"],
-        state: makeState({
+        state: createWireState({
           players: [
-            makePlayer({
+            createWirePlayer({
               hand: [CARD_MARCH, CARD_RAGE],
               pending: {
                 kind: PENDING_KIND_CIRCLET_OF_PROFICIENCY,
@@ -1630,8 +1528,8 @@ describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", 
           return {
             epoch: cur.epoch + 1,
             legalActions: ["EndTurn"],
-            state: makeState({
-              players: [makePlayer({ influencePoints: 2, pending: null })],
+            state: createWireState({
+              players: [createWirePlayer({ influencePoints: 2, pending: null })],
             }),
           };
         }
@@ -1672,9 +1570,9 @@ describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", 
       initialSnapshot: {
         epoch: 70,
         legalActions: [{ ResolveTomeOfAllSpells: { selection_index: 0 } }],
-        state: makeState({
+        state: createWireState({
           players: [
-            makePlayer({
+            createWirePlayer({
               hand: [CARD_MARCH],
               pending: {
                 kind: PENDING_KIND_TOME_OF_ALL_SPELLS,
@@ -1700,9 +1598,9 @@ describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", 
       initialSnapshot: {
         epoch: 71,
         legalActions: [{ ResolveTomeOfAllSpells: { selection_index: 0 } }],
-        state: makeState({
+        state: createWireState({
           players: [
-            makePlayer({
+            createWirePlayer({
               hand: [CARD_MARCH],
               pending: {
                 kind: PENDING_KIND_TOME_OF_ALL_SPELLS,
@@ -1728,9 +1626,9 @@ describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", 
       initialSnapshot: {
         epoch: 72,
         legalActions: [{ ResolveTomeOfAllSpells: { selection_index: 0 } }],
-        state: makeState({
+        state: createWireState({
           players: [
-            makePlayer({
+            createWirePlayer({
               hand: [CARD_MARCH],
               pending: {
                 kind: PENDING_KIND_TOME_OF_ALL_SPELLS,
@@ -1757,9 +1655,9 @@ describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", 
       initialSnapshot: {
         epoch: 73,
         legalActions: [{ ResolveCircletOfProficiency: { selection_index: 0 } }],
-        state: makeState({
+        state: createWireState({
           players: [
-            makePlayer({
+            createWirePlayer({
               hand: [CARD_MARCH],
               pending: {
                 kind: PENDING_KIND_CIRCLET_OF_PROFICIENCY,
@@ -1786,9 +1684,9 @@ describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", 
       initialSnapshot: {
         epoch: 74,
         legalActions: [{ ResolveCircletOfProficiency: { selection_index: 0 } }],
-        state: makeState({
+        state: createWireState({
           players: [
-            makePlayer({
+            createWirePlayer({
               hand: [CARD_MARCH],
               pending: {
                 kind: PENDING_KIND_CIRCLET_OF_PROFICIENCY,
@@ -1816,9 +1714,9 @@ describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", 
       initialSnapshot: {
         epoch: 75,
         legalActions: [{ ResolveCircletOfProficiency: { selection_index: 0 } }],
-        state: makeState({
+        state: createWireState({
           players: [
-            makePlayer({
+            createWirePlayer({
               hand: [CARD_MARCH],
               pending: {
                 kind: PENDING_KIND_CIRCLET_OF_PROFICIENCY,
@@ -1843,12 +1741,12 @@ describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", 
   });
 
   it("detects unredacted Circlet skillIds and Tome phase in hotseat viewer fallback", () => {
-    const circletState = makeState({
+    const circletState = createWireState({
       viewerPlayerId: undefined,
       currentPlayerId: "player_0",
       players: [
-        makePlayer({ id: "player_0", hand: [], pending: null }),
-        makePlayer({
+        createWirePlayer({ id: "player_0", hand: [], pending: null }),
+        createWirePlayer({
           id: "player_1",
           hand: [],
           pending: {
@@ -1862,12 +1760,12 @@ describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", 
     });
     expect(resolveHotseatViewerPlayerId(circletState)).toBe("player_1");
 
-    const tomeState = makeState({
+    const tomeState = createWireState({
       viewerPlayerId: undefined,
       currentPlayerId: "player_0",
       players: [
-        makePlayer({ id: "player_0", hand: [], pending: null }),
-        makePlayer({
+        createWirePlayer({ id: "player_0", hand: [], pending: null }),
+        createWirePlayer({
           id: "player_1",
           hand: [],
           pending: {

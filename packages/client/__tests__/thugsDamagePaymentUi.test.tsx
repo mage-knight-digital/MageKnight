@@ -4,13 +4,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import {
   COMBAT_PHASE_ASSIGN_DAMAGE,
+  HERO_ARYTHEA,
   UNIT_STATE_READY,
   UNIT_THUGS,
   type ClientCombatState,
-  type ClientGameState,
-  type ClientPlayer,
 } from "@mage-knight/shared";
-import { GameContext, type GameContextValue } from "../src/context/GameContext";
+import { GameContext } from "../src/context/GameContext";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { PixiAppProvider } from "../src/contexts/PixiAppContext";
@@ -20,6 +19,11 @@ import {
 } from "../src/components/Combat/CombatOverlay";
 import { DamageAssignmentPanel } from "../src/components/Combat/DamageAssignmentPanel";
 import type { LegalAction } from "../src/rust/types";
+import {
+  createMinimalPlayer,
+  createMinimalState,
+  createMockGameContext,
+} from "./helpers/clientStateFixtures";
 
 interface MountedDom {
   readonly container: HTMLElement;
@@ -98,67 +102,6 @@ function mountInDom(initialNode: ReactNode): MountedDom {
   };
 }
 
-function createPlayerWithThugs(influencePoints = 2): ClientPlayer {
-  return {
-    id: "player_0",
-    hero: "arythea",
-    position: { q: 0, r: 0 },
-    fame: 0,
-    level: 1,
-    reputation: 0,
-    armor: 2,
-    handLimit: 5,
-    commandTokens: 1,
-    hand: [],
-    handCount: 0,
-    deckCount: 10,
-    discardCount: 0,
-    playArea: [],
-    units: [
-      {
-        instanceId: "unit_thug_0",
-        unitId: UNIT_THUGS,
-        level: 1,
-        state: UNIT_STATE_READY,
-        wounded: false,
-        poisoned: false,
-        usedResistanceThisCombat: false,
-        manaToken: null,
-      },
-    ],
-    attachedBanners: [],
-    skills: [],
-    crystals: { red: 0, blue: 0, green: 0, white: 0 },
-    manaTokens: [],
-    keptEnemyTokens: [],
-    movePoints: 0,
-    influencePoints,
-    healingPoints: 0,
-    combatAccumulator: {
-      attack: {
-        normal: 0,
-        ranged: 0,
-        siege: 0,
-        normalElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-        rangedElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-        siegeElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-      },
-      block: 0,
-      blockElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-    },
-    selectedTactic: null,
-    tacticFlipped: false,
-    stolenManaDie: null,
-    hasMovedThisTurn: false,
-    hasTakenActionThisTurn: false,
-    hasCombattedThisTurn: false,
-    usedManaFromSource: false,
-    playedCardFromHandThisTurn: false,
-    isResting: false,
-    knockedOut: false,
-  } as unknown as ClientPlayer;
-}
-
 function createCombatState(): ClientCombatState {
   return {
     phase: COMBAT_PHASE_ASSIGN_DAMAGE,
@@ -188,44 +131,25 @@ function createCombatState(): ClientCombatState {
   };
 }
 
-function createGameState(combat: ClientCombatState): ClientGameState {
-  return {
-    phase: "round",
-    roundPhase: "player_turns",
-    timeOfDay: "day",
-    round: 1,
+function createThugsCombatState(combat: ClientCombatState) {
+  return createMinimalState({
     turnOrder: ["player_0"],
-    currentPlayerId: "player_0",
-    endOfRoundAnnouncedBy: null,
-    players: [createPlayerWithThugs()],
-    map: { hexes: {}, tiles: [], tileSlots: {} },
-    offers: { units: [], advancedActions: [], spells: [], artifacts: [] },
-    source: { dice: [] },
+    players: [
+      createMinimalPlayer({
+        hero: HERO_ARYTHEA,
+        influencePoints: 2,
+        units: [
+          {
+            instanceId: "unit_thug_0",
+            unitId: UNIT_THUGS,
+            state: UNIT_STATE_READY,
+            wounded: false,
+          },
+        ],
+      }),
+    ],
     combat,
-    dummyPlayer: null,
-    scenarioEndTriggered: false,
-  } as unknown as ClientGameState;
-}
-
-function createContextValue(
-  state: ClientGameState,
-  legalActions: LegalAction[],
-  sentActions: LegalAction[],
-): GameContextValue {
-  return {
-    state,
-    events: [],
-    sendAction: ((action: LegalAction) => {
-      sentActions.push(action);
-    }) as GameContextValue["sendAction"],
-    myPlayerId: "player_0",
-    actionLog: [],
-    clearActionLog: () => {},
-    isActionLogEnabled: false,
-    setActionLogEnabled: () => {},
-    legalActions,
-    epoch: 1,
-  };
+  });
 }
 
 describe("Thugs damage payment combat UI", () => {
@@ -248,7 +172,7 @@ describe("Thugs damage payment combat UI", () => {
   it("renders PayThugsDamageInfluence in DamageAssignmentPanel, transitions to unlocked Thugs assignment, and keeps hero fallback", () => {
     const sentActions: LegalAction[] = [];
     const combat = createCombatState();
-    const state = createGameState(combat);
+    const state = createThugsCombatState(combat);
     const heroAction: LegalAction = { AssignDamageToHero: { enemy_index: 0, attack_index: 0 } };
     const payThugsAction: LegalAction = {
       PayThugsDamageInfluence: { unit_instance_id: "unit_thug_0" },
@@ -269,7 +193,11 @@ describe("Thugs damage payment combat UI", () => {
       unitActions: { unitInstanceId: string; action: LegalAction }[],
       thugsPaymentActions: { unitInstanceId: string; action: LegalAction }[],
     ) => (
-      <GameContext.Provider value={createContextValue(state, [], sentActions)}>
+      <GameContext.Provider
+        value={createMockGameContext(state, [], (action) => {
+          sentActions.push(action);
+        })}
+      >
         <DamageAssignmentPanel
           enemyIndex={0}
           attackIndex={0}
@@ -323,7 +251,7 @@ describe("Thugs damage payment combat UI", () => {
   it("renders PayThugsDamageInfluence dock button in CombatOverlay during AssignDamage", () => {
     const sentActions: LegalAction[] = [];
     const combat = createCombatState();
-    const state = createGameState(combat);
+    const state = createThugsCombatState(combat);
     const payThugsAction: LegalAction = {
       PayThugsDamageInfluence: { unit_instance_id: "unit_thug_0" },
     };
@@ -336,7 +264,11 @@ describe("Thugs damage payment combat UI", () => {
       <AnimationDispatcherProvider>
         <GameIntroProvider>
           <PixiAppProvider>
-            <GameContext.Provider value={createContextValue(state, legalActions, sentActions)}>
+            <GameContext.Provider
+              value={createMockGameContext(state, legalActions, (action) => {
+                sentActions.push(action);
+              })}
+            >
               <CombatOverlay combat={combat} />
             </GameContext.Provider>
           </PixiAppProvider>

@@ -3,7 +3,15 @@ import { act, useContext, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Window } from "happy-dom";
-import type { CardId, ClientGameState, ClientPlayer } from "@mage-knight/shared";
+import {
+  CARD_MARCH,
+  CARD_RAGE,
+  type ClientPlayer,
+} from "@mage-knight/shared";
+import {
+  createMinimalPlayer,
+  createMinimalState,
+} from "./helpers/clientStateFixtures";
 import {
   REPLAY_ERROR_INVALID_STRUCTURE,
   REPLAY_ERROR_LEGACY_EVENTS,
@@ -21,109 +29,20 @@ import {
   deriveTurnNotification,
 } from "../src/contexts/TurnNotificationContext";
 
-function createReplayPlayer(overrides: Partial<ClientPlayer> = {}): ClientPlayer {
-  return {
-    id: "player_0",
-    hero: "krang",
-    position: { q: 0, r: 0 },
-    fame: 0,
-    level: 1,
-    reputation: 0,
-    armor: 2,
-    handLimit: 5,
-    commandTokens: 1,
-    hand: ["march", "rage"],
-    deckCount: 14,
-    discardCount: 0,
-    playArea: [],
-    units: [],
-    attachedBanners: [],
-    crystals: { red: 0, blue: 0, green: 0, white: 0 },
-    skills: [],
-    keptEnemyTokens: [],
-    movePoints: 0,
-    influencePoints: 0,
-    manaTokens: [],
-    hasMovedThisTurn: false,
-    hasTakenActionThisTurn: false,
-    hasCombattedThisTurn: false,
-    usedManaFromSource: false,
-    playedCardFromHandThisTurn: false,
-    isResting: false,
-    knockedOut: false,
-    selectedTactic: null,
-    tacticFlipped: false,
-    pending: null,
-    pendingChoice: null,
-    combatAccumulator: {
-      attack: {
-        normal: 0,
-        ranged: 0,
-        siege: 0,
-        normalElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-        rangedElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-        siegeElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-      },
-      block: 0,
-      blockElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-    },
-    pendingRewards: [],
-    pendingGladeWoundChoice: false,
-    pendingDiscard: null,
-    pendingDeepMineChoice: null,
-    pendingUnitMaintenance: null,
-    healingPoints: 0,
-    stolenManaDie: null,
-    pendingLevelUpRewards: [],
-    pendingLevelUps: [],
-    ...overrides,
-  } as ClientPlayer;
-}
-
-function createReplayState(overrides: Partial<ClientGameState> = {}): ClientGameState {
-  return {
-    phase: "round",
-    roundPhase: "player_turns",
-    timeOfDay: "day",
-    round: 1,
-    turnOrder: ["player_0"],
-    currentPlayerId: "player_0",
-    endOfRoundAnnouncedBy: null,
-    players: [createReplayPlayer()],
-    map: { hexes: {}, tiles: [], tileSlots: {} },
-    source: { dice: [] },
-    offers: {
-      units: [],
-      advancedActions: [],
-      spells: [],
-      commonSkills: [],
-      monasteryAdvancedActions: [],
-    },
-    combat: null,
-    scenarioEndTriggered: false,
-    deckCounts: {
-      spells: 10,
-      advancedActions: 20,
-      artifacts: 10,
-      regularUnits: 8,
-      eliteUnits: 6,
-    },
-    woundPileCount: null,
-    dummyPlayer: null,
-    validActions: {
-      mode: "cannot_act",
-      reason: "Replay",
-    },
-    ...overrides,
-  };
-}
-
 /**
  * Multi-frame Rust-engine replay artifact matching `mk-cli --to-artifact`
  * and `generate_replays.py --artifact` output.
  */
 function createRustArtifactFixture(): ArtifactData {
-  const baseState = createReplayState();
+  const basePlayer = createMinimalPlayer({
+    hand: [CARD_MARCH, CARD_RAGE],
+    deckCount: 14,
+  });
+  const baseState = createMinimalState({
+    turnOrder: ["player_0"],
+    players: [basePlayer],
+    woundPileCount: null,
+  });
   return {
     run: {
       seed: 42,
@@ -147,13 +66,15 @@ function createRustArtifactFixture(): ArtifactData {
             { type: "tacticSelected", player_id: "player_0", tactic_id: "early_bird" },
             { type: "turnStarted", player_id: "player_0", round: 1, time_of_day: "day" },
           ],
-          state: createReplayState({
+          state: {
+            ...baseState,
             players: [
-              createReplayPlayer({
+              {
+                ...basePlayer,
                 selectedTactic: "early_bird" as ClientPlayer["selectedTactic"],
-              }),
+              },
             ],
-          }),
+          },
         },
       },
       {
@@ -175,15 +96,17 @@ function createRustArtifactFixture(): ArtifactData {
               to: { q: 1, r: -1 },
             },
           ],
-          state: createReplayState({
+          state: {
+            ...baseState,
             players: [
-              createReplayPlayer({
-                hand: ["rage" as CardId],
-                playArea: ["march" as CardId],
+              {
+                ...basePlayer,
+                hand: [CARD_RAGE],
+                playArea: [CARD_MARCH],
                 position: { q: 1, r: -1 },
-              }),
+              },
             ],
-          }),
+          },
         },
       },
       {
@@ -363,7 +286,7 @@ describe("replay artifact boundary validation and format fixtures", () => {
               { type: "PLAYER_MOVED", playerId: "player1", from: { q: 0, r: 0 }, to: { q: 1, r: -1 } },
               { type: "TURN_ENDED", playerId: "player1", nextPlayerId: null, cardsDiscarded: 0, cardsDrawn: 0 },
             ],
-            state: createReplayState(),
+            state: createMinimalState(),
           },
         },
       ],
@@ -430,7 +353,7 @@ describe("replay artifact boundary validation and format fixtures", () => {
         {
           player_id: "player_0",
           message_type: "state_update",
-          payload: { state: createReplayState() },
+          payload: { state: createMinimalState() },
         },
       ],
     });
@@ -458,7 +381,7 @@ describe("replay artifact boundary validation and format fixtures", () => {
           player_id: "player_0",
           message_type: "state_update",
           payload: {
-            state: createReplayState(),
+            state: createMinimalState(),
             events: [{ type: "cardPlayed", player_id: "player_0", card_id: 123 }],
           },
         },
@@ -476,7 +399,7 @@ describe("replay artifact boundary validation and format fixtures", () => {
           player_id: "player_0",
           message_type: "state_update",
           payload: {
-            state: createReplayState(),
+            state: createMinimalState(),
             events: [
               { type: "cardPlayed", player_id: "player_0", card_id: "march", mode: "basic" },
               { type: "futureRustEvent", count: 42 },

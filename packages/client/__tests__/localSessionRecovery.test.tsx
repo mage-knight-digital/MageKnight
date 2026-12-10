@@ -6,7 +6,6 @@ import {
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
   GAME_SEAT_CONTROLLER_LOCAL,
-  ROUND_PHASE_PLAYER_TURNS,
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_SOLO_CONQUEST,
   type CardId,
@@ -21,15 +20,13 @@ import {
   ERR_LOCAL_SESSION_NOT_FOUND,
   ERR_SERVER_AT_CAPACITY,
   LOBBY_STATUS_STARTED,
-  type ClientGameState,
   type ClientMessage,
-  type ClientPlayer,
   type GameEvent,
-  type LegalAction,
   type LobbyState,
   type OnlineSessionParams,
   type ServerMessage,
 } from "../src/rust";
+import { createWirePlayer, createWireState } from "./helpers/clientStateFixtures";
 
 // =============================================================================
 // Happy-DOM test environment helpers
@@ -159,93 +156,6 @@ const HOTSEAT_CONFIG: GameConfig = {
     { playerId: "player_1", heroId: "tovak", controller: GAME_SEAT_CONTROLLER_LOCAL },
   ],
 };
-
-function makePlayer(
-  overrides: Partial<ClientPlayer> = {}
-): ClientPlayer {
-  return {
-    id: "player_0",
-    hero: "arythea",
-    position: { q: 0, r: 0 },
-    fame: 0,
-    level: 1,
-    reputation: 0,
-    armor: 2,
-    handLimit: 5,
-    commandTokens: 1,
-    hand: ["march"],
-    handCount: 1,
-    deckCount: 10,
-    discardCount: 0,
-    playArea: [],
-    units: [],
-    attachedBanners: [],
-    skills: [],
-    crystals: { red: 0, blue: 0, green: 0, white: 0 },
-    manaTokens: [],
-    keptEnemyTokens: [],
-    movePoints: 0,
-    influencePoints: 0,
-    healingPoints: 0,
-    combatAccumulator: {
-      attack: {
-        normal: 0,
-        ranged: 0,
-        siege: 0,
-        normalElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-        rangedElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-        siegeElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-      },
-      block: 0,
-      blockElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-    },
-    selectedTactic: "early_bird",
-    tacticFlipped: false,
-    stolenManaDie: null,
-    hasMovedThisTurn: false,
-    hasTakenActionThisTurn: false,
-    hasCombattedThisTurn: false,
-    usedManaFromSource: false,
-    playedCardFromHandThisTurn: false,
-    isResting: false,
-    knockedOut: false,
-    isInteracting: false,
-    reputationBonusAppliedThisTurn: false,
-    pending: null,
-    ...overrides,
-  };
-}
-
-function makeState(
-  overrides: Partial<ClientGameState> = {}
-): ClientGameState {
-  return {
-    phase: "round",
-    roundPhase: ROUND_PHASE_PLAYER_TURNS,
-    timeOfDay: "day",
-    round: 1,
-    turnOrder: ["player_0"],
-    currentPlayerId: "player_0",
-    viewerPlayerId: "player_0",
-    endOfRoundAnnouncedBy: null,
-    players: [makePlayer()],
-    map: { hexes: {}, tiles: [], tileSlots: {} },
-    source: { dice: [] },
-    offers: {
-      units: [],
-      advancedActions: [],
-      spells: [],
-    },
-    deckCounts: { spells: 10, advancedActions: 10, artifacts: 10, units: 10 },
-    combat: null,
-    woundPileCount: 16,
-    scenarioEndTriggered: false,
-    gameEnded: false,
-    totalRounds: 6,
-    dummyPlayer: null,
-    ...overrides,
-  };
-}
 
 function sampleEvent(actionType: string, playerId = "player_0"): GameEvent {
   return { type: "actionTaken", player_id: playerId, action_type: actionType };
@@ -398,7 +308,7 @@ async function waitForSocketCount(sockets: readonly unknown[], expected: number)
 describe("Issue #1243: solo & hotseat disconnect preservation and explicit recovery", () => {
   it("preserves solo session across disconnect + resume, disables actions until authoritative snapshot, and never replays new_game", async () => {
     let serverEpoch = 0;
-    let currentState = makeState();
+    let currentState = createWireState();
     const initialEvents = [sampleEvent("game_started"), sampleEvent("turn_started")];
     const actionEvent = sampleEvent("card_played");
 
@@ -423,7 +333,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
         }
         if (msg.type === "action") {
           serverEpoch += 1;
-          currentState = makeState({ round: 2 });
+          currentState = createWireState({ round: 2 });
           ctx.deliver({
             type: "state_update",
             state: currentState,
@@ -515,22 +425,22 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
   });
 
   it("preserves hotseat handoff privacy across disconnect + resume and blocks revealing while disconnected", async () => {
-    const p0TurnState = makeState({
+    const p0TurnState = createWireState({
       turnOrder: ["player_0", "player_1"],
       currentPlayerId: "player_0",
       viewerPlayerId: "player_0",
       players: [
-        makePlayer({ id: "player_0", hero: "arythea" }),
-        makePlayer({ id: "player_1", hero: "tovak", hand: [] }),
+        createWirePlayer({ id: "player_0", hero: "arythea" }),
+        createWirePlayer({ id: "player_1", hero: "tovak", hand: [] }),
       ],
     });
-    const p1TurnState = makeState({
+    const p1TurnState = createWireState({
       turnOrder: ["player_0", "player_1"],
       currentPlayerId: "player_1",
       viewerPlayerId: "player_1",
       players: [
-        makePlayer({ id: "player_0", hero: "arythea", hand: [] }),
-        makePlayer({ id: "player_1", hero: "tovak", hand: ["swiftness"] }),
+        createWirePlayer({ id: "player_0", hero: "arythea", hand: [] }),
+        createWirePlayer({ id: "player_1", hero: "tovak", hand: ["swiftness"] }),
       ],
     });
 
@@ -614,22 +524,22 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
 
   it("shows lost-session state on servers without resume support and resets history + handoff on explicit restart", async () => {
     let gameRun = 0;
-    const p0State = makeState({
+    const p0State = createWireState({
       turnOrder: ["player_0", "player_1"],
       currentPlayerId: "player_0",
       viewerPlayerId: "player_0",
       players: [
-        makePlayer({ id: "player_0", hero: "arythea" }),
-        makePlayer({ id: "player_1", hero: "tovak", hand: [] }),
+        createWirePlayer({ id: "player_0", hero: "arythea" }),
+        createWirePlayer({ id: "player_1", hero: "tovak", hand: [] }),
       ],
     });
-    const p1State = makeState({
+    const p1State = createWireState({
       turnOrder: ["player_0", "player_1"],
       currentPlayerId: "player_1",
       viewerPlayerId: "player_1",
       players: [
-        makePlayer({ id: "player_0", hero: "arythea", hand: [] }),
-        makePlayer({ id: "player_1", hero: "tovak", hand: ["march"] }),
+        createWirePlayer({ id: "player_0", hero: "arythea", hand: [] }),
+        createWirePlayer({ id: "player_1", hero: "tovak", hand: ["march"] }),
       ],
     });
 
@@ -707,7 +617,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
           });
           ctx.deliver({
             type: "state_update",
-            state: makeState(),
+            state: createWireState(),
             legal_actions: ["EndTurn"],
             epoch: 0,
             events: [sampleEvent(`start_${newGameCount}`)],
@@ -783,7 +693,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       });
       harness.sockets[0]!.ctx.deliver({
         type: "state_update",
-        state: makeState(),
+        state: createWireState(),
         legal_actions: ["EndTurn"],
         epoch: 2,
         events: [sampleEvent("game_started")],
@@ -814,7 +724,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       });
       harness.sockets[1]!.ctx.deliver({
         type: "state_update",
-        state: makeState({ round: 3 }),
+        state: createWireState({ round: 3 }),
         legal_actions: ["EndTurn"],
         epoch: 3,
         events: [],
@@ -843,7 +753,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
           });
           ctx.deliver({
             type: "state_update",
-            state: makeState(),
+            state: createWireState(),
             legal_actions: ["EndTurn"],
             epoch: 1,
             events: [sampleEvent("start_1")],
@@ -851,7 +761,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
         } else if (msg.type === "resume_local_game" && ctx.connectionIndex === 7) {
           ctx.deliver({
             type: "state_update",
-            state: makeState({ round: 2 }),
+            state: createWireState({ round: 2 }),
             legal_actions: ["EndTurn"],
             epoch: 1,
             events: [],
@@ -905,15 +815,15 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
   });
 
   it("sends lastEpoch on local resume, replays missed events, and preserves unapplied pendingHotseatUpdate events", async () => {
-    const players = [makePlayer({ id: "player_0" }), makePlayer({ id: "player_1", hero: "tovak" })];
-    const p0State = makeState({
+    const players = [createWirePlayer({ id: "player_0" }), createWirePlayer({ id: "player_1", hero: "tovak" })];
+    const p0State = createWireState({
       turnOrder: ["player_0", "player_1"],
       currentPlayerId: "player_0",
       viewerPlayerId: "player_0",
       players,
     });
     const p1State = (round = 1) =>
-      makeState({
+      createWireState({
         round,
         turnOrder: ["player_0", "player_1"],
         currentPlayerId: "player_1",
@@ -1037,7 +947,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
             });
             ctx.deliver({
               type: "state_update",
-              state: makeState(),
+              state: createWireState(),
               legal_actions: ["EndTurn"],
               epoch: 1,
               events: [sampleEvent("started_after_retry")],
@@ -1079,7 +989,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
             });
             ctx.deliver({
               type: "state_update",
-              state: makeState(),
+              state: createWireState(),
               legal_actions: ["EndTurn"],
               epoch: 1,
               events: [sampleEvent("prev_game_event")],
@@ -1094,7 +1004,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
         } else if (msg.type === "action") {
           ctx.deliver({
             type: "state_update",
-            state: makeState({ round: 2 }),
+            state: createWireState({ round: 2 }),
             legal_actions: ["EndTurn"],
             epoch: 2,
             events: [sampleEvent("prev_action_event")],
@@ -1102,7 +1012,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
         } else if (msg.type === "resume_local_game" && ctx.connectionIndex >= 6) {
           ctx.deliver({
             type: "state_update",
-            state: makeState({ round: 2 }),
+            state: createWireState({ round: 2 }),
             legal_actions: ["EndTurn"],
             epoch: 2,
             events: [],
@@ -1172,22 +1082,22 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
   });
 
   it("preserves hotseat pass-screen handoff when an explicit restart is rejected and Retry resumes", async () => {
-    const p0State = makeState({
+    const p0State = createWireState({
       turnOrder: ["player_0", "player_1"],
       currentPlayerId: "player_0",
       viewerPlayerId: "player_0",
       players: [
-        makePlayer({ id: "player_0", hero: "arythea" }),
-        makePlayer({ id: "player_1", hero: "tovak", hand: [] }),
+        createWirePlayer({ id: "player_0", hero: "arythea" }),
+        createWirePlayer({ id: "player_1", hero: "tovak", hand: [] }),
       ],
     });
-    const p1State = makeState({
+    const p1State = createWireState({
       turnOrder: ["player_0", "player_1"],
       currentPlayerId: "player_1",
       viewerPlayerId: "player_1",
       players: [
-        makePlayer({ id: "player_0", hero: "arythea", hand: [] }),
-        makePlayer({ id: "player_1", hero: "tovak", hand: ["swiftness"] }),
+        createWirePlayer({ id: "player_0", hero: "arythea", hand: [] }),
+        createWirePlayer({ id: "player_1", hero: "tovak", hand: ["swiftness"] }),
       ],
     });
 
@@ -1290,7 +1200,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
           });
           ctx.deliver({
             type: "state_update",
-            state: makeState(),
+            state: createWireState(),
             legal_actions: ["EndTurn"],
             epoch: 1,
             events: [sampleEvent("before_drop")],
@@ -1298,7 +1208,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
         } else if (msg.type === "resume_local_game" && ctx.connectionIndex === 8) {
           ctx.deliver({
             type: "state_update",
-            state: makeState({ round: 3 }),
+            state: createWireState({ round: 3 }),
             legal_actions: ["EndTurn"],
             epoch: 1,
             events: [],
@@ -1364,7 +1274,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
             });
             ctx.deliver({
               type: "state_update",
-              state: makeState(),
+              state: createWireState(),
               legal_actions: ["EndTurn"],
               epoch: 1,
               events: [sampleEvent("game_a_start")],
@@ -1381,7 +1291,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
         } else if (msg.type === "resume_local_game" && ctx.connectionIndex === 13) {
           ctx.deliver({
             type: "state_update",
-            state: makeState({ round: 1 }),
+            state: createWireState({ round: 1 }),
             legal_actions: ["EndTurn"],
             epoch: 1,
             events: [sampleEvent("game_b_start")],
@@ -1395,7 +1305,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       harness.dom.clickButton("end-turn-btn");
       harness.sockets[0]!.ctx.deliver({
         type: "state_update",
-        state: makeState({ round: 2 }),
+        state: createWireState({ round: 2 }),
         legal_actions: ["EndTurn"],
         epoch: 2,
         events: [sampleEvent("game_a_turn")],
@@ -1445,23 +1355,23 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
 
   it("carries held hotseat events into activity log when takeover advances back to visible viewer", async () => {
     const p0State = (round = 1) =>
-      makeState({
+      createWireState({
         round,
         turnOrder: ["player_0", "player_1"],
         currentPlayerId: "player_0",
         viewerPlayerId: "player_0",
         players: [
-          makePlayer({ id: "player_0", hero: "arythea" }),
-          makePlayer({ id: "player_1", hero: "tovak", hand: [] }),
+          createWirePlayer({ id: "player_0", hero: "arythea" }),
+          createWirePlayer({ id: "player_1", hero: "tovak", hand: [] }),
         ],
       });
-    const p1State = makeState({
+    const p1State = createWireState({
       turnOrder: ["player_0", "player_1"],
       currentPlayerId: "player_1",
       viewerPlayerId: "player_1",
       players: [
-        makePlayer({ id: "player_0", hero: "arythea", hand: [] }),
-        makePlayer({ id: "player_1", hero: "tovak", hand: ["march"] }),
+        createWirePlayer({ id: "player_0", hero: "arythea", hand: [] }),
+        createWirePlayer({ id: "player_1", hero: "tovak", hand: ["march"] }),
       ],
     });
 

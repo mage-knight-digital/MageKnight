@@ -1,7 +1,9 @@
 import { ROUND_PHASE_TACTICS_SELECTION, TACTIC_RETHINK } from "@mage-knight/shared";
 import { expect, mock, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import ts from "typescript";
+import { fileURLToPath } from "node:url";
 import {
   RustGameConnection,
   SESSION_MODE_ONLINE,
@@ -25,38 +27,62 @@ const PAY_HEROES_ASSAULT_INFLUENCE = "PayHeroesAssaultInfluence" as const;
 const BEGIN_PEACEFUL_MOMENT_HEALING = "BeginPeacefulMomentHealing" as const;
 const APPLY_BLOCK_BOOST = "ApplyBlockBoost" as const;
 const GENERATED_TYPES_INDEX = path.resolve(import.meta.dir, "../generated/index.ts");
+const TYPESCRIPT_PACKAGE_DIR = path.dirname(
+  fileURLToPath(import.meta.resolve("typescript/package.json"))
+);
+const TSC_BIN_PATH = path.join(TYPESCRIPT_PACKAGE_DIR, "bin", "tsc");
 
 /**
  * Typecheck a TypeScript snippet against the generated wire declarations using the
  * client's strict TypeScript settings, without writing temporary files to the repo.
  */
 function typecheckAgainstGeneratedWireTypes(sourceText: string): string[] {
-  const virtualFile = path.resolve(import.meta.dir, "__virtual_wire_contract_check__.ts");
-  const options: ts.CompilerOptions = {
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.ESNext,
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
-    strict: true,
-    noEmit: true,
-    skipLibCheck: true,
-  };
-  const baseHost = ts.createCompilerHost(options);
-  const host: ts.CompilerHost = {
-    ...baseHost,
-    fileExists: (fileName) =>
-      path.resolve(fileName) === virtualFile || baseHost.fileExists(fileName),
-    readFile: (fileName) =>
-      path.resolve(fileName) === virtualFile ? sourceText : baseHost.readFile(fileName),
-    getSourceFile: (fileName, languageVersion, onError, shouldCreateNewSourceFile) => {
-      if (path.resolve(fileName) === virtualFile) {
-        return ts.createSourceFile(fileName, sourceText, languageVersion, true);
-      }
-      return baseHost.getSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile);
-    },
-  };
-  const program = ts.createProgram([virtualFile], options, host);
-  const diagnostics = ts.getPreEmitDiagnostics(program);
-  return diagnostics.map((diag) => ts.flattenDiagnosticMessageText(diag.messageText, "\n"));
+  const tempDir = mkdtempSync(path.join(tmpdir(), "mk-wire-contract-"));
+  try {
+    const checkFile = path.join(tempDir, "check.ts");
+    const tsconfigFile = path.join(tempDir, "tsconfig.json");
+    writeFileSync(checkFile, sourceText);
+    writeFileSync(
+      tsconfigFile,
+      JSON.stringify({
+        compilerOptions: {
+          target: "ES2022",
+          module: "ESNext",
+          moduleResolution: "bundler",
+          strict: true,
+          noEmit: true,
+          skipLibCheck: true,
+          allowImportingTsExtensions: true,
+          types: [],
+        },
+        files: [checkFile],
+      })
+    );
+
+    const result = Bun.spawnSync([process.execPath, TSC_BIN_PATH, "-p", tsconfigFile, "--pretty", "false"], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+
+    if (result.exitCode === 0) {
+      return [];
+    }
+
+    const output = `${result.stdout.toString()}\n${result.stderr.toString()}`.trim();
+    const errorLines = output
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => /: error TS\d+:/.test(line));
+    if (errorLines.length > 0) {
+      return errorLines;
+    }
+
+    throw new Error(
+      `tsc exited with status ${result.exitCode} without diagnostics:\n${output}`
+    );
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
 }
 
 function openConnection(sessionMode?: SessionMode) {

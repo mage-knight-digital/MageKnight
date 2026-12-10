@@ -35,9 +35,8 @@
   },
   "devDependencies": {
     "@types/bun": "latest",
-    "@typescript/native-preview": "^7.0.0-dev.20260203.1",
-    "ajv": "^8.17.1",
-    "typescript": "^6.0.3",
-    "typescript-json-schema": "^0.67.1"
+    "ajv": "^8.20.0",
+    "typescript": "^7.0.2",
+    "typescript-json-schema": "^0.68.0"
   }
 }
