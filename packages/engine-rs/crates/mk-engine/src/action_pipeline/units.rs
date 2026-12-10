@@ -624,9 +624,16 @@ pub(super) fn apply_resolve_unit_ability_choice(
     state: &mut GameState,
     player_idx: usize,
     choice_index: usize,
+    is_cross_player_action: bool,
     undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
-    let result = resolve_unit_ability_choice_option(state, player_idx, choice_index, undo_stack)?;
+    let result = resolve_unit_ability_choice_option(
+        state,
+        player_idx,
+        choice_index,
+        is_cross_player_action,
+        undo_stack,
+    )?;
     // A borrowed (Call to Arms) ability parks the casting card's remaining
     // effects behind its choice; resume them once no choice is left.
     crate::effect_queue::continuation::resume_custom_pending(state, player_idx, Some(undo_stack));
@@ -637,9 +644,10 @@ fn resolve_unit_ability_choice_option(
     state: &mut GameState,
     player_idx: usize,
     choice_index: usize,
+    is_cross_player_action: bool,
     undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
-    // Validate before taking the pending so rejected choices leave state intact.
+    // Validate before saving undo or taking the pending so rejected choices leave both intact.
     let combat_phase = state.combat.as_ref().map(|c| c.phase);
     let chosen = match state.players[player_idx].pending.active.as_ref() {
         Some(ActivePending::UnitAbilityChoice { options, .. }) => {
@@ -670,6 +678,8 @@ fn resolve_unit_ability_choice_option(
             return Err(ApplyError::InternalError("No active pending".into()));
         }
     };
+
+    super::choices::record_choice_undo(state, is_cross_player_action, undo_stack);
 
     let Some(ActivePending::UnitAbilityChoice {
         unit_instance_id,
@@ -887,50 +897,58 @@ pub(super) fn apply_resolve_select_enemy(
     state: &mut GameState,
     player_idx: usize,
     choice_index: usize,
+    is_cross_player_action: bool,
     undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
-    let pending = state.players[player_idx]
-        .pending
-        .active
-        .take()
-        .ok_or_else(|| ApplyError::InternalError("No active pending".into()))?;
+    match state.players[player_idx].pending.active.as_ref() {
+        Some(ActivePending::SelectCombatEnemy {
+            eligible_enemy_ids, ..
+        }) => {
+            if choice_index >= eligible_enemy_ids.len() {
+                return Err(ApplyError::InternalError(format!(
+                    "SelectCombatEnemy: invalid choice_index {} (eligible len {})",
+                    choice_index,
+                    eligible_enemy_ids.len()
+                )));
+            }
+        }
+        Some(_) => {
+            return Err(ApplyError::InternalError(
+                "Expected SelectCombatEnemy pending".into(),
+            ));
+        }
+        None => {
+            return Err(ApplyError::InternalError("No active pending".into()));
+        }
+    }
 
-    if let ActivePending::SelectCombatEnemy {
+    super::choices::record_choice_undo(state, is_cross_player_action, undo_stack);
+
+    let Some(ActivePending::SelectCombatEnemy {
         unit_instance_id,
         eligible_enemy_ids,
         template,
         continuation,
-    } = pending
-    {
-        if choice_index >= eligible_enemy_ids.len() {
-            return Err(ApplyError::InternalError(format!(
-                "SelectCombatEnemy: invalid choice_index {} (eligible len {})",
-                choice_index,
-                eligible_enemy_ids.len()
-            )));
-        }
+    }) = state.players[player_idx].pending.active.take()
+    else {
+        unreachable!("ActivePending::SelectCombatEnemy validated above");
+    };
 
-        let enemy_id = &eligible_enemy_ids[choice_index];
-        apply_select_enemy_effects(state, player_idx, &unit_instance_id, enemy_id, &template)?;
+    let enemy_id = &eligible_enemy_ids[choice_index];
+    apply_select_enemy_effects(state, player_idx, &unit_instance_id, enemy_id, &template)?;
 
-        let attribution = unit_instance_id
-            .map(crate::effect_queue::continuation::PendingChoiceAttribution::unit)
-            .unwrap_or_else(crate::effect_queue::continuation::PendingChoiceAttribution::none);
-        crate::effect_queue::continuation::run_continuation(
-            state, player_idx, continuation, attribution, Some(undo_stack),
-        );
+    let attribution = unit_instance_id
+        .map(crate::effect_queue::continuation::PendingChoiceAttribution::unit)
+        .unwrap_or_else(crate::effect_queue::continuation::PendingChoiceAttribution::none);
+    crate::effect_queue::continuation::run_continuation(
+        state, player_idx, continuation, attribution, Some(undo_stack),
+    );
 
-        Ok(ApplyResult {
-            needs_reenumeration: true,
-            game_ended: false,
-            events: Vec::new(),
-        })
-    } else {
-        state.players[player_idx].pending.active = Some(pending);
-        Err(ApplyError::InternalError(
-            "Expected SelectCombatEnemy pending".into(),
-        ))
-    }
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
 }
 
 

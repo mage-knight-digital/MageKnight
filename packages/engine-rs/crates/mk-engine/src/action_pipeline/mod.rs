@@ -184,13 +184,8 @@ pub fn apply_legal_action(
         }
 
         LegalAction::ResolveChoice { choice_index } => {
-            // Reversible for the active player; cross-player resolutions (e.g., out-of-turn
-            // interactive skill returns) must not be rolled back by the active player's Undo.
-            if is_cross_player_action {
-                undo_stack.set_checkpoint();
-            } else {
-                undo_stack.save(state);
-            }
+            // Reversible for the active player (checkpoint for cross-player); handler saves
+            // undo history only after validation succeeds.
             // Extract source context from the pending choice before it's consumed
             let active = state.players[player_idx].pending.active.as_ref();
             let (source_card, source_skill) = match active {
@@ -222,7 +217,13 @@ pub fn apply_legal_action(
                 skill_id: source_skill,
                 chosen_description: chosen_desc,
             });
-            choices::apply_resolve_choice(state, player_idx, *choice_index, undo_stack)?
+            choices::apply_resolve_choice(
+                state,
+                player_idx,
+                *choice_index,
+                is_cross_player_action,
+                undo_stack,
+            )?
         }
 
         LegalAction::ResolveDiscardForBonus {

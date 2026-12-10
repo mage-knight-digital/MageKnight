@@ -1228,6 +1228,7 @@ fn utem_swordsmen_attack_phase_grants_only_attack_and_wounds_self() {
         pending_legal.epoch,
     );
     assert!(err.is_err(), "Block 6 must be rejected in Attack phase");
+    assert_eq!(pending_undo.depth(), 0, "rejected choice must not mutate undo stack");
     assert!(
         pending_state.players[0].pending.has_active(),
         "rejected choice must leave pending intact"
@@ -1244,6 +1245,7 @@ fn utem_swordsmen_attack_phase_grants_only_attack_and_wounds_self() {
         pending_legal2.epoch,
     )
     .unwrap();
+    assert_eq!(pending_undo.depth(), 1, "accepted choice should save undo snapshot");
     assert_eq!(pending_state.players[0].combat_accumulator.attack.normal, 6);
     assert_eq!(pending_state.players[0].combat_accumulator.block, 0);
     assert!(pending_state.players[0].units[0].wounded);
@@ -1340,6 +1342,7 @@ fn utem_swordsmen_block_phase_only_grants_block_and_rejects_attack() {
         pending_legal.epoch,
     );
     assert!(err.is_err(), "Attack 6 must be rejected in Block phase");
+    assert_eq!(pending_undo.depth(), 0, "rejected choice must not mutate undo stack");
     assert!(
         pending_state.players[0].pending.has_active(),
         "rejected choice must leave pending intact"
@@ -1356,6 +1359,7 @@ fn utem_swordsmen_block_phase_only_grants_block_and_rejects_attack() {
         pending_legal2.epoch,
     )
     .unwrap();
+    assert_eq!(pending_undo.depth(), 1, "accepted choice should save undo snapshot");
     assert_eq!(pending_state.players[0].combat_accumulator.block, 6);
     assert_eq!(pending_state.players[0].combat_accumulator.attack.normal, 0);
     assert!(pending_state.players[0].units[0].wounded);
@@ -1412,6 +1416,7 @@ fn unit_ability_choice_rejects_attack_and_block_outside_their_phases() {
                 err.is_err(),
                 "option {choice_index} must be rejected in phase {combat_phase:?}"
             );
+            assert_eq!(undo.depth(), 0, "rejected choice must not mutate undo stack");
             assert!(state.players[0].pending.has_active());
         }
     }
