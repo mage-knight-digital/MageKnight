@@ -510,8 +510,10 @@ pub enum ChoiceResolution {
     },
     /// Call to Arms basic step 2: choose which ability to use from the borrowed unit.
     CallToArmsAbilitySelect {
-        /// (ability_index, effect) for each activatable ability on the selected unit.
-        ability_entries: Vec<(usize, CardEffect)>,
+        /// The offered unit whose ability is borrowed.
+        unit_id: UnitId,
+        /// Indices into the unit's ability slots that can be used right now.
+        ability_indices: Vec<usize>,
     },
     /// Free Recruit (Call to Arms powered): choose unit from offer to recruit for free.
     FreeRecruitTarget {

@@ -4,7 +4,9 @@
 //! The effect source and the pending-choice source are intentionally independent.
 
 use mk_types::ids::{CardId, SkillId, UnitInstanceId};
-use mk_types::pending::{ActivePending, ChoiceResolution, ContinuationEntry, PendingChoice};
+use mk_types::pending::{
+    ActivePending, ChoiceResolution, ContinuationEntry, PendingChoice, PendingQueue,
+};
 use mk_types::state::GameState;
 
 use crate::undo::UndoStack;
@@ -131,6 +133,23 @@ pub(crate) fn run_continuation(
     run_effects(state, player_idx, effects, attribution, undo)
 }
 
+/// Keep `continuation` behind the pending that just paused resolution: inside
+/// a choice or combat enemy selection, otherwise ahead of the sequence a custom
+/// pending already saved in `PendingQueue::continuation`.
+pub(crate) fn park_continuation(pending: &mut PendingQueue, mut continuation: Vec<ContinuationEntry>) {
+    match &mut pending.active {
+        Some(ActivePending::Choice(choice)) => choice.continuation.append(&mut continuation),
+        Some(ActivePending::SelectCombatEnemy {
+            continuation: enemy_continuation,
+            ..
+        }) => enemy_continuation.append(&mut continuation),
+        _ => {
+            continuation.append(&mut pending.continuation);
+            pending.continuation = continuation;
+        }
+    }
+}
+
 /// Move a completed custom pending's outer sequence behind any nested pending,
 /// or resume it when there is no pending left. A multi-phase pending retains it.
 pub(crate) fn resume_custom_pending(
@@ -139,22 +158,18 @@ pub(crate) fn resume_custom_pending(
     undo: Option<&mut UndoStack>,
 ) {
     let pending = &mut state.players[player_idx].pending;
-    match &mut pending.active {
-        Some(ActivePending::Choice(choice)) => choice.continuation.append(&mut pending.continuation),
-        Some(ActivePending::SelectCombatEnemy { continuation, .. }) => {
-            continuation.append(&mut pending.continuation);
-        }
-        None => {
-            let continuation = std::mem::take(&mut pending.continuation);
-            run_continuation(
-                state,
-                player_idx,
-                continuation,
-                PendingChoiceAttribution::none(),
-                undo,
-            );
-        }
-        Some(_) => {}
+    let continuation = std::mem::take(&mut pending.continuation);
+    if pending.has_active() {
+        // A multi-phase custom pending gets its own sequence back unchanged.
+        park_continuation(pending, continuation);
+    } else {
+        run_continuation(
+            state,
+            player_idx,
+            continuation,
+            PendingChoiceAttribution::none(),
+            undo,
+        );
     }
 }
 

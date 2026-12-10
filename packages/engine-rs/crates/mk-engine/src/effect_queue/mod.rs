@@ -346,7 +346,7 @@ impl EffectQueue {
                     };
                 }
                 ResolveResult::PendingSet => {
-                    let mut continuation: Vec<ContinuationEntry> = self
+                    let continuation: Vec<ContinuationEntry> = self
                         .queue
                         .drain(..)
                         .map(|entry| ContinuationEntry {
@@ -354,22 +354,10 @@ impl EffectQueue {
                             source_card_id: entry.queued.source_card_id,
                         })
                         .collect();
-                    let pending = &mut state.players[player_idx].pending;
-                    match &mut pending.active {
-                        Some(ActivePending::Choice(choice)) => {
-                            choice.continuation.append(&mut continuation);
-                        }
-                        Some(ActivePending::SelectCombatEnemy {
-                            continuation: enemy_continuation,
-                            ..
-                        }) => {
-                            enemy_continuation.append(&mut continuation);
-                        }
-                        _ => {
-                            continuation.append(&mut pending.continuation);
-                            pending.continuation = continuation;
-                        }
-                    }
+                    continuation::park_continuation(
+                        &mut state.players[player_idx].pending,
+                        continuation,
+                    );
                     return DrainResult::PendingSet;
                 }
                 ResolveResult::NeedsSelectCombatEnemy { eligible_enemy_ids, template } => {

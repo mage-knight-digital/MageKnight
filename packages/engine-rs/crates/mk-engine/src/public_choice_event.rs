@@ -222,10 +222,16 @@ pub(crate) fn public_choice_description(
                     Some("Select a card to transform".to_string())
                 }
                 ChoiceResolution::BoostTarget { .. } => Some("Boost a card".to_string()),
-                ChoiceResolution::CallToArmsAbilitySelect { ability_entries } => Some(
-                    ability_entries
+                // The borrowed unit sits face up in the Unit Offer, so its ability is public.
+                ChoiceResolution::CallToArmsAbilitySelect {
+                    unit_id,
+                    ability_indices,
+                } => Some(
+                    ability_indices
                         .get(index)
-                        .and_then(|(_, effect)| public_effect_description(effect))
+                        .and_then(|&ability_index| {
+                            crate::effect_queue::describe_call_to_arms_ability(unit_id, ability_index)
+                        })
                         .unwrap_or_else(|| "Choose an ability".to_string()),
                 ),
                 ChoiceResolution::Standard

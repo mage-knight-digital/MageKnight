@@ -232,7 +232,7 @@ pub(crate) fn is_resolvable_excluding_hand_index(
             )
             .is_empty()
         }
-        CardEffect::CallToArms => super::call_to_arms::is_resolvable(state),
+        CardEffect::CallToArms => super::call_to_arms::is_resolvable(state, player_idx),
         CardEffect::FreeRecruit => {
             let has_command_slot = player.units.len() < player.command_tokens as usize;
             !free_recruit_unit_indices(&state.offers.units, has_command_slot).is_empty()
@@ -306,6 +306,7 @@ pub(crate) enum PostPaymentResourceCheck {
     ManaClaim,
     ManaDrawPowered,
     MindRead,
+    CallToArms,
 }
 
 /// Classify whether `effect` requires a post-payment mana/crystal/die check.
@@ -321,6 +322,7 @@ pub(crate) fn post_payment_resource_check(effect: &CardEffect) -> PostPaymentRes
         CardEffect::ManaClaim { .. } => PostPaymentResourceCheck::ManaClaim,
         CardEffect::ManaDrawPowered { .. } => PostPaymentResourceCheck::ManaDrawPowered,
         CardEffect::MindRead { .. } => PostPaymentResourceCheck::MindRead,
+        CardEffect::CallToArms => PostPaymentResourceCheck::CallToArms,
         _ => PostPaymentResourceCheck::None,
     }
 }
@@ -428,6 +430,9 @@ impl PostPaymentResourceCheck {
                 let c = crystals_after_payment(&player.crystals, payment);
                 !eligible_crystal_gain_colors(&c, CrystalGainEligibility::AnyBelowMaximum)
                     .is_empty()
+            }
+            Self::CallToArms => {
+                super::call_to_arms::is_resolvable_after_payment(state, player_idx, payment)
             }
         }
     }

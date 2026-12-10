@@ -109,13 +109,15 @@ fn no_eligible(powered: bool, room: bool, units: &[&str]) -> Value {
     json!({"result": format!("{:?}", queue.drain(&mut state, 0)), "snapshot": snapshot(&state, &UndoStack::new(), json!([]))})
 }
 
-// The historical trace predates public-safe descriptions for unit abilities.
-fn baseline_with_public_descriptions() -> Value {
-    let mut baseline: Value =
-        serde_json::from_str(include_str!("fixtures/call_to_arms_main.json")).unwrap();
-    baseline["basic_multiple_ability_first"][3]["events"][0]["chosen_description"] = json!("Attack 2");
-    baseline["basic_multiple_ability_last"][3]["events"][0]["chosen_description"] = json!("Move 2");
-    baseline
+const BASELINE_PATH: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/call_to_arms_main.json"
+);
+/// Set to rewrite the baseline from the current engine after an intended behavior change.
+const UPDATE_BASELINE_ENV: &str = "MK_UPDATE_CALL_TO_ARMS_BASELINE";
+
+fn baseline() -> Value {
+    serde_json::from_str(include_str!("fixtures/call_to_arms_main.json")).unwrap()
 }
 #[test]
 fn call_matches_main_baseline() {
@@ -123,24 +125,27 @@ fn call_matches_main_baseline() {
       "basic_single_ability": play_trace(&[FORESTERS], false, &[0]),
       "basic_no_converted_ability": play_trace(&[HERBALIST], false, &[0]),
       "basic_multiple_ability_first": play_trace(&[PEASANTS], false, &[0, 0]),
-      "basic_multiple_ability_last": play_trace(&[PEASANTS], false, &[0, 3]),
+      "basic_multiple_ability_last": play_trace(&[PEASANTS], false, &[0, 1]),
       "basic_offer_second": play_trace(&[FAMILIARS, PEASANTS, FORESTERS], false, &[1]),
       "powered_none": no_eligible(true, false, &[PEASANTS]),
       "powered_single": play_trace(&[PEASANTS], true, &[]),
       "powered_multiple": play_trace(&[FAMILIARS, PEASANTS, FORESTERS], true, &[1])
     });
-    let expected = baseline_with_public_descriptions();
-    assert_eq!(actual, expected);
+    if std::env::var_os(UPDATE_BASELINE_ENV).is_some() {
+        std::fs::write(BASELINE_PATH, serde_json::to_string(&actual).unwrap()).unwrap();
+        return;
+    }
+    assert_eq!(actual, baseline());
 }
 
 #[test]
 fn baseline_pauses_resume_with_the_same_results() {
-    let baseline = baseline_with_public_descriptions();
+    let baseline = baseline();
     for (scenario, choices) in [
         ("basic_single_ability", vec![(1, 0)]),
         ("basic_no_converted_ability", vec![(1, 0)]),
         ("basic_multiple_ability_first", vec![(1, 0), (2, 0)]),
-        ("basic_multiple_ability_last", vec![(1, 0), (2, 3)]),
+        ("basic_multiple_ability_last", vec![(1, 0), (2, 1)]),
         ("basic_offer_second", vec![(1, 1)]),
         ("powered_multiple", vec![(1, 1)]),
     ] {
@@ -171,8 +176,7 @@ fn baseline_pauses_resume_with_the_same_results() {
 #[test]
 fn unit_and_ability_choices_preserve_attributed_continuation() {
     use mk_types::pending::{ActivePending, ContinuationEntry};
-    let baseline: Value =
-        serde_json::from_str(include_str!("fixtures/call_to_arms_main.json")).unwrap();
+    let baseline = baseline();
     let mut state: GameState =
         serde_json::from_value(baseline["basic_multiple_ability_first"][1]["state"].clone())
             .unwrap();
@@ -213,8 +217,7 @@ fn unit_and_ability_choices_preserve_attributed_continuation() {
 #[test]
 fn borrowed_ability_resumes_into_nested_continuation_choice() {
     use mk_types::pending::{ActivePending, ContinuationEntry};
-    let baseline: Value =
-        serde_json::from_str(include_str!("fixtures/call_to_arms_main.json")).unwrap();
+    let baseline = baseline();
     let mut state: GameState =
         serde_json::from_value(baseline["basic_multiple_ability_first"][1]["state"].clone())
             .unwrap();

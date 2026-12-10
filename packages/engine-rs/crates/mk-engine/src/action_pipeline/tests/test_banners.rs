@@ -54,6 +54,7 @@ fn setup_combat_with_unit_and_bonus(
 #[test]
 fn unit_combat_bonus_adds_to_attack() {
     let (mut state, mut undo) = setup_combat_with_unit_and_bonus(&["prowlers"], 2, 0);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state,
@@ -94,6 +95,7 @@ fn unit_combat_bonus_adds_to_block() {
 #[test]
 fn unit_combat_bonus_no_modifier_baseline() {
     let (mut state, mut undo) = setup_combat_with_unit_and_bonus(&["prowlers"], 0, 0);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state,
@@ -429,6 +431,7 @@ fn glory_attack_bonus_stacks_with_base() {
     // Banner of Glory powered gives +1/+1 to all units.
     // Peasants have Attack 2 Physical → with +1 bonus → 3 total.
     let (mut state, mut undo) = setup_glory_combat(1, 1);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
@@ -464,6 +467,7 @@ fn glory_both_attack_and_block_bonus() {
     let (mut state, mut undo) = setup_combat_with_unit_and_bonus(&["prowlers"], 2, 3);
 
     // Activate attack first
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
@@ -501,6 +505,7 @@ fn glory_multiple_modifiers_stack() {
         created_by_player_id: pid,
     });
 
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
@@ -571,6 +576,7 @@ fn glory_bonus_applies_to_ranged_attack() {
 fn glory_negative_bonus_floors_at_zero() {
     // If bonus is negative, attack/block shouldn't go below 0.
     let (mut state, mut undo) = setup_combat_with_unit_and_bonus(&["prowlers"], -10, 0);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
@@ -670,6 +676,7 @@ fn glory_unit_block_bonus_does_not_affect_attack() {
         created_by_player_id: pid,
     });
 
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,

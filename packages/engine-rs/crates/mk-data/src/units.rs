@@ -690,8 +690,11 @@ static ALTEM_GUARDIANS: UnitDefinition = UnitDefinition {
     ],
 };
 
+/// Delphana Masters unit id (Call to Arms cannot borrow them, Q&A Call to Arms S9).
+pub const DELPHANA_MASTERS_UNIT_ID: &str = "delphana_masters";
+
 static DELPHANA_MASTERS: UnitDefinition = UnitDefinition {
-    id: "delphana_masters", name: "Delphana Masters", level: 4, influence_cost: 13, armor: 3,
+    id: DELPHANA_MASTERS_UNIT_ID, name: "Delphana Masters", level: 4, influence_cost: 13, armor: 3,
     recruit_sites: &[RecruitSite::City],
     copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[

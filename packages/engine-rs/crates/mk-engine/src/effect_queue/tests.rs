@@ -22,7 +22,9 @@ const TEST_SONG_OF_WIND_CARD_ID: &str = "song_of_wind";
 const TEST_RAGE_CARD_ID: &str = "rage";
 const TEST_RUBY_RING_CARD_ID: &str = "ruby_ring";
 const TEST_UNKNOWN_CARD_ID: &str = "unknown_test_card";
-const TEST_CALL_TO_ARMS_UNIT_ID: &str = "red_cape_monks";
+const TEST_CALL_TO_ARMS_UNIT_ID: &str = "peasants";
+const TEST_COMBAT_ONLY_UNIT_ID: &str = "red_cape_monks";
+const TEST_ANY_PHASE_UNIT_ID: &str = "shocktroops";
 const TEST_RESTRICTED_UNIT_ID: &str = "magic_familiars";
 const TEST_FREE_RECRUIT_UNIT_ID: &str = "peasants";
 const TEST_PROWLERS_ENEMY_ID: &str = "prowlers";
@@ -7685,6 +7687,27 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let mut restricted_only = test_state();
         restricted_only.offers.units = vec![UnitId::from(TEST_RESTRICTED_UNIT_ID)];
         assert!(!is_resolvable(&restricted_only, 0, &CardEffect::CallToArms));
+
+        // Attack/Block-only units have nothing usable outside combat.
+        let mut combat_only = test_state();
+        combat_only.offers.units = vec![UnitId::from(TEST_COMBAT_ONLY_UNIT_ID)];
+        assert!(!is_resolvable(&combat_only, 0, &CardEffect::CallToArms));
+    }
+
+    #[test]
+    fn call_to_arms_is_not_resolvable_during_assign_damage() {
+        // Shocktroops' Weaken targets an enemy in any combat phase, so only the
+        // Assign Damage gate keeps it from being borrowed there.
+        let mut state = test_state();
+        state.offers.units = vec![UnitId::from(TEST_ANY_PHASE_UNIT_ID)];
+        state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::Block,
+            ..CombatState::default()
+        }));
+        assert!(is_resolvable(&state, 0, &CardEffect::CallToArms));
+
+        state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+        assert!(!is_resolvable(&state, 0, &CardEffect::CallToArms));
     }
 
     #[test]
