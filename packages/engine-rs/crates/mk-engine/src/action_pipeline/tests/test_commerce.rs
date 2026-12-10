@@ -4,7 +4,7 @@
 use super::*;
 use arrayvec::ArrayVec;
 use mk_data::cards::CARD_WOUND;
-use mk_data::units::UNIT_THUGS;
+use mk_data::units::{UNIT_ALTEM_MAGES, UNIT_THUGS};
 use mk_types::hex::HexCoord;
 use mk_types::ids::{PlayerId, UnitId, UnitInstanceId};
 use mk_types::state::{ManaToken, ManaTokenSource};
@@ -27,7 +27,6 @@ const UNIT_SCOUTS: &str = "scouts";
 const UNIT_UTEM_GUARDSMEN: &str = "utem_guardsmen";
 const UNIT_UTEM_SWORDSMEN: &str = "utem_swordsmen";
 const UNIT_NORTHERN_MONKS: &str = "northern_monks";
-const UNIT_ALTEM_MAGES: &str = "altem_mages";
 const UNIT_HERO_BLUE: &str = "hero_blue";
 
 const INSTANCE_WOUNDED: &str = "u_wounded";

@@ -1,8 +1,10 @@
 use super::*;
 use super::utils::{colored_card_offer_entries, scale_effect};
 use mk_data::cards::{
-    CARD_BOOK_OF_WISDOM, CARD_DRUIDIC_STAFF, CARD_MAGIC_TALENT, CARD_TOME_OF_ALL_SPELLS, CARD_WOUND,
+    CARD_BOOK_OF_WISDOM, CARD_DRUIDIC_STAFF, CARD_MAGIC_TALENT, CARD_TOME_OF_ALL_SPELLS,
+    CARD_WINGS_OF_WIND, CARD_WOUND,
 };
+use mk_data::units::UNIT_MAGIC_FAMILIARS;
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::hex::HexCoord;
@@ -28,7 +30,6 @@ const TEST_UNKNOWN_CARD_ID: &str = "unknown_test_card";
 const TEST_CALL_TO_ARMS_UNIT_ID: &str = "peasants";
 const TEST_COMBAT_ONLY_UNIT_ID: &str = "red_cape_monks";
 const TEST_ANY_PHASE_UNIT_ID: &str = "shocktroops";
-const TEST_RESTRICTED_UNIT_ID: &str = "magic_familiars";
 const TEST_FREE_RECRUIT_UNIT_ID: &str = "peasants";
 const TEST_PROWLERS_ENEMY_ID: &str = "prowlers";
 const TEST_DIGGERS_ENEMY_ID: &str = "diggers";
@@ -3960,7 +3961,6 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn wings_of_night_not_resolvable_when_all_enemies_already_targeted() {
         const TARGETABLE_ENEMY: &str = "orc_stonethrowers";
-        const WINGS_OF_WIND: &str = "wings_of_wind";
         let mut state = test_state();
         state.combat = Some(Box::new(CombatState {
             enemies: vec![make_combat_enemy(TEST_ENEMY_INSTANCE_0, TARGETABLE_ENEMY, false)],
@@ -3970,7 +3970,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.active_modifiers.push(ActiveModifier {
             id: mk_types::ids::ModifierId::from("wings_night_enemy_0"),
             source: ModifierSource::Card {
-                card_id: CardId::from(WINGS_OF_WIND),
+                card_id: CardId::from(CARD_WINGS_OF_WIND),
                 player_id: player_id.clone(),
             },
             duration: ModifierDuration::Combat,
@@ -7668,7 +7668,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn call_to_arms_eligibility_matches_resolvability_and_choice() {
         let mut state = test_state();
         state.offers.units = vec![
-            UnitId::from(TEST_RESTRICTED_UNIT_ID),
+            UnitId::from(UNIT_MAGIC_FAMILIARS),
             UnitId::from(TEST_CALL_TO_ARMS_UNIT_ID),
         ];
 
@@ -7688,7 +7688,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         }
 
         let mut restricted_only = test_state();
-        restricted_only.offers.units = vec![UnitId::from(TEST_RESTRICTED_UNIT_ID)];
+        restricted_only.offers.units = vec![UnitId::from(UNIT_MAGIC_FAMILIARS)];
         assert!(!is_resolvable(&restricted_only, 0, &CardEffect::CallToArms));
 
         // Attack/Block-only units have nothing usable outside combat.
@@ -7759,7 +7759,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         assert!(!is_resolvable(&state, 0, &CardEffect::FreeRecruit));
 
         state.players[0].command_tokens = 1;
-        state.offers.units = vec![UnitId::from(TEST_RESTRICTED_UNIT_ID)];
+        state.offers.units = vec![UnitId::from(UNIT_MAGIC_FAMILIARS)];
         assert!(!is_resolvable(&state, 0, &CardEffect::FreeRecruit));
     }
 

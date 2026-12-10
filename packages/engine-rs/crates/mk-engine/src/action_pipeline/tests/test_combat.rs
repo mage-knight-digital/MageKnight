@@ -1,4 +1,5 @@
 use super::*;
+use mk_data::skills::SKILL_KRANG_CURSE;
 
 // =========================================================================
 // EndCombatPhase
@@ -180,13 +181,11 @@ fn explore_sets_checkpoint() {
 #[test]
 fn curse_reduces_block_requirement_for_the_targeted_attack() {
     const PROWLERS: &str = "prowlers";
-    const CURSE: &str = "krang_curse";
-
     let mut state = setup_combat_game(&[PROWLERS]);
     let combat = state.combat.as_mut().unwrap();
     combat.phase = CombatPhase::Block;
     let target = combat.enemies[0].instance_id.clone();
-    execute_curse_attack_index(&mut state, 0, &SkillId::from(CURSE), target.as_str(), 0);
+    execute_curse_attack_index(&mut state, 0, &SkillId::from(SKILL_KRANG_CURSE), target.as_str(), 0);
     state.players[0].combat_accumulator.block_elements.physical = 2;
 
     let mut undo = UndoStack::new();
@@ -521,12 +520,11 @@ fn blocking_the_summon_completes_the_block_phase_successfully() {
 #[test]
 fn cancelling_a_zeroed_attack_keeps_a_partially_blocked_enemy_elusive() {
     const CRYSTAL_SPRITES: &str = "crystal_sprites";
-    const CURSE: &str = "krang_curse";
     let mut state = setup_combat_game(&[CRYSTAL_SPRITES]);
     let combat = state.combat.as_mut().unwrap();
     combat.phase = CombatPhase::Block;
     let target = combat.enemies[0].instance_id.clone();
-    execute_curse_attack_index(&mut state, 0, &SkillId::from(CURSE), target.as_str(), 0);
+    execute_curse_attack_index(&mut state, 0, &SkillId::from(SKILL_KRANG_CURSE), target.as_str(), 0);
     state.players[0].combat_accumulator.block_elements.fire = 1;
 
     let mut undo = UndoStack::new();
@@ -1775,13 +1773,12 @@ fn push_burning_shield_modifier(
 #[test]
 fn burning_shield_can_block_an_attack_reduced_to_zero() {
     const AIR_ELEMENTAL: &str = "air_elemental";
-    const CURSE: &str = "krang_curse";
     let mut state = setup_combat_game(&[AIR_ELEMENTAL]);
     let combat = state.combat.as_mut().unwrap();
     combat.phase = CombatPhase::Block;
     let target = combat.enemies[0].instance_id.clone();
     for _ in 0..2 {
-        execute_curse_attack_index(&mut state, 0, &SkillId::from(CURSE), target.as_str(), 0);
+        execute_curse_attack_index(&mut state, 0, &SkillId::from(SKILL_KRANG_CURSE), target.as_str(), 0);
     }
     push_burning_shield_modifier(
         &mut state,

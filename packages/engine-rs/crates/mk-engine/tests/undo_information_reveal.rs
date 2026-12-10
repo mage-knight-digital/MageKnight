@@ -1,6 +1,13 @@
 //! Undo checkpoint tests for hidden-information reveals and RNG outcomes (#803).
 
-use mk_data::cards::CARD_WOUND;
+use mk_data::cards::{
+    CARD_BOOK_OF_WISDOM, CARD_CURE, CARD_MANA_STORM, CARD_MYSTERIOUS_BOX, CARD_RUSH_OF_ADRENALINE,
+    CARD_TRAINING, CARD_WOUND,
+};
+use mk_data::skills::{
+    SKILL_GOLDYX_SOURCE_OPENING, SKILL_KRANG_REGENERATE, SKILL_TOVAK_I_FEEL_NO_PAIN,
+    SKILL_TOVAK_MOTIVATION,
+};
 use mk_engine::{
     action_pipeline::apply_legal_action,
     combat::execute_enter_combat,
@@ -27,23 +34,13 @@ const RAGE_ID: &str = "rage";
 const SWIFTNESS_ID: &str = "swiftness";
 const TRANQUILITY_ID: &str = "tranquility";
 const FIREBALL_ID: &str = "fireball";
-const CURE_ID: &str = "cure";
-const RUSH_OF_ADRENALINE_ID: &str = "rush_of_adrenaline";
-const TRAINING_ID: &str = "training";
-const BOOK_OF_WISDOM_ID: &str = "book_of_wisdom";
-const MYSTERIOUS_BOX_ID: &str = "mysterious_box";
 const RUBY_RING_ID: &str = "ruby_ring";
 const ENDLESS_GEM_POUCH_ID: &str = "endless_gem_pouch";
 const HORN_OF_WRATH_ID: &str = "horn_of_wrath";
-const MANA_STORM_ID: &str = "mana_storm";
 const MEDITATION_ID: &str = "meditation";
 const CALL_TO_ARMS_ID: &str = "call_to_arms";
 const BLOOD_RAGE_ID: &str = "blood_rage";
 const REFRESHING_WALK_ID: &str = "refreshing_walk";
-const TOVAK_MOTIVATION_ID: &str = "tovak_motivation";
-const TOVAK_I_FEEL_NO_PAIN_ID: &str = "tovak_i_feel_no_pain";
-const KRANG_REGENERATE_ID: &str = "krang_regenerate";
-const GOLDYX_SOURCE_OPENING_ID: &str = "goldyx_source_opening";
 const SCOUTS_UNIT_ID: &str = "scouts";
 const SCOUTS_INSTANCE_ID: &str = "unit_0";
 const PEASANTS_UNIT_ID: &str = "peasants";
@@ -84,7 +81,7 @@ fn skill_card_draws_clear_undo_stack() {
     state.players[0].hand = vec![CardId::from(MARCH_ID)];
     state.players[0]
         .skills
-        .push(SkillId::from(TOVAK_MOTIVATION_ID));
+        .push(SkillId::from(SKILL_TOVAK_MOTIVATION));
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -92,7 +89,7 @@ fn skill_card_draws_clear_undo_stack() {
         &mut undo,
         0,
         &LegalAction::UseSkill {
-            skill_id: SkillId::from(TOVAK_MOTIVATION_ID),
+            skill_id: SkillId::from(SKILL_TOVAK_MOTIVATION),
         },
         epoch,
     )
@@ -105,7 +102,7 @@ fn skill_card_draws_clear_undo_stack() {
     state.players[0].hand = vec![CardId::from(CARD_WOUND)];
     state.players[0]
         .skills
-        .push(SkillId::from(TOVAK_I_FEEL_NO_PAIN_ID));
+        .push(SkillId::from(SKILL_TOVAK_I_FEEL_NO_PAIN));
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -113,7 +110,7 @@ fn skill_card_draws_clear_undo_stack() {
         &mut undo,
         0,
         &LegalAction::UseSkill {
-            skill_id: SkillId::from(TOVAK_I_FEEL_NO_PAIN_ID),
+            skill_id: SkillId::from(SKILL_TOVAK_I_FEEL_NO_PAIN),
         },
         epoch,
     )
@@ -129,7 +126,7 @@ fn regenerate_bonus_draw_clears_undo_stack() {
     state.players[0].hand = vec![CardId::from(CARD_WOUND)];
     state.players[0]
         .skills
-        .push(SkillId::from(KRANG_REGENERATE_ID));
+        .push(SkillId::from(SKILL_KRANG_REGENERATE));
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Red,
         source: ManaTokenSource::Effect,
@@ -142,7 +139,7 @@ fn regenerate_bonus_draw_clears_undo_stack() {
         &mut undo,
         0,
         &LegalAction::UseSkill {
-            skill_id: SkillId::from(KRANG_REGENERATE_ID),
+            skill_id: SkillId::from(SKILL_KRANG_REGENERATE),
         },
         epoch,
     )
@@ -155,7 +152,7 @@ fn regenerate_bonus_draw_clears_undo_stack() {
     state.players[0].hand = vec![CardId::from(CARD_WOUND)];
     state.players[0]
         .skills
-        .push(SkillId::from(KRANG_REGENERATE_ID));
+        .push(SkillId::from(SKILL_KRANG_REGENERATE));
     state.players[0].pure_mana = vec![
         ManaToken {
             color: ManaColor::Red,
@@ -175,7 +172,7 @@ fn regenerate_bonus_draw_clears_undo_stack() {
         &mut undo,
         0,
         &LegalAction::UseSkill {
-            skill_id: SkillId::from(KRANG_REGENERATE_ID),
+            skill_id: SkillId::from(SKILL_KRANG_REGENERATE),
         },
         epoch,
     )
@@ -197,7 +194,7 @@ fn regenerate_bonus_draw_clears_undo_stack() {
 fn cure_and_rush_of_adrenaline_draws_clear_undo_stack() {
     // 1. Cure basic heals wound and draws 1 card
     let mut state = base_playing_state(Hero::Arythea);
-    state.players[0].hand = vec![CardId::from(CURE_ID), CardId::from(CARD_WOUND)];
+    state.players[0].hand = vec![CardId::from(CARD_CURE), CardId::from(CARD_WOUND)];
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::White,
         source: ManaTokenSource::Effect,
@@ -211,7 +208,7 @@ fn cure_and_rush_of_adrenaline_draws_clear_undo_stack() {
         0,
         &LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from(CURE_ID),
+            card_id: CardId::from(CARD_CURE),
         },
         epoch,
     )
@@ -222,7 +219,7 @@ fn cure_and_rush_of_adrenaline_draws_clear_undo_stack() {
     // 2. Rush of Adrenaline retroactive draw when wound was received this turn
     let mut state = base_playing_state(Hero::Arythea);
     state.players[0].hand = vec![
-        CardId::from(RUSH_OF_ADRENALINE_ID),
+        CardId::from(CARD_RUSH_OF_ADRENALINE),
         CardId::from(CARD_WOUND),
     ];
     state.players[0].wounds_received_this_turn.hand = 1;
@@ -234,7 +231,7 @@ fn cure_and_rush_of_adrenaline_draws_clear_undo_stack() {
         0,
         &LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from(RUSH_OF_ADRENALINE_ID),
+            card_id: CardId::from(CARD_RUSH_OF_ADRENALINE),
         },
         epoch,
     )
@@ -397,7 +394,7 @@ fn move_revealing_garrison_or_ruins_clears_undo_stack() {
 fn offer_deck_replenish_and_mysterious_box_clear_undo_stack() {
     // 1. Mysterious Box reveals top artifact from offers.artifacts
     let mut state = base_playing_state(Hero::Arythea);
-    state.players[0].hand = vec![CardId::from(MYSTERIOUS_BOX_ID)];
+    state.players[0].hand = vec![CardId::from(CARD_MYSTERIOUS_BOX)];
     state.offers.artifacts = vec![CardId::from(RUBY_RING_ID)];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -407,7 +404,7 @@ fn offer_deck_replenish_and_mysterious_box_clear_undo_stack() {
         0,
         &LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from(MYSTERIOUS_BOX_ID),
+            card_id: CardId::from(CARD_MYSTERIOUS_BOX),
         },
         epoch,
     )
@@ -416,7 +413,7 @@ fn offer_deck_replenish_and_mysterious_box_clear_undo_stack() {
 
     // 2. Training replenishing AA offer from non-empty AA deck
     let mut state = base_playing_state(Hero::Arythea);
-    state.players[0].hand = vec![CardId::from(TRAINING_ID), CardId::from(MARCH_ID)];
+    state.players[0].hand = vec![CardId::from(CARD_TRAINING), CardId::from(MARCH_ID)];
     state.offers.advanced_actions = vec![CardId::from(REFRESHING_WALK_ID)];
     state.decks.advanced_action_deck = vec![CardId::from(BLOOD_RAGE_ID)];
     let mut undo = UndoStack::new();
@@ -427,7 +424,7 @@ fn offer_deck_replenish_and_mysterious_box_clear_undo_stack() {
         0,
         &LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from(TRAINING_ID),
+            card_id: CardId::from(CARD_TRAINING),
         },
         epoch,
     )
@@ -445,7 +442,7 @@ fn offer_deck_replenish_and_mysterious_box_clear_undo_stack() {
 
     // 3. Book of Wisdom replenishing AA offer from non-empty AA deck
     let mut state = base_playing_state(Hero::Arythea);
-    state.players[0].hand = vec![CardId::from(BOOK_OF_WISDOM_ID), CardId::from(MARCH_ID)];
+    state.players[0].hand = vec![CardId::from(CARD_BOOK_OF_WISDOM), CardId::from(MARCH_ID)];
     state.offers.advanced_actions = vec![CardId::from(REFRESHING_WALK_ID)];
     state.decks.advanced_action_deck = vec![CardId::from(BLOOD_RAGE_ID)];
     let mut undo = UndoStack::new();
@@ -456,7 +453,7 @@ fn offer_deck_replenish_and_mysterious_box_clear_undo_stack() {
         0,
         &LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from(BOOK_OF_WISDOM_ID),
+            card_id: CardId::from(CARD_BOOK_OF_WISDOM),
         },
         epoch,
     )
@@ -512,7 +509,7 @@ fn offer_deck_replenish_and_mysterious_box_clear_undo_stack() {
 fn rng_die_rolls_and_basic_meditation_clear_undo_stack() {
     // 1. Mana Storm basic rerolls source die
     let mut state = base_playing_state(Hero::Arythea);
-    state.players[0].hand = vec![CardId::from(MANA_STORM_ID)];
+    state.players[0].hand = vec![CardId::from(CARD_MANA_STORM)];
     state.source.dice = vec![SourceDie {
         id: SourceDieId::from(DIE_A_ID),
         color: ManaColor::Red,
@@ -527,7 +524,7 @@ fn rng_die_rolls_and_basic_meditation_clear_undo_stack() {
         0,
         &LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from(MANA_STORM_ID),
+            card_id: CardId::from(CARD_MANA_STORM),
         },
         epoch,
     )
@@ -538,7 +535,7 @@ fn rng_die_rolls_and_basic_meditation_clear_undo_stack() {
     let mut state = base_playing_state(Hero::Goldyx);
     state.players[0]
         .skills
-        .push(SkillId::from(GOLDYX_SOURCE_OPENING_ID));
+        .push(SkillId::from(SKILL_GOLDYX_SOURCE_OPENING));
     state.source.dice = vec![SourceDie {
         id: SourceDieId::from(DIE_A_ID),
         color: ManaColor::Blue,
@@ -552,7 +549,7 @@ fn rng_die_rolls_and_basic_meditation_clear_undo_stack() {
         &mut undo,
         0,
         &LegalAction::UseSkill {
-            skill_id: SkillId::from(GOLDYX_SOURCE_OPENING_ID),
+            skill_id: SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
         },
         epoch,
     )
@@ -718,7 +715,7 @@ fn non_revealing_actions_remain_reversible() {
     state.players[0].hand = vec![CardId::from(CARD_WOUND)];
     state.players[0]
         .skills
-        .push(SkillId::from(KRANG_REGENERATE_ID));
+        .push(SkillId::from(SKILL_KRANG_REGENERATE));
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Blue,
         source: ManaTokenSource::Effect,
@@ -731,7 +728,7 @@ fn non_revealing_actions_remain_reversible() {
         &mut undo,
         0,
         &LegalAction::UseSkill {
-            skill_id: SkillId::from(KRANG_REGENERATE_ID),
+            skill_id: SkillId::from(SKILL_KRANG_REGENERATE),
         },
         epoch,
     )
@@ -743,7 +740,7 @@ fn non_revealing_actions_remain_reversible() {
     let mut state = base_playing_state(Hero::Goldyx);
     state.players[0]
         .skills
-        .push(SkillId::from(GOLDYX_SOURCE_OPENING_ID));
+        .push(SkillId::from(SKILL_GOLDYX_SOURCE_OPENING));
     state.source.dice = vec![SourceDie {
         id: SourceDieId::from(DIE_A_ID),
         color: ManaColor::Blue,
@@ -757,7 +754,7 @@ fn non_revealing_actions_remain_reversible() {
         &mut undo,
         0,
         &LegalAction::UseSkill {
-            skill_id: SkillId::from(GOLDYX_SOURCE_OPENING_ID),
+            skill_id: SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
         },
         epoch,
     )
@@ -808,7 +805,7 @@ fn non_revealing_actions_remain_reversible() {
 
     // 4. Training when AA deck is empty (no new card revealed) remains reversible
     let mut state = base_playing_state(Hero::Arythea);
-    state.players[0].hand = vec![CardId::from(TRAINING_ID), CardId::from(MARCH_ID)];
+    state.players[0].hand = vec![CardId::from(CARD_TRAINING), CardId::from(MARCH_ID)];
     state.offers.advanced_actions = vec![CardId::from(REFRESHING_WALK_ID)];
     state.decks.advanced_action_deck.clear();
     let mut undo = UndoStack::new();
@@ -819,7 +816,7 @@ fn non_revealing_actions_remain_reversible() {
         0,
         &LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from(TRAINING_ID),
+            card_id: CardId::from(CARD_TRAINING),
         },
         epoch,
     )
@@ -997,7 +994,7 @@ fn horn_of_wrath_powered_and_remaining_edge_cases_enforce_exact_undo_boundaries(
     // 2. Cure with empty deck heals wound without drawing -> remains reversible
     let mut state = base_playing_state(Hero::Arythea);
     state.players[0].deck.clear();
-    state.players[0].hand = vec![CardId::from(CURE_ID), CardId::from(CARD_WOUND)];
+    state.players[0].hand = vec![CardId::from(CARD_CURE), CardId::from(CARD_WOUND)];
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::White,
         source: ManaTokenSource::Effect,
@@ -1011,7 +1008,7 @@ fn horn_of_wrath_powered_and_remaining_edge_cases_enforce_exact_undo_boundaries(
         0,
         &LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from(CURE_ID),
+            card_id: CardId::from(CARD_CURE),
         },
         epoch,
     )
@@ -1021,7 +1018,7 @@ fn horn_of_wrath_powered_and_remaining_edge_cases_enforce_exact_undo_boundaries(
 
     // 3. Rush of Adrenaline with 0 wounds received pushes modifier only -> remains reversible
     let mut state = base_playing_state(Hero::Arythea);
-    state.players[0].hand = vec![CardId::from(RUSH_OF_ADRENALINE_ID)];
+    state.players[0].hand = vec![CardId::from(CARD_RUSH_OF_ADRENALINE)];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -1030,7 +1027,7 @@ fn horn_of_wrath_powered_and_remaining_edge_cases_enforce_exact_undo_boundaries(
         0,
         &LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from(RUSH_OF_ADRENALINE_ID),
+            card_id: CardId::from(CARD_RUSH_OF_ADRENALINE),
         },
         epoch,
     )

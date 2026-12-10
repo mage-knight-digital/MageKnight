@@ -1,21 +1,20 @@
 use super::*;
+use mk_data::cards::{CARD_BOOK_OF_WISDOM, CARD_MYSTERIOUS_BOX, CARD_TOME_OF_ALL_SPELLS};
 
 const TEST_FIREBALL_CARD_ID: &str = "fireball";
 const TEST_MARCH_CARD_ID: &str = "march";
 
 #[test]
 fn mysterious_box_awards_fame_after_book_of_wisdom_resolves() {
-    const MYSTERIOUS_BOX: &str = "mysterious_box";
-    const BOOK_OF_WISDOM: &str = "book_of_wisdom";
     const REFRESHING_WALK: &str = "refreshing_walk";
-    let mut state = setup_playing_game(vec![MYSTERIOUS_BOX, TEST_MARCH_CARD_ID]);
-    state.offers.artifacts = vec![CardId::from(BOOK_OF_WISDOM)];
+    let mut state = setup_playing_game(vec![CARD_MYSTERIOUS_BOX, TEST_MARCH_CARD_ID]);
+    state.offers.artifacts = vec![CardId::from(CARD_BOOK_OF_WISDOM)];
     state.offers.advanced_actions = vec![CardId::from(REFRESHING_WALK)];
     state.decks.advanced_action_deck.clear();
     let initial_fame = state.players[0].fame;
     let mut undo = UndoStack::new();
     apply_enumerated(&mut state, &mut undo, |action| matches!(action,
-        LegalAction::PlayCardBasic { hand_index: 0, card_id } if card_id.as_str() == MYSTERIOUS_BOX));
+        LegalAction::PlayCardBasic { hand_index: 0, card_id } if card_id.as_str() == CARD_MYSTERIOUS_BOX));
     apply_enumerated(&mut state, &mut undo, |action| matches!(action,
         LegalAction::ResolveChoice { choice_index: 0 }));
     assert!(matches!(state.players[0].pending.active, Some(ActivePending::BookOfWisdom(_))));
@@ -32,7 +31,7 @@ fn book_of_wisdom_excludes_spells_from_both_modes() {
         let mut state = setup_playing_game(vec![TEST_FIREBALL_CARD_ID, TEST_MARCH_CARD_ID]);
         state.players[0].pending.active = Some(ActivePending::BookOfWisdom(
             mk_types::pending::PendingBookOfWisdom {
-                source_card_id: CardId::from(mk_data::cards::CARD_BOOK_OF_WISDOM),
+                source_card_id: CardId::from(CARD_BOOK_OF_WISDOM),
                 mode,
                 phase: BookOfWisdomPhase::SelectCard,
                 thrown_card_color: None,
@@ -58,7 +57,7 @@ fn tome_of_all_spells_discards_selected_action_card() {
     let mut state = setup_playing_game(vec![TEST_MARCH_CARD_ID]);
     state.players[0].pending.active = Some(ActivePending::TomeOfAllSpells(
         mk_types::pending::PendingTomeOfAllSpells {
-            source_card_id: CardId::from(mk_data::cards::CARD_TOME_OF_ALL_SPELLS),
+            source_card_id: CardId::from(CARD_TOME_OF_ALL_SPELLS),
             mode: EffectMode::Basic,
             phase: mk_types::pending::TomeOfAllSpellsPhase::SelectCard,
             discarded_color: None,

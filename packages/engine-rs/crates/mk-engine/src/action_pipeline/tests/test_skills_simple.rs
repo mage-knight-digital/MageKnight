@@ -1,4 +1,11 @@
 use super::*;
+use mk_data::cards::{CARD_MYSTERIOUS_BOX, CARD_WOUND};
+use mk_data::skills::{
+    SKILL_ARYTHEA_POLARIZATION, SKILL_ARYTHEA_POWER_OF_PAIN, SKILL_BRAEVALAR_SHAPESHIFT,
+    SKILL_GOLDYX_UNIVERSAL_POWER, SKILL_KRANG_ARCANE_DISGUISE, SKILL_KRANG_BATTLE_FRENZY,
+    SKILL_KRANG_CURSE, SKILL_KRANG_MASTER_OF_CHAOS, SKILL_KRANG_PUPPET_MASTER,
+    SKILL_NOROWAS_BONDS_OF_LOYALTY, SKILL_NOROWAS_PRAYER_OF_WEATHER, SKILL_WOLFHAWK_DUELING,
+};
 
 // =========================================================================
 // Skill activation integration tests
@@ -1904,14 +1911,13 @@ fn circlet_borrowed_thunderstorm_preserves_both_choices() {
 #[test]
 fn circlet_basic_borrowing_polarization_produces_conversion_choice() {
     const CIRCLET: &str = "circlet_of_proficiency";
-    const POLARIZATION: &str = "arythea_polarization";
 
     let mut state = crate::setup::create_solo_game(42, Hero::Krang);
     state.round_phase = RoundPhase::PlayerTurns;
     state.phase = GamePhase::Round;
     state.time_of_day = TimeOfDay::Day;
     state.source.dice.clear();
-    state.offers.common_skills = vec![SkillId::from(POLARIZATION)];
+    state.offers.common_skills = vec![SkillId::from(SKILL_ARYTHEA_POLARIZATION)];
     state.players[0].hand = vec![CardId::from(CIRCLET)];
     state.players[0].pure_mana = vec![
         ManaToken {
@@ -1944,7 +1950,7 @@ fn circlet_basic_borrowing_polarization_produces_conversion_choice() {
         Some(ActivePending::CircletOfProficiency(p)) => p
             .available_skills
             .iter()
-            .position(|s| s.as_str() == POLARIZATION)
+            .position(|s| s.as_str() == SKILL_ARYTHEA_POLARIZATION)
             .expect("Polarization should be borrowable when convertible mana exists"),
         other => panic!("expected Circlet pending, got {other:?}"),
     };
@@ -1961,7 +1967,7 @@ fn circlet_basic_borrowing_polarization_produces_conversion_choice() {
 
     match &state.players[0].pending.active {
         Some(ActivePending::Choice(pc)) => {
-            assert_eq!(pc.skill_id.as_ref().map(SkillId::as_str), Some(POLARIZATION));
+            assert_eq!(pc.skill_id.as_ref().map(SkillId::as_str), Some(SKILL_ARYTHEA_POLARIZATION));
             assert!(
                 matches!(
                     pc.resolution,
@@ -1991,7 +1997,7 @@ fn circlet_basic_borrowing_polarization_produces_conversion_choice() {
     // First conversion turned Red -> Blue; tokens are now [Green, Blue], so a second choice opens.
     match &state.players[0].pending.active {
         Some(ActivePending::Choice(pc)) => {
-            assert_eq!(pc.skill_id.as_ref().map(SkillId::as_str), Some(POLARIZATION));
+            assert_eq!(pc.skill_id.as_ref().map(SkillId::as_str), Some(SKILL_ARYTHEA_POLARIZATION));
             assert!(matches!(
                 pc.resolution,
                 mk_types::pending::ChoiceResolution::PolarizationConvert { .. }
@@ -2020,7 +2026,6 @@ fn circlet_basic_borrowing_polarization_produces_conversion_choice() {
 #[test]
 fn circlet_basic_polarization_second_use_skips_cleanly_when_no_options_remain() {
     const CIRCLET: &str = "circlet_of_proficiency";
-    const POLARIZATION: &str = "arythea_polarization";
 
     // Night + single Gold token: first use auto-converts Gold -> Black; Black is not
     // convertible at Night, so the second use must skip cleanly without error.
@@ -2029,7 +2034,7 @@ fn circlet_basic_polarization_second_use_skips_cleanly_when_no_options_remain() 
     state.phase = GamePhase::Round;
     state.time_of_day = TimeOfDay::Night;
     state.source.dice.clear();
-    state.offers.common_skills = vec![SkillId::from(POLARIZATION)];
+    state.offers.common_skills = vec![SkillId::from(SKILL_ARYTHEA_POLARIZATION)];
     state.players[0].hand = vec![CardId::from(CIRCLET)];
     state.players[0].pure_mana = vec![ManaToken {
         color: ManaColor::Gold,
@@ -2069,13 +2074,12 @@ fn circlet_basic_polarization_second_use_skips_cleanly_when_no_options_remain() 
 #[test]
 fn circlet_basic_once_per_round_custom_skill_resolves_once_without_cooldown() {
     const CIRCLET: &str = "circlet_of_proficiency";
-    const UNIVERSAL_POWER: &str = "goldyx_universal_power";
 
     let mut state = crate::setup::create_solo_game(42, Hero::Goldyx);
     state.round_phase = RoundPhase::PlayerTurns;
     state.phase = GamePhase::Round;
-    state.offers.common_skills = vec![SkillId::from(UNIVERSAL_POWER)];
-    state.players[0].skills = vec![SkillId::from(UNIVERSAL_POWER)];
+    state.offers.common_skills = vec![SkillId::from(SKILL_GOLDYX_UNIVERSAL_POWER)];
+    state.players[0].skills = vec![SkillId::from(SKILL_GOLDYX_UNIVERSAL_POWER)];
     state.players[0].hand = vec![CardId::from(CIRCLET)];
     state.players[0].pure_mana = vec![
         ManaToken {
@@ -2116,7 +2120,7 @@ fn circlet_basic_once_per_round_custom_skill_resolves_once_without_cooldown() {
     // Should install UniversalPowerMana choice attributed to Universal Power.
     match &state.players[0].pending.active {
         Some(ActivePending::Choice(pc)) => {
-            assert_eq!(pc.skill_id.as_ref().map(SkillId::as_str), Some(UNIVERSAL_POWER));
+            assert_eq!(pc.skill_id.as_ref().map(SkillId::as_str), Some(SKILL_GOLDYX_UNIVERSAL_POWER));
             assert!(matches!(
                 pc.resolution,
                 mk_types::pending::ChoiceResolution::UniversalPowerMana { .. }
@@ -2158,7 +2162,6 @@ fn circlet_basic_once_per_round_custom_skill_resolves_once_without_cooldown() {
 #[test]
 fn circlet_basic_multi_step_custom_skill_curse_runs_twice() {
     const CIRCLET: &str = "circlet_of_proficiency";
-    const CURSE: &str = "krang_curse";
     const ORC_PROWLERS: &str = "prowlers";
     const ENEMY_0: &str = "enemy_0";
     const ENEMY_1: &str = "enemy_1";
@@ -2166,7 +2169,7 @@ fn circlet_basic_multi_step_custom_skill_curse_runs_twice() {
     let mut state = crate::setup::create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
     state.phase = GamePhase::Round;
-    state.offers.common_skills = vec![SkillId::from(CURSE)];
+    state.offers.common_skills = vec![SkillId::from(SKILL_KRANG_CURSE)];
     state.players[0].hand = vec![CardId::from(CIRCLET)];
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Block,
@@ -2262,7 +2265,7 @@ fn circlet_basic_multi_step_custom_skill_curse_runs_twice() {
     let curse_mod_count = state
         .active_modifiers
         .iter()
-        .filter(|m| matches!(&m.source, mk_types::modifier::ModifierSource::Skill { skill_id, .. } if skill_id.as_str() == CURSE))
+        .filter(|m| matches!(&m.source, mk_types::modifier::ModifierSource::Skill { skill_id, .. } if skill_id.as_str() == SKILL_KRANG_CURSE))
         .count();
     assert_eq!(curse_mod_count, 2, "both Curse executions should apply modifiers");
     assert!(state.players[0].skill_cooldowns.used_this_turn.is_empty());
@@ -2272,11 +2275,6 @@ fn circlet_basic_multi_step_custom_skill_curse_runs_twice() {
 fn circlet_basic_excludes_unborrowable_skills_from_available_skills() {
     const CIRCLET: &str = "circlet_of_proficiency";
     const DARK_PATHS: &str = "arythea_dark_paths";
-    const CURSE: &str = "krang_curse";
-    const POLARIZATION: &str = "arythea_polarization";
-    const PUPPET_MASTER: &str = "krang_puppet_master";
-    const BONDS_OF_LOYALTY: &str = "norowas_bonds_of_loyalty";
-    const PRAYER_OF_WEATHER: &str = "norowas_prayer_of_weather";
     const DARK_NEGOTIATION: &str = "arythea_dark_negotiation";
 
     // Outside combat, not interacting, no mana, no kept tokens:
@@ -2289,12 +2287,12 @@ fn circlet_basic_excludes_unborrowable_skills_from_available_skills() {
     state.players[0].crystals = Crystals::default();
     state.offers.common_skills = vec![
         SkillId::from(DARK_PATHS),
-        SkillId::from(CURSE),            // CombatOnly
-        SkillId::from(POLARIZATION),     // Needs convertible mana
-        SkillId::from(PUPPET_MASTER),    // CombatOnly + kept enemy tokens
-        SkillId::from(BONDS_OF_LOYALTY), // Passive
-        SkillId::from(PRAYER_OF_WEATHER),// Interactive
-        SkillId::from(DARK_NEGOTIATION), // Influence-only outside interaction
+        SkillId::from(SKILL_KRANG_CURSE),             // CombatOnly
+        SkillId::from(SKILL_ARYTHEA_POLARIZATION),    // Needs convertible mana
+        SkillId::from(SKILL_KRANG_PUPPET_MASTER),     // CombatOnly + kept enemy tokens
+        SkillId::from(SKILL_NOROWAS_BONDS_OF_LOYALTY),// Passive
+        SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER),// Interactive
+        SkillId::from(DARK_NEGOTIATION),              // Influence-only outside interaction
     ];
     state.players[0].hand = vec![CardId::from(CIRCLET)];
 
@@ -2324,7 +2322,6 @@ fn circlet_basic_excludes_unborrowable_skills_from_available_skills() {
 #[test]
 fn circlet_basic_battle_frenzy_grants_attack_4_without_flipping_owned_skill() {
     const CIRCLET: &str = "circlet_of_proficiency";
-    const BATTLE_FRENZY: &str = "krang_battle_frenzy";
 
     let mut state = crate::setup::create_solo_game(42, Hero::Krang);
     state.round_phase = RoundPhase::PlayerTurns;
@@ -2333,8 +2330,8 @@ fn circlet_basic_battle_frenzy_grants_attack_4_without_flipping_owned_skill() {
         phase: CombatPhase::Attack,
         ..CombatState::default()
     }));
-    state.offers.common_skills = vec![SkillId::from(BATTLE_FRENZY)];
-    state.players[0].skills = vec![SkillId::from(BATTLE_FRENZY)];
+    state.offers.common_skills = vec![SkillId::from(SKILL_KRANG_BATTLE_FRENZY)];
+    state.players[0].skills = vec![SkillId::from(SKILL_KRANG_BATTLE_FRENZY)];
     state.players[0].hand = vec![CardId::from(CIRCLET)];
 
     let mut undo = UndoStack::new();
@@ -2372,7 +2369,6 @@ fn circlet_basic_battle_frenzy_grants_attack_4_without_flipping_owned_skill() {
 #[test]
 fn circlet_basic_master_of_chaos_takes_next_two_clockwise_without_mutating_owned_wheel() {
     const CIRCLET: &str = "circlet_of_proficiency";
-    const MASTER_OF_CHAOS: &str = "krang_master_of_chaos";
 
     let mut state = crate::setup::create_solo_game(42, Hero::Krang);
     state.round_phase = RoundPhase::PlayerTurns;
@@ -2381,7 +2377,7 @@ fn circlet_basic_master_of_chaos_takes_next_two_clockwise_without_mutating_owned
         phase: CombatPhase::Attack,
         ..CombatState::default()
     }));
-    state.offers.common_skills = vec![SkillId::from(MASTER_OF_CHAOS)];
+    state.offers.common_skills = vec![SkillId::from(SKILL_KRANG_MASTER_OF_CHAOS)];
     state.players[0].hand = vec![CardId::from(CIRCLET)];
     state.players[0].master_of_chaos_state = Some(MasterOfChaosState {
         position: ManaColor::Red,
@@ -2458,18 +2454,16 @@ fn circlet_basic_master_of_chaos_takes_next_two_clockwise_without_mutating_owned
 #[test]
 fn circlet_basic_power_of_pain_allows_two_wounds_played_sideways() {
     const CIRCLET: &str = "circlet_of_proficiency";
-    const POWER_OF_PAIN: &str = "arythea_power_of_pain";
-    const WOUND: &str = "wound";
 
     let mut state = crate::setup::create_solo_game(42, Hero::Krang);
     state.round_phase = RoundPhase::PlayerTurns;
     state.phase = GamePhase::Round;
-    state.offers.common_skills = vec![SkillId::from(POWER_OF_PAIN)];
+    state.offers.common_skills = vec![SkillId::from(SKILL_ARYTHEA_POWER_OF_PAIN)];
     state.players[0].hand = vec![
         CardId::from(CIRCLET),
-        CardId::from(WOUND),
-        CardId::from(WOUND),
-        CardId::from(WOUND),
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_WOUND),
     ];
 
     let mut undo = UndoStack::new();
@@ -2504,7 +2498,7 @@ fn circlet_basic_power_of_pain_allows_two_wounds_played_sideways() {
             0,
             &LegalAction::PlayCardSideways {
                 hand_index: 0,
-                card_id: CardId::from(WOUND),
+                card_id: CardId::from(CARD_WOUND),
                 sideways_as: SidewaysAs::Move,
             },
             epoch,
@@ -2518,7 +2512,7 @@ fn circlet_basic_power_of_pain_allows_two_wounds_played_sideways() {
     assert!(
         !actions.actions.iter().any(|a| matches!(
             a,
-            LegalAction::PlayCardSideways { card_id, .. } if card_id.as_str() == WOUND
+            LegalAction::PlayCardSideways { card_id, .. } if card_id.as_str() == CARD_WOUND
         )),
         "third wound should not be playable sideways after both Power of Pain uses are consumed"
     );
@@ -2526,9 +2520,7 @@ fn circlet_basic_power_of_pain_allows_two_wounds_played_sideways() {
 
 #[test]
 fn mysterious_box_circlet_basic_polarization_resumes_fame_continuation_after_both_uses() {
-    const MYSTERIOUS_BOX: &str = "mysterious_box";
     const CIRCLET: &str = "circlet_of_proficiency";
-    const POLARIZATION: &str = "arythea_polarization";
 
     let mut state = crate::setup::create_solo_game(42, Hero::Krang);
     state.round_phase = RoundPhase::PlayerTurns;
@@ -2536,8 +2528,8 @@ fn mysterious_box_circlet_basic_polarization_resumes_fame_continuation_after_bot
     state.time_of_day = TimeOfDay::Day;
     state.source.dice.clear();
     state.offers.artifacts = vec![CardId::from(CIRCLET)];
-    state.offers.common_skills = vec![SkillId::from(POLARIZATION)];
-    state.players[0].hand = vec![CardId::from(MYSTERIOUS_BOX)];
+    state.offers.common_skills = vec![SkillId::from(SKILL_ARYTHEA_POLARIZATION)];
+    state.players[0].hand = vec![CardId::from(CARD_MYSTERIOUS_BOX)];
     state.players[0].pure_mana = vec![
         ManaToken {
             color: ManaColor::Red,
@@ -2560,7 +2552,7 @@ fn mysterious_box_circlet_basic_polarization_resumes_fame_continuation_after_bot
         0,
         &LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from(MYSTERIOUS_BOX),
+            card_id: CardId::from(CARD_MYSTERIOUS_BOX),
         },
         epoch,
     )
@@ -2590,14 +2582,13 @@ fn mysterious_box_circlet_basic_polarization_resumes_fame_continuation_after_bot
 #[test]
 fn circlet_basic_dueling_runs_twice_and_grants_double_block_attack_and_fame() {
     const CIRCLET: &str = "circlet_of_proficiency";
-    const DUELING: &str = "wolfhawk_dueling";
     const ORC_PROWLERS: &str = "prowlers";
     const ENEMY_0: &str = "enemy_0";
 
     let mut state = crate::setup::create_solo_game(42, Hero::Krang);
     state.round_phase = RoundPhase::PlayerTurns;
     state.phase = GamePhase::Round;
-    state.offers.common_skills = vec![SkillId::from(DUELING)];
+    state.offers.common_skills = vec![SkillId::from(SKILL_WOLFHAWK_DUELING)];
     state.players[0].hand = vec![CardId::from(CIRCLET)];
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Block,
@@ -2668,13 +2659,12 @@ fn circlet_basic_dueling_runs_twice_and_grants_double_block_attack_and_fame() {
 #[test]
 fn circlet_basic_not_enumerated_when_no_skills_are_borrowable() {
     const CIRCLET: &str = "circlet_of_proficiency";
-    const CURSE: &str = "krang_curse";
 
     // Outside combat with only a CombatOnly skill in common_skills -> PlayCardBasic not offered.
     let mut state = crate::setup::create_solo_game(42, Hero::Krang);
     state.round_phase = RoundPhase::PlayerTurns;
     state.phase = GamePhase::Round;
-    state.offers.common_skills = vec![SkillId::from(CURSE)];
+    state.offers.common_skills = vec![SkillId::from(SKILL_KRANG_CURSE)];
     state.players[0].skills.clear();
     state.players[0].hand = vec![CardId::from(CIRCLET)];
 
@@ -2691,14 +2681,13 @@ fn circlet_basic_not_enumerated_when_no_skills_are_borrowable() {
 #[test]
 fn circlet_basic_arcane_disguise_available_outside_and_during_interaction() {
     const CIRCLET: &str = "circlet_of_proficiency";
-    const ARCANE_DISGUISE: &str = "krang_arcane_disguise";
 
     // Outside interaction: Arcane Disguise must stay borrowable for its IgnoreReputation mode,
     // while pending-choice enumeration hides option 0 (Influence 4) and retains option 1.
     let mut state = crate::setup::create_solo_game(42, Hero::Krang);
     state.round_phase = RoundPhase::PlayerTurns;
     state.phase = GamePhase::Round;
-    state.offers.common_skills = vec![SkillId::from(ARCANE_DISGUISE)];
+    state.offers.common_skills = vec![SkillId::from(SKILL_KRANG_ARCANE_DISGUISE)];
     state.players[0].hand = vec![CardId::from(CIRCLET)];
 
     let mut undo = UndoStack::new();
@@ -2759,7 +2748,7 @@ fn circlet_basic_arcane_disguise_available_outside_and_during_interaction() {
     state.round_phase = RoundPhase::PlayerTurns;
     state.phase = GamePhase::Round;
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
-    state.offers.common_skills = vec![SkillId::from(ARCANE_DISGUISE)];
+    state.offers.common_skills = vec![SkillId::from(SKILL_KRANG_ARCANE_DISGUISE)];
     state.players[0].hand = vec![CardId::from(CIRCLET)];
 
     let mut undo = UndoStack::new();
@@ -2819,7 +2808,7 @@ fn circlet_basic_excludes_shapeshift_until_card_play_applies_conversion() {
         ..CombatState::default()
     }));
     state.offers.common_skills = vec![
-        SkillId::from(mk_data::skills::SKILL_BRAEVALAR_SHAPESHIFT),
+        SkillId::from(SKILL_BRAEVALAR_SHAPESHIFT),
         SkillId::from(DARK_PATHS),
     ];
     state.players[0].hand = vec![CardId::from(CIRCLET), CardId::from(MARCH)];
@@ -2850,7 +2839,6 @@ fn circlet_basic_excludes_shapeshift_until_card_play_applies_conversion() {
 #[test]
 fn battle_frenzy_eligibility_requires_attack_or_add_siege_to_attacks() {
     const CIRCLET: &str = "circlet_of_proficiency";
-    const BATTLE_FRENZY: &str = "krang_battle_frenzy";
     const DARK_PATHS: &str = "arythea_dark_paths";
 
     // In Ranged/Siege without AddSiegeToAttacks: excluded for both UseSkill and Circlet.
@@ -2861,15 +2849,15 @@ fn battle_frenzy_eligibility_requires_attack_or_add_siege_to_attacks() {
         phase: CombatPhase::RangedSiege,
         ..CombatState::default()
     }));
-    state.offers.common_skills = vec![SkillId::from(BATTLE_FRENZY), SkillId::from(DARK_PATHS)];
-    state.players[0].skills = vec![SkillId::from(BATTLE_FRENZY)];
+    state.offers.common_skills = vec![SkillId::from(SKILL_KRANG_BATTLE_FRENZY), SkillId::from(DARK_PATHS)];
+    state.players[0].skills = vec![SkillId::from(SKILL_KRANG_BATTLE_FRENZY)];
     state.players[0].hand = vec![CardId::from(CIRCLET)];
 
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(
         !actions.actions.iter().any(|a| matches!(
             a,
-            LegalAction::UseSkill { skill_id } if skill_id.as_str() == BATTLE_FRENZY
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_BATTLE_FRENZY
         )),
         "owned Battle Frenzy should not be offered in RangedSiege without AddSiegeToAttacks"
     );
@@ -2916,7 +2904,7 @@ fn battle_frenzy_eligibility_requires_attack_or_add_siege_to_attacks() {
     assert!(
         actions.actions.iter().any(|a| matches!(
             a,
-            LegalAction::UseSkill { skill_id } if skill_id.as_str() == BATTLE_FRENZY
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_BATTLE_FRENZY
         )),
         "owned Battle Frenzy should be offered in RangedSiege with AddSiegeToAttacks"
     );
@@ -2938,7 +2926,7 @@ fn battle_frenzy_eligibility_requires_attack_or_add_siege_to_attacks() {
             assert!(
                 c.available_skills
                     .iter()
-                    .any(|s| s.as_str() == BATTLE_FRENZY),
+                    .any(|s| s.as_str() == SKILL_KRANG_BATTLE_FRENZY),
                 "Circlet should offer Battle Frenzy in RangedSiege with AddSiegeToAttacks"
             );
         }

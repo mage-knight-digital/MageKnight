@@ -3401,7 +3401,6 @@ mod tests {
     const TEST_RAGE: &str = "rage";
     const TEST_RED_CAPE_MONKS: &str = "red_cape_monks";
     const TEST_STAMINA: &str = "stamina";
-    const TEST_STOUT_RESOLVE: &str = "stout_resolve";
     const TEST_SWIFTNESS: &str = "swiftness";
     const TEST_PEASANTS: &str = "peasants";
     const TEST_UNIT_INSTANCE: &str = "unit_0";
@@ -4418,11 +4417,11 @@ mod tests {
 
         let stout_a = setup_combat_state(
             &[TEST_DIGGERS],
-            vec![TEST_STOUT_RESOLVE, TEST_MARCH, TEST_RAGE],
+            vec![CARD_STOUT_RESOLVE, TEST_MARCH, TEST_RAGE],
         );
         let stout_b = setup_combat_state(
             &[TEST_DIGGERS],
-            vec![TEST_STOUT_RESOLVE, TEST_RAGE, TEST_MARCH],
+            vec![CARD_STOUT_RESOLVE, TEST_RAGE, TEST_MARCH],
         );
         assert_ne!(
             combat_transposition_key(&stout_a),

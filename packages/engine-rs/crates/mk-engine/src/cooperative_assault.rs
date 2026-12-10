@@ -1663,10 +1663,10 @@ mod tests {
         use crate::action_pipeline::apply_legal_action;
         use crate::legal_actions::enumerate_legal_actions;
         use crate::undo::UndoStack;
+        use mk_data::skills::SKILL_WOLFHAWK_DUELING;
         use mk_types::ids::SkillId;
         use mk_types::modifier::*;
 
-        const SKILL_DUELING: &str = "wolfhawk_dueling";
         const MOD_SKIP_P0: &str = "skip_p0_enemy";
         const CARD_TRICK: &str = "ice_bolt";
 
@@ -1676,14 +1676,14 @@ mod tests {
         apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
         apply_respond(&mut state, 1, true).unwrap();
 
-        state.players[0].skills.push(SkillId::from(SKILL_DUELING));
+        state.players[0].skills.push(SkillId::from(SKILL_WOLFHAWK_DUELING));
         state.combat.as_mut().unwrap().phase = CombatPhase::Block;
         let legal_before = enumerate_legal_actions(&state, 0);
         assert!(
             legal_before
                 .actions
                 .iter()
-                .any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_DUELING)),
+                .any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_WOLFHAWK_DUELING)),
             "Dueling must enumerate in Block phase when player 0's own enemy is eligible"
         );
 
@@ -1721,7 +1721,7 @@ mod tests {
             !legal
                 .actions
                 .iter()
-                .any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_DUELING)),
+                .any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_WOLFHAWK_DUELING)),
             "Dueling must not enumerate when acting player has no eligible assigned enemy"
         );
         let mut undo = UndoStack::new();
@@ -1731,7 +1731,7 @@ mod tests {
                 &mut undo,
                 0,
                 &LegalAction::UseSkill {
-                    skill_id: SkillId::from(SKILL_DUELING),
+                    skill_id: SkillId::from(SKILL_WOLFHAWK_DUELING),
                 },
                 legal.epoch,
             )
