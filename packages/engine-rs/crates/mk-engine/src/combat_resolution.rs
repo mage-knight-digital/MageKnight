@@ -1759,8 +1759,8 @@ pub(crate) fn unassigned_attacks<'a>(
         })
 }
 
-/// Check an enemy's resistance for a stat modifier's exclusion.
-fn enemy_has_resistance(
+/// Check whether an enemy still has `resist` after active resistance-removal modifiers for `player_id`.
+pub(crate) fn enemy_has_resistance(
     modifiers: &[ActiveModifier],
     instance_id: &CombatInstanceId,
     enemy_id: &EnemyId,

@@ -2818,6 +2818,222 @@ fn delphana_masters_strip_defenses() {
 }
 
 #[test]
+fn delphana_masters_white_enables_blue_cancel_against_crystal_sprites() {
+    const UNIT_DM_WHITE: &str = "unit_dm_white";
+    const UNIT_DM_BLUE: &str = "unit_dm_blue";
+    const ENEMY_CRYSTAL_SPRITES: &str = "crystal_sprites";
+    const DELPHANA_CANCEL_ABILITY: usize = 0;
+    const DELPHANA_STRIP_DEFENSES_ABILITY: usize = 3;
+
+    let (mut state, mut undo) = setup_select_enemy_combat(
+        mk_data::units::DELPHANA_MASTERS_UNIT_ID,
+        UNIT_DM_WHITE,
+        &[ENEMY_CRYSTAL_SPRITES],
+    );
+    state
+        .players[0]
+        .units
+        .push(make_ready_unit(mk_data::units::DELPHANA_MASTERS_UNIT_ID, UNIT_DM_BLUE));
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    push_mana_token(&mut state, 0, ManaColor::White);
+    push_mana_token(&mut state, 0, ManaColor::Blue);
+
+    // Before white strip defenses, Crystal Sprites' Ice resistance blocks blue cancel.
+    let legal_before = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal_before.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::ActivateUnit { unit_instance_id, ability_index }
+            if unit_instance_id.as_str() == UNIT_DM_BLUE
+                && *ability_index == DELPHANA_CANCEL_ABILITY
+        )),
+        "blue cancel must not be offered before Crystal Sprites' Ice resistance is removed"
+    );
+
+    // White strip defenses pushes RemoveResistances on Crystal Sprites.
+    activate_unit_ability(
+        &mut state,
+        &mut undo,
+        0,
+        UNIT_DM_WHITE,
+        DELPHANA_STRIP_DEFENSES_ABILITY,
+    );
+    assert!(state.active_modifiers.iter().any(|m| {
+        matches!(m.effect, mk_types::modifier::ModifierEffect::RemoveResistances)
+    }));
+
+    // After white strip defenses, blue cancel must now be offered and resolve.
+    let legal_after = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let cancel_action = legal_after
+        .actions
+        .iter()
+        .find(|a| matches!(
+            a,
+            LegalAction::ActivateUnit { unit_instance_id, ability_index }
+            if unit_instance_id.as_str() == UNIT_DM_BLUE
+                && *ability_index == DELPHANA_CANCEL_ABILITY
+        ))
+        .expect("blue cancel should be offered after RemoveResistances strips Ice resistance")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &cancel_action, legal_after.epoch).unwrap();
+
+    assert!(state.active_modifiers.iter().any(|m| {
+        matches!(m.effect, mk_types::modifier::ModifierEffect::EnemySkipAttack)
+    }));
+    let combat = state.combat.as_ref().unwrap();
+    let player_id = &state.players[0].id;
+    assert_eq!(
+        crate::combat_resolution::unassigned_attacks(combat, player_id, &state.active_modifiers)
+            .count(),
+        0,
+        "Crystal Sprites' attacks should be skipped after blue cancel resolves"
+    );
+}
+
+#[test]
+fn amotep_freezers_freeze_targets_ice_resistant_enemy_after_resistance_removal() {
+    const UNIT_AMOTEP_FREEZERS: &str = "amotep_freezers";
+    const UNIT_AF_ID: &str = "unit_af";
+    const CARD_EXPOSE: &str = "expose";
+    const ENEMY_ICE_MAGES: &str = "ice_mages";
+    const ENEMY_0: &str = "enemy_0";
+    const FREEZE_ABILITY: usize = 2;
+
+    let (mut state, mut undo) = setup_select_enemy_combat(
+        UNIT_AMOTEP_FREEZERS,
+        UNIT_AF_ID,
+        &[ENEMY_ICE_MAGES],
+    );
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.players[0].hand = vec![CardId::from(CARD_EXPOSE)];
+    push_mana_token(&mut state, 0, ManaColor::White);
+    push_mana_token(&mut state, 0, ManaColor::Blue);
+
+    // Before Expose, Freeze must not be offered against Ice-resistant Ice Mages.
+    let legal_before = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal_before.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::ActivateUnit { unit_instance_id, ability_index }
+            if unit_instance_id.as_str() == UNIT_AF_ID && *ability_index == FREEZE_ABILITY
+        )),
+        "Freeze must not be offered before Ice resistance is removed"
+    );
+
+    // Play Expose basic to strip Ice Mages' resistances.
+    let expose_action = legal_before
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_EXPOSE))
+        .expect("Expose basic should be playable")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &expose_action, legal_before.epoch).unwrap();
+
+    // After Expose removes Ice resistance, Freeze is offered and resolves against Ice Mages.
+    let legal_after = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let freeze_action = legal_after
+        .actions
+        .iter()
+        .find(|a| matches!(
+            a,
+            LegalAction::ActivateUnit { unit_instance_id, ability_index }
+            if unit_instance_id.as_str() == UNIT_AF_ID && *ability_index == FREEZE_ABILITY
+        ))
+        .expect("Freeze should be offered once Ice resistance is removed")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &freeze_action, legal_after.epoch).unwrap();
+
+    assert!(state.active_modifiers.iter().any(|m| {
+        matches!(m.effect, mk_types::modifier::ModifierEffect::EnemySkipAttack)
+    }));
+    let combat = state.combat.as_ref().unwrap();
+    let enemy = &combat.enemies[0];
+    let def = mk_data::enemies::get_enemy(ENEMY_ICE_MAGES).unwrap();
+    let armor = crate::combat_resolution::effective_enemy_armor(
+        combat,
+        enemy,
+        def,
+        &state.active_modifiers,
+        &state.players[0].id,
+        0,
+    );
+    assert_eq!(armor, 3, "Ice Mages armor should drop from 6 to 3 after Freeze");
+    assert_eq!(
+        crate::combat_resolution::unassigned_attacks(
+            combat,
+            &state.players[0].id,
+            &state.active_modifiers,
+        )
+        .count(),
+        0,
+        "Ice Mages' attack should be skipped after Freeze"
+    );
+    assert_eq!(enemy.instance_id.as_str(), ENEMY_0);
+}
+
+#[test]
+fn arcane_immune_enemy_keeps_resistance_after_strip_defenses() {
+    const UNIT_DM_WHITE: &str = "unit_dm_white";
+    const UNIT_DM_RED: &str = "unit_dm_red";
+    const ENEMY_BLOOD_DEMON: &str = "blood_demon";
+    const ENEMY_0: &str = "enemy_0";
+    const DELPHANA_DESTROY_IF_BLOCKED_ABILITY: usize = 1;
+    const DELPHANA_STRIP_DEFENSES_ABILITY: usize = 3;
+
+    // Blood Demon has Fire resistance AND ArcaneImmunity.
+    let (mut state, mut undo) = setup_select_enemy_combat(
+        mk_data::units::DELPHANA_MASTERS_UNIT_ID,
+        UNIT_DM_WHITE,
+        &[ENEMY_BLOOD_DEMON],
+    );
+    state
+        .players[0]
+        .units
+        .push(make_ready_unit(mk_data::units::DELPHANA_MASTERS_UNIT_ID, UNIT_DM_RED));
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    push_mana_token(&mut state, 0, ManaColor::White);
+    push_mana_token(&mut state, 0, ManaColor::Red);
+
+    // Strip Defenses can target Blood Demon, but ArcaneImmunity blocks RemoveResistances.
+    activate_unit_ability(
+        &mut state,
+        &mut undo,
+        0,
+        UNIT_DM_WHITE,
+        DELPHANA_STRIP_DEFENSES_ABILITY,
+    );
+    assert!(
+        !state.active_modifiers.iter().any(|m| {
+            matches!(m.effect, mk_types::modifier::ModifierEffect::RemoveResistances)
+        }),
+        "ArcaneImmunity must block RemoveResistances from Strip Defenses"
+    );
+
+    let player_id = &state.players[0].id;
+    assert!(
+        crate::combat_resolution::enemy_has_resistance(
+            &state.active_modifiers,
+            &mk_types::ids::CombatInstanceId::from(ENEMY_0),
+            &mk_types::ids::EnemyId::from(ENEMY_BLOOD_DEMON),
+            ResistanceElement::Fire,
+            Some(player_id),
+        ),
+        "Arcane Immune Blood Demon must retain Fire resistance"
+    );
+
+    let legal_after = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal_after.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::ActivateUnit { unit_instance_id, ability_index }
+            if unit_instance_id.as_str() == UNIT_DM_RED
+                && *ability_index == DELPHANA_DESTROY_IF_BLOCKED_ABILITY
+        )),
+        "Red destroy-if-blocked must remain unavailable against Arcane Immune Fire-resistant Blood Demon"
+    );
+}
+
+#[test]
 fn arcane_immunity_blocks_skip_attack() {
     // Shadow has ArcaneImmunity. Weaken template: armor_change blocked by AI, attack_change not.
     // Use shocktroops weaken (no AI exclusion filter) against shadow.

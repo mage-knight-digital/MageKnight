@@ -511,6 +511,83 @@ fn chill_basic_excludes_ice_resistant_enemies() {
 }
 
 #[test]
+fn chill_basic_targets_ice_resistant_enemy_after_resistance_removal() {
+    const CARD_CHILL: &str = "chill";
+    const CARD_EXPOSE: &str = "expose";
+    const ENEMY_ICE_MAGES: &str = "ice_mages";
+    const ENEMY_0: &str = "enemy_0";
+
+    let (mut state, mut undo) = setup_card_combat(CARD_CHILL, &[ENEMY_ICE_MAGES]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.players[0].hand = vec![CardId::from(CARD_EXPOSE), CardId::from(CARD_CHILL)];
+    for color in [ManaColor::White, ManaColor::Blue] {
+        state.players[0].pure_mana.push(ManaToken {
+            color,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+    }
+
+    // Without prior resistance removal, Chill finds no non-Ice-resistant enemy and fizzles.
+    {
+        let mut without_removal = state.clone();
+        let mut without_undo = undo.clone();
+        let legal = enumerate_legal_actions_with_undo(&without_removal, 0, &without_undo);
+        let chill_action = legal
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_CHILL))
+            .expect("chill basic should be playable")
+            .clone();
+        apply_legal_action(&mut without_removal, &mut without_undo, 0, &chill_action, legal.epoch)
+            .unwrap();
+        assert!(
+            !without_removal
+                .active_modifiers
+                .iter()
+                .any(|m| matches!(m.effect, ModifierEffect::EnemySkipAttack | ModifierEffect::RemoveFireResistance)),
+            "chill basic must fizzle when Ice Mages still has Ice resistance"
+        );
+    }
+
+    // Play Expose basic to remove Ice Mages' resistances first.
+    let legal_expose = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let expose_action = legal_expose
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_EXPOSE))
+        .expect("expose basic should be playable")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &expose_action, legal_expose.epoch).unwrap();
+
+    // Now Chill basic targets Ice Mages and applies skip attack + remove fire resistance.
+    let legal_chill = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let chill_action = legal_chill
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_CHILL))
+        .expect("chill basic should be playable after expose")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &chill_action, legal_chill.epoch).unwrap();
+
+    assert!(state.players[0].pending.active.is_none());
+    assert!(
+        state.active_modifiers.iter().any(|m| {
+            matches!(m.effect, ModifierEffect::EnemySkipAttack)
+                && matches!(&m.scope, ModifierScope::OneEnemy { enemy_id } if enemy_id == ENEMY_0)
+        }),
+        "chill basic should skip Ice Mages' attack after Ice resistance is removed"
+    );
+    assert!(
+        state.active_modifiers.iter().any(|m| {
+            matches!(m.effect, ModifierEffect::RemoveFireResistance)
+                && matches!(&m.scope, ModifierScope::OneEnemy { enemy_id } if enemy_id == ENEMY_0)
+        }),
+        "chill basic should push RemoveFireResistance on Ice Mages after Ice resistance is removed"
+    );
+}
+
+#[test]
 fn chill_powered_reduces_armor() {
     // Chill powered: skip attack + armor -4 (min 1)
     let (mut state, mut undo) = setup_card_combat("chill", &["prowlers"]);
