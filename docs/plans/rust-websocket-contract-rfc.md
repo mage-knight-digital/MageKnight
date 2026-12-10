@@ -36,7 +36,7 @@ This is a **projection of a real seed-42 Rust socket fixture**, not a complete v
 }
 ```
 
-The fixture also sends the selected action and the unit variant `"SubsetConfirm"`, records a later `pending: null`, errors, `pong`, and lobby frames, and normalizes generated room and session credentials. `decodeServerMessage.ts` checks discriminants, selected snapshot containers, opaque action token shapes, event type strings, lobby fields, and safe integer epochs, but not the entire snapshot. Invalid frames are reported and dropped. Unknown mandatory actions must not enable guessed actions. Server serde, epoch, acting-player, and legal-action checks remain authoritative. The [legacy TypeScript protocol page](../reference/websocket-protocol.md) describes a different protocol.
+The fixture also sends the selected action and the unit variant `"SubsetConfirm"`, records a later `pending: null`, errors, `pong`, and lobby frames, and normalizes generated room and session credentials. `decodeServerMessage.ts` checks discriminants, selected snapshot containers, opaque action token shapes, event type strings, lobby fields, and safe integer epochs, but not the entire snapshot. Invalid frames are reported and dropped. Unknown mandatory actions must not enable guessed actions. Server serde, epoch, acting-player, and legal-action checks remain authoritative. The retired legacy TypeScript protocol page (`docs/reference/websocket-protocol.md`) described a different protocol.
 
 The legacy state declares fields Rust does not send: top-level `validActions`; player `pendingChoice`, `pendingRewards`, `pendingGladeWoundChoice`, `pendingDiscard`, `pendingDeepMineChoice`, `pendingUnitMaintenance`, `pendingLevelUpRewards`, and `pendingLevelUps`; hex `ruinsToken` and `shieldTokens`; and mana-token `source`. Compare `packages/shared/src/types/clientState.ts` with `packages/engine-rs/crates/mk-types/src/client_state.rs`. Other absent fields include unit `attachedBannerId`, `isBondsUnit`, and `manaToken`; kept-enemy `attacks` and `resistances`; offer `commonSkills` and `monasteryAdvancedActions`; deck-count `regularUnits` and `eliteUnits`; combat-enemy `damageAssigned`; and dummy-player `turnsRemainingMin` and `turnsRemainingMax`. Remove or adapt consumers rather than inventing values; Rust supplies legal actions separately in the envelope.
 
@@ -60,7 +60,7 @@ Replay artifacts have a **separate envelope and lifecycle**, but reuse live `Cli
 
 The Rust CI job sets `MK_WS_CONTRACT_FIXTURE`, produces the fixture, and runs `RustGameConnection.test.ts`; the test fails if the specified file is missing. Ordinary client tests skip it when the variable is unset. #1341 widened the job's path filter to cover `packages/shared/**`, `ReplayProvider.tsx`, the client package and TypeScript configuration, and `bun.lock`, in addition to the engine, Python SDK, client wire code, and the workflow. It also added the client typecheck and the generated-output drift check.
 
-`packages/shared` still generates deep and network schemas during normal builds, and `check:network-version` protects the legacy TypeScript protocol rather than Rust messages. #1216 is closed, but that does not complete this cutover. Inventory imports, builds, replay, and external consumers; migrate supported consumers, then remove the shared deep/network schemas and `check:network-version` (#1327). The deterministic generated-output drift check and required fixture replace that legacy guard; they are not a protocol-version guard.
+`packages/shared` previously generated deep and network schemas during normal builds while `check:network-version` guarded the legacy TypeScript protocol rather than Rust messages. Following the #1216 and #1325 cutover, #1327 inventoried consumers and retired the shared deep/network schemas, `networkProtocol.ts`, `schemaTypes.ts`, `check:network-version`, and the legacy `docs/reference/websocket-protocol.md` page, leaving `@mage-knight/shared` building via `bunup` only. The deterministic generated-output drift check and required fixture are the remaining wire-contract checks; they are not a protocol-version guard.
 
 ## Before first public deployment
 
@@ -82,7 +82,7 @@ Owner-visible choice data for Circlet of Proficiency and Tome of All Spells (#13
 | --- | --- | --- |
 | Generate and commit ts-rs wire types; fix skipped-field optionality; add the drift check and fixture coverage | #1325 | Merged in #1341 |
 | Migrate client consumers off the legacy shared `ClientGameState` and remove the cast | #1326 | Open |
-| Inventory consumers; retire the legacy shared deep/network schemas and `check:network-version` | #1327 | Open |
+| Inventory consumers; retire the legacy shared deep/network schemas and `check:network-version` | #1327 | Open (implemented in #1354) |
 | Per-viewer choice data for Circlet and Tome | #1328 | Merged in #1337 |
 | Protocol version check and matched client/server deployment | #1329 | Open; due before the first public deployment |
 | Treat `mk-cli` debug-string replay actions as display-only data | #1345 | Open |

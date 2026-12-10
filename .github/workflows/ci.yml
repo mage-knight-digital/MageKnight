@@ -45,12 +45,6 @@ jobs:
       - name: bun install (workspace)
         run: bun install
 
-      - name: Check network protocol version against PR base
-        if: github.event_name == 'pull_request'
-        env:
-          PROTOCOL_BASE_REF: ${{ github.event.pull_request.base.sha }}
-        run: bun run --filter @mage-knight/shared check:network-version
-
       - name: bun run build (all packages)
         run: bun run build
 
