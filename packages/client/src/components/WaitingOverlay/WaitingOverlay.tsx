@@ -1,6 +1,7 @@
 import { useGame } from "../../hooks/useGame";
 import { useIsMyTurn } from "../../hooks/useIsMyTurn";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
+import { isCooperativeAssaultResponder } from "../../rust/legalActionUtils";
 import "./WaitingOverlay.css";
 
 /**
@@ -14,8 +15,15 @@ export function WaitingOverlay() {
   const isMyTurn = useIsMyTurn();
   const myPlayer = useMyPlayer();
 
-  // Don't show overlay if it's my turn, if I own an active pending choice, or if no state is loaded
-  const hasOwnPending = myPlayer?.pending != null && legalActions.length > 0;
+  // Don't show overlay if it's my turn, if I own an active pending choice
+  // or cooperative assault response, or if no state is loaded
+  const isCoopResponder = isCooperativeAssaultResponder(
+    state,
+    myPlayer?.id,
+    legalActions,
+  );
+  const hasOwnPending =
+    (myPlayer?.pending != null && legalActions.length > 0) || isCoopResponder;
   if (isMyTurn || hasOwnPending || !state) return null;
 
   // Find current player's hero name
@@ -27,7 +35,9 @@ export function WaitingOverlay() {
   return (
     <div className="waiting-overlay">
       <div className="waiting-overlay__message">
-        Waiting for {playerName}&apos;s turn...
+        {state.pendingCooperativeAssault
+          ? "Waiting for cooperative assault responses..."
+          : `Waiting for ${playerName}'s turn...`}
       </div>
     </div>
   );

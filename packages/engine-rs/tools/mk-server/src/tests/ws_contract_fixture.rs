@@ -7,18 +7,20 @@ use mk_server::protocol::{
     SCENARIO_FULL_CONQUEST_2P,
 };
 use mk_types::enums::{
-    BasicManaColor, CombatPhase, CombatType, Element, GladeWoundChoice, Hero, ManaColor,
-    ManaSourceType, SidewaysAs, SiteType, Terrain, TileId, TimeOfDay,
+    BasicManaColor, CombatPhase, CombatType, Element, EnemyColor, GladeWoundChoice, Hero,
+    ManaColor, ManaSourceType, RoundPhase, SidewaysAs, SiteType, Terrain, TileId, TimeOfDay,
 };
 use mk_types::events::{CardPlayMode, GameEvent};
 use mk_types::hex::HexCoord;
 use mk_types::ids::{
-    CardId, CombatInstanceId, EnemyId, PlayerId, SkillId, TacticId, UnitId, UnitInstanceId,
+    CardId, CombatInstanceId, EnemyId, EnemyTokenId, PlayerId, SkillId, TacticId, UnitId,
+    UnitInstanceId,
 };
 use mk_types::legal_action::{
     CardEndTurnDecision, LegalAction, ManaSourceInfo, TacticDecisionData,
 };
 use mk_types::modifier::CombatValueType;
+use mk_types::state::{HexEnemy, HexState, PlayerFlags, Site};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -34,6 +36,10 @@ const TACTIC_RETHINK: &str = "rethink";
 const SUBSET_CONFIRM: &str = "SubsetConfirm";
 
 const SAMPLE_PLAYER_ID: &str = "player_0";
+const SAMPLE_PLAYER_1_ID: &str = "player_1";
+const SAMPLE_TACTIC_ID: &str = "early_bird";
+const SAMPLE_GUARDSMEN_TOKEN: &str = "guardsmen_1";
+const SAMPLE_PROWLERS_TOKEN: &str = "prowlers_1";
 const SAMPLE_CARD_ID: &str = "march";
 const SAMPLE_SPELL_ID: &str = "fireball";
 const SAMPLE_ARTIFACT_ID: &str = "banner_of_command";
@@ -834,8 +840,9 @@ async fn websocket_contract_fixture() {
     let legal_actions = all_legal_action_samples();
     let events = all_game_event_samples();
 
+    let rooms = Arc::new(Mutex::new(RoomRegistry::new()));
     let app = build_router(
-        Arc::new(Mutex::new(RoomRegistry::new())),
+        Arc::clone(&rooms),
         Arc::new(Mutex::new(LocalSessionRegistry::new())),
         None,
     );
@@ -954,6 +961,118 @@ async fn websocket_contract_fixture() {
             > 0
     );
 
+    // Drain online_p2's lobby_update, game_started, and initial state_update, then drive a live cooperative
+    // assault proposal/cancel round-trip to capture authoritative pendingCooperativeAssault wire frames.
+    let p2_lobby_started = ws_recv_json(&mut online_p2).await;
+    assert_eq!(p2_lobby_started["type"], "lobby_update");
+    let p2_game_started = ws_recv_json(&mut online_p2).await;
+    assert_eq!(p2_game_started["type"], "game_started");
+    let p2_initial_update = ws_recv_json(&mut online_p2).await;
+    assert_eq!(p2_initial_update["type"], MSG_STATE_UPDATE);
+
+    let city_coord = HexCoord::new(2, 0);
+    {
+        let mut registry = rooms.lock().await;
+        registry.mutate_room_game_and_broadcast(&actual_room_id, |state, _undo| {
+            state.round_phase = RoundPhase::PlayerTurns;
+            state.current_player_index = 0;
+            for player in &mut state.players {
+                player.selected_tactic = Some(TacticId::from(SAMPLE_TACTIC_ID));
+                player.flags.insert(PlayerFlags::TACTIC_FLIPPED);
+            }
+            let neighbors = city_coord.neighbors();
+            state.players[0].position = Some(neighbors[0]);
+            state.players[1].position = Some(neighbors[1]);
+
+            let enemies = [
+                HexEnemy {
+                    token_id: EnemyTokenId::from(SAMPLE_GUARDSMEN_TOKEN),
+                    color: EnemyColor::Gray,
+                    is_revealed: true,
+                },
+                HexEnemy {
+                    token_id: EnemyTokenId::from(SAMPLE_PROWLERS_TOKEN),
+                    color: EnemyColor::Gray,
+                    is_revealed: true,
+                },
+            ]
+            .into_iter()
+            .collect();
+            state.map.hexes.insert(
+                city_coord.key(),
+                HexState {
+                    coord: city_coord,
+                    terrain: Terrain::Plains,
+                    tile_id: TileId::Core6BlueCity,
+                    site: Some(Site {
+                        site_type: SiteType::City,
+                        owner: None,
+                        is_conquered: false,
+                        is_burned: false,
+                        city_color: Some(BasicManaColor::Blue),
+                        mine_color: None,
+                        deep_mine_colors: None,
+                    }),
+                    rampaging_enemies: Default::default(),
+                    enemies,
+                    ruins_token: None,
+                    shield_tokens: Vec::new(),
+                },
+            );
+        });
+    }
+
+    let p0_ready = ws_recv_json(&mut online).await;
+    let _p1_ready = ws_recv_json(&mut online_p2).await;
+    let propose_action = p0_ready["legal_actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a.get("ProposeCooperativeAssault").is_some())
+        .cloned()
+        .expect("player_0 must be offered ProposeCooperativeAssault");
+    ws_send_json(
+        &mut online,
+        json!({ "type": "action", "epoch": p0_ready["epoch"], "action": propose_action }),
+    )
+    .await;
+
+    let cooperative_proposer_pending = ws_recv_json(&mut online).await;
+    let cooperative_responder_pending = ws_recv_json(&mut online_p2).await;
+    assert_eq!(cooperative_proposer_pending["state"]["viewerPlayerId"], SAMPLE_PLAYER_ID);
+    assert_eq!(cooperative_responder_pending["state"]["viewerPlayerId"], SAMPLE_PLAYER_1_ID);
+    assert_eq!(
+        cooperative_proposer_pending["state"]["pendingCooperativeAssault"]["initiatorId"],
+        SAMPLE_PLAYER_ID,
+        "unexpected proposer frame: {cooperative_proposer_pending}"
+    );
+    assert_eq!(
+        cooperative_responder_pending["state"]["pendingCooperativeAssault"]["cityColor"],
+        "blue",
+        "unexpected responder frame: {cooperative_responder_pending}"
+    );
+    assert!(cooperative_responder_pending["state"]["players"][0]["hand"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    // Cancel from proposer and verify proposal clears
+    let cancel_action = cooperative_proposer_pending["legal_actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a.as_str() == Some("CancelCooperativeProposal"))
+        .cloned()
+        .expect("proposer must be offered CancelCooperativeProposal");
+    ws_send_json(
+        &mut online,
+        json!({ "type": "action", "epoch": cooperative_proposer_pending["epoch"], "action": cancel_action }),
+    )
+    .await;
+    let p0_after_cancel = ws_recv_json(&mut online).await;
+    let _p1_after_cancel = ws_recv_json(&mut online_p2).await;
+    assert!(p0_after_cancel["state"].get("pendingCooperativeAssault").is_none());
+
     replace_generated_id(&mut joined["gameId"], FIXTURE_ROOM_ID);
     replace_generated_id(&mut joined["sessionToken"], FIXTURE_SESSION_TOKEN);
     replace_generated_id(&mut joined["lobby"]["gameId"], FIXTURE_ROOM_ID);
@@ -1013,6 +1132,8 @@ async fn websocket_contract_fixture() {
             "lobbyUpdate": lobby_update,
             "gameStarted": game_started,
             "redactedStateUpdate": redacted_state_update,
+            "cooperativeProposerPending": cooperative_proposer_pending,
+            "cooperativeResponderPending": cooperative_responder_pending,
             "plainError": plain_error,
             "contractSamples": {
                 "legalActions": legal_actions,

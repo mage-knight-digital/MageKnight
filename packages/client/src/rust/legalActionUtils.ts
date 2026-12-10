@@ -11,11 +11,15 @@ import {
   RECRUIT_SITE_MONASTERY,
   RECRUIT_SITE_VILLAGE,
   UNITS,
+  type ClientGameState,
   type ClientPlayer,
   type UnitId,
   type UnitState,
 } from "@mage-knight/shared";
 import {
+  ACTION_CANCEL_COOPERATIVE_PROPOSAL,
+  ACTION_PROPOSE_COOPERATIVE_ASSAULT,
+  ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
   type LegalAction,
   type RustClientPlayerFields,
   type RustClientUnitFields,
@@ -1241,4 +1245,89 @@ export function hasAction(actions: LegalAction[], type: string): boolean {
 /** Find the first action of the given type. */
 export function findAction(actions: LegalAction[], type: string): LegalAction | undefined {
   return actions.find(a => actionType(a) === type);
+}
+
+// =============================================================================
+// Cooperative assault actions
+// =============================================================================
+
+export interface CooperativeProposalOption {
+  readonly hexCoord: { readonly q: number; readonly r: number };
+  readonly invitedPlayerIdxs: readonly number[];
+  readonly distribution: readonly (readonly [number, number])[];
+  readonly action: LegalAction;
+}
+
+export interface CooperativeAssaultActions {
+  readonly proposeOptions: readonly CooperativeProposalOption[];
+  readonly acceptAction?: LegalAction;
+  readonly declineAction?: LegalAction;
+  readonly cancelAction?: LegalAction;
+}
+
+/**
+ * Extract exact server-provided cooperative assault proposal, response, and
+ * cancellation actions without synthesizing or mutating payloads.
+ */
+export function extractCooperativeAssaultActions(
+  actions: readonly LegalAction[],
+): CooperativeAssaultActions {
+  const proposeOptions: CooperativeProposalOption[] = [];
+  let acceptAction: LegalAction | undefined;
+  let declineAction: LegalAction | undefined;
+  let cancelAction: LegalAction | undefined;
+
+  for (const action of actions) {
+    if (action === ACTION_CANCEL_COOPERATIVE_PROPOSAL) {
+      cancelAction = action;
+      continue;
+    }
+    if (typeof action !== "object" || action === null) continue;
+
+    if (ACTION_PROPOSE_COOPERATIVE_ASSAULT in action) {
+      const payload = action.ProposeCooperativeAssault;
+      proposeOptions.push({
+        hexCoord: payload.hex_coord,
+        invitedPlayerIdxs: payload.invited_player_idxs,
+        distribution: payload.distribution,
+        action,
+      });
+    } else if (ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL in action) {
+      if (action.RespondToCooperativeProposal.accept) {
+        acceptAction = action;
+      } else {
+        declineAction = action;
+      }
+    }
+  }
+
+  return {
+    proposeOptions,
+    acceptAction,
+    declineAction,
+    cancelAction,
+  };
+}
+
+/**
+ * Return true only when `playerId` is the active viewer of a pending
+ * cooperative assault proposal, is an unaccepted invitee, and holds a server
+ * response action.
+ */
+export function isCooperativeAssaultResponder(
+  state: ClientGameState | null,
+  playerId: string | null | undefined,
+  actions: readonly LegalAction[],
+): boolean {
+  if (!state || !playerId || state.combat != null) return false;
+  if (state.viewerPlayerId && state.viewerPlayerId !== playerId) return false;
+
+  const proposal = state.pendingCooperativeAssault;
+  if (!proposal) return false;
+  if (proposal.initiatorId === playerId) return false;
+  if (!proposal.invitedPlayerIds.includes(playerId)) return false;
+  if (proposal.acceptedPlayerIds.includes(playerId)) return false;
+
+  const coopActions = extractCooperativeAssaultActions(actions);
+  return coopActions.acceptAction != null || coopActions.declineAction != null;
 }

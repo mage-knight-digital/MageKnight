@@ -94,6 +94,8 @@ export type {
   ClientTileSlot,
   ClientMapState,
   ClientGameOffers,
+  ClientCooperativeDistributionEntry,
+  ClientCooperativeAssaultProposal,
   ClientGameState,
   ClientCombatState,
   ClientCombatEnemy,

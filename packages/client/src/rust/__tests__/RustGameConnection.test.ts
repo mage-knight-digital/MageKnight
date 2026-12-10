@@ -327,6 +327,27 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
     expect(redactedState.players[1]?.handCount).toBeGreaterThan(0);
     expect(online.options.onError).not.toHaveBeenCalled();
 
+    online.deliver(JSON.stringify(fixture["cooperativeResponderPending"]));
+    expect(online.options.onGameUpdate).toHaveBeenCalledTimes(2);
+    const [coopState, coopActions] = online.options.onGameUpdate.mock.calls[1]!;
+    expect(coopState.viewerPlayerId).toBe("player_1");
+    expect(coopState.pendingCooperativeAssault).toEqual({
+      initiatorId: "player_0",
+      initiatorIdx: 0,
+      hexCoord: { q: 2, r: 0 },
+      cityColor: "blue",
+      invitedPlayerIds: ["player_1"],
+      invitedPlayerIdxs: [1],
+      distribution: [
+        { playerId: "player_0", playerIdx: 0, enemyCount: 1 },
+        { playerId: "player_1", playerIdx: 1, enemyCount: 1 },
+      ],
+      acceptedPlayerIds: [],
+      acceptedPlayerIdxs: [],
+    });
+    expect(coopActions).toContainEqual({ RespondToCooperativeProposal: { accept: true } });
+    expect(coopActions).toContainEqual({ RespondToCooperativeProposal: { accept: false } });
+
     const validUpdate = {
       type: SERVER_MSG_STATE_UPDATE,
       state: initial,
@@ -378,6 +399,8 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
         ${JSON.stringify(fixture["lobbyUpdate"])},
         ${JSON.stringify(fixture["gameStarted"])},
         ${JSON.stringify(fixture["redactedStateUpdate"])},
+        ${JSON.stringify(fixture["cooperativeProposerPending"])},
+        ${JSON.stringify(fixture["cooperativeResponderPending"])},
         ${JSON.stringify(fixture["plainError"])},
       ];
       export const liveClientFrames: ClientMessage[] = [

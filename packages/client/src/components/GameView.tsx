@@ -35,6 +35,7 @@ import { TerrainCostReductionOverlay } from "./Overlays/TerrainCostReductionOver
 import { PlunderDecisionOverlay } from "./Overlays/PlunderDecisionOverlay";
 import { LevelUpRewardSelection } from "./Overlays/LevelUpRewardSelection";
 import { HealingAllocationOverlay } from "./Overlays/HealingAllocationOverlay";
+import { CooperativeAssaultOverlay } from "./Overlays/CooperativeAssaultOverlay";
 import { CombatOverlay, PixiCombatOverlay } from "./Combat";
 import { OfferView, type OfferPane } from "./OfferView";
 import { ReplayControls, PolicyInfoPanel } from "./Replay";
@@ -142,6 +143,7 @@ export function GameView() {
         isOpen={isHealingOverlayOpen}
         onClose={handleCloseHealing}
       />
+      <CooperativeAssaultOverlay />
       {inCombat && (
         <>
           <PixiCombatOverlay combat={state.combat} />

@@ -47,6 +47,38 @@ pub struct ClientGameState {
     pub game_ended: bool,
     pub total_rounds: u32,
     pub dummy_player: Option<ClientDummyPlayer>,
+    /// Pending cooperative city assault proposal visible to participants and table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub pending_cooperative_assault: Option<ClientCooperativeAssaultProposal>,
+}
+
+/// Filtered cooperative city assault proposal visible to all players.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientCooperativeAssaultProposal {
+    pub initiator_id: PlayerId,
+    pub initiator_idx: usize,
+    pub hex_coord: HexCoord,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub city_color: Option<BasicManaColor>,
+    pub invited_player_ids: Vec<PlayerId>,
+    pub invited_player_idxs: Vec<usize>,
+    pub distribution: Vec<ClientCooperativeDistributionEntry>,
+    pub accepted_player_ids: Vec<PlayerId>,
+    pub accepted_player_idxs: Vec<usize>,
+}
+
+/// Single participant's enemy count in a cooperative assault proposal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientCooperativeDistributionEntry {
+    pub player_id: PlayerId,
+    pub player_idx: usize,
+    pub enemy_count: u32,
 }
 
 // =============================================================================

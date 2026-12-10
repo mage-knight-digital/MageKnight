@@ -19,6 +19,7 @@ import {
   evaluateHealingAllocation,
   extractArtifactSelectionOptions,
   extractCircletOfProficiencyOptions,
+  extractCooperativeAssaultActions,
   extractCrystalRollColorOptions,
   extractDamageToHeroOptions,
   extractDamageToUnitOptions,
@@ -29,11 +30,15 @@ import {
   getEnemyDamageAssignment,
   getSiteHealingCost,
   groupCardActions,
+  isCooperativeAssaultResponder,
   pickNextHealingAction,
   reputationInfluenceBonus,
 } from "../legalActionUtils";
 import type { LegalAction, RustClientPlayerFields, RustClientUnitFields } from "../types";
-import { createMinimalPlayer } from "../../../__tests__/helpers/clientStateFixtures";
+import {
+  createMinimalPlayer,
+  createMinimalState,
+} from "../../../__tests__/helpers/clientStateFixtures";
 
 it("keeps actions for duplicate cards in separate hand-slot groups", () => {
   const actions: LegalAction[] = [
@@ -469,5 +474,90 @@ describe("getEnemyDamageAssignment", () => {
       { selectionIndex: 0, action: circlet0 },
       { selectionIndex: 1, action: circlet1 },
     ]);
+  });
+});
+
+describe("cooperative assault legal action extractors", () => {
+  it("extracts exact ProposeCooperativeAssault, RespondToCooperativeProposal, and CancelCooperativeProposal tokens", () => {
+    const propose1: LegalAction = {
+      ProposeCooperativeAssault: {
+        hex_coord: { q: 2, r: 0 },
+        invited_player_idxs: [1],
+        distribution: [
+          [0, 2],
+          [1, 1],
+        ],
+      },
+    };
+    const propose2: LegalAction = {
+      ProposeCooperativeAssault: {
+        hex_coord: { q: 2, r: 0 },
+        invited_player_idxs: [1],
+        distribution: [
+          [0, 1],
+          [1, 2],
+        ],
+      },
+    };
+    const accept: LegalAction = { RespondToCooperativeProposal: { accept: true } };
+    const decline: LegalAction = { RespondToCooperativeProposal: { accept: false } };
+    const cancel: LegalAction = "CancelCooperativeProposal";
+
+    const proposeExtracted = extractCooperativeAssaultActions(["EndTurn", propose1, propose2]);
+    expect(proposeExtracted.proposeOptions).toHaveLength(2);
+    expect(proposeExtracted.proposeOptions[0]?.action).toBe(propose1);
+    expect(proposeExtracted.proposeOptions[1]?.action).toBe(propose2);
+    expect(proposeExtracted.acceptAction).toBeUndefined();
+    expect(proposeExtracted.declineAction).toBeUndefined();
+    expect(proposeExtracted.cancelAction).toBeUndefined();
+
+    const respondExtracted = extractCooperativeAssaultActions([accept, decline]);
+    expect(respondExtracted.proposeOptions).toEqual([]);
+    expect(respondExtracted.acceptAction).toBe(accept);
+    expect(respondExtracted.declineAction).toBe(decline);
+    expect(respondExtracted.cancelAction).toBeUndefined();
+
+    const cancelExtracted = extractCooperativeAssaultActions([cancel, "EndTurn"]);
+    expect(cancelExtracted.cancelAction).toBe(cancel);
+  });
+
+  it("validates responder eligibility strictly against proposal, viewerPlayerId, and legalActions", () => {
+    const accept: LegalAction = { RespondToCooperativeProposal: { accept: true } };
+    const decline: LegalAction = { RespondToCooperativeProposal: { accept: false } };
+    const state = createMinimalState({
+      turnOrder: ["player_0", "player_1", "player_2"],
+      currentPlayerId: "player_0",
+      viewerPlayerId: "player_1",
+      players: [
+        createMinimalPlayer({ id: "player_0" }),
+        createMinimalPlayer({ id: "player_1" }),
+        createMinimalPlayer({ id: "player_2" }),
+      ],
+      pendingCooperativeAssault: {
+        initiatorId: "player_0",
+        initiatorIdx: 0,
+        hexCoord: { q: 2, r: 0 },
+        cityColor: "blue",
+        invitedPlayerIds: ["player_1", "player_2"],
+        invitedPlayerIdxs: [1, 2],
+        distribution: [
+          { playerId: "player_0", playerIdx: 0, enemyCount: 1 },
+          { playerId: "player_1", playerIdx: 1, enemyCount: 1 },
+          { playerId: "player_2", playerIdx: 2, enemyCount: 1 },
+        ],
+        acceptedPlayerIds: ["player_2"],
+        acceptedPlayerIdxs: [2],
+      },
+    });
+
+    expect(isCooperativeAssaultResponder(state, "player_1", [accept, decline])).toBe(true);
+    // Initiator is never a responder even if response tokens were injected
+    expect(isCooperativeAssaultResponder({ ...state, viewerPlayerId: "player_0" }, "player_0", [accept])).toBe(false);
+    // Already-accepted invitee cannot respond again
+    expect(isCooperativeAssaultResponder({ ...state, viewerPlayerId: "player_2" }, "player_2", [accept])).toBe(false);
+    // Mismatched viewerPlayerId blocks submission under wrong player
+    expect(isCooperativeAssaultResponder({ ...state, viewerPlayerId: "player_0" }, "player_1", [accept])).toBe(false);
+    // Requires at least one RespondToCooperativeProposal legal action
+    expect(isCooperativeAssaultResponder(state, "player_1", ["EndTurn"])).toBe(false);
   });
 });

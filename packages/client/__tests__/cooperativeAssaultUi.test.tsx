@@ -1,0 +1,971 @@
+import { describe, expect, it } from "bun:test";
+import { act, useContext, type ReactNode } from "react";
+import {
+  CARD_MARCH,
+  CARD_RAGE,
+  CITY_COLOR_BLUE,
+  CITY_COLOR_RED,
+  COMBAT_PHASE_RANGED_SIEGE,
+  GAME_LAUNCH_MODE_HOTSEAT,
+  GAME_SEAT_CONTROLLER_LOCAL,
+  HERO_ARYTHEA,
+  HERO_GOLDYX,
+  HERO_TOVAK,
+  RECRUIT_SITE_CITY,
+  SCENARIO_FULL_CONQUEST_2P,
+  SCENARIO_FULL_CONQUEST_3P,
+  TERRAIN_PLAINS,
+  type GameConfig,
+} from "@mage-knight/shared";
+import { GameContext, type GameContextValue } from "../src/context/GameContext";
+import { evaluateActionDispatch } from "../src/context/GameProvider";
+import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
+import { GameIntroProvider } from "../src/contexts/GameIntroContext";
+import { OverlayProvider } from "../src/contexts/OverlayContext";
+import {
+  CooperativeAssaultOverlay,
+  buildCooperativeAssaultModel,
+} from "../src/components/Overlays/CooperativeAssaultOverlay";
+import { WaitingOverlay } from "../src/components/WaitingOverlay";
+import {
+  LOBBY_STATUS_STARTED,
+  type LegalAction,
+  type ServerMessage,
+} from "../src/rust";
+import type {
+  ClientCooperativeAssaultProposal as WireClientCooperativeAssaultProposal,
+  ClientGameState as WireClientGameState,
+} from "../src/rust/types";
+import {
+  createMinimalPlayer,
+  createMinimalState,
+  createMockGameContext,
+  createWirePlayer,
+  createWireState,
+} from "./helpers/clientStateFixtures";
+import { mountInDom } from "./helpers/domTestHarness";
+import type { FakeSocketContext } from "./helpers/fakeWebSocketHarness";
+import { mountGameProviderHarness } from "./helpers/gameProviderTestHarness";
+
+const HOTSEAT_2P_CONFIG: GameConfig = {
+  launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+  scenarioId: SCENARIO_FULL_CONQUEST_2P,
+  heroIds: [HERO_ARYTHEA, HERO_TOVAK],
+  playerIds: ["player_0", "player_1"],
+  seats: [
+    { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+    { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+  ],
+};
+
+const HOTSEAT_3P_CONFIG: GameConfig = {
+  launchMode: GAME_LAUNCH_MODE_HOTSEAT,
+  scenarioId: SCENARIO_FULL_CONQUEST_3P,
+  heroIds: [HERO_ARYTHEA, HERO_TOVAK, HERO_GOLDYX],
+  playerIds: ["player_0", "player_1", "player_2"],
+  seats: [
+    { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+    { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+    { playerId: "player_2", heroId: HERO_GOLDYX, controller: GAME_SEAT_CONTROLLER_LOCAL },
+  ],
+};
+
+const CITY_COORD = { q: 2, r: 0 } as const;
+
+const CITY_MAP_HEXES: WireClientGameState["map"]["hexes"] = {
+  "2,0": {
+    coord: CITY_COORD,
+    terrain: TERRAIN_PLAINS,
+    tileId: "core_6_blue_city",
+    site: {
+      siteType: RECRUIT_SITE_CITY,
+      owner: null,
+      isConquered: false,
+      isBurned: false,
+      cityColor: CITY_COLOR_BLUE,
+      mineColor: null,
+    },
+    rampagingEnemies: [],
+    enemies: [
+      { color: "gray", isRevealed: true, tokenId: "guardsmen_1" },
+      { color: "gray", isRevealed: true, tokenId: "prowlers_1" },
+      { color: "violet", isRevealed: true, tokenId: "alchemists_1" },
+    ],
+  },
+};
+
+interface WireSnapshot {
+  readonly state: WireClientGameState;
+  readonly legalActions: LegalAction[];
+  readonly epoch: number;
+}
+
+function mountCoopSessionHarness(options: {
+  readonly gameConfig?: GameConfig;
+  readonly onlinePlayerId?: string;
+  readonly initialSnapshot: WireSnapshot;
+  readonly onServerAction?: (action: LegalAction, current: WireSnapshot) => WireSnapshot | null;
+  readonly children: ReactNode;
+}) {
+  let activeSnapshot = options.initialSnapshot;
+  const queuedDeliveries: Array<() => void> = [];
+  const sentActions: Array<{ type: "action"; action: LegalAction; epoch: number }> = [];
+  let activeCtx: FakeSocketContext | null = null;
+  let capturedCtx: GameContextValue | null = null;
+
+  function CtxProbe() {
+    capturedCtx = useContext(GameContext);
+    return null;
+  }
+
+  const queueFrame = (ctx: FakeSocketContext, msg: ServerMessage): void => {
+    queuedDeliveries.push(() => ctx.deliverImmediate(msg));
+  };
+
+  const onlineSession = options.onlinePlayerId
+    ? {
+        gameId: "COOP01",
+        playerId: options.onlinePlayerId,
+        sessionToken: `token_${options.onlinePlayerId}`,
+        initialLobby: {
+          gameId: "COOP01",
+          scenarioId: SCENARIO_FULL_CONQUEST_3P,
+          playerCount: options.initialSnapshot.state.players.length,
+          status: LOBBY_STATUS_STARTED,
+          slots: options.initialSnapshot.state.players.map((p) => ({
+            playerId: p.id,
+            heroId: p.hero,
+            ready: true,
+          })),
+        },
+      }
+    : undefined;
+
+  const harness = mountGameProviderHarness({
+    gameConfig: onlineSession ? undefined : (options.gameConfig ?? HOTSEAT_2P_CONFIG),
+    onlineSession,
+    initialReadyState: 1,
+    onConnect: (ctx) => {
+      activeCtx = ctx;
+      queuedDeliveries.push(() => {
+        ctx.open();
+        ctx.deliverImmediate({
+          type: "state_update",
+          state: activeSnapshot.state,
+          legal_actions: activeSnapshot.legalActions,
+          epoch: activeSnapshot.epoch,
+          events: [],
+        });
+      });
+    },
+    onClientMessage: (parsed, ctx) => {
+      if (parsed.type !== "action") return;
+      sentActions.push(parsed);
+
+      if (parsed.epoch !== activeSnapshot.epoch) {
+        queueFrame(ctx, {
+          type: "error",
+          message: `Stale epoch: expected ${activeSnapshot.epoch}, got ${parsed.epoch}.`,
+          errorCode: "stale_epoch",
+        });
+        return;
+      }
+
+      const next = options.onServerAction?.(parsed.action, activeSnapshot) ?? null;
+      if (!next) {
+        queueFrame(ctx, {
+          type: "error",
+          message: "Action is not legal in the current state.",
+          errorCode: "action_not_legal",
+        });
+        return;
+      }
+
+      activeSnapshot = next;
+      queueFrame(ctx, {
+        type: "state_update",
+        state: activeSnapshot.state,
+        legal_actions: activeSnapshot.legalActions,
+        epoch: activeSnapshot.epoch,
+        events: [],
+      });
+    },
+    children: (
+      <AnimationDispatcherProvider>
+        <GameIntroProvider initialComplete>
+          <OverlayProvider>
+            <CtxProbe />
+            {options.children}
+          </OverlayProvider>
+        </GameIntroProvider>
+      </AnimationDispatcherProvider>
+    ),
+  });
+
+  const flush = (): void => {
+    act(() => {
+      while (queuedDeliveries.length > 0) {
+        const next = queuedDeliveries.shift();
+        next?.();
+      }
+    });
+  };
+
+  try {
+    flush();
+  } catch (err) {
+    harness.dispose();
+    throw err;
+  }
+
+  return {
+    dom: harness.dom,
+    sentActions,
+    getContext: () => capturedCtx,
+    flush,
+    pushServerSnapshot(next: WireSnapshot): void {
+      activeSnapshot = next;
+      act(() => {
+        activeCtx?.deliverImmediate({
+          type: "state_update",
+          state: next.state,
+          legal_actions: next.legalActions,
+          epoch: next.epoch,
+          events: [],
+        });
+      });
+    },
+    dispose: harness.dispose,
+  };
+}
+
+function makeProposal(
+  overrides: Partial<WireClientCooperativeAssaultProposal> = {}
+): WireClientCooperativeAssaultProposal {
+  return {
+    initiatorId: "player_0",
+    initiatorIdx: 0,
+    hexCoord: CITY_COORD,
+    cityColor: CITY_COLOR_BLUE,
+    invitedPlayerIds: ["player_1"],
+    invitedPlayerIdxs: [1],
+    distribution: [
+      { playerId: "player_0", playerIdx: 0, enemyCount: 2 },
+      { playerId: "player_1", playerIdx: 1, enemyCount: 1 },
+    ],
+    acceptedPlayerIds: [],
+    acceptedPlayerIdxs: [],
+    ...overrides,
+  };
+}
+
+describe("issue #1254 cooperative assault proposal, response, and cancel flows", () => {
+  it("runs hotseat proposer -> handoff privacy -> decline -> re-propose -> accept -> combat flow", () => {
+    const proposeSplitA: LegalAction = {
+      ProposeCooperativeAssault: {
+        hex_coord: CITY_COORD,
+        invited_player_idxs: [1],
+        distribution: [
+          [0, 2],
+          [1, 1],
+        ],
+      },
+    };
+    const proposeSplitB: LegalAction = {
+      ProposeCooperativeAssault: {
+        hex_coord: CITY_COORD,
+        invited_player_idxs: [1],
+        distribution: [
+          [0, 1],
+          [1, 2],
+        ],
+      },
+    };
+    const acceptAction: LegalAction = { RespondToCooperativeProposal: { accept: true } };
+    const declineAction: LegalAction = { RespondToCooperativeProposal: { accept: false } };
+
+    const makeProposerReadySnapshot = (epoch: number): WireSnapshot => ({
+      epoch,
+      legalActions: [proposeSplitA, proposeSplitB, "EndTurn"],
+      state: createWireState({
+        turnOrder: ["player_0", "player_1"],
+        currentPlayerId: "player_0",
+        viewerPlayerId: "player_0",
+        map: { hexes: CITY_MAP_HEXES, tiles: [], tileSlots: {} },
+        players: [
+          createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA, hand: [CARD_MARCH], handCount: 1 }),
+          createWirePlayer({ id: "player_1", hero: HERO_TOVAK, hand: [], handCount: 1 }),
+        ],
+      }),
+    });
+
+    const mounted = mountCoopSessionHarness({
+      gameConfig: HOTSEAT_2P_CONFIG,
+      initialSnapshot: makeProposerReadySnapshot(10),
+      onServerAction: (action, cur) => {
+        if (typeof action === "object" && "ProposeCooperativeAssault" in action) {
+          const dist = action.ProposeCooperativeAssault.distribution;
+          return {
+            epoch: cur.epoch + 1,
+            legalActions: [acceptAction, declineAction],
+            state: createWireState({
+              turnOrder: ["player_0", "player_1"],
+              currentPlayerId: "player_0",
+              viewerPlayerId: "player_1",
+              map: { hexes: CITY_MAP_HEXES, tiles: [], tileSlots: {} },
+              pendingCooperativeAssault: makeProposal({
+                distribution: dist.map(([idx, count]) => ({
+                  playerId: `player_${idx}`,
+                  playerIdx: idx,
+                  enemyCount: count,
+                })),
+              }),
+              players: [
+                createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA, hand: [], handCount: 1 }),
+                createWirePlayer({ id: "player_1", hero: HERO_TOVAK, hand: [CARD_RAGE], handCount: 1 }),
+              ],
+            }),
+          };
+        }
+        if (typeof action === "object" && "RespondToCooperativeProposal" in action) {
+          if (!action.RespondToCooperativeProposal.accept) {
+            return makeProposerReadySnapshot(cur.epoch + 1);
+          }
+          return {
+            epoch: cur.epoch + 1,
+            legalActions: ["EndCombatPhase"],
+            state: createWireState({
+              turnOrder: ["player_0", "player_1"],
+              currentPlayerId: "player_0",
+              viewerPlayerId: "player_0",
+              map: { hexes: CITY_MAP_HEXES, tiles: [], tileSlots: {} },
+              combat: {
+                phase: COMBAT_PHASE_RANGED_SIEGE,
+                enemies: [],
+                woundsThisCombat: 0,
+                fameGained: 0,
+                isAtFortifiedSite: true,
+                declaredAttackTargets: null,
+                declaredAttackType: null,
+                declaredAttackArmorNeeded: null,
+              },
+              players: [
+                createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA, hand: [CARD_MARCH], handCount: 1 }),
+                createWirePlayer({ id: "player_1", hero: HERO_TOVAK, hand: [], handCount: 1 }),
+              ],
+            }),
+          };
+        }
+        return null;
+      },
+      children: (
+        <>
+          <WaitingOverlay />
+          <CooperativeAssaultOverlay />
+        </>
+      ),
+    });
+
+    try {
+      // 1. Proposer opens proposal modal and selects split B (1 for Arythea, 2 for Tovak)
+      expect(mounted.dom.queryButton("coop-propose-open-btn")).not.toBeNull();
+      expect(mounted.dom.container.querySelector('[data-testid="cooperative-assault-propose-overlay"]')).toBeNull();
+
+      mounted.dom.clickButton("coop-propose-open-btn");
+      expect(mounted.dom.container.textContent).toContain("Blue City (2, 0)");
+      expect(mounted.dom.container.textContent).toContain("Arythea (You): 2 enemies · Tovak: 1 enemy");
+      expect(mounted.dom.container.textContent).toContain("Arythea (You): 1 enemy · Tovak: 2 enemies");
+
+      mounted.dom.clickButton("coop-distribution-option-1");
+      expect(mounted.dom.queryButton("coop-distribution-option-1")?.getAttribute("aria-pressed")).toBe("true");
+
+      mounted.dom.clickButton("coop-propose-submit-btn");
+      mounted.flush();
+
+      expect(mounted.sentActions).toEqual([
+        { type: "action", action: proposeSplitB, epoch: 10 },
+      ]);
+
+      // 2. Privacy handoff gate: HotseatPassScreen covers player_1's response overlay until Reveal turn
+      expect(mounted.dom.container.textContent).toContain("Pass to Tovak");
+      expect(mounted.dom.queryButton("coop-accept-btn")).toBeNull();
+      expect(mounted.dom.queryButton("coop-decline-btn")).toBeNull();
+      // Dispatching any action while HotseatPassScreen is active is blocked by GameProvider
+      expect(
+        evaluateActionDispatch({
+          actionEpoch: 11,
+          currentEpoch: 11,
+          inFlightEpoch: null,
+          hasPendingHotseatHandoff: true,
+        }).allowed
+      ).toBe(false);
+
+      // 3. Invitee reveals turn -> WaitingOverlay stays suppressed, response dialog appears
+      mounted.dom.clickText("button", "Reveal turn");
+      expect(mounted.dom.container.textContent).not.toContain("Pass to Tovak");
+      expect(mounted.dom.container.textContent).not.toContain("Waiting for");
+      expect(mounted.dom.container.textContent).toContain("Assault Invitation: Blue City (2, 0)");
+      expect(mounted.dom.container.textContent).toContain("Arythea proposes a joint assault");
+      expect(mounted.dom.queryButton("coop-accept-btn")).not.toBeNull();
+      expect(mounted.dom.queryButton("coop-decline-btn")).not.toBeNull();
+
+      // 4. Invitee declines -> hands back to proposer, proposal cleared, propose modal remains closed
+      mounted.dom.clickButton("coop-decline-btn");
+      mounted.flush();
+      expect(mounted.sentActions[1]).toEqual({
+        type: "action",
+        action: declineAction,
+        epoch: 11,
+      });
+      expect(mounted.dom.container.textContent).toContain("Pass to Arythea");
+      mounted.dom.clickText("button", "Reveal turn");
+      expect(mounted.dom.queryButton("coop-propose-open-btn")).not.toBeNull();
+      expect(mounted.dom.container.querySelector('[data-testid="cooperative-assault-propose-overlay"]')).toBeNull();
+
+      // 5. Proposer re-proposes split A -> invitee reveals and accepts -> cooperative combat starts
+      mounted.dom.clickButton("coop-propose-open-btn");
+      mounted.dom.clickButton("coop-propose-submit-btn");
+      mounted.flush();
+      expect(mounted.sentActions[2]).toEqual({
+        type: "action",
+        action: proposeSplitA,
+        epoch: 12,
+      });
+
+      mounted.dom.clickText("button", "Reveal turn");
+      mounted.dom.clickButton("coop-accept-btn");
+      mounted.flush();
+      expect(mounted.sentActions[3]).toEqual({
+        type: "action",
+        action: acceptAction,
+        epoch: 13,
+      });
+
+      expect(mounted.dom.container.textContent).toContain("Pass to Arythea");
+      mounted.dom.clickText("button", "Reveal turn");
+      expect(mounted.getContext()?.state?.combat).not.toBeNull();
+      expect(mounted.dom.queryButton("coop-accept-btn")).toBeNull();
+      expect(mounted.dom.queryButton("coop-propose-open-btn")).toBeNull();
+    } finally {
+      mounted.dispose();
+    }
+  });
+
+  it("walks through 3-player hotseat partial acceptance across two invitees", () => {
+    const acceptAction: LegalAction = { RespondToCooperativeProposal: { accept: true } };
+    const declineAction: LegalAction = { RespondToCooperativeProposal: { accept: false } };
+    const basePlayers = [
+      createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA, hand: [], handCount: 1 }),
+      createWirePlayer({ id: "player_1", hero: HERO_TOVAK, hand: [CARD_RAGE], handCount: 1 }),
+      createWirePlayer({ id: "player_2", hero: HERO_GOLDYX, hand: [], handCount: 1 }),
+    ];
+
+    const mounted = mountCoopSessionHarness({
+      gameConfig: HOTSEAT_3P_CONFIG,
+      initialSnapshot: {
+        epoch: 30,
+        legalActions: [acceptAction, declineAction],
+        state: createWireState({
+          turnOrder: ["player_0", "player_1", "player_2"],
+          currentPlayerId: "player_0",
+          viewerPlayerId: "player_1",
+          map: { hexes: CITY_MAP_HEXES, tiles: [], tileSlots: {} },
+          pendingCooperativeAssault: makeProposal({
+            invitedPlayerIds: ["player_1", "player_2"],
+            invitedPlayerIdxs: [1, 2],
+            distribution: [
+              { playerId: "player_0", playerIdx: 0, enemyCount: 1 },
+              { playerId: "player_1", playerIdx: 1, enemyCount: 1 },
+              { playerId: "player_2", playerIdx: 2, enemyCount: 1 },
+            ],
+            acceptedPlayerIds: [],
+            acceptedPlayerIdxs: [],
+          }),
+          players: basePlayers,
+        }),
+      },
+      onServerAction: (action, cur) => {
+        if (
+          cur.epoch === 30 &&
+          typeof action === "object" &&
+          "RespondToCooperativeProposal" in action &&
+          action.RespondToCooperativeProposal.accept
+        ) {
+          return {
+            epoch: 31,
+            legalActions: [acceptAction, declineAction],
+            state: createWireState({
+              turnOrder: ["player_0", "player_1", "player_2"],
+              currentPlayerId: "player_0",
+              viewerPlayerId: "player_2",
+              map: { hexes: CITY_MAP_HEXES, tiles: [], tileSlots: {} },
+              pendingCooperativeAssault: makeProposal({
+                invitedPlayerIds: ["player_1", "player_2"],
+                invitedPlayerIdxs: [1, 2],
+                distribution: [
+                  { playerId: "player_0", playerIdx: 0, enemyCount: 1 },
+                  { playerId: "player_1", playerIdx: 1, enemyCount: 1 },
+                  { playerId: "player_2", playerIdx: 2, enemyCount: 1 },
+                ],
+                acceptedPlayerIds: ["player_1"],
+                acceptedPlayerIdxs: [1],
+              }),
+              players: [
+                createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA, hand: [], handCount: 1 }),
+                createWirePlayer({ id: "player_1", hero: HERO_TOVAK, hand: [], handCount: 1 }),
+                createWirePlayer({ id: "player_2", hero: HERO_GOLDYX, hand: [CARD_MARCH], handCount: 1 }),
+              ],
+            }),
+          };
+        }
+        return null;
+      },
+      children: (
+        <>
+          <WaitingOverlay />
+          <CooperativeAssaultOverlay />
+        </>
+      ),
+    });
+
+    try {
+      expect(mounted.dom.container.textContent).toContain("Tovak (You)");
+      mounted.dom.clickButton("coop-accept-btn");
+      mounted.flush();
+
+      // Handoff to Goldyx (player_2), hidden behind Pass screen until Reveal turn
+      expect(mounted.dom.container.textContent).toContain("Pass to Goldyx");
+      expect(mounted.dom.container.textContent).not.toContain("Goldyx (You)");
+      expect(mounted.dom.container.textContent).not.toContain("Accepted");
+      // Even if a stale button remains underneath HotseatPassScreen, GameProvider blocks dispatch
+      mounted.dom.clickButton("coop-accept-btn");
+      expect(mounted.sentActions).toHaveLength(1);
+
+      mounted.dom.clickText("button", "Reveal turn");
+      expect(mounted.dom.container.textContent).toContain("Goldyx (You)");
+      expect(
+        mounted.dom.query('[data-testid="coop-participant-player_1"]')?.textContent
+      ).toContain("Accepted");
+      expect(
+        mounted.dom.query('[data-testid="coop-participant-player_2"]')?.textContent
+      ).toContain("Awaiting response");
+    } finally {
+      mounted.dispose();
+    }
+  });
+
+  it("supports online proposer waiting + cancel, online invitee response, and uninvited/accepted viewer gating", () => {
+    const proposeAction: LegalAction = {
+      ProposeCooperativeAssault: {
+        hex_coord: CITY_COORD,
+        invited_player_idxs: [1],
+        distribution: [
+          [0, 2],
+          [1, 1],
+        ],
+      },
+    };
+    const cancelAction: LegalAction = "CancelCooperativeProposal";
+    const acceptAction: LegalAction = { RespondToCooperativeProposal: { accept: true } };
+    const declineAction: LegalAction = { RespondToCooperativeProposal: { accept: false } };
+
+    // 1. Online proposer proposes and cancels
+    const proposerOnline = mountCoopSessionHarness({
+      onlinePlayerId: "player_0",
+      initialSnapshot: {
+        epoch: 40,
+        legalActions: [proposeAction, "EndTurn"],
+        state: createWireState({
+          turnOrder: ["player_0", "player_1"],
+          currentPlayerId: "player_0",
+          viewerPlayerId: "player_0",
+          map: { hexes: CITY_MAP_HEXES, tiles: [], tileSlots: {} },
+          players: [
+            createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA, hand: [CARD_MARCH], handCount: 1 }),
+            createWirePlayer({ id: "player_1", hero: HERO_TOVAK, hand: [], handCount: 1 }),
+          ],
+        }),
+      },
+      onServerAction: (action, cur) => {
+        if (typeof action === "object" && "ProposeCooperativeAssault" in action) {
+          return {
+            epoch: cur.epoch + 1,
+            legalActions: [cancelAction, "EndTurn"],
+            state: createWireState({
+              turnOrder: ["player_0", "player_1"],
+              currentPlayerId: "player_0",
+              viewerPlayerId: "player_0",
+              map: { hexes: CITY_MAP_HEXES, tiles: [], tileSlots: {} },
+              pendingCooperativeAssault: makeProposal(),
+              players: cur.state.players,
+            }),
+          };
+        }
+        if (action === cancelAction) {
+          return {
+            epoch: cur.epoch + 1,
+            legalActions: [proposeAction, "EndTurn"],
+            state: createWireState({
+              turnOrder: ["player_0", "player_1"],
+              currentPlayerId: "player_0",
+              viewerPlayerId: "player_0",
+              map: { hexes: CITY_MAP_HEXES, tiles: [], tileSlots: {} },
+              players: cur.state.players,
+            }),
+          };
+        }
+        return null;
+      },
+      children: (
+        <>
+          <WaitingOverlay />
+          <CooperativeAssaultOverlay />
+        </>
+      ),
+    });
+
+    try {
+      proposerOnline.dom.clickButton("coop-propose-open-btn");
+      proposerOnline.dom.clickButton("coop-propose-submit-btn");
+      proposerOnline.flush();
+
+      // Online proposer stays on their view, sees pending overlay + Cancel, NO Accept/Decline
+      expect(
+        proposerOnline.dom.query('[data-testid="cooperative-assault-pending-overlay"]')
+      ).not.toBeNull();
+      expect(proposerOnline.dom.container.textContent).toContain("Proposal Pending: Blue City (2, 0)");
+      expect(proposerOnline.dom.queryButton("coop-cancel-btn")).not.toBeNull();
+      expect(proposerOnline.dom.queryButton("coop-accept-btn")).toBeNull();
+      expect(proposerOnline.dom.queryButton("coop-decline-btn")).toBeNull();
+
+      proposerOnline.dom.clickButton("coop-cancel-btn");
+      proposerOnline.flush();
+      expect(proposerOnline.sentActions).toEqual([
+        { type: "action", action: proposeAction, epoch: 40 },
+        { type: "action", action: cancelAction, epoch: 41 },
+      ]);
+      expect(
+        proposerOnline.dom.query('[data-testid="cooperative-assault-pending-overlay"]')
+      ).toBeNull();
+      expect(proposerOnline.dom.queryButton("coop-propose-open-btn")).not.toBeNull();
+    } finally {
+      proposerOnline.dispose();
+    }
+
+    // 2. Online invitee sees response dialog without WaitingOverlay blocking it
+    const inviteeOnline = mountCoopSessionHarness({
+      onlinePlayerId: "player_1",
+      initialSnapshot: {
+        epoch: 50,
+        legalActions: [acceptAction, declineAction],
+        state: createWireState({
+          turnOrder: ["player_0", "player_1", "player_2"],
+          currentPlayerId: "player_0",
+          viewerPlayerId: "player_1",
+          map: { hexes: CITY_MAP_HEXES, tiles: [], tileSlots: {} },
+          pendingCooperativeAssault: makeProposal(),
+          players: [
+            createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA, hand: [], handCount: 1 }),
+            createWirePlayer({ id: "player_1", hero: HERO_TOVAK, hand: [CARD_RAGE], handCount: 1 }),
+            createWirePlayer({ id: "player_2", hero: HERO_GOLDYX, hand: [], handCount: 1 }),
+          ],
+        }),
+      },
+      onServerAction: (action, cur) => {
+        if (typeof action === "object" && "RespondToCooperativeProposal" in action) {
+          return {
+            epoch: cur.epoch + 1,
+            legalActions: [],
+            state: createWireState({
+              turnOrder: ["player_0", "player_1", "player_2"],
+              currentPlayerId: "player_0",
+              viewerPlayerId: "player_1",
+              map: { hexes: CITY_MAP_HEXES, tiles: [], tileSlots: {} },
+              players: cur.state.players,
+            }),
+          };
+        }
+        return null;
+      },
+      children: (
+        <>
+          <WaitingOverlay />
+          <CooperativeAssaultOverlay />
+        </>
+      ),
+    });
+
+    try {
+      expect(inviteeOnline.dom.container.textContent).not.toContain("Waiting for");
+      expect(inviteeOnline.dom.queryButton("coop-accept-btn")).not.toBeNull();
+      expect(inviteeOnline.dom.queryButton("coop-decline-btn")).not.toBeNull();
+      expect(inviteeOnline.dom.queryButton("coop-cancel-btn")).toBeNull();
+
+      inviteeOnline.dom.clickButton("coop-accept-btn");
+      inviteeOnline.flush();
+      expect(inviteeOnline.sentActions).toEqual([
+        { type: "action", action: acceptAction, epoch: 50 },
+      ]);
+      expect(inviteeOnline.dom.queryButton("coop-accept-btn")).toBeNull();
+    } finally {
+      inviteeOnline.dispose();
+    }
+
+    // 3. Online uninvited 3rd player sees WaitingOverlay, zero cooperative action buttons
+    const uninvitedOnline = mountCoopSessionHarness({
+      onlinePlayerId: "player_2",
+      initialSnapshot: {
+        epoch: 50,
+        legalActions: [],
+        state: createWireState({
+          turnOrder: ["player_0", "player_1", "player_2"],
+          currentPlayerId: "player_0",
+          viewerPlayerId: "player_2",
+          map: { hexes: CITY_MAP_HEXES, tiles: [], tileSlots: {} },
+          pendingCooperativeAssault: makeProposal(),
+          players: [
+            createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA, hand: [], handCount: 1 }),
+            createWirePlayer({ id: "player_1", hero: HERO_TOVAK, hand: [], handCount: 1 }),
+            createWirePlayer({ id: "player_2", hero: HERO_GOLDYX, hand: [CARD_MARCH], handCount: 1 }),
+          ],
+        }),
+      },
+      children: (
+        <>
+          <WaitingOverlay />
+          <CooperativeAssaultOverlay />
+        </>
+      ),
+    });
+
+    try {
+      expect(uninvitedOnline.dom.container.textContent).toContain(
+        "Waiting for cooperative assault responses..."
+      );
+      expect(uninvitedOnline.dom.queryButton("coop-accept-btn")).toBeNull();
+      expect(uninvitedOnline.dom.queryButton("coop-decline-btn")).toBeNull();
+      expect(uninvitedOnline.dom.queryButton("coop-cancel-btn")).toBeNull();
+      expect(uninvitedOnline.dom.queryButton("coop-propose-open-btn")).toBeNull();
+    } finally {
+      uninvitedOnline.dispose();
+    }
+  });
+
+  it("enforces wrong-player, viewer mismatch, and non-offered action guards", () => {
+    const acceptAction: LegalAction = { RespondToCooperativeProposal: { accept: true } };
+    const declineAction: LegalAction = { RespondToCooperativeProposal: { accept: false } };
+    const proposal = makeProposal({
+      invitedPlayerIds: ["player_1", "player_2"],
+      invitedPlayerIdxs: [1, 2],
+      distribution: [
+        { playerId: "player_0", playerIdx: 0, enemyCount: 1 },
+        { playerId: "player_1", playerIdx: 1, enemyCount: 1 },
+        { playerId: "player_2", playerIdx: 2, enemyCount: 1 },
+      ],
+      acceptedPlayerIds: ["player_2"],
+      acceptedPlayerIdxs: [2],
+    });
+
+    const sharedState = createMinimalState({
+      turnOrder: ["player_0", "player_1", "player_2"],
+      currentPlayerId: "player_0",
+      viewerPlayerId: "player_1",
+      pendingCooperativeAssault: proposal,
+      players: [
+        createMinimalPlayer({ id: "player_0", hero: HERO_ARYTHEA }),
+        createMinimalPlayer({ id: "player_1", hero: HERO_TOVAK }),
+        createMinimalPlayer({ id: "player_2", hero: HERO_GOLDYX }),
+      ],
+    });
+
+    // Wrong displayed player (player_0 or already-accepted player_2) cannot render response controls
+    for (const wrongPlayerId of ["player_0", "player_2", "unknown_player"]) {
+      const dom = mountInDom(
+        <GameContext.Provider
+          value={createMockGameContext(sharedState, [acceptAction, declineAction], () => {}, {
+            myPlayerId: wrongPlayerId,
+            epoch: 7,
+          })}
+        >
+          <OverlayProvider>
+            <CooperativeAssaultOverlay />
+          </OverlayProvider>
+        </GameContext.Provider>
+      );
+      try {
+        expect(dom.queryButton("coop-accept-btn")).toBeNull();
+        expect(dom.queryButton("coop-decline-btn")).toBeNull();
+      } finally {
+        dom.unmount();
+      }
+    }
+
+    // Mismatched viewerPlayerId hides even for invited player_1
+    const mismatchModel = buildCooperativeAssaultModel(
+      { ...sharedState, viewerPlayerId: "player_0" },
+      sharedState.players[1]!,
+      [acceptAction, declineAction]
+    );
+    expect(mismatchModel.mode).toBe("hidden");
+
+    // Initiator without CancelCooperativeProposal in legalActions does not get a Cancel button
+    const initiatorNoCancelModel = buildCooperativeAssaultModel(
+      { ...sharedState, viewerPlayerId: "player_0" },
+      sharedState.players[0]!,
+      ["EndTurn"]
+    );
+    expect(initiatorNoCancelModel.mode).toBe("waiting_initiator");
+    if (initiatorNoCancelModel.mode === "waiting_initiator") {
+      expect(initiatorNoCancelModel.cancelAction).toBeUndefined();
+    }
+
+    // Invitee with only Decline offered cannot click Accept
+    const declineOnlyDom = mountInDom(
+      <GameContext.Provider
+        value={createMockGameContext(sharedState, [declineAction], () => {}, {
+          myPlayerId: "player_1",
+          epoch: 7,
+        })}
+      >
+        <OverlayProvider>
+          <CooperativeAssaultOverlay />
+        </OverlayProvider>
+      </GameContext.Provider>
+    );
+    try {
+      expect(declineOnlyDom.queryButton("coop-accept-btn")).toBeNull();
+      expect(declineOnlyDom.queryButton("coop-decline-btn")).not.toBeNull();
+    } finally {
+      declineOnlyDom.unmount();
+    }
+  });
+
+  it("blocks duplicate in-flight responses, recovers on error, and supports multi-city proposal selection", () => {
+    const cityB = { q: -1, r: 2 } as const;
+    const proposeCityA: LegalAction = {
+      ProposeCooperativeAssault: {
+        hex_coord: CITY_COORD,
+        invited_player_idxs: [1],
+        distribution: [
+          [0, 1],
+          [1, 1],
+        ],
+      },
+    };
+    const proposeCityB: LegalAction = {
+      ProposeCooperativeAssault: {
+        hex_coord: cityB,
+        invited_player_idxs: [1],
+        distribution: [
+          [0, 2],
+          [1, 1],
+        ],
+      },
+    };
+    let rejectFirst = true;
+
+    const multiCity = mountCoopSessionHarness({
+      onlinePlayerId: "player_0",
+      initialSnapshot: {
+        epoch: 90,
+        legalActions: [proposeCityA, proposeCityB],
+        state: createWireState({
+          turnOrder: ["player_0", "player_1"],
+          currentPlayerId: "player_0",
+          viewerPlayerId: "player_0",
+          map: {
+            hexes: {
+              ...CITY_MAP_HEXES,
+              "-1,2": {
+                coord: cityB,
+                terrain: TERRAIN_PLAINS,
+                tileId: "core_8_red_city",
+                site: {
+                  siteType: RECRUIT_SITE_CITY,
+                  owner: null,
+                  isConquered: false,
+                  isBurned: false,
+                  cityColor: CITY_COLOR_RED,
+                  mineColor: null,
+                },
+                rampagingEnemies: [],
+                enemies: [],
+              },
+            },
+            tiles: [],
+            tileSlots: {},
+          },
+          players: [
+            createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA }),
+            createWirePlayer({ id: "player_1", hero: HERO_TOVAK }),
+          ],
+        }),
+      },
+      onServerAction: (action, cur) => {
+        if (rejectFirst) {
+          rejectFirst = false;
+          return null;
+        }
+        if (typeof action === "object" && "ProposeCooperativeAssault" in action) {
+          return {
+            epoch: cur.epoch + 1,
+            legalActions: ["CancelCooperativeProposal"],
+            state: createWireState({
+              turnOrder: ["player_0", "player_1"],
+              currentPlayerId: "player_0",
+              viewerPlayerId: "player_0",
+              pendingCooperativeAssault: makeProposal({
+                hexCoord: action.ProposeCooperativeAssault.hex_coord,
+                cityColor: CITY_COLOR_RED,
+                distribution: action.ProposeCooperativeAssault.distribution.map(([idx, count]) => ({
+                  playerId: `player_${idx}`,
+                  playerIdx: idx,
+                  enemyCount: count,
+                })),
+              }),
+              players: cur.state.players,
+            }),
+          };
+        }
+        return null;
+      },
+      children: <CooperativeAssaultOverlay />,
+    });
+
+    try {
+      multiCity.dom.clickButton("coop-propose-open-btn");
+      expect(
+        multiCity.dom.query('[data-testid="cooperative-assault-propose-overlay"]')
+      ).not.toBeNull();
+      multiCity.dom.clickButton("coop-propose-close-btn");
+      expect(
+        multiCity.dom.query('[data-testid="cooperative-assault-propose-overlay"]')
+      ).toBeNull();
+
+      multiCity.dom.clickButton("coop-propose-open-btn");
+      multiCity.dom.clickButton("coop-city-option--1,2");
+      expect(multiCity.dom.container.textContent).toContain("Propose Assault: Red City (-1, 2)");
+
+      // First click sends proposal; second duplicate click before flush is suppressed
+      multiCity.dom.clickButton("coop-propose-submit-btn");
+      multiCity.dom.clickButton("coop-propose-submit-btn");
+      expect(multiCity.sentActions).toHaveLength(1);
+
+      // Server error keeps modal open and clears in-flight lock so retry succeeds
+      multiCity.flush();
+      expect(multiCity.dom.queryButton("coop-propose-submit-btn")).not.toBeNull();
+
+      multiCity.dom.clickButton("coop-propose-submit-btn");
+      multiCity.flush();
+      expect(multiCity.sentActions).toHaveLength(2);
+      expect(multiCity.sentActions[1]).toEqual({
+        type: "action",
+        action: proposeCityB,
+        epoch: 90,
+      });
+      expect(multiCity.dom.container.textContent).toContain("Proposal Pending: Red City (-1, 2)");
+    } finally {
+      multiCity.dispose();
+    }
+  });
+});

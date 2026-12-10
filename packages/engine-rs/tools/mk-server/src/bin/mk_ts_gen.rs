@@ -341,8 +341,16 @@ mod tests {
         let client_state = &files["ClientGameState.ts"];
         assert!(
             client_state.contains("viewerPlayerId?: PlayerId,")
-                && !client_state.contains("viewerPlayerId?: PlayerId | null"),
-            "ClientGameState.viewerPlayerId must be optional without null:\n{client_state}"
+                && !client_state.contains("viewerPlayerId?: PlayerId | null")
+                && client_state.contains("pendingCooperativeAssault?: ClientCooperativeAssaultProposal,")
+                && !client_state.contains("pendingCooperativeAssault?: ClientCooperativeAssaultProposal | null"),
+            "ClientGameState skipped Option fields must be optional without null:\n{client_state}"
+        );
+        let coop_proposal = &files["ClientCooperativeAssaultProposal.ts"];
+        assert!(
+            coop_proposal.contains("cityColor?: BasicManaColor,")
+                && !coop_proposal.contains("cityColor?: BasicManaColor | null"),
+            "ClientCooperativeAssaultProposal.cityColor must be optional without null:\n{coop_proposal}"
         );
         let client_pending = &files["ClientPendingInfo.ts"];
         assert!(

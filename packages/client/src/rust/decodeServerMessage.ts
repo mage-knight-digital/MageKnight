@@ -37,6 +37,38 @@ function isLobby(value: unknown): boolean {
     );
 }
 
+function isCooperativeProposal(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const {
+    initiatorId,
+    initiatorIdx,
+    hexCoord,
+    cityColor,
+    invitedPlayerIds,
+    invitedPlayerIdxs,
+    distribution,
+    acceptedPlayerIds,
+    acceptedPlayerIdxs,
+  } = value;
+  return isId(initiatorId) &&
+    isCounter(initiatorIdx) &&
+    isRecord(hexCoord) &&
+    typeof hexCoord["q"] === "number" &&
+    typeof hexCoord["r"] === "number" &&
+    (cityColor === undefined || isId(cityColor)) &&
+    Array.isArray(invitedPlayerIds) && invitedPlayerIds.every(isId) &&
+    Array.isArray(invitedPlayerIdxs) && invitedPlayerIdxs.every(isCounter) &&
+    Array.isArray(distribution) &&
+    distribution.every((entry: unknown) =>
+      isRecord(entry) &&
+      isId(entry["playerId"]) &&
+      isCounter(entry["playerIdx"]) &&
+      isCounter(entry["enemyCount"])
+    ) &&
+    Array.isArray(acceptedPlayerIds) && acceptedPlayerIds.every(isId) &&
+    Array.isArray(acceptedPlayerIdxs) && acceptedPlayerIdxs.every(isCounter);
+}
+
 // Validate the snapshot containers the client needs to consume an update.
 // The contents of the Rust game snapshot may grow independently of the envelope.
 function isSnapshot(value: unknown): boolean {
@@ -44,6 +76,7 @@ function isSnapshot(value: unknown): boolean {
   const {
     phase, roundPhase, timeOfDay, round, currentPlayerId, viewerPlayerId,
     turnOrder, players, map, source, offers, deckCounts, combat,
+    pendingCooperativeAssault,
   } = value;
   return isId(phase) &&
     isId(roundPhase) &&
@@ -58,7 +91,8 @@ function isSnapshot(value: unknown): boolean {
     isRecord(source) && Array.isArray(source["dice"]) &&
     isRecord(offers) &&
     isRecord(deckCounts) &&
-    (combat === null || isRecord(combat));
+    (combat === null || isRecord(combat)) &&
+    (pendingCooperativeAssault === undefined || isCooperativeProposal(pendingCooperativeAssault));
 }
 
 // Action tokens stay opaque so the exact value can be sent back to Rust.

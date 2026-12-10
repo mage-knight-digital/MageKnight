@@ -349,6 +349,26 @@ export interface ClientGameOffers {
   readonly monasteryAdvancedActions: readonly CardId[];
 }
 
+// Single participant's enemy count in a cooperative assault proposal
+export interface ClientCooperativeDistributionEntry {
+  readonly playerId: string;
+  readonly playerIdx: number;
+  readonly enemyCount: number;
+}
+
+// Pending cooperative city assault proposal visible to all players
+export interface ClientCooperativeAssaultProposal {
+  readonly initiatorId: string;
+  readonly initiatorIdx: number;
+  readonly hexCoord: HexCoord;
+  readonly cityColor?: BasicManaColor;
+  readonly invitedPlayerIds: readonly string[];
+  readonly invitedPlayerIdxs: readonly number[];
+  readonly distribution: readonly ClientCooperativeDistributionEntry[];
+  readonly acceptedPlayerIds: readonly string[];
+  readonly acceptedPlayerIdxs: readonly number[];
+}
+
 // The full client-visible game state
 export interface ClientGameState {
   readonly phase: GamePhase;
@@ -359,6 +379,8 @@ export interface ClientGameState {
   // Turn order
   readonly turnOrder: readonly string[];
   readonly currentPlayerId: string;
+  /** The player whose private view this filtered snapshot was built for. */
+  readonly viewerPlayerId?: string;
   readonly endOfRoundAnnouncedBy: string | null;
 
   // Players
@@ -396,6 +418,9 @@ export interface ClientGameState {
 
   /** Dummy player info for solo mode (null in multiplayer) */
   readonly dummyPlayer: ClientDummyPlayer | null;
+
+  /** Pending cooperative city assault proposal (omitted when none is pending). */
+  readonly pendingCooperativeAssault?: ClientCooperativeAssaultProposal;
 
   /** Valid actions for the player receiving this state */
   readonly validActions: ValidActions;
