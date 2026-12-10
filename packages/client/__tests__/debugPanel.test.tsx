@@ -1,6 +1,5 @@
 import { describe, expect, it } from "bun:test";
 import { act, useContext } from "react";
-import type { Window } from "happy-dom";
 import {
   CARD_MARCH,
   GAME_LAUNCH_MODE_HOTSEAT,
@@ -54,7 +53,7 @@ import {
   createWirePlayer,
   createWireState,
 } from "./helpers/clientStateFixtures";
-import { mountInDom, type MountedDom } from "./helpers/domTestHarness";
+import { mountInDom, setClipboardMock, type MountedDom } from "./helpers/domTestHarness";
 import type { FakeSocketContext } from "./helpers/fakeWebSocketHarness";
 import { mountGameProviderHarness } from "./helpers/gameProviderTestHarness";
 
@@ -124,20 +123,6 @@ function mountDebugPanelWithGameProvider(options: {
     ...harness,
     getDisplaySettings: () => latestDisplaySettings,
   };
-}
-
-function setClipboardMock(
-  happyWindow: Window,
-  impl: { writeText: (text: string) => Promise<void> } | undefined
-): void {
-  Object.defineProperty(happyWindow.navigator, "clipboard", {
-    configurable: true,
-    value: impl,
-  });
-  Object.defineProperty(globalThis.navigator, "clipboard", {
-    configurable: true,
-    value: impl,
-  });
 }
 
 async function clickAsyncButton(dom: MountedDom, label: string): Promise<void> {
@@ -512,6 +497,7 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       ]);
       const statsText = harness.dom.query('[data-testid="event-log-stats"]')?.textContent ?? "";
       expect(statsText).toContain("3 entries (1 actions, 2 event batches)");
+      expect(harness.dom.container.textContent).toContain("PlayCardBasic");
 
       // Expand and collapse log entries
       harness.dom.clickText("button", "Expand All");

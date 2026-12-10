@@ -48,6 +48,20 @@ export function installHappyDomGlobals(
   };
 }
 
+export function setClipboardMock(
+  happyWindow: Window,
+  impl: { writeText: (text: string) => Promise<void> } | undefined
+): void {
+  Object.defineProperty(happyWindow.navigator, "clipboard", {
+    configurable: true,
+    value: impl,
+  });
+  Object.defineProperty(globalThis.navigator, "clipboard", {
+    configurable: true,
+    value: impl,
+  });
+}
+
 export interface MountedDom {
   readonly happyWindow: Window;
   readonly container: HTMLElement;

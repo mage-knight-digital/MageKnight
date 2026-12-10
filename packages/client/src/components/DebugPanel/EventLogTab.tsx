@@ -15,9 +15,14 @@ import {
   type ActionLogEntry,
 } from "../../context/GameContext";
 import { useGame } from "../../hooks/useGame";
-import { SESSION_MODE_REPLAY, actionType, type LegalAction } from "../../rust/types";
+import { SESSION_MODE_REPLAY } from "../../rust";
 import { writeToClipboard } from "../../utils/clipboard";
-import { isWireLegalAction, type DebugFeedbackState } from "./debugReport";
+import { DebugFeedbackBanner } from "./DebugFeedbackBanner";
+import {
+  describeDebugLegalAction,
+  formatClipboardFeedback,
+  type DebugFeedbackState,
+} from "./debugReport";
 
 export function EventLogTab() {
   const {
@@ -76,18 +81,13 @@ export function EventLogTab() {
       .join("\n\n");
 
     const result = await writeToClipboard(logText);
-    if (result.ok) {
-      setCopyFeedback({ isError: false, message: "Copied event log to clipboard." });
-    } else {
-      setCopyFeedback({
-        isError: true,
-        message: `${result.reason} Expand entries below or use Client State → Download JSON.`,
-      });
-    }
-  };
-
-  const formatActionSummary = (action: LegalAction): string => {
-    return isWireLegalAction(action) ? actionType(action) : String(action);
+    setCopyFeedback(
+      formatClipboardFeedback(
+        result,
+        "Copied event log to clipboard.",
+        "Expand entries below or use Client State → Download JSON."
+      )
+    );
   };
 
   const formatEventsSummary = (events: readonly RustEvent[]): string => {
@@ -106,7 +106,7 @@ export function EventLogTab() {
     const isAction = entry.type === ACTION_LOG_TYPE_ACTION;
 
     const summary = isAction
-      ? formatActionSummary(entry.data as LegalAction)
+      ? describeDebugLegalAction(entry.data).variant
       : formatEventsSummary(entry.data as readonly RustEvent[]);
 
     return (
@@ -188,17 +188,7 @@ export function EventLogTab() {
         </button>
       </div>
 
-      {copyFeedback && (
-        <div
-          className={`debug-panel__feedback ${
-            copyFeedback.isError ? "debug-panel__feedback--error" : "debug-panel__feedback--ok"
-          }`}
-          role={copyFeedback.isError ? "alert" : "status"}
-          data-testid="event-log-copy-feedback"
-        >
-          {copyFeedback.message}
-        </div>
-      )}
+      <DebugFeedbackBanner feedback={copyFeedback} testId="event-log-copy-feedback" />
 
       <div className="event-log-tab__stats" data-testid="event-log-stats">
         {actionLog.length} entries ({actionCount} actions, {eventBatchCount} event batches)

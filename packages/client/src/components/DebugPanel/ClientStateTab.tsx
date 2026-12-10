@@ -1,12 +1,13 @@
 import { useMemo, useState } from "react";
 import { useGame } from "../../hooks/useGame";
 import { useReplay } from "../../hooks/useReplay";
-import { SESSION_MODE_ONLINE } from "../../rust";
-import type { RustClientPendingInfo } from "../../rust/types";
+import { SESSION_MODE_ONLINE, type RustClientPendingInfo } from "../../rust";
 import { writeToClipboard } from "../../utils/clipboard";
+import { DebugFeedbackBanner } from "./DebugFeedbackBanner";
 import {
   buildDebugReport,
   describeDebugLegalAction,
+  formatClipboardFeedback,
   type DebugFeedbackState,
   type FormattedDebugAction,
   type RustDiagnosticState,
@@ -105,14 +106,13 @@ export function ClientStateTab() {
   const handleCopyBugReport = async () => {
     const json = JSON.stringify(createReport(), null, 2);
     const result = await writeToClipboard(json);
-    if (result.ok) {
-      setFeedback({ isError: false, message: "Copied bug report JSON to clipboard." });
-    } else {
-      setFeedback({
-        isError: true,
-        message: `${result.reason} Use Download JSON or Log to Console instead.`,
-      });
-    }
+    setFeedback(
+      formatClipboardFeedback(
+        result,
+        "Copied bug report JSON to clipboard.",
+        "Use Download JSON or Log to Console instead."
+      )
+    );
   };
 
   const handleDownloadReport = () => {
@@ -248,17 +248,7 @@ export function ClientStateTab() {
             Log to Console
           </button>
         </div>
-        {feedback && (
-          <div
-            className={`debug-panel__feedback ${
-              feedback.isError ? "debug-panel__feedback--error" : "debug-panel__feedback--ok"
-            }`}
-            role={feedback.isError ? "alert" : "status"}
-            data-testid="bug-report-feedback"
-          >
-            {feedback.message}
-          </div>
-        )}
+        <DebugFeedbackBanner feedback={feedback} testId="bug-report-feedback" />
       </section>
 
       <section className="debug-panel__section">

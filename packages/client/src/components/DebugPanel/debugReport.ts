@@ -9,6 +9,7 @@ import {
   type LegalAction,
   type SessionMode,
 } from "../../rust";
+import type { ClipboardWriteResult } from "../../utils/clipboard";
 import { formatAction } from "../../utils/formatAction";
 
 export const DEBUG_REPORT_SCHEMA_VERSION = 1 as const;
@@ -22,6 +23,16 @@ export type RustDiagnosticState = ClientGameState &
 export interface DebugFeedbackState {
   readonly isError: boolean;
   readonly message: string;
+}
+
+export function formatClipboardFeedback(
+  result: ClipboardWriteResult,
+  successMessage: string,
+  fallbackHint: string
+): DebugFeedbackState {
+  return result.ok
+    ? { isError: false, message: successMessage }
+    : { isError: true, message: `${result.reason} ${fallbackHint}` };
 }
 
 export interface DebugReportReplayInfo {

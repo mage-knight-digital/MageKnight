@@ -6,6 +6,7 @@ export {
   type LegalAction,
   type LobbySlot,
   type LobbyState,
+  type RustClientPendingInfo,
   type ServerMessage,
   actionType,
   actionData,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { mountInDom } from "./helpers/domTestHarness";
+import { mountInDom, setClipboardMock } from "./helpers/domTestHarness";
 import {
   ERR_GAME_ALREADY_STARTED,
   ERR_GAME_FULL,
@@ -355,9 +355,8 @@ describe("online setup & lobby UI rendering", () => {
 
     try {
       // Clipboard failure leaves button label at "Copy Link" without showing "Copied!"
-      Object.defineProperty(globalThis.navigator, "clipboard", {
-        configurable: true,
-        value: { writeText: async () => Promise.reject(new Error("denied")) },
+      setClipboardMock(dom.happyWindow, {
+        writeText: async () => Promise.reject(new Error("denied")),
       });
       await act(async () => {
         const copyBtn = dom.queryAll("button").find((b) => b.textContent?.trim() === "Copy Link");
@@ -370,12 +369,9 @@ describe("online setup & lobby UI rendering", () => {
 
       // Clipboard success copies share URL, updates label to "Copied!", and resets after timer
       let copiedText = "";
-      Object.defineProperty(globalThis.navigator, "clipboard", {
-        configurable: true,
-        value: {
-          writeText: async (text: string) => {
-            copiedText = text;
-          },
+      setClipboardMock(dom.happyWindow, {
+        writeText: async (text: string) => {
+          copiedText = text;
         },
       });
       await act(async () => {

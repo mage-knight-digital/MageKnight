@@ -57,7 +57,7 @@ function sampleEvent(actionType: string, playerId = "player_0"): GameEvent {
 }
 
 // =============================================================================
-// FakeWebSocket harness
+// Test helpers
 // =============================================================================
 
 const RECOVERY_TEST_CHILDREN = (
