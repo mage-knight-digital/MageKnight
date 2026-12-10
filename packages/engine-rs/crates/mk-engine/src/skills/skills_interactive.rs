@@ -158,18 +158,17 @@ pub(crate) fn execute_ritual_of_pain_discard(
 
     // Discard `choice_index` wounds from hand and count actual removals
     let mut wounds_to_remove = choice_index;
-    let mut removed_wounds = 0u32;
     let player = &mut state.players[player_idx];
     player.hand.retain(|c| {
         if wounds_to_remove > 0 && c.as_str() == WOUND_CARD_ID {
             wounds_to_remove -= 1;
-            removed_wounds = removed_wounds.saturating_add(1);
             false
         } else {
             true
         }
     });
 
+    let removed_wounds = u32::try_from(choice_index.saturating_sub(wounds_to_remove)).unwrap_or(u32::MAX);
     if let Some(ref mut count) = state.wound_pile_count {
         *count = count.saturating_add(removed_wounds);
     }
