@@ -42,10 +42,10 @@ import {
   PENDING_KIND_TRAINING,
   PENDING_PHASE_SELECT_CARD,
   PENDING_PHASE_SELECT_SPELL,
+  type ClientGameState as WireClientGameState,
   type ClientMessage,
+  type ClientPlayer,
   type LegalAction,
-  type RustClientGameState,
-  type RustClientPlayer,
   type ServerMessage,
 } from "../src/rust/types";
 
@@ -173,8 +173,8 @@ const HOTSEAT_CONFIG: GameConfig = {
 };
 
 function makePlayer(
-  overrides: Partial<RustClientPlayer> = {}
-): RustClientPlayer {
+  overrides: Partial<ClientPlayer> = {}
+): ClientPlayer {
   return {
     id: "player_0",
     hero: "arythea",
@@ -229,8 +229,8 @@ function makePlayer(
 }
 
 function makeState(
-  overrides: Partial<RustClientGameState> = {}
-): RustClientGameState {
+  overrides: Partial<WireClientGameState> = {}
+): WireClientGameState {
   return {
     phase: "round",
     roundPhase: ROUND_PHASE_PLAYER_TURNS,
@@ -266,7 +266,7 @@ function makeState(
 }
 
 function makeCtx(
-  state: RustClientGameState,
+  state: WireClientGameState,
   legalActions: LegalAction[],
   sendAction: GameContextValue["sendAction"] = () => {},
   epoch = 5,
@@ -288,7 +288,7 @@ function makeCtx(
 }
 
 interface WireSnapshot {
-  readonly state: RustClientGameState;
+  readonly state: WireClientGameState;
   readonly legalActions: LegalAction[];
   readonly epoch: number;
 }
@@ -984,7 +984,7 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
     const controls: Array<{
       readonly name: string;
       readonly epoch: number;
-      readonly state: RustClientGameState;
+      readonly state: WireClientGameState;
       readonly legalActions: LegalAction[];
       readonly node: ReactNode;
       readonly buttonTestId: string;
@@ -1149,7 +1149,7 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
 
   it("enforces pending ownership using actionable fixtures (same state/actions, only myPlayerId changes)", () => {
     const cases: Array<{
-      readonly pending: NonNullable<RustClientPlayer["pending"]>;
+      readonly pending: NonNullable<ClientPlayer["pending"]>;
       readonly legalActions: LegalAction[];
       readonly node: ReactNode;
       readonly expectedButtonId: string;

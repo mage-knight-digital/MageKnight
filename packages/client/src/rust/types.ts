@@ -1,4 +1,11 @@
-import type { LegalAction } from "./generated";
+import type { ClientPendingInfo as LegacyClientPendingInfo } from "@mage-knight/shared";
+import type {
+  ClientGameState,
+  ClientPendingInfo,
+  ClientPlayer,
+  ClientPlayerUnit,
+  LegalAction,
+} from "./generated";
 
 /**
  * Wire protocol types for the Rust `mk-server` WebSocket and HTTP APIs.
@@ -15,30 +22,39 @@ import type { LegalAction } from "./generated";
 // Generated wire protocol types
 // =============================================================================
 
+export type { ClientGameState, ClientPlayer };
+
 export type {
-  CardEndTurnDecision,
-  ClientGameState as RustClientGameState,
   ClientMessage,
-  ClientPlayer as RustClientPlayer,
-  ClientPlayerUnit as RustClientPlayerUnit,
   CreateGameRequest,
   GameEvent,
   Hero,
   HttpErrorResponse,
   JoinGameRequest,
-  LaunchMode,
   LegalAction,
   LobbySlot,
   LobbyState,
-  LobbyStatus,
   ManaSourceInfo,
-  NewGamePlayer,
   RoomBootstrapResponse,
   RoomStateResponse,
   ServerMessage,
-  SkillId as RustSkillId,
-  TacticDecisionData,
+  SkillId,
 } from "./generated";
+
+// =============================================================================
+// Legacy ClientPlayer extensions derived from generated wire types (until #1326)
+// =============================================================================
+
+export type RustClientUnitFields = Partial<
+  Pick<ClientPlayerUnit, "level" | "woundCount">
+>;
+
+export type RustClientPlayerFields = Partial<
+  Pick<ClientPlayer, "handCount" | "isInteracting" | "reputationBonusAppliedThisTurn">
+>;
+
+export type RustClientPendingInfo = LegacyClientPendingInfo &
+  Partial<Pick<ClientPendingInfo, "skillIds" | "phase">>;
 
 // =============================================================================
 // Runtime protocol constants (erased from TypeScript types)

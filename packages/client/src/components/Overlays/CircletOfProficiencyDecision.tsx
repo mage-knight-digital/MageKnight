@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import type { ClientPlayer } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
@@ -6,7 +7,6 @@ import { extractCircletOfProficiencyOptions } from "../../rust/legalActionUtils"
 import {
   PENDING_KIND_CIRCLET_OF_PROFICIENCY,
   type LegalAction,
-  type RustClientPlayer,
 } from "../../rust/types";
 import {
   IndexedCardChoiceView,
@@ -15,7 +15,7 @@ import {
 } from "./IndexedCardChoiceOverlay";
 
 export function buildCircletOfProficiencyModel(
-  player: RustClientPlayer | null,
+  player: ClientPlayer | null,
   legalActions: LegalAction[],
 ): IndexedCardChoiceViewModel {
   return buildIndexedCardChoiceModel(
@@ -33,8 +33,7 @@ export function buildCircletOfProficiencyModel(
 
 export function CircletOfProficiencyDecision() {
   const { sendAction, legalActions, epoch } = useGame();
-  // #1326: useMyPlayer still returns legacy ClientPlayer until GameContext migrates
-  const player = useMyPlayer() as unknown as RustClientPlayer | null;
+  const player = useMyPlayer();
 
   const model = useMemo(
     () => buildCircletOfProficiencyModel(player, legalActions),

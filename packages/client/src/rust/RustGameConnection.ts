@@ -27,12 +27,12 @@ import {
   SERVER_MSG_PONG,
   SERVER_MSG_SESSION_JOINED,
   SERVER_MSG_STATE_UPDATE,
+  type ClientGameState,
   type ClientMessage,
   type GameEvent,
   type Hero,
   type LegalAction,
   type LobbyState,
-  type RustClientGameState,
 } from "./types";
 
 export type ConnectionStatus = "connecting" | "connected" | "reconnecting" | "disconnected" | "error";
@@ -47,7 +47,7 @@ export interface RustGameConnectionOptions {
   reconnectBaseDelayMs?: number;
   maxReconnectAttempts?: number;
   onGameUpdate: (
-    state: RustClientGameState,
+    state: ClientGameState,
     legalActions: LegalAction[],
     epoch: number,
     events: GameEvent[],

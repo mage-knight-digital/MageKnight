@@ -11,13 +11,14 @@ import {
   RECRUIT_SITE_MONASTERY,
   RECRUIT_SITE_VILLAGE,
   UNITS,
+  type ClientPlayer,
   type UnitId,
   type UnitState,
 } from "@mage-knight/shared";
 import {
   type LegalAction,
-  type RustClientPlayer,
-  type RustClientPlayerUnit,
+  type RustClientPlayerFields,
+  type RustClientUnitFields,
   actionType,
   actionData,
 } from "./types";
@@ -960,7 +961,7 @@ export function getSiteHealingCost(siteType: string | null | undefined): number 
 
 export interface WoundedUnitHealingInfo {
   readonly instanceId: string;
-  readonly unitId: RustClientPlayerUnit["unitId"];
+  readonly unitId: UnitId;
   readonly name: string;
   readonly level: number;
   readonly woundCount: number;
@@ -1009,7 +1010,7 @@ function formatUnitDisplayName(unitId: string): string {
 
 /** Compute healing budget and targets for the Healing Allocation UI. */
 export function computeHealingBudget(
-  player: RustClientPlayer,
+  player: ClientPlayer & RustClientPlayerFields,
   siteType: string | null | undefined,
   legalActions: readonly LegalAction[],
 ): HealingBudgetSummary {
@@ -1019,7 +1020,7 @@ export function computeHealingBudget(
     healCost !== null &&
     !player.isResting &&
     player.reputation !== -7 &&
-    (player.isInteracting || siteInfo.canHealAtSite);
+    (Boolean(player.isInteracting) || siteInfo.canHealAtSite);
 
   const repPending =
     isSiteMode && !player.reputationBonusAppliedThisTurn
@@ -1030,21 +1031,26 @@ export function computeHealingBudget(
     : 0;
   const buyableHealingPoints =
     isSiteMode && healCost !== null ? Math.floor(effectiveInfluence / healCost) : 0;
-  const poolHealingPoints = Math.max(0, player.healingPoints);
+  const poolHealingPoints = Math.max(0, player.healingPoints ?? 0);
   const totalAvailablePoints = buyableHealingPoints + poolHealingPoints;
 
-  const heroWoundsInHand = player.hand.filter((card) => card === CARD_WOUND).length;
+  const heroWoundsInHand = Array.isArray(player.hand)
+    ? player.hand.filter((card) => card === CARD_WOUND).length
+    : 0;
 
   const woundedUnits: WoundedUnitHealingInfo[] = [];
-  for (const unit of player.units) {
-    if (!unit.wounded || unit.woundCount <= 0) continue;
+  for (const rawUnit of player.units) {
+    const unit = rawUnit as typeof rawUnit & RustClientUnitFields;
+    const woundCount = unit.woundCount ?? (unit.wounded ? 1 : 0);
+    if (!unit.wounded || woundCount <= 0) continue;
+    const level = unit.level ?? UNITS[unit.unitId]?.level ?? 1;
     woundedUnits.push({
       instanceId: unit.instanceId,
       unitId: unit.unitId,
       name: formatUnitDisplayName(unit.unitId),
-      level: unit.level,
-      woundCount: unit.woundCount,
-      isPoisoned: unit.woundCount >= 2,
+      level,
+      woundCount,
+      isPoisoned: woundCount >= 2,
       state: unit.state,
     });
   }

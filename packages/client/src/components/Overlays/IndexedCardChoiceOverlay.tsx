@@ -1,12 +1,13 @@
+import type { ClientPlayer } from "@mage-knight/shared";
 import type { IndexedSelectionOption } from "../../rust/legalActionUtils";
 import { findAction } from "../../rust/legalActionUtils";
-import type { LegalAction, RustClientPlayer, RustSkillId } from "../../rust/types";
+import type { LegalAction, RustClientPendingInfo, SkillId } from "../../rust/types";
 import { skillImagePath } from "../../utils/skillImagePath";
 
 export interface IndexedCardChoiceItem {
   readonly selectionIndex: number;
   readonly cardId?: string;
-  readonly skillId?: RustSkillId;
+  readonly skillId?: SkillId;
   readonly label: string;
   readonly action: LegalAction;
 }
@@ -41,15 +42,16 @@ function inactiveModel(defaultTitle: string): IndexedCardChoiceViewModel {
 }
 
 export function buildIndexedCardChoiceModel(
-  player: RustClientPlayer | null,
+  player: ClientPlayer | null,
   expectedKind: string,
   defaultTitle: string,
   options: readonly IndexedSelectionOption[],
   legalActions: LegalAction[],
   config: IndexedCardChoiceConfig = {},
 ): IndexedCardChoiceViewModel {
-  const pending = player?.pending;
-  if (!player || !pending || pending.kind !== expectedKind || options.length === 0) {
+  const pending = player?.pending as RustClientPendingInfo | null | undefined;
+  const isActive = pending?.kind === expectedKind && options.length > 0;
+  if (!isActive || !pending) {
     return inactiveModel(defaultTitle);
   }
 
@@ -62,7 +64,7 @@ export function buildIndexedCardChoiceModel(
   }
 
   const idSource = config.idSource ?? "card_or_hand";
-  const hand = player.hand;
+  const hand = Array.isArray(player?.hand) ? player.hand : [];
   const cardIds = pending.cardIds ?? [];
   const skillIds = pending.skillIds ?? [];
 
@@ -74,7 +76,7 @@ export function buildIndexedCardChoiceModel(
     }
 
     let cardId: string | undefined;
-    let skillId: RustSkillId | undefined;
+    let skillId: SkillId | undefined;
     if (idSource === "skill_strict") {
       skillId = skillIds[opt.selectionIndex];
       if (!skillId) {

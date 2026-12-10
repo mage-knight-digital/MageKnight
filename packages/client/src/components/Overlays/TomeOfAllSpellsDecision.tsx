@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import type { ClientPlayer } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
@@ -8,7 +9,6 @@ import {
   PENDING_PHASE_SELECT_CARD,
   PENDING_PHASE_SELECT_SPELL,
   type LegalAction,
-  type RustClientPlayer,
 } from "../../rust/types";
 import {
   IndexedCardChoiceView,
@@ -22,7 +22,7 @@ const TOME_ALLOWED_PHASES = [
 ] as const;
 
 export function buildTomeOfAllSpellsModel(
-  player: RustClientPlayer | null,
+  player: ClientPlayer | null,
   legalActions: LegalAction[],
 ): IndexedCardChoiceViewModel {
   return buildIndexedCardChoiceModel(
@@ -41,8 +41,7 @@ export function buildTomeOfAllSpellsModel(
 
 export function TomeOfAllSpellsDecision() {
   const { sendAction, legalActions, epoch } = useGame();
-  // #1326: useMyPlayer still returns legacy ClientPlayer until GameContext migrates
-  const player = useMyPlayer() as unknown as RustClientPlayer | null;
+  const player = useMyPlayer();
 
   const model = useMemo(
     () => buildTomeOfAllSpellsModel(player, legalActions),

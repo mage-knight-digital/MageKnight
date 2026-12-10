@@ -27,12 +27,12 @@ import {
   WS_CLOSE_SESSION_SUPERSEDED,
   clearOnlineSession,
   formatOnlineError,
+  type ClientGameState as WireClientGameState,
+  type ClientPlayer,
   type ConnectionStatus,
   type LegalAction,
   type LobbyState,
   type OnlineSessionParams,
-  type RustClientGameState,
-  type RustClientPlayer,
 } from "../rust";
 import { buildOnlineWsUrl } from "../runtime/rustServerUrl";
 import { HotseatPassScreen } from "../components/HotseatPassScreen";
@@ -54,7 +54,7 @@ interface GameProviderProps {
 }
 
 interface GameUpdatePayload {
-  readonly state: RustClientGameState;
+  readonly state: WireClientGameState;
   readonly legalActions: LegalAction[];
   readonly epoch: number;
   readonly events: readonly RustEvent[];
@@ -63,7 +63,7 @@ interface GameUpdatePayload {
 let nextLogId = 1;
 const DEFAULT_PLAYER_ID = "player_0" as const;
 
-function hasUnredactedPending(player: RustClientPlayer): boolean {
+function hasUnredactedPending(player: ClientPlayer): boolean {
   const pending = player.pending;
   if (!pending) return false;
   return (
@@ -84,7 +84,7 @@ function hasUnredactedPending(player: RustClientPlayer): boolean {
  * and `currentPlayerId` when `viewerPlayerId` is absent.
  */
 export function resolveHotseatViewerPlayerId(
-  state: RustClientGameState
+  state: WireClientGameState
 ): string {
   if (state.viewerPlayerId && state.viewerPlayerId.length > 0) {
     return state.viewerPlayerId;
@@ -218,7 +218,7 @@ export function GameProvider(props: GameProviderProps) {
   const epochRef = useRef(0);
   const inFlightEpochRef = useRef<number | null>(null);
   const pendingHotseatUpdateRef = useRef<GameUpdatePayload | null>(null);
-  const stateRef = useRef<RustClientGameState | null>(null);
+  const stateRef = useRef<WireClientGameState | null>(null);
   const visiblePlayerIdRef = useRef(visiblePlayerId);
   const rustConnectionStatusRef = useRef<ConnectionStatus | null>(null);
   const awaitingAuthoritativeSnapshotRef = useRef(true);

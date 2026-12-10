@@ -21,13 +21,13 @@ import {
   ERR_LOCAL_SESSION_NOT_FOUND,
   ERR_SERVER_AT_CAPACITY,
   LOBBY_STATUS_STARTED,
+  type ClientGameState,
   type ClientMessage,
+  type ClientPlayer,
   type GameEvent,
   type LegalAction,
   type LobbyState,
   type OnlineSessionParams,
-  type RustClientGameState,
-  type RustClientPlayer,
   type ServerMessage,
 } from "../src/rust";
 
@@ -161,8 +161,8 @@ const HOTSEAT_CONFIG: GameConfig = {
 };
 
 function makePlayer(
-  overrides: Partial<RustClientPlayer> = {}
-): RustClientPlayer {
+  overrides: Partial<ClientPlayer> = {}
+): ClientPlayer {
   return {
     id: "player_0",
     hero: "arythea",
@@ -217,8 +217,8 @@ function makePlayer(
 }
 
 function makeState(
-  overrides: Partial<RustClientGameState> = {}
-): RustClientGameState {
+  overrides: Partial<ClientGameState> = {}
+): ClientGameState {
   return {
     phase: "round",
     roundPhase: ROUND_PHASE_PLAYER_TURNS,
