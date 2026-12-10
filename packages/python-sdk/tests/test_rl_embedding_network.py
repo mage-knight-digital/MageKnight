@@ -856,11 +856,18 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             named_run_ckpts.mkdir(parents=True)
             torch.save(payload, named_run_ckpts / "policy_ep_000010.pt")
 
+            # Isolate pgrep so unrelated local training runs do not mask checkpoint validation.
+            stub_bin = root / "stub_bin"
+            stub_bin.mkdir()
+            pgrep_stub = stub_bin / "pgrep"
+            pgrep_stub.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            pgrep_stub.chmod(0o755)
+
             train_script = Path(__file__).resolve().parents[1] / "scripts" / "train"
             env = os.environ.copy()
             env["MK_TRAINING_DIR"] = str(training_root)
             env["VIRTUAL_ENV"] = sys.prefix
-            env["PATH"] = f"{Path(sys.executable).parent}:{env.get('PATH', '')}"
+            env["PATH"] = f"{stub_bin}:{Path(sys.executable).parent}:{env.get('PATH', '')}"
             proc = subprocess.run(
                 ["bash", str(train_script), "start", "legacy-run"],
                 env=env,
@@ -873,6 +880,23 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             self.assertFalse((training_root / ".train.pid").exists())
             self.assertFalse((training_root / ".active_run").exists())
             self.assertFalse((training_root / "runs" / "legacy-run" / "train.log").exists())
+
+            # Abbreviated --res override takes precedence over a valid auto-discovered checkpoint.
+            current_run_ckpts = training_root / "runs" / "current-run" / "checkpoints"
+            current_run_ckpts.mkdir(parents=True)
+            policy.save_checkpoint(current_run_ckpts / "policy_ep_000010.pt", metadata={"episode": 10})
+            override_proc = subprocess.run(
+                ["bash", str(train_script), "start", "current-run", "--", "--res", str(stale_ckpt)],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(override_proc.returncode, 2, msg=override_proc.stdout + override_proc.stderr)
+            self.assertIn(str(stale_ckpt), override_proc.stderr)
+            self.assertIn("vocabulary_version=3", override_proc.stderr)
+            self.assertFalse((training_root / ".train.pid").exists())
+            self.assertFalse((training_root / "runs" / "current-run" / "train.log").exists())
 
             # 3. Evaluation CLI fails early with exit code 2 before creating output directory.
             eval_out = root / "eval_out"

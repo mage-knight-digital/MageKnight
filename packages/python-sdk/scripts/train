@@ -104,31 +104,6 @@ _find_latest_checkpoint() {
     fi
 }
 
-_resolve_resume_checkpoint() {
-    local resolved="$1"
-    shift
-    while [[ $# -gt 0 ]]; do
-        case "$1" in
-            --resume)
-                if [[ $# -ge 2 ]]; then
-                    resolved="$2"
-                    shift 2
-                else
-                    shift
-                fi
-                ;;
-            --resume=*)
-                resolved="${1#--resume=}"
-                shift
-                ;;
-            *)
-                shift
-                ;;
-        esac
-    done
-    printf "%s" "$resolved"
-}
-
 _episode_count() {
     local ndjson="$1/training_log.ndjson"
     if [ -f "$ndjson" ]; then
@@ -222,24 +197,33 @@ cmd_start() {
     local python_bin
     python_bin=$(_python_bin)
 
-    # Auto-resume from latest checkpoint if run already exists, and validate
-    # checkpoint compatibility before creating run state or detaching train_rl.
+    # Build final train_rl arguments before creating run state or detaching so
+    # train_rl's own parser resolves the effective --resume checkpoint (including
+    # argparse abbreviations) and validates compatibility synchronously.
+    local flags=("${DEFAULT_FLAGS[@]}" --checkpoint-dir "$run_dir")
     local latest_cp
     latest_cp=$(_find_latest_checkpoint "$run_dir")
-    local resume_cp
-    resume_cp=$(_resolve_resume_checkpoint "$latest_cp" "${extra_flags[@]+"${extra_flags[@]}"}")
-    if [ -n "$resume_cp" ]; then
-        if ! "$python_bin" -c '
+    if [ -n "$latest_cp" ]; then
+        flags+=(--resume "$latest_cp")
+    fi
+    if [ ${#extra_flags[@]} -gt 0 ]; then
+        flags+=("${extra_flags[@]}")
+    fi
+
+    if ! "$python_bin" -c '
 import sys
-from mage_knight_sdk.sim.rl.policy_gradient import ReinforcePolicy
-try:
-    ReinforcePolicy.validate_checkpoint(sys.argv[1])
-except (FileNotFoundError, ValueError) as exc:
-    print(f"ERROR: {exc}", file=sys.stderr)
-    raise SystemExit(2)
-' "$resume_cp"; then
-            exit 2
-        fi
+from mage_knight_sdk.cli.train_rl import _build_parser
+
+args = _build_parser().parse_args(sys.argv[1:])
+if args.resume:
+    from mage_knight_sdk.sim.rl.policy_gradient import ReinforcePolicy
+    try:
+        ReinforcePolicy.validate_checkpoint(args.resume)
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        raise SystemExit(2)
+' "${flags[@]}"; then
+        exit 2
     fi
 
     mkdir -p "$run_dir" "$tb_dir"
@@ -249,19 +233,10 @@ except (FileNotFoundError, ValueError) as exc:
         date -u +"%Y-%m-%dT%H:%M:%SZ" > "$run_dir/.started"
     fi
 
-    # Build command
-    local flags=("${DEFAULT_FLAGS[@]}" --checkpoint-dir "$run_dir")
-
     if [ -n "$latest_cp" ]; then
         echo "Resuming run '$run_name' from: $(basename "$latest_cp")"
-        flags+=(--resume "$latest_cp")
     else
         echo "New run '$run_name'"
-    fi
-
-    # Append user's extra flags
-    if [ ${#extra_flags[@]} -gt 0 ]; then
-        flags+=("${extra_flags[@]}")
     fi
 
     echo ""
