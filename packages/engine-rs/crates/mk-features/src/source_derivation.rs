@@ -306,106 +306,507 @@ fn effect_to_source_str(effect: &CardEffect) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
+    use mk_engine::setup::{create_solo_game, place_initial_tiles};
+    use mk_types::effect::{EffectCondition, ScalingFactor};
+    use mk_types::enums::{
+        BasicManaColor, CombatType, Element, EnemyColor, GladeWoundChoice, Hero, ManaColor,
+        RoundPhase, Terrain,
+    };
+    use mk_types::hex::HexCoord;
+    use mk_types::ids::{CardId, CombatInstanceId, SkillId, TacticId, UnitId, UnitInstanceId};
+    use mk_types::legal_action::{CardEndTurnDecision, TacticDecisionData};
+    use mk_types::modifier::{
+        CombatValueType, ModifierDuration, ModifierEffect, ModifierScope, TerrainOrAll,
+    };
+    use mk_types::pending::{
+        AltemMagesManaScaling, ChoiceResolution, PendingChoice, SubsetSelectionKind,
+        SubsetSelectionState, UnitAbilityChoiceOption,
+    };
+    use mk_types::state::CombatState;
+
     use super::*;
 
-    #[test]
-    fn sideways_sources_all_in_vocab() {
-        let sources = [
-            "normal.play_card.sideways.move",
-            "normal.play_card.sideways.influence",
-            "normal.play_card.sideways.attack",
-            "normal.play_card.sideways.block",
-            "combat.play_card.sideways.move",
-            "combat.play_card.sideways.influence",
-            "combat.play_card.sideways.attack",
-            "combat.play_card.sideways.block",
-        ];
-        for s in &sources {
-            assert!(SOURCE_VOCAB.encode(s) > 0, "Source '{}' not in vocab", s);
+    const TEST_CARD_ID: &str = "march";
+    const TEST_UNIT_ID: &str = "peasants";
+    const TEST_UNIT_INST_ID: &str = "unit_0";
+    const TEST_ENEMY_INST_ID: &str = "enemy_0";
+    const TEST_SKILL_ID: &str = "arythea_dark_paths";
+    const TEST_TACTIC_ID: &str = "early_bird";
+
+    fn base_state(in_combat: bool) -> GameState {
+        let mut state = create_solo_game(1, Hero::Arythea);
+        place_initial_tiles(&mut state);
+        state.round_phase = RoundPhase::PlayerTurns;
+        if in_combat {
+            state.combat = Some(Box::new(CombatState::default()));
         }
+        state
     }
 
     #[test]
-    fn common_sources_in_vocab() {
-        let sources = [
-            "normal.move", "normal.explore", "combat.play_card.basic",
-            "normal.play_card.powered", "combat.end_phase", "normal.turn.end_turn",
-            "tactics.available", "pending_choice.gain_move", "pending_choice.gain_attack",
-        ];
-        for s in &sources {
-            assert!(SOURCE_VOCAB.encode(s) > 0, "Source '{}' not in vocab", s);
-        }
-    }
+    fn derived_sources_match_source_vocab_exactly() {
+        let card_id = CardId::from(TEST_CARD_ID);
+        let unit_id = UnitId::from(TEST_UNIT_ID);
+        let unit_inst = UnitInstanceId::from(TEST_UNIT_INST_ID);
+        let enemy_inst = CombatInstanceId::from(TEST_ENEMY_INST_ID);
+        let skill_id = SkillId::from(TEST_SKILL_ID);
+        let tactic_id = TacticId::from(TEST_TACTIC_ID);
+        let hex = HexCoord::new(0, 0);
 
-    #[test]
-    fn all_derived_sources_in_vocab() {
-        // Verify every literal source string from derive_source_str is in SOURCE_VOCAB.
-        // These are all the static strings that can be returned.
-        let all_sources = [
-            "normal.move", "normal.explore", "normal.challenge",
-            "combat.play_card.basic", "normal.play_card.basic",
-            "combat.play_card.powered", "normal.play_card.powered",
-            "normal.play_card.sideways.move", "normal.play_card.sideways.influence",
-            "normal.play_card.sideways.attack", "normal.play_card.sideways.block",
-            "combat.play_card.sideways.move", "combat.play_card.sideways.influence",
-            "combat.play_card.sideways.attack", "combat.play_card.sideways.block",
-            "combat.declare_block", "combat.declare_targets",
-            "combat.end_phase", "combat.cumbersome", "combat.assign_damage",
-            "pending_choice.index",
-            "normal.turn.end_turn", "normal.turn.declare_rest",
-            "normal.turn.complete_rest", "normal.turn.announce_end_round",
-            "normal.turn.forfeit", "turn.end_turn", "turn.undo",
-            "tactics.available", "normal.tactic.activate", "normal.tactic.reroll",
-            "pending_tactic_decision.die", "pending_tactic_decision.card",
-            "pending_tactic_decision.cards.0", "pending_tactic_decision.cards.1",
-            "pending_tactic_decision.cards.2", "pending_tactic_decision.cards.3",
-            "pending_tactic_decision.sparing.stash", "pending_tactic_decision.sparing.take",
-            "normal.site.enter", "normal.site.interact",
-            "plunder_decision.plunder", "plunder_decision.decline",
-            "glade.hand", "glade.discard", "glade.skip",
-            "normal.units.recruit", "combat.units.activate", "normal.units.activate",
-            "combat.skills.activate", "normal.skills.activate", "normal.skills.return",
-            "discard_for_bonus.choice", "decompose.card",
-            "source_opening.reroll", "source_opening.keep",
-            "training.card", "maximal_effect.card",
-            "crystal_joy.card", "crystal_joy.skip",
-            "steady_tempo.place", "steady_tempo.skip",
-            "banner_protection.remove", "banner_protection.skip",
-            "meditation.place.top", "meditation.place.bottom", "meditation.select",
-            "meditation.done",
-            "level_up.aa", "level_up.common", "level_up.drawn",
-            "cooperative.propose", "cooperative.respond", "cooperative.cancel",
-            "normal.site.buy_spell", "normal.site.buy_aa",
-            "normal.site.buy_artifact", "normal.site.buy_city_aa",
-            "normal.site.buy_city_aa_deck", "normal.site.add_elite_to_offer",
-            "pending.select_artifact", "normal.site.burn_monastery",
-            "normal.site.altar_tribute", "normal.assign_banner",
-            "combat.use_banner_courage", "combat.banner_fear",
-            "pending_reward.card", "book_of_wisdom.card",
-            "tome_of_all_spells.card", "circlet_of_proficiency.card",
-            "combat.convert_move_to_attack", "combat.convert_influence_to_block",
-            "combat.heroes_assault_payment", "combat.thugs_payment",
-            "unit_maintenance.keep", "unit_maintenance.disband",
-            "hex_cost_reduction.coordinate", "terrain_cost_reduction.terrain",
-            "crystal_roll.color",
-            "unit_reward.forfeit", "unit_reward.disband",
-            // pending_choice variants
-            "pending_choice.gain_move", "pending_choice.gain_attack",
-            "pending_choice.gain_block", "pending_choice.gain_healing",
-            "pending_choice.gain_influence", "pending_choice.gain_mana",
-            "pending_choice.draw_cards", "pending_choice.gain_fame",
-            "pending_choice.gain_crystal", "pending_choice.apply_modifier",
-            "pending_choice.change_reputation", "pending_choice.noop",
-            "pending_choice.card_boost", "pending_choice.ready_unit",
-            "pending_choice.compound", "pending_choice.conditional",
-            "pending_choice.scaling",
-        ];
-        for s in &all_sources {
-            assert!(
-                SOURCE_VOCAB.encode(s) > 0,
-                "Source '{}' not found in SOURCE_VOCAB — will map to UNK (0)",
-                s
+        let mut cases: Vec<(GameState, LegalAction)> = Vec::new();
+        let mut add = |state: GameState, action: LegalAction| cases.push((state, action));
+
+        // Movement, exploration, combat-independent legal actions
+        for action in [
+            LegalAction::Move { target: hex, cost: 2 },
+            LegalAction::Explore { target_center: hex },
+            LegalAction::ChallengeRampaging { hex },
+            LegalAction::DeclareBlock {
+                enemy_instance_id: enemy_inst.clone(),
+                attack_index: 0,
+            },
+            LegalAction::ResolveAttack,
+            LegalAction::EndCombatPhase,
+            LegalAction::SpendMoveOnCumbersome {
+                enemy_instance_id: enemy_inst.clone(),
+            },
+            LegalAction::AssignDamageToHero {
+                enemy_index: 0,
+                attack_index: 0,
+            },
+            LegalAction::AssignDamageToUnit {
+                enemy_index: 0,
+                attack_index: 0,
+                unit_instance_id: unit_inst.clone(),
+            },
+            LegalAction::DeclareRest,
+            LegalAction::CompleteRest {
+                discard_hand_index: None,
+            },
+            LegalAction::AnnounceEndOfRound,
+            LegalAction::ForfeitTurn,
+            LegalAction::Undo,
+            LegalAction::SelectTactic { tactic_id },
+            LegalAction::ActivateTactic,
+            LegalAction::InitiateManaSearch,
+            LegalAction::EnterSite,
+            LegalAction::InteractSite { healing: 1 },
+            LegalAction::PlunderSite,
+            LegalAction::DeclinePlunder,
+            LegalAction::ResolveGladeWound {
+                choice: GladeWoundChoice::Hand,
+            },
+            LegalAction::ResolveGladeWound {
+                choice: GladeWoundChoice::Discard,
+            },
+            LegalAction::ResolveGladeWound {
+                choice: GladeWoundChoice::Skip,
+            },
+            LegalAction::RecruitUnit {
+                unit_id: unit_id.clone(),
+                offer_index: 0,
+                influence_cost: 3,
+            },
+            LegalAction::ReturnInteractiveSkill {
+                skill_id: skill_id.clone(),
+            },
+            LegalAction::ResolveDiscardForBonus {
+                choice_index: 0,
+                discard_count: 1,
+            },
+            LegalAction::ResolveDecompose { hand_index: 0 },
+            LegalAction::ResolveSourceOpeningReroll { reroll: true },
+            LegalAction::ResolveSourceOpeningReroll { reroll: false },
+            LegalAction::ResolveTraining { selection_index: 0 },
+            LegalAction::ResolveMaximalEffect { hand_index: 0 },
+            LegalAction::ResolveCardEndTurnEffect {
+                decision: CardEndTurnDecision::Accept,
+            },
+            LegalAction::ResolveCardEndTurnEffect {
+                decision: CardEndTurnDecision::Skip,
+            },
+            LegalAction::ResolveCardEndTurnEffect {
+                decision: CardEndTurnDecision::SelectDiscard {
+                    discard_index: Some(0),
+                },
+            },
+            LegalAction::ResolveBannerProtection { remove_all: true },
+            LegalAction::ResolveBannerProtection { remove_all: false },
+            LegalAction::ResolveMeditation {
+                selection_index: 0,
+                place_on_top: Some(true),
+            },
+            LegalAction::ResolveMeditation {
+                selection_index: 0,
+                place_on_top: Some(false),
+            },
+            LegalAction::ResolveMeditation {
+                selection_index: 0,
+                place_on_top: None,
+            },
+            LegalAction::MeditationDoneSelecting,
+            LegalAction::ChooseLevelUpSkill {
+                skill_index: 0,
+                from_common_pool: true,
+            },
+            LegalAction::ChooseLevelUpSkill {
+                skill_index: 0,
+                from_common_pool: false,
+            },
+            LegalAction::ChooseLevelUpAdvancedAction {
+                advanced_action_id: card_id.clone(),
+            },
+            LegalAction::ProposeCooperativeAssault {
+                hex_coord: hex,
+                invited_player_idxs: vec![],
+                distribution: vec![],
+            },
+            LegalAction::RespondToCooperativeProposal { accept: true },
+            LegalAction::CancelCooperativeProposal,
+            LegalAction::BuySpell {
+                card_id: card_id.clone(),
+                offer_index: 0,
+                mana_color: BasicManaColor::Red,
+            },
+            LegalAction::LearnAdvancedAction {
+                card_id: card_id.clone(),
+                offer_index: 0,
+            },
+            LegalAction::BuyArtifact,
+            LegalAction::BuyCityAdvancedAction {
+                card_id: card_id.clone(),
+                offer_index: 0,
+            },
+            LegalAction::BuyCityAdvancedActionFromDeck,
+            LegalAction::AddEliteToOffer,
+            LegalAction::SelectArtifact {
+                card_id: card_id.clone(),
+            },
+            LegalAction::BurnMonastery,
+            LegalAction::AltarTribute {
+                mana_sources: vec![],
+            },
+            LegalAction::AssignBanner {
+                hand_index: 0,
+                card_id: card_id.clone(),
+                unit_instance_id: unit_inst.clone(),
+            },
+            LegalAction::UseBannerCourage {
+                unit_instance_id: unit_inst.clone(),
+            },
+            LegalAction::UseBannerFear {
+                unit_instance_id: unit_inst.clone(),
+                enemy_instance_id: enemy_inst,
+                attack_index: 0,
+            },
+            LegalAction::SelectReward {
+                card_id: card_id.clone(),
+                reward_index: 0,
+                unit_id: None,
+            },
+            LegalAction::ResolveBookOfWisdom { selection_index: 0 },
+            LegalAction::ResolveTomeOfAllSpells { selection_index: 0 },
+            LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+            LegalAction::ConvertMoveToAttack {
+                move_points: 1,
+                attack_type: CombatValueType::Attack,
+            },
+            LegalAction::ConvertInfluenceToBlock {
+                influence_points: 1,
+                element: None,
+            },
+            LegalAction::ApplyBlockBoost {
+                element: Element::Physical,
+            },
+            LegalAction::PayHeroesAssaultInfluence,
+            LegalAction::PayThugsDamageInfluence {
+                unit_instance_id: unit_inst.clone(),
+            },
+            LegalAction::ResolveUnitMaintenance {
+                unit_instance_id: unit_inst.clone(),
+                keep_unit: true,
+                crystal_color: None,
+                new_mana_token_color: None,
+            },
+            LegalAction::ResolveUnitMaintenance {
+                unit_instance_id: unit_inst.clone(),
+                keep_unit: false,
+                crystal_color: None,
+                new_mana_token_color: None,
+            },
+            LegalAction::ResolveHexCostReduction { coordinate: hex },
+            LegalAction::ResolveTerrainCostReduction {
+                terrain: Terrain::Plains,
+            },
+            LegalAction::ResolveCrystalRollColor {
+                color: BasicManaColor::Red,
+            },
+            LegalAction::ForfeitUnitReward,
+            LegalAction::DisbandUnitForReward {
+                unit_instance_id: unit_inst.clone(),
+                reward_unit_id: unit_id,
+            },
+            LegalAction::BeginInteraction,
+            LegalAction::BeginPeacefulMomentHealing,
+        ] {
+            add(base_state(false), action);
+        }
+
+        // Combat vs non-combat context-dependent actions
+        for in_combat in [false, true] {
+            add(
+                base_state(in_combat),
+                LegalAction::PlayCardBasic {
+                    hand_index: 0,
+                    card_id: card_id.clone(),
+                },
+            );
+            add(
+                base_state(in_combat),
+                LegalAction::PlayCardPowered {
+                    hand_index: 0,
+                    card_id: card_id.clone(),
+                    mana_color: Some(BasicManaColor::Red),
+                },
+            );
+            for sideways_as in [
+                SidewaysAs::Move,
+                SidewaysAs::Influence,
+                SidewaysAs::Attack,
+                SidewaysAs::Block,
+            ] {
+                add(
+                    base_state(in_combat),
+                    LegalAction::PlayCardSideways {
+                        hand_index: 0,
+                        card_id: card_id.clone(),
+                        sideways_as,
+                    },
+                );
+            }
+            add(base_state(in_combat), LegalAction::EndTurn);
+            add(
+                base_state(in_combat),
+                LegalAction::ActivateUnit {
+                    unit_instance_id: unit_inst.clone(),
+                    ability_index: 0,
+                },
+            );
+            add(
+                base_state(in_combat),
+                LegalAction::UseSkill {
+                    skill_id: skill_id.clone(),
+                },
             );
         }
+
+        // Subset selection branches
+        for kind in [
+            SubsetSelectionKind::AttackTargets {
+                attack_type: CombatType::Melee,
+                eligible_instance_ids: vec![],
+            },
+            SubsetSelectionKind::ManaSearch {
+                rerollable_die_indices: vec![],
+            },
+            SubsetSelectionKind::Rethink,
+            SubsetSelectionKind::RestWoundDiscard {
+                wound_hand_indices: vec![],
+            },
+        ] {
+            let mut s = base_state(false);
+            s.players[0].pending.active = Some(ActivePending::SubsetSelection(
+                SubsetSelectionState {
+                    kind,
+                    pool_size: 1,
+                    max_selections: 1,
+                    min_selections: 0,
+                    selected: vec![],
+                },
+            ));
+            add(s, LegalAction::SubsetSelect { index: 0 });
+        }
+        add(base_state(false), LegalAction::SubsetConfirm);
+
+        // Tactic decisions
+        for (pending_td, data) in [
+            (
+                PendingTacticDecision::ManaSteal,
+                TacticDecisionData::ManaSteal { die_index: 0 },
+            ),
+            (
+                PendingTacticDecision::Preparation {
+                    deck_snapshot: vec![],
+                },
+                TacticDecisionData::Preparation { deck_card_index: 0 },
+            ),
+            (
+                PendingTacticDecision::Preparation {
+                    deck_snapshot: vec![],
+                },
+                TacticDecisionData::Preparation { deck_card_index: 1 },
+            ),
+            (
+                PendingTacticDecision::Preparation {
+                    deck_snapshot: vec![],
+                },
+                TacticDecisionData::Preparation { deck_card_index: 2 },
+            ),
+            (
+                PendingTacticDecision::Preparation {
+                    deck_snapshot: vec![],
+                },
+                TacticDecisionData::Preparation { deck_card_index: 3 },
+            ),
+            (
+                PendingTacticDecision::Preparation {
+                    deck_snapshot: vec![],
+                },
+                TacticDecisionData::Preparation { deck_card_index: 4 },
+            ),
+            (
+                PendingTacticDecision::SparingPower,
+                TacticDecisionData::SparingPowerStash,
+            ),
+            (
+                PendingTacticDecision::SparingPower,
+                TacticDecisionData::SparingPowerTake,
+            ),
+            (
+                PendingTacticDecision::LongNight { draw_limit: 3 },
+                TacticDecisionData::LongNightActivate,
+            ),
+            (
+                PendingTacticDecision::LongNight { draw_limit: 3 },
+                TacticDecisionData::LongNightSkip,
+            ),
+        ] {
+            let mut s = base_state(false);
+            s.players[0].pending.active = Some(ActivePending::TacticDecision(pending_td));
+            add(s, LegalAction::ResolveTacticDecision { data });
+        }
+
+        // ResolveChoice options (CardEffect variants + fallback)
+        let choice_effects = vec![
+            CardEffect::GainMove { amount: 2 },
+            CardEffect::GainAttack {
+                amount: 2,
+                combat_type: CombatType::Melee,
+                element: Element::Physical,
+            },
+            CardEffect::GainBlock {
+                amount: 2,
+                element: Element::Physical,
+            },
+            CardEffect::GainHealing { amount: 1 },
+            CardEffect::GainInfluence { amount: 2 },
+            CardEffect::GainMana {
+                color: ManaColor::Red,
+                amount: 1,
+            },
+            CardEffect::DrawCards { count: 1 },
+            CardEffect::GainFame { amount: 1 },
+            CardEffect::GainCrystal { color: None },
+            CardEffect::ApplyModifier {
+                effect: ModifierEffect::TerrainSafe {
+                    terrain: TerrainOrAll::All,
+                },
+                duration: ModifierDuration::Turn,
+                scope: ModifierScope::SelfScope,
+            },
+            CardEffect::ChangeReputation { amount: 1 },
+            CardEffect::Noop,
+            CardEffect::CardBoost { bonus: 1 },
+            CardEffect::ReadyUnit { max_level: 2 },
+            CardEffect::Compound { effects: vec![] },
+            CardEffect::Conditional {
+                condition: EffectCondition::InCombat,
+                then_effect: Box::new(CardEffect::Noop),
+                else_effect: None,
+            },
+            CardEffect::Scaling {
+                factor: ScalingFactor::PerEnemy,
+                base_effect: Box::new(CardEffect::Noop),
+                bonus_per_count: None,
+                maximum: None,
+            },
+            CardEffect::TakeWound,
+        ];
+        for (idx, _) in choice_effects.iter().enumerate() {
+            let mut s = base_state(false);
+            s.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+                card_id: Some(card_id.clone()),
+                skill_id: None,
+                unit_instance_id: None,
+                options: choice_effects.clone(),
+                continuation: vec![],
+                movement_bonus_applied: false,
+                resolution: ChoiceResolution::Standard,
+            }));
+            add(s, LegalAction::ResolveChoice { choice_index: idx });
+        }
+
+        // UnitAbilityChoice options
+        let unit_options = vec![
+            UnitAbilityChoiceOption::GainMove { value: 2 },
+            UnitAbilityChoiceOption::GainInfluence { value: 2 },
+            UnitAbilityChoiceOption::GainAttack {
+                value: 2,
+                element: Element::Physical,
+            },
+            UnitAbilityChoiceOption::GainBlock {
+                value: 2,
+                element: Element::Physical,
+            },
+            UnitAbilityChoiceOption::GainManaToken {
+                color: BasicManaColor::Red,
+            },
+            UnitAbilityChoiceOption::GainColdFireAttack {
+                value: 4,
+                mana_cost: AltemMagesManaScaling::Free,
+            },
+            UnitAbilityChoiceOption::GainColdFireBlock {
+                value: 4,
+                mana_cost: AltemMagesManaScaling::Free,
+            },
+            UnitAbilityChoiceOption::TransformAttacksToColdFire,
+            UnitAbilityChoiceOption::AddSiegeToAllAttacks,
+            UnitAbilityChoiceOption::ScoutPeekHex {
+                coord: hex,
+                enemy_index: 0,
+                fame_bonus: 1,
+            },
+            UnitAbilityChoiceOption::ScoutPeekPile {
+                color: EnemyColor::Green,
+                fame_bonus: 1,
+            },
+        ];
+        for (idx, _) in unit_options.iter().enumerate() {
+            let mut s = base_state(false);
+            s.players[0].pending.active = Some(ActivePending::UnitAbilityChoice {
+                unit_instance_id: unit_inst.clone(),
+                options: unit_options.clone(),
+                wound_self: false,
+                remaining_choices: 0,
+            });
+            add(s, LegalAction::ResolveChoice { choice_index: idx });
+        }
+
+        let mut derived = BTreeSet::new();
+        for (state, action) in &cases {
+            let src_str = derive_source_str(action, state, 0);
+            let src_id = derive_source(action, state, 0);
+            assert!(
+                src_id > 0,
+                "derived source '{src_str}' for {action:?} mapped to <UNK>"
+            );
+            assert_eq!(SOURCE_VOCAB.decode(src_id), Some(src_str));
+            derived.insert(src_str);
+        }
+
+        let vocab_entries: BTreeSet<&str> = SOURCE_VOCAB.values().iter().copied().collect();
+        assert_eq!(derived, vocab_entries);
     }
 }

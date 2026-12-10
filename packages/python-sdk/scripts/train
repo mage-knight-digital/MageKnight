@@ -30,9 +30,10 @@ SDK_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$SDK_DIR"
 
 # --- Configuration ---
-RUNS_DIR="$SDK_DIR/training/runs"
-GLOBAL_PID_FILE="$SDK_DIR/training/.train.pid"
-GLOBAL_RUN_FILE="$SDK_DIR/training/.active_run"
+TRAINING_DIR="${MK_TRAINING_DIR:-$SDK_DIR/training}"
+RUNS_DIR="$TRAINING_DIR/runs"
+GLOBAL_PID_FILE="$TRAINING_DIR/.train.pid"
+GLOBAL_RUN_FILE="$TRAINING_DIR/.active_run"
 
 # Default training flags
 DEFAULT_FLAGS=(
@@ -59,7 +60,9 @@ DEFAULT_FLAGS=(
 # --- Helpers ---
 
 _python_bin() {
-    if [ -x "$SDK_DIR/.venv/bin/python3" ]; then
+    if [ -n "${VIRTUAL_ENV:-}" ] && [ -x "$VIRTUAL_ENV/bin/python3" ]; then
+        echo "$VIRTUAL_ENV/bin/python3"
+    elif [ -x "$SDK_DIR/.venv/bin/python3" ]; then
         echo "$SDK_DIR/.venv/bin/python3"
     else
         echo "python3"
@@ -93,7 +96,7 @@ _run_dir() {
 _find_latest_checkpoint() {
     local dir="$1/checkpoints"
     local latest
-    latest=$(ls "$dir"/policy_ep_*.pt 2>/dev/null \
+    latest=$((ls "$dir"/policy_ep_*.pt 2>/dev/null || true) \
         | sed 's/.*policy_ep_0*//' | sed 's/\.pt//' \
         | sort -n | tail -1)
     if [ -n "$latest" ]; then
@@ -179,7 +182,7 @@ cmd_start() {
 
     # Check for orphaned processes
     local orphans
-    orphans=$(pgrep -f "mage_knight_sdk.cli.train_rl" 2>/dev/null || true)
+    orphans=$(pgrep -f ' -m mage_knight_sdk\.cli\.train_rl' 2>/dev/null || true)
     if [ -n "$orphans" ]; then
         echo "ERROR: Found orphaned train_rl process(es): $orphans"
         echo "  Kill them first: kill $orphans"
@@ -191,6 +194,40 @@ cmd_start() {
     local tb_dir="$run_dir/tensorboard"
     local log_file="$run_dir/train.log"
 
+    local python_bin
+    python_bin=$(_python_bin)
+
+    # Build final train_rl arguments before creating run state or detaching so
+    # train_rl's own parser resolves the effective --resume checkpoint (including
+    # argparse abbreviations) and validates compatibility synchronously.
+    local flags=("${DEFAULT_FLAGS[@]}" --checkpoint-dir "$run_dir")
+    local latest_cp
+    latest_cp=$(_find_latest_checkpoint "$run_dir")
+    if [ -n "$latest_cp" ]; then
+        flags+=(--resume "$latest_cp")
+    fi
+    if [ ${#extra_flags[@]} -gt 0 ]; then
+        flags+=("${extra_flags[@]}")
+    fi
+
+    if ! "$python_bin" -c '
+import sys
+from mage_knight_sdk.cli.train_rl import _build_parser
+from mage_knight_sdk.sim.rl.policy_gradient import ReinforcePolicy, verify_mk_python_versions
+
+args = _build_parser().parse_args(sys.argv[1:])
+try:
+    if args.resume:
+        ReinforcePolicy.validate_checkpoint(args.resume)
+    else:
+        verify_mk_python_versions()
+except (FileNotFoundError, ValueError) as exc:
+    print(f"ERROR: {exc}", file=sys.stderr)
+    raise SystemExit(2)
+' "${flags[@]}"; then
+        exit 2
+    fi
+
     mkdir -p "$run_dir" "$tb_dir"
 
     # Record start timestamp for new runs
@@ -198,25 +235,10 @@ cmd_start() {
         date -u +"%Y-%m-%dT%H:%M:%SZ" > "$run_dir/.started"
     fi
 
-    local python_bin
-    python_bin=$(_python_bin)
-
-    # Build command
-    local flags=("${DEFAULT_FLAGS[@]}" --checkpoint-dir "$run_dir")
-
-    # Auto-resume from latest checkpoint if run already exists
-    local latest_cp
-    latest_cp=$(_find_latest_checkpoint "$run_dir")
     if [ -n "$latest_cp" ]; then
         echo "Resuming run '$run_name' from: $(basename "$latest_cp")"
-        flags+=(--resume "$latest_cp")
     else
         echo "New run '$run_name'"
-    fi
-
-    # Append user's extra flags
-    if [ ${#extra_flags[@]} -gt 0 ]; then
-        flags+=("${extra_flags[@]}")
     fi
 
     echo ""
@@ -269,7 +291,7 @@ cmd_start() {
     else
         # Non-interactive: clean up PID file when training finishes (in background)
         (while kill -0 "$train_pid" 2>/dev/null; do sleep 30; done
-         rm -f "$GLOBAL_PID_FILE" "$GLOBAL_RUN_FILE") &
+         rm -f "$GLOBAL_PID_FILE" "$GLOBAL_RUN_FILE") </dev/null >/dev/null 2>&1 &
         disown $! 2>/dev/null
     fi
 }
@@ -317,28 +339,28 @@ cmd_status() {
         local stats=""
         local ndjson="$run_dir/training_log.ndjson"
         if [ -f "$ndjson" ] && [ "$episodes" -gt 100 ]; then
-            stats=$("$python_bin" -c "
-import json
+            stats=$("$python_bin" -c '
+import json, sys
 from datetime import datetime
-with open('$ndjson') as f:
+with open(sys.argv[1]) as f:
     lines = f.readlines()
 if len(lines) >= 100:
     recent = [json.loads(l) for l in lines[-100:]]
-    rewards = [d.get('total_reward', 0) for d in recent]
-    parts = [f'avg_reward={sum(rewards)/len(rewards):.1f}  max={max(rewards):.1f}']
+    rewards = [d.get("total_reward", 0) for d in recent]
+    parts = [f"avg_reward={sum(rewards)/len(rewards):.1f}  max={max(rewards):.1f}"]
     window = min(1000, len(lines))
     if window >= 2:
         tp = [json.loads(l) for l in lines[-window:]]
         try:
-            t0 = datetime.fromisoformat(tp[0]['timestamp'])
-            t1 = datetime.fromisoformat(tp[-1]['timestamp'])
+            t0 = datetime.fromisoformat(tp[0]["timestamp"])
+            t1 = datetime.fromisoformat(tp[-1]["timestamp"])
             elapsed = (t1 - t0).total_seconds()
             if elapsed > 0:
-                parts.append(f'throughput={((window-1)/elapsed):.1f} ep/s')
+                parts.append(f"throughput={((window-1)/elapsed):.1f} ep/s")
         except (KeyError, ValueError):
             pass
-    print('  '.join(parts))
-" 2>/dev/null || true)
+    print("  ".join(parts))
+' "$ndjson" 2>/dev/null || true)
         fi
 
         echo "RUNNING: '$active_run' (PID $pid)"
@@ -364,24 +386,24 @@ cmd_list() {
     local python_bin
     python_bin=$(_python_bin)
 
-    "$python_bin" -c "
+    "$python_bin" -c '
 import json, os, sys
 from datetime import datetime, timezone
 
-runs_dir = '$RUNS_DIR'
+runs_dir = sys.argv[1]
 rows = []
 for name in os.listdir(runs_dir):
     run_dir = os.path.join(runs_dir, name)
-    if not os.path.isdir(run_dir) or name.startswith('.'):
+    if not os.path.isdir(run_dir) or name.startswith("."):
         continue
 
     # Read start timestamp
-    started_file = os.path.join(run_dir, '.started')
+    started_file = os.path.join(run_dir, ".started")
     started_dt = None
     if os.path.exists(started_file):
         with open(started_file) as f:
             try:
-                started_dt = datetime.fromisoformat(f.read().strip().replace('Z', '+00:00'))
+                started_dt = datetime.fromisoformat(f.read().strip().replace("Z", "+00:00"))
             except ValueError:
                 pass
     # Fallback: directory creation time
@@ -389,7 +411,7 @@ for name in os.listdir(runs_dir):
         started_dt = datetime.fromtimestamp(os.path.getctime(run_dir), tz=timezone.utc)
 
     # Episode count
-    ndjson = os.path.join(run_dir, 'training_log.ndjson')
+    ndjson = os.path.join(run_dir, "training_log.ndjson")
     eps = 0
     avg_r = max_r = 0.0
     gps = None
@@ -400,7 +422,7 @@ for name in os.listdir(runs_dir):
         if eps > 0:
             n = min(100, eps)
             recent = [json.loads(l) for l in lines[-n:]]
-            rewards = [d.get('total_reward', 0) for d in recent]
+            rewards = [d.get("total_reward", 0) for d in recent]
             avg_r = sum(rewards) / len(rewards)
             max_r = max(rewards)
 
@@ -409,8 +431,8 @@ for name in os.listdir(runs_dir):
         if window >= 2:
             tp_lines = [json.loads(l) for l in lines[-window:]]
             try:
-                t0 = datetime.fromisoformat(tp_lines[0]['timestamp'])
-                t1 = datetime.fromisoformat(tp_lines[-1]['timestamp'])
+                t0 = datetime.fromisoformat(tp_lines[0]["timestamp"])
+                t1 = datetime.fromisoformat(tp_lines[-1]["timestamp"])
                 elapsed = (t1 - t0).total_seconds()
                 if elapsed > 0:
                     gps = (window - 1) / elapsed
@@ -418,26 +440,26 @@ for name in os.listdir(runs_dir):
                 pass
 
     # Config summary from run_config.json
-    config_summary = ''
-    cfg_path = os.path.join(run_dir, 'run_config.json')
+    config_summary = ""
+    cfg_path = os.path.join(run_dir, "run_config.json")
     if os.path.exists(cfg_path):
         with open(cfg_path) as f:
             cfg = json.load(f)
-        pc = cfg.get('policy_config', {})
-        cli = cfg.get('cli', {})
+        pc = cfg.get("policy_config", {})
+        cli = cfg.get("cli", {})
         parts = []
-        h = pc.get('hidden_size', '?')
-        emb = pc.get('embedding_dim', '?')
-        layers = pc.get('num_hidden_layers', '?')
-        lr = pc.get('learning_rate', cli.get('learning_rate', '?'))
-        algo = 'PPO' if cli.get('ppo') else 'REINFORCE'
-        parts.append(f'{algo} h={h} emb={emb} layers={layers} lr={lr}')
-        config_summary = ' '.join(parts)
+        h = pc.get("hidden_size", "?")
+        emb = pc.get("embedding_dim", "?")
+        layers = pc.get("num_hidden_layers", "?")
+        lr = pc.get("learning_rate", cli.get("learning_rate", "?"))
+        algo = "PPO" if cli.get("ppo") else "REINFORCE"
+        parts.append(f"{algo} h={h} emb={emb} layers={layers} lr={lr}")
+        config_summary = " ".join(parts)
 
     rows.append((name, started_dt, eps, avg_r, max_r, gps, config_summary))
 
 if not rows:
-    print('No runs yet. Start one with: ./scripts/train start <name>')
+    print("No runs yet. Start one with: ./scripts/train start <name>")
     sys.exit(0)
 
 # Sort by start time (newest first)
@@ -449,31 +471,35 @@ def fmt_age(dt):
     delta = now - dt
     secs = int(delta.total_seconds())
     if secs < 60:
-        return 'just now'
+        return "just now"
     mins = secs // 60
     if mins < 60:
-        return f'{mins}m ago'
+        return f"{mins}m ago"
     hours = mins // 60
     if hours < 24:
-        return f'{hours}h ago'
+        return f"{hours}h ago"
     days = hours // 24
     if days < 30:
-        return f'{days}d ago'
-    return dt.strftime('%Y-%m-%d')
+        return f"{days}d ago"
+    return dt.strftime("%Y-%m-%d")
 
-nw = max(len('Name'), max((len(r[0]) for r in rows), default=4))
-print('Runs (newest first):')
-print(f'  {\"Name\":<{nw}}  {\"Started\":>12}  {\"Episodes\":>8}  {\"Avg(100)\":>8}  {\"Max\":>6}  {\"g/s\":>7}  Config')
-print(f'  {\"-\"*nw}  {\"-\"*12}  {\"-\"*8}  {\"-\"*8}  {\"-\"*6}  {\"-\"*7}  {\"-\"*40}')
+nw = max(len("Name"), max((len(r[0]) for r in rows), default=4))
+print("Runs (newest first):")
+print("  {:<{}}  {:>12}  {:>8}  {:>8}  {:>6}  {:>7}  Config".format(
+    "Name", nw, "Started", "Episodes", "Avg(100)", "Max", "g/s"
+))
+print("  {}  {}  {}  {}  {}  {}  {}".format(
+    "-" * nw, "-" * 12, "-" * 8, "-" * 8, "-" * 6, "-" * 7, "-" * 40
+))
 for name, started_dt, eps, avg_r, max_r, gps, cfg in rows:
     age = fmt_age(started_dt)
-    stats = f'{avg_r:>8.1f}  {max_r:>6.1f}' if eps > 0 else f'{\"—\":>8}  {\"—\":>6}'
-    gps_str = f'{gps:>7.1f}' if gps is not None else f'{\"—\":>7}'
-    print(f'  {name:<{nw}}  {age:>12}  {eps:>8}  {stats}  {gps_str}  {cfg}')
+    stats = f"{avg_r:>8.1f}  {max_r:>6.1f}" if eps > 0 else "{:>8}  {:>6}".format("—", "—")
+    gps_str = f"{gps:>7.1f}" if gps is not None else "{:>7}".format("—")
+    print(f"  {name:<{nw}}  {age:>12}  {eps:>8}  {stats}  {gps_str}  {cfg}")
 
 print()
-print(f'Compare in TensorBoard: tensorboard --logdir {runs_dir}')
-"
+print(f"Compare in TensorBoard: tensorboard --logdir {runs_dir}")
+' "$RUNS_DIR"
 
 }
 
@@ -493,12 +519,12 @@ cmd_config() {
     fi
     local python_bin
     python_bin=$(_python_bin)
-    "$python_bin" -c "
-import json
-with open('$cfg') as f:
+    "$python_bin" -c '
+import json, sys
+with open(sys.argv[1]) as f:
     cfg = json.load(f)
 print(json.dumps(cfg, indent=2))
-"
+' "$cfg"
 }
 
 cmd_delete() {

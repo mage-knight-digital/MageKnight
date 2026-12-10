@@ -19,7 +19,6 @@ from .features import (
     EncodedStep,
     StateFeatures,
 )
-from .vocabulary_versions import ACTION_TYPE_V1, SOURCE_V1
 from .vocabularies import (
     ACTION_TYPE_VOCAB,
     CARD_VOCAB,
@@ -34,39 +33,102 @@ from .vocabularies import (
 )
 
 
-# v3 vocabulary / v4 encoding:
+# v4 vocabulary / v4 encoding:
+# - vocabulary v4 (#1253): removed legacy unused action-type, source, and mode rows;
+#   intentional checkpoint compatibility boundary (pre-v4 checkpoints are rejected).
 # - encoding v2 (#1211): stripped token suffix for revealed map enemies
 # - encoding v3 (#1233): exhaustive choice enrichment via shared choice descriptors
 # - encoding v4 (#1315): Magic Talent offer-spell Basic/Powered flags and discard choice
-CHECKPOINT_VOCABULARY_VERSION = 3
+CHECKPOINT_VOCABULARY_VERSION = 4
 CHECKPOINT_ENCODING_VERSION = 4
 
+_EXPECTED_EMBEDDING_VOCABS: tuple[tuple[str, Vocabulary], ...] = (
+    ("card_emb.weight", CARD_VOCAB),
+    ("unit_emb.weight", UNIT_VOCAB),
+    ("enemy_emb.weight", ENEMY_VOCAB),
+    ("action_type_emb.weight", ACTION_TYPE_VOCAB),
+    ("source_emb.weight", SOURCE_VOCAB),
+    ("mode_emb.weight", MODE_VOCAB),
+    ("terrain_emb.weight", TERRAIN_VOCAB),
+    ("site_emb.weight", SITE_VOCAB),
+    ("skill_emb.weight", SKILL_VOCAB),
+    ("map_site_emb.weight", SITE_VOCAB),
+    ("hex_terrain_emb.weight", TERRAIN_VOCAB),
+)
 
-def _verify_mk_python_encoding_version() -> None:
-    """Verify the installed mk_python extension matches CHECKPOINT_ENCODING_VERSION."""
+
+def verify_mk_python_versions() -> None:
+    """Verify the installed mk_python extension matches expected encoding and vocabulary versions."""
     try:
         import mk_python
     except ImportError:
         return
-    ext_version = getattr(mk_python, "FEATURE_ENCODING_VERSION", 1)
-    if ext_version != CHECKPOINT_ENCODING_VERSION:
+    ext_encoding = getattr(mk_python, "FEATURE_ENCODING_VERSION", 1)
+    if ext_encoding != CHECKPOINT_ENCODING_VERSION:
         raise ValueError(
-            f"Installed mk_python FEATURE_ENCODING_VERSION ({ext_version!r}) does not match "
+            f"Installed mk_python FEATURE_ENCODING_VERSION ({ext_encoding!r}) does not match "
             f"expected CHECKPOINT_ENCODING_VERSION ({CHECKPOINT_ENCODING_VERSION}); "
+            "rebuild mk_python"
+        )
+    ext_vocab = getattr(mk_python, "FEATURE_VOCABULARY_VERSION", None)
+    if ext_vocab != CHECKPOINT_VOCABULARY_VERSION:
+        raise ValueError(
+            f"Installed mk_python FEATURE_VOCABULARY_VERSION ({ext_vocab!r}) does not match "
+            f"expected CHECKPOINT_VOCABULARY_VERSION ({CHECKPOINT_VOCABULARY_VERSION}); "
             "rebuild mk_python"
         )
 
 
-def _migrate_embedding_rows(old: torch.Tensor, new: torch.Tensor, old_names: tuple[str, ...], vocab: Vocabulary) -> torch.Tensor:
-    """Keep the unknown row and copy known rows by name into initialized rows."""
-    if old.shape != (len(old_names) + 1, *new.shape[1:]):
-        raise ValueError(f"Invalid legacy embedding shape: {old.shape}")
-    new[0] = old[0]
-    for old_id, name in enumerate(old_names, 1):
-        new_id = vocab.encode(name)
-        if new_id:
-            new[new_id] = old[old_id]
-    return new
+def _load_and_validate_checkpoint_payload(
+    path: str | Path,
+) -> tuple[dict[str, Any], PolicyGradientConfig]:
+    """Load and validate checkpoint version metadata, config, and embedding table shapes."""
+    verify_mk_python_versions()
+    checkpoint_path = Path(path)
+    payload = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+    if not isinstance(payload, dict):
+        raise ValueError(f"Invalid checkpoint {checkpoint_path}: expected a mapping payload")
+
+    vocabulary_version = payload.get("vocabulary_version")
+    if vocabulary_version != CHECKPOINT_VOCABULARY_VERSION:
+        raise ValueError(
+            f"Incompatible checkpoint {checkpoint_path}: "
+            f"vocabulary_version={vocabulary_version!r}, expected {CHECKPOINT_VOCABULARY_VERSION} "
+            "(legacy unused vocabulary rows were removed in #1253; "
+            "checkpoints from earlier vocabulary versions cannot be resumed or evaluated — "
+            "start a new training run)"
+        )
+
+    encoding_version = payload.get("encoding_version")
+    if encoding_version != CHECKPOINT_ENCODING_VERSION:
+        raise ValueError(
+            f"Incompatible checkpoint {checkpoint_path}: "
+            f"encoding_version={encoding_version!r}, expected {CHECKPOINT_ENCODING_VERSION} "
+            "(incompatible feature encoding semantics across checkpoint versions)"
+        )
+
+    config_dict = payload.get("config")
+    if not isinstance(config_dict, dict):
+        raise ValueError(f"Invalid checkpoint {checkpoint_path}: missing or invalid 'config'")
+    config = PolicyGradientConfig(
+        **{k: v for k, v in config_dict.items() if k in PolicyGradientConfig.__dataclass_fields__}
+    )
+
+    model = payload.get("model_state_dict")
+    if not isinstance(model, dict):
+        raise ValueError(f"Invalid checkpoint {checkpoint_path}: missing or invalid 'model_state_dict'")
+    for param_name, vocab in _EXPECTED_EMBEDDING_VOCABS:
+        tensor = model.get(param_name)
+        expected_shape = (vocab.size, config.embedding_dim)
+        if not isinstance(tensor, torch.Tensor) or tuple(tensor.shape) != expected_shape:
+            actual = tuple(tensor.shape) if isinstance(tensor, torch.Tensor) else type(tensor).__name__
+            raise ValueError(
+                f"Incompatible checkpoint {checkpoint_path}: {param_name} has shape {actual}, "
+                f"expected {expected_shape} for {vocab.name!r} vocabulary "
+                f"(v{CHECKPOINT_VOCABULARY_VERSION})"
+            )
+
+    return payload, config
 
 
 @dataclass(frozen=True)
@@ -1517,7 +1579,7 @@ class ReinforcePolicy:
         metadata: dict[str, Any] | None = None,
         reward_normalizer_state: dict[str, float | int] | None = None,
     ) -> None:
-        _verify_mk_python_encoding_version()
+        verify_mk_python_versions()
         target = Path(path)
         target.parent.mkdir(parents=True, exist_ok=True)
         payload: dict[str, Any] = {
@@ -1535,60 +1597,23 @@ class ReinforcePolicy:
         torch.save(payload, target)
 
     @classmethod
+    def validate_checkpoint(cls, path: str | Path) -> None:
+        """Fail early if *path* is incompatible with the current vocabulary/encoding schema."""
+        _load_and_validate_checkpoint_payload(path)
+
+    @classmethod
     def load_checkpoint(
         cls,
         path: str | Path,
         device_override: str | None = None,
     ) -> tuple[ReinforcePolicy, dict[str, Any]]:
         """Load policy and optimizer from checkpoint. Returns (policy, metadata dict)."""
-        _verify_mk_python_encoding_version()
-        payload = torch.load(Path(path), map_location="cpu", weights_only=True)
-        config_dict = payload.get("config")
-        if not isinstance(config_dict, dict):
-            raise ValueError("Checkpoint missing or invalid 'config'")
-        config = PolicyGradientConfig(**{k: v for k, v in config_dict.items() if k in PolicyGradientConfig.__dataclass_fields__})
+        payload, config = _load_and_validate_checkpoint_payload(path)
         device = device_override if device_override is not None else config.device
         policy = cls(config=PolicyGradientConfig(**{**asdict(config), "device": device}))
-        encoding_version = payload.get("encoding_version")
-        if encoding_version != CHECKPOINT_ENCODING_VERSION:
-            raise ValueError(
-                f"Unsupported checkpoint encoding_version: {encoding_version!r} "
-                f"(expected {CHECKPOINT_ENCODING_VERSION}; incompatible feature encoding "
-                "semantics across checkpoint versions)"
-            )
-        # Unversioned checkpoints exist in both formats. The source row count
-        # distinguishes them; action vocabularies have the same size in both.
-        model = payload["model_state_dict"]
-        rows = model["source_emb.weight"].shape[0]
-        version = payload.get("vocabulary_version")
-        if version is None:
-            version = 1 if rows == len(SOURCE_V1) + 1 else CHECKPOINT_VOCABULARY_VERSION if rows == SOURCE_VOCAB.size else None
-        if version not in (1, CHECKPOINT_VOCABULARY_VERSION):
-            raise ValueError(f"Unsupported checkpoint vocabulary version or source row count: {version}, {rows}")
-        migrations = (
-            ("source_emb.weight", SOURCE_V1, SOURCE_VOCAB),
-            ("action_type_emb.weight", ACTION_TYPE_V1, ACTION_TYPE_VOCAB),
-        )
-        if version == 1:
-            for name, old_names, vocab in migrations:
-                model[name] = _migrate_embedding_rows(
-                    model[name], policy._network.state_dict()[name].clone(), old_names, vocab,
-                )
-        # strict=False allows loading pre-Actor-Critic checkpoints that lack value_head weights
-        policy._network.load_state_dict(model, strict=False)
+        policy._network.load_state_dict(payload["model_state_dict"])
         if "optimizer_state_dict" in payload:
             policy._optimizer.load_state_dict(payload["optimizer_state_dict"])
-            if version == 1:
-                params = dict(policy._network.named_parameters())
-                for name, old_names, vocab in migrations:
-                    param = params[name]
-                    state = policy._optimizer.state.get(param, {})
-                    for key in ("exp_avg", "exp_avg_sq", "max_exp_avg_sq"):
-                        if key not in state:
-                            continue
-                        state[key] = _migrate_embedding_rows(
-                            state[key], torch.zeros_like(param), old_names, vocab,
-                        )
         if "value_normalizer" in payload:
             policy._value_normalizer.load_state_dict(payload["value_normalizer"])
         metadata = payload.get("metadata")

@@ -187,6 +187,42 @@ class VocabSyncWithRustTest(unittest.TestCase):
                 self.assertEqual(vocab.decode(index), value, f"{name}: {index}")
             self.assertEqual(vocab.encode("<unknown>"), 0, name)
 
+    def test_vocabulary_version_and_retired_rows_match_rust(self) -> None:
+        import mk_python
+        from mage_knight_sdk.sim.rl.policy_gradient import CHECKPOINT_VOCABULARY_VERSION
+
+        self.assertEqual(
+            getattr(mk_python, "FEATURE_VOCABULARY_VERSION", None),
+            CHECKPOINT_VOCABULARY_VERSION,
+        )
+        self.assertEqual(CHECKPOINT_VOCABULARY_VERSION, 4)
+
+        rust_vocabs = mk_python.get_vocabularies()
+        for retired_action in (
+            "DECLARE_ATTACK",
+            "FINALIZE_ATTACK",
+            "RESOLVE_DISCARD_FOR_CRYSTAL",
+            "REST",
+        ):
+            self.assertNotIn(retired_action, rust_vocabs["action_type"])
+            self.assertEqual(ACTION_TYPE_VOCAB.encode(retired_action), 0)
+        for retired_source in (
+            "combat.assign_attack",
+            "crystal_joy.card",
+            "discard_for_crystal.card",
+            "discard_for_crystal.skip",
+            "steady_tempo.place",
+        ):
+            self.assertNotIn(retired_source, rust_vocabs["source"])
+            self.assertEqual(SOURCE_VOCAB.encode(retired_source), 0)
+        for retired_mode in (
+            "cannot_act",
+            "pending_discard_cost",
+            "pending_discard_for_crystal",
+        ):
+            self.assertNotIn(retired_mode, rust_vocabs["mode"])
+            self.assertEqual(MODE_VOCAB.encode(retired_mode), 0)
+
 
 # ---------------------------------------------------------------------------
 # Dimension constants

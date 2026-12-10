@@ -347,16 +347,27 @@ def main(argv: list[str] | None = None) -> int:
     resume_episode_offset = 0
     resume_reward_normalizer_state: dict[str, Any] | None = None
     if args.resume:
-        policy, resume_meta = ReinforcePolicy.load_checkpoint(
-            args.resume,
-            device_override=args.device,
-        )
+        try:
+            policy, resume_meta = ReinforcePolicy.load_checkpoint(
+                args.resume,
+                device_override=args.device,
+            )
+        except (FileNotFoundError, ValueError) as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
         resume_episode_offset = resume_meta.get("episode", 0)
         saved_reward_normalizer = resume_meta.get("reward_normalizer")
         if isinstance(saved_reward_normalizer, dict):
             resume_reward_normalizer_state = saved_reward_normalizer
         print(f"Resumed from {args.resume} (episode {resume_episode_offset})")
     else:
+        from mage_knight_sdk.sim.rl.policy_gradient import verify_mk_python_versions
+
+        try:
+            verify_mk_python_versions()
+        except ValueError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
         policy_config = PolicyGradientConfig(
             gamma=args.gamma,
             learning_rate=args.learning_rate,
