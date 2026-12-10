@@ -1,4 +1,5 @@
 use super::*;
+use mk_data::skills::SKILL_KRANG_CURSE;
 
 // =========================================================================
 // EndCombatPhase
@@ -180,13 +181,11 @@ fn explore_sets_checkpoint() {
 #[test]
 fn curse_reduces_block_requirement_for_the_targeted_attack() {
     const PROWLERS: &str = "prowlers";
-    const CURSE: &str = "krang_curse";
-
     let mut state = setup_combat_game(&[PROWLERS]);
     let combat = state.combat.as_mut().unwrap();
     combat.phase = CombatPhase::Block;
     let target = combat.enemies[0].instance_id.clone();
-    execute_curse_attack_index(&mut state, 0, &SkillId::from(CURSE), target.as_str(), 0);
+    execute_curse_attack_index(&mut state, 0, &SkillId::from(SKILL_KRANG_CURSE), target.as_str(), 0);
     state.players[0].combat_accumulator.block_elements.physical = 2;
 
     let mut undo = UndoStack::new();
@@ -521,12 +520,11 @@ fn blocking_the_summon_completes_the_block_phase_successfully() {
 #[test]
 fn cancelling_a_zeroed_attack_keeps_a_partially_blocked_enemy_elusive() {
     const CRYSTAL_SPRITES: &str = "crystal_sprites";
-    const CURSE: &str = "krang_curse";
     let mut state = setup_combat_game(&[CRYSTAL_SPRITES]);
     let combat = state.combat.as_mut().unwrap();
     combat.phase = CombatPhase::Block;
     let target = combat.enemies[0].instance_id.clone();
-    execute_curse_attack_index(&mut state, 0, &SkillId::from(CURSE), target.as_str(), 0);
+    execute_curse_attack_index(&mut state, 0, &SkillId::from(SKILL_KRANG_CURSE), target.as_str(), 0);
     state.players[0].combat_accumulator.block_elements.fire = 1;
 
     let mut undo = UndoStack::new();
@@ -1775,13 +1773,12 @@ fn push_burning_shield_modifier(
 #[test]
 fn burning_shield_can_block_an_attack_reduced_to_zero() {
     const AIR_ELEMENTAL: &str = "air_elemental";
-    const CURSE: &str = "krang_curse";
     let mut state = setup_combat_game(&[AIR_ELEMENTAL]);
     let combat = state.combat.as_mut().unwrap();
     combat.phase = CombatPhase::Block;
     let target = combat.enemies[0].instance_id.clone();
     for _ in 0..2 {
-        execute_curse_attack_index(&mut state, 0, &SkillId::from(CURSE), target.as_str(), 0);
+        execute_curse_attack_index(&mut state, 0, &SkillId::from(SKILL_KRANG_CURSE), target.as_str(), 0);
     }
     push_burning_shield_modifier(
         &mut state,
@@ -1934,6 +1931,94 @@ fn burning_shield_destroy_blocked_by_fire_resistance() {
     assert!(!state.active_modifiers.iter().any(|m|
         matches!(&m.effect, mk_types::modifier::ModifierEffect::BurningShieldActive { .. })
     ));
+}
+
+#[test]
+fn burning_shield_destroy_respects_removed_fire_resistance() {
+    use mk_types::ids::ModifierId;
+    use mk_types::modifier::*;
+
+    const ENEMY_SKELETAL_WARRIORS: &str = "skeletal_warriors";
+    const ENEMY_0: &str = "enemy_0";
+    const CARD_CHILL: &str = "chill";
+    const MOD_REMOVE_FIRE: &str = "remove_fire_resist_mod";
+
+    // skeletal_warriors: Fire resistant, 3 physical, armor 4, fame 1.
+    let mut base_state = setup_combat_game(&[ENEMY_SKELETAL_WARRIORS]);
+    base_state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    push_burning_shield_modifier(
+        &mut base_state,
+        0,
+        mk_types::modifier::BurningShieldMode::Destroy,
+        0,
+    );
+    base_state.players[0].combat_accumulator.block_elements = ElementalValues {
+        physical: 5,
+        fire: 0,
+        ice: 0,
+        cold_fire: 0,
+    };
+    let initial_fame = base_state.players[0].fame;
+
+    // 1. Without Fire resistance removal, Burning Shield destroy must NOT defeat it.
+    {
+        let mut state = base_state.clone();
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::DeclareBlock {
+                enemy_instance_id: CombatInstanceId::from(ENEMY_0),
+                attack_index: 0,
+            },
+            epoch,
+        )
+        .unwrap();
+        assert!(!state.combat.as_ref().unwrap().enemies[0].is_defeated);
+        assert_eq!(state.players[0].fame, initial_fame);
+    }
+
+    // 2. With RemoveFireResistance on enemy_0, Burning Shield destroy DOES defeat it.
+    let mut state = base_state;
+    let player_id = state.players[0].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_REMOVE_FIRE),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_CHILL),
+            player_id: player_id.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::OneEnemy {
+            enemy_id: ENEMY_0.to_string(),
+        },
+        effect: ModifierEffect::RemoveFireResistance,
+        created_at_round: state.round,
+        created_by_player_id: player_id,
+    });
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DeclareBlock {
+            enemy_instance_id: CombatInstanceId::from(ENEMY_0),
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(
+        state.combat.as_ref().unwrap().enemies[0].is_defeated,
+        "Burning Shield destroy should defeat Skeletal Warriors after Fire resistance is removed"
+    );
+    assert_eq!(state.players[0].fame, initial_fame + 1);
+    assert!(!state.active_modifiers.iter().any(|m| {
+        matches!(&m.effect, mk_types::modifier::ModifierEffect::BurningShieldActive { .. })
+    }));
 }
 
 #[test]
@@ -2403,6 +2488,112 @@ fn shield_bash_ice_resistant_immune() {
         })
     );
     assert!(!has_armor_mod, "Ice Resistant enemies immune to Shield Bash armor reduction");
+}
+
+#[test]
+fn shield_bash_applies_armor_reduction_after_ice_resistance_removed() {
+    use mk_types::ids::ModifierId;
+    use mk_types::modifier::*;
+
+    const ENEMY_ICE_MAGES: &str = "ice_mages";
+    const ENEMY_0: &str = "enemy_0";
+    const CARD_EXPOSE: &str = "expose";
+    const MOD_REMOVE_ICE: &str = "remove_ice_resist_mod";
+
+    // Ice Mages: 5 Ice attack, armor 6, Ice resistant.
+    // Blocking with 10 Fire (effective 10 vs Ice) yields 5 excess block.
+    let mut base_state = setup_combat_game(&[ENEMY_ICE_MAGES]);
+    base_state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    push_shield_bash_modifier(&mut base_state, 0);
+    base_state.players[0].combat_accumulator.block_elements = ElementalValues {
+        physical: 0,
+        fire: 10,
+        ice: 0,
+        cold_fire: 0,
+    };
+
+    // 1. Without Ice resistance removal, Shield Bash must NOT reduce Ice Mages' armor.
+    {
+        let mut state = base_state.clone();
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::DeclareBlock {
+                enemy_instance_id: CombatInstanceId::from(ENEMY_0),
+                attack_index: 0,
+            },
+            epoch,
+        )
+        .unwrap();
+        assert!(
+            !state.active_modifiers.iter().any(|m| matches!(
+                &m.effect,
+                mk_types::modifier::ModifierEffect::EnemyStat {
+                    stat: mk_types::modifier::EnemyStat::Armor,
+                    ..
+                }
+            )),
+            "Shield Bash must not apply when Ice Mages still has Ice resistance"
+        );
+    }
+
+    // 2. With RemoveIceResistance on enemy_0, Shield Bash reduces armor by excess (6 - 5 = 1).
+    let mut state = base_state;
+    let player_id = state.players[0].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_REMOVE_ICE),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_EXPOSE),
+            player_id: player_id.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::OneEnemy {
+            enemy_id: ENEMY_0.to_string(),
+        },
+        effect: ModifierEffect::RemoveIceResistance,
+        created_at_round: state.round,
+        created_by_player_id: player_id,
+    });
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DeclareBlock {
+            enemy_instance_id: CombatInstanceId::from(ENEMY_0),
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(
+        state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::EnemyStat {
+                stat: mk_types::modifier::EnemyStat::Armor,
+                amount: -5,
+                minimum: 1,
+                ..
+            }
+        )),
+        "Shield Bash should apply -5 armor modifier once Ice resistance is removed"
+    );
+    let combat = state.combat.as_ref().unwrap();
+    let def = get_enemy(ENEMY_ICE_MAGES).unwrap();
+    let armor = crate::combat_resolution::effective_enemy_armor(
+        combat,
+        &combat.enemies[0],
+        def,
+        &state.active_modifiers,
+        &state.players[0].id,
+        0,
+    );
+    assert_eq!(armor, 1, "Ice Mages armor should drop from 6 to 1");
 }
 
 #[test]
@@ -3636,7 +3827,7 @@ fn issue_1209_enemy_stat_exclude_resistance_checks_enemy_id() {
     let wounds = state.players[0]
         .hand
         .iter()
-        .filter(|c| c.as_str() == crate::effect_queue::WOUND_CARD_ID)
+        .filter(|c| c.as_str() == mk_data::cards::CARD_WOUND)
         .count();
     assert_eq!(
         wounds, 4,
@@ -3677,7 +3868,7 @@ fn issue_1209_curse_attack_index_applies_only_to_targeted_attack() {
     let wounds_after_0 = state.players[0]
         .hand
         .iter()
-        .filter(|c| c.as_str() == crate::effect_queue::WOUND_CARD_ID)
+        .filter(|c| c.as_str() == mk_data::cards::CARD_WOUND)
         .count();
     assert_eq!(wounds_after_0, 0, "Cursed attack 0 should deal 0 damage");
 
@@ -3696,7 +3887,7 @@ fn issue_1209_curse_attack_index_applies_only_to_targeted_attack() {
     let wounds_after_1 = state.players[0]
         .hand
         .iter()
-        .filter(|c| c.as_str() == crate::effect_queue::WOUND_CARD_ID)
+        .filter(|c| c.as_str() == mk_data::cards::CARD_WOUND)
         .count();
     assert_eq!(
         wounds_after_1, 1,
@@ -3708,7 +3899,7 @@ fn issue_1209_curse_attack_index_applies_only_to_targeted_attack() {
 fn issue_1209_consume_mana_for_unit_tracks_spent_crystals() {
     // Herbalist ability 0: Heal 2, costs Green mana.
     // Spending a Green crystal must increment spent_crystals_this_turn.green.
-    let mut state = setup_playing_game(vec!["march", crate::effect_queue::WOUND_CARD_ID]);
+    let mut state = setup_playing_game(vec!["march", mk_data::cards::CARD_WOUND]);
     state.players[0].pure_mana.clear();
     state.players[0].crystals.green = 1;
     state.players[0].units.push(PlayerUnit {
@@ -3749,7 +3940,7 @@ fn unit_mana_cost_rejects_gold_at_night_and_uses_crystal_instead() {
     const HERBALIST: &str = "herbalist";
     const UNIT_INSTANCE: &str = "unit_0";
     const MARCH: &str = "march";
-    let mut state = setup_playing_game(vec![MARCH, crate::effect_queue::WOUND_CARD_ID]);
+    let mut state = setup_playing_game(vec![MARCH, mk_data::cards::CARD_WOUND]);
     state.source.dice.clear();
     state.players[0].pure_mana = vec![ManaToken {
         color: ManaColor::Gold,
@@ -3791,8 +3982,8 @@ fn issue_1209_unit_heal_triggers_golden_grail_draw_on_heal() {
     // Herbalist ability 0: Heal 2 (costs Green).
     // With GoldenGrailDrawOnHeal active and 2 wounds in hand, healing must draw 2 cards.
     let mut state = setup_playing_game(vec![
-        crate::effect_queue::WOUND_CARD_ID,
-        crate::effect_queue::WOUND_CARD_ID,
+        mk_data::cards::CARD_WOUND,
+        mk_data::cards::CARD_WOUND,
     ]);
     state.players[0].deck = vec![
         CardId::from("march"),
@@ -4144,7 +4335,7 @@ fn issue_1209_curse_attack_index_auto_assign_hero_only_reduces_targeted_attack()
     let wounds = state.players[0]
         .hand
         .iter()
-        .filter(|c| c.as_str() == crate::effect_queue::WOUND_CARD_ID)
+        .filter(|c| c.as_str() == mk_data::cards::CARD_WOUND)
         .count();
     assert_eq!(
         wounds, 2,
@@ -4369,7 +4560,7 @@ fn issue_1209_removed_resistance_allows_exclude_resistance_modifier() {
 #[test]
 fn issue_1209_unit_heal_golden_grail_empty_deck_and_player_scoping() {
     // 1) Empty deck with GoldenGrailDrawOnHeal active -> heals wound, draws 0, undo still allowed.
-    let mut state = setup_playing_game(vec![crate::effect_queue::WOUND_CARD_ID]);
+    let mut state = setup_playing_game(vec![mk_data::cards::CARD_WOUND]);
     state.players[0].deck.clear();
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Green,
@@ -4421,7 +4612,7 @@ fn issue_1209_unit_heal_golden_grail_empty_deck_and_player_scoping() {
     );
 
     // 2) Another player's GoldenGrailDrawOnHeal modifier must NOT draw cards for player 0.
-    let mut state2 = setup_playing_game(vec![crate::effect_queue::WOUND_CARD_ID]);
+    let mut state2 = setup_playing_game(vec![mk_data::cards::CARD_WOUND]);
     state2.players[0].deck = vec![CardId::from("march")];
     state2.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Green,
@@ -5834,7 +6025,7 @@ fn knockout_triggers_only_from_hand_wounds_not_poison_and_resets_at_turn_end() {
         state.players[0]
             .hand
             .iter()
-            .filter(|c| c.as_str() != crate::effect_queue::WOUND_CARD_ID)
+            .filter(|c| c.as_str() != mk_data::cards::CARD_WOUND)
             .count(),
         0,
         "Knockout discards all non-wound cards from hand"
@@ -5843,7 +6034,7 @@ fn knockout_triggers_only_from_hand_wounds_not_poison_and_resets_at_turn_end() {
         state.players[0]
             .hand
             .iter()
-            .filter(|c| c.as_str() == crate::effect_queue::WOUND_CARD_ID)
+            .filter(|c| c.as_str() == mk_data::cards::CARD_WOUND)
             .count(),
         5
     );

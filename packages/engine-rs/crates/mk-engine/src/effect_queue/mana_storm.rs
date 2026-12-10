@@ -4,6 +4,7 @@
 use super::utils::{available_basic_source_dice, gain_crystal_color, resolve_eligible_noop_choice};
 use super::ResolveResult;
 use crate::undo::UndoStack;
+use mk_data::cards::CARD_MANA_STORM;
 use mk_types::enums::{BasicManaColor, ManaColor};
 use mk_types::ids::{CardId, SourceDieId};
 use mk_types::modifier::{
@@ -11,8 +12,6 @@ use mk_types::modifier::{
 };
 use mk_types::pending::ChoiceResolution;
 use mk_types::state::GameState;
-
-const MANA_STORM_CARD_ID: &str = "mana_storm";
 
 pub(super) fn apply_mana_storm_basic(
     state: &mut GameState,
@@ -78,9 +77,9 @@ pub(super) fn apply_mana_storm_powered(
         crate::modifiers::push_modifier(
             state,
             player_idx,
-            MANA_STORM_CARD_ID,
+            CARD_MANA_STORM,
             ModifierSource::Card {
-                card_id: CardId::from(MANA_STORM_CARD_ID),
+                card_id: CardId::from(CARD_MANA_STORM),
                 player_id: player_id.clone(),
             },
             ModifierDuration::Turn,

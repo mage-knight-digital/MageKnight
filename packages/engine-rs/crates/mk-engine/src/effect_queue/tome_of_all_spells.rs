@@ -4,12 +4,11 @@
 use super::{eligible_colored_hand_cards, ColoredHandCardScope, ResolveResult};
 use crate::action_result::{ApplyError, ApplyResult};
 use crate::undo::UndoStack;
+use mk_data::cards::CARD_TOME_OF_ALL_SPELLS;
 use mk_types::ids::CardId;
 use mk_types::legal_action::LegalAction;
 use mk_types::pending::{ActivePending, EffectMode, PendingTomeOfAllSpells};
 use mk_types::state::GameState;
-
-pub(crate) const TOME_OF_ALL_SPELLS_CARD_ID: &str = "tome_of_all_spells";
 
 pub(super) fn apply_tome_of_all_spells(
     state: &mut GameState,
@@ -22,7 +21,7 @@ pub(super) fn apply_tome_of_all_spells(
     // Eligible: any colored (non-wound, non-self) card in hand
     let has_eligible = !eligible_colored_hand_cards(
         &state.players[player_idx].hand,
-        TOME_OF_ALL_SPELLS_CARD_ID,
+        CARD_TOME_OF_ALL_SPELLS,
         ColoredHandCardScope::ActionCards,
     )
     .is_empty();
@@ -34,7 +33,7 @@ pub(super) fn apply_tome_of_all_spells(
     let source_card = source_card_id
         .cloned()
         .or_else(|| state.players[player_idx].play_area.last().cloned())
-        .unwrap_or_else(|| CardId::from(TOME_OF_ALL_SPELLS_CARD_ID));
+        .unwrap_or_else(|| CardId::from(CARD_TOME_OF_ALL_SPELLS));
 
     state.players[player_idx].pending.active =
         Some(ActivePending::TomeOfAllSpells(PendingTomeOfAllSpells {
@@ -71,7 +70,7 @@ pub(crate) fn apply_resolve_tome_of_all_spells(
             let Some((_, card_color)) = super::select_colored_hand_card(
                 &mut state.players[player_idx],
                 selection_index,
-                super::TOME_OF_ALL_SPELLS_CARD_ID,
+                CARD_TOME_OF_ALL_SPELLS,
                 super::ColoredHandCardScope::ActionCards,
                 super::HandCardDestination::Discard,
             ) else {
@@ -168,7 +167,7 @@ pub(crate) fn enumerate_tome_choices(
         TomeOfAllSpellsPhase::SelectCard => {
             for (idx, _) in eligible_colored_hand_cards(
                 &player.hand,
-                TOME_OF_ALL_SPELLS_CARD_ID,
+                CARD_TOME_OF_ALL_SPELLS,
                 ColoredHandCardScope::ActionCards,
             ) {
                 actions.push(LegalAction::ResolveTomeOfAllSpells {
@@ -188,7 +187,7 @@ pub(super) fn is_resolvable(state: &GameState, player_idx: usize) -> bool {
     !state.offers.spells.is_empty()
         && !eligible_colored_hand_cards(
             &state.players[player_idx].hand,
-            TOME_OF_ALL_SPELLS_CARD_ID,
+            CARD_TOME_OF_ALL_SPELLS,
             ColoredHandCardScope::ActionCards,
         )
         .is_empty()

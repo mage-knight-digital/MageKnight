@@ -11,12 +11,12 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use mk_data::cards::CARD_WOUND;
 use mk_engine::action_pipeline::apply_legal_action;
 use mk_engine::combat::execute_enter_combat;
 use mk_engine::combat_search::{
     search_combat, search_combat_greedy, CombatSearchConfig, CombatSearchResult, GreedyCombatConfig,
 };
-use mk_engine::effect_queue::WOUND_CARD_ID;
 use mk_engine::legal_actions::enumerate_legal_actions;
 use mk_engine::setup::create_solo_game;
 use mk_engine::undo::UndoStack;
@@ -264,7 +264,7 @@ fn representative_fixtures() -> Vec<FixtureSpec> {
             Weak,
             Attack,
             &[E_DIGGERS_1],
-            &[C_RAGE, C_MARCH, WOUND_CARD_ID],
+            &[C_RAGE, C_MARCH, CARD_WOUND],
         ),
         fixture(
             "medium_cursed_hags_block",
@@ -499,7 +499,7 @@ fn representative_fixtures() -> Vec<FixtureSpec> {
             Weak,
             Attack,
             &[E_SWORDSMEN_1],
-            &[C_RAGE, C_MARCH, C_STAMINA, WOUND_CARD_ID],
+            &[C_RAGE, C_MARCH, C_STAMINA, CARD_WOUND],
         ),
         fixture(
             "mixed_diggers_prowlers_ranged",

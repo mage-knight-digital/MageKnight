@@ -1614,8 +1614,9 @@ fn illusionists_cancel_attack_auto_resolves_single_enemy() {
 
 #[test]
 fn illusionists_cancel_attack_excludes_fortified() {
-    // Diggers have Fortified ability — should be excluded
-    let (mut state, mut undo) = setup_select_enemy_combat("illusionists", "unit_ill", &["diggers"]);
+    // Diggers have Fortified ability — the only enemy is filtered out, so the
+    // cancel is not offered.
+    let (mut state, undo) = setup_select_enemy_combat("illusionists", "unit_ill", &["diggers"]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::White,
@@ -1623,26 +1624,58 @@ fn illusionists_cancel_attack_excludes_fortified() {
         cannot_power_spells: false,
     });
 
-    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
-    // Cancel attack (ability_index 1) should NOT be enumerated — diggers are fortified
-    let action = legal.actions.iter().find(|a| matches!(a,
-        LegalAction::ActivateUnit { unit_instance_id, ability_index: 1, .. }
-        if unit_instance_id.as_str() == "unit_ill"
-    ));
-    // It should still be enumerable (filter happens at activation, not enumeration) but
-    // we can verify that activation fizzles with no modifiers
-    if let Some(act) = action {
-        let _ = apply_legal_action(&mut state, &mut undo, 0, act, legal.epoch);
-        // Fizzle: no modifier added (0 eligible enemies)
-        assert!(state.active_modifiers.is_empty(), "should fizzle against fortified-only enemies");
-        assert!(!state.players[0].pending.has_active());
-    }
+    assert!(!illusionists_cancel_offered(&state, &undo));
 }
 
 #[test]
 fn illusionists_cancel_attack_excludes_arcane_immune() {
-    // Shadow has ArcaneImmunity — should be excluded by the filter
-    let (mut state, mut undo) = setup_select_enemy_combat("illusionists", "unit_ill", &["shadow"]);
+    // Shadow has ArcaneImmunity — the only enemy is filtered out.
+    let (mut state, undo) = setup_select_enemy_combat("illusionists", "unit_ill", &["shadow"]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.players[0].pure_mana.push(mk_types::state::ManaToken {
+        color: ManaColor::White,
+        source: mk_types::state::ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+
+    assert!(!illusionists_cancel_offered(&state, &undo));
+}
+
+#[test]
+fn illusionists_cancel_attack_offered_once_fortification_is_nullified() {
+    // Eligibility uses active modifiers: once the Diggers lose Fortified,
+    // the cancel has a target again and is offered.
+    let (mut state, undo) = setup_select_enemy_combat("illusionists", "unit_ill", &["diggers"]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.players[0].pure_mana.push(mk_types::state::ManaToken {
+        color: ManaColor::White,
+        source: mk_types::state::ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let enemy_id = state.combat.as_ref().unwrap().enemies[0].instance_id.as_str().to_string();
+    let nullify = mk_types::pending::SelectEnemyTemplate {
+        nullify_fortified: true,
+        ..mk_types::pending::SelectEnemyTemplate::new()
+    };
+    crate::select_enemy::apply_select_enemy_effects(&mut state, 0, &None, &enemy_id, &nullify)
+        .unwrap();
+
+    assert!(illusionists_cancel_offered(&state, &undo));
+}
+
+fn illusionists_cancel_offered(state: &GameState, undo: &UndoStack) -> bool {
+    enumerate_legal_actions_with_undo(state, 0, undo).actions.iter().any(|a| matches!(a,
+        LegalAction::ActivateUnit { unit_instance_id, ability_index: 1, .. }
+        if unit_instance_id.as_str() == "unit_ill"
+    ))
+}
+
+#[test]
+fn illusionists_cancel_attack_not_offered_without_eligible_enemy() {
+    // Diggers are fortified and Shadow is Arcane Immune: the cancel filters
+    // out both, so offering it would only waste the White mana and the unit.
+    let (mut state, undo) =
+        setup_select_enemy_combat("illusionists", "unit_ill", &["diggers", "shadow"]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::White,
@@ -1651,14 +1684,13 @@ fn illusionists_cancel_attack_excludes_arcane_immune() {
     });
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
-    let action = legal.actions.iter().find(|a| matches!(a,
-        LegalAction::ActivateUnit { unit_instance_id, ability_index: 1, .. }
-        if unit_instance_id.as_str() == "unit_ill"
-    ));
-    if let Some(act) = action {
-        let _ = apply_legal_action(&mut state, &mut undo, 0, act, legal.epoch);
-        assert!(state.active_modifiers.is_empty(), "should fizzle against arcane immune");
-    }
+    assert!(
+        !legal.actions.iter().any(|a| matches!(a,
+            LegalAction::ActivateUnit { unit_instance_id, ability_index: 1, .. }
+            if unit_instance_id.as_str() == "unit_ill"
+        )),
+        "cancel attack must not be offered when no enemy passes its filters"
+    );
 }
 
 #[test]
@@ -1837,6 +1869,32 @@ fn shocktroops_weaken_applies_armor_and_attack_modifiers() {
     ));
     assert!(has_armor_mod, "weaken should apply armor -1");
     assert!(has_attack_mod, "weaken should apply attack -1");
+}
+
+#[test]
+fn shocktroops_weaken_unfiltered_still_offered_against_arcane_immune() {
+    // Weaken has no target filters, so an Arcane Immune enemy is still a target.
+    let (mut state, undo) = setup_select_enemy_combat("shocktroops", "unit_st", &["shadow"]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+
+    assert!(shocktroops_weaken_offered(&state, &undo));
+}
+
+#[test]
+fn shocktroops_weaken_not_offered_once_every_enemy_is_defeated() {
+    let (mut state, undo) = setup_select_enemy_combat("shocktroops", "unit_st", &["prowlers"]);
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::Attack;
+    combat.enemies[0].is_defeated = true;
+
+    assert!(!shocktroops_weaken_offered(&state, &undo));
+}
+
+fn shocktroops_weaken_offered(state: &GameState, undo: &UndoStack) -> bool {
+    enumerate_legal_actions_with_undo(state, 0, undo).actions.iter().any(|a| matches!(a,
+        LegalAction::ActivateUnit { unit_instance_id, ability_index: 1, .. }
+        if unit_instance_id.as_str() == "unit_st"
+    ))
 }
 
 #[test]
@@ -2688,8 +2746,9 @@ fn amotep_freezers_freeze_applies_skip_attack_and_armor_reduction() {
 
 #[test]
 fn amotep_freezers_excludes_ice_resistant() {
-    // Crystal sprites have Ice resistance — should be excluded by freeze template
-    let (mut state, mut undo) = setup_select_enemy_combat("amotep_freezers", "unit_af", &["crystal_sprites"]);
+    // Crystal sprites have Ice resistance — the only enemy is filtered out, so
+    // freeze is not offered.
+    let (mut state, undo) = setup_select_enemy_combat("amotep_freezers", "unit_af", &["crystal_sprites"]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::Blue,
@@ -2702,10 +2761,7 @@ fn amotep_freezers_excludes_ice_resistant() {
         LegalAction::ActivateUnit { unit_instance_id, ability_index: 2, .. }
         if unit_instance_id.as_str() == "unit_af"
     ));
-    if let Some(act) = action {
-        let _ = apply_legal_action(&mut state, &mut undo, 0, act, legal.epoch);
-        assert!(state.active_modifiers.is_empty(), "freeze should fizzle against ice-resistant enemies");
-    }
+    assert!(action.is_none(), "freeze must not be offered against only ice-resistant enemies");
 }
 
 #[test]
@@ -2759,6 +2815,222 @@ fn delphana_masters_strip_defenses() {
     assert!(state.active_modifiers.iter().any(|m|
         matches!(m.effect, mk_types::modifier::ModifierEffect::RemoveResistances)
     ));
+}
+
+#[test]
+fn delphana_masters_white_enables_blue_cancel_against_crystal_sprites() {
+    const UNIT_DM_WHITE: &str = "unit_dm_white";
+    const UNIT_DM_BLUE: &str = "unit_dm_blue";
+    const ENEMY_CRYSTAL_SPRITES: &str = "crystal_sprites";
+    const DELPHANA_CANCEL_ABILITY: usize = 0;
+    const DELPHANA_STRIP_DEFENSES_ABILITY: usize = 3;
+
+    let (mut state, mut undo) = setup_select_enemy_combat(
+        mk_data::units::UNIT_DELPHANA_MASTERS,
+        UNIT_DM_WHITE,
+        &[ENEMY_CRYSTAL_SPRITES],
+    );
+    state
+        .players[0]
+        .units
+        .push(make_ready_unit(mk_data::units::UNIT_DELPHANA_MASTERS, UNIT_DM_BLUE));
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    push_mana_token(&mut state, 0, ManaColor::White);
+    push_mana_token(&mut state, 0, ManaColor::Blue);
+
+    // Before white strip defenses, Crystal Sprites' Ice resistance blocks blue cancel.
+    let legal_before = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal_before.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::ActivateUnit { unit_instance_id, ability_index }
+            if unit_instance_id.as_str() == UNIT_DM_BLUE
+                && *ability_index == DELPHANA_CANCEL_ABILITY
+        )),
+        "blue cancel must not be offered before Crystal Sprites' Ice resistance is removed"
+    );
+
+    // White strip defenses pushes RemoveResistances on Crystal Sprites.
+    activate_unit_ability(
+        &mut state,
+        &mut undo,
+        0,
+        UNIT_DM_WHITE,
+        DELPHANA_STRIP_DEFENSES_ABILITY,
+    );
+    assert!(state.active_modifiers.iter().any(|m| {
+        matches!(m.effect, mk_types::modifier::ModifierEffect::RemoveResistances)
+    }));
+
+    // After white strip defenses, blue cancel must now be offered and resolve.
+    let legal_after = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let cancel_action = legal_after
+        .actions
+        .iter()
+        .find(|a| matches!(
+            a,
+            LegalAction::ActivateUnit { unit_instance_id, ability_index }
+            if unit_instance_id.as_str() == UNIT_DM_BLUE
+                && *ability_index == DELPHANA_CANCEL_ABILITY
+        ))
+        .expect("blue cancel should be offered after RemoveResistances strips Ice resistance")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &cancel_action, legal_after.epoch).unwrap();
+
+    assert!(state.active_modifiers.iter().any(|m| {
+        matches!(m.effect, mk_types::modifier::ModifierEffect::EnemySkipAttack)
+    }));
+    let combat = state.combat.as_ref().unwrap();
+    let player_id = &state.players[0].id;
+    assert_eq!(
+        crate::combat_resolution::unassigned_attacks(combat, player_id, &state.active_modifiers)
+            .count(),
+        0,
+        "Crystal Sprites' attacks should be skipped after blue cancel resolves"
+    );
+}
+
+#[test]
+fn amotep_freezers_freeze_targets_ice_resistant_enemy_after_resistance_removal() {
+    const UNIT_AMOTEP_FREEZERS: &str = "amotep_freezers";
+    const UNIT_AF_ID: &str = "unit_af";
+    const CARD_EXPOSE: &str = "expose";
+    const ENEMY_ICE_MAGES: &str = "ice_mages";
+    const ENEMY_0: &str = "enemy_0";
+    const FREEZE_ABILITY: usize = 2;
+
+    let (mut state, mut undo) = setup_select_enemy_combat(
+        UNIT_AMOTEP_FREEZERS,
+        UNIT_AF_ID,
+        &[ENEMY_ICE_MAGES],
+    );
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.players[0].hand = vec![CardId::from(CARD_EXPOSE)];
+    push_mana_token(&mut state, 0, ManaColor::White);
+    push_mana_token(&mut state, 0, ManaColor::Blue);
+
+    // Before Expose, Freeze must not be offered against Ice-resistant Ice Mages.
+    let legal_before = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal_before.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::ActivateUnit { unit_instance_id, ability_index }
+            if unit_instance_id.as_str() == UNIT_AF_ID && *ability_index == FREEZE_ABILITY
+        )),
+        "Freeze must not be offered before Ice resistance is removed"
+    );
+
+    // Play Expose basic to strip Ice Mages' resistances.
+    let expose_action = legal_before
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_EXPOSE))
+        .expect("Expose basic should be playable")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &expose_action, legal_before.epoch).unwrap();
+
+    // After Expose removes Ice resistance, Freeze is offered and resolves against Ice Mages.
+    let legal_after = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let freeze_action = legal_after
+        .actions
+        .iter()
+        .find(|a| matches!(
+            a,
+            LegalAction::ActivateUnit { unit_instance_id, ability_index }
+            if unit_instance_id.as_str() == UNIT_AF_ID && *ability_index == FREEZE_ABILITY
+        ))
+        .expect("Freeze should be offered once Ice resistance is removed")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &freeze_action, legal_after.epoch).unwrap();
+
+    assert!(state.active_modifiers.iter().any(|m| {
+        matches!(m.effect, mk_types::modifier::ModifierEffect::EnemySkipAttack)
+    }));
+    let combat = state.combat.as_ref().unwrap();
+    let enemy = &combat.enemies[0];
+    let def = mk_data::enemies::get_enemy(ENEMY_ICE_MAGES).unwrap();
+    let armor = crate::combat_resolution::effective_enemy_armor(
+        combat,
+        enemy,
+        def,
+        &state.active_modifiers,
+        &state.players[0].id,
+        0,
+    );
+    assert_eq!(armor, 3, "Ice Mages armor should drop from 6 to 3 after Freeze");
+    assert_eq!(
+        crate::combat_resolution::unassigned_attacks(
+            combat,
+            &state.players[0].id,
+            &state.active_modifiers,
+        )
+        .count(),
+        0,
+        "Ice Mages' attack should be skipped after Freeze"
+    );
+    assert_eq!(enemy.instance_id.as_str(), ENEMY_0);
+}
+
+#[test]
+fn arcane_immune_enemy_keeps_resistance_after_strip_defenses() {
+    const UNIT_DM_WHITE: &str = "unit_dm_white";
+    const UNIT_DM_RED: &str = "unit_dm_red";
+    const ENEMY_BLOOD_DEMON: &str = "blood_demon";
+    const ENEMY_0: &str = "enemy_0";
+    const DELPHANA_DESTROY_IF_BLOCKED_ABILITY: usize = 1;
+    const DELPHANA_STRIP_DEFENSES_ABILITY: usize = 3;
+
+    // Blood Demon has Fire resistance AND ArcaneImmunity.
+    let (mut state, mut undo) = setup_select_enemy_combat(
+        mk_data::units::UNIT_DELPHANA_MASTERS,
+        UNIT_DM_WHITE,
+        &[ENEMY_BLOOD_DEMON],
+    );
+    state
+        .players[0]
+        .units
+        .push(make_ready_unit(mk_data::units::UNIT_DELPHANA_MASTERS, UNIT_DM_RED));
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    push_mana_token(&mut state, 0, ManaColor::White);
+    push_mana_token(&mut state, 0, ManaColor::Red);
+
+    // Strip Defenses can target Blood Demon, but ArcaneImmunity blocks RemoveResistances.
+    activate_unit_ability(
+        &mut state,
+        &mut undo,
+        0,
+        UNIT_DM_WHITE,
+        DELPHANA_STRIP_DEFENSES_ABILITY,
+    );
+    assert!(
+        !state.active_modifiers.iter().any(|m| {
+            matches!(m.effect, mk_types::modifier::ModifierEffect::RemoveResistances)
+        }),
+        "ArcaneImmunity must block RemoveResistances from Strip Defenses"
+    );
+
+    let player_id = &state.players[0].id;
+    assert!(
+        crate::combat_resolution::enemy_has_resistance(
+            &state.active_modifiers,
+            &mk_types::ids::CombatInstanceId::from(ENEMY_0),
+            &mk_types::ids::EnemyId::from(ENEMY_BLOOD_DEMON),
+            ResistanceElement::Fire,
+            Some(player_id),
+        ),
+        "Arcane Immune Blood Demon must retain Fire resistance"
+    );
+
+    let legal_after = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal_after.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::ActivateUnit { unit_instance_id, ability_index }
+            if unit_instance_id.as_str() == UNIT_DM_RED
+                && *ability_index == DELPHANA_DESTROY_IF_BLOCKED_ABILITY
+        )),
+        "Red destroy-if-blocked must remain unavailable against Arcane Immune Fire-resistant Blood Demon"
+    );
 }
 
 #[test]

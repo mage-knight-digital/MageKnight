@@ -424,7 +424,7 @@ fn maximal_basic_training_refreshes_offer_between_copies() {
 #[test]
 fn maximal_basic_druidic_paths_resolves_all_three_hex_choices() {
     const MAXIMAL: &str = "maximal_effect";
-    let mut state = setup_playing_game(vec![MAXIMAL, mk_data::cards::BRAEVALAR_DRUIDIC_PATHS_CARD_ID]);
+    let mut state = setup_playing_game(vec![MAXIMAL, mk_data::cards::CARD_BRAEVALAR_DRUIDIC_PATHS]);
     let mut undo = UndoStack::new();
     apply_enumerated(&mut state, &mut undo, |action| matches!(action,
         LegalAction::PlayCardBasic { hand_index: 0, card_id } if card_id.as_str() == MAXIMAL));

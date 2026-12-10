@@ -81,6 +81,20 @@ export const SERVER_MSG_GAME_STARTED = "game_started" as const;
 export const SERVER_MSG_ERROR = "error" as const;
 export const SERVER_MSG_PONG = "pong" as const;
 
+export const SESSION_MODE_LOCAL = "local" as const;
+export const SESSION_MODE_ONLINE = "online" as const;
+export const SESSION_MODE_REPLAY = "replay" as const;
+export type SessionMode =
+  | typeof SESSION_MODE_LOCAL
+  | typeof SESSION_MODE_ONLINE
+  | typeof SESSION_MODE_REPLAY;
+export type LiveSessionMode = Exclude<SessionMode, typeof SESSION_MODE_REPLAY>;
+
+export const RUST_EVENT_GAME_STARTED = "gameStarted" as const;
+export const RUST_EVENT_TURN_STARTED = "turnStarted" as const;
+export const RUST_EVENT_TURN_ENDED = "turnEnded" as const;
+export const RUST_EVENT_ROUND_ENDED = "roundEnded" as const;
+
 // =============================================================================
 // Helper functions
 // =============================================================================

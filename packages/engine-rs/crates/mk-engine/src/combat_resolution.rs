@@ -1223,7 +1223,7 @@ impl<'a> EnemyModifiers<'a> {
             matches!(
                 &modifier.source,
                 ModifierSource::Skill { skill_id, .. }
-                    if skill_id.as_str() == mk_data::skills::WOLFHAWK_KNOW_YOUR_PREY
+                    if skill_id.as_str() == mk_data::skills::SKILL_WOLFHAWK_KNOW_YOUR_PREY
             )
         })
     }
@@ -1759,8 +1759,8 @@ pub(crate) fn unassigned_attacks<'a>(
         })
 }
 
-/// Check an enemy's resistance for a stat modifier's exclusion.
-fn enemy_has_resistance(
+/// Check whether an enemy still has `resist` after active resistance-removal modifiers for `player_id`.
+pub(crate) fn enemy_has_resistance(
     modifiers: &[ActiveModifier],
     instance_id: &CombatInstanceId,
     enemy_id: &EnemyId,

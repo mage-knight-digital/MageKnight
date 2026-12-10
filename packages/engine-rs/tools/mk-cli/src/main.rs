@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use dialoguer::{theme::ColorfulTheme, Select};
 use serde::{Deserialize, Serialize};
 
-use mk_data::cards::get_card;
+use mk_data::cards::{get_card, CARD_WOUND};
 use mk_data::enemies::get_enemy;
 use mk_data::units::get_unit;
 use mk_engine::action_pipeline::{apply_legal_action, initial_events};
@@ -1216,7 +1216,7 @@ fn format_activate_unit(
 // =============================================================================
 
 fn card_name(id: &str) -> String {
-    if id == "wound" {
+    if id == CARD_WOUND {
         return "Wound".into();
     }
     get_card(id)
@@ -1225,7 +1225,7 @@ fn card_name(id: &str) -> String {
 }
 
 fn card_display(id: &str) -> String {
-    if id == "wound" {
+    if id == CARD_WOUND {
         return "Wound".into();
     }
     let def = get_card(id);

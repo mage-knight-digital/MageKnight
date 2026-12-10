@@ -81,7 +81,10 @@ export function PixiTacticCarousel({ viewMode, isActive = true }: PixiTacticCaro
   const [atlasLoaded, setAtlasLoaded] = useState(false);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [zIndexAnchor, setZIndexAnchor] = useState<number | null>(null);
-  const [selectedTactic, setSelectedTactic] = useState<TacticId | null>(null);
+  const [selectedTacticState, setSelectedTacticState] = useState<{
+    tactics: TacticId[];
+    tacticId: TacticId;
+  } | null>(null);
   const [manaSourceComplete, setManaSourceComplete] = useState(false);
   const [screenDimensions, setScreenDimensions] = useState({
     width: window.innerWidth,
@@ -108,6 +111,8 @@ export function PixiTacticCarousel({ viewMode, isActive = true }: PixiTacticCaro
   const availableTactics = useMemo(() => {
     return tacticOptions.map(opt => opt.tacticId as TacticId);
   }, [tacticOptions]);
+  const selectedTactic =
+    selectedTacticState?.tactics === availableTactics ? selectedTacticState.tacticId : null;
 
   const timeOfDay = state?.timeOfDay ?? "day";
 
@@ -153,10 +158,9 @@ export function PixiTacticCarousel({ viewMode, isActive = true }: PixiTacticCaro
     }
   }, [availableTactics.length, emitAnimationEvent]));
 
-  // Reset selection state when tactics change (new round)
+  // Reset selection-in-progress guard when tactics change (new round)
   useEffect(() => {
     selectionInProgressRef.current = false;
-    setSelectedTactic(null);
   }, [availableTactics]);
 
   // Load atlas on mount
@@ -404,7 +408,7 @@ export function PixiTacticCarousel({ viewMode, isActive = true }: PixiTacticCaro
         e.preventDefault();
 
         selectionInProgressRef.current = true;
-        setSelectedTactic(tacticId);
+        setSelectedTacticState({ tactics: availableTactics, tacticId });
 
         const animManager = animationManagerRef.current;
         const containers = cardContainersRef.current;

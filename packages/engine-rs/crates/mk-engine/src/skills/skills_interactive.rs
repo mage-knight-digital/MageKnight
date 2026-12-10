@@ -1,6 +1,12 @@
 //! Interactive skills: prayer of weather, ritual of pain, nature's vengeance,
 //! return interactive skill, master of chaos, mana overload, source opening.
 
+use mk_data::cards::CARD_WOUND;
+use mk_data::skills::{
+    SKILL_ARYTHEA_RITUAL_OF_PAIN, SKILL_BRAEVALAR_NATURES_VENGEANCE, SKILL_GOLDYX_SOURCE_OPENING,
+    SKILL_KRANG_MANA_ENHANCEMENT, SKILL_KRANG_MASTER_OF_CHAOS, SKILL_NOROWAS_PRAYER_OF_WEATHER,
+    SKILL_TOVAK_MANA_OVERLOAD,
+};
 use mk_types::enums::*;
 use mk_types::ids::{SkillId, SourceDieId};
 use mk_types::state::*;
@@ -36,7 +42,7 @@ pub(crate) fn place_skill_in_center(state: &mut GameState, player_idx: usize, sk
 
     // Add center marker modifiers (Round duration, OtherPlayers scope)
     match skill_id.as_str() {
-        "norowas_prayer_of_weather" => {
+        SKILL_NOROWAS_PRAYER_OF_WEATHER => {
             skills::push_skill_modifier(state, player_idx, skill_id,
                 ModifierDuration::Round, ModifierScope::OtherPlayers,
                 ModifierEffect::TerrainCost {
@@ -47,7 +53,7 @@ pub(crate) fn place_skill_in_center(state: &mut GameState, player_idx: usize, sk
                     coordinate: None,
                 });
         }
-        "arythea_ritual_of_pain" => {
+        SKILL_ARYTHEA_RITUAL_OF_PAIN => {
             skills::push_skill_modifier(state, player_idx, skill_id,
                 ModifierDuration::Round, ModifierScope::OtherPlayers,
                 ModifierEffect::RuleOverride { rule: RuleOverride::WoundsPlayableSideways });
@@ -58,16 +64,16 @@ pub(crate) fn place_skill_in_center(state: &mut GameState, player_idx: usize, sk
                     mana_color: None, for_card_types: vec![],
                 });
         }
-        "braevalar_natures_vengeance" => {
+        SKILL_BRAEVALAR_NATURES_VENGEANCE => {
             skills::push_skill_modifier(state, player_idx, skill_id,
                 ModifierDuration::Round, ModifierScope::OtherPlayers,
                 ModifierEffect::NaturesVengeanceAttackBonus { amount: 1 });
         }
-        "tovak_mana_overload" => {
+        SKILL_TOVAK_MANA_OVERLOAD => {
             // No OtherPlayers modifier — center state is in state.mana_overload_center.
             // Auto-returns on trigger, not manually returnable.
         }
-        "krang_mana_enhancement" => {
+        SKILL_KRANG_MANA_ENHANCEMENT => {
             // Dummy marker for returnable_skills detection
             skills::push_skill_modifier(state, player_idx, skill_id,
                 ModifierDuration::Round, ModifierScope::OtherPlayers,
@@ -79,7 +85,7 @@ pub(crate) fn place_skill_in_center(state: &mut GameState, player_idx: usize, sk
                     coordinate: None,
                 });
         }
-        "goldyx_source_opening" => {
+        SKILL_GOLDYX_SOURCE_OPENING => {
             // Dummy marker for returnable_skills detection
             skills::push_skill_modifier(state, player_idx, skill_id,
                 ModifierDuration::Round, ModifierScope::OtherPlayers,
@@ -131,7 +137,7 @@ pub(crate) fn apply_ritual_of_pain(
     use mk_types::pending::ChoiceResolution;
 
     let wound_count = state.players[player_idx].hand.iter()
-        .filter(|c| c.as_str() == "wound")
+        .filter(|c| c.as_str() == CARD_WOUND)
         .count();
 
     if wound_count == 0 {
@@ -169,19 +175,23 @@ pub(crate) fn execute_ritual_of_pain_discard(
     choice_index: usize,
     _max_wounds: usize,
 ) {
-    let skill_id = SkillId::from("arythea_ritual_of_pain");
+    let skill_id = SkillId::from(SKILL_ARYTHEA_RITUAL_OF_PAIN);
 
     // Discard `choice_index` wounds from hand
     let mut wounds_to_remove = choice_index;
     let player = &mut state.players[player_idx];
     player.hand.retain(|c| {
-        if wounds_to_remove > 0 && c.as_str() == "wound" {
+        if wounds_to_remove > 0 && c.as_str() == CARD_WOUND {
             wounds_to_remove -= 1;
             false
         } else {
             true
         }
     });
+
+    if let Some(ref mut count) = state.wound_pile_count {
+        *count += (choice_index - wounds_to_remove) as u32;
+    }
 
     place_skill_in_center(state, player_idx, &skill_id);
 }
@@ -246,7 +256,7 @@ pub(crate) fn apply_natures_vengeance(
 
 /// Apply Nature's Vengeance effects to a target enemy: Attack -1 + Cumbersome.
 pub(crate) fn apply_natures_vengeance_effects(state: &mut GameState, player_idx: usize, enemy_instance_id: &str) {
-    let skill_id = SkillId::from("braevalar_natures_vengeance");
+    let skill_id = SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE);
 
     // Attack -1 modifier
     skills::push_skill_modifier(state, player_idx, &skill_id,
@@ -283,7 +293,7 @@ pub(crate) fn execute_natures_vengeance_target(
     if let Some(enemy_id) = eligible_enemy_ids.get(choice_index) {
         apply_natures_vengeance_effects(state, player_idx, enemy_id);
         if !is_return {
-            let skill_id = SkillId::from("braevalar_natures_vengeance");
+            let skill_id = SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE);
             place_skill_in_center(state, player_idx, &skill_id);
         }
     }
@@ -339,7 +349,7 @@ pub(crate) fn apply_return_interactive_skill(
 
     // Apply return benefit per skill
     match skill_id.as_str() {
-        "norowas_prayer_of_weather" => {
+        SKILL_NOROWAS_PRAYER_OF_WEATHER => {
             skills::push_skill_modifier(state, player_idx, skill_id,
                 ModifierDuration::Turn, ModifierScope::SelfScope,
                 ModifierEffect::TerrainCost {
@@ -350,7 +360,7 @@ pub(crate) fn apply_return_interactive_skill(
                     coordinate: None,
                 });
         }
-        "arythea_ritual_of_pain" => {
+        SKILL_ARYTHEA_RITUAL_OF_PAIN => {
             skills::push_skill_modifier(state, player_idx, skill_id,
                 ModifierDuration::Turn, ModifierScope::SelfScope,
                 ModifierEffect::RuleOverride { rule: RuleOverride::WoundsPlayableSideways });
@@ -361,7 +371,7 @@ pub(crate) fn apply_return_interactive_skill(
                     mana_color: None, for_card_types: vec![],
                 });
         }
-        "braevalar_natures_vengeance" => {
+        SKILL_BRAEVALAR_NATURES_VENGEANCE => {
             // Trigger enemy selection for returner
             let combat = state.combat.as_ref()
                 .ok_or_else(|| ApplyError::InternalError("ReturnNaturesVengeance: no combat".into()))?;
@@ -404,7 +414,7 @@ pub(crate) fn apply_return_interactive_skill(
                 }
             }
         }
-        "krang_mana_enhancement" => {
+        SKILL_KRANG_MANA_ENHANCEMENT => {
             // Grant returner 1 mana token of marked color
             if let Some(center) = state.mana_enhancement_center.take() {
                 let mana_color = ManaColor::from(center.marked_color);
@@ -415,7 +425,7 @@ pub(crate) fn apply_return_interactive_skill(
                 });
             }
         }
-        "goldyx_source_opening" => {
+        SKILL_GOLDYX_SOURCE_OPENING => {
             // Grant ExtraSourceDie modifier to returner
             skills::push_skill_modifier(state, player_idx, skill_id,
                 ModifierDuration::Turn, ModifierScope::SelfScope,
@@ -440,7 +450,7 @@ pub(crate) fn apply_return_interactive_skill(
 
 /// Initialize Master of Chaos wheel position when the skill is acquired.
 pub(crate) fn init_master_of_chaos_if_needed(state: &mut GameState, player_idx: usize, skill_id: &SkillId) {
-    if skill_id.as_str() == "krang_master_of_chaos" {
+    if skill_id.as_str() == SKILL_KRANG_MASTER_OF_CHAOS {
         let position = roll_master_of_chaos_initial_position(&mut state.rng);
         state.players[player_idx].master_of_chaos_state = Some(MasterOfChaosState {
             position,
@@ -537,7 +547,7 @@ pub(crate) fn execute_mana_overload_color_select(
         ManaColor::White, ManaColor::Black,
     ];
     let color = COLORS.get(choice_index).copied().unwrap_or(ManaColor::Red);
-    let skill_id = SkillId::from("tovak_mana_overload");
+    let skill_id = SkillId::from(SKILL_TOVAK_MANA_OVERLOAD);
 
     // Set center state
     state.mana_overload_center = Some(ManaOverloadCenter {
@@ -599,8 +609,6 @@ pub(crate) fn apply_source_opening(
 }
 
 
-const GOLDYX_SOURCE_OPENING_SKILL_ID: &str = "goldyx_source_opening";
-
 /// Execute Source Opening die selection.
 pub(crate) fn execute_source_opening_die_select(
     state: &mut GameState,
@@ -609,7 +617,7 @@ pub(crate) fn execute_source_opening_die_select(
     choice_index: usize,
     undo: Option<&mut UndoStack>,
 ) {
-    let skill_id = SkillId::from(GOLDYX_SOURCE_OPENING_SKILL_ID);
+    let skill_id = SkillId::from(SKILL_GOLDYX_SOURCE_OPENING);
 
     // Index 0 is Skip; indices 1..=die_ids.len() correspond to die_ids[choice_index - 1].
     if choice_index > 0 {

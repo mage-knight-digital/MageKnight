@@ -1,6 +1,6 @@
 //! Tests for coordinate-specific terrain cost modifiers (#749).
 
-use mk_data::cards::BRAEVALAR_DRUIDIC_PATHS_CARD_ID;
+use mk_data::cards::CARD_BRAEVALAR_DRUIDIC_PATHS;
 use mk_engine::{
     action_pipeline::{apply_legal_action, expire_modifiers_turn_end},
     legal_actions::enumerate_legal_actions_with_undo,
@@ -54,7 +54,7 @@ fn terrain_cost_modifier(
     ActiveModifier {
         id: ModifierId::from(id),
         source: ModifierSource::Card {
-            card_id: CardId::from(BRAEVALAR_DRUIDIC_PATHS_CARD_ID),
+            card_id: CardId::from(CARD_BRAEVALAR_DRUIDIC_PATHS),
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Turn,
@@ -76,7 +76,7 @@ fn setup_braevalar_state(hexes: &[(HexCoord, Terrain)]) -> GameState {
     state.round_phase = RoundPhase::PlayerTurns;
     state.time_of_day = TimeOfDay::Day;
     state.source.dice.clear();
-    state.players[0].hand = vec![CardId::from(BRAEVALAR_DRUIDIC_PATHS_CARD_ID)];
+    state.players[0].hand = vec![CardId::from(CARD_BRAEVALAR_DRUIDIC_PATHS)];
     state.players[0].position = Some(HexCoord::new(0, 0));
     state.map.hexes.clear();
     for &(coord, terrain) in hexes {
@@ -106,7 +106,7 @@ fn resolve_hex_cost_reduction_only_affects_selected_coordinate() {
             matches!(
                 a,
                 LegalAction::PlayCardBasic { hand_index: 0, card_id }
-                    if card_id.as_str() == BRAEVALAR_DRUIDIC_PATHS_CARD_ID
+                    if card_id.as_str() == CARD_BRAEVALAR_DRUIDIC_PATHS
             )
         })
         .expect("Druidic Paths basic should be playable")
@@ -185,7 +185,7 @@ fn resolve_hex_cost_reduction_clamps_minimum_and_keeps_impassable_blocked() {
         0,
         &LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from(BRAEVALAR_DRUIDIC_PATHS_CARD_ID),
+            card_id: CardId::from(CARD_BRAEVALAR_DRUIDIC_PATHS),
         },
         epoch,
     )
@@ -258,7 +258,7 @@ fn resolve_terrain_cost_reduction_reduces_terrain_instead_of_replacing_cost() {
         0,
         &LegalAction::PlayCardPowered {
             hand_index: 0,
-            card_id: CardId::from(BRAEVALAR_DRUIDIC_PATHS_CARD_ID),
+            card_id: CardId::from(CARD_BRAEVALAR_DRUIDIC_PATHS),
             mana_color: Some(BasicManaColor::Blue),
         },
         epoch,
@@ -723,7 +723,7 @@ fn undo_after_cost_reduction_restores_pending_and_allows_reselection() {
         0,
         &LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from(BRAEVALAR_DRUIDIC_PATHS_CARD_ID),
+            card_id: CardId::from(CARD_BRAEVALAR_DRUIDIC_PATHS),
         },
         epoch,
     )
@@ -792,7 +792,7 @@ fn undo_after_cost_reduction_restores_pending_and_allows_reselection() {
         0,
         &LegalAction::PlayCardPowered {
             hand_index: 0,
-            card_id: CardId::from(BRAEVALAR_DRUIDIC_PATHS_CARD_ID),
+            card_id: CardId::from(CARD_BRAEVALAR_DRUIDIC_PATHS),
             mana_color: Some(BasicManaColor::Blue),
         },
         epoch,

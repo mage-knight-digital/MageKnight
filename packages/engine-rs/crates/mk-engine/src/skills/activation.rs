@@ -1,5 +1,17 @@
 //! Skill application: use_skill dispatcher, sideways skills, and modifier infrastructure.
 
+use mk_data::cards::CARD_WOUND;
+use mk_data::skills::{
+    SKILL_ARYTHEA_INVOCATION, SKILL_ARYTHEA_POLARIZATION, SKILL_ARYTHEA_POWER_OF_PAIN,
+    SKILL_ARYTHEA_RITUAL_OF_PAIN, SKILL_BRAEVALAR_FORKED_LIGHTNING,
+    SKILL_BRAEVALAR_NATURES_VENGEANCE, SKILL_BRAEVALAR_REGENERATE, SKILL_BRAEVALAR_SECRET_WAYS,
+    SKILL_BRAEVALAR_SHAPESHIFT, SKILL_GOLDYX_SOURCE_OPENING, SKILL_GOLDYX_UNIVERSAL_POWER,
+    SKILL_KRANG_ARCANE_DISGUISE, SKILL_KRANG_BATTLE_FRENZY, SKILL_KRANG_CURSE,
+    SKILL_KRANG_MASTER_OF_CHAOS, SKILL_KRANG_PUPPET_MASTER, SKILL_KRANG_REGENERATE,
+    SKILL_NOROWAS_PRAYER_OF_WEATHER, SKILL_TOVAK_I_DONT_GIVE_A_DAMN, SKILL_TOVAK_MANA_OVERLOAD,
+    SKILL_TOVAK_WHO_NEEDS_MAGIC, SKILL_WOLFHAWK_DUELING, SKILL_WOLFHAWK_KNOW_YOUR_PREY,
+    SKILL_WOLFHAWK_WOLFS_HOWL,
+};
 use mk_types::enums::*;
 use mk_types::ids::SkillId;
 use mk_types::pending::ActivePending;
@@ -12,36 +24,13 @@ use crate::action_result::{ApplyError, ApplyResult};
 use super::skills_complex;
 use super::skills_interactive;
 
-const ARYTHEA_POWER_OF_PAIN_SKILL_ID: &str = "arythea_power_of_pain";
-const ARYTHEA_INVOCATION_SKILL_ID: &str = "arythea_invocation";
-const ARYTHEA_POLARIZATION_SKILL_ID: &str = "arythea_polarization";
-const ARYTHEA_RITUAL_OF_PAIN_SKILL_ID: &str = "arythea_ritual_of_pain";
-const TOVAK_I_DONT_GIVE_A_DAMN_SKILL_ID: &str = "tovak_i_dont_give_a_damn";
-const TOVAK_WHO_NEEDS_MAGIC_SKILL_ID: &str = "tovak_who_needs_magic";
-const TOVAK_MANA_OVERLOAD_SKILL_ID: &str = "tovak_mana_overload";
-const GOLDYX_UNIVERSAL_POWER_SKILL_ID: &str = "goldyx_universal_power";
-const GOLDYX_SOURCE_OPENING_SKILL_ID: &str = "goldyx_source_opening";
-const NOROWAS_PRAYER_OF_WEATHER_SKILL_ID: &str = "norowas_prayer_of_weather";
-const WOLFHAWK_DUELING_SKILL_ID: &str = "wolfhawk_dueling";
-const WOLFHAWK_WOLFS_HOWL_SKILL_ID: &str = "wolfhawk_wolfs_howl";
-const KRANG_BATTLE_FRENZY_SKILL_ID: &str = "krang_battle_frenzy";
-const KRANG_ARCANE_DISGUISE_SKILL_ID: &str = "krang_arcane_disguise";
-const KRANG_REGENERATE_SKILL_ID: &str = "krang_regenerate";
-const KRANG_PUPPET_MASTER_SKILL_ID: &str = "krang_puppet_master";
-const KRANG_MASTER_OF_CHAOS_SKILL_ID: &str = "krang_master_of_chaos";
-const KRANG_CURSE_SKILL_ID: &str = "krang_curse";
-const BRAEVALAR_FORKED_LIGHTNING_SKILL_ID: &str = "braevalar_forked_lightning";
-const BRAEVALAR_SECRET_WAYS_SKILL_ID: &str = "braevalar_secret_ways";
-const BRAEVALAR_REGENERATE_SKILL_ID: &str = "braevalar_regenerate";
-const BRAEVALAR_NATURES_VENGEANCE_SKILL_ID: &str = "braevalar_natures_vengeance";
-
 /// Skills that modify sideways card values — mutually exclusive.
 const SIDEWAYS_SKILLS: &[&str] = &[
-    ARYTHEA_POWER_OF_PAIN_SKILL_ID,
-    TOVAK_I_DONT_GIVE_A_DAMN_SKILL_ID,
-    TOVAK_WHO_NEEDS_MAGIC_SKILL_ID,
-    GOLDYX_UNIVERSAL_POWER_SKILL_ID,
-    WOLFHAWK_WOLFS_HOWL_SKILL_ID,
+    SKILL_ARYTHEA_POWER_OF_PAIN,
+    SKILL_TOVAK_I_DONT_GIVE_A_DAMN,
+    SKILL_TOVAK_WHO_NEEDS_MAGIC,
+    SKILL_GOLDYX_UNIVERSAL_POWER,
+    SKILL_WOLFHAWK_WOLFS_HOWL,
 ];
 
 /// Result of resolving one borrowed skill step inside the effect queue.
@@ -89,19 +78,19 @@ fn is_custom_skill_precondition_met(
 ) -> bool {
     let player = &state.players[player_idx];
     match skill_id.as_str() {
-        GOLDYX_UNIVERSAL_POWER_SKILL_ID => universal_power_colors(state, player_idx)
+        SKILL_GOLDYX_UNIVERSAL_POWER => universal_power_colors(state, player_idx)
             .next()
             .is_some(),
-        KRANG_REGENERATE_SKILL_ID | BRAEVALAR_REGENERATE_SKILL_ID => {
+        SKILL_KRANG_REGENERATE | SKILL_BRAEVALAR_REGENERATE => {
             let has_wound = player.hand.iter().enumerate().any(|(idx, c)| {
-                excluded_hand_index != Some(idx) && c.as_str() == effect_queue::WOUND_CARD_ID
+                excluded_hand_index != Some(idx) && c.as_str() == CARD_WOUND
             });
             if !has_wound {
                 return false;
             }
             !skills_complex::regenerate_sources(state, player_idx).is_empty()
         }
-        WOLFHAWK_DUELING_SKILL_ID => state.combat.as_ref().is_some_and(|combat| {
+        SKILL_WOLFHAWK_DUELING => state.combat.as_ref().is_some_and(|combat| {
             combat.enemies.iter().any(|e| {
                 crate::combat_resolution::is_eligible_dueling_target(
                     combat,
@@ -111,13 +100,13 @@ fn is_custom_skill_precondition_met(
                 )
             })
         }),
-        ARYTHEA_INVOCATION_SKILL_ID => player
+        SKILL_ARYTHEA_INVOCATION => player
             .hand
             .iter()
             .enumerate()
             .any(|(idx, _)| excluded_hand_index != Some(idx)),
-        ARYTHEA_POLARIZATION_SKILL_ID => skills_complex::has_polarization_options(state, player_idx),
-        KRANG_CURSE_SKILL_ID => state.combat.as_ref().is_some_and(|combat| {
+        SKILL_ARYTHEA_POLARIZATION => skills_complex::has_polarization_options(state, player_idx),
+        SKILL_KRANG_CURSE => state.combat.as_ref().is_some_and(|combat| {
             let is_ranged_siege = combat.phase == CombatPhase::RangedSiege;
             combat.enemies.iter().any(|e| {
                 !e.is_defeated
@@ -127,24 +116,24 @@ fn is_custom_skill_precondition_met(
                             .unwrap_or(false))
             })
         }),
-        BRAEVALAR_FORKED_LIGHTNING_SKILL_ID => state
+        SKILL_BRAEVALAR_FORKED_LIGHTNING => state
             .combat
             .as_ref()
             .is_some_and(|combat| combat.enemies.iter().any(|e| !e.is_defeated)),
-        mk_data::skills::WOLFHAWK_KNOW_YOUR_PREY => state.combat.as_ref().is_some_and(|combat| {
+        SKILL_WOLFHAWK_KNOW_YOUR_PREY => state.combat.as_ref().is_some_and(|combat| {
             skills_complex::know_your_prey_targets(combat, player.id.as_str())
                 .next()
                 .is_some()
         }),
-        KRANG_PUPPET_MASTER_SKILL_ID => !player.kept_enemy_tokens.is_empty(),
-        mk_data::skills::BRAEVALAR_SHAPESHIFT => {
+        SKILL_KRANG_PUPPET_MASTER => !player.kept_enemy_tokens.is_empty(),
+        SKILL_BRAEVALAR_SHAPESHIFT => {
             skills_complex::has_shapeshift_eligible_cards_excluding(
                 state,
                 player_idx,
                 excluded_hand_index,
             )
         }
-        BRAEVALAR_NATURES_VENGEANCE_SKILL_ID => state.combat.as_ref().is_some_and(|combat| {
+        SKILL_BRAEVALAR_NATURES_VENGEANCE => state.combat.as_ref().is_some_and(|combat| {
             combat.enemies.iter().any(|e| {
                 !e.is_defeated
                     && !e.is_summoner_hidden
@@ -215,7 +204,7 @@ pub(crate) fn is_skill_usable_in_context(
 
     // Battle Frenzy only produces melee attack (usable in Attack phase, or in Ranged/Siege
     // when AddSiegeToAttacks mirrors melee attacks to siege).
-    if skill_id.as_str() == KRANG_BATTLE_FRENZY_SKILL_ID {
+    if skill_id.as_str() == SKILL_KRANG_BATTLE_FRENZY {
         let usable_phase = match combat_phase {
             Some(CombatPhase::Attack) => true,
             Some(CombatPhase::RangedSiege) => state.active_modifiers.iter().any(|m| {
@@ -239,7 +228,7 @@ pub(crate) fn is_skill_usable_in_context(
         && !player.flags.contains(PlayerFlags::IS_RESTING)
         && !player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN))
         || player.flags.contains(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING);
-    if !is_interacting && skill_id.as_str() != KRANG_ARCANE_DISGUISE_SKILL_ID {
+    if !is_interacting && skill_id.as_str() != SKILL_KRANG_ARCANE_DISGUISE {
         if let Some(ref effect) = def.effect {
             if crate::legal_actions::cards::is_influence_only(effect) {
                 return false;
@@ -261,7 +250,7 @@ pub(crate) fn can_borrow_skill(
 
     // Shapeshift currently only writes ModifierEffect::ShapeshiftActive, which card
     // enumeration and execution do not consume yet; exclude it from Circlet until wired up.
-    if skill_id.as_str() == mk_data::skills::BRAEVALAR_SHAPESHIFT {
+    if skill_id.as_str() == SKILL_BRAEVALAR_SHAPESHIFT {
         return false;
     }
 
@@ -288,56 +277,56 @@ fn dispatch_non_interactive_custom_skill(
     undo: Option<&mut UndoStack>,
 ) -> Option<Result<ApplyResult, ApplyError>> {
     match skill_id.as_str() {
-        ARYTHEA_POWER_OF_PAIN_SKILL_ID => Some(apply_power_of_pain(state, player_idx, skill_id)),
-        TOVAK_I_DONT_GIVE_A_DAMN_SKILL_ID => {
+        SKILL_ARYTHEA_POWER_OF_PAIN => Some(apply_power_of_pain(state, player_idx, skill_id)),
+        SKILL_TOVAK_I_DONT_GIVE_A_DAMN => {
             Some(apply_i_dont_give_a_damn(state, player_idx, skill_id))
         }
-        TOVAK_WHO_NEEDS_MAGIC_SKILL_ID => Some(apply_who_needs_magic(state, player_idx, skill_id)),
-        GOLDYX_UNIVERSAL_POWER_SKILL_ID => {
+        SKILL_TOVAK_WHO_NEEDS_MAGIC => Some(apply_who_needs_magic(state, player_idx, skill_id)),
+        SKILL_GOLDYX_UNIVERSAL_POWER => {
             Some(apply_universal_power(state, player_idx, skill_id))
         }
-        BRAEVALAR_SECRET_WAYS_SKILL_ID => {
+        SKILL_BRAEVALAR_SECRET_WAYS => {
             Some(skills_complex::apply_secret_ways(state, player_idx, skill_id))
         }
-        KRANG_REGENERATE_SKILL_ID => Some(skills_complex::apply_regenerate(
+        SKILL_KRANG_REGENERATE => Some(skills_complex::apply_regenerate(
             state,
             player_idx,
             skill_id,
             BasicManaColor::Red,
             undo,
         )),
-        BRAEVALAR_REGENERATE_SKILL_ID => Some(skills_complex::apply_regenerate(
+        SKILL_BRAEVALAR_REGENERATE => Some(skills_complex::apply_regenerate(
             state,
             player_idx,
             skill_id,
             BasicManaColor::Green,
             undo,
         )),
-        WOLFHAWK_DUELING_SKILL_ID => {
+        SKILL_WOLFHAWK_DUELING => {
             Some(skills_complex::apply_dueling(state, player_idx, skill_id))
         }
-        ARYTHEA_INVOCATION_SKILL_ID => {
+        SKILL_ARYTHEA_INVOCATION => {
             Some(skills_complex::apply_invocation(state, player_idx, skill_id))
         }
-        ARYTHEA_POLARIZATION_SKILL_ID => {
+        SKILL_ARYTHEA_POLARIZATION => {
             Some(skills_complex::apply_polarization(state, player_idx, skill_id))
         }
-        KRANG_CURSE_SKILL_ID => Some(skills_complex::apply_curse(state, player_idx, skill_id)),
-        BRAEVALAR_FORKED_LIGHTNING_SKILL_ID => Some(skills_complex::apply_forked_lightning(
+        SKILL_KRANG_CURSE => Some(skills_complex::apply_curse(state, player_idx, skill_id)),
+        SKILL_BRAEVALAR_FORKED_LIGHTNING => Some(skills_complex::apply_forked_lightning(
             state,
             player_idx,
             skill_id,
         )),
-        mk_data::skills::WOLFHAWK_KNOW_YOUR_PREY => Some(skills_complex::apply_know_your_prey(
+        SKILL_WOLFHAWK_KNOW_YOUR_PREY => Some(skills_complex::apply_know_your_prey(
             state,
             player_idx,
             skill_id,
         )),
-        WOLFHAWK_WOLFS_HOWL_SKILL_ID => Some(apply_wolfs_howl(state, player_idx, skill_id)),
-        KRANG_PUPPET_MASTER_SKILL_ID => {
+        SKILL_WOLFHAWK_WOLFS_HOWL => Some(apply_wolfs_howl(state, player_idx, skill_id)),
+        SKILL_KRANG_PUPPET_MASTER => {
             Some(skills_complex::apply_puppet_master(state, player_idx, skill_id))
         }
-        mk_data::skills::BRAEVALAR_SHAPESHIFT => {
+        SKILL_BRAEVALAR_SHAPESHIFT => {
             Some(skills_complex::apply_shapeshift(state, player_idx, skill_id))
         }
         _ => None,
@@ -366,7 +355,7 @@ pub(crate) fn apply_use_skill(
     })?;
 
     // Reject an unavailable conversion before consuming the once-per-turn use.
-    if skill_id.as_str() == ARYTHEA_POLARIZATION_SKILL_ID
+    if skill_id.as_str() == SKILL_ARYTHEA_POLARIZATION
         && !skills_complex::has_polarization_options(state, player_idx)
     {
         return Err(ApplyError::InternalError(
@@ -412,22 +401,22 @@ pub(crate) fn apply_use_skill(
 
     // Interactive / owned-state custom skill handlers
     match skill_id.as_str() {
-        NOROWAS_PRAYER_OF_WEATHER_SKILL_ID => {
+        SKILL_NOROWAS_PRAYER_OF_WEATHER => {
             return skills_interactive::apply_prayer_of_weather(state, player_idx, skill_id);
         }
-        ARYTHEA_RITUAL_OF_PAIN_SKILL_ID => {
+        SKILL_ARYTHEA_RITUAL_OF_PAIN => {
             return skills_interactive::apply_ritual_of_pain(state, player_idx, skill_id);
         }
-        BRAEVALAR_NATURES_VENGEANCE_SKILL_ID => {
+        SKILL_BRAEVALAR_NATURES_VENGEANCE => {
             return skills_interactive::apply_natures_vengeance(state, player_idx, skill_id);
         }
-        TOVAK_MANA_OVERLOAD_SKILL_ID => {
+        SKILL_TOVAK_MANA_OVERLOAD => {
             return skills_interactive::apply_mana_overload(state, player_idx, skill_id);
         }
-        GOLDYX_SOURCE_OPENING_SKILL_ID => {
+        SKILL_GOLDYX_SOURCE_OPENING => {
             return skills_interactive::apply_source_opening(state, player_idx, skill_id);
         }
-        KRANG_MASTER_OF_CHAOS_SKILL_ID => {
+        SKILL_KRANG_MASTER_OF_CHAOS => {
             return skills_interactive::apply_master_of_chaos(
                 state,
                 player_idx,
@@ -494,7 +483,7 @@ pub(crate) fn apply_borrowed_skill(
     match skill_id.as_str() {
         // Compendium (Master of Chaos + Circlet): roll a spare mana die, then take
         // the next two clockwise effects in order without mutating owned wheel state.
-        KRANG_MASTER_OF_CHAOS_SKILL_ID => {
+        SKILL_KRANG_MASTER_OF_CHAOS => {
             let initial_pos =
                 skills_interactive::roll_master_of_chaos_initial_position(&mut state.rng);
             undo_stack.set_checkpoint();
@@ -525,7 +514,7 @@ pub(crate) fn apply_borrowed_skill(
         }
         // Battle Frenzy: non-flipping Attack 2 twice (= Attack 4) or flipping Attack 4 once
         // (= Attack 4), without flipping the player's own Battle Frenzy token.
-        KRANG_BATTLE_FRENZY_SKILL_ID => {
+        SKILL_KRANG_BATTLE_FRENZY => {
             effect_queue::continuation::run_effect(
                 state,
                 player_idx,
@@ -549,7 +538,7 @@ pub(crate) fn apply_borrowed_skill(
         }
         // Arcane Disguise: non-flipping Influence 2 twice (= Influence 4) OR flipping
         // IgnoreReputation once, without mixing both modes or flipping an owned token.
-        KRANG_ARCANE_DISGUISE_SKILL_ID => {
+        SKILL_KRANG_ARCANE_DISGUISE => {
             effect_queue::continuation::run_effect(
                 state,
                 player_idx,

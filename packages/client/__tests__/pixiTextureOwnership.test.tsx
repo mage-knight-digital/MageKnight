@@ -1,10 +1,9 @@
-import { expect, it, spyOn } from "bun:test";
-import { Window } from "happy-dom";
-import { Application, Rectangle, Sprite } from "pixi.js";
+import { expect, it } from "bun:test";
+import { type Application, Sprite } from "pixi.js";
 import { act, useRef } from "react";
-import { createRoot } from "react-dom/client";
 import { usePixiAppLifecycle } from "../src/components/GameBoard/hooks/usePixiAppLifecycle";
 import { disposeAllTextures, getPlaceholderTexture } from "../src/utils/pixiTextureLoader";
+import { createPixiDomHarness, spyMockPixiApplicationInit } from "./helpers/pixiDomHarness";
 
 const noop = () => {};
 
@@ -31,38 +30,8 @@ function Board({ onApp }: { onApp: (app: Application | null) => void }) {
 }
 
 it("preserves a cached texture across board teardown and remount", async () => {
-  const dom = new Window();
-  const globals = {
-    window: dom,
-    document: dom.document,
-    HTMLCanvasElement: dom.HTMLCanvasElement,
-    removeEventListener: dom.removeEventListener.bind(dom),
-    IS_REACT_ACT_ENVIRONMENT: true,
-  };
-  const previousGlobals = Object.fromEntries(
-    Object.keys(globals).map((key) => [key, Reflect.get(globalThis, key)]),
-  );
-  Object.assign(globalThis, globals);
-
-  // Replace the GPU renderer while keeping the real Pixi stage and destruction path.
-  const init = spyOn(Application.prototype, "init").mockImplementation(async function (this: Application) {
-    const canvas = document.createElement("canvas");
-    this.renderer = {
-      canvas,
-      screen: new Rectangle(0, 0, 800, 600),
-      on: noop,
-      destroy() {
-        canvas.remove();
-      },
-    } as unknown as Application["renderer"];
-    for (const plugin of Application._plugins) {
-      plugin.init.call(this, { autoStart: false });
-    }
-  });
-
-  const host = document.createElement("div");
-  document.body.appendChild(host);
-  const root = createRoot(host);
+  const harness = createPixiDomHarness({ width: 800, height: 600 });
+  const init = spyMockPixiApplicationInit(800, 600);
 
   try {
     const texture = getPlaceholderTexture();
@@ -78,11 +47,11 @@ it("preserves a cached texture across board teardown and remount", async () => {
       }
     };
 
-    await act(async () => root.render(<Board onApp={onApp} />));
+    await act(async () => harness.root.render(<Board onApp={onApp} />));
     const firstScene = scenes[0]!;
     const gradientTexture = firstScene.gradient.texture;
     const gradientSource = gradientTexture.source;
-    await act(async () => root.render(null));
+    await act(async () => harness.root.render(null));
 
     expect(firstScene.shared.destroyed).toBe(true);
     expect(otherView.texture.destroyed).toBe(false);
@@ -90,7 +59,7 @@ it("preserves a cached texture across board teardown and remount", async () => {
     expect(gradientTexture.destroyed).toBe(true);
     expect(gradientSource.destroyed).toBe(true);
 
-    await act(async () => root.render(<Board onApp={onApp} />));
+    await act(async () => harness.root.render(<Board onApp={onApp} />));
 
     expect(scenes).toHaveLength(2);
     expect(scenes[1]?.shared.texture).toBe(texture);
@@ -98,10 +67,11 @@ it("preserves a cached texture across board teardown and remount", async () => {
     expect(scenes[1]?.gradient.texture.destroyed).toBe(false);
     otherView.destroy();
   } finally {
-    await act(async () => root.unmount());
-    disposeAllTextures();
-    init.mockRestore();
-    Object.assign(globalThis, previousGlobals);
-    await dom.close();
+    try {
+      await harness.cleanup();
+    } finally {
+      disposeAllTextures();
+      init.mockRestore();
+    }
   }
 });

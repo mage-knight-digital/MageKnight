@@ -4,6 +4,7 @@
 //! `ApplyResult` on success or `ApplyError` on failure. Every action from
 //! `enumerate_legal_actions()` MUST succeed — the contract is CI-gated.
 
+use mk_data::cards::CARD_WOUND;
 use mk_types::enums::*;
 use mk_types::events::{CardPlayMode, GameEvent};
 use mk_types::ids::{CombatInstanceId, PlayerId, SkillId, UnitId, UnitInstanceId};
@@ -80,7 +81,7 @@ pub fn apply_legal_action(
     let pre_wound_count = {
         let p = &state.players[player_idx];
         p.hand.iter().chain(p.deck.iter()).chain(p.discard.iter()).chain(p.play_area.iter())
-            .filter(|c| c.as_str() == "wound")
+            .filter(|c| c.as_str() == CARD_WOUND)
             .count()
     };
     let pre_crystals = state.players[player_idx].crystals;
@@ -1046,7 +1047,7 @@ pub fn apply_legal_action(
     let post_wound_count = {
         let p = &state.players[player_idx];
         p.hand.iter().chain(p.deck.iter()).chain(p.discard.iter()).chain(p.play_area.iter())
-            .filter(|c| c.as_str() == "wound")
+            .filter(|c| c.as_str() == CARD_WOUND)
             .count()
     };
     for _ in pre_wound_count..post_wound_count {

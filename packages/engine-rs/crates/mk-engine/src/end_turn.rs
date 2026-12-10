@@ -10,10 +10,14 @@
 //! - `packages/core/src/engine/commands/endRound/timeTransition.ts`
 
 use arrayvec::ArrayVec;
+use mk_data::cards::{CARD_MYSTERIOUS_BOX, CARD_SPACE_BENDING, CARD_WOUND};
 use mk_data::levels::{get_level_from_fame, get_level_stats, is_skill_level_up};
+use mk_data::skills::SKILL_KRANG_MASTER_OF_CHAOS;
 use mk_data::tactics::{
     get_tactics_for_time, LONG_NIGHT_DECK_REFILL_COUNT, TACTIC_LONG_NIGHT, TACTIC_PLANNING,
+    TACTIC_SPARING_POWER,
 };
+use mk_data::units::UNIT_MAGIC_FAMILIARS;
 use mk_types::enums::*;
 use mk_types::ids::*;
 use mk_types::modifier::{ModifierEffect, RuleOverride};
@@ -281,7 +285,7 @@ fn apply_mysterious_box_cleanup(state: &mut GameState, player_idx: usize) {
     // Remove any temporary banner attachment for mysterious_box
     state.players[player_idx]
         .attached_banners
-        .retain(|b| b.banner_id.as_str() != "mysterious_box");
+        .retain(|b| b.banner_id.as_str() != CARD_MYSTERIOUS_BOX);
 
     let player = &mut state.players[player_idx];
     match box_state.used_as {
@@ -290,10 +294,10 @@ fn apply_mysterious_box_cleanup(state: &mut GameState, player_idx: usize) {
             if let Some(idx) = player
                 .play_area
                 .iter()
-                .position(|c| c.as_str() == "mysterious_box")
+                .position(|c| c.as_str() == CARD_MYSTERIOUS_BOX)
             {
                 player.play_area.remove(idx);
-                player.hand.push(CardId::from("mysterious_box"));
+                player.hand.push(CardId::from(CARD_MYSTERIOUS_BOX));
             }
         }
         MysteriousBoxUsage::Powered => {
@@ -301,10 +305,10 @@ fn apply_mysterious_box_cleanup(state: &mut GameState, player_idx: usize) {
             if let Some(idx) = player
                 .play_area
                 .iter()
-                .position(|c| c.as_str() == "mysterious_box")
+                .position(|c| c.as_str() == CARD_MYSTERIOUS_BOX)
             {
                 player.play_area.remove(idx);
-                player.removed_cards.push(CardId::from("mysterious_box"));
+                player.removed_cards.push(CardId::from(CARD_MYSTERIOUS_BOX));
             }
         }
         MysteriousBoxUsage::Banner => {
@@ -312,10 +316,10 @@ fn apply_mysterious_box_cleanup(state: &mut GameState, player_idx: usize) {
             if let Some(idx) = player
                 .play_area
                 .iter()
-                .position(|c| c.as_str() == "mysterious_box")
+                .position(|c| c.as_str() == CARD_MYSTERIOUS_BOX)
             {
                 player.play_area.remove(idx);
-                player.discard.push(CardId::from("mysterious_box"));
+                player.discard.push(CardId::from(CARD_MYSTERIOUS_BOX));
             }
         }
         MysteriousBoxUsage::Basic => {
@@ -709,7 +713,7 @@ fn process_time_bending_card_flow(state: &mut GameState, player_idx: usize) {
     let mut return_to_hand = Vec::new();
     let mut set_aside = Vec::new();
     for card in player.play_area.drain(..) {
-        if card.as_str() == "space_bending" {
+        if card.as_str() == CARD_SPACE_BENDING {
             set_aside.push(card);
         } else {
             return_to_hand.push(card);
@@ -819,7 +823,7 @@ fn reset_player_turn_inner(player: &mut PlayerState, clear_hand_limit_bonus: boo
     // Master of Chaos: set free_rotate_available if skill was NOT used this turn
     // Must check BEFORE clearing used_this_turn cooldowns.
     if let Some(ref mut moc) = player.master_of_chaos_state {
-        let skill_id = SkillId::from("krang_master_of_chaos");
+        let skill_id = SkillId::from(SKILL_KRANG_MASTER_OF_CHAOS);
         if !player.skill_cooldowns.used_this_turn.contains(&skill_id) {
             moc.free_rotate_available = true;
         }
@@ -1055,7 +1059,7 @@ fn advance_turn(state: &mut GameState, current_player_idx: usize, is_time_bendin
     // Sparing Power before-turn setup: if next player has sparing_power and hasn't flipped
     {
         let next_player = &state.players[next_player_idx];
-        if next_player.selected_tactic.as_ref().map(|t| t.as_str()) == Some("sparing_power")
+        if next_player.selected_tactic.as_ref().map(|t| t.as_str()) == Some(TACTIC_SPARING_POWER)
             && !next_player.flags.contains(PlayerFlags::TACTIC_FLIPPED)
         {
             let player = &mut state.players[next_player_idx];
@@ -1400,7 +1404,7 @@ fn reset_player_round(state: &mut GameState, player_idx: usize) {
         let mut maintenance_entries =
             ArrayVec::<mk_types::pending::UnitMaintenanceEntry, { mk_types::pending::MAX_UNIT_MAINTENANCE }>::new();
         for unit in &player.units {
-            if unit.unit_id.as_str() == "magic_familiars" && unit.mana_token.is_some() {
+            if unit.unit_id.as_str() == UNIT_MAGIC_FAMILIARS && unit.mana_token.is_some() {
                 maintenance_entries.push(mk_types::pending::UnitMaintenanceEntry {
                     unit_instance_id: unit.instance_id.clone(),
                     unit_id: unit.unit_id.clone(),
@@ -1438,8 +1442,8 @@ fn apply_magical_glade_wound(state: &mut GameState, player_idx: usize) -> bool {
     }
 
     let player = &mut state.players[player_idx];
-    let has_hand_wound = player.hand.iter().any(|c| c.as_str() == "wound");
-    let has_discard_wound = player.discard.iter().any(|c| c.as_str() == "wound");
+    let has_hand_wound = player.hand.iter().any(|c| c.as_str() == CARD_WOUND);
+    let has_discard_wound = player.discard.iter().any(|c| c.as_str() == CARD_WOUND);
 
     if has_hand_wound && has_discard_wound {
         // Both have wounds — player must choose
@@ -1447,12 +1451,12 @@ fn apply_magical_glade_wound(state: &mut GameState, player_idx: usize) -> bool {
         return true;
     } else if has_hand_wound {
         // Only hand — auto-remove
-        if let Some(idx) = player.hand.iter().position(|c| c.as_str() == "wound") {
+        if let Some(idx) = player.hand.iter().position(|c| c.as_str() == CARD_WOUND) {
             player.hand.remove(idx);
         }
     } else if has_discard_wound {
         // Only discard — auto-remove
-        if let Some(idx) = player.discard.iter().position(|c| c.as_str() == "wound") {
+        if let Some(idx) = player.discard.iter().position(|c| c.as_str() == CARD_WOUND) {
             player.discard.remove(idx);
         }
     }

@@ -21,6 +21,7 @@ import {
   resolvePostRenderMapSignatures,
   shouldDeferEnemiesToTileReveal,
 } from "../boardRenderState";
+import { createMinimalPlayer } from "../../../../../__tests__/helpers/clientStateFixtures";
 
 function createBaseMap(): ClientMapState {
   return {
@@ -70,67 +71,6 @@ function createBaseMap(): ClientMapState {
   };
 }
 
-function createBasePlayer(
-  overrides: Partial<ClientPlayer> = {}
-): ClientPlayer {
-  return {
-    id: "player_0",
-    hero: HERO_ARYTHEA,
-    position: { q: 0, r: 0 },
-    fame: 0,
-    level: 1,
-    reputation: 0,
-    armor: 2,
-    handLimit: 5,
-    commandTokens: 1,
-    hand: [CARD_MARCH, CARD_RAGE],
-    deckCount: 14,
-    discardCount: 0,
-    playArea: [],
-    units: [],
-    attachedBanners: [],
-    crystals: { red: 0, blue: 0, green: 0, white: 0 },
-    skills: [],
-    keptEnemyTokens: [],
-    movePoints: 0,
-    influencePoints: 0,
-    manaTokens: [],
-    hasMovedThisTurn: false,
-    hasTakenActionThisTurn: false,
-    hasCombattedThisTurn: false,
-    usedManaFromSource: false,
-    playedCardFromHandThisTurn: false,
-    isResting: false,
-    knockedOut: false,
-    selectedTactic: null,
-    tacticFlipped: false,
-    pending: null,
-    pendingChoice: null,
-    combatAccumulator: {
-      attack: {
-        normal: 0,
-        ranged: 0,
-        siege: 0,
-        normalElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-        rangedElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-        siegeElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-      },
-      block: 0,
-      blockElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-    },
-    pendingRewards: [],
-    pendingGladeWoundChoice: false,
-    pendingDiscard: null,
-    pendingDeepMineChoice: null,
-    pendingUnitMaintenance: null,
-    healingPoints: 0,
-    stolenManaDie: null,
-    pendingLevelUpRewards: [],
-    pendingLevelUps: [],
-    ...overrides,
-  };
-}
-
 describe("boardRenderState", () => {
   it("handles null and undefined inputs safely", () => {
     const emptySig = computeMapRenderSignatures(null);
@@ -164,7 +104,11 @@ describe("boardRenderState", () => {
 
   it("keeps map and hero signatures identical across JSON-cloned non-map state updates", () => {
     const map1 = createBaseMap();
-    const player1 = createBasePlayer();
+    const player1 = createMinimalPlayer({
+      hero: HERO_ARYTHEA,
+      hand: [CARD_MARCH, CARD_RAGE],
+      deckCount: 14,
+    });
 
     // Simulate WebSocket JSON.parse creating fresh object references while changing non-map state
     const map2 = JSON.parse(JSON.stringify(map1)) as ClientMapState;
@@ -214,10 +158,10 @@ describe("boardRenderState", () => {
   it("keeps map signature unchanged while changing hero signature on hero movement, position nulling, player switch, and right-click changes", () => {
     const map1 = createBaseMap();
     const map2 = JSON.parse(JSON.stringify(map1)) as ClientMapState;
-    const playerBefore = createBasePlayer({ position: { q: 0, r: 0 } });
-    const playerAfter = createBasePlayer({ position: { q: 1, r: -1 } });
-    const playerNullPos = createBasePlayer({ position: null });
-    const playerTwo = createBasePlayer({
+    const playerBefore = createMinimalPlayer({ hero: HERO_ARYTHEA, position: { q: 0, r: 0 } });
+    const playerAfter = createMinimalPlayer({ hero: HERO_ARYTHEA, position: { q: 1, r: -1 } });
+    const playerNullPos = createMinimalPlayer({ hero: HERO_ARYTHEA, position: null });
+    const playerTwo = createMinimalPlayer({
       id: "player_1",
       hero: HERO_TOVAK,
       position: { q: 1, r: -1 },

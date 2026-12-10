@@ -3,6 +3,7 @@
 //! Enumerates `RecruitUnit` actions at inhabited sites and
 //! `ActivateUnit` actions for ready units.
 
+use mk_data::cards::CARD_WOUND;
 use mk_data::units::{get_unit, is_combat_ability, is_noncombat_ability, UnitAbility};
 use mk_types::enums::{CombatPhase, ManaColor, UnitState};
 use mk_types::legal_action::LegalAction;
@@ -10,6 +11,7 @@ use mk_types::pending::UnitAbilityChoiceOption;
 use mk_types::state::{CombatState, GameState, PlayerFlags};
 
 use crate::commerce;
+use crate::select_enemy::select_enemy_has_target;
 use crate::unit_eligibility::has_ready_unit_target;
 
 /// Enumerate actions to spend accumulated healing points on wounded units.
@@ -206,7 +208,8 @@ pub(crate) fn unit_ability_choice_option_allowed(
 
 /// Check whether a unit ability slot is playable right now in the given combat state.
 ///
-/// Enforces combat-ability classification, phase/fortification gating, and mana affordability.
+/// Enforces combat-ability classification, phase/fortification gating, an
+/// eligible target for enemy-targeting abilities, and mana affordability.
 /// Shared between `enumerate_unit_activations`, Heroes assault payment eligibility, and
 /// `apply_activate_unit`.
 pub(crate) fn ability_is_playable_in_combat(
@@ -215,13 +218,15 @@ pub(crate) fn ability_is_playable_in_combat(
     combat: &CombatState,
     slot: &mk_data::units::UnitAbilitySlot,
 ) -> bool {
-    ability_is_playable_in_combat_with(combat, slot, |color| {
+    ability_is_playable_in_combat_with(state, player_idx, combat, slot, |color| {
         crate::mana::can_afford_mana_cost(state, player_idx, color)
     })
 }
 
 /// `ability_is_playable_in_combat` with a caller-supplied mana affordability check.
 fn ability_is_playable_in_combat_with(
+    state: &GameState,
+    player_idx: usize,
     combat: &CombatState,
     slot: &mk_data::units::UnitAbilitySlot,
     can_afford: impl Fn(ManaColor) -> bool,
@@ -231,6 +236,11 @@ fn ability_is_playable_in_combat_with(
     }
     if !phase_allows_ability(&slot.ability, combat.phase, combat.is_at_fortified_site) {
         return false;
+    }
+    if let UnitAbility::SelectCombatEnemy(template) = &slot.ability {
+        if !select_enemy_has_target(state, player_idx, combat, template) {
+            return false;
+        }
     }
     if matches!(slot.ability, UnitAbility::AltemMagesAttackModifier)
         && !can_afford(ManaColor::Black)
@@ -283,7 +293,7 @@ pub(crate) fn unit_ability_usable_now(
     can_afford: impl Fn(ManaColor) -> bool,
 ) -> bool {
     if let Some(combat) = state.combat.as_deref() {
-        return ability_is_playable_in_combat_with(combat, slot, can_afford);
+        return ability_is_playable_in_combat_with(state, player_idx, combat, slot, can_afford);
     }
     let player = &state.players[player_idx];
     if matches!(slot.ability, UnitAbility::Other { .. }) || !is_noncombat_ability(&slot.ability) {
@@ -291,7 +301,7 @@ pub(crate) fn unit_ability_usable_now(
     }
     let has_target = match slot.ability {
         UnitAbility::Heal { .. } => {
-            player.hand.iter().any(|c| c.as_str() == crate::effect_queue::WOUND_CARD_ID)
+            player.hand.iter().any(|c| c.as_str() == CARD_WOUND)
                 || player.units.iter().any(|u| u.wounded)
         }
         UnitAbility::ReadyUnit { max_level } => has_ready_unit_target(&player.units, max_level),

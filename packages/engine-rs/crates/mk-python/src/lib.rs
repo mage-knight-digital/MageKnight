@@ -14,6 +14,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 
+use mk_data::cards::CARD_WOUND;
 use mk_engine::action_pipeline::{apply_legal_action, initial_events, ApplyError};
 use mk_engine::client_state::to_client_state;
 use mk_engine::combat_search::{search_combat, CombatSearchConfig};
@@ -405,16 +406,16 @@ impl GameEngine {
         self.state.players[self.player_idx]
             .hand
             .iter()
-            .filter(|c| c.as_str() == "wound")
+            .filter(|c| c.as_str() == CARD_WOUND)
             .count() as i32
     }
 
     /// Total wound cards across hand + deck + discard (full deck).
     fn full_deck_wound_count(&self) -> i32 {
         let p = &self.state.players[self.player_idx];
-        (p.hand.iter().filter(|c| c.as_str() == "wound").count()
-            + p.deck.iter().filter(|c| c.as_str() == "wound").count()
-            + p.discard.iter().filter(|c| c.as_str() == "wound").count()) as i32
+        (p.hand.iter().filter(|c| c.as_str() == CARD_WOUND).count()
+            + p.deck.iter().filter(|c| c.as_str() == CARD_WOUND).count()
+            + p.discard.iter().filter(|c| c.as_str() == CARD_WOUND).count()) as i32
     }
 
     /// Total cards across hand + deck + discard (full deck).

@@ -5,10 +5,95 @@ use crate::combat_resolution;
 use mk_data::enemies::get_enemy;
 use mk_types::enums::{CombatType, EnemyAbilityType};
 use mk_types::modifier::ModifierEffect;
-use mk_types::state::GameState;
+use mk_types::pending::SelectEnemyTemplate;
+use mk_types::state::{CombatEnemy, CombatState, GameState};
 
 const SELECT_COMBAT_ENEMY: &str = "select_combat_enemy";
 const MODIFIER_ID: &str = "mod";
+
+/// Instance ids of the enemies a `SelectCombatEnemy` template can target:
+/// undefeated, visible enemies the player faces that pass the template's
+/// filters (fortification judged with active modifiers).
+///
+/// The one eligibility rule for card effects and unit abilities. Unit-ability
+/// usability uses it too, so an ability is offered only when activating it
+/// would have a target.
+pub(crate) fn select_enemy_eligible_ids(
+    state: &GameState,
+    player_idx: usize,
+    combat: &CombatState,
+    template: &SelectEnemyTemplate,
+) -> Vec<String> {
+    select_enemy_targets(state, player_idx, combat, template)
+        .map(|enemy| enemy.instance_id.as_str().to_string())
+        .collect()
+}
+
+/// Whether a `SelectCombatEnemy` template has at least one target.
+pub(crate) fn select_enemy_has_target(
+    state: &GameState,
+    player_idx: usize,
+    combat: &CombatState,
+    template: &SelectEnemyTemplate,
+) -> bool {
+    select_enemy_targets(state, player_idx, combat, template)
+        .next()
+        .is_some()
+}
+
+fn select_enemy_targets<'a>(
+    state: &'a GameState,
+    player_idx: usize,
+    combat: &'a CombatState,
+    template: &'a SelectEnemyTemplate,
+) -> impl Iterator<Item = &'a CombatEnemy> + 'a {
+    let player_id = &state.players[player_idx].id;
+    combat.enemies.iter().filter(move |enemy| {
+        if enemy.is_defeated
+            || enemy.is_summoner_hidden
+            || !combat_resolution::player_faces_enemy(combat, player_id.as_str(), enemy)
+        {
+            return false;
+        }
+        let Some(def) = get_enemy(enemy.enemy_id.as_str()) else {
+            return false;
+        };
+        if template.exclude_fortified
+            && !combat_resolution::enemy_fortification(
+                combat,
+                enemy,
+                def,
+                &state.active_modifiers,
+                Some(player_id),
+            )
+            .allows(CombatType::Ranged)
+        {
+            return false;
+        }
+        if template.exclude_arcane_immune
+            && combat_resolution::has_ability(def, EnemyAbilityType::ArcaneImmunity)
+        {
+            return false;
+        }
+        if template.exclude_summoners
+            && (combat_resolution::has_ability(def, EnemyAbilityType::Summon)
+                || combat_resolution::has_ability(def, EnemyAbilityType::SummonGreen))
+        {
+            return false;
+        }
+        template
+            .exclude_resistance
+            .is_none_or(|resist| {
+                !combat_resolution::enemy_has_resistance(
+                    &state.active_modifiers,
+                    &enemy.instance_id,
+                    &enemy.enemy_id,
+                    resist,
+                    Some(player_id),
+                )
+            })
+    })
+}
 
 /// Public wrapper for applying select-enemy effects.
 pub fn apply_select_enemy_effects_pub(

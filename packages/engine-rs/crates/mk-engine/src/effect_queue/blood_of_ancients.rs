@@ -4,8 +4,9 @@
 //! automatic-selection behavior are compatibility boundaries.
 use super::choice_resolution::ResolveChoiceError;
 use super::utils::{colored_card_offer_entries, replenish_aa_offer};
-use super::{QueuedEffect, ResolveResult, WOUND_CARD_ID};
+use super::{QueuedEffect, ResolveResult};
 use crate::undo::UndoStack;
+use mk_data::cards::CARD_WOUND;
 use mk_types::effect::CardEffect;
 use mk_types::enums::{BasicManaColor, ManaColor, ALL_BASIC_MANA_COLORS};
 use mk_types::legal_action::ManaSourceInfo;
@@ -75,7 +76,7 @@ pub(super) fn apply_blood_of_ancients_basic(
     // Take wound to hand
     state.players[player_idx]
         .hand
-        .push(CardId::from(WOUND_CARD_ID));
+        .push(CardId::from(CARD_WOUND));
     state.players[player_idx].wounds_received_this_turn.hand += 1;
 
     let advanced_action_entries = colored_card_offer_entries(
@@ -248,10 +249,10 @@ pub(super) fn resolve_choice(
             // Choice 0 = wound to hand, choice 1 = wound to discard
             let player = &mut state.players[player_idx];
             if choice_index == 0 {
-                player.hand.push(CardId::from(WOUND_CARD_ID));
+                player.hand.push(CardId::from(CARD_WOUND));
                 player.wounds_received_this_turn.hand += 1;
             } else {
-                player.discard.push(CardId::from(WOUND_CARD_ID));
+                player.discard.push(CardId::from(CARD_WOUND));
                 player.wounds_received_this_turn.discard += 1;
             }
             // Now present all AAs in offer

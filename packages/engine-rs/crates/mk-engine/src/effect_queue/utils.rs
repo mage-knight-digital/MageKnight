@@ -1,5 +1,6 @@
 //! Shared utility functions for the effect queue module.
 
+use mk_data::cards::CARD_WOUND;
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::ids::{CardId, SourceDieId, UnitId};
@@ -16,7 +17,7 @@ pub(crate) use super::card_queries::{
 };
 
 use super::{
-    ResolveResult, MAX_CRYSTALS_PER_COLOR, WOUND_CARD_ID,
+    ResolveResult, MAX_CRYSTALS_PER_COLOR,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,7 +158,7 @@ pub(super) fn discard_eligible_cards(
             // Discard wounds only
             let mut i = 0;
             while i < player.hand.len() && remaining > 0 {
-                if player.hand[i].as_str() == WOUND_CARD_ID {
+                if player.hand[i].as_str() == CARD_WOUND {
                     let discarded = player.hand.remove(i);
                     player.discard.push(discarded);
                     remaining -= 1;
@@ -171,7 +172,7 @@ pub(super) fn discard_eligible_cards(
             // First pass: discard non-wound cards
             let mut i = 0;
             while i < player.hand.len() && remaining > 0 {
-                if player.hand[i].as_str() != WOUND_CARD_ID {
+                if player.hand[i].as_str() != CARD_WOUND {
                     let discarded = player.hand.remove(i);
                     player.discard.push(discarded);
                     remaining -= 1;
@@ -184,7 +185,7 @@ pub(super) fn discard_eligible_cards(
                 if let Some(wound_idx) = player
                     .hand
                     .iter()
-                    .position(|c| c.as_str() == WOUND_CARD_ID)
+                    .position(|c| c.as_str() == CARD_WOUND)
                 {
                     let discarded = player.hand.remove(wound_idx);
                     player.discard.push(discarded);

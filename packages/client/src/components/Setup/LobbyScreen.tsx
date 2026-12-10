@@ -12,6 +12,7 @@ import { getAvailableHeroes } from "@mage-knight/shared";
 import { assetUrl, getHeroTokenUrl } from "../../assets/assetPaths";
 import type { ConnectionStatus, LobbySlot, LobbyState } from "../../rust";
 import { buildShareableGameUrl } from "../../rust";
+import { writeToClipboard } from "../../utils/clipboard";
 import { getHeroDisplayName, getScenarioDisplayTitle, metaFor } from "./heroMeta";
 
 interface LobbyScreenProps {
@@ -59,23 +60,6 @@ function getWaitingMessage(lobby: LobbyState): string {
   return "All Mage Knights ready — starting game...";
 }
 
-function copyTextFallback(text: string): boolean {
-  try {
-    const textarea = document.createElement("textarea");
-    textarea.value = text;
-    textarea.style.position = "fixed";
-    textarea.style.opacity = "0";
-    document.body.appendChild(textarea);
-    textarea.focus();
-    textarea.select();
-    const ok = document.execCommand("copy");
-    document.body.removeChild(textarea);
-    return ok;
-  } catch {
-    return false;
-  }
-}
-
 export function LobbyScreen({
   lobby,
   myPlayerId,
@@ -101,19 +85,8 @@ export function LobbyScreen({
       : `/game/${lobby.gameId}`;
 
   const handleCopyLink = useCallback(async () => {
-    let success = false;
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      try {
-        await navigator.clipboard.writeText(shareUrl);
-        success = true;
-      } catch {
-        success = copyTextFallback(shareUrl);
-      }
-    } else {
-      success = copyTextFallback(shareUrl);
-    }
-
-    if (success) {
+    const result = await writeToClipboard(shareUrl);
+    if (result.ok) {
       setCopied(true);
       if (copyTimerRef.current) {
         clearTimeout(copyTimerRef.current);

@@ -2,9 +2,9 @@
 //! and pre-mutation transaction validation (#1255).
 
 use super::*;
-use crate::effect_queue::WOUND_CARD_ID;
 use arrayvec::ArrayVec;
-use mk_data::units::UNIT_THUGS;
+use mk_data::cards::CARD_WOUND;
+use mk_data::units::{UNIT_ALTEM_MAGES, UNIT_THUGS};
 use mk_types::hex::HexCoord;
 use mk_types::ids::{PlayerId, UnitId, UnitInstanceId};
 use mk_types::state::{ManaToken, ManaTokenSource};
@@ -27,7 +27,6 @@ const UNIT_SCOUTS: &str = "scouts";
 const UNIT_UTEM_GUARDSMEN: &str = "utem_guardsmen";
 const UNIT_UTEM_SWORDSMEN: &str = "utem_swordsmen";
 const UNIT_NORTHERN_MONKS: &str = "northern_monks";
-const UNIT_ALTEM_MAGES: &str = "altem_mages";
 const UNIT_HERO_BLUE: &str = "hero_blue";
 
 const INSTANCE_WOUNDED: &str = "u_wounded";
@@ -138,7 +137,7 @@ fn assert_rejected_preserves_state_and_undo(
 
 #[test]
 fn village_commerce_preserves_order_and_costs() {
-    let mut state = setup_playing_game(vec![WOUND_CARD_ID, WOUND_CARD_ID, CARD_MARCH]);
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_WOUND, CARD_MARCH]);
     place_site(&mut state, SiteType::Village, false, None, None, vec![]);
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     state.players[0].level = 3; // 2 command slots
@@ -183,7 +182,7 @@ fn village_commerce_preserves_order_and_costs() {
 
 #[test]
 fn monastery_commerce_preserves_order_and_costs() {
-    let mut state = setup_playing_game(vec![WOUND_CARD_ID, WOUND_CARD_ID, CARD_MARCH]);
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_WOUND, CARD_MARCH]);
     place_site(&mut state, SiteType::Monastery, false, None, None, vec![]);
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     state.players[0].level = 3; // 2 command slots
@@ -894,7 +893,7 @@ fn rejected_recruitment_and_healing_preserve_state_and_undo_stack() {
 
     // 2. InteractSite & HealUnitAtSite rejections keep undo stack intact
     {
-        let mut state = setup_playing_game(vec![WOUND_CARD_ID, CARD_MARCH]);
+        let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
         place_site(&mut state, SiteType::Village, false, None, None, vec![]);
         state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
         state.players[0].reputation = -2; // -1 penalty

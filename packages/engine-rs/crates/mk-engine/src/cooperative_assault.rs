@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 
+use mk_data::cards::CARD_WOUND;
 use mk_types::enums::*;
 use mk_types::hex::HexCoord;
 use mk_types::ids::*;
@@ -370,7 +371,7 @@ fn validate_invitee(
     }
 
     // Has non-wound cards in hand
-    let has_non_wound = invitee.hand.iter().any(|c| c.as_str() != "wound");
+    let has_non_wound = invitee.hand.iter().any(|c| c.as_str() != CARD_WOUND);
     if !has_non_wound {
         return Err(ApplyError::InternalError(
             "CoopAssault: invitee has no non-wound cards".into(),
@@ -453,7 +454,7 @@ pub fn find_eligible_invitees(
             continue;
         }
 
-        let has_non_wound = player.hand.iter().any(|c| c.as_str() != "wound");
+        let has_non_wound = player.hand.iter().any(|c| c.as_str() != CARD_WOUND);
         if !has_non_wound {
             continue;
         }
@@ -1662,10 +1663,10 @@ mod tests {
         use crate::action_pipeline::apply_legal_action;
         use crate::legal_actions::enumerate_legal_actions;
         use crate::undo::UndoStack;
+        use mk_data::skills::SKILL_WOLFHAWK_DUELING;
         use mk_types::ids::SkillId;
         use mk_types::modifier::*;
 
-        const SKILL_DUELING: &str = "wolfhawk_dueling";
         const MOD_SKIP_P0: &str = "skip_p0_enemy";
         const CARD_TRICK: &str = "ice_bolt";
 
@@ -1675,14 +1676,14 @@ mod tests {
         apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
         apply_respond(&mut state, 1, true).unwrap();
 
-        state.players[0].skills.push(SkillId::from(SKILL_DUELING));
+        state.players[0].skills.push(SkillId::from(SKILL_WOLFHAWK_DUELING));
         state.combat.as_mut().unwrap().phase = CombatPhase::Block;
         let legal_before = enumerate_legal_actions(&state, 0);
         assert!(
             legal_before
                 .actions
                 .iter()
-                .any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_DUELING)),
+                .any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_WOLFHAWK_DUELING)),
             "Dueling must enumerate in Block phase when player 0's own enemy is eligible"
         );
 
@@ -1720,7 +1721,7 @@ mod tests {
             !legal
                 .actions
                 .iter()
-                .any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_DUELING)),
+                .any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_WOLFHAWK_DUELING)),
             "Dueling must not enumerate when acting player has no eligible assigned enemy"
         );
         let mut undo = UndoStack::new();
@@ -1730,12 +1731,303 @@ mod tests {
                 &mut undo,
                 0,
                 &LegalAction::UseSkill {
-                    skill_id: SkillId::from(SKILL_DUELING),
+                    skill_id: SkillId::from(SKILL_WOLFHAWK_DUELING),
                 },
                 legal.epoch,
             )
             .is_err(),
             "Dueling execution must reject targeting another player's assigned enemy"
+        );
+    }
+
+    #[test]
+    fn resistance_removal_scoped_to_player_in_cooperative_assault() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::legal_actions::enumerate_legal_actions_with_undo;
+        use crate::undo::UndoStack;
+        use mk_types::ids::{EnemyId, ModifierId, UnitId, UnitInstanceId};
+        use mk_types::modifier::*;
+        use mk_types::pending::SelectEnemyTemplate;
+
+        const UNIT_AMOTEP_FREEZERS: &str = "amotep_freezers";
+        const UNIT_P1_AF: &str = "unit_p1_af";
+        const ENEMY_ICE_MAGES: &str = "ice_mages";
+        const ENEMY_SKELETAL_WARRIORS: &str = "skeletal_warriors";
+        const CARD_CHILL: &str = "chill";
+        const CARD_SWORD_OF_JUSTICE: &str = "sword_of_justice";
+        const CARD_BURNING_SHIELD: &str = "burning_shield";
+        const CARD_SHIELD_BASH: &str = "shield_bash";
+        const MOD_P0_ALL_ICE: &str = "mod_p0_all_ice";
+        const MOD_P0_SELF_FIRE: &str = "mod_p0_self_fire";
+        const MOD_P1_BURNING_SHIELD: &str = "mod_p1_burning_shield";
+        const MOD_P1_SHIELD_BASH: &str = "mod_p1_shield_bash";
+        const MOD_P1_ONE_ICE: &str = "mod_p1_one_ice";
+        const FREEZE_ABILITY: usize = 2;
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        let (p0_enemy_id, p1_enemy_id) = {
+            let combat = state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::Block;
+            let assignments = combat.enemy_assignments.as_ref().unwrap().clone();
+            let p0_e = assignments.get(p0_id.as_str()).unwrap()[0].clone();
+            let p1_e = assignments.get(p1_id.as_str()).unwrap()[0].clone();
+            for enemy in &mut combat.enemies {
+                enemy.enemy_id = EnemyId::from(ENEMY_ICE_MAGES);
+                enemy.attacks_blocked = vec![false];
+                enemy.attacks_damage_assigned = vec![false];
+                enemy.is_blocked = false;
+                enemy.is_defeated = false;
+            }
+            (p0_e, p1_e)
+        };
+
+        // Player 0 removes Ice resistance with AllEnemies scope and Fire resistance with SelfScope.
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_P0_ALL_ICE),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_SWORD_OF_JUSTICE),
+                player_id: p0_id.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::AllEnemies,
+            effect: ModifierEffect::RemoveIceResistance,
+            created_at_round: state.round,
+            created_by_player_id: p0_id.clone(),
+        });
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_P0_SELF_FIRE),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_CHILL),
+                player_id: p0_id.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::RemoveFireResistance,
+            created_at_round: state.round,
+            created_by_player_id: p0_id.clone(),
+        });
+
+        // Player 0 sees their own Ice resistance removal.
+        let ice_template = SelectEnemyTemplate {
+            exclude_resistance: Some(ResistanceElement::Ice),
+            ..SelectEnemyTemplate::new()
+        };
+        assert_eq!(
+            crate::select_enemy::select_enemy_eligible_ids(
+                &state,
+                0,
+                state.combat.as_ref().unwrap(),
+                &ice_template,
+            ),
+            vec![p0_enemy_id]
+        );
+
+        // Give Player 1 Amotep Freezers, Chill, Blue mana, and Shield Bash.
+        state.players[1].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(UNIT_P1_AF),
+            unit_id: UnitId::from(UNIT_AMOTEP_FREEZERS),
+            level: mk_data::units::get_unit(UNIT_AMOTEP_FREEZERS).unwrap().level,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+        state.players[1].hand = vec![CardId::from(CARD_CHILL)];
+        state.players[1].pure_mana.push(ManaToken {
+            color: ManaColor::Blue,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        state.players[1].combat_accumulator.block_elements = ElementalValues {
+            physical: 0,
+            fire: 10,
+            ice: 0,
+            cold_fire: 0,
+        };
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_P1_SHIELD_BASH),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_SHIELD_BASH),
+                player_id: p1_id.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::ShieldBashArmorReduction,
+            created_at_round: state.round,
+            created_by_player_id: p1_id.clone(),
+        });
+
+        // Player 0's AllEnemies Ice removal must NOT leak to Player 1:
+        // 1) select_enemy / Amotep Freezers Freeze must not be offered to Player 1.
+        state.turn_order = vec![p0_id, p1_id.clone()];
+        state.current_player_index = 1;
+        let p1_legal = enumerate_legal_actions_with_undo(&state, 1, &UndoStack::new());
+        assert!(
+            !p1_legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::ActivateUnit { unit_instance_id, ability_index }
+                if unit_instance_id.as_str() == UNIT_P1_AF && *ability_index == FREEZE_ABILITY
+            )),
+            "Player 0's AllEnemies Ice removal must not unlock Player 1's Amotep Freezers Freeze"
+        );
+        // 2) Chill basic for Player 1 must fizzle (0 eligible targets).
+        {
+            let mut chill_state = state.clone();
+            let mut chill_undo = UndoStack::new();
+            let chill_action = p1_legal
+                .actions
+                .iter()
+                .find(|a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_CHILL))
+                .expect("Chill basic should be playable by Player 1")
+                .clone();
+            apply_legal_action(&mut chill_state, &mut chill_undo, 1, &chill_action, p1_legal.epoch)
+                .unwrap();
+            assert!(
+                !chill_state
+                    .active_modifiers
+                    .iter()
+                    .any(|m| matches!(m.effect, ModifierEffect::EnemySkipAttack)),
+                "Player 0's AllEnemies Ice removal must not let Player 1's Chill target Player 1's Ice Mages"
+            );
+        }
+        // 3) Shield Bash for Player 1 must not trigger when blocking Ice Mages.
+        {
+            let mut bash_state = state.clone();
+            let mut bash_undo = UndoStack::new();
+            apply_legal_action(
+                &mut bash_state,
+                &mut bash_undo,
+                1,
+                &LegalAction::DeclareBlock {
+                    enemy_instance_id: CombatInstanceId::from(p1_enemy_id.as_str()),
+                    attack_index: 0,
+                },
+                p1_legal.epoch,
+            )
+            .unwrap();
+            assert!(
+                !bash_state.active_modifiers.iter().any(|m| matches!(
+                    &m.effect,
+                    ModifierEffect::EnemyStat { stat: EnemyStat::Armor, .. }
+                )),
+                "Player 0's AllEnemies Ice removal must not allow Player 1's Shield Bash on Ice Mages"
+            );
+        }
+        // 4) Player 0's SelfScope Fire removal must NOT let Player 1's Burning Shield destroy
+        //    a Fire-resistant enemy assigned to Player 1.
+        {
+            let mut bs_state = state.clone();
+            let mut bs_undo = UndoStack::new();
+            {
+                let combat = bs_state.combat.as_mut().unwrap();
+                let p1_enemy = combat
+                    .enemies
+                    .iter_mut()
+                    .find(|e| e.instance_id.as_str() == p1_enemy_id)
+                    .unwrap();
+                p1_enemy.enemy_id = EnemyId::from(ENEMY_SKELETAL_WARRIORS);
+            }
+            bs_state.players[1].combat_accumulator.block_elements = ElementalValues {
+                physical: 5,
+                fire: 0,
+                ice: 0,
+                cold_fire: 0,
+            };
+            bs_state.active_modifiers.push(ActiveModifier {
+                id: ModifierId::from(MOD_P1_BURNING_SHIELD),
+                source: ModifierSource::Card {
+                    card_id: CardId::from(CARD_BURNING_SHIELD),
+                    player_id: p1_id.clone(),
+                },
+                duration: ModifierDuration::Combat,
+                scope: ModifierScope::SelfScope,
+                effect: ModifierEffect::BurningShieldActive {
+                    mode: BurningShieldMode::Destroy,
+                    block_value: 4,
+                    attack_value: 0,
+                },
+                created_at_round: bs_state.round,
+                created_by_player_id: p1_id.clone(),
+            });
+            let epoch = bs_state.action_epoch;
+            apply_legal_action(
+                &mut bs_state,
+                &mut bs_undo,
+                1,
+                &LegalAction::DeclareBlock {
+                    enemy_instance_id: CombatInstanceId::from(p1_enemy_id.as_str()),
+                    attack_index: 0,
+                },
+                epoch,
+            )
+            .unwrap();
+            let p1_enemy = bs_state
+                .combat
+                .as_ref()
+                .unwrap()
+                .enemies
+                .iter()
+                .find(|e| e.instance_id.as_str() == p1_enemy_id)
+                .unwrap();
+            assert!(
+                !p1_enemy.is_defeated,
+                "Player 0's SelfScope Fire removal must not let Player 1's Burning Shield destroy Skeletal Warriors"
+            );
+        }
+
+        // 5) When Player 1 applies their own RemoveIceResistance on p1_enemy_id,
+        //    Player 1's Amotep Freezers Freeze IS offered and Shield Bash DOES apply.
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_P1_ONE_ICE),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_CHILL),
+                player_id: p1_id.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::OneEnemy {
+                enemy_id: p1_enemy_id.clone(),
+            },
+            effect: ModifierEffect::RemoveIceResistance,
+            created_at_round: state.round,
+            created_by_player_id: p1_id,
+        });
+        let p1_legal_after = enumerate_legal_actions_with_undo(&state, 1, &UndoStack::new());
+        assert!(
+            p1_legal_after.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::ActivateUnit { unit_instance_id, ability_index }
+                if unit_instance_id.as_str() == UNIT_P1_AF && *ability_index == FREEZE_ABILITY
+            )),
+            "Player 1's own RemoveIceResistance should unlock Player 1's Amotep Freezers Freeze"
+        );
+        let mut bash_undo = UndoStack::new();
+        apply_legal_action(
+            &mut state,
+            &mut bash_undo,
+            1,
+            &LegalAction::DeclareBlock {
+                enemy_instance_id: CombatInstanceId::from(p1_enemy_id.as_str()),
+                attack_index: 0,
+            },
+            p1_legal_after.epoch,
+        )
+        .unwrap();
+        // Ice Mages has 5 Ice + 2 Blue City bonus = 7 attack; 10 Fire block gives 3 excess.
+        assert!(
+            state.active_modifiers.iter().any(|m| matches!(
+                &m.effect,
+                ModifierEffect::EnemyStat { stat: EnemyStat::Armor, amount: -3, .. }
+            )),
+            "Player 1's own RemoveIceResistance should allow Player 1's Shield Bash (-3 armor)"
         );
     }
 }

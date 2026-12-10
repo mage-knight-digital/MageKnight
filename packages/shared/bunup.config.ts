@@ -5,9 +5,8 @@ export default defineConfig({
   outDir: "dist",
   format: ["esm", "cjs"],
   dts: {
-    // Use tsgo (TypeScript native compiler) - 10x faster than tsc
+    // TypeScript 7 (tsc) is already the native Go compiler
     inferTypes: true,
-    tsgo: true,
   },
   clean: true,
 });

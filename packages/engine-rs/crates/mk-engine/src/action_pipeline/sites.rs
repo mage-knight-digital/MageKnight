@@ -1,5 +1,8 @@
 //! Site interactions: enter, interact, plunder, commerce, banners, rewards.
 
+use mk_data::cards::{
+    CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FEAR, CARD_BANNER_OF_FORTITUDE, CARD_WOUND,
+};
 use mk_data::enemy_piles::{draw_enemy_token, enemy_id_from_token};
 use mk_data::offers::take_from_offer;
 use mk_data::sites::BURN_MONASTERY_REP_PENALTY;
@@ -270,7 +273,7 @@ pub(super) fn apply_interact_site(
     // Remove wound cards from hand
     let mut healed = 0u32;
     player.hand.retain(|card| {
-        if healed < plan.healing && card.as_str() == crate::effect_queue::WOUND_CARD_ID {
+        if healed < plan.healing && card.as_str() == CARD_WOUND {
             healed += 1;
             false
         } else {
@@ -812,7 +815,7 @@ pub(super) fn apply_use_banner_courage(
         .attached_banners
         .iter()
         .position(|b| {
-            b.banner_id.as_str() == "banner_of_courage"
+            b.banner_id.as_str() == CARD_BANNER_OF_COURAGE
                 && b.unit_instance_id == *unit_instance_id
                 && !b.is_used_this_round
         })
@@ -862,7 +865,7 @@ pub(super) fn apply_use_banner_fear(
         .attached_banners
         .iter()
         .position(|b| {
-            b.banner_id.as_str() == "banner_of_fear"
+            b.banner_id.as_str() == CARD_BANNER_OF_FEAR
                 && b.unit_instance_id == *unit_instance_id
                 && !b.is_used_this_round
         })
@@ -931,7 +934,7 @@ pub fn try_negate_wound_with_fortitude(
 ) -> bool {
     let player = &mut state.players[player_idx];
     if let Some(attachment) = player.attached_banners.iter_mut().find(|b| {
-        b.banner_id.as_str() == "banner_of_fortitude"
+        b.banner_id.as_str() == CARD_BANNER_OF_FORTITUDE
             && b.unit_instance_id == *unit_instance_id
             && !b.is_used_this_round
     }) {
@@ -1597,12 +1600,12 @@ pub(super) fn apply_resolve_glade_wound(
 
     match choice {
         GladeWoundChoice::Hand => {
-            if let Some(idx) = player.hand.iter().position(|c| c.as_str() == "wound") {
+            if let Some(idx) = player.hand.iter().position(|c| c.as_str() == CARD_WOUND) {
                 player.hand.remove(idx);
             }
         }
         GladeWoundChoice::Discard => {
-            if let Some(idx) = player.discard.iter().position(|c| c.as_str() == "wound") {
+            if let Some(idx) = player.discard.iter().position(|c| c.as_str() == CARD_WOUND) {
                 player.discard.remove(idx);
             }
         }

@@ -1,22 +1,25 @@
 import { ROUND_PHASE_TACTICS_SELECTION, TACTIC_RETHINK } from "@mage-knight/shared";
 import { expect, mock, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import ts from "typescript";
+import { fileURLToPath } from "node:url";
 import {
   RustGameConnection,
-  SESSION_MODE_ONLINE,
   type RustGameConnectionOptions,
-  type SessionMode,
 } from "../RustGameConnection";
 import { findAction, hasAction } from "../legalActionUtils";
 import { LOBBY_STATUS_LOBBY } from "../onlineRoomApi";
 import {
   SERVER_MSG_SESSION_JOINED,
   SERVER_MSG_STATE_UPDATE,
+  SESSION_MODE_ONLINE,
   actionData,
   actionType,
   type LegalAction,
+  type LiveSessionMode,
 } from "../types";
+import { installFakeWebSocket } from "../../../__tests__/helpers/fakeWebSocketHarness";
 import { formatAction } from "../../utils/formatAction";
 
 const STALE_EPOCH = "stale_epoch";
@@ -25,58 +28,66 @@ const PAY_HEROES_ASSAULT_INFLUENCE = "PayHeroesAssaultInfluence" as const;
 const BEGIN_PEACEFUL_MOMENT_HEALING = "BeginPeacefulMomentHealing" as const;
 const APPLY_BLOCK_BOOST = "ApplyBlockBoost" as const;
 const GENERATED_TYPES_INDEX = path.resolve(import.meta.dir, "../generated/index.ts");
+const TYPESCRIPT_PACKAGE_DIR = path.dirname(
+  fileURLToPath(import.meta.resolve("typescript/package.json"))
+);
+const TSC_BIN_PATH = path.join(TYPESCRIPT_PACKAGE_DIR, "bin", "tsc");
 
 /**
  * Typecheck a TypeScript snippet against the generated wire declarations using the
  * client's strict TypeScript settings, without writing temporary files to the repo.
  */
 function typecheckAgainstGeneratedWireTypes(sourceText: string): string[] {
-  const virtualFile = path.resolve(import.meta.dir, "__virtual_wire_contract_check__.ts");
-  const options: ts.CompilerOptions = {
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.ESNext,
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
-    strict: true,
-    noEmit: true,
-    skipLibCheck: true,
-  };
-  const baseHost = ts.createCompilerHost(options);
-  const host: ts.CompilerHost = {
-    ...baseHost,
-    fileExists: (fileName) =>
-      path.resolve(fileName) === virtualFile || baseHost.fileExists(fileName),
-    readFile: (fileName) =>
-      path.resolve(fileName) === virtualFile ? sourceText : baseHost.readFile(fileName),
-    getSourceFile: (fileName, languageVersion, onError, shouldCreateNewSourceFile) => {
-      if (path.resolve(fileName) === virtualFile) {
-        return ts.createSourceFile(fileName, sourceText, languageVersion, true);
-      }
-      return baseHost.getSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile);
-    },
-  };
-  const program = ts.createProgram([virtualFile], options, host);
-  const diagnostics = ts.getPreEmitDiagnostics(program);
-  return diagnostics.map((diag) => ts.flattenDiagnosticMessageText(diag.messageText, "\n"));
+  const tempDir = mkdtempSync(path.join(tmpdir(), "mk-wire-contract-"));
+  try {
+    const checkFile = path.join(tempDir, "check.ts");
+    const tsconfigFile = path.join(tempDir, "tsconfig.json");
+    writeFileSync(checkFile, sourceText);
+    writeFileSync(
+      tsconfigFile,
+      JSON.stringify({
+        compilerOptions: {
+          target: "ES2022",
+          module: "ESNext",
+          moduleResolution: "bundler",
+          strict: true,
+          noEmit: true,
+          skipLibCheck: true,
+          allowImportingTsExtensions: true,
+          types: [],
+        },
+        files: [checkFile],
+      })
+    );
+
+    const result = Bun.spawnSync([process.execPath, TSC_BIN_PATH, "-p", tsconfigFile, "--pretty", "false"], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+
+    if (result.exitCode === 0) {
+      return [];
+    }
+
+    const output = `${result.stdout.toString()}\n${result.stderr.toString()}`.trim();
+    const errorLines = output
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => /: error TS\d+:/.test(line));
+    if (errorLines.length > 0) {
+      return errorLines;
+    }
+
+    throw new Error(
+      `tsc exited with status ${result.exitCode} without diagnostics:\n${output}`
+    );
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
 }
 
-function openConnection(sessionMode?: SessionMode) {
-  const originalWebSocket = globalThis.WebSocket;
-  const sent = mock((_frame: string) => {});
-  let receive: ((data: unknown) => void) | undefined;
-
-  class TestSocket {
-    static readonly OPEN = 1;
-    readonly readyState = TestSocket.OPEN;
-    onmessage: ((event: { data: unknown }) => void) | null = null;
-    send = sent;
-    close = () => {};
-
-    constructor() {
-      receive = (data) => this.onmessage?.({ data });
-    }
-  }
-
-  globalThis.WebSocket = TestSocket as unknown as typeof WebSocket;
+function openConnection(sessionMode?: LiveSessionMode) {
+  const wsHarness = installFakeWebSocket({ initialReadyState: 1 });
   const options = {
     serverUrl: "ws://localhost/ws",
     sessionMode,
@@ -92,13 +103,13 @@ function openConnection(sessionMode?: SessionMode) {
   try {
     connection.connect();
   } finally {
-    globalThis.WebSocket = originalWebSocket;
+    wsHarness.restore();
   }
   return {
     connection,
     options,
-    sent,
-    deliver: (data: unknown) => receive?.(data),
+    sent: wsHarness.sentRawFrames,
+    deliver: (data: unknown) => wsHarness.sockets[0]!.deliverRaw(data),
   };
 }
 
@@ -210,13 +221,13 @@ test("production action utilities and connection dispatch handle corrected Legal
   const { connection, sent } = openConnection();
   try {
     expect(connection.sendAction(payHeroes!, 3)).toBe(true);
-    expect(JSON.parse(sent.mock.calls[0]![0])).toEqual({
+    expect(JSON.parse(sent[0]!)).toEqual({
       type: "action",
       action: PAY_HEROES_ASSAULT_INFLUENCE,
       epoch: 3,
     });
     expect(connection.sendAction(blockBoost!, 4)).toBe(true);
-    expect(JSON.parse(sent.mock.calls[1]![0])).toEqual({
+    expect(JSON.parse(sent[1]!)).toEqual({
       type: "action",
       action: { ApplyBlockBoost: { element: "fire" } },
       epoch: 4,
@@ -269,7 +280,7 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
     );
     if (!selectRethink) throw new Error("Expected the Rethink tactic in the initial snapshot");
     expect(solo.connection.sendAction(selectRethink, initialEpoch)).toBe(true);
-    expect(JSON.parse(solo.sent.mock.calls[0]![0])).toEqual(fixture["action"]);
+    expect(JSON.parse(solo.sent[0]!)).toEqual(fixture["action"]);
 
     solo.deliver(JSON.stringify(fixture["pending"]));
     expect(solo.options.onGameUpdate).toHaveBeenCalledTimes(2);
@@ -281,7 +292,7 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
     const confirm = pendingActions.find((action) => action === SUBSET_CONFIRM);
     if (!confirm) throw new Error("Expected a confirm action during Rethink");
     expect(solo.connection.sendAction(confirm, pendingEpoch)).toBe(true);
-    expect(JSON.parse(solo.sent.mock.calls[1]![0])).toEqual(fixture["confirm"]);
+    expect(JSON.parse(solo.sent[1]!)).toEqual(fixture["confirm"]);
 
     solo.deliver(JSON.stringify(fixture["staleError"]));
     expect(solo.options.onError).toHaveBeenLastCalledWith(expect.any(String), STALE_EPOCH);

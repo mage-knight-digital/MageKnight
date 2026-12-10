@@ -1,5 +1,6 @@
 //! Combat handlers: block, attack, damage assignment, burning shield, auto-damage.
 
+use mk_data::cards::{CARD_SHIELD_BASH, CARD_WOUND};
 use mk_data::enemies::{attack_count, get_enemy};
 use mk_data::enemy_piles::{draw_enemy_token, enemy_id_from_token};
 use mk_types::enums::*;
@@ -173,7 +174,10 @@ pub(super) fn apply_burning_shield_on_block(
         BurningShieldMode::Destroy => {
             // Attempt to destroy the blocked enemy
             let fame_award = {
-                let combat = combat_mut(state, "BurningShield")?;
+                let active_modifiers = &state.active_modifiers;
+                let combat = state.combat.as_deref_mut().ok_or_else(|| {
+                    ApplyError::InternalError("BurningShield: not in combat".into())
+                })?;
                 let enemy = combat
                     .enemies
                     .iter_mut()
@@ -184,16 +188,22 @@ pub(super) fn apply_burning_shield_on_block(
                             blocked_enemy_id.as_str()
                         ))
                     })?;
-                let enemy_id_str = enemy.enemy_id.as_str().to_string();
                 let is_summoned = enemy.summoned_by_instance_id.is_some();
-                let def = get_enemy(&enemy_id_str).ok_or_else(|| {
+                let def = get_enemy(enemy.enemy_id.as_str()).ok_or_else(|| {
                     ApplyError::InternalError(format!(
-                        "BurningShield: unknown enemy definition {enemy_id_str}"
+                        "BurningShield: unknown enemy definition {}",
+                        enemy.enemy_id.as_str()
                     ))
                 })?;
 
                 // Destroy fails if fire-resistant or arcane immune
-                let has_fire_resist = def.resistances.contains(&ResistanceElement::Fire);
+                let has_fire_resist = combat_resolution::enemy_has_resistance(
+                    active_modifiers,
+                    blocked_enemy_id,
+                    &enemy.enemy_id,
+                    ResistanceElement::Fire,
+                    Some(&pid),
+                );
                 let has_arcane_immune = def
                     .abilities
                     .contains(&EnemyAbilityType::ArcaneImmunity);
@@ -274,7 +284,13 @@ fn apply_shield_bash_on_block(
     };
 
     // Ice Resistant enemies are immune (FAQ S7: blue card = ice element)
-    if def.resistances.contains(&ResistanceElement::Ice) {
+    if combat_resolution::enemy_has_resistance(
+        &state.active_modifiers,
+        &enemy.instance_id,
+        &enemy.enemy_id,
+        ResistanceElement::Ice,
+        Some(&pid),
+    ) {
         return;
     }
 
@@ -297,7 +313,7 @@ fn apply_shield_bash_on_block(
         player_idx,
         "shield_bash_armor",
         ModifierSource::Card {
-            card_id: CardId::from("shield_bash"),
+            card_id: CardId::from(CARD_SHIELD_BASH),
             player_id: pid,
         },
         ModifierDuration::Combat,
@@ -1158,12 +1174,12 @@ fn discard_non_wounds_from_hand(player: &mut PlayerState) {
     let non_wounds: Vec<_> = player
         .hand
         .iter()
-        .filter(|card| card.as_str() != crate::effect_queue::WOUND_CARD_ID)
+        .filter(|card| card.as_str() != CARD_WOUND)
         .cloned()
         .collect();
     player
         .hand
-        .retain(|card| card.as_str() == crate::effect_queue::WOUND_CARD_ID);
+        .retain(|card| card.as_str() == CARD_WOUND);
     player.discard.extend(non_wounds);
 }
 
@@ -1284,12 +1300,12 @@ pub(super) fn apply_assign_damage_to_hero(
     for _ in 0..resolution.hand_wounds {
         player
             .hand
-            .push(CardId::from(crate::effect_queue::WOUND_CARD_ID));
+            .push(CardId::from(CARD_WOUND));
     }
     for _ in 0..resolution.discard_wounds {
         player
             .discard
-            .push(CardId::from(crate::effect_queue::WOUND_CARD_ID));
+            .push(CardId::from(CARD_WOUND));
     }
 
     player.wounds_received_this_turn.hand += resolution.hand_wounds;

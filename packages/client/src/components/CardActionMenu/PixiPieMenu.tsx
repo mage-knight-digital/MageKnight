@@ -119,8 +119,10 @@ export function PixiPieMenu({
   // Stable callback refs
   const onCancelRef = useRef(onCancel);
   const onSelectRef = useRef(onSelect);
-  onCancelRef.current = onCancel;
-  onSelectRef.current = onSelect;
+  useEffect(() => {
+    onCancelRef.current = onCancel;
+    onSelectRef.current = onSelect;
+  }, [onCancel, onSelect]);
 
   // Calculate sizes based on viewport (memoized to avoid recalc)
   const sizes = useMemo(() => {

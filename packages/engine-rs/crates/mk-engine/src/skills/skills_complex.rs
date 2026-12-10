@@ -1,13 +1,13 @@
 //! Complex skill handlers: puppet master, shapeshift, secret ways, regenerate,
 //! dueling, invocation, polarization, curse, forked lightning, know your prey.
 
+use mk_data::cards::CARD_WOUND;
 use mk_types::enums::*;
 use mk_types::ids::{CardId, SkillId};
 use mk_types::state::*;
 use mk_types::pending::ActivePending;
 
 use crate::combat_resolution;
-use crate::effect_queue::WOUND_CARD_ID;
 use crate::undo::UndoStack;
 
 use crate::action_result::{ApplyError, ApplyResult};
@@ -646,7 +646,7 @@ pub(crate) fn execute_regenerate(
 
     // Remove first wound from hand
     let player = &mut state.players[player_idx];
-    if let Some(pos) = player.hand.iter().position(|c| c.as_str() == WOUND_CARD_ID) {
+    if let Some(pos) = player.hand.iter().position(|c| c.as_str() == CARD_WOUND) {
         player.hand.remove(pos);
         state.wound_pile_count = Some(state.wound_pile_count.unwrap_or(0) + 1);
     }
@@ -937,7 +937,7 @@ pub(crate) fn apply_invocation(
             continue;
         }
         seen_card_ids.push(card_id.clone());
-        let is_wound = card_id.as_str() == "wound";
+        let is_wound = card_id.as_str() == CARD_WOUND;
         if is_wound {
             // Wounds → Red or Black
             options.push(InvocationOption {

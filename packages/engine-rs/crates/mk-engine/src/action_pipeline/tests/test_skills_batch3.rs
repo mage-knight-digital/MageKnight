@@ -548,7 +548,7 @@ fn mana_enhancement_trigger_on_unit_activation() {
     // Outside combat with a wound in hand, so Herbalist's Heal has a target
     // (healing is not allowed during combat).
     use mk_types::state::PlayerUnit;
-    state.players[0].hand.push(CardId::from(crate::effect_queue::WOUND_CARD_ID));
+    state.players[0].hand.push(CardId::from(mk_data::cards::CARD_WOUND));
 
     // Add a unit with Green mana cost (Herbalist — Heal 2, costed Green)
     state.players[0].units.push(PlayerUnit {

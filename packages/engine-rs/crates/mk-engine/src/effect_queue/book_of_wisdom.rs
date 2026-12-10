@@ -5,12 +5,11 @@ use super::{eligible_colored_hand_cards, ColoredHandCardScope, ResolveResult};
 use crate::action_result::{ApplyError, ApplyResult};
 use crate::mana;
 use crate::undo::UndoStack;
+use mk_data::cards::CARD_BOOK_OF_WISDOM;
 use mk_types::ids::CardId;
 use mk_types::legal_action::LegalAction;
 use mk_types::pending::{ActivePending, EffectMode, PendingBookOfWisdom};
 use mk_types::state::GameState;
-
-pub(crate) const BOOK_OF_WISDOM_CARD_ID: &str = "book_of_wisdom";
 
 pub(super) fn apply_book_of_wisdom(
     state: &mut GameState,
@@ -23,7 +22,7 @@ pub(super) fn apply_book_of_wisdom(
     // Find eligible hand cards: non-wound, non-self action cards with a color
     let eligible = eligible_colored_hand_cards(
         &state.players[player_idx].hand,
-        BOOK_OF_WISDOM_CARD_ID,
+        CARD_BOOK_OF_WISDOM,
         ColoredHandCardScope::ActionCards,
     );
 
@@ -35,7 +34,7 @@ pub(super) fn apply_book_of_wisdom(
     let source_card = source_card_id
         .cloned()
         .or_else(|| state.players[player_idx].play_area.last().cloned())
-        .unwrap_or_else(|| CardId::from(BOOK_OF_WISDOM_CARD_ID));
+        .unwrap_or_else(|| CardId::from(CARD_BOOK_OF_WISDOM));
     state.players[player_idx].pending.active =
         Some(ActivePending::BookOfWisdom(PendingBookOfWisdom {
             source_card_id: source_card,
@@ -70,7 +69,7 @@ pub(crate) fn apply_resolve_book_of_wisdom(
             let Some((_, card_color)) = super::select_colored_hand_card(
                 &mut state.players[player_idx],
                 selection_index,
-                super::BOOK_OF_WISDOM_CARD_ID,
+                CARD_BOOK_OF_WISDOM,
                 super::ColoredHandCardScope::ActionCards,
                 super::HandCardDestination::Removed,
             ) else {
@@ -206,7 +205,7 @@ pub(crate) fn enumerate_book_of_wisdom_choices(
         BookOfWisdomPhase::SelectCard => {
             for (idx, _) in eligible_colored_hand_cards(
                 &player.hand,
-                BOOK_OF_WISDOM_CARD_ID,
+                CARD_BOOK_OF_WISDOM,
                 ColoredHandCardScope::ActionCards,
             ) {
                 actions.push(LegalAction::ResolveBookOfWisdom {
@@ -225,7 +224,7 @@ pub(crate) fn enumerate_book_of_wisdom_choices(
 pub(super) fn is_resolvable(state: &GameState, player_idx: usize) -> bool {
     !eligible_colored_hand_cards(
         &state.players[player_idx].hand,
-        BOOK_OF_WISDOM_CARD_ID,
+        CARD_BOOK_OF_WISDOM,
         ColoredHandCardScope::ActionCards,
     )
     .is_empty()
