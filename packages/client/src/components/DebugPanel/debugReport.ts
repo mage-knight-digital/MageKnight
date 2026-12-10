@@ -107,12 +107,20 @@ export function describeDebugLegalAction(entry: unknown): FormattedDebugAction {
   if (isWireLegalAction(entry)) {
     const variant = actionType(entry);
     const rawData = actionData(entry);
-    return {
-      isWire: true,
-      variant,
-      label: formatAction(entry),
-      ...(rawData !== undefined ? { rawData } : {}),
-    };
+    try {
+      return {
+        isWire: true,
+        variant,
+        label: formatAction(entry),
+        ...(rawData !== undefined ? { rawData } : {}),
+      };
+    } catch {
+      return {
+        isWire: false,
+        variant,
+        label: JSON.stringify(entry) ?? variant,
+      };
+    }
   }
 
   const rawText = typeof entry === "string" ? entry : JSON.stringify(entry) ?? String(entry);

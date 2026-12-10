@@ -8,7 +8,7 @@
  * - Event Log: Chronological action and event-batch diagnostics
  */
 
-import { useState } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 import { useGame } from "../../hooks/useGame";
 import { AudioTab } from "./AudioTab";
 import { ClientStateTab } from "./ClientStateTab";
@@ -36,6 +36,7 @@ export function DebugPanel() {
   const { state } = useGame();
   const [isOpen, setIsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<TabId>(DEBUG_TAB.CLIENT_STATE);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   if (!state) return null;
 
@@ -51,6 +52,25 @@ export function DebugPanel() {
       </button>
     );
   }
+
+  const handleTabKeyDown = (index: number, event: KeyboardEvent<HTMLButtonElement>) => {
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowRight") {
+      nextIndex = (index + 1) % TABS.length;
+    } else if (event.key === "ArrowLeft") {
+      nextIndex = (index - 1 + TABS.length) % TABS.length;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = TABS.length - 1;
+    }
+
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const nextTab = TABS[nextIndex]!;
+    setActiveTab(nextTab.id);
+    tabRefs.current[nextIndex]?.focus();
+  };
 
   const renderTab = () => {
     switch (activeTab) {
@@ -79,16 +99,23 @@ export function DebugPanel() {
       </div>
 
       <div className="debug-panel__tabs" role="tablist" aria-label="Debug Panel Tabs">
-        {TABS.map((tab) => {
+        {TABS.map((tab, index) => {
           const isSelected = activeTab === tab.id;
           return (
             <button
               key={tab.id}
+              ref={(el) => {
+                tabRefs.current[index] = el;
+              }}
+              id={`debug-tab-${tab.id}`}
               type="button"
               role="tab"
+              tabIndex={isSelected ? 0 : -1}
               aria-selected={isSelected}
+              aria-controls={`debug-tabpanel-${tab.id}`}
               className={`debug-panel__tab ${isSelected ? "debug-panel__tab--active" : ""}`}
               onClick={() => setActiveTab(tab.id)}
+              onKeyDown={(e) => handleTabKeyDown(index, e)}
             >
               {tab.label}
             </button>
@@ -96,7 +123,12 @@ export function DebugPanel() {
         })}
       </div>
 
-      <div className="debug-panel__content" role="tabpanel">
+      <div
+        id={`debug-tabpanel-${activeTab}`}
+        className="debug-panel__content"
+        role="tabpanel"
+        aria-labelledby={`debug-tab-${activeTab}`}
+      >
         {renderTab()}
       </div>
     </div>

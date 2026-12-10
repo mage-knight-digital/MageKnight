@@ -387,6 +387,13 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       variant: "PlayCardBasic",
       label: debugString,
     });
+
+    // Malformed wire-shaped replay payload (e.g. Move without target) falls back safely
+    expect(describeDebugLegalAction({ Move: {} })).toEqual({
+      isWire: false,
+      variant: "Move",
+      label: '{"Move":{}}',
+    });
   });
 
   it("renders live Rust epoch, state summary, and filterable legalActions without state.validActions", () => {
@@ -805,7 +812,10 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
           payload: {
             state: replayState,
             events: [{ type: RUST_EVENT_GAME_STARTED, seed: 9001, hero: HERO_ARYTHEA }],
-            legal_actions: [debugActionStr as unknown as LegalAction],
+            legal_actions: [
+              debugActionStr as unknown as LegalAction,
+              { Move: {} } as unknown as LegalAction,
+            ],
           },
         },
       ],
@@ -825,6 +835,7 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       expect(dom.query('[data-testid="debug-seed"]')?.textContent).toBe("9001");
       const actionsText = dom.query('[data-testid="debug-legal-actions"]')?.textContent ?? "";
       expect(actionsText).toContain(debugActionStr);
+      expect(actionsText).toContain('{"Move":{}}');
       expect(actionsText).toContain("Display-only (replay)");
       expect(actionsText).not.toContain("Play Card Basic");
 
@@ -964,6 +975,22 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       expect(panelText).toContain("Ambient Music");
       expect(panelText).toContain("Mute");
       expect(panelText).toContain("Play All");
+
+      // Keyboard ArrowRight / ArrowLeft roving tabIndex navigation across tabs
+      const audioTab = harness.dom.query('#debug-tab-audio') as HTMLButtonElement | null;
+      expect(audioTab?.getAttribute("tabindex")).toBe("0");
+      expect(harness.dom.query('#debug-tab-display')?.getAttribute("tabindex")).toBe("-1");
+      act(() => {
+        audioTab?.dispatchEvent(
+          new harness.dom.happyWindow.KeyboardEvent("keydown", {
+            key: "ArrowRight",
+            bubbles: true,
+          }) as unknown as Event
+        );
+      });
+      expect(harness.dom.query('#debug-tab-display')?.getAttribute("aria-selected")).toBe("true");
+      expect(harness.dom.query('#debug-tab-display')?.getAttribute("tabindex")).toBe("0");
+      expect(audioTab?.getAttribute("tabindex")).toBe("-1");
     } finally {
       harness.dispose();
     }
