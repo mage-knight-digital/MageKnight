@@ -173,7 +173,10 @@ pub(super) fn apply_burning_shield_on_block(
         BurningShieldMode::Destroy => {
             // Attempt to destroy the blocked enemy
             let fame_award = {
-                let combat = combat_mut(state, "BurningShield")?;
+                let active_modifiers = &state.active_modifiers;
+                let combat = state.combat.as_deref_mut().ok_or_else(|| {
+                    ApplyError::InternalError("BurningShield: not in combat".into())
+                })?;
                 let enemy = combat
                     .enemies
                     .iter_mut()
@@ -184,16 +187,22 @@ pub(super) fn apply_burning_shield_on_block(
                             blocked_enemy_id.as_str()
                         ))
                     })?;
-                let enemy_id_str = enemy.enemy_id.as_str().to_string();
                 let is_summoned = enemy.summoned_by_instance_id.is_some();
-                let def = get_enemy(&enemy_id_str).ok_or_else(|| {
+                let def = get_enemy(enemy.enemy_id.as_str()).ok_or_else(|| {
                     ApplyError::InternalError(format!(
-                        "BurningShield: unknown enemy definition {enemy_id_str}"
+                        "BurningShield: unknown enemy definition {}",
+                        enemy.enemy_id.as_str()
                     ))
                 })?;
 
                 // Destroy fails if fire-resistant or arcane immune
-                let has_fire_resist = def.resistances.contains(&ResistanceElement::Fire);
+                let has_fire_resist = combat_resolution::enemy_has_resistance(
+                    active_modifiers,
+                    blocked_enemy_id,
+                    &enemy.enemy_id,
+                    ResistanceElement::Fire,
+                    Some(&pid),
+                );
                 let has_arcane_immune = def
                     .abilities
                     .contains(&EnemyAbilityType::ArcaneImmunity);
@@ -274,7 +283,13 @@ fn apply_shield_bash_on_block(
     };
 
     // Ice Resistant enemies are immune (FAQ S7: blue card = ice element)
-    if def.resistances.contains(&ResistanceElement::Ice) {
+    if combat_resolution::enemy_has_resistance(
+        &state.active_modifiers,
+        &enemy.instance_id,
+        &enemy.enemy_id,
+        ResistanceElement::Ice,
+        Some(&pid),
+    ) {
         return;
     }
 

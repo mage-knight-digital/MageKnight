@@ -83,7 +83,15 @@ fn select_enemy_targets<'a>(
         }
         template
             .exclude_resistance
-            .is_none_or(|resist| !def.resistances.contains(&resist))
+            .is_none_or(|resist| {
+                !combat_resolution::enemy_has_resistance(
+                    &state.active_modifiers,
+                    &enemy.instance_id,
+                    &enemy.enemy_id,
+                    resist,
+                    Some(player_id),
+                )
+            })
     })
 }
 

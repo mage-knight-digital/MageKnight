@@ -1937,6 +1937,94 @@ fn burning_shield_destroy_blocked_by_fire_resistance() {
 }
 
 #[test]
+fn burning_shield_destroy_respects_removed_fire_resistance() {
+    use mk_types::ids::ModifierId;
+    use mk_types::modifier::*;
+
+    const ENEMY_SKELETAL_WARRIORS: &str = "skeletal_warriors";
+    const ENEMY_0: &str = "enemy_0";
+    const CARD_CHILL: &str = "chill";
+    const MOD_REMOVE_FIRE: &str = "remove_fire_resist_mod";
+
+    // skeletal_warriors: Fire resistant, 3 physical, armor 4, fame 1.
+    let mut base_state = setup_combat_game(&[ENEMY_SKELETAL_WARRIORS]);
+    base_state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    push_burning_shield_modifier(
+        &mut base_state,
+        0,
+        mk_types::modifier::BurningShieldMode::Destroy,
+        0,
+    );
+    base_state.players[0].combat_accumulator.block_elements = ElementalValues {
+        physical: 5,
+        fire: 0,
+        ice: 0,
+        cold_fire: 0,
+    };
+    let initial_fame = base_state.players[0].fame;
+
+    // 1. Without Fire resistance removal, Burning Shield destroy must NOT defeat it.
+    {
+        let mut state = base_state.clone();
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::DeclareBlock {
+                enemy_instance_id: CombatInstanceId::from(ENEMY_0),
+                attack_index: 0,
+            },
+            epoch,
+        )
+        .unwrap();
+        assert!(!state.combat.as_ref().unwrap().enemies[0].is_defeated);
+        assert_eq!(state.players[0].fame, initial_fame);
+    }
+
+    // 2. With RemoveFireResistance on enemy_0, Burning Shield destroy DOES defeat it.
+    let mut state = base_state;
+    let player_id = state.players[0].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_REMOVE_FIRE),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_CHILL),
+            player_id: player_id.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::OneEnemy {
+            enemy_id: ENEMY_0.to_string(),
+        },
+        effect: ModifierEffect::RemoveFireResistance,
+        created_at_round: state.round,
+        created_by_player_id: player_id,
+    });
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DeclareBlock {
+            enemy_instance_id: CombatInstanceId::from(ENEMY_0),
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(
+        state.combat.as_ref().unwrap().enemies[0].is_defeated,
+        "Burning Shield destroy should defeat Skeletal Warriors after Fire resistance is removed"
+    );
+    assert_eq!(state.players[0].fame, initial_fame + 1);
+    assert!(!state.active_modifiers.iter().any(|m| {
+        matches!(&m.effect, mk_types::modifier::ModifierEffect::BurningShieldActive { .. })
+    }));
+}
+
+#[test]
 fn burning_shield_destroy_blocked_by_arcane_immunity() {
     // grim_legionnaries: arcane immune, no fire resist, 11 physical, armor 10
     let mut state = setup_combat_game(&["grim_legionnaries"]);
@@ -2403,6 +2491,112 @@ fn shield_bash_ice_resistant_immune() {
         })
     );
     assert!(!has_armor_mod, "Ice Resistant enemies immune to Shield Bash armor reduction");
+}
+
+#[test]
+fn shield_bash_applies_armor_reduction_after_ice_resistance_removed() {
+    use mk_types::ids::ModifierId;
+    use mk_types::modifier::*;
+
+    const ENEMY_ICE_MAGES: &str = "ice_mages";
+    const ENEMY_0: &str = "enemy_0";
+    const CARD_EXPOSE: &str = "expose";
+    const MOD_REMOVE_ICE: &str = "remove_ice_resist_mod";
+
+    // Ice Mages: 5 Ice attack, armor 6, Ice resistant.
+    // Blocking with 10 Fire (effective 10 vs Ice) yields 5 excess block.
+    let mut base_state = setup_combat_game(&[ENEMY_ICE_MAGES]);
+    base_state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    push_shield_bash_modifier(&mut base_state, 0);
+    base_state.players[0].combat_accumulator.block_elements = ElementalValues {
+        physical: 0,
+        fire: 10,
+        ice: 0,
+        cold_fire: 0,
+    };
+
+    // 1. Without Ice resistance removal, Shield Bash must NOT reduce Ice Mages' armor.
+    {
+        let mut state = base_state.clone();
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::DeclareBlock {
+                enemy_instance_id: CombatInstanceId::from(ENEMY_0),
+                attack_index: 0,
+            },
+            epoch,
+        )
+        .unwrap();
+        assert!(
+            !state.active_modifiers.iter().any(|m| matches!(
+                &m.effect,
+                mk_types::modifier::ModifierEffect::EnemyStat {
+                    stat: mk_types::modifier::EnemyStat::Armor,
+                    ..
+                }
+            )),
+            "Shield Bash must not apply when Ice Mages still has Ice resistance"
+        );
+    }
+
+    // 2. With RemoveIceResistance on enemy_0, Shield Bash reduces armor by excess (6 - 5 = 1).
+    let mut state = base_state;
+    let player_id = state.players[0].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_REMOVE_ICE),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_EXPOSE),
+            player_id: player_id.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::OneEnemy {
+            enemy_id: ENEMY_0.to_string(),
+        },
+        effect: ModifierEffect::RemoveIceResistance,
+        created_at_round: state.round,
+        created_by_player_id: player_id,
+    });
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DeclareBlock {
+            enemy_instance_id: CombatInstanceId::from(ENEMY_0),
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(
+        state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::EnemyStat {
+                stat: mk_types::modifier::EnemyStat::Armor,
+                amount: -5,
+                minimum: 1,
+                ..
+            }
+        )),
+        "Shield Bash should apply -5 armor modifier once Ice resistance is removed"
+    );
+    let combat = state.combat.as_ref().unwrap();
+    let def = get_enemy(ENEMY_ICE_MAGES).unwrap();
+    let armor = crate::combat_resolution::effective_enemy_armor(
+        combat,
+        &combat.enemies[0],
+        def,
+        &state.active_modifiers,
+        &state.players[0].id,
+        0,
+    );
+    assert_eq!(armor, 1, "Ice Mages armor should drop from 6 to 1");
 }
 
 #[test]
