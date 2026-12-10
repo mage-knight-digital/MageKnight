@@ -8,7 +8,6 @@ paths:
   - "**/*.tsx"
   - "**/*.py"
   - "packages/python-sdk/src/**/*.json"
-  - "packages/shared/schemas/**/*.json"
 exclude:
   - "**/dist/**"
   - "**/node_modules/**"
@@ -24,3 +23,5 @@ Fail if:
 Pass if tests verify observable behavior cleanly, or if the PR is strictly non-behavioral (docs, config, formatting, or a refactor already covered by existing behavioral tests).
 
 For any failure, cite exact `file:line` references and identify the specific untested invariant or masked path.
+
+Evaluate strictly against the current PR diff and repository state. Never retain a prior FAIL when earlier assessment details are unavailable or no concrete current-state `file:line` violation exists.

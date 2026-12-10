@@ -23,3 +23,5 @@ Fail if the PR:
 Pass if abstractions earn their keep and changes align with existing repository patterns.
 
 Never fail for formatting, style preferences, or speculative suggestions. For any failure, cite exact `file:line` references, state the concrete failure mode or maintenance cost, and describe the minimal clean fix.
+
+Evaluate strictly against the current PR diff and repository state. Never retain a prior FAIL when earlier assessment details are unavailable or no concrete current-state `file:line` violation exists.

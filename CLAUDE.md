@@ -305,13 +305,13 @@ bun run build && bun run lint
 
 ## Pre-PR CodeRabbit Review
 
-Before opening a PR (or pushing fixes to one), commit your changes and run CodeRabbit locally from the repo root. `--committed` reviews only commits, so uncommitted work is skipped:
+Before opening a PR (or pushing fixes to one), commit your changes and run CodeRabbit locally from the repo root. `--committed` reviews only commits, so uncommitted work is skipped; pass existing `.coderabbit/instructions/*.md` files via `-c` (skipping `.coderabbit/pre-merge-checks/*.md`):
 
 ```bash
-coderabbit review --agent --committed --base origin/main
+coderabbit review --agent --deep --committed --base origin/main -c .coderabbit/instructions/anti-slop.md ...
 ```
 
-- Fix bugs and missing/weak tests now. Commit each fix (`--committed` and `git push` only see commits), rerun the Pre-Push Verification commands, then rerun CodeRabbit once with `--fresh` to confirm (without it, the rerun reuses the previous run's checkpoint and doesn't review again).
+- Fix bugs and missing/weak tests now. Commit each fix (`--committed` and `git push` only see commits), rerun the Pre-Push Verification commands, then rerun CodeRabbit once with `--deep --committed --fresh` (`coderabbit review --agent --deep --committed --fresh --base origin/main -c ...`) to confirm (without `--fresh`, the rerun reuses the previous run's checkpoint and doesn't review again).
 - Ticket structural/tech-debt findings (`/ticket`) and link them in the PR instead of chasing them.
 - Stop after that second run: the review samples the diff, so each run can surface new nits.
 - Write the PR description before pushing: the initial body for `gh pr create`, or edits to an existing PR's body. Editing it while CodeRabbit runs makes the checks inconclusive.
