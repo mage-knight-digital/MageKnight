@@ -2344,8 +2344,9 @@ fn amotep_freezers_freeze_applies_skip_attack_and_armor_reduction() {
 
 #[test]
 fn amotep_freezers_excludes_ice_resistant() {
-    // Crystal sprites have Ice resistance — should be excluded by freeze template
-    let (mut state, mut undo) = setup_select_enemy_combat("amotep_freezers", "unit_af", &["crystal_sprites"]);
+    // Crystal sprites have Ice resistance — the only enemy is filtered out, so
+    // freeze is not offered.
+    let (mut state, undo) = setup_select_enemy_combat("amotep_freezers", "unit_af", &["crystal_sprites"]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::Blue,
@@ -2358,10 +2359,7 @@ fn amotep_freezers_excludes_ice_resistant() {
         LegalAction::ActivateUnit { unit_instance_id, ability_index: 2, .. }
         if unit_instance_id.as_str() == "unit_af"
     ));
-    if let Some(act) = action {
-        let _ = apply_legal_action(&mut state, &mut undo, 0, act, legal.epoch);
-        assert!(state.active_modifiers.is_empty(), "freeze should fizzle against ice-resistant enemies");
-    }
+    assert!(action.is_none(), "freeze must not be offered against only ice-resistant enemies");
 }
 
 #[test]
