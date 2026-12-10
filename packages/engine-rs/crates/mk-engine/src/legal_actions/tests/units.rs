@@ -2826,14 +2826,14 @@ fn delphana_masters_white_enables_blue_cancel_against_crystal_sprites() {
     const DELPHANA_STRIP_DEFENSES_ABILITY: usize = 3;
 
     let (mut state, mut undo) = setup_select_enemy_combat(
-        mk_data::units::DELPHANA_MASTERS_UNIT_ID,
+        mk_data::units::UNIT_DELPHANA_MASTERS,
         UNIT_DM_WHITE,
         &[ENEMY_CRYSTAL_SPRITES],
     );
     state
         .players[0]
         .units
-        .push(make_ready_unit(mk_data::units::DELPHANA_MASTERS_UNIT_ID, UNIT_DM_BLUE));
+        .push(make_ready_unit(mk_data::units::UNIT_DELPHANA_MASTERS, UNIT_DM_BLUE));
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     push_mana_token(&mut state, 0, ManaColor::White);
     push_mana_token(&mut state, 0, ManaColor::Blue);
@@ -2982,14 +2982,14 @@ fn arcane_immune_enemy_keeps_resistance_after_strip_defenses() {
 
     // Blood Demon has Fire resistance AND ArcaneImmunity.
     let (mut state, mut undo) = setup_select_enemy_combat(
-        mk_data::units::DELPHANA_MASTERS_UNIT_ID,
+        mk_data::units::UNIT_DELPHANA_MASTERS,
         UNIT_DM_WHITE,
         &[ENEMY_BLOOD_DEMON],
     );
     state
         .players[0]
         .units
-        .push(make_ready_unit(mk_data::units::DELPHANA_MASTERS_UNIT_ID, UNIT_DM_RED));
+        .push(make_ready_unit(mk_data::units::UNIT_DELPHANA_MASTERS, UNIT_DM_RED));
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     push_mana_token(&mut state, 0, ManaColor::White);
     push_mana_token(&mut state, 0, ManaColor::Red);
