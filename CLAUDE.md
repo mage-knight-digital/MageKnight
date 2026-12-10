@@ -303,6 +303,19 @@ For changes touching the client or shared types:
 bun run build && bun run lint
 ```
 
+## Pre-PR CodeRabbit Review
+
+Before opening a PR (or pushing fixes to one), run CodeRabbit locally from the repo root:
+
+```bash
+coderabbit review --agent --committed --base origin/main
+```
+
+- Fix bugs and missing/weak tests now; re-run once to confirm.
+- Ticket structural/tech-debt findings (`/ticket`) and link them in the PR instead of chasing them.
+- Stop after that second run: the review samples the diff, so each run can surface new nits.
+- Update the PR description *before* pushing; editing it while CodeRabbit runs makes the checks inconclusive.
+
 ---
 
 ## Lint Error Policy

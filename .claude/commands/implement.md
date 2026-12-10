@@ -66,6 +66,10 @@ If conflicts occur, resolve them. Re-verify after rebase:
 bun run build && bun run lint && bun run test
 ```
 
+### 4.1.5 Local CodeRabbit review
+
+Follow "Pre-PR CodeRabbit Review" in CLAUDE.md before pushing.
+
 ### 4.2 Push and create PR
 
 ```bash
