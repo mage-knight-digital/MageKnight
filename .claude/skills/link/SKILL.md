@@ -12,122 +12,109 @@ Create relationships between issues: sub-issues (parent/child) and blockers (dep
 ## Usage
 
 ```
-/link #45 to #103        # Make #45 a sub-issue of epic #103
+/link #45 to #103          # Make #45 a sub-issue of epic #103
 /link #45 blocked by #108  # Mark #45 as blocked by #108
+```
+
+## Getting Node IDs
+
+Both mutations take GraphQL node IDs, not issue numbers. Run from inside the repo so `gh` fills in `{owner}/{repo}` from the current remote (don't hardcode the owner; the repo has moved before):
+
+```bash
+gh api repos/{owner}/{repo}/issues/<number> --jq '.node_id'
 ```
 
 ## Sub-Issues (Parent/Child)
 
-Sub-issues organize work under an epic. The child issue appears in the epic's task list.
-
-### Add Sub-Issue
+Sub-issues organize work under an epic. The child issue appears in the epic's sub-issue list.
 
 ```bash
-gh api graphql -f query='
+PARENT_ID=$(gh api repos/{owner}/{repo}/issues/<parent_number> --jq '.node_id')
+CHILD_ID=$(gh api repos/{owner}/{repo}/issues/<child_number> --jq '.node_id')
+
+gh api graphql -f query="
 mutation {
   addSubIssue(input: {
-    issueId: "<PARENT_NODE_ID>"
-    subIssueId: "<CHILD_NODE_ID>"
+    issueId: \"$PARENT_ID\"
+    subIssueId: \"$CHILD_ID\"
   }) {
     issue { number }
     subIssue { number }
   }
-}'
+}"
 ```
 
-**To get node IDs:**
+An issue can have only one parent. To move it to a different epic, add `replaceParent: true` to the input.
+
+### Finding Epics
+
+List the open epics instead of relying on a hardcoded table, which goes stale:
+
 ```bash
-# Get parent epic's node ID
-gh api repos/eshaffer321/MageKnight/issues/<parent_number> --jq '.node_id'
-
-# Get child issue's node ID
-gh api repos/eshaffer321/MageKnight/issues/<child_number> --jq '.node_id'
+gh issue list --label epic --state open --limit 50
 ```
-
-### Common Epics
-
-| Epic | Description |
-|------|-------------|
-| #103 | All Basic Action Cards |
-| #90  | All Advanced Action Cards |
-| #91  | All Spell Cards |
-| #92  | All Artifact Cards |
 
 ## Blockers (Dependencies)
 
-Blockers indicate that one issue cannot be completed until another is resolved.
-
-### Mark as Blocked
+Blockers mean one issue can't be completed until another is resolved. `issueId` is the **blocked** issue; `blockingIssueId` is the **blocker**.
 
 ```bash
-# Get the blocking issue's node ID (the blocker)
-BLOCKING_ID=$(gh api repos/eshaffer321/MageKnight/issues/<blocker_number> --jq '.node_id')
+BLOCKED_ID=$(gh api repos/{owner}/{repo}/issues/<blocked_number> --jq '.node_id')
+BLOCKER_ID=$(gh api repos/{owner}/{repo}/issues/<blocker_number> --jq '.node_id')
 
-# Add blocked-by relationship
 gh api graphql -f query="
 mutation {
-  addIssueToIssuesDependency(input: {
-    blockedIssueId: \"<BLOCKED_ISSUE_NODE_ID>\"
-    blockingIssueId: \"$BLOCKING_ID\"
+  addBlockedBy(input: {
+    issueId: \"$BLOCKED_ID\"
+    blockingIssueId: \"$BLOCKER_ID\"
   }) {
-    blockedIssue { number }
+    issue { number }
     blockingIssue { number }
   }
 }"
 ```
 
-### Common Blockers
-
-| Issue | Description |
-|-------|-------------|
-| #108  | Discard-as-Cost System |
-| #109  | Movement trigger system |
+To undo a link, use `removeBlockedBy` (same input) or `removeSubIssue` (`issueId` + `subIssueId`).
 
 ## Complete Example
 
-**Scenario:** Link new issue #150 as a sub-issue of epic #103, and mark it blocked by #108.
+**Scenario:** make issue #150 a sub-issue of epic #103, and mark it blocked by #108.
 
 ```bash
-# 1. Get all node IDs
-EPIC_ID=$(gh api repos/eshaffer321/MageKnight/issues/103 --jq '.node_id')
-NEW_ID=$(gh api repos/eshaffer321/MageKnight/issues/150 --jq '.node_id')
-BLOCKER_ID=$(gh api repos/eshaffer321/MageKnight/issues/108 --jq '.node_id')
+EPIC_ID=$(gh api repos/{owner}/{repo}/issues/103 --jq '.node_id')
+NEW_ID=$(gh api repos/{owner}/{repo}/issues/150 --jq '.node_id')
+BLOCKER_ID=$(gh api repos/{owner}/{repo}/issues/108 --jq '.node_id')
 
-# 2. Add as sub-issue to epic
 gh api graphql -f query="
 mutation {
-  addSubIssue(input: {
-    issueId: \"$EPIC_ID\"
-    subIssueId: \"$NEW_ID\"
-  }) {
+  addSubIssue(input: { issueId: \"$EPIC_ID\", subIssueId: \"$NEW_ID\" }) {
     issue { number }
     subIssue { number }
   }
 }"
 
-# 3. Mark as blocked
 gh api graphql -f query="
 mutation {
-  addIssueToIssuesDependency(input: {
-    blockedIssueId: \"$NEW_ID\"
-    blockingIssueId: \"$BLOCKER_ID\"
-  }) {
-    blockedIssue { number }
+  addBlockedBy(input: { issueId: \"$NEW_ID\", blockingIssueId: \"$BLOCKER_ID\" }) {
+    issue { number }
     blockingIssue { number }
   }
 }"
 ```
 
-## Rate Limits
+## Errors
 
-All linking operations require GraphQL (no REST equivalent). If you get rate-limited, tell the user and suggest they try again in a few minutes, or link manually in the GitHub UI.
+- **`Field '...' doesn't exist on type 'Mutation'`**: GitHub renamed a mutation. List the current ones with
+  `gh api graphql -f query='{ __type(name:"Mutation"){ fields { name } } }' --jq '.data.__type.fields[].name' | grep -iE "subissue|blocked"`
+  and update this skill.
+- **Rate limited**: tell the user and suggest trying again in a few minutes, or linking manually in the GitHub UI.
 
 ## Workflow
 
-1. **Parse input** - Extract issue numbers and relationship type
-2. **Get node IDs** - Fetch GraphQL node IDs for each issue (REST: `gh api repos/...`)
-3. **Create relationship** - Use appropriate GraphQL mutation
-4. **Report back** - Confirm the link was created
+1. **Parse input**: extract the issue numbers and the relationship type.
+2. **Get node IDs**: `gh api repos/{owner}/{repo}/issues/<n> --jq '.node_id'` for each issue.
+3. **Create the relationship**: `addSubIssue` or `addBlockedBy`.
+4. **Report back**: confirm the link was created.
 
 ## Report Back
 
