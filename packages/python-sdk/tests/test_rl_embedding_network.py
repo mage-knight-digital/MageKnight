@@ -950,17 +950,6 @@ class CheckpointCompatibilityTest(unittest.TestCase):
                 )
             )
 
-            # scripts/train list handles apostrophes in MK_TRAINING_DIR safely.
-            list_proc = subprocess.run(
-                ["bash", str(train_script), "list"],
-                env=env,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            self.assertEqual(list_proc.returncode, 0, msg=list_proc.stdout + list_proc.stderr)
-            self.assertIn("legacy-run", list_proc.stdout)
-
             # Abbreviated --res override takes precedence over a valid auto-discovered checkpoint.
             current_run_ckpts = training_root / "runs" / "current-run" / "checkpoints"
             current_run_ckpts.mkdir(parents=True)
@@ -1166,6 +1155,133 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             self.assertEqual(rc, 2)
             self.assertIn("FEATURE_VOCABULARY_VERSION", fresh_stderr.getvalue())
             self.assertFalse(fresh_run_dir.exists())
+
+    def test_scripts_train_status_list_and_config_render_run_data(self) -> None:
+        import json
+        import os
+        import subprocess
+        import sys
+        from datetime import datetime, timedelta, timezone
+
+        train_script = Path(__file__).resolve().parents[1] / "scripts" / "train"
+        expected_config = {
+            "policy_config": {
+                "hidden_size": 64,
+                "embedding_dim": 8,
+                "num_hidden_layers": 2,
+                "learning_rate": 0.0003,
+            },
+            "cli": {"ppo": True},
+        }
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            training_root = Path(tmpdir) / "o'brien_training"
+            runs_dir = training_root / "runs"
+
+            # Populated run (>100 episodes) so status computes last-100 avg/max and throughput.
+            stats_dir = runs_dir / "stats-run"
+            (stats_dir / "checkpoints").mkdir(parents=True)
+            (stats_dir / ".started").write_text("2020-01-01T00:00:00Z\n", encoding="utf-8")
+            (stats_dir / "checkpoints" / "policy_ep_000101.pt").write_bytes(b"")
+            (stats_dir / "train.log").write_text("step marker from stats-run\n", encoding="utf-8")
+            (stats_dir / "run_config.json").write_text(json.dumps(expected_config), encoding="utf-8")
+
+            base_ts = datetime(2020, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+            records = [
+                # Outside the last-100 window; proves slicing uses the trailing 100 episodes.
+                {"episode": 1, "total_reward": -999.0, "timestamp": base_ts.isoformat()},
+            ]
+            for idx in range(1, 101):
+                records.append({
+                    "episode": idx + 1,
+                    "total_reward": float(idx),
+                    "timestamp": (base_ts + timedelta(milliseconds=500 * idx)).isoformat(),
+                })
+            (stats_dir / "training_log.ndjson").write_text(
+                "\n".join(json.dumps(rec) for rec in records) + "\n",
+                encoding="utf-8",
+            )
+
+            # Newer empty run (0 episodes, no run_config.json) to exercise em-dash columns and sort order.
+            empty_dir = runs_dir / "empty-run"
+            empty_dir.mkdir(parents=True)
+            (empty_dir / ".started").write_text("2020-01-02T00:00:00Z\n", encoding="utf-8")
+
+            env = os.environ.copy()
+            env["MK_TRAINING_DIR"] = str(training_root)
+            env["VIRTUAL_ENV"] = sys.prefix
+            env["PATH"] = f"{Path(sys.executable).parent}:{env.get('PATH', '')}"
+
+            # 1. scripts/train status renders active PID, episode count, checkpoint, and Last 100 stats.
+            pid_file = training_root / ".train.pid"
+            active_run_file = training_root / ".active_run"
+            pid_file.write_text(f"{os.getpid()}\n", encoding="utf-8")
+            active_run_file.write_text("stats-run\n", encoding="utf-8")
+            try:
+                status_proc = subprocess.run(
+                    ["bash", str(train_script), "status"],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+            finally:
+                pid_file.unlink(missing_ok=True)
+                active_run_file.unlink(missing_ok=True)
+
+            self.assertEqual(status_proc.returncode, 0, msg=status_proc.stdout + status_proc.stderr)
+            self.assertIn(f"RUNNING: 'stats-run' (PID {os.getpid()})", status_proc.stdout)
+            self.assertIn("  Episodes: 101", status_proc.stdout)
+            self.assertIn("  Checkpoint: policy_ep_000101.pt", status_proc.stdout)
+            self.assertIn(
+                "  Last 100: avg_reward=50.5  max=100.0  throughput=2.0 ep/s",
+                status_proc.stdout,
+            )
+            self.assertIn("    step marker from stats-run", status_proc.stdout)
+
+            # 2. scripts/train config <run> loads and formats run_config.json via sys.argv.
+            cfg_proc = subprocess.run(
+                ["bash", str(train_script), "config", "stats-run"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(cfg_proc.returncode, 0, msg=cfg_proc.stdout + cfg_proc.stderr)
+            self.assertEqual(json.loads(cfg_proc.stdout), expected_config)
+
+            # 3. scripts/train list formats header, columns, stats, placeholders, and config summary.
+            list_proc = subprocess.run(
+                ["bash", str(train_script), "list"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(list_proc.returncode, 0, msg=list_proc.stdout + list_proc.stderr)
+            list_lines = list_proc.stdout.splitlines()
+            header_line = next(
+                (line for line in list_lines if "Episodes" in line and "Avg(100)" in line),
+                None,
+            )
+            self.assertIsNotNone(header_line, msg=list_proc.stdout)
+            assert header_line is not None
+            for col in ("Name", "Started", "Episodes", "Avg(100)", "Max", "g/s", "Config"):
+                self.assertIn(col, header_line)
+
+            expected_stats_row = (
+                "  stats-run    2020-01-01       101      50.5   100.0      2.0  "
+                "PPO h=64 emb=8 layers=2 lr=0.0003"
+            )
+            expected_empty_row = "  empty-run    2020-01-02         0         —       —        —  "
+            self.assertIn(expected_empty_row, list_lines, msg=list_proc.stdout)
+            self.assertIn(expected_stats_row, list_lines, msg=list_proc.stdout)
+            self.assertLess(
+                list_lines.index(expected_empty_row),
+                list_lines.index(expected_stats_row),
+                msg=list_proc.stdout,
+            )
+            self.assertIn(f"tensorboard --logdir {runs_dir}", list_proc.stdout)
 
 
 if __name__ == "__main__":
