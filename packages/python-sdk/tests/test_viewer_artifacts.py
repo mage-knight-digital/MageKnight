@@ -148,11 +148,32 @@ class TestViewerArtifacts(unittest.TestCase):
             }
             v2_reordered_path.write_text(json.dumps(v2_reordered), encoding="utf-8")
 
+            # Also verify >1 MiB files with messageLog before action_format preserve action_format
+            v2_large_reordered_path = root / "v2_large_reordered.json"
+            large_state = _minimal_state()
+            large_state["map"]["hexes"] = {
+                f"{i},0": {"terrain": "plains"} for i in range(40000)
+            }
+            v2_large_reordered = {
+                "run": _v2_legal_action_artifact()["run"],
+                "messageLog": [
+                    {
+                        "player_id": "player_0",
+                        "message_type": "state_update",
+                        "payload": {"events": [], "state": large_state},
+                    }
+                ],
+                "action_format": ACTION_FORMAT_LEGAL_ACTION,
+            }
+            v2_large_reordered_path.write_text(json.dumps(v2_large_reordered), encoding="utf-8")
+            self.assertGreater(v2_large_reordered_path.stat().st_size, 1_048_576)
+
             self.assertEqual(detect_format(legacy_path), "artifact_no_trace")
             self.assertEqual(detect_format(v2_path), "artifact_no_trace")
             self.assertIsNone(read_artifact_action_format(legacy_path))
             self.assertEqual(read_artifact_action_format(v2_path), ACTION_FORMAT_LEGAL_ACTION)
             self.assertEqual(read_artifact_action_format(v2_reordered_path), ACTION_FORMAT_LEGAL_ACTION)
+            self.assertEqual(read_artifact_action_format(v2_large_reordered_path), ACTION_FORMAT_LEGAL_ACTION)
 
     def test_indexes_legacy_debug_string_artifact_without_guessing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
