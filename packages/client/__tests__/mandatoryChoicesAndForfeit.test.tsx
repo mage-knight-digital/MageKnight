@@ -1,7 +1,5 @@
 import { describe, expect, it } from "bun:test";
 import { act, useContext, type ReactNode } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { Window } from "happy-dom";
 import {
   CARD_MARCH,
   CARD_RAGE,
@@ -41,7 +39,6 @@ import {
   PENDING_PHASE_SELECT_CARD,
   PENDING_PHASE_SELECT_SPELL,
   type ClientGameState as WireClientGameState,
-  type ClientMessage,
   type ClientPlayer,
   type LegalAction,
   type ServerMessage,
@@ -51,104 +48,11 @@ import {
   createWirePlayer,
   createWireState,
 } from "./helpers/clientStateFixtures";
-
-// =============================================================================
-// Happy-DOM test environment helpers
-// =============================================================================
-
-interface MountedDom {
-  readonly container: HTMLElement;
-  render(node: ReactNode): void;
-  queryButton(testId: string): HTMLButtonElement | null;
-  clickButton(testId: string): void;
-  unmount(): void;
-}
-
-function mountInDom(initialNode: ReactNode): MountedDom {
-  const happyWindow = new Window();
-  const prevGlobals = {
-    window: globalThis.window,
-    document: globalThis.document,
-    navigator: globalThis.navigator,
-    HTMLElement: globalThis.HTMLElement,
-    Node: globalThis.Node,
-    Event: globalThis.Event,
-    KeyboardEvent: globalThis.KeyboardEvent,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>)["IS_REACT_ACT_ENVIRONMENT"],
-  };
-
-  Object.assign(globalThis, {
-    window: happyWindow,
-    document: happyWindow.document,
-    navigator: happyWindow.navigator,
-    HTMLElement: happyWindow.HTMLElement,
-    Node: happyWindow.Node,
-    Event: happyWindow.Event,
-    KeyboardEvent: happyWindow.KeyboardEvent,
-    IS_REACT_ACT_ENVIRONMENT: true,
-  });
-
-  const restoreGlobals = (): void => {
-    try {
-      void happyWindow.close();
-    } finally {
-      Object.assign(globalThis, prevGlobals);
-    }
-  };
-
-  let root: Root | null = null;
-  let container: ReturnType<Window["document"]["createElement"]>;
-  try {
-    container = happyWindow.document.createElement("div");
-    happyWindow.document.body.appendChild(container);
-    act(() => {
-      root = createRoot(container as unknown as Element);
-      root.render(initialNode);
-    });
-  } catch (err) {
-    try {
-      act(() => {
-        root?.unmount();
-      });
-    } finally {
-      restoreGlobals();
-    }
-    throw err;
-  }
-
-  return {
-    container: container as unknown as HTMLElement,
-    render(node: ReactNode) {
-      act(() => {
-        root?.render(node);
-      });
-    },
-    queryButton(testId: string): HTMLButtonElement | null {
-      return container.querySelector(
-        `button[data-testid="${testId}"]`
-      ) as unknown as HTMLButtonElement | null;
-    },
-    clickButton(testId: string) {
-      const btn = container.querySelector(
-        `button[data-testid="${testId}"]`
-      ) as unknown as HTMLButtonElement | null;
-      expect(btn).not.toBeNull();
-      expect(btn?.disabled).toBe(false);
-      act(() => {
-        btn?.click();
-      });
-    },
-    unmount() {
-      try {
-        act(() => {
-          root?.unmount();
-        });
-      } finally {
-        restoreGlobals();
-      }
-    },
-  };
-}
+import { mountInDom, type MountedDom } from "./helpers/domTestHarness";
+import {
+  installFakeWebSocket,
+  type FakeSocketContext,
+} from "./helpers/fakeWebSocketHarness";
 
 // =============================================================================
 // Fixture builders
@@ -196,22 +100,19 @@ function mountGameProviderWithFakeSocket(options: {
   let activeSnapshot = options.initialSnapshot;
   const queuedDeliveries: Array<() => void> = [];
   const sentActions: Array<{ type: "action"; action: LegalAction; epoch: number }> = [];
-  const allSentFrames: ClientMessage[] = [];
-  let activeSocket: FakeWebSocket | null = null;
+  let activeCtx: FakeSocketContext | null = null;
 
-  class FakeWebSocket {
-    static readonly OPEN = 1;
-    readyState = FakeWebSocket.OPEN;
-    onopen: (() => void) | null = null;
-    onmessage: ((event: { data: string }) => void) | null = null;
-    onclose: ((event: { code: number; reason: string }) => void) | null = null;
-    onerror: (() => void) | null = null;
+  const queueServerFrame = (ctx: FakeSocketContext, msg: ServerMessage): void => {
+    queuedDeliveries.push(() => ctx.deliverImmediate(msg));
+  };
 
-    constructor(_url: string) {
-      activeSocket = this;
+  const wsHarness = installFakeWebSocket({
+    initialReadyState: 1,
+    onConnect: (ctx) => {
+      activeCtx = ctx;
       queuedDeliveries.push(() => {
-        this.onopen?.();
-        this.deliverServerFrame({
+        wsHarness.sockets[ctx.connectionIndex - 1]?.open();
+        ctx.deliverImmediate({
           type: "state_update",
           state: activeSnapshot.state,
           legal_actions: activeSnapshot.legalActions,
@@ -219,24 +120,13 @@ function mountGameProviderWithFakeSocket(options: {
           events: [],
         });
       });
-    }
-
-    deliverServerFrame(msg: ServerMessage): void {
-      this.onmessage?.({ data: JSON.stringify(msg) });
-    }
-
-    queueServerFrame(msg: ServerMessage): void {
-      queuedDeliveries.push(() => this.deliverServerFrame(msg));
-    }
-
-    send(raw: string): void {
-      const parsed = JSON.parse(raw) as ClientMessage;
-      allSentFrames.push(parsed);
+    },
+    onClientMessage: (parsed, ctx) => {
       if (parsed.type !== "action") return;
       sentActions.push(parsed);
 
       if (parsed.epoch !== activeSnapshot.epoch) {
-        this.queueServerFrame({
+        queueServerFrame(ctx, {
           type: "error",
           message: `Stale epoch: state is at ${activeSnapshot.epoch}, you sent ${parsed.epoch}.`,
           errorCode: "stale_epoch",
@@ -246,7 +136,7 @@ function mountGameProviderWithFakeSocket(options: {
 
       const next = options.onServerAction?.(parsed.action, activeSnapshot) ?? null;
       if (!next) {
-        this.queueServerFrame({
+        queueServerFrame(ctx, {
           type: "error",
           message: "Action is not legal in the current state.",
           errorCode: "action_not_legal",
@@ -254,22 +144,15 @@ function mountGameProviderWithFakeSocket(options: {
         return;
       }
       activeSnapshot = next;
-      this.queueServerFrame({
+      queueServerFrame(ctx, {
         type: "state_update",
         state: activeSnapshot.state,
         legal_actions: activeSnapshot.legalActions,
         epoch: activeSnapshot.epoch,
         events: [],
       });
-    }
-
-    close(): void {
-      this.readyState = 3;
-    }
-  }
-
-  const originalWebSocket = globalThis.WebSocket;
-  (globalThis as unknown as { WebSocket: unknown }).WebSocket = FakeWebSocket;
+    },
+  });
 
   const flush = (): void => {
     act(() => {
@@ -285,7 +168,7 @@ function mountGameProviderWithFakeSocket(options: {
     try {
       dom?.unmount();
     } finally {
-      (globalThis as unknown as { WebSocket: unknown }).WebSocket = originalWebSocket;
+      wsHarness.restore();
     }
   };
 
@@ -313,12 +196,12 @@ function mountGameProviderWithFakeSocket(options: {
   return {
     dom,
     sentActions,
-    allSentFrames,
+    allSentFrames: wsHarness.sentFrames,
     flush,
     pushServerSnapshot(next: WireSnapshot): void {
       activeSnapshot = next;
       act(() => {
-        activeSocket?.deliverServerFrame({
+        activeCtx?.deliverImmediate({
           type: "state_update",
           state: next.state,
           legal_actions: next.legalActions,

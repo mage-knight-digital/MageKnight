@@ -34,19 +34,11 @@ export function EventLogTab() {
     sessionMode,
   } = useGame();
   const logContainerRef = useRef<HTMLDivElement>(null);
-  const isMountedRef = useRef(true);
   const [autoScroll, setAutoScroll] = useState(true);
   const [expandedEntries, setExpandedEntries] = useState<Set<number>>(new Set());
   const [copyFeedback, setCopyFeedback] = useState<CopyFeedbackState | null>(null);
 
   const isReplay = sessionMode === SESSION_MODE_REPLAY;
-
-  useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-    };
-  }, []);
 
   // Auto-scroll to bottom when new entries are added
   useEffect(() => {
@@ -90,7 +82,6 @@ export function EventLogTab() {
       .join("\n\n");
 
     const result = await writeToClipboard(logText);
-    if (!isMountedRef.current) return;
     if (result.ok) {
       setCopyFeedback({ isError: false, message: "Copied event log to clipboard." });
     } else {

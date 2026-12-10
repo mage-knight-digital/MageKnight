@@ -1,7 +1,4 @@
 import { describe, expect, it } from "bun:test";
-import { act, type ReactNode } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { Window } from "happy-dom";
 import {
   COMBAT_PHASE_ASSIGN_DAMAGE,
   HERO_ARYTHEA,
@@ -24,83 +21,7 @@ import {
   createMinimalState,
   createMockGameContext,
 } from "./helpers/clientStateFixtures";
-
-interface MountedDom {
-  readonly container: HTMLElement;
-  render(node: ReactNode): void;
-  queryButton(testId: string): HTMLButtonElement | null;
-  clickButton(testId: string): void;
-  unmount(): void;
-}
-
-function mountInDom(initialNode: ReactNode): MountedDom {
-  const happyWindow = new Window();
-  const prevGlobals = {
-    window: globalThis.window,
-    document: globalThis.document,
-    navigator: globalThis.navigator,
-    HTMLElement: globalThis.HTMLElement,
-    Node: globalThis.Node,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>)["IS_REACT_ACT_ENVIRONMENT"],
-  };
-
-  Object.assign(globalThis, {
-    window: happyWindow,
-    document: happyWindow.document,
-    navigator: happyWindow.navigator,
-    HTMLElement: happyWindow.HTMLElement,
-    Node: happyWindow.Node,
-    IS_REACT_ACT_ENVIRONMENT: true,
-  });
-
-  const container = happyWindow.document.createElement("div");
-  happyWindow.document.body.appendChild(container);
-
-  let root: Root | null = null;
-  const render = (node: ReactNode) => {
-    act(() => {
-      if (!root) {
-        root = createRoot(container as unknown as Element);
-      }
-      root.render(node);
-    });
-  };
-  render(initialNode);
-
-  const queryButton = (testId: string): HTMLButtonElement | null =>
-    happyWindow.document.body.querySelector(
-      `button[data-testid="${testId}"]`,
-    ) as unknown as HTMLButtonElement | null;
-
-  const clickButton = (testId: string) => {
-    const button = queryButton(testId);
-    if (!button) {
-      throw new Error(`Expected button with data-testid="${testId}"`);
-    }
-    act(() => {
-      button.click();
-    });
-  };
-
-  const unmount = () => {
-    try {
-      act(() => {
-        root?.unmount();
-      });
-    } finally {
-      Object.assign(globalThis, prevGlobals);
-      void happyWindow.close();
-    }
-  };
-
-  return {
-    container: container as unknown as HTMLElement,
-    render,
-    queryButton,
-    clickButton,
-    unmount,
-  };
-}
+import { mountInDom } from "./helpers/domTestHarness";
 
 function createCombatState(): ClientCombatState {
   return {

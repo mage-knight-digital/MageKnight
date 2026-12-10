@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test";
+import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { mountInDom } from "./helpers/domTestHarness";
 import {
   ERR_GAME_ALREADY_STARTED,
   ERR_GAME_FULL,
@@ -318,5 +320,82 @@ describe("online setup & lobby UI rendering", () => {
     expect(html).toContain("Player 2");
     expect(html).toContain("Player 3");
     expect(html).toContain("1 / 3 ready");
+  });
+
+  it("wires LobbyScreen Copy Link through writeToClipboard on success, failure, and reset timer", async () => {
+    const lobby: LobbyState = {
+      gameId: "K9M2PQ",
+      scenarioId: "full_conquest_3p",
+      playerCount: 3,
+      status: LOBBY_STATUS_LOBBY,
+      slots: [
+        { playerId: "player_0", heroId: "arythea", ready: true },
+        { playerId: "player_1", heroId: null, ready: false },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+
+    const scheduledTimers: Array<{ fn: () => void; ms: number | undefined }> = [];
+    const origSetTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+      scheduledTimers.push({ fn, ms });
+      return scheduledTimers.length as unknown as ReturnType<typeof setTimeout>;
+    }) as typeof setTimeout;
+
+    const dom = mountInDom(
+      <LobbyScreen
+        lobby={lobby}
+        myPlayerId="player_0"
+        connectionStatus="connected"
+        errorMessage={null}
+        onSelectHero={() => {}}
+        onLeave={() => {}}
+      />
+    );
+
+    try {
+      // Clipboard failure leaves button label at "Copy Link" without showing "Copied!"
+      Object.defineProperty(globalThis.navigator, "clipboard", {
+        configurable: true,
+        value: { writeText: async () => Promise.reject(new Error("denied")) },
+      });
+      await act(async () => {
+        const copyBtn = dom.queryAll("button").find((b) => b.textContent?.trim() === "Copy Link");
+        expect(copyBtn).toBeDefined();
+        copyBtn?.click();
+        await Promise.resolve();
+      });
+      expect(dom.container.textContent).toContain("Copy Link");
+      expect(dom.container.textContent).not.toContain("Copied!");
+
+      // Clipboard success copies share URL, updates label to "Copied!", and resets after timer
+      let copiedText = "";
+      Object.defineProperty(globalThis.navigator, "clipboard", {
+        configurable: true,
+        value: {
+          writeText: async (text: string) => {
+            copiedText = text;
+          },
+        },
+      });
+      await act(async () => {
+        const copyBtn = dom.queryAll("button").find((b) => b.textContent?.trim() === "Copy Link");
+        copyBtn?.click();
+        await Promise.resolve();
+      });
+      expect(copiedText).toContain("/game/K9M2PQ");
+      expect(dom.container.textContent).toContain("Copied!");
+      expect(scheduledTimers).toHaveLength(1);
+      expect(scheduledTimers[0]?.ms).toBe(2000);
+
+      act(() => {
+        scheduledTimers[0]?.fn();
+      });
+      expect(dom.container.textContent).toContain("Copy Link");
+      expect(dom.container.textContent).not.toContain("Copied!");
+    } finally {
+      globalThis.setTimeout = origSetTimeout;
+      dom.unmount();
+    }
   });
 });

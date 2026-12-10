@@ -5,6 +5,7 @@ export interface FakeSocketContext {
   readonly connectionIndex: number;
   readonly url: string;
   deliver(msg: ServerMessage): void;
+  deliverImmediate(msg: ServerMessage): void;
   closeFromServer(code?: number, reason?: string): void;
 }
 
@@ -17,6 +18,7 @@ export interface FakeSocketInstance {
 }
 
 export function installFakeWebSocket(options: {
+  readonly initialReadyState?: number;
   readonly onConnect?: (ctx: FakeSocketContext) => void;
   readonly onClientMessage?: (msg: ClientMessage, ctx: FakeSocketContext) => void;
 }) {
@@ -29,7 +31,7 @@ export function installFakeWebSocket(options: {
     static readonly OPEN = 1;
     static readonly CLOSED = 3;
 
-    readyState = FakeWebSocket.CONNECTING;
+    readyState = options.initialReadyState ?? FakeWebSocket.CONNECTING;
     onopen: (() => void) | null = null;
     onmessage: ((event: { data: string }) => void) | null = null;
     onclose: ((event: { code: number; reason: string }) => void) | null = null;
@@ -49,6 +51,9 @@ export function installFakeWebSocket(options: {
           act(() => {
             this.onmessage?.({ data: JSON.stringify(msg) });
           });
+        },
+        deliverImmediate: (msg: ServerMessage) => {
+          this.onmessage?.({ data: JSON.stringify(msg) });
         },
         closeFromServer: (code = 1006, reason = "") => {
           if (this.readyState === FakeWebSocket.CLOSED) return;

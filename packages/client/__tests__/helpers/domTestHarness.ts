@@ -3,9 +3,57 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 
+export interface HappyDomSession {
+  readonly happyWindow: Window;
+  restore(): void;
+}
+
+export function installHappyDomGlobals(
+  windowOptions?: ConstructorParameters<typeof Window>[0],
+  extraGlobals: Record<string, unknown> = {}
+): HappyDomSession {
+  const happyWindow = new Window(windowOptions);
+  const globals: Record<string, unknown> = {
+    window: happyWindow,
+    document: happyWindow.document,
+    navigator: happyWindow.navigator,
+    HTMLElement: happyWindow.HTMLElement,
+    HTMLInputElement: happyWindow.HTMLInputElement,
+    HTMLTextAreaElement: happyWindow.HTMLTextAreaElement,
+    HTMLAnchorElement: happyWindow.HTMLAnchorElement,
+    Node: happyWindow.Node,
+    Event: happyWindow.Event,
+    KeyboardEvent: happyWindow.KeyboardEvent,
+    Blob: happyWindow.Blob,
+    URL: happyWindow.URL,
+    requestAnimationFrame: (cb: FrameRequestCallback) => {
+      cb(0);
+      return 0;
+    },
+    IS_REACT_ACT_ENVIRONMENT: true,
+    ...extraGlobals,
+  };
+  const previousGlobals = Object.fromEntries(
+    Object.keys(globals).map((key) => [key, Reflect.get(globalThis, key)])
+  );
+  Object.assign(globalThis, globals);
+
+  return {
+    happyWindow,
+    restore() {
+      try {
+        void happyWindow.close();
+      } finally {
+        Object.assign(globalThis, previousGlobals);
+      }
+    },
+  };
+}
+
 export interface MountedDom {
   readonly happyWindow: Window;
   readonly container: HTMLElement;
+  render(node: ReactNode): void;
   query(selector: string): HTMLElement | null;
   queryAll(selector: string): HTMLElement[];
   queryButton(testId: string): HTMLButtonElement | null;
@@ -17,44 +65,8 @@ export interface MountedDom {
 }
 
 export function mountInDom(initialNode: ReactNode): MountedDom {
-  const happyWindow = new Window();
-  const prevGlobals = {
-    window: globalThis.window,
-    document: globalThis.document,
-    navigator: globalThis.navigator,
-    HTMLElement: globalThis.HTMLElement,
-    HTMLInputElement: globalThis.HTMLInputElement,
-    HTMLAnchorElement: globalThis.HTMLAnchorElement,
-    Node: globalThis.Node,
-    Event: globalThis.Event,
-    KeyboardEvent: globalThis.KeyboardEvent,
-    Blob: globalThis.Blob,
-    URL: globalThis.URL,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>)["IS_REACT_ACT_ENVIRONMENT"],
-  };
-
-  Object.assign(globalThis, {
-    window: happyWindow,
-    document: happyWindow.document,
-    navigator: happyWindow.navigator,
-    HTMLElement: happyWindow.HTMLElement,
-    HTMLInputElement: happyWindow.HTMLInputElement,
-    HTMLAnchorElement: happyWindow.HTMLAnchorElement,
-    Node: happyWindow.Node,
-    Event: happyWindow.Event,
-    KeyboardEvent: happyWindow.KeyboardEvent,
-    Blob: happyWindow.Blob,
-    URL: happyWindow.URL,
-    IS_REACT_ACT_ENVIRONMENT: true,
-  });
-
-  const restoreGlobals = (): void => {
-    try {
-      void happyWindow.close();
-    } finally {
-      Object.assign(globalThis, prevGlobals);
-    }
-  };
+  const session = installHappyDomGlobals();
+  const { happyWindow } = session;
 
   let root: Root | null = null;
   let container: ReturnType<Window["document"]["createElement"]>;
@@ -71,29 +83,35 @@ export function mountInDom(initialNode: ReactNode): MountedDom {
         root?.unmount();
       });
     } finally {
-      restoreGlobals();
+      session.restore();
     }
     throw err;
   }
 
+  const queryButton = (testId: string): HTMLButtonElement | null => {
+    const selector = `button[data-testid="${testId}"]`;
+    // Search container first, then document.body for React portals (e.g. DamageAssignmentPanel).
+    return (container.querySelector(selector) ??
+      happyWindow.document.body.querySelector(selector)) as unknown as HTMLButtonElement | null;
+  };
+
   return {
     happyWindow,
     container: container as unknown as HTMLElement,
+    render(node: ReactNode) {
+      act(() => {
+        root?.render(node);
+      });
+    },
     query(selector: string): HTMLElement | null {
       return container.querySelector(selector) as unknown as HTMLElement | null;
     },
     queryAll(selector: string): HTMLElement[] {
       return Array.from(container.querySelectorAll(selector)) as unknown as HTMLElement[];
     },
-    queryButton(testId: string): HTMLButtonElement | null {
-      return container.querySelector(
-        `button[data-testid="${testId}"]`
-      ) as unknown as HTMLButtonElement | null;
-    },
+    queryButton,
     clickButton(testId: string) {
-      const btn = container.querySelector(
-        `button[data-testid="${testId}"]`
-      ) as unknown as HTMLButtonElement | null;
+      const btn = queryButton(testId);
       expect(btn).not.toBeNull();
       expect(btn?.disabled).toBe(false);
       act(() => {
@@ -154,7 +172,7 @@ export function mountInDom(initialNode: ReactNode): MountedDom {
           root?.unmount();
         });
       } finally {
-        restoreGlobals();
+        session.restore();
       }
     },
   };

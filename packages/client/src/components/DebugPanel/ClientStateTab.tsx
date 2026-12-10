@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { useGame } from "../../hooks/useGame";
 import { useReplay } from "../../hooks/useReplay";
 import { SESSION_MODE_ONLINE } from "../../rust";
@@ -38,14 +38,6 @@ export function ClientStateTab() {
   const replay = useReplay();
   const [actionFilter, setActionFilter] = useState("");
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
-  const isMountedRef = useRef(true);
-
-  useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-    };
-  }, []);
 
   const diagnosticState = state as RustDiagnosticState | null;
   const viewerPlayerId = diagnosticState?.viewerPlayerId ?? null;
@@ -117,7 +109,6 @@ export function ClientStateTab() {
   const handleCopyBugReport = async () => {
     const json = JSON.stringify(createReport(), null, 2);
     const result = await writeToClipboard(json);
-    if (!isMountedRef.current) return;
     if (result.ok) {
       setFeedback({ isError: false, message: "Copied bug report JSON to clipboard." });
     } else {
@@ -141,10 +132,15 @@ export function ClientStateTab() {
   };
 
   const handleLogToConsole = () => {
+    const report = createReport();
+    console.log("=== DEBUG REPORT ===", report);
     console.log("=== RUST CLIENT STATE ===", diagnosticState);
     console.log("=== LEGAL ACTIONS ===", legalActions);
     console.log("=== EPOCH ===", epoch);
-    setFeedback({ isError: false, message: "Logged state, legalActions, and epoch to console." });
+    setFeedback({
+      isError: false,
+      message: "Logged DebugReportV1, state, legalActions, and epoch to console.",
+    });
   };
 
   const pending = (activePlayer?.pending ?? null) as RustClientPendingInfo | null;

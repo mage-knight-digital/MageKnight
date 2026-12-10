@@ -35,14 +35,6 @@ export const NOTIFICATION_TURN_CHANGE = "turn-change" as const;
 /** Notification type for round endings */
 export const NOTIFICATION_ROUND_END = "round-end" as const;
 
-/** Rust engine lifecycle event discriminators (canonical definitions live in rust/types.ts). */
-export {
-  RUST_EVENT_GAME_STARTED,
-  RUST_EVENT_TURN_STARTED,
-  RUST_EVENT_TURN_ENDED,
-  RUST_EVENT_ROUND_ENDED,
-};
-
 export type NotificationType =
   | typeof NOTIFICATION_TURN_CHANGE
   | typeof NOTIFICATION_ROUND_END;

@@ -1,8 +1,9 @@
 import { spyOn } from "bun:test";
-import { Window } from "happy-dom";
 import { Application, Container, Rectangle } from "pixi.js";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
+import type { Window } from "happy-dom";
+import { installHappyDomGlobals } from "./domTestHarness";
 
 const noop = () => {};
 
@@ -17,14 +18,13 @@ export function createPixiDomHarness(
   options: { width?: number; height?: number } = {}
 ): PixiDomHarness {
   const { width = 1280, height = 800 } = options;
-  const dom = new Window({ innerWidth: width, innerHeight: height });
-  const globals: Record<string, unknown> = {
-    window: dom,
-    document: dom.document,
-    navigator: dom.navigator,
-    HTMLElement: dom.HTMLElement,
-    HTMLInputElement: dom.HTMLInputElement,
-    HTMLTextAreaElement: dom.HTMLTextAreaElement,
+  let sessionRef: ReturnType<typeof installHappyDomGlobals> | null = null;
+
+  // Install core DOM globals first, then overlay Pixi-specific browser globals using the same window.
+  const base = installHappyDomGlobals({ innerWidth: width, innerHeight: height });
+  sessionRef = base;
+  const dom = base.happyWindow;
+  const pixiExtra: Record<string, unknown> = {
     HTMLSelectElement: dom.HTMLSelectElement,
     HTMLCanvasElement: dom.HTMLCanvasElement,
     CanvasRenderingContext2D: class {},
@@ -36,10 +36,7 @@ export function createPixiDomHarness(
         return Promise.resolve();
       }
     },
-    Node: dom.Node,
-    Event: dom.Event,
     MouseEvent: dom.MouseEvent,
-    KeyboardEvent: dom.KeyboardEvent,
     DOMRect: dom.DOMRect,
     requestAnimationFrame: (cb: FrameRequestCallback) =>
       dom.setTimeout(() => cb(performance.now()), 0) as unknown as number,
@@ -47,12 +44,11 @@ export function createPixiDomHarness(
       dom.clearTimeout(id as unknown as ReturnType<typeof setTimeout>),
     addEventListener: dom.addEventListener.bind(dom),
     removeEventListener: dom.removeEventListener.bind(dom),
-    IS_REACT_ACT_ENVIRONMENT: true,
   };
-  const previousGlobals = Object.fromEntries(
-    Object.keys(globals).map((key) => [key, Reflect.get(globalThis, key)])
+  const prevPixiExtra = Object.fromEntries(
+    Object.keys(pixiExtra).map((key) => [key, Reflect.get(globalThis, key)])
   );
-  Object.assign(globalThis, globals);
+  Object.assign(globalThis, pixiExtra);
 
   // Provide minimal 2D context metrics so Pixi Text can measure labels in happy-dom.
   const canvasProto = dom.HTMLCanvasElement.prototype as unknown as {
@@ -108,8 +104,8 @@ export function createPixiDomHarness(
       await act(async () => {
         root.unmount();
       });
-      Object.assign(globalThis, previousGlobals);
-      await dom.close();
+      Object.assign(globalThis, prevPixiExtra);
+      sessionRef?.restore();
     },
   };
 }

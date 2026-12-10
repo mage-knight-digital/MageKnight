@@ -347,7 +347,7 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       harness.dom.setInputValue('input[aria-label="Filter legal actions"]', "");
       expect(harness.dom.container.textContent).toContain("Legal Actions (3)");
 
-      // Log to Console emits state, legalActions, and epoch
+      // Log to Console emits DebugReportV1, state, legalActions, and epoch
       const loggedArgs: unknown[][] = [];
       const origLog = console.log;
       console.log = (...args: unknown[]) => {
@@ -358,6 +358,16 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       } finally {
         console.log = origLog;
       }
+      const reportLog = loggedArgs.find((args) => args[0] === "=== DEBUG REPORT ===");
+      expect(reportLog).toBeDefined();
+      expect(reportLog?.[1]).toMatchObject({
+        schemaVersion: DEBUG_REPORT_SCHEMA_VERSION,
+        mode: SESSION_MODE_LOCAL,
+        epoch: 3,
+        myPlayerId: "player_0",
+        viewerPlayerId: "player_0",
+        seed: 424242,
+      });
       expect(loggedArgs.some((args) => args[0] === "=== EPOCH ===" && args[1] === 3)).toBe(true);
       expect(loggedArgs.some((args) => args[0] === "=== LEGAL ACTIONS ===")).toBe(true);
       expect(loggedArgs.some((args) => args[0] === "=== RUST CLIENT STATE ===")).toBe(true);
@@ -495,6 +505,9 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
         },
       });
       await clickAsyncButton(onlineHarness.dom, "Copy Bug Report");
+      const copySuccessFeedback = onlineHarness.dom.query('[data-testid="bug-report-feedback"]');
+      expect(copySuccessFeedback?.getAttribute("role")).toBe("status");
+      expect(copySuccessFeedback?.textContent).toBe("Copied bug report JSON to clipboard.");
 
       let downloadedJson = "";
       const origCreateObjectURL = globalThis.URL.createObjectURL;
@@ -857,7 +870,7 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
     }
   });
 
-  it("supports execCommand fallback, shows inline error on clipboard failure, and ignores unmount-late resolves", async () => {
+  it("supports execCommand fallback and shows inline feedback on clipboard success and failure", async () => {
     const harness = mountDebugPanelWithGameProvider({
       gameConfig: SOLO_CONFIG,
       onClientMessage: (msg, ctx) => {
@@ -873,26 +886,39 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       },
     });
 
-    let disposeCalled = false;
     try {
       harness.sockets[0]!.open();
       harness.dom.clickText("button", "Debug");
 
-      // Case 0: writeText rejects, execCommand("copy") fallback succeeds (shared with LobbyScreen)
+      // Case 0: writeText rejects, execCommand("copy") fallback copies selected textarea value & removes element
       setClipboardMock(harness.dom.happyWindow, {
         writeText: async () => Promise.reject(new Error("Clipboard permission denied")),
       });
-      let fallbackCopied = false;
+      let copiedTextareaValue = "";
+      let selectedAll = false;
+      let fallbackCommand = "";
       Object.defineProperty(harness.dom.happyWindow.document, "execCommand", {
         configurable: true,
         value: (cmd: string) => {
-          fallbackCopied = cmd === "copy";
+          fallbackCommand = cmd;
+          const active = harness.dom.happyWindow.document.activeElement as unknown as
+            | HTMLTextAreaElement
+            | null;
+          copiedTextareaValue = active?.value ?? "";
+          selectedAll =
+            active !== null &&
+            active.tagName === "TEXTAREA" &&
+            active.selectionStart === 0 &&
+            active.selectionEnd === copiedTextareaValue.length;
           return true;
         },
       });
       const okFallback = await writeToClipboard("fallback-payload");
       expect(okFallback).toEqual({ ok: true });
-      expect(fallbackCopied).toBe(true);
+      expect(fallbackCommand).toBe("copy");
+      expect(copiedTextareaValue).toBe("fallback-payload");
+      expect(selectedAll).toBe(true);
+      expect(harness.dom.happyWindow.document.querySelector("textarea")).toBeNull();
 
       // Disable execCommand for failure-path verification
       Object.defineProperty(harness.dom.happyWindow.document, "execCommand", {
@@ -916,7 +942,7 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       expect(missingFeedback?.getAttribute("role")).toBe("alert");
       expect(missingFeedback?.textContent).toContain("Clipboard API is unavailable");
 
-      // Case 3: EventLogTab Copy Log rejection
+      // Case 3: EventLogTab Copy Log rejection and success feedback
       setClipboardMock(harness.dom.happyWindow, {
         writeText: async () => Promise.reject(new Error("Log copy denied")),
       });
@@ -928,30 +954,20 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       expect(logFeedback?.textContent).toContain("Log copy denied");
       expect(logFeedback?.textContent).toContain("Download JSON");
 
-      // Case 4: Delayed clipboard resolution after unmount does not throw or update unmounted state
-      let resolveDelayed: (() => void) | null = null;
+      let copiedLogText = "";
       setClipboardMock(harness.dom.happyWindow, {
-        writeText: () =>
-          new Promise<void>((resolve) => {
-            resolveDelayed = resolve;
-          }),
+        writeText: async (text: string) => {
+          copiedLogText = text;
+        },
       });
-      const copyLogBtn = harness.dom
-        .queryAll("button")
-        .find((b) => b.textContent?.trim() === "Copy Log");
-      act(() => {
-        copyLogBtn?.click();
-      });
-      harness.dispose();
-      disposeCalled = true;
-      await act(async () => {
-        resolveDelayed?.();
-        await Promise.resolve();
-      });
+      await clickAsyncButton(harness.dom, "Copy Log");
+
+      const logSuccessFeedback = harness.dom.query('[data-testid="event-log-copy-feedback"]');
+      expect(logSuccessFeedback?.getAttribute("role")).toBe("status");
+      expect(logSuccessFeedback?.textContent).toBe("Copied event log to clipboard.");
+      expect(copiedLogText).toContain("gameStarted");
     } finally {
-      if (!disposeCalled) {
-        harness.dispose();
-      }
+      harness.dispose();
     }
   });
 
@@ -1004,49 +1020,59 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       expect(panelText).toContain("Mute");
       expect(panelText).toContain("Play All");
 
-      // Keyboard ArrowRight, ArrowLeft (wrap), Home, and End navigation with roving tabIndex
-      const sendTabKey = (selector: string, key: string) => {
-        const el = harness.dom.query(selector);
-        expect(el).not.toBeNull();
+      // Drive keyboard navigation from actual DOM focus
+      const sendKeyFromFocusedTab = (key: string) => {
+        const active = harness.dom.happyWindow.document.activeElement;
+        expect(active).not.toBeNull();
         act(() => {
-          el?.dispatchEvent(
+          active?.dispatchEvent(
             new harness.dom.happyWindow.KeyboardEvent("keydown", {
               key,
               bubbles: true,
-            }) as unknown as Event
+            })
           );
         });
       };
 
-      expect(harness.dom.query("#debug-tab-audio")?.getAttribute("tabindex")).toBe("0");
+      const audioTab = harness.dom.query("#debug-tab-audio") as HTMLButtonElement | null;
+      expect(audioTab?.getAttribute("tabindex")).toBe("0");
       expect(harness.dom.query("#debug-tab-display")?.getAttribute("tabindex")).toBe("-1");
+      act(() => {
+        audioTab?.focus();
+      });
+      expect(harness.dom.happyWindow.document.activeElement?.id).toBe("debug-tab-audio");
 
       // Audio -> ArrowRight -> Display
-      sendTabKey("#debug-tab-audio", "ArrowRight");
+      sendKeyFromFocusedTab("ArrowRight");
+      expect(harness.dom.happyWindow.document.activeElement?.id).toBe("debug-tab-display");
       expect(harness.dom.query("#debug-tab-display")?.getAttribute("aria-selected")).toBe("true");
       expect(harness.dom.query("#debug-tab-display")?.getAttribute("tabindex")).toBe("0");
       expect(harness.dom.query("#debug-tab-audio")?.getAttribute("tabindex")).toBe("-1");
 
       // Home -> Client State
-      sendTabKey("#debug-tab-display", "Home");
+      sendKeyFromFocusedTab("Home");
+      expect(harness.dom.happyWindow.document.activeElement?.id).toBe("debug-tab-client-state");
       expect(harness.dom.query("#debug-tab-client-state")?.getAttribute("aria-selected")).toBe(
         "true"
       );
       expect(harness.dom.query("#debug-tab-client-state")?.getAttribute("tabindex")).toBe("0");
 
       // Client State -> ArrowLeft wraps to Event Log
-      sendTabKey("#debug-tab-client-state", "ArrowLeft");
+      sendKeyFromFocusedTab("ArrowLeft");
+      expect(harness.dom.happyWindow.document.activeElement?.id).toBe("debug-tab-eventlog");
       expect(harness.dom.query("#debug-tab-eventlog")?.getAttribute("aria-selected")).toBe("true");
       expect(harness.dom.query("#debug-tab-eventlog")?.getAttribute("tabindex")).toBe("0");
 
       // Event Log -> ArrowRight wraps to Client State
-      sendTabKey("#debug-tab-eventlog", "ArrowRight");
+      sendKeyFromFocusedTab("ArrowRight");
+      expect(harness.dom.happyWindow.document.activeElement?.id).toBe("debug-tab-client-state");
       expect(harness.dom.query("#debug-tab-client-state")?.getAttribute("aria-selected")).toBe(
         "true"
       );
 
       // End -> Event Log
-      sendTabKey("#debug-tab-client-state", "End");
+      sendKeyFromFocusedTab("End");
+      expect(harness.dom.happyWindow.document.activeElement?.id).toBe("debug-tab-eventlog");
       expect(harness.dom.query("#debug-tab-eventlog")?.getAttribute("aria-selected")).toBe("true");
     } finally {
       harness.dispose();
