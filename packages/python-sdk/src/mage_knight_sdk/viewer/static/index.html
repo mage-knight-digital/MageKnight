@@ -643,7 +643,18 @@
             function getDisplayData(msg, showFull) {
               if (showFull) return msg;
               const va = msg.payload?.state?.validActions;
-              return va !== undefined && va !== null ? va : { _note: 'No validActions in this state' };
+              if (va !== undefined && va !== null) return va;
+              if (msg.payload?.legal_actions !== undefined || msg.payload?.chosen_action !== undefined) {
+                const actionFormat = data.action_format || 'debug_string';
+                return {
+                  action_format: actionFormat,
+                  display_only: actionFormat !== 'legal_action',
+                  chosen_action_index: msg.payload.chosen_action_index ?? null,
+                  chosen_action: msg.payload.chosen_action ?? null,
+                  legal_actions: msg.payload.legal_actions ?? [],
+                };
+              }
+              return { _note: 'No validActions or legal_actions in this state' };
             }
 
             function renderTabContents(showFull) {

@@ -1,5 +1,9 @@
 import { useState, useCallback, useEffect, type ChangeEvent } from "react";
 import {
+  REPLAY_ACTION_FORMAT_LEGAL_ACTION,
+  REPLAY_ACTION_FORMAT_NONE,
+  REPLAY_ARTIFACT_VERSION_CURRENT,
+  resolveArtifactActionFormat,
   validateReplayArtifact,
   type ArtifactData,
 } from "../../context/ReplayProvider";
@@ -122,6 +126,8 @@ export function ReplayLoadScreen({ onLoad }: ReplayLoadScreenProps) {
     }
   }, [artifact, selectedPlayer, fileName, onLoad]);
 
+  const actionFormat = artifact ? resolveArtifactActionFormat(artifact) : REPLAY_ACTION_FORMAT_NONE;
+
   return (
     <div className="replay-load-screen">
       <h1 className="replay-load-screen__title">Replay Viewer</h1>
@@ -201,6 +207,16 @@ export function ReplayLoadScreen({ onLoad }: ReplayLoadScreenProps) {
               <div className="replay-load-screen__meta-row">
                 <span className="replay-load-screen__meta-label">Reason</span>
                 <span className="replay-load-screen__meta-value">{artifact.run.reason}</span>
+              </div>
+            )}
+            {actionFormat !== REPLAY_ACTION_FORMAT_NONE && (
+              <div className="replay-load-screen__meta-row" data-testid="replay-load-action-format">
+                <span className="replay-load-screen__meta-label">Actions</span>
+                <span className="replay-load-screen__meta-value">
+                  {actionFormat === REPLAY_ACTION_FORMAT_LEGAL_ACTION
+                    ? `Structured LegalAction (v${artifact.artifact_version ?? REPLAY_ARTIFACT_VERSION_CURRENT})`
+                    : "Display-only debug strings (legacy)"}
+                </span>
               </div>
             )}
 

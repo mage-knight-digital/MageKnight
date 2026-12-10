@@ -12,6 +12,11 @@ import {
 } from "./helpers/clientStateFixtures";
 import { mountInDom } from "./helpers/domTestHarness";
 import {
+  REPLAY_ACTION_FORMAT_DEBUG_STRING,
+  REPLAY_ACTION_FORMAT_LEGAL_ACTION,
+  REPLAY_ACTION_FORMAT_NONE,
+  REPLAY_ARTIFACT_VERSION_CURRENT,
+  REPLAY_ARTIFACT_VERSION_LEGACY,
   REPLAY_ERROR_INVALID_STRUCTURE,
   REPLAY_ERROR_LEGACY_EVENTS,
   REPLAY_ERROR_LIGHTWEIGHT_FORMAT,
@@ -20,8 +25,13 @@ import {
   validateReplayArtifact,
   type ArtifactData,
 } from "../src/context/ReplayProvider";
-import { ReplayContext } from "../src/context/ReplayContext";
+import { ReplayContext, type ReplayContextValue } from "../src/context/ReplayContext";
+import { GameContext, type GameContextValue } from "../src/context/GameContext";
 import { ActivityFeed } from "../src/components/ActivityFeed/ActivityFeed";
+import { PolicyInfoPanel } from "../src/components/Replay/PolicyInfoPanel";
+import { ReplayControls } from "../src/components/Replay/ReplayControls";
+import { ReplayLoadScreen } from "../src/components/Replay/ReplayLoadScreen";
+import type { LegalAction } from "../src/rust";
 import {
   NOTIFICATION_ROUND_END,
   NOTIFICATION_TURN_CHANGE,
@@ -354,5 +364,517 @@ describe("replay artifact boundary validation and format fixtures", () => {
       ],
     });
     expect(stringCardIdAndUnknownTag.ok).toBe(true);
+  });
+
+  it("treats legacy mk-cli debug-string actions as display-only and never exposes them in GameContext.legalActions", () => {
+    const baseState = createMinimalState({
+      turnOrder: ["player_0"],
+      players: [createMinimalPlayer({ hand: [CARD_MARCH, CARD_RAGE] })],
+    });
+    const legacyDebugArtifact = {
+      run: { seed: 42, outcome: "ended", steps: 2 },
+      messageLog: [
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: {
+            events: [{ type: "gameStarted", seed: 42, hero: "arythea" }],
+            state: baseState,
+          },
+        },
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: {
+            events: [{ type: "tacticSelected", player_id: "player_0", tactic_id: "early_bird" }],
+            state: baseState,
+            legal_actions: [
+              'SelectTactic { tactic_id: TacticId("early_bird") }',
+              'SelectTactic { tactic_id: TacticId("rethink") }',
+            ],
+            chosen_action_index: 0,
+            chosen_action: 'SelectTactic { tactic_id: TacticId("early_bird") }',
+          },
+        },
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: {
+            events: [{ type: "turnEnded", player_id: "player_0" }],
+            state: baseState,
+            legal_actions: [
+              'PlayCardBasic { hand_index: 0, card_id: CardId("march") }',
+              "EndTurn",
+            ],
+            chosen_action_index: 1,
+            chosen_action: "EndTurn",
+          },
+        },
+      ],
+    };
+
+    const validation = validateReplayArtifact(legacyDebugArtifact);
+    expect(validation.ok).toBe(true);
+    if (!validation.ok) return;
+
+    const observed: {
+      game: GameContextValue | null;
+      replay: ReplayContextValue | null;
+    } = { game: null, replay: null };
+
+    function ContextInspector() {
+      observed.game = useContext(GameContext);
+      observed.replay = useContext(ReplayContext);
+      return <ReplayFrameJumper targetFrame={1} />;
+    }
+
+    const mounted = mountInDom(
+      <ReplayProvider artifact={validation.artifact} playerId="player_0" artifactName="legacy.json">
+        <ContextInspector />
+      </ReplayProvider>
+    );
+
+    try {
+      expect(observed.game?.legalActions).toEqual([]);
+      expect(observed.replay?.actionFormat).toBe(REPLAY_ACTION_FORMAT_DEBUG_STRING);
+      expect(observed.replay?.displayLegalActions).toEqual([]);
+      expect(observed.replay?.chosenActionDisplay).toBeNull();
+      expect(observed.replay?.chosenLegalAction).toBeNull();
+
+      act(() => {
+        observed.replay?.goToFrame(1);
+      });
+      expect(observed.game?.legalActions).toEqual([]);
+      expect(observed.replay?.displayLegalActions).toEqual([
+        'SelectTactic { tactic_id: TacticId("early_bird") }',
+        'SelectTactic { tactic_id: TacticId("rethink") }',
+      ]);
+      expect(observed.replay?.chosenActionDisplay).toBe(
+        'SelectTactic { tactic_id: TacticId("early_bird") }'
+      );
+      expect(observed.replay?.chosenActionIndex).toBe(0);
+      expect(observed.replay?.chosenLegalAction).toBeNull();
+
+      act(() => {
+        observed.replay?.goToFrame(2);
+      });
+      // Even unit-variant-like "EndTurn" in an unmarked legacy artifact must stay display-only
+      expect(observed.game?.legalActions).toEqual([]);
+      expect(observed.replay?.displayLegalActions).toEqual([
+        'PlayCardBasic { hand_index: 0, card_id: CardId("march") }',
+        "EndTurn",
+      ]);
+      expect(observed.replay?.chosenActionDisplay).toBe("EndTurn");
+      expect(observed.replay?.chosenActionIndex).toBe(1);
+      expect(observed.replay?.chosenLegalAction).toBeNull();
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it("loads v2 action_format='legal_action' artifacts with structured wire actions and renders Replay controls cleanly", () => {
+    const baseState = createMinimalState({
+      turnOrder: ["player_0"],
+      players: [createMinimalPlayer({ hand: [CARD_MARCH, CARD_RAGE] })],
+    });
+    const tacticAction: LegalAction = { SelectTactic: { tactic_id: "early_bird" } };
+    const playAction: LegalAction = { PlayCardBasic: { hand_index: 0, card_id: CARD_MARCH } };
+    const endTurnAction: LegalAction = "EndTurn";
+
+    const v2Artifact = {
+      artifact_version: REPLAY_ARTIFACT_VERSION_CURRENT,
+      action_format: REPLAY_ACTION_FORMAT_LEGAL_ACTION,
+      run: { seed: 77, outcome: "ended", steps: 2 },
+      messageLog: [
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: {
+            events: [{ type: "gameStarted", seed: 77, hero: "arythea" }],
+            state: baseState,
+          },
+        },
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: {
+            events: [{ type: "tacticSelected", player_id: "player_0", tactic_id: "early_bird" }],
+            state: baseState,
+            legal_actions: [tacticAction, { SelectTactic: { tactic_id: "rethink" } }],
+            chosen_action_index: 0,
+            chosen_action: tacticAction,
+          },
+        },
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: {
+            events: [{ type: "turnEnded", player_id: "player_0" }],
+            state: baseState,
+            legal_actions: [playAction, endTurnAction],
+            chosen_action_index: 1,
+            chosen_action: endTurnAction,
+          },
+        },
+      ],
+    };
+
+    const validation = validateReplayArtifact(v2Artifact);
+    expect(validation.ok).toBe(true);
+    if (!validation.ok) return;
+
+    const observed: {
+      game: GameContextValue | null;
+      replay: ReplayContextValue | null;
+    } = { game: null, replay: null };
+
+    function Inspector() {
+      observed.game = useContext(GameContext);
+      observed.replay = useContext(ReplayContext);
+      return (
+        <>
+          <ReplayControls />
+          <PolicyInfoPanel />
+        </>
+      );
+    }
+
+    const mounted = mountInDom(
+      <ReplayProvider artifact={validation.artifact} playerId="player_0" artifactName="v2.json">
+        <Inspector />
+      </ReplayProvider>
+    );
+
+    try {
+      expect(observed.replay?.actionFormat).toBe(REPLAY_ACTION_FORMAT_LEGAL_ACTION);
+      expect(observed.game?.legalActions).toEqual([]);
+      expect(observed.replay?.displayLegalActions).toEqual([]);
+      expect(observed.replay?.chosenLegalAction).toBeNull();
+
+      act(() => {
+        observed.replay?.goToFrame(1);
+      });
+      expect(observed.game?.legalActions).toEqual([
+        tacticAction,
+        { SelectTactic: { tactic_id: "rethink" } },
+      ]);
+      expect(observed.replay?.displayLegalActions).toEqual([]);
+      expect(observed.replay?.chosenLegalAction).toEqual(tacticAction);
+      expect(observed.replay?.chosenActionDisplay).toBe("Tactic: Early Bird");
+      expect(mounted.container.querySelector('[data-testid="replay-chosen-action"]')?.textContent).toBe(
+        "Tactic: Early Bird"
+      );
+
+      act(() => {
+        observed.replay?.goToFrame(2);
+      });
+      expect(observed.game?.legalActions).toEqual([playAction, endTurnAction]);
+      expect(observed.replay?.chosenLegalAction).toBe(endTurnAction);
+      expect(observed.replay?.chosenActionDisplay).toBe("End Turn");
+      expect(mounted.container.querySelector('[data-testid="replay-chosen-action"]')?.textContent).toBe(
+        "End Turn"
+      );
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it("validates artifact_version, action_format boundaries, and multi-player frame alignment", () => {
+    const baseState = createMinimalState({
+      turnOrder: ["player_0", "player_1"],
+      players: [
+        createMinimalPlayer({ id: "player_0" }),
+        createMinimalPlayer({ id: "player_1" }),
+      ],
+    });
+
+    const debugInV2 = validateReplayArtifact({
+      artifact_version: REPLAY_ARTIFACT_VERSION_CURRENT,
+      action_format: REPLAY_ACTION_FORMAT_LEGAL_ACTION,
+      run: { seed: 1, outcome: "ended", steps: 1 },
+      messageLog: [
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: {
+            state: baseState,
+            legal_actions: ['PlayCardBasic { hand_index: 0, card_id: CardId("march") }'],
+          },
+        },
+      ],
+    });
+    expect(debugInV2.ok).toBe(false);
+    if (!debugInV2.ok) {
+      expect(debugInV2.code).toBe(REPLAY_ERROR_INVALID_STRUCTURE);
+    }
+
+    const debugChosenInV2 = validateReplayArtifact({
+      artifact_version: REPLAY_ARTIFACT_VERSION_CURRENT,
+      action_format: REPLAY_ACTION_FORMAT_LEGAL_ACTION,
+      run: { seed: 1, outcome: "ended", steps: 1 },
+      messageLog: [
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: {
+            state: baseState,
+            chosen_action: 'SelectTactic { tactic_id: TacticId("early_bird") }',
+          },
+        },
+      ],
+    });
+    expect(debugChosenInV2.ok).toBe(false);
+
+    const unknownActionFormat = validateReplayArtifact({
+      action_format: "unknown_future_format",
+      run: { seed: 1, outcome: "ended", steps: 1 },
+      messageLog: [
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: { state: baseState },
+        },
+      ],
+    });
+    expect(unknownActionFormat.ok).toBe(false);
+    if (!unknownActionFormat.ok) {
+      expect(unknownActionFormat.code).toBe(REPLAY_ERROR_INVALID_STRUCTURE);
+    }
+
+    const badVersionMismatch = validateReplayArtifact({
+      artifact_version: REPLAY_ARTIFACT_VERSION_LEGACY,
+      action_format: REPLAY_ACTION_FORMAT_LEGAL_ACTION,
+      run: { seed: 1, outcome: "ended", steps: 1 },
+      messageLog: [
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: { state: baseState },
+        },
+      ],
+    });
+    expect(badVersionMismatch.ok).toBe(false);
+
+    const v2MissingFormat = validateReplayArtifact({
+      artifact_version: REPLAY_ARTIFACT_VERSION_CURRENT,
+      run: { seed: 1, outcome: "ended", steps: 1 },
+      messageLog: [
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: { state: baseState },
+        },
+      ],
+    });
+    expect(v2MissingFormat.ok).toBe(false);
+
+    const objectInLegacy = validateReplayArtifact({
+      run: { seed: 1, outcome: "ended", steps: 1 },
+      messageLog: [
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: {
+            state: baseState,
+            legal_actions: [{ Move: { target: { q: 0, r: 0 }, cost: 2 } }],
+          },
+        },
+      ],
+    });
+    expect(objectInLegacy.ok).toBe(false);
+
+    // Multi-player interleaved messageLog aligns per-player frames without cross-player index skew
+    const multiPlayerArtifact: ArtifactData = {
+      artifact_version: REPLAY_ARTIFACT_VERSION_CURRENT,
+      action_format: REPLAY_ACTION_FORMAT_LEGAL_ACTION,
+      run: { seed: 5, outcome: "ended", steps: 2 },
+      messageLog: [
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: { state: baseState, events: [] },
+        },
+        {
+          player_id: "player_1",
+          message_type: "state_update",
+          payload: {
+            state: baseState,
+            events: [],
+            legal_actions: ["EndTurn"],
+            chosen_action_index: 0,
+            chosen_action: "EndTurn",
+          },
+        },
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: {
+            state: baseState,
+            events: [],
+            legal_actions: [{ Explore: { target_center: { q: 1, r: -1 } } }],
+            chosen_action_index: 0,
+            chosen_action: { Explore: { target_center: { q: 1, r: -1 } } },
+          },
+        },
+      ],
+    };
+
+    const mpObserved: { replay: ReplayContextValue | null } = {
+      replay: null,
+    };
+    function MpInspector() {
+      mpObserved.replay = useContext(ReplayContext);
+      return null;
+    }
+    const mpMounted = mountInDom(
+      <ReplayProvider artifact={multiPlayerArtifact} playerId="player_0">
+        <MpInspector />
+      </ReplayProvider>
+    );
+    try {
+      expect(mpObserved.replay?.totalFrames).toBe(2);
+      act(() => {
+        mpObserved.replay?.goToFrame(1);
+      });
+      // Frame 1 for player_0 is messageLog[2] ("Explore"), NOT messageLog[1] ("EndTurn" for player_1)
+      expect(mpObserved.replay?.chosenActionDisplay).toBe("Explore");
+      expect(mpObserved.replay?.chosenLegalAction).toEqual({
+        Explore: { target_center: { q: 1, r: -1 } },
+      });
+    } finally {
+      mpMounted.unmount();
+    }
+  });
+
+  it("renders PolicyInfoPanel safely and shows action format metadata in ReplayLoadScreen for both artifact types", async () => {
+    const baseState = createMinimalState({
+      turnOrder: ["player_0"],
+      players: [createMinimalPlayer({ hand: [CARD_MARCH] })],
+    });
+    const policyArtifact: ArtifactData = {
+      run: { seed: 11, outcome: "ended", steps: 1 },
+      messageLog: [
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: { state: baseState, events: [] },
+          policy_info: {
+            chosen_index: 0,
+            chosen_action: { PlayCardBasic: { hand_index: 0, card_id: CARD_MARCH } },
+            entropy: 0.42,
+            actions: [
+              {
+                action: { PlayCardBasic: { hand_index: 0, card_id: CARD_MARCH } },
+                prob: 0.75,
+                logit: 1.2,
+              },
+              {
+                action: "EndTurn",
+                prob: 0.25,
+                logit: 0.1,
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    const policyObserved: { replay: ReplayContextValue | null } = {
+      replay: null,
+    };
+    function PolicySpy() {
+      policyObserved.replay = useContext(ReplayContext);
+      return <PolicyInfoPanel />;
+    }
+    const policyMounted = mountInDom(
+      <ReplayProvider artifact={policyArtifact} playerId="player_0">
+        <PolicySpy />
+      </ReplayProvider>
+    );
+    try {
+      expect(policyObserved.replay?.actionFormat).toBe(REPLAY_ACTION_FORMAT_NONE);
+      expect(policyMounted.container.textContent).toContain("Play March (basic)");
+      expect(policyMounted.container.textContent).toContain("End Turn");
+    } finally {
+      policyMounted.unmount();
+    }
+
+    // Verify ReplayLoadScreen displays legacy vs v2 action format badges cleanly
+    const legacyJson = JSON.stringify({
+      run: { seed: 42, outcome: "ended", steps: 1 },
+      messageLog: [
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: {
+            state: baseState,
+            legal_actions: ['PlayCardBasic { hand_index: 0, card_id: CardId("march") }'],
+            chosen_action_index: 0,
+            chosen_action: 'PlayCardBasic { hand_index: 0, card_id: CardId("march") }',
+          },
+        },
+      ],
+    });
+
+    const originalFetch = globalThis.fetch;
+    try {
+      const mountAndLoadArtifact = async (payloadJson: string, expectedLabel: string) => {
+        globalThis.fetch = (async () =>
+          new Response(
+            JSON.stringify([
+              { path: "sample.json", name: "sample.json", dir: 0, size: 128, mtime: "2026-12-10T00:00:00Z" },
+            ]),
+            { status: 200 }
+          )) as unknown as typeof fetch;
+
+        const loadDom = mountInDom(<ReplayLoadScreen onLoad={() => {}} />);
+        try {
+          await act(async () => {
+            await Promise.resolve();
+            await Promise.resolve();
+          });
+
+          globalThis.fetch = (async () =>
+            new Response(payloadJson, { status: 200 })) as unknown as typeof fetch;
+          const loadBtn = loadDom.container.querySelector(
+            ".replay-load-screen__load-button"
+          ) as HTMLButtonElement | null;
+          expect(loadBtn).not.toBeNull();
+          await act(async () => {
+            loadBtn?.click();
+            await Promise.resolve();
+            await Promise.resolve();
+          });
+          expect(
+            loadDom.container.querySelector('[data-testid="replay-load-action-format"]')?.textContent
+          ).toContain(expectedLabel);
+        } finally {
+          loadDom.unmount();
+        }
+      };
+
+      await mountAndLoadArtifact(legacyJson, "Display-only debug strings (legacy)");
+
+      const v2Json = JSON.stringify({
+        artifact_version: REPLAY_ARTIFACT_VERSION_CURRENT,
+        action_format: REPLAY_ACTION_FORMAT_LEGAL_ACTION,
+        run: { seed: 42, outcome: "ended", steps: 1 },
+        messageLog: [
+          {
+            player_id: "player_0",
+            message_type: "state_update",
+            payload: {
+              state: baseState,
+              legal_actions: [{ PlayCardBasic: { hand_index: 0, card_id: CARD_MARCH } }, "EndTurn"],
+              chosen_action_index: 1,
+              chosen_action: "EndTurn",
+            },
+          },
+        ],
+      });
+      await mountAndLoadArtifact(v2Json, "Structured LegalAction (v2)");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

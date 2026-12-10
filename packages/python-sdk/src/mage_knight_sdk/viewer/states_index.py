@@ -5,6 +5,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from .replay_converter import (
+    ACTION_FORMAT_DEBUG_STRING,
+    ACTION_FORMAT_LEGAL_ACTION,
+    ACTION_FORMAT_NONE,
+    read_artifact_action_format,
+)
+
 INDEX_STEP = 5_000  # record byte offset every N lines
 
 
@@ -21,14 +28,18 @@ def build_states_ndjson(
     """
     import ijson
 
+    declared_action_format = read_artifact_action_format(json_path)
+    has_action_fields = False
     messages: list[dict] = []
     with open(json_path, "rb") as f_in:
-        for msg in ijson.items(f_in, "messageLog.item"):
+        for msg in ijson.items(f_in, "messageLog.item", use_float=True):
             if msg.get("message_type") != "state_update":
                 continue
             payload = msg.get("payload") or {}
             if payload.get("state") is None:
                 continue
+            if "legal_actions" in payload or "chosen_action" in payload:
+                has_action_fields = True
             # Store full message so we know which player received this (filtered) view
             messages.append({
                 "player_id": msg.get("player_id"),
@@ -36,9 +47,17 @@ def build_states_ndjson(
                 "payload": payload,
             })
 
+    if declared_action_format in (ACTION_FORMAT_LEGAL_ACTION, ACTION_FORMAT_DEBUG_STRING):
+        effective_action_format = declared_action_format
+    elif has_action_fields:
+        effective_action_format = ACTION_FORMAT_DEBUG_STRING
+    else:
+        effective_action_format = ACTION_FORMAT_NONE
+
     if not messages:
         with open(states_index_path, "w", encoding="utf-8") as f:
             f.write("total\t0\nplayer_count\t0\n")
+            f.write(f"action_format\t{effective_action_format}\n")
         return 0
 
     # Infer player_count from distinct player_ids (one state_update per player per step).
@@ -59,6 +78,7 @@ def build_states_ndjson(
             f.write(f"{line_no}\t{offset}\n")
         f.write(f"total\t{count}\n")
         f.write(f"player_count\t{player_count}\n")
+        f.write(f"action_format\t{effective_action_format}\n")
 
     return count
 
@@ -68,11 +88,28 @@ def _load_states_index(index_path: Path) -> list[tuple[int, int]]:
     with open(index_path, encoding="utf-8") as f:
         for line in f:
             line = line.strip()
-            if not line or line.startswith("total\t") or line.startswith("player_count\t"):
+            if (
+                not line
+                or line.startswith("total\t")
+                or line.startswith("player_count\t")
+                or line.startswith("action_format\t")
+            ):
                 continue
             a, b = line.split("\t", 1)
             out.append((int(a), int(b)))
     return out
+
+
+def read_states_action_format(index_path: Path) -> str | None:
+    """Return the indexed action_format metadata, or None if unavailable."""
+    if not index_path.exists():
+        return None
+    with open(index_path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line.startswith("action_format\t"):
+                return line.split("\t", 1)[1]
+    return None
 
 
 def _player_count_from_index(index_path: Path) -> int:

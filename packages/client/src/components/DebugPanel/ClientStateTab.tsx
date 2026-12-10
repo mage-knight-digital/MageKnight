@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { REPLAY_ACTION_FORMAT_DEBUG_STRING } from "../../context/ReplayContext";
 import { useGame } from "../../hooks/useGame";
 import { useReplay } from "../../hooks/useReplay";
 import { SESSION_MODE_ONLINE, type RustClientPendingInfo } from "../../rust";
@@ -7,6 +8,7 @@ import { DebugFeedbackBanner } from "./DebugFeedbackBanner";
 import {
   buildDebugReport,
   describeDebugLegalAction,
+  describeDisplayOnlyReplayAction,
   formatClipboardFeedback,
   type DebugFeedbackState,
   type FormattedDebugAction,
@@ -50,14 +52,22 @@ export function ClientStateTab() {
     );
   }, [diagnosticState, myPlayerId, viewerPlayerId]);
 
+  const isDisplayOnlyReplayActions =
+    replay != null && legalActions.length === 0 && replay.displayLegalActions.length > 0;
+  const displayedActionCount = isDisplayOnlyReplayActions
+    ? replay.displayLegalActions.length
+    : legalActions.length;
+
   const { groupedActions, filteredCount } = useMemo(() => {
     const query = actionFilter.trim().toLowerCase();
     const groups = new Map<string, GroupedActionItem[]>();
     let matched = 0;
+    const displayActions = isDisplayOnlyReplayActions ? replay.displayLegalActions : [];
 
-    for (let i = 0; i < legalActions.length; i++) {
-      const entry = legalActions[i];
-      const formatted = describeDebugLegalAction(entry);
+    for (let i = 0; i < displayedActionCount; i++) {
+      const formatted = isDisplayOnlyReplayActions
+        ? describeDisplayOnlyReplayAction(displayActions[i]!)
+        : describeDebugLegalAction(legalActions[i]);
       if (query.length > 0) {
         const haystack = [
           formatted.variant,
@@ -81,7 +91,13 @@ export function ClientStateTab() {
     }
 
     return { groupedActions: groups, filteredCount: matched };
-  }, [legalActions, actionFilter]);
+  }, [
+    isDisplayOnlyReplayActions,
+    replay,
+    displayedActionCount,
+    legalActions,
+    actionFilter,
+  ]);
 
   if (!diagnosticState) {
     return null;
@@ -218,6 +234,23 @@ export function ClientStateTab() {
 
           <dt>Combat</dt>
           <dd data-testid="debug-combat">{combatSummary}</dd>
+
+          {replay && replay.chosenActionDisplay !== null && (
+            <>
+              <dt>Chosen Action</dt>
+              <dd data-testid="debug-chosen-action">
+                {replay.chosenActionDisplay}
+                {replay.actionFormat === REPLAY_ACTION_FORMAT_DEBUG_STRING && (
+                  <>
+                    {" "}
+                    <span className="debug-panel__badge debug-panel__badge--replay">
+                      Display-only (replay)
+                    </span>
+                  </>
+                )}
+              </dd>
+            </>
+          )}
         </dl>
       </section>
 
@@ -253,8 +286,11 @@ export function ClientStateTab() {
 
       <section className="debug-panel__section">
         <h4>
-          Legal Actions (
-          {actionFilter.trim() ? `${filteredCount} / ${legalActions.length}` : legalActions.length})
+          {isDisplayOnlyReplayActions ? "Replay Actions (Display-only)" : "Legal Actions"} (
+          {actionFilter.trim()
+            ? `${filteredCount} / ${displayedActionCount}`
+            : displayedActionCount}
+          )
         </h4>
         <div className="debug-panel__row">
           <input
@@ -268,7 +304,7 @@ export function ClientStateTab() {
         </div>
 
         <div className="debug-panel__actions-list" data-testid="debug-legal-actions">
-          {legalActions.length === 0 ? (
+          {displayedActionCount === 0 ? (
             <div className="debug-panel__empty">No legal actions available.</div>
           ) : filteredCount === 0 ? (
             <div className="debug-panel__empty">No matching legal actions.</div>

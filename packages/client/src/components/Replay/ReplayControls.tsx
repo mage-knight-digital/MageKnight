@@ -144,6 +144,15 @@ export function ReplayControls() {
           <span className="replay-controls__seed" title="Seed">
             seed: {runMetadata.seed}
           </span>
+          {replay.chosenActionDisplay && (
+            <span
+              className="replay-controls__chosen-action"
+              data-testid="replay-chosen-action"
+              title={replay.chosenActionDisplay}
+            >
+              {replay.chosenActionDisplay}
+            </span>
+          )}
           {artifactName && (
             <span className="replay-controls__artifact-name" title={artifactName}>
               {artifactName}

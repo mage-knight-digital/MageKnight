@@ -5,6 +5,36 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+ACTION_FORMAT_LEGAL_ACTION = "legal_action"
+ACTION_FORMAT_DEBUG_STRING = "debug_string"
+ACTION_FORMAT_NONE = "none"
+
+_MAX_FULL_SCAN_BYTES = 1_048_576
+
+
+def read_artifact_action_format(json_path: Path) -> str | None:
+    """Read top-level ``action_format`` from an artifact JSON without loading large arrays.
+
+    For files larger than 1 MiB, stops scanning before ``messageLog`` or ``actionTrace``
+    if neither has been preceded by ``action_format`` (``mk-cli`` emits metadata first).
+    """
+    import ijson
+
+    stop_on_large_array = json_path.stat().st_size > _MAX_FULL_SCAN_BYTES
+    with open(json_path, "rb") as f:
+        expecting_action_format = False
+        for prefix, event, value in ijson.parse(f):
+            if expecting_action_format:
+                if event == "string":
+                    return str(value)
+                return None
+            if prefix == "" and event == "map_key":
+                if value == "action_format":
+                    expecting_action_format = True
+                elif stop_on_large_array and value in ("messageLog", "actionTrace"):
+                    break
+    return None
+
 
 def detect_format(json_path: Path) -> str:
     """Read first 4KB of a JSON file and classify its format.

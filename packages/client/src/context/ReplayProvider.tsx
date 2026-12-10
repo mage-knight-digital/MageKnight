@@ -16,10 +16,38 @@ import {
   type GameContextValue,
 } from "./GameContext";
 import { SESSION_MODE_REPLAY, type LegalAction } from "../rust";
-import { ReplayContext, type ReplayContextValue } from "./ReplayContext";
+import {
+  describeDebugLegalAction,
+  isWireLegalAction,
+} from "../components/DebugPanel/debugReport";
+import {
+  REPLAY_ACTION_FORMAT_DEBUG_STRING,
+  REPLAY_ACTION_FORMAT_LEGAL_ACTION,
+  REPLAY_ACTION_FORMAT_NONE,
+  REPLAY_ARTIFACT_VERSION_CURRENT,
+  REPLAY_ARTIFACT_VERSION_LEGACY,
+  ReplayContext,
+  type PolicyActionEntry,
+  type PolicyInfo,
+  type ReplayActionFormat,
+  type ReplayArtifactActionFormat,
+  type ReplayContextValue,
+} from "./ReplayContext";
+
+export {
+  REPLAY_ACTION_FORMAT_DEBUG_STRING,
+  REPLAY_ACTION_FORMAT_LEGAL_ACTION,
+  REPLAY_ACTION_FORMAT_NONE,
+  REPLAY_ARTIFACT_VERSION_CURRENT,
+  REPLAY_ARTIFACT_VERSION_LEGACY,
+  type PolicyActionEntry,
+  type PolicyInfo,
+  type ReplayActionFormat,
+  type ReplayArtifactActionFormat,
+};
 
 // ---------------------------------------------------------------------------
-// Artifact types (matches Python SDK reporting.py)
+// Artifact types (matches Python SDK reporting.py and mk-cli --to-artifact)
 // ---------------------------------------------------------------------------
 
 interface ArtifactRunMetadata {
@@ -29,37 +57,49 @@ interface ArtifactRunMetadata {
   reason?: string;
 }
 
-export interface PolicyActionEntry {
-  action: LegalAction;
-  prob: number;
-  logit: number;
+interface ArtifactMessageLogPayloadBase {
+  events?: unknown[];
+  state?: ClientGameState;
+  chosen_action_index?: number;
 }
 
-export interface PolicyInfo {
-  chosen_index: number;
-  chosen_action: LegalAction;
-  entropy: number;
-  actions: PolicyActionEntry[];
-}
-
-interface ArtifactMessageLogEntry {
+export interface LegacyDebugArtifactMessageLogEntry {
   player_id: string;
   message_type: string;
-  payload: {
-    events?: unknown[];
-    state?: ClientGameState;
-    legal_actions?: LegalAction[];
+  payload: ArtifactMessageLogPayloadBase & {
+    legal_actions?: readonly string[];
     chosen_action?: string;
-    chosen_action_index?: number;
   };
   policy_info?: PolicyInfo;
 }
 
-export interface ArtifactData {
+export interface LegalActionArtifactMessageLogEntry {
+  player_id: string;
+  message_type: string;
+  payload: ArtifactMessageLogPayloadBase & {
+    legal_actions?: readonly LegalAction[];
+    chosen_action?: LegalAction;
+  };
+  policy_info?: PolicyInfo;
+}
+
+export interface LegacyDebugArtifactData {
+  artifact_version?: typeof REPLAY_ARTIFACT_VERSION_LEGACY;
+  action_format?: typeof REPLAY_ACTION_FORMAT_DEBUG_STRING;
   run: ArtifactRunMetadata;
   actionTrace?: unknown[];
-  messageLog: ArtifactMessageLogEntry[];
+  messageLog: readonly LegacyDebugArtifactMessageLogEntry[];
 }
+
+export interface LegalActionArtifactData {
+  artifact_version?: typeof REPLAY_ARTIFACT_VERSION_CURRENT;
+  action_format: typeof REPLAY_ACTION_FORMAT_LEGAL_ACTION;
+  run: ArtifactRunMetadata;
+  actionTrace?: unknown[];
+  messageLog: readonly LegalActionArtifactMessageLogEntry[];
+}
+
+export type ArtifactData = LegacyDebugArtifactData | LegalActionArtifactData;
 
 // ---------------------------------------------------------------------------
 // Frame extraction
@@ -69,27 +109,92 @@ interface ReplayFrame {
   state: ClientGameState;
   events: readonly RustEvent[];
   legalActions: LegalAction[];
+  displayLegalActions: readonly string[];
+  chosenActionDisplay: string | null;
+  chosenLegalAction: LegalAction | null;
+  chosenActionIndex: number | null;
   policyInfo?: PolicyInfo;
 }
 
-function extractFrames(artifact: ArtifactData, playerId: string): ReplayFrame[] {
+const STATE_UPDATE_MESSAGE_TYPE = "state_update" as const;
+
+export function resolveArtifactActionFormat(artifact: ArtifactData): ReplayActionFormat {
+  if (artifact.action_format === REPLAY_ACTION_FORMAT_LEGAL_ACTION) {
+    return REPLAY_ACTION_FORMAT_LEGAL_ACTION;
+  }
+  if (artifact.action_format === REPLAY_ACTION_FORMAT_DEBUG_STRING) {
+    return REPLAY_ACTION_FORMAT_DEBUG_STRING;
+  }
+  for (const entry of artifact.messageLog) {
+    if (
+      entry.message_type === STATE_UPDATE_MESSAGE_TYPE &&
+      (entry.payload?.legal_actions !== undefined || entry.payload?.chosen_action !== undefined)
+    ) {
+      return REPLAY_ACTION_FORMAT_DEBUG_STRING;
+    }
+  }
+  return REPLAY_ACTION_FORMAT_NONE;
+}
+
+function extractFrames(
+  artifact: ArtifactData,
+  playerId: string,
+  actionFormat: ReplayActionFormat
+): ReplayFrame[] {
   const frames: ReplayFrame[] = [];
   for (const entry of artifact.messageLog) {
     if (
       entry.player_id === playerId &&
-      entry.message_type === "state_update" &&
+      entry.message_type === STATE_UPDATE_MESSAGE_TYPE &&
       entry.payload?.state
     ) {
       const rawEvents = Array.isArray(entry.payload.events)
         ? entry.payload.events
         : [];
+      const chosenActionIndex =
+        typeof entry.payload.chosen_action_index === "number" &&
+        Number.isSafeInteger(entry.payload.chosen_action_index) &&
+        entry.payload.chosen_action_index >= 0
+          ? entry.payload.chosen_action_index
+          : null;
+
+      let legalActions: LegalAction[] = [];
+      let displayLegalActions: readonly string[] = [];
+      let chosenLegalAction: LegalAction | null = null;
+      let chosenActionDisplay: string | null = null;
+
+      if (actionFormat === REPLAY_ACTION_FORMAT_LEGAL_ACTION) {
+        const rawLegalActions: readonly unknown[] = Array.isArray(entry.payload.legal_actions)
+          ? entry.payload.legal_actions
+          : [];
+        legalActions = rawLegalActions.filter(isWireLegalAction);
+        const rawChosen: unknown = entry.payload.chosen_action;
+        if (isWireLegalAction(rawChosen)) {
+          chosenLegalAction = rawChosen;
+          chosenActionDisplay = describeDebugLegalAction(rawChosen).label;
+        }
+      } else {
+        const rawLegalActions: readonly unknown[] = Array.isArray(entry.payload.legal_actions)
+          ? entry.payload.legal_actions
+          : [];
+        displayLegalActions = rawLegalActions.filter(
+          (item): item is string => typeof item === "string"
+        );
+        const rawChosen: unknown = entry.payload.chosen_action;
+        chosenActionDisplay = typeof rawChosen === "string" ? rawChosen : null;
+      }
+
       frames.push({
         state: entry.payload.state,
         events: rawEvents.filter(
           (event): event is RustEvent =>
             isRustEvent(event) && isValidReplayEventPayload(event)
         ),
-        legalActions: entry.payload.legal_actions ?? [],
+        legalActions,
+        displayLegalActions,
+        chosenActionDisplay,
+        chosenLegalAction,
+        chosenActionIndex,
         policyInfo: entry.policy_info,
       });
     }
@@ -307,6 +412,55 @@ export function validateReplayArtifact(data: unknown): ReplayArtifactValidationR
     };
   }
 
+  const rawArtifact = data as unknown as Record<string, unknown>;
+  const rawVersion = rawArtifact["artifact_version"];
+  if (
+    rawVersion !== undefined &&
+    rawVersion !== REPLAY_ARTIFACT_VERSION_LEGACY &&
+    rawVersion !== REPLAY_ARTIFACT_VERSION_CURRENT
+  ) {
+    return {
+      ok: false,
+      code: REPLAY_ERROR_INVALID_STRUCTURE,
+      message: `Unsupported artifact_version: ${String(rawVersion)}.`,
+    };
+  }
+
+  const rawActionFormat = rawArtifact["action_format"];
+  if (
+    rawActionFormat !== undefined &&
+    rawActionFormat !== REPLAY_ACTION_FORMAT_LEGAL_ACTION &&
+    rawActionFormat !== REPLAY_ACTION_FORMAT_DEBUG_STRING
+  ) {
+    return {
+      ok: false,
+      code: REPLAY_ERROR_INVALID_STRUCTURE,
+      message: `Unsupported artifact action_format: ${String(rawActionFormat)}.`,
+    };
+  }
+
+  if (
+    rawVersion === REPLAY_ARTIFACT_VERSION_CURRENT &&
+    rawActionFormat !== REPLAY_ACTION_FORMAT_LEGAL_ACTION
+  ) {
+    return {
+      ok: false,
+      code: REPLAY_ERROR_INVALID_STRUCTURE,
+      message: `artifact_version ${REPLAY_ARTIFACT_VERSION_CURRENT} requires action_format "${REPLAY_ACTION_FORMAT_LEGAL_ACTION}".`,
+    };
+  }
+
+  if (
+    rawVersion === REPLAY_ARTIFACT_VERSION_LEGACY &&
+    rawActionFormat === REPLAY_ACTION_FORMAT_LEGAL_ACTION
+  ) {
+    return {
+      ok: false,
+      code: REPLAY_ERROR_INVALID_STRUCTURE,
+      message: `artifact_version ${REPLAY_ARTIFACT_VERSION_LEGACY} does not support action_format "${REPLAY_ACTION_FORMAT_LEGAL_ACTION}".`,
+    };
+  }
+
   const playerIds = getPlayerIds(data);
   if (playerIds.length === 0) {
     return {
@@ -317,7 +471,7 @@ export function validateReplayArtifact(data: unknown): ReplayArtifactValidationR
   }
 
   for (const entry of data.messageLog) {
-    if (entry.message_type !== "state_update" || !entry.payload?.state) {
+    if (entry.message_type !== STATE_UPDATE_MESSAGE_TYPE || !entry.payload?.state) {
       continue;
     }
     const state = entry.payload.state as unknown;
@@ -333,6 +487,68 @@ export function validateReplayArtifact(data: unknown): ReplayArtifactValidationR
           "Invalid artifact format: state_update entry must include a valid 'players' array.",
       };
     }
+
+    const rawLegalActions: unknown = entry.payload.legal_actions;
+    const rawChosenAction: unknown = entry.payload.chosen_action;
+    const rawChosenIndex: unknown = entry.payload.chosen_action_index;
+
+    if (
+      rawChosenIndex !== undefined &&
+      (typeof rawChosenIndex !== "number" ||
+        !Number.isSafeInteger(rawChosenIndex) ||
+        rawChosenIndex < 0)
+    ) {
+      return {
+        ok: false,
+        code: REPLAY_ERROR_INVALID_STRUCTURE,
+        message:
+          "Invalid artifact format: chosen_action_index must be a non-negative integer.",
+      };
+    }
+
+    if (rawActionFormat === REPLAY_ACTION_FORMAT_LEGAL_ACTION) {
+      if (
+        rawLegalActions !== undefined &&
+        (!Array.isArray(rawLegalActions) || !rawLegalActions.every(isWireLegalAction))
+      ) {
+        return {
+          ok: false,
+          code: REPLAY_ERROR_INVALID_STRUCTURE,
+          message:
+            "Invalid artifact format: action_format 'legal_action' requires wire LegalAction values in legal_actions.",
+        };
+      }
+      if (rawChosenAction !== undefined && !isWireLegalAction(rawChosenAction)) {
+        return {
+          ok: false,
+          code: REPLAY_ERROR_INVALID_STRUCTURE,
+          message:
+            "Invalid artifact format: action_format 'legal_action' requires a wire LegalAction value in chosen_action.",
+        };
+      }
+    } else {
+      if (
+        rawLegalActions !== undefined &&
+        (!Array.isArray(rawLegalActions) ||
+          !rawLegalActions.every((item) => typeof item === "string"))
+      ) {
+        return {
+          ok: false,
+          code: REPLAY_ERROR_INVALID_STRUCTURE,
+          message:
+            "Invalid artifact format: legacy debug-string replay legal_actions must be an array of strings.",
+        };
+      }
+      if (rawChosenAction !== undefined && typeof rawChosenAction !== "string") {
+        return {
+          ok: false,
+          code: REPLAY_ERROR_INVALID_STRUCTURE,
+          message:
+            "Invalid artifact format: legacy debug-string replay chosen_action must be a string.",
+        };
+      }
+    }
+
     const events = entry.payload.events;
     if (events === undefined) {
       continue;
@@ -393,9 +609,14 @@ interface ReplayProviderProps {
 export { SPEED_OPTIONS };
 
 export function ReplayProvider({ artifact, playerId, artifactName, children }: ReplayProviderProps) {
+  const actionFormat = useMemo(
+    () => resolveArtifactActionFormat(artifact),
+    [artifact]
+  );
+
   const frames = useMemo(
-    () => extractFrames(artifact, playerId),
-    [artifact, playerId]
+    () => extractFrames(artifact, playerId, actionFormat),
+    [artifact, playerId, actionFormat]
   );
 
   const [frameIndex, setFrameIndex] = useState(0);
@@ -466,10 +687,9 @@ export function ReplayProvider({ artifact, playerId, artifactName, children }: R
   useEffect(() => {
     if (frames.length === 0 || !frames[frameIndex]) return;
     const frame = frames[frameIndex]!;
-    const raw = artifact.messageLog[frameIndex];
     const player = frame.state.players?.[0];
     const eventTypes = frame.events.map((e) => e.type).join(", ");
-    const chosenAction = raw?.payload?.chosen_action;
+    const chosenAction = frame.chosenActionDisplay;
     const header = chosenAction
       ? `[Replay] Frame ${frameIndex}/${frames.length - 1} → ${chosenAction}`
       : `[Replay] Frame ${frameIndex}/${frames.length - 1}`;
@@ -495,13 +715,19 @@ export function ReplayProvider({ artifact, playerId, artifactName, children }: R
     if (frame.state.combat) {
       console.log("Combat:", frame.state.combat);
     }
-    const legalActions = raw?.payload?.legal_actions;
-    const chosenIndex = raw?.payload?.chosen_action_index;
-    if (legalActions) {
-      console.log(`Legal Actions (${legalActions.length}, chose #${chosenIndex}):`, legalActions);
+    if (frame.legalActions.length > 0) {
+      console.log(
+        `Legal Actions (${frame.legalActions.length}, chose #${frame.chosenActionIndex}):`,
+        frame.legalActions
+      );
+    } else if (frame.displayLegalActions.length > 0) {
+      console.log(
+        `Display-only Replay Actions (${frame.displayLegalActions.length}, chose #${frame.chosenActionIndex}):`,
+        frame.displayLegalActions
+      );
     }
     console.groupEnd();
-  }, [frameIndex, frames, artifact.messageLog]);
+  }, [frameIndex, frames]);
 
   // Accumulate all events from frame 0 through current frame for the activity feed
   const accumulatedEvents: readonly RustEvent[] = useMemo(() => {
@@ -556,6 +782,14 @@ export function ReplayProvider({ artifact, playerId, artifactName, children }: R
 
   // Build ReplayContext value
   const currentPolicyInfo = currentFrame?.policyInfo ?? null;
+  const currentDisplayLegalActions = currentFrame?.displayLegalActions;
+  const displayLegalActions = useMemo(
+    () => currentDisplayLegalActions ?? [],
+    [currentDisplayLegalActions]
+  );
+  const chosenActionDisplay = currentFrame?.chosenActionDisplay ?? null;
+  const chosenLegalAction = currentFrame?.chosenLegalAction ?? null;
+  const chosenActionIndex = currentFrame?.chosenActionIndex ?? null;
 
   const replayValue: ReplayContextValue = useMemo(
     () => ({
@@ -570,6 +804,11 @@ export function ReplayProvider({ artifact, playerId, artifactName, children }: R
         reason: artifact.run.reason,
       },
       artifactName,
+      actionFormat,
+      displayLegalActions,
+      chosenActionDisplay,
+      chosenLegalAction,
+      chosenActionIndex,
       currentPolicyInfo,
       goToFrame,
       stepForward,
@@ -584,6 +823,11 @@ export function ReplayProvider({ artifact, playerId, artifactName, children }: R
       speed,
       artifact.run,
       artifactName,
+      actionFormat,
+      displayLegalActions,
+      chosenActionDisplay,
+      chosenLegalAction,
+      chosenActionIndex,
       currentPolicyInfo,
       goToFrame,
       stepForward,

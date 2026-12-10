@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { useReplay } from "../../hooks/useReplay";
-import { formatAction } from "../../utils/formatAction";
+import { describeDebugLegalAction } from "../DebugPanel/debugReport";
 import "./PolicyInfoPanel.css";
 
 export function PolicyInfoPanel() {
@@ -79,7 +79,7 @@ export function PolicyInfoPanel() {
                       {(entry.prob * 100).toFixed(1)}%
                     </span>
                     <span className="policy-panel__action-label">
-                      {formatAction(entry.action)}
+                      {describeDebugLegalAction(entry.action).label}
                     </span>
                     {isChosen && (
                       <span className="policy-panel__chosen-marker">

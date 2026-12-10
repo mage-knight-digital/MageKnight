@@ -1,6 +1,6 @@
 import type { ClientGameState, RustEvent } from "@mage-knight/shared";
 import type { ActionLogEntry } from "../../context/GameContext";
-import type { ReplayContextValue } from "../../context/ReplayContext";
+import type { ReplayActionFormat, ReplayContextValue } from "../../context/ReplayContext";
 import {
   actionData,
   actionType,
@@ -40,8 +40,11 @@ export interface DebugReportReplayInfo {
   readonly totalFrames: number;
   readonly outcome: string;
   readonly steps: number;
+  readonly actionFormat: ReplayActionFormat;
   readonly artifactName?: string;
   readonly reason?: string;
+  readonly displayLegalActions?: readonly string[];
+  readonly chosenActionDisplay?: string | null;
 }
 
 export interface DebugReportActionLogEntry {
@@ -111,6 +114,16 @@ export function isWireLegalAction(entry: unknown): entry is LegalAction {
   return false;
 }
 
+/** Format a display-only replay action string without guessing or wire promotion. */
+export function describeDisplayOnlyReplayAction(rawText: string): FormattedDebugAction {
+  const match = DEBUG_VARIANT_PREFIX_PATTERN.exec(rawText.trim());
+  return {
+    isWire: false,
+    variant: match?.[1] ?? "DisplayOnly",
+    label: rawText,
+  };
+}
+
 /** Format a wire `LegalAction` or display-only replay action string safely without mangling. */
 export function describeDebugLegalAction(entry: unknown): FormattedDebugAction {
   if (isWireLegalAction(entry)) {
@@ -133,12 +146,7 @@ export function describeDebugLegalAction(entry: unknown): FormattedDebugAction {
   }
 
   const rawText = typeof entry === "string" ? entry : JSON.stringify(entry) ?? String(entry);
-  const match = DEBUG_VARIANT_PREFIX_PATTERN.exec(rawText.trim());
-  return {
-    isWire: false,
-    variant: match?.[1] ?? "DisplayOnly",
-    label: rawText,
-  };
+  return describeDisplayOnlyReplayAction(rawText);
 }
 
 /**
@@ -177,11 +185,18 @@ export function buildDebugReport(input: BuildDebugReportInput): DebugReportV1 {
             totalFrames: input.replay.totalFrames,
             outcome: input.replay.runMetadata.outcome,
             steps: input.replay.runMetadata.steps,
+            actionFormat: input.replay.actionFormat,
             ...(input.replay.artifactName !== undefined
               ? { artifactName: input.replay.artifactName }
               : {}),
             ...(input.replay.runMetadata.reason !== undefined
               ? { reason: input.replay.runMetadata.reason }
+              : {}),
+            ...(input.replay.displayLegalActions.length > 0
+              ? { displayLegalActions: [...input.replay.displayLegalActions] }
+              : {}),
+            ...(input.replay.chosenActionDisplay !== null
+              ? { chosenActionDisplay: input.replay.chosenActionDisplay }
               : {}),
           },
         }

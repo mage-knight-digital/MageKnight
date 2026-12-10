@@ -130,6 +130,16 @@
   color: #888;
 }
 
+.replay-controls__chosen-action {
+  font-family: monospace;
+  font-size: 0.78rem;
+  color: #d0d5e8;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .replay-controls__artifact-name {
   font-family: monospace;
   font-size: 0.8rem;

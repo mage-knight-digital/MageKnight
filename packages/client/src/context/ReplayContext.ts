@@ -1,5 +1,33 @@
 import { createContext } from "react";
-import type { PolicyInfo } from "./ReplayProvider";
+import type { LegalAction } from "../rust";
+
+export const REPLAY_ARTIFACT_VERSION_LEGACY = 1 as const;
+export const REPLAY_ARTIFACT_VERSION_CURRENT = 2 as const;
+
+export const REPLAY_ACTION_FORMAT_LEGAL_ACTION = "legal_action" as const;
+export const REPLAY_ACTION_FORMAT_DEBUG_STRING = "debug_string" as const;
+export const REPLAY_ACTION_FORMAT_NONE = "none" as const;
+
+export type ReplayArtifactActionFormat =
+  | typeof REPLAY_ACTION_FORMAT_LEGAL_ACTION
+  | typeof REPLAY_ACTION_FORMAT_DEBUG_STRING;
+
+export type ReplayActionFormat =
+  | ReplayArtifactActionFormat
+  | typeof REPLAY_ACTION_FORMAT_NONE;
+
+export interface PolicyActionEntry {
+  action: LegalAction;
+  prob: number;
+  logit: number;
+}
+
+export interface PolicyInfo {
+  chosen_index: number;
+  chosen_action: LegalAction;
+  entropy: number;
+  actions: PolicyActionEntry[];
+}
 
 export interface ReplayContextValue {
   /** Current frame index (0-based) */
@@ -19,6 +47,19 @@ export interface ReplayContextValue {
   };
   /** Name/filename of the loaded artifact */
   artifactName?: string;
+  /** Action representation format used by the loaded artifact */
+  actionFormat: ReplayActionFormat;
+  /**
+   * Display-only action strings from legacy mk-cli debug-string artifacts.
+   * Empty for structured LegalAction artifacts (which populate GameContext.legalActions).
+   */
+  displayLegalActions: readonly string[];
+  /** Display-only chosen action label for the current frame, if recorded */
+  chosenActionDisplay: string | null;
+  /** Structured chosen LegalAction for the current frame when actionFormat === "legal_action" */
+  chosenLegalAction: LegalAction | null;
+  /** Recorded chosen action index for the current frame, if present */
+  chosenActionIndex: number | null;
   /** Policy info for the current frame, null for oracle frames */
   currentPolicyInfo: PolicyInfo | null;
   /** Go to a specific frame */

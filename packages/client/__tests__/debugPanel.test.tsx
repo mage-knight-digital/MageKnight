@@ -30,7 +30,13 @@ import {
   type ActionLogEntry,
   type GameContextValue,
 } from "../src/context/GameContext";
-import { ReplayProvider, type ArtifactData } from "../src/context/ReplayProvider";
+import {
+  REPLAY_ACTION_FORMAT_DEBUG_STRING,
+  REPLAY_ACTION_FORMAT_LEGAL_ACTION,
+  REPLAY_ARTIFACT_VERSION_CURRENT,
+  ReplayProvider,
+  type ArtifactData,
+} from "../src/context/ReplayProvider";
 import { DebugDisplayProvider, useDebugDisplay } from "../src/contexts/DebugDisplayContext";
 import { useReplay } from "../src/hooks/useReplay";
 import {
@@ -779,10 +785,9 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
             state: replayState,
             // Intentionally distinct from run.seed (9001) to prove run.seed takes precedence.
             events: [{ type: RUST_EVENT_GAME_STARTED, seed: 1234, hero: HERO_ARYTHEA }],
-            legal_actions: [
-              debugActionStr as unknown as LegalAction,
-              { Move: {} } as unknown as LegalAction,
-            ],
+            legal_actions: [debugActionStr, "EndTurn"],
+            chosen_action_index: 0,
+            chosen_action: debugActionStr,
           },
         },
         {
@@ -866,13 +871,19 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       dom.clickText("button", "Debug");
 
       expect(dom.query('[data-testid="debug-seed"]')?.textContent).toBe("9001");
+      expect(ctxRef.current?.legalActions).toEqual([]);
+      expect(dom.query('[data-testid="debug-chosen-action"]')?.textContent).toContain(debugActionStr);
+      expect(dom.query('[data-testid="debug-chosen-action"]')?.textContent).toContain(
+        "Display-only (replay)"
+      );
       const actionsText = dom.query('[data-testid="debug-legal-actions"]')?.textContent ?? "";
       expect(actionsText).toContain(debugActionStr);
-      expect(actionsText).toContain('{"Move":{}}');
+      expect(actionsText).toContain("EndTurn");
       expect(actionsText).toContain("Display-only (replay)");
       expect(actionsText).not.toContain("Play Card Basic");
+      expect(actionsText).not.toContain("End Turn");
 
-      // Exported replay report includes replay metadata and mode="replay"
+      // Exported replay report includes replay metadata and mode="replay" with empty wire legalActions
       let copiedJson = "";
       setClipboardMock(dom.happyWindow, {
         writeText: async (text: string) => {
@@ -884,12 +895,16 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       expect(report.mode).toBe(SESSION_MODE_REPLAY);
       expect(report.connectionStatus).toBeNull();
       expect(report.seed).toBe(9001);
+      expect(report.legalActions).toEqual([]);
       expect(report.replay).toEqual({
         frameIndex: 0,
         totalFrames: 4,
         outcome: "ended",
         steps: 3,
+        actionFormat: REPLAY_ACTION_FORMAT_DEBUG_STRING,
         artifactName: "mk-cli-sample.json",
+        displayLegalActions: [debugActionStr, "EndTurn"],
+        chosenActionDisplay: debugActionStr,
       });
 
       // Frame 0: Event Log shows only frame 0's batch; future frames stay out of the log
@@ -975,6 +990,54 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       expect(ctxRef.current?.actionLog[ACTION_LOG_MAX_ENTRIES - 1]?.id).toBe(totalManyFrames);
     } finally {
       largeDom.unmount();
+    }
+
+    // New v2 LegalAction replay artifact populates GameContext.legalActions with wire tokens
+    const v2Artifact: ArtifactData = {
+      artifact_version: REPLAY_ARTIFACT_VERSION_CURRENT,
+      action_format: REPLAY_ACTION_FORMAT_LEGAL_ACTION,
+      run: { seed: 4242, outcome: "ended", steps: 1 },
+      messageLog: [
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: {
+            state: replayState,
+            events: [{ type: RUST_EVENT_GAME_STARTED, seed: 4242, hero: HERO_ARYTHEA }],
+            legal_actions: [
+              { PlayCardBasic: { hand_index: 0, card_id: CARD_MARCH } },
+              "EndTurn",
+            ],
+            chosen_action_index: 0,
+            chosen_action: { PlayCardBasic: { hand_index: 0, card_id: CARD_MARCH } },
+          },
+        },
+      ],
+    };
+
+    const v2Dom = mountInDom(
+      <ReplayProvider artifact={v2Artifact} playerId="player_0" artifactName="mk-cli-v2.json">
+        <DebugDisplayProvider>
+          <ReplayNavHarness />
+        </DebugDisplayProvider>
+      </ReplayProvider>
+    );
+
+    try {
+      v2Dom.clickText("button", "Debug");
+      expect(ctxRef.current?.legalActions).toEqual([
+        { PlayCardBasic: { hand_index: 0, card_id: CARD_MARCH } },
+        "EndTurn",
+      ]);
+      expect(v2Dom.query('[data-testid="debug-chosen-action"]')?.textContent).toBe(
+        "Play March (basic)"
+      );
+      const v2ActionsText = v2Dom.query('[data-testid="debug-legal-actions"]')?.textContent ?? "";
+      expect(v2ActionsText).toContain("Play March (basic)");
+      expect(v2ActionsText).toContain("End Turn");
+      expect(v2ActionsText).not.toContain("Display-only (replay)");
+    } finally {
+      v2Dom.unmount();
     }
   });
 

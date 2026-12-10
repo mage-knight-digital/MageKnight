@@ -23,6 +23,7 @@ from .replay_converter import (
 from .states_index import (
     build_states_ndjson,
     read_state_at_step,
+    read_states_action_format,
 )
 
 # Artifacts dir relative to package (python-sdk/sim-artifacts)
@@ -252,7 +253,8 @@ def create_app(artifacts_dir: Path | None = None) -> Flask:
         updates = read_state_at_step(states_path, states_index_path, step)
         if updates is None:
             return jsonify({"error": "step out of range"}), 404
-        return jsonify({"step": step, "updates": updates})
+        action_format = read_states_action_format(states_index_path)
+        return jsonify({"step": step, "action_format": action_format, "updates": updates})
 
     return app
 
