@@ -1,7 +1,7 @@
 //! Choice resolution handlers (training, book of wisdom, tome, circlet, meditation, etc.).
 
 use arrayvec::ArrayVec;
-use mk_data::cards::CARD_WOUND;
+use mk_data::cards::{CARD_BANNER_OF_PROTECTION, CARD_WOUND};
 use mk_types::ids::CardId;
 use mk_types::pending::ActivePending;
 use mk_types::state::*;
@@ -713,7 +713,7 @@ pub(super) fn apply_resolve_banner_protection(
         if let Some(idx) = state.players[player_idx]
             .play_area
             .iter()
-            .position(|c| c.as_str() == "banner_of_protection")
+            .position(|c| c.as_str() == CARD_BANNER_OF_PROTECTION)
         {
             let card = state.players[player_idx].play_area.remove(idx);
             state.players[player_idx].removed_cards.push(card);

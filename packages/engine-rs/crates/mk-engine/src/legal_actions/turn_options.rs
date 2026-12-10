@@ -1,20 +1,10 @@
-use mk_data::cards::CARD_WOUND;
+use mk_data::cards::{BANNER_CARD_IDS, CARD_BANNER_OF_COURAGE, CARD_WOUND};
 use mk_data::tactics::TACTIC_MANA_SEARCH;
 use mk_types::legal_action::LegalAction;
 use mk_types::enums::UnitState;
 use mk_types::state::{GameState, PlayerFlags};
 
 use crate::undo::UndoStack;
-
-/// Banner card IDs that can be assigned to units.
-const BANNER_CARD_IDS: &[&str] = &[
-    "banner_of_courage",
-    "banner_of_fortitude",
-    "banner_of_fear",
-    "banner_of_command",
-    "banner_of_protection",
-    "banner_of_glory",
-];
 
 pub(super) fn enumerate_turn_options(
     state: &GameState,
@@ -213,7 +203,7 @@ fn enumerate_banner_courage(
 ) {
     let player = &state.players[player_idx];
     for banner in &player.attached_banners {
-        if banner.banner_id.as_str() != "banner_of_courage" || banner.is_used_this_round {
+        if banner.banner_id.as_str() != CARD_BANNER_OF_COURAGE || banner.is_used_this_round {
             continue;
         }
         // Find the attached unit — must be Spent

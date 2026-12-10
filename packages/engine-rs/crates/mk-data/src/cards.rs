@@ -24,6 +24,24 @@ use mk_types::modifier::{
 
 pub const CARD_WOUND: &str = "wound";
 
+// Banner artifact card IDs (closed set of 6).
+pub const CARD_BANNER_OF_COMMAND: &str = "banner_of_command";
+pub const CARD_BANNER_OF_COURAGE: &str = "banner_of_courage";
+pub const CARD_BANNER_OF_FORTITUDE: &str = "banner_of_fortitude";
+pub const CARD_BANNER_OF_PROTECTION: &str = "banner_of_protection";
+pub const CARD_BANNER_OF_FEAR: &str = "banner_of_fear";
+pub const CARD_BANNER_OF_GLORY: &str = "banner_of_glory";
+
+/// All 6 banner artifact card IDs that can be assigned to units.
+pub const BANNER_CARD_IDS: [&str; 6] = [
+    CARD_BANNER_OF_COMMAND,
+    CARD_BANNER_OF_COURAGE,
+    CARD_BANNER_OF_FORTITUDE,
+    CARD_BANNER_OF_PROTECTION,
+    CARD_BANNER_OF_FEAR,
+    CARD_BANNER_OF_GLORY,
+];
+
 /// Functional category of a card effect (what the card icon represents on the physical card).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CardCategory {
@@ -3788,12 +3806,12 @@ pub fn get_artifact_card(id: &str) -> Option<CardDefinition> {
         // Utility (1)
         "endless_bag_of_gold" => Some(endless_bag_of_gold()),
         // Banners (6)
-        "banner_of_command" => Some(banner_of_command()),
-        "banner_of_courage" => Some(banner_of_courage()),
-        "banner_of_fortitude" => Some(banner_of_fortitude()),
-        "banner_of_protection" => Some(banner_of_protection()),
-        "banner_of_fear" => Some(banner_of_fear()),
-        "banner_of_glory" => Some(banner_of_glory()),
+        CARD_BANNER_OF_COMMAND => Some(banner_of_command()),
+        CARD_BANNER_OF_COURAGE => Some(banner_of_courage()),
+        CARD_BANNER_OF_FORTITUDE => Some(banner_of_fortitude()),
+        CARD_BANNER_OF_PROTECTION => Some(banner_of_protection()),
+        CARD_BANNER_OF_FEAR => Some(banner_of_fear()),
+        CARD_BANNER_OF_GLORY => Some(banner_of_glory()),
         // Weapons (5)
         "sword_of_justice" => Some(sword_of_justice()),
         "horn_of_wrath" => Some(horn_of_wrath()),
@@ -3822,12 +3840,12 @@ pub const ARTIFACT_IDS: &[&str] = &[
     "diamond_ring",
     "emerald_ring",
     "endless_bag_of_gold",
-    "banner_of_command",
-    "banner_of_courage",
-    "banner_of_fortitude",
-    "banner_of_protection",
-    "banner_of_fear",
-    "banner_of_glory",
+    CARD_BANNER_OF_COMMAND,
+    CARD_BANNER_OF_COURAGE,
+    CARD_BANNER_OF_FORTITUDE,
+    CARD_BANNER_OF_PROTECTION,
+    CARD_BANNER_OF_FEAR,
+    CARD_BANNER_OF_GLORY,
     "sword_of_justice",
     "horn_of_wrath",
     "bow_of_starsdawn",
@@ -3990,7 +4008,7 @@ fn endless_bag_of_gold() -> CardDefinition {
 
 fn banner_of_command() -> CardDefinition {
     CardDefinition {
-        id: "banner_of_command",
+        id: CARD_BANNER_OF_COMMAND,
         name: "Banner of Command",
         color: CardColor::Colorless,
         card_type: DeedCardType::Artifact,
@@ -4011,7 +4029,7 @@ fn banner_of_command() -> CardDefinition {
 
 fn banner_of_courage() -> CardDefinition {
     CardDefinition {
-        id: "banner_of_courage",
+        id: CARD_BANNER_OF_COURAGE,
         name: "Banner of Courage",
         color: CardColor::Colorless,
         card_type: DeedCardType::Artifact,
@@ -4027,7 +4045,7 @@ fn banner_of_courage() -> CardDefinition {
 
 fn banner_of_fortitude() -> CardDefinition {
     CardDefinition {
-        id: "banner_of_fortitude",
+        id: CARD_BANNER_OF_FORTITUDE,
         name: "Banner of Fortitude",
         color: CardColor::Colorless,
         card_type: DeedCardType::Artifact,
@@ -4048,7 +4066,7 @@ fn banner_of_fortitude() -> CardDefinition {
 
 fn banner_of_protection() -> CardDefinition {
     CardDefinition {
-        id: "banner_of_protection",
+        id: CARD_BANNER_OF_PROTECTION,
         name: "Banner of Protection",
         color: CardColor::Colorless,
         card_type: DeedCardType::Artifact,
@@ -4064,7 +4082,7 @@ fn banner_of_protection() -> CardDefinition {
 
 fn banner_of_fear() -> CardDefinition {
     CardDefinition {
-        id: "banner_of_fear",
+        id: CARD_BANNER_OF_FEAR,
         name: "Banner of Fear",
         color: CardColor::Colorless,
         card_type: DeedCardType::Artifact,
@@ -4085,7 +4103,7 @@ fn banner_of_fear() -> CardDefinition {
 
 fn banner_of_glory() -> CardDefinition {
     CardDefinition {
-        id: "banner_of_glory",
+        id: CARD_BANNER_OF_GLORY,
         name: "Banner of Glory",
         color: CardColor::Colorless,
         card_type: DeedCardType::Artifact,
@@ -6417,12 +6435,23 @@ mod tests {
     fn exported_card_id_constants_resolve_and_match_wire_strings() {
         let cases: &[(&str, &str)] = &[
             (CARD_WOUND, "wound"),
+            (CARD_BANNER_OF_COMMAND, "banner_of_command"),
+            (CARD_BANNER_OF_COURAGE, "banner_of_courage"),
+            (CARD_BANNER_OF_FORTITUDE, "banner_of_fortitude"),
+            (CARD_BANNER_OF_PROTECTION, "banner_of_protection"),
+            (CARD_BANNER_OF_FEAR, "banner_of_fear"),
+            (CARD_BANNER_OF_GLORY, "banner_of_glory"),
         ];
         for &(constant, expected_wire) in cases {
             assert_eq!(constant, expected_wire);
             let def = get_card(constant)
                 .unwrap_or_else(|| panic!("exported card constant '{constant}' did not resolve"));
             assert_eq!(def.id, expected_wire);
+        }
+        assert_eq!(BANNER_CARD_IDS.len(), 6);
+        for &banner_id in &BANNER_CARD_IDS {
+            let def = get_artifact_card(banner_id).expect("banner constant must resolve as artifact");
+            assert!(def.basic_categories.contains(&CardCategory::Banner));
         }
     }
 }

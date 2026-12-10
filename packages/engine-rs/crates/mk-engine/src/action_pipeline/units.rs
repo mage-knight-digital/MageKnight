@@ -2,6 +2,7 @@
 
 use metrics::counter;
 use mk_data::cards::CARD_WOUND;
+use mk_data::units::UNIT_ALTEM_MAGES;
 use mk_types::enums::*;
 use mk_types::pending::ActivePending;
 use mk_types::state::*;
@@ -961,7 +962,7 @@ fn push_combat_modifier(
         player_idx,
         "mod",
         ModifierSource::Card {
-            card_id: mk_types::ids::CardId::from("altem_mages"),
+            card_id: mk_types::ids::CardId::from(UNIT_ALTEM_MAGES),
             player_id,
         },
         ModifierDuration::Combat,

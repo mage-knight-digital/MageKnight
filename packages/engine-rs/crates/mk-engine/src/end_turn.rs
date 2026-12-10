@@ -16,6 +16,7 @@ use mk_data::tactics::{
     get_tactics_for_time, LONG_NIGHT_DECK_REFILL_COUNT, TACTIC_LONG_NIGHT, TACTIC_PLANNING,
     TACTIC_SPARING_POWER,
 };
+use mk_data::units::UNIT_MAGIC_FAMILIARS;
 use mk_types::enums::*;
 use mk_types::ids::*;
 use mk_types::modifier::{ModifierEffect, RuleOverride};
@@ -1402,7 +1403,7 @@ fn reset_player_round(state: &mut GameState, player_idx: usize) {
         let mut maintenance_entries =
             ArrayVec::<mk_types::pending::UnitMaintenanceEntry, { mk_types::pending::MAX_UNIT_MAINTENANCE }>::new();
         for unit in &player.units {
-            if unit.unit_id.as_str() == "magic_familiars" && unit.mana_token.is_some() {
+            if unit.unit_id.as_str() == UNIT_MAGIC_FAMILIARS && unit.mana_token.is_some() {
                 maintenance_entries.push(mk_types::pending::UnitMaintenanceEntry {
                     unit_instance_id: unit.instance_id.clone(),
                     unit_id: unit.unit_id.clone(),
