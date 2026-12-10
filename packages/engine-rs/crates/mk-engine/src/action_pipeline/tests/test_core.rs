@@ -1546,3 +1546,233 @@ fn mountain_lore_bonus_does_not_persist_across_time_bending_or_zero_draw_turns()
     apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndTurn));
     assert_eq!(state.players[0].hand.len(), state.players[0].hand_limit as usize);
 }
+
+#[test]
+fn undo_reversible_move_and_heal_emit_only_undone_event() {
+    const MARCH: &str = "march";
+    const TRANQUILITY: &str = "tranquility";
+
+    // 1. Undoing a reversible Move must not synthesize a spurious PlayerMoved event.
+    let mut state = setup_playing_game(vec![MARCH]);
+    crate::setup::place_initial_tiles(&mut state);
+    let mut undo = UndoStack::new();
+    let player_id = state.players[0].id.clone();
+
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MARCH)
+    });
+    let pre_move_pos = state.players[0].position;
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::Move { .. })
+    });
+    assert_ne!(state.players[0].position, pre_move_pos, "move should change position");
+    assert!(undo.can_undo(), "plain tile move must be reversible");
+
+    let pre_undo_epoch = state.action_epoch;
+    let undo_result = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, pre_undo_epoch)
+        .expect("undoing reversible move should succeed");
+    assert_eq!(state.players[0].position, pre_move_pos);
+    assert_eq!(state.action_epoch, pre_undo_epoch + 1);
+    assert_eq!(
+        undo_result.events,
+        vec![GameEvent::Undone {
+            player_id: player_id.clone(),
+        }]
+    );
+
+    // 2. Undoing a reversible wound-healing action must not synthesize a spurious WoundTaken event.
+    let mut heal_state = setup_playing_game(vec![TRANQUILITY, CARD_WOUND]);
+    let mut heal_undo = UndoStack::new();
+    let heal_player_id = heal_state.players[0].id.clone();
+
+    apply_enumerated(&mut heal_state, &mut heal_undo, |action| {
+        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == TRANQUILITY)
+    });
+    // Choice index 0 on Tranquility basic is GainHealing { amount: 1 }.
+    apply_enumerated(&mut heal_state, &mut heal_undo, |action| {
+        matches!(action, LegalAction::ResolveChoice { choice_index: 0 })
+    });
+    assert!(
+        !heal_state.players[0]
+            .hand
+            .iter()
+            .any(|c| c.as_str() == CARD_WOUND),
+        "healing should remove wound from hand"
+    );
+    assert!(heal_undo.can_undo(), "healing wound must be reversible");
+
+    let pre_heal_undo_epoch = heal_state.action_epoch;
+    let heal_undo_result = apply_legal_action(
+        &mut heal_state,
+        &mut heal_undo,
+        0,
+        &LegalAction::Undo,
+        pre_heal_undo_epoch,
+    )
+    .expect("undoing reversible heal should succeed");
+    assert!(
+        heal_state.players[0]
+            .hand
+            .iter()
+            .any(|c| c.as_str() == CARD_WOUND),
+        "undo should restore wound to hand"
+    );
+    assert_eq!(heal_state.action_epoch, pre_heal_undo_epoch + 1);
+    assert_eq!(
+        heal_undo_result.events,
+        vec![GameEvent::Undone {
+            player_id: heal_player_id,
+        }]
+    );
+}
+
+#[test]
+fn apply_checked_action_enforces_epoch_legality_and_no_mutation_on_error() {
+    const MARCH: &str = "march";
+
+    let mut state = setup_playing_game(vec![MARCH]);
+    let mut undo = UndoStack::new();
+    let player_id = state.players[0].id.clone();
+
+    let initial_snapshot = serde_json::to_value(&state).unwrap();
+    let initial_epoch = state.action_epoch;
+
+    // 1. Epoch check runs before legality check: an illegal action with a stale epoch
+    // must report StaleActionSet and leave state/undo untouched.
+    let stale_err = apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::Undo,
+        initial_epoch + 7,
+    )
+    .unwrap_err();
+    assert_eq!(
+        stale_err,
+        CheckedApplyError::StaleActionSet {
+            expected: initial_epoch,
+            got: initial_epoch + 7,
+        }
+    );
+    assert_eq!(serde_json::to_value(&state).unwrap(), initial_snapshot);
+    assert!(!undo.can_undo());
+
+    // 2. Illegal actions at current epoch (empty undo, EndTurn before playing a card,
+    // out-of-bounds player_idx) return ActionNotLegal without mutating state.
+    assert_eq!(
+        apply_checked_action(&mut state, &mut undo, 0, &LegalAction::Undo, initial_epoch)
+            .unwrap_err(),
+        CheckedApplyError::ActionNotLegal
+    );
+    assert_eq!(
+        apply_checked_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::EndTurn,
+            initial_epoch,
+        )
+        .unwrap_err(),
+        CheckedApplyError::ActionNotLegal
+    );
+    assert_eq!(
+        apply_checked_action(
+            &mut state,
+            &mut undo,
+            99,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(MARCH),
+            },
+            initial_epoch,
+        )
+        .unwrap_err(),
+        CheckedApplyError::ActionNotLegal
+    );
+    assert_eq!(serde_json::to_value(&state).unwrap(), initial_snapshot);
+    assert!(!undo.can_undo());
+
+    // 3. Legal reversible action succeeds, then Undo succeeds through apply_checked_action,
+    // advancing epoch monotonically and emitting only GameEvent::Undone.
+    let play_march = LegalAction::PlayCardBasic {
+        hand_index: 0,
+        card_id: CardId::from(MARCH),
+    };
+    apply_checked_action(&mut state, &mut undo, 0, &play_march, initial_epoch).unwrap();
+    let post_play_epoch = state.action_epoch;
+    assert_eq!(post_play_epoch, initial_epoch + 1);
+    assert!(undo.can_undo());
+
+    let undo_res =
+        apply_checked_action(&mut state, &mut undo, 0, &LegalAction::Undo, post_play_epoch)
+            .unwrap();
+    assert_eq!(state.action_epoch, post_play_epoch + 1);
+    assert_eq!(
+        undo_res.events,
+        vec![GameEvent::Undone {
+            player_id: player_id.clone(),
+        }]
+    );
+    assert!(!undo.can_undo());
+    assert_eq!(state.players[0].hand, vec![CardId::from(MARCH)]);
+
+    // 4. Second Undo when stack is now empty returns ActionNotLegal without mutating state.
+    let post_undo_snapshot = serde_json::to_value(&state).unwrap();
+    let post_undo_epoch = state.action_epoch;
+    assert_eq!(
+        apply_checked_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::Undo,
+            post_undo_epoch,
+        )
+        .unwrap_err(),
+        CheckedApplyError::ActionNotLegal
+    );
+    assert_eq!(serde_json::to_value(&state).unwrap(), post_undo_snapshot);
+}
+
+#[test]
+fn apply_checked_action_rejects_out_of_turn_actions_and_undo_without_mutation() {
+    const MARCH: &str = "march";
+
+    let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.current_player_index = 0;
+    state.players[0].hand = vec![CardId::from(MARCH)];
+    state.players[1].hand = vec![CardId::from(MARCH)];
+    let mut undo = UndoStack::new();
+
+    // Player 0 plays a reversible card so undo_stack is non-empty.
+    let epoch0 = state.action_epoch;
+    let play_march = LegalAction::PlayCardBasic {
+        hand_index: 0,
+        card_id: CardId::from(MARCH),
+    };
+    apply_checked_action(&mut state, &mut undo, 0, &play_march, epoch0).unwrap();
+    assert!(undo.can_undo());
+
+    let post_play_snapshot = serde_json::to_value(&state).unwrap();
+    let epoch1 = state.action_epoch;
+
+    // Inactive player (player 1) cannot act or undo even when undo_stack is non-empty.
+    assert_eq!(
+        apply_checked_action(&mut state, &mut undo, 1, &play_march, epoch1).unwrap_err(),
+        CheckedApplyError::ActionNotLegal
+    );
+    assert_eq!(
+        apply_checked_action(&mut state, &mut undo, 1, &LegalAction::Undo, epoch1).unwrap_err(),
+        CheckedApplyError::ActionNotLegal
+    );
+    assert_eq!(serde_json::to_value(&state).unwrap(), post_play_snapshot);
+    assert!(undo.can_undo());
+
+    // Active player (player 0) can still undo at epoch1.
+    let p0_id = state.players[0].id.clone();
+    let undo_res =
+        apply_checked_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch1).unwrap();
+    assert_eq!(state.action_epoch, epoch1 + 1);
+    assert_eq!(undo_res.events, vec![GameEvent::Undone { player_id: p0_id }]);
+    assert!(!undo.can_undo());
+}
