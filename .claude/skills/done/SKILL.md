@@ -61,6 +61,10 @@ bun run build && bun run lint && bun run test
 
 If tests fail after rebase, fix the integration issues before proceeding.
 
+### 3.5 Local CodeRabbit Review
+
+Follow "Pre-PR CodeRabbit Review" in CLAUDE.md before creating the PR.
+
 ### 4. Update Issue - Check AC Boxes
 
 Before creating the PR, update the issue body to check off completed acceptance criteria:
