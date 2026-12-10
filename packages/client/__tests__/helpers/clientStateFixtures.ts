@@ -12,11 +12,12 @@ import {
   type ClientPlayer,
 } from "@mage-knight/shared";
 import type { GameContextValue } from "../../src/context/GameContext";
-import type {
-  ClientGameState as WireClientGameState,
-  ClientPlayer as WireClientPlayer,
-  LegalAction,
-} from "../../src/rust/types";
+import {
+  SESSION_MODE_LOCAL,
+  type ClientGameState as WireClientGameState,
+  type ClientPlayer as WireClientPlayer,
+  type LegalAction,
+} from "../../src/rust";
 
 const DEFAULT_OFFER_AA: CardId = "ambush" as CardId;
 const DEFAULT_OFFER_SPELL: CardId = "fireball" as CardId;
@@ -198,7 +199,20 @@ export function createMockGameContext(
   state: ClientGameState | WireClientGameState,
   legalActions: LegalAction[],
   sendAction: GameContextValue["sendAction"] = () => {},
-  overrides: Partial<Pick<GameContextValue, "myPlayerId" | "epoch" | "events">> = {}
+  overrides: Partial<
+    Pick<
+      GameContextValue,
+      | "myPlayerId"
+      | "epoch"
+      | "events"
+      | "actionLog"
+      | "sessionMode"
+      | "connectionStatus"
+      | "scenarioId"
+      | "launchMode"
+      | "seed"
+    >
+  > = {}
 ): GameContextValue {
   return {
     // Legacy GameContextValue still uses @mage-knight/shared ClientGameState until #1326.
@@ -212,6 +226,9 @@ export function createMockGameContext(
     setActionLogEnabled: () => {},
     legalActions,
     epoch: 1,
+    sessionMode: SESSION_MODE_LOCAL,
+    connectionStatus: "connected",
+    seed: null,
     ...overrides,
   };
 }

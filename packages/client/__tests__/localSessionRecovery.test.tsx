@@ -1,7 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { act, useContext, type ReactNode } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { Window } from "happy-dom";
+import { act } from "react";
 import {
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
@@ -11,8 +9,10 @@ import {
   type CardId,
   type GameConfig,
 } from "@mage-knight/shared";
-import { GameContext, type GameContextValue } from "../src/context/GameContext";
-import { GameProvider } from "../src/context/GameProvider";
+import {
+  ACTION_LOG_TYPE_ACTION,
+  ACTION_LOG_TYPE_EVENTS,
+} from "../src/context/GameContext";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { TurnActions } from "../src/components/TurnActions/TurnActions";
@@ -20,117 +20,12 @@ import {
   ERR_LOCAL_SESSION_NOT_FOUND,
   ERR_SERVER_AT_CAPACITY,
   LOBBY_STATUS_STARTED,
-  type ClientMessage,
   type GameEvent,
   type LobbyState,
   type OnlineSessionParams,
-  type ServerMessage,
 } from "../src/rust";
 import { createWirePlayer, createWireState } from "./helpers/clientStateFixtures";
-
-// =============================================================================
-// Happy-DOM test environment helpers
-// =============================================================================
-
-interface MountedDom {
-  readonly container: HTMLElement;
-  query(selector: string): HTMLElement | null;
-  queryButton(testId: string): HTMLButtonElement | null;
-  clickButton(testId: string): void;
-  clickSelector(selector: string): void;
-  unmount(): void;
-}
-
-function mountInDom(initialNode: ReactNode): MountedDom {
-  const happyWindow = new Window();
-  const prevGlobals = {
-    window: globalThis.window,
-    document: globalThis.document,
-    navigator: globalThis.navigator,
-    HTMLElement: globalThis.HTMLElement,
-    Node: globalThis.Node,
-    Event: globalThis.Event,
-    KeyboardEvent: globalThis.KeyboardEvent,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>)["IS_REACT_ACT_ENVIRONMENT"],
-  };
-
-  Object.assign(globalThis, {
-    window: happyWindow,
-    document: happyWindow.document,
-    navigator: happyWindow.navigator,
-    HTMLElement: happyWindow.HTMLElement,
-    Node: happyWindow.Node,
-    Event: happyWindow.Event,
-    KeyboardEvent: happyWindow.KeyboardEvent,
-    IS_REACT_ACT_ENVIRONMENT: true,
-  });
-
-  const restoreGlobals = (): void => {
-    try {
-      void happyWindow.close();
-    } finally {
-      Object.assign(globalThis, prevGlobals);
-    }
-  };
-
-  let root: Root | null = null;
-  let container: ReturnType<Window["document"]["createElement"]>;
-  try {
-    container = happyWindow.document.createElement("div");
-    happyWindow.document.body.appendChild(container);
-    act(() => {
-      root = createRoot(container as unknown as Element);
-      root.render(initialNode);
-    });
-  } catch (err) {
-    try {
-      act(() => {
-        root?.unmount();
-      });
-    } finally {
-      restoreGlobals();
-    }
-    throw err;
-  }
-
-  return {
-    container: container as unknown as HTMLElement,
-    query(selector: string): HTMLElement | null {
-      return container.querySelector(selector) as unknown as HTMLElement | null;
-    },
-    queryButton(testId: string): HTMLButtonElement | null {
-      return container.querySelector(
-        `button[data-testid="${testId}"]`
-      ) as unknown as HTMLButtonElement | null;
-    },
-    clickButton(testId: string) {
-      const btn = container.querySelector(
-        `button[data-testid="${testId}"]`
-      ) as unknown as HTMLButtonElement | null;
-      expect(btn).not.toBeNull();
-      expect(btn?.disabled).toBe(false);
-      act(() => {
-        btn?.click();
-      });
-    },
-    clickSelector(selector: string) {
-      const btn = container.querySelector(selector) as unknown as HTMLButtonElement | null;
-      expect(btn).not.toBeNull();
-      act(() => {
-        btn?.click();
-      });
-    },
-    unmount() {
-      try {
-        act(() => {
-          root?.unmount();
-        });
-      } finally {
-        restoreGlobals();
-      }
-    },
-  };
-}
+import { mountGameProviderHarness } from "./helpers/gameProviderTestHarness";
 
 // =============================================================================
 // Fixture builders
@@ -162,134 +57,16 @@ function sampleEvent(actionType: string, playerId = "player_0"): GameEvent {
 }
 
 // =============================================================================
-// FakeWebSocket harness
+// Test helpers
 // =============================================================================
 
-interface SocketScriptContext {
-  readonly connectionIndex: number;
-  readonly url: string;
-  deliver(msg: ServerMessage): void;
-  closeFromServer(code?: number, reason?: string): void;
-}
-
-function mountRecoveryHarness(options: {
-  readonly gameConfig?: GameConfig;
-  readonly onlineSession?: OnlineSessionParams;
-  readonly onConnect: (ctx: SocketScriptContext) => void;
-  readonly onClientMessage: (msg: ClientMessage, ctx: SocketScriptContext) => void;
-  readonly onExitLocal?: () => void;
-}) {
-  const sentFrames: ClientMessage[] = [];
-  const sockets: FakeWebSocket[] = [];
-  let connectionSeq = 0;
-  let latestCtx: GameContextValue | null = null;
-
-  class FakeWebSocket {
-    static readonly CONNECTING = 0;
-    static readonly OPEN = 1;
-    static readonly CLOSED = 3;
-
-    readyState = FakeWebSocket.CONNECTING;
-    onopen: (() => void) | null = null;
-    onmessage: ((event: { data: string }) => void) | null = null;
-    onclose: ((event: { code: number; reason: string }) => void) | null = null;
-    onerror: (() => void) | null = null;
-
-    readonly connectionIndex: number;
-    readonly url: string;
-    readonly ctx: SocketScriptContext;
-
-    constructor(url: string) {
-      this.connectionIndex = ++connectionSeq;
-      this.url = url;
-      sockets.push(this);
-      this.ctx = {
-        connectionIndex: this.connectionIndex,
-        url,
-        deliver: (msg: ServerMessage) => {
-          act(() => {
-            this.onmessage?.({ data: JSON.stringify(msg) });
-          });
-        },
-        closeFromServer: (code = 1006, reason = "") => {
-          if (this.readyState === FakeWebSocket.CLOSED) return;
-          this.readyState = FakeWebSocket.CLOSED;
-          act(() => {
-            this.onclose?.({ code, reason });
-          });
-        },
-      };
-      options.onConnect(this.ctx);
-    }
-
-    open(): void {
-      this.readyState = FakeWebSocket.OPEN;
-      act(() => {
-        this.onopen?.();
-      });
-    }
-
-    closeFromServer(code = 1006, reason = ""): void {
-      this.ctx.closeFromServer(code, reason);
-    }
-
-    send(raw: string): void {
-      const parsed = JSON.parse(raw) as ClientMessage;
-      sentFrames.push(parsed);
-      options.onClientMessage(parsed, this.ctx);
-    }
-
-    close(): void {
-      this.readyState = FakeWebSocket.CLOSED;
-    }
-  }
-
-  function ContextSpy() {
-    latestCtx = useContext(GameContext);
-    return <TurnActions />;
-  }
-
-  const originalWebSocket = globalThis.WebSocket;
-  (globalThis as unknown as { WebSocket: unknown }).WebSocket = FakeWebSocket;
-
-  let dom: MountedDom | null = null;
-  const dispose = (): void => {
-    try {
-      dom?.unmount();
-    } finally {
-      (globalThis as unknown as { WebSocket: unknown }).WebSocket = originalWebSocket;
-    }
-  };
-
-  try {
-    dom = mountInDom(
-      <GameProvider
-        serverUrl="ws://localhost:3030/ws"
-        gameConfig={options.gameConfig}
-        onlineSession={options.onlineSession}
-        reconnectBaseDelayMs={1}
-        onExitLocal={options.onExitLocal}
-      >
-        <AnimationDispatcherProvider>
-          <GameIntroProvider initialComplete>
-            <ContextSpy />
-          </GameIntroProvider>
-        </AnimationDispatcherProvider>
-      </GameProvider>
-    );
-  } catch (err) {
-    dispose();
-    throw err;
-  }
-
-  return {
-    dom,
-    sentFrames,
-    sockets,
-    getCtx: () => latestCtx,
-    dispose,
-  };
-}
+const RECOVERY_TEST_CHILDREN = (
+  <AnimationDispatcherProvider>
+    <GameIntroProvider initialComplete>
+      <TurnActions />
+    </GameIntroProvider>
+  </AnimationDispatcherProvider>
+);
 
 async function waitForSocketCount(sockets: readonly unknown[], expected: number): Promise<void> {
   await act(async () => {
@@ -312,9 +89,9 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
     const initialEvents = [sampleEvent("game_started"), sampleEvent("turn_started")];
     const actionEvent = sampleEvent("card_played");
 
-    const harness = mountRecoveryHarness({
+    const harness = mountGameProviderHarness({
+      children: RECOVERY_TEST_CHILDREN,
       gameConfig: SOLO_CONFIG,
-      onConnect: () => {},
       onClientMessage: (msg, ctx) => {
         if (msg.type === "new_game") {
           ctx.deliver({
@@ -361,7 +138,11 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       harness.dom.clickButton("end-turn-btn");
       expect(harness.getCtx()?.epoch).toBe(1);
       expect(harness.getCtx()?.events).toHaveLength(3);
-      expect(harness.getCtx()?.actionLog).toHaveLength(1);
+      expect(harness.getCtx()?.actionLog.map((entry) => entry.type)).toEqual([
+        ACTION_LOG_TYPE_EVENTS,
+        ACTION_LOG_TYPE_ACTION,
+        ACTION_LOG_TYPE_EVENTS,
+      ]);
 
       // Drop socket #1 unexpectedly
       harness.sockets[0]!.closeFromServer();
@@ -399,7 +180,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       expect(harness.sentFrames.filter((f) => f.type === "action")).toHaveLength(1);
 
       // Deliver authoritative resume snapshot (with empty events)
-      harness.sockets[1]!.ctx.deliver({
+      harness.sockets[1]!.deliver({
         type: "state_update",
         state: currentState,
         legal_actions: ["EndTurn"],
@@ -444,9 +225,9 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       ],
     });
 
-    const harness = mountRecoveryHarness({
+    const harness = mountGameProviderHarness({
+      children: RECOVERY_TEST_CHILDREN,
       gameConfig: HOTSEAT_CONFIG,
-      onConnect: () => {},
       onClientMessage: (msg, ctx) => {
         if (msg.type === "new_game") {
           ctx.deliver({
@@ -499,7 +280,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       expect(harness.sentFrames.filter((f) => f.type === "new_game")).toHaveLength(1);
       expect(harness.sentFrames.filter((f) => f.type === "resume_local_game")).toHaveLength(1);
 
-      harness.sockets[1]!.ctx.deliver({
+      harness.sockets[1]!.deliver({
         type: "state_update",
         state: p1TurnState,
         legal_actions: ["EndTurn"],
@@ -543,9 +324,9 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       ],
     });
 
-    const harness = mountRecoveryHarness({
+    const harness = mountGameProviderHarness({
+      children: RECOVERY_TEST_CHILDREN,
       gameConfig: HOTSEAT_CONFIG,
-      onConnect: () => {},
       onClientMessage: (msg, ctx) => {
         if (msg.type === "new_game") {
           gameRun += 1;
@@ -575,7 +356,10 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       harness.sockets[0]!.open();
       harness.dom.clickButton("end-turn-btn");
       expect(harness.getCtx()?.events).toEqual([sampleEvent("fresh_game_1")]);
-      expect(harness.getCtx()?.actionLog).toHaveLength(1);
+      expect(harness.getCtx()?.actionLog.map((entry) => entry.type)).toEqual([
+        ACTION_LOG_TYPE_EVENTS,
+        ACTION_LOG_TYPE_ACTION,
+      ]);
       expect(harness.dom.query(".hotseat-pass")).not.toBeNull();
 
       // Disconnect: no second socket or silent new_game; lost-session overlay shown
@@ -595,7 +379,11 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       expect(harness.dom.query(".hotseat-pass")).toBeNull();
       expect(harness.getCtx()?.epoch).toBe(0);
       expect(harness.getCtx()?.myPlayerId).toBe("player_0");
-      expect(harness.getCtx()?.actionLog).toEqual([]);
+      expect(harness.getCtx()?.actionLog).toHaveLength(1);
+      expect(harness.getCtx()?.actionLog[0]).toMatchObject({
+        type: ACTION_LOG_TYPE_EVENTS,
+        data: [sampleEvent("fresh_game_2")],
+      });
       expect(harness.getCtx()?.events).toEqual([sampleEvent("fresh_game_2")]);
     } finally {
       harness.dispose();
@@ -604,9 +392,9 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
 
   it("shows lost-session state when server rejects resume with local_session_not_found and recovers via explicit restart", async () => {
     let newGameCount = 0;
-    const harness = mountRecoveryHarness({
+    const harness = mountGameProviderHarness({
+      children: RECOVERY_TEST_CHILDREN,
       gameConfig: SOLO_CONFIG,
-      onConnect: () => {},
       onClientMessage: (msg, ctx) => {
         if (msg.type === "new_game") {
           newGameCount += 1;
@@ -676,7 +464,8 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       initialLobby: lobby,
     };
 
-    const harness = mountRecoveryHarness({
+    const harness = mountGameProviderHarness({
+      children: RECOVERY_TEST_CHILDREN,
       onlineSession,
       onConnect: () => {},
       onClientMessage: () => {},
@@ -684,14 +473,14 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
 
     try {
       harness.sockets[0]!.open();
-      harness.sockets[0]!.ctx.deliver({
+      harness.sockets[0]!.deliver({
         type: "session_joined",
         gameId: "ROOM42",
         playerId: "player_0",
         sessionToken: "online_tok_0",
         lobby,
       });
-      harness.sockets[0]!.ctx.deliver({
+      harness.sockets[0]!.deliver({
         type: "state_update",
         state: createWireState(),
         legal_actions: ["EndTurn"],
@@ -715,14 +504,14 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       expect(harness.dom.queryButton("end-turn-btn")?.disabled).toBe(true);
 
       // Reattach delivers SessionJoined + authoritative StateUpdate
-      harness.sockets[1]!.ctx.deliver({
+      harness.sockets[1]!.deliver({
         type: "session_joined",
         gameId: "ROOM42",
         playerId: "player_0",
         sessionToken: "online_tok_0",
         lobby,
       });
-      harness.sockets[1]!.ctx.deliver({
+      harness.sockets[1]!.deliver({
         type: "state_update",
         state: createWireState({ round: 3 }),
         legal_actions: ["EndTurn"],
@@ -741,9 +530,9 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
   });
 
   it("caps local reconnect retries when replacement sockets open then close before delivering state_update", async () => {
-    const harness = mountRecoveryHarness({
+    const harness = mountGameProviderHarness({
+      children: RECOVERY_TEST_CHILDREN,
       gameConfig: SOLO_CONFIG,
-      onConnect: () => {},
       onClientMessage: (msg, ctx) => {
         if (msg.type === "new_game") {
           ctx.deliver({
@@ -831,9 +620,9 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
         players,
       });
 
-    const harness = mountRecoveryHarness({
+    const harness = mountGameProviderHarness({
+      children: RECOVERY_TEST_CHILDREN,
       gameConfig: HOTSEAT_CONFIG,
-      onConnect: () => {},
       onClientMessage: (msg, ctx) => {
         if (msg.type === "new_game") {
           ctx.deliver({
@@ -927,9 +716,9 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
 
   it("recovers cleanly when an initial new_game is rejected before the first snapshot", async () => {
     let newGameAttempts = 0;
-    const harness = mountRecoveryHarness({
+    const harness = mountGameProviderHarness({
+      children: RECOVERY_TEST_CHILDREN,
       gameConfig: SOLO_CONFIG,
-      onConnect: () => {},
       onClientMessage: (msg, ctx) => {
         if (msg.type === "new_game") {
           newGameAttempts++;
@@ -976,9 +765,9 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
   });
 
   it("sends abandonSessionId on restart and preserves history/actionLog when rolling back a rejected restart", async () => {
-    const harness = mountRecoveryHarness({
+    const harness = mountGameProviderHarness({
+      children: RECOVERY_TEST_CHILDREN,
       gameConfig: SOLO_CONFIG,
-      onConnect: () => {},
       onClientMessage: (msg, ctx) => {
         if (msg.type === "new_game") {
           if (ctx.connectionIndex === 1) {
@@ -1029,7 +818,11 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
         sampleEvent("prev_game_event"),
         sampleEvent("prev_action_event"),
       ]);
-      expect(harness.getCtx()?.actionLog).toHaveLength(1);
+      expect(harness.getCtx()?.actionLog.map((entry) => entry.type)).toEqual([
+        ACTION_LOG_TYPE_EVENTS,
+        ACTION_LOG_TYPE_ACTION,
+        ACTION_LOG_TYPE_EVENTS,
+      ]);
 
       // Exhaust reconnect attempts to reach the Connection Lost screen over a disconnected socket.
       harness.sockets[0]!.closeFromServer();
@@ -1074,7 +867,11 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
         sampleEvent("prev_game_event"),
         sampleEvent("prev_action_event"),
       ]);
-      expect(harness.getCtx()?.actionLog).toHaveLength(1);
+      expect(harness.getCtx()?.actionLog.map((entry) => entry.type)).toEqual([
+        ACTION_LOG_TYPE_EVENTS,
+        ACTION_LOG_TYPE_ACTION,
+        ACTION_LOG_TYPE_EVENTS,
+      ]);
       expect(harness.dom.queryButton("end-turn-btn")?.disabled).toBe(false);
     } finally {
       harness.dispose();
@@ -1101,9 +898,9 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       ],
     });
 
-    const harness = mountRecoveryHarness({
+    const harness = mountGameProviderHarness({
+      children: RECOVERY_TEST_CHILDREN,
       gameConfig: HOTSEAT_CONFIG,
-      onConnect: () => {},
       onClientMessage: (msg, ctx) => {
         if (msg.type === "new_game") {
           if (ctx.connectionIndex === 1) {
@@ -1188,9 +985,9 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
   });
 
   it("keeps previous local game recoverable via Retry when restart socket closes before server reply", async () => {
-    const harness = mountRecoveryHarness({
+    const harness = mountGameProviderHarness({
+      children: RECOVERY_TEST_CHILDREN,
       gameConfig: SOLO_CONFIG,
-      onConnect: () => {},
       onClientMessage: (msg, ctx) => {
         if (msg.type === "new_game" && ctx.connectionIndex === 1) {
           ctx.deliver({
@@ -1261,9 +1058,9 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
   });
 
   it("keeps replacementPendingReset across manual Retry when replacement B created before first snapshot", async () => {
-    const harness = mountRecoveryHarness({
+    const harness = mountGameProviderHarness({
+      children: RECOVERY_TEST_CHILDREN,
       gameConfig: SOLO_CONFIG,
-      onConnect: () => {},
       onClientMessage: (msg, ctx) => {
         if (msg.type === "new_game") {
           if (ctx.connectionIndex === 1) {
@@ -1303,14 +1100,18 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
     try {
       harness.sockets[0]!.open();
       harness.dom.clickButton("end-turn-btn");
-      harness.sockets[0]!.ctx.deliver({
+      harness.sockets[0]!.deliver({
         type: "state_update",
         state: createWireState({ round: 2 }),
         legal_actions: ["EndTurn"],
         epoch: 2,
         events: [sampleEvent("game_a_turn")],
       });
-      expect(harness.getCtx()?.actionLog).toHaveLength(1);
+      expect(harness.getCtx()?.actionLog.map((entry) => entry.type)).toEqual([
+        ACTION_LOG_TYPE_EVENTS,
+        ACTION_LOG_TYPE_ACTION,
+        ACTION_LOG_TYPE_EVENTS,
+      ]);
 
       harness.sockets[0]!.closeFromServer();
       for (let attempt = 1; attempt <= 5; attempt++) {
@@ -1346,7 +1147,11 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       });
       expect(harness.dom.query('[data-testid="session-lost-overlay"]')).toBeNull();
       expect(harness.getCtx()?.events).toEqual([sampleEvent("game_b_start")]);
-      expect(harness.getCtx()?.actionLog).toEqual([]);
+      expect(harness.getCtx()?.actionLog).toHaveLength(1);
+      expect(harness.getCtx()?.actionLog[0]).toMatchObject({
+        type: ACTION_LOG_TYPE_EVENTS,
+        data: [sampleEvent("game_b_start")],
+      });
       expect(harness.getCtx()?.state?.round).toBe(1);
     } finally {
       harness.dispose();
@@ -1375,9 +1180,9 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       ],
     });
 
-    const harness = mountRecoveryHarness({
+    const harness = mountGameProviderHarness({
+      children: RECOVERY_TEST_CHILDREN,
       gameConfig: HOTSEAT_CONFIG,
-      onConnect: () => {},
       onClientMessage: (msg, ctx) => {
         if (msg.type === "new_game") {
           ctx.deliver({

@@ -1,8 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { act, useContext, type ReactNode } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { act, useContext } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Window } from "happy-dom";
 import {
   CARD_MARCH,
   CARD_RAGE,
@@ -12,6 +10,7 @@ import {
   createMinimalPlayer,
   createMinimalState,
 } from "./helpers/clientStateFixtures";
+import { mountInDom } from "./helpers/domTestHarness";
 import {
   REPLAY_ERROR_INVALID_STRUCTURE,
   REPLAY_ERROR_LEGACY_EVENTS,
@@ -126,62 +125,6 @@ function createRustArtifactFixture(): ArtifactData {
         },
       },
     ],
-  };
-}
-
-function mountInDom(node: ReactNode): { container: HTMLElement; unmount: () => void } {
-  const happyWindow = new Window();
-  const prevGlobals = {
-    window: globalThis.window,
-    document: globalThis.document,
-    navigator: globalThis.navigator,
-    HTMLElement: globalThis.HTMLElement,
-    HTMLInputElement: globalThis.HTMLInputElement,
-    HTMLTextAreaElement: globalThis.HTMLTextAreaElement,
-    Node: globalThis.Node,
-    requestAnimationFrame: globalThis.requestAnimationFrame,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>)["IS_REACT_ACT_ENVIRONMENT"],
-  };
-
-  Object.assign(globalThis, {
-    window: happyWindow,
-    document: happyWindow.document,
-    navigator: happyWindow.navigator,
-    HTMLElement: happyWindow.HTMLElement,
-    HTMLInputElement: happyWindow.HTMLInputElement,
-    HTMLTextAreaElement: happyWindow.HTMLTextAreaElement,
-    Node: happyWindow.Node,
-    requestAnimationFrame: (cb: FrameRequestCallback) => {
-      cb(0);
-      return 0;
-    },
-    IS_REACT_ACT_ENVIRONMENT: true,
-  });
-
-  const container = happyWindow.document.createElement("div");
-  happyWindow.document.body.appendChild(container);
-  let root: Root | null = null;
-
-  act(() => {
-    root = createRoot(container as unknown as Element);
-    root.render(node);
-  });
-
-  return {
-    container: container as unknown as HTMLElement,
-    unmount() {
-      try {
-        act(() => {
-          root?.unmount();
-        });
-      } finally {
-        try {
-          void happyWindow.close();
-        } finally {
-          Object.assign(globalThis, prevGlobals);
-        }
-      }
-    },
   };
 }
 

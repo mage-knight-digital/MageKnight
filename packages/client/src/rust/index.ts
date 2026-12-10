@@ -6,6 +6,7 @@ export {
   type LegalAction,
   type LobbySlot,
   type LobbyState,
+  type RustClientPendingInfo,
   type ServerMessage,
   actionType,
   actionData,
@@ -18,6 +19,15 @@ export {
   PENDING_KIND_MANA_SEARCH,
   PENDING_PHASE_SELECT_CARD,
   PENDING_PHASE_SELECT_SPELL,
+  RUST_EVENT_GAME_STARTED,
+  RUST_EVENT_TURN_STARTED,
+  RUST_EVENT_TURN_ENDED,
+  RUST_EVENT_ROUND_ENDED,
+  SESSION_MODE_LOCAL,
+  SESSION_MODE_ONLINE,
+  SESSION_MODE_REPLAY,
+  type LiveSessionMode,
+  type SessionMode,
 } from "./types";
 export {
   groupCardActions,
@@ -50,11 +60,8 @@ export {
 } from "./legalActionUtils";
 export {
   RustGameConnection,
-  SESSION_MODE_LOCAL,
-  SESSION_MODE_ONLINE,
   type ConnectionStatus,
   type RustGameConnectionOptions,
-  type SessionMode,
 } from "./RustGameConnection";
 export {
   LOBBY_STATUS_LOBBY,
