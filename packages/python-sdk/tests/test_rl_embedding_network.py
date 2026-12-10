@@ -26,6 +26,7 @@ from mage_knight_sdk.sim.rl.policy_gradient import (
     Transition,
     _EmbeddingActionScoringNetwork,
 )
+from mage_knight_sdk.sim.rl.vocabularies import SOURCE_VOCAB
 
 
 def _make_state_features() -> StateFeatures:
@@ -749,7 +750,7 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             # A v4/v4 checkpoint with mismatched embedding rows or width fails with a clear shape error.
             bad_rows_path = Path(tmpdir) / "bad_rows.pt"
             bad_rows_model = dict(payload["model_state_dict"])
-            bad_rows_model["source_emb.weight"] = torch.zeros((157, 8))
+            bad_rows_model["source_emb.weight"] = torch.zeros((SOURCE_VOCAB.size + 1, 8))
             torch.save({**payload, "model_state_dict": bad_rows_model}, bad_rows_path)
             with self.assertRaisesRegex(ValueError, "source_emb.weight"):
                 ReinforcePolicy.validate_checkpoint(bad_rows_path)
@@ -834,6 +835,8 @@ class CheckpointCompatibilityTest(unittest.TestCase):
                     "--ppo",
                     "--episodes",
                     "1",
+                    "--device",
+                    "cpu",
                     "--resume",
                     str(current_ckpt),
                     "--checkpoint-dir",
@@ -849,7 +852,10 @@ class CheckpointCompatibilityTest(unittest.TestCase):
                     passed_policy._network.named_parameters(),
                     strict=True,
                 ):
-                    self.assertTrue(torch.equal(orig_param, resumed_param), name)
+                    self.assertTrue(
+                        torch.equal(orig_param.detach().cpu(), resumed_param.detach().cpu()),
+                        name,
+                    )
 
             # Build an incompatible pre-#1253 v3 checkpoint.
             payload = torch.load(current_ckpt, map_location="cpu", weights_only=True)
@@ -898,16 +904,22 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             named_run_ckpts.mkdir(parents=True)
             torch.save(payload, named_run_ckpts / "policy_ep_000010.pt")
 
-            # Isolate pgrep so unrelated local training runs do not mask checkpoint validation.
+            # Isolate pgrep so unrelated local training runs do not mask checkpoint validation,
+            # while recording the pattern to verify preflight commands are not treated as orphans.
             stub_bin = root / "stub_bin"
             stub_bin.mkdir()
+            pgrep_args_file = root / "pgrep_args.txt"
             pgrep_stub = stub_bin / "pgrep"
-            pgrep_stub.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            pgrep_stub.write_text(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$MK_TEST_PGREP_ARGS\"\nexit 1\n",
+                encoding="utf-8",
+            )
             pgrep_stub.chmod(0o755)
 
             train_script = Path(__file__).resolve().parents[1] / "scripts" / "train"
             env = os.environ.copy()
             env["MK_TRAINING_DIR"] = str(training_root)
+            env["MK_TEST_PGREP_ARGS"] = str(pgrep_args_file)
             env["VIRTUAL_ENV"] = sys.prefix
             env["PATH"] = f"{stub_bin}:{Path(sys.executable).parent}:{env.get('PATH', '')}"
             proc = subprocess.run(
@@ -922,6 +934,21 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             self.assertFalse((training_root / ".train.pid").exists())
             self.assertFalse((training_root / ".active_run").exists())
             self.assertFalse((training_root / "runs" / "legacy-run" / "train.log").exists())
+
+            import re
+
+            pgrep_args = pgrep_args_file.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(pgrep_args[0], "-f")
+            orphan_pattern = pgrep_args[1]
+            self.assertIsNotNone(
+                re.search(orphan_pattern, f"{sys.executable} -m mage_knight_sdk.cli.train_rl --episodes 1")
+            )
+            self.assertIsNone(
+                re.search(
+                    orphan_pattern,
+                    f"{sys.executable} -c from mage_knight_sdk.cli.train_rl import _build_parser",
+                )
+            )
 
             # scripts/train list handles apostrophes in MK_TRAINING_DIR safely.
             list_proc = subprocess.run(
@@ -1005,7 +1032,8 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             self.assertTrue(venv_marker.exists(), "scripts/train did not prefer VIRTUAL_ENV/bin/python3")
             self.assertIn("vocabulary_version=3", venv_proc.stderr)
 
-            # 2d. Brand-new scripts/train start with no checkpoints/ dir succeeds and writes train.log.
+            # 2d. Brand-new scripts/train start with no checkpoints/ dir completes an episode cleanly.
+            import json
             import signal
             import time
 
@@ -1036,23 +1064,74 @@ class CheckpointCompatibilityTest(unittest.TestCase):
                 check=False,
             )
             pid_file = training_root / ".train.pid"
+            child_pid: int | None = None
             try:
                 self.assertEqual(fresh_proc.returncode, 0, msg=fresh_proc.stdout + fresh_proc.stderr)
+                pid_match = re.search(r"Training started \(PID (\d+)\)", fresh_proc.stdout)
+                if pid_match is not None:
+                    child_pid = int(pid_match.group(1))
+                elif pid_file.exists():
+                    try:
+                        child_pid = int(pid_file.read_text(encoding="utf-8").strip())
+                    except ValueError:
+                        child_pid = None
                 fresh_dir = training_root / "runs" / "brand-new-run"
                 fresh_log = fresh_dir / "train.log"
+                fresh_metrics = fresh_dir / "training_log.ndjson"
                 self.assertTrue(fresh_dir.is_dir())
-                deadline = time.monotonic() + 15.0
+                deadline = time.monotonic() + 30.0
+                metrics_lines: list[str] = []
                 while time.monotonic() < deadline:
-                    if fresh_log.is_file() and fresh_log.stat().st_size > 0:
-                        break
+                    if fresh_metrics.is_file():
+                        raw_metrics = fresh_metrics.read_text(encoding="utf-8")
+                        if "\n" in raw_metrics:
+                            metrics_lines = [line for line in raw_metrics.splitlines() if line.strip()]
+                            if metrics_lines:
+                                break
+                    if child_pid is not None:
+                        try:
+                            os.kill(child_pid, 0)
+                        except ProcessLookupError:
+                            # Child exited — check metrics one final time before exiting loop.
+                            if fresh_metrics.is_file():
+                                metrics_lines = [
+                                    line
+                                    for line in fresh_metrics.read_text(encoding="utf-8").splitlines()
+                                    if line.strip()
+                                ]
+                            break
+                        except PermissionError:
+                            pass
                     time.sleep(0.1)
-                self.assertTrue(fresh_log.is_file(), "train.log was not created")
-                self.assertGreater(fresh_log.stat().st_size, 0, "train.log remained empty")
+                log_diag = fresh_log.read_text(encoding="utf-8") if fresh_log.is_file() else "<missing train.log>"
+                self.assertTrue(fresh_log.is_file(), f"train.log was not created: {fresh_proc.stdout + fresh_proc.stderr}")
+                self.assertGreater(fresh_log.stat().st_size, 0, f"train.log remained empty: {log_diag}")
+                self.assertEqual(len(metrics_lines), 1, f"expected 1 episode metric record; train.log:\n{log_diag}")
+                record = json.loads(metrics_lines[0])
+                self.assertEqual(record["episode"], 1, f"unexpected episode record {record}; train.log:\n{log_diag}")
+                self.assertNotEqual(record["outcome"], "engine_error", f"engine error in {record}; train.log:\n{log_diag}")
+                self.assertNotEqual(
+                    record["termination_cause"],
+                    "engine_failure",
+                    f"engine failure in {record}; train.log:\n{log_diag}",
+                )
+                self.assertGreater(record["steps"], 0, f"expected >0 steps in {record}; train.log:\n{log_diag}")
+                self.assertGreater(
+                    record["optimization"]["action_count"],
+                    0,
+                    f"expected >0 actions in {record}; train.log:\n{log_diag}",
+                )
             finally:
-                if pid_file.exists():
+                target_pid = child_pid
+                if target_pid is None and pid_file.exists():
                     try:
-                        os.kill(int(pid_file.read_text(encoding="utf-8").strip()), signal.SIGTERM)
-                    except (OSError, ValueError):
+                        target_pid = int(pid_file.read_text(encoding="utf-8").strip())
+                    except ValueError:
+                        target_pid = None
+                if target_pid is not None:
+                    try:
+                        os.kill(target_pid, signal.SIGTERM)
+                    except OSError:
                         pass
 
             # 3. Evaluation CLI fails early with exit code 2 before creating output directory.

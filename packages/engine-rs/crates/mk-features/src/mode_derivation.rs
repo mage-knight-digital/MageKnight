@@ -132,142 +132,211 @@ mod tests {
     #[test]
     fn derived_modes_match_mode_vocab_exactly() {
         let card = CardId::from(TEST_CARD_ID);
-        let active_pendings = vec![
-            ActivePending::Choice(PendingChoice {
-                card_id: Some(card.clone()),
-                skill_id: None,
-                unit_instance_id: None,
-                options: vec![],
-                continuation: vec![],
-                movement_bonus_applied: false,
-                resolution: ChoiceResolution::Standard,
-            }),
-            ActivePending::DiscardForBonus(PendingDiscardForBonus {
-                source_card_id: card.clone(),
-                choice_options: vec![],
-                bonus_per_card: 1,
-                max_discards: 1,
-                discard_filter: DiscardForBonusFilter::AnyMaxOneWound,
-            }),
-            ActivePending::Decompose(PendingDecompose {
-                source_card_id: card.clone(),
-                mode: EffectMode::Basic,
-            }),
-            ActivePending::MaximalEffect(PendingMaximalEffect {
-                source_card_id: card.clone(),
-                multiplier: 2,
-                effect_kind: EffectMode::Basic,
-            }),
-            ActivePending::BookOfWisdom(PendingBookOfWisdom {
-                source_card_id: card.clone(),
-                mode: EffectMode::Basic,
-                phase: BookOfWisdomPhase::SelectCard,
-                thrown_card_color: None,
-                available_offer_cards: Default::default(),
-            }),
-            ActivePending::Training(PendingTraining {
-                source_card_id: card.clone(),
-                mode: EffectMode::Basic,
-                phase: BookOfWisdomPhase::SelectCard,
-                thrown_card_color: None,
-                available_offer_cards: Default::default(),
-            }),
-            ActivePending::TacticDecision(PendingTacticDecision::ManaSteal),
-            ActivePending::LevelUpReward(PendingLevelUpReward {
-                level: 2,
-                drawn_skills: Default::default(),
-                phase: LevelUpRewardPhase::SelectSkill,
-            }),
-            ActivePending::DeepMineChoice {
-                colors: Default::default(),
-            },
-            ActivePending::GladeWoundChoice,
-            ActivePending::BannerProtectionChoice,
-            ActivePending::SourceOpeningReroll {
-                die_id: SourceDieId::from(TEST_DIE_ID),
-            },
-            ActivePending::Meditation(PendingMeditation {
-                version: EffectMode::Basic,
-                phase: MeditationPhase::SelectCards,
-                selected_card_ids: vec![],
-                selected_discard_indices: vec![],
-            }),
-            ActivePending::PlunderDecision,
-            ActivePending::UnitMaintenance(Default::default()),
-            ActivePending::TerrainCostReduction(PendingTerrainCostReduction {
-                mode: TerrainCostReductionMode::Hex,
-                reduction: 1,
-                minimum_cost: 0,
-                available_coordinates: vec![],
-                available_terrains: vec![],
-            }),
-            ActivePending::TerrainCostReduction(PendingTerrainCostReduction {
-                mode: TerrainCostReductionMode::Terrain,
-                reduction: 1,
-                minimum_cost: 0,
-                available_coordinates: vec![],
-                available_terrains: vec![],
-            }),
-            ActivePending::CardEndTurnEffect(PendingCardEndTurnEffect {
-                source_card_id: card.clone(),
-                effect: CardEndTurnEffect::OfferDiscardReclaim {
-                    allow_wounds: false,
+        let active_pendings: Vec<(ActivePending, &str)> = vec![
+            (
+                ActivePending::Choice(PendingChoice {
+                    card_id: Some(card.clone()),
+                    skill_id: None,
+                    unit_instance_id: None,
+                    options: vec![],
+                    continuation: vec![],
+                    movement_bonus_applied: false,
+                    resolution: ChoiceResolution::Standard,
+                }),
+                "pending_choice",
+            ),
+            (
+                ActivePending::DiscardForBonus(PendingDiscardForBonus {
+                    source_card_id: card.clone(),
+                    choice_options: vec![],
+                    bonus_per_card: 1,
+                    max_discards: 1,
+                    discard_filter: DiscardForBonusFilter::AnyMaxOneWound,
+                }),
+                "pending_discard_for_bonus",
+            ),
+            (
+                ActivePending::Decompose(PendingDecompose {
+                    source_card_id: card.clone(),
+                    mode: EffectMode::Basic,
+                }),
+                "pending_decompose",
+            ),
+            (
+                ActivePending::MaximalEffect(PendingMaximalEffect {
+                    source_card_id: card.clone(),
+                    multiplier: 2,
+                    effect_kind: EffectMode::Basic,
+                }),
+                "pending_maximal_effect",
+            ),
+            (
+                ActivePending::BookOfWisdom(PendingBookOfWisdom {
+                    source_card_id: card.clone(),
+                    mode: EffectMode::Basic,
+                    phase: BookOfWisdomPhase::SelectCard,
+                    thrown_card_color: None,
+                    available_offer_cards: Default::default(),
+                }),
+                "pending_book_of_wisdom",
+            ),
+            (
+                ActivePending::Training(PendingTraining {
+                    source_card_id: card.clone(),
+                    mode: EffectMode::Basic,
+                    phase: BookOfWisdomPhase::SelectCard,
+                    thrown_card_color: None,
+                    available_offer_cards: Default::default(),
+                }),
+                "pending_training",
+            ),
+            (
+                ActivePending::TacticDecision(PendingTacticDecision::ManaSteal),
+                "pending_tactic_decision",
+            ),
+            (
+                ActivePending::LevelUpReward(PendingLevelUpReward {
+                    level: 2,
+                    drawn_skills: Default::default(),
+                    phase: LevelUpRewardPhase::SelectSkill,
+                }),
+                "pending_level_up",
+            ),
+            (
+                ActivePending::DeepMineChoice {
+                    colors: Default::default(),
                 },
-            }),
-            ActivePending::CardEndTurnEffect(PendingCardEndTurnEffect {
-                source_card_id: card.clone(),
-                effect: CardEndTurnEffect::OfferDeckPlacement {
-                    destination: CardDeckPosition::Top,
-                    requires_non_empty_deck: false,
+                "pending_deep_mine",
+            ),
+            (ActivePending::GladeWoundChoice, "pending_glade_wound"),
+            (
+                ActivePending::BannerProtectionChoice,
+                "pending_banner_protection",
+            ),
+            (
+                ActivePending::SourceOpeningReroll {
+                    die_id: SourceDieId::from(TEST_DIE_ID),
                 },
-            }),
-            ActivePending::UnitAbilityChoice {
-                unit_instance_id: UnitInstanceId::from(TEST_UNIT_INST_ID),
-                options: vec![],
-                wound_self: false,
-                remaining_choices: 0,
-            },
-            ActivePending::SubsetSelection(SubsetSelectionState {
-                kind: SubsetSelectionKind::Rethink,
-                pool_size: 1,
-                max_selections: 1,
-                min_selections: 0,
-                selected: vec![],
-            }),
-            ActivePending::SelectCombatEnemy {
-                unit_instance_id: None,
-                eligible_enemy_ids: vec![],
-                template: SelectEnemyTemplate::new(),
-                continuation: vec![],
-            },
-            ActivePending::SiteRewardChoice {
-                reward: SiteReward::Spell { count: 1 },
-                reward_index: 0,
-            },
-            ActivePending::ArtifactSelection(PendingArtifactSelection {
-                choices: Default::default(),
-                keep_count: 1,
-            }),
-            ActivePending::CrystalRollColorChoice {
-                remaining_rolls: 1,
-            },
+                "pending_source_opening_reroll",
+            ),
+            (
+                ActivePending::Meditation(PendingMeditation {
+                    version: EffectMode::Basic,
+                    phase: MeditationPhase::SelectCards,
+                    selected_card_ids: vec![],
+                    selected_discard_indices: vec![],
+                }),
+                "pending_meditation",
+            ),
+            (ActivePending::PlunderDecision, "pending_plunder_decision"),
+            (
+                ActivePending::UnitMaintenance(Default::default()),
+                "pending_unit_maintenance",
+            ),
+            (
+                ActivePending::TerrainCostReduction(PendingTerrainCostReduction {
+                    mode: TerrainCostReductionMode::Hex,
+                    reduction: 1,
+                    minimum_cost: 0,
+                    available_coordinates: vec![],
+                    available_terrains: vec![],
+                }),
+                "pending_hex_cost_reduction",
+            ),
+            (
+                ActivePending::TerrainCostReduction(PendingTerrainCostReduction {
+                    mode: TerrainCostReductionMode::Terrain,
+                    reduction: 1,
+                    minimum_cost: 0,
+                    available_coordinates: vec![],
+                    available_terrains: vec![],
+                }),
+                "pending_terrain_cost_reduction",
+            ),
+            (
+                ActivePending::CardEndTurnEffect(PendingCardEndTurnEffect {
+                    source_card_id: card.clone(),
+                    effect: CardEndTurnEffect::OfferDiscardReclaim {
+                        allow_wounds: false,
+                    },
+                }),
+                "pending_crystal_joy_reclaim",
+            ),
+            (
+                ActivePending::CardEndTurnEffect(PendingCardEndTurnEffect {
+                    source_card_id: card.clone(),
+                    effect: CardEndTurnEffect::OfferDeckPlacement {
+                        destination: CardDeckPosition::Top,
+                        requires_non_empty_deck: false,
+                    },
+                }),
+                "pending_steady_tempo",
+            ),
+            (
+                ActivePending::UnitAbilityChoice {
+                    unit_instance_id: UnitInstanceId::from(TEST_UNIT_INST_ID),
+                    options: vec![],
+                    wound_self: false,
+                    remaining_choices: 0,
+                },
+                "pending_choice",
+            ),
+            (
+                ActivePending::SubsetSelection(SubsetSelectionState {
+                    kind: SubsetSelectionKind::Rethink,
+                    pool_size: 1,
+                    max_selections: 1,
+                    min_selections: 0,
+                    selected: vec![],
+                }),
+                "pending_choice",
+            ),
+            (
+                ActivePending::SelectCombatEnemy {
+                    unit_instance_id: None,
+                    eligible_enemy_ids: vec![],
+                    template: SelectEnemyTemplate::new(),
+                    continuation: vec![],
+                },
+                "pending_choice",
+            ),
+            (
+                ActivePending::SiteRewardChoice {
+                    reward: SiteReward::Spell { count: 1 },
+                    reward_index: 0,
+                },
+                "pending_reward",
+            ),
+            (
+                ActivePending::ArtifactSelection(PendingArtifactSelection {
+                    choices: Default::default(),
+                    keep_count: 1,
+                }),
+                "pending_artifact_selection",
+            ),
+            (
+                ActivePending::CrystalRollColorChoice {
+                    remaining_rolls: 1,
+                },
+                "pending_crystal_roll",
+            ),
         ];
 
-        let mut states = Vec::new();
+        let mut cases: Vec<(GameState, &str)> = Vec::new();
         // TacticsSelection phase
         let mut tactics = base_turn_state();
         tactics.round_phase = RoundPhase::TacticsSelection;
-        states.push(tactics);
+        cases.push((tactics, "tactics_selection"));
         // Normal turn and combat
-        states.push(base_turn_state());
+        cases.push((base_turn_state(), "normal_turn"));
         let mut combat = base_turn_state();
         combat.combat = Some(Box::new(CombatState::default()));
-        states.push(combat);
+        cases.push((combat, "combat"));
         // Every active pending branch
-        for pending in active_pendings {
+        for (pending, expected) in active_pendings {
             let mut s = base_turn_state();
             s.players[0].pending.active = Some(pending);
-            states.push(s);
+            cases.push((s, expected));
         }
         // Deferred rewards and level-ups
         let mut deferred_reward = base_turn_state();
@@ -276,7 +345,7 @@ mod tests {
             .pending
             .deferred
             .push(DeferredPending::Rewards(Default::default()));
-        states.push(deferred_reward);
+        cases.push((deferred_reward, "pending_reward"));
         let mut deferred_lvl = base_turn_state();
         deferred_lvl
             .players[0]
@@ -287,11 +356,12 @@ mod tests {
                 drawn_skills: Default::default(),
                 phase: LevelUpRewardPhase::SelectSkill,
             }]));
-        states.push(deferred_lvl);
+        cases.push((deferred_lvl, "pending_level_up"));
 
         let mut derived = BTreeSet::new();
-        for s in &states {
+        for (s, expected) in &cases {
             let mode_str = derive_mode_str(s, 0);
+            assert_eq!(mode_str, *expected);
             let mode_id = derive_mode(s, 0);
             assert!(mode_id > 0, "derived mode '{mode_str}' mapped to <UNK>");
             assert_eq!(MODE_VOCAB.decode(mode_id), Some(mode_str));

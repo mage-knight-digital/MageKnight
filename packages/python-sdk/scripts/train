@@ -182,7 +182,7 @@ cmd_start() {
 
     # Check for orphaned processes
     local orphans
-    orphans=$(pgrep -f "mage_knight_sdk.cli.train_rl" 2>/dev/null || true)
+    orphans=$(pgrep -f ' -m mage_knight_sdk\.cli\.train_rl' 2>/dev/null || true)
     if [ -n "$orphans" ]; then
         echo "ERROR: Found orphaned train_rl process(es): $orphans"
         echo "  Kill them first: kill $orphans"
