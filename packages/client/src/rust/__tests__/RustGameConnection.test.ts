@@ -241,6 +241,20 @@ test("production action utilities and connection dispatch handle corrected Legal
 test("invalid Rust WebSocket frames are reported before callbacks", () => {
   const { connection, options, deliver } = openConnection();
   try {
+    const validProposal = {
+      initiatorId: "player_0",
+      initiatorIdx: 0,
+      hexCoord: { q: 2, r: 0 },
+      cityColor: "blue",
+      invitedPlayerIds: ["player_1"],
+      invitedPlayerIdxs: [1],
+      distribution: [
+        { playerId: "player_0", playerIdx: 0, enemyCount: 1 },
+        { playerId: "player_1", playerIdx: 1, enemyCount: 1 },
+      ],
+      acceptedPlayerIds: [],
+      acceptedPlayerIdxs: [],
+    };
     const baseState = createMinimalState({ currentPlayerId: "player_0" });
     const invalidFrames = [
       "{",
@@ -288,6 +302,34 @@ test("invalid Rust WebSocket frames are reported before callbacks", () => {
         epoch: 0,
         events: [],
       }),
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: { ...baseState, pendingCooperativeAssault: { ...validProposal, distribution: null } },
+        legal_actions: [],
+        epoch: 0,
+        events: [],
+      }),
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: { ...baseState, pendingCooperativeAssault: { ...validProposal, initiatorId: "" } },
+        legal_actions: [],
+        epoch: 0,
+        events: [],
+      }),
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: { ...baseState, pendingCooperativeAssault: { ...validProposal, hexCoord: { q: 1.5, r: 0 } } },
+        legal_actions: [],
+        epoch: 0,
+        events: [],
+      }),
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: { ...baseState, pendingCooperativeAssault: { ...validProposal, invitedPlayerIds: "player_1" } },
+        legal_actions: [],
+        epoch: 0,
+        events: [],
+      }),
       JSON.stringify({ type: SERVER_MSG_SESSION_JOINED, gameId: "FIXTURE", lobby: null }),
       JSON.stringify({ type: "unsupported_message" }),
     ];
@@ -295,6 +337,19 @@ test("invalid Rust WebSocket frames are reported before callbacks", () => {
     expect(options.onError).toHaveBeenCalledTimes(invalidFrames.length);
     expect(options.onGameUpdate).not.toHaveBeenCalled();
     expect(options.onSessionJoined).not.toHaveBeenCalled();
+
+    // Control: valid pendingCooperativeAssault snapshot succeeds cleanly
+    deliver(
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: { ...baseState, pendingCooperativeAssault: validProposal },
+        legal_actions: [],
+        epoch: 1,
+        events: [],
+      }),
+    );
+    expect(options.onError).toHaveBeenCalledTimes(invalidFrames.length);
+    expect(options.onGameUpdate).toHaveBeenCalledTimes(1);
   } finally {
     connection.disconnect();
   }

@@ -330,22 +330,29 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
   );
 }
 
+function isTopmostDialog(dialog: HTMLElement): boolean {
+  if (document.querySelector(".online-reconnect-overlay") !== null) {
+    return false;
+  }
+  const modals = document.querySelectorAll('[aria-modal="true"]');
+  return modals.length > 0 && modals[modals.length - 1] === dialog;
+}
+
 export interface CooperativeAssaultViewProps {
   readonly model: CooperativeAssaultViewModel;
   readonly epoch: number;
   readonly onDispatch: (action: LegalAction, actionEpoch: number) => void;
-  readonly isProposeModalOpen?: boolean;
-  readonly onProposeModalOpenChange?: (isOpen: boolean) => void;
+  readonly isProposeModalOpen: boolean;
+  readonly onProposeModalOpenChange: (isOpen: boolean) => void;
 }
 
 export function CooperativeAssaultView({
   model,
   epoch,
   onDispatch,
-  isProposeModalOpen: controlledOpen,
+  isProposeModalOpen: proposeModalRequestedOpen,
   onProposeModalOpenChange,
 }: CooperativeAssaultViewProps) {
-  const [uncontrolledOpenEpoch, setUncontrolledOpenEpoch] = useState<number | null>(null);
   const [selectedCityKey, setSelectedCityKey] = useState<string | null>(null);
   const [selectedDistKey, setSelectedDistKey] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -354,8 +361,7 @@ export function CooperativeAssaultView({
   const previousFocusedElementRef = useRef<HTMLElement | null>(null);
 
   const isProposeModalOpen =
-    model.mode === "propose_available" &&
-    (controlledOpen !== undefined ? controlledOpen : uncontrolledOpenEpoch === epoch);
+    model.mode === "propose_available" && proposeModalRequestedOpen;
 
   const activeModalKind =
     model.mode === "respond" || model.mode === "waiting_initiator"
@@ -366,20 +372,22 @@ export function CooperativeAssaultView({
 
   const updateProposeModalOpen = useCallback(
     (next: boolean) => {
-      if (controlledOpen === undefined) {
-        setUncontrolledOpenEpoch(next ? epoch : null);
-      }
       setSelectedCityKey(null);
       setSelectedDistKey(null);
-      onProposeModalOpenChange?.(next);
+      onProposeModalOpenChange(next);
     },
-    [controlledOpen, epoch, onProposeModalOpenChange],
+    [onProposeModalOpenChange],
   );
 
-  // Move focus into the active dialog on open, and restore focus on close
+  // Move focus into the active dialog on open (unless covered by handoff/reconnect modal),
+  // and restore focus on close. Re-checks on epoch so dismissal of HotseatPassScreen into
+  // another player's dialog moves focus in cleanly.
   useEffect(() => {
     const dialog = dialogRef.current;
     if (activeModalKind !== null && dialog) {
+      if (!isTopmostDialog(dialog)) {
+        return;
+      }
       if (
         previousFocusedElementRef.current === null &&
         document.activeElement instanceof HTMLElement &&
@@ -407,24 +415,24 @@ export function CooperativeAssaultView({
     }
 
     wasAnyModalOpenRef.current = activeModalKind !== null;
-  }, [activeModalKind, model.mode]);
+  }, [activeModalKind, epoch, model.mode]);
 
-  // Trap Tab navigation inside all active modals and close proposal modal on Escape
+  // Trap Tab navigation while this dialog is topmost; suspend during HotseatPassScreen handoff
   useEffect(() => {
     if (activeModalKind === null) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
+      const dialog = dialogRef.current;
+      if (!dialog || !isTopmostDialog(dialog)) {
+        return;
+      }
       if (event.key === "Escape" && activeModalKind === "propose") {
         event.preventDefault();
         updateProposeModalOpen(false);
         return;
       }
       if (event.key !== "Tab") {
-        return;
-      }
-      const dialog = dialogRef.current;
-      if (!dialog) {
         return;
       }
       const focusables = getFocusableElements(dialog);

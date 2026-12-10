@@ -1070,8 +1070,21 @@ async fn websocket_contract_fixture() {
     )
     .await;
     let p0_after_cancel = ws_recv_json(&mut online).await;
-    let _p1_after_cancel = ws_recv_json(&mut online_p2).await;
+    let p1_after_cancel = ws_recv_json(&mut online_p2).await;
+    assert_eq!(p0_after_cancel["type"], MSG_STATE_UPDATE);
+    assert_eq!(p0_after_cancel["state"]["viewerPlayerId"], SAMPLE_PLAYER_ID);
     assert!(p0_after_cancel["state"].get("pendingCooperativeAssault").is_none());
+    assert_eq!(p1_after_cancel["type"], MSG_STATE_UPDATE);
+    assert_eq!(p1_after_cancel["state"]["viewerPlayerId"], SAMPLE_PLAYER_1_ID);
+    assert!(p1_after_cancel["state"].get("pendingCooperativeAssault").is_none());
+    assert!(
+        !p1_after_cancel["legal_actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|action| action.get("RespondToCooperativeProposal").is_some()),
+        "cancelled proposal must remove responder actions: {p1_after_cancel}"
+    );
 
     replace_generated_id(&mut joined["gameId"], FIXTURE_ROOM_ID);
     replace_generated_id(&mut joined["sessionToken"], FIXTURE_SESSION_TOKEN);

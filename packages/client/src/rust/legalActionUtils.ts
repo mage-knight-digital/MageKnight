@@ -1265,23 +1265,6 @@ export interface CooperativeAssaultActions {
   readonly cancelAction?: LegalAction;
 }
 
-function isNonNegativeSafeInt(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
-function isValidHexCoord(
-  coord: unknown,
-): coord is { readonly q: number; readonly r: number } {
-  return typeof coord === "object" &&
-    coord !== null &&
-    "q" in coord &&
-    "r" in coord &&
-    typeof coord.q === "number" &&
-    Number.isSafeInteger(coord.q) &&
-    typeof coord.r === "number" &&
-    Number.isSafeInteger(coord.r);
-}
-
 /**
  * Extract exact server-provided cooperative assault proposal, response, and
  * cancellation actions without synthesizing or mutating payloads.
@@ -1302,48 +1285,15 @@ export function extractCooperativeAssaultActions(
     if (typeof action !== "object" || action === null) continue;
 
     if (ACTION_PROPOSE_COOPERATIVE_ASSAULT in action) {
-      const payload: unknown = action.ProposeCooperativeAssault;
-      if (typeof payload !== "object" || payload === null) continue;
-      if (
-        !("hex_coord" in payload) ||
-        !("invited_player_idxs" in payload) ||
-        !("distribution" in payload)
-      ) {
-        continue;
-      }
-      const hexCoord = payload.hex_coord;
-      const invited = payload.invited_player_idxs;
-      const distribution = payload.distribution;
-      if (
-        !isValidHexCoord(hexCoord) ||
-        !Array.isArray(invited) ||
-        !invited.every(isNonNegativeSafeInt) ||
-        !Array.isArray(distribution) ||
-        !distribution.every(
-          (entry): entry is readonly [number, number] =>
-            Array.isArray(entry) &&
-            entry.length === 2 &&
-            isNonNegativeSafeInt(entry[0]) &&
-            isNonNegativeSafeInt(entry[1]),
-        )
-      ) {
-        continue;
-      }
+      const payload = action.ProposeCooperativeAssault;
       proposeOptions.push({
-        hexCoord,
-        invitedPlayerIdxs: invited,
-        distribution,
+        hexCoord: payload.hex_coord,
+        invitedPlayerIdxs: payload.invited_player_idxs,
+        distribution: payload.distribution,
         action,
       });
     } else if (ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL in action) {
-      const payload: unknown = action.RespondToCooperativeProposal;
-      if (typeof payload !== "object" || payload === null || !("accept" in payload)) {
-        continue;
-      }
-      if (typeof payload.accept !== "boolean") {
-        continue;
-      }
-      if (payload.accept) {
+      if (action.RespondToCooperativeProposal.accept) {
         acceptAction = action;
       } else {
         declineAction = action;

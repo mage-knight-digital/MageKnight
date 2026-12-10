@@ -541,8 +541,24 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
       mounted.dom.clickButton("coop-accept-btn");
       expect(mounted.sentActions).toHaveLength(1);
 
+      // Focus trap must suspend while HotseatPassScreen is topmost so Tab keeps Reveal turn accessible
+      const revealBtn = mounted.dom.query(".hotseat-pass__button");
+      expect(revealBtn).not.toBeNull();
+      act(() => {
+        revealBtn?.focus();
+      });
+      const tabDuringHandoff = new KeyboardEvent("keydown", { key: "Tab", cancelable: true });
+      act(() => {
+        window.dispatchEvent(tabDuringHandoff);
+      });
+      expect(tabDuringHandoff.defaultPrevented).toBe(false);
+      expect(Object.is(document.activeElement, revealBtn)).toBe(true);
+
       mounted.dom.clickText("button", "Reveal turn");
       expect(mounted.dom.container.textContent).toContain("Goldyx (You)");
+      expect(Object.is(document.activeElement, mounted.dom.queryButton("coop-decline-btn"))).toBe(
+        true,
+      );
       expect(
         mounted.dom.query('[data-testid="coop-participant-player_1"]')?.textContent
       ).toContain("Accepted");
@@ -712,11 +728,12 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
     }
 
     // 3. Online uninvited 3rd player sees WaitingOverlay, zero cooperative action buttons
+    // (even if response tokens were injected alongside uninvited status)
     const uninvitedOnline = mountCoopSessionHarness({
       onlinePlayerId: "player_2",
       initialSnapshot: {
         epoch: 50,
-        legalActions: [],
+        legalActions: [acceptAction, declineAction],
         state: createWireState({
           turnOrder: ["player_0", "player_1", "player_2"],
           currentPlayerId: "player_0",
@@ -767,7 +784,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
     });
 
     const sharedState = createMinimalState({
-      turnOrder: ["player_0", "player_1", "player_2"],
+      turnOrder: ["player_0", "player_1", "player_2", "player_3"],
       currentPlayerId: "player_0",
       viewerPlayerId: "player_1",
       pendingCooperativeAssault: proposal,
@@ -775,17 +792,24 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
         createMinimalPlayer({ id: "player_0", hero: HERO_ARYTHEA }),
         createMinimalPlayer({ id: "player_1", hero: HERO_TOVAK }),
         createMinimalPlayer({ id: "player_2", hero: HERO_GOLDYX }),
+        createMinimalPlayer({ id: "player_3", hero: HERO_ARYTHEA }),
       ],
     });
 
-    // Wrong displayed player (player_0 or already-accepted player_2) cannot render response controls
-    for (const wrongPlayerId of ["player_0", "player_2", "unknown_player"]) {
+    // Wrong displayed player (initiator player_0, accepted player_2, uninvited player_3) with matching
+    // viewerPlayerId still cannot render response controls even when response tokens are present
+    for (const wrongPlayerId of ["player_0", "player_2", "player_3"]) {
       const dom = mountInDom(
         <GameContext.Provider
-          value={createMockGameContext(sharedState, [acceptAction, declineAction], () => {}, {
-            myPlayerId: wrongPlayerId,
-            epoch: 7,
-          })}
+          value={createMockGameContext(
+            { ...sharedState, viewerPlayerId: wrongPlayerId },
+            [acceptAction, declineAction],
+            () => {},
+            {
+              myPlayerId: wrongPlayerId,
+              epoch: 7,
+            },
+          )}
         >
           <OverlayProvider>
             <CooperativeAssaultOverlay />
@@ -798,6 +822,26 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
       } finally {
         dom.unmount();
       }
+    }
+
+    // Unknown player cannot render response controls
+    const unknownDom = mountInDom(
+      <GameContext.Provider
+        value={createMockGameContext(sharedState, [acceptAction, declineAction], () => {}, {
+          myPlayerId: "unknown_player",
+          epoch: 7,
+        })}
+      >
+        <OverlayProvider>
+          <CooperativeAssaultOverlay />
+        </OverlayProvider>
+      </GameContext.Provider>
+    );
+    try {
+      expect(unknownDom.queryButton("coop-accept-btn")).toBeNull();
+      expect(unknownDom.queryButton("coop-decline-btn")).toBeNull();
+    } finally {
+      unknownDom.unmount();
     }
 
     // Mismatched viewerPlayerId hides even for invited player_1

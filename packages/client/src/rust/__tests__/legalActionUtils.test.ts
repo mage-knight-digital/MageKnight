@@ -525,13 +525,14 @@ describe("cooperative assault legal action extractors", () => {
     const accept: LegalAction = { RespondToCooperativeProposal: { accept: true } };
     const decline: LegalAction = { RespondToCooperativeProposal: { accept: false } };
     const state = createMinimalState({
-      turnOrder: ["player_0", "player_1", "player_2"],
+      turnOrder: ["player_0", "player_1", "player_2", "player_3"],
       currentPlayerId: "player_0",
       viewerPlayerId: "player_1",
       players: [
         createMinimalPlayer({ id: "player_0" }),
         createMinimalPlayer({ id: "player_1" }),
         createMinimalPlayer({ id: "player_2" }),
+        createMinimalPlayer({ id: "player_3" }),
       ],
       pendingCooperativeAssault: {
         initiatorId: "player_0",
@@ -555,40 +556,13 @@ describe("cooperative assault legal action extractors", () => {
     expect(isCooperativeAssaultResponder({ ...state, viewerPlayerId: "player_0" }, "player_0", [accept])).toBe(false);
     // Already-accepted invitee cannot respond again
     expect(isCooperativeAssaultResponder({ ...state, viewerPlayerId: "player_2" }, "player_2", [accept])).toBe(false);
+    // Non-initiator, uninvited player with matching viewerPlayerId and response actions is excluded
+    expect(
+      isCooperativeAssaultResponder({ ...state, viewerPlayerId: "player_3" }, "player_3", [accept, decline]),
+    ).toBe(false);
     // Mismatched viewerPlayerId blocks submission under wrong player
     expect(isCooperativeAssaultResponder({ ...state, viewerPlayerId: "player_0" }, "player_1", [accept])).toBe(false);
     // Requires at least one RespondToCooperativeProposal legal action
     expect(isCooperativeAssaultResponder(state, "player_1", ["EndTurn"])).toBe(false);
-  });
-
-  it("ignores malformed runtime cooperative action payloads without crashing", () => {
-    const validAccept: LegalAction = { RespondToCooperativeProposal: { accept: true } };
-    const malformedActions: LegalAction[] = JSON.parse(
-      JSON.stringify([
-        { ProposeCooperativeAssault: {} },
-        {
-          ProposeCooperativeAssault: {
-            hex_coord: { q: 2 },
-            invited_player_idxs: [1],
-            distribution: [[0, 1], [1, 1]],
-          },
-        },
-        {
-          ProposeCooperativeAssault: {
-            hex_coord: { q: 2, r: 0 },
-            invited_player_idxs: ["bad"],
-            distribution: [[0, 1]],
-          },
-        },
-        { RespondToCooperativeProposal: {} },
-        { RespondToCooperativeProposal: { accept: "true" } },
-        validAccept,
-      ]),
-    );
-
-    const extracted = extractCooperativeAssaultActions(malformedActions);
-    expect(extracted.proposeOptions).toEqual([]);
-    expect(extracted.acceptAction).toEqual(validAccept);
-    expect(extracted.declineAction).toBeUndefined();
   });
 });
