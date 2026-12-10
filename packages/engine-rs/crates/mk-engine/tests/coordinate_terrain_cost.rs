@@ -4,7 +4,7 @@ use mk_data::cards::BRAEVALAR_DRUIDIC_PATHS_CARD_ID;
 use mk_engine::{
     action_pipeline::{apply_legal_action, expire_modifiers_turn_end},
     legal_actions::enumerate_legal_actions_with_undo,
-    movement::{evaluate_move_entry, find_replace_cost_for_terrain, get_effective_terrain_cost},
+    movement::{evaluate_move_entry, get_effective_terrain_cost},
     setup::{create_solo_game, create_two_player_game},
     undo::UndoStack,
 };
@@ -444,15 +444,33 @@ fn coordinate_modifier_filtering_and_player_isolation() {
         Some(target),
     )];
     assert_eq!(
-        find_replace_cost_for_terrain(Terrain::Mountain, Some(target), &mountain_coord_replace, &pid),
+        get_effective_terrain_cost(
+            Terrain::Mountain,
+            TimeOfDay::Day,
+            Some(target),
+            &mountain_coord_replace,
+            &pid
+        ),
         Some(3)
     );
     assert_eq!(
-        find_replace_cost_for_terrain(Terrain::Mountain, Some(other), &mountain_coord_replace, &pid),
+        get_effective_terrain_cost(
+            Terrain::Mountain,
+            TimeOfDay::Day,
+            Some(other),
+            &mountain_coord_replace,
+            &pid
+        ),
         None
     );
     assert_eq!(
-        find_replace_cost_for_terrain(Terrain::Mountain, None, &mountain_coord_replace, &pid),
+        get_effective_terrain_cost(
+            Terrain::Mountain,
+            TimeOfDay::Day,
+            None,
+            &mountain_coord_replace,
+            &pid
+        ),
         None
     );
 
@@ -521,7 +539,8 @@ fn terrain_type_vs_coordinate_modifier_priority_and_stacking() {
         );
     }
 
-    // 2. Terrain-specific replace_cost overrides All-terrain replace_cost in BOTH insertion orders.
+    // 2. Terrain-specific replace_cost overrides All-terrain replace_cost in BOTH insertion orders
+    //    (using a higher Terrain replacement cost than All to distinguish specificity from min).
     let all_replace = terrain_cost_modifier(
         MOD_A,
         PLAYER_0_ID,
@@ -537,7 +556,7 @@ fn terrain_type_vs_coordinate_modifier_priority_and_stacking() {
         TerrainOrAll::Specific(Terrain::Swamp),
         0,
         0,
-        Some(1),
+        Some(3),
         None,
     );
     for mods in [
@@ -546,7 +565,7 @@ fn terrain_type_vs_coordinate_modifier_priority_and_stacking() {
     ] {
         assert_eq!(
             get_effective_terrain_cost(Terrain::Swamp, TimeOfDay::Day, Some(target), &mods, &pid),
-            Some(1)
+            Some(3)
         );
         assert_eq!(
             get_effective_terrain_cost(Terrain::Forest, TimeOfDay::Day, Some(target), &mods, &pid),
@@ -683,4 +702,139 @@ fn terrain_type_vs_coordinate_modifier_priority_and_stacking() {
         Some(0),
         "Reduction with minimum 2 must not raise a 0-cost Lake up to 2"
     );
+}
+
+#[test]
+fn undo_after_cost_reduction_restores_pending_and_allows_reselection() {
+    // 1. Hex mode: resolve swamp_a, undo, confirm pending returns & modifier disappears, then resolve swamp_b.
+    let origin = HexCoord::new(0, 0);
+    let swamp_a = HexCoord::new(1, 0);
+    let swamp_b = HexCoord::new(0, 1);
+    let mut state = setup_braevalar_state(&[
+        (origin, Terrain::Plains),
+        (swamp_a, Terrain::Swamp),
+        (swamp_b, Terrain::Swamp),
+    ]);
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(BRAEVALAR_DRUIDIC_PATHS_CARD_ID),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveHexCostReduction {
+            coordinate: swamp_a,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(evaluate_move_entry(&state, 0, swamp_a).cost, Some(3));
+    assert_eq!(evaluate_move_entry(&state, 0, swamp_b).cost, Some(5));
+    assert!(undo.can_undo(), "Successful hex resolution should push an undo snapshot");
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert!(
+        matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::TerrainCostReduction(ref tcr))
+                if tcr.mode == TerrainCostReductionMode::Hex
+        ),
+        "Undo must restore pending Hex cost reduction"
+    );
+    assert!(
+        state.active_modifiers.is_empty(),
+        "Undo must remove the coordinate modifier"
+    );
+    assert_eq!(evaluate_move_entry(&state, 0, swamp_a).cost, Some(5));
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let resolve_b = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::ResolveHexCostReduction { coordinate } if *coordinate == swamp_b))
+        .expect("ResolveHexCostReduction for swamp_b should be available after Undo")
+        .clone();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &resolve_b, epoch).unwrap();
+    assert_eq!(evaluate_move_entry(&state, 0, swamp_a).cost, Some(5));
+    assert_eq!(evaluate_move_entry(&state, 0, swamp_b).cost, Some(3));
+
+    // 2. Terrain mode: resolve Swamp, undo, confirm pending returns & modifier disappears, then resolve Desert.
+    let desert = HexCoord::new(-1, 0);
+    let mut state = setup_braevalar_state(&[
+        (origin, Terrain::Plains),
+        (swamp_a, Terrain::Swamp),
+        (desert, Terrain::Desert),
+    ]);
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Blue,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(BRAEVALAR_DRUIDIC_PATHS_CARD_ID),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveTerrainCostReduction {
+            terrain: Terrain::Swamp,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(evaluate_move_entry(&state, 0, swamp_a).cost, Some(3));
+    assert_eq!(evaluate_move_entry(&state, 0, desert).cost, Some(5));
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert!(
+        matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::TerrainCostReduction(ref tcr))
+                if tcr.mode == TerrainCostReductionMode::Terrain
+        ),
+        "Undo must restore pending Terrain cost reduction"
+    );
+    assert!(state.active_modifiers.is_empty());
+    assert_eq!(evaluate_move_entry(&state, 0, swamp_a).cost, Some(5));
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let resolve_desert = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::ResolveTerrainCostReduction { terrain } if *terrain == Terrain::Desert))
+        .expect("ResolveTerrainCostReduction for Desert should be available after Undo")
+        .clone();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &resolve_desert, epoch).unwrap();
+    assert_eq!(evaluate_move_entry(&state, 0, swamp_a).cost, Some(5));
+    assert_eq!(evaluate_move_entry(&state, 0, desert).cost, Some(3));
 }

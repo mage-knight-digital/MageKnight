@@ -178,24 +178,26 @@ fn terrain_cost_matches(
     }
 }
 
-/// Evaluate all matching `TerrainCost` modifiers for a terrain (and optional hex coordinate).
+/// Get the effective movement cost for a terrain (and optional hex coordinate)
+/// after applying all matching `TerrainCost` modifiers.
 ///
 /// - When `replace_cost` modifiers match, the highest-specificity tier wins
 ///   (`Coordinate` > `Terrain` > `All`), breaking same-tier ties by lowest cost.
-/// - Normally-impassable terrains (`base_cost == None`) remain impassable (`None`)
-///   unless a matching `replace_cost` modifier exists.
-/// - Additive reductions apply from highest `minimum` to lowest so looser floors can
-///   apply after stricter floors regardless of modifier insertion order, and a
-///   reduction never raises a cost already at or below its `minimum`.
-fn evaluate_terrain_cost_modifiers(
-    base_cost: Option<u32>,
+/// - Normally-impassable terrains remain impassable (`None`) unless a matching
+///   `replace_cost` modifier exists.
+/// - Additive reductions apply from highest `minimum` to lowest so looser floors
+///   can apply after stricter floors regardless of modifier insertion order, and
+///   a reduction never raises a cost already at or below its `minimum`.
+pub fn get_effective_terrain_cost(
     terrain: Terrain,
+    time_of_day: TimeOfDay,
     coord: Option<HexCoord>,
     modifiers: &[mk_types::modifier::ActiveModifier],
     player_id: &mk_types::ids::PlayerId,
 ) -> Option<u32> {
     use mk_types::modifier::ModifierEffect;
 
+    let base_cost = get_terrain_cost(terrain, time_of_day);
     let mut best_replace: Option<(TerrainModifierSpecificity, u32)> = None;
     let mut reductions: Vec<(i32, u32)> = Vec::new();
     let mut increases: i32 = 0;
@@ -245,32 +247,6 @@ fn evaluate_terrain_cost_modifiers(
     }
 
     Some(cost.max(0) as u32)
-}
-
-/// Get the effective movement cost for a terrain (and optional hex coordinate)
-/// after applying all matching `TerrainCost` modifiers.
-/// Returns `None` if the terrain is impassable and no matching `replace_cost` applies.
-pub fn get_effective_terrain_cost(
-    terrain: Terrain,
-    time_of_day: TimeOfDay,
-    coord: Option<HexCoord>,
-    modifiers: &[mk_types::modifier::ActiveModifier],
-    player_id: &mk_types::ids::PlayerId,
-) -> Option<u32> {
-    let base_cost = get_terrain_cost(terrain, time_of_day);
-    evaluate_terrain_cost_modifiers(base_cost, terrain, coord, modifiers, player_id)
-}
-
-/// Check if any modifier provides a `replace_cost` for a normally-impassable terrain
-/// (optionally scoped to `coord`).
-/// Returns the effective cost if found (applying all matching modifiers), `None` otherwise.
-pub fn find_replace_cost_for_terrain(
-    terrain: Terrain,
-    coord: Option<HexCoord>,
-    modifiers: &[mk_types::modifier::ActiveModifier],
-    player_id: &mk_types::ids::PlayerId,
-) -> Option<u32> {
-    evaluate_terrain_cost_modifiers(None, terrain, coord, modifiers, player_id)
 }
 
 /// Get the effective explore cost after applying ExploreCostReduction modifiers.

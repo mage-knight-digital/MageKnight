@@ -4661,7 +4661,7 @@ mod tests {
             "krang_ruthless_coercion",
             "krang_battle_rage",
             "braevalar_one_with_the_land",
-            "braevalar_druidic_paths",
+            BRAEVALAR_DRUIDIC_PATHS_CARD_ID,
         ];
         for id in ids {
             assert!(get_card(id).is_some(), "Missing hero card: {}", id);
