@@ -18,6 +18,12 @@ use mk_types::modifier::{
     ModifierDuration, ModifierEffect, ModifierScope, RuleOverride, TerrainOrAll,
 };
 
+// =============================================================================
+// Shared Card ID Constants
+// =============================================================================
+
+pub const CARD_WOUND: &str = "wound";
+
 /// Functional category of a card effect (what the card icon represents on the physical card).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CardCategory {
@@ -112,7 +118,7 @@ pub fn get_basic_action_card(id: &str) -> Option<CardDefinition> {
         "mana_draw" => Some(mana_draw()),
         "concentration" => Some(concentration()),
         "improvisation" => Some(improvisation()),
-        "wound" => Some(wound()),
+        CARD_WOUND => Some(wound()),
         _ => None,
     }
 }
@@ -465,7 +471,7 @@ fn improvisation() -> CardDefinition {
 
 fn wound() -> CardDefinition {
     CardDefinition {
-        id: "wound",
+        id: CARD_WOUND,
         name: "Wound",
         color: CardColor::Wound,
         card_type: DeedCardType::Wound,
@@ -6405,5 +6411,18 @@ mod tests {
             _ => panic!("Expected Compound"),
         }
         assert!(card.destroy_on_powered);
+    }
+
+    #[test]
+    fn exported_card_id_constants_resolve_and_match_wire_strings() {
+        let cases: &[(&str, &str)] = &[
+            (CARD_WOUND, "wound"),
+        ];
+        for &(constant, expected_wire) in cases {
+            assert_eq!(constant, expected_wire);
+            let def = get_card(constant)
+                .unwrap_or_else(|| panic!("exported card constant '{constant}' did not resolve"));
+            assert_eq!(def.id, expected_wire);
+        }
     }
 }

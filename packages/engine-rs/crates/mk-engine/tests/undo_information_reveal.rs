@@ -1,9 +1,9 @@
 //! Undo checkpoint tests for hidden-information reveals and RNG outcomes (#803).
 
+use mk_data::cards::CARD_WOUND;
 use mk_engine::{
     action_pipeline::apply_legal_action,
     combat::execute_enter_combat,
-    effect_queue::WOUND_CARD_ID,
     legal_actions::enumerate_legal_actions_with_undo,
     setup::{create_solo_game, place_initial_tiles},
     undo::UndoStack,
@@ -102,7 +102,7 @@ fn skill_card_draws_clear_undo_stack() {
 
     // 2. I Feel No Pain with 1 wound in hand auto-discards and immediately draws 1 card
     let mut state = base_playing_state(Hero::Tovak);
-    state.players[0].hand = vec![CardId::from(WOUND_CARD_ID)];
+    state.players[0].hand = vec![CardId::from(CARD_WOUND)];
     state.players[0]
         .skills
         .push(SkillId::from(TOVAK_I_FEEL_NO_PAIN_ID));
@@ -126,7 +126,7 @@ fn skill_card_draws_clear_undo_stack() {
 fn regenerate_bonus_draw_clears_undo_stack() {
     // Single mana source (auto-resolve via UseSkill) with matching Red bonus color draws 1 card
     let mut state = base_playing_state(Hero::Krang);
-    state.players[0].hand = vec![CardId::from(WOUND_CARD_ID)];
+    state.players[0].hand = vec![CardId::from(CARD_WOUND)];
     state.players[0]
         .skills
         .push(SkillId::from(KRANG_REGENERATE_ID));
@@ -152,7 +152,7 @@ fn regenerate_bonus_draw_clears_undo_stack() {
 
     // Multiple mana sources (ResolveChoice) picking Red bonus color draws 1 card
     let mut state = base_playing_state(Hero::Krang);
-    state.players[0].hand = vec![CardId::from(WOUND_CARD_ID)];
+    state.players[0].hand = vec![CardId::from(CARD_WOUND)];
     state.players[0]
         .skills
         .push(SkillId::from(KRANG_REGENERATE_ID));
@@ -197,7 +197,7 @@ fn regenerate_bonus_draw_clears_undo_stack() {
 fn cure_and_rush_of_adrenaline_draws_clear_undo_stack() {
     // 1. Cure basic heals wound and draws 1 card
     let mut state = base_playing_state(Hero::Arythea);
-    state.players[0].hand = vec![CardId::from(CURE_ID), CardId::from(WOUND_CARD_ID)];
+    state.players[0].hand = vec![CardId::from(CURE_ID), CardId::from(CARD_WOUND)];
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::White,
         source: ManaTokenSource::Effect,
@@ -223,7 +223,7 @@ fn cure_and_rush_of_adrenaline_draws_clear_undo_stack() {
     let mut state = base_playing_state(Hero::Arythea);
     state.players[0].hand = vec![
         CardId::from(RUSH_OF_ADRENALINE_ID),
-        CardId::from(WOUND_CARD_ID),
+        CardId::from(CARD_WOUND),
     ];
     state.players[0].wounds_received_this_turn.hand = 1;
     let mut undo = UndoStack::new();
@@ -663,7 +663,7 @@ fn tranquility_heal_choice_remains_undoable_while_draw_choice_blocks_undo() {
     // Choice(Heal 1, Draw 1). Picking Heal reveals no hidden info (undoable); picking Draw
     // reveals the top of the deed deck (not undoable).
     let mut state = base_playing_state(Hero::Arythea);
-    state.players[0].hand = vec![CardId::from(TRANQUILITY_ID), CardId::from(WOUND_CARD_ID)];
+    state.players[0].hand = vec![CardId::from(TRANQUILITY_ID), CardId::from(CARD_WOUND)];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -706,7 +706,7 @@ fn tranquility_heal_choice_remains_undoable_while_draw_choice_blocks_undo() {
     .unwrap();
     assert_eq!(
         state.players[0].hand,
-        vec![CardId::from(WOUND_CARD_ID), CardId::from(RAGE_ID)]
+        vec![CardId::from(CARD_WOUND), CardId::from(RAGE_ID)]
     );
     assert_undo_blocked(&state, &undo, "Tranquility Draw option");
 }
@@ -715,7 +715,7 @@ fn tranquility_heal_choice_remains_undoable_while_draw_choice_blocks_undo() {
 fn non_revealing_actions_remain_reversible() {
     // 1. Regenerate spending non-bonus color (Blue for Krang) heals wound without drawing
     let mut state = base_playing_state(Hero::Krang);
-    state.players[0].hand = vec![CardId::from(WOUND_CARD_ID)];
+    state.players[0].hand = vec![CardId::from(CARD_WOUND)];
     state.players[0]
         .skills
         .push(SkillId::from(KRANG_REGENERATE_ID));
@@ -930,8 +930,8 @@ fn mana_search_autoconfirm_blocks_undo_and_rest_wound_confirm_allows_undo() {
     let mut state = base_playing_state(Hero::Arythea);
     state.players[0].hand = vec![
         CardId::from(MARCH_ID),
-        CardId::from(WOUND_CARD_ID),
-        CardId::from(WOUND_CARD_ID),
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_WOUND),
     ];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -997,7 +997,7 @@ fn horn_of_wrath_powered_and_remaining_edge_cases_enforce_exact_undo_boundaries(
     // 2. Cure with empty deck heals wound without drawing -> remains reversible
     let mut state = base_playing_state(Hero::Arythea);
     state.players[0].deck.clear();
-    state.players[0].hand = vec![CardId::from(CURE_ID), CardId::from(WOUND_CARD_ID)];
+    state.players[0].hand = vec![CardId::from(CURE_ID), CardId::from(CARD_WOUND)];
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::White,
         source: ManaTokenSource::Effect,

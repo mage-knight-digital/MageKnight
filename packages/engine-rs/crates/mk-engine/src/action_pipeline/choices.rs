@@ -1,6 +1,7 @@
 //! Choice resolution handlers (training, book of wisdom, tome, circlet, meditation, etc.).
 
 use arrayvec::ArrayVec;
+use mk_data::cards::CARD_WOUND;
 use mk_types::ids::CardId;
 use mk_types::pending::ActivePending;
 use mk_types::state::*;
@@ -605,7 +606,7 @@ pub(super) fn apply_resolve_card_end_turn_effect(
             if let Some(idx) = discard_index {
                 let player = &mut state.players[player_idx];
                 let eligible = player.discard.get(idx).is_some_and(|card| {
-                    allow_wounds || card.as_str() != crate::effect_queue::WOUND_CARD_ID
+                    allow_wounds || card.as_str() != CARD_WOUND
                 });
                 if !eligible {
                     player.pending.active = Some(ActivePending::CardEndTurnEffect(version));
@@ -690,7 +691,7 @@ pub(super) fn apply_resolve_banner_protection(
             if let Some(idx) = state.players[player_idx]
                 .hand
                 .iter()
-                .position(|c| c.as_str() == "wound")
+                .position(|c| c.as_str() == CARD_WOUND)
             {
                 state.players[player_idx].hand.remove(idx);
             }
@@ -701,7 +702,7 @@ pub(super) fn apply_resolve_banner_protection(
             if let Some(idx) = state.players[player_idx]
                 .discard
                 .iter()
-                .position(|c| c.as_str() == "wound")
+                .position(|c| c.as_str() == CARD_WOUND)
             {
                 state.players[player_idx].discard.remove(idx);
             }

@@ -1,5 +1,6 @@
 use super::*;
 use super::utils::{colored_card_offer_entries, scale_effect};
+use mk_data::cards::CARD_WOUND;
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::hex::HexCoord;
@@ -3924,7 +3925,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         assert!(is_resolvable(&state, 0, &optional));
 
         // Wound-only hand: optional is resolvable, mandatory is not.
-        state.players[0].hand.push(CardId::from(WOUND_CARD_ID));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
         assert!(!is_resolvable(&state, 0, &mandatory));
         assert!(is_resolvable(&state, 0, &optional));
 
@@ -5264,7 +5265,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let mut state = test_state();
         state.offers.spells = vec![CardId::from(TEST_MIND_READ_CARD_ID)];
         state.players[0].hand = vec![
-            CardId::from(WOUND_CARD_ID),
+            CardId::from(CARD_WOUND),
             CardId::from(TEST_RUBY_RING_CARD_ID),
         ];
         state.players[0].pure_mana.push(make_mana_token(ManaColor::White));
@@ -5286,7 +5287,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             CardId::from(MAGIC_TALENT_CARD_ID),  // Blue (excluded by hand_index 0)
             CardId::from(TEST_MARCH_CARD_ID),    // Green (unmatched)
             CardId::from(TEST_RUBY_RING_CARD_ID), // Artifact (colorless)
-            CardId::from(WOUND_CARD_ID),         // Wound (colorless)
+            CardId::from(CARD_WOUND),         // Wound (colorless)
         ];
 
         assert!(is_resolvable_excluding_hand_index(
@@ -6443,7 +6444,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn druidic_staff_basic_needs_cards_in_hand() {
         let mut state = test_state();
         state.players[0].hand = vec![
-            CardId::from(WOUND_CARD_ID),
+            CardId::from(CARD_WOUND),
             CardId::from(DRUIDIC_STAFF_CARD_ID),
         ];
         assert!(!is_resolvable(&state, 0, &CardEffect::DruidicStaffBasic));
@@ -6458,7 +6459,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn druidic_staff_basic_with_cards_offers_discard_choice() {
         let mut state = test_state();
         state.players[0].hand = vec![
-            CardId::from(WOUND_CARD_ID),
+            CardId::from(CARD_WOUND),
             CardId::from(DRUIDIC_STAFF_CARD_ID),
             CardId::from(TEST_MARCH_CARD_ID),
             CardId::from(TEST_STAMINA_CARD_ID),
@@ -6651,7 +6652,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn book_of_wisdom_no_eligible_cards_skipped() {
         for mode in [mk_types::pending::EffectMode::Basic, mk_types::pending::EffectMode::Powered] {
             let mut state = test_state();
-            state.players[0].hand = vec![CardId::from(WOUND_CARD_ID), CardId::from(TEST_FIREBALL_CARD_ID)];
+            state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(TEST_FIREBALL_CARD_ID)];
             let mut queue = EffectQueue::new();
             queue.push(CardEffect::BookOfWisdom { mode }, None);
             assert!(matches!(queue.drain(&mut state, 0), DrainResult::Complete));
@@ -6664,7 +6665,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let hand = vec![
             CardId::from(TEST_MARCH_CARD_ID),
             CardId::from(TEST_FIREBALL_CARD_ID),
-            CardId::from(WOUND_CARD_ID),
+            CardId::from(CARD_WOUND),
             CardId::from(BOOK_OF_WISDOM_CARD_ID),
         ];
 
@@ -6702,7 +6703,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             CardId::from(TEST_MARCH_CARD_ID),
             CardId::from(TEST_AMBUSH_CARD_ID),
             CardId::from(TEST_FIREBALL_CARD_ID),
-            CardId::from(WOUND_CARD_ID),
+            CardId::from(CARD_WOUND),
             CardId::from(TEST_RUBY_RING_CARD_ID),
             CardId::from(TEST_UNKNOWN_CARD_ID),
         ];

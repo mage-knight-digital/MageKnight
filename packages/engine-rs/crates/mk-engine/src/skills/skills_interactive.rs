@@ -1,12 +1,12 @@
 //! Interactive skills: prayer of weather, ritual of pain, nature's vengeance,
 //! return interactive skill, master of chaos, mana overload, source opening.
 
+use mk_data::cards::CARD_WOUND;
 use mk_types::enums::*;
 use mk_types::ids::{SkillId, SourceDieId};
 use mk_types::state::*;
 use mk_types::pending::ActivePending;
 
-use crate::effect_queue::WOUND_CARD_ID;
 use crate::{combat_resolution, effect_queue};
 use crate::undo::UndoStack;
 
@@ -116,7 +116,7 @@ pub(crate) fn apply_ritual_of_pain(
     use mk_types::pending::ChoiceResolution;
 
     let wound_count = state.players[player_idx].hand.iter()
-        .filter(|c| c.as_str() == WOUND_CARD_ID)
+        .filter(|c| c.as_str() == CARD_WOUND)
         .count();
 
     if wound_count == 0 {
@@ -160,7 +160,7 @@ pub(crate) fn execute_ritual_of_pain_discard(
     let mut wounds_to_remove = choice_index;
     let player = &mut state.players[player_idx];
     player.hand.retain(|c| {
-        if wounds_to_remove > 0 && c.as_str() == WOUND_CARD_ID {
+        if wounds_to_remove > 0 && c.as_str() == CARD_WOUND {
             wounds_to_remove -= 1;
             false
         } else {

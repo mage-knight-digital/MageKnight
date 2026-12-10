@@ -1,6 +1,7 @@
 //! Unit recruitment, activation, ability resolution, and combat enemy selection.
 
 use metrics::counter;
+use mk_data::cards::CARD_WOUND;
 use mk_types::enums::*;
 use mk_types::pending::ActivePending;
 use mk_types::state::*;
@@ -286,12 +287,12 @@ pub(crate) fn execute_unit_ability(
             let wound_count = player
                 .hand
                 .iter()
-                .filter(|c| c.as_str() == crate::effect_queue::WOUND_CARD_ID)
+                .filter(|c| c.as_str() == CARD_WOUND)
                 .count() as u32;
             let to_heal = value.min(wound_count);
             let mut healed = 0u32;
             player.hand.retain(|c| {
-                if healed < to_heal && c.as_str() == crate::effect_queue::WOUND_CARD_ID {
+                if healed < to_heal && c.as_str() == CARD_WOUND {
                     healed += 1;
                     false
                 } else {

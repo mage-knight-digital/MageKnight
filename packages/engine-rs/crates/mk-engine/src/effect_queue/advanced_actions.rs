@@ -1,5 +1,6 @@
 //! Advanced Action card effect handlers.
 
+use mk_data::cards::CARD_WOUND;
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::ids::CardId;
@@ -9,9 +10,7 @@ use mk_types::pending::{
 };
 use mk_types::state::*;
 
-use super::{
-    ResolveResult, WOUND_CARD_ID,
-};
+use super::ResolveResult;
 use super::utils::*;
 use crate::undo::UndoStack;
 
@@ -153,9 +152,9 @@ pub(super) fn apply_rush_of_adrenaline(
             // Throw away first wound (remove from hand if any wound exists)
             let mut thrown = false;
             if wounds_taken > 0 {
-                if let Some(wound_idx) = player.hand.iter().position(|c| c.as_str() == WOUND_CARD_ID) {
+                if let Some(wound_idx) = player.hand.iter().position(|c| c.as_str() == CARD_WOUND) {
                     player.hand.remove(wound_idx);
-                    player.removed_cards.push(CardId::from(WOUND_CARD_ID));
+                    player.removed_cards.push(CardId::from(CARD_WOUND));
                     thrown = true;
                     // Draw 1 card for the thrown wound
                     drew_card |= draw_one_card(player);

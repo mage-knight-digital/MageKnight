@@ -23,6 +23,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
+use mk_data::cards::CARD_WOUND;
 use mk_data::enemies::get_enemy;
 use mk_types::enums::{CombatPhase, CombatType, Element, ResistanceElement, SidewaysAs};
 use mk_types::legal_action::{LegalAction, LegalActionSet};
@@ -557,7 +558,7 @@ impl CombatScore {
         let fame_gained = player.fame.saturating_sub(pre.fame);
         let wounds_taken =
             player.wounds_received_this_turn.hand + player.wounds_received_this_turn.discard;
-        let cards_remaining = player.hand.iter().filter(|c| c.as_str() != "wound").count();
+        let cards_remaining = player.hand.iter().filter(|c| c.as_str() != CARD_WOUND).count();
         let crystals_now = player.crystals.red
             + player.crystals.blue
             + player.crystals.green
@@ -2588,7 +2589,7 @@ fn max_future_attack_elements(state: &GameState) -> AttackElementsByType {
     state.players[0]
         .hand
         .iter()
-        .filter(|card_id| card_id.as_str() != crate::effect_queue::WOUND_CARD_ID)
+        .filter(|card_id| card_id.as_str() != CARD_WOUND)
         .filter_map(|card_id| mk_data::cards::get_card(card_id.as_str()))
         .fold(AttackElementsByType::default(), |total, definition| {
             let mut card_max = extract_max_attack_elements(&definition.basic_effect);
@@ -2630,7 +2631,7 @@ fn max_future_melee_attack(state: &GameState) -> u32 {
     let from_hand = player
         .hand
         .iter()
-        .filter(|card_id| card_id.as_str() != crate::effect_queue::WOUND_CARD_ID)
+        .filter(|card_id| card_id.as_str() != CARD_WOUND)
         .filter_map(|card_id| mk_data::cards::get_card(card_id.as_str()))
         .map(|definition| {
             let powered_attack = if can_afford_card_powered(state, &definition) {
@@ -2686,7 +2687,7 @@ fn max_remaining_attack(state: &GameState) -> u32 {
     let mut max_from_hand = 0u32;
     for card_id in &player.hand {
         let card_str = card_id.as_str();
-        if card_str == crate::effect_queue::WOUND_CARD_ID {
+        if card_str == CARD_WOUND {
             continue;
         }
         if let Some(def) = mk_data::cards::get_card(card_str) {
@@ -2862,7 +2863,7 @@ fn state_has_special_defeat_or_armor_reduction(state: &GameState) -> bool {
     let hand_has_special = player
         .hand
         .iter()
-        .filter(|card_id| card_id.as_str() != crate::effect_queue::WOUND_CARD_ID)
+        .filter(|card_id| card_id.as_str() != CARD_WOUND)
         .filter_map(|card_id| mk_data::cards::get_card(card_id.as_str()))
         .any(|def| {
             effect_has_special_defeat_or_armor_reduction(&def.basic_effect)
@@ -3028,7 +3029,7 @@ fn state_can_exceed_score_bound(state: &GameState) -> bool {
     if player
         .hand
         .iter()
-        .filter(|card_id| card_id.as_str() != crate::effect_queue::WOUND_CARD_ID)
+        .filter(|card_id| card_id.as_str() != CARD_WOUND)
         .filter_map(|card_id| mk_data::cards::get_card(card_id.as_str()))
         .any(|def| {
             effect_can_exceed_score_bound(&def.basic_effect)
@@ -4937,7 +4938,7 @@ mod tests {
         let weights = CombatEvalWeights::default();
 
         // Pre-existing 3 Wounds in hand + raised hand_limit (6 vs printed 5).
-        let wound = mk_types::ids::CardId::from(crate::effect_queue::WOUND_CARD_ID);
+        let wound = mk_types::ids::CardId::from(CARD_WOUND);
         state.players[0].hand = vec![wound.clone(), wound.clone(), wound.clone()];
         state.players[0].hand_limit = 6;
 

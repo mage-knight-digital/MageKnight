@@ -7,6 +7,7 @@ pub mod training_scenario;
 use std::collections::BTreeSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
+use mk_data::cards::CARD_WOUND;
 use mk_engine::action_pipeline::{apply_legal_action, ApplyError};
 use mk_engine::combat_search::{search_combat, CombatSearchConfig};
 use mk_engine::commerce_search::{search_commerce, CommerceSearchConfig};
@@ -88,7 +89,7 @@ fn wound_count_in_hand(state: &GameState) -> i32 {
     state.players[0]
         .hand
         .iter()
-        .filter(|c| c.as_str() == "wound")
+        .filter(|c| c.as_str() == CARD_WOUND)
         .count() as i32
 }
 
@@ -96,15 +97,15 @@ fn non_wound_hand_size(state: &GameState) -> i32 {
     state.players[0]
         .hand
         .iter()
-        .filter(|c| c.as_str() != "wound")
+        .filter(|c| c.as_str() != CARD_WOUND)
         .count() as i32
 }
 
 fn full_deck_wound_count(state: &GameState) -> i32 {
     let p = &state.players[0];
-    (p.hand.iter().filter(|c| c.as_str() == "wound").count()
-        + p.deck.iter().filter(|c| c.as_str() == "wound").count()
-        + p.discard.iter().filter(|c| c.as_str() == "wound").count()) as i32
+    (p.hand.iter().filter(|c| c.as_str() == CARD_WOUND).count()
+        + p.deck.iter().filter(|c| c.as_str() == CARD_WOUND).count()
+        + p.discard.iter().filter(|c| c.as_str() == CARD_WOUND).count()) as i32
 }
 
 fn full_deck_card_count(state: &GameState) -> i32 {

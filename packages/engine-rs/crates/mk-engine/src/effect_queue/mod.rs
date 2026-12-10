@@ -97,8 +97,6 @@ pub(crate) use self::utils::{
 // Constants
 // =============================================================================
 
-/// Well-known card ID for wound cards.
-pub const WOUND_CARD_ID: &str = "wound";
 pub(crate) use self::book_of_wisdom::{BOOK_OF_WISDOM_CARD_ID, apply_resolve_book_of_wisdom, enumerate_book_of_wisdom_choices};
 pub(crate) use self::tome_of_all_spells::{TOME_OF_ALL_SPELLS_CARD_ID, apply_resolve_tome_of_all_spells, enumerate_tome_choices};
 pub(crate) use self::spells::resolve_meditation_discard_indices;

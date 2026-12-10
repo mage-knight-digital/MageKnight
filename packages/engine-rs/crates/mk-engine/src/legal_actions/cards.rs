@@ -1,4 +1,4 @@
-use mk_data::cards::{get_card, CardCategory, CardDefinition, PoweredBy};
+use mk_data::cards::{get_card, CardCategory, CardDefinition, PoweredBy, CARD_WOUND};
 use mk_types::effect::CardEffect;
 use mk_types::enums::*;
 use mk_types::ids::CardId;
@@ -13,8 +13,6 @@ use crate::combat_resolution;
 use crate::effect_queue::{
     is_resolvable_excluding_hand_index, payment_preserves_effect_resources,
 };
-
-use super::utils::WOUND_CARD_ID;
 
 const SPACE_BENDING_CARD_ID: &str = "space_bending";
 
@@ -234,7 +232,7 @@ fn enumerate_hand_cards(
             continue;
         };
 
-        let is_wound = card_id.as_str() == WOUND_CARD_ID;
+        let is_wound = card_id.as_str() == CARD_WOUND;
 
         // Wounds have no basic/powered effect — skip to sideways.
         if !is_wound {
@@ -572,7 +570,7 @@ pub(super) fn discard_costs_payable_with_hand(
             let eligible = remaining_hand
                 .iter()
                 .filter(|id| {
-                    let is_wound = id.as_str() == WOUND_CARD_ID;
+                    let is_wound = id.as_str() == CARD_WOUND;
                     if *wounds_only {
                         is_wound
                     } else if *filter_wounds {
@@ -585,7 +583,7 @@ pub(super) fn discard_costs_payable_with_hand(
             eligible >= *count && discard_costs_payable_with_hand(then_effect, remaining_hand)
         }
         CardEffect::DiscardForCrystal { optional } => {
-            *optional || remaining_hand.iter().any(|id| id.as_str() != WOUND_CARD_ID)
+            *optional || remaining_hand.iter().any(|id| id.as_str() != CARD_WOUND)
         }
         CardEffect::Training { .. }
         | CardEffect::MaximalEffect { .. }

@@ -21,6 +21,7 @@
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 
+use mk_data::cards::CARD_WOUND;
 use mk_types::enums::DeedCardType;
 use mk_types::legal_action::{LegalAction, LegalActionSet};
 use mk_types::state::{GameState, PlayerFlags};
@@ -221,7 +222,7 @@ impl PreCommerceSnapshot {
             .map(|c| c.as_str())
             .collect();
 
-        let wound_count = all_cards.iter().filter(|&&c| c == "wound").count() as u32;
+        let wound_count = all_cards.iter().filter(|&&c| c == CARD_WOUND).count() as u32;
 
         let mut spell_count = 0u32;
         let mut aa_count = 0u32;
@@ -283,7 +284,7 @@ impl CommerceScore {
             .map(|c| c.as_str())
             .collect();
 
-        let wound_count_now = all_cards.iter().filter(|&&c| c == "wound").count() as u32;
+        let wound_count_now = all_cards.iter().filter(|&&c| c == CARD_WOUND).count() as u32;
         let wounds_healed = pre.wound_count.saturating_sub(wound_count_now);
 
         let mut spell_count_now = 0u32;
@@ -449,7 +450,7 @@ fn commerce_state_hash(state: &GameState) -> u64 {
     p.healing_points.hash(&mut h);
 
     // Wounds in hand (relevant for healing)
-    let wounds_in_hand = p.hand.iter().filter(|c| c.as_str() == "wound").count();
+    let wounds_in_hand = p.hand.iter().filter(|c| c.as_str() == CARD_WOUND).count();
     wounds_in_hand.hash(&mut h);
 
     // Crystals (may be spent for powered plays)

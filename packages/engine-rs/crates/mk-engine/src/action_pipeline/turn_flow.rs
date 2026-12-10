@@ -1,11 +1,12 @@
 //! Thin delegators for card play, movement, explore, rest, end turn, and undo.
 
+use mk_data::cards::CARD_WOUND;
 use mk_types::enums::*;
 use mk_types::events::GameEvent;
 use mk_types::pending::{ActivePending, SubsetSelectionKind, SubsetSelectionState};
 use mk_types::state::*;
 
-use crate::{card_play, combat, effect_queue, end_turn, movement};
+use crate::{card_play, combat, end_turn, movement};
 use crate::undo::UndoStack;
 
 use super::{ApplyError, ApplyResult};
@@ -249,11 +250,11 @@ pub(super) fn apply_complete_rest(
         }
 
         let chosen_card = player.hand[idx].clone();
-        let is_wound = chosen_card.as_str() == effect_queue::WOUND_CARD_ID;
+        let is_wound = chosen_card.as_str() == CARD_WOUND;
         let has_non_wound = player
             .hand
             .iter()
-            .any(|c| c.as_str() != effect_queue::WOUND_CARD_ID);
+            .any(|c| c.as_str() != CARD_WOUND);
 
         if has_non_wound {
             // Standard rest: discard chosen non-wound card, then let agent choose wounds.
@@ -271,7 +272,7 @@ pub(super) fn apply_complete_rest(
                 .hand
                 .iter()
                 .enumerate()
-                .filter(|(_, c)| c.as_str() == effect_queue::WOUND_CARD_ID)
+                .filter(|(_, c)| c.as_str() == CARD_WOUND)
                 .map(|(i, _)| i)
                 .collect();
 

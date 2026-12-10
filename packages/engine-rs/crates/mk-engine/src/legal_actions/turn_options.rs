@@ -1,8 +1,8 @@
+use mk_data::cards::CARD_WOUND;
 use mk_types::legal_action::LegalAction;
 use mk_types::enums::UnitState;
 use mk_types::state::{GameState, PlayerFlags};
 
-use super::utils::WOUND_CARD_ID;
 use crate::undo::UndoStack;
 
 /// Banner card IDs that can be assigned to units.
@@ -99,7 +99,7 @@ pub(super) fn enumerate_turn_options(
         let has_non_wound = player
             .hand
             .iter()
-            .any(|c| c.as_str() != WOUND_CARD_ID);
+            .any(|c| c.as_str() != CARD_WOUND);
 
         if player.hand.is_empty() {
             // Empty hand edge case.
@@ -109,7 +109,7 @@ pub(super) fn enumerate_turn_options(
         } else if has_non_wound {
             // Standard rest: one CompleteRest per non-wound card.
             for (i, card_id) in player.hand.iter().enumerate() {
-                if card_id.as_str() != WOUND_CARD_ID {
+                if card_id.as_str() != CARD_WOUND {
                     actions.push(LegalAction::CompleteRest {
                         discard_hand_index: Some(i),
                     });

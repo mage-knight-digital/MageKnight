@@ -167,18 +167,18 @@ fn discard_for_crystal_optional_skip_does_not_discard() {
 
 #[test]
 fn invocation_wound_choice_does_not_claim_it_was_discarded() {
-    use mk_engine::effect_queue::WOUND_CARD_ID;
+    use mk_data::cards::CARD_WOUND;
     let mut state = state_with_choice(
         ChoiceResolution::InvocationDiscard {
             options: vec![InvocationOption {
-                card_id: CardId::from(WOUND_CARD_ID),
+                card_id: CardId::from(CARD_WOUND),
                 is_wound: true,
                 mana_color: ManaColor::Black,
             }],
         },
         1,
     );
-    state.players[0].hand = vec![CardId::from(WOUND_CARD_ID)];
+    state.players[0].hand = vec![CardId::from(CARD_WOUND)];
     let owner = to_client_state(&state, &state.players[0].id);
     assert_eq!(
         owner.players[0].pending.as_ref().unwrap().options[0],

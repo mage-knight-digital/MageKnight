@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 
+use mk_data::cards::CARD_WOUND;
 use mk_types::enums::*;
 use mk_types::hex::HexCoord;
 use mk_types::ids::*;
@@ -370,7 +371,7 @@ fn validate_invitee(
     }
 
     // Has non-wound cards in hand
-    let has_non_wound = invitee.hand.iter().any(|c| c.as_str() != "wound");
+    let has_non_wound = invitee.hand.iter().any(|c| c.as_str() != CARD_WOUND);
     if !has_non_wound {
         return Err(ApplyError::InternalError(
             "CoopAssault: invitee has no non-wound cards".into(),
@@ -453,7 +454,7 @@ pub fn find_eligible_invitees(
             continue;
         }
 
-        let has_non_wound = player.hand.iter().any(|c| c.as_str() != "wound");
+        let has_non_wound = player.hand.iter().any(|c| c.as_str() != CARD_WOUND);
         if !has_non_wound {
             continue;
         }

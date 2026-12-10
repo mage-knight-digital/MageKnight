@@ -19,7 +19,7 @@ fn give_strong_spell_mana(state: &mut GameState, color: ManaColor) {
 #[test]
 fn basic_spell_requires_mana_of_its_color() {
     const RESTORATION: &str = "restoration";
-    let mut state = setup_game(vec![RESTORATION, crate::effect_queue::WOUND_CARD_ID]);
+    let mut state = setup_game(vec![RESTORATION, mk_data::cards::CARD_WOUND]);
     state.source.dice.clear();
 
     let legal = enumerate_legal_actions(&state, 0);
@@ -1626,7 +1626,7 @@ fn mandatory_discard_for_crystal_excludes_source_hand_card() {
     let mandatory = CardEffect::DiscardForCrystal { optional: false };
     let optional = CardEffect::DiscardForCrystal { optional: true };
 
-    let state = setup_game(vec![MARCH, crate::effect_queue::WOUND_CARD_ID]);
+    let state = setup_game(vec![MARCH, mk_data::cards::CARD_WOUND]);
     assert!(
         !crate::legal_actions::cards::is_effect_playable_for_enumeration(&state, 0, 0, &mandatory, None),
         "mandatory DiscardForCrystal must exclude the source card at hand_index 0"
@@ -1651,7 +1651,7 @@ fn mandatory_discard_for_crystal_excludes_source_hand_card() {
     assert!(
         !crate::legal_actions::cards::discard_costs_payable_with_hand(
             &mandatory,
-            &[CardId::from(crate::effect_queue::WOUND_CARD_ID)],
+            &[CardId::from(mk_data::cards::CARD_WOUND)],
         ),
         "discard_costs_payable_with_hand must reject mandatory DiscardForCrystal with only wounds left"
     );
@@ -2128,7 +2128,7 @@ fn combat_state_dependent_rules_toggle_domination_and_sideways() {
         for_card_types: vec![],
     };
 
-    let mut normal_wound_state = setup_game(vec![crate::effect_queue::WOUND_CARD_ID]);
+    let mut normal_wound_state = setup_game(vec![mk_data::cards::CARD_WOUND]);
     normal_wound_state.players[0]
         .flags
         .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -2149,13 +2149,13 @@ fn combat_state_dependent_rules_toggle_domination_and_sideways() {
         card_actions_only(&enumerate_legal_actions(&normal_wound_state, 0).actions),
         vec![LegalAction::PlayCardSideways {
             hand_index: 0,
-            card_id: CardId::from(crate::effect_queue::WOUND_CARD_ID),
+            card_id: CardId::from(mk_data::cards::CARD_WOUND),
             sideways_as: SidewaysAs::Move,
         }]
     );
 
     let (mut combat_wound_state, _undo) =
-        setup_card_combat(crate::effect_queue::WOUND_CARD_ID, &[PROWLERS]);
+        setup_card_combat(mk_data::cards::CARD_WOUND, &[PROWLERS]);
     combat_wound_state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     add_player_modifier(
         &mut combat_wound_state,
@@ -2174,7 +2174,7 @@ fn combat_state_dependent_rules_toggle_domination_and_sideways() {
         card_actions_only(&enumerate_legal_actions(&combat_wound_state, 0).actions),
         vec![LegalAction::PlayCardSideways {
             hand_index: 0,
-            card_id: CardId::from(crate::effect_queue::WOUND_CARD_ID),
+            card_id: CardId::from(mk_data::cards::CARD_WOUND),
             sideways_as: SidewaysAs::Block,
         }]
     );
@@ -2217,7 +2217,7 @@ fn normal_turn_card_enumeration_pins_order_multiplicity_mana_and_hand_indices() 
         ENDLESS_GEM_POUCH,
         HORN_OF_WRATH,
         MARCH,
-        crate::effect_queue::WOUND_CARD_ID,
+        mk_data::cards::CARD_WOUND,
     ]);
     state.source.dice.clear();
     // Red + Green + White tokens: Crystal Joy emits [Red, Green, White] in ALL_BASIC_MANA_COLORS order;
@@ -2388,7 +2388,7 @@ fn combat_phases_card_enumeration_pins_order_multiplicity_mana_and_hand_indices(
             CardId::from(HORN_OF_WRATH),
             CardId::from(TRANQUILITY),
             CardId::from(SWIFTNESS),
-            CardId::from(crate::effect_queue::WOUND_CARD_ID),
+            CardId::from(mk_data::cards::CARD_WOUND),
         ];
         state.source.dice.clear();
         // Blue + White tokens: Determination powered (Blue), Swiftness powered (White),

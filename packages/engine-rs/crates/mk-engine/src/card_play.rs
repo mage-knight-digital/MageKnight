@@ -2,7 +2,7 @@
 //!
 //! Matches TS `playCardCommand.ts` and `playCardSidewaysCommand.ts`.
 
-use mk_data::cards::get_card;
+use mk_data::cards::{get_card, CARD_WOUND};
 use mk_types::legal_action::ManaSourceInfo;
 use mk_types::enums::*;
 use mk_types::modifier::{
@@ -402,7 +402,7 @@ pub(crate) fn play_card_sideways_with_value(
 
     // Look up card definition for sideways value
     let card_def = get_card(card_id.as_str()).ok_or(CardPlayError::CardNotFound)?;
-    let is_wound = card_id.as_str() == "wound";
+    let is_wound = card_id.as_str() == CARD_WOUND;
     let value = get_effective_sideways_value(
         state,
         player_idx,

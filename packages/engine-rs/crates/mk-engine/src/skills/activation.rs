@@ -1,5 +1,6 @@
 //! Skill application: use_skill dispatcher, sideways skills, and modifier infrastructure.
 
+use mk_data::cards::CARD_WOUND;
 use mk_types::enums::*;
 use mk_types::ids::SkillId;
 use mk_types::pending::ActivePending;
@@ -94,7 +95,7 @@ fn is_custom_skill_precondition_met(
             .is_some(),
         KRANG_REGENERATE_SKILL_ID | BRAEVALAR_REGENERATE_SKILL_ID => {
             let has_wound = player.hand.iter().enumerate().any(|(idx, c)| {
-                excluded_hand_index != Some(idx) && c.as_str() == effect_queue::WOUND_CARD_ID
+                excluded_hand_index != Some(idx) && c.as_str() == CARD_WOUND
             });
             if !has_wound {
                 return false;

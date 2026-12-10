@@ -3636,7 +3636,7 @@ fn issue_1209_enemy_stat_exclude_resistance_checks_enemy_id() {
     let wounds = state.players[0]
         .hand
         .iter()
-        .filter(|c| c.as_str() == crate::effect_queue::WOUND_CARD_ID)
+        .filter(|c| c.as_str() == mk_data::cards::CARD_WOUND)
         .count();
     assert_eq!(
         wounds, 4,
@@ -3677,7 +3677,7 @@ fn issue_1209_curse_attack_index_applies_only_to_targeted_attack() {
     let wounds_after_0 = state.players[0]
         .hand
         .iter()
-        .filter(|c| c.as_str() == crate::effect_queue::WOUND_CARD_ID)
+        .filter(|c| c.as_str() == mk_data::cards::CARD_WOUND)
         .count();
     assert_eq!(wounds_after_0, 0, "Cursed attack 0 should deal 0 damage");
 
@@ -3696,7 +3696,7 @@ fn issue_1209_curse_attack_index_applies_only_to_targeted_attack() {
     let wounds_after_1 = state.players[0]
         .hand
         .iter()
-        .filter(|c| c.as_str() == crate::effect_queue::WOUND_CARD_ID)
+        .filter(|c| c.as_str() == mk_data::cards::CARD_WOUND)
         .count();
     assert_eq!(
         wounds_after_1, 1,
@@ -3708,7 +3708,7 @@ fn issue_1209_curse_attack_index_applies_only_to_targeted_attack() {
 fn issue_1209_consume_mana_for_unit_tracks_spent_crystals() {
     // Herbalist ability 0: Heal 2, costs Green mana.
     // Spending a Green crystal must increment spent_crystals_this_turn.green.
-    let mut state = setup_playing_game(vec!["march", crate::effect_queue::WOUND_CARD_ID]);
+    let mut state = setup_playing_game(vec!["march", mk_data::cards::CARD_WOUND]);
     state.players[0].pure_mana.clear();
     state.players[0].crystals.green = 1;
     state.players[0].units.push(PlayerUnit {
@@ -3749,7 +3749,7 @@ fn unit_mana_cost_rejects_gold_at_night_and_uses_crystal_instead() {
     const HERBALIST: &str = "herbalist";
     const UNIT_INSTANCE: &str = "unit_0";
     const MARCH: &str = "march";
-    let mut state = setup_playing_game(vec![MARCH, crate::effect_queue::WOUND_CARD_ID]);
+    let mut state = setup_playing_game(vec![MARCH, mk_data::cards::CARD_WOUND]);
     state.source.dice.clear();
     state.players[0].pure_mana = vec![ManaToken {
         color: ManaColor::Gold,
@@ -3791,8 +3791,8 @@ fn issue_1209_unit_heal_triggers_golden_grail_draw_on_heal() {
     // Herbalist ability 0: Heal 2 (costs Green).
     // With GoldenGrailDrawOnHeal active and 2 wounds in hand, healing must draw 2 cards.
     let mut state = setup_playing_game(vec![
-        crate::effect_queue::WOUND_CARD_ID,
-        crate::effect_queue::WOUND_CARD_ID,
+        mk_data::cards::CARD_WOUND,
+        mk_data::cards::CARD_WOUND,
     ]);
     state.players[0].deck = vec![
         CardId::from("march"),
@@ -4144,7 +4144,7 @@ fn issue_1209_curse_attack_index_auto_assign_hero_only_reduces_targeted_attack()
     let wounds = state.players[0]
         .hand
         .iter()
-        .filter(|c| c.as_str() == crate::effect_queue::WOUND_CARD_ID)
+        .filter(|c| c.as_str() == mk_data::cards::CARD_WOUND)
         .count();
     assert_eq!(
         wounds, 2,
@@ -4369,7 +4369,7 @@ fn issue_1209_removed_resistance_allows_exclude_resistance_modifier() {
 #[test]
 fn issue_1209_unit_heal_golden_grail_empty_deck_and_player_scoping() {
     // 1) Empty deck with GoldenGrailDrawOnHeal active -> heals wound, draws 0, undo still allowed.
-    let mut state = setup_playing_game(vec![crate::effect_queue::WOUND_CARD_ID]);
+    let mut state = setup_playing_game(vec![mk_data::cards::CARD_WOUND]);
     state.players[0].deck.clear();
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Green,
@@ -4421,7 +4421,7 @@ fn issue_1209_unit_heal_golden_grail_empty_deck_and_player_scoping() {
     );
 
     // 2) Another player's GoldenGrailDrawOnHeal modifier must NOT draw cards for player 0.
-    let mut state2 = setup_playing_game(vec![crate::effect_queue::WOUND_CARD_ID]);
+    let mut state2 = setup_playing_game(vec![mk_data::cards::CARD_WOUND]);
     state2.players[0].deck = vec![CardId::from("march")];
     state2.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Green,
@@ -5834,7 +5834,7 @@ fn knockout_triggers_only_from_hand_wounds_not_poison_and_resets_at_turn_end() {
         state.players[0]
             .hand
             .iter()
-            .filter(|c| c.as_str() != crate::effect_queue::WOUND_CARD_ID)
+            .filter(|c| c.as_str() != mk_data::cards::CARD_WOUND)
             .count(),
         0,
         "Knockout discards all non-wound cards from hand"
@@ -5843,7 +5843,7 @@ fn knockout_triggers_only_from_hand_wounds_not_poison_and_resets_at_turn_end() {
         state.players[0]
             .hand
             .iter()
-            .filter(|c| c.as_str() == crate::effect_queue::WOUND_CARD_ID)
+            .filter(|c| c.as_str() == mk_data::cards::CARD_WOUND)
             .count(),
         5
     );

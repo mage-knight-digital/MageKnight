@@ -2,7 +2,7 @@
 //!
 //! Directly accesses Rust structs instead of crawling JSON dicts.
 
-use mk_data::cards::{get_card_color, CardCategory};
+use mk_data::cards::{get_card_color, CardCategory, CARD_WOUND};
 use mk_data::enemies::{get_enemy, EnemyDefinition};
 use mk_data::enemy_piles::enemy_id_from_token;
 use mk_engine::movement::evaluate_move_entry;
@@ -39,7 +39,7 @@ pub fn encode_state(state: &GameState, player_idx: usize) -> StateFeatures {
         .iter()
         .chain(player.deck.iter())
         .chain(player.discard.iter())
-        .filter(|c| c.as_str() == "wound")
+        .filter(|c| c.as_str() == CARD_WOUND)
         .count() as f32;
     let total_cards = (player.hand.len() + player.deck.len() + player.discard.len()) as f32;
     let wound_ratio = if total_cards > 0.0 {
@@ -129,7 +129,7 @@ fn extract_player_core(state: &GameState, player: &PlayerState, player_idx: usiz
     let wounds_in_hand = player
         .hand
         .iter()
-        .filter(|c| c.as_str() == "wound")
+        .filter(|c| c.as_str() == CARD_WOUND)
         .count() as f32;
     let ready_units = player
         .units
@@ -363,7 +363,7 @@ fn compute_hand_potential(player: &PlayerState) -> HandPotential {
 
     for card_id in &player.hand {
         let card_str = card_id.as_str();
-        if card_str == "wound" {
+        if card_str == CARD_WOUND {
             continue;
         }
         if let Some(def) = mk_data::cards::get_card(card_str) {

@@ -3,9 +3,10 @@
 //! The existing flags, `PeacefulMomentConversion` pending representation and
 //! source-less conversion are compatibility boundaries.
 
-use super::{ResolveResult, WOUND_CARD_ID};
+use super::ResolveResult;
 use crate::undo::UndoStack;
 use crate::unit_eligibility::peaceful_moment_refresh_target_indices;
+use mk_data::cards::CARD_WOUND;
 use mk_types::effect::CardEffect;
 use mk_types::enums::UnitState;
 use mk_types::pending::{ChoiceResolution, PeacefulMomentOption};
@@ -26,7 +27,7 @@ pub(super) fn apply_peaceful_moment_action(
     // "You MAY play this as the action for your turn" — check if there's anything
     // worth converting (wounds to heal or units to refresh). If not, skip silently.
     let player = &state.players[player_idx];
-    let has_wound = player.hand.iter().any(|c| c.as_str() == WOUND_CARD_ID);
+    let has_wound = player.hand.iter().any(|c| c.as_str() == CARD_WOUND);
     let has_wounded_unit = player
         .units
         .iter()
@@ -69,7 +70,7 @@ pub(super) fn apply_peaceful_moment_convert(
     option_map.push(PeacefulMomentOption::Done);
 
     // Heal wound from hand (2 influence = 1 healing point)
-    let has_wound = player.hand.iter().any(|c| c.as_str() == WOUND_CARD_ID);
+    let has_wound = player.hand.iter().any(|c| c.as_str() == CARD_WOUND);
     if influence_remaining >= 2 && has_wound {
         options.push(CardEffect::Noop);
         option_map.push(PeacefulMomentOption::HealWound);
@@ -201,7 +202,7 @@ pub(super) fn choose_conversion(
             // Cost 2 influence, remove 1 wound from hand
             new_influence = influence_remaining.saturating_sub(2);
             let player = &mut state.players[player_idx];
-            if let Some(wound_idx) = player.hand.iter().position(|c| c.as_str() == WOUND_CARD_ID) {
+            if let Some(wound_idx) = player.hand.iter().position(|c| c.as_str() == CARD_WOUND) {
                 player.hand.remove(wound_idx);
             }
         }

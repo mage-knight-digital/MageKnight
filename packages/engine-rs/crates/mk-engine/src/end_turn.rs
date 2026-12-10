@@ -10,6 +10,7 @@
 //! - `packages/core/src/engine/commands/endRound/timeTransition.ts`
 
 use arrayvec::ArrayVec;
+use mk_data::cards::CARD_WOUND;
 use mk_data::levels::{get_level_from_fame, get_level_stats, is_skill_level_up};
 use mk_data::tactics::{
     get_tactics_for_time, LONG_NIGHT_DECK_REFILL_COUNT, TACTIC_LONG_NIGHT, TACTIC_PLANNING,
@@ -1438,8 +1439,8 @@ fn apply_magical_glade_wound(state: &mut GameState, player_idx: usize) -> bool {
     }
 
     let player = &mut state.players[player_idx];
-    let has_hand_wound = player.hand.iter().any(|c| c.as_str() == "wound");
-    let has_discard_wound = player.discard.iter().any(|c| c.as_str() == "wound");
+    let has_hand_wound = player.hand.iter().any(|c| c.as_str() == CARD_WOUND);
+    let has_discard_wound = player.discard.iter().any(|c| c.as_str() == CARD_WOUND);
 
     if has_hand_wound && has_discard_wound {
         // Both have wounds — player must choose
@@ -1447,12 +1448,12 @@ fn apply_magical_glade_wound(state: &mut GameState, player_idx: usize) -> bool {
         return true;
     } else if has_hand_wound {
         // Only hand — auto-remove
-        if let Some(idx) = player.hand.iter().position(|c| c.as_str() == "wound") {
+        if let Some(idx) = player.hand.iter().position(|c| c.as_str() == CARD_WOUND) {
             player.hand.remove(idx);
         }
     } else if has_discard_wound {
         // Only discard — auto-remove
-        if let Some(idx) = player.discard.iter().position(|c| c.as_str() == "wound") {
+        if let Some(idx) = player.discard.iter().position(|c| c.as_str() == CARD_WOUND) {
             player.discard.remove(idx);
         }
     }

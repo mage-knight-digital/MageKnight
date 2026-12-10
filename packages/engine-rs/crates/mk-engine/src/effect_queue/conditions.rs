@@ -1,6 +1,7 @@
 //! Resolvability checks and condition/scaling evaluators.
 
 use arrayvec::ArrayVec;
+use mk_data::cards::CARD_WOUND;
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::legal_action::ManaSourceInfo;
@@ -12,7 +13,7 @@ use crate::unit_eligibility::{has_heal_unit_target, has_ready_unit_target};
 use super::{
     eligible_action_hand_indices,
     eligible_crystal_gain_colors, eligible_hand_card_indices,
-    free_recruit_unit_indices, CrystalGainEligibility, WOUND_CARD_ID,
+    free_recruit_unit_indices, CrystalGainEligibility,
     DRUIDIC_STAFF_CARD_ID,
 };
 
@@ -58,7 +59,7 @@ pub(crate) fn is_resolvable_excluding_hand_index(
         // Need wounds in hand; healing is not usable during combat (MK rules).
         CardEffect::GainHealing { .. } => {
             state.combat.is_none()
-                && (player.hand.iter().any(|c| c.as_str() == WOUND_CARD_ID)
+                && (player.hand.iter().any(|c| c.as_str() == CARD_WOUND)
                     || player.units.iter().any(|u| u.wounded))
         }
 
@@ -131,7 +132,7 @@ pub(crate) fn is_resolvable_excluding_hand_index(
         CardEffect::SelectCombatEnemy { .. } => state.combat.is_some(),
 
         // Cure: need wounds in hand
-        CardEffect::Cure { .. } => player.hand.iter().any(|c| c.as_str() == WOUND_CARD_ID),
+        CardEffect::Cure { .. } => player.hand.iter().any(|c| c.as_str() == CARD_WOUND),
 
         // Disease: only in combat (sets armor for blocked enemies)
         CardEffect::Disease => state.combat.is_some(),
@@ -151,7 +152,7 @@ pub(crate) fn is_resolvable_excluding_hand_index(
                     .hand
                     .iter()
                     .enumerate()
-                    .any(|(idx, c)| excluded_hand_index != Some(idx) && c.as_str() != WOUND_CARD_ID)
+                    .any(|(idx, c)| excluded_hand_index != Some(idx) && c.as_str() != CARD_WOUND)
         }
 
         // Sacrifice: need crystal pairs
@@ -280,7 +281,7 @@ pub(crate) fn is_resolvable_excluding_hand_index(
         CardEffect::DruidicStaffBasic => {
             // Need non-wound card in hand to discard
             !eligible_hand_card_indices(&player.hand, |card_id| {
-                card_id.as_str() != WOUND_CARD_ID && card_id.as_str() != DRUIDIC_STAFF_CARD_ID
+                card_id.as_str() != CARD_WOUND && card_id.as_str() != DRUIDIC_STAFF_CARD_ID
             })
             .is_empty()
         }
@@ -489,7 +490,7 @@ pub(super) fn evaluate_condition(state: &GameState, player_idx: usize, condition
             None => !player.mana_used_this_turn.is_empty(),
         },
 
-        EffectCondition::HasWoundsInHand => player.hand.iter().any(|c| c.as_str() == WOUND_CARD_ID),
+        EffectCondition::HasWoundsInHand => player.hand.iter().any(|c| c.as_str() == CARD_WOUND),
 
         EffectCondition::NoUnitRecruitedThisTurn => !player
             .flags
@@ -569,7 +570,7 @@ pub(super) fn evaluate_scaling(state: &GameState, player_idx: usize, factor: &Sc
         ScalingFactor::PerWoundInHand => player
             .hand
             .iter()
-            .filter(|c| c.as_str() == WOUND_CARD_ID)
+            .filter(|c| c.as_str() == CARD_WOUND)
             .count() as u32,
 
         ScalingFactor::PerWoundThisCombat => state
@@ -612,7 +613,7 @@ pub(super) fn evaluate_scaling(state: &GameState, player_idx: usize, factor: &Sc
             let in_hand = player
                 .hand
                 .iter()
-                .filter(|c| c.as_str() == WOUND_CARD_ID)
+                .filter(|c| c.as_str() == CARD_WOUND)
                 .count() as u32;
             let wounded_units = player.units.iter().filter(|u| u.wounded).count() as u32;
             in_hand + wounded_units

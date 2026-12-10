@@ -1,5 +1,6 @@
 //! Spell card effect handlers.
 
+use mk_data::cards::CARD_WOUND;
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::ids::CardId;
@@ -11,7 +12,7 @@ use mk_types::state::*;
 
 use super::ResolveResult;
 use super::utils::*;
-use super::{MAX_CRYSTALS_PER_COLOR, WOUND_CARD_ID};
+use super::MAX_CRYSTALS_PER_COLOR;
 use crate::undo::UndoStack;
 
 // =============================================================================
@@ -141,7 +142,7 @@ pub(super) fn apply_discard_for_crystal(
     let eligible: Vec<CardId> = player
         .hand
         .iter()
-        .filter(|c| c.as_str() != WOUND_CARD_ID)
+        .filter(|c| c.as_str() != CARD_WOUND)
         .cloned()
         .collect();
 
@@ -456,7 +457,7 @@ pub(super) fn resolve_cure(
     let mut wounds_removed = 0u32;
     let mut i = 0;
     while i < player.hand.len() && wounds_removed < amount {
-        if player.hand[i].as_str() == WOUND_CARD_ID {
+        if player.hand[i].as_str() == CARD_WOUND {
             player.hand.remove(i);
             wounds_removed += 1;
         } else {
@@ -654,7 +655,7 @@ pub(super) fn resolve_mana_radiance(state: &mut GameState, player_idx: usize, co
     let player = &mut state.players[player_idx];
     let count = crystal_count(&player.crystals, color);
     for _ in 0..count {
-        player.hand.push(CardId::from(WOUND_CARD_ID));
+        player.hand.push(CardId::from(CARD_WOUND));
     }
     for _ in 0..2 {
         if crystal_count(&player.crystals, color) < MAX_CRYSTALS_PER_COLOR {
