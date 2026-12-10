@@ -968,4 +968,163 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
       multiCity.dispose();
     }
   });
+
+  it("manages keyboard focus across proposal, waiting, and responder modal dialogs", () => {
+    const proposeAction: LegalAction = {
+      ProposeCooperativeAssault: {
+        hex_coord: CITY_COORD,
+        invited_player_idxs: [1],
+        distribution: [
+          [0, 1],
+          [1, 1],
+        ],
+      },
+    };
+    const acceptAction: LegalAction = { RespondToCooperativeProposal: { accept: true } };
+    const declineAction: LegalAction = { RespondToCooperativeProposal: { accept: false } };
+    const cityMap: WireClientGameState["map"] = {
+      hexes: CITY_MAP_HEXES,
+      tiles: [],
+      tileSlots: {},
+    };
+
+    // 1. Propose modal: focuses dialog controls, traps Tab/Shift+Tab, and restores launcher focus on Escape
+    const proposerHarness = mountCoopSessionHarness({
+      onlinePlayerId: "player_0",
+      initialSnapshot: {
+        epoch: 10,
+        legalActions: [proposeAction, "EndTurn"],
+        state: createWireState({
+          turnOrder: ["player_0", "player_1"],
+          currentPlayerId: "player_0",
+          viewerPlayerId: "player_0",
+          map: cityMap,
+          players: [
+            createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA }),
+            createWirePlayer({ id: "player_1", hero: HERO_TOVAK }),
+          ],
+        }),
+      },
+      onServerAction: (action, cur) => {
+        if (typeof action === "object" && "ProposeCooperativeAssault" in action) {
+          return {
+            epoch: cur.epoch + 1,
+            legalActions: ["CancelCooperativeProposal"],
+            state: createWireState({
+              turnOrder: ["player_0", "player_1"],
+              currentPlayerId: "player_0",
+              viewerPlayerId: "player_0",
+              map: cityMap,
+              pendingCooperativeAssault: makeProposal({}),
+              players: cur.state.players,
+            }),
+          };
+        }
+        return null;
+      },
+      children: <CooperativeAssaultOverlay />,
+    });
+
+    try {
+      const launcher = proposerHarness.dom.queryButton("coop-propose-open-btn");
+      expect(launcher).not.toBeNull();
+      act(() => {
+        launcher?.focus();
+      });
+      proposerHarness.dom.clickButton("coop-propose-open-btn");
+
+      const proposeDialog = proposerHarness.dom.query(
+        '[data-testid="cooperative-assault-propose-overlay"]',
+      );
+      expect(proposeDialog).not.toBeNull();
+
+      const closeBtn = proposerHarness.dom.queryButton("coop-propose-close-btn");
+      const submitBtn = proposerHarness.dom.queryButton("coop-propose-submit-btn");
+      const firstDistBtn = proposerHarness.dom.queryButton("coop-distribution-option-0");
+      expect(closeBtn).not.toBeNull();
+      expect(submitBtn).not.toBeNull();
+      expect(firstDistBtn).not.toBeNull();
+      expect(Object.is(document.activeElement, firstDistBtn)).toBe(true);
+
+      // Forward Tab on last element wraps to first element inside dialog
+      act(() => {
+        submitBtn?.focus();
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", cancelable: true }));
+      });
+      expect(Object.is(document.activeElement, firstDistBtn)).toBe(true);
+
+      // Shift+Tab on first element wraps to last element inside dialog
+      act(() => {
+        window.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, cancelable: true }),
+        );
+      });
+      expect(Object.is(document.activeElement, submitBtn)).toBe(true);
+
+      // Escape closes modal and restores focus to the re-mounted launcher button
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+      });
+      expect(
+        proposerHarness.dom.query('[data-testid="cooperative-assault-propose-overlay"]'),
+      ).toBeNull();
+      const restoredLauncher = proposerHarness.dom.queryButton("coop-propose-open-btn");
+      expect(Object.is(document.activeElement, restoredLauncher)).toBe(true);
+
+      // 2. Waiting initiator modal moves focus inside the pending dialog
+      proposerHarness.dom.clickButton("coop-propose-open-btn");
+      proposerHarness.dom.clickButton("coop-propose-submit-btn");
+      proposerHarness.flush();
+      const cancelBtn = proposerHarness.dom.queryButton("coop-cancel-btn");
+      expect(cancelBtn).not.toBeNull();
+      expect(Object.is(document.activeElement, cancelBtn)).toBe(true);
+    } finally {
+      proposerHarness.dispose();
+    }
+
+    // 3. Responder modal moves initial focus inside dialog and traps Tab between Decline/Accept
+    const responderHarness = mountCoopSessionHarness({
+      onlinePlayerId: "player_1",
+      initialSnapshot: {
+        epoch: 11,
+        legalActions: [acceptAction, declineAction],
+        state: createWireState({
+          turnOrder: ["player_0", "player_1"],
+          currentPlayerId: "player_0",
+          viewerPlayerId: "player_1",
+          map: cityMap,
+          pendingCooperativeAssault: makeProposal({}),
+          players: [
+            createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA }),
+            createWirePlayer({ id: "player_1", hero: HERO_TOVAK }),
+          ],
+        }),
+      },
+      onServerAction: () => null,
+      children: <CooperativeAssaultOverlay />,
+    });
+
+    try {
+      const declineBtn = responderHarness.dom.queryButton("coop-decline-btn");
+      const acceptBtn = responderHarness.dom.queryButton("coop-accept-btn");
+      expect(declineBtn).not.toBeNull();
+      expect(acceptBtn).not.toBeNull();
+      expect(Object.is(document.activeElement, declineBtn)).toBe(true);
+
+      act(() => {
+        acceptBtn?.focus();
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", cancelable: true }));
+      });
+      expect(Object.is(document.activeElement, declineBtn)).toBe(true);
+
+      act(() => {
+        window.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, cancelable: true }),
+        );
+      });
+      expect(Object.is(document.activeElement, acceptBtn)).toBe(true);
+    } finally {
+      responderHarness.dispose();
+    }
+  });
 });

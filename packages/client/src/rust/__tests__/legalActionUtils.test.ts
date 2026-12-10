@@ -560,4 +560,35 @@ describe("cooperative assault legal action extractors", () => {
     // Requires at least one RespondToCooperativeProposal legal action
     expect(isCooperativeAssaultResponder(state, "player_1", ["EndTurn"])).toBe(false);
   });
+
+  it("ignores malformed runtime cooperative action payloads without crashing", () => {
+    const validAccept: LegalAction = { RespondToCooperativeProposal: { accept: true } };
+    const malformedActions: LegalAction[] = JSON.parse(
+      JSON.stringify([
+        { ProposeCooperativeAssault: {} },
+        {
+          ProposeCooperativeAssault: {
+            hex_coord: { q: 2 },
+            invited_player_idxs: [1],
+            distribution: [[0, 1], [1, 1]],
+          },
+        },
+        {
+          ProposeCooperativeAssault: {
+            hex_coord: { q: 2, r: 0 },
+            invited_player_idxs: ["bad"],
+            distribution: [[0, 1]],
+          },
+        },
+        { RespondToCooperativeProposal: {} },
+        { RespondToCooperativeProposal: { accept: "true" } },
+        validAccept,
+      ]),
+    );
+
+    const extracted = extractCooperativeAssaultActions(malformedActions);
+    expect(extracted.proposeOptions).toEqual([]);
+    expect(extracted.acceptAction).toEqual(validAccept);
+    expect(extracted.declineAction).toBeUndefined();
+  });
 });

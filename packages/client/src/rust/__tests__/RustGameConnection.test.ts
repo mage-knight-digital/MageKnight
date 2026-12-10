@@ -10,6 +10,7 @@ import {
 } from "../RustGameConnection";
 import { findAction, hasAction } from "../legalActionUtils";
 import { LOBBY_STATUS_LOBBY } from "../onlineRoomApi";
+import { createMinimalState } from "../../../__tests__/helpers/clientStateFixtures";
 import {
   SERVER_MSG_SESSION_JOINED,
   SERVER_MSG_STATE_UPDATE,
@@ -240,11 +241,53 @@ test("production action utilities and connection dispatch handle corrected Legal
 test("invalid Rust WebSocket frames are reported before callbacks", () => {
   const { connection, options, deliver } = openConnection();
   try {
+    const baseState = createMinimalState({ currentPlayerId: "player_0" });
     const invalidFrames = [
       "{",
       new Uint8Array(),
       "null",
       JSON.stringify({ type: SERVER_MSG_STATE_UPDATE, state: [], legal_actions: [], epoch: 0, events: [] }),
+      JSON.stringify({ type: SERVER_MSG_STATE_UPDATE, state: baseState, legal_actions: [{ ProposeCooperativeAssault: {} }], epoch: 0, events: [] }),
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: baseState,
+        legal_actions: [{
+          ProposeCooperativeAssault: {
+            hex_coord: { q: "bad", r: 0 },
+            invited_player_idxs: [1],
+            distribution: [[0, 1], [1, 1]],
+          },
+        }],
+        epoch: 0,
+        events: [],
+      }),
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: baseState,
+        legal_actions: [{
+          ProposeCooperativeAssault: {
+            hex_coord: { q: 2, r: 0 },
+            invited_player_idxs: [1],
+            distribution: [[0]],
+          },
+        }],
+        epoch: 0,
+        events: [],
+      }),
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: baseState,
+        legal_actions: [{ RespondToCooperativeProposal: {} }],
+        epoch: 0,
+        events: [],
+      }),
+      JSON.stringify({
+        type: SERVER_MSG_STATE_UPDATE,
+        state: baseState,
+        legal_actions: [{ RespondToCooperativeProposal: { accept: "yes" } }],
+        epoch: 0,
+        events: [],
+      }),
       JSON.stringify({ type: SERVER_MSG_SESSION_JOINED, gameId: "FIXTURE", lobby: null }),
       JSON.stringify({ type: "unsupported_message" }),
     ];

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   HERO_NAMES,
   hexKey,
@@ -320,6 +320,16 @@ function ParticipantStatusList({
   );
 }
 
+const FOCUSABLE_ELEMENT_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  const nodes = container.querySelectorAll<HTMLElement>(FOCUSABLE_ELEMENT_SELECTOR);
+  return Array.from(nodes).filter(
+    (el) => !el.hasAttribute("disabled") && el.tabIndex !== -1,
+  );
+}
+
 export interface CooperativeAssaultViewProps {
   readonly model: CooperativeAssaultViewModel;
   readonly epoch: number;
@@ -338,10 +348,21 @@ export function CooperativeAssaultView({
   const [uncontrolledOpenEpoch, setUncontrolledOpenEpoch] = useState<number | null>(null);
   const [selectedCityKey, setSelectedCityKey] = useState<string | null>(null);
   const [selectedDistKey, setSelectedDistKey] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const launcherRef = useRef<HTMLButtonElement | null>(null);
+  const wasAnyModalOpenRef = useRef(false);
+  const previousFocusedElementRef = useRef<HTMLElement | null>(null);
 
   const isProposeModalOpen =
     model.mode === "propose_available" &&
     (controlledOpen !== undefined ? controlledOpen : uncontrolledOpenEpoch === epoch);
+
+  const activeModalKind =
+    model.mode === "respond" || model.mode === "waiting_initiator"
+      ? model.mode
+      : isProposeModalOpen
+        ? "propose"
+        : null;
 
   const updateProposeModalOpen = useCallback(
     (next: boolean) => {
@@ -355,20 +376,85 @@ export function CooperativeAssaultView({
     [controlledOpen, epoch, onProposeModalOpenChange],
   );
 
-  // Escape closes the proposal builder modal
+  // Move focus into the active dialog on open, and restore focus on close
   useEffect(() => {
-    if (!isProposeModalOpen) {
+    const dialog = dialogRef.current;
+    if (activeModalKind !== null && dialog) {
+      if (
+        previousFocusedElementRef.current === null &&
+        document.activeElement instanceof HTMLElement &&
+        !dialog.contains(document.activeElement)
+      ) {
+        previousFocusedElementRef.current = document.activeElement;
+      }
+
+      if (
+        !(document.activeElement instanceof HTMLElement) ||
+        !dialog.contains(document.activeElement)
+      ) {
+        const focusables = getFocusableElements(dialog);
+        (focusables[0] ?? dialog).focus();
+      }
+    } else if (wasAnyModalOpenRef.current) {
+      if (model.mode === "propose_available" && launcherRef.current) {
+        launcherRef.current.focus();
+      } else if (previousFocusedElementRef.current?.isConnected) {
+        previousFocusedElementRef.current.focus();
+      }
+      previousFocusedElementRef.current = null;
+    } else {
+      previousFocusedElementRef.current = null;
+    }
+
+    wasAnyModalOpenRef.current = activeModalKind !== null;
+  }, [activeModalKind, model.mode]);
+
+  // Trap Tab navigation inside all active modals and close proposal modal on Escape
+  useEffect(() => {
+    if (activeModalKind === null) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && activeModalKind === "propose") {
         event.preventDefault();
         updateProposeModalOpen(false);
+        return;
+      }
+      if (event.key !== "Tab") {
+        return;
+      }
+      const dialog = dialogRef.current;
+      if (!dialog) {
+        return;
+      }
+      const focusables = getFocusableElements(dialog);
+      if (focusables.length === 0) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (!first || !last) {
+        return;
+      }
+      const active = document.activeElement;
+      if (!(active instanceof HTMLElement) || !dialog.contains(active) || active === dialog) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+        return;
+      }
+      if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isProposeModalOpen, updateProposeModalOpen]);
+  }, [activeModalKind, updateProposeModalOpen]);
 
   if (model.mode === "hidden") {
     return null;
@@ -377,11 +463,14 @@ export function CooperativeAssaultView({
   if (model.mode === "respond") {
     return (
       <div
+        key="coop-respond"
+        ref={dialogRef}
         className="overlay"
         data-testid="cooperative-assault-response-overlay"
         role="dialog"
         aria-modal="true"
         aria-labelledby="coop-response-title"
+        tabIndex={-1}
       >
         <div className="overlay__content coop-assault-panel">
           <div className="coop-assault-panel__header">
@@ -445,11 +534,14 @@ export function CooperativeAssaultView({
   if (model.mode === "waiting_initiator") {
     return (
       <div
+        key="coop-waiting"
+        ref={dialogRef}
         className="overlay"
         data-testid="cooperative-assault-pending-overlay"
         role="dialog"
         aria-modal="true"
         aria-labelledby="coop-pending-title"
+        tabIndex={-1}
       >
         <div className="overlay__content coop-assault-panel">
           <div className="coop-assault-panel__header">
@@ -510,6 +602,7 @@ export function CooperativeAssaultView({
   if (!isProposeModalOpen) {
     return (
       <button
+        ref={launcherRef}
         type="button"
         className="coop-assault-launcher"
         data-testid="coop-propose-open-btn"
@@ -523,11 +616,14 @@ export function CooperativeAssaultView({
 
   return (
     <div
+      key="coop-propose"
+      ref={dialogRef}
       className="overlay"
       data-testid="cooperative-assault-propose-overlay"
       role="dialog"
       aria-modal="true"
       aria-labelledby="coop-propose-title"
+      tabIndex={-1}
       onClick={() => updateProposeModalOpen(false)}
     >
       <div
