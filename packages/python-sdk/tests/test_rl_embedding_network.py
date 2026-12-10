@@ -645,137 +645,250 @@ class OptimizeEpisodeTest(unittest.TestCase):
         self.assertFalse(torch.allclose(vh_weight_before, vh_weight_after))
 
 
-if __name__ == "__main__":
-    unittest.main()
+class CheckpointCompatibilityTest(unittest.TestCase):
+    def test_current_policy_and_optimizer_checkpoint_round_trip(self) -> None:
+        from mage_knight_sdk.sim.rl.policy_gradient import (
+            CHECKPOINT_ENCODING_VERSION,
+            CHECKPOINT_VOCABULARY_VERSION,
+        )
 
-class LegacySourceCheckpointTest(unittest.TestCase):
-    def test_pre_refactor_checkpoint_preserves_source_rows_and_adam_state(self) -> None:
-        from mage_knight_sdk.sim.rl.vocabularies import SOURCE_VOCAB
+        config = PolicyGradientConfig(embedding_dim=8, hidden_size=64, device="cpu", d_model=32)
+        policy = ReinforcePolicy(config)
+        for _ in range(3):
+            policy.choose_action_from_encoded(_make_step())
+            policy.record_step_reward(0.25)
+        policy.add_terminal_reward(1.0)
+        policy.optimize_episode()
 
-        old_names = (Path(__file__).parent / "fixtures/source_vocab_v1.txt").read_text().splitlines()
-        from mage_knight_sdk.sim.rl.vocabulary_versions import SOURCE_V1
-        self.assertEqual(old_names, list(SOURCE_V1))
-        policy = ReinforcePolicy(PolicyGradientConfig(embedding_dim=8, hidden_size=64, device="cpu", d_model=32))
-        param = policy._network.source_emb.weight
-        action_param = policy._network.action_type_emb.weight
-        param.grad = torch.arange(param.numel(), dtype=param.dtype).reshape_as(param) + 1
-        action_param.grad = torch.arange(action_param.numel(), dtype=action_param.dtype).reshape_as(action_param) + 1
-        policy._optimizer.step()
+        # Ensure Adam moments exist on all three migrated embedding tables.
+        for param in (
+            policy._network.action_type_emb.weight,
+            policy._network.source_emb.weight,
+            policy._network.mode_emb.weight,
+        ):
+            self.assertIn(param, policy._optimizer.state)
+            self.assertIn("exp_avg", policy._optimizer.state[param])
+
         with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "legacy.pt"
-            policy.save_checkpoint(path)
+            path = Path(tmpdir) / "current_v4.pt"
+            policy.save_checkpoint(path, metadata={"episode": 12})
             payload = torch.load(path, map_location="cpu", weights_only=True)
-            payload.pop("vocabulary_version", None)
-            indices = [0] + [SOURCE_VOCAB.encode(name) for name in old_names]
-            weights = payload["model_state_dict"]["source_emb.weight"][indices].clone()
-            payload["model_state_dict"]["source_emb.weight"] = weights
-            from mage_knight_sdk.sim.rl.vocabularies import ACTION_TYPE_VOCAB
-            from mage_knight_sdk.sim.rl.vocabulary_versions import ACTION_TYPE_V1
-            action_indices = [0] + [ACTION_TYPE_VOCAB.encode(name) for name in ACTION_TYPE_V1]
-            # The removed action has no current row; give it a distinct legacy value.
-            action_weights = payload["model_state_dict"]["action_type_emb.weight"][action_indices].clone()
-            payload["model_state_dict"]["action_type_emb.weight"] = action_weights
-            optimizer = payload["optimizer_state_dict"]
-            action_id = next(i for i, p in enumerate(policy._network.parameters()) if p is action_param)
-            for key in ("exp_avg", "exp_avg_sq"):
-                optimizer["state"][action_id][key] = optimizer["state"][action_id][key][action_indices].clone()
-            old_action_avg = optimizer["state"][action_id]["exp_avg"].clone()
-            source_id = next(i for i, p in enumerate(policy._network.parameters()) if p is param)
-            moments = optimizer["state"][source_id]
-            for key in ("exp_avg", "exp_avg_sq"):
-                moments[key] = moments[key][indices].clone()
-            old_avg = moments["exp_avg"].clone()
-            torch.save(payload, path)
-            loaded, _ = ReinforcePolicy.load_checkpoint(path, device_override="cpu")
-            for old_id, name in enumerate(old_names, 1):
-                new_id = SOURCE_VOCAB.encode(name)
-                self.assertTrue(torch.equal(loaded._network.source_emb.weight[new_id], weights[old_id]), name)
-                self.assertTrue(torch.equal(loaded._optimizer.state[loaded._network.source_emb.weight]["exp_avg"][new_id], old_avg[old_id]), name)
-            for old_id, name in enumerate(ACTION_TYPE_V1, 1):
-                new_id = ACTION_TYPE_VOCAB.encode(name)
-                if new_id:
-                    self.assertTrue(torch.equal(loaded._network.action_type_emb.weight[new_id], action_weights[old_id]), name)
-                    self.assertTrue(torch.equal(loaded._optimizer.state[loaded._network.action_type_emb.weight]["exp_avg"][new_id], old_action_avg[old_id]), name)
-            loaded._network.source_emb.weight.grad = torch.ones_like(loaded._network.source_emb.weight)
-            loaded._optimizer.step()
+            self.assertEqual(payload["vocabulary_version"], CHECKPOINT_VOCABULARY_VERSION)
+            self.assertEqual(payload["encoding_version"], CHECKPOINT_ENCODING_VERSION)
+            self.assertEqual(CHECKPOINT_VOCABULARY_VERSION, 4)
 
-    def test_unversioned_current_checkpoint_keeps_rows(self) -> None:
-        policy = ReinforcePolicy(PolicyGradientConfig(embedding_dim=8, hidden_size=64, device="cpu", d_model=32))
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "current.pt"
-            policy.save_checkpoint(path)
-            payload = torch.load(path, map_location="cpu", weights_only=True)
-            del payload["vocabulary_version"]
-            torch.save(payload, path)
-            loaded, _ = ReinforcePolicy.load_checkpoint(path, device_override="cpu")
-            self.assertTrue(torch.equal(loaded._network.source_emb.weight, policy._network.source_emb.weight))
-            self.assertTrue(torch.equal(loaded._network.action_type_emb.weight, policy._network.action_type_emb.weight))
+            ReinforcePolicy.validate_checkpoint(path)
+            loaded, meta = ReinforcePolicy.load_checkpoint(path, device_override="cpu")
+            self.assertEqual(meta["episode"], 12)
 
-    def test_load_checkpoint_rejects_pre_fix_checkpoint_and_bumps_version(self) -> None:
+            for (name, orig_param), (_, loaded_param) in zip(
+                policy._network.named_parameters(),
+                loaded._network.named_parameters(),
+                strict=True,
+            ):
+                self.assertTrue(torch.equal(orig_param, loaded_param), name)
+                orig_state = policy._optimizer.state.get(orig_param, {})
+                loaded_state = loaded._optimizer.state.get(loaded_param, {})
+                self.assertEqual(set(orig_state.keys()), set(loaded_state.keys()), name)
+                for key, orig_val in orig_state.items():
+                    loaded_val = loaded_state[key]
+                    if isinstance(orig_val, torch.Tensor):
+                        self.assertTrue(torch.equal(orig_val, loaded_val), f"{name}.{key}")
+                    else:
+                        self.assertEqual(orig_val, loaded_val, f"{name}.{key}")
+
+            # Verify resumed optimizer can continue taking gradient steps cleanly.
+            for _ in range(2):
+                loaded.choose_action_from_encoded(_make_step())
+                loaded.record_step_reward(0.5)
+            loaded.add_terminal_reward(1.0)
+            stats = loaded.optimize_episode()
+            self.assertEqual(stats.action_count, 2)
+
+    def test_load_checkpoint_rejects_incompatible_versions_and_shapes(self) -> None:
         policy = ReinforcePolicy(PolicyGradientConfig(embedding_dim=8, hidden_size=64, device="cpu", d_model=32))
         with tempfile.TemporaryDirectory() as tmpdir:
             path = Path(tmpdir) / "current.pt"
             policy.save_checkpoint(path)
             payload = torch.load(path, map_location="cpu", weights_only=True)
-            # Head must bump vocabulary_version beyond (1, 2) and encoding_version to 4
-            self.assertGreater(payload.get("vocabulary_version", 0), 2)
-            self.assertEqual(payload.get("encoding_version"), 4)
 
-            # Pre-#1315 v3 and pre-#1233 v2 checkpoints must be rejected
-            for stale_ver in (2, 3):
-                stale_path = Path(tmpdir) / f"enc_v{stale_ver}.pt"
+            # Pre-#1253 vocabulary versions (unversioned, v1, v2, v3) fail with a clear message
+            # even when encoding_version is current.
+            for stale_vocab in (None, 1, 2, 3):
+                stale_path = Path(tmpdir) / f"vocab_{stale_vocab}.pt"
                 stale_payload = dict(payload)
-                stale_payload["encoding_version"] = stale_ver
+                if stale_vocab is None:
+                    stale_payload.pop("vocabulary_version", None)
+                else:
+                    stale_payload["vocabulary_version"] = stale_vocab
                 torch.save(stale_payload, stale_path)
-                with self.assertRaises(ValueError):
+                with self.assertRaisesRegex(ValueError, "vocabulary_version"):
+                    ReinforcePolicy.validate_checkpoint(stale_path)
+                with self.assertRaisesRegex(ValueError, "vocabulary_version"):
                     ReinforcePolicy.load_checkpoint(stale_path, device_override="cpu")
 
-            # A base v2 checkpoint without encoding_version must be rejected
-            base_v2_path = Path(tmpdir) / "base_v2.pt"
-            base_v2_payload = dict(payload)
-            base_v2_payload["vocabulary_version"] = 2
-            base_v2_payload.pop("encoding_version", None)
-            torch.save(base_v2_payload, base_v2_path)
-            with self.assertRaises(ValueError):
-                ReinforcePolicy.load_checkpoint(base_v2_path, device_override="cpu")
+            # Stale encoding_version fails with an encoding_version message when vocabulary_version is current.
+            for stale_enc in (None, 2, 3):
+                stale_path = Path(tmpdir) / f"enc_{stale_enc}.pt"
+                stale_payload = dict(payload)
+                if stale_enc is None:
+                    stale_payload.pop("encoding_version", None)
+                else:
+                    stale_payload["encoding_version"] = stale_enc
+                torch.save(stale_payload, stale_path)
+                with self.assertRaisesRegex(ValueError, "encoding_version"):
+                    ReinforcePolicy.validate_checkpoint(stale_path)
+                with self.assertRaisesRegex(ValueError, "encoding_version"):
+                    ReinforcePolicy.load_checkpoint(stale_path, device_override="cpu")
 
-            # An unversioned legacy checkpoint without encoding_version must be rejected
-            legacy_path = Path(tmpdir) / "legacy_no_enc.pt"
-            legacy_payload = dict(payload)
-            legacy_payload.pop("vocabulary_version", None)
-            legacy_payload.pop("encoding_version", None)
-            torch.save(legacy_payload, legacy_path)
-            with self.assertRaises(ValueError):
-                ReinforcePolicy.load_checkpoint(legacy_path, device_override="cpu")
+            # A v4/v4 checkpoint with mismatched embedding rows fails with a clear shape error.
+            bad_shape_path = Path(tmpdir) / "bad_shape.pt"
+            bad_model = dict(payload["model_state_dict"])
+            bad_model["source_emb.weight"] = torch.zeros((157, 8))
+            bad_payload = {**payload, "model_state_dict": bad_model}
+            torch.save(bad_payload, bad_shape_path)
+            with self.assertRaisesRegex(ValueError, "source_emb.weight"):
+                ReinforcePolicy.validate_checkpoint(bad_shape_path)
+            with self.assertRaisesRegex(ValueError, "source_emb.weight"):
+                ReinforcePolicy.load_checkpoint(bad_shape_path, device_override="cpu")
 
-    def test_checkpoint_verifies_mk_python_encoding_version(self) -> None:
+    def test_checkpoint_verifies_mk_python_encoding_and_vocabulary_versions(self) -> None:
         import sys
         from types import SimpleNamespace
-        from unittest.mock import patch
         import mk_python
 
         self.assertEqual(getattr(mk_python, "FEATURE_ENCODING_VERSION", None), 4)
+        self.assertEqual(getattr(mk_python, "FEATURE_VOCABULARY_VERSION", None), 4)
 
         policy = ReinforcePolicy(PolicyGradientConfig(embedding_dim=8, hidden_size=64, device="cpu", d_model=32))
         with tempfile.TemporaryDirectory() as tmpdir:
             path = Path(tmpdir) / "current.pt"
             policy.save_checkpoint(path)
 
+            # Test encoding version guard independently (vocabulary version is current).
             for stale_ext in (
-                SimpleNamespace(),  # Pre-#1211 extension has no FEATURE_ENCODING_VERSION
-                SimpleNamespace(FEATURE_ENCODING_VERSION=2),  # Pre-#1233 v2 extension
-                SimpleNamespace(FEATURE_ENCODING_VERSION=3),  # Pre-#1315 v3 extension
+                SimpleNamespace(FEATURE_VOCABULARY_VERSION=4),
+                SimpleNamespace(FEATURE_ENCODING_VERSION=2, FEATURE_VOCABULARY_VERSION=4),
+                SimpleNamespace(FEATURE_ENCODING_VERSION=3, FEATURE_VOCABULARY_VERSION=4),
             ):
                 with patch.dict(sys.modules, {"mk_python": stale_ext}):
-                    with self.assertRaises(ValueError):
-                        policy.save_checkpoint(Path(tmpdir) / "stale_save.pt")
-                    with self.assertRaises(ValueError):
+                    with self.assertRaisesRegex(ValueError, "FEATURE_ENCODING_VERSION"):
+                        policy.save_checkpoint(Path(tmpdir) / "stale_enc_save.pt")
+                    with self.assertRaisesRegex(ValueError, "FEATURE_ENCODING_VERSION"):
+                        ReinforcePolicy.validate_checkpoint(path)
+                    with self.assertRaisesRegex(ValueError, "FEATURE_ENCODING_VERSION"):
                         ReinforcePolicy.load_checkpoint(path, device_override="cpu")
 
-class SourceVocabularyReferenceTest(unittest.TestCase):
-    def test_source_ids_match_reference_v2(self) -> None:
-        from mage_knight_sdk.sim.rl.vocabularies import SOURCE_VOCAB
-        names = (Path(__file__).parent / "fixtures/source_vocab_v2.txt").read_text().splitlines()
-        self.assertEqual(SOURCE_VOCAB.size, len(names) + 1)
-        for index, name in enumerate(names, 1):
-            self.assertEqual(SOURCE_VOCAB.encode(name), index, name)
+            # Test vocabulary version guard independently (encoding version is current).
+            for stale_ext in (
+                SimpleNamespace(FEATURE_ENCODING_VERSION=4),
+                SimpleNamespace(FEATURE_ENCODING_VERSION=4, FEATURE_VOCABULARY_VERSION=3),
+            ):
+                with patch.dict(sys.modules, {"mk_python": stale_ext}):
+                    with self.assertRaisesRegex(ValueError, "FEATURE_VOCABULARY_VERSION"):
+                        policy.save_checkpoint(Path(tmpdir) / "stale_vocab_save.pt")
+                    with self.assertRaisesRegex(ValueError, "FEATURE_VOCABULARY_VERSION"):
+                        ReinforcePolicy.validate_checkpoint(path)
+                    with self.assertRaisesRegex(ValueError, "FEATURE_VOCABULARY_VERSION"):
+                        ReinforcePolicy.load_checkpoint(path, device_override="cpu")
+
+    def test_resume_and_evaluation_entrypoints_fail_early_on_incompatible_checkpoint(self) -> None:
+        import io
+        import os
+        import subprocess
+        import sys
+        from contextlib import redirect_stderr
+        from mage_knight_sdk.cli.evaluate import main as evaluate_main
+        from mage_knight_sdk.cli.train_rl import main as train_rl_main
+        from mage_knight_sdk.evaluation.runner import CheckpointEvaluationPolicy
+
+        policy = ReinforcePolicy(PolicyGradientConfig(embedding_dim=8, hidden_size=64, device="cpu", d_model=32))
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            current_ckpt = root / "current_v4.pt"
+            policy.save_checkpoint(current_ckpt, metadata={"episode": 5})
+
+            # Supported evaluation policy loads a current v4 checkpoint cleanly.
+            eval_policy = CheckpointEvaluationPolicy(current_ckpt, name="v4-check", device="cpu")
+            self.assertEqual(eval_policy.metadata["policy_id"], "v4-check")
+
+            # Supported train_rl --resume loads a current v4 checkpoint cleanly.
+            with patch("mage_knight_sdk.cli.train_rl._train_ppo_native", return_value=0) as mock_train:
+                resumed_dir = root / "resumed_run"
+                rc = train_rl_main([
+                    "--ppo",
+                    "--episodes",
+                    "1",
+                    "--resume",
+                    str(current_ckpt),
+                    "--checkpoint-dir",
+                    str(resumed_dir),
+                ])
+                self.assertEqual(rc, 0)
+                mock_train.assert_called_once()
+
+            # Build an incompatible pre-#1253 v3 checkpoint.
+            payload = torch.load(current_ckpt, map_location="cpu", weights_only=True)
+            payload["vocabulary_version"] = 3
+            stale_ckpt = root / "stale_v3.pt"
+            torch.save(payload, stale_ckpt)
+
+            # 1. Direct train_rl --resume fails early with exit code 2 before creating run dir.
+            rejected_run_dir = root / "should_not_exist_train"
+            train_stderr = io.StringIO()
+            with redirect_stderr(train_stderr):
+                rc = train_rl_main([
+                    "--ppo",
+                    "--episodes",
+                    "1",
+                    "--resume",
+                    str(stale_ckpt),
+                    "--checkpoint-dir",
+                    str(rejected_run_dir),
+                ])
+            self.assertEqual(rc, 2)
+            self.assertIn("vocabulary_version=3", train_stderr.getvalue())
+            self.assertFalse(rejected_run_dir.exists())
+
+            # 2. Named-run auto-resume via scripts/train fails synchronously before detaching.
+            training_root = root / "training_home"
+            named_run_ckpts = training_root / "runs" / "legacy-run" / "checkpoints"
+            named_run_ckpts.mkdir(parents=True)
+            torch.save(payload, named_run_ckpts / "policy_ep_000010.pt")
+
+            train_script = Path(__file__).resolve().parents[1] / "scripts" / "train"
+            env = os.environ.copy()
+            env["MK_TRAINING_DIR"] = str(training_root)
+            env["VIRTUAL_ENV"] = sys.prefix
+            env["PATH"] = f"{Path(sys.executable).parent}:{env.get('PATH', '')}"
+            proc = subprocess.run(
+                ["bash", str(train_script), "start", "legacy-run"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 2, msg=proc.stdout + proc.stderr)
+            self.assertIn("vocabulary_version=3", proc.stderr)
+            self.assertFalse((training_root / ".train.pid").exists())
+            self.assertFalse((training_root / ".active_run").exists())
+            self.assertFalse((training_root / "runs" / "legacy-run" / "train.log").exists())
+
+            # 3. Evaluation CLI fails early with exit code 2 before creating output directory.
+            eval_out = root / "eval_out"
+            eval_stderr = io.StringIO()
+            with redirect_stderr(eval_stderr):
+                rc = evaluate_main([
+                    "run",
+                    "--checkpoint",
+                    str(stale_ckpt),
+                    "--output-root",
+                    str(eval_out),
+                ])
+            self.assertEqual(rc, 2)
+            self.assertIn("vocabulary_version=3", eval_stderr.getvalue())
+            self.assertFalse(eval_out.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

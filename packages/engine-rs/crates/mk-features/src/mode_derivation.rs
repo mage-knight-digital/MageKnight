@@ -1,4 +1,4 @@
-//! Mode derivation — maps game state to one of ~28 mode strings.
+//! Mode derivation — maps game state to one of 25 mode strings.
 //!
 //! The mode tells the network what "phase" the game is in, which determines
 //! what kinds of actions are available.
@@ -101,19 +101,35 @@ mod tests {
 
     #[test]
     fn all_mode_strings_in_vocab() {
-        let modes = [
-            "cannot_act", "combat", "normal_turn",
-            "pending_artifact_selection", "pending_choice", "pending_crystal_roll",
+        const LIVE_MODES: &[&str] = &[
+            "combat",
+            "normal_turn",
+            "pending_artifact_selection",
+            "pending_banner_protection",
+            "pending_book_of_wisdom",
+            "pending_choice",
+            "pending_crystal_joy_reclaim",
+            "pending_crystal_roll",
+            "pending_decompose",
+            "pending_deep_mine",
             "pending_discard_for_bonus",
-            "pending_decompose", "pending_maximal_effect", "pending_book_of_wisdom",
-            "pending_training", "pending_tactic_decision", "pending_level_up",
-            "pending_deep_mine", "pending_glade_wound", "pending_banner_protection",
-            "pending_source_opening_reroll", "pending_meditation",
-            "pending_plunder_decision", "pending_unit_maintenance",
-            "pending_terrain_cost_reduction", "pending_crystal_joy_reclaim",
-            "pending_steady_tempo", "pending_reward", "tactics_selection",
+            "pending_glade_wound",
+            "pending_hex_cost_reduction",
+            "pending_level_up",
+            "pending_maximal_effect",
+            "pending_meditation",
+            "pending_plunder_decision",
+            "pending_reward",
+            "pending_source_opening_reroll",
+            "pending_steady_tempo",
+            "pending_tactic_decision",
+            "pending_terrain_cost_reduction",
+            "pending_training",
+            "pending_unit_maintenance",
+            "tactics_selection",
         ];
-        for mode in &modes {
+        assert_eq!(MODE_VOCAB.values(), LIVE_MODES);
+        for &mode in LIVE_MODES {
             assert!(
                 MODE_VOCAB.encode(mode) > 0,
                 "Mode '{}' not found in MODE_VOCAB",

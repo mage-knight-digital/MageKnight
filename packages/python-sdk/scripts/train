@@ -30,9 +30,10 @@ SDK_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$SDK_DIR"
 
 # --- Configuration ---
-RUNS_DIR="$SDK_DIR/training/runs"
-GLOBAL_PID_FILE="$SDK_DIR/training/.train.pid"
-GLOBAL_RUN_FILE="$SDK_DIR/training/.active_run"
+TRAINING_DIR="${MK_TRAINING_DIR:-$SDK_DIR/training}"
+RUNS_DIR="$TRAINING_DIR/runs"
+GLOBAL_PID_FILE="$TRAINING_DIR/.train.pid"
+GLOBAL_RUN_FILE="$TRAINING_DIR/.active_run"
 
 # Default training flags
 DEFAULT_FLAGS=(
@@ -59,7 +60,9 @@ DEFAULT_FLAGS=(
 # --- Helpers ---
 
 _python_bin() {
-    if [ -x "$SDK_DIR/.venv/bin/python3" ]; then
+    if [ -n "${VIRTUAL_ENV:-}" ] && [ -x "$VIRTUAL_ENV/bin/python3" ]; then
+        echo "$VIRTUAL_ENV/bin/python3"
+    elif [ -x "$SDK_DIR/.venv/bin/python3" ]; then
         echo "$SDK_DIR/.venv/bin/python3"
     else
         echo "python3"
@@ -93,12 +96,37 @@ _run_dir() {
 _find_latest_checkpoint() {
     local dir="$1/checkpoints"
     local latest
-    latest=$(ls "$dir"/policy_ep_*.pt 2>/dev/null \
+    latest=$((ls "$dir"/policy_ep_*.pt 2>/dev/null || true) \
         | sed 's/.*policy_ep_0*//' | sed 's/\.pt//' \
         | sort -n | tail -1)
     if [ -n "$latest" ]; then
         printf "%s/policy_ep_%06d.pt" "$dir" "$latest"
     fi
+}
+
+_resolve_resume_checkpoint() {
+    local resolved="$1"
+    shift
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --resume)
+                if [[ $# -ge 2 ]]; then
+                    resolved="$2"
+                    shift 2
+                else
+                    shift
+                fi
+                ;;
+            --resume=*)
+                resolved="${1#--resume=}"
+                shift
+                ;;
+            *)
+                shift
+                ;;
+        esac
+    done
+    printf "%s" "$resolved"
 }
 
 _episode_count() {
@@ -191,6 +219,29 @@ cmd_start() {
     local tb_dir="$run_dir/tensorboard"
     local log_file="$run_dir/train.log"
 
+    local python_bin
+    python_bin=$(_python_bin)
+
+    # Auto-resume from latest checkpoint if run already exists, and validate
+    # checkpoint compatibility before creating run state or detaching train_rl.
+    local latest_cp
+    latest_cp=$(_find_latest_checkpoint "$run_dir")
+    local resume_cp
+    resume_cp=$(_resolve_resume_checkpoint "$latest_cp" "${extra_flags[@]+"${extra_flags[@]}"}")
+    if [ -n "$resume_cp" ]; then
+        if ! "$python_bin" -c '
+import sys
+from mage_knight_sdk.sim.rl.policy_gradient import ReinforcePolicy
+try:
+    ReinforcePolicy.validate_checkpoint(sys.argv[1])
+except (FileNotFoundError, ValueError) as exc:
+    print(f"ERROR: {exc}", file=sys.stderr)
+    raise SystemExit(2)
+' "$resume_cp"; then
+            exit 2
+        fi
+    fi
+
     mkdir -p "$run_dir" "$tb_dir"
 
     # Record start timestamp for new runs
@@ -198,15 +249,9 @@ cmd_start() {
         date -u +"%Y-%m-%dT%H:%M:%SZ" > "$run_dir/.started"
     fi
 
-    local python_bin
-    python_bin=$(_python_bin)
-
     # Build command
     local flags=("${DEFAULT_FLAGS[@]}" --checkpoint-dir "$run_dir")
 
-    # Auto-resume from latest checkpoint if run already exists
-    local latest_cp
-    latest_cp=$(_find_latest_checkpoint "$run_dir")
     if [ -n "$latest_cp" ]; then
         echo "Resuming run '$run_name' from: $(basename "$latest_cp")"
         flags+=(--resume "$latest_cp")

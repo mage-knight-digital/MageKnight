@@ -107,7 +107,7 @@ def _verify(args: argparse.Namespace) -> int:
     return 0
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -143,7 +143,7 @@ def main() -> int:
     verify.add_argument("--suite", default="mk-solo-skill-v1")
     verify.set_defaults(func=_verify)
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         return int(args.func(args))
     except (ValueError, FileNotFoundError) as error:
