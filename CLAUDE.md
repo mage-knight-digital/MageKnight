@@ -311,10 +311,10 @@ Before opening a PR (or pushing fixes to one), run CodeRabbit locally from the r
 coderabbit review --agent --committed --base origin/main
 ```
 
-- Fix bugs and missing/weak tests now; re-run once to confirm.
+- Fix bugs and missing/weak tests now. Commit each fix (`--committed` and `git push` only see commits), rerun the Pre-Push Verification commands, then rerun CodeRabbit once to confirm.
 - Ticket structural/tech-debt findings (`/ticket`) and link them in the PR instead of chasing them.
 - Stop after that second run: the review samples the diff, so each run can surface new nits.
-- Update the PR description *before* pushing; editing it while CodeRabbit runs makes the checks inconclusive.
+- Write the PR description before pushing: the initial body for `gh pr create`, or edits to an existing PR's body. Editing it while CodeRabbit runs makes the checks inconclusive.
 
 ---
 
