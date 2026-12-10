@@ -50,16 +50,18 @@ export interface ReplayContextValue {
   /** Action representation format used by the loaded artifact */
   actionFormat: ReplayActionFormat;
   /**
+   * Recorded wire LegalAction candidates for structured v2 artifacts (`action_format: "legal_action"`).
+   * Kept on ReplayContext for diagnostics rather than GameContext.legalActions so live action
+   * overlays never render for pre-action candidates on post-action replay states.
+   */
+  legalActions: readonly LegalAction[];
+  /**
    * Display-only action strings from legacy mk-cli debug-string artifacts.
-   * Empty for structured LegalAction artifacts (which populate GameContext.legalActions).
+   * Empty for structured LegalAction artifacts.
    */
   displayLegalActions: readonly string[];
   /** Display-only chosen action label for the current frame, if recorded */
   chosenActionDisplay: string | null;
-  /** Structured chosen LegalAction for the current frame when actionFormat === "legal_action" */
-  chosenLegalAction: LegalAction | null;
-  /** Recorded chosen action index for the current frame, if present */
-  chosenActionIndex: number | null;
   /** Policy info for the current frame, null for oracle frames */
   currentPolicyInfo: PolicyInfo | null;
   /** Go to a specific frame */

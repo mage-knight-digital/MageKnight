@@ -102,13 +102,14 @@ def _load_states_index(index_path: Path) -> list[tuple[int, int]]:
 
 def read_states_action_format(index_path: Path) -> str | None:
     """Return the indexed action_format metadata, or None if unavailable."""
-    if not index_path.exists():
+    try:
+        with open(index_path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith("action_format\t"):
+                    return line.split("\t", 1)[1]
+    except FileNotFoundError:
         return None
-    with open(index_path, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if line.startswith("action_format\t"):
-                return line.split("\t", 1)[1]
     return None
 
 

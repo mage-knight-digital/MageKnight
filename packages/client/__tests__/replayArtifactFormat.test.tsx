@@ -28,9 +28,11 @@ import {
 import { ReplayContext, type ReplayContextValue } from "../src/context/ReplayContext";
 import { GameContext, type GameContextValue } from "../src/context/GameContext";
 import { ActivityFeed } from "../src/components/ActivityFeed/ActivityFeed";
+import { HexCostReductionOverlay } from "../src/components/Overlays/HexCostReductionOverlay";
 import { PolicyInfoPanel } from "../src/components/Replay/PolicyInfoPanel";
 import { ReplayControls } from "../src/components/Replay/ReplayControls";
 import { ReplayLoadScreen } from "../src/components/Replay/ReplayLoadScreen";
+import { OverlayProvider } from "../src/contexts/OverlayContext";
 import type { LegalAction } from "../src/rust";
 import {
   NOTIFICATION_ROUND_END,
@@ -437,14 +439,15 @@ describe("replay artifact boundary validation and format fixtures", () => {
     try {
       expect(observed.game?.legalActions).toEqual([]);
       expect(observed.replay?.actionFormat).toBe(REPLAY_ACTION_FORMAT_DEBUG_STRING);
+      expect(observed.replay?.legalActions).toEqual([]);
       expect(observed.replay?.displayLegalActions).toEqual([]);
       expect(observed.replay?.chosenActionDisplay).toBeNull();
-      expect(observed.replay?.chosenLegalAction).toBeNull();
 
       act(() => {
         observed.replay?.goToFrame(1);
       });
       expect(observed.game?.legalActions).toEqual([]);
+      expect(observed.replay?.legalActions).toEqual([]);
       expect(observed.replay?.displayLegalActions).toEqual([
         'SelectTactic { tactic_id: TacticId("early_bird") }',
         'SelectTactic { tactic_id: TacticId("rethink") }',
@@ -452,21 +455,18 @@ describe("replay artifact boundary validation and format fixtures", () => {
       expect(observed.replay?.chosenActionDisplay).toBe(
         'SelectTactic { tactic_id: TacticId("early_bird") }'
       );
-      expect(observed.replay?.chosenActionIndex).toBe(0);
-      expect(observed.replay?.chosenLegalAction).toBeNull();
 
       act(() => {
         observed.replay?.goToFrame(2);
       });
       // Even unit-variant-like "EndTurn" in an unmarked legacy artifact must stay display-only
       expect(observed.game?.legalActions).toEqual([]);
+      expect(observed.replay?.legalActions).toEqual([]);
       expect(observed.replay?.displayLegalActions).toEqual([
         'PlayCardBasic { hand_index: 0, card_id: CardId("march") }',
         "EndTurn",
       ]);
       expect(observed.replay?.chosenActionDisplay).toBe("EndTurn");
-      expect(observed.replay?.chosenActionIndex).toBe(1);
-      expect(observed.replay?.chosenLegalAction).toBeNull();
     } finally {
       mounted.unmount();
     }
@@ -549,18 +549,19 @@ describe("replay artifact boundary validation and format fixtures", () => {
     try {
       expect(observed.replay?.actionFormat).toBe(REPLAY_ACTION_FORMAT_LEGAL_ACTION);
       expect(observed.game?.legalActions).toEqual([]);
+      expect(observed.replay?.legalActions).toEqual([]);
       expect(observed.replay?.displayLegalActions).toEqual([]);
-      expect(observed.replay?.chosenLegalAction).toBeNull();
+      expect(observed.replay?.chosenActionDisplay).toBeNull();
 
       act(() => {
         observed.replay?.goToFrame(1);
       });
-      expect(observed.game?.legalActions).toEqual([
+      expect(observed.game?.legalActions).toEqual([]);
+      expect(observed.replay?.legalActions).toEqual([
         tacticAction,
         { SelectTactic: { tactic_id: "rethink" } },
       ]);
       expect(observed.replay?.displayLegalActions).toEqual([]);
-      expect(observed.replay?.chosenLegalAction).toEqual(tacticAction);
       expect(observed.replay?.chosenActionDisplay).toBe("Tactic: Early Bird");
       expect(mounted.container.querySelector('[data-testid="replay-chosen-action"]')?.textContent).toBe(
         "Tactic: Early Bird"
@@ -569,14 +570,66 @@ describe("replay artifact boundary validation and format fixtures", () => {
       act(() => {
         observed.replay?.goToFrame(2);
       });
-      expect(observed.game?.legalActions).toEqual([playAction, moveAction, endTurnAction]);
-      expect(observed.replay?.chosenLegalAction).toBe(endTurnAction);
+      expect(observed.game?.legalActions).toEqual([]);
+      expect(observed.replay?.legalActions).toEqual([playAction, moveAction, endTurnAction]);
       expect(observed.replay?.chosenActionDisplay).toBe("End Turn");
       expect(mounted.container.querySelector('[data-testid="replay-chosen-action"]')?.textContent).toBe(
         "End Turn"
       );
     } finally {
       mounted.unmount();
+    }
+
+    // Post-choice replay frame with recorded ResolveHexCostReduction candidates must not
+    // trigger live HexCostReductionOverlay once player.pending is null.
+    const postChoiceArtifact: ArtifactData = {
+      artifact_version: REPLAY_ARTIFACT_VERSION_CURRENT,
+      action_format: REPLAY_ACTION_FORMAT_LEGAL_ACTION,
+      run: { seed: 77, outcome: "ended", steps: 1 },
+      messageLog: [
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: {
+            events: [],
+            state: baseState,
+            legal_actions: [
+              { ResolveHexCostReduction: { coordinate: { q: 1, r: 0 } } },
+              "Undo",
+            ],
+            chosen_action_index: 0,
+            chosen_action: { ResolveHexCostReduction: { coordinate: { q: 1, r: 0 } } },
+          },
+        },
+      ],
+    };
+    const overlayObserved: {
+      game: GameContextValue | null;
+      replay: ReplayContextValue | null;
+    } = { game: null, replay: null };
+    function OverlaySpy() {
+      overlayObserved.game = useContext(GameContext);
+      overlayObserved.replay = useContext(ReplayContext);
+      return <HexCostReductionOverlay />;
+    }
+    const overlayMounted = mountInDom(
+      <ReplayProvider artifact={postChoiceArtifact} playerId="player_0">
+        <OverlayProvider>
+          <OverlaySpy />
+        </OverlayProvider>
+      </ReplayProvider>
+    );
+    try {
+      expect(overlayObserved.game?.legalActions).toEqual([]);
+      expect(overlayObserved.replay?.legalActions).toEqual([
+        { ResolveHexCostReduction: { coordinate: { q: 1, r: 0 } } },
+        "Undo",
+      ]);
+      expect(overlayMounted.container.textContent).not.toContain(
+        "Select Hex for Cost Reduction"
+      );
+    } finally {
+      overlayMounted.unmount();
     }
   });
 
@@ -626,13 +679,12 @@ describe("replay artifact boundary validation and format fixtures", () => {
     });
     expect(debugChosenInV2.ok).toBe(false);
 
-    // Reject incomplete struct variants (e.g. Move without target/cost) and invalid bare strings
+    // Reject non-wire shapes (null payload, arrays, empty strings) in v2 legal_action artifacts
     for (const invalidAction of [
-      { Move: {} },
-      { Move: { target: { q: 1, r: 0 } } },
-      { PlayCardBasic: { hand_index: 0 } },
-      "PlayCardBasic",
-      "UnknownActionVariant",
+      { PlayCardBasic: null },
+      [],
+      "",
+      42,
     ]) {
       const invalidLegalActions = validateReplayArtifact({
         artifact_version: REPLAY_ARTIFACT_VERSION_CURRENT,
@@ -782,9 +834,9 @@ describe("replay artifact boundary validation and format fixtures", () => {
       });
       // Frame 1 for player_0 is messageLog[2] ("Explore"), NOT messageLog[1] ("EndTurn" for player_1)
       expect(mpObserved.replay?.chosenActionDisplay).toBe("Explore");
-      expect(mpObserved.replay?.chosenLegalAction).toEqual({
-        Explore: { target_center: { q: 1, r: -1 } },
-      });
+      expect(mpObserved.replay?.legalActions).toEqual([
+        { Explore: { target_center: { q: 1, r: -1 } } },
+      ]);
     } finally {
       mpMounted.unmount();
     }

@@ -828,9 +828,11 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
     };
 
     const ctxRef: { current: GameContextValue | null } = { current: null };
+    const replayCtxRef: { current: ReturnType<typeof useReplay> } = { current: null };
     function ReplayNavHarness() {
       ctxRef.current = useContext(GameContext);
       const replay = useReplay();
+      replayCtxRef.current = replay;
       return (
         <>
           <button
@@ -1025,7 +1027,8 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
 
     try {
       v2Dom.clickText("button", "Debug");
-      expect(ctxRef.current?.legalActions).toEqual([
+      expect(ctxRef.current?.legalActions).toEqual([]);
+      expect(replayCtxRef.current?.legalActions).toEqual([
         { PlayCardBasic: { hand_index: 0, card_id: CARD_MARCH } },
         "EndTurn",
       ]);

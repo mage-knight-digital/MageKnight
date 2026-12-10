@@ -240,11 +240,20 @@ class TestViewerArtifacts(unittest.TestCase):
             }
             unit_only_unmarked_path.write_text(json.dumps(unit_only_unmarked), encoding="utf-8")
 
-            # Build indices directly for unit-only unmarked artifact to confirm it stays debug_string
+            # Build both states and action indices for unit-only unmarked artifact to confirm it stays display_only
+            u_ndjson = root / "unit_unmarked.json.ndjson"
+            u_ndjson_idx = root / "unit_unmarked.json.ndjson.idx"
             u_states = root / "unit_unmarked.json.states.ndjson"
             u_states_idx = root / "unit_unmarked.json.states.ndjson.idx"
+            build_ndjson_from_message_log(unit_only_unmarked_path, u_ndjson, u_ndjson_idx)
+            u_entries = read_slice(u_ndjson, u_ndjson_idx, 0, 10)
+            self.assertEqual(
+                u_entries[0]["action"],
+                {"type": "display_only", "description": "EndTurn"},
+            )
             build_states_ndjson(unit_only_unmarked_path, u_states, u_states_idx)
             self.assertEqual(read_states_action_format(u_states_idx), ACTION_FORMAT_DEBUG_STRING)
+            self.assertIsNone(read_states_action_format(root / "missing.states.ndjson.idx"))
 
             # Build indices for an artifact without any action fields
             no_actions_path = root / "no_actions.json"

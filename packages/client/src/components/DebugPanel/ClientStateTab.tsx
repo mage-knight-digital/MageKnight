@@ -54,9 +54,11 @@ export function ClientStateTab() {
 
   const isDisplayOnlyReplayActions =
     replay != null && legalActions.length === 0 && replay.displayLegalActions.length > 0;
+  const effectiveWireActions =
+    replay != null && legalActions.length === 0 ? replay.legalActions : legalActions;
   const displayedActionCount = isDisplayOnlyReplayActions
     ? replay.displayLegalActions.length
-    : legalActions.length;
+    : effectiveWireActions.length;
 
   const { groupedActions, filteredCount } = useMemo(() => {
     const query = actionFilter.trim().toLowerCase();
@@ -67,7 +69,7 @@ export function ClientStateTab() {
     for (let i = 0; i < displayedActionCount; i++) {
       const formatted = isDisplayOnlyReplayActions
         ? describeDisplayOnlyReplayAction(displayActions[i]!)
-        : describeDebugLegalAction(legalActions[i]);
+        : describeDebugLegalAction(effectiveWireActions[i]);
       if (query.length > 0) {
         const haystack = [
           formatted.variant,
@@ -95,7 +97,7 @@ export function ClientStateTab() {
     isDisplayOnlyReplayActions,
     replay,
     displayedActionCount,
-    legalActions,
+    effectiveWireActions,
     actionFilter,
   ]);
 
@@ -106,7 +108,7 @@ export function ClientStateTab() {
   const createReport = () =>
     buildDebugReport({
       state: diagnosticState,
-      legalActions,
+      legalActions: effectiveWireActions,
       events,
       actionLog,
       epoch,
@@ -147,7 +149,7 @@ export function ClientStateTab() {
     const report = createReport();
     console.log("=== DEBUG REPORT ===", report);
     console.log("=== RUST CLIENT STATE ===", diagnosticState);
-    console.log("=== LEGAL ACTIONS ===", legalActions);
+    console.log("=== LEGAL ACTIONS ===", effectiveWireActions);
     console.log("=== EPOCH ===", epoch);
     setFeedback({
       isError: false,
