@@ -257,14 +257,10 @@ pub(crate) fn execute_unit_ability(
     use mk_data::units::UnitAbility;
     match slot.ability {
         UnitAbility::Attack { value, element } => {
-            let boosted = (value as i32 + unit_attack_bonus).max(0) as u32;
-            apply_attack_with_modifiers(state, player_idx, boosted, CombatType::Melee, element);
+            apply_unit_melee_attack(state, player_idx, value, unit_attack_bonus, element);
         }
         UnitAbility::Block { value, element } => {
-            let boosted = (value as i32 + unit_block_bonus).max(0) as u32;
-            let acc = &mut state.players[player_idx].combat_accumulator;
-            acc.block += boosted;
-            add_to_elemental(&mut acc.block_elements, element, boosted);
+            apply_unit_block(state, player_idx, value, unit_block_bonus, element);
         }
         UnitAbility::RangedAttack { value, element } => {
             let boosted = (value as i32 + unit_attack_bonus).max(0) as u32;
@@ -337,8 +333,7 @@ pub(crate) fn execute_unit_ability(
             mana::gain_crystal(&mut state.players[player_idx], color);
         }
         UnitAbility::AttackWithRepCost { value, element, rep_change } => {
-            let boosted = (value as i32 + unit_attack_bonus).max(0) as u32;
-            apply_attack_with_modifiers(state, player_idx, boosted, CombatType::Melee, element);
+            apply_unit_melee_attack(state, player_idx, value, unit_attack_bonus, element);
             let new_rep = (state.players[player_idx].reputation as i16 + rep_change as i16)
                 .clamp(-7, 7) as i8;
             state.players[player_idx].reputation = new_rep;
@@ -363,17 +358,23 @@ pub(crate) fn execute_unit_ability(
                 });
         }
         UnitAbility::AttackOrBlockWoundSelf { value, element } => {
-            use mk_types::pending::{ActivePending, UnitAbilityChoiceOption};
-            state.players[player_idx].pending.active =
-                Some(ActivePending::UnitAbilityChoice {
-                    unit_instance_id: unit_instance_id.clone(),
-                    options: vec![
-                        UnitAbilityChoiceOption::GainAttack { value, element },
-                        UnitAbilityChoiceOption::GainBlock { value, element },
-                    ],
-                    wound_self: true,
-                    remaining_choices: 0,
-                });
+            match state.combat.as_ref().map(|c| c.phase) {
+                Some(CombatPhase::Attack) => {
+                    apply_unit_melee_attack(state, player_idx, value, unit_attack_bonus, element);
+                }
+                Some(CombatPhase::Block) => {
+                    apply_unit_block(state, player_idx, value, unit_block_bonus, element);
+                }
+                other => {
+                    return Err(ApplyError::InternalError(format!(
+                        "ActivateUnit: AttackOrBlockWoundSelf not usable in phase {:?}",
+                        other
+                    )));
+                }
+            }
+            if let Some(idx) = actor.unit_idx {
+                state.players[player_idx].units[idx].wounded = true;
+            }
         }
         UnitAbility::ReadyUnit { max_level } => {
             let eligible = ready_unit_target_indices(&state.players[player_idx].units, max_level);
@@ -618,7 +619,7 @@ pub(crate) fn execute_unit_ability(
 }
 
 
-/// Resolve a UnitAbilityChoice pending (MoveOrInfluence, AttackOrBlockWoundSelf).
+/// Resolve a UnitAbilityChoice pending.
 pub(super) fn apply_resolve_unit_ability_choice(
     state: &mut GameState,
     player_idx: usize,
@@ -638,150 +639,154 @@ fn resolve_unit_ability_choice_option(
     choice_index: usize,
     undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
-    // Extract the pending
-    let pending = state.players[player_idx]
-        .pending
-        .active
-        .take()
-        .ok_or_else(|| ApplyError::InternalError("No active pending".into()))?;
+    // Validate before taking the pending so rejected choices leave state intact.
+    let combat_phase = state.combat.as_ref().map(|c| c.phase);
+    let chosen = match state.players[player_idx].pending.active.as_ref() {
+        Some(ActivePending::UnitAbilityChoice { options, .. }) => {
+            let option = *options.get(choice_index).ok_or_else(|| {
+                ApplyError::InternalError(format!(
+                    "UnitAbilityChoice: invalid choice_index {} (options len {})",
+                    choice_index,
+                    options.len()
+                ))
+            })?;
+            if !crate::legal_actions::units::unit_ability_choice_option_allowed(
+                &option,
+                combat_phase,
+            ) {
+                return Err(ApplyError::InternalError(format!(
+                    "UnitAbilityChoice: option {:?} is not allowed in combat phase {:?}",
+                    option, combat_phase
+                )));
+            }
+            option
+        }
+        Some(_) => {
+            return Err(ApplyError::InternalError(
+                "Expected UnitAbilityChoice pending".into(),
+            ));
+        }
+        None => {
+            return Err(ApplyError::InternalError("No active pending".into()));
+        }
+    };
 
-    if let ActivePending::UnitAbilityChoice {
+    let Some(ActivePending::UnitAbilityChoice {
         unit_instance_id,
-        options,
         wound_self,
         remaining_choices,
-    } = pending
-    {
-        if choice_index >= options.len() {
-            return Err(ApplyError::InternalError(format!(
-                "UnitAbilityChoice: invalid choice_index {} (options len {})",
-                choice_index,
-                options.len()
-            )));
+        ..
+    }) = state.players[player_idx].pending.active.take()
+    else {
+        unreachable!("ActivePending::UnitAbilityChoice validated above");
+    };
+
+    let unit_idx = state.players[player_idx]
+        .units
+        .iter()
+        .position(|u| u.instance_id == unit_instance_id);
+    let (unit_attack_bonus, unit_block_bonus) =
+        compute_unit_combat_bonuses(state, player_idx, unit_idx, &unit_instance_id);
+
+    // Apply the chosen option
+    use mk_types::pending::UnitAbilityChoiceOption;
+    match chosen {
+        UnitAbilityChoiceOption::GainMove { value } => {
+            state.players[player_idx].move_points += value;
         }
-
-        let chosen = options[choice_index];
-        let unit_idx = state.players[player_idx]
-            .units
-            .iter()
-            .position(|u| u.instance_id == unit_instance_id);
-        let (unit_attack_bonus, unit_block_bonus) =
-            compute_unit_combat_bonuses(state, player_idx, unit_idx, &unit_instance_id);
-
-        // Apply the chosen option
-        use mk_types::pending::UnitAbilityChoiceOption;
-        match chosen {
-            UnitAbilityChoiceOption::GainMove { value } => {
-                state.players[player_idx].move_points += value;
-            }
-            UnitAbilityChoiceOption::GainInfluence { value } => {
-                state.players[player_idx].influence_points += value;
-            }
-            UnitAbilityChoiceOption::GainAttack { value, element } => {
-                let boosted = (value as i32 + unit_attack_bonus).max(0) as u32;
-                apply_attack_with_modifiers(state, player_idx, boosted, CombatType::Melee, element);
-            }
-            UnitAbilityChoiceOption::GainBlock { value, element } => {
-                let boosted = (value as i32 + unit_block_bonus).max(0) as u32;
-                let acc = &mut state.players[player_idx].combat_accumulator;
-                acc.block += boosted;
-                add_to_elemental(&mut acc.block_elements, element, boosted);
-            }
-            UnitAbilityChoiceOption::GainManaToken { color } => {
-                state.players[player_idx].pure_mana.push(ManaToken {
-                    color: ManaColor::from(color),
-                    source: ManaTokenSource::Effect,
-                    cannot_power_spells: false,
-                });
-                // If more choices remain, create another mana choice pending
-                if remaining_choices > 0 {
-                    state.players[player_idx].pending.active =
-                        Some(ActivePending::UnitAbilityChoice {
-                            unit_instance_id,
-                            options: vec![
-                                UnitAbilityChoiceOption::GainManaToken { color: BasicManaColor::Red },
-                                UnitAbilityChoiceOption::GainManaToken { color: BasicManaColor::Blue },
-                                UnitAbilityChoiceOption::GainManaToken { color: BasicManaColor::Green },
-                                UnitAbilityChoiceOption::GainManaToken { color: BasicManaColor::White },
-                            ],
-                            wound_self: false,
-                            remaining_choices: remaining_choices - 1,
-                        });
-                    return Ok(ApplyResult {
-                        needs_reenumeration: true,
-                        game_ended: false,
-                        events: Vec::new(),
+        UnitAbilityChoiceOption::GainInfluence { value } => {
+            state.players[player_idx].influence_points += value;
+        }
+        UnitAbilityChoiceOption::GainAttack { value, element } => {
+            apply_unit_melee_attack(state, player_idx, value, unit_attack_bonus, element);
+        }
+        UnitAbilityChoiceOption::GainBlock { value, element } => {
+            apply_unit_block(state, player_idx, value, unit_block_bonus, element);
+        }
+        UnitAbilityChoiceOption::GainManaToken { color } => {
+            state.players[player_idx].pure_mana.push(ManaToken {
+                color: ManaColor::from(color),
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            });
+            // If more choices remain, create another mana choice pending
+            if remaining_choices > 0 {
+                state.players[player_idx].pending.active =
+                    Some(ActivePending::UnitAbilityChoice {
+                        unit_instance_id,
+                        options: vec![
+                            UnitAbilityChoiceOption::GainManaToken { color: BasicManaColor::Red },
+                            UnitAbilityChoiceOption::GainManaToken { color: BasicManaColor::Blue },
+                            UnitAbilityChoiceOption::GainManaToken { color: BasicManaColor::Green },
+                            UnitAbilityChoiceOption::GainManaToken { color: BasicManaColor::White },
+                        ],
+                        wound_self: false,
+                        remaining_choices: remaining_choices - 1,
                     });
-                }
-            }
-            UnitAbilityChoiceOption::GainColdFireAttack { value, mana_cost } => {
-                consume_altem_mana(state, player_idx, mana_cost)?;
-                let boosted = (value as i32 + unit_attack_bonus).max(0) as u32;
-                apply_attack_with_modifiers(state, player_idx, boosted, CombatType::Melee, Element::ColdFire);
-            }
-            UnitAbilityChoiceOption::GainColdFireBlock { value, mana_cost } => {
-                consume_altem_mana(state, player_idx, mana_cost)?;
-                let boosted = (value as i32 + unit_block_bonus).max(0) as u32;
-                let acc = &mut state.players[player_idx].combat_accumulator;
-                acc.block += boosted;
-                add_to_elemental(&mut acc.block_elements, Element::ColdFire, boosted);
-            }
-            UnitAbilityChoiceOption::TransformAttacksToColdFire => {
-                push_combat_modifier(state, player_idx, ModifierEffect::TransformAttacksColdFire);
-            }
-            UnitAbilityChoiceOption::AddSiegeToAllAttacks => {
-                push_combat_modifier(state, player_idx, ModifierEffect::AddSiegeToAttacks);
-            }
-            UnitAbilityChoiceOption::ScoutPeekHex { coord, enemy_index, fame_bonus } => {
-                let res = resolve_scout_peek_hex(
-                    state,
-                    player_idx,
-                    coord,
-                    enemy_index,
-                    fame_bonus,
-                    &unit_instance_id,
-                )?;
-                undo_stack.set_checkpoint();
-                return Ok(res);
-            }
-            UnitAbilityChoiceOption::ScoutPeekPile { color, fame_bonus } => {
-                let res = resolve_scout_peek_pile(
-                    state,
-                    player_idx,
-                    color,
-                    fame_bonus,
-                    &unit_instance_id,
-                )?;
-                undo_stack.set_checkpoint();
-                return Ok(res);
+                return Ok(ApplyResult {
+                    needs_reenumeration: true,
+                    game_ended: false,
+                    events: Vec::new(),
+                });
             }
         }
-
-        // Wound the unit if needed (AttackOrBlockWoundSelf)
-        if wound_self {
-            if let Some(unit) = state.players[player_idx]
-                .units
-                .iter_mut()
-                .find(|u| u.instance_id == unit_instance_id)
-            {
-                unit.wounded = true;
-            }
+        UnitAbilityChoiceOption::GainColdFireAttack { value, mana_cost } => {
+            consume_altem_mana(state, player_idx, mana_cost)?;
+            apply_unit_melee_attack(state, player_idx, value, unit_attack_bonus, Element::ColdFire);
         }
-
-        // No event here — the ChoiceResolved event emitted by the ResolveChoice
-        // handler in mod.rs carries the description of the chosen option.
-        Ok(ApplyResult {
-            needs_reenumeration: true,
-            game_ended: false,
-            events: Vec::new(),
-        })
-    } else {
-        // Put back what we took and error
-        state.players[player_idx].pending.active = Some(pending);
-        Err(ApplyError::InternalError(
-            "Expected UnitAbilityChoice pending".into(),
-        ))
+        UnitAbilityChoiceOption::GainColdFireBlock { value, mana_cost } => {
+            consume_altem_mana(state, player_idx, mana_cost)?;
+            apply_unit_block(state, player_idx, value, unit_block_bonus, Element::ColdFire);
+        }
+        UnitAbilityChoiceOption::TransformAttacksToColdFire => {
+            push_combat_modifier(state, player_idx, ModifierEffect::TransformAttacksColdFire);
+        }
+        UnitAbilityChoiceOption::AddSiegeToAllAttacks => {
+            push_combat_modifier(state, player_idx, ModifierEffect::AddSiegeToAttacks);
+        }
+        UnitAbilityChoiceOption::ScoutPeekHex { coord, enemy_index, fame_bonus } => {
+            let res = resolve_scout_peek_hex(
+                state,
+                player_idx,
+                coord,
+                enemy_index,
+                fame_bonus,
+                &unit_instance_id,
+            )?;
+            undo_stack.set_checkpoint();
+            return Ok(res);
+        }
+        UnitAbilityChoiceOption::ScoutPeekPile { color, fame_bonus } => {
+            let res = resolve_scout_peek_pile(
+                state,
+                player_idx,
+                color,
+                fame_bonus,
+                &unit_instance_id,
+            )?;
+            undo_stack.set_checkpoint();
+            return Ok(res);
+        }
     }
+
+    // Wound the unit if needed (persisted AttackOrBlockWoundSelf choice)
+    if wound_self {
+        if let Some(unit) = state.players[player_idx]
+            .units
+            .iter_mut()
+            .find(|u| u.instance_id == unit_instance_id)
+        {
+            unit.wounded = true;
+        }
+    }
+
+    // No event here — the ChoiceResolved event emitted by the ResolveChoice
+    // handler in mod.rs carries the description of the chosen option.
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
 }
 
 // =============================================================================
@@ -978,6 +983,30 @@ fn push_combat_modifier(
         ModifierScope::SelfScope,
         effect,
     );
+}
+
+fn apply_unit_melee_attack(
+    state: &mut GameState,
+    player_idx: usize,
+    value: u32,
+    bonus: i32,
+    element: Element,
+) {
+    let boosted = (value as i32 + bonus).max(0) as u32;
+    apply_attack_with_modifiers(state, player_idx, boosted, CombatType::Melee, element);
+}
+
+fn apply_unit_block(
+    state: &mut GameState,
+    player_idx: usize,
+    value: u32,
+    bonus: i32,
+    element: Element,
+) {
+    let boosted = (value as i32 + bonus).max(0) as u32;
+    let acc = &mut state.players[player_idx].combat_accumulator;
+    acc.block += boosted;
+    add_to_elemental(&mut acc.block_elements, element, boosted);
 }
 
 /// Apply attack to accumulator, respecting TransformAttacksColdFire and AddSiegeToAttacks modifiers.

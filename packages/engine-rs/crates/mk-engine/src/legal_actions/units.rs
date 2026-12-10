@@ -6,6 +6,7 @@
 use mk_data::units::{get_unit, is_combat_ability, is_noncombat_ability, UnitAbility};
 use mk_types::enums::{CombatPhase, ManaColor, UnitState};
 use mk_types::legal_action::LegalAction;
+use mk_types::pending::UnitAbilityChoiceOption;
 use mk_types::state::{CombatState, GameState, PlayerFlags};
 
 use crate::commerce;
@@ -165,7 +166,7 @@ pub(crate) fn phase_allows_ability(ability: &UnitAbility, phase: CombatPhase, is
             phase == CombatPhase::RangedSiege || phase == CombatPhase::Attack
         }
         UnitAbility::AttackOrBlockWoundSelf { .. } => {
-            // Can be used in Attack or Block phase (player chooses at execution)
+            // Grants Attack in Attack phase or Block in Block phase
             phase == CombatPhase::Attack || phase == CombatPhase::Block
         }
         UnitAbility::SelectCombatEnemy(_) => {
@@ -185,6 +186,21 @@ pub(crate) fn phase_allows_ability(ability: &UnitAbility, phase: CombatPhase, is
             matches!(phase, CombatPhase::RangedSiege | CombatPhase::Block | CombatPhase::Attack)
         }
         _ => false, // Non-combat abilities never allowed in combat
+    }
+}
+
+/// Whether a `UnitAbilityChoiceOption` is legal in the current combat phase.
+///
+/// Shared between `legal_actions::pending` enumeration and
+/// `action_pipeline::units` resolution so both agree on phase-gated options.
+pub(crate) fn unit_ability_choice_option_allowed(
+    option: &UnitAbilityChoiceOption,
+    combat_phase: Option<CombatPhase>,
+) -> bool {
+    match option {
+        UnitAbilityChoiceOption::GainAttack { .. } => combat_phase == Some(CombatPhase::Attack),
+        UnitAbilityChoiceOption::GainBlock { .. } => combat_phase == Some(CombatPhase::Block),
+        _ => true,
     }
 }
 

@@ -275,6 +275,41 @@ fn borrowed_enemy_selection_keeps_the_casting_cards_remaining_effects() {
 
 #[test]
 fn borrowed_unit_choice_resumes_the_casting_cards_remaining_effects() {
+    let mut state = setup(&[ALTEM_MAGES]);
+    enter_combat(&mut state, CombatPhase::Block, true);
+    let mut undo = UndoStack::new();
+    apply(&mut state, &mut undo, cast_basic());
+    let Some(ActivePending::Choice(choice)) = state.players[0].pending.active.as_mut() else {
+        panic!("expected unit choice")
+    };
+    choice.continuation.push(ContinuationEntry {
+        effect: CardEffect::GainMana {
+            color: ManaColor::Red,
+            amount: 1,
+        },
+        source_card_id: Some(CardId::from(CALL)),
+    });
+    // Without Black mana, only Altem Mages' ColdFire Attack/Block ability is usable.
+    apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::UnitAbilityChoice { remaining_choices: 0, .. })
+    ));
+    assert!(state.players[0].pure_mana.is_empty(), "continuation waits for the unit's choice");
+
+    // Option 1 is Free ColdFire Block 5.
+    apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 1 });
+    assert_eq!(state.players[0].combat_accumulator.block, 5);
+    assert_eq!(
+        state.offers.units,
+        vec![UnitId::from(ALTEM_MAGES)],
+        "the borrowed unit stays in the offer"
+    );
+    assert!(state.players[0].pure_mana.iter().any(|t| t.color == ManaColor::Red));
+}
+
+#[test]
+fn borrowed_utem_swordsmen_wound_self_ability_matches_block_phase_only() {
     let mut state = setup(&[UTEM_SWORDSMEN]);
     enter_combat(&mut state, CombatPhase::Block, true);
     let mut undo = UndoStack::new();
@@ -294,21 +329,42 @@ fn borrowed_unit_choice_resumes_the_casting_cards_remaining_effects() {
     // Block 3, or Attack/Block 6 that wounds the unit (Q&A Call to Arms Q6).
     assert_eq!(offered_ability_indices(&state), vec![1, 2]);
     apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 1 });
-    assert!(matches!(
-        state.players[0].pending.active,
-        Some(ActivePending::UnitAbilityChoice { .. })
-    ));
-    assert!(state.players[0].pure_mana.is_empty(), "continuation waits for the unit's choice");
 
-    // Option 1 is Block 6.
-    apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 1 });
+    // In Block phase, ability 2 auto-resolves Block 6 (never offering Attack 6)
+    // and resumes the casting card's continuation.
+    assert!(!state.players[0].pending.has_active());
     assert_eq!(state.players[0].combat_accumulator.block, 6);
+    assert_eq!(state.players[0].combat_accumulator.block_elements.physical, 6);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
     assert_eq!(
         state.offers.units,
         vec![UnitId::from(UTEM_SWORDSMEN)],
         "the borrowed unit stays in the offer"
     );
     assert!(state.players[0].pure_mana.iter().any(|t| t.color == ManaColor::Red));
+}
+
+#[test]
+fn borrowed_utem_swordsmen_wound_self_ability_matches_attack_phase_only() {
+    let mut state = setup(&[UTEM_SWORDSMEN]);
+    enter_combat(&mut state, CombatPhase::Attack, true);
+    let mut undo = UndoStack::new();
+    apply(&mut state, &mut undo, cast_basic());
+    apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+
+    // Attack 3, or Attack/Block 6 that wounds the unit.
+    assert_eq!(offered_ability_indices(&state), vec![0, 2]);
+    apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 1 });
+
+    assert!(!state.players[0].pending.has_active());
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 6);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.physical, 6);
+    assert_eq!(state.players[0].combat_accumulator.block, 0);
+    assert_eq!(
+        state.offers.units,
+        vec![UnitId::from(UTEM_SWORDSMEN)],
+        "the borrowed unit stays in the offer"
+    );
 }
 
 #[test]
