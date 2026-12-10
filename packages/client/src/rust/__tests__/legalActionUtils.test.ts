@@ -108,24 +108,6 @@ describe("site conquest reward legal action extractors", () => {
   });
 });
 
-function makeTestPlayer(
-  overrides: Partial<ClientPlayer & RustClientPlayerFields> = {},
-): ClientPlayer & RustClientPlayerFields {
-  return {
-    ...createMinimalPlayer({
-      hero: HERO_ARYTHEA,
-      commandTokens: 2,
-      hand: [CARD_WOUND, CARD_WOUND, CARD_MARCH],
-      influencePoints: 9,
-      hasTakenActionThisTurn: true,
-      playedCardFromHandThisTurn: true,
-    }),
-    isInteracting: true,
-    reputationBonusAppliedThisTurn: true,
-    ...overrides,
-  };
-}
-
 describe("site & unit healing allocation helpers", () => {
   it("extracts site unit healing and pool unit healing legal actions", () => {
     const actions: LegalAction[] = [
@@ -164,12 +146,20 @@ describe("site & unit healing allocation helpers", () => {
       woundCount: 2,
     } as ClientPlayer["units"][number] & RustClientUnitFields;
 
-    const player = makeTestPlayer({
-      influencePoints: 4,
-      reputation: 5, // +2 pending bonus -> 6 effective influence -> 2 HP at Village
+    const player: ClientPlayer & RustClientPlayerFields = {
+      ...createMinimalPlayer({
+        hero: HERO_ARYTHEA,
+        commandTokens: 2,
+        hand: [CARD_WOUND, CARD_WOUND, CARD_MARCH],
+        influencePoints: 4,
+        reputation: 5, // +2 pending bonus -> 6 effective influence -> 2 HP at Village
+        units: [unitLv2],
+        hasTakenActionThisTurn: true,
+        playedCardFromHandThisTurn: true,
+      }),
+      isInteracting: true,
       reputationBonusAppliedThisTurn: false,
-      units: [unitLv2],
-    });
+    };
 
     const budget = computeHealingBudget(player, RECRUIT_SITE_VILLAGE, [
       { InteractSite: { healing: 1 } },
@@ -199,10 +189,19 @@ describe("site & unit healing allocation helpers", () => {
       woundCount: 1,
     } as ClientPlayer["units"][number] & RustClientUnitFields;
 
-    const player = makeTestPlayer({
-      influencePoints: 9, // 3 HP at Village
-      units: [unitLv2],
-    });
+    const player: ClientPlayer & RustClientPlayerFields = {
+      ...createMinimalPlayer({
+        hero: HERO_ARYTHEA,
+        commandTokens: 2,
+        hand: [CARD_WOUND, CARD_WOUND, CARD_MARCH],
+        influencePoints: 9, // 3 HP at Village
+        units: [unitLv2],
+        hasTakenActionThisTurn: true,
+        playedCardFromHandThisTurn: true,
+      }),
+      isInteracting: true,
+      reputationBonusAppliedThisTurn: true,
+    };
     const budget = computeHealingBudget(player, RECRUIT_SITE_VILLAGE, [
       { InteractSite: { healing: 1 } },
       { HealUnitAtSite: { unit_instance_id: "u_guards" } },
@@ -246,11 +245,20 @@ describe("site & unit healing allocation helpers", () => {
     } as ClientPlayer["units"][number] & RustClientUnitFields;
 
     // 1 pool HP + 6 Inf at Monastery (3 buyable HP) = 4 total HP -> enough for full 2-wound heal!
-    const player = makeTestPlayer({
-      influencePoints: 6,
-      healingPoints: 1,
-      units: [poisonedLv2],
-    });
+    const player: ClientPlayer & RustClientPlayerFields = {
+      ...createMinimalPlayer({
+        hero: HERO_ARYTHEA,
+        commandTokens: 2,
+        hand: [CARD_WOUND, CARD_WOUND, CARD_MARCH],
+        influencePoints: 6,
+        healingPoints: 1,
+        units: [poisonedLv2],
+        hasTakenActionThisTurn: true,
+        playedCardFromHandThisTurn: true,
+      }),
+      isInteracting: true,
+      reputationBonusAppliedThisTurn: true,
+    };
     const budget = computeHealingBudget(player, RECRUIT_SITE_MONASTERY, [
       { HealUnitAtSite: { unit_instance_id: "u_poison" } },
     ]);
@@ -285,13 +293,21 @@ describe("site & unit healing allocation helpers", () => {
       woundCount: 1,
     } as ClientPlayer["units"][number] & RustClientUnitFields;
 
-    const player = makeTestPlayer({
-      isResting: true,
+    const player: ClientPlayer & RustClientPlayerFields = {
+      ...createMinimalPlayer({
+        hero: HERO_ARYTHEA,
+        commandTokens: 2,
+        hand: [CARD_WOUND, CARD_WOUND, CARD_MARCH],
+        isResting: true,
+        influencePoints: 10,
+        healingPoints: 2,
+        units: [unitLv2],
+        hasTakenActionThisTurn: true,
+        playedCardFromHandThisTurn: true,
+      }),
       isInteracting: false,
-      influencePoints: 10,
-      healingPoints: 2,
-      units: [unitLv2],
-    });
+      reputationBonusAppliedThisTurn: true,
+    };
     const budget = computeHealingBudget(player, RECRUIT_SITE_VILLAGE, [
       { SpendHealingOnUnit: { unit_instance_id: "u_guards" } },
     ]);

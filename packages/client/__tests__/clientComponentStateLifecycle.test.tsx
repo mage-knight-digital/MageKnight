@@ -1,8 +1,6 @@
 import { describe, expect, it, mock, spyOn } from "bun:test";
-import { Window } from "happy-dom";
-import { Application, Assets, Container, Graphics, Rectangle, Sprite, Text, Texture } from "pixi.js";
+import { type Application, Assets, Container, Graphics, Sprite, Text, Texture } from "pixi.js";
 import { act, useEffect, type ReactNode } from "react";
-import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   CARD_MARCH,
@@ -55,6 +53,11 @@ import {
   createMinimalState,
   createMockGameContext,
 } from "./helpers/clientStateFixtures";
+import {
+  createMockPixiApp,
+  createPixiDomHarness,
+  spyMockPixiApplicationInit,
+} from "./helpers/pixiDomHarness";
 
 const noop = () => {};
 const SITE_DUNGEON = "dungeon" as const;
@@ -155,129 +158,6 @@ const MINIMAL_ATLAS = {
     },
   },
 };
-
-interface DomHarness {
-  readonly dom: Window;
-  readonly host: HTMLDivElement;
-  readonly root: ReturnType<typeof createRoot>;
-  cleanup(): Promise<void>;
-}
-
-function createDomHarness(): DomHarness {
-  const dom = new Window({ innerWidth: 1280, innerHeight: 800 });
-  const globals: Record<string, unknown> = {
-    window: dom,
-    document: dom.document,
-    navigator: dom.navigator,
-    HTMLElement: dom.HTMLElement,
-    HTMLInputElement: dom.HTMLInputElement,
-    HTMLTextAreaElement: dom.HTMLTextAreaElement,
-    HTMLSelectElement: dom.HTMLSelectElement,
-    HTMLCanvasElement: dom.HTMLCanvasElement,
-    CanvasRenderingContext2D: class {},
-    Audio: class {
-      preload = "";
-      volume = 0;
-      currentTime = 0;
-      play() {
-        return Promise.resolve();
-      }
-    },
-    Node: dom.Node,
-    Event: dom.Event,
-    MouseEvent: dom.MouseEvent,
-    KeyboardEvent: dom.KeyboardEvent,
-    DOMRect: dom.DOMRect,
-    requestAnimationFrame: (cb: FrameRequestCallback) =>
-      dom.setTimeout(() => cb(performance.now()), 0) as unknown as number,
-    cancelAnimationFrame: (id: number) => dom.clearTimeout(id as unknown as ReturnType<typeof setTimeout>),
-    addEventListener: dom.addEventListener.bind(dom),
-    removeEventListener: dom.removeEventListener.bind(dom),
-    IS_REACT_ACT_ENVIRONMENT: true,
-  };
-  const previousGlobals = Object.fromEntries(
-    Object.keys(globals).map((key) => [key, Reflect.get(globalThis, key)])
-  );
-  Object.assign(globalThis, globals);
-
-  // Provide minimal 2D context metrics so Pixi Text can measure labels in happy-dom.
-  const canvasProto = dom.HTMLCanvasElement.prototype as unknown as {
-    getContext: (type: string) => unknown;
-  };
-  canvasProto.getContext = (type: string) => {
-    if (type !== "2d") return null;
-    return {
-      font: "",
-      fillStyle: "",
-      strokeStyle: "",
-      lineWidth: 1,
-      save: noop,
-      restore: noop,
-      scale: noop,
-      translate: noop,
-      clearRect: noop,
-      fillRect: noop,
-      strokeRect: noop,
-      fillText: noop,
-      strokeText: noop,
-      drawImage: noop,
-      beginPath: noop,
-      arc: noop,
-      fill: noop,
-      stroke: noop,
-      createRadialGradient: () => ({ addColorStop: noop }),
-      createLinearGradient: () => ({ addColorStop: noop }),
-      measureText: (text: string) => ({
-        width: text.length * 8,
-        actualBoundingBoxAscent: 12,
-        actualBoundingBoxDescent: 4,
-        fontBoundingBoxAscent: 14,
-        fontBoundingBoxDescent: 4,
-      }),
-      getImageData: (_x: number, _y: number, w: number, h: number) => ({
-        data: new Uint8ClampedArray(Math.max(1, w * h * 4)),
-      }),
-    };
-  };
-
-  const host = dom.document.createElement("div") as unknown as HTMLDivElement;
-  dom.document.body.appendChild(host as unknown as Parameters<typeof dom.document.body.appendChild>[0]);
-  const root = createRoot(host);
-
-  return {
-    dom,
-    host,
-    root,
-    async cleanup() {
-      await act(async () => {
-        root.unmount();
-      });
-      Object.assign(globalThis, previousGlobals);
-      await dom.close();
-    },
-  };
-}
-
-function createMockPixiApp(): { app: Application; overlayLayer: Container } {
-  const app = new Application();
-  const canvas = document.createElement("canvas");
-  app.renderer = {
-    canvas,
-    screen: new Rectangle(0, 0, 1280, 800),
-    on: noop,
-    render: noop,
-    destroy() {
-      canvas.remove();
-    },
-  } as unknown as Application["renderer"];
-  for (const plugin of Application._plugins) {
-    plugin.init.call(app, { autoStart: false });
-  }
-  const overlayLayer = new Container();
-  overlayLayer.sortableChildren = true;
-  app.stage.addChild(overlayLayer);
-  return { app, overlayLayer };
-}
 
 function advanceTicker(app: Application, deltaMs = 1500): void {
   const now = performance.now();
@@ -450,7 +330,7 @@ describe("tooltip animation stagger indices", () => {
 
 describe("PieMenuRenderer lifecycle", () => {
   it("ignores stale out-of-order card texture resolutions, clears when centerCardId unsets, and uses latest callbacks", async () => {
-    const harness = createDomHarness();
+    const harness = createPixiDomHarness();
     const fetchSpy = stubAtlasFetch();
 
     const marchDeferred = createDeferred<Texture>();
@@ -568,7 +448,7 @@ describe("PieMenuRenderer lifecycle", () => {
 
 describe("PixiPieMenu callback ref freshness", () => {
   it("invokes the latest onCancel and onSelect callbacks after prop updates", async () => {
-    const harness = createDomHarness();
+    const harness = createPixiDomHarness();
     const { app, overlayLayer } = createMockPixiApp();
     const cancel1 = mock(() => {});
     const cancel2 = mock(() => {});
@@ -622,7 +502,7 @@ describe("PixiPieMenu callback ref freshness", () => {
 
 describe("PixiCardSelectionOverlay ref and filter updates", () => {
   it("updates selectableIndices and invokes latest onSelect, onSkip, and onUndo callbacks", async () => {
-    const harness = createDomHarness();
+    const harness = createPixiDomHarness();
     const fetchSpy = stubAtlasFetch();
     const assetsSpy = spyOn(Assets, "load").mockImplementation(async () => createTestTexture());
 
@@ -727,7 +607,7 @@ describe("PixiCardSelectionOverlay ref and filter updates", () => {
 
 describe("PixiTacticCarousel new-round selection reset", () => {
   it("blocks duplicate clicks in the same round and allows selection again when availableTactics changes", async () => {
-    const harness = createDomHarness();
+    const harness = createPixiDomHarness();
     const fetchSpy = stubAtlasFetch();
     const assetsSpy = spyOn(Assets, "load").mockImplementation(async () => createTestTexture());
 
@@ -851,25 +731,9 @@ describe("PixiTacticCarousel new-round selection reset", () => {
 
 describe("PixiHexGrid site action list lifecycle", () => {
   it("closes the site action list when player moves or enters combat and does not reopen on return", async () => {
-    const harness = createDomHarness();
+    const harness = createPixiDomHarness();
     const assetsSpy = spyOn(Assets, "load").mockImplementation(async () => createTestTexture());
-    const initSpy = spyOn(Application.prototype, "init").mockImplementation(async function (
-      this: Application
-    ) {
-      const canvas = document.createElement("canvas");
-      this.renderer = {
-        canvas,
-        screen: new Rectangle(0, 0, 1280, 800),
-        on: noop,
-        render: noop,
-        destroy() {
-          canvas.remove();
-        },
-      } as unknown as Application["renderer"];
-      for (const plugin of Application._plugins) {
-        plugin.init.call(this, { autoStart: false });
-      }
-    });
+    const initSpy = spyMockPixiApplicationInit(1280, 800);
 
     const villageHex: ClientHexState = {
       coord: { q: 0, r: 0 },
@@ -980,7 +844,7 @@ describe("PixiHexGrid site action list lifecycle", () => {
 
 describe("PlayerHand unit click with updated playerUnits", () => {
   it("opens UnitAbilityMenu for the latest player.units entry when clicked", async () => {
-    const harness = createDomHarness();
+    const harness = createPixiDomHarness();
     const fetchSpy = stubAtlasFetch();
     const assetsSpy = spyOn(Assets, "load").mockImplementation(async () => createTestTexture());
 
