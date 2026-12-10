@@ -27,13 +27,12 @@ import {
   WS_CLOSE_SESSION_SUPERSEDED,
   clearOnlineSession,
   formatOnlineError,
+  type ClientGameStateView,
+  type ClientPlayerView,
   type ConnectionStatus,
   type LegalAction,
   type LobbyState,
   type OnlineSessionParams,
-  type RustClientGameState,
-  type RustClientPendingInfo,
-  type RustClientPlayer,
 } from "../rust";
 import { buildOnlineWsUrl } from "../runtime/rustServerUrl";
 import { HotseatPassScreen } from "../components/HotseatPassScreen";
@@ -64,34 +63,18 @@ interface GameUpdatePayload {
 let nextLogId = 1;
 const DEFAULT_PLAYER_ID = "player_0" as const;
 
-type HotseatPendingView = Partial<Pick<RustClientPendingInfo, "phase">> & {
-  readonly options: readonly string[];
-  readonly cardIds?: readonly string[];
-  readonly skillIds?: readonly string[];
-  readonly selected?: readonly number[];
-  readonly levelUpData?: unknown;
-};
-
-type HotseatViewerPlayer = Pick<RustClientPlayer, "id"> & {
-  readonly hand: readonly string[] | number;
-  readonly pending?: HotseatPendingView | null;
-};
-
-type HotseatViewerState = Pick<RustClientGameState, "viewerPlayerId" | "currentPlayerId"> & {
-  readonly roundPhase: string;
-  readonly players: readonly HotseatViewerPlayer[];
-};
-
-function hasUnredactedPending(player: HotseatViewerPlayer): boolean {
+function hasUnredactedPending(player: ClientPlayerView): boolean {
   const pending = player.pending;
   if (!pending) return false;
+  const skillIds = "skillIds" in pending ? pending.skillIds : undefined;
+  const phase = "phase" in pending ? pending.phase : undefined;
   return (
     pending.options.length > 0 ||
     (pending.cardIds?.length ?? 0) > 0 ||
-    (pending.skillIds?.length ?? 0) > 0 ||
+    (skillIds?.length ?? 0) > 0 ||
     (pending.selected?.length ?? 0) > 0 ||
     pending.levelUpData != null ||
-    pending.phase != null
+    phase != null
   );
 }
 
@@ -103,21 +86,23 @@ function hasUnredactedPending(player: HotseatViewerPlayer): boolean {
  * and `currentPlayerId` when `viewerPlayerId` is absent.
  */
 export function resolveHotseatViewerPlayerId(
-  state: HotseatViewerState
+  state: ClientGameStateView
 ): string {
-  if (state.viewerPlayerId && state.viewerPlayerId.length > 0) {
-    return state.viewerPlayerId;
+  const viewerPlayerId =
+    "viewerPlayerId" in state ? state.viewerPlayerId : undefined;
+  if (viewerPlayerId && viewerPlayerId.length > 0) {
+    return viewerPlayerId;
   }
 
   if (state.roundPhase === ROUND_PHASE_PLAYER_TURNS) {
-    const revealedOtherPlayer = state.players.find(
-      (player) =>
+    for (const player of state.players) {
+      if (
         player.id !== state.currentPlayerId &&
         (hasUnredactedPending(player) ||
           (Array.isArray(player.hand) && player.hand.length > 0))
-    );
-    if (revealedOtherPlayer) {
-      return revealedOtherPlayer.id;
+      ) {
+        return player.id;
+      }
     }
   }
 

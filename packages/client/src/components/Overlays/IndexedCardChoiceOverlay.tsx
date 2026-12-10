@@ -1,6 +1,6 @@
 import type { IndexedSelectionOption } from "../../rust/legalActionUtils";
 import { findAction } from "../../rust/legalActionUtils";
-import type { LegalAction, RustClientPendingInfo, RustSkillId } from "../../rust/types";
+import type { ClientPlayerView, LegalAction, RustSkillId } from "../../rust/types";
 import { skillImagePath } from "../../utils/skillImagePath";
 
 export interface IndexedCardChoiceItem {
@@ -40,19 +40,8 @@ function inactiveModel(defaultTitle: string): IndexedCardChoiceViewModel {
   };
 }
 
-type ReadonlyPendingInfo = Pick<RustClientPendingInfo, "kind" | "label" | "phase"> & {
-  readonly options: readonly string[];
-  readonly cardIds?: readonly string[];
-  readonly skillIds?: readonly RustSkillId[];
-};
-
-type IndexedChoicePlayer = {
-  readonly hand: readonly string[] | number;
-  readonly pending?: ReadonlyPendingInfo | null;
-};
-
 export function buildIndexedCardChoiceModel(
-  player: IndexedChoicePlayer | null,
+  player: ClientPlayerView | null,
   expectedKind: string,
   defaultTitle: string,
   options: readonly IndexedSelectionOption[],
@@ -67,16 +56,18 @@ export function buildIndexedCardChoiceModel(
 
   let phase: string | undefined;
   if (config.allowedPhases) {
-    if (!pending.phase || !config.allowedPhases.includes(pending.phase)) {
+    const pendingPhase = "phase" in pending ? pending.phase : undefined;
+    if (!pendingPhase || !config.allowedPhases.includes(pendingPhase)) {
       return inactiveModel(defaultTitle);
     }
-    phase = pending.phase;
+    phase = pendingPhase;
   }
 
   const idSource = config.idSource ?? "card_or_hand";
-  const hand = Array.isArray(player?.hand) ? player.hand : [];
-  const cardIds = pending.cardIds ?? [];
-  const skillIds = pending.skillIds ?? [];
+  const hand: readonly string[] = Array.isArray(player?.hand) ? player.hand : [];
+  const cardIds: readonly string[] = pending.cardIds ?? [];
+  const skillIds: readonly RustSkillId[] =
+    "skillIds" in pending ? (pending.skillIds ?? []) : [];
 
   const items: IndexedCardChoiceItem[] = [];
   for (const opt of options) {
