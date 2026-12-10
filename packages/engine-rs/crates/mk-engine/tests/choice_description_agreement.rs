@@ -732,6 +732,8 @@ fn tome_of_all_spells_exposes_phase_and_filtered_ordered_options_and_redacts_opp
         owner_pending.phase.as_deref(),
         Some(PENDING_PHASE_SELECT_SPELL)
     );
+    assert_eq!(owner_pending.card_ids, vec![CardId::from(CHARM)]);
+    assert_eq!(owner_pending.options, ["Cast Charm"]);
     let opponent = to_client_state(&powered, &powered.players[1].id);
     let opp_pending = opponent.players[0].pending.as_ref().unwrap();
     assert_eq!(opp_pending.label, "Tome of All Spells");

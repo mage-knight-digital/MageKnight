@@ -303,6 +303,22 @@ pub fn describe_choice_option(
     }
 }
 
+pub const TOME_OF_ALL_SPELLS_LABEL: &str = "Tome of All Spells";
+pub const CIRCLET_OF_PROFICIENCY_LABEL: &str = "Circlet of Proficiency";
+
+/// Heading appropriate for a client viewer: owner gets phase/mode detail while
+/// opponents get base titles for Tome and Circlet.
+pub fn pending_label_for_viewer(active: &ActivePending, is_self: bool) -> &'static str {
+    if is_self {
+        return pending_label(active);
+    }
+    match active {
+        ActivePending::TomeOfAllSpells(_) => TOME_OF_ALL_SPELLS_LABEL,
+        ActivePending::CircletOfProficiency(_) => CIRCLET_OF_PROFICIENCY_LABEL,
+        _ => pending_label(active),
+    }
+}
+
 /// A short heading that does not require formatting individual options.
 pub fn pending_label(active: &ActivePending) -> &'static str {
     match active {

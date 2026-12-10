@@ -3,70 +3,40 @@ import type { ClientPlayer } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
-import {
-  extractTomeOfAllSpellsOptions,
-  findAction,
-} from "../../rust/legalActionUtils";
+import { extractTomeOfAllSpellsOptions } from "../../rust/legalActionUtils";
 import {
   PENDING_KIND_TOME_OF_ALL_SPELLS,
   PENDING_PHASE_SELECT_CARD,
   PENDING_PHASE_SELECT_SPELL,
   type LegalAction,
-  type RustClientPendingInfo,
 } from "../../rust/types";
 import {
   IndexedCardChoiceView,
-  type IndexedCardChoiceItem,
+  buildIndexedCardChoiceModel,
   type IndexedCardChoiceViewModel,
 } from "./IndexedCardChoiceOverlay";
 
-const DEFAULT_TITLE = "Tome of All Spells";
+const TOME_ALLOWED_PHASES = [
+  PENDING_PHASE_SELECT_CARD,
+  PENDING_PHASE_SELECT_SPELL,
+] as const;
 
 export function buildTomeOfAllSpellsModel(
   player: ClientPlayer | null,
   legalActions: LegalAction[],
 ): IndexedCardChoiceViewModel {
-  const pending = player?.pending as RustClientPendingInfo | null | undefined;
-  const options = extractTomeOfAllSpellsOptions(legalActions);
-  if (
-    !pending ||
-    pending.kind !== PENDING_KIND_TOME_OF_ALL_SPELLS ||
-    options.length === 0
-  ) {
-    return { isActive: false, title: DEFAULT_TITLE, items: [] };
-  }
-
-  const phase = pending.phase;
-  if (
-    phase !== PENDING_PHASE_SELECT_CARD &&
-    phase !== PENDING_PHASE_SELECT_SPELL
-  ) {
-    return { isActive: false, title: DEFAULT_TITLE, items: [] };
-  }
-
-  const cardIds = pending.cardIds ?? [];
-  const items: IndexedCardChoiceItem[] = [];
-  for (const opt of options) {
-    const cardId = cardIds[opt.selectionIndex];
-    const label = pending.options[opt.selectionIndex];
-    if (!cardId || !label) {
-      return { isActive: false, title: DEFAULT_TITLE, items: [] };
-    }
-    items.push({
-      selectionIndex: opt.selectionIndex,
-      cardId,
-      label,
-      action: opt.action,
-    });
-  }
-
-  return {
-    isActive: true,
-    title: pending.label || DEFAULT_TITLE,
-    phase,
-    items,
-    undoAction: findAction(legalActions, "Undo"),
-  };
+  return buildIndexedCardChoiceModel(
+    player,
+    PENDING_KIND_TOME_OF_ALL_SPELLS,
+    "Tome of All Spells",
+    extractTomeOfAllSpellsOptions(legalActions),
+    legalActions,
+    {
+      idSource: "card_strict",
+      allowedPhases: TOME_ALLOWED_PHASES,
+      requireExplicitLabel: true,
+    },
+  );
 }
 
 export function TomeOfAllSpellsDecision() {

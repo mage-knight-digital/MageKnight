@@ -1670,7 +1670,7 @@ describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", 
     }
   });
 
-  it("fails closed without guessing when Tome phase/cardIds or Circlet skillIds/options are missing", () => {
+  it("fails closed without guessing when Tome phase/cardIds/labels or Circlet skillIds/labels are missing", () => {
     const tomeMissingPhase = mountGameProviderWithFakeSocket({
       initialSnapshot: {
         epoch: 70,
@@ -1692,7 +1692,9 @@ describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", 
       children: <TomeOfAllSpellsDecision />,
     });
     try {
-      expect(tomeMissingPhase.dom.queryButton("tome-of-all-spells-option-0")).toBeNull();
+      expect(
+        tomeMissingPhase.dom.container.querySelector('[data-testid="tome-of-all-spells-overlay"]')
+      ).toBeNull();
     } finally {
       tomeMissingPhase.dispose();
     }
@@ -1718,14 +1720,45 @@ describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", 
       children: <TomeOfAllSpellsDecision />,
     });
     try {
-      expect(tomeMissingCardIds.dom.queryButton("tome-of-all-spells-option-0")).toBeNull();
+      expect(
+        tomeMissingCardIds.dom.container.querySelector('[data-testid="tome-of-all-spells-overlay"]')
+      ).toBeNull();
     } finally {
       tomeMissingCardIds.dispose();
     }
 
-    const circletMissingSkillIds = mountGameProviderWithFakeSocket({
+    const tomeMissingLabel = mountGameProviderWithFakeSocket({
       initialSnapshot: {
         epoch: 72,
+        legalActions: [{ ResolveTomeOfAllSpells: { selection_index: 0 } }],
+        state: makeState({
+          players: [
+            makePlayer({
+              hand: [CARD_MARCH],
+              pending: {
+                kind: PENDING_KIND_TOME_OF_ALL_SPELLS,
+                label: "Tome of All Spells: Choose a Spell (basic)",
+                phase: PENDING_PHASE_SELECT_SPELL,
+                options: [],
+                cardIds: [CARD_CHARM],
+              } as RustClientPendingInfo,
+            }),
+          ],
+        }),
+      },
+      children: <TomeOfAllSpellsDecision />,
+    });
+    try {
+      expect(
+        tomeMissingLabel.dom.container.querySelector('[data-testid="tome-of-all-spells-overlay"]')
+      ).toBeNull();
+    } finally {
+      tomeMissingLabel.dispose();
+    }
+
+    const circletMissingSkillIds = mountGameProviderWithFakeSocket({
+      initialSnapshot: {
+        epoch: 73,
         legalActions: [{ ResolveCircletOfProficiency: { selection_index: 0 } }],
         state: makeState({
           players: [
@@ -1743,14 +1776,48 @@ describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", 
       children: <CircletOfProficiencyDecision />,
     });
     try {
-      expect(circletMissingSkillIds.dom.queryButton("circlet-of-proficiency-option-0")).toBeNull();
+      expect(
+        circletMissingSkillIds.dom.container.querySelector(
+          '[data-testid="circlet-of-proficiency-overlay"]'
+        )
+      ).toBeNull();
     } finally {
       circletMissingSkillIds.dispose();
     }
 
+    const circletMissingLabel = mountGameProviderWithFakeSocket({
+      initialSnapshot: {
+        epoch: 74,
+        legalActions: [{ ResolveCircletOfProficiency: { selection_index: 0 } }],
+        state: makeState({
+          players: [
+            makePlayer({
+              hand: [CARD_MARCH],
+              pending: {
+                kind: PENDING_KIND_CIRCLET_OF_PROFICIENCY,
+                label: "Circlet of Proficiency: Choose a skill to use",
+                options: [],
+                skillIds: [SKILL_DARK_PATHS],
+              } as RustClientPendingInfo,
+            }),
+          ],
+        }),
+      },
+      children: <CircletOfProficiencyDecision />,
+    });
+    try {
+      expect(
+        circletMissingLabel.dom.container.querySelector(
+          '[data-testid="circlet-of-proficiency-overlay"]'
+        )
+      ).toBeNull();
+    } finally {
+      circletMissingLabel.dispose();
+    }
+
     const circletRedacted = mountGameProviderWithFakeSocket({
       initialSnapshot: {
-        epoch: 73,
+        epoch: 75,
         legalActions: [{ ResolveCircletOfProficiency: { selection_index: 0 } }],
         state: makeState({
           players: [
@@ -1768,7 +1835,11 @@ describe("issue #1328 Circlet of Proficiency and Tome of All Spells choice UI", 
       children: <CircletOfProficiencyDecision />,
     });
     try {
-      expect(circletRedacted.dom.queryButton("circlet-of-proficiency-option-0")).toBeNull();
+      expect(
+        circletRedacted.dom.container.querySelector(
+          '[data-testid="circlet-of-proficiency-overlay"]'
+        )
+      ).toBeNull();
     } finally {
       circletRedacted.dispose();
     }

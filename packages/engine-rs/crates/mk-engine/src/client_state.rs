@@ -183,15 +183,7 @@ fn to_client_pending(
     state: &GameState,
 ) -> ClientPendingInfo {
     let kind = pending_kind(active).to_string();
-    let label = if is_self {
-        crate::choice_description::pending_label(active).to_string()
-    } else {
-        match active {
-            ActivePending::TomeOfAllSpells(_) => "Tome of All Spells".to_string(),
-            ActivePending::CircletOfProficiency(_) => "Circlet of Proficiency".to_string(),
-            _ => crate::choice_description::pending_label(active).to_string(),
-        }
-    };
+    let label = crate::choice_description::pending_label_for_viewer(active, is_self).to_string();
     let options = if is_self {
         let description = crate::choice_description::describe_pending(active, player, state);
         if description.transport_payload.is_empty() {
