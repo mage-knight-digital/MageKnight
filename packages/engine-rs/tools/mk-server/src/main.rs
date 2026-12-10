@@ -5120,6 +5120,23 @@ mod tests {
             other => panic!("expected ERR_INVALID_PAYLOAD, got {other:?}"),
         }
 
+        // Epochless {"type":"action","action":"Undo"} frame must also fail deserialization
+        // cleanly without mutating state.
+        let epochless_outcome = handle_ws_text_frame(
+            r#"{"type":"action","action":"Undo"}"#,
+            &registry,
+            &local_sessions,
+            &mut slot,
+        )
+        .await;
+        assert!(epochless_outcome.close_after_error.is_none());
+        match &epochless_outcome.direct_responses[0] {
+            ServerMessage::Error { error_code, .. } => {
+                assert_eq!(error_code.as_deref(), Some(ERR_INVALID_PAYLOAD));
+            }
+            other => panic!("expected ERR_INVALID_PAYLOAD for epochless undo, got {other:?}"),
+        }
+
         // Resuming confirms state, epoch, and undo availability were completely untouched.
         let mut resume_slot = SocketSessionSlot::new("caller_legacy_undo".to_string());
         let resumed = handle_ws_text_frame(

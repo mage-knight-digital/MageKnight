@@ -193,8 +193,9 @@ test("generated wire types enforce drifted variants and optionality at compile t
     export const wrongPayHeroes: LegalAction = { PayHeroesAssaultInfluence: {} };
     export const wrongErrorCodeNull: ServerMessage = { type: "error", message: "boom", errorCode: null };
     export const legacyUndoFrame: ClientMessage = { type: "undo" };
+    export const epochlessUndo: ClientMessage = { type: "action", action: "Undo" };
   `);
-  expect(badDiagnostics.length).toBeGreaterThanOrEqual(3);
+  expect(badDiagnostics.length).toBeGreaterThanOrEqual(4);
 });
 
 test("production action utilities and connection dispatch handle corrected LegalAction variants", () => {
