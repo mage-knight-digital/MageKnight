@@ -13,6 +13,7 @@
 import type { HexCoord, ClientHexState, ClientSite, TimeOfDay } from "@mage-knight/shared";
 import { SiteTooltipContent } from "./SiteTooltipContent";
 import { EnemyTooltipContent } from "./EnemyTooltipContent";
+import { getTooltipLineStyle } from "./tooltipAnimation";
 import "./HexTooltip.css";
 
 /**
@@ -147,9 +148,9 @@ export function HexTooltip({
         {hasSite && (
           <div
             className="hex-tooltip__hint"
-            style={{
-              animationDelay: `${(enemyStartIndex + (hasEnemies ? hex.enemies.length + 2 : 0)) * 0.08}s`,
-            }}
+            style={getTooltipLineStyle(
+              enemyStartIndex + (hasEnemies ? hex.enemies.length + 2 : 0)
+            )}
           >
             Space for actions &bull; Right-click for details
           </div>

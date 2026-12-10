@@ -7,7 +7,7 @@
  * Uses the shared PixiJS Application from PixiAppContext to avoid WebGL context conflicts.
  */
 
-import { useEffect, useLayoutEffect, useRef, useCallback, useId, useState } from "react";
+import { useEffect, useRef, useCallback, useId, useState } from "react";
 import { Container, Graphics, Text, BlurFilter, Sprite, Texture } from "pixi.js";
 import type { CardId } from "@mage-knight/shared";
 import { usePixiApp } from "../../contexts/PixiAppContext";
@@ -142,7 +142,7 @@ export function PieMenuRenderer({
   // Keep callbacks in refs to avoid stale closures
   const onCancelRef = useRef(onCancel);
   const onSelectRef = useRef(onSelect);
-  useLayoutEffect(() => {
+  useEffect(() => {
     onCancelRef.current = onCancel;
     onSelectRef.current = onSelect;
   }, [onCancel, onSelect]);

@@ -8,7 +8,7 @@
  * Used for rest completion, discard-as-cost, Crystal Joy reclaim, etc.
  */
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useCallback, useId } from "react";
+import { useEffect, useMemo, useRef, useCallback, useId } from "react";
 import { Container, Graphics, Text, Sprite } from "pixi.js";
 import type { CardId } from "@mage-knight/shared";
 import { usePixiApp } from "../../contexts/PixiAppContext";
@@ -82,7 +82,7 @@ export function PixiCardSelectionOverlay({
   const onSelectRef = useRef(onSelect);
   const onSkipRef = useRef(onSkip);
   const onUndoRef = useRef(onUndo);
-  useLayoutEffect(() => {
+  useEffect(() => {
     onSelectRef.current = onSelect;
     onSkipRef.current = onSkip;
     onUndoRef.current = onUndo;
@@ -105,7 +105,7 @@ export function PixiCardSelectionOverlay({
     [cards, cardFilter]
   );
   const selectableIndices = useRef<Set<number>>(selectableIndexSet);
-  useLayoutEffect(() => {
+  useEffect(() => {
     selectableIndices.current = selectableIndexSet;
   }, [selectableIndexSet]);
 
