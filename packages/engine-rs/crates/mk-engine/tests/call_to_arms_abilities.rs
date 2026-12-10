@@ -296,19 +296,73 @@ fn borrowed_unit_choice_resumes_the_casting_cards_remaining_effects() {
     apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 1 });
     assert!(matches!(
         state.players[0].pending.active,
-        Some(ActivePending::UnitAbilityChoice { .. })
+        Some(ActivePending::UnitAbilityChoice { ref options, wound_self: true, .. })
+        if options.as_slice() == [mk_types::pending::UnitAbilityChoiceOption::GainBlock {
+            value: 6,
+            element: mk_types::enums::Element::Physical,
+        }]
     ));
+    let choice_indices: Vec<usize> = legal(&state, &undo)
+        .into_iter()
+        .filter_map(|a| match a {
+            LegalAction::ResolveChoice { choice_index } => Some(choice_index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(choice_indices, vec![0], "only Block 6 should be offered in Block phase");
     assert!(state.players[0].pure_mana.is_empty(), "continuation waits for the unit's choice");
 
-    // Option 1 is Block 6.
-    apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 1 });
+    // Option 0 is Block 6.
+    apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
     assert_eq!(state.players[0].combat_accumulator.block, 6);
+    assert_eq!(state.players[0].combat_accumulator.block_elements.physical, 6);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
     assert_eq!(
         state.offers.units,
         vec![UnitId::from(UTEM_SWORDSMEN)],
         "the borrowed unit stays in the offer"
     );
     assert!(state.players[0].pure_mana.iter().any(|t| t.color == ManaColor::Red));
+}
+
+#[test]
+fn borrowed_utem_swordsmen_wound_self_ability_matches_attack_phase_only() {
+    let mut state = setup(&[UTEM_SWORDSMEN]);
+    enter_combat(&mut state, CombatPhase::Attack, true);
+    let mut undo = UndoStack::new();
+    apply(&mut state, &mut undo, cast_basic());
+    apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+
+    // Attack 3, or Attack/Block 6 that wounds the unit.
+    assert_eq!(offered_ability_indices(&state), vec![0, 2]);
+    apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 1 });
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::UnitAbilityChoice { ref options, wound_self: true, .. })
+        if options.as_slice() == [mk_types::pending::UnitAbilityChoiceOption::GainAttack {
+            value: 6,
+            element: mk_types::enums::Element::Physical,
+        }]
+    ));
+    let choice_indices: Vec<usize> = legal(&state, &undo)
+        .into_iter()
+        .filter_map(|a| match a {
+            LegalAction::ResolveChoice { choice_index } => Some(choice_index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(choice_indices, vec![0], "only Attack 6 should be offered in Attack phase");
+
+    apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+    assert!(!state.players[0].pending.has_active());
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 6);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.physical, 6);
+    assert_eq!(state.players[0].combat_accumulator.block, 0);
+    assert_eq!(
+        state.offers.units,
+        vec![UnitId::from(UTEM_SWORDSMEN)],
+        "the borrowed unit stays in the offer"
+    );
 }
 
 #[test]

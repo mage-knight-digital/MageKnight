@@ -17,10 +17,25 @@ use crate::skills::skills_interactive;
 
 // Card play, move, explore, challenge delegated to turn_flow module
 
+pub(super) fn record_choice_undo(
+    state: &GameState,
+    is_cross_player_action: bool,
+    undo_stack: &mut UndoStack,
+) {
+    // Reversible for the active player; cross-player resolutions (e.g., out-of-turn
+    // interactive skill returns) must not be rolled back by the active player's Undo.
+    if is_cross_player_action {
+        undo_stack.set_checkpoint();
+    } else {
+        undo_stack.save(state);
+    }
+}
+
 pub(super) fn apply_resolve_choice(
     state: &mut GameState,
     player_idx: usize,
     choice_index: usize,
+    is_cross_player_action: bool,
     undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     // Check if this is a DeepMineChoice (handled separately from standard Choice)
@@ -33,6 +48,7 @@ pub(super) fn apply_resolve_choice(
             ));
         }
         let color = colors[choice_index];
+        record_choice_undo(state, is_cross_player_action, undo_stack);
         state.players[player_idx].pending.active = None;
         mana::gain_crystal(&mut state.players[player_idx], color);
         if state.players[player_idx].end_turn_step != EndTurnStage::Start {
@@ -53,15 +69,29 @@ pub(super) fn apply_resolve_choice(
     if let Some(ActivePending::UnitAbilityChoice { .. }) =
         state.players[player_idx].pending.active
     {
-        return units::apply_resolve_unit_ability_choice(state, player_idx, choice_index, undo_stack);
+        return units::apply_resolve_unit_ability_choice(
+            state,
+            player_idx,
+            choice_index,
+            is_cross_player_action,
+            undo_stack,
+        );
     }
 
     // Check if this is a SelectCombatEnemy
     if let Some(ActivePending::SelectCombatEnemy { .. }) =
         state.players[player_idx].pending.active
     {
-        return units::apply_resolve_select_enemy(state, player_idx, choice_index, undo_stack);
+        return units::apply_resolve_select_enemy(
+            state,
+            player_idx,
+            choice_index,
+            is_cross_player_action,
+            undo_stack,
+        );
     }
+
+    record_choice_undo(state, is_cross_player_action, undo_stack);
 
     // Capture skill_id before resolving (pending is consumed)
     let skill_id_for_flip = if let Some(ActivePending::Choice(ref pc)) =

@@ -164,9 +164,11 @@ pub(super) fn enumerate_pending(
             }
         }
         ActivePending::UnitAbilityChoice { options, .. } => {
-            // One ResolveChoice per option (move/influence or attack/block).
-            for i in 0..options.len() {
-                actions.push(LegalAction::ResolveChoice { choice_index: i });
+            let combat_phase = state.combat.as_ref().map(|c| c.phase);
+            for (i, option) in options.iter().enumerate() {
+                if super::units::unit_ability_choice_option_allowed(option, combat_phase) {
+                    actions.push(LegalAction::ResolveChoice { choice_index: i });
+                }
             }
         }
         ActivePending::SelectCombatEnemy { eligible_enemy_ids, .. } => {

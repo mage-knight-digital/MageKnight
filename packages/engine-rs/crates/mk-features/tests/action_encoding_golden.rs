@@ -1281,7 +1281,7 @@ fn non_choice_resolve_choice_pendings_encode_via_shared_descriptor() {
     assert_eq!(encoded[0].enemy_id, known_enemy(ENEMY_PROWLERS));
     assert_eq!(encoded[0].scalars[SLOT_HAS_ENEMY_TARGET], 1.0);
 
-    // UnitAbilityChoice
+    // UnitAbilityChoice — phase-independent options (RangedSiege)
     state.players[0].pending.active = Some(ActivePending::UnitAbilityChoice {
         unit_instance_id: UnitInstanceId::from(UNIT_INST_0),
         wound_self: false,
@@ -1289,14 +1289,6 @@ fn non_choice_resolve_choice_pendings_encode_via_shared_descriptor() {
         options: vec![
             UnitAbilityChoiceOption::GainMove { value: 2 },
             UnitAbilityChoiceOption::GainInfluence { value: 3 },
-            UnitAbilityChoiceOption::GainAttack {
-                value: 4,
-                element: Element::Fire,
-            },
-            UnitAbilityChoiceOption::GainBlock {
-                value: 3,
-                element: Element::Ice,
-            },
             UnitAbilityChoiceOption::GainManaToken {
                 color: BasicManaColor::White,
             },
@@ -1331,46 +1323,76 @@ fn non_choice_resolve_choice_pendings_encode_via_shared_descriptor() {
     });
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let encoded = encode_actions(&state, 0, &legal.actions);
-    assert_eq!(encoded.len(), 13);
+    assert_eq!(encoded.len(), 11);
     for af in &encoded {
         assert_eq!(af.unit_id, known_unit(UNIT_FIRE_MAGES));
         assert_eq!(af.scalars[SLOT_HAS_UNIT], 1.0);
     }
     assert_eq!(encoded[0].scalars[SLOT_MOVE_VALUE], scale(2.0, 10.0));
     assert_eq!(encoded[1].scalars[SLOT_AMOUNT], scale(3.0, 10.0));
-    assert_eq!(encoded[2].scalars[SLOT_ATTACK_VALUE], scale(4.0, 10.0));
-    assert_eq!(encoded[2].scalars[SLOT_COMBAT_TYPE_MELEE], 1.0);
-    assert_eq!(encoded[2].scalars[SLOT_ELEMENT_FIRE], 1.0);
-    assert_eq!(encoded[3].scalars[SLOT_AMOUNT], scale(3.0, 10.0));
-    assert_eq!(encoded[3].scalars[SLOT_ELEMENT_ICE], 1.0);
-    assert_eq!(encoded[4].scalars[SLOT_MANA_COLOR_WHITE], 1.0);
+    assert_eq!(encoded[2].scalars[SLOT_MANA_COLOR_WHITE], 1.0);
     // Altem Mages ColdFire tiers: Free vs Blue vs Red vs Both must be distinct
-    assert_eq!(encoded[5].scalars[SLOT_ATTACK_VALUE], scale(5.0, 10.0));
+    assert_eq!(encoded[3].scalars[SLOT_ATTACK_VALUE], scale(5.0, 10.0));
+    assert_eq!(encoded[3].scalars[SLOT_ELEMENT_COLD_FIRE], 1.0);
+    assert_eq!(encoded[3].scalars[SLOT_NUM_MANA], 0.0);
+    assert_eq!(encoded[3].scalars[SLOT_MANA_COLOR_BLUE], 0.0);
+    assert_eq!(encoded[3].scalars[SLOT_MANA_COLOR_RED], 0.0);
+
+    assert_eq!(encoded[4].scalars[SLOT_ATTACK_VALUE], scale(7.0, 10.0));
+    assert_eq!(encoded[4].scalars[SLOT_ELEMENT_COLD_FIRE], 1.0);
+    assert_eq!(encoded[4].scalars[SLOT_NUM_MANA], scale(1.0, 5.0));
+    assert_eq!(encoded[4].scalars[SLOT_MANA_COLOR_BLUE], 1.0);
+    assert_eq!(encoded[4].scalars[SLOT_MANA_COLOR_RED], 0.0);
+
+    assert_eq!(encoded[5].scalars[SLOT_ATTACK_VALUE], scale(7.0, 10.0));
     assert_eq!(encoded[5].scalars[SLOT_ELEMENT_COLD_FIRE], 1.0);
-    assert_eq!(encoded[5].scalars[SLOT_NUM_MANA], 0.0);
+    assert_eq!(encoded[5].scalars[SLOT_NUM_MANA], scale(1.0, 5.0));
     assert_eq!(encoded[5].scalars[SLOT_MANA_COLOR_BLUE], 0.0);
-    assert_eq!(encoded[5].scalars[SLOT_MANA_COLOR_RED], 0.0);
+    assert_eq!(encoded[5].scalars[SLOT_MANA_COLOR_RED], 1.0);
 
-    assert_eq!(encoded[6].scalars[SLOT_ATTACK_VALUE], scale(7.0, 10.0));
+    assert_eq!(encoded[6].scalars[SLOT_AMOUNT], scale(9.0, 10.0));
     assert_eq!(encoded[6].scalars[SLOT_ELEMENT_COLD_FIRE], 1.0);
-    assert_eq!(encoded[6].scalars[SLOT_NUM_MANA], scale(1.0, 5.0));
+    assert_eq!(encoded[6].scalars[SLOT_NUM_MANA], scale(2.0, 5.0));
     assert_eq!(encoded[6].scalars[SLOT_MANA_COLOR_BLUE], 1.0);
-    assert_eq!(encoded[6].scalars[SLOT_MANA_COLOR_RED], 0.0);
+    assert_eq!(encoded[6].scalars[SLOT_MANA_COLOR_RED], 1.0);
 
-    assert_eq!(encoded[7].scalars[SLOT_ATTACK_VALUE], scale(7.0, 10.0));
     assert_eq!(encoded[7].scalars[SLOT_ELEMENT_COLD_FIRE], 1.0);
-    assert_eq!(encoded[7].scalars[SLOT_NUM_MANA], scale(1.0, 5.0));
-    assert_eq!(encoded[7].scalars[SLOT_MANA_COLOR_BLUE], 0.0);
-    assert_eq!(encoded[7].scalars[SLOT_MANA_COLOR_RED], 1.0);
+    assert_eq!(encoded[8].scalars[SLOT_COMBAT_TYPE_SIEGE], 1.0);
+    assert_eq!(encoded[9].scalars[SLOT_TARGET_DQ], scale(2.0, 10.0));
+    assert_eq!(encoded[9].scalars[SLOT_TARGET_DR], scale(-1.0, 10.0));
 
-    assert_eq!(encoded[8].scalars[SLOT_AMOUNT], scale(9.0, 10.0));
-    assert_eq!(encoded[8].scalars[SLOT_ELEMENT_COLD_FIRE], 1.0);
-    assert_eq!(encoded[8].scalars[SLOT_NUM_MANA], scale(2.0, 5.0));
-    assert_eq!(encoded[8].scalars[SLOT_MANA_COLOR_BLUE], 1.0);
-    assert_eq!(encoded[8].scalars[SLOT_MANA_COLOR_RED], 1.0);
+    // UnitAbilityChoice — phase-gated GainAttack / GainBlock options
+    state.players[0].pending.active = Some(ActivePending::UnitAbilityChoice {
+        unit_instance_id: UnitInstanceId::from(UNIT_INST_0),
+        wound_self: false,
+        remaining_choices: 0,
+        options: vec![
+            UnitAbilityChoiceOption::GainAttack {
+                value: 4,
+                element: Element::Fire,
+            },
+            UnitAbilityChoiceOption::GainBlock {
+                value: 3,
+                element: Element::Ice,
+            },
+        ],
+    });
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let encoded = encode_actions(&state, 0, &legal.actions);
+    assert_eq!(encoded.len(), 1);
+    assert_eq!(encoded[0].unit_id, known_unit(UNIT_FIRE_MAGES));
+    assert_eq!(encoded[0].scalars[SLOT_HAS_UNIT], 1.0);
+    assert_eq!(encoded[0].scalars[SLOT_ATTACK_VALUE], scale(4.0, 10.0));
+    assert_eq!(encoded[0].scalars[SLOT_COMBAT_TYPE_MELEE], 1.0);
+    assert_eq!(encoded[0].scalars[SLOT_ELEMENT_FIRE], 1.0);
 
-    assert_eq!(encoded[9].scalars[SLOT_ELEMENT_COLD_FIRE], 1.0);
-    assert_eq!(encoded[10].scalars[SLOT_COMBAT_TYPE_SIEGE], 1.0);
-    assert_eq!(encoded[11].scalars[SLOT_TARGET_DQ], scale(2.0, 10.0));
-    assert_eq!(encoded[11].scalars[SLOT_TARGET_DR], scale(-1.0, 10.0));
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let encoded = encode_actions(&state, 0, &legal.actions);
+    assert_eq!(encoded.len(), 1);
+    assert_eq!(encoded[0].unit_id, known_unit(UNIT_FIRE_MAGES));
+    assert_eq!(encoded[0].scalars[SLOT_HAS_UNIT], 1.0);
+    assert_eq!(encoded[0].scalars[SLOT_AMOUNT], scale(3.0, 10.0));
+    assert_eq!(encoded[0].scalars[SLOT_ELEMENT_ICE], 1.0);
 }

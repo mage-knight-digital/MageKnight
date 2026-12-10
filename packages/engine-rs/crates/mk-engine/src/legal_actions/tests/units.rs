@@ -1143,76 +1143,364 @@ fn activate_unit_emits_event_for_immediate_ability() {
 }
 
 #[test]
-fn utem_swordsmen_attack_or_block_creates_pending_in_combat() {
-    let (mut state, mut undo) = setup_complex_unit("utem_swordsmen", "unit_us");
-    state.combat = Some(Box::new(CombatState::default()));
-    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+fn utem_swordsmen_attack_phase_grants_only_attack_and_wounds_self() {
+    const UNIT_UTEM_SWORDSMEN: &str = "utem_swordsmen";
+    const UNIT_INST: &str = "unit_us";
+    const ATTACK_OR_BLOCK_ABILITY_INDEX: usize = 2;
+
+    let (mut state, mut undo) = setup_complex_unit(UNIT_UTEM_SWORDSMEN, UNIT_INST);
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        ..CombatState::default()
+    }));
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
-    // Utem Swordsmen ability index 2 = AttackOrBlockWoundSelf { value: 6, element: Physical }
-    let action = legal.actions.iter().find(|a| matches!(a,
-        LegalAction::ActivateUnit { unit_instance_id, ability_index: 2, .. }
-        if unit_instance_id.as_str() == "unit_us"
-    )).expect("AttackOrBlockWoundSelf should be available in Attack phase");
+    let action = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::ActivateUnit {
+                    unit_instance_id,
+                    ability_index: ATTACK_OR_BLOCK_ABILITY_INDEX,
+                } if unit_instance_id.as_str() == UNIT_INST
+            )
+        })
+        .expect("AttackOrBlockWoundSelf should be available in Attack phase")
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).unwrap();
 
-    let _ = apply_legal_action(&mut state, &mut undo, 0, action, legal.epoch);
-
-    // Should create pending with wound_self=true
+    // Attack phase builds a single-option UnitAbilityChoice with GainAttack and wound_self=true.
     assert!(matches!(
         state.players[0].pending.active,
-        Some(ActivePending::UnitAbilityChoice { wound_self: true, .. })
+        Some(ActivePending::UnitAbilityChoice { ref options, wound_self: true, .. })
+        if options.as_slice() == [mk_types::pending::UnitAbilityChoiceOption::GainAttack {
+            value: 6,
+            element: Element::Physical,
+        }]
     ));
-}
-
-#[test]
-fn utem_swordsmen_choose_attack_wounds_self() {
-    let (mut state, mut undo) = setup_complex_unit("utem_swordsmen", "unit_us");
-    state.combat = Some(Box::new(CombatState::default()));
-    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
-
-    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
-    let action = legal.actions.iter().find(|a| matches!(a,
-        LegalAction::ActivateUnit { unit_instance_id, ability_index: 2, .. }
-        if unit_instance_id.as_str() == "unit_us"
-    )).unwrap();
-    let _ = apply_legal_action(&mut state, &mut undo, 0, action, legal.epoch);
-
-    // choice 0 = GainAttack { value: 6, element: Physical }
     let legal2 = enumerate_legal_actions_with_undo(&state, 0, &undo);
-    let resolve = legal2.actions.iter().find(|a| matches!(a, LegalAction::ResolveChoice { choice_index: 0 })).unwrap();
-    let _ = apply_legal_action(&mut state, &mut undo, 0, resolve, legal2.epoch);
+    let offered: Vec<usize> = legal2
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::ResolveChoice { choice_index } => Some(*choice_index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(offered, vec![0], "only Attack 6 (index 0) should be offered in Attack phase");
 
+    let undo_depth_before = undo.depth();
+    assert!(
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveChoice { choice_index: 1 },
+            legal2.epoch,
+        )
+        .is_err(),
+        "out-of-range choice index must be rejected"
+    );
+    assert_eq!(undo.depth(), undo_depth_before, "rejected choice must not mutate undo stack");
+    assert!(state.players[0].pending.has_active());
+
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        legal2.epoch,
+    )
+    .unwrap();
+    assert_eq!(undo.depth(), undo_depth_before + 1);
     assert_eq!(state.players[0].combat_accumulator.attack.normal, 6);
     assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.physical, 6);
-    // Unit should be wounded
-    let us = state.players[0].units.iter().find(|u| u.instance_id.as_str() == "unit_us").unwrap();
+    assert_eq!(state.players[0].combat_accumulator.block, 0);
+    let us = state.players[0]
+        .units
+        .iter()
+        .find(|u| u.instance_id.as_str() == UNIT_INST)
+        .unwrap();
+    assert_eq!(us.state, UnitState::Spent);
     assert!(us.wounded);
     assert!(!state.players[0].pending.has_active());
+
+    // A UnitAbilityChoice containing both GainAttack and GainBlock in Attack phase
+    // must enumerate only GainAttack and reject GainBlock without mutating state or undo.
+    let (mut pending_state, mut pending_undo) = setup_complex_unit(UNIT_UTEM_SWORDSMEN, UNIT_INST);
+    pending_state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        ..CombatState::default()
+    }));
+    pending_state.players[0].pending.active = Some(ActivePending::UnitAbilityChoice {
+        unit_instance_id: UnitInstanceId::from(UNIT_INST),
+        options: vec![
+            mk_types::pending::UnitAbilityChoiceOption::GainAttack {
+                value: 6,
+                element: Element::Physical,
+            },
+            mk_types::pending::UnitAbilityChoiceOption::GainBlock {
+                value: 6,
+                element: Element::Physical,
+            },
+        ],
+        wound_self: true,
+        remaining_choices: 0,
+    });
+
+    let pending_legal = enumerate_legal_actions_with_undo(&pending_state, 0, &pending_undo);
+    let choices: Vec<usize> = pending_legal
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::ResolveChoice { choice_index } => Some(*choice_index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(choices, vec![0], "only Attack 6 (index 0) should be offered in Attack phase");
+
+    let err = apply_legal_action(
+        &mut pending_state,
+        &mut pending_undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 1 },
+        pending_legal.epoch,
+    );
+    assert!(err.is_err(), "Block 6 must be rejected in Attack phase");
+    assert_eq!(pending_undo.depth(), 0, "rejected choice must not mutate undo stack");
+    assert!(
+        pending_state.players[0].pending.has_active(),
+        "rejected choice must leave pending intact"
+    );
+    assert_eq!(pending_state.players[0].combat_accumulator.block, 0);
+    assert!(!pending_state.players[0].units[0].wounded);
+
+    let pending_legal2 = enumerate_legal_actions_with_undo(&pending_state, 0, &pending_undo);
+    apply_legal_action(
+        &mut pending_state,
+        &mut pending_undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        pending_legal2.epoch,
+    )
+    .unwrap();
+    assert_eq!(pending_undo.depth(), 1, "accepted choice should save undo snapshot");
+    assert_eq!(pending_state.players[0].combat_accumulator.attack.normal, 6);
+    assert_eq!(pending_state.players[0].combat_accumulator.block, 0);
+    assert!(pending_state.players[0].units[0].wounded);
+    assert!(!pending_state.players[0].pending.has_active());
 }
 
 #[test]
-fn utem_swordsmen_choose_block_wounds_self() {
-    let (mut state, mut undo) = setup_complex_unit("utem_swordsmen", "unit_us");
-    state.combat = Some(Box::new(CombatState::default()));
-    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+fn utem_swordsmen_block_phase_only_grants_block_and_rejects_attack() {
+    const UNIT_UTEM_SWORDSMEN: &str = "utem_swordsmen";
+    const UNIT_INST: &str = "unit_us";
+    const ATTACK_OR_BLOCK_ABILITY_INDEX: usize = 2;
+
+    // 1. Activating recruited Utem Swordsmen ability 2 in Block phase builds a
+    //    single-option UnitAbilityChoice with GainBlock (wounding self), never GainAttack.
+    let (mut state, mut undo) = setup_complex_unit(UNIT_UTEM_SWORDSMEN, UNIT_INST);
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Block,
+        ..CombatState::default()
+    }));
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
-    let action = legal.actions.iter().find(|a| matches!(a,
-        LegalAction::ActivateUnit { unit_instance_id, ability_index: 2, .. }
-        if unit_instance_id.as_str() == "unit_us"
-    )).unwrap();
-    let _ = apply_legal_action(&mut state, &mut undo, 0, action, legal.epoch);
+    let activate = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::ActivateUnit {
+                    unit_instance_id,
+                    ability_index: ATTACK_OR_BLOCK_ABILITY_INDEX,
+                } if unit_instance_id.as_str() == UNIT_INST
+            )
+        })
+        .expect("AttackOrBlockWoundSelf should be available in Block phase")
+        .clone();
 
-    // choice 1 = GainBlock { value: 6, element: Physical }
+    apply_legal_action(&mut state, &mut undo, 0, &activate, legal.epoch).unwrap();
+
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::UnitAbilityChoice { ref options, wound_self: true, .. })
+        if options.as_slice() == [mk_types::pending::UnitAbilityChoiceOption::GainBlock {
+            value: 6,
+            element: Element::Physical,
+        }]
+    ));
     let legal2 = enumerate_legal_actions_with_undo(&state, 0, &undo);
-    let resolve = legal2.actions.iter().find(|a| matches!(a, LegalAction::ResolveChoice { choice_index: 1 })).unwrap();
-    let _ = apply_legal_action(&mut state, &mut undo, 0, resolve, legal2.epoch);
+    let offered: Vec<usize> = legal2
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::ResolveChoice { choice_index } => Some(*choice_index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(offered, vec![0], "only Block 6 (index 0) should be offered in Block phase");
 
+    let undo_depth_before = undo.depth();
+    assert!(
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveChoice { choice_index: 1 },
+            legal2.epoch,
+        )
+        .is_err(),
+        "out-of-range choice index must be rejected"
+    );
+    assert_eq!(undo.depth(), undo_depth_before, "rejected choice must not mutate undo stack");
+    assert!(state.players[0].pending.has_active());
+
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        legal2.epoch,
+    )
+    .unwrap();
+    assert_eq!(undo.depth(), undo_depth_before + 1);
     assert_eq!(state.players[0].combat_accumulator.block, 6);
     assert_eq!(state.players[0].combat_accumulator.block_elements.physical, 6);
-    // Unit should be wounded
-    let us = state.players[0].units.iter().find(|u| u.instance_id.as_str() == "unit_us").unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
+    let us = state.players[0]
+        .units
+        .iter()
+        .find(|u| u.instance_id.as_str() == UNIT_INST)
+        .unwrap();
+    assert_eq!(us.state, UnitState::Spent);
     assert!(us.wounded);
+    assert!(!state.players[0].pending.has_active());
+
+    // 2. A UnitAbilityChoice containing both GainAttack and GainBlock in Block phase
+    //    must enumerate only GainBlock, reject GainAttack without mutating state or undo,
+    //    and resolve GainBlock while wounding the unit.
+    let (mut pending_state, mut pending_undo) = setup_complex_unit(UNIT_UTEM_SWORDSMEN, UNIT_INST);
+    pending_state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Block,
+        ..CombatState::default()
+    }));
+    pending_state.players[0].pending.active = Some(ActivePending::UnitAbilityChoice {
+        unit_instance_id: UnitInstanceId::from(UNIT_INST),
+        options: vec![
+            mk_types::pending::UnitAbilityChoiceOption::GainAttack {
+                value: 6,
+                element: Element::Physical,
+            },
+            mk_types::pending::UnitAbilityChoiceOption::GainBlock {
+                value: 6,
+                element: Element::Physical,
+            },
+        ],
+        wound_self: true,
+        remaining_choices: 0,
+    });
+
+    let pending_legal = enumerate_legal_actions_with_undo(&pending_state, 0, &pending_undo);
+    let choices: Vec<usize> = pending_legal
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::ResolveChoice { choice_index } => Some(*choice_index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(choices, vec![1], "only Block 6 (index 1) should be offered in Block phase");
+
+    let err = apply_legal_action(
+        &mut pending_state,
+        &mut pending_undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        pending_legal.epoch,
+    );
+    assert!(err.is_err(), "Attack 6 must be rejected in Block phase");
+    assert_eq!(pending_undo.depth(), 0, "rejected choice must not mutate undo stack");
+    assert!(
+        pending_state.players[0].pending.has_active(),
+        "rejected choice must leave pending intact"
+    );
+    assert_eq!(pending_state.players[0].combat_accumulator.attack.normal, 0);
+    assert!(!pending_state.players[0].units[0].wounded);
+
+    let pending_legal2 = enumerate_legal_actions_with_undo(&pending_state, 0, &pending_undo);
+    apply_legal_action(
+        &mut pending_state,
+        &mut pending_undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 1 },
+        pending_legal2.epoch,
+    )
+    .unwrap();
+    assert_eq!(pending_undo.depth(), 1, "accepted choice should save undo snapshot");
+    assert_eq!(pending_state.players[0].combat_accumulator.block, 6);
+    assert_eq!(pending_state.players[0].combat_accumulator.attack.normal, 0);
+    assert!(pending_state.players[0].units[0].wounded);
+    assert!(!pending_state.players[0].pending.has_active());
+}
+
+#[test]
+fn unit_ability_choice_rejects_attack_and_block_outside_their_phases() {
+    const UNIT_UTEM_SWORDSMEN: &str = "utem_swordsmen";
+    const UNIT_INST: &str = "unit_us";
+
+    for combat_phase in [Some(CombatPhase::RangedSiege), Some(CombatPhase::AssignDamage), None] {
+        let (mut state, mut undo) = setup_complex_unit(UNIT_UTEM_SWORDSMEN, UNIT_INST);
+        state.combat = combat_phase.map(|phase| {
+            Box::new(CombatState {
+                phase,
+                ..CombatState::default()
+            })
+        });
+        state.players[0].pending.active = Some(ActivePending::UnitAbilityChoice {
+            unit_instance_id: UnitInstanceId::from(UNIT_INST),
+            options: vec![
+                mk_types::pending::UnitAbilityChoiceOption::GainAttack {
+                    value: 6,
+                    element: Element::Physical,
+                },
+                mk_types::pending::UnitAbilityChoiceOption::GainBlock {
+                    value: 6,
+                    element: Element::Physical,
+                },
+            ],
+            wound_self: true,
+            remaining_choices: 0,
+        });
+
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            legal
+                .actions
+                .iter()
+                .all(|a| !matches!(a, LegalAction::ResolveChoice { .. })),
+            "neither GainAttack nor GainBlock should be enumerated in phase {combat_phase:?}"
+        );
+
+        for choice_index in [0, 1] {
+            let err = apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::ResolveChoice { choice_index },
+                legal.epoch,
+            );
+            assert!(
+                err.is_err(),
+                "option {choice_index} must be rejected in phase {combat_phase:?}"
+            );
+            assert_eq!(undo.depth(), 0, "rejected choice must not mutate undo stack");
+            assert!(state.players[0].pending.has_active());
+        }
+    }
 }
 
 #[test]
@@ -1408,6 +1696,120 @@ fn illusionists_cancel_attack_multi_enemy_creates_pending() {
     assert!(state.active_modifiers.iter().any(|m|
         matches!(m.effect, mk_types::modifier::ModifierEffect::EnemySkipAttack)
     ));
+}
+
+#[test]
+fn select_combat_enemy_invalid_index_preserves_pending_continuation_and_undo() {
+    const UNIT_ILLUSIONISTS: &str = "illusionists";
+    const UNIT_INST: &str = "unit_ill";
+    const ENEMY_PROWLERS: &str = "prowlers";
+    const ENEMY_ORC_TRACKER: &str = "orc_tracker";
+    const ENEMY_INST_0: &str = "enemy_0";
+    const ENEMY_INST_1: &str = "enemy_1";
+    const SOURCE_CARD_CALL: &str = "call_to_arms";
+
+    let (mut state, mut undo) =
+        setup_select_enemy_combat(UNIT_ILLUSIONISTS, UNIT_INST, &[ENEMY_PROWLERS, ENEMY_ORC_TRACKER]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.players[0].pure_mana.clear();
+
+    let mut template = mk_types::pending::SelectEnemyTemplate::new();
+    template.skip_attack = true;
+    state.players[0].pending.active = Some(ActivePending::SelectCombatEnemy {
+        unit_instance_id: Some(UnitInstanceId::from(UNIT_INST)),
+        eligible_enemy_ids: vec![ENEMY_INST_0.to_string(), ENEMY_INST_1.to_string()],
+        template,
+        continuation: vec![mk_types::pending::ContinuationEntry {
+            effect: mk_types::effect::CardEffect::GainMana {
+                color: ManaColor::Red,
+                amount: 1,
+            },
+            source_card_id: Some(CardId::from(SOURCE_CARD_CALL)),
+        }],
+    });
+
+    let epoch_before = state.action_epoch;
+    let err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 2 },
+        epoch_before,
+    );
+    assert!(err.is_err(), "out-of-range SelectCombatEnemy index must be rejected");
+    assert_eq!(undo.depth(), 0, "rejected SelectCombatEnemy must not mutate undo stack");
+    assert_eq!(state.action_epoch, epoch_before, "rejected choice must not advance epoch");
+    assert!(
+        matches!(
+            &state.players[0].pending.active,
+            Some(ActivePending::SelectCombatEnemy { eligible_enemy_ids, continuation, .. })
+            if eligible_enemy_ids.len() == 2 && continuation.len() == 1
+        ),
+        "rejected choice must leave pending and continuation intact"
+    );
+    assert!(state.active_modifiers.is_empty());
+    assert!(state.players[0].pure_mana.is_empty());
+
+    // Retry with valid index 1 and verify enemy modifier, continuation, and undo snapshot.
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 1 },
+        epoch_before,
+    )
+    .unwrap();
+    assert_eq!(undo.depth(), 1, "accepted SelectCombatEnemy should save undo snapshot");
+    assert!(!state.players[0].pending.has_active());
+    assert!(state.active_modifiers.iter().any(|m| {
+        matches!(m.effect, mk_types::modifier::ModifierEffect::EnemySkipAttack)
+            && matches!(&m.scope, mk_types::modifier::ModifierScope::OneEnemy { enemy_id } if enemy_id == ENEMY_INST_1)
+    }));
+    assert!(state.players[0].pure_mana.iter().any(|t| t.color == ManaColor::Red));
+}
+
+#[test]
+fn deep_mine_choice_invalid_index_preserves_pending_and_undo() {
+    let mut state = setup_game(vec![]);
+    let mut undo = UndoStack::new();
+    state.players[0].crystals = Default::default();
+    state.players[0].pending.active = Some(ActivePending::DeepMineChoice {
+        colors: [BasicManaColor::Blue, BasicManaColor::Green]
+            .into_iter()
+            .collect(),
+    });
+
+    let epoch_before = state.action_epoch;
+    let err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 2 },
+        epoch_before,
+    );
+    assert!(err.is_err(), "out-of-range DeepMineChoice index must be rejected");
+    assert_eq!(undo.depth(), 0, "rejected DeepMineChoice must not mutate undo stack");
+    assert_eq!(state.action_epoch, epoch_before);
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::DeepMineChoice { ref colors }) if colors.len() == 2
+    ));
+    assert_eq!(state.players[0].crystals.blue, 0);
+    assert_eq!(state.players[0].crystals.green, 0);
+
+    // Retry with valid index 0 and verify crystal gain and undo snapshot.
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch_before,
+    )
+    .unwrap();
+    assert_eq!(undo.depth(), 1, "accepted DeepMineChoice should save undo snapshot");
+    assert!(!state.players[0].pending.has_active());
+    assert_eq!(state.players[0].crystals.blue, 1);
+    assert_eq!(state.players[0].crystals.green, 0);
 }
 
 #[test]
@@ -1834,8 +2236,8 @@ fn coordinated_fire_applies_to_choice_attacks_bundled_ranged_and_stacks() {
     let choose_blk = legal
         .actions
         .iter()
-        .find(|a| matches!(a, LegalAction::ResolveChoice { choice_index: 1 }))
-        .expect("GainBlock choice should be legal")
+        .find(|a| matches!(a, LegalAction::ResolveChoice { choice_index: 0 }))
+        .expect("GainBlock choice should be legal at index 0")
         .clone();
     apply_legal_action(&mut state, &mut undo, 0, &choose_blk, legal.epoch).unwrap();
     assert_eq!(state.players[0].combat_accumulator.block, 6);
@@ -1860,7 +2262,7 @@ fn coordinated_fire_applies_to_choice_attacks_bundled_ranged_and_stacks() {
         .actions
         .iter()
         .find(|a| matches!(a, LegalAction::ResolveChoice { choice_index: 0 }))
-        .expect("GainAttack choice should be legal")
+        .expect("GainAttack choice should be legal at index 0")
         .clone();
     apply_legal_action(&mut state, &mut undo, 0, &choose_atk, legal.epoch).unwrap();
     assert_eq!(state.players[0].combat_accumulator.attack.normal, 8);

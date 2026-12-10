@@ -35,7 +35,7 @@ pub enum UnitAbility {
     InfluenceWithRepCost { value: u32, rep_change: i8 },
     /// Choose: gain move or influence (Magic Familiars). Creates pending choice.
     MoveOrInfluence { value: u32 },
-    /// Choose: attack or block, then wound self (Utem Swordsmen). Creates pending choice.
+    /// Attack (in Attack phase) or Block (in Block phase), then wound self (Utem Swordsmen). Creates pending choice.
     AttackOrBlockWoundSelf { value: u32, element: Element },
     /// Ready a spent unit at or below max_level (Herbalist).
     ReadyUnit { max_level: u8 },
