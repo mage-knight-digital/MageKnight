@@ -1,5 +1,6 @@
 //! Multi-step and cost-based effect handlers.
 
+use mk_data::cards::{CARD_MAXIMAL_EFFECT, CARD_WOUND};
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::ids::{CardId, SourceDieId};
@@ -9,7 +10,7 @@ use mk_types::pending::{
 };
 use mk_types::state::*;
 
-use super::{ResolveResult, WOUND_CARD_ID};
+use super::ResolveResult;
 use super::atomic::apply_gain_attack;
 use super::conditions::is_resolvable;
 use super::utils::*;
@@ -113,7 +114,7 @@ pub(super) fn apply_maximal_effect(
     let source_card_id = source_card_id
         .cloned()
         .or_else(|| state.players[player_idx].play_area.last().cloned())
-        .unwrap_or_else(|| CardId::from("maximal_effect"));
+        .unwrap_or_else(|| CardId::from(CARD_MAXIMAL_EFFECT));
 
     let multiplier = match mode {
         EffectMode::Basic => 3,
@@ -477,7 +478,7 @@ pub(super) fn apply_discard_cost(
 
     // Build eligible hand indices
     let eligible_indices = eligible_hand_card_indices(&player.hand, |c| {
-        let is_wound = c.as_str() == WOUND_CARD_ID;
+        let is_wound = c.as_str() == CARD_WOUND;
         if wounds_only {
             is_wound
         } else if filter_wounds {

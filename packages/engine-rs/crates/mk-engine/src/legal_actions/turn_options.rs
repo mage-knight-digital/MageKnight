@@ -1,19 +1,10 @@
+use mk_data::cards::{BANNER_CARD_IDS, CARD_BANNER_OF_COURAGE, CARD_WOUND};
+use mk_data::tactics::TACTIC_MANA_SEARCH;
 use mk_types::legal_action::LegalAction;
 use mk_types::enums::UnitState;
 use mk_types::state::{GameState, PlayerFlags};
 
-use super::utils::WOUND_CARD_ID;
 use crate::undo::UndoStack;
-
-/// Banner card IDs that can be assigned to units.
-const BANNER_CARD_IDS: &[&str] = &[
-    "banner_of_courage",
-    "banner_of_fortitude",
-    "banner_of_fear",
-    "banner_of_command",
-    "banner_of_protection",
-    "banner_of_glory",
-];
 
 pub(super) fn enumerate_turn_options(
     state: &GameState,
@@ -99,7 +90,7 @@ pub(super) fn enumerate_turn_options(
         let has_non_wound = player
             .hand
             .iter()
-            .any(|c| c.as_str() != WOUND_CARD_ID);
+            .any(|c| c.as_str() != CARD_WOUND);
 
         if player.hand.is_empty() {
             // Empty hand edge case.
@@ -109,7 +100,7 @@ pub(super) fn enumerate_turn_options(
         } else if has_non_wound {
             // Standard rest: one CompleteRest per non-wound card.
             for (i, card_id) in player.hand.iter().enumerate() {
-                if card_id.as_str() != WOUND_CARD_ID {
+                if card_id.as_str() != CARD_WOUND {
                     actions.push(LegalAction::CompleteRest {
                         discard_hand_index: Some(i),
                     });
@@ -154,7 +145,7 @@ fn can_initiate_mana_search(state: &GameState, player_idx: usize) -> bool {
     let player = &state.players[player_idx];
 
     // Must have "mana_search" selected and not used this turn
-    if player.selected_tactic.as_ref().map(|t| t.as_str()) != Some("mana_search") {
+    if player.selected_tactic.as_ref().map(|t| t.as_str()) != Some(TACTIC_MANA_SEARCH) {
         return false;
     }
     if player.tactic_state.mana_search_used_this_turn {
@@ -212,7 +203,7 @@ fn enumerate_banner_courage(
 ) {
     let player = &state.players[player_idx];
     for banner in &player.attached_banners {
-        if banner.banner_id.as_str() != "banner_of_courage" || banner.is_used_this_round {
+        if banner.banner_id.as_str() != CARD_BANNER_OF_COURAGE || banner.is_used_this_round {
             continue;
         }
         // Find the attached unit — must be Spent

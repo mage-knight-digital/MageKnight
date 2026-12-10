@@ -1,5 +1,6 @@
 //! Combat handlers: block, attack, damage assignment, burning shield, auto-damage.
 
+use mk_data::cards::{CARD_SHIELD_BASH, CARD_WOUND};
 use mk_data::enemies::{attack_count, get_enemy};
 use mk_data::enemy_piles::{draw_enemy_token, enemy_id_from_token};
 use mk_types::enums::*;
@@ -297,7 +298,7 @@ fn apply_shield_bash_on_block(
         player_idx,
         "shield_bash_armor",
         ModifierSource::Card {
-            card_id: CardId::from("shield_bash"),
+            card_id: CardId::from(CARD_SHIELD_BASH),
             player_id: pid,
         },
         ModifierDuration::Combat,
@@ -1158,12 +1159,12 @@ fn discard_non_wounds_from_hand(player: &mut PlayerState) {
     let non_wounds: Vec<_> = player
         .hand
         .iter()
-        .filter(|card| card.as_str() != crate::effect_queue::WOUND_CARD_ID)
+        .filter(|card| card.as_str() != CARD_WOUND)
         .cloned()
         .collect();
     player
         .hand
-        .retain(|card| card.as_str() == crate::effect_queue::WOUND_CARD_ID);
+        .retain(|card| card.as_str() == CARD_WOUND);
     player.discard.extend(non_wounds);
 }
 
@@ -1284,12 +1285,12 @@ pub(super) fn apply_assign_damage_to_hero(
     for _ in 0..resolution.hand_wounds {
         player
             .hand
-            .push(CardId::from(crate::effect_queue::WOUND_CARD_ID));
+            .push(CardId::from(CARD_WOUND));
     }
     for _ in 0..resolution.discard_wounds {
         player
             .discard
-            .push(CardId::from(crate::effect_queue::WOUND_CARD_ID));
+            .push(CardId::from(CARD_WOUND));
     }
 
     player.wounds_received_this_turn.hand += resolution.hand_wounds;

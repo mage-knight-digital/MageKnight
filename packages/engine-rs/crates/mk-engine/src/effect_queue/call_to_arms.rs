@@ -19,7 +19,7 @@ use super::ResolveResult;
 use crate::action_pipeline::{execute_unit_ability, UnitAbilityActor};
 use crate::legal_actions::units::{unit_ability_usable_now, unit_combat_gate};
 use crate::undo::UndoStack;
-use mk_data::units::{UnitAbility, UnitDefinition, DELPHANA_MASTERS_UNIT_ID};
+use mk_data::units::{UnitAbility, UnitDefinition, UNIT_DELPHANA_MASTERS};
 use mk_types::effect::CardEffect;
 use mk_types::enums::ManaColor;
 use mk_types::ids::{CardId, UnitId, UnitInstanceId};
@@ -61,7 +61,7 @@ fn borrowable_ability_indices(
     unit: &UnitDefinition,
     can_afford: &dyn Fn(ManaColor) -> bool,
 ) -> Vec<usize> {
-    if unit.restricted_from_free_recruit || unit.id == DELPHANA_MASTERS_UNIT_ID {
+    if unit.restricted_from_free_recruit || unit.id == UNIT_DELPHANA_MASTERS {
         return Vec::new();
     }
     unit.abilities

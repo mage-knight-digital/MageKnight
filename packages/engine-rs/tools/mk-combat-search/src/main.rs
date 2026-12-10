@@ -5,6 +5,7 @@
 
 use std::time::Instant;
 
+use mk_data::cards::CARD_WOUND;
 use mk_engine::action_pipeline::{apply_legal_action, ApplyResult};
 use mk_engine::combat_search::{
     benchmark_combat_search, CombatSearchConfig, CombatSearchResult,
@@ -108,7 +109,7 @@ impl CombatScore {
             + player.wounds_received_this_turn.discard;
         // Only count non-wound cards remaining (wounds in hand shouldn't be a bonus)
         let cards_remaining = player.hand.iter()
-            .filter(|c| c.as_str() != "wound")
+            .filter(|c| c.as_str() != CARD_WOUND)
             .count();
         let cards_spent = pre.hand_size.saturating_sub(cards_remaining);
         let crystals_now = player.crystals.red + player.crystals.blue
@@ -119,7 +120,7 @@ impl CombatScore {
 
         // Knockout: wounds in hand >= hand_limit means you lose all non-wound cards
         let wounds_in_hand = player.hand.iter()
-            .filter(|c| c.as_str() == "wound")
+            .filter(|c| c.as_str() == CARD_WOUND)
             .count() as u32;
         let knocked_out = wounds_in_hand >= player.hand_limit;
 
@@ -1165,7 +1166,7 @@ fn build_card_profiles(state: &GameState) -> Vec<CardCombatProfile> {
             can_power: false,
         };
 
-        if card_str == "wound" {
+        if card_str == CARD_WOUND {
             profile.sideways_value = 0;
             return profile;
         }

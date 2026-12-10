@@ -3,6 +3,7 @@
 //! Enumerates `RecruitUnit` actions at inhabited sites and
 //! `ActivateUnit` actions for ready units.
 
+use mk_data::cards::CARD_WOUND;
 use mk_data::units::{get_unit, is_combat_ability, is_noncombat_ability, UnitAbility};
 use mk_types::enums::{CombatPhase, ManaColor, UnitState};
 use mk_types::legal_action::LegalAction;
@@ -300,7 +301,7 @@ pub(crate) fn unit_ability_usable_now(
     }
     let has_target = match slot.ability {
         UnitAbility::Heal { .. } => {
-            player.hand.iter().any(|c| c.as_str() == crate::effect_queue::WOUND_CARD_ID)
+            player.hand.iter().any(|c| c.as_str() == CARD_WOUND)
                 || player.units.iter().any(|u| u.wounded)
         }
         UnitAbility::ReadyUnit { max_level } => has_ready_unit_target(&player.units, max_level),

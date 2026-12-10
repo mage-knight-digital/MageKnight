@@ -4,22 +4,21 @@
 //! rules, healing/commerce/recruitment calculations, and full transaction
 //! validation shared between `legal_actions` and `action_pipeline`.
 
-use mk_data::cards::get_spell_color;
+use mk_data::cards::{get_spell_color, CARD_WOUND};
 use mk_data::levels::get_level_stats;
 use mk_data::sites::{
     healing_cost, is_inhabited, CITY_AA_PURCHASE_COST, CITY_ARTIFACT_PURCHASE_COST,
     CITY_ELITE_UNIT_COST, MONASTERY_AA_PURCHASE_COST, SPELL_PURCHASE_COST,
 };
+use mk_data::skills::SKILL_NOROWAS_BONDS_OF_LOYALTY;
 use mk_data::units::{get_unit, is_hero_unit, UnitDefinition, UNIT_THUGS};
 use mk_types::enums::{BasicManaColor, RecruitSite, SiteType};
 use mk_types::ids::{CardId, PlayerId, UnitId, UnitInstanceId};
 use mk_types::legal_action::LegalAction;
 use mk_types::state::{GameState, PlayerFlags, PlayerState, PlayerUnit, Site};
 
-use crate::effect_queue::WOUND_CARD_ID;
 use crate::mana::can_afford_basic_mana;
 
-const BONDS_OF_LOYALTY_SKILL_ID: &str = "norowas_bonds_of_loyalty";
 const X_SPACE_REPUTATION: i8 = -7;
 
 // =============================================================================
@@ -312,7 +311,7 @@ pub(crate) fn max_hero_healing_at_site(
     let wounds_in_hand = player
         .hand
         .iter()
-        .filter(|c| c.as_str() == WOUND_CARD_ID)
+        .filter(|c| c.as_str() == CARD_WOUND)
         .count() as u32;
     effective_influence
         .checked_div(cost_per_wound)
@@ -375,7 +374,7 @@ pub(crate) fn validate_interact_site(
     let wounds_in_hand = player
         .hand
         .iter()
-        .filter(|c| c.as_str() == WOUND_CARD_ID)
+        .filter(|c| c.as_str() == CARD_WOUND)
         .count() as u32;
     if wounds_in_hand < healing {
         return Err("InteractSite: not enough wounds in hand".into());
@@ -703,7 +702,7 @@ pub(crate) fn has_bonds_of_loyalty(player: &PlayerState) -> bool {
     player
         .skills
         .iter()
-        .any(|s| s.as_str() == BONDS_OF_LOYALTY_SKILL_ID)
+        .any(|s| s.as_str() == SKILL_NOROWAS_BONDS_OF_LOYALTY)
 }
 
 /// Compute the influence cost to recruit `unit` at `site` (`recruit_site`),

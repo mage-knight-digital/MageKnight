@@ -1,5 +1,6 @@
 //! Atomic effect handlers — simple state mutations.
 
+use mk_data::cards::CARD_WOUND;
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::ids::CardId;
@@ -13,7 +14,6 @@ use mk_types::pending::ChoiceResolution;
 
 use super::ResolveResult;
 use super::utils::*;
-use super::WOUND_CARD_ID;
 
 // =============================================================================
 // Spell effect stubs (hero basic action cards — to be fully implemented)
@@ -167,14 +167,14 @@ pub(super) fn apply_gain_healing(state: &mut GameState, player_idx: usize, amoun
     let wound_count = player
         .hand
         .iter()
-        .filter(|c| c.as_str() == WOUND_CARD_ID)
+        .filter(|c| c.as_str() == CARD_WOUND)
         .count() as u32;
     let to_heal = amount.min(wound_count);
 
     // Remove wounds from hand (back to front to preserve indices)
     let mut healed = 0u32;
     player.hand.retain(|c| {
-        if healed < to_heal && c.as_str() == WOUND_CARD_ID {
+        if healed < to_heal && c.as_str() == CARD_WOUND {
             healed += 1;
             false // remove
         } else {
@@ -312,7 +312,7 @@ pub(super) fn apply_take_wound(state: &mut GameState, player_idx: usize) -> Reso
         player.flags.remove(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
         return ResolveResult::Applied; // Wound blocked
     }
-    player.hand.push(CardId::from(WOUND_CARD_ID));
+    player.hand.push(CardId::from(CARD_WOUND));
     ResolveResult::Applied
 }
 

@@ -14,8 +14,48 @@ use mk_types::modifier::{
     RuleOverride, TerrainOrAll,
 };
 
-pub const BRAEVALAR_SHAPESHIFT: &str = "braevalar_shapeshift";
-pub const WOLFHAWK_KNOW_YOUR_PREY: &str = "wolfhawk_know_your_prey";
+// =============================================================================
+// Shared Skill ID Constants (runtime-referenced skills)
+// =============================================================================
+
+pub const SKILL_ARYTHEA_POWER_OF_PAIN: &str = "arythea_power_of_pain";
+pub const SKILL_ARYTHEA_INVOCATION: &str = "arythea_invocation";
+pub const SKILL_ARYTHEA_POLARIZATION: &str = "arythea_polarization";
+pub const SKILL_ARYTHEA_MOTIVATION: &str = "arythea_motivation";
+pub const SKILL_ARYTHEA_RITUAL_OF_PAIN: &str = "arythea_ritual_of_pain";
+
+pub const SKILL_TOVAK_I_FEEL_NO_PAIN: &str = "tovak_i_feel_no_pain";
+pub const SKILL_TOVAK_I_DONT_GIVE_A_DAMN: &str = "tovak_i_dont_give_a_damn";
+pub const SKILL_TOVAK_WHO_NEEDS_MAGIC: &str = "tovak_who_needs_magic";
+pub const SKILL_TOVAK_MOTIVATION: &str = "tovak_motivation";
+pub const SKILL_TOVAK_MANA_OVERLOAD: &str = "tovak_mana_overload";
+
+pub const SKILL_GOLDYX_UNIVERSAL_POWER: &str = "goldyx_universal_power";
+pub const SKILL_GOLDYX_MOTIVATION: &str = "goldyx_motivation";
+pub const SKILL_GOLDYX_SOURCE_OPENING: &str = "goldyx_source_opening";
+
+pub const SKILL_NOROWAS_BONDS_OF_LOYALTY: &str = "norowas_bonds_of_loyalty";
+pub const SKILL_NOROWAS_MOTIVATION: &str = "norowas_motivation";
+pub const SKILL_NOROWAS_PRAYER_OF_WEATHER: &str = "norowas_prayer_of_weather";
+
+pub const SKILL_WOLFHAWK_KNOW_YOUR_PREY: &str = "wolfhawk_know_your_prey";
+pub const SKILL_WOLFHAWK_DUELING: &str = "wolfhawk_dueling";
+pub const SKILL_WOLFHAWK_MOTIVATION: &str = "wolfhawk_motivation";
+pub const SKILL_WOLFHAWK_WOLFS_HOWL: &str = "wolfhawk_wolfs_howl";
+
+pub const SKILL_KRANG_BATTLE_FRENZY: &str = "krang_battle_frenzy";
+pub const SKILL_KRANG_REGENERATE: &str = "krang_regenerate";
+pub const SKILL_KRANG_ARCANE_DISGUISE: &str = "krang_arcane_disguise";
+pub const SKILL_KRANG_PUPPET_MASTER: &str = "krang_puppet_master";
+pub const SKILL_KRANG_MASTER_OF_CHAOS: &str = "krang_master_of_chaos";
+pub const SKILL_KRANG_CURSE: &str = "krang_curse";
+pub const SKILL_KRANG_MANA_ENHANCEMENT: &str = "krang_mana_enhancement";
+
+pub const SKILL_BRAEVALAR_FORKED_LIGHTNING: &str = "braevalar_forked_lightning";
+pub const SKILL_BRAEVALAR_SHAPESHIFT: &str = "braevalar_shapeshift";
+pub const SKILL_BRAEVALAR_SECRET_WAYS: &str = "braevalar_secret_ways";
+pub const SKILL_BRAEVALAR_REGENERATE: &str = "braevalar_regenerate";
+pub const SKILL_BRAEVALAR_NATURES_VENGEANCE: &str = "braevalar_natures_vengeance";
 
 // =============================================================================
 // Skill definition types
@@ -72,11 +112,11 @@ const ARYTHEA_SKILLS: [&str; 10] = [
     "arythea_hot_swordsmanship",
     "arythea_dark_negotiation",
     "arythea_dark_fire_magic",
-    "arythea_power_of_pain",
-    "arythea_invocation",
-    "arythea_polarization",
-    "arythea_motivation",
-    "arythea_ritual_of_pain",
+    SKILL_ARYTHEA_POWER_OF_PAIN,
+    SKILL_ARYTHEA_INVOCATION,
+    SKILL_ARYTHEA_POLARIZATION,
+    SKILL_ARYTHEA_MOTIVATION,
+    SKILL_ARYTHEA_RITUAL_OF_PAIN,
 ];
 
 const TOVAK_SKILLS: [&str; 10] = [
@@ -85,11 +125,11 @@ const TOVAK_SKILLS: [&str; 10] = [
     "tovak_cold_swordsmanship",
     "tovak_shield_mastery",
     "tovak_resistance_break",
-    "tovak_i_feel_no_pain",
-    "tovak_i_dont_give_a_damn",
-    "tovak_who_needs_magic",
-    "tovak_motivation",
-    "tovak_mana_overload",
+    SKILL_TOVAK_I_FEEL_NO_PAIN,
+    SKILL_TOVAK_I_DONT_GIVE_A_DAMN,
+    SKILL_TOVAK_WHO_NEEDS_MAGIC,
+    SKILL_TOVAK_MOTIVATION,
+    SKILL_TOVAK_MANA_OVERLOAD,
 ];
 
 const GOLDYX_SKILLS: [&str; 10] = [
@@ -100,9 +140,9 @@ const GOLDYX_SKILLS: [&str; 10] = [
     "goldyx_red_crystal_craft",
     "goldyx_glittering_fortune",
     "goldyx_flight",
-    "goldyx_universal_power",
-    "goldyx_motivation",
-    "goldyx_source_opening",
+    SKILL_GOLDYX_UNIVERSAL_POWER,
+    SKILL_GOLDYX_MOTIVATION,
+    SKILL_GOLDYX_SOURCE_OPENING,
 ];
 
 const NOROWAS_SKILLS: [&str; 10] = [
@@ -113,9 +153,9 @@ const NOROWAS_SKILLS: [&str; 10] = [
     "norowas_leaves_in_the_wind",
     "norowas_whispers_in_the_treetops",
     "norowas_leadership",
-    "norowas_bonds_of_loyalty",
-    "norowas_motivation",
-    "norowas_prayer_of_weather",
+    SKILL_NOROWAS_BONDS_OF_LOYALTY,
+    SKILL_NOROWAS_MOTIVATION,
+    SKILL_NOROWAS_PRAYER_OF_WEATHER,
 ];
 
 const WOLFHAWK_SKILLS: [&str; 10] = [
@@ -124,24 +164,24 @@ const WOLFHAWK_SKILLS: [&str; 10] = [
     "wolfhawk_hawk_eyes",
     "wolfhawk_on_her_own",
     "wolfhawk_deadly_aim",
-    WOLFHAWK_KNOW_YOUR_PREY,
+    SKILL_WOLFHAWK_KNOW_YOUR_PREY,
     "wolfhawk_taunt",
-    "wolfhawk_dueling",
-    "wolfhawk_motivation",
-    "wolfhawk_wolfs_howl",
+    SKILL_WOLFHAWK_DUELING,
+    SKILL_WOLFHAWK_MOTIVATION,
+    SKILL_WOLFHAWK_WOLFS_HOWL,
 ];
 
 const KRANG_SKILLS: [&str; 10] = [
     "krang_spirit_guides",
     "krang_battle_hardened",
-    "krang_battle_frenzy",
+    SKILL_KRANG_BATTLE_FRENZY,
     "krang_shamanic_ritual",
-    "krang_regenerate",
-    "krang_arcane_disguise",
-    "krang_puppet_master",
-    "krang_master_of_chaos",
-    "krang_curse",
-    "krang_mana_enhancement",
+    SKILL_KRANG_REGENERATE,
+    SKILL_KRANG_ARCANE_DISGUISE,
+    SKILL_KRANG_PUPPET_MASTER,
+    SKILL_KRANG_MASTER_OF_CHAOS,
+    SKILL_KRANG_CURSE,
+    SKILL_KRANG_MANA_ENHANCEMENT,
 ];
 
 const BRAEVALAR_SKILLS: [&str; 10] = [
@@ -150,11 +190,11 @@ const BRAEVALAR_SKILLS: [&str; 10] = [
     "braevalar_thunderstorm",
     "braevalar_lightning_storm",
     "braevalar_beguile",
-    "braevalar_forked_lightning",
-    BRAEVALAR_SHAPESHIFT,
-    "braevalar_secret_ways",
-    "braevalar_regenerate",
-    "braevalar_natures_vengeance",
+    SKILL_BRAEVALAR_FORKED_LIGHTNING,
+    SKILL_BRAEVALAR_SHAPESHIFT,
+    SKILL_BRAEVALAR_SECRET_WAYS,
+    SKILL_BRAEVALAR_REGENERATE,
+    SKILL_BRAEVALAR_NATURES_VENGEANCE,
 ];
 
 // =============================================================================
@@ -191,7 +231,7 @@ pub fn is_interactive_skill(id: &str) -> bool {
 /// These are pushed as Permanent modifiers when the skill is acquired.
 pub fn get_passive_modifiers(skill_id: &str) -> Vec<ModifierEffect> {
     match skill_id {
-        "braevalar_secret_ways" => vec![
+        SKILL_BRAEVALAR_SECRET_WAYS => vec![
             // Mountains always cost exactly 5 move points
             ModifierEffect::TerrainCost {
                 terrain: TerrainOrAll::Specific(Terrain::Mountain),
@@ -208,7 +248,7 @@ pub fn get_passive_modifiers(skill_id: &str) -> Vec<ModifierEffect> {
             // Explore cost reduced by 1
             ModifierEffect::ExploreCostReduction { amount: 1 },
         ],
-        "norowas_bonds_of_loyalty" => vec![
+        SKILL_NOROWAS_BONDS_OF_LOYALTY => vec![
             // -5 influence discount on next recruited unit
             ModifierEffect::RecruitDiscount { discount: 5, reputation_change: 0 },
         ],
@@ -309,29 +349,29 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
                 ],
             }),
         }),
-        "arythea_power_of_pain" => Some(SkillDefinition {
-            id: "arythea_power_of_pain",
+        SKILL_ARYTHEA_POWER_OF_PAIN => Some(SkillDefinition {
+            id: SKILL_ARYTHEA_POWER_OF_PAIN,
             usage_type: SkillUsageType::OncePerTurn,
             phase_restriction: SkillPhaseRestriction::None,
             is_motivation: false,
             effect: Some(CardEffect::Noop),
         }),
-        "arythea_invocation" => Some(SkillDefinition {
-            id: "arythea_invocation",
+        SKILL_ARYTHEA_INVOCATION => Some(SkillDefinition {
+            id: SKILL_ARYTHEA_INVOCATION,
             usage_type: SkillUsageType::OncePerTurn,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: false,
             effect: Some(CardEffect::Noop), // Custom handler
         }),
-        "arythea_polarization" => Some(SkillDefinition {
-            id: "arythea_polarization",
+        SKILL_ARYTHEA_POLARIZATION => Some(SkillDefinition {
+            id: SKILL_ARYTHEA_POLARIZATION,
             usage_type: SkillUsageType::OncePerTurn,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: false,
             effect: Some(CardEffect::Noop), // Custom handler
         }),
-        "arythea_motivation" => Some(SkillDefinition {
-            id: "arythea_motivation",
+        SKILL_ARYTHEA_MOTIVATION => Some(SkillDefinition {
+            id: SKILL_ARYTHEA_MOTIVATION,
             usage_type: SkillUsageType::OncePerRound,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: true,
@@ -349,8 +389,8 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
                 ],
             }),
         }),
-        "arythea_ritual_of_pain" => Some(SkillDefinition {
-            id: "arythea_ritual_of_pain",
+        SKILL_ARYTHEA_RITUAL_OF_PAIN => Some(SkillDefinition {
+            id: SKILL_ARYTHEA_RITUAL_OF_PAIN,
             usage_type: SkillUsageType::Interactive,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: false,
@@ -441,8 +481,8 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
                 },
             }),
         }),
-        "tovak_i_feel_no_pain" => Some(SkillDefinition {
-            id: "tovak_i_feel_no_pain",
+        SKILL_TOVAK_I_FEEL_NO_PAIN => Some(SkillDefinition {
+            id: SKILL_TOVAK_I_FEEL_NO_PAIN,
             usage_type: SkillUsageType::OncePerTurn,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: false,
@@ -453,22 +493,22 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
                 then_effect: Box::new(CardEffect::DrawCards { count: 1 }),
             }),
         }),
-        "tovak_i_dont_give_a_damn" => Some(SkillDefinition {
-            id: "tovak_i_dont_give_a_damn",
+        SKILL_TOVAK_I_DONT_GIVE_A_DAMN => Some(SkillDefinition {
+            id: SKILL_TOVAK_I_DONT_GIVE_A_DAMN,
             usage_type: SkillUsageType::OncePerTurn,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: false,
             effect: Some(CardEffect::Noop),
         }),
-        "tovak_who_needs_magic" => Some(SkillDefinition {
-            id: "tovak_who_needs_magic",
+        SKILL_TOVAK_WHO_NEEDS_MAGIC => Some(SkillDefinition {
+            id: SKILL_TOVAK_WHO_NEEDS_MAGIC,
             usage_type: SkillUsageType::OncePerTurn,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: false,
             effect: Some(CardEffect::Noop),
         }),
-        "tovak_motivation" => Some(SkillDefinition {
-            id: "tovak_motivation",
+        SKILL_TOVAK_MOTIVATION => Some(SkillDefinition {
+            id: SKILL_TOVAK_MOTIVATION,
             usage_type: SkillUsageType::OncePerRound,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: true,
@@ -486,8 +526,8 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
                 ],
             }),
         }),
-        "tovak_mana_overload" => Some(SkillDefinition {
-            id: "tovak_mana_overload",
+        SKILL_TOVAK_MANA_OVERLOAD => Some(SkillDefinition {
+            id: SKILL_TOVAK_MANA_OVERLOAD,
             usage_type: SkillUsageType::Interactive,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: false,
@@ -643,15 +683,15 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
                 ],
             }),
         }),
-        "goldyx_universal_power" => Some(SkillDefinition {
-            id: "goldyx_universal_power",
+        SKILL_GOLDYX_UNIVERSAL_POWER => Some(SkillDefinition {
+            id: SKILL_GOLDYX_UNIVERSAL_POWER,
             usage_type: SkillUsageType::OncePerRound,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: false,
             effect: Some(CardEffect::Noop),
         }),
-        "goldyx_motivation" => Some(SkillDefinition {
-            id: "goldyx_motivation",
+        SKILL_GOLDYX_MOTIVATION => Some(SkillDefinition {
+            id: SKILL_GOLDYX_MOTIVATION,
             usage_type: SkillUsageType::OncePerRound,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: true,
@@ -669,8 +709,8 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
                 ],
             }),
         }),
-        "goldyx_source_opening" => Some(SkillDefinition {
-            id: "goldyx_source_opening",
+        SKILL_GOLDYX_SOURCE_OPENING => Some(SkillDefinition {
+            id: SKILL_GOLDYX_SOURCE_OPENING,
             usage_type: SkillUsageType::Interactive,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: false,
@@ -810,15 +850,15 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
                 ],
             }),
         }),
-        "norowas_bonds_of_loyalty" => Some(SkillDefinition {
-            id: "norowas_bonds_of_loyalty",
+        SKILL_NOROWAS_BONDS_OF_LOYALTY => Some(SkillDefinition {
+            id: SKILL_NOROWAS_BONDS_OF_LOYALTY,
             usage_type: SkillUsageType::Passive,
             phase_restriction: SkillPhaseRestriction::None,
             is_motivation: false,
             effect: Some(CardEffect::Noop), // Passive — handled via get_passive_modifiers + command slot logic
         }),
-        "norowas_motivation" => Some(SkillDefinition {
-            id: "norowas_motivation",
+        SKILL_NOROWAS_MOTIVATION => Some(SkillDefinition {
+            id: SKILL_NOROWAS_MOTIVATION,
             usage_type: SkillUsageType::OncePerRound,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: true,
@@ -836,8 +876,8 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
                 ],
             }),
         }),
-        "norowas_prayer_of_weather" => Some(SkillDefinition {
-            id: "norowas_prayer_of_weather",
+        SKILL_NOROWAS_PRAYER_OF_WEATHER => Some(SkillDefinition {
+            id: SKILL_NOROWAS_PRAYER_OF_WEATHER,
             usage_type: SkillUsageType::Interactive,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: false,
@@ -935,8 +975,8 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
                 })),
             }),
         }),
-        WOLFHAWK_KNOW_YOUR_PREY => Some(SkillDefinition {
-            id: WOLFHAWK_KNOW_YOUR_PREY,
+        SKILL_WOLFHAWK_KNOW_YOUR_PREY => Some(SkillDefinition {
+            id: SKILL_WOLFHAWK_KNOW_YOUR_PREY,
             usage_type: SkillUsageType::OncePerTurn,
             phase_restriction: SkillPhaseRestriction::CombatOnly,
             is_motivation: false,
@@ -971,15 +1011,15 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         }),
         // Dueling: Block phase only. Block 1 + target enemy → deferred Attack 1 at Attack phase.
         // +1 fame if target defeated without unit involvement.
-        "wolfhawk_dueling" => Some(SkillDefinition {
-            id: "wolfhawk_dueling",
+        SKILL_WOLFHAWK_DUELING => Some(SkillDefinition {
+            id: SKILL_WOLFHAWK_DUELING,
             usage_type: SkillUsageType::OncePerTurn,
             phase_restriction: SkillPhaseRestriction::BlockOnly,
             is_motivation: false,
             effect: Some(CardEffect::Noop), // Custom handler
         }),
-        "wolfhawk_motivation" => Some(SkillDefinition {
-            id: "wolfhawk_motivation",
+        SKILL_WOLFHAWK_MOTIVATION => Some(SkillDefinition {
+            id: SKILL_WOLFHAWK_MOTIVATION,
             usage_type: SkillUsageType::OncePerRound,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: true,
@@ -994,8 +1034,8 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
                 ],
             }),
         }),
-        "wolfhawk_wolfs_howl" => Some(SkillDefinition {
-            id: "wolfhawk_wolfs_howl",
+        SKILL_WOLFHAWK_WOLFS_HOWL => Some(SkillDefinition {
+            id: SKILL_WOLFHAWK_WOLFS_HOWL,
             usage_type: SkillUsageType::OncePerRound,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: false,
@@ -1054,8 +1094,8 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         }),
         // Battle Frenzy: Attack 2 OR Attack 4 (flips face-down)
         // Flip side-effect handled in apply_resolve_choice when skill_id == "krang_battle_frenzy" && choice_index == 1
-        "krang_battle_frenzy" => Some(SkillDefinition {
-            id: "krang_battle_frenzy",
+        SKILL_KRANG_BATTLE_FRENZY => Some(SkillDefinition {
+            id: SKILL_KRANG_BATTLE_FRENZY,
             usage_type: SkillUsageType::OncePerTurn,
             phase_restriction: SkillPhaseRestriction::CombatOnly,
             is_motivation: false,
@@ -1092,15 +1132,15 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         }),
         // Regenerate: pay 1 mana of any color, remove 1 wound from hand,
         // draw 1 card if mana color is Red (bonus) or player has strictly lowest fame.
-        "krang_regenerate" => Some(SkillDefinition {
-            id: "krang_regenerate",
+        SKILL_KRANG_REGENERATE => Some(SkillDefinition {
+            id: SKILL_KRANG_REGENERATE,
             usage_type: SkillUsageType::OncePerRound,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: false,
             effect: Some(CardEffect::Noop), // Custom handler
         }),
-        "krang_arcane_disguise" => Some(SkillDefinition {
-            id: "krang_arcane_disguise",
+        SKILL_KRANG_ARCANE_DISGUISE => Some(SkillDefinition {
+            id: SKILL_KRANG_ARCANE_DISGUISE,
             usage_type: SkillUsageType::OncePerTurn,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: false,
@@ -1117,28 +1157,28 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
                 ],
             }),
         }),
-        "krang_puppet_master" => Some(SkillDefinition {
-            id: "krang_puppet_master",
+        SKILL_KRANG_PUPPET_MASTER => Some(SkillDefinition {
+            id: SKILL_KRANG_PUPPET_MASTER,
             usage_type: SkillUsageType::OncePerTurn,
             phase_restriction: SkillPhaseRestriction::CombatOnly,
             is_motivation: false,
             effect: Some(CardEffect::Noop), // Custom handler
         }),
-        "krang_master_of_chaos" => Some(SkillDefinition {
-            id: "krang_master_of_chaos",
+        SKILL_KRANG_MASTER_OF_CHAOS => Some(SkillDefinition {
+            id: SKILL_KRANG_MASTER_OF_CHAOS,
             usage_type: SkillUsageType::OncePerTurn,
             phase_restriction: SkillPhaseRestriction::None,
             is_motivation: false,
             effect: Some(CardEffect::Noop), // Custom handler
         }),
-        "krang_curse" => Some(SkillDefinition {
-            id: "krang_curse",
+        SKILL_KRANG_CURSE => Some(SkillDefinition {
+            id: SKILL_KRANG_CURSE,
             usage_type: SkillUsageType::OncePerTurn,
             phase_restriction: SkillPhaseRestriction::CombatOnly,
             is_motivation: false,
             effect: Some(CardEffect::Noop), // Custom handler
         }),
-        "krang_mana_enhancement" => Some(stub("krang_mana_enhancement", SkillUsageType::Interactive, SkillPhaseRestriction::NoCombat)),
+        SKILL_KRANG_MANA_ENHANCEMENT => Some(stub(SKILL_KRANG_MANA_ENHANCEMENT, SkillUsageType::Interactive, SkillPhaseRestriction::NoCombat)),
 
         // =====================================================================
         // Braevalar
@@ -1256,23 +1296,23 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
                 })),
             }),
         }),
-        "braevalar_forked_lightning" => Some(SkillDefinition {
-            id: "braevalar_forked_lightning",
+        SKILL_BRAEVALAR_FORKED_LIGHTNING => Some(SkillDefinition {
+            id: SKILL_BRAEVALAR_FORKED_LIGHTNING,
             usage_type: SkillUsageType::OncePerTurn,
             phase_restriction: SkillPhaseRestriction::CombatOnly,
             is_motivation: false,
             effect: Some(CardEffect::Noop), // Custom handler
         }),
-        BRAEVALAR_SHAPESHIFT => Some(SkillDefinition {
-            id: BRAEVALAR_SHAPESHIFT,
+        SKILL_BRAEVALAR_SHAPESHIFT => Some(SkillDefinition {
+            id: SKILL_BRAEVALAR_SHAPESHIFT,
             usage_type: SkillUsageType::OncePerTurn,
             phase_restriction: SkillPhaseRestriction::CombatOnly,
             is_motivation: false,
             effect: Some(CardEffect::Noop), // Custom handler
         }),
         // Secret Ways: passive mountain cost 5 + safe, active: Move 1 + optional blue mana for lake access
-        "braevalar_secret_ways" => Some(SkillDefinition {
-            id: "braevalar_secret_ways",
+        SKILL_BRAEVALAR_SECRET_WAYS => Some(SkillDefinition {
+            id: SKILL_BRAEVALAR_SECRET_WAYS,
             usage_type: SkillUsageType::OncePerTurn,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: false,
@@ -1280,15 +1320,15 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         }),
         // Regenerate: pay 1 mana of any color, remove 1 wound from hand,
         // draw 1 card if mana color is Green (bonus) or player has strictly lowest fame.
-        "braevalar_regenerate" => Some(SkillDefinition {
-            id: "braevalar_regenerate",
+        SKILL_BRAEVALAR_REGENERATE => Some(SkillDefinition {
+            id: SKILL_BRAEVALAR_REGENERATE,
             usage_type: SkillUsageType::OncePerRound,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: false,
             effect: Some(CardEffect::Noop), // Custom handler
         }),
-        "braevalar_natures_vengeance" => Some(SkillDefinition {
-            id: "braevalar_natures_vengeance",
+        SKILL_BRAEVALAR_NATURES_VENGEANCE => Some(SkillDefinition {
+            id: SKILL_BRAEVALAR_NATURES_VENGEANCE,
             usage_type: SkillUsageType::Interactive,
             phase_restriction: SkillPhaseRestriction::CombatOnly,
             is_motivation: false,
@@ -1305,29 +1345,29 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
 pub fn get_skill_description(id: &str) -> Option<String> {
     // Manual descriptions for custom-handler skills
     let manual: Option<&str> = match id {
-        "arythea_power_of_pain" => Some("Wounds playable sideways as 2"),
-        "arythea_invocation" => Some("Discard a card, play an AA from offer"),
-        "arythea_polarization" => Some("Convert a mana crystal to another color"),
-        "arythea_ritual_of_pain" => Some("Discard wounds for crystals and cards"),
-        "tovak_i_dont_give_a_damn" => Some("Move 2, ignore terrain costs"),
-        "tovak_who_needs_magic" => Some("Play next card as powered without mana"),
-        "tovak_mana_overload" => Some("Take gold dice from the Source"),
-        "goldyx_universal_power" => Some("Consume mana for color-matched bonuses"),
-        "goldyx_source_opening" => Some("Reroll and swap Source dice"),
-        "norowas_bonds_of_loyalty" => Some("Extra command token (passive)"),
-        "norowas_prayer_of_weather" => Some("Gain mana matching time of day"),
-        WOLFHAWK_KNOW_YOUR_PREY => Some("Negate an enemy ability"),
-        "wolfhawk_dueling" => Some("Auto-block one enemy"),
-        "wolfhawk_wolfs_howl" => Some("Recruit at -3 influence discount"),
-        "krang_regenerate" => Some("Return Red mana to cure a wound"),
-        "krang_puppet_master" => Some("Use a defeated enemy as Attack or Block"),
-        "krang_master_of_chaos" => Some("Swap gold die for any color"),
-        "krang_curse" => Some("Weaken an enemy's attacks or resistances"),
-        "braevalar_forked_lightning" => Some("Deal Ice 3 split across enemies"),
-        BRAEVALAR_SHAPESHIFT => Some("Copy a hand card as a different effect type"),
-        "braevalar_secret_ways" => Some("Move through lake/swamp at reduced cost"),
-        "braevalar_regenerate" => Some("Return Green mana to cure a wound and draw"),
-        "braevalar_natures_vengeance" => Some("Convert defeated enemies into combat bonuses"),
+        SKILL_ARYTHEA_POWER_OF_PAIN => Some("Wounds playable sideways as 2"),
+        SKILL_ARYTHEA_INVOCATION => Some("Discard a card, play an AA from offer"),
+        SKILL_ARYTHEA_POLARIZATION => Some("Convert a mana crystal to another color"),
+        SKILL_ARYTHEA_RITUAL_OF_PAIN => Some("Discard wounds for crystals and cards"),
+        SKILL_TOVAK_I_DONT_GIVE_A_DAMN => Some("Move 2, ignore terrain costs"),
+        SKILL_TOVAK_WHO_NEEDS_MAGIC => Some("Play next card as powered without mana"),
+        SKILL_TOVAK_MANA_OVERLOAD => Some("Take gold dice from the Source"),
+        SKILL_GOLDYX_UNIVERSAL_POWER => Some("Consume mana for color-matched bonuses"),
+        SKILL_GOLDYX_SOURCE_OPENING => Some("Reroll and swap Source dice"),
+        SKILL_NOROWAS_BONDS_OF_LOYALTY => Some("Extra command token (passive)"),
+        SKILL_NOROWAS_PRAYER_OF_WEATHER => Some("Gain mana matching time of day"),
+        SKILL_WOLFHAWK_KNOW_YOUR_PREY => Some("Negate an enemy ability"),
+        SKILL_WOLFHAWK_DUELING => Some("Auto-block one enemy"),
+        SKILL_WOLFHAWK_WOLFS_HOWL => Some("Recruit at -3 influence discount"),
+        SKILL_KRANG_REGENERATE => Some("Return Red mana to cure a wound"),
+        SKILL_KRANG_PUPPET_MASTER => Some("Use a defeated enemy as Attack or Block"),
+        SKILL_KRANG_MASTER_OF_CHAOS => Some("Swap gold die for any color"),
+        SKILL_KRANG_CURSE => Some("Weaken an enemy's attacks or resistances"),
+        SKILL_BRAEVALAR_FORKED_LIGHTNING => Some("Deal Ice 3 split across enemies"),
+        SKILL_BRAEVALAR_SHAPESHIFT => Some("Copy a hand card as a different effect type"),
+        SKILL_BRAEVALAR_SECRET_WAYS => Some("Move through lake/swamp at reduced cost"),
+        SKILL_BRAEVALAR_REGENERATE => Some("Return Green mana to cure a wound and draw"),
+        SKILL_BRAEVALAR_NATURES_VENGEANCE => Some("Convert defeated enemies into combat bonuses"),
         _ => None,
     };
     if let Some(desc) = manual {
@@ -1493,13 +1533,13 @@ mod tests {
             "arythea_invocation",
             "arythea_polarization",
             "norowas_bonds_of_loyalty",
-            WOLFHAWK_KNOW_YOUR_PREY,
+            SKILL_WOLFHAWK_KNOW_YOUR_PREY,
             "krang_curse",
             "braevalar_forked_lightning",
             // Batch 1 non-interactive
             "wolfhawk_wolfs_howl",
             "krang_puppet_master",
-            BRAEVALAR_SHAPESHIFT,
+            SKILL_BRAEVALAR_SHAPESHIFT,
             // Batch 2 interactive
             "norowas_prayer_of_weather",
             "arythea_ritual_of_pain",
@@ -1613,6 +1653,50 @@ mod tests {
                 "Stub skill {} should have no effect",
                 id
             );
+        }
+    }
+
+    #[test]
+    fn exported_skill_id_constants_resolve_and_match_wire_strings() {
+        let cases: &[(&str, &str)] = &[
+            (SKILL_ARYTHEA_POWER_OF_PAIN, "arythea_power_of_pain"),
+            (SKILL_ARYTHEA_INVOCATION, "arythea_invocation"),
+            (SKILL_ARYTHEA_POLARIZATION, "arythea_polarization"),
+            (SKILL_ARYTHEA_MOTIVATION, "arythea_motivation"),
+            (SKILL_ARYTHEA_RITUAL_OF_PAIN, "arythea_ritual_of_pain"),
+            (SKILL_TOVAK_I_FEEL_NO_PAIN, "tovak_i_feel_no_pain"),
+            (SKILL_TOVAK_I_DONT_GIVE_A_DAMN, "tovak_i_dont_give_a_damn"),
+            (SKILL_TOVAK_WHO_NEEDS_MAGIC, "tovak_who_needs_magic"),
+            (SKILL_TOVAK_MOTIVATION, "tovak_motivation"),
+            (SKILL_TOVAK_MANA_OVERLOAD, "tovak_mana_overload"),
+            (SKILL_GOLDYX_UNIVERSAL_POWER, "goldyx_universal_power"),
+            (SKILL_GOLDYX_MOTIVATION, "goldyx_motivation"),
+            (SKILL_GOLDYX_SOURCE_OPENING, "goldyx_source_opening"),
+            (SKILL_NOROWAS_BONDS_OF_LOYALTY, "norowas_bonds_of_loyalty"),
+            (SKILL_NOROWAS_MOTIVATION, "norowas_motivation"),
+            (SKILL_NOROWAS_PRAYER_OF_WEATHER, "norowas_prayer_of_weather"),
+            (SKILL_WOLFHAWK_KNOW_YOUR_PREY, "wolfhawk_know_your_prey"),
+            (SKILL_WOLFHAWK_DUELING, "wolfhawk_dueling"),
+            (SKILL_WOLFHAWK_MOTIVATION, "wolfhawk_motivation"),
+            (SKILL_WOLFHAWK_WOLFS_HOWL, "wolfhawk_wolfs_howl"),
+            (SKILL_KRANG_BATTLE_FRENZY, "krang_battle_frenzy"),
+            (SKILL_KRANG_REGENERATE, "krang_regenerate"),
+            (SKILL_KRANG_ARCANE_DISGUISE, "krang_arcane_disguise"),
+            (SKILL_KRANG_PUPPET_MASTER, "krang_puppet_master"),
+            (SKILL_KRANG_MASTER_OF_CHAOS, "krang_master_of_chaos"),
+            (SKILL_KRANG_CURSE, "krang_curse"),
+            (SKILL_KRANG_MANA_ENHANCEMENT, "krang_mana_enhancement"),
+            (SKILL_BRAEVALAR_FORKED_LIGHTNING, "braevalar_forked_lightning"),
+            (SKILL_BRAEVALAR_SHAPESHIFT, "braevalar_shapeshift"),
+            (SKILL_BRAEVALAR_SECRET_WAYS, "braevalar_secret_ways"),
+            (SKILL_BRAEVALAR_REGENERATE, "braevalar_regenerate"),
+            (SKILL_BRAEVALAR_NATURES_VENGEANCE, "braevalar_natures_vengeance"),
+        ];
+        for &(constant, expected_wire) in cases {
+            assert_eq!(constant, expected_wire);
+            let def = get_skill(constant)
+                .unwrap_or_else(|| panic!("exported skill constant '{constant}' did not resolve"));
+            assert_eq!(def.id, expected_wire);
         }
     }
 }

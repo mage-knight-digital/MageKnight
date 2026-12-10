@@ -390,7 +390,7 @@ static SCOUTS: UnitDefinition = UnitDefinition {
 };
 
 static THUGS: UnitDefinition = UnitDefinition {
-    id: "thugs", name: "Thugs", level: 1, influence_cost: 5, armor: 5,
+    id: UNIT_THUGS, name: "Thugs", level: 1, influence_cost: 5, armor: 5,
     recruit_sites: &[RecruitSite::Village, RecruitSite::Keep],
     copies: 2, reversed_reputation: true, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -502,7 +502,7 @@ static SAVAGE_MONKS: UnitDefinition = UnitDefinition {
 };
 
 static MAGIC_FAMILIARS: UnitDefinition = UnitDefinition {
-    id: "magic_familiars", name: "Magic Familiars", level: 2, influence_cost: 6, armor: 5,
+    id: UNIT_MAGIC_FAMILIARS, name: "Magic Familiars", level: 2, influence_cost: 6, armor: 5,
     recruit_sites: &[RecruitSite::Monastery, RecruitSite::MageTower, RecruitSite::MagicalGlade],
     copies: 2, reversed_reputation: false, restricted_from_free_recruit: true, is_hero: false,
     abilities: &[
@@ -608,7 +608,7 @@ static AMOTEP_FREEZERS: UnitDefinition = UnitDefinition {
 };
 
 static HEROES: UnitDefinition = UnitDefinition {
-    id: "heroes", name: "Heroes", level: 3, influence_cost: 9, armor: 5,
+    id: UNIT_HEROES, name: "Heroes", level: 3, influence_cost: 9, armor: 5,
     recruit_sites: &[RecruitSite::Village, RecruitSite::Keep, RecruitSite::City],
     copies: 1, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -667,7 +667,7 @@ static HERO_WHITE: UnitDefinition = UnitDefinition {
 };
 
 static ALTEM_MAGES: UnitDefinition = UnitDefinition {
-    id: "altem_mages", name: "Altem Mages", level: 4, influence_cost: 12, armor: 5,
+    id: UNIT_ALTEM_MAGES, name: "Altem Mages", level: 4, influence_cost: 12, armor: 5,
     recruit_sites: &[RecruitSite::City],
     copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -690,11 +690,8 @@ static ALTEM_GUARDIANS: UnitDefinition = UnitDefinition {
     ],
 };
 
-/// Delphana Masters unit id (Call to Arms cannot borrow them, Q&A Call to Arms S9).
-pub const DELPHANA_MASTERS_UNIT_ID: &str = "delphana_masters";
-
 static DELPHANA_MASTERS: UnitDefinition = UnitDefinition {
-    id: DELPHANA_MASTERS_UNIT_ID, name: "Delphana Masters", level: 4, influence_cost: 13, armor: 3,
+    id: UNIT_DELPHANA_MASTERS, name: "Delphana Masters", level: 4, influence_cost: 13, armor: 3,
     recruit_sites: &[RecruitSite::City],
     copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
     abilities: &[
@@ -732,11 +729,11 @@ pub fn get_unit(id: &str) -> Option<&'static UnitDefinition> {
 /// All regular unit IDs (level 1-2).
 pub fn all_regular_unit_ids() -> &'static [&'static str] {
     static IDS: &[&str] = &[
-        "peasants", "foresters", "herbalist", "scouts", "thugs",
+        "peasants", "foresters", "herbalist", "scouts", UNIT_THUGS,
         "utem_crossbowmen", "utem_guardsmen", "utem_swordsmen",
         "guardian_golems", "illusionists", "shocktroops",
         "red_cape_monks", "northern_monks", "savage_monks",
-        "magic_familiars",
+        UNIT_MAGIC_FAMILIARS,
     ];
     IDS
 }
@@ -746,8 +743,8 @@ pub fn all_elite_unit_ids() -> &'static [&'static str] {
     static IDS: &[&str] = &[
         "fire_mages", "ice_mages", "fire_golems", "ice_golems",
         "sorcerers", "catapults", "amotep_gunners", "amotep_freezers",
-        "heroes", "hero_blue", "hero_red", "hero_green", "hero_white",
-        "altem_mages", "altem_guardians", "delphana_masters",
+        UNIT_HEROES, "hero_blue", "hero_red", "hero_green", "hero_white",
+        UNIT_ALTEM_MAGES, "altem_guardians", UNIT_DELPHANA_MASTERS,
     ];
     IDS
 }
@@ -756,6 +753,12 @@ pub fn all_elite_unit_ids() -> &'static [&'static str] {
 pub const UNIT_HEROES: &str = "heroes";
 /// Unit ID constant for the Thugs unit.
 pub const UNIT_THUGS: &str = "thugs";
+/// Unit ID constant for Magic Familiars (round-end mana maintenance).
+pub const UNIT_MAGIC_FAMILIARS: &str = "magic_familiars";
+/// Unit ID constant for Altem Mages.
+pub const UNIT_ALTEM_MAGES: &str = "altem_mages";
+/// Unit ID constant for Delphana Masters (Call to Arms cannot borrow them, Q&A Call to Arms S9).
+pub const UNIT_DELPHANA_MASTERS: &str = "delphana_masters";
 /// Influence cost required to activate any Heroes unit during an assault or PvP attack.
 pub const HEROES_ASSAULT_INFLUENCE_COST: u32 = 2;
 /// Influence cost required to assign combat damage to a Thugs unit.
@@ -1023,5 +1026,22 @@ mod tests {
         assert!(is_combat_ability(&UnitAbility::CoordinatedFire { ranged_value: 1, element: Element::Physical, unit_attack_bonus: 1 }));
         assert!(!is_noncombat_ability(&UnitAbility::SelectCombatEnemy(SelectEnemyTemplate::new())));
         assert!(!is_noncombat_ability(&UnitAbility::CoordinatedFire { ranged_value: 1, element: Element::Physical, unit_attack_bonus: 1 }));
+    }
+
+    #[test]
+    fn exported_unit_id_constants_resolve_and_match_wire_strings() {
+        let cases: &[(&str, &str)] = &[
+            (UNIT_HEROES, "heroes"),
+            (UNIT_THUGS, "thugs"),
+            (UNIT_MAGIC_FAMILIARS, "magic_familiars"),
+            (UNIT_ALTEM_MAGES, "altem_mages"),
+            (UNIT_DELPHANA_MASTERS, "delphana_masters"),
+        ];
+        for &(constant, expected_wire) in cases {
+            assert_eq!(constant, expected_wire);
+            let def = get_unit(constant)
+                .unwrap_or_else(|| panic!("exported unit constant '{constant}' did not resolve"));
+            assert_eq!(def.id, expected_wire);
+        }
     }
 }

@@ -1,4 +1,5 @@
 use super::*;
+use mk_data::cards::{CARD_CHARM, CARD_SPACE_BENDING, CARD_WINGS_OF_WIND};
 
 // =========================================================================
 // Normal turn: cards
@@ -19,7 +20,7 @@ fn give_strong_spell_mana(state: &mut GameState, color: ManaColor) {
 #[test]
 fn basic_spell_requires_mana_of_its_color() {
     const RESTORATION: &str = "restoration";
-    let mut state = setup_game(vec![RESTORATION, crate::effect_queue::WOUND_CARD_ID]);
+    let mut state = setup_game(vec![RESTORATION, mk_data::cards::CARD_WOUND]);
     state.source.dice.clear();
 
     let legal = enumerate_legal_actions(&state, 0);
@@ -1626,7 +1627,7 @@ fn mandatory_discard_for_crystal_excludes_source_hand_card() {
     let mandatory = CardEffect::DiscardForCrystal { optional: false };
     let optional = CardEffect::DiscardForCrystal { optional: true };
 
-    let state = setup_game(vec![MARCH, crate::effect_queue::WOUND_CARD_ID]);
+    let state = setup_game(vec![MARCH, mk_data::cards::CARD_WOUND]);
     assert!(
         !crate::legal_actions::cards::is_effect_playable_for_enumeration(&state, 0, 0, &mandatory, None),
         "mandatory DiscardForCrystal must exclude the source card at hand_index 0"
@@ -1651,7 +1652,7 @@ fn mandatory_discard_for_crystal_excludes_source_hand_card() {
     assert!(
         !crate::legal_actions::cards::discard_costs_payable_with_hand(
             &mandatory,
-            &[CardId::from(crate::effect_queue::WOUND_CARD_ID)],
+            &[CardId::from(mk_data::cards::CARD_WOUND)],
         ),
         "discard_costs_payable_with_hand must reject mandatory DiscardForCrystal with only wounds left"
     );
@@ -1674,10 +1675,9 @@ fn mandatory_discard_for_crystal_excludes_source_hand_card() {
 
 #[test]
 fn wings_of_night_pruned_in_attack_phase() {
-    const WINGS_OF_WIND: &str = "wings_of_wind";
     const PROWLERS: &str = "prowlers";
 
-    let (mut state, _undo) = setup_card_combat(WINGS_OF_WIND, &[PROWLERS]);
+    let (mut state, _undo) = setup_card_combat(CARD_WINGS_OF_WIND, &[PROWLERS]);
     give_strong_spell_mana(&mut state, ManaColor::White);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
 
@@ -1685,7 +1685,7 @@ fn wings_of_night_pruned_in_attack_phase() {
     let has_powered = legal.actions.iter().any(|a| {
         matches!(
             a,
-            LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == WINGS_OF_WIND
+            LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_WINGS_OF_WIND
         )
     });
     assert!(
@@ -1696,11 +1696,10 @@ fn wings_of_night_pruned_in_attack_phase() {
 
 #[test]
 fn wings_of_night_available_in_ranged_siege_and_block_phases() {
-    const WINGS_OF_WIND: &str = "wings_of_wind";
     const PROWLERS: &str = "prowlers";
 
     for phase in [CombatPhase::RangedSiege, CombatPhase::Block] {
-        let (mut state, _undo) = setup_card_combat(WINGS_OF_WIND, &[PROWLERS]);
+        let (mut state, _undo) = setup_card_combat(CARD_WINGS_OF_WIND, &[PROWLERS]);
         give_strong_spell_mana(&mut state, ManaColor::White);
         state.combat.as_mut().unwrap().phase = phase;
 
@@ -1708,7 +1707,7 @@ fn wings_of_night_available_in_ranged_siege_and_block_phases() {
         let has_powered = legal.actions.iter().any(|a| {
             matches!(
                 a,
-                LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == WINGS_OF_WIND
+                LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_WINGS_OF_WIND
             )
         });
         assert!(
@@ -1721,10 +1720,9 @@ fn wings_of_night_available_in_ranged_siege_and_block_phases() {
 
 #[test]
 fn possess_enemy_available_in_attack_phase() {
-    const CHARM: &str = "charm";
     const PROWLERS: &str = "prowlers";
 
-    let (mut state, _undo) = setup_card_combat(CHARM, &[PROWLERS]);
+    let (mut state, _undo) = setup_card_combat(CARD_CHARM, &[PROWLERS]);
     give_strong_spell_mana(&mut state, ManaColor::White);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
 
@@ -1732,7 +1730,7 @@ fn possess_enemy_available_in_attack_phase() {
     let has_powered = legal.actions.iter().any(|a| {
         matches!(
             a,
-            LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CHARM
+            LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_CHARM
         )
     });
     assert!(
@@ -2000,7 +1998,6 @@ fn combat_state_dependent_rules_toggle_domination_and_sideways() {
     const MARCH: &str = "march";
     const PROMISE: &str = "promise";
     const RAGE: &str = "rage";
-    const SPACE_BENDING: &str = "space_bending";
     const PROWLERS: &str = "prowlers";
     const ZOMBIE_HORDE: &str = "zombie_horde";
     const MOD_MOVE_COMBAT: &str = "mod_move_combat";
@@ -2128,7 +2125,7 @@ fn combat_state_dependent_rules_toggle_domination_and_sideways() {
         for_card_types: vec![],
     };
 
-    let mut normal_wound_state = setup_game(vec![crate::effect_queue::WOUND_CARD_ID]);
+    let mut normal_wound_state = setup_game(vec![mk_data::cards::CARD_WOUND]);
     normal_wound_state.players[0]
         .flags
         .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -2149,13 +2146,13 @@ fn combat_state_dependent_rules_toggle_domination_and_sideways() {
         card_actions_only(&enumerate_legal_actions(&normal_wound_state, 0).actions),
         vec![LegalAction::PlayCardSideways {
             hand_index: 0,
-            card_id: CardId::from(crate::effect_queue::WOUND_CARD_ID),
+            card_id: CardId::from(mk_data::cards::CARD_WOUND),
             sideways_as: SidewaysAs::Move,
         }]
     );
 
     let (mut combat_wound_state, _undo) =
-        setup_card_combat(crate::effect_queue::WOUND_CARD_ID, &[PROWLERS]);
+        setup_card_combat(mk_data::cards::CARD_WOUND, &[PROWLERS]);
     combat_wound_state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     add_player_modifier(
         &mut combat_wound_state,
@@ -2174,31 +2171,31 @@ fn combat_state_dependent_rules_toggle_domination_and_sideways() {
         card_actions_only(&enumerate_legal_actions(&combat_wound_state, 0).actions),
         vec![LegalAction::PlayCardSideways {
             hand_index: 0,
-            card_id: CardId::from(crate::effect_queue::WOUND_CARD_ID),
+            card_id: CardId::from(mk_data::cards::CARD_WOUND),
             sideways_as: SidewaysAs::Block,
         }]
     );
 
     // 5. IS_TIME_BENT_TURN blocks Space Bending powered in BOTH normal and combat turns.
-    let mut normal_sb = setup_game(vec![SPACE_BENDING]);
+    let mut normal_sb = setup_game(vec![CARD_SPACE_BENDING]);
     give_strong_spell_mana(&mut normal_sb, ManaColor::Blue);
     assert!(enumerate_legal_actions(&normal_sb, 0).actions.iter().any(|a| {
-        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == SPACE_BENDING)
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_SPACE_BENDING)
     }));
     normal_sb.players[0].flags.insert(PlayerFlags::IS_TIME_BENT_TURN);
     assert!(!enumerate_legal_actions(&normal_sb, 0).actions.iter().any(|a| {
-        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == SPACE_BENDING)
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_SPACE_BENDING)
     }));
 
-    let (mut combat_sb, _undo) = setup_card_combat(SPACE_BENDING, &[PROWLERS]);
+    let (mut combat_sb, _undo) = setup_card_combat(CARD_SPACE_BENDING, &[PROWLERS]);
     give_strong_spell_mana(&mut combat_sb, ManaColor::Blue);
     combat_sb.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     assert!(enumerate_legal_actions(&combat_sb, 0).actions.iter().any(|a| {
-        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == SPACE_BENDING)
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_SPACE_BENDING)
     }));
     combat_sb.players[0].flags.insert(PlayerFlags::IS_TIME_BENT_TURN);
     assert!(!enumerate_legal_actions(&combat_sb, 0).actions.iter().any(|a| {
-        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == SPACE_BENDING)
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_SPACE_BENDING)
     }));
 }
 
@@ -2217,7 +2214,7 @@ fn normal_turn_card_enumeration_pins_order_multiplicity_mana_and_hand_indices() 
         ENDLESS_GEM_POUCH,
         HORN_OF_WRATH,
         MARCH,
-        crate::effect_queue::WOUND_CARD_ID,
+        mk_data::cards::CARD_WOUND,
     ]);
     state.source.dice.clear();
     // Red + Green + White tokens: Crystal Joy emits [Red, Green, White] in ALL_BASIC_MANA_COLORS order;
@@ -2388,7 +2385,7 @@ fn combat_phases_card_enumeration_pins_order_multiplicity_mana_and_hand_indices(
             CardId::from(HORN_OF_WRATH),
             CardId::from(TRANQUILITY),
             CardId::from(SWIFTNESS),
-            CardId::from(crate::effect_queue::WOUND_CARD_ID),
+            CardId::from(mk_data::cards::CARD_WOUND),
         ];
         state.source.dice.clear();
         // Blue + White tokens: Determination powered (Blue), Swiftness powered (White),

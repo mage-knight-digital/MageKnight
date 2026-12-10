@@ -1,5 +1,6 @@
 //! Combat-specific legal action enumeration: block and attack declarations.
 
+use mk_data::cards::CARD_BANNER_OF_FEAR;
 use mk_data::enemies::{attack_count, get_enemy};
 use mk_types::enums::*;
 use mk_types::legal_action::LegalAction;
@@ -527,7 +528,7 @@ pub(super) fn enumerate_banner_fear(
     let eligible_units: Vec<_> = player
         .attached_banners
         .iter()
-        .filter(|b| b.banner_id.as_str() == "banner_of_fear" && !b.is_used_this_round)
+        .filter(|b| b.banner_id.as_str() == CARD_BANNER_OF_FEAR && !b.is_used_this_round)
         .filter(|b| {
             player
                 .units

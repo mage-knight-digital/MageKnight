@@ -4,6 +4,7 @@
 //! - `packages/core/src/engine/mana/manaSource.ts`
 //! - `packages/core/src/engine/commands/endTurn/diceManagement.ts`
 
+use mk_data::skills::SKILL_GOLDYX_SOURCE_OPENING;
 use mk_types::enums::*;
 use mk_types::ids::SourceDieId;
 use mk_types::legal_action::ManaSourceInfo;
@@ -13,8 +14,6 @@ use mk_types::state::*;
 
 use crate::card_play::{is_die_available_with_overrides, to_basic_mana_color};
 use crate::modifiers::{is_rule_active, modifier_applies_to_player};
-
-const SOURCE_OPENING_SKILL_ID: &str = "goldyx_source_opening";
 
 // =============================================================================
 // Die operations
@@ -84,7 +83,7 @@ pub(crate) fn source_dice_remaining(
     let player = &state.players[player_idx];
     let extra = state.active_modifiers.iter().filter(|modifier| {
         let is_source_opening = matches!(&modifier.source,
-            ModifierSource::Skill { skill_id, .. } if skill_id.as_str() == SOURCE_OPENING_SKILL_ID);
+            ModifierSource::Skill { skill_id, .. } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING);
         modifier_applies_to_player(modifier, &player.id)
             && matches!(modifier.effect, ModifierEffect::RuleOverride { rule: RuleOverride::ExtraSourceDie })
             // Source Opening still uses its existing spell allowance until its dedicated rules are implemented.

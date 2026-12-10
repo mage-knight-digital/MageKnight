@@ -23,6 +23,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
+use mk_data::cards::{CARD_STOUT_RESOLVE, CARD_WOUND};
 use mk_data::enemies::get_enemy;
 use mk_types::enums::{CombatPhase, CombatType, Element, ResistanceElement, SidewaysAs};
 use mk_types::legal_action::{LegalAction, LegalActionSet};
@@ -557,7 +558,7 @@ impl CombatScore {
         let fame_gained = player.fame.saturating_sub(pre.fame);
         let wounds_taken =
             player.wounds_received_this_turn.hand + player.wounds_received_this_turn.discard;
-        let cards_remaining = player.hand.iter().filter(|c| c.as_str() != "wound").count();
+        let cards_remaining = player.hand.iter().filter(|c| c.as_str() != CARD_WOUND).count();
         let crystals_now = player.crystals.red
             + player.crystals.blue
             + player.crystals.green
@@ -1872,12 +1873,11 @@ fn build_combat_transposition_key(
     // order distinct because powered Stout Resolve discards non-Wound cards by hand position.
     // Restricted mana tokens (`cannot_power_spells`) also make `pure_mana` order significant
     // because non-spell payments consume the first matching-color token via `.position(...)`.
-    const STOUT_RESOLVE_ID: &str = "stout_resolve";
     let has_active_pending = pending_active_opt.is_some();
     let has_restricted_mana = pure_mana.iter().any(|token| token.cannot_power_spells);
     let preserve_hand_order = root.is_none()
         || has_active_pending
-        || hand.iter().any(|card| card.as_str() == STOUT_RESOLVE_ID);
+        || hand.iter().any(|card| card.as_str() == CARD_STOUT_RESOLVE);
 
     enc.write_if_changed(
         root.is_some_and(|r| {
@@ -2588,7 +2588,7 @@ fn max_future_attack_elements(state: &GameState) -> AttackElementsByType {
     state.players[0]
         .hand
         .iter()
-        .filter(|card_id| card_id.as_str() != crate::effect_queue::WOUND_CARD_ID)
+        .filter(|card_id| card_id.as_str() != CARD_WOUND)
         .filter_map(|card_id| mk_data::cards::get_card(card_id.as_str()))
         .fold(AttackElementsByType::default(), |total, definition| {
             let mut card_max = extract_max_attack_elements(&definition.basic_effect);
@@ -2630,7 +2630,7 @@ fn max_future_melee_attack(state: &GameState) -> u32 {
     let from_hand = player
         .hand
         .iter()
-        .filter(|card_id| card_id.as_str() != crate::effect_queue::WOUND_CARD_ID)
+        .filter(|card_id| card_id.as_str() != CARD_WOUND)
         .filter_map(|card_id| mk_data::cards::get_card(card_id.as_str()))
         .map(|definition| {
             let powered_attack = if can_afford_card_powered(state, &definition) {
@@ -2686,7 +2686,7 @@ fn max_remaining_attack(state: &GameState) -> u32 {
     let mut max_from_hand = 0u32;
     for card_id in &player.hand {
         let card_str = card_id.as_str();
-        if card_str == crate::effect_queue::WOUND_CARD_ID {
+        if card_str == CARD_WOUND {
             continue;
         }
         if let Some(def) = mk_data::cards::get_card(card_str) {
@@ -2862,7 +2862,7 @@ fn state_has_special_defeat_or_armor_reduction(state: &GameState) -> bool {
     let hand_has_special = player
         .hand
         .iter()
-        .filter(|card_id| card_id.as_str() != crate::effect_queue::WOUND_CARD_ID)
+        .filter(|card_id| card_id.as_str() != CARD_WOUND)
         .filter_map(|card_id| mk_data::cards::get_card(card_id.as_str()))
         .any(|def| {
             effect_has_special_defeat_or_armor_reduction(&def.basic_effect)
@@ -3028,7 +3028,7 @@ fn state_can_exceed_score_bound(state: &GameState) -> bool {
     if player
         .hand
         .iter()
-        .filter(|card_id| card_id.as_str() != crate::effect_queue::WOUND_CARD_ID)
+        .filter(|card_id| card_id.as_str() != CARD_WOUND)
         .filter_map(|card_id| mk_data::cards::get_card(card_id.as_str()))
         .any(|def| {
             effect_can_exceed_score_bound(&def.basic_effect)
@@ -3401,7 +3401,6 @@ mod tests {
     const TEST_RAGE: &str = "rage";
     const TEST_RED_CAPE_MONKS: &str = "red_cape_monks";
     const TEST_STAMINA: &str = "stamina";
-    const TEST_STOUT_RESOLVE: &str = "stout_resolve";
     const TEST_SWIFTNESS: &str = "swiftness";
     const TEST_PEASANTS: &str = "peasants";
     const TEST_UNIT_INSTANCE: &str = "unit_0";
@@ -4418,11 +4417,11 @@ mod tests {
 
         let stout_a = setup_combat_state(
             &[TEST_DIGGERS],
-            vec![TEST_STOUT_RESOLVE, TEST_MARCH, TEST_RAGE],
+            vec![CARD_STOUT_RESOLVE, TEST_MARCH, TEST_RAGE],
         );
         let stout_b = setup_combat_state(
             &[TEST_DIGGERS],
-            vec![TEST_STOUT_RESOLVE, TEST_RAGE, TEST_MARCH],
+            vec![CARD_STOUT_RESOLVE, TEST_RAGE, TEST_MARCH],
         );
         assert_ne!(
             combat_transposition_key(&stout_a),
@@ -4937,7 +4936,7 @@ mod tests {
         let weights = CombatEvalWeights::default();
 
         // Pre-existing 3 Wounds in hand + raised hand_limit (6 vs printed 5).
-        let wound = mk_types::ids::CardId::from(crate::effect_queue::WOUND_CARD_ID);
+        let wound = mk_types::ids::CardId::from(CARD_WOUND);
         state.players[0].hand = vec![wound.clone(), wound.clone(), wound.clone()];
         state.players[0].hand_limit = 6;
 

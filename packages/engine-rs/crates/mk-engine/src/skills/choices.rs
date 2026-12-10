@@ -2,16 +2,13 @@
 //! The queue handles continuations without importing the action pipeline.
 
 use crate::undo::UndoStack;
-use mk_data::skills::{BRAEVALAR_SHAPESHIFT, WOLFHAWK_KNOW_YOUR_PREY};
+use mk_data::skills::{
+    SKILL_BRAEVALAR_FORKED_LIGHTNING, SKILL_BRAEVALAR_SHAPESHIFT, SKILL_GOLDYX_UNIVERSAL_POWER,
+    SKILL_KRANG_BATTLE_FRENZY, SKILL_KRANG_CURSE, SKILL_KRANG_PUPPET_MASTER,
+    SKILL_WOLFHAWK_DUELING, SKILL_WOLFHAWK_KNOW_YOUR_PREY,
+};
 use mk_types::pending::{ChoiceResolution, PendingChoice};
 use mk_types::state::GameState;
-
-const GOLDYX_UNIVERSAL_POWER: &str = "goldyx_universal_power";
-const WOLFHAWK_DUELING: &str = "wolfhawk_dueling";
-const KRANG_CURSE: &str = "krang_curse";
-const BRAEVALAR_FORKED_LIGHTNING: &str = "braevalar_forked_lightning";
-const KRANG_PUPPET_MASTER: &str = "krang_puppet_master";
-const KRANG_BATTLE_FRENZY: &str = "krang_battle_frenzy";
 
 pub(crate) fn resolve(
     state: &mut GameState,
@@ -31,7 +28,7 @@ pub(crate) fn resolve(
                 let skill_id = choice
                     .skill_id
                     .clone()
-                    .unwrap_or_else(|| mk_types::ids::SkillId::from(GOLDYX_UNIVERSAL_POWER));
+                    .unwrap_or_else(|| mk_types::ids::SkillId::from(SKILL_GOLDYX_UNIVERSAL_POWER));
                 super::activation::push_universal_power_modifiers(
                     state, player_idx, &skill_id, color,
                 );
@@ -62,7 +59,7 @@ pub(crate) fn resolve(
                 let skill_id = choice
                     .skill_id
                     .clone()
-                    .unwrap_or_else(|| mk_types::ids::SkillId::from(WOLFHAWK_DUELING));
+                    .unwrap_or_else(|| mk_types::ids::SkillId::from(SKILL_WOLFHAWK_DUELING));
                 super::skills_complex::apply_dueling_target_pub(
                     state, player_idx, &skill_id, &enemy_id,
                 );
@@ -90,7 +87,7 @@ pub(crate) fn resolve(
                 let skill_id = choice
                     .skill_id
                     .clone()
-                    .unwrap_or_else(|| mk_types::ids::SkillId::from(KRANG_CURSE));
+                    .unwrap_or_else(|| mk_types::ids::SkillId::from(SKILL_KRANG_CURSE));
                 super::skills_complex::setup_curse_mode(state, player_idx, &skill_id, &enemy_id);
             }
         }
@@ -102,7 +99,7 @@ pub(crate) fn resolve(
             let skill_id = choice
                 .skill_id
                 .clone()
-                .unwrap_or_else(|| mk_types::ids::SkillId::from(KRANG_CURSE));
+                .unwrap_or_else(|| mk_types::ids::SkillId::from(SKILL_KRANG_CURSE));
             let eid = enemy_instance_id.clone();
             super::skills_complex::execute_curse_mode(
                 state,
@@ -120,7 +117,7 @@ pub(crate) fn resolve(
             let skill_id = choice
                 .skill_id
                 .clone()
-                .unwrap_or_else(|| mk_types::ids::SkillId::from(KRANG_CURSE));
+                .unwrap_or_else(|| mk_types::ids::SkillId::from(SKILL_KRANG_CURSE));
             let eid = enemy_instance_id.clone();
             super::skills_complex::execute_curse_attack_index(
                 state,
@@ -137,7 +134,7 @@ pub(crate) fn resolve(
             let skill_id = choice
                 .skill_id
                 .clone()
-                .unwrap_or_else(|| mk_types::ids::SkillId::from(BRAEVALAR_FORKED_LIGHTNING));
+                .unwrap_or_else(|| mk_types::ids::SkillId::from(SKILL_BRAEVALAR_FORKED_LIGHTNING));
             super::skills_complex::execute_forked_lightning_target(
                 state,
                 player_idx,
@@ -155,7 +152,7 @@ pub(crate) fn resolve(
                 let skill_id = choice
                     .skill_id
                     .clone()
-                    .unwrap_or_else(|| mk_types::ids::SkillId::from(WOLFHAWK_KNOW_YOUR_PREY));
+                    .unwrap_or_else(|| mk_types::ids::SkillId::from(SKILL_WOLFHAWK_KNOW_YOUR_PREY));
                 super::skills_complex::setup_know_your_prey_options(
                     state, player_idx, &skill_id, &enemy_id,
                 );
@@ -169,7 +166,7 @@ pub(crate) fn resolve(
                 let skill_id = choice
                     .skill_id
                     .clone()
-                    .unwrap_or_else(|| mk_types::ids::SkillId::from(WOLFHAWK_KNOW_YOUR_PREY));
+                    .unwrap_or_else(|| mk_types::ids::SkillId::from(SKILL_WOLFHAWK_KNOW_YOUR_PREY));
                 let eid = enemy_instance_id.clone();
                 let opt = options[choice_index].clone();
                 super::skills_complex::execute_know_your_prey_option(
@@ -183,7 +180,7 @@ pub(crate) fn resolve(
                 let skill_id = choice
                     .skill_id
                     .clone()
-                    .unwrap_or_else(|| mk_types::ids::SkillId::from(KRANG_PUPPET_MASTER));
+                    .unwrap_or_else(|| mk_types::ids::SkillId::from(SKILL_KRANG_PUPPET_MASTER));
                 super::skills_complex::execute_puppet_master_select_token(
                     state, player_idx, &skill_id, token_idx,
                 );
@@ -211,7 +208,7 @@ pub(crate) fn resolve(
             let skill_id = choice
                 .skill_id
                 .clone()
-                .unwrap_or_else(|| mk_types::ids::SkillId::from(BRAEVALAR_SHAPESHIFT));
+                .unwrap_or_else(|| mk_types::ids::SkillId::from(SKILL_BRAEVALAR_SHAPESHIFT));
             super::skills_complex::execute_shapeshift_card_select(
                 state,
                 player_idx,
@@ -230,7 +227,7 @@ pub(crate) fn resolve(
             let skill_id = choice
                 .skill_id
                 .clone()
-                .unwrap_or_else(|| mk_types::ids::SkillId::from(BRAEVALAR_SHAPESHIFT));
+                .unwrap_or_else(|| mk_types::ids::SkillId::from(SKILL_BRAEVALAR_SHAPESHIFT));
             let cid = card_id.clone();
             let ot = *original_type;
             let el = *element;
@@ -306,7 +303,7 @@ pub(crate) fn after_resolution(
     choice_index: usize,
 ) {
     if let Some(sid) = skill_id {
-        if sid.as_str() == KRANG_BATTLE_FRENZY && choice_index == 1 {
+        if sid.as_str() == SKILL_KRANG_BATTLE_FRENZY && choice_index == 1 {
             let flipped = &mut state.players[player_idx].skill_flip_state.flipped_skills;
             if !flipped.contains(sid) {
                 flipped.push(sid.clone());

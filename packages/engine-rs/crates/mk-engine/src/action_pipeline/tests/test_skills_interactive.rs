@@ -1,7 +1,7 @@
 use super::*;
-use crate::effect_queue::WOUND_CARD_ID;
+use mk_data::cards::CARD_WOUND;
 use crate::legal_actions::enumerate_legal_actions;
-use crate::skills::activation::ARYTHEA_RITUAL_OF_PAIN_SKILL_ID;
+use mk_data::skills::SKILL_ARYTHEA_RITUAL_OF_PAIN;
 
 // =========================================================================
 // Interactive Skill tests
@@ -110,7 +110,7 @@ fn assert_ritual_of_pain_in_center(state: &GameState) {
             .skill_flip_state
             .flipped_skills
             .iter()
-            .any(|s| s.as_str() == ARYTHEA_RITUAL_OF_PAIN_SKILL_ID),
+            .any(|s| s.as_str() == SKILL_ARYTHEA_RITUAL_OF_PAIN),
         "Ritual of Pain should be flipped face-down in center"
     );
     assert!(
@@ -125,7 +125,7 @@ fn assert_ritual_of_pain_in_center(state: &GameState) {
                 && matches!(
                     &m.source,
                     ModifierSource::Skill { skill_id, .. }
-                        if skill_id.as_str() == ARYTHEA_RITUAL_OF_PAIN_SKILL_ID
+                        if skill_id.as_str() == SKILL_ARYTHEA_RITUAL_OF_PAIN
                 )
         }),
         "Center should hold Round/OtherPlayers WoundsPlayableSideways modifier"
@@ -144,7 +144,7 @@ fn assert_ritual_of_pain_in_center(state: &GameState) {
                 && matches!(
                     &m.source,
                     ModifierSource::Skill { skill_id, .. }
-                        if skill_id.as_str() == ARYTHEA_RITUAL_OF_PAIN_SKILL_ID
+                        if skill_id.as_str() == SKILL_ARYTHEA_RITUAL_OF_PAIN
                 )
         }),
         "Center should hold Round/OtherPlayers SidewaysValue(3) for wounds modifier"
@@ -164,14 +164,14 @@ fn run_ritual_of_pain_choice(
     choice_index: usize,
 ) -> (GameState, UndoStack, Vec<LegalAction>, Vec<String>) {
     let (mut state, mut undo) =
-        setup_two_player_with_skill(Hero::Arythea, ARYTHEA_RITUAL_OF_PAIN_SKILL_ID);
+        setup_two_player_with_skill(Hero::Arythea, SKILL_ARYTHEA_RITUAL_OF_PAIN);
     state.players[0].hand = hand.into_iter().map(CardId::from).collect();
     state.wound_pile_count = initial_pile;
 
     apply_enumerated(&mut state, &mut undo, |action| {
         matches!(
             action,
-            LegalAction::UseSkill { skill_id } if skill_id.as_str() == ARYTHEA_RITUAL_OF_PAIN_SKILL_ID
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_RITUAL_OF_PAIN
         )
     });
 
@@ -194,7 +194,7 @@ fn run_ritual_of_pain_choice(
 #[test]
 fn ritual_of_pain_discard_0_wounds() {
     let (state, _undo, choice_actions, client_options) =
-        run_ritual_of_pain_choice(vec![WOUND_CARD_ID, CARD_MARCH], Some(10), 0);
+        run_ritual_of_pain_choice(vec![CARD_WOUND, CARD_MARCH], Some(10), 0);
 
     assert_eq!(
         choice_actions,
@@ -207,7 +207,7 @@ fn ritual_of_pain_discard_0_wounds() {
     assert_eq!(state.wound_pile_count, Some(10));
     assert_eq!(
         state.players[0].hand,
-        vec![CardId::from(WOUND_CARD_ID), CardId::from(CARD_MARCH)]
+        vec![CardId::from(CARD_WOUND), CardId::from(CARD_MARCH)]
     );
     assert!(state.players[0].discard.is_empty());
     assert_ritual_of_pain_in_center(&state);
@@ -217,7 +217,7 @@ fn ritual_of_pain_discard_0_wounds() {
 #[test]
 fn ritual_of_pain_discard_1_wound() {
     let (state, _undo, choice_actions, client_options) =
-        run_ritual_of_pain_choice(vec![WOUND_CARD_ID, CARD_MARCH], Some(10), 1);
+        run_ritual_of_pain_choice(vec![CARD_WOUND, CARD_MARCH], Some(10), 1);
 
     assert_eq!(
         choice_actions,
@@ -237,7 +237,7 @@ fn ritual_of_pain_discard_1_wound() {
 #[test]
 fn ritual_of_pain_discard_2_wounds() {
     let (state, _undo, choice_actions, client_options) = run_ritual_of_pain_choice(
-        vec![WOUND_CARD_ID, WOUND_CARD_ID, WOUND_CARD_ID, CARD_MARCH],
+        vec![CARD_WOUND, CARD_WOUND, CARD_WOUND, CARD_MARCH],
         Some(10),
         2,
     );
@@ -257,7 +257,7 @@ fn ritual_of_pain_discard_2_wounds() {
     assert_eq!(state.wound_pile_count, Some(12));
     assert_eq!(
         state.players[0].hand,
-        vec![CardId::from(WOUND_CARD_ID), CardId::from(CARD_MARCH)]
+        vec![CardId::from(CARD_WOUND), CardId::from(CARD_MARCH)]
     );
     assert!(state.players[0].discard.is_empty());
     assert_ritual_of_pain_in_center(&state);
@@ -267,21 +267,21 @@ fn ritual_of_pain_discard_2_wounds() {
 #[test]
 fn ritual_of_pain_unlimited_wound_pile_remains_none() {
     let (default_state, _) =
-        setup_two_player_with_skill(Hero::Arythea, ARYTHEA_RITUAL_OF_PAIN_SKILL_ID);
+        setup_two_player_with_skill(Hero::Arythea, SKILL_ARYTHEA_RITUAL_OF_PAIN);
     assert_eq!(
         default_state.wound_pile_count, None,
         "Default game setup must keep wound_pile_count as None (unlimited)"
     );
 
     let (state_one, _undo1, _, _) =
-        run_ritual_of_pain_choice(vec![WOUND_CARD_ID, CARD_MARCH], None, 1);
+        run_ritual_of_pain_choice(vec![CARD_WOUND, CARD_MARCH], None, 1);
     assert_eq!(state_one.wound_pile_count, None);
     assert_eq!(state_one.players[0].hand, vec![CardId::from(CARD_MARCH)]);
     assert_ritual_of_pain_in_center(&state_one);
     assert_client_wound_pile_count(&state_one, None);
 
     let (state_two, _undo2, _, _) = run_ritual_of_pain_choice(
-        vec![WOUND_CARD_ID, WOUND_CARD_ID, CARD_MARCH],
+        vec![CARD_WOUND, CARD_WOUND, CARD_MARCH],
         None,
         2,
     );
@@ -294,10 +294,10 @@ fn ritual_of_pain_unlimited_wound_pile_remains_none() {
 #[test]
 fn ritual_of_pain_undo_restores_tracked_wound_pile_and_hand() {
     let (mut state, mut undo) =
-        setup_two_player_with_skill(Hero::Arythea, ARYTHEA_RITUAL_OF_PAIN_SKILL_ID);
+        setup_two_player_with_skill(Hero::Arythea, SKILL_ARYTHEA_RITUAL_OF_PAIN);
     let initial_hand = vec![
-        CardId::from(WOUND_CARD_ID),
-        CardId::from(WOUND_CARD_ID),
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_WOUND),
         CardId::from(CARD_MARCH),
     ];
     state.players[0].hand = initial_hand.clone();
@@ -306,7 +306,7 @@ fn ritual_of_pain_undo_restores_tracked_wound_pile_and_hand() {
     apply_enumerated(&mut state, &mut undo, |action| {
         matches!(
             action,
-            LegalAction::UseSkill { skill_id } if skill_id.as_str() == ARYTHEA_RITUAL_OF_PAIN_SKILL_ID
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_RITUAL_OF_PAIN
         )
     });
     assert_eq!(state.wound_pile_count, Some(10));
@@ -357,7 +357,7 @@ fn ritual_of_pain_undo_restores_tracked_wound_pile_and_hand() {
         .iter()
         .any(|a| matches!(
             a,
-            LegalAction::UseSkill { skill_id } if skill_id.as_str() == ARYTHEA_RITUAL_OF_PAIN_SKILL_ID
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_RITUAL_OF_PAIN
         )));
 }
 
@@ -365,14 +365,14 @@ fn ritual_of_pain_undo_restores_tracked_wound_pile_and_hand() {
 fn ritual_of_pain_center_modifiers() {
     for initial_pile in [Some(10), None] {
         let (mut state, mut undo) =
-            setup_two_player_with_skill(Hero::Arythea, ARYTHEA_RITUAL_OF_PAIN_SKILL_ID);
+            setup_two_player_with_skill(Hero::Arythea, SKILL_ARYTHEA_RITUAL_OF_PAIN);
         state.players[0].hand = vec![CardId::from(CARD_MARCH)]; // no wounds → skip to center
         state.wound_pile_count = initial_pile;
 
         apply_enumerated(&mut state, &mut undo, |action| {
             matches!(
                 action,
-                LegalAction::UseSkill { skill_id } if skill_id.as_str() == ARYTHEA_RITUAL_OF_PAIN_SKILL_ID
+                LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_RITUAL_OF_PAIN
             )
         });
 
@@ -387,12 +387,12 @@ fn ritual_of_pain_center_modifiers() {
 
 #[test]
 fn ritual_of_pain_return_wounds_sideways() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Arythea, ARYTHEA_RITUAL_OF_PAIN_SKILL_ID);
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Arythea, SKILL_ARYTHEA_RITUAL_OF_PAIN);
     state.players[0].hand = vec![CardId::from(CARD_MARCH)]; // no wounds
     apply_enumerated(&mut state, &mut undo, |action| {
         matches!(
             action,
-            LegalAction::UseSkill { skill_id } if skill_id.as_str() == ARYTHEA_RITUAL_OF_PAIN_SKILL_ID
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_RITUAL_OF_PAIN
         )
     });
     switch_to_player_1(&mut state);
@@ -400,7 +400,7 @@ fn ritual_of_pain_return_wounds_sideways() {
     apply_legal_action(
         &mut state, &mut undo, 1,
         &LegalAction::ReturnInteractiveSkill {
-            skill_id: mk_types::ids::SkillId::from(ARYTHEA_RITUAL_OF_PAIN_SKILL_ID),
+            skill_id: mk_types::ids::SkillId::from(SKILL_ARYTHEA_RITUAL_OF_PAIN),
         },
         epoch,
     ).unwrap();
@@ -638,7 +638,7 @@ fn non_active_player_can_return_prayer_of_weather() {
 
 #[test]
 fn non_active_player_can_return_ritual_of_pain() {
-    let (mut state, _undo) = setup_two_player_with_skill(Hero::Arythea, ARYTHEA_RITUAL_OF_PAIN_SKILL_ID);
+    let (mut state, _undo) = setup_two_player_with_skill(Hero::Arythea, SKILL_ARYTHEA_RITUAL_OF_PAIN);
 
     // Manually place ritual of pain center modifiers (simulating activation)
     use mk_types::modifier::*;
@@ -647,7 +647,7 @@ fn non_active_player_can_return_ritual_of_pain() {
         id: ModifierId::from("test_mod"),
         effect: ModifierEffect::RuleOverride { rule: RuleOverride::WoundsPlayableSideways },
         source: ModifierSource::Skill {
-            skill_id: SkillId::from(ARYTHEA_RITUAL_OF_PAIN_SKILL_ID),
+            skill_id: SkillId::from(SKILL_ARYTHEA_RITUAL_OF_PAIN),
             player_id: mk_types::ids::PlayerId::from("player_0"),
         },
         duration: ModifierDuration::Round,
@@ -661,7 +661,7 @@ fn non_active_player_can_return_ritual_of_pain() {
     let actions = enumerate_legal_actions_with_undo(&state, 1, &UndoStack::new());
     assert!(actions.actions.iter().any(|a|
         matches!(a, LegalAction::ReturnInteractiveSkill { skill_id }
-            if skill_id.as_str() == ARYTHEA_RITUAL_OF_PAIN_SKILL_ID)
+            if skill_id.as_str() == SKILL_ARYTHEA_RITUAL_OF_PAIN)
     ), "Non-active player should be able to return Ritual of Pain out-of-turn");
 }
 
@@ -712,12 +712,12 @@ fn natures_vengeance_gated_on_combat_even_out_of_turn() {
 fn ritual_of_pain_owner_wounds_not_playable_sideways() {
     // Bug: OtherPlayers-scoped modifiers from Ritual of Pain incorrectly apply
     // to Arythea (the owner). The scope means only OTHER players should benefit.
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Arythea, ARYTHEA_RITUAL_OF_PAIN_SKILL_ID);
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Arythea, SKILL_ARYTHEA_RITUAL_OF_PAIN);
     state.players[0].hand = vec![CardId::from(CARD_MARCH)]; // no wounds → skip to center
     apply_enumerated(&mut state, &mut undo, |action| {
         matches!(
             action,
-            LegalAction::UseSkill { skill_id } if skill_id.as_str() == ARYTHEA_RITUAL_OF_PAIN_SKILL_ID
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_RITUAL_OF_PAIN
         )
     });
 
@@ -730,7 +730,7 @@ fn ritual_of_pain_owner_wounds_not_playable_sideways() {
     ));
 
     // Now give Arythea a wound to test sideways play
-    state.players[0].hand.push(CardId::from(WOUND_CARD_ID));
+    state.players[0].hand.push(CardId::from(CARD_WOUND));
 
     // WoundsPlayableSideways should NOT be active for the owner
     assert!(
@@ -857,12 +857,12 @@ fn solo_self_return_grants_terrain_cost_benefit() {
 
 #[test]
 fn solo_ritual_of_pain_self_return() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, ARYTHEA_RITUAL_OF_PAIN_SKILL_ID);
+    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_RITUAL_OF_PAIN);
     state.players[0].hand = vec![CardId::from(CARD_MARCH)]; // no wounds → skip to center
     apply_enumerated(&mut state, &mut undo, |action| {
         matches!(
             action,
-            LegalAction::UseSkill { skill_id } if skill_id.as_str() == ARYTHEA_RITUAL_OF_PAIN_SKILL_ID
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_RITUAL_OF_PAIN
         )
     });
     solo_advance_turn(&mut state);
@@ -872,7 +872,7 @@ fn solo_ritual_of_pain_self_return() {
     apply_legal_action(
         &mut state, &mut undo, 0,
         &LegalAction::ReturnInteractiveSkill {
-            skill_id: mk_types::ids::SkillId::from(ARYTHEA_RITUAL_OF_PAIN_SKILL_ID),
+            skill_id: mk_types::ids::SkillId::from(SKILL_ARYTHEA_RITUAL_OF_PAIN),
         },
         epoch,
     ).unwrap();

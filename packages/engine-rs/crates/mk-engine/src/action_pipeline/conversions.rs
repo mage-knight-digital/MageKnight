@@ -1,6 +1,7 @@
 //! Move/influence conversions, hero assault, thug damage, unit maintenance,
 //! and terrain cost reduction handlers.
 
+use mk_data::cards::CARD_BRAEVALAR_DRUIDIC_PATHS;
 use mk_types::enums::*;
 use mk_types::ids::CardId;
 use mk_types::state::*;
@@ -407,7 +408,7 @@ pub(super) fn apply_resolve_hex_cost_reduction(
         player_idx,
         "druidic_hex",
         mk_types::modifier::ModifierSource::Card {
-            card_id: CardId::from("braevalar_druidic_paths"),
+            card_id: CardId::from(CARD_BRAEVALAR_DRUIDIC_PATHS),
             player_id,
         },
         mk_types::modifier::ModifierDuration::Turn,
@@ -465,7 +466,7 @@ pub(super) fn apply_resolve_terrain_cost_reduction(
         player_idx,
         "druidic_terrain",
         mk_types::modifier::ModifierSource::Card {
-            card_id: CardId::from("braevalar_druidic_paths"),
+            card_id: CardId::from(CARD_BRAEVALAR_DRUIDIC_PATHS),
             player_id,
         },
         mk_types::modifier::ModifierDuration::Turn,

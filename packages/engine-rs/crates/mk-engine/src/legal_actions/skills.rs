@@ -2,7 +2,11 @@
 //!
 //! Produces `UseSkill` legal actions for skills the player can currently activate.
 
-use mk_data::skills::{get_skill, SkillUsageType};
+use mk_data::skills::{
+    get_skill, SkillUsageType, SKILL_ARYTHEA_MOTIVATION, SKILL_BRAEVALAR_REGENERATE,
+    SKILL_GOLDYX_MOTIVATION, SKILL_KRANG_REGENERATE, SKILL_NOROWAS_MOTIVATION,
+    SKILL_TOVAK_I_FEEL_NO_PAIN, SKILL_TOVAK_MOTIVATION, SKILL_WOLFHAWK_MOTIVATION,
+};
 use mk_types::legal_action::LegalAction;
 use mk_types::state::GameState;
 
@@ -80,14 +84,14 @@ pub(super) fn enumerate_skill_activations(
 /// - tovak_i_feel_no_pain discards a wound then draws 1
 /// - krang/braevalar_regenerate consume mana, remove wound, conditionally draw
 const CARD_DRAWING_SKILLS: &[&str] = &[
-    "arythea_motivation",
-    "tovak_motivation",
-    "goldyx_motivation",
-    "norowas_motivation",
-    "wolfhawk_motivation",
-    "tovak_i_feel_no_pain",
-    "krang_regenerate",
-    "braevalar_regenerate",
+    SKILL_ARYTHEA_MOTIVATION,
+    SKILL_TOVAK_MOTIVATION,
+    SKILL_GOLDYX_MOTIVATION,
+    SKILL_NOROWAS_MOTIVATION,
+    SKILL_WOLFHAWK_MOTIVATION,
+    SKILL_TOVAK_I_FEEL_NO_PAIN,
+    SKILL_KRANG_REGENERATE,
+    SKILL_BRAEVALAR_REGENERATE,
 ];
 
 /// Enumerate only card-drawing skills available to the player.
@@ -215,12 +219,12 @@ mod tests {
 
     #[test]
     fn unimplemented_skill_skipped() {
-        let state = test_state_with_skill(mk_data::skills::BRAEVALAR_SHAPESHIFT);
+        let state = test_state_with_skill(mk_data::skills::SKILL_BRAEVALAR_SHAPESHIFT);
         // braevalar_shapeshift has effect: None (still a stub)
         let mut actions = Vec::new();
         enumerate_skill_activations(&state, 0, &mut actions);
         assert!(
-            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == mk_data::skills::BRAEVALAR_SHAPESHIFT)),
+            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == mk_data::skills::SKILL_BRAEVALAR_SHAPESHIFT)),
             "Unimplemented skills should be skipped"
         );
     }

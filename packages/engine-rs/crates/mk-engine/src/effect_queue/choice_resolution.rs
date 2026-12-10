@@ -1,5 +1,6 @@
 //! Resolution of pending choices and related public APIs.
 
+use mk_data::cards::CARD_WINGS_OF_WIND;
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::ids::CardId;
@@ -580,7 +581,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
                     player_idx,
                     "wings_night",
                     ModifierSource::Card {
-                        card_id: CardId::from(super::spells::WINGS_OF_WIND_CARD_ID),
+                        card_id: CardId::from(CARD_WINGS_OF_WIND),
                         player_id,
                     },
                     ModifierDuration::Combat,

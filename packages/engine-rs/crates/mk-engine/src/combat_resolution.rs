@@ -1223,7 +1223,7 @@ impl<'a> EnemyModifiers<'a> {
             matches!(
                 &modifier.source,
                 ModifierSource::Skill { skill_id, .. }
-                    if skill_id.as_str() == mk_data::skills::WOLFHAWK_KNOW_YOUR_PREY
+                    if skill_id.as_str() == mk_data::skills::SKILL_WOLFHAWK_KNOW_YOUR_PREY
             )
         })
     }

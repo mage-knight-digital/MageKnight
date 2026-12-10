@@ -34,6 +34,7 @@ mod utils;
 #[cfg(test)]
 mod tests;
 
+use mk_data::tactics::TACTIC_THE_RIGHT_MOMENT;
 use mk_types::enums::*;
 use mk_types::legal_action::{LegalAction, LegalActionSet};
 use mk_types::state::*;
@@ -321,7 +322,7 @@ fn can_activate_tactic_in_combat(state: &GameState, player_idx: usize) -> bool {
         return false;
     }
     // Only The Right Moment can be activated during combat
-    player.selected_tactic.as_ref().map(|t| t.as_str()) == Some("the_right_moment")
+    player.selected_tactic.as_ref().map(|t| t.as_str()) == Some(TACTIC_THE_RIGHT_MOMENT)
         && state.end_of_round_announced_by.is_none()
 }
 

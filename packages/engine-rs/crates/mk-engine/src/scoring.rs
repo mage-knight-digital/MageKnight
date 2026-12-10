@@ -5,15 +5,10 @@
 //! - `core/src/engine/scoring/standardAchievements.ts`
 //! - `core/src/engine/scoring/baseScore.ts`
 
+use mk_data::cards::CARD_WOUND;
 use mk_types::enums::{DeedCardType, ScenarioEndTrigger, SiteType};
 use mk_types::scoring::*;
 use mk_types::state::{GameState, PlayerState};
-
-// =============================================================================
-// Wound card ID constant
-// =============================================================================
-
-const WOUND_CARD_ID: &str = "wound";
 
 // =============================================================================
 // Achievement calculators
@@ -130,7 +125,7 @@ fn calculate_greatest_beating(player: &PlayerState) -> i32 {
     let all_cards = all_player_cards(player);
     let wound_count = all_cards
         .iter()
-        .filter(|c| c.as_str() == WOUND_CARD_ID)
+        .filter(|c| c.as_str() == CARD_WOUND)
         .count() as i32;
     wound_count * POINTS_PER_WOUND
 }

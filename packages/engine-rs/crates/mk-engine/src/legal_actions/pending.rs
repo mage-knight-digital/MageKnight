@@ -1,11 +1,10 @@
+use mk_data::cards::CARD_WOUND;
 use mk_types::enums::{DeedCardType, DiscardForBonusFilter, GladeWoundChoice};
 use mk_types::legal_action::{CardEndTurnDecision, LegalAction, TacticDecisionData};
 use mk_types::pending::{ActivePending, PendingLevelUpReward, PendingTacticDecision, SiteReward};
 use mk_types::state::PlayerFlags;
 
-use crate::effect_queue::{
-    is_resolvable, WOUND_CARD_ID,
-};
+use crate::effect_queue::is_resolvable;
 use crate::undo::UndoStack;
 
 use super::cards::{is_pending_option_dominated, CombatPlayabilityContext};
@@ -143,8 +142,8 @@ pub(super) fn enumerate_pending(
         }
         ActivePending::GladeWoundChoice => {
             let player = &state.players[player_idx];
-            let has_hand_wound = player.hand.iter().any(|c| c.as_str() == WOUND_CARD_ID);
-            let has_discard_wound = player.discard.iter().any(|c| c.as_str() == WOUND_CARD_ID);
+            let has_hand_wound = player.hand.iter().any(|c| c.as_str() == CARD_WOUND);
+            let has_discard_wound = player.discard.iter().any(|c| c.as_str() == CARD_WOUND);
             if has_hand_wound {
                 actions.push(LegalAction::ResolveGladeWound {
                     choice: GladeWoundChoice::Hand,
@@ -185,7 +184,7 @@ pub(super) fn enumerate_pending(
                 mk_types::effect::CardEndTurnEffect::OfferDiscardReclaim { allow_wounds } => {
                     let player = &state.players[player_idx];
                     for (i, card) in player.discard.iter().enumerate() {
-                        if allow_wounds || card.as_str() != WOUND_CARD_ID {
+                        if allow_wounds || card.as_str() != CARD_WOUND {
                             actions.push(LegalAction::ResolveCardEndTurnEffect {
                                 decision: CardEndTurnDecision::SelectDiscard {
                                     discard_index: Some(i),
@@ -545,7 +544,7 @@ fn count_eligible_for_discard(
 ) -> usize {
     match filter {
         DiscardForBonusFilter::WoundOnly => {
-            hand.iter().filter(|c| c.as_str() == WOUND_CARD_ID).count()
+            hand.iter().filter(|c| c.as_str() == CARD_WOUND).count()
         }
         DiscardForBonusFilter::AnyMaxOneWound => hand.len(),
     }
