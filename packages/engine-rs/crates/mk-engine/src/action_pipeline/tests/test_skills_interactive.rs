@@ -159,25 +159,6 @@ fn ritual_of_pain_discard_2_wounds() {
 const CARD_MARCH: &str = "march";
 const CLIENT_WOUND_PILE_COUNT_KEY: &str = "woundPileCount";
 
-fn activate_ritual_of_pain_via_legal_actions(
-    state: &mut GameState,
-    undo: &mut UndoStack,
-) {
-    let legal = enumerate_legal_actions_with_undo(state, 0, undo);
-    let use_skill = legal
-        .actions
-        .iter()
-        .find(|a| {
-            matches!(
-                a,
-                LegalAction::UseSkill { skill_id } if skill_id.as_str() == ARYTHEA_RITUAL_OF_PAIN_SKILL_ID
-            )
-        })
-        .expect("Ritual of Pain should be enumerated as UseSkill")
-        .clone();
-    apply_legal_action(state, undo, 0, &use_skill, legal.epoch).unwrap();
-}
-
 fn assert_ritual_of_pain_in_center(state: &GameState) {
     use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, RuleOverride};
 
@@ -244,7 +225,12 @@ fn run_ritual_of_pain_choice(
     state.players[0].hand = hand.into_iter().map(CardId::from).collect();
     state.wound_pile_count = initial_pile;
 
-    activate_ritual_of_pain_via_legal_actions(&mut state, &mut undo);
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == ARYTHEA_RITUAL_OF_PAIN_SKILL_ID
+        )
+    });
 
     let choice_legal = enumerate_legal_actions(&state, 0);
     let client_options = crate::client_state::to_client_state(&state, &state.players[0].id)
@@ -348,7 +334,12 @@ fn ritual_of_pain_no_wounds_in_hand_skips_choice_and_preserves_wound_pile() {
         state.players[0].hand = vec![CardId::from(CARD_MARCH)];
         state.wound_pile_count = initial_pile;
 
-        activate_ritual_of_pain_via_legal_actions(&mut state, &mut undo);
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(
+                action,
+                LegalAction::UseSkill { skill_id } if skill_id.as_str() == ARYTHEA_RITUAL_OF_PAIN_SKILL_ID
+            )
+        });
 
         assert!(!state.players[0].pending.has_active());
         assert_eq!(state.players[0].hand, vec![CardId::from(CARD_MARCH)]);
@@ -398,7 +389,12 @@ fn ritual_of_pain_undo_restores_tracked_wound_pile_and_hand() {
     state.players[0].hand = initial_hand.clone();
     state.wound_pile_count = Some(10);
 
-    activate_ritual_of_pain_via_legal_actions(&mut state, &mut undo);
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == ARYTHEA_RITUAL_OF_PAIN_SKILL_ID
+        )
+    });
     assert_eq!(state.wound_pile_count, Some(10));
 
     let choice_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -425,14 +421,7 @@ fn ritual_of_pain_undo_restores_tracked_wound_pile_and_hand() {
     assert_client_wound_pile_count(&state, Some(12));
 
     // First Undo reverts the choice resolution (wound pile, hand, and center placement).
-    let post_choice_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
-    let undo_choice = post_choice_legal
-        .actions
-        .iter()
-        .find(|a| matches!(a, LegalAction::Undo))
-        .expect("Undo should be available after resolving Ritual of Pain")
-        .clone();
-    apply_legal_action(&mut state, &mut undo, 0, &undo_choice, post_choice_legal.epoch).unwrap();
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::Undo));
 
     assert_eq!(state.wound_pile_count, Some(10));
     assert_eq!(state.players[0].hand, initial_hand);
@@ -449,21 +438,7 @@ fn ritual_of_pain_undo_restores_tracked_wound_pile_and_hand() {
     assert_client_wound_pile_count(&state, Some(10));
 
     // Second Undo reverts the skill activation itself.
-    let pre_choice_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
-    let undo_activate = pre_choice_legal
-        .actions
-        .iter()
-        .find(|a| matches!(a, LegalAction::Undo))
-        .expect("Undo should be available to revert skill activation")
-        .clone();
-    apply_legal_action(
-        &mut state,
-        &mut undo,
-        0,
-        &undo_activate,
-        pre_choice_legal.epoch,
-    )
-    .unwrap();
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::Undo));
 
     assert!(!state.players[0].pending.has_active());
     assert_eq!(state.wound_pile_count, Some(10));
