@@ -177,36 +177,15 @@ pub(super) fn apply_activate_unit(
     }
 
     if let Some(ref combat) = state.combat {
-        if combat_resolution::unit_requires_heroes_assault_payment(combat, unit_id.as_str())
-            && !crate::legal_actions::units::ability_is_playable_in_combat(
-                state, player_idx, combat, slot,
-            )
-        {
-            return Err(ApplyError::InternalError(format!(
-                "ActivateUnit: Heroes ability {} on '{}' is not playable in current combat phase",
-                ability_index,
-                unit_id.as_str()
-            )));
-        }
         crate::legal_actions::units::unit_combat_gate(state, player_idx, combat, unit_id.as_str())
             .map_err(|reason| ApplyError::InternalError(format!("ActivateUnit: {reason}")))?;
     }
-
-    if matches!(
-        slot.ability,
-        mk_data::units::UnitAbility::AltemMagesAttackModifier
-    ) && !crate::legal_actions::units::can_afford_black_mana(state, player_idx)
-    {
-        return Err(ApplyError::InternalError(
-            "ActivateUnit: insufficient black mana".into(),
-        ));
-    }
-    if let Some(color) = slot.mana_cost {
-        if !crate::legal_actions::units::can_afford_mana(state, player_idx, color) {
-            return Err(ApplyError::InternalError(
-                "ActivateUnit: insufficient mana".into(),
-            ));
-        }
+    if !crate::legal_actions::units::unit_ability_usable_with_own_mana(state, player_idx, slot) {
+        return Err(ApplyError::InternalError(format!(
+            "ActivateUnit: ability {} on '{}' is not usable now",
+            ability_index,
+            unit_id.as_str()
+        )));
     }
 
     undo_stack.save(state);
@@ -246,8 +225,9 @@ pub(crate) struct UnitAbilityActor<'a> {
 
 /// Pay for and apply one unit ability, without validating or spending the unit.
 ///
-/// Callers check the ability is usable first (`unit_ability_usable_now`) and
-/// handle the unit's own state: `apply_activate_unit` spends a recruited unit,
+/// Callers check the ability is usable first (`unit_ability_usable_now`,
+/// directly or via `unit_ability_usable_with_own_mana`) and handle the unit's
+/// own state: `apply_activate_unit` spends a recruited unit,
 /// while Call to Arms leaves the offered unit where it is. Abilities that
 /// pause for a choice install their pending and return.
 pub(crate) fn execute_unit_ability(

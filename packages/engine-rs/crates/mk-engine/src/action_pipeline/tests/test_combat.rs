@@ -3860,13 +3860,14 @@ fn issue_1209_early_return_unit_abilities_mark_dueling_involvement() {
     // Test early-returning combat unit abilities all set DuelingTarget.unit_involved = true:
     // - AttackOrBlockWoundSelf (utem_swordsmen ability 2)
     // - SelectCombatEnemy (illusionists ability 1, costs White)
-    // - GainManaChoose (altem_mages ability 0)
     // - AltemMagesColdFire (altem_mages ability 1)
     // - AltemMagesAttackModifier (altem_mages ability 2, costs Black)
+    // GainManaChoose (altem_mages ability 0) is left out: unit mana abilities
+    // are classed non-combat, so neither enumeration nor `apply_activate_unit`
+    // allows them in combat.
     let cases: &[(&str, usize, Option<ManaColor>)] = &[
         ("utem_swordsmen", 2, None),
         ("illusionists", 1, Some(ManaColor::White)),
-        ("altem_mages", 0, None),
         ("altem_mages", 1, None),
         ("altem_mages", 2, Some(ManaColor::Black)),
     ];
@@ -6042,4 +6043,40 @@ fn assert_combat_ended(
         })
         .collect();
     assert_eq!(ended, vec![(Some(victory), Some(defeated), Some(fame))]);
+}
+
+#[test]
+fn activate_unit_rejects_an_ability_outside_its_combat_phase() {
+    // Enumeration never offers Peasants' Attack 2 (ability 0) in the Block
+    // phase; applying it directly must fail the same shared check.
+    let mut state = setup_combat_game(&["prowlers"]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.players[0].units.push(PlayerUnit {
+        instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        unit_id: mk_types::ids::UnitId::from("peasants"),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    });
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+
+    let result = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+            ability_index: 0,
+        },
+        epoch,
+    );
+
+    assert!(result.is_err());
+    assert_eq!(state.players[0].units[0].state, UnitState::Ready);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
 }

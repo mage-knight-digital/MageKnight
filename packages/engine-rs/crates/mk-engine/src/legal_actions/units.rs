@@ -9,7 +9,6 @@ use mk_types::legal_action::LegalAction;
 use mk_types::state::{CombatState, GameState, PlayerFlags};
 
 use crate::commerce;
-pub(crate) use crate::mana::can_afford_basic_mana as can_afford_mana;
 use crate::unit_eligibility::has_ready_unit_target;
 
 /// Enumerate actions to spend accumulated healing points on wounded units.
@@ -145,12 +144,6 @@ pub(super) fn enumerate_unit_actions(
 // =============================================================================
 // Unit activation enumeration
 // =============================================================================
-
-/// Check if the player can afford black mana (for Altem Mages attack modifier),
-/// considering black tokens and usable black Source dice under night/override rules.
-pub(crate) fn can_afford_black_mana(state: &GameState, player_idx: usize) -> bool {
-    crate::mana::can_afford_mana_cost(state, player_idx, ManaColor::Black)
-}
 
 /// Check if a combat ability is allowed in the current combat phase.
 ///
@@ -303,6 +296,19 @@ pub(crate) fn unit_ability_usable_now(
         .is_none_or(|color| can_afford(ManaColor::from(color)))
 }
 
+/// `unit_ability_usable_now` paid from the player's current mana. Used by
+/// both enumeration and `apply_activate_unit`, so they agree on what a
+/// recruited unit can do.
+pub(crate) fn unit_ability_usable_with_own_mana(
+    state: &GameState,
+    player_idx: usize,
+    slot: &mk_data::units::UnitAbilitySlot,
+) -> bool {
+    unit_ability_usable_now(state, player_idx, slot, |color| {
+        crate::mana::can_afford_mana_cost(state, player_idx, color)
+    })
+}
+
 /// Enumerate `ActivateUnit` actions for all ready, unwounded units.
 ///
 /// Works for both combat (attack/block/ranged/siege abilities) and normal
@@ -334,9 +340,7 @@ pub(super) fn enumerate_unit_activations(
         };
 
         for (idx, slot) in unit_def.abilities.iter().enumerate() {
-            if !unit_ability_usable_now(state, player_idx, slot, |color| {
-                crate::mana::can_afford_mana_cost(state, player_idx, color)
-            }) {
+            if !unit_ability_usable_with_own_mana(state, player_idx, slot) {
                 continue;
             }
 
@@ -387,6 +391,7 @@ fn has_scout_peek_targets(state: &GameState, player_idx: usize, distance: u32) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mana::can_afford_basic_mana as can_afford_mana;
     use crate::commerce::{
         refugee_camp_cost_modifier, reputation_cost_modifier, violates_hero_thug_exclusion,
     };

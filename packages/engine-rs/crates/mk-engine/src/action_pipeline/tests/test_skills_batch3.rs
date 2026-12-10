@@ -545,9 +545,10 @@ fn mana_enhancement_trigger_on_unit_activation() {
     // Mana Enhancement should trigger when Krang spends basic mana to activate a unit
     let (mut state, _undo) = setup_two_player_with_skill(Hero::Krang, "krang_mana_enhancement");
 
-    // Put Krang in combat so unit activation works
+    // Outside combat with a wound in hand, so Herbalist's Heal has a target
+    // (healing is not allowed during combat).
     use mk_types::state::PlayerUnit;
-    state.combat = Some(Box::new(CombatState::default()));
+    state.players[0].hand.push(CardId::from(crate::effect_queue::WOUND_CARD_ID));
 
     // Add a unit with Green mana cost (Herbalist — Heal 2, costed Green)
     state.players[0].units.push(PlayerUnit {
@@ -587,7 +588,11 @@ fn mana_enhancement_no_trigger_on_unit_gold_mana() {
     let (mut state, _undo) = setup_two_player_with_skill(Hero::Krang, "krang_mana_enhancement");
 
     use mk_types::state::PlayerUnit;
-    state.combat = Some(Box::new(CombatState::default()));
+    // Attack phase, where Peasants' Attack 2 (ability 0) is usable.
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        ..CombatState::default()
+    }));
 
     state.players[0].units.push(PlayerUnit {
         unit_id: mk_types::ids::UnitId::from("peasants"),

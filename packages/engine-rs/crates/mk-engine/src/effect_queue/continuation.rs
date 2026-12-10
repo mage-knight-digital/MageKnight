@@ -158,22 +158,18 @@ pub(crate) fn resume_custom_pending(
     undo: Option<&mut UndoStack>,
 ) {
     let pending = &mut state.players[player_idx].pending;
-    match &mut pending.active {
-        Some(ActivePending::Choice(choice)) => choice.continuation.append(&mut pending.continuation),
-        Some(ActivePending::SelectCombatEnemy { continuation, .. }) => {
-            continuation.append(&mut pending.continuation);
-        }
-        None => {
-            let continuation = std::mem::take(&mut pending.continuation);
-            run_continuation(
-                state,
-                player_idx,
-                continuation,
-                PendingChoiceAttribution::none(),
-                undo,
-            );
-        }
-        Some(_) => {}
+    let continuation = std::mem::take(&mut pending.continuation);
+    if pending.has_active() {
+        // A multi-phase custom pending gets its own sequence back unchanged.
+        park_continuation(pending, continuation);
+    } else {
+        run_continuation(
+            state,
+            player_idx,
+            continuation,
+            PendingChoiceAttribution::none(),
+            undo,
+        );
     }
 }
 
