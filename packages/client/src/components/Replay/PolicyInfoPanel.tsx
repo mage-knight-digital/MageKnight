@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { useReplay } from "../../hooks/useReplay";
-import { describeDebugLegalAction } from "../DebugPanel/debugReport";
+import { describeDebugLegalAction } from "../../utils/formatAction";
 import "./PolicyInfoPanel.css";
 
 export function PolicyInfoPanel() {

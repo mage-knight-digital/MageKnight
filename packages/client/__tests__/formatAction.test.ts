@@ -34,4 +34,9 @@ describe("formatAction", () => {
       "Select Artifact: Banner Of Glory"
     );
   });
+
+  it("handles incomplete struct payloads safely without fabricating placeholders or throwing", () => {
+    expect(formatAction({ PlayCardBasic: {} } as never)).toBe("Play Card Basic");
+    expect(formatAction({ Move: {} } as never)).toBe("Move");
+  });
 });

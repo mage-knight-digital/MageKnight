@@ -12,11 +12,6 @@ import {
 } from "./helpers/clientStateFixtures";
 import { mountInDom } from "./helpers/domTestHarness";
 import {
-  REPLAY_ACTION_FORMAT_DEBUG_STRING,
-  REPLAY_ACTION_FORMAT_LEGAL_ACTION,
-  REPLAY_ACTION_FORMAT_NONE,
-  REPLAY_ARTIFACT_VERSION_CURRENT,
-  REPLAY_ARTIFACT_VERSION_LEGACY,
   REPLAY_ERROR_INVALID_STRUCTURE,
   REPLAY_ERROR_LEGACY_EVENTS,
   REPLAY_ERROR_LIGHTWEIGHT_FORMAT,
@@ -25,7 +20,15 @@ import {
   validateReplayArtifact,
   type ArtifactData,
 } from "../src/context/ReplayProvider";
-import { ReplayContext, type ReplayContextValue } from "../src/context/ReplayContext";
+import {
+  REPLAY_ACTION_FORMAT_DEBUG_STRING,
+  REPLAY_ACTION_FORMAT_LEGAL_ACTION,
+  REPLAY_ACTION_FORMAT_NONE,
+  REPLAY_ARTIFACT_VERSION_CURRENT,
+  REPLAY_ARTIFACT_VERSION_LEGACY,
+  ReplayContext,
+  type ReplayContextValue,
+} from "../src/context/ReplayContext";
 import { GameContext, type GameContextValue } from "../src/context/GameContext";
 import { ActivityFeed } from "../src/components/ActivityFeed/ActivityFeed";
 import { HexCostReductionOverlay } from "../src/components/Overlays/HexCostReductionOverlay";
@@ -631,6 +634,46 @@ describe("replay artifact boundary validation and format fixtures", () => {
     } finally {
       overlayMounted.unmount();
     }
+
+    // Incomplete outer-wire-shaped payload in v2 artifact stays unvalidated and falls back safely
+    const incompletePayloadArtifact: ArtifactData = {
+      artifact_version: REPLAY_ARTIFACT_VERSION_CURRENT,
+      action_format: REPLAY_ACTION_FORMAT_LEGAL_ACTION,
+      run: { seed: 78, outcome: "ended", steps: 1 },
+      messageLog: [
+        {
+          player_id: "player_0",
+          message_type: "state_update",
+          payload: {
+            state: baseState,
+            legal_actions: [{ PlayCardBasic: {} }],
+            chosen_action_index: 0,
+            chosen_action: { PlayCardBasic: {} },
+          },
+        },
+      ],
+    };
+    const incompleteObserved: {
+      game: GameContextValue | null;
+      replay: ReplayContextValue | null;
+    } = { game: null, replay: null };
+    function IncompleteSpy() {
+      incompleteObserved.game = useContext(GameContext);
+      incompleteObserved.replay = useContext(ReplayContext);
+      return null;
+    }
+    const incompleteMounted = mountInDom(
+      <ReplayProvider artifact={incompletePayloadArtifact} playerId="player_0">
+        <IncompleteSpy />
+      </ReplayProvider>
+    );
+    try {
+      expect(incompleteObserved.game?.legalActions).toEqual([]);
+      expect(incompleteObserved.replay?.legalActions).toEqual([{ PlayCardBasic: {} }]);
+      expect(incompleteObserved.replay?.chosenActionDisplay).toBe('{"PlayCardBasic":{}}');
+    } finally {
+      incompleteMounted.unmount();
+    }
   });
 
   it("validates artifact_version, action_format boundaries, and multi-player frame alignment", () => {
@@ -778,6 +821,25 @@ describe("replay artifact boundary validation and format fixtures", () => {
       ],
     });
     expect(objectInLegacy.ok).toBe(false);
+
+    for (const invalidIndex of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+      const badIndex = validateReplayArtifact({
+        artifact_version: REPLAY_ARTIFACT_VERSION_CURRENT,
+        action_format: REPLAY_ACTION_FORMAT_LEGAL_ACTION,
+        run: { seed: 1, outcome: "ended", steps: 1 },
+        messageLog: [
+          {
+            player_id: "player_0",
+            message_type: "state_update",
+            payload: {
+              state: baseState,
+              chosen_action_index: invalidIndex,
+            },
+          },
+        ],
+      });
+      expect(badIndex.ok).toBe(false);
+    }
 
     // Multi-player interleaved messageLog aligns per-player frames without cross-player index skew
     const multiPlayerArtifact: ArtifactData = {

@@ -17,9 +17,9 @@ import {
 import { useGame } from "../../hooks/useGame";
 import { SESSION_MODE_REPLAY } from "../../rust";
 import { writeToClipboard } from "../../utils/clipboard";
+import { describeDebugLegalAction } from "../../utils/formatAction";
 import { DebugFeedbackBanner } from "./DebugFeedbackBanner";
 import {
-  describeDebugLegalAction,
   formatClipboardFeedback,
   type DebugFeedbackState,
 } from "./debugReport";

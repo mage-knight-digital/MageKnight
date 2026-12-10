@@ -50,11 +50,11 @@ export interface ReplayContextValue {
   /** Action representation format used by the loaded artifact */
   actionFormat: ReplayActionFormat;
   /**
-   * Recorded wire LegalAction candidates for structured v2 artifacts (`action_format: "legal_action"`).
-   * Kept on ReplayContext for diagnostics rather than GameContext.legalActions so live action
-   * overlays never render for pre-action candidates on post-action replay states.
+   * Recorded wire-shaped action candidates for structured v2 artifacts (`action_format: "legal_action"`).
+   * Exposed as unvalidated diagnostic data (`readonly unknown[]`) and kept out of GameContext.legalActions
+   * so live action overlays never trigger for pre-action candidates on post-action replay states.
    */
-  legalActions: readonly LegalAction[];
+  legalActions: readonly unknown[];
   /**
    * Display-only action strings from legacy mk-cli debug-string artifacts.
    * Empty for structured LegalAction artifacts.

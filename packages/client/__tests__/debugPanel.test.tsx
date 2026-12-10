@@ -16,10 +16,12 @@ import { DebugPanel } from "../src/components/DebugPanel";
 import {
   DEBUG_REPORT_SCHEMA_VERSION,
   buildDebugReport,
-  describeDebugLegalAction,
-  isWireLegalAction,
   type DebugReportV1,
 } from "../src/components/DebugPanel/debugReport";
+import {
+  describeDebugLegalAction,
+  isWireLegalAction,
+} from "../src/utils/formatAction";
 import {
   ACTION_LOG_MAX_ENTRIES,
   ACTION_LOG_TYPE_ACTION,
@@ -34,6 +36,8 @@ import {
   REPLAY_ACTION_FORMAT_DEBUG_STRING,
   REPLAY_ACTION_FORMAT_LEGAL_ACTION,
   REPLAY_ARTIFACT_VERSION_CURRENT,
+} from "../src/context/ReplayContext";
+import {
   ReplayProvider,
   type ArtifactData,
 } from "../src/context/ReplayProvider";
@@ -172,11 +176,16 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
       label: debugString,
     });
 
-    // Malformed wire-shaped replay payload (e.g. Move without target) falls back safely
+    // Malformed wire-shaped replay payloads (e.g. missing required target/card_id) fall back safely
     expect(describeDebugLegalAction({ Move: {} })).toEqual({
       isWire: false,
       variant: "Move",
       label: '{"Move":{}}',
+    });
+    expect(describeDebugLegalAction({ PlayCardBasic: {} })).toEqual({
+      isWire: false,
+      variant: "PlayCardBasic",
+      label: '{"PlayCardBasic":{}}',
     });
   });
 

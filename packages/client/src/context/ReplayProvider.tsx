@@ -19,7 +19,7 @@ import { SESSION_MODE_REPLAY, type LegalAction } from "../rust";
 import {
   describeDebugLegalAction,
   isWireLegalAction,
-} from "../components/DebugPanel/debugReport";
+} from "../utils/formatAction";
 import {
   REPLAY_ACTION_FORMAT_DEBUG_STRING,
   REPLAY_ACTION_FORMAT_LEGAL_ACTION,
@@ -27,24 +27,10 @@ import {
   REPLAY_ARTIFACT_VERSION_CURRENT,
   REPLAY_ARTIFACT_VERSION_LEGACY,
   ReplayContext,
-  type PolicyActionEntry,
   type PolicyInfo,
   type ReplayActionFormat,
-  type ReplayArtifactActionFormat,
   type ReplayContextValue,
 } from "./ReplayContext";
-
-export {
-  REPLAY_ACTION_FORMAT_DEBUG_STRING,
-  REPLAY_ACTION_FORMAT_LEGAL_ACTION,
-  REPLAY_ACTION_FORMAT_NONE,
-  REPLAY_ARTIFACT_VERSION_CURRENT,
-  REPLAY_ARTIFACT_VERSION_LEGACY,
-  type PolicyActionEntry,
-  type PolicyInfo,
-  type ReplayActionFormat,
-  type ReplayArtifactActionFormat,
-};
 
 // ---------------------------------------------------------------------------
 // Artifact types (matches Python SDK reporting.py and mk-cli --to-artifact)
@@ -77,8 +63,8 @@ export interface LegalActionArtifactMessageLogEntry {
   player_id: string;
   message_type: string;
   payload: ArtifactMessageLogPayloadBase & {
-    legal_actions?: readonly LegalAction[];
-    chosen_action?: LegalAction;
+    legal_actions?: readonly unknown[];
+    chosen_action?: unknown;
   };
   policy_info?: PolicyInfo;
 }
@@ -108,7 +94,7 @@ export type ArtifactData = LegacyDebugArtifactData | LegalActionArtifactData;
 interface ReplayFrame {
   state: ClientGameState;
   events: readonly RustEvent[];
-  legalActions: LegalAction[];
+  legalActions: readonly unknown[];
   displayLegalActions: readonly string[];
   chosenActionDisplay: string | null;
   chosenActionIndex: number | null;
@@ -117,6 +103,7 @@ interface ReplayFrame {
 
 const STATE_UPDATE_MESSAGE_TYPE = "state_update" as const;
 const EMPTY_LEGAL_ACTIONS: LegalAction[] = [];
+const EMPTY_REPLAY_LEGAL_ACTIONS: readonly unknown[] = [];
 
 export function resolveArtifactActionFormat(artifact: ArtifactData): ReplayActionFormat {
   if (artifact.action_format === REPLAY_ACTION_FORMAT_LEGAL_ACTION) {
@@ -158,7 +145,7 @@ function extractFrames(
           ? entry.payload.chosen_action_index
           : null;
 
-      let legalActions: LegalAction[] = [];
+      let legalActions: readonly unknown[] = EMPTY_REPLAY_LEGAL_ACTIONS;
       let displayLegalActions: readonly string[] = [];
       let chosenActionDisplay: string | null = null;
 
@@ -678,7 +665,7 @@ export function ReplayProvider({ artifact, playerId, artifactName, children }: R
   const currentState = currentFrame?.state ?? null;
   const frameLegalActions = currentFrame?.legalActions;
   const currentReplayLegalActions = useMemo(
-    () => frameLegalActions ?? EMPTY_LEGAL_ACTIONS,
+    () => frameLegalActions ?? EMPTY_REPLAY_LEGAL_ACTIONS,
     [frameLegalActions]
   );
 

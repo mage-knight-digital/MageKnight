@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 
 from .replay_converter import ACTION_FORMAT_LEGAL_ACTION, read_artifact_action_format
@@ -206,52 +205,26 @@ def _format_id(value: str) -> str:
     return value.replace("_", " ").replace("-", " ").title()
 
 
-def _humanize_pascal_case(name: str) -> str:
-    """Insert spaces before capitals in PascalCase: 'EndTurn' -> 'End Turn'."""
-    return re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", name)
-
-
 def _summarize_chosen_action(chosen_action: object, action_format: str | None) -> dict:
     """Summarize payload.chosen_action for step rows when events are empty.
 
-    Only parses structured LegalAction dicts/unit variants when the artifact
-    explicitly identifies ``action_format == "legal_action"``. Legacy debug
-    strings are retained verbatim as display-only descriptions.
+    Only treats values as structured LegalAction payloads when the artifact
+    explicitly identifies ``action_format == "legal_action"``. Emits variant-agnostic
+    ``{"type": variant, ...}`` entries consumed by the viewer's own formatter,
+    avoiding duplicated client-side prose formatters. Legacy debug strings are
+    retained verbatim as display-only descriptions.
     """
     if action_format == ACTION_FORMAT_LEGAL_ACTION:
         if isinstance(chosen_action, str):
-            return {
-                "type": chosen_action,
-                "description": _humanize_pascal_case(chosen_action),
-            }
+            return {"type": chosen_action}
         if isinstance(chosen_action, dict) and len(chosen_action) == 1:
             variant, data = next(iter(chosen_action.items()))
             summary: dict = {"type": variant}
-            detail_label: str | None = None
-            if isinstance(data, dict):
-                card_id = data.get("card_id")
-                tactic_id = data.get("tactic_id")
-                unit_id = data.get("unit_id")
-                mana_color = data.get("mana_color")
-                sideways_as = data.get("sideways_as")
-                if isinstance(card_id, str):
-                    summary["cardId"] = card_id
-                    detail_label = _format_id(card_id)
-                if isinstance(tactic_id, str):
-                    summary["tacticId"] = tactic_id
-                    detail_label = _format_id(tactic_id)
-                if isinstance(unit_id, str):
-                    summary["target"] = unit_id
-                    if detail_label is None:
-                        detail_label = _format_id(unit_id)
-                if isinstance(mana_color, str):
-                    summary["manaColor"] = mana_color
-                if isinstance(sideways_as, str):
-                    summary["as"] = {"sideways": sideways_as}
-            variant_label = _humanize_pascal_case(variant)
-            summary["description"] = (
-                f"{variant_label}: {detail_label}" if detail_label else variant_label
-            )
+            if isinstance(data, dict) and data:
+                summary["detail"] = ", ".join(
+                    f"{key}={json.dumps(val, sort_keys=True)}"
+                    for key, val in sorted(data.items())
+                )
             return summary
 
     raw_text = (

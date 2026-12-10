@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SDK_SRC = REPO_ROOT / "packages/python-sdk/src"
@@ -168,9 +169,20 @@ class TestViewerArtifacts(unittest.TestCase):
             v2_large_reordered_path.write_text(json.dumps(v2_large_reordered), encoding="utf-8")
             self.assertGreater(v2_large_reordered_path.stat().st_size, 1_048_576)
 
+            non_string_format_path = root / "non_string_format.json"
+            non_string_format_path.write_text(
+                json.dumps({
+                    "run": _v2_legal_action_artifact()["run"],
+                    "messageLog": [],
+                    "action_format": 2,
+                }),
+                encoding="utf-8",
+            )
+
             self.assertEqual(detect_format(legacy_path), "artifact_no_trace")
             self.assertEqual(detect_format(v2_path), "artifact_no_trace")
             self.assertIsNone(read_artifact_action_format(legacy_path))
+            self.assertIsNone(read_artifact_action_format(non_string_format_path))
             self.assertEqual(read_artifact_action_format(v2_path), ACTION_FORMAT_LEGAL_ACTION)
             self.assertEqual(read_artifact_action_format(v2_reordered_path), ACTION_FORMAT_LEGAL_ACTION)
             self.assertEqual(read_artifact_action_format(v2_large_reordered_path), ACTION_FORMAT_LEGAL_ACTION)
@@ -294,10 +306,11 @@ class TestViewerArtifacts(unittest.TestCase):
             v2_entries_resp = client.get("/api/artifacts/v2.json/entries?offset=0&limit=10")
             self.assertEqual(v2_entries_resp.status_code, 200)
             v2_entries = v2_entries_resp.get_json()["entries"]
-            self.assertEqual(v2_entries[0]["action"]["type"], "PlayCardBasic")
-            self.assertEqual(v2_entries[0]["action"]["cardId"], "march")
-            self.assertEqual(v2_entries[1]["action"]["type"], "EndTurn")
-            self.assertEqual(v2_entries[1]["action"]["description"], "End Turn")
+            self.assertEqual(
+                v2_entries[0]["action"],
+                {"type": "PlayCardBasic", "detail": 'card_id="march", hand_index=0'},
+            )
+            self.assertEqual(v2_entries[1]["action"], {"type": "EndTurn"})
 
             v2_state_resp = client.get("/api/artifacts/v2.json/state?step=0")
             self.assertEqual(v2_state_resp.status_code, 200)
@@ -316,6 +329,30 @@ class TestViewerArtifacts(unittest.TestCase):
                 legacy_state_data["updates"][0]["payload"]["chosen_action"],
                 'PlayCardBasic { hand_index: 0, card_id: CardId("march") }',
             )
+
+    def test_read_states_action_format_returns_none_if_index_unlinked_at_open(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            artifact_path = root / "race.json"
+            states_path = root / "race.json.states.ndjson"
+            states_idx_path = root / "race.json.states.ndjson.idx"
+            artifact_path.write_text(json.dumps(_v2_legal_action_artifact()), encoding="utf-8")
+            build_states_ndjson(artifact_path, states_path, states_idx_path)
+            self.assertTrue(states_idx_path.exists())
+
+            real_open = open
+            unlinked = False
+
+            def racing_open(file, *args, **kwargs):
+                nonlocal unlinked
+                if Path(file) == states_idx_path and not unlinked:
+                    unlinked = True
+                    states_idx_path.unlink()
+                return real_open(file, *args, **kwargs)
+
+            with patch("builtins.open", side_effect=racing_open):
+                self.assertIsNone(read_states_action_format(states_idx_path))
+            self.assertTrue(unlinked)
 
 
 if __name__ == "__main__":

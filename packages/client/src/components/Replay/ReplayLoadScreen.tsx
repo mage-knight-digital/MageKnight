@@ -3,6 +3,8 @@ import {
   REPLAY_ACTION_FORMAT_LEGAL_ACTION,
   REPLAY_ACTION_FORMAT_NONE,
   REPLAY_ARTIFACT_VERSION_CURRENT,
+} from "../../context/ReplayContext";
+import {
   resolveArtifactActionFormat,
   validateReplayArtifact,
   type ArtifactData,

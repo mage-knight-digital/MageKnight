@@ -4,14 +4,16 @@ import { useGame } from "../../hooks/useGame";
 import { useReplay } from "../../hooks/useReplay";
 import { SESSION_MODE_ONLINE, type RustClientPendingInfo } from "../../rust";
 import { writeToClipboard } from "../../utils/clipboard";
+import {
+  describeDebugLegalAction,
+  describeDisplayOnlyReplayAction,
+  type FormattedDebugAction,
+} from "../../utils/formatAction";
 import { DebugFeedbackBanner } from "./DebugFeedbackBanner";
 import {
   buildDebugReport,
-  describeDebugLegalAction,
-  describeDisplayOnlyReplayAction,
   formatClipboardFeedback,
   type DebugFeedbackState,
-  type FormattedDebugAction,
   type RustDiagnosticState,
 } from "./debugReport";
 
