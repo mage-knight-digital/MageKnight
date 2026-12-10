@@ -697,13 +697,18 @@ class CheckpointCompatibilityTest(unittest.TestCase):
                     else:
                         self.assertEqual(orig_val, loaded_val, f"{name}.{key}")
 
-            # Verify resumed optimizer can continue taking gradient steps cleanly.
+            # Verify resumed optimizer advances Adam step and updates weights.
+            action_weight_before = loaded._network.action_type_emb.weight.detach().clone()
+            step_before = loaded._optimizer.state[loaded._network.action_type_emb.weight]["step"].clone()
             for _ in range(2):
                 loaded.choose_action_from_encoded(_make_step())
                 loaded.record_step_reward(0.5)
             loaded.add_terminal_reward(1.0)
             stats = loaded.optimize_episode()
             self.assertEqual(stats.action_count, 2)
+            step_after = loaded._optimizer.state[loaded._network.action_type_emb.weight]["step"]
+            self.assertEqual(step_after.item(), step_before.item() + 1)
+            self.assertFalse(torch.equal(action_weight_before, loaded._network.action_type_emb.weight))
 
     def test_load_checkpoint_rejects_incompatible_versions_and_shapes(self) -> None:
         policy = ReinforcePolicy(PolicyGradientConfig(embedding_dim=8, hidden_size=64, device="cpu", d_model=32))
@@ -741,16 +746,26 @@ class CheckpointCompatibilityTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "encoding_version"):
                     ReinforcePolicy.load_checkpoint(stale_path, device_override="cpu")
 
-            # A v4/v4 checkpoint with mismatched embedding rows fails with a clear shape error.
-            bad_shape_path = Path(tmpdir) / "bad_shape.pt"
-            bad_model = dict(payload["model_state_dict"])
-            bad_model["source_emb.weight"] = torch.zeros((157, 8))
-            bad_payload = {**payload, "model_state_dict": bad_model}
-            torch.save(bad_payload, bad_shape_path)
+            # A v4/v4 checkpoint with mismatched embedding rows or width fails with a clear shape error.
+            bad_rows_path = Path(tmpdir) / "bad_rows.pt"
+            bad_rows_model = dict(payload["model_state_dict"])
+            bad_rows_model["source_emb.weight"] = torch.zeros((157, 8))
+            torch.save({**payload, "model_state_dict": bad_rows_model}, bad_rows_path)
             with self.assertRaisesRegex(ValueError, "source_emb.weight"):
-                ReinforcePolicy.validate_checkpoint(bad_shape_path)
+                ReinforcePolicy.validate_checkpoint(bad_rows_path)
             with self.assertRaisesRegex(ValueError, "source_emb.weight"):
-                ReinforcePolicy.load_checkpoint(bad_shape_path, device_override="cpu")
+                ReinforcePolicy.load_checkpoint(bad_rows_path, device_override="cpu")
+
+            bad_width_path = Path(tmpdir) / "bad_width.pt"
+            bad_width_model = dict(payload["model_state_dict"])
+            bad_width_model["source_emb.weight"] = torch.zeros(
+                (payload["model_state_dict"]["source_emb.weight"].shape[0], 16)
+            )
+            torch.save({**payload, "model_state_dict": bad_width_model}, bad_width_path)
+            with self.assertRaisesRegex(ValueError, "source_emb.weight"):
+                ReinforcePolicy.validate_checkpoint(bad_width_path)
+            with self.assertRaisesRegex(ValueError, "source_emb.weight"):
+                ReinforcePolicy.load_checkpoint(bad_width_path, device_override="cpu")
 
     def test_checkpoint_verifies_mk_python_encoding_and_vocabulary_versions(self) -> None:
         import sys
@@ -812,7 +827,7 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             eval_policy = CheckpointEvaluationPolicy(current_ckpt, name="v4-check", device="cpu")
             self.assertEqual(eval_policy.metadata["policy_id"], "v4-check")
 
-            # Supported train_rl --resume loads a current v4 checkpoint cleanly.
+            # Supported train_rl --resume loads saved weights and episode offset cleanly.
             with patch("mage_knight_sdk.cli.train_rl._train_ppo_native", return_value=0) as mock_train:
                 resumed_dir = root / "resumed_run"
                 rc = train_rl_main([
@@ -826,6 +841,15 @@ class CheckpointCompatibilityTest(unittest.TestCase):
                 ])
                 self.assertEqual(rc, 0)
                 mock_train.assert_called_once()
+                passed_policy = mock_train.call_args.args[1]
+                passed_offset = mock_train.call_args.args[6]
+                self.assertEqual(passed_offset, 5)
+                for (name, orig_param), (_, resumed_param) in zip(
+                    policy._network.named_parameters(),
+                    passed_policy._network.named_parameters(),
+                    strict=True,
+                ):
+                    self.assertTrue(torch.equal(orig_param, resumed_param), name)
 
             # Build an incompatible pre-#1253 v3 checkpoint.
             payload = torch.load(current_ckpt, map_location="cpu", weights_only=True)
@@ -833,7 +857,7 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             stale_ckpt = root / "stale_v3.pt"
             torch.save(payload, stale_ckpt)
 
-            # 1. Direct train_rl --resume fails early with exit code 2 before creating run dir.
+            # 1a. Direct train_rl --resume fails early with exit code 2 before creating run dir.
             rejected_run_dir = root / "should_not_exist_train"
             train_stderr = io.StringIO()
             with redirect_stderr(train_stderr):
@@ -850,8 +874,26 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             self.assertIn("vocabulary_version=3", train_stderr.getvalue())
             self.assertFalse(rejected_run_dir.exists())
 
+            # 1b. Direct train_rl --resume with a missing checkpoint path fails early before creating run dir.
+            missing_ckpt = root / "missing_checkpoint.pt"
+            missing_run_dir = root / "should_not_exist_missing"
+            missing_stderr = io.StringIO()
+            with redirect_stderr(missing_stderr):
+                rc = train_rl_main([
+                    "--ppo",
+                    "--episodes",
+                    "1",
+                    "--resume",
+                    str(missing_ckpt),
+                    "--checkpoint-dir",
+                    str(missing_run_dir),
+                ])
+            self.assertEqual(rc, 2)
+            self.assertIn(str(missing_ckpt), missing_stderr.getvalue())
+            self.assertFalse(missing_run_dir.exists())
+
             # 2. Named-run auto-resume via scripts/train fails synchronously before detaching.
-            training_root = root / "training_home"
+            training_root = root / "o'brien_training"
             named_run_ckpts = training_root / "runs" / "legacy-run" / "checkpoints"
             named_run_ckpts.mkdir(parents=True)
             torch.save(payload, named_run_ckpts / "policy_ep_000010.pt")
@@ -881,6 +923,17 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             self.assertFalse((training_root / ".active_run").exists())
             self.assertFalse((training_root / "runs" / "legacy-run" / "train.log").exists())
 
+            # scripts/train list handles apostrophes in MK_TRAINING_DIR safely.
+            list_proc = subprocess.run(
+                ["bash", str(train_script), "list"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(list_proc.returncode, 0, msg=list_proc.stdout + list_proc.stderr)
+            self.assertIn("legacy-run", list_proc.stdout)
+
             # Abbreviated --res override takes precedence over a valid auto-discovered checkpoint.
             current_run_ckpts = training_root / "runs" / "current-run" / "checkpoints"
             current_run_ckpts.mkdir(parents=True)
@@ -897,6 +950,110 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             self.assertIn("vocabulary_version=3", override_proc.stderr)
             self.assertFalse((training_root / ".train.pid").exists())
             self.assertFalse((training_root / "runs" / "current-run" / "train.log").exists())
+
+            # 2b. Fresh scripts/train start with a stale mk_python fails early before creating run dir.
+            stale_site = root / "stale_site"
+            stale_site.mkdir()
+            (stale_site / "mk_python.py").write_text(
+                "FEATURE_ENCODING_VERSION = 4\nFEATURE_VOCABULARY_VERSION = 3\n",
+                encoding="utf-8",
+            )
+            stale_ext_env = {
+                **env,
+                "PYTHONPATH": f"{stale_site}:{env.get('PYTHONPATH', '')}".rstrip(":"),
+            }
+            stale_ext_proc = subprocess.run(
+                ["bash", str(train_script), "start", "stale-ext-run"],
+                env=stale_ext_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(stale_ext_proc.returncode, 2, msg=stale_ext_proc.stdout + stale_ext_proc.stderr)
+            self.assertIn("FEATURE_VOCABULARY_VERSION", stale_ext_proc.stderr)
+            self.assertFalse((training_root / "runs" / "stale-ext-run").exists())
+            self.assertFalse((training_root / ".train.pid").exists())
+
+            # 2c. _python_bin prefers VIRTUAL_ENV/bin/python3 over PATH fallback.
+            fake_venv = root / "fake_venv"
+            (fake_venv / "bin").mkdir(parents=True)
+            venv_marker = root / "venv_python_used"
+            venv_python = fake_venv / "bin" / "python3"
+            venv_python.write_text(
+                f"#!/bin/sh\ntouch '{venv_marker}'\nexec '{sys.executable}' \"$@\"\n",
+                encoding="utf-8",
+            )
+            venv_python.chmod(0o755)
+            bad_path_bin = root / "bad_path_bin"
+            bad_path_bin.mkdir()
+            bad_python = bad_path_bin / "python3"
+            bad_python.write_text("#!/bin/sh\necho wrong-python >&2\nexit 99\n", encoding="utf-8")
+            bad_python.chmod(0o755)
+            venv_env = {
+                **env,
+                "VIRTUAL_ENV": str(fake_venv),
+                "PATH": f"{stub_bin}:{bad_path_bin}:{env.get('PATH', '')}",
+            }
+            venv_proc = subprocess.run(
+                ["bash", str(train_script), "start", "legacy-run"],
+                env=venv_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(venv_proc.returncode, 2, msg=venv_proc.stdout + venv_proc.stderr)
+            self.assertTrue(venv_marker.exists(), "scripts/train did not prefer VIRTUAL_ENV/bin/python3")
+            self.assertIn("vocabulary_version=3", venv_proc.stderr)
+
+            # 2d. Brand-new scripts/train start with no checkpoints/ dir succeeds and writes train.log.
+            import signal
+            import time
+
+            fresh_proc = subprocess.run(
+                [
+                    "bash",
+                    str(train_script),
+                    "start",
+                    "brand-new-run",
+                    "--",
+                    "--curriculum",
+                    "",
+                    "--episodes",
+                    "1",
+                    "--max-steps",
+                    "5",
+                    "--batch-episodes",
+                    "1",
+                    "--no-final-checkpoint",
+                    "--checkpoint-every",
+                    "999999",
+                    "--device",
+                    "cpu",
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            pid_file = training_root / ".train.pid"
+            try:
+                self.assertEqual(fresh_proc.returncode, 0, msg=fresh_proc.stdout + fresh_proc.stderr)
+                fresh_dir = training_root / "runs" / "brand-new-run"
+                fresh_log = fresh_dir / "train.log"
+                self.assertTrue(fresh_dir.is_dir())
+                deadline = time.monotonic() + 15.0
+                while time.monotonic() < deadline:
+                    if fresh_log.is_file() and fresh_log.stat().st_size > 0:
+                        break
+                    time.sleep(0.1)
+                self.assertTrue(fresh_log.is_file(), "train.log was not created")
+                self.assertGreater(fresh_log.stat().st_size, 0, "train.log remained empty")
+            finally:
+                if pid_file.exists():
+                    try:
+                        os.kill(int(pid_file.read_text(encoding="utf-8").strip()), signal.SIGTERM)
+                    except (OSError, ValueError):
+                        pass
 
             # 3. Evaluation CLI fails early with exit code 2 before creating output directory.
             eval_out = root / "eval_out"

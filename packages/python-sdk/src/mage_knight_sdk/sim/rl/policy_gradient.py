@@ -119,11 +119,12 @@ def _load_and_validate_checkpoint_payload(
         raise ValueError(f"Invalid checkpoint {checkpoint_path}: missing or invalid 'model_state_dict'")
     for param_name, vocab in _EXPECTED_EMBEDDING_VOCABS:
         tensor = model.get(param_name)
-        if not isinstance(tensor, torch.Tensor) or tensor.ndim != 2 or tensor.shape[0] != vocab.size:
+        expected_shape = (vocab.size, config.embedding_dim)
+        if not isinstance(tensor, torch.Tensor) or tuple(tensor.shape) != expected_shape:
             actual = tuple(tensor.shape) if isinstance(tensor, torch.Tensor) else type(tensor).__name__
             raise ValueError(
                 f"Incompatible checkpoint {checkpoint_path}: {param_name} has shape {actual}, "
-                f"expected ({vocab.size}, embedding_dim) for {vocab.name!r} vocabulary "
+                f"expected {expected_shape} for {vocab.name!r} vocabulary "
                 f"(v{CHECKPOINT_VOCABULARY_VERSION})"
             )
 

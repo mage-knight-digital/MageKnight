@@ -1285,12 +1285,120 @@ mod tests {
     }
 
     #[test]
-    fn action_type_mapping() {
-        assert!(ACTION_TYPE_VOCAB.encode("PLAY_CARD") > 0);
-        assert!(ACTION_TYPE_VOCAB.encode("MOVE") > 0);
-        assert!(ACTION_TYPE_VOCAB.encode("END_TURN") > 0);
-        assert!(ACTION_TYPE_VOCAB.encode("EXPLORE") > 0);
-        assert!(ACTION_TYPE_VOCAB.encode("RESOLVE_CARD_END_TURN_EFFECT") > 0);
+    fn derived_action_types_match_action_type_vocab_exactly() {
+        use std::collections::BTreeSet;
+        use mk_types::enums::{GladeWoundChoice, Terrain};
+        use mk_types::hex::HexCoord;
+        use mk_types::ids::{CombatInstanceId, SkillId, TacticId, UnitId, UnitInstanceId};
+        use mk_types::legal_action::{CardEndTurnDecision, TacticDecisionData};
+        use mk_types::modifier::CombatValueType;
+
+        const TEST_CARD: &str = "march";
+        const TEST_UNIT: &str = "peasants";
+        const TEST_UNIT_INST: &str = "unit_0";
+        const TEST_ENEMY_INST: &str = "enemy_0";
+        const TEST_SKILL: &str = "arythea_dark_paths";
+        const TEST_TACTIC: &str = "early_bird";
+
+        let card = CardId::from(TEST_CARD);
+        let unit = UnitId::from(TEST_UNIT);
+        let unit_inst = UnitInstanceId::from(TEST_UNIT_INST);
+        let enemy_inst = CombatInstanceId::from(TEST_ENEMY_INST);
+        let skill = SkillId::from(TEST_SKILL);
+        let tactic = TacticId::from(TEST_TACTIC);
+        let hex = HexCoord::new(0, 0);
+
+        let all_variants = [
+            LegalAction::SelectTactic { tactic_id: tactic },
+            LegalAction::PlayCardBasic { hand_index: 0, card_id: card.clone() },
+            LegalAction::PlayCardPowered { hand_index: 0, card_id: card.clone(), mana_color: None },
+            LegalAction::PlayCardSideways { hand_index: 0, card_id: card.clone(), sideways_as: SidewaysAs::Move },
+            LegalAction::Move { target: hex, cost: 2 },
+            LegalAction::Explore { target_center: hex },
+            LegalAction::ResolveChoice { choice_index: 0 },
+            LegalAction::ResolveDiscardForBonus { choice_index: 0, discard_count: 1 },
+            LegalAction::ResolveDecompose { hand_index: 0 },
+            LegalAction::ChallengeRampaging { hex },
+            LegalAction::DeclareBlock { enemy_instance_id: enemy_inst.clone(), attack_index: 0 },
+            LegalAction::ResolveAttack,
+            LegalAction::SpendMoveOnCumbersome { enemy_instance_id: enemy_inst.clone() },
+            LegalAction::ResolveTacticDecision { data: TacticDecisionData::SparingPowerStash },
+            LegalAction::ActivateTactic,
+            LegalAction::InitiateManaSearch,
+            LegalAction::BeginInteraction,
+            LegalAction::BeginPeacefulMomentHealing,
+            LegalAction::EnterSite,
+            LegalAction::InteractSite { healing: 1 },
+            LegalAction::HealUnitAtSite { unit_instance_id: unit_inst.clone() },
+            LegalAction::SpendHealingOnUnit { unit_instance_id: unit_inst.clone() },
+            LegalAction::PlunderSite,
+            LegalAction::DeclinePlunder,
+            LegalAction::ResolveGladeWound { choice: GladeWoundChoice::Skip },
+            LegalAction::RecruitUnit { unit_id: unit.clone(), offer_index: 0, influence_cost: 3 },
+            LegalAction::ActivateUnit { unit_instance_id: unit_inst.clone(), ability_index: 0 },
+            LegalAction::AssignDamageToHero { enemy_index: 0, attack_index: 0 },
+            LegalAction::AssignDamageToUnit { enemy_index: 0, attack_index: 0, unit_instance_id: unit_inst.clone() },
+            LegalAction::ChooseLevelUpSkill { skill_index: 0, from_common_pool: false },
+            LegalAction::ChooseLevelUpAdvancedAction { advanced_action_id: card.clone() },
+            LegalAction::SubsetSelect { index: 0 },
+            LegalAction::SubsetConfirm,
+            LegalAction::ResolveCardEndTurnEffect { decision: CardEndTurnDecision::Accept },
+            LegalAction::ResolveBannerProtection { remove_all: false },
+            LegalAction::EndTurn,
+            LegalAction::DeclareRest,
+            LegalAction::CompleteRest { discard_hand_index: None },
+            LegalAction::UseSkill { skill_id: skill.clone() },
+            LegalAction::ReturnInteractiveSkill { skill_id: skill },
+            LegalAction::ResolveSourceOpeningReroll { reroll: false },
+            LegalAction::ResolveTraining { selection_index: 0 },
+            LegalAction::ResolveMaximalEffect { hand_index: 0 },
+            LegalAction::ResolveMeditation { selection_index: 0, place_on_top: None },
+            LegalAction::MeditationDoneSelecting,
+            LegalAction::EndCombatPhase,
+            LegalAction::AnnounceEndOfRound,
+            LegalAction::ProposeCooperativeAssault { hex_coord: hex, invited_player_idxs: vec![], distribution: vec![] },
+            LegalAction::RespondToCooperativeProposal { accept: true },
+            LegalAction::CancelCooperativeProposal,
+            LegalAction::BuySpell { card_id: card.clone(), offer_index: 0, mana_color: BasicManaColor::Red },
+            LegalAction::LearnAdvancedAction { card_id: card.clone(), offer_index: 0 },
+            LegalAction::BuyArtifact,
+            LegalAction::BuyCityAdvancedAction { card_id: card.clone(), offer_index: 0 },
+            LegalAction::BuyCityAdvancedActionFromDeck,
+            LegalAction::AddEliteToOffer,
+            LegalAction::SelectArtifact { card_id: card.clone() },
+            LegalAction::BurnMonastery,
+            LegalAction::AltarTribute { mana_sources: vec![] },
+            LegalAction::SelectReward { card_id: card.clone(), reward_index: 0, unit_id: None },
+            LegalAction::ResolveBookOfWisdom { selection_index: 0 },
+            LegalAction::ResolveTomeOfAllSpells { selection_index: 0 },
+            LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+            LegalAction::AssignBanner { hand_index: 0, card_id: card, unit_instance_id: unit_inst.clone() },
+            LegalAction::UseBannerCourage { unit_instance_id: unit_inst.clone() },
+            LegalAction::UseBannerFear { unit_instance_id: unit_inst.clone(), enemy_instance_id: enemy_inst, attack_index: 0 },
+            LegalAction::ConvertMoveToAttack { move_points: 1, attack_type: CombatValueType::Attack },
+            LegalAction::ConvertInfluenceToBlock { influence_points: 1, element: None },
+            LegalAction::ApplyBlockBoost { element: Element::Physical },
+            LegalAction::PayHeroesAssaultInfluence,
+            LegalAction::PayThugsDamageInfluence { unit_instance_id: unit_inst.clone() },
+            LegalAction::ResolveUnitMaintenance { unit_instance_id: unit_inst.clone(), keep_unit: true, crystal_color: None, new_mana_token_color: None },
+            LegalAction::ResolveHexCostReduction { coordinate: hex },
+            LegalAction::ResolveTerrainCostReduction { terrain: Terrain::Plains },
+            LegalAction::ResolveCrystalRollColor { color: BasicManaColor::Red },
+            LegalAction::ForfeitUnitReward,
+            LegalAction::DisbandUnitForReward { unit_instance_id: unit_inst, reward_unit_id: unit },
+            LegalAction::ForfeitTurn,
+            LegalAction::Undo,
+        ];
+
+        let mut derived = BTreeSet::new();
+        for action in &all_variants {
+            let id = derive_action_type(action);
+            assert!(id > 0, "derive_action_type({action:?}) mapped to <UNK>");
+            derived.insert(ACTION_TYPE_VOCAB.decode(id).unwrap());
+        }
+
+        let vocab_entries: BTreeSet<&str> = ACTION_TYPE_VOCAB.values().iter().copied().collect();
+        assert_eq!(derived, vocab_entries);
     }
 
     #[test]
