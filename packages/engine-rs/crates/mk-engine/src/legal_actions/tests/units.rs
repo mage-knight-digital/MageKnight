@@ -2975,6 +2975,7 @@ fn foresters_terrain_cost_forest_reduced() {
             amount: -1,
             minimum: 0,
             replace_cost: None,
+            coordinate: None,
         },
         duration: ModifierDuration::Turn,
         scope: ModifierScope::SelfScope,
@@ -3011,7 +3012,7 @@ fn foresters_terrain_cost_desert_unchanged() {
             id: mk_types::ids::ModifierId::from("test_1"),
             effect: ModifierEffect::TerrainCost {
                 terrain: TerrainOrAll::Specific(Terrain::Forest),
-                amount: -1, minimum: 0, replace_cost: None,
+                amount: -1, minimum: 0, replace_cost: None, coordinate: None,
             },
             duration: ModifierDuration::Turn,
             scope: ModifierScope::SelfScope,
@@ -3023,7 +3024,7 @@ fn foresters_terrain_cost_desert_unchanged() {
             id: mk_types::ids::ModifierId::from("test_2"),
             effect: ModifierEffect::TerrainCost {
                 terrain: TerrainOrAll::Specific(Terrain::Hills),
-                amount: -1, minimum: 0, replace_cost: None,
+                amount: -1, minimum: 0, replace_cost: None, coordinate: None,
             },
             duration: ModifierDuration::Turn,
             scope: ModifierScope::SelfScope,
@@ -3035,7 +3036,7 @@ fn foresters_terrain_cost_desert_unchanged() {
             id: mk_types::ids::ModifierId::from("test_3"),
             effect: ModifierEffect::TerrainCost {
                 terrain: TerrainOrAll::Specific(Terrain::Swamp),
-                amount: -1, minimum: 0, replace_cost: None,
+                amount: -1, minimum: 0, replace_cost: None, coordinate: None,
             },
             duration: ModifierDuration::Turn,
             scope: ModifierScope::SelfScope,

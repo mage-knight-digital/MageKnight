@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::enums::*;
+use crate::hex::HexCoord;
 use crate::ids::*;
 
 // =============================================================================
@@ -157,6 +158,9 @@ pub enum ModifierEffect {
         amount: i32,
         minimum: u32,
         replace_cost: Option<u32>,
+        /// When set, applies only to this specific hex coordinate.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        coordinate: Option<HexCoord>,
     },
     TerrainSafe {
         terrain: TerrainOrAll,
@@ -447,5 +451,53 @@ mod tests {
             RuleOverride::GarrisonRevealDistance2,
         ];
         assert_eq!(rules.len(), 21);
+    }
+
+    #[test]
+    fn terrain_cost_coordinate_serde_roundtrip() {
+        let without_coord = ModifierEffect::TerrainCost {
+            terrain: TerrainOrAll::Specific(Terrain::Forest),
+            amount: -1,
+            minimum: 2,
+            replace_cost: None,
+            coordinate: None,
+        };
+        let json = serde_json::to_string(&without_coord).unwrap();
+        assert!(
+            !json.contains("coordinate"),
+            "coordinate: None should be omitted from serialized JSON: {json}"
+        );
+        let decoded: ModifierEffect = serde_json::from_str(&json).unwrap();
+        assert!(matches!(
+            decoded,
+            ModifierEffect::TerrainCost {
+                terrain: TerrainOrAll::Specific(Terrain::Forest),
+                amount: -1,
+                minimum: 2,
+                replace_cost: None,
+                coordinate: None,
+            }
+        ));
+
+        let target = HexCoord::new(2, -1);
+        let with_coord = ModifierEffect::TerrainCost {
+            terrain: TerrainOrAll::All,
+            amount: -2,
+            minimum: 2,
+            replace_cost: None,
+            coordinate: Some(target),
+        };
+        let json_coord = serde_json::to_string(&with_coord).unwrap();
+        let decoded_coord: ModifierEffect = serde_json::from_str(&json_coord).unwrap();
+        assert!(matches!(
+            decoded_coord,
+            ModifierEffect::TerrainCost {
+                terrain: TerrainOrAll::All,
+                amount: -2,
+                minimum: 2,
+                replace_cost: None,
+                coordinate: Some(c),
+            } if c == target
+        ));
     }
 }

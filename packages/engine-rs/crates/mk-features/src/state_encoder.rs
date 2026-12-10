@@ -1185,6 +1185,7 @@ mod tests {
                 amount: -1,
                 minimum: 1,
                 replace_cost: None,
+                coordinate: None,
             },
             created_at_round: 1,
             created_by_player_id: pid,

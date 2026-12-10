@@ -40,7 +40,11 @@ pub(crate) fn place_skill_in_center(state: &mut GameState, player_idx: usize, sk
             skills::push_skill_modifier(state, player_idx, skill_id,
                 ModifierDuration::Round, ModifierScope::OtherPlayers,
                 ModifierEffect::TerrainCost {
-                    terrain: TerrainOrAll::All, amount: 0, minimum: 0, replace_cost: None,
+                    terrain: TerrainOrAll::All,
+                    amount: 0,
+                    minimum: 0,
+                    replace_cost: None,
+                    coordinate: None,
                 });
         }
         "arythea_ritual_of_pain" => {
@@ -68,7 +72,11 @@ pub(crate) fn place_skill_in_center(state: &mut GameState, player_idx: usize, sk
             skills::push_skill_modifier(state, player_idx, skill_id,
                 ModifierDuration::Round, ModifierScope::OtherPlayers,
                 ModifierEffect::TerrainCost {
-                    terrain: TerrainOrAll::All, amount: 0, minimum: 0, replace_cost: None,
+                    terrain: TerrainOrAll::All,
+                    amount: 0,
+                    minimum: 0,
+                    replace_cost: None,
+                    coordinate: None,
                 });
         }
         "goldyx_source_opening" => {
@@ -76,7 +84,11 @@ pub(crate) fn place_skill_in_center(state: &mut GameState, player_idx: usize, sk
             skills::push_skill_modifier(state, player_idx, skill_id,
                 ModifierDuration::Round, ModifierScope::OtherPlayers,
                 ModifierEffect::TerrainCost {
-                    terrain: TerrainOrAll::All, amount: 0, minimum: 0, replace_cost: None,
+                    terrain: TerrainOrAll::All,
+                    amount: 0,
+                    minimum: 0,
+                    replace_cost: None,
+                    coordinate: None,
                 });
         }
         _ => {}
@@ -96,7 +108,11 @@ pub(crate) fn apply_prayer_of_weather(
     skills::push_skill_modifier(state, player_idx, skill_id,
         ModifierDuration::Turn, ModifierScope::SelfScope,
         ModifierEffect::TerrainCost {
-            terrain: TerrainOrAll::All, amount: -2, minimum: 1, replace_cost: None,
+            terrain: TerrainOrAll::All,
+            amount: -2,
+            minimum: 1,
+            replace_cost: None,
+            coordinate: None,
         });
 
     place_skill_in_center(state, player_idx, skill_id);
@@ -327,7 +343,11 @@ pub(crate) fn apply_return_interactive_skill(
             skills::push_skill_modifier(state, player_idx, skill_id,
                 ModifierDuration::Turn, ModifierScope::SelfScope,
                 ModifierEffect::TerrainCost {
-                    terrain: TerrainOrAll::All, amount: -1, minimum: 1, replace_cost: None,
+                    terrain: TerrainOrAll::All,
+                    amount: -1,
+                    minimum: 1,
+                    replace_cost: None,
+                    coordinate: None,
                 });
         }
         "arythea_ritual_of_pain" => {

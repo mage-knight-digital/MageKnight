@@ -357,6 +357,7 @@ fn secret_ways_passive_mountain_cost() {
     // Check that mountains now have a replace_cost via modifier
     let result = crate::movement::find_replace_cost_for_terrain(
         mk_types::enums::Terrain::Mountain,
+        None,
         &state.active_modifiers,
         &state.players[0].id,
     );

@@ -2654,6 +2654,7 @@ mod tests {
                 amount: -1,
                 minimum: 0,
                 replace_cost: None,
+                coordinate: None,
             },
             duration,
             scope: ModifierScope::SelfScope,

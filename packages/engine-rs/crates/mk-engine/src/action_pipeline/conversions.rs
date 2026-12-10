@@ -5,6 +5,7 @@ use mk_types::enums::*;
 use mk_types::ids::CardId;
 use mk_types::state::*;
 
+use crate::undo::UndoStack;
 use super::{ApplyError, ApplyResult};
 
 /// Best (lowest) non-zero move-to-attack conversion rate for `attack_type`,
@@ -359,6 +360,7 @@ pub(super) fn apply_resolve_unit_maintenance(
 
 pub(super) fn apply_resolve_hex_cost_reduction(
     state: &mut GameState,
+    undo_stack: &mut UndoStack,
     player_idx: usize,
     coordinate: mk_types::hex::HexCoord,
 ) -> Result<ApplyResult, ApplyError> {
@@ -384,39 +386,33 @@ pub(super) fn apply_resolve_hex_cost_reduction(
         }
     };
 
-    // Clear pending
+    if !state.map.hexes.contains_key(&coordinate.key()) {
+        return Err(ApplyError::InternalError(format!(
+            "ResolveHexCostReduction: hex {:?} not found on map",
+            coordinate
+        )));
+    }
+
+    undo_stack.save(state);
     state.players[player_idx].pending.active = None;
 
-    // Determine the terrain at target coordinate
-    let terrain = state
-        .map
-        .hexes
-        .get(&coordinate.key())
-        .map(|h| h.terrain)
-        .ok_or_else(|| {
-            ApplyError::InternalError(format!(
-                "ResolveHexCostReduction: hex {:?} not found on map",
-                coordinate
-            ))
-        })?;
-
-    // Add a TerrainCost modifier for this specific terrain with Turn duration
     let player_id = state.players[player_idx].id.clone();
     crate::modifiers::push_modifier(
         state,
         player_idx,
         "druidic_hex",
         mk_types::modifier::ModifierSource::Card {
-            card_id: CardId::from("braevalar_druidic_paths"),
+            card_id: CardId::from(mk_data::cards::BRAEVALAR_DRUIDIC_PATHS_CARD_ID),
             player_id,
         },
         mk_types::modifier::ModifierDuration::Turn,
         mk_types::modifier::ModifierScope::SelfScope,
         mk_types::modifier::ModifierEffect::TerrainCost {
-            terrain: mk_types::modifier::TerrainOrAll::Specific(terrain),
+            terrain: mk_types::modifier::TerrainOrAll::All,
             amount: reduction,
             minimum: minimum_cost,
-            replace_cost: Some(minimum_cost),
+            replace_cost: None,
+            coordinate: Some(coordinate),
         },
     );
 
@@ -429,6 +425,7 @@ pub(super) fn apply_resolve_hex_cost_reduction(
 
 pub(super) fn apply_resolve_terrain_cost_reduction(
     state: &mut GameState,
+    undo_stack: &mut UndoStack,
     player_idx: usize,
     terrain: Terrain,
 ) -> Result<ApplyResult, ApplyError> {
@@ -455,17 +452,16 @@ pub(super) fn apply_resolve_terrain_cost_reduction(
         }
     };
 
-    // Clear pending
+    undo_stack.save(state);
     state.players[player_idx].pending.active = None;
 
-    // Add a TerrainCost modifier for this terrain type with Turn duration
     let player_id = state.players[player_idx].id.clone();
     crate::modifiers::push_modifier(
         state,
         player_idx,
         "druidic_terrain",
         mk_types::modifier::ModifierSource::Card {
-            card_id: CardId::from("braevalar_druidic_paths"),
+            card_id: CardId::from(mk_data::cards::BRAEVALAR_DRUIDIC_PATHS_CARD_ID),
             player_id,
         },
         mk_types::modifier::ModifierDuration::Turn,
@@ -474,7 +470,8 @@ pub(super) fn apply_resolve_terrain_cost_reduction(
             terrain: mk_types::modifier::TerrainOrAll::Specific(terrain),
             amount: reduction,
             minimum: minimum_cost,
-            replace_cost: Some(minimum_cost),
+            replace_cost: None,
+            coordinate: None,
         },
     );
 

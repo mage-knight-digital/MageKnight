@@ -935,13 +935,11 @@ pub fn apply_legal_action(
         }
 
         LegalAction::ResolveHexCostReduction { coordinate } => {
-            undo_stack.save(state);
-            conversions::apply_resolve_hex_cost_reduction(state, player_idx, *coordinate)?
+            conversions::apply_resolve_hex_cost_reduction(state, undo_stack, player_idx, *coordinate)?
         }
 
         LegalAction::ResolveTerrainCostReduction { terrain } => {
-            undo_stack.save(state);
-            conversions::apply_resolve_terrain_cost_reduction(state, player_idx, *terrain)?
+            conversions::apply_resolve_terrain_cost_reduction(state, undo_stack, player_idx, *terrain)?
         }
 
         LegalAction::ResolveCrystalRollColor { color } => {

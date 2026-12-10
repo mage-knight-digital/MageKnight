@@ -198,6 +198,7 @@ pub fn get_passive_modifiers(skill_id: &str) -> Vec<ModifierEffect> {
                 amount: 0,
                 minimum: 0,
                 replace_cost: Some(5),
+                coordinate: None,
             },
             // Mountains are safe spaces
             ModifierEffect::TerrainSafe {
@@ -604,6 +605,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
                                     amount: 0,
                                     minimum: 0,
                                     replace_cost: Some(0),
+                                    coordinate: None,
                                 },
                                 duration: ModifierDuration::Turn,
                                 scope: ModifierScope::SelfScope,
@@ -626,6 +628,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
                                     amount: 0,
                                     minimum: 0,
                                     replace_cost: Some(1),
+                                    coordinate: None,
                                 },
                                 duration: ModifierDuration::Turn,
                                 scope: ModifierScope::SelfScope,

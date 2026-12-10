@@ -685,7 +685,11 @@ fn solo_mana_enhancement_available_next_turn() {
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("me_marker"),
         effect: ModifierEffect::TerrainCost {
-            terrain: TerrainOrAll::All, amount: 0, minimum: 0, replace_cost: None,
+            terrain: TerrainOrAll::All,
+            amount: 0,
+            minimum: 0,
+            replace_cost: None,
+            coordinate: None,
         },
         source: ModifierSource::Skill {
             skill_id,
@@ -731,7 +735,11 @@ fn solo_mana_enhancement_expired_after_window() {
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("me_marker"),
         effect: ModifierEffect::TerrainCost {
-            terrain: TerrainOrAll::All, amount: 0, minimum: 0, replace_cost: None,
+            terrain: TerrainOrAll::All,
+            amount: 0,
+            minimum: 0,
+            replace_cost: None,
+            coordinate: None,
         },
         source: ModifierSource::Skill {
             skill_id,

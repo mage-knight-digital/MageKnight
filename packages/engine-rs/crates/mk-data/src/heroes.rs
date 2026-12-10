@@ -38,7 +38,7 @@ const CARD_KRANG_SAVAGE_HARVESTING: &str = "krang_savage_harvesting";
 const CARD_KRANG_RUTHLESS_COERCION: &str = "krang_ruthless_coercion";
 const CARD_KRANG_BATTLE_RAGE: &str = "krang_battle_rage";
 const CARD_BRAEVALAR_ONE_WITH_THE_LAND: &str = "braevalar_one_with_the_land";
-const CARD_BRAEVALAR_DRUIDIC_PATHS: &str = "braevalar_druidic_paths";
+use crate::cards::BRAEVALAR_DRUIDIC_PATHS_CARD_ID as CARD_BRAEVALAR_DRUIDIC_PATHS;
 
 /// Base game heroes (always available).
 pub const BASE_HEROES: [Hero; 4] = [
