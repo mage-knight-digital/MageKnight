@@ -13,7 +13,6 @@ import {
   type ClientGameState,
   type ClientPlayer,
   type GameConfig,
-  type RustEvent,
 } from "@mage-knight/shared";
 import { GameContext, type GameContextValue } from "../src/context/GameContext";
 import { GameProvider } from "../src/context/GameProvider";
@@ -25,9 +24,11 @@ import {
   ERR_SERVER_AT_CAPACITY,
   LOBBY_STATUS_STARTED,
   type ClientMessage,
+  type GameEvent,
   type LegalAction,
   type LobbyState,
   type OnlineSessionParams,
+  type RustClientGameState,
   type RustClientGameStateFields,
   type RustClientPlayerFields,
   type ServerMessage,
@@ -249,8 +250,8 @@ function makeState(
   } as unknown as ClientGameState & RustClientGameStateFields;
 }
 
-function sampleEvent(type: string, playerId = "player_0"): RustEvent {
-  return { type, playerId };
+function sampleEvent(actionType: string, playerId = "player_0"): GameEvent {
+  return { type: "actionTaken", player_id: playerId, action_type: actionType };
 }
 
 // =============================================================================
@@ -416,7 +417,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
           });
           ctx.deliver({
             type: "state_update",
-            state: currentState as unknown as Record<string, unknown>,
+            state: currentState as unknown as RustClientGameState,
             legal_actions: ["EndTurn"],
             epoch: serverEpoch,
             events: initialEvents,
@@ -428,7 +429,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
           currentState = makeState({ round: 2 });
           ctx.deliver({
             type: "state_update",
-            state: currentState as unknown as Record<string, unknown>,
+            state: currentState as unknown as RustClientGameState,
             legal_actions: ["EndTurn"],
             epoch: serverEpoch,
             events: [actionEvent],
@@ -493,7 +494,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       // Deliver authoritative resume snapshot (with empty events)
       harness.sockets[1]!.ctx.deliver({
         type: "state_update",
-        state: currentState as unknown as Record<string, unknown>,
+        state: currentState as unknown as RustClientGameState,
         legal_actions: ["EndTurn"],
         epoch: serverEpoch,
         events: [],
@@ -548,7 +549,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
           });
           ctx.deliver({
             type: "state_update",
-            state: p0TurnState as unknown as Record<string, unknown>,
+            state: p0TurnState as unknown as RustClientGameState,
             legal_actions: ["EndTurn"],
             epoch: 0,
             events: [sampleEvent("game_started")],
@@ -558,7 +559,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
         if (msg.type === "action") {
           ctx.deliver({
             type: "state_update",
-            state: p1TurnState as unknown as Record<string, unknown>,
+            state: p1TurnState as unknown as RustClientGameState,
             legal_actions: ["EndTurn"],
             epoch: 1,
             events: [sampleEvent("turn_started", "player_1")],
@@ -593,7 +594,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
 
       harness.sockets[1]!.ctx.deliver({
         type: "state_update",
-        state: p1TurnState as unknown as Record<string, unknown>,
+        state: p1TurnState as unknown as RustClientGameState,
         legal_actions: ["EndTurn"],
         epoch: 1,
         events: [],
@@ -644,7 +645,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
           // Intentionally omit local_session_created to simulate a server without local resume
           ctx.deliver({
             type: "state_update",
-            state: p0State as unknown as Record<string, unknown>,
+            state: p0State as unknown as RustClientGameState,
             legal_actions: ["EndTurn"],
             epoch: 0,
             events: [sampleEvent(`fresh_game_${gameRun}`)],
@@ -654,7 +655,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
         if (msg.type === "action") {
           ctx.deliver({
             type: "state_update",
-            state: p1State as unknown as Record<string, unknown>,
+            state: p1State as unknown as RustClientGameState,
             legal_actions: ["EndTurn"],
             epoch: 1,
             events: [sampleEvent("old_action_event", "player_1")],
@@ -709,7 +710,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
           });
           ctx.deliver({
             type: "state_update",
-            state: makeState() as unknown as Record<string, unknown>,
+            state: makeState() as unknown as RustClientGameState,
             legal_actions: ["EndTurn"],
             epoch: 0,
             events: [sampleEvent(`start_${newGameCount}`)],
@@ -785,7 +786,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       });
       harness.sockets[0]!.ctx.deliver({
         type: "state_update",
-        state: makeState() as unknown as Record<string, unknown>,
+        state: makeState() as unknown as RustClientGameState,
         legal_actions: ["EndTurn"],
         epoch: 2,
         events: [sampleEvent("game_started")],
@@ -816,7 +817,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       });
       harness.sockets[1]!.ctx.deliver({
         type: "state_update",
-        state: makeState({ round: 3 }) as unknown as Record<string, unknown>,
+        state: makeState({ round: 3 }) as unknown as RustClientGameState,
         legal_actions: ["EndTurn"],
         epoch: 3,
         events: [],
@@ -845,7 +846,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
           });
           ctx.deliver({
             type: "state_update",
-            state: makeState() as unknown as Record<string, unknown>,
+            state: makeState() as unknown as RustClientGameState,
             legal_actions: ["EndTurn"],
             epoch: 1,
             events: [sampleEvent("start_1")],
@@ -853,7 +854,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
         } else if (msg.type === "resume_local_game" && ctx.connectionIndex === 7) {
           ctx.deliver({
             type: "state_update",
-            state: makeState({ round: 2 }) as unknown as Record<string, unknown>,
+            state: makeState({ round: 2 }) as unknown as RustClientGameState,
             legal_actions: ["EndTurn"],
             epoch: 1,
             events: [],
@@ -935,7 +936,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
           });
           ctx.deliver({
             type: "state_update",
-            state: p0State as unknown as Record<string, unknown>,
+            state: p0State as unknown as RustClientGameState,
             legal_actions: ["EndTurn"],
             epoch: 1,
             events: [sampleEvent("p0_turn_start")],
@@ -943,7 +944,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
         } else if (msg.type === "action") {
           ctx.deliver({
             type: "state_update",
-            state: p1State(1) as unknown as Record<string, unknown>,
+            state: p1State(1) as unknown as RustClientGameState,
             legal_actions: ["EndTurn"],
             epoch: 2,
             events: [sampleEvent("p0_ended", "player_0")],
@@ -953,7 +954,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
             // Same-epoch resume with empty events must preserve pendingHotseatUpdate events
             ctx.deliver({
               type: "state_update",
-              state: p1State(1) as unknown as Record<string, unknown>,
+              state: p1State(1) as unknown as RustClientGameState,
               legal_actions: ["EndTurn"],
               epoch: 2,
               events: [],
@@ -962,7 +963,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
             // Newer-epoch resume replays missed events since lastEpoch
             ctx.deliver({
               type: "state_update",
-              state: p1State(2) as unknown as Record<string, unknown>,
+              state: p1State(2) as unknown as RustClientGameState,
               legal_actions: ["EndTurn"],
               epoch: 3,
               events: [sampleEvent("missed_event", "player_1")],
@@ -1039,7 +1040,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
             });
             ctx.deliver({
               type: "state_update",
-              state: makeState() as unknown as Record<string, unknown>,
+              state: makeState() as unknown as RustClientGameState,
               legal_actions: ["EndTurn"],
               epoch: 1,
               events: [sampleEvent("started_after_retry")],
@@ -1081,7 +1082,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
             });
             ctx.deliver({
               type: "state_update",
-              state: makeState() as unknown as Record<string, unknown>,
+              state: makeState() as unknown as RustClientGameState,
               legal_actions: ["EndTurn"],
               epoch: 1,
               events: [sampleEvent("prev_game_event")],
@@ -1096,7 +1097,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
         } else if (msg.type === "action") {
           ctx.deliver({
             type: "state_update",
-            state: makeState({ round: 2 }) as unknown as Record<string, unknown>,
+            state: makeState({ round: 2 }) as unknown as RustClientGameState,
             legal_actions: ["EndTurn"],
             epoch: 2,
             events: [sampleEvent("prev_action_event")],
@@ -1104,7 +1105,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
         } else if (msg.type === "resume_local_game" && ctx.connectionIndex >= 6) {
           ctx.deliver({
             type: "state_update",
-            state: makeState({ round: 2 }) as unknown as Record<string, unknown>,
+            state: makeState({ round: 2 }) as unknown as RustClientGameState,
             legal_actions: ["EndTurn"],
             epoch: 2,
             events: [],
@@ -1206,7 +1207,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
             });
             ctx.deliver({
               type: "state_update",
-              state: p0State as unknown as Record<string, unknown>,
+              state: p0State as unknown as RustClientGameState,
               legal_actions: ["EndTurn"],
               epoch: 1,
               events: [sampleEvent("hs_start")],
@@ -1221,7 +1222,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
         } else if (msg.type === "action") {
           ctx.deliver({
             type: "state_update",
-            state: p1State as unknown as Record<string, unknown>,
+            state: p1State as unknown as RustClientGameState,
             legal_actions: ["EndTurn"],
             epoch: 2,
             events: [sampleEvent("hs_p0_ended", "player_0")],
@@ -1229,7 +1230,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
         } else if (msg.type === "resume_local_game" && ctx.connectionIndex >= 6) {
           ctx.deliver({
             type: "state_update",
-            state: p1State as unknown as Record<string, unknown>,
+            state: p1State as unknown as RustClientGameState,
             legal_actions: ["EndTurn"],
             epoch: 2,
             events: [],
@@ -1292,7 +1293,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
           });
           ctx.deliver({
             type: "state_update",
-            state: makeState() as unknown as Record<string, unknown>,
+            state: makeState() as unknown as RustClientGameState,
             legal_actions: ["EndTurn"],
             epoch: 1,
             events: [sampleEvent("before_drop")],
@@ -1300,7 +1301,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
         } else if (msg.type === "resume_local_game" && ctx.connectionIndex === 8) {
           ctx.deliver({
             type: "state_update",
-            state: makeState({ round: 3 }) as unknown as Record<string, unknown>,
+            state: makeState({ round: 3 }) as unknown as RustClientGameState,
             legal_actions: ["EndTurn"],
             epoch: 1,
             events: [],
@@ -1366,7 +1367,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
             });
             ctx.deliver({
               type: "state_update",
-              state: makeState() as unknown as Record<string, unknown>,
+              state: makeState() as unknown as RustClientGameState,
               legal_actions: ["EndTurn"],
               epoch: 1,
               events: [sampleEvent("game_a_start")],
@@ -1383,7 +1384,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
         } else if (msg.type === "resume_local_game" && ctx.connectionIndex === 13) {
           ctx.deliver({
             type: "state_update",
-            state: makeState({ round: 1 }) as unknown as Record<string, unknown>,
+            state: makeState({ round: 1 }) as unknown as RustClientGameState,
             legal_actions: ["EndTurn"],
             epoch: 1,
             events: [sampleEvent("game_b_start")],
@@ -1397,7 +1398,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       harness.dom.clickButton("end-turn-btn");
       harness.sockets[0]!.ctx.deliver({
         type: "state_update",
-        state: makeState({ round: 2 }) as unknown as Record<string, unknown>,
+        state: makeState({ round: 2 }) as unknown as RustClientGameState,
         legal_actions: ["EndTurn"],
         epoch: 2,
         events: [sampleEvent("game_a_turn")],
@@ -1479,7 +1480,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
           });
           ctx.deliver({
             type: "state_update",
-            state: p0State(1) as unknown as Record<string, unknown>,
+            state: p0State(1) as unknown as RustClientGameState,
             legal_actions: ["EndTurn"],
             epoch: 1,
             events: [sampleEvent("hs_start")],
@@ -1487,7 +1488,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
         } else if (msg.type === "action") {
           ctx.deliver({
             type: "state_update",
-            state: p1State as unknown as Record<string, unknown>,
+            state: p1State as unknown as RustClientGameState,
             legal_actions: ["EndTurn"],
             epoch: 2,
             events: [sampleEvent("p0_ended", "player_0")],
@@ -1496,7 +1497,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
           // A second viewer took over player_1's turn and returned control to player_0 at epoch 3
           ctx.deliver({
             type: "state_update",
-            state: p0State(2) as unknown as Record<string, unknown>,
+            state: p0State(2) as unknown as RustClientGameState,
             legal_actions: ["EndTurn"],
             epoch: 3,
             events: [sampleEvent("p1_ended", "player_1")],

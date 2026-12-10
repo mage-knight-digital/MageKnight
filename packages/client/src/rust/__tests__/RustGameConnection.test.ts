@@ -1,5 +1,7 @@
 import { ROUND_PHASE_TACTICS_SELECTION, TACTIC_RETHINK } from "@mage-knight/shared";
 import { expect, mock, test } from "bun:test";
+import path from "node:path";
+import ts from "typescript";
 import {
   RustGameConnection,
   SESSION_MODE_ONLINE,
@@ -7,10 +9,69 @@ import {
   type SessionMode,
 } from "../RustGameConnection";
 import { LOBBY_STATUS_LOBBY } from "../onlineRoomApi";
-import { SERVER_MSG_SESSION_JOINED, SERVER_MSG_STATE_UPDATE } from "../types";
+import {
+  SERVER_MSG_ERROR,
+  SERVER_MSG_SESSION_JOINED,
+  SERVER_MSG_STATE_UPDATE,
+  type ClientMessage,
+  type CreateGameRequest,
+  type GameEvent,
+  type JoinGameRequest,
+  type LegalAction,
+  type ManaSourceInfo,
+  type ServerMessage,
+} from "../types";
+import type { Element } from "../generated";
 
 const STALE_EPOCH = "stale_epoch";
 const SUBSET_CONFIRM = "SubsetConfirm";
+const PAY_HEROES_ASSAULT_INFLUENCE = "PayHeroesAssaultInfluence" as const;
+const BEGIN_PEACEFUL_MOMENT_HEALING = "BeginPeacefulMomentHealing" as const;
+const GENERATED_TYPES_INDEX = path.resolve(import.meta.dir, "../generated/index.ts");
+
+type Assert<T extends true> = T;
+type Equal<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+
+type DriftedVariantInvariants = [
+  Assert<Equal<Extract<LegalAction, typeof PAY_HEROES_ASSAULT_INFLUENCE>, typeof PAY_HEROES_ASSAULT_INFLUENCE>>,
+  Assert<Equal<Extract<LegalAction, { PayHeroesAssaultInfluence: unknown }>, never>>,
+  Assert<Equal<Extract<LegalAction, typeof BEGIN_PEACEFUL_MOMENT_HEALING>, typeof BEGIN_PEACEFUL_MOMENT_HEALING>>,
+  Assert<Equal<Extract<LegalAction, { ApplyBlockBoost: unknown }>, { ApplyBlockBoost: { element: Element } }>>,
+];
+
+/**
+ * Typecheck a TypeScript snippet against the generated wire declarations using the
+ * client's strict TypeScript settings, without writing temporary files to the repo.
+ */
+function typecheckAgainstGeneratedWireTypes(sourceText: string): string[] {
+  const virtualFile = path.resolve(import.meta.dir, "__virtual_wire_contract_check__.ts");
+  const options: ts.CompilerOptions = {
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    strict: true,
+    noEmit: true,
+    skipLibCheck: true,
+  };
+  const baseHost = ts.createCompilerHost(options);
+  const host: ts.CompilerHost = {
+    ...baseHost,
+    fileExists: (fileName) =>
+      path.resolve(fileName) === virtualFile || baseHost.fileExists(fileName),
+    readFile: (fileName) =>
+      path.resolve(fileName) === virtualFile ? sourceText : baseHost.readFile(fileName),
+    getSourceFile: (fileName, languageVersion, onError, shouldCreateNewSourceFile) => {
+      if (path.resolve(fileName) === virtualFile) {
+        return ts.createSourceFile(fileName, sourceText, languageVersion, true);
+      }
+      return baseHost.getSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile);
+    },
+  };
+  const program = ts.createProgram([virtualFile], options, host);
+  const diagnostics = ts.getPreEmitDiagnostics(program);
+  return diagnostics.map((diag) => ts.flattenDiagnosticMessageText(diag.messageText, "\n"));
+}
 
 function openConnection(sessionMode?: SessionMode) {
   const originalWebSocket = globalThis.WebSocket;
@@ -54,6 +115,59 @@ function openConnection(sessionMode?: SessionMode) {
     deliver: (data: unknown) => receive?.(data),
   };
 }
+
+test("generated wire types match drifted variants and optionality rules", () => {
+  const driftedInvariants: DriftedVariantInvariants = [true, true, true, true];
+  const driftedActions: LegalAction[] = [
+    PAY_HEROES_ASSAULT_INFLUENCE,
+    BEGIN_PEACEFUL_MOMENT_HEALING,
+    { ApplyBlockBoost: { element: "fire" } },
+  ];
+  const plainError: ServerMessage = { type: SERVER_MSG_ERROR, message: "plain error" };
+  const codedError: ServerMessage = {
+    type: SERVER_MSG_ERROR,
+    message: "stale",
+    errorCode: STALE_EPOCH,
+  };
+  const crystalSource: ManaSourceInfo = { type: "crystal", color: "red" };
+  const dieSource: ManaSourceInfo = { type: "die", color: "blue", dieId: "die_0" };
+  const minimalCardPlayed: GameEvent = {
+    type: "cardPlayed",
+    player_id: "player_0",
+    card_id: "march",
+    mode: "basic",
+  };
+  const inboundRequests: [CreateGameRequest, CreateGameRequest, JoinGameRequest, JoinGameRequest] = [
+    { playerCount: 2 },
+    { playerCount: 2, scenarioId: null, seed: null, heroId: null },
+    {},
+    { sessionToken: null },
+  ];
+  const inboundMessages: ClientMessage[] = [
+    { type: "new_game" },
+    { type: "new_game", hero: null, seed: null },
+    { type: "action", action: PAY_HEROES_ASSAULT_INFLUENCE, epoch: 0 },
+  ];
+
+  expect(driftedInvariants).toEqual([true, true, true, true]);
+  expect(driftedActions).toHaveLength(3);
+  expect(plainError.type).toBe(SERVER_MSG_ERROR);
+  expect(codedError.type).toBe(SERVER_MSG_ERROR);
+  expect(crystalSource.dieId).toBeUndefined();
+  expect(dieSource.dieId).toBe("die_0");
+  expect(minimalCardPlayed.type).toBe("cardPlayed");
+  expect(inboundRequests).toHaveLength(4);
+  expect(inboundMessages).toHaveLength(3);
+
+  // Guardrail: prove the virtual tsc checker actually rejects drifted shapes.
+  const importPath = GENERATED_TYPES_INDEX.replace(/\\/g, "/");
+  const badDiagnostics = typecheckAgainstGeneratedWireTypes(`
+    import type { LegalAction, ServerMessage } from "${importPath}";
+    export const wrongPayHeroes: LegalAction = { PayHeroesAssaultInfluence: {} };
+    export const wrongError: ServerMessage = { type: "error", message: 123 };
+  `);
+  expect(badDiagnostics.length).toBeGreaterThanOrEqual(2);
+});
 
 test("invalid Rust WebSocket frames are reported before callbacks", () => {
   const { connection, options, deliver } = openConnection();
@@ -128,12 +242,21 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
 
     online.deliver(JSON.stringify(fixture["joined"]));
     online.deliver(JSON.stringify(fixture["lobbyUpdate"]));
+    online.deliver(JSON.stringify(fixture["gameStarted"]));
+    online.deliver(JSON.stringify(fixture["redactedStateUpdate"]));
     const lobby = expect.objectContaining({ status: LOBBY_STATUS_LOBBY, playerCount: 2 });
     expect(online.options.onSessionJoined).toHaveBeenCalledWith(
       "FIXTURE", "player_0", "fixture-token", lobby
     );
     expect(online.options.onLobbyUpdate).toHaveBeenCalledTimes(1);
     expect(online.options.onLobbyUpdate).toHaveBeenCalledWith(lobby);
+    expect(online.options.onGameStarted).toHaveBeenCalledWith("FIXTURE");
+    expect(online.options.onGameUpdate).toHaveBeenCalledTimes(1);
+    const [redactedState] = online.options.onGameUpdate.mock.calls[0]!;
+    expect(redactedState.viewerPlayerId).toBe("player_0");
+    expect(redactedState.players[0]?.hand.length).toBeGreaterThan(0);
+    expect(redactedState.players[1]?.hand).toEqual([]);
+    expect(redactedState.players[1]?.handCount).toBeGreaterThan(0);
     expect(online.options.onError).not.toHaveBeenCalled();
 
     const validUpdate = {
@@ -160,6 +283,47 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
       state: { ...initial, currentPlayerId: "" },
     }));
     expect(solo.options.onGameUpdate).toHaveBeenCalledTimes(4);
+
+    // Compile-time verification: every live Rust frame and exhaustive sample must typecheck
+    // directly against the ts-rs generated declarations under strict TypeScript.
+    const samples = fixture["contractSamples"] as Record<string, unknown>;
+    const importPath = GENERATED_TYPES_INDEX.replace(/\\/g, "/");
+    const contractCheckSource = `
+      import type {
+        ClientMessage,
+        GameEvent,
+        HttpErrorResponse,
+        LegalAction,
+        RoomBootstrapResponse,
+        RoomStateResponse,
+        ServerMessage,
+      } from "${importPath}";
+
+      export const liveServerFrames: ServerMessage[] = [
+        ${JSON.stringify(fixture["localSession"])},
+        ${JSON.stringify(fixture["initial"])},
+        ${JSON.stringify(fixture["staleError"])},
+        ${JSON.stringify(fixture["pending"])},
+        ${JSON.stringify(fixture["resolved"])},
+        ${JSON.stringify(fixture["pong"])},
+        ${JSON.stringify(fixture["joined"])},
+        ${JSON.stringify(fixture["lobbyUpdate"])},
+        ${JSON.stringify(fixture["gameStarted"])},
+        ${JSON.stringify(fixture["redactedStateUpdate"])},
+        ${JSON.stringify(fixture["plainError"])},
+      ];
+      export const liveClientFrames: ClientMessage[] = [
+        ${JSON.stringify(fixture["action"])},
+        ${JSON.stringify(fixture["confirm"])},
+      ];
+      export const allLegalActions: LegalAction[] = ${JSON.stringify(samples["legalActions"])};
+      export const allEvents: GameEvent[] = ${JSON.stringify(samples["events"])};
+      export const httpBootstrap: RoomBootstrapResponse = ${JSON.stringify(samples["httpBootstrap"])};
+      export const httpRoomState: RoomStateResponse = ${JSON.stringify(samples["httpRoomState"])};
+      export const httpError: HttpErrorResponse = ${JSON.stringify(samples["httpError"])};
+    `;
+    const diagnostics = typecheckAgainstGeneratedWireTypes(contractCheckSource);
+    expect(diagnostics).toEqual([]);
   } finally {
     solo.connection.disconnect();
     online.connection.disconnect();

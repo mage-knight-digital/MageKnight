@@ -4,9 +4,13 @@ description = "Core types for Mage Knight engine — zero external deps beyond s
 version.workspace = true
 edition.workspace = true
 
+[features]
+ts-export = ["dep:ts-rs"]
+
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
+ts-rs = { workspace = true, optional = true }
 arrayvec = { workspace = true }
 bitflags = { workspace = true }
 

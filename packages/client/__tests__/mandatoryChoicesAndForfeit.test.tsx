@@ -47,6 +47,7 @@ import {
   PENDING_PHASE_SELECT_SPELL,
   type ClientMessage,
   type LegalAction,
+  type RustClientGameState,
   type RustClientGameStateFields,
   type RustClientPendingInfo,
   type RustClientPlayerFields,
@@ -328,7 +329,7 @@ function mountGameProviderWithFakeSocket(options: {
         this.onopen?.();
         this.deliverServerFrame({
           type: "state_update",
-          state: activeSnapshot.state as unknown as Record<string, unknown>,
+          state: activeSnapshot.state as unknown as RustClientGameState,
           legal_actions: activeSnapshot.legalActions,
           epoch: activeSnapshot.epoch,
           events: [],
@@ -371,7 +372,7 @@ function mountGameProviderWithFakeSocket(options: {
       activeSnapshot = next;
       this.queueServerFrame({
         type: "state_update",
-        state: activeSnapshot.state as unknown as Record<string, unknown>,
+        state: activeSnapshot.state as unknown as RustClientGameState,
         legal_actions: activeSnapshot.legalActions,
         epoch: activeSnapshot.epoch,
         events: [],
@@ -435,7 +436,7 @@ function mountGameProviderWithFakeSocket(options: {
       act(() => {
         activeSocket?.deliverServerFrame({
           type: "state_update",
-          state: next.state as unknown as Record<string, unknown>,
+          state: next.state as unknown as RustClientGameState,
           legal_actions: next.legalActions,
           epoch: next.epoch,
           events: [],

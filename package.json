@@ -42,6 +42,7 @@
     "clean": "rm -rf node_modules packages/*/node_modules packages/*/dist bun.lockb",
     "dev:client": "bun run --filter @mage-knight/client dev",
     "dev:server": "cargo run -p mk-server --manifest-path packages/engine-rs/Cargo.toml",
+    "generate:rust-types": "cargo run --locked -p mk-server --features ts-export --bin mk-ts-gen --manifest-path packages/engine-rs/Cargo.toml",
     "dev": "bun run --parallel dev:server dev:client",
     "cli": "cargo run --release --bin mk-cli --manifest-path packages/engine-rs/Cargo.toml",
     "mage-dev": "bun packages/mage-dev/dist/cli.js"

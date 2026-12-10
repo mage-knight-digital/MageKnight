@@ -28,8 +28,11 @@ import {
   SERVER_MSG_SESSION_JOINED,
   SERVER_MSG_STATE_UPDATE,
   type ClientMessage,
+  type GameEvent,
+  type Hero,
   type LegalAction,
   type LobbyState,
+  type RustClientGameState,
 } from "./types";
 
 export type ConnectionStatus = "connecting" | "connected" | "reconnecting" | "disconnected" | "error";
@@ -44,10 +47,10 @@ export interface RustGameConnectionOptions {
   reconnectBaseDelayMs?: number;
   maxReconnectAttempts?: number;
   onGameUpdate: (
-    state: Record<string, unknown>,
+    state: RustClientGameState,
     legalActions: LegalAction[],
     epoch: number,
-    events: unknown[],
+    events: GameEvent[],
     isFreshLocalGame?: boolean
   ) => void;
   onError: (message: string, errorCode?: string) => void;
@@ -98,7 +101,7 @@ export class RustGameConnection {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private pendingNewGame: NewGameMessage | null = null;
-  private pendingHeroSelection: string | null = null;
+  private pendingHeroSelection: Hero | null = null;
   private localSession: LocalSessionCredentials | null = null;
   private lastLocalEpoch: number | null = null;
   private previousLocalSession: LocalSessionCredentials | null = null;
@@ -397,7 +400,7 @@ export class RustGameConnection {
     }
   }
 
-  sendSelectHero(heroId: string): void {
+  sendSelectHero(heroId: Hero): void {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.pendingHeroSelection = null;
       this.sendRaw({ type: CLIENT_MSG_SELECT_HERO, heroId });
@@ -414,7 +417,7 @@ export class RustGameConnection {
     this.sendRaw({ type: CLIENT_MSG_UNDO });
   }
 
-  private sendRaw(msg: unknown): boolean {
+  private sendRaw(msg: ClientMessage): boolean {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(msg));
       return true;
@@ -466,7 +469,7 @@ function buildNewGameMessage(
 ): NewGameMessage {
   const enabledExpansions =
     config.enabledExpansions && config.enabledExpansions.length > 0
-      ? config.enabledExpansions
+      ? [...config.enabledExpansions]
       : undefined;
   const abandonFields = abandonCredentials
     ? {

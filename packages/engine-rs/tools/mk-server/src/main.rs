@@ -9,7 +9,7 @@
 
 mod lobby;
 mod local_sessions;
-mod protocol;
+use mk_server::protocol;
 
 use axum::{
     body::Bytes,

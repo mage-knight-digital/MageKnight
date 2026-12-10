@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 /// Basic mana colors (can be crystals).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum BasicManaColor {
     Red,
@@ -29,6 +30,7 @@ pub enum SpecialManaColor {
 
 /// All mana colors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ManaColor {
     Red,
@@ -99,6 +101,7 @@ pub const ALL_MANA_COLORS: [ManaColor; 6] = [
 
 /// Attack/block element types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Element {
     Physical,
@@ -112,6 +115,7 @@ pub enum Element {
 // =============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Terrain {
     Plains,
@@ -158,6 +162,7 @@ impl Terrain {
 // =============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum GamePhase {
     Setup,
@@ -170,6 +175,7 @@ pub enum GamePhase {
 // =============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum TimeOfDay {
     Day,
@@ -181,6 +187,7 @@ pub enum TimeOfDay {
 // =============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum RoundPhase {
     TacticsSelection,
@@ -192,6 +199,7 @@ pub enum RoundPhase {
 // =============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum CombatPhase {
     RangedSiege,
@@ -205,6 +213,7 @@ pub enum CombatPhase {
 // =============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum CombatType {
     Melee,
@@ -276,6 +285,7 @@ pub enum DeedCardType {
 // =============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Hero {
     Arythea,
@@ -292,6 +302,7 @@ pub enum Hero {
 // =============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum EnemyColor {
     Green,
@@ -307,6 +318,7 @@ pub enum EnemyColor {
 // =============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum EnemyAbilityType {
     Fortified,
@@ -330,6 +342,7 @@ pub enum EnemyAbilityType {
 
 /// Resistance element (subset of Element — no ColdFire).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ResistanceElement {
     Physical,
@@ -363,6 +376,7 @@ pub enum EnemyAbility {
 // =============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum SiteType {
     Village,
@@ -400,6 +414,7 @@ pub type MineColor = BasicManaColor;
 // =============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum TileId {
     // Starting tiles
     #[serde(rename = "starting_a")]
@@ -468,6 +483,7 @@ pub enum TileId {
 // =============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum RampagingEnemyType {
     OrcMarauder,
@@ -479,6 +495,7 @@ pub enum RampagingEnemyType {
 // =============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum UnitState {
     Ready,
@@ -501,6 +518,7 @@ pub enum RestType {
 // =============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum SidewaysAs {
     Move,
@@ -557,6 +575,7 @@ pub enum MoveToAttackConversionType {
 // =============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum GladeWoundChoice {
     Hand,
@@ -580,6 +599,7 @@ pub enum CooperativeResponse {
 // =============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ManaSourceType {
     Die,
