@@ -702,6 +702,70 @@ fn terrain_type_vs_coordinate_modifier_priority_and_stacking() {
         Some(0),
         "Reduction with minimum 2 must not raise a 0-cost Lake up to 2"
     );
+
+    // 7. Positive additive modifiers increase passable terrain cost, stack with reductions,
+    //    and still do not make impassable terrain passable.
+    let coord_increase = terrain_cost_modifier(
+        MOD_A,
+        PLAYER_0_ID,
+        TerrainOrAll::All,
+        2,
+        0,
+        None,
+        Some(target),
+    );
+    let all_reduce_min_2 = terrain_cost_modifier(
+        MOD_B,
+        PLAYER_0_ID,
+        TerrainOrAll::All,
+        -1,
+        2,
+        None,
+        None,
+    );
+    assert_eq!(
+        get_effective_terrain_cost(
+            Terrain::Plains,
+            TimeOfDay::Day,
+            Some(target),
+            std::slice::from_ref(&coord_increase),
+            &pid
+        ),
+        Some(4),
+        "Coordinate +2 modifier should raise Plains (2) to 4 on target"
+    );
+    assert_eq!(
+        get_effective_terrain_cost(
+            Terrain::Plains,
+            TimeOfDay::Day,
+            Some(other),
+            std::slice::from_ref(&coord_increase),
+            &pid
+        ),
+        Some(2),
+        "Coordinate +2 modifier must not affect other hexes"
+    );
+    assert_eq!(
+        get_effective_terrain_cost(
+            Terrain::Mountain,
+            TimeOfDay::Day,
+            Some(target),
+            std::slice::from_ref(&coord_increase),
+            &pid
+        ),
+        None,
+        "Additive increase must not make impassable Mountain passable"
+    );
+    for mods in [
+        vec![coord_increase.clone(), all_reduce_min_2.clone()],
+        vec![all_reduce_min_2, coord_increase],
+    ] {
+        assert_eq!(
+            get_effective_terrain_cost(Terrain::Plains, TimeOfDay::Day, Some(target), &mods, &pid),
+            Some(3),
+            "Plains (2) + 2 - 1 (min 2) should equal 3 regardless of insertion order"
+        );
+    }
 }
 
 #[test]
