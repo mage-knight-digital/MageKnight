@@ -11,36 +11,37 @@ use mk_types::state::{CombatEnemy, CombatState, GameState};
 const SELECT_COMBAT_ENEMY: &str = "select_combat_enemy";
 const MODIFIER_ID: &str = "mod";
 
-/// Instance ids of the enemies a unit's `SelectCombatEnemy` ability can target:
+/// Instance ids of the enemies a `SelectCombatEnemy` template can target:
 /// undefeated, visible enemies the player faces that pass the template's
 /// filters (fortification judged with active modifiers).
 ///
-/// Shared by unit-ability usability and activation, so an ability is offered
-/// only when activating it would have a target.
-pub(crate) fn unit_select_enemy_eligible_ids(
+/// The one eligibility rule for card effects and unit abilities. Unit-ability
+/// usability uses it too, so an ability is offered only when activating it
+/// would have a target.
+pub(crate) fn select_enemy_eligible_ids(
     state: &GameState,
     player_idx: usize,
     combat: &CombatState,
     template: &SelectEnemyTemplate,
 ) -> Vec<String> {
-    unit_select_enemy_targets(state, player_idx, combat, template)
+    select_enemy_targets(state, player_idx, combat, template)
         .map(|enemy| enemy.instance_id.as_str().to_string())
         .collect()
 }
 
-/// Whether a unit's `SelectCombatEnemy` ability has at least one target.
-pub(crate) fn unit_select_enemy_has_target(
+/// Whether a `SelectCombatEnemy` template has at least one target.
+pub(crate) fn select_enemy_has_target(
     state: &GameState,
     player_idx: usize,
     combat: &CombatState,
     template: &SelectEnemyTemplate,
 ) -> bool {
-    unit_select_enemy_targets(state, player_idx, combat, template)
+    select_enemy_targets(state, player_idx, combat, template)
         .next()
         .is_some()
 }
 
-fn unit_select_enemy_targets<'a>(
+fn select_enemy_targets<'a>(
     state: &'a GameState,
     player_idx: usize,
     combat: &'a CombatState,

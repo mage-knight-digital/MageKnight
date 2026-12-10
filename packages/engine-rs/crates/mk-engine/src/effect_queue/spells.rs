@@ -554,46 +554,8 @@ pub(super) fn resolve_select_combat_enemy(
         None => return ResolveResult::Skipped,
     };
 
-    // Filter eligible enemies (same logic as unit-ability version in action_pipeline)
-    let mut eligible_ids: Vec<String> = Vec::new();
-    for enemy in &combat.enemies {
-        if enemy.is_defeated || enemy.is_summoner_hidden {
-            continue;
-        }
-
-        let def = match mk_data::enemies::get_enemy(enemy.enemy_id.as_str()) {
-            Some(d) => d,
-            None => continue,
-        };
-
-        // Apply template filters
-        if template.exclude_fortified
-            && !crate::combat_resolution::enemy_fortification(
-                combat,
-                enemy,
-                def,
-                &state.active_modifiers,
-                Some(&state.players[player_idx].id),
-            )
-            .allows(CombatType::Ranged)
-        {
-            continue;
-        }
-
-        if template.exclude_arcane_immune
-            && crate::combat_resolution::has_ability(def, EnemyAbilityType::ArcaneImmunity)
-        {
-            continue;
-        }
-
-        if let Some(resist) = template.exclude_resistance {
-            if def.resistances.contains(&resist) {
-                continue;
-            }
-        }
-
-        eligible_ids.push(enemy.instance_id.as_str().to_string());
-    }
+    let eligible_ids =
+        crate::select_enemy::select_enemy_eligible_ids(state, player_idx, combat, template);
 
     match eligible_ids.len() {
         0 => {

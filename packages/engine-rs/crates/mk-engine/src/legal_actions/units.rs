@@ -9,7 +9,7 @@ use mk_types::legal_action::LegalAction;
 use mk_types::state::{CombatState, GameState, PlayerFlags};
 
 use crate::commerce;
-use crate::select_enemy::unit_select_enemy_has_target;
+use crate::select_enemy::select_enemy_has_target;
 use crate::unit_eligibility::has_ready_unit_target;
 
 /// Enumerate actions to spend accumulated healing points on wounded units.
@@ -221,7 +221,7 @@ fn ability_is_playable_in_combat_with(
         return false;
     }
     if let UnitAbility::SelectCombatEnemy(template) = &slot.ability {
-        if !unit_select_enemy_has_target(state, player_idx, combat, template) {
+        if !select_enemy_has_target(state, player_idx, combat, template) {
             return false;
         }
     }

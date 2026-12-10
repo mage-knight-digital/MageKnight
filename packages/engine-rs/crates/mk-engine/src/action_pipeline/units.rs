@@ -13,7 +13,7 @@ use crate::undo::UndoStack;
 
 use super::{ApplyError, ApplyResult};
 use crate::select_enemy::{
-    apply_select_enemy_effects, compute_unit_combat_bonuses, unit_select_enemy_eligible_ids,
+    apply_select_enemy_effects, compute_unit_combat_bonuses, select_enemy_eligible_ids,
 };
 use crate::skills::skills_complex;
 
@@ -801,7 +801,7 @@ pub(super) fn apply_select_combat_enemy_activation(
         .as_ref()
         .ok_or_else(|| ApplyError::InternalError("SelectCombatEnemy: no combat".into()))?;
 
-    let eligible_ids = unit_select_enemy_eligible_ids(state, player_idx, combat, &template);
+    let eligible_ids = select_enemy_eligible_ids(state, player_idx, combat, &template);
 
     match eligible_ids.len() {
         0 => {
