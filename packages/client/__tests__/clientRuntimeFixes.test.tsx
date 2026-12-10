@@ -324,13 +324,31 @@ describe("issue #1212 client runtime bug fixes", () => {
         { ConvertInfluenceToBlock: { influence_points: 2, element: null } },
       ];
 
+      const elementalPlayer = createMinimalPlayer({
+        combatAccumulator: {
+          attack: {
+            normal: 0,
+            ranged: 6,
+            siege: 0,
+            normalElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
+            rangedElements: { physical: 0, fire: 2, ice: 2, coldFire: 2 },
+            siegeElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
+          },
+          block: 0,
+          blockElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
+        },
+      });
+
       const htmlUnfortified = renderToStaticMarkup(
         <AnimationDispatcherProvider>
           <GameIntroProvider>
             <PixiAppProvider>
               <GameContext.Provider
                 value={createMockGameContext(
-                  createMinimalState({ combat: combatUnfortified }),
+                  createMinimalState({
+                    players: [elementalPlayer],
+                    combat: combatUnfortified,
+                  }),
                   legalActions
                 )}
               >
@@ -359,7 +377,10 @@ describe("issue #1212 client runtime bug fixes", () => {
             <PixiAppProvider>
               <GameContext.Provider
                 value={createMockGameContext(
-                  createMinimalState({ combat: combatFortified }),
+                  createMinimalState({
+                    players: [elementalPlayer],
+                    combat: combatFortified,
+                  }),
                   []
                 )}
               >

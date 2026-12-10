@@ -737,7 +737,12 @@ describe("PixiTacticCarousel new-round selection reset", () => {
     let emitManaComplete: (() => void) | null = null;
     function AnimationEmitterBridge() {
       const { emit } = useAnimationDispatcher();
-      emitManaComplete = () => emit("mana-source-complete");
+      useEffect(() => {
+        emitManaComplete = () => emit("mana-source-complete");
+        return () => {
+          emitManaComplete = null;
+        };
+      }, [emit]);
       return null;
     }
 
@@ -981,31 +986,33 @@ describe("PlayerHand unit click with updated playerUnits", () => {
 
     const { app, overlayLayer } = createMockPixiApp();
 
-    const makeState = (unitId: typeof UNIT_PEASANTS | typeof UNIT_UTEM_SWORDSMEN) =>
-      createMinimalState({
-        turnOrder: ["player_0"],
-        players: [
-          createMinimalPlayer({
-            commandTokens: 2,
-            hand: [CARD_MARCH],
-            units: [
-              {
-                instanceId: "unit_0",
-                unitId,
-                state: UNIT_STATE_READY,
-                wounded: false,
-              },
-            ],
-          }),
-        ],
-      });
-
     const unitActions: LegalAction[] = [
       { ActivateUnit: { unit_instance_id: "unit_0", ability_index: 0 } },
     ];
 
     const renderHand = (unitId: typeof UNIT_PEASANTS | typeof UNIT_UTEM_SWORDSMEN) => (
-      <GameContext.Provider value={createMockGameContext(makeState(unitId), unitActions)}>
+      <GameContext.Provider
+        value={createMockGameContext(
+          createMinimalState({
+            turnOrder: ["player_0"],
+            players: [
+              createMinimalPlayer({
+                commandTokens: 2,
+                hand: [CARD_MARCH],
+                units: [
+                  {
+                    instanceId: "unit_0",
+                    unitId,
+                    state: UNIT_STATE_READY,
+                    wounded: false,
+                  },
+                ],
+              }),
+            ],
+          }),
+          unitActions
+        )}
+      >
         <AnimationDispatcherProvider>
           <GameIntroProvider>
             <OverlayProvider>

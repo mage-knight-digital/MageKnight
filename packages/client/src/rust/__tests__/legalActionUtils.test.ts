@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   CARD_WOUND,
   CARD_MARCH,
+  HERO_ARYTHEA,
   MANA_RED,
   MANA_BLUE,
   PLAY_SIDEWAYS_AS_MOVE,
@@ -10,7 +11,6 @@ import {
   RECRUIT_SITE_VILLAGE,
   UNIT_STATE_READY,
   UNIT_STATE_SPENT,
-  type CardId,
   type ClientPlayer,
   type UnitId,
 } from "@mage-knight/shared";
@@ -33,6 +33,7 @@ import {
   reputationInfluenceBonus,
 } from "../legalActionUtils";
 import type { LegalAction, RustClientPlayerFields, RustClientUnitFields } from "../types";
+import { createMinimalPlayer } from "../../../__tests__/helpers/clientStateFixtures";
 
 it("keeps actions for duplicate cards in separate hand-slot groups", () => {
   const actions: LegalAction[] = [
@@ -111,55 +112,18 @@ function makeTestPlayer(
   overrides: Partial<ClientPlayer & RustClientPlayerFields> = {},
 ): ClientPlayer & RustClientPlayerFields {
   return {
-    id: "player_0",
-    hero: "arythea" as ClientPlayer["hero"],
-    position: { q: 0, r: 0 },
-    fame: 0,
-    level: 1,
-    reputation: 0,
-    armor: 2,
-    handLimit: 5,
-    commandTokens: 2,
-    hand: [CARD_WOUND, CARD_WOUND, "march" as CardId],
-    deckCount: 10,
-    discardCount: 0,
-    playArea: [],
-    units: [],
-    attachedBanners: [],
-    skills: [],
-    crystals: { red: 0, blue: 0, green: 0, white: 0 },
-    manaTokens: [],
-    keptEnemyTokens: [],
-    movePoints: 0,
-    influencePoints: 9,
-    healingPoints: 0,
-    combatAccumulator: {
-      attack: {
-        normal: 0,
-        ranged: 0,
-        siege: 0,
-        normalElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-        rangedElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-        siegeElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-      },
-      block: 0,
-      blockElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-    },
-    selectedTactic: null,
-    tacticFlipped: false,
-    stolenManaDie: null,
-    hasMovedThisTurn: false,
-    hasTakenActionThisTurn: true,
-    hasCombattedThisTurn: false,
-    usedManaFromSource: false,
-    playedCardFromHandThisTurn: true,
-    isResting: false,
-    knockedOut: false,
-    pending: null,
+    ...createMinimalPlayer({
+      hero: HERO_ARYTHEA,
+      commandTokens: 2,
+      hand: [CARD_WOUND, CARD_WOUND, CARD_MARCH],
+      influencePoints: 9,
+      hasTakenActionThisTurn: true,
+      playedCardFromHandThisTurn: true,
+    }),
     isInteracting: true,
     reputationBonusAppliedThisTurn: true,
     ...overrides,
-  } as ClientPlayer & RustClientPlayerFields;
+  };
 }
 
 describe("site & unit healing allocation helpers", () => {

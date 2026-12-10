@@ -9,11 +9,9 @@ import {
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
   GAME_SEAT_CONTROLLER_LOCAL,
-  ROUND_PHASE_PLAYER_TURNS,
   ROUND_PHASE_TACTICS_SELECTION,
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_SOLO_CONQUEST,
-  type ClientGameState,
   type GameConfig,
 } from "@mage-knight/shared";
 import { GameContext, type GameContextValue } from "../src/context/GameContext";
@@ -48,6 +46,11 @@ import {
   type LegalAction,
   type ServerMessage,
 } from "../src/rust/types";
+import {
+  createMockGameContext,
+  createWirePlayer,
+  createWireState,
+} from "./helpers/clientStateFixtures";
 
 // =============================================================================
 // Happy-DOM test environment helpers
@@ -175,73 +178,21 @@ const HOTSEAT_CONFIG: GameConfig = {
 function makePlayer(
   overrides: Partial<ClientPlayer> = {}
 ): ClientPlayer {
-  return {
-    id: "player_0",
-    hero: "arythea",
-    position: { q: 0, r: 0 },
-    fame: 0,
-    level: 1,
-    reputation: 0,
-    armor: 2,
-    handLimit: 5,
-    commandTokens: 1,
+  return createWirePlayer({
     hand: [],
     handCount: 0,
     deckCount: 0,
     discardCount: 5,
-    playArea: [],
-    units: [],
-    attachedBanners: [],
-    skills: [],
-    crystals: { red: 0, blue: 0, green: 0, white: 0 },
-    manaTokens: [],
-    keptEnemyTokens: [],
-    movePoints: 0,
-    influencePoints: 0,
-    healingPoints: 0,
-    combatAccumulator: {
-      attack: {
-        normal: 0,
-        ranged: 0,
-        siege: 0,
-        normalElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-        rangedElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-        siegeElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-      },
-      block: 0,
-      blockElements: { physical: 0, fire: 0, ice: 0, coldFire: 0 },
-    },
     selectedTactic: "mana_search",
-    tacticFlipped: false,
-    stolenManaDie: null,
-    hasMovedThisTurn: false,
-    hasTakenActionThisTurn: false,
-    hasCombattedThisTurn: false,
-    usedManaFromSource: false,
-    playedCardFromHandThisTurn: false,
-    isResting: false,
-    knockedOut: false,
-    isInteracting: false,
-    reputationBonusAppliedThisTurn: false,
-    pending: null,
     ...overrides,
-  };
+  });
 }
 
 function makeState(
   overrides: Partial<WireClientGameState> = {}
 ): WireClientGameState {
-  return {
-    phase: "round",
-    roundPhase: ROUND_PHASE_PLAYER_TURNS,
-    timeOfDay: "day",
-    round: 1,
-    turnOrder: ["player_0"],
-    currentPlayerId: "player_0",
-    viewerPlayerId: "player_0",
-    endOfRoundAnnouncedBy: null,
+  return createWireState({
     players: [makePlayer()],
-    map: { hexes: {}, tiles: [], tileSlots: {} },
     source: {
       dice: [
         { id: "die_0", color: "red", isDepleted: false, takenByPlayerId: "player_0", isStolenByTactic: false },
@@ -254,37 +205,8 @@ function makeState(
       advancedActions: ["blood_rage", "fire_bolt"],
       spells: ["fireball", "flame_wall"],
     },
-    deckCounts: { spells: 10, advancedActions: 10, artifacts: 10, units: 10 },
-    combat: null,
-    woundPileCount: 16,
-    scenarioEndTriggered: false,
-    gameEnded: false,
-    totalRounds: 6,
-    dummyPlayer: null,
     ...overrides,
-  };
-}
-
-function makeCtx(
-  state: WireClientGameState,
-  legalActions: LegalAction[],
-  sendAction: GameContextValue["sendAction"] = () => {},
-  epoch = 5,
-  myPlayerId = "player_0"
-): GameContextValue {
-  return {
-    // Legacy GameContextValue still uses @mage-knight/shared ClientGameState until #1326.
-    state: state as unknown as ClientGameState,
-    events: [],
-    sendAction,
-    myPlayerId,
-    actionLog: [],
-    clearActionLog: () => {},
-    isActionLogEnabled: false,
-    setActionLogEnabled: () => {},
-    legalActions,
-    epoch,
-  };
+  });
 }
 
 interface WireSnapshot {
@@ -1100,13 +1022,13 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
       const received: Array<{ action: LegalAction; actionEpoch: number | undefined }> = [];
       const dom = mountInDom(
         <GameContext.Provider
-          value={makeCtx(
+          value={createMockGameContext(
             control.state,
             control.legalActions,
             (action, actionEpoch) => {
               received.push({ action, actionEpoch });
             },
-            control.epoch
+            { epoch: control.epoch }
           )}
         >
           <AnimationDispatcherProvider>
@@ -1221,7 +1143,12 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
 
       // 1. Owner sees actionable controls
       const ownerDom = mountInDom(
-        <GameContext.Provider value={makeCtx(state, c.legalActions, () => {}, 10, "player_0")}>
+        <GameContext.Provider
+          value={createMockGameContext(state, c.legalActions, () => {}, {
+            epoch: 10,
+            myPlayerId: "player_0",
+          })}
+        >
           <AnimationDispatcherProvider>
             <GameIntroProvider initialComplete>
               <OverlayProvider>{c.node}</OverlayProvider>
@@ -1237,7 +1164,12 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
 
       // 2. Non-owner with the EXACT same state & legalActions renders nothing
       const nonOwnerDom = mountInDom(
-        <GameContext.Provider value={makeCtx(state, c.legalActions, () => {}, 10, "player_1")}>
+        <GameContext.Provider
+          value={createMockGameContext(state, c.legalActions, () => {}, {
+            epoch: 10,
+            myPlayerId: "player_1",
+          })}
+        >
           <AnimationDispatcherProvider>
             <GameIntroProvider initialComplete>
               <OverlayProvider>{c.node}</OverlayProvider>
