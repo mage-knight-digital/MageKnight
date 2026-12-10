@@ -4,8 +4,9 @@
 > TypeScript protocol, not the live Rust `mk-server` WebSocket. In particular,
 > the live server does not currently require `protocolVersion` or implement the
 > version negotiation described below. See the [Rust wire contract RFC](../plans/rust-websocket-contract-rfc.md)
-> for the current boundary and proposed migration. Retain this page while the
-> legacy schemas and their build consumers are being retired.
+> for the current boundary and migration plan; the live wire types are generated
+> into `packages/client/src/rust/generated/`. Retain this page while the legacy
+> schemas and their build consumers are being retired.
 
 This document defines the versioned Mage Knight WebSocket contract used between clients and `@mage-knight/server`.
 
