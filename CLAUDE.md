@@ -185,7 +185,7 @@ Payment priority (automatic non-card costs — unit abilities, BuySpell, Altar t
 
 Tracks active effects with duration (`Turn`, `Combat`, `Round`, `Permanent`) and scope.
 
-Query functions: `get_effective_terrain_cost()`, `get_effective_sideways_value()`, `is_rule_active()`, `find_replace_cost_for_terrain()`
+Query functions: `get_effective_terrain_cost()`, `get_effective_sideways_value()`, `is_rule_active()`
 
 Modifiers expire automatically at phase boundaries.
 

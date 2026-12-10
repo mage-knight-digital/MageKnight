@@ -1312,6 +1312,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                     amount: 0,
                     minimum: 0,
                     replace_cost: Some(1),
+                    coordinate: None,
                 },
                 duration: ModifierDuration::Turn,
                 scope: ModifierScope::SelfScope,

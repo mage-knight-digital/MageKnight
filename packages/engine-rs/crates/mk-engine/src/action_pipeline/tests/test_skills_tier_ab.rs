@@ -355,8 +355,10 @@ fn secret_ways_passive_mountain_cost() {
     let (mut state, _undo) = setup_with_skill(Hero::Braevalar, "braevalar_secret_ways");
     push_passive_skill_modifiers(&mut state, 0, &mk_types::ids::SkillId::from("braevalar_secret_ways"));
     // Check that mountains now have a replace_cost via modifier
-    let result = crate::movement::find_replace_cost_for_terrain(
+    let result = crate::movement::get_effective_terrain_cost(
         mk_types::enums::Terrain::Mountain,
+        mk_types::enums::TimeOfDay::Day,
+        None,
         &state.active_modifiers,
         &state.players[0].id,
     );

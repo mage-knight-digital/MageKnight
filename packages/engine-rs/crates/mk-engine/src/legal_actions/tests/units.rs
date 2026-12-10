@@ -2826,14 +2826,14 @@ fn delphana_masters_white_enables_blue_cancel_against_crystal_sprites() {
     const DELPHANA_STRIP_DEFENSES_ABILITY: usize = 3;
 
     let (mut state, mut undo) = setup_select_enemy_combat(
-        mk_data::units::DELPHANA_MASTERS_UNIT_ID,
+        mk_data::units::UNIT_DELPHANA_MASTERS,
         UNIT_DM_WHITE,
         &[ENEMY_CRYSTAL_SPRITES],
     );
     state
         .players[0]
         .units
-        .push(make_ready_unit(mk_data::units::DELPHANA_MASTERS_UNIT_ID, UNIT_DM_BLUE));
+        .push(make_ready_unit(mk_data::units::UNIT_DELPHANA_MASTERS, UNIT_DM_BLUE));
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     push_mana_token(&mut state, 0, ManaColor::White);
     push_mana_token(&mut state, 0, ManaColor::Blue);
@@ -2982,14 +2982,14 @@ fn arcane_immune_enemy_keeps_resistance_after_strip_defenses() {
 
     // Blood Demon has Fire resistance AND ArcaneImmunity.
     let (mut state, mut undo) = setup_select_enemy_combat(
-        mk_data::units::DELPHANA_MASTERS_UNIT_ID,
+        mk_data::units::UNIT_DELPHANA_MASTERS,
         UNIT_DM_WHITE,
         &[ENEMY_BLOOD_DEMON],
     );
     state
         .players[0]
         .units
-        .push(make_ready_unit(mk_data::units::DELPHANA_MASTERS_UNIT_ID, UNIT_DM_RED));
+        .push(make_ready_unit(mk_data::units::UNIT_DELPHANA_MASTERS, UNIT_DM_RED));
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     push_mana_token(&mut state, 0, ManaColor::White);
     push_mana_token(&mut state, 0, ManaColor::Red);
@@ -3236,40 +3236,43 @@ fn foresters_terrain_cost_forest_reduced() {
     use crate::movement::get_terrain_cost;
     use mk_types::modifier::*;
 
+    const MOD_FOREST: &str = "test_1";
+
     // Forest day cost = 3, with Foresters -1 = 2
     let base = get_terrain_cost(Terrain::Forest, TimeOfDay::Day).unwrap();
     assert_eq!(base, 3);
 
-    let modifiers = vec![ActiveModifier {
-        id: mk_types::ids::ModifierId::from("test_1"),
+    let mut state = create_solo_game(42, Hero::Arythea);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.time_of_day = TimeOfDay::Day;
+    state.players[0].move_points = 10;
+
+    let pid = state.players[0].id.clone();
+    state.active_modifiers = vec![ActiveModifier {
+        id: mk_types::ids::ModifierId::from(MOD_FOREST),
         effect: ModifierEffect::TerrainCost {
             terrain: TerrainOrAll::Specific(Terrain::Forest),
             amount: -1,
             minimum: 0,
             replace_cost: None,
+            coordinate: None,
         },
         duration: ModifierDuration::Turn,
         scope: ModifierScope::SelfScope,
-        source: ModifierSource::Unit { unit_index: 0, player_id: mk_types::ids::PlayerId::from("player_0") },
+        source: ModifierSource::Unit { unit_index: 0, player_id: pid.clone() },
         created_at_round: 0,
-        created_by_player_id: mk_types::ids::PlayerId::from("player_0"),
+        created_by_player_id: pid,
     }];
 
-    // We test via full movement evaluation — set up state with forest hex
-    let mut state = create_solo_game(42, Hero::Arythea);
-    state.round_phase = RoundPhase::PlayerTurns;
-    state.active_modifiers = modifiers;
-    state.players[0].move_points = 10;
-
-    // Find a forest hex from the starting tile
-    let found = state.map.hexes.iter().find(|(_, h)| h.terrain == Terrain::Forest);
-    if let Some((key, _)) = found {
-        let parts: Vec<&str> = key.split(',').collect();
-        let coord = HexCoord::new(parts[0].parse().unwrap(), parts[1].parse().unwrap());
-        let result = crate::movement::evaluate_move_entry(&state, 0, coord);
-        assert_eq!(result.cost, Some(2), "Forest cost should be reduced from 3 to 2");
-    }
-    // If no forest hex exists on starting tile, that's OK — the modifier logic is tested by unit tests in movement.rs
+    let forest_coord = state
+        .map
+        .hexes
+        .values()
+        .find(|h| h.terrain == Terrain::Forest)
+        .expect("Starting tile should contain a Forest hex")
+        .coord;
+    let result = crate::movement::evaluate_move_entry(&state, 0, forest_coord);
+    assert_eq!(result.cost, Some(2), "Forest cost should be reduced from 3 to 2");
 }
 
 #[test]
@@ -3277,13 +3280,22 @@ fn foresters_terrain_cost_desert_unchanged() {
     // Desert should NOT be affected by Foresters (only forest/hills/swamp)
     use mk_types::modifier::*;
 
-    let pid = mk_types::ids::PlayerId::from("p0");
-    let modifiers = vec![
+    const MOD_FOREST: &str = "test_1";
+    const MOD_HILLS: &str = "test_2";
+    const MOD_SWAMP: &str = "test_3";
+
+    let mut state = create_solo_game(42, Hero::Arythea);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.time_of_day = TimeOfDay::Day;
+    state.players[0].move_points = 10;
+
+    let pid = state.players[0].id.clone();
+    state.active_modifiers = vec![
         ActiveModifier {
-            id: mk_types::ids::ModifierId::from("test_1"),
+            id: mk_types::ids::ModifierId::from(MOD_FOREST),
             effect: ModifierEffect::TerrainCost {
                 terrain: TerrainOrAll::Specific(Terrain::Forest),
-                amount: -1, minimum: 0, replace_cost: None,
+                amount: -1, minimum: 0, replace_cost: None, coordinate: None,
             },
             duration: ModifierDuration::Turn,
             scope: ModifierScope::SelfScope,
@@ -3292,10 +3304,10 @@ fn foresters_terrain_cost_desert_unchanged() {
             created_by_player_id: pid.clone(),
         },
         ActiveModifier {
-            id: mk_types::ids::ModifierId::from("test_2"),
+            id: mk_types::ids::ModifierId::from(MOD_HILLS),
             effect: ModifierEffect::TerrainCost {
                 terrain: TerrainOrAll::Specific(Terrain::Hills),
-                amount: -1, minimum: 0, replace_cost: None,
+                amount: -1, minimum: 0, replace_cost: None, coordinate: None,
             },
             duration: ModifierDuration::Turn,
             scope: ModifierScope::SelfScope,
@@ -3304,10 +3316,10 @@ fn foresters_terrain_cost_desert_unchanged() {
             created_by_player_id: pid.clone(),
         },
         ActiveModifier {
-            id: mk_types::ids::ModifierId::from("test_3"),
+            id: mk_types::ids::ModifierId::from(MOD_SWAMP),
             effect: ModifierEffect::TerrainCost {
                 terrain: TerrainOrAll::Specific(Terrain::Swamp),
-                amount: -1, minimum: 0, replace_cost: None,
+                amount: -1, minimum: 0, replace_cost: None, coordinate: None,
             },
             duration: ModifierDuration::Turn,
             scope: ModifierScope::SelfScope,
@@ -3317,22 +3329,48 @@ fn foresters_terrain_cost_desert_unchanged() {
         },
     ];
 
-    let mut state = create_solo_game(42, Hero::Arythea);
-    state.round_phase = RoundPhase::PlayerTurns;
-    state.active_modifiers = modifiers;
-    state.players[0].move_points = 10;
+    // Confirm Foresters modifiers actually match this player before asserting Desert is unaffected.
+    let forest_coord = state
+        .map
+        .hexes
+        .values()
+        .find(|h| h.terrain == Terrain::Forest)
+        .expect("Starting tile should contain a Forest hex")
+        .coord;
+    assert_eq!(
+        crate::movement::evaluate_move_entry(&state, 0, forest_coord).cost,
+        Some(2),
+        "Foresters modifier should reduce Forest day cost from 3 to 2"
+    );
 
-    // Find a desert hex from the starting tile
-    let found = state.map.hexes.iter().find(|(_, h)| h.terrain == Terrain::Desert);
-    if let Some((key, _)) = found {
-        let parts: Vec<&str> = key.split(',').collect();
-        let coord = HexCoord::new(parts[0].parse().unwrap(), parts[1].parse().unwrap());
-        let result = crate::movement::evaluate_move_entry(&state, 0, coord);
-        if result.cost.is_some() {
-            // Desert day cost = 3, should be unchanged
-            assert_eq!(result.cost, Some(3), "Desert cost should NOT be affected by Foresters");
-        }
-    }
+    // Starting tile A has no Desert hex, so insert one explicitly.
+    let desert_coord = HexCoord::new(5, 0);
+    state.map.hexes.insert(
+        desert_coord.key(),
+        mk_types::state::HexState {
+            coord: desert_coord,
+            terrain: Terrain::Desert,
+            tile_id: TileId::StartingA,
+            site: None,
+            rampaging_enemies: Default::default(),
+            enemies: Default::default(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        },
+    );
+
+    // Desert day cost = 5, night cost = 3; neither should be affected by Foresters.
+    assert_eq!(
+        crate::movement::evaluate_move_entry(&state, 0, desert_coord).cost,
+        Some(5),
+        "Desert day cost should NOT be affected by Foresters"
+    );
+    state.time_of_day = TimeOfDay::Night;
+    assert_eq!(
+        crate::movement::evaluate_move_entry(&state, 0, desert_coord).cost,
+        Some(3),
+        "Desert night cost should NOT be affected by Foresters"
+    );
 }
 
 // =========================================================================

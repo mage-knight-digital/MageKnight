@@ -432,6 +432,7 @@ pub(crate) fn apply_secret_ways(
                             amount: 0,
                             minimum: 0,
                             replace_cost: Some(2),
+                            coordinate: None,
                         },
                         duration: ModifierDuration::Turn,
                         scope: ModifierScope::SelfScope,

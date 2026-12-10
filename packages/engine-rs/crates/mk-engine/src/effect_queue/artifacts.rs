@@ -389,6 +389,7 @@ pub(super) fn apply_druidic_staff_basic(
                                 amount: 0,
                                 minimum: 0,
                                 replace_cost: Some(1),
+                                coordinate: None,
                             },
                             duration: ModifierDuration::Turn,
                             scope: ModifierScope::SelfScope,
@@ -439,6 +440,7 @@ pub(super) fn apply_druidic_staff_powered(
                         amount: -1,
                         minimum: 1,
                         replace_cost: None,
+                        coordinate: None,
                     },
                     duration: ModifierDuration::Turn,
                     scope: ModifierScope::SelfScope,
@@ -457,6 +459,7 @@ pub(super) fn apply_druidic_staff_powered(
                         amount: -1,
                         minimum: 1,
                         replace_cost: None,
+                        coordinate: None,
                     },
                     duration: ModifierDuration::Turn,
                     scope: ModifierScope::SelfScope,
@@ -474,6 +477,7 @@ pub(super) fn apply_druidic_staff_powered(
                         amount: -1,
                         minimum: 1,
                         replace_cost: None,
+                        coordinate: None,
                     },
                     duration: ModifierDuration::Turn,
                     scope: ModifierScope::SelfScope,
@@ -585,7 +589,7 @@ pub(super) fn apply_select_hex_for_cost_reduction(
     state.players[player_idx].pending.active =
         Some(ActivePending::TerrainCostReduction(PendingTerrainCostReduction {
             mode: TerrainCostReductionMode::Hex,
-            reduction: -2,
+            reduction: -1,
             minimum_cost: 2,
             available_coordinates,
             available_terrains: Vec::new(),
@@ -611,7 +615,7 @@ pub(super) fn apply_select_terrain_for_cost_reduction(
     state.players[player_idx].pending.active =
         Some(ActivePending::TerrainCostReduction(PendingTerrainCostReduction {
             mode: TerrainCostReductionMode::Terrain,
-            reduction: -2,
+            reduction: -1,
             minimum_cost: 2,
             available_coordinates: Vec::new(),
             available_terrains,

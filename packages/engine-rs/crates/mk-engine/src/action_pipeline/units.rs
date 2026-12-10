@@ -498,6 +498,7 @@ pub(crate) fn execute_unit_ability(
                         amount,
                         minimum,
                         replace_cost: None,
+                        coordinate: None,
                     },
                 );
             }

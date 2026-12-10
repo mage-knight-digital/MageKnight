@@ -487,6 +487,7 @@ fn flipped_token_expires_interactive_skills() {
             amount: -1,
             minimum: 1,
             replace_cost: None,
+            coordinate: None,
         },
         source: ModifierSource::Skill {
             skill_id: SkillId::from("norowas_prayer_of_weather"),

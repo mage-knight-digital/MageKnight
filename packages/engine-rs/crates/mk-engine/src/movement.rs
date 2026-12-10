@@ -138,67 +138,115 @@ pub fn get_terrain_cost(terrain: Terrain, time_of_day: TimeOfDay) -> Option<u32>
     .map(|c| c as u32)
 }
 
-/// Apply terrain cost modifiers (e.g., Foresters' terrain reduction) to a base cost.
-///
-/// Iterates active modifiers with `TerrainCost` effect, applying cost changes
-/// for matching terrain. The final cost is clamped to `max(0, modifier_minimum)`.
-fn apply_terrain_cost_modifiers(
-    base_cost: u32,
-    terrain: Terrain,
-    modifiers: &[mk_types::modifier::ActiveModifier],
-    player_id: &mk_types::ids::PlayerId,
-) -> u32 {
-    use mk_types::modifier::{ModifierEffect, TerrainOrAll};
-
-    let mut cost = base_cost as i32;
-    let mut min_floor = 0i32;
-
-    for m in modifiers_for(modifiers, ModifierTarget::Player(player_id)) {
-        if let ModifierEffect::TerrainCost { terrain: t, amount, minimum, replace_cost } = &m.effect {
-            let matches = match t {
-                TerrainOrAll::All => true,
-                TerrainOrAll::Specific(tt) => *tt == terrain,
-            };
-            if matches {
-                if let Some(rc) = replace_cost {
-                    cost = *rc as i32;
-                } else {
-                    cost += amount;
-                }
-                min_floor = min_floor.max(*minimum as i32);
-            }
-        }
-    }
-
-    cost.max(min_floor).max(0) as u32
+/// Specificity tier for `ModifierEffect::TerrainCost` modifiers.
+/// Higher specificity overrides lower specificity when selecting `replace_cost`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum TerrainModifierSpecificity {
+    All = 0,
+    Terrain = 1,
+    Coordinate = 2,
 }
 
-/// Check if any modifier provides a `replace_cost` for a normally-impassable terrain.
-/// Returns the effective cost if found (applying all matching modifiers), None otherwise.
-pub fn find_replace_cost_for_terrain(
+fn terrain_cost_specificity(
+    filter_terrain: mk_types::modifier::TerrainOrAll,
+    filter_coord: Option<HexCoord>,
+) -> TerrainModifierSpecificity {
+    if filter_coord.is_some() {
+        TerrainModifierSpecificity::Coordinate
+    } else {
+        match filter_terrain {
+            mk_types::modifier::TerrainOrAll::All => TerrainModifierSpecificity::All,
+            mk_types::modifier::TerrainOrAll::Specific(_) => TerrainModifierSpecificity::Terrain,
+        }
+    }
+}
+
+fn terrain_cost_matches(
+    filter_terrain: mk_types::modifier::TerrainOrAll,
+    filter_coord: Option<HexCoord>,
     terrain: Terrain,
+    coord: Option<HexCoord>,
+) -> bool {
+    if let Some(target) = filter_coord {
+        if coord != Some(target) {
+            return false;
+        }
+    }
+    match filter_terrain {
+        mk_types::modifier::TerrainOrAll::All => true,
+        mk_types::modifier::TerrainOrAll::Specific(tt) => tt == terrain,
+    }
+}
+
+/// Get the effective movement cost for a terrain (and optional hex coordinate)
+/// after applying all matching `TerrainCost` modifiers.
+///
+/// - When `replace_cost` modifiers match, the highest-specificity tier wins
+///   (`Coordinate` > `Terrain` > `All`), breaking same-tier ties by lowest cost.
+/// - Normally-impassable terrains remain impassable (`None`) unless a matching
+///   `replace_cost` modifier exists.
+/// - Additive reductions apply from highest `minimum` to lowest so looser floors
+///   can apply after stricter floors regardless of modifier insertion order, and
+///   a reduction never raises a cost already at or below its `minimum`.
+pub fn get_effective_terrain_cost(
+    terrain: Terrain,
+    time_of_day: TimeOfDay,
+    coord: Option<HexCoord>,
     modifiers: &[mk_types::modifier::ActiveModifier],
     player_id: &mk_types::ids::PlayerId,
 ) -> Option<u32> {
-    use mk_types::modifier::{ModifierEffect, TerrainOrAll};
+    use mk_types::modifier::ModifierEffect;
 
-    let has_replace = modifiers_for(modifiers, ModifierTarget::Player(player_id)).any(|m| {
-        if let ModifierEffect::TerrainCost { terrain: t, replace_cost: Some(_), .. } = &m.effect {
-            match t {
-                TerrainOrAll::All => true,
-                TerrainOrAll::Specific(tt) => *tt == terrain,
+    let base_cost = get_terrain_cost(terrain, time_of_day);
+    let mut best_replace: Option<(TerrainModifierSpecificity, u32)> = None;
+    let mut reductions: Vec<(i32, u32)> = Vec::new();
+    let mut increases: i64 = 0;
+
+    for m in modifiers_for(modifiers, ModifierTarget::Player(player_id)) {
+        if let ModifierEffect::TerrainCost {
+            terrain: t,
+            amount,
+            minimum,
+            replace_cost,
+            coordinate,
+        } = &m.effect
+        {
+            if !terrain_cost_matches(*t, *coordinate, terrain, coord) {
+                continue;
             }
-        } else {
-            false
+            if let Some(rc) = replace_cost {
+                let spec = terrain_cost_specificity(*t, *coordinate);
+                best_replace = Some(match best_replace {
+                    None => (spec, *rc),
+                    Some((prev_spec, _)) if spec > prev_spec => (spec, *rc),
+                    Some((prev_spec, prev_rc)) if spec == prev_spec => {
+                        (prev_spec, prev_rc.min(*rc))
+                    }
+                    Some(prev) => prev,
+                });
+            } else if *amount < 0 {
+                reductions.push((*amount, *minimum));
+            } else if *amount > 0 {
+                increases = increases.saturating_add(i64::from(*amount));
+            }
         }
-    });
-
-    if has_replace {
-        // Use 0 as base — replace_cost will override it
-        Some(apply_terrain_cost_modifiers(0, terrain, modifiers, player_id))
-    } else {
-        None
     }
+
+    let start_cost = match (best_replace, base_cost) {
+        (Some((_, rc)), _) => i64::from(rc),
+        (None, Some(c)) => i64::from(c),
+        (None, None) => return None,
+    };
+
+    let mut cost = start_cost.saturating_add(increases);
+
+    reductions.sort_by_key(|&(_, minimum)| std::cmp::Reverse(minimum));
+    for (amount, minimum) in reductions {
+        let floor = cost.min(i64::from(minimum));
+        cost = cost.saturating_add(i64::from(amount)).max(floor);
+    }
+
+    Some(cost.clamp(0, i64::from(u32::MAX)) as u32)
 }
 
 /// Get the effective explore cost after applying ExploreCostReduction modifiers.
@@ -242,17 +290,15 @@ pub fn evaluate_move_entry(
     let player_id = &state.players[player_idx].id;
 
     // 2. Check terrain passability
-    let base_cost = get_terrain_cost(hex.terrain, state.time_of_day);
-    let cost = if let Some(c) = base_cost {
-        // Normal passable terrain — apply modifiers
-        apply_terrain_cost_modifiers(c, hex.terrain, &state.active_modifiers, player_id)
-    } else {
-        // Normally impassable — check if a modifier provides a replacement cost
-        // (e.g., Secret Ways makes mountains cost 5)
-        match find_replace_cost_for_terrain(hex.terrain, &state.active_modifiers, player_id) {
-            Some(c) => c,
-            None => return MoveEntryResult::blocked(MoveBlockReason::Impassable),
-        }
+    let cost = match get_effective_terrain_cost(
+        hex.terrain,
+        state.time_of_day,
+        Some(coord),
+        &state.active_modifiers,
+        player_id,
+    ) {
+        Some(c) => c,
+        None => return MoveEntryResult::blocked(MoveBlockReason::Impassable),
     };
 
     // 3. Check rampaging enemies
@@ -2788,6 +2834,7 @@ mod tests {
                 amount: -2,
                 minimum: 1,
                 replace_cost: None,
+                coordinate: None,
             },
             created_at_round: 1,
             created_by_player_id: p0_id.clone(),
