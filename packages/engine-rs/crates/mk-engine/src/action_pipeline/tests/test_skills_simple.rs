@@ -2819,7 +2819,7 @@ fn circlet_basic_excludes_shapeshift_until_card_play_applies_conversion() {
         ..CombatState::default()
     }));
     state.offers.common_skills = vec![
-        SkillId::from(mk_data::skills::BRAEVALAR_SHAPESHIFT),
+        SkillId::from(mk_data::skills::SKILL_BRAEVALAR_SHAPESHIFT),
         SkillId::from(DARK_PATHS),
     ];
     state.players[0].hand = vec![CardId::from(CIRCLET), CardId::from(MARCH)];

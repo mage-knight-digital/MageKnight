@@ -1407,7 +1407,7 @@ fn know_your_prey_excludes_ai() {
 
 #[test]
 fn know_your_prey_removes_swift_from_block_requirement() {
-    use mk_data::skills::WOLFHAWK_KNOW_YOUR_PREY as SKILL;
+    use mk_data::skills::SKILL_WOLFHAWK_KNOW_YOUR_PREY as SKILL;
 
     const WOLF_RIDERS_TOKEN: &str = "wolf_riders_1";
 
@@ -1493,7 +1493,7 @@ fn know_your_prey_remove_resistance() {
 
 fn setup_prey_combat(tokens: &[&str]) -> (GameState, UndoStack) {
     let (mut state, undo) =
-        setup_with_skill(Hero::Wolfhawk, mk_data::skills::WOLFHAWK_KNOW_YOUR_PREY);
+        setup_with_skill(Hero::Wolfhawk, mk_data::skills::SKILL_WOLFHAWK_KNOW_YOUR_PREY);
     let tokens: Vec<_> = tokens.iter().copied().map(EnemyTokenId::from).collect();
     crate::combat::execute_enter_combat(&mut state, 0, &tokens, false, None, Default::default())
         .unwrap();
@@ -1512,7 +1512,7 @@ fn choose_prey_option(
         matches!(
             action,
             LegalAction::UseSkill { skill_id }
-                if skill_id.as_str() == mk_data::skills::WOLFHAWK_KNOW_YOUR_PREY
+                if skill_id.as_str() == mk_data::skills::SKILL_WOLFHAWK_KNOW_YOUR_PREY
         )
     });
     if let Some(ActivePending::Choice(choice)) = &state.players[0].pending.active {

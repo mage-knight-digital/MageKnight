@@ -12,6 +12,7 @@
 use arrayvec::ArrayVec;
 use mk_data::cards::CARD_WOUND;
 use mk_data::levels::{get_level_from_fame, get_level_stats, is_skill_level_up};
+use mk_data::skills::SKILL_KRANG_MASTER_OF_CHAOS;
 use mk_data::tactics::{
     get_tactics_for_time, LONG_NIGHT_DECK_REFILL_COUNT, TACTIC_LONG_NIGHT, TACTIC_PLANNING,
     TACTIC_SPARING_POWER,
@@ -822,7 +823,7 @@ fn reset_player_turn_inner(player: &mut PlayerState, clear_hand_limit_bonus: boo
     // Master of Chaos: set free_rotate_available if skill was NOT used this turn
     // Must check BEFORE clearing used_this_turn cooldowns.
     if let Some(ref mut moc) = player.master_of_chaos_state {
-        let skill_id = SkillId::from("krang_master_of_chaos");
+        let skill_id = SkillId::from(SKILL_KRANG_MASTER_OF_CHAOS);
         if !player.skill_cooldowns.used_this_turn.contains(&skill_id) {
             moc.free_rotate_available = true;
         }

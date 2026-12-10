@@ -7,6 +7,10 @@
 //! In solo mode, a player can return their own interactive skill if it was
 //! placed on a previous turn (detected via placement_turn < turn_number).
 
+use mk_data::skills::{
+    SKILL_ARYTHEA_RITUAL_OF_PAIN, SKILL_BRAEVALAR_NATURES_VENGEANCE, SKILL_GOLDYX_SOURCE_OPENING,
+    SKILL_KRANG_MANA_ENHANCEMENT, SKILL_NOROWAS_PRAYER_OF_WEATHER,
+};
 use mk_types::ids::SkillId;
 use mk_types::legal_action::LegalAction;
 use mk_types::modifier::ModifierSource;
@@ -14,11 +18,11 @@ use mk_types::state::GameState;
 
 /// Interactive skills that can be returned, and whether they require combat.
 const RETURNABLE_SKILLS: &[(&str, bool)] = &[
-    ("norowas_prayer_of_weather", false),
-    ("arythea_ritual_of_pain", false),
-    ("braevalar_natures_vengeance", true),
-    ("krang_mana_enhancement", false),
-    ("goldyx_source_opening", false),
+    (SKILL_NOROWAS_PRAYER_OF_WEATHER, false),
+    (SKILL_ARYTHEA_RITUAL_OF_PAIN, false),
+    (SKILL_BRAEVALAR_NATURES_VENGEANCE, true),
+    (SKILL_KRANG_MANA_ENHANCEMENT, false),
+    (SKILL_GOLDYX_SOURCE_OPENING, false),
 ];
 
 /// Enumerate `ReturnInteractiveSkill` actions for skills another player placed in center.
@@ -81,7 +85,7 @@ pub(crate) fn enumerate_returnable_skills(
 /// For Mana Enhancement (auto-triggered), checks its own center state.
 fn solo_return_window_open(state: &GameState, player_idx: usize, skill_str: &str) -> bool {
     match skill_str {
-        "krang_mana_enhancement" => {
+        SKILL_KRANG_MANA_ENHANCEMENT => {
             state.mana_enhancement_center.as_ref()
                 .is_some_and(|c| c.placement_turn < state.turn_number)
         }

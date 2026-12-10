@@ -10,6 +10,7 @@ use mk_data::sites::{
     healing_cost, is_inhabited, CITY_AA_PURCHASE_COST, CITY_ARTIFACT_PURCHASE_COST,
     CITY_ELITE_UNIT_COST, MONASTERY_AA_PURCHASE_COST, SPELL_PURCHASE_COST,
 };
+use mk_data::skills::SKILL_NOROWAS_BONDS_OF_LOYALTY;
 use mk_data::units::{get_unit, is_hero_unit, UnitDefinition, UNIT_THUGS};
 use mk_types::enums::{BasicManaColor, RecruitSite, SiteType};
 use mk_types::ids::{CardId, PlayerId, UnitId, UnitInstanceId};
@@ -18,7 +19,6 @@ use mk_types::state::{GameState, PlayerFlags, PlayerState, PlayerUnit, Site};
 
 use crate::mana::can_afford_basic_mana;
 
-const BONDS_OF_LOYALTY_SKILL_ID: &str = "norowas_bonds_of_loyalty";
 const X_SPACE_REPUTATION: i8 = -7;
 
 // =============================================================================
@@ -702,7 +702,7 @@ pub(crate) fn has_bonds_of_loyalty(player: &PlayerState) -> bool {
     player
         .skills
         .iter()
-        .any(|s| s.as_str() == BONDS_OF_LOYALTY_SKILL_ID)
+        .any(|s| s.as_str() == SKILL_NOROWAS_BONDS_OF_LOYALTY)
 }
 
 /// Compute the influence cost to recruit `unit` at `site` (`recruit_site`),

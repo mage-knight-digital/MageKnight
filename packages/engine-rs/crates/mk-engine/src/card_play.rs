@@ -3,6 +3,7 @@
 //! Matches TS `playCardCommand.ts` and `playCardSidewaysCommand.ts`.
 
 use mk_data::cards::{get_card, CARD_WOUND};
+use mk_data::skills::{SKILL_ARYTHEA_POWER_OF_PAIN, SKILL_KRANG_MANA_ENHANCEMENT};
 use mk_types::legal_action::ManaSourceInfo;
 use mk_types::enums::*;
 use mk_types::modifier::{
@@ -429,7 +430,6 @@ pub(crate) fn play_card_sideways_with_value(
 
     // Power of Pain: consume one activation (one RuleOverride + one SidewaysValue) per wound sideways play.
     if is_wound {
-        const POWER_OF_PAIN: &str = "arythea_power_of_pain";
         let pid = state.players[player_idx].id.clone();
         let mut removed_rule = false;
         let mut removed_value = false;
@@ -437,7 +437,7 @@ pub(crate) fn play_card_sideways_with_value(
             let is_power_of_pain = matches!(
                 &m.source,
                 ModifierSource::Skill { skill_id, player_id }
-                    if skill_id.as_str() == POWER_OF_PAIN && *player_id == pid
+                    if skill_id.as_str() == SKILL_ARYTHEA_POWER_OF_PAIN && *player_id == pid
             );
             if !is_power_of_pain {
                 return true;
@@ -718,18 +718,18 @@ pub(crate) fn check_mana_enhancement_trigger(
         Some(c) => c,
         None => return,
     };
-    let skill_id = SkillId::from("krang_mana_enhancement");
+    let skill_id = SkillId::from(SKILL_KRANG_MANA_ENHANCEMENT);
     let player = &state.players[player_idx];
     // Must have the skill
-    if !player.skills.iter().any(|s| s.as_str() == "krang_mana_enhancement") {
+    if !player.skills.iter().any(|s| s.as_str() == SKILL_KRANG_MANA_ENHANCEMENT) {
         return;
     }
     // Must not be used this round
-    if player.skill_cooldowns.used_this_round.iter().any(|s| s.as_str() == "krang_mana_enhancement") {
+    if player.skill_cooldowns.used_this_round.iter().any(|s| s.as_str() == SKILL_KRANG_MANA_ENHANCEMENT) {
         return;
     }
     // Must not be flipped
-    if player.skill_flip_state.flipped_skills.iter().any(|s| s.as_str() == "krang_mana_enhancement") {
+    if player.skill_flip_state.flipped_skills.iter().any(|s| s.as_str() == SKILL_KRANG_MANA_ENHANCEMENT) {
         return;
     }
 
