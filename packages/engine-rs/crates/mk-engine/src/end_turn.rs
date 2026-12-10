@@ -10,7 +10,7 @@
 //! - `packages/core/src/engine/commands/endRound/timeTransition.ts`
 
 use arrayvec::ArrayVec;
-use mk_data::cards::CARD_WOUND;
+use mk_data::cards::{CARD_MYSTERIOUS_BOX, CARD_SPACE_BENDING, CARD_WOUND};
 use mk_data::levels::{get_level_from_fame, get_level_stats, is_skill_level_up};
 use mk_data::skills::SKILL_KRANG_MASTER_OF_CHAOS;
 use mk_data::tactics::{
@@ -285,7 +285,7 @@ fn apply_mysterious_box_cleanup(state: &mut GameState, player_idx: usize) {
     // Remove any temporary banner attachment for mysterious_box
     state.players[player_idx]
         .attached_banners
-        .retain(|b| b.banner_id.as_str() != "mysterious_box");
+        .retain(|b| b.banner_id.as_str() != CARD_MYSTERIOUS_BOX);
 
     let player = &mut state.players[player_idx];
     match box_state.used_as {
@@ -294,10 +294,10 @@ fn apply_mysterious_box_cleanup(state: &mut GameState, player_idx: usize) {
             if let Some(idx) = player
                 .play_area
                 .iter()
-                .position(|c| c.as_str() == "mysterious_box")
+                .position(|c| c.as_str() == CARD_MYSTERIOUS_BOX)
             {
                 player.play_area.remove(idx);
-                player.hand.push(CardId::from("mysterious_box"));
+                player.hand.push(CardId::from(CARD_MYSTERIOUS_BOX));
             }
         }
         MysteriousBoxUsage::Powered => {
@@ -305,10 +305,10 @@ fn apply_mysterious_box_cleanup(state: &mut GameState, player_idx: usize) {
             if let Some(idx) = player
                 .play_area
                 .iter()
-                .position(|c| c.as_str() == "mysterious_box")
+                .position(|c| c.as_str() == CARD_MYSTERIOUS_BOX)
             {
                 player.play_area.remove(idx);
-                player.removed_cards.push(CardId::from("mysterious_box"));
+                player.removed_cards.push(CardId::from(CARD_MYSTERIOUS_BOX));
             }
         }
         MysteriousBoxUsage::Banner => {
@@ -316,10 +316,10 @@ fn apply_mysterious_box_cleanup(state: &mut GameState, player_idx: usize) {
             if let Some(idx) = player
                 .play_area
                 .iter()
-                .position(|c| c.as_str() == "mysterious_box")
+                .position(|c| c.as_str() == CARD_MYSTERIOUS_BOX)
             {
                 player.play_area.remove(idx);
-                player.discard.push(CardId::from("mysterious_box"));
+                player.discard.push(CardId::from(CARD_MYSTERIOUS_BOX));
             }
         }
         MysteriousBoxUsage::Basic => {
@@ -713,7 +713,7 @@ fn process_time_bending_card_flow(state: &mut GameState, player_idx: usize) {
     let mut return_to_hand = Vec::new();
     let mut set_aside = Vec::new();
     for card in player.play_area.drain(..) {
-        if card.as_str() == "space_bending" {
+        if card.as_str() == CARD_SPACE_BENDING {
             set_aside.push(card);
         } else {
             return_to_hand.push(card);

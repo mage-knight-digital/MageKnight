@@ -1,6 +1,6 @@
 //! Combat handlers: block, attack, damage assignment, burning shield, auto-damage.
 
-use mk_data::cards::CARD_WOUND;
+use mk_data::cards::{CARD_SHIELD_BASH, CARD_WOUND};
 use mk_data::enemies::{attack_count, get_enemy};
 use mk_data::enemy_piles::{draw_enemy_token, enemy_id_from_token};
 use mk_types::enums::*;
@@ -298,7 +298,7 @@ fn apply_shield_bash_on_block(
         player_idx,
         "shield_bash_armor",
         ModifierSource::Card {
-            card_id: CardId::from("shield_bash"),
+            card_id: CardId::from(CARD_SHIELD_BASH),
             player_id: pid,
         },
         ModifierDuration::Combat,

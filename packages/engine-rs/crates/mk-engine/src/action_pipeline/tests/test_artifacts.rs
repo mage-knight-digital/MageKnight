@@ -32,7 +32,7 @@ fn book_of_wisdom_excludes_spells_from_both_modes() {
         let mut state = setup_playing_game(vec![TEST_FIREBALL_CARD_ID, TEST_MARCH_CARD_ID]);
         state.players[0].pending.active = Some(ActivePending::BookOfWisdom(
             mk_types::pending::PendingBookOfWisdom {
-                source_card_id: CardId::from(crate::effect_queue::BOOK_OF_WISDOM_CARD_ID),
+                source_card_id: CardId::from(mk_data::cards::CARD_BOOK_OF_WISDOM),
                 mode,
                 phase: BookOfWisdomPhase::SelectCard,
                 thrown_card_color: None,
@@ -58,7 +58,7 @@ fn tome_of_all_spells_discards_selected_action_card() {
     let mut state = setup_playing_game(vec![TEST_MARCH_CARD_ID]);
     state.players[0].pending.active = Some(ActivePending::TomeOfAllSpells(
         mk_types::pending::PendingTomeOfAllSpells {
-            source_card_id: CardId::from(crate::effect_queue::TOME_OF_ALL_SPELLS_CARD_ID),
+            source_card_id: CardId::from(mk_data::cards::CARD_TOME_OF_ALL_SPELLS),
             mode: EffectMode::Basic,
             phase: mk_types::pending::TomeOfAllSpellsPhase::SelectCard,
             discarded_color: None,

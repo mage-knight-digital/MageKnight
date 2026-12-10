@@ -1,6 +1,6 @@
 //! Artifact card effect handlers and terrain cost reduction.
 
-use mk_data::cards::CARD_WOUND;
+use mk_data::cards::{CARD_DRUIDIC_STAFF, CARD_WOUND};
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::ids::{CardId, SkillId};
@@ -13,7 +13,6 @@ use mk_types::state::*;
 use super::{
     hand_card_effect_choices, ResolveResult,
 };
-use super::DRUIDIC_STAFF_CARD_ID;
 use super::atomic::apply_gain_block;
 use crate::undo::UndoStack;
 
@@ -376,7 +375,7 @@ pub(super) fn apply_druidic_staff_basic(
     let (eligible_indices, options) = hand_card_effect_choices(
         &state.players[player_idx].hand,
         |card_id| {
-            card_id.as_str() != CARD_WOUND && card_id.as_str() != DRUIDIC_STAFF_CARD_ID
+            card_id.as_str() != CARD_WOUND && card_id.as_str() != CARD_DRUIDIC_STAFF
         },
         |card_id| {
             let color = mk_data::cards::get_card_color(card_id.as_str());

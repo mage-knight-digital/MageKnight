@@ -3,6 +3,11 @@
 //! Manages the card offers (face-up display) and draw decks for AAs and spells.
 //! Convention: index 0 = newest (top), last index = oldest (removed at round refresh).
 
+use crate::cards::{
+    CARD_CHARM, CARD_CURE, CARD_FORCE_OF_NATURE, CARD_MAGIC_TALENT, CARD_MANA_CLAIM,
+    CARD_MANA_STORM, CARD_MAXIMAL_EFFECT, CARD_RUSH_OF_ADRENALINE, CARD_SHIELD_BASH,
+    CARD_SPACE_BENDING, CARD_STOUT_RESOLVE, CARD_TRAINING, CARD_WINGS_OF_WIND,
+};
 use mk_types::ids::CardId;
 use mk_types::rng::RngState;
 
@@ -24,7 +29,7 @@ pub fn all_advanced_action_ids() -> Vec<&'static str> {
         "into_the_heat",
         "decompose",
         "ritual_attack",
-        "maximal_effect",
+        CARD_MAXIMAL_EFFECT,
         "blood_of_ancients",
         // Blue (10)
         "ice_bolt",
@@ -33,9 +38,9 @@ pub fn all_advanced_action_ids() -> Vec<&'static str> {
         "ice_shield",
         "temporal_portal",
         "pure_magic",
-        "shield_bash",
+        CARD_SHIELD_BASH,
         "crystal_mastery",
-        "magic_talent",
+        CARD_MAGIC_TALENT,
         "spell_forge",
         // Green (10)
         "refreshing_walk",
@@ -44,10 +49,10 @@ pub fn all_advanced_action_ids() -> Vec<&'static str> {
         "ambush",
         "path_finding",
         "mountain_lore",
-        "force_of_nature",
+        CARD_FORCE_OF_NATURE,
         "regeneration",
-        "stout_resolve",
-        "training",
+        CARD_STOUT_RESOLVE,
+        CARD_TRAINING,
         "power_of_crystals",
         // White (10)
         "swift_bolt",
@@ -57,12 +62,12 @@ pub fn all_advanced_action_ids() -> Vec<&'static str> {
         "heroic_tale",
         "learning",
         "chivalry",
-        "mana_storm",
+        CARD_MANA_STORM,
         "peaceful_moment",
         "dodge_and_weave",
         // Dual (3)
         "explosive_bolt",
-        "rush_of_adrenaline",
+        CARD_RUSH_OF_ADRENALINE,
         "chilling_stare",
     ]
 }
@@ -82,8 +87,8 @@ pub fn all_spell_ids() -> Vec<&'static str> {
         "snowstorm",
         "chill",
         "mist_form",
-        "mana_claim",
-        "space_bending",
+        CARD_MANA_CLAIM,
+        CARD_SPACE_BENDING,
         "mana_bolt",
         // Green (4)
         "restoration",
@@ -93,11 +98,11 @@ pub fn all_spell_ids() -> Vec<&'static str> {
         // White (7)
         "whirlwind",
         "expose",
-        "cure",
+        CARD_CURE,
         "call_to_arms",
         "mind_read",
-        "wings_of_wind",
-        "charm",
+        CARD_WINGS_OF_WIND,
+        CARD_CHARM,
     ]
 }
 
@@ -124,7 +129,7 @@ pub fn create_spell_deck_and_offer(rng: &mut RngState) -> (Vec<CardId>, Vec<Card
 /// players. Solo scenarios remove them from the Spell deck.
 pub const COMPETITIVE_SPELL_IDS: [&str; 4] = [
     "mana_meltdown",
-    "mana_claim",
+    CARD_MANA_CLAIM,
     "energy_flow",
     "mind_read",
 ];

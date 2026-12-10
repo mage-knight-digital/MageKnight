@@ -23,7 +23,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
-use mk_data::cards::CARD_WOUND;
+use mk_data::cards::{CARD_STOUT_RESOLVE, CARD_WOUND};
 use mk_data::enemies::get_enemy;
 use mk_types::enums::{CombatPhase, CombatType, Element, ResistanceElement, SidewaysAs};
 use mk_types::legal_action::{LegalAction, LegalActionSet};
@@ -1873,12 +1873,11 @@ fn build_combat_transposition_key(
     // order distinct because powered Stout Resolve discards non-Wound cards by hand position.
     // Restricted mana tokens (`cannot_power_spells`) also make `pure_mana` order significant
     // because non-spell payments consume the first matching-color token via `.position(...)`.
-    const STOUT_RESOLVE_ID: &str = "stout_resolve";
     let has_active_pending = pending_active_opt.is_some();
     let has_restricted_mana = pure_mana.iter().any(|token| token.cannot_power_spells);
     let preserve_hand_order = root.is_none()
         || has_active_pending
-        || hand.iter().any(|card| card.as_str() == STOUT_RESOLVE_ID);
+        || hand.iter().any(|card| card.as_str() == CARD_STOUT_RESOLVE);
 
     enc.write_if_changed(
         root.is_some_and(|r| {

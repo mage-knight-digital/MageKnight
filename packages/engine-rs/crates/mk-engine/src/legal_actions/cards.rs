@@ -1,4 +1,6 @@
-use mk_data::cards::{get_card, CardCategory, CardDefinition, PoweredBy, CARD_WOUND};
+use mk_data::cards::{
+    get_card, CardCategory, CardDefinition, PoweredBy, CARD_SPACE_BENDING, CARD_WOUND,
+};
 use mk_types::effect::CardEffect;
 use mk_types::enums::*;
 use mk_types::ids::CardId;
@@ -13,8 +15,6 @@ use crate::combat_resolution;
 use crate::effect_queue::{
     is_resolvable_excluding_hand_index, payment_preserves_effect_resources,
 };
-
-const SPACE_BENDING_CARD_ID: &str = "space_bending";
 
 /// True if every category for this effect is Combat (i.e., the card has no non-combat utility).
 fn is_combat_only(categories: &[CardCategory]) -> bool {
@@ -301,7 +301,7 @@ fn enumerate_powered_card(
     let player = &state.players[player_idx];
     // Time Bending chain prevention: cannot play Space Bending powered during a time-bent turn.
     let time_bending_blocked = player.flags.contains(PlayerFlags::IS_TIME_BENT_TURN)
-        && entry.card_id.as_str() == SPACE_BENDING_CARD_ID;
+        && entry.card_id.as_str() == CARD_SPACE_BENDING;
     if time_bending_blocked
         || mode.is_effect_dominated(
             &entry.card_def.powered_effect,

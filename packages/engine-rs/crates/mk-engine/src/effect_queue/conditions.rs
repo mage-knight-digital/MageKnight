@@ -1,7 +1,7 @@
 //! Resolvability checks and condition/scaling evaluators.
 
 use arrayvec::ArrayVec;
-use mk_data::cards::CARD_WOUND;
+use mk_data::cards::{CARD_DRUIDIC_STAFF, CARD_WOUND};
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::legal_action::ManaSourceInfo;
@@ -14,7 +14,6 @@ use super::{
     eligible_action_hand_indices,
     eligible_crystal_gain_colors, eligible_hand_card_indices,
     free_recruit_unit_indices, CrystalGainEligibility,
-    DRUIDIC_STAFF_CARD_ID,
 };
 
 // =============================================================================
@@ -281,7 +280,7 @@ pub(crate) fn is_resolvable_excluding_hand_index(
         CardEffect::DruidicStaffBasic => {
             // Need non-wound card in hand to discard
             !eligible_hand_card_indices(&player.hand, |card_id| {
-                card_id.as_str() != CARD_WOUND && card_id.as_str() != DRUIDIC_STAFF_CARD_ID
+                card_id.as_str() != CARD_WOUND && card_id.as_str() != CARD_DRUIDIC_STAFF
             })
             .is_empty()
         }

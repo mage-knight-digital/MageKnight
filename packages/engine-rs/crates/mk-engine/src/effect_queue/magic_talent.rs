@@ -28,7 +28,7 @@ use crate::card_payment;
 use crate::card_play::{resolve_paid_card_with_continuation, CardPlayResult, PaidCardCast};
 use crate::mana::{self, ManaPaymentSource};
 use crate::undo::UndoStack;
-use mk_data::cards::{CardCategory, CardDefinition};
+use mk_data::cards::{CardCategory, CardDefinition, CARD_SPACE_BENDING};
 use mk_types::effect::CardEffect;
 use mk_types::enums::{BasicManaColor, CombatPhase, ManaColor};
 use mk_types::ids::CardId;
@@ -37,10 +37,6 @@ use mk_types::pending::{
     EffectMode, MagicTalentSpellEntry, PendingChoice,
 };
 use mk_types::state::{GameState, PlayerFlags};
-
-#[cfg(test)]
-pub(crate) const MAGIC_TALENT_CARD_ID: &str = "magic_talent";
-const SPACE_BENDING_CARD_ID: &str = "space_bending";
 
 /// Return the basic mana color of any colored card (Basic Action, Advanced Action,
 /// or Spell). Returns `None` for colorless Artifacts, Wounds, and unknown IDs.
@@ -59,7 +55,7 @@ fn is_offer_spell_castable(
 ) -> bool {
     let player = &state.players[player_idx];
     if mode == EffectMode::Powered
-        && spell_def.id == SPACE_BENDING_CARD_ID
+        && spell_def.id == CARD_SPACE_BENDING
         && player.flags.contains(PlayerFlags::IS_TIME_BENT_TURN)
     {
         return false;

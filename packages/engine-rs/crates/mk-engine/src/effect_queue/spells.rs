@@ -1,6 +1,6 @@
 //! Spell card effect handlers.
 
-use mk_data::cards::CARD_WOUND;
+use mk_data::cards::{CARD_CHARM, CARD_CURE, CARD_MANA_CLAIM, CARD_WINGS_OF_WIND, CARD_WOUND};
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::ids::CardId;
@@ -412,7 +412,7 @@ pub(super) fn execute_mana_claim_mode(
                 player_idx,
                 "mana_claim_sustained",
                 ModifierSource::Card {
-                    card_id: CardId::from("mana_claim"),
+                    card_id: CardId::from(CARD_MANA_CLAIM),
                     player_id,
                 },
                 ModifierDuration::Round,
@@ -517,7 +517,7 @@ pub(super) fn resolve_disease(state: &mut GameState, player_idx: usize) -> Resol
             player_idx,
             "disease_armor",
             ModifierSource::Card {
-                card_id: CardId::from("cure"),
+                card_id: CardId::from(CARD_CURE),
                 player_id: player_id.clone(),
             },
             ModifierDuration::Combat,
@@ -750,8 +750,6 @@ pub(super) fn execute_free_recruit(
     }
 }
 
-pub(super) const WINGS_OF_WIND_CARD_ID: &str = "wings_of_wind";
-
 /// Find active, visible, non-arcane-immune enemies not yet targeted by Wings of Night.
 pub(super) fn wings_of_night_eligible_enemies(state: &GameState) -> Vec<String> {
     let Some(combat) = state.combat.as_ref() else {
@@ -765,7 +763,7 @@ pub(super) fn wings_of_night_eligible_enemies(state: &GameState) -> Vec<String> 
             matches!(&m.effect, ModifierEffect::EnemySkipAttack)
                 && matches!(
                     &m.source,
-                    ModifierSource::Card { card_id, .. } if card_id.as_str() == WINGS_OF_WIND_CARD_ID
+                    ModifierSource::Card { card_id, .. } if card_id.as_str() == CARD_WINGS_OF_WIND
                 )
         })
         .filter_map(|m| {
@@ -882,7 +880,7 @@ pub(super) fn execute_possess_enemy(state: &mut GameState, player_idx: usize, en
         player_idx,
         "possess_skip",
         ModifierSource::Card {
-            card_id: CardId::from("charm"),
+            card_id: CardId::from(CARD_CHARM),
             player_id: player_id.clone(),
         },
         ModifierDuration::Combat,
@@ -898,7 +896,7 @@ pub(super) fn execute_possess_enemy(state: &mut GameState, player_idx: usize, en
         player_idx,
         "possess_attack",
         ModifierSource::Card {
-            card_id: CardId::from("charm"),
+            card_id: CardId::from(CARD_CHARM),
             player_id,
         },
         ModifierDuration::Combat,

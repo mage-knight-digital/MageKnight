@@ -1,6 +1,6 @@
 //! Multi-step and cost-based effect handlers.
 
-use mk_data::cards::CARD_WOUND;
+use mk_data::cards::{CARD_MAXIMAL_EFFECT, CARD_WOUND};
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::ids::{CardId, SourceDieId};
@@ -114,7 +114,7 @@ pub(super) fn apply_maximal_effect(
     let source_card_id = source_card_id
         .cloned()
         .or_else(|| state.players[player_idx].play_area.last().cloned())
-        .unwrap_or_else(|| CardId::from("maximal_effect"));
+        .unwrap_or_else(|| CardId::from(CARD_MAXIMAL_EFFECT));
 
     let multiplier = match mode {
         EffectMode::Basic => 3,

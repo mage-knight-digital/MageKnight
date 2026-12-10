@@ -5,12 +5,11 @@ use super::{eligible_action_hand_indices, ResolveResult};
 use crate::action_result::{ApplyError, ApplyResult};
 use crate::undo::UndoStack;
 use arrayvec::ArrayVec;
+use mk_data::cards::CARD_TRAINING;
 use mk_types::ids::CardId;
 use mk_types::legal_action::LegalAction;
 use mk_types::pending::{ActivePending, BookOfWisdomPhase, EffectMode, PendingTraining};
 use mk_types::state::GameState;
-
-const TRAINING_CARD_ID: &str = "training";
 
 /// Apply Training effect — select a non-wound action card to remove, then gain an AA
 /// of matching color from the offer.
@@ -33,7 +32,7 @@ pub(super) fn apply_training(
     let source_card_id = source_card_id
         .cloned()
         .or_else(|| state.players[player_idx].play_area.last().cloned())
-        .unwrap_or_else(|| CardId::from(TRAINING_CARD_ID));
+        .unwrap_or_else(|| CardId::from(CARD_TRAINING));
 
     state.players[player_idx].pending.active = Some(ActivePending::Training(PendingTraining {
         source_card_id,

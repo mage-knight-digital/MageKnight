@@ -1,6 +1,8 @@
 use super::*;
 use super::utils::{colored_card_offer_entries, scale_effect};
-use mk_data::cards::CARD_WOUND;
+use mk_data::cards::{
+    CARD_BOOK_OF_WISDOM, CARD_DRUIDIC_STAFF, CARD_MAGIC_TALENT, CARD_TOME_OF_ALL_SPELLS, CARD_WOUND,
+};
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::hex::HexCoord;
@@ -5284,7 +5286,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.offers.spells = vec![CardId::from(TEST_MIST_FORM_CARD_ID)]; // Blue
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Blue));
         state.players[0].hand = vec![
-            CardId::from(MAGIC_TALENT_CARD_ID),  // Blue (excluded by hand_index 0)
+            CardId::from(CARD_MAGIC_TALENT),  // Blue (excluded by hand_index 0)
             CardId::from(TEST_MARCH_CARD_ID),    // Green (unmatched)
             CardId::from(TEST_RUBY_RING_CARD_ID), // Artifact (colorless)
             CardId::from(CARD_WOUND),         // Wound (colorless)
@@ -6445,7 +6447,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let mut state = test_state();
         state.players[0].hand = vec![
             CardId::from(CARD_WOUND),
-            CardId::from(DRUIDIC_STAFF_CARD_ID),
+            CardId::from(CARD_DRUIDIC_STAFF),
         ];
         assert!(!is_resolvable(&state, 0, &CardEffect::DruidicStaffBasic));
         let mut queue = EffectQueue::new();
@@ -6460,7 +6462,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let mut state = test_state();
         state.players[0].hand = vec![
             CardId::from(CARD_WOUND),
-            CardId::from(DRUIDIC_STAFF_CARD_ID),
+            CardId::from(CARD_DRUIDIC_STAFF),
             CardId::from(TEST_MARCH_CARD_ID),
             CardId::from(TEST_STAMINA_CARD_ID),
             CardId::from(TEST_SWIFTNESS_CARD_ID),
@@ -6666,12 +6668,12 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             CardId::from(TEST_MARCH_CARD_ID),
             CardId::from(TEST_FIREBALL_CARD_ID),
             CardId::from(CARD_WOUND),
-            CardId::from(BOOK_OF_WISDOM_CARD_ID),
+            CardId::from(CARD_BOOK_OF_WISDOM),
         ];
 
         let action_cards = eligible_colored_hand_cards(
             &hand,
-            BOOK_OF_WISDOM_CARD_ID,
+            CARD_BOOK_OF_WISDOM,
             ColoredHandCardScope::ActionCards,
         );
         assert_eq!(action_cards.len(), 1);
@@ -6721,7 +6723,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let (_, march_color) = select_colored_hand_card(
             &mut player,
             0,
-            BOOK_OF_WISDOM_CARD_ID,
+            CARD_BOOK_OF_WISDOM,
             ColoredHandCardScope::ActionCards,
             HandCardDestination::Removed,
         )
@@ -6733,7 +6735,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let (_, discard_color) = select_colored_hand_card(
             &mut player,
             0,
-            TOME_OF_ALL_SPELLS_CARD_ID,
+            CARD_TOME_OF_ALL_SPELLS,
             ColoredHandCardScope::ActionCards,
             HandCardDestination::Discard,
         )
