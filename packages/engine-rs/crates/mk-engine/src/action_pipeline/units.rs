@@ -257,10 +257,14 @@ pub(crate) fn execute_unit_ability(
     use mk_data::units::UnitAbility;
     match slot.ability {
         UnitAbility::Attack { value, element } => {
-            apply_unit_melee_attack(state, player_idx, value, unit_attack_bonus, element);
+            let boosted = (value as i32 + unit_attack_bonus).max(0) as u32;
+            apply_attack_with_modifiers(state, player_idx, boosted, CombatType::Melee, element);
         }
         UnitAbility::Block { value, element } => {
-            apply_unit_block(state, player_idx, value, unit_block_bonus, element);
+            let boosted = (value as i32 + unit_block_bonus).max(0) as u32;
+            let acc = &mut state.players[player_idx].combat_accumulator;
+            acc.block += boosted;
+            add_to_elemental(&mut acc.block_elements, element, boosted);
         }
         UnitAbility::RangedAttack { value, element } => {
             let boosted = (value as i32 + unit_attack_bonus).max(0) as u32;
@@ -333,7 +337,8 @@ pub(crate) fn execute_unit_ability(
             mana::gain_crystal(&mut state.players[player_idx], color);
         }
         UnitAbility::AttackWithRepCost { value, element, rep_change } => {
-            apply_unit_melee_attack(state, player_idx, value, unit_attack_bonus, element);
+            let boosted = (value as i32 + unit_attack_bonus).max(0) as u32;
+            apply_attack_with_modifiers(state, player_idx, boosted, CombatType::Melee, element);
             let new_rep = (state.players[player_idx].reputation as i16 + rep_change as i16)
                 .clamp(-7, 7) as i8;
             state.players[player_idx].reputation = new_rep;
@@ -358,23 +363,24 @@ pub(crate) fn execute_unit_ability(
                 });
         }
         UnitAbility::AttackOrBlockWoundSelf { value, element } => {
-            match state.combat.as_ref().map(|c| c.phase) {
-                Some(CombatPhase::Attack) => {
-                    apply_unit_melee_attack(state, player_idx, value, unit_attack_bonus, element);
-                }
-                Some(CombatPhase::Block) => {
-                    apply_unit_block(state, player_idx, value, unit_block_bonus, element);
-                }
+            use mk_types::pending::{ActivePending, UnitAbilityChoiceOption};
+            let option = match state.combat.as_ref().map(|c| c.phase) {
+                Some(CombatPhase::Attack) => UnitAbilityChoiceOption::GainAttack { value, element },
+                Some(CombatPhase::Block) => UnitAbilityChoiceOption::GainBlock { value, element },
                 other => {
                     return Err(ApplyError::InternalError(format!(
                         "ActivateUnit: AttackOrBlockWoundSelf not usable in phase {:?}",
                         other
                     )));
                 }
-            }
-            if let Some(idx) = actor.unit_idx {
-                state.players[player_idx].units[idx].wounded = true;
-            }
+            };
+            state.players[player_idx].pending.active =
+                Some(ActivePending::UnitAbilityChoice {
+                    unit_instance_id: unit_instance_id.clone(),
+                    options: vec![option],
+                    wound_self: true,
+                    remaining_choices: 0,
+                });
         }
         UnitAbility::ReadyUnit { max_level } => {
             let eligible = ready_unit_target_indices(&state.players[player_idx].units, max_level);
@@ -708,10 +714,14 @@ fn resolve_unit_ability_choice_option(
             state.players[player_idx].influence_points += value;
         }
         UnitAbilityChoiceOption::GainAttack { value, element } => {
-            apply_unit_melee_attack(state, player_idx, value, unit_attack_bonus, element);
+            let boosted = (value as i32 + unit_attack_bonus).max(0) as u32;
+            apply_attack_with_modifiers(state, player_idx, boosted, CombatType::Melee, element);
         }
         UnitAbilityChoiceOption::GainBlock { value, element } => {
-            apply_unit_block(state, player_idx, value, unit_block_bonus, element);
+            let boosted = (value as i32 + unit_block_bonus).max(0) as u32;
+            let acc = &mut state.players[player_idx].combat_accumulator;
+            acc.block += boosted;
+            add_to_elemental(&mut acc.block_elements, element, boosted);
         }
         UnitAbilityChoiceOption::GainManaToken { color } => {
             state.players[player_idx].pure_mana.push(ManaToken {
@@ -742,11 +752,15 @@ fn resolve_unit_ability_choice_option(
         }
         UnitAbilityChoiceOption::GainColdFireAttack { value, mana_cost } => {
             consume_altem_mana(state, player_idx, mana_cost)?;
-            apply_unit_melee_attack(state, player_idx, value, unit_attack_bonus, Element::ColdFire);
+            let boosted = (value as i32 + unit_attack_bonus).max(0) as u32;
+            apply_attack_with_modifiers(state, player_idx, boosted, CombatType::Melee, Element::ColdFire);
         }
         UnitAbilityChoiceOption::GainColdFireBlock { value, mana_cost } => {
             consume_altem_mana(state, player_idx, mana_cost)?;
-            apply_unit_block(state, player_idx, value, unit_block_bonus, Element::ColdFire);
+            let boosted = (value as i32 + unit_block_bonus).max(0) as u32;
+            let acc = &mut state.players[player_idx].combat_accumulator;
+            acc.block += boosted;
+            add_to_elemental(&mut acc.block_elements, Element::ColdFire, boosted);
         }
         UnitAbilityChoiceOption::TransformAttacksToColdFire => {
             push_combat_modifier(state, player_idx, ModifierEffect::TransformAttacksColdFire);
@@ -779,7 +793,7 @@ fn resolve_unit_ability_choice_option(
         }
     }
 
-    // Wound the unit if needed (persisted AttackOrBlockWoundSelf choice)
+    // Wound the unit if needed (AttackOrBlockWoundSelf)
     if wound_self {
         if let Some(unit) = state.players[player_idx]
             .units
@@ -1001,30 +1015,6 @@ fn push_combat_modifier(
         ModifierScope::SelfScope,
         effect,
     );
-}
-
-fn apply_unit_melee_attack(
-    state: &mut GameState,
-    player_idx: usize,
-    value: u32,
-    bonus: i32,
-    element: Element,
-) {
-    let boosted = (value as i32 + bonus).max(0) as u32;
-    apply_attack_with_modifiers(state, player_idx, boosted, CombatType::Melee, element);
-}
-
-fn apply_unit_block(
-    state: &mut GameState,
-    player_idx: usize,
-    value: u32,
-    bonus: i32,
-    element: Element,
-) {
-    let boosted = (value as i32 + bonus).max(0) as u32;
-    let acc = &mut state.players[player_idx].combat_accumulator;
-    acc.block += boosted;
-    add_to_elemental(&mut acc.block_elements, element, boosted);
 }
 
 /// Apply attack to accumulator, respecting TransformAttacksColdFire and AddSiegeToAttacks modifiers.

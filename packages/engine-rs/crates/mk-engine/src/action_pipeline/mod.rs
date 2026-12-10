@@ -184,8 +184,9 @@ pub fn apply_legal_action(
         }
 
         LegalAction::ResolveChoice { choice_index } => {
-            // Reversible for the active player (checkpoint for cross-player); handler saves
-            // undo history only after validation succeeds.
+            // Undo recording is handled in apply_resolve_choice so validated variants
+            // (UnitAbilityChoice, SelectCombatEnemy, DeepMineChoice) avoid mutating
+            // undo history on rejected choices.
             // Extract source context from the pending choice before it's consumed
             let active = state.players[player_idx].pending.active.as_ref();
             let (source_card, source_skill) = match active {
