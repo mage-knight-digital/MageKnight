@@ -31,8 +31,9 @@ import {
   type LegalAction,
   type LobbyState,
   type OnlineSessionParams,
-  type RustClientGameStateFields,
+  type RustClientGameState,
   type RustClientPendingInfo,
+  type RustClientPlayer,
 } from "../rust";
 import { buildOnlineWsUrl } from "../runtime/rustServerUrl";
 import { HotseatPassScreen } from "../components/HotseatPassScreen";
@@ -63,8 +64,26 @@ interface GameUpdatePayload {
 let nextLogId = 1;
 const DEFAULT_PLAYER_ID = "player_0" as const;
 
-function hasUnredactedPending(player: ClientGameState["players"][number]): boolean {
-  const pending = player.pending as RustClientPendingInfo | null;
+type HotseatPendingView = Partial<Pick<RustClientPendingInfo, "phase">> & {
+  readonly options: readonly string[];
+  readonly cardIds?: readonly string[];
+  readonly skillIds?: readonly string[];
+  readonly selected?: readonly number[];
+  readonly levelUpData?: unknown;
+};
+
+type HotseatViewerPlayer = Pick<RustClientPlayer, "id"> & {
+  readonly hand: readonly string[] | number;
+  readonly pending?: HotseatPendingView | null;
+};
+
+type HotseatViewerState = Pick<RustClientGameState, "viewerPlayerId" | "currentPlayerId"> & {
+  readonly roundPhase: string;
+  readonly players: readonly HotseatViewerPlayer[];
+};
+
+function hasUnredactedPending(player: HotseatViewerPlayer): boolean {
+  const pending = player.pending;
   if (!pending) return false;
   return (
     pending.options.length > 0 ||
@@ -84,7 +103,7 @@ function hasUnredactedPending(player: ClientGameState["players"][number]): boole
  * and `currentPlayerId` when `viewerPlayerId` is absent.
  */
 export function resolveHotseatViewerPlayerId(
-  state: ClientGameState & RustClientGameStateFields
+  state: HotseatViewerState
 ): string {
   if (state.viewerPlayerId && state.viewerPlayerId.length > 0) {
     return state.viewerPlayerId;

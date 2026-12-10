@@ -1,4 +1,3 @@
-import type { ClientPendingInfo, SkillId } from "@mage-knight/shared";
 import type { LegalAction } from "./generated";
 
 /**
@@ -20,6 +19,9 @@ export type {
   CardEndTurnDecision,
   ClientGameState as RustClientGameState,
   ClientMessage,
+  ClientPendingInfo as RustClientPendingInfo,
+  ClientPlayer as RustClientPlayer,
+  ClientPlayerUnit as RustClientPlayerUnit,
   CreateGameRequest,
   GameEvent,
   Hero,
@@ -35,6 +37,7 @@ export type {
   RoomBootstrapResponse,
   RoomStateResponse,
   ServerMessage,
+  SkillId as RustSkillId,
   TacticDecisionData,
 } from "./generated";
 
@@ -82,30 +85,4 @@ export function actionData(action: LegalAction): Record<string, unknown> | undef
 /** Check if a LegalAction matches a given variant name. */
 export function isAction(action: LegalAction, type: string): boolean {
   return actionType(action) === type;
-}
-
-// =============================================================================
-// Legacy-state bridge fields (retired in #1326 when migrating off @mage-knight/shared)
-// =============================================================================
-
-export interface RustClientUnitFields {
-  readonly level?: number;
-  readonly woundCount?: number;
-}
-
-export interface RustClientPlayerFields {
-  readonly handCount?: number;
-  readonly isInteracting?: boolean;
-  readonly reputationBonusAppliedThisTurn?: boolean;
-}
-
-export interface RustClientPendingFields {
-  readonly skillIds?: readonly SkillId[];
-  readonly phase?: string;
-}
-
-export type RustClientPendingInfo = ClientPendingInfo & RustClientPendingFields;
-
-export interface RustClientGameStateFields {
-  readonly viewerPlayerId?: string;
 }

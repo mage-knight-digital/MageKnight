@@ -11,14 +11,13 @@ import {
   RECRUIT_SITE_MONASTERY,
   RECRUIT_SITE_VILLAGE,
   UNITS,
-  type ClientPlayer,
   type UnitId,
   type UnitState,
 } from "@mage-knight/shared";
 import {
   type LegalAction,
-  type RustClientPlayerFields,
-  type RustClientUnitFields,
+  type RustClientPlayer,
+  type RustClientPlayerUnit,
   actionType,
   actionData,
 } from "./types";
@@ -961,7 +960,7 @@ export function getSiteHealingCost(siteType: string | null | undefined): number 
 
 export interface WoundedUnitHealingInfo {
   readonly instanceId: string;
-  readonly unitId: UnitId;
+  readonly unitId: RustClientPlayerUnit["unitId"];
   readonly name: string;
   readonly level: number;
   readonly woundCount: number;
@@ -1008,9 +1007,24 @@ function formatUnitDisplayName(unitId: string): string {
       .join(" ");
 }
 
+type HealingBudgetUnit = Pick<
+  RustClientPlayerUnit,
+  "instanceId" | "unitId" | "wounded" | "state"
+> &
+  Partial<Pick<RustClientPlayerUnit, "level" | "woundCount">>;
+
+type HealingBudgetPlayer = Pick<
+  RustClientPlayer,
+  "isResting" | "reputation" | "influencePoints" | "healingPoints"
+> &
+  Partial<Pick<RustClientPlayer, "isInteracting" | "reputationBonusAppliedThisTurn">> & {
+    readonly hand: readonly string[] | number;
+    readonly units: readonly HealingBudgetUnit[];
+  };
+
 /** Compute healing budget and targets for the Healing Allocation UI. */
 export function computeHealingBudget(
-  player: ClientPlayer & RustClientPlayerFields,
+  player: HealingBudgetPlayer,
   siteType: string | null | undefined,
   legalActions: readonly LegalAction[],
 ): HealingBudgetSummary {
@@ -1039,11 +1053,10 @@ export function computeHealingBudget(
     : 0;
 
   const woundedUnits: WoundedUnitHealingInfo[] = [];
-  for (const rawUnit of player.units) {
-    const unit = rawUnit as typeof rawUnit & RustClientUnitFields;
+  for (const unit of player.units) {
     const woundCount = unit.woundCount ?? (unit.wounded ? 1 : 0);
     if (!unit.wounded || woundCount <= 0) continue;
-    const level = unit.level ?? UNITS[unit.unitId]?.level ?? 1;
+    const level = unit.level ?? UNITS[unit.unitId as UnitId]?.level ?? 1;
     woundedUnits.push({
       instanceId: unit.instanceId,
       unitId: unit.unitId,

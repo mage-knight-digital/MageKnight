@@ -3,6 +3,7 @@ name = "mk-server"
 description = "WebSocket game server for Mage Knight"
 version.workspace = true
 edition.workspace = true
+default-run = "mk-server"
 
 [[bin]]
 name = "mk-server"

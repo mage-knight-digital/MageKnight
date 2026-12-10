@@ -20,7 +20,6 @@ import {
   pickNextHealingAction,
   type HealingAllocationDraft,
 } from "../../rust/legalActionUtils";
-import type { RustClientPlayerFields } from "../../rust/types";
 import "./HealingAllocationOverlay.css";
 
 const ROMAN_LEVELS: Record<number, string> = {
@@ -76,7 +75,7 @@ function HealingAllocationDialog({ onClose }: { onClose: () => void }) {
   const budget = useMemo(() => {
     if (!player) return null;
     return computeHealingBudget(
-      player as typeof player & RustClientPlayerFields,
+      player,
       currentSiteType,
       legalActions,
     );

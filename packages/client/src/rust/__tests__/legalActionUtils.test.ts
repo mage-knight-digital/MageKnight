@@ -10,9 +10,6 @@ import {
   RECRUIT_SITE_VILLAGE,
   UNIT_STATE_READY,
   UNIT_STATE_SPENT,
-  type CardId,
-  type ClientPlayer,
-  type UnitId,
 } from "@mage-knight/shared";
 import {
   computeHealingBudget,
@@ -32,7 +29,7 @@ import {
   pickNextHealingAction,
   reputationInfluenceBonus,
 } from "../legalActionUtils";
-import type { LegalAction, RustClientPlayerFields, RustClientUnitFields } from "../types";
+import type { LegalAction, RustClientPlayer, RustClientPlayerUnit } from "../types";
 
 it("keeps actions for duplicate cards in separate hand-slot groups", () => {
   const actions: LegalAction[] = [
@@ -108,11 +105,11 @@ describe("site conquest reward legal action extractors", () => {
 });
 
 function makeTestPlayer(
-  overrides: Partial<ClientPlayer & RustClientPlayerFields> = {},
-): ClientPlayer & RustClientPlayerFields {
+  overrides: Partial<RustClientPlayer> = {},
+): RustClientPlayer {
   return {
     id: "player_0",
-    hero: "arythea" as ClientPlayer["hero"],
+    hero: "arythea",
     position: { q: 0, r: 0 },
     fame: 0,
     level: 1,
@@ -120,7 +117,8 @@ function makeTestPlayer(
     armor: 2,
     handLimit: 5,
     commandTokens: 2,
-    hand: [CARD_WOUND, CARD_WOUND, "march" as CardId],
+    hand: [CARD_WOUND, CARD_WOUND, CARD_MARCH],
+    handCount: 3,
     deckCount: 10,
     discardCount: 0,
     playArea: [],
@@ -159,7 +157,7 @@ function makeTestPlayer(
     isInteracting: true,
     reputationBonusAppliedThisTurn: true,
     ...overrides,
-  } as ClientPlayer & RustClientPlayerFields;
+  };
 }
 
 describe("site & unit healing allocation helpers", () => {
@@ -191,14 +189,14 @@ describe("site & unit healing allocation helpers", () => {
   });
 
   it("computes site healing budget including pending reputation bonus and poisoned units", () => {
-    const unitLv2 = {
+    const unitLv2: RustClientPlayerUnit = {
       instanceId: "u_guards",
-      unitId: "utem_guardsmen" as UnitId,
+      unitId: "utem_guardsmen",
       state: UNIT_STATE_SPENT,
       wounded: true,
       level: 2,
       woundCount: 2,
-    } as ClientPlayer["units"][number] & RustClientUnitFields;
+    };
 
     const player = makeTestPlayer({
       influencePoints: 4,
@@ -226,14 +224,14 @@ describe("site & unit healing allocation helpers", () => {
   });
 
   it("validates split hero + unit allocations and prevents over-allocation", () => {
-    const unitLv2 = {
+    const unitLv2: RustClientPlayerUnit = {
       instanceId: "u_guards",
-      unitId: "utem_guardsmen" as UnitId,
+      unitId: "utem_guardsmen",
       state: UNIT_STATE_READY,
       wounded: true,
       level: 2,
       woundCount: 1,
-    } as ClientPlayer["units"][number] & RustClientUnitFields;
+    };
 
     const player = makeTestPlayer({
       influencePoints: 9, // 3 HP at Village
@@ -272,14 +270,14 @@ describe("site & unit healing allocation helpers", () => {
   });
 
   it("supports partial and full healing on poisoned units and combines pool + site HP", () => {
-    const poisonedLv2 = {
+    const poisonedLv2: RustClientPlayerUnit = {
       instanceId: "u_poison",
-      unitId: "utem_guardsmen" as UnitId,
+      unitId: "utem_guardsmen",
       state: UNIT_STATE_READY,
       wounded: true,
       level: 2,
       woundCount: 2,
-    } as ClientPlayer["units"][number] & RustClientUnitFields;
+    };
 
     // 1 pool HP + 6 Inf at Monastery (3 buyable HP) = 4 total HP -> enough for full 2-wound heal!
     const player = makeTestPlayer({
@@ -312,14 +310,14 @@ describe("site & unit healing allocation helpers", () => {
   });
 
   it("uses pool-only mode during Resting (blocks site influence healing)", () => {
-    const unitLv2 = {
+    const unitLv2: RustClientPlayerUnit = {
       instanceId: "u_guards",
-      unitId: "utem_guardsmen" as UnitId,
+      unitId: "utem_guardsmen",
       state: UNIT_STATE_READY,
       wounded: true,
       level: 2,
       woundCount: 1,
-    } as ClientPlayer["units"][number] & RustClientUnitFields;
+    };
 
     const player = makeTestPlayer({
       isResting: true,

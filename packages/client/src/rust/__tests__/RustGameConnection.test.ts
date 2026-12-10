@@ -8,37 +8,23 @@ import {
   type RustGameConnectionOptions,
   type SessionMode,
 } from "../RustGameConnection";
+import { findAction, hasAction } from "../legalActionUtils";
 import { LOBBY_STATUS_LOBBY } from "../onlineRoomApi";
 import {
-  SERVER_MSG_ERROR,
   SERVER_MSG_SESSION_JOINED,
   SERVER_MSG_STATE_UPDATE,
-  type ClientMessage,
-  type CreateGameRequest,
-  type GameEvent,
-  type JoinGameRequest,
+  actionData,
+  actionType,
   type LegalAction,
-  type ManaSourceInfo,
-  type ServerMessage,
 } from "../types";
-import type { Element } from "../generated";
+import { formatAction } from "../../utils/formatAction";
 
 const STALE_EPOCH = "stale_epoch";
 const SUBSET_CONFIRM = "SubsetConfirm";
 const PAY_HEROES_ASSAULT_INFLUENCE = "PayHeroesAssaultInfluence" as const;
 const BEGIN_PEACEFUL_MOMENT_HEALING = "BeginPeacefulMomentHealing" as const;
+const APPLY_BLOCK_BOOST = "ApplyBlockBoost" as const;
 const GENERATED_TYPES_INDEX = path.resolve(import.meta.dir, "../generated/index.ts");
-
-type Assert<T extends true> = T;
-type Equal<A, B> =
-  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
-
-type DriftedVariantInvariants = [
-  Assert<Equal<Extract<LegalAction, typeof PAY_HEROES_ASSAULT_INFLUENCE>, typeof PAY_HEROES_ASSAULT_INFLUENCE>>,
-  Assert<Equal<Extract<LegalAction, { PayHeroesAssaultInfluence: unknown }>, never>>,
-  Assert<Equal<Extract<LegalAction, typeof BEGIN_PEACEFUL_MOMENT_HEALING>, typeof BEGIN_PEACEFUL_MOMENT_HEALING>>,
-  Assert<Equal<Extract<LegalAction, { ApplyBlockBoost: unknown }>, { ApplyBlockBoost: { element: Element } }>>,
-];
 
 /**
  * Typecheck a TypeScript snippet against the generated wire declarations using the
@@ -116,57 +102,128 @@ function openConnection(sessionMode?: SessionMode) {
   };
 }
 
-test("generated wire types match drifted variants and optionality rules", () => {
-  const driftedInvariants: DriftedVariantInvariants = [true, true, true, true];
-  const driftedActions: LegalAction[] = [
+test("generated wire types enforce drifted variants and optionality at compile time", () => {
+  const importPath = GENERATED_TYPES_INDEX.replace(/\\/g, "/");
+
+  const validDiagnostics = typecheckAgainstGeneratedWireTypes(`
+    import type {
+      ClientMessage,
+      CreateGameRequest,
+      Element,
+      GameEvent,
+      JoinGameRequest,
+      LegalAction,
+      ManaSourceInfo,
+      ServerMessage,
+    } from "${importPath}";
+
+    type Assert<T extends true> = T;
+    type Equal<A, B> =
+      (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+
+    export type PayHeroesIsUnit = Assert<
+      Equal<Extract<LegalAction, "PayHeroesAssaultInfluence">, "PayHeroesAssaultInfluence">
+    >;
+    export type PayHeroesIsNotObject = Assert<
+      Equal<Extract<LegalAction, { PayHeroesAssaultInfluence: unknown }>, never>
+    >;
+    export type BeginPeacefulMomentHealingPresent = Assert<
+      Equal<Extract<LegalAction, "BeginPeacefulMomentHealing">, "BeginPeacefulMomentHealing">
+    >;
+    export type ApplyBlockBoostPresent = Assert<
+      Equal<
+        Extract<LegalAction, { ApplyBlockBoost: unknown }>,
+        { ApplyBlockBoost: { element: Element } }
+      >
+    >;
+
+    export const validActions: LegalAction[] = [
+      "PayHeroesAssaultInfluence",
+      "BeginPeacefulMomentHealing",
+      { ApplyBlockBoost: { element: "fire" } },
+    ];
+    export const validErrors: ServerMessage[] = [
+      { type: "error", message: "plain error" },
+      { type: "error", message: "stale", errorCode: "stale_epoch" },
+    ];
+    export const validManaSources: ManaSourceInfo[] = [
+      { type: "crystal", color: "red" },
+      { type: "die", color: "blue", dieId: "die_0" },
+    ];
+    export const validEventWithOmittedOptionals: GameEvent = {
+      type: "cardPlayed",
+      player_id: "player_0",
+      card_id: "march",
+      mode: "basic",
+    };
+    export const validInboundRequests: [
+      CreateGameRequest,
+      CreateGameRequest,
+      JoinGameRequest,
+      JoinGameRequest,
+    ] = [
+      { playerCount: 2 },
+      { playerCount: 2, scenarioId: null, seed: null, heroId: null },
+      {},
+      { sessionToken: null },
+    ];
+    export const validInboundMessages: ClientMessage[] = [
+      { type: "new_game" },
+      { type: "new_game", hero: null, seed: null },
+      { type: "action", action: "PayHeroesAssaultInfluence", epoch: 0 },
+    ];
+  `);
+  expect(validDiagnostics).toEqual([]);
+
+  // Guardrail: prove the virtual tsc checker actually rejects drifted shapes and null violations.
+  const badDiagnostics = typecheckAgainstGeneratedWireTypes(`
+    import type { LegalAction, ServerMessage } from "${importPath}";
+    export const wrongPayHeroes: LegalAction = { PayHeroesAssaultInfluence: {} };
+    export const wrongErrorCodeNull: ServerMessage = { type: "error", message: "boom", errorCode: null };
+  `);
+  expect(badDiagnostics.length).toBeGreaterThanOrEqual(2);
+});
+
+test("production action utilities and connection dispatch handle corrected LegalAction variants", () => {
+  const actions: LegalAction[] = [
     PAY_HEROES_ASSAULT_INFLUENCE,
     BEGIN_PEACEFUL_MOMENT_HEALING,
     { ApplyBlockBoost: { element: "fire" } },
   ];
-  const plainError: ServerMessage = { type: SERVER_MSG_ERROR, message: "plain error" };
-  const codedError: ServerMessage = {
-    type: SERVER_MSG_ERROR,
-    message: "stale",
-    errorCode: STALE_EPOCH,
-  };
-  const crystalSource: ManaSourceInfo = { type: "crystal", color: "red" };
-  const dieSource: ManaSourceInfo = { type: "die", color: "blue", dieId: "die_0" };
-  const minimalCardPlayed: GameEvent = {
-    type: "cardPlayed",
-    player_id: "player_0",
-    card_id: "march",
-    mode: "basic",
-  };
-  const inboundRequests: [CreateGameRequest, CreateGameRequest, JoinGameRequest, JoinGameRequest] = [
-    { playerCount: 2 },
-    { playerCount: 2, scenarioId: null, seed: null, heroId: null },
-    {},
-    { sessionToken: null },
-  ];
-  const inboundMessages: ClientMessage[] = [
-    { type: "new_game" },
-    { type: "new_game", hero: null, seed: null },
-    { type: "action", action: PAY_HEROES_ASSAULT_INFLUENCE, epoch: 0 },
-  ];
 
-  expect(driftedInvariants).toEqual([true, true, true, true]);
-  expect(driftedActions).toHaveLength(3);
-  expect(plainError.type).toBe(SERVER_MSG_ERROR);
-  expect(codedError.type).toBe(SERVER_MSG_ERROR);
-  expect(crystalSource.dieId).toBeUndefined();
-  expect(dieSource.dieId).toBe("die_0");
-  expect(minimalCardPlayed.type).toBe("cardPlayed");
-  expect(inboundRequests).toHaveLength(4);
-  expect(inboundMessages).toHaveLength(3);
+  const payHeroes = findAction(actions, PAY_HEROES_ASSAULT_INFLUENCE);
+  const peacefulHealing = findAction(actions, BEGIN_PEACEFUL_MOMENT_HEALING);
+  const blockBoost = findAction(actions, APPLY_BLOCK_BOOST);
 
-  // Guardrail: prove the virtual tsc checker actually rejects drifted shapes.
-  const importPath = GENERATED_TYPES_INDEX.replace(/\\/g, "/");
-  const badDiagnostics = typecheckAgainstGeneratedWireTypes(`
-    import type { LegalAction, ServerMessage } from "${importPath}";
-    export const wrongPayHeroes: LegalAction = { PayHeroesAssaultInfluence: {} };
-    export const wrongError: ServerMessage = { type: "error", message: 123 };
-  `);
-  expect(badDiagnostics.length).toBeGreaterThanOrEqual(2);
+  expect(payHeroes).toBe(PAY_HEROES_ASSAULT_INFLUENCE);
+  expect(hasAction(actions, PAY_HEROES_ASSAULT_INFLUENCE)).toBe(true);
+  expect(actionType(payHeroes!)).toBe(PAY_HEROES_ASSAULT_INFLUENCE);
+  expect(actionData(payHeroes!)).toBeUndefined();
+  expect(formatAction(payHeroes!)).toBe("Pay Heroes Assault Influence");
+
+  expect(peacefulHealing).toBe(BEGIN_PEACEFUL_MOMENT_HEALING);
+  expect(formatAction(peacefulHealing!)).toBe("Begin Peaceful Moment Healing");
+
+  expect(blockBoost).toEqual({ ApplyBlockBoost: { element: "fire" } });
+  expect(actionData(blockBoost!)).toEqual({ element: "fire" });
+
+  const { connection, sent } = openConnection();
+  try {
+    expect(connection.sendAction(payHeroes!, 3)).toBe(true);
+    expect(JSON.parse(sent.mock.calls[0]![0])).toEqual({
+      type: "action",
+      action: PAY_HEROES_ASSAULT_INFLUENCE,
+      epoch: 3,
+    });
+    expect(connection.sendAction(blockBoost!, 4)).toBe(true);
+    expect(JSON.parse(sent.mock.calls[1]![0])).toEqual({
+      type: "action",
+      action: { ApplyBlockBoost: { element: "fire" } },
+      epoch: 4,
+    });
+  } finally {
+    connection.disconnect();
+  }
 });
 
 test("invalid Rust WebSocket frames are reported before callbacks", () => {

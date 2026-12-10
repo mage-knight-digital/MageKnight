@@ -1,13 +1,12 @@
-import type { ClientPlayer, SkillId } from "@mage-knight/shared";
 import type { IndexedSelectionOption } from "../../rust/legalActionUtils";
 import { findAction } from "../../rust/legalActionUtils";
-import type { LegalAction, RustClientPendingInfo } from "../../rust/types";
+import type { LegalAction, RustClientPendingInfo, RustSkillId } from "../../rust/types";
 import { skillImagePath } from "../../utils/skillImagePath";
 
 export interface IndexedCardChoiceItem {
   readonly selectionIndex: number;
   readonly cardId?: string;
-  readonly skillId?: SkillId;
+  readonly skillId?: RustSkillId;
   readonly label: string;
   readonly action: LegalAction;
 }
@@ -41,15 +40,26 @@ function inactiveModel(defaultTitle: string): IndexedCardChoiceViewModel {
   };
 }
 
+type ReadonlyPendingInfo = Pick<RustClientPendingInfo, "kind" | "label" | "phase"> & {
+  readonly options: readonly string[];
+  readonly cardIds?: readonly string[];
+  readonly skillIds?: readonly RustSkillId[];
+};
+
+type IndexedChoicePlayer = {
+  readonly hand: readonly string[] | number;
+  readonly pending?: ReadonlyPendingInfo | null;
+};
+
 export function buildIndexedCardChoiceModel(
-  player: ClientPlayer | null,
+  player: IndexedChoicePlayer | null,
   expectedKind: string,
   defaultTitle: string,
   options: readonly IndexedSelectionOption[],
   legalActions: LegalAction[],
   config: IndexedCardChoiceConfig = {},
 ): IndexedCardChoiceViewModel {
-  const pending = player?.pending as RustClientPendingInfo | null | undefined;
+  const pending = player?.pending;
   const isActive = pending?.kind === expectedKind && options.length > 0;
   if (!isActive || !pending) {
     return inactiveModel(defaultTitle);
@@ -76,7 +86,7 @@ export function buildIndexedCardChoiceModel(
     }
 
     let cardId: string | undefined;
-    let skillId: SkillId | undefined;
+    let skillId: RustSkillId | undefined;
     if (idSource === "skill_strict") {
       skillId = skillIds[opt.selectionIndex];
       if (!skillId) {
