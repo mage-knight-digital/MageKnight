@@ -25,6 +25,7 @@ const DELPHANA_MASTERS: &str = "delphana_masters";
 const MAGIC_FAMILIARS: &str = "magic_familiars";
 const ALTEM_MAGES: &str = "altem_mages";
 const PROWLERS: &str = "prowlers";
+const SHADOW: &str = "shadow";
 const ENEMY_INST_0: &str = "enemy_0";
 const ENEMY_INST_1: &str = "enemy_1";
 
@@ -222,6 +223,20 @@ fn borrowed_heroes_need_the_assault_payment() {
     assert!(!can_cast(&state));
 
     state.combat.as_mut().unwrap().paid_heroes_assault_influence = true;
+    assert!(can_cast(&state));
+}
+
+#[test]
+fn illusionists_cancel_is_not_borrowed_without_an_eligible_enemy() {
+    // Block phase: Illusionists' only combat ability is the White cancel,
+    // which excludes Arcane Immune enemies.
+    let mut state = setup(&[ILLUSIONISTS]);
+    enter_combat(&mut state, CombatPhase::Block, true);
+    state.players[0].pure_mana.push(token(ManaColor::White));
+    state.combat.as_mut().unwrap().enemies[0].enemy_id = EnemyId::from(SHADOW);
+    assert!(!can_cast(&state), "an Arcane Immune enemy is not a cancel target");
+
+    state.combat.as_mut().unwrap().enemies[0].enemy_id = EnemyId::from(PROWLERS);
     assert!(can_cast(&state));
 }
 

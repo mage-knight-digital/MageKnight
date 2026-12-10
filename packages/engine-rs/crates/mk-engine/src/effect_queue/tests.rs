@@ -7702,12 +7702,48 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.offers.units = vec![UnitId::from(TEST_ANY_PHASE_UNIT_ID)];
         state.combat = Some(Box::new(CombatState {
             phase: CombatPhase::Block,
+            enemies: vec![make_combat_enemy("enemy_0", "prowlers", false)],
             ..CombatState::default()
         }));
         assert!(is_resolvable(&state, 0, &CardEffect::CallToArms));
 
         state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
         assert!(!is_resolvable(&state, 0, &CardEffect::CallToArms));
+    }
+
+    #[test]
+    fn card_select_enemy_only_targets_enemies_the_player_faces() {
+        // Cooperative assault: p1 faces only enemy_0, so a card's enemy
+        // selection auto-resolves on it instead of offering enemy_1 too.
+        let mut state = test_state();
+        state.combat = Some(Box::new(CombatState {
+            enemies: vec![
+                make_combat_enemy("enemy_0", "prowlers", false),
+                make_combat_enemy("enemy_1", "prowlers", false),
+            ],
+            enemy_assignments: Some(std::collections::BTreeMap::from([(
+                "p1".to_string(),
+                vec!["enemy_0".to_string()],
+            )])),
+            ..CombatState::default()
+        }));
+
+        let mut queue = EffectQueue::new();
+        queue.push(
+            CardEffect::SelectCombatEnemy {
+                template: mk_types::pending::SelectEnemyTemplate {
+                    skip_attack: true,
+                    ..mk_types::pending::SelectEnemyTemplate::new()
+                },
+            },
+            None,
+        );
+        assert!(matches!(queue.drain(&mut state, 0), DrainResult::Complete));
+        assert!(!state.players[0].pending.has_active());
+        assert!(state.active_modifiers.iter().any(|m| matches!(
+            &m.scope,
+            mk_types::modifier::ModifierScope::OneEnemy { enemy_id } if enemy_id == "enemy_0"
+        )));
     }
 
     #[test]

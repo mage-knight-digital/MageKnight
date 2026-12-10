@@ -1614,8 +1614,9 @@ fn illusionists_cancel_attack_auto_resolves_single_enemy() {
 
 #[test]
 fn illusionists_cancel_attack_excludes_fortified() {
-    // Diggers have Fortified ability — should be excluded
-    let (mut state, mut undo) = setup_select_enemy_combat("illusionists", "unit_ill", &["diggers"]);
+    // Diggers have Fortified ability — the only enemy is filtered out, so the
+    // cancel is not offered.
+    let (mut state, undo) = setup_select_enemy_combat("illusionists", "unit_ill", &["diggers"]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::White,
@@ -1623,26 +1624,58 @@ fn illusionists_cancel_attack_excludes_fortified() {
         cannot_power_spells: false,
     });
 
-    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
-    // Cancel attack (ability_index 1) should NOT be enumerated — diggers are fortified
-    let action = legal.actions.iter().find(|a| matches!(a,
-        LegalAction::ActivateUnit { unit_instance_id, ability_index: 1, .. }
-        if unit_instance_id.as_str() == "unit_ill"
-    ));
-    // It should still be enumerable (filter happens at activation, not enumeration) but
-    // we can verify that activation fizzles with no modifiers
-    if let Some(act) = action {
-        let _ = apply_legal_action(&mut state, &mut undo, 0, act, legal.epoch);
-        // Fizzle: no modifier added (0 eligible enemies)
-        assert!(state.active_modifiers.is_empty(), "should fizzle against fortified-only enemies");
-        assert!(!state.players[0].pending.has_active());
-    }
+    assert!(!illusionists_cancel_offered(&state, &undo));
 }
 
 #[test]
 fn illusionists_cancel_attack_excludes_arcane_immune() {
-    // Shadow has ArcaneImmunity — should be excluded by the filter
-    let (mut state, mut undo) = setup_select_enemy_combat("illusionists", "unit_ill", &["shadow"]);
+    // Shadow has ArcaneImmunity — the only enemy is filtered out.
+    let (mut state, undo) = setup_select_enemy_combat("illusionists", "unit_ill", &["shadow"]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.players[0].pure_mana.push(mk_types::state::ManaToken {
+        color: ManaColor::White,
+        source: mk_types::state::ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+
+    assert!(!illusionists_cancel_offered(&state, &undo));
+}
+
+#[test]
+fn illusionists_cancel_attack_offered_once_fortification_is_nullified() {
+    // Eligibility uses active modifiers: once the Diggers lose Fortified,
+    // the cancel has a target again and is offered.
+    let (mut state, undo) = setup_select_enemy_combat("illusionists", "unit_ill", &["diggers"]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.players[0].pure_mana.push(mk_types::state::ManaToken {
+        color: ManaColor::White,
+        source: mk_types::state::ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let enemy_id = state.combat.as_ref().unwrap().enemies[0].instance_id.as_str().to_string();
+    let nullify = mk_types::pending::SelectEnemyTemplate {
+        nullify_fortified: true,
+        ..mk_types::pending::SelectEnemyTemplate::new()
+    };
+    crate::select_enemy::apply_select_enemy_effects(&mut state, 0, &None, &enemy_id, &nullify)
+        .unwrap();
+
+    assert!(illusionists_cancel_offered(&state, &undo));
+}
+
+fn illusionists_cancel_offered(state: &GameState, undo: &UndoStack) -> bool {
+    enumerate_legal_actions_with_undo(state, 0, undo).actions.iter().any(|a| matches!(a,
+        LegalAction::ActivateUnit { unit_instance_id, ability_index: 1, .. }
+        if unit_instance_id.as_str() == "unit_ill"
+    ))
+}
+
+#[test]
+fn illusionists_cancel_attack_not_offered_without_eligible_enemy() {
+    // Diggers are fortified and Shadow is Arcane Immune: the cancel filters
+    // out both, so offering it would only waste the White mana and the unit.
+    let (mut state, undo) =
+        setup_select_enemy_combat("illusionists", "unit_ill", &["diggers", "shadow"]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::White,
@@ -1651,14 +1684,13 @@ fn illusionists_cancel_attack_excludes_arcane_immune() {
     });
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
-    let action = legal.actions.iter().find(|a| matches!(a,
-        LegalAction::ActivateUnit { unit_instance_id, ability_index: 1, .. }
-        if unit_instance_id.as_str() == "unit_ill"
-    ));
-    if let Some(act) = action {
-        let _ = apply_legal_action(&mut state, &mut undo, 0, act, legal.epoch);
-        assert!(state.active_modifiers.is_empty(), "should fizzle against arcane immune");
-    }
+    assert!(
+        !legal.actions.iter().any(|a| matches!(a,
+            LegalAction::ActivateUnit { unit_instance_id, ability_index: 1, .. }
+            if unit_instance_id.as_str() == "unit_ill"
+        )),
+        "cancel attack must not be offered when no enemy passes its filters"
+    );
 }
 
 #[test]
@@ -1837,6 +1869,32 @@ fn shocktroops_weaken_applies_armor_and_attack_modifiers() {
     ));
     assert!(has_armor_mod, "weaken should apply armor -1");
     assert!(has_attack_mod, "weaken should apply attack -1");
+}
+
+#[test]
+fn shocktroops_weaken_unfiltered_still_offered_against_arcane_immune() {
+    // Weaken has no target filters, so an Arcane Immune enemy is still a target.
+    let (mut state, undo) = setup_select_enemy_combat("shocktroops", "unit_st", &["shadow"]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+
+    assert!(shocktroops_weaken_offered(&state, &undo));
+}
+
+#[test]
+fn shocktroops_weaken_not_offered_once_every_enemy_is_defeated() {
+    let (mut state, undo) = setup_select_enemy_combat("shocktroops", "unit_st", &["prowlers"]);
+    let combat = state.combat.as_mut().unwrap();
+    combat.phase = CombatPhase::Attack;
+    combat.enemies[0].is_defeated = true;
+
+    assert!(!shocktroops_weaken_offered(&state, &undo));
+}
+
+fn shocktroops_weaken_offered(state: &GameState, undo: &UndoStack) -> bool {
+    enumerate_legal_actions_with_undo(state, 0, undo).actions.iter().any(|a| matches!(a,
+        LegalAction::ActivateUnit { unit_instance_id, ability_index: 1, .. }
+        if unit_instance_id.as_str() == "unit_st"
+    ))
 }
 
 #[test]
@@ -2688,8 +2746,9 @@ fn amotep_freezers_freeze_applies_skip_attack_and_armor_reduction() {
 
 #[test]
 fn amotep_freezers_excludes_ice_resistant() {
-    // Crystal sprites have Ice resistance — should be excluded by freeze template
-    let (mut state, mut undo) = setup_select_enemy_combat("amotep_freezers", "unit_af", &["crystal_sprites"]);
+    // Crystal sprites have Ice resistance — the only enemy is filtered out, so
+    // freeze is not offered.
+    let (mut state, undo) = setup_select_enemy_combat("amotep_freezers", "unit_af", &["crystal_sprites"]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::Blue,
@@ -2702,10 +2761,7 @@ fn amotep_freezers_excludes_ice_resistant() {
         LegalAction::ActivateUnit { unit_instance_id, ability_index: 2, .. }
         if unit_instance_id.as_str() == "unit_af"
     ));
-    if let Some(act) = action {
-        let _ = apply_legal_action(&mut state, &mut undo, 0, act, legal.epoch);
-        assert!(state.active_modifiers.is_empty(), "freeze should fizzle against ice-resistant enemies");
-    }
+    assert!(action.is_none(), "freeze must not be offered against only ice-resistant enemies");
 }
 
 #[test]
