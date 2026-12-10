@@ -1,5 +1,6 @@
 # yaml-language-server: $schema=https://www.coderabbit.ai/integrations/schema.v3.json
 version: 3
+inheritance: true
 reviews:
   behavior:
     profile: chill

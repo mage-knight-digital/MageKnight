@@ -1,7 +1,7 @@
 ---
 id: anti-slop-architecture
 name: Anti-Slop Architecture & Drift
-mode: warning
+mode: error
 paths:
   - "**/*.rs"
   - "**/*.ts"

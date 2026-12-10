@@ -1,7 +1,7 @@
 ---
 id: test-integrity
 name: Test Integrity (No Test Theater)
-mode: warning
+mode: error
 paths:
   - "**/*.rs"
   - "**/*.ts"
