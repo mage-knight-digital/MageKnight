@@ -12,7 +12,7 @@
  * - Content (wedges) can smoothly transition when items change
  */
 
-import { useEffect, useRef, useCallback, useMemo, useId } from "react";
+import { useEffect, useLayoutEffect, useRef, useCallback, useMemo, useId } from "react";
 import { Container, Graphics, Text, BlurFilter } from "pixi.js";
 import { usePixiApp } from "../../contexts/PixiAppContext";
 import { AnimationManager, Easing } from "../GameBoard/pixi/animations";
@@ -119,8 +119,10 @@ export function PixiPieMenu({
   // Stable callback refs
   const onCancelRef = useRef(onCancel);
   const onSelectRef = useRef(onSelect);
-  onCancelRef.current = onCancel;
-  onSelectRef.current = onSelect;
+  useLayoutEffect(() => {
+    onCancelRef.current = onCancel;
+    onSelectRef.current = onSelect;
+  }, [onCancel, onSelect]);
 
   // Calculate sizes based on viewport (memoized to avoid recalc)
   const sizes = useMemo(() => {

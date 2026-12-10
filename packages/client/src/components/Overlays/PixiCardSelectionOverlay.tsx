@@ -8,7 +8,7 @@
  * Used for rest completion, discard-as-cost, Crystal Joy reclaim, etc.
  */
 
-import { useEffect, useRef, useCallback, useId } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useCallback, useId } from "react";
 import { Container, Graphics, Text, Sprite } from "pixi.js";
 import type { CardId } from "@mage-knight/shared";
 import { usePixiApp } from "../../contexts/PixiAppContext";
@@ -80,11 +80,13 @@ export function PixiCardSelectionOverlay({
 
   // Keep mutable refs for callbacks used inside PixiJS event handlers
   const onSelectRef = useRef(onSelect);
-  onSelectRef.current = onSelect;
   const onSkipRef = useRef(onSkip);
-  onSkipRef.current = onSkip;
   const onUndoRef = useRef(onUndo);
-  onUndoRef.current = onUndo;
+  useLayoutEffect(() => {
+    onSelectRef.current = onSelect;
+    onSkipRef.current = onSkip;
+    onUndoRef.current = onUndo;
+  }, [onSelect, onSkip, onUndo]);
 
   // Refs for imperative visual updates
   const cardContainersRef = useRef<Container[]>([]);
@@ -95,10 +97,17 @@ export function PixiCardSelectionOverlay({
   const screenHeight = typeof window !== "undefined" ? window.innerHeight : 1080;
 
   // Determine which cards are selectable (by index, since cardFilter works on CardId)
-  const selectableIndices = useRef<Set<number>>(new Set());
-  selectableIndices.current = new Set(
-    cards.map((_, i) => i).filter((i) => !cardFilter || cardFilter(cards[i] as CardId))
+  const selectableIndexSet = useMemo(
+    () =>
+      new Set(
+        cards.map((_, i) => i).filter((i) => !cardFilter || cardFilter(cards[i] as CardId))
+      ),
+    [cards, cardFilter]
   );
+  const selectableIndices = useRef<Set<number>>(selectableIndexSet);
+  useLayoutEffect(() => {
+    selectableIndices.current = selectableIndexSet;
+  }, [selectableIndexSet]);
 
   // Grid layout calculations
   const cardsPerRow = Math.max(1, Math.min(cards.length, 4));

@@ -58,21 +58,19 @@ export function EnemyTooltipContent({
   startIndex = 0,
   isRampaging = false,
 }: EnemyTooltipContentProps) {
-  let lineIndex = startIndex;
-
-  const getLineStyle = () => {
-    const delay = isAnimating ? `${lineIndex++ * 0.08}s` : "0s";
-    return { animationDelay: delay };
-  };
+  const getLineStyle = (index: number) => ({
+    animationDelay: isAnimating ? `${index * 0.08}s` : "0s",
+  });
 
   // Filter to only revealed enemies with token IDs
   const revealedEnemies = enemies.filter((e) => e.isRevealed && e.tokenId);
   const unrevealedCount = enemies.filter((e) => !e.isRevealed).length;
+  const enemyBaseIndex = startIndex + (showHeader ? 1 : 0);
 
   return (
     <div className="enemy-tooltip">
       {showHeader && (
-        <div className="enemy-tooltip__header" style={getLineStyle()}>
+        <div className="enemy-tooltip__header" style={getLineStyle(startIndex)}>
           GUARDED BY
         </div>
       )}
@@ -90,7 +88,7 @@ export function EnemyTooltipContent({
             <div
               key={idx}
               className={`enemy-tooltip__enemy ${isRampaging ? "enemy-tooltip__enemy--rampaging" : ""}`}
-              style={getLineStyle()}
+              style={getLineStyle(enemyBaseIndex + idx)}
             >
               <div className="enemy-tooltip__enemy-header">
                 {tokenBackPath && (
@@ -119,7 +117,7 @@ export function EnemyTooltipContent({
           <div
             key={idx}
             className={`enemy-tooltip__enemy ${isRampaging ? "enemy-tooltip__enemy--rampaging" : ""}`}
-            style={getLineStyle()}
+            style={getLineStyle(enemyBaseIndex + idx)}
           >
             <div className="enemy-tooltip__enemy-header">
               {tokenBackPath && (
@@ -232,7 +230,10 @@ export function EnemyTooltipContent({
       })}
 
       {unrevealedCount > 0 && (
-        <div className="enemy-tooltip__unrevealed" style={getLineStyle()}>
+        <div
+          className="enemy-tooltip__unrevealed"
+          style={getLineStyle(enemyBaseIndex + revealedEnemies.length)}
+        >
           {unrevealedCount} unrevealed {unrevealedCount === 1 ? "enemy" : "enemies"}
         </div>
       )}

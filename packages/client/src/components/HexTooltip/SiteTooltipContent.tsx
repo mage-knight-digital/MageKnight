@@ -230,16 +230,17 @@ function getSiteInfo({ site, timeOfDay, enemies }: GetSiteInfoOptions): SiteInfo
 
 export function SiteTooltipContent({ site, isAnimating, startIndex = 0, timeOfDay, enemies }: SiteTooltipContentProps) {
   const info = getSiteInfo({ site, timeOfDay, enemies });
-  let lineIndex = startIndex;
-
-  const getLineStyle = () => {
-    const delay = isAnimating ? `${lineIndex++ * 0.08}s` : "0s";
-    return { animationDelay: delay };
-  };
+  const getLineStyle = (index: number) => ({
+    animationDelay: isAnimating ? `${index * 0.08}s` : "0s",
+  });
+  const fightIndex = startIndex + 2;
+  const rewardIndex = fightIndex + (info.fight ? 1 : 0);
+  const interactionIndex = rewardIndex + (info.reward ? 1 : 0);
+  const specialBaseIndex = interactionIndex + (info.interaction ? 1 : 0);
 
   return (
     <div className="site-tooltip">
-      <div className="site-tooltip__header" style={getLineStyle()}>
+      <div className="site-tooltip__header" style={getLineStyle(startIndex)}>
         <span className="site-tooltip__name">{info.name}</span>
         {site.isConquered && (
           <span className="site-tooltip__status site-tooltip__status--conquered">
@@ -248,10 +249,10 @@ export function SiteTooltipContent({ site, isAnimating, startIndex = 0, timeOfDa
         )}
       </div>
 
-      <div className="site-tooltip__divider" style={getLineStyle()} />
+      <div className="site-tooltip__divider" style={getLineStyle(startIndex + 1)} />
 
       {info.fight && (
-        <div className="site-tooltip__line" style={getLineStyle()}>
+        <div className="site-tooltip__line" style={getLineStyle(fightIndex)}>
           <span className="site-tooltip__line-icon">
             <GameIcon type="combat" size={20} />
           </span>
@@ -260,7 +261,7 @@ export function SiteTooltipContent({ site, isAnimating, startIndex = 0, timeOfDa
       )}
 
       {info.reward && (
-        <div className="site-tooltip__line" style={getLineStyle()}>
+        <div className="site-tooltip__line" style={getLineStyle(rewardIndex)}>
           <span className="site-tooltip__line-icon">
             <GameIcon type="fame" size={20} />
           </span>
@@ -269,7 +270,7 @@ export function SiteTooltipContent({ site, isAnimating, startIndex = 0, timeOfDa
       )}
 
       {info.interaction && (
-        <div className="site-tooltip__line" style={getLineStyle()}>
+        <div className="site-tooltip__line" style={getLineStyle(interactionIndex)}>
           <span className="site-tooltip__line-icon">
             <GameIcon type={site.siteType === SITE_MINE || site.siteType === SITE_DEEP_MINE ? "end_turn" : "influence"} size={20} />
           </span>
@@ -281,7 +282,7 @@ export function SiteTooltipContent({ site, isAnimating, startIndex = 0, timeOfDa
         <div
           key={i}
           className="site-tooltip__line site-tooltip__line--special"
-          style={getLineStyle()}
+          style={getLineStyle(specialBaseIndex + i)}
         >
           <span className="site-tooltip__line-icon">
             <GameIcon type="fortified" size={20} />

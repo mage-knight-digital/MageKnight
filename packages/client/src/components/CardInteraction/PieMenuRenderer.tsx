@@ -7,7 +7,7 @@
  * Uses the shared PixiJS Application from PixiAppContext to avoid WebGL context conflicts.
  */
 
-import { useEffect, useRef, useCallback, useId, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useCallback, useId, useState } from "react";
 import { Container, Graphics, Text, BlurFilter, Sprite, Texture } from "pixi.js";
 import type { CardId } from "@mage-knight/shared";
 import { usePixiApp } from "../../contexts/PixiAppContext";
@@ -120,20 +120,32 @@ export function PieMenuRenderer({
   const timeoutIdsRef = useRef<number[]>([]);
 
   // Load card texture if centerCardId is provided
-  const [cardTexture, setCardTexture] = useState<Texture | null>(null);
+  const [loadedTexture, setLoadedTexture] = useState<{
+    cardId: CardId;
+    texture: Texture;
+  } | null>(null);
   useEffect(() => {
-    if (!centerCardId) {
-      setCardTexture(null);
-      return;
-    }
-    getCardTexture(centerCardId).then(setCardTexture);
+    if (!centerCardId) return;
+    let cancelled = false;
+    getCardTexture(centerCardId).then((texture) => {
+      if (!cancelled) {
+        setLoadedTexture({ cardId: centerCardId, texture });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [centerCardId]);
+  const cardTexture =
+    centerCardId && loadedTexture?.cardId === centerCardId ? loadedTexture.texture : null;
 
   // Keep callbacks in refs to avoid stale closures
   const onCancelRef = useRef(onCancel);
   const onSelectRef = useRef(onSelect);
-  onCancelRef.current = onCancel;
-  onSelectRef.current = onSelect;
+  useLayoutEffect(() => {
+    onCancelRef.current = onCancel;
+    onSelectRef.current = onSelect;
+  }, [onCancel, onSelect]);
 
   // Calculate sizes based on viewport
   const vmin = Math.min(window.innerWidth, window.innerHeight);
