@@ -334,18 +334,13 @@ pub(super) fn apply_undo(
     state: &mut GameState,
     undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
-    match undo_stack.undo() {
-        Some(restored) => {
-            let current_epoch = state.action_epoch;
-            *state = restored;
-            // Preserve monotonic action_epoch across undo (caller increments by 1).
-            state.action_epoch = current_epoch;
-            Ok(ApplyResult {
-                needs_reenumeration: true,
-                game_ended: false,
-                events: Vec::new(),
-            })
-        }
-        None => Err(ApplyError::InternalError("Undo stack empty".to_string())),
+    if undo_stack.restore_preserving_epoch(state) {
+        Ok(ApplyResult {
+            needs_reenumeration: true,
+            game_ended: false,
+            events: Vec::new(),
+        })
+    } else {
+        Err(ApplyError::InternalError("Undo stack empty".to_string()))
     }
 }

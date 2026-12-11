@@ -450,8 +450,7 @@ impl GameEngine {
     ///
     /// Returns True if undo succeeded, False if nothing to undo.
     fn undo(&mut self) -> bool {
-        if let Some(restored) = self.undo_stack.undo() {
-            self.state = restored;
+        if self.undo_stack.restore_next_epoch(&mut self.state) {
             self.last_events = vec![GameEvent::Undone {
                 player_id: self.state.players[self.player_idx].id.clone(),
             }];

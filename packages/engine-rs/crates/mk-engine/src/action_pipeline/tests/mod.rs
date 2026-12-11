@@ -191,3 +191,4 @@ mod test_multiplayer;
 mod test_banners;
 mod test_artifacts;
 mod test_roster_events;
+mod test_pipeline_contracts;
