@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::action_result::ApplyError;
 use mk_data::enemies::{attack_count, get_enemy};
 use mk_data::enemy_piles::enemy_id_from_token;
 use mk_types::enums::*;
@@ -248,6 +249,172 @@ pub fn execute_enter_combat(
 }
 
 // =============================================================================
+// Enemy defeat settlement
+// =============================================================================
+
+/// Outcome of settling one or more newly defeated enemies in combat.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct DefeatSettlement {
+    /// Total fame awarded (base enemy fame + FamePerEnemyDefeated + ScoutFameBonus).
+    pub total_fame_gained: u32,
+    /// Number of newly defeated non-summoned enemies settled.
+    pub non_summoned_count: u32,
+    /// For each newly defeated enemy settled, whether it was summoned.
+    pub defeated_summoned_flags: Vec<bool>,
+}
+
+/// Settle one or more enemies defeated in combat across all defeat paths
+/// (`ResolveAttack`, `BurningShieldMode::Destroy`, `DefeatIfBlocked`, and
+/// `SelectCombatEnemy` `template.defeat`).
+///
+/// Validates all indices before mutating state, skips enemies already marked
+/// defeated, and applies base Fame, `FamePerEnemyDefeated`, `ScoutFameBonus`,
+/// clamped reputation modifiers, and `enemies_defeated_this_turn` consistently.
+pub(crate) fn settle_defeated_enemies(
+    state: &mut GameState,
+    player_idx: usize,
+    enemy_indices: &[usize],
+) -> Result<DefeatSettlement, ApplyError> {
+    let combat = state
+        .combat
+        .as_deref_mut()
+        .ok_or_else(|| ApplyError::InternalError("settle_defeated_enemies: not in combat".into()))?;
+
+    if let Some(&bad_idx) = enemy_indices
+        .iter()
+        .find(|&&idx| idx >= combat.enemies.len())
+    {
+        return Err(ApplyError::InternalError(format!(
+            "settle_defeated_enemies: enemy index {bad_idx} out of bounds"
+        )));
+    }
+
+    let mut base_fame = 0u32;
+    let mut rep_delta = 0i32;
+    let mut non_summoned_count = 0u32;
+    let mut defeated_summoned_flags = Vec::with_capacity(enemy_indices.len());
+    let mut non_summoned_indices = Vec::with_capacity(enemy_indices.len());
+
+    for &idx in enemy_indices {
+        let enemy = &mut combat.enemies[idx];
+        if enemy.is_defeated {
+            continue;
+        }
+        enemy.is_defeated = true;
+        let is_summoned = enemy.is_summoned();
+        defeated_summoned_flags.push(is_summoned);
+        if !is_summoned {
+            non_summoned_count += 1;
+            non_summoned_indices.push(idx);
+            if let Some(def) = get_enemy(enemy.enemy_id.as_str()) {
+                base_fame += def.fame;
+                rep_delta += def.reputation_bonus.unwrap_or(0) as i32;
+                rep_delta -= def.reputation_penalty.unwrap_or(0) as i32;
+            }
+        }
+    }
+
+    if defeated_summoned_flags.is_empty() {
+        return Ok(DefeatSettlement::default());
+    }
+
+    let player = &mut state.players[player_idx];
+    let bonus_fame = count_fame_per_enemy_bonus(
+        &state.active_modifiers,
+        &player.id,
+        &defeated_summoned_flags,
+    );
+    let non_summoned_enemy_ids: Vec<&str> = non_summoned_indices
+        .iter()
+        .map(|&idx| combat.enemies[idx].enemy_id.as_str())
+        .collect();
+    let scout_bonus = count_scout_fame_bonus(
+        &state.active_modifiers,
+        &player.id,
+        &non_summoned_enemy_ids,
+    );
+    let total_fame_gained = base_fame + bonus_fame + scout_bonus;
+
+    if total_fame_gained > 0 {
+        player.fame += total_fame_gained;
+        combat.fame_gained += total_fame_gained;
+    }
+    if non_summoned_count > 0 {
+        player.enemies_defeated_this_turn += non_summoned_count;
+    }
+    if rep_delta != 0 {
+        player.reputation = (player.reputation as i32 + rep_delta).clamp(-7, 7) as i8;
+    }
+
+    Ok(DefeatSettlement {
+        total_fame_gained,
+        non_summoned_count,
+        defeated_summoned_flags,
+    })
+}
+
+/// Count bonus fame from `FamePerEnemyDefeated` modifiers for defeated enemies.
+fn count_fame_per_enemy_bonus(
+    modifiers: &[mk_types::modifier::ActiveModifier],
+    player_id: &PlayerId,
+    defeated_summoned_flags: &[bool],
+) -> u32 {
+    use mk_types::modifier::ModifierEffect;
+
+    let mut total_bonus = 0u32;
+    for m in crate::modifiers::modifiers_for(
+        modifiers,
+        crate::modifiers::ModifierTarget::Player(player_id),
+    ) {
+        if let ModifierEffect::FamePerEnemyDefeated {
+            fame_per_enemy,
+            exclude_summoned,
+        } = &m.effect
+        {
+            let eligible_count = if *exclude_summoned {
+                defeated_summoned_flags
+                    .iter()
+                    .filter(|&&is_summoned| !is_summoned)
+                    .count()
+            } else {
+                defeated_summoned_flags.len()
+            };
+            total_bonus += fame_per_enemy * eligible_count as u32;
+        }
+    }
+    total_bonus
+}
+
+/// Count bonus fame from `ScoutFameBonus` modifiers when matching non-summoned enemies are defeated.
+fn count_scout_fame_bonus(
+    modifiers: &[mk_types::modifier::ActiveModifier],
+    player_id: &PlayerId,
+    defeated_enemy_ids: &[&str],
+) -> u32 {
+    use mk_types::modifier::ModifierEffect;
+
+    let mut total = 0u32;
+    for m in crate::modifiers::modifiers_for(
+        modifiers,
+        crate::modifiers::ModifierTarget::Player(player_id),
+    ) {
+        if let ModifierEffect::ScoutFameBonus {
+            revealed_enemy_ids,
+            fame,
+        } = &m.effect
+        {
+            if defeated_enemy_ids
+                .iter()
+                .any(|&eid| revealed_enemy_ids.iter().any(|r| r == eid))
+            {
+                total += fame;
+            }
+        }
+    }
+    total
+}
+
+// =============================================================================
 // Tests
 // =============================================================================
 
@@ -367,5 +534,122 @@ mod tests {
         ).unwrap();
 
         assert_eq!(state.combat.as_ref().unwrap().combat_hex_coord, Some(hex));
+    }
+
+    #[test]
+    fn settle_defeated_enemies_validates_all_indices_before_mutating() {
+        const TOKEN_PROWLERS: &str = "prowlers_1";
+
+        let mut state = setup_playing_game();
+        execute_enter_combat(
+            &mut state,
+            0,
+            &[EnemyTokenId::from(TOKEN_PROWLERS)],
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        state.players[0].fame = 0;
+        state.players[0].enemies_defeated_this_turn = 0;
+
+        let err = settle_defeated_enemies(&mut state, 0, &[0, 99]).unwrap_err();
+        assert!(matches!(err, ApplyError::InternalError(_)));
+        assert!(!state.combat.as_ref().unwrap().enemies[0].is_defeated);
+        assert_eq!(state.players[0].fame, 0);
+        assert_eq!(state.combat.as_ref().unwrap().fame_gained, 0);
+        assert_eq!(state.players[0].enemies_defeated_this_turn, 0);
+    }
+
+    #[test]
+    fn settle_defeated_enemies_skips_already_defeated_and_duplicate_indices() {
+        const TOKEN_THUGS: &str = "thugs_gray_1";
+
+        let mut state = setup_playing_game();
+        execute_enter_combat(
+            &mut state,
+            0,
+            &[EnemyTokenId::from(TOKEN_THUGS)],
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        state.players[0].fame = 0;
+        state.players[0].reputation = 0;
+        state.players[0].enemies_defeated_this_turn = 0;
+
+        // Duplicate index in one call must only settle once.
+        let first = settle_defeated_enemies(&mut state, 0, &[0, 0]).unwrap();
+        assert_eq!(first.total_fame_gained, 2);
+        assert_eq!(first.non_summoned_count, 1);
+        assert_eq!(first.defeated_summoned_flags, vec![false]);
+        assert_eq!(state.players[0].fame, 2);
+        assert_eq!(state.combat.as_ref().unwrap().fame_gained, 2);
+        assert_eq!(state.players[0].reputation, 1);
+        assert_eq!(state.players[0].enemies_defeated_this_turn, 1);
+
+        // Subsequent call on an already-defeated enemy is a no-op.
+        let second = settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
+        assert_eq!(second, DefeatSettlement::default());
+        assert_eq!(state.players[0].fame, 2);
+        assert_eq!(state.players[0].reputation, 1);
+        assert_eq!(state.players[0].enemies_defeated_this_turn, 1);
+    }
+
+    #[test]
+    fn settle_defeated_enemies_outside_combat_returns_err() {
+        let mut state = setup_playing_game();
+        state.combat = None;
+        let err = settle_defeated_enemies(&mut state, 0, &[0]).unwrap_err();
+        assert!(matches!(err, ApplyError::InternalError(_)));
+    }
+
+    #[test]
+    fn settle_defeated_enemies_applies_reputation_penalty_and_skips_summoned_fame() {
+        const TOKEN_HEROES: &str = "heroes_1";
+        const TOKEN_PROWLERS: &str = "prowlers_1";
+        const SUMMONER_ID: &str = "enemy_summoner";
+
+        let mut state = setup_playing_game();
+        execute_enter_combat(
+            &mut state,
+            0,
+            &[
+                EnemyTokenId::from(TOKEN_HEROES),
+                EnemyTokenId::from(TOKEN_PROWLERS),
+            ],
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        state.combat.as_mut().unwrap().enemies[1].summoned_by_instance_id =
+            Some(CombatInstanceId::from(SUMMONER_ID));
+        state.players[0].fame = 0;
+        state.players[0].reputation = 0;
+        state.players[0].enemies_defeated_this_turn = 0;
+
+        // Summoned prowlers grants 0 fame, 0 reputation, and 0 defeat count.
+        let summoned = settle_defeated_enemies(&mut state, 0, &[1]).unwrap();
+        assert_eq!(summoned.total_fame_gained, 0);
+        assert_eq!(summoned.non_summoned_count, 0);
+        assert_eq!(summoned.defeated_summoned_flags, vec![true]);
+        assert!(state.combat.as_ref().unwrap().enemies[1].is_defeated);
+        assert_eq!(state.players[0].fame, 0);
+        assert_eq!(state.combat.as_ref().unwrap().fame_gained, 0);
+        assert_eq!(state.players[0].reputation, 0);
+        assert_eq!(state.players[0].enemies_defeated_this_turn, 0);
+
+        // Non-summoned heroes grants base fame 5, reputation penalty -1, and defeat count +1.
+        let heroes = settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
+        assert_eq!(heroes.total_fame_gained, 5);
+        assert_eq!(heroes.non_summoned_count, 1);
+        assert_eq!(heroes.defeated_summoned_flags, vec![false]);
+        assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+        assert_eq!(state.players[0].fame, 5);
+        assert_eq!(state.combat.as_ref().unwrap().fame_gained, 5);
+        assert_eq!(state.players[0].reputation, -1);
+        assert_eq!(state.players[0].enemies_defeated_this_turn, 1);
     }
 }
