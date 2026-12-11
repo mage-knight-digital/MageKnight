@@ -289,7 +289,7 @@ Do not mix failing and already-passing tests in the RED phase. Tests that confir
 
 ## No Magic Strings Policy
 
-All identifiers use exported constants or const strings. Use constants in comparisons, match arms, struct literals. Never raw strings. Shared Rust entity IDs live in `mk-data` under `mk_data::{cards::CARD_*, tactics::TACTIC_*, units::UNIT_*, skills::SKILL_*}` (and collection constants `*_IDS`).
+All identifiers use exported constants or const strings. Use constants in comparisons, match arms, struct literals. Never raw strings. Shared Rust entity IDs live in `mk-data` under `mk_data::{cards::CARD_*, enemies::ENEMY_*, scenarios::SCENARIO_*, skills::SKILL_*, tactics::TACTIC_*, units::UNIT_*}` (and collection constants `*_IDS`).
 
 ---
 

@@ -4,9 +4,8 @@
 //! Convention: index 0 = newest (top), last index = oldest (removed at round refresh).
 
 use crate::cards::{
-    CARD_CHARM, CARD_CURE, CARD_FORCE_OF_NATURE, CARD_MAGIC_TALENT, CARD_MANA_CLAIM,
-    CARD_MANA_STORM, CARD_MAXIMAL_EFFECT, CARD_RUSH_OF_ADRENALINE, CARD_SHIELD_BASH,
-    CARD_SPACE_BENDING, CARD_STOUT_RESOLVE, CARD_TRAINING, CARD_WINGS_OF_WIND,
+    ADVANCED_ACTION_IDS, CARD_ENERGY_FLOW, CARD_MANA_CLAIM, CARD_MANA_MELTDOWN, CARD_MIND_READ,
+    SPELL_IDS,
 };
 use mk_types::ids::CardId;
 use mk_types::rng::RngState;
@@ -19,91 +18,12 @@ pub const SPELL_OFFER_SIZE: usize = 3;
 
 /// All 44 advanced action card IDs in deterministic order.
 pub fn all_advanced_action_ids() -> Vec<&'static str> {
-    vec![
-        // Red (10)
-        "blood_rage",
-        "intimidate",
-        "blood_ritual",
-        "counterattack",
-        "fire_bolt",
-        "into_the_heat",
-        "decompose",
-        "ritual_attack",
-        CARD_MAXIMAL_EFFECT,
-        "blood_of_ancients",
-        // Blue (10)
-        "ice_bolt",
-        "steady_tempo",
-        "frost_bridge",
-        "ice_shield",
-        "temporal_portal",
-        "pure_magic",
-        CARD_SHIELD_BASH,
-        "crystal_mastery",
-        CARD_MAGIC_TALENT,
-        "spell_forge",
-        // Green (10)
-        "refreshing_walk",
-        "in_need",
-        "crushing_bolt",
-        "ambush",
-        "path_finding",
-        "mountain_lore",
-        CARD_FORCE_OF_NATURE,
-        "regeneration",
-        CARD_STOUT_RESOLVE,
-        CARD_TRAINING,
-        "power_of_crystals",
-        // White (10)
-        "swift_bolt",
-        "agility",
-        "diplomacy",
-        "song_of_wind",
-        "heroic_tale",
-        "learning",
-        "chivalry",
-        CARD_MANA_STORM,
-        "peaceful_moment",
-        "dodge_and_weave",
-        // Dual (3)
-        "explosive_bolt",
-        CARD_RUSH_OF_ADRENALINE,
-        "chilling_stare",
-    ]
+    ADVANCED_ACTION_IDS.to_vec()
 }
 
 /// All 24 spell card IDs in deterministic order.
 pub fn all_spell_ids() -> Vec<&'static str> {
-    vec![
-        // Red (7)
-        "fireball",
-        "flame_wall",
-        "tremor",
-        "mana_meltdown",
-        "demolish",
-        "burning_shield",
-        "offering",
-        // Blue (6)
-        "snowstorm",
-        "chill",
-        "mist_form",
-        CARD_MANA_CLAIM,
-        CARD_SPACE_BENDING,
-        "mana_bolt",
-        // Green (4)
-        "restoration",
-        "energy_flow",
-        "underground_travel",
-        "meditation",
-        // White (7)
-        "whirlwind",
-        "expose",
-        CARD_CURE,
-        "call_to_arms",
-        "mind_read",
-        CARD_WINGS_OF_WIND,
-        CARD_CHARM,
-    ]
+    SPELL_IDS.to_vec()
 }
 
 /// Shuffle the AA pool, draw initial offer of 3.
@@ -128,10 +48,10 @@ pub fn create_spell_deck_and_offer(rng: &mut RngState) -> (Vec<CardId>, Vec<Card
 /// The four competitive Spells (109-112) whose powered effects target other
 /// players. Solo scenarios remove them from the Spell deck.
 pub const COMPETITIVE_SPELL_IDS: [&str; 4] = [
-    "mana_meltdown",
+    CARD_MANA_MELTDOWN,
     CARD_MANA_CLAIM,
-    "energy_flow",
-    "mind_read",
+    CARD_ENERGY_FLOW,
+    CARD_MIND_READ,
 ];
 
 /// Like [`create_spell_deck_and_offer`], but removes `excluded` spell IDs from
@@ -449,16 +369,17 @@ mod tests {
 
     #[test]
     fn draw_monastery_aa_from_deck() {
+        use crate::cards::{CARD_BLOOD_RAGE, CARD_ICE_BOLT};
         let mut monastery_offer: Vec<CardId> = vec![];
         let mut aa_deck = vec![
-            CardId::from("blood_rage"),
-            CardId::from("ice_bolt"),
+            CardId::from(CARD_BLOOD_RAGE),
+            CardId::from(CARD_ICE_BOLT),
         ];
 
         let drawn = draw_monastery_aa(&mut monastery_offer, &mut aa_deck);
-        assert_eq!(drawn, Some(CardId::from("blood_rage")));
+        assert_eq!(drawn, Some(CardId::from(CARD_BLOOD_RAGE)));
         assert_eq!(monastery_offer.len(), 1);
-        assert_eq!(monastery_offer[0].as_str(), "blood_rage");
+        assert_eq!(monastery_offer[0].as_str(), CARD_BLOOD_RAGE);
         assert_eq!(aa_deck.len(), 1);
     }
 
@@ -474,19 +395,21 @@ mod tests {
 
     #[test]
     fn take_from_monastery_offer_no_replenish() {
+        use crate::cards::{CARD_BLOOD_RAGE, CARD_ICE_BOLT};
         let mut monastery_offer = vec![
-            CardId::from("blood_rage"),
-            CardId::from("ice_bolt"),
+            CardId::from(CARD_BLOOD_RAGE),
+            CardId::from(CARD_ICE_BOLT),
         ];
 
-        take_from_monastery_offer(&mut monastery_offer, "blood_rage");
+        take_from_monastery_offer(&mut monastery_offer, CARD_BLOOD_RAGE);
         assert_eq!(monastery_offer.len(), 1);
-        assert_eq!(monastery_offer[0].as_str(), "ice_bolt");
+        assert_eq!(monastery_offer[0].as_str(), CARD_ICE_BOLT);
     }
 
     #[test]
     fn take_from_monastery_offer_nonexistent_noop() {
-        let mut monastery_offer = vec![CardId::from("blood_rage")];
+        use crate::cards::CARD_BLOOD_RAGE;
+        let mut monastery_offer = vec![CardId::from(CARD_BLOOD_RAGE)];
 
         take_from_monastery_offer(&mut monastery_offer, "nonexistent");
         assert_eq!(monastery_offer.len(), 1);

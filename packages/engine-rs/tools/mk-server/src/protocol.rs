@@ -1,5 +1,8 @@
 //! Wire protocol and HTTP DTO types for `mk-server`.
 
+use mk_data::scenarios::{
+    SCENARIO_FULL_CONQUEST_2P, SCENARIO_FULL_CONQUEST_3P, SCENARIO_FULL_CONQUEST_4P,
+};
 use mk_types::client_state::ClientGameState;
 use mk_types::enums::Hero;
 use mk_types::events::GameEvent;
@@ -13,10 +16,6 @@ use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_PLAYER_ID: &str = "player_0";
 pub const PLAYER_ID_PREFIX: &str = "player_";
-
-pub const SCENARIO_FULL_CONQUEST_2P: &str = "full_conquest_2p";
-pub const SCENARIO_FULL_CONQUEST_3P: &str = "full_conquest_3p";
-pub const SCENARIO_FULL_CONQUEST_4P: &str = "full_conquest_4p";
 
 pub const MIN_ONLINE_PLAYERS: usize = 2;
 pub const MAX_ONLINE_PLAYERS: usize = 4;
