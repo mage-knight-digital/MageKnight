@@ -634,16 +634,7 @@ fn display_state(state: &GameState, player_idx: usize) {
     if !player.units.is_empty() {
         println!("  ── Units ──");
         for u in player.units.iter() {
-            let name = get_unit(u.unit_id.as_str())
-                .map(|d| d.name)
-                .unwrap_or("?");
-            let status = match (u.state, u.wounded) {
-                (UnitState::Ready, false) => "Ready",
-                (UnitState::Ready, true) => "Ready (wounded)",
-                (UnitState::Spent, false) => "Spent",
-                (UnitState::Spent, true) => "Spent (wounded)",
-            };
-            println!("    {} [{}]", name, status);
+            println!("    {}", format_unit_row(u, &player.attached_banners));
         }
     }
 
@@ -680,6 +671,38 @@ fn display_state(state: &GameState, player_idx: usize) {
     }
 
     println!();
+}
+
+/// Render a CLI unit row, including any banners attached to that unit.
+fn format_unit_row(unit: &PlayerUnit, attached_banners: &[BannerAttachment]) -> String {
+    let name = get_unit(unit.unit_id.as_str())
+        .map(|d| d.name)
+        .unwrap_or("?");
+    let status = match (unit.state, unit.wounded) {
+        (UnitState::Ready, false) => "Ready",
+        (UnitState::Ready, true) => "Ready (wounded)",
+        (UnitState::Spent, false) => "Spent",
+        (UnitState::Spent, true) => "Spent (wounded)",
+    };
+    let banners: Vec<String> = attached_banners
+        .iter()
+        .filter(|b| b.unit_instance_id == unit.instance_id)
+        .map(|b| {
+            let banner_name = get_card(b.banner_id.as_str())
+                .map(|c| c.name)
+                .unwrap_or(b.banner_id.as_str());
+            if b.is_used_this_round {
+                format!("{} (used)", banner_name)
+            } else {
+                banner_name.to_string()
+            }
+        })
+        .collect();
+    if banners.is_empty() {
+        format!("{} [{}]", name, status)
+    } else {
+        format!("{} [{}] ({})", name, status, banners.join(", "))
+    }
 }
 
 fn display_combat(combat: &CombatState, player: &PlayerState) {
@@ -1403,6 +1426,7 @@ impl HeroName for PlayerState {
 #[cfg(test)]
 mod choice_label_tests {
     use super::*;
+    use mk_data::units::UNIT_PEASANTS;
     use mk_engine::{client_state::to_client_state, setup::create_solo_game};
     use mk_types::{
         effect::CardEffect,
@@ -1479,5 +1503,43 @@ mod choice_label_tests {
         let legal = mk_engine::legal_actions::enumerate_legal_actions(&state, 0);
         assert!(!legal.actions.contains(&LegalAction::ResolveChoice { choice_index: 0 }));
         assert_cli_matches_client(&state, 1, "Influence 3");
+    }
+
+    #[test]
+    fn format_unit_row_displays_attached_banners() {
+        use mk_data::cards::{CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_GLORY};
+        use mk_types::ids::{CardId, UnitId};
+
+        const OTHER_UNIT: &str = "unit_1";
+
+        let unit = PlayerUnit {
+            instance_id: UnitInstanceId::from(TEST_UNIT),
+            unit_id: UnitId::from(UNIT_PEASANTS),
+            level: 1,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        };
+        assert_eq!(format_unit_row(&unit, &[]), "Peasants [Ready]");
+
+        let attachments = [
+            BannerAttachment {
+                banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
+                unit_instance_id: UnitInstanceId::from(TEST_UNIT),
+                is_used_this_round: true,
+            },
+            BannerAttachment {
+                banner_id: CardId::from(CARD_BANNER_OF_GLORY),
+                unit_instance_id: UnitInstanceId::from(OTHER_UNIT),
+                is_used_this_round: false,
+            },
+        ];
+        assert_eq!(
+            format_unit_row(&unit, &attachments),
+            "Peasants [Ready] (Banner of Courage (used))"
+        );
     }
 }

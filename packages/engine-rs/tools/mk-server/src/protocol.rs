@@ -1,5 +1,8 @@
 //! Wire protocol and HTTP DTO types for `mk-server`.
 
+use mk_data::scenarios::{
+    SCENARIO_FULL_CONQUEST_2P, SCENARIO_FULL_CONQUEST_3P, SCENARIO_FULL_CONQUEST_4P,
+};
 use mk_types::client_state::ClientGameState;
 use mk_types::enums::Hero;
 use mk_types::events::GameEvent;
@@ -13,10 +16,6 @@ use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_PLAYER_ID: &str = "player_0";
 pub const PLAYER_ID_PREFIX: &str = "player_";
-
-pub const SCENARIO_FULL_CONQUEST_2P: &str = "full_conquest_2p";
-pub const SCENARIO_FULL_CONQUEST_3P: &str = "full_conquest_3p";
-pub const SCENARIO_FULL_CONQUEST_4P: &str = "full_conquest_4p";
 
 pub const MIN_ONLINE_PLAYERS: usize = 2;
 pub const MAX_ONLINE_PLAYERS: usize = 4;
@@ -41,7 +40,6 @@ pub const ERR_NOT_IN_LOBBY: &str = "not_in_lobby";
 pub const ERR_NOT_IN_ROOM: &str = "not_in_room";
 pub const ERR_ACTION_NOT_LEGAL: &str = "action_not_legal";
 pub const ERR_STALE_EPOCH: &str = "stale_epoch";
-pub const ERR_NOTHING_TO_UNDO: &str = "nothing_to_undo";
 pub const ERR_INVALID_PAYLOAD: &str = "invalid_payload";
 pub const ERR_SERVER_AT_CAPACITY: &str = "server_at_capacity";
 pub const ERR_SLOW_CLIENT: &str = "slow_client";
@@ -198,7 +196,6 @@ pub enum ClientMessage {
         epoch: u64,
     },
     Ping,
-    Undo,
     CreateRoom {
         #[serde(rename = "playerCount")]
         player_count: usize,

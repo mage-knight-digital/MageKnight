@@ -102,8 +102,8 @@ mod tests {
     use mk_types::state::CombatState;
 
     use super::*;
+    use mk_data::cards::CARD_MARCH;
 
-    const TEST_CARD_ID: &str = "march";
     const TEST_DIE_ID: &str = "die_0";
     const TEST_UNIT_INST_ID: &str = "unit_0";
 
@@ -131,7 +131,7 @@ mod tests {
 
     #[test]
     fn derived_modes_match_mode_vocab_exactly() {
-        let card = CardId::from(TEST_CARD_ID);
+        let card = CardId::from(CARD_MARCH);
         let active_pendings: Vec<(ActivePending, &str)> = vec![
             (
                 ActivePending::Choice(PendingChoice {

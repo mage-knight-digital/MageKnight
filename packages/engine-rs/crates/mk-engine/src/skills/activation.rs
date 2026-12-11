@@ -14,7 +14,6 @@ use mk_data::skills::{
 };
 use mk_types::enums::*;
 use mk_types::ids::SkillId;
-use mk_types::pending::ActivePending;
 use mk_types::state::*;
 
 use crate::effect_queue;
@@ -874,8 +873,7 @@ pub(crate) fn apply_universal_power(
     player_idx: usize,
     skill_id: &SkillId,
 ) -> Result<ApplyResult, ApplyError> {
-    use mk_types::effect::CardEffect;
-    use mk_types::pending::{ChoiceResolution, PendingChoice};
+    use mk_types::pending::ChoiceResolution;
 
     let available_colors: Vec<ManaColor> = universal_power_colors(state, player_idx).collect();
     if available_colors.is_empty() {
@@ -895,22 +893,13 @@ pub(crate) fn apply_universal_power(
         push_universal_power_modifiers(state, player_idx, skill_id, color);
     } else {
         // Multiple options: set pending choice
-        let options: Vec<CardEffect> = available_colors
-            .iter()
-            .map(|_| CardEffect::Noop)
-            .collect();
-        state.players[player_idx].pending.active =
-            Some(ActivePending::Choice(PendingChoice {
-                card_id: None,
-                skill_id: Some(skill_id.clone()),
-                unit_instance_id: None,
-                options,
-                continuation: vec![],
-                movement_bonus_applied: false,
-                resolution: ChoiceResolution::UniversalPowerMana {
-                    available_colors,
-                },
-            }));
+        super::set_skill_placeholder_choice(
+            state,
+            player_idx,
+            skill_id,
+            available_colors.len(),
+            ChoiceResolution::UniversalPowerMana { available_colors },
+        );
     }
 
     Ok(ApplyResult {

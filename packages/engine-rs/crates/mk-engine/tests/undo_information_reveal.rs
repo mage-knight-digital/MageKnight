@@ -1,52 +1,61 @@
 //! Undo checkpoint tests for hidden-information reveals and RNG outcomes (#803).
 
 use mk_data::cards::{
-    CARD_BOOK_OF_WISDOM, CARD_CURE, CARD_MANA_STORM, CARD_MYSTERIOUS_BOX, CARD_RUSH_OF_ADRENALINE,
-    CARD_TRAINING, CARD_WOUND,
+    CARD_BLOOD_RAGE, CARD_BOOK_OF_WISDOM, CARD_BURNING_SHIELD, CARD_CALL_TO_ARMS, CARD_CHILL,
+    CARD_CURE, CARD_ENDLESS_GEM_POUCH, CARD_FIREBALL, CARD_HORN_OF_WRATH, CARD_MANA_STORM,
+    CARD_MARCH, CARD_MEDITATION, CARD_MYSTERIOUS_BOX, CARD_RAGE, CARD_REFRESHING_WALK,
+    CARD_RUBY_RING, CARD_RUSH_OF_ADRENALINE, CARD_SHIELD_BASH, CARD_SOUL_HARVESTER, CARD_SWIFTNESS,
+    CARD_SWORD_OF_JUSTICE, CARD_TRAINING, CARD_TRANQUILITY, CARD_WOUND,
 };
+use mk_data::enemies::{
+    ENEMY_CORRUPTED_PRIESTS, ENEMY_CROSSBOWMEN, ENEMY_GARGOYLE, ENEMY_MEDUSA, ENEMY_ORC_SUMMONERS,
+    ENEMY_PROWLERS, ENEMY_SHROUDED_NECROMANCERS,
+};
+use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::skills::{
     SKILL_GOLDYX_SOURCE_OPENING, SKILL_KRANG_REGENERATE, SKILL_TOVAK_I_FEEL_NO_PAIN,
-    SKILL_TOVAK_MOTIVATION,
+    SKILL_TOVAK_MOTIVATION, SKILL_WOLFHAWK_DUELING,
 };
+use mk_data::units::{UNIT_FORESTERS, UNIT_PEASANTS, UNIT_SCOUTS};
 use mk_engine::{
     action_pipeline::apply_legal_action,
-    combat::execute_enter_combat,
+    combat::{build_combat_enemy, execute_enter_combat},
     legal_actions::enumerate_legal_actions_with_undo,
-    setup::{create_solo_game, place_initial_tiles},
+    setup::{create_solo_game, create_two_player_game, place_initial_tiles},
     undo::UndoStack,
 };
 use mk_types::{
     enums::{
-        BasicManaColor, EnemyColor, Hero, ManaColor, RoundPhase, SiteType, Terrain, TimeOfDay,
-        UnitState,
+        BasicManaColor, CombatContext, CombatPhase, CombatType, EnemyColor, Hero, ManaColor,
+        RoundPhase, SiteType, Terrain, TimeOfDay, UnitState,
     },
     hex::HexCoord,
-    ids::{CardId, EnemyTokenId, RuinsTokenId, SkillId, SourceDieId, UnitId, UnitInstanceId},
+    ids::{
+        CardId, CombatInstanceId, EnemyId, EnemyTokenId, ModifierId, RuinsTokenId, SkillId,
+        SourceDieId, UnitId, UnitInstanceId,
+    },
     legal_action::LegalAction,
+    modifier::{
+        ActiveModifier, BurningShieldMode, EnemyStat, ModifierDuration, ModifierEffect,
+        ModifierScope, ModifierSource,
+    },
     state::{
-        GameState, HexEnemy, HexState, ManaToken, ManaTokenSource, PlayerUnit, RuinsToken, Site,
-        SourceDie, MAX_HEX_ENEMIES,
+        CombatEnemyOrigin, CombatState, GameState, HexEnemy, HexState, ManaToken, ManaTokenSource,
+        PlayerFlags, PlayerUnit, RuinsToken, Site, SourceDie, MAX_HEX_ENEMIES,
     },
 };
 
-const MARCH_ID: &str = "march";
-const RAGE_ID: &str = "rage";
-const SWIFTNESS_ID: &str = "swiftness";
-const TRANQUILITY_ID: &str = "tranquility";
-const FIREBALL_ID: &str = "fireball";
-const RUBY_RING_ID: &str = "ruby_ring";
-const ENDLESS_GEM_POUCH_ID: &str = "endless_gem_pouch";
-const HORN_OF_WRATH_ID: &str = "horn_of_wrath";
-const MEDITATION_ID: &str = "meditation";
-const CALL_TO_ARMS_ID: &str = "call_to_arms";
-const BLOOD_RAGE_ID: &str = "blood_rage";
-const REFRESHING_WALK_ID: &str = "refreshing_walk";
-const SCOUTS_UNIT_ID: &str = "scouts";
 const SCOUTS_INSTANCE_ID: &str = "unit_0";
-const PEASANTS_UNIT_ID: &str = "peasants";
-const FORESTERS_UNIT_ID: &str = "foresters";
-const PROWLERS_TOKEN_ID: &str = "prowlers_1";
-const CROSSBOWMEN_TOKEN_ID: &str = "crossbowmen_1";
+const MOD_BURNING_SHIELD_ID: &str = "test_burning_shield";
+const MOD_SHIELD_BASH_ID: &str = "test_shield_bash";
+const MOD_SOUL_HARVESTER_ID: &str = "test_soul_harvester";
+const MOD_FAME_PER_ENEMY_ID: &str = "test_fame_per_enemy";
+const MOD_DEFEAT_IF_BLOCKED_ID: &str = "test_defeat_if_blocked";
+const MOD_DUELING_TARGET_ID: &str = "test_dueling_target";
+const COOP_ENEMY_0_ID: &str = "enemy_0";
+const COOP_ENEMY_1_ID: &str = "enemy_1";
+const MISSING_ENEMY_ID: &str = "enemy_missing";
+const PEASANTS_INSTANCE_ID: &str = "unit_peasants_0";
 const ALTAR_BLUE_RUINS_ID: &str = "altar_blue";
 const DIE_A_ID: &str = "die_a";
 const DIE_B_ID: &str = "die_b";
@@ -55,7 +64,7 @@ fn base_playing_state(hero: Hero) -> GameState {
     let mut state = create_solo_game(42, hero);
     state.round_phase = RoundPhase::PlayerTurns;
     state.source.dice.clear();
-    state.players[0].deck = vec![CardId::from(RAGE_ID), CardId::from(SWIFTNESS_ID)];
+    state.players[0].deck = vec![CardId::from(CARD_RAGE), CardId::from(CARD_SWIFTNESS)];
     state
 }
 
@@ -78,7 +87,7 @@ fn assert_undo_blocked(state: &GameState, undo: &UndoStack, context: &str) {
 fn skill_card_draws_clear_undo_stack() {
     // 1. Motivation draws 2 cards via UseSkill -> EffectQueue
     let mut state = base_playing_state(Hero::Tovak);
-    state.players[0].hand = vec![CardId::from(MARCH_ID)];
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
     state.players[0]
         .skills
         .push(SkillId::from(SKILL_TOVAK_MOTIVATION));
@@ -115,7 +124,7 @@ fn skill_card_draws_clear_undo_stack() {
         epoch,
     )
     .unwrap();
-    assert_eq!(state.players[0].hand, vec![CardId::from(RAGE_ID)]);
+    assert_eq!(state.players[0].hand, vec![CardId::from(CARD_RAGE)]);
     assert_undo_blocked(&state, &undo, "I Feel No Pain single-card draw");
 }
 
@@ -144,7 +153,7 @@ fn regenerate_bonus_draw_clears_undo_stack() {
         epoch,
     )
     .unwrap();
-    assert_eq!(state.players[0].hand, vec![CardId::from(RAGE_ID)]);
+    assert_eq!(state.players[0].hand, vec![CardId::from(CARD_RAGE)]);
     assert_undo_blocked(&state, &undo, "Regenerate auto-resolve bonus draw");
 
     // Multiple mana sources (ResolveChoice) picking Red bonus color draws 1 card
@@ -186,7 +195,7 @@ fn regenerate_bonus_draw_clears_undo_stack() {
         epoch,
     )
     .unwrap();
-    assert_eq!(state.players[0].hand, vec![CardId::from(RAGE_ID)]);
+    assert_eq!(state.players[0].hand, vec![CardId::from(CARD_RAGE)]);
     assert_undo_blocked(&state, &undo, "Regenerate choice bonus draw");
 }
 
@@ -213,7 +222,7 @@ fn cure_and_rush_of_adrenaline_draws_clear_undo_stack() {
         epoch,
     )
     .unwrap();
-    assert_eq!(state.players[0].hand, vec![CardId::from(RAGE_ID)]);
+    assert_eq!(state.players[0].hand, vec![CardId::from(CARD_RAGE)]);
     assert_undo_blocked(&state, &undo, "Cure draw");
 
     // 2. Rush of Adrenaline retroactive draw when wound was received this turn
@@ -246,7 +255,7 @@ fn scout_peek_clears_undo_stack() {
     place_initial_tiles(&mut state);
     state.players[0].units.push(PlayerUnit {
         instance_id: UnitInstanceId::from(SCOUTS_INSTANCE_ID),
-        unit_id: UnitId::from(SCOUTS_UNIT_ID),
+        unit_id: UnitId::from(UNIT_SCOUTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -305,7 +314,7 @@ fn move_revealing_garrison_or_ruins_clears_undo_stack() {
     );
     let mut keep_enemies = arrayvec::ArrayVec::<HexEnemy, MAX_HEX_ENEMIES>::new();
     keep_enemies.push(HexEnemy {
-        token_id: EnemyTokenId::from(CROSSBOWMEN_TOKEN_ID),
+        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_CROSSBOWMEN, 1)),
         color: EnemyColor::Gray,
         is_revealed: false,
     });
@@ -395,7 +404,7 @@ fn offer_deck_replenish_and_mysterious_box_clear_undo_stack() {
     // 1. Mysterious Box reveals top artifact from offers.artifacts
     let mut state = base_playing_state(Hero::Arythea);
     state.players[0].hand = vec![CardId::from(CARD_MYSTERIOUS_BOX)];
-    state.offers.artifacts = vec![CardId::from(RUBY_RING_ID)];
+    state.offers.artifacts = vec![CardId::from(CARD_RUBY_RING)];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -413,9 +422,9 @@ fn offer_deck_replenish_and_mysterious_box_clear_undo_stack() {
 
     // 2. Training replenishing AA offer from non-empty AA deck
     let mut state = base_playing_state(Hero::Arythea);
-    state.players[0].hand = vec![CardId::from(CARD_TRAINING), CardId::from(MARCH_ID)];
-    state.offers.advanced_actions = vec![CardId::from(REFRESHING_WALK_ID)];
-    state.decks.advanced_action_deck = vec![CardId::from(BLOOD_RAGE_ID)];
+    state.players[0].hand = vec![CardId::from(CARD_TRAINING), CardId::from(CARD_MARCH)];
+    state.offers.advanced_actions = vec![CardId::from(CARD_REFRESHING_WALK)];
+    state.decks.advanced_action_deck = vec![CardId::from(CARD_BLOOD_RAGE)];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -442,9 +451,9 @@ fn offer_deck_replenish_and_mysterious_box_clear_undo_stack() {
 
     // 3. Book of Wisdom replenishing AA offer from non-empty AA deck
     let mut state = base_playing_state(Hero::Arythea);
-    state.players[0].hand = vec![CardId::from(CARD_BOOK_OF_WISDOM), CardId::from(MARCH_ID)];
-    state.offers.advanced_actions = vec![CardId::from(REFRESHING_WALK_ID)];
-    state.decks.advanced_action_deck = vec![CardId::from(BLOOD_RAGE_ID)];
+    state.players[0].hand = vec![CardId::from(CARD_BOOK_OF_WISDOM), CardId::from(CARD_MARCH)];
+    state.offers.advanced_actions = vec![CardId::from(CARD_REFRESHING_WALK)];
+    state.decks.advanced_action_deck = vec![CardId::from(CARD_BLOOD_RAGE)];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -472,10 +481,10 @@ fn offer_deck_replenish_and_mysterious_box_clear_undo_stack() {
     // 4. Call to Arms powered (FreeRecruit) replenishing unit offer from non-empty unit deck
     let mut state = base_playing_state(Hero::Arythea);
     state.time_of_day = TimeOfDay::Night;
-    state.players[0].hand = vec![CardId::from(CALL_TO_ARMS_ID)];
+    state.players[0].hand = vec![CardId::from(CARD_CALL_TO_ARMS)];
     state.players[0].command_tokens = 2;
-    state.offers.units = vec![UnitId::from(PEASANTS_UNIT_ID)];
-    state.decks.unit_deck = vec![UnitId::from(FORESTERS_UNIT_ID)];
+    state.offers.units = vec![UnitId::from(UNIT_PEASANTS)];
+    state.decks.unit_deck = vec![UnitId::from(UNIT_FORESTERS)];
     state.players[0].pure_mana = vec![
         ManaToken {
             color: ManaColor::White,
@@ -496,7 +505,7 @@ fn offer_deck_replenish_and_mysterious_box_clear_undo_stack() {
         0,
         &LegalAction::PlayCardPowered {
             hand_index: 0,
-            card_id: CardId::from(CALL_TO_ARMS_ID),
+            card_id: CardId::from(CARD_CALL_TO_ARMS),
             mana_color: Some(BasicManaColor::White),
         },
         epoch,
@@ -567,11 +576,11 @@ fn rng_die_rolls_and_basic_meditation_clear_undo_stack() {
 
     // 3. Basic Meditation randomly selects up to 2 cards from discard
     let mut state = base_playing_state(Hero::Arythea);
-    state.players[0].hand = vec![CardId::from(MEDITATION_ID)];
+    state.players[0].hand = vec![CardId::from(CARD_MEDITATION)];
     state.players[0].discard = vec![
-        CardId::from(MARCH_ID),
-        CardId::from(RAGE_ID),
-        CardId::from(SWIFTNESS_ID),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_RAGE),
+        CardId::from(CARD_SWIFTNESS),
     ];
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Green,
@@ -586,7 +595,7 @@ fn rng_die_rolls_and_basic_meditation_clear_undo_stack() {
         0,
         &LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from(MEDITATION_ID),
+            card_id: CardId::from(CARD_MEDITATION),
         },
         epoch,
     )
@@ -595,7 +604,7 @@ fn rng_die_rolls_and_basic_meditation_clear_undo_stack() {
 
     // 4. Endless Gem Pouch (RollForCrystals) rolls mana dice
     let mut state = base_playing_state(Hero::Arythea);
-    state.players[0].hand = vec![CardId::from(ENDLESS_GEM_POUCH_ID)];
+    state.players[0].hand = vec![CardId::from(CARD_ENDLESS_GEM_POUCH)];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -604,7 +613,7 @@ fn rng_die_rolls_and_basic_meditation_clear_undo_stack() {
         0,
         &LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from(ENDLESS_GEM_POUCH_ID),
+            card_id: CardId::from(CARD_ENDLESS_GEM_POUCH),
         },
         epoch,
     )
@@ -613,11 +622,11 @@ fn rng_die_rolls_and_basic_meditation_clear_undo_stack() {
 
     // 5. Horn of Wrath (RollDieForWound & ChooseBonusWithRisk) in combat rolls mana dice
     let mut state = base_playing_state(Hero::Arythea);
-    state.players[0].hand = vec![CardId::from(HORN_OF_WRATH_ID)];
+    state.players[0].hand = vec![CardId::from(CARD_HORN_OF_WRATH)];
     execute_enter_combat(
         &mut state,
         0,
-        &[EnemyTokenId::from(PROWLERS_TOKEN_ID)],
+        &[EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))],
         false,
         None,
         Default::default(),
@@ -631,7 +640,7 @@ fn rng_die_rolls_and_basic_meditation_clear_undo_stack() {
         0,
         &LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from(HORN_OF_WRATH_ID),
+            card_id: CardId::from(CARD_HORN_OF_WRATH),
         },
         epoch,
     )
@@ -660,7 +669,7 @@ fn tranquility_heal_choice_remains_undoable_while_draw_choice_blocks_undo() {
     // Choice(Heal 1, Draw 1). Picking Heal reveals no hidden info (undoable); picking Draw
     // reveals the top of the deed deck (not undoable).
     let mut state = base_playing_state(Hero::Arythea);
-    state.players[0].hand = vec![CardId::from(TRANQUILITY_ID), CardId::from(CARD_WOUND)];
+    state.players[0].hand = vec![CardId::from(CARD_TRANQUILITY), CardId::from(CARD_WOUND)];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -669,7 +678,7 @@ fn tranquility_heal_choice_remains_undoable_while_draw_choice_blocks_undo() {
         0,
         &LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from(TRANQUILITY_ID),
+            card_id: CardId::from(CARD_TRANQUILITY),
         },
         epoch,
     )
@@ -703,7 +712,7 @@ fn tranquility_heal_choice_remains_undoable_while_draw_choice_blocks_undo() {
     .unwrap();
     assert_eq!(
         state.players[0].hand,
-        vec![CardId::from(CARD_WOUND), CardId::from(RAGE_ID)]
+        vec![CardId::from(CARD_WOUND), CardId::from(CARD_RAGE)]
     );
     assert_undo_blocked(&state, &undo, "Tranquility Draw option");
 }
@@ -773,8 +782,8 @@ fn non_revealing_actions_remain_reversible() {
     // 3. Powered Meditation (manual discard selection, no RNG) remains reversible
     let mut state = base_playing_state(Hero::Arythea);
     state.time_of_day = TimeOfDay::Night;
-    state.players[0].hand = vec![CardId::from(MEDITATION_ID)];
-    state.players[0].discard = vec![CardId::from(MARCH_ID), CardId::from(RAGE_ID)];
+    state.players[0].hand = vec![CardId::from(CARD_MEDITATION)];
+    state.players[0].discard = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
     state.players[0].pure_mana = vec![
         ManaToken {
             color: ManaColor::Green,
@@ -795,7 +804,7 @@ fn non_revealing_actions_remain_reversible() {
         0,
         &LegalAction::PlayCardPowered {
             hand_index: 0,
-            card_id: CardId::from(MEDITATION_ID),
+            card_id: CardId::from(CARD_MEDITATION),
             mana_color: Some(BasicManaColor::Green),
         },
         epoch,
@@ -805,8 +814,8 @@ fn non_revealing_actions_remain_reversible() {
 
     // 4. Training when AA deck is empty (no new card revealed) remains reversible
     let mut state = base_playing_state(Hero::Arythea);
-    state.players[0].hand = vec![CardId::from(CARD_TRAINING), CardId::from(MARCH_ID)];
-    state.offers.advanced_actions = vec![CardId::from(REFRESHING_WALK_ID)];
+    state.players[0].hand = vec![CardId::from(CARD_TRAINING), CardId::from(CARD_MARCH)];
+    state.offers.advanced_actions = vec![CardId::from(CARD_REFRESHING_WALK)];
     state.decks.advanced_action_deck.clear();
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -835,7 +844,7 @@ fn non_revealing_actions_remain_reversible() {
     // 5. Fireball powered (TakeWound + Siege Fire Attack) remains reversible per #803 criteria
     let mut state = base_playing_state(Hero::Arythea);
     state.time_of_day = TimeOfDay::Night;
-    state.players[0].hand = vec![CardId::from(FIREBALL_ID)];
+    state.players[0].hand = vec![CardId::from(CARD_FIREBALL)];
     state.players[0].pure_mana = vec![
         ManaToken {
             color: ManaColor::Red,
@@ -851,7 +860,7 @@ fn non_revealing_actions_remain_reversible() {
     execute_enter_combat(
         &mut state,
         0,
-        &[EnemyTokenId::from(PROWLERS_TOKEN_ID)],
+        &[EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))],
         false,
         None,
         Default::default(),
@@ -865,7 +874,7 @@ fn non_revealing_actions_remain_reversible() {
         0,
         &LegalAction::PlayCardPowered {
             hand_index: 0,
-            card_id: CardId::from(FIREBALL_ID),
+            card_id: CardId::from(CARD_FIREBALL),
             mana_color: Some(BasicManaColor::Red),
         },
         epoch,
@@ -926,7 +935,7 @@ fn mana_search_autoconfirm_blocks_undo_and_rest_wound_confirm_allows_undo() {
     // 2. DeclareRest -> CompleteRest -> SubsetConfirm on RestWoundDiscard uses no RNG or hidden info
     let mut state = base_playing_state(Hero::Arythea);
     state.players[0].hand = vec![
-        CardId::from(MARCH_ID),
+        CardId::from(CARD_MARCH),
         CardId::from(CARD_WOUND),
         CardId::from(CARD_WOUND),
     ];
@@ -965,11 +974,11 @@ fn horn_of_wrath_powered_and_remaining_edge_cases_enforce_exact_undo_boundaries(
     //    if roll succeeded (choice offered), choosing "stop" is reversible while "roll again" blocks undo
     let mut state = base_playing_state(Hero::Arythea);
     state.rng = mk_types::rng::RngState::new(1);
-    state.players[0].hand = vec![CardId::from(HORN_OF_WRATH_ID)];
+    state.players[0].hand = vec![CardId::from(CARD_HORN_OF_WRATH)];
     execute_enter_combat(
         &mut state,
         0,
-        &[EnemyTokenId::from(PROWLERS_TOKEN_ID)],
+        &[EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))],
         false,
         None,
         Default::default(),
@@ -983,7 +992,7 @@ fn horn_of_wrath_powered_and_remaining_edge_cases_enforce_exact_undo_boundaries(
         0,
         &LegalAction::PlayCardPowered {
             hand_index: 0,
-            card_id: CardId::from(HORN_OF_WRATH_ID),
+            card_id: CardId::from(CARD_HORN_OF_WRATH),
             mana_color: None,
         },
         epoch,
@@ -1058,7 +1067,7 @@ fn horn_of_wrath_powered_and_remaining_edge_cases_enforce_exact_undo_boundaries(
     );
     let mut revealed_enemies = arrayvec::ArrayVec::<HexEnemy, MAX_HEX_ENEMIES>::new();
     revealed_enemies.push(HexEnemy {
-        token_id: EnemyTokenId::from(CROSSBOWMEN_TOKEN_ID),
+        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_CROSSBOWMEN, 1)),
         color: EnemyColor::Gray,
         is_revealed: true,
     });
@@ -1107,4 +1116,1157 @@ fn horn_of_wrath_powered_and_remaining_edge_cases_enforce_exact_undo_boundaries(
     apply_legal_action(&mut state, &mut undo, 0, &assault_action, legal.epoch).unwrap();
     assert!(state.combat.is_some());
     assert_undo_blocked(&state, &undo, "Night assault on unrevealed Keep");
+}
+
+fn assert_state_restored_except_epoch(
+    actual: &GameState,
+    expected_before: &GameState,
+    expected_epoch: u64,
+    context: &str,
+) {
+    assert_eq!(
+        actual.action_epoch, expected_epoch,
+        "{context}: action_epoch must advance monotonically across Undo",
+    );
+    let mut actual_normalized = actual.clone();
+    actual_normalized.action_epoch = expected_before.action_epoch;
+    assert_eq!(
+        serde_json::to_value(&actual_normalized).unwrap(),
+        serde_json::to_value(expected_before).unwrap(),
+        "{context}: Undo must restore exact prior GameState",
+    );
+}
+
+#[test]
+fn combat_declare_block_resolve_attack_and_non_summon_phases_remain_undoable() {
+    let mut state = base_playing_state(Hero::Arythea);
+    execute_enter_combat(
+        &mut state,
+        0,
+        &[EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+
+    // Abandoning an active attack declaration on EndCombatPhase(RangedSiege -> Block)
+    // must still save before clearing declared targets so Undo restores the declaration.
+    let enemy_iid = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+    {
+        let combat = state.combat.as_mut().unwrap();
+        combat.declared_attack_targets = Some(vec![enemy_iid.clone()]);
+        combat.declared_attack_type = Some(CombatType::Ranged);
+    }
+
+    let mut undo = UndoStack::new();
+    let before_ranged_end = state.clone();
+    let epoch = state.action_epoch;
+
+    // 1. RangedSiege -> Block (no summoners) must be reversible.
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::EndCombatPhase,
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Block);
+    assert!(state.combat.as_ref().unwrap().declared_attack_targets.is_none());
+    assert!(!undo.is_checkpoint_active());
+    assert_undo_allowed(&state, &undo, "EndCombatPhase(RangedSiege -> Block) without summoners");
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_state_restored_except_epoch(
+        &state,
+        &before_ranged_end,
+        epoch + 1,
+        "Undo EndCombatPhase(RangedSiege -> Block)",
+    );
+
+    // Advance to Block and declare a successful block -> reversible.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::EndCombatPhase,
+        epoch,
+    )
+    .unwrap();
+    state.players[0].combat_accumulator.block = 4;
+    state.players[0].combat_accumulator.block_elements.physical = 4;
+    let before_block = state.clone();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DeclareBlock {
+            enemy_instance_id: enemy_iid.clone(),
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_blocked);
+    assert!(!undo.is_checkpoint_active());
+    assert_undo_allowed(&state, &undo, "DeclareBlock");
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_state_restored_except_epoch(&state, &before_block, epoch + 1, "Undo DeclareBlock");
+
+    // Re-declare block, then Block -> AssignDamage -> Attack -> ResolveAttack must all be undoable.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DeclareBlock {
+            enemy_instance_id: enemy_iid.clone(),
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    let before_block_end = state.clone();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::EndCombatPhase,
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::AssignDamage);
+    assert!(!undo.is_checkpoint_active());
+    assert_undo_allowed(&state, &undo, "EndCombatPhase(Block -> AssignDamage)");
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_state_restored_except_epoch(
+        &state,
+        &before_block_end,
+        epoch + 1,
+        "Undo EndCombatPhase(Block -> AssignDamage)",
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::EndCombatPhase,
+        epoch,
+    )
+    .unwrap();
+    let before_assign_end = state.clone();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::EndCombatPhase,
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Attack);
+    assert!(!undo.is_checkpoint_active());
+    assert_undo_allowed(&state, &undo, "EndCombatPhase(AssignDamage -> Attack)");
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_state_restored_except_epoch(
+        &state,
+        &before_assign_end,
+        epoch + 1,
+        "Undo EndCombatPhase(AssignDamage -> Attack)",
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::EndCombatPhase,
+        epoch,
+    )
+    .unwrap();
+    state.players[0].combat_accumulator.attack.normal = 3;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 3;
+    let combat = state.combat.as_mut().unwrap();
+    combat.declared_attack_targets = Some(vec![enemy_iid]);
+    combat.declared_attack_type = Some(CombatType::Melee);
+    let before_resolve = state.clone();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveAttack,
+        epoch,
+    )
+    .unwrap();
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+    assert!(!undo.is_checkpoint_active());
+    assert_undo_allowed(&state, &undo, "ResolveAttack");
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_state_restored_except_epoch(&state, &before_resolve, epoch + 1, "Undo ResolveAttack");
+}
+
+#[test]
+fn combat_summon_reveal_sets_checkpoint_while_non_drawing_summoners_stay_undoable() {
+    // 1. Alive summoner (orc_summoners_1) draws a Brown token at RangedSiege -> Block
+    //    and sets a checkpoint. Subsequent Block / AssignDamage / Attack actions remain
+    //    undoable step-by-step back to post-summon Block, stopping at the summon checkpoint.
+    let mut state = base_playing_state(Hero::Arythea);
+    state.enemy_tokens.brown_draw = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_GARGOYLE, 1))];
+    state.enemy_tokens.brown_discard.clear();
+    execute_enter_combat(
+        &mut state,
+        0,
+        &[
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_ORC_SUMMONERS, 1)),
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+        ],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+
+    let mut undo = UndoStack::new();
+    undo.save(&state); // Pre-existing reversible history before summon
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Block);
+    assert_eq!(state.combat.as_ref().unwrap().enemies.len(), 3);
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_summoner_hidden);
+    assert!(state.enemy_tokens.brown_draw.is_empty());
+    assert!(undo.is_checkpoint_active());
+    assert_undo_blocked(&state, &undo, "Summon draw at RangedSiege -> Block");
+
+    // Post-summon reversibility: DeclareBlock -> Block->AssignDamage -> AssignDamage->Attack
+    state.players[0].combat_accumulator.block = 4;
+    state.players[0].combat_accumulator.block_elements.physical = 4;
+    let prowlers_iid = state.combat.as_ref().unwrap().enemies[1].instance_id.clone();
+    let post_summon_block = state.clone();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DeclareBlock {
+            enemy_instance_id: prowlers_iid,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_undo_allowed(&state, &undo, "Post-summon DeclareBlock");
+    let after_declare_block = state.clone();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::AssignDamage);
+    assert_undo_allowed(&state, &undo, "Post-summon Block -> AssignDamage");
+    let after_block_end = state.clone();
+
+    // AssignDamage -> Attack removes undefeated summoned enemy, discards its token to
+    // brown_discard, and unhides the summoner.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Attack);
+    assert_eq!(state.combat.as_ref().unwrap().enemies.len(), 2);
+    assert!(!state.combat.as_ref().unwrap().enemies[0].is_summoner_hidden);
+    assert_eq!(
+        state.enemy_tokens.brown_discard,
+        vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_GARGOYLE, 1))]
+    );
+    assert_undo_allowed(&state, &undo, "Post-summon AssignDamage -> Attack");
+
+    // Step-by-step Undo back to post-summon Block, restoring summoned enemy and pile state.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_state_restored_except_epoch(
+        &state,
+        &after_block_end,
+        epoch + 1,
+        "Undo post-summon AssignDamage -> Attack",
+    );
+    assert_eq!(state.combat.as_ref().unwrap().enemies.len(), 3);
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_summoner_hidden);
+    assert!(state.enemy_tokens.brown_discard.is_empty());
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_state_restored_except_epoch(
+        &state,
+        &after_declare_block,
+        epoch + 1,
+        "Undo post-summon Block -> AssignDamage",
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_state_restored_except_epoch(
+        &state,
+        &post_summon_block,
+        epoch + 1,
+        "Undo post-summon DeclareBlock",
+    );
+    assert!(undo.is_checkpoint_active());
+    assert_undo_blocked(&state, &undo, "Stopped at summon checkpoint");
+
+    // 2. Shrouded Necromancers (SummonGreen) drawing via discard reshuffle sets checkpoint.
+    let mut state = base_playing_state(Hero::Arythea);
+    state.enemy_tokens.green_draw.clear();
+    state.enemy_tokens.green_discard = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))];
+    execute_enter_combat(
+        &mut state,
+        0,
+        &[EnemyTokenId::from(format_enemy_token_id(ENEMY_SHROUDED_NECROMANCERS, 1))],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().enemies.len(), 2);
+    assert!(undo.is_checkpoint_active());
+    assert_undo_blocked(&state, &undo, "SummonGreen discard reshuffle at RangedSiege -> Block");
+
+    // 3. Summoner defeated in RangedSiege via ResolveAttack: RangedSiege -> Block stays
+    //    undoable back into RangedSiege and further back past ResolveAttack.
+    let mut state = base_playing_state(Hero::Arythea);
+    state.enemy_tokens.brown_draw = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_GARGOYLE, 1))];
+    execute_enter_combat(
+        &mut state,
+        0,
+        &[EnemyTokenId::from(format_enemy_token_id(ENEMY_ORC_SUMMONERS, 1))],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    let summoner_iid = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+    state.players[0].combat_accumulator.attack.ranged = 4;
+    state.players[0].combat_accumulator.attack.ranged_elements.physical = 4;
+    {
+        let combat = state.combat.as_mut().unwrap();
+        combat.declared_attack_targets = Some(vec![summoner_iid]);
+        combat.declared_attack_type = Some(CombatType::Ranged);
+    }
+    let before_defeat = state.clone();
+    let mut undo = UndoStack::new();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch).unwrap();
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+    assert_undo_allowed(&state, &undo, "ResolveAttack defeating summoner in RangedSiege");
+    let after_defeat = state.clone();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Block);
+    assert_eq!(state.combat.as_ref().unwrap().enemies.len(), 1);
+    assert!(!undo.is_checkpoint_active());
+    assert_undo_allowed(&state, &undo, "RangedSiege -> Block after summoner defeated");
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_state_restored_except_epoch(
+        &state,
+        &after_defeat,
+        epoch + 1,
+        "Undo RangedSiege -> Block after defeated summoner",
+    );
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_state_restored_except_epoch(
+        &state,
+        &before_defeat,
+        epoch + 1,
+        "Undo ResolveAttack defeating summoner",
+    );
+
+    // 4. Alive summoner with both draw and discard piles empty: no token drawn -> undoable.
+    let mut state = base_playing_state(Hero::Arythea);
+    state.enemy_tokens.brown_draw.clear();
+    state.enemy_tokens.brown_discard.clear();
+    execute_enter_combat(
+        &mut state,
+        0,
+        &[EnemyTokenId::from(format_enemy_token_id(ENEMY_ORC_SUMMONERS, 1))],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    let before_empty_pile_end = state.clone();
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Block);
+    assert_eq!(state.combat.as_ref().unwrap().enemies.len(), 1);
+    assert!(!state.combat.as_ref().unwrap().enemies[0].is_summoner_hidden);
+    assert!(!undo.is_checkpoint_active());
+    assert_undo_allowed(&state, &undo, "Alive summoner with exhausted draw+discard piles");
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_state_restored_except_epoch(
+        &state,
+        &before_empty_pile_end,
+        epoch + 1,
+        "Undo RangedSiege -> Block with exhausted summon piles",
+    );
+}
+
+#[test]
+fn combat_side_effectful_triggers_restore_exact_state_on_undo() {
+    // 1. DeclareBlock with BurningShieldActive (Destroy) + ShieldBashArmorReduction
+    let mut state = base_playing_state(Hero::Arythea);
+    execute_enter_combat(
+        &mut state,
+        0,
+        &[EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    let pid = state.players[0].id.clone();
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let prowlers_iid = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+    state.players[0].combat_accumulator.block = 6;
+    state.players[0].combat_accumulator.block_elements.physical = 6; // Prowlers attack 4 -> excess 2
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_BURNING_SHIELD_ID),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_BURNING_SHIELD),
+            player_id: pid.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::BurningShieldActive {
+            mode: BurningShieldMode::Destroy,
+            block_value: 3,
+            attack_value: 4,
+        },
+        created_at_round: 1,
+        created_by_player_id: pid.clone(),
+    });
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_SHIELD_BASH_ID),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_SHIELD_BASH),
+            player_id: pid.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::ShieldBashArmorReduction,
+        created_at_round: 1,
+        created_by_player_id: pid.clone(),
+    });
+
+    let before_block = state.clone();
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DeclareBlock {
+            enemy_instance_id: prowlers_iid,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+    assert_eq!(state.players[0].fame, 2);
+    assert!(!state
+        .active_modifiers
+        .iter()
+        .any(|m| matches!(m.effect, ModifierEffect::BurningShieldActive { .. })));
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        m.effect,
+        ModifierEffect::EnemyStat {
+            stat: EnemyStat::Armor,
+            amount: -2,
+            ..
+        }
+    )));
+    assert_undo_allowed(&state, &undo, "DeclareBlock with BurningShield Destroy + ShieldBash");
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_state_restored_except_epoch(
+        &state,
+        &before_block,
+        epoch + 1,
+        "Undo DeclareBlock with BurningShield + ShieldBash",
+    );
+
+    // 2. ResolveAttack triggering Defend, SoulHarvesterCrystalTracking, and FamePerEnemyDefeated
+    let mut state = base_playing_state(Hero::Arythea);
+    execute_enter_combat(
+        &mut state,
+        0,
+        &[
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_CORRUPTED_PRIESTS, 1)),
+        ],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    let pid = state.players[0].id.clone();
+    let prowlers_iid = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+    {
+        let combat = state.combat.as_mut().unwrap();
+        combat.phase = CombatPhase::Attack;
+        combat.declared_attack_targets = Some(vec![prowlers_iid]);
+        combat.declared_attack_type = Some(CombatType::Melee);
+    }
+    // Prowlers armor 3 + Corrupted Priests Defend 1 = 4 required
+    state.players[0].combat_accumulator.attack.normal = 4;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 4;
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_SOUL_HARVESTER_ID),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_SOUL_HARVESTER),
+            player_id: pid.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::SoulHarvesterCrystalTracking {
+            limit: 2,
+            track_by_attack: false,
+        },
+        created_at_round: 1,
+        created_by_player_id: pid.clone(),
+    });
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_FAME_PER_ENEMY_ID),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_SWORD_OF_JUSTICE),
+            player_id: pid.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::FamePerEnemyDefeated {
+            fame_per_enemy: 1,
+            exclude_summoned: true,
+        },
+        created_at_round: 1,
+        created_by_player_id: pid.clone(),
+    });
+
+    let before_attack = state.clone();
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch).unwrap();
+    let combat = state.combat.as_ref().unwrap();
+    assert!(combat.enemies[0].is_defeated);
+    assert!(!combat.used_defend.is_empty());
+    assert!(!combat.defend_bonuses.is_empty());
+    assert_eq!(state.players[0].fame, 3); // 2 base + 1 FamePerEnemyDefeated
+    assert_eq!(state.players[0].crystals.red, 1);
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        m.effect,
+        ModifierEffect::SoulHarvesterCrystalTracking { limit: 1, .. }
+    )));
+    assert_undo_allowed(
+        &state,
+        &undo,
+        "ResolveAttack with Defend + SoulHarvester + FamePerEnemyDefeated",
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_state_restored_except_epoch(
+        &state,
+        &before_attack,
+        epoch + 1,
+        "Undo ResolveAttack with Defend + SoulHarvester + FamePerEnemyDefeated",
+    );
+
+    // 3. EndCombatPhase(Block -> AssignDamage) triggering apply_auto_damage (wounds + Paralyze/KO)
+    //    and DefeatIfBlocked
+    let mut state = base_playing_state(Hero::Arythea);
+    state.players[0].armor = 2; // Two unblocked Medusas (6 each) deal 3 + 3 = 6 wounds >= printed hand limit 5 -> KO + Paralyze
+    state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
+    state.players[0].combat_accumulator.block = 2;
+    state.players[0].combat_accumulator.block_elements.physical = 2;
+    execute_enter_combat(
+        &mut state,
+        0,
+        &[
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_MEDUSA, 1)),
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_MEDUSA, 2)),
+        ],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    let pid = state.players[0].id.clone();
+    let prowlers_iid = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+    {
+        let combat = state.combat.as_mut().unwrap();
+        combat.phase = CombatPhase::Block;
+        combat.enemies[0].attacks_blocked[0] = true;
+        combat.enemies[0].is_blocked = true;
+    }
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_DEFEAT_IF_BLOCKED_ID),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_CHILL),
+            player_id: pid.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::OneEnemy {
+            enemy_id: prowlers_iid.as_str().to_string(),
+        },
+        effect: ModifierEffect::DefeatIfBlocked,
+        created_at_round: 1,
+        created_by_player_id: pid.clone(),
+    });
+
+    let before_block_end = state.clone();
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::AssignDamage);
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+    assert_eq!(state.players[0].fame, 2);
+    assert!(state.players[0].flags.contains(PlayerFlags::KNOCKED_OUT));
+    assert_eq!(
+        state.players[0]
+            .hand
+            .iter()
+            .filter(|c| c.as_str() == CARD_WOUND)
+            .count(),
+        6
+    );
+    assert_eq!(state.players[0].discard.len(), 2);
+    assert_eq!(state.players[0].combat_accumulator.block, 0);
+    assert_undo_allowed(&state, &undo, "EndCombatPhase(Block -> AssignDamage) auto-damage + DefeatIfBlocked");
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_state_restored_except_epoch(
+        &state,
+        &before_block_end,
+        epoch + 1,
+        "Undo EndCombatPhase(Block -> AssignDamage) auto-damage + DefeatIfBlocked",
+    );
+
+    // 3b. EndCombatPhase(Block -> AssignDamage) auto-assigned Paralyze WITHOUT Knockout:
+    //     one Medusa (6 dmg) vs armor 3 -> 2 wounds (< printed hand limit 5, no KO),
+    //     so non-wound hand discard is strictly from apply_auto_damage's Paralyze cleanup.
+    let mut state = base_playing_state(Hero::Arythea);
+    state.players[0].armor = 3;
+    state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
+    execute_enter_combat(
+        &mut state,
+        0,
+        &[EnemyTokenId::from(format_enemy_token_id(ENEMY_MEDUSA, 1))],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    let before_paralyze_auto = state.clone();
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::AssignDamage);
+    assert!(!state.players[0].flags.contains(PlayerFlags::KNOCKED_OUT));
+    assert!(!state.combat.as_ref().unwrap().has_paralyze_damage_to_hero);
+    assert_eq!(
+        state.players[0].hand,
+        vec![CardId::from(CARD_WOUND), CardId::from(CARD_WOUND)]
+    );
+    assert_eq!(
+        state.players[0].discard,
+        vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)]
+    );
+    assert_undo_allowed(
+        &state,
+        &undo,
+        "EndCombatPhase(Block -> AssignDamage) auto-assigned Paralyze without Knockout",
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_state_restored_except_epoch(
+        &state,
+        &before_paralyze_auto,
+        epoch + 1,
+        "Undo EndCombatPhase(Block -> AssignDamage) auto-assigned Paralyze without Knockout",
+    );
+
+    // 4. EndCombatPhase(AssignDamage -> Attack) triggering Paralyze hand discard + Dueling bonus
+    let mut state = base_playing_state(Hero::Wolfhawk);
+    state.players[0].armor = 3; // Medusa 6 dmg -> 2 wounds (< hand_limit 5, so Paralyze discards on AssignDamage -> Attack)
+    state.players[0].hand_limit = 5;
+    state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
+    state.players[0].units.push(PlayerUnit {
+        instance_id: UnitInstanceId::from(PEASANTS_INSTANCE_ID),
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    execute_enter_combat(
+        &mut state,
+        0,
+        &[EnemyTokenId::from(format_enemy_token_id(ENEMY_MEDUSA, 1))],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    let pid = state.players[0].id.clone();
+    let medusa_iid = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_DUELING_TARGET_ID),
+        source: ModifierSource::Skill {
+            skill_id: SkillId::from(SKILL_WOLFHAWK_DUELING),
+            player_id: pid.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::DuelingTarget {
+            enemy_instance_id: medusa_iid.as_str().to_string(),
+            attack_applied: false,
+            unit_involved: false,
+        },
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.combat.as_ref().unwrap().has_paralyze_damage_to_hero);
+    assert!(!state.players[0].flags.contains(PlayerFlags::KNOCKED_OUT));
+    assert!(state.players[0].hand.contains(&CardId::from(CARD_MARCH)));
+
+    let before_assign_end = state.clone();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Attack);
+    assert!(state
+        .players[0]
+        .hand
+        .iter()
+        .all(|c| c.as_str() == CARD_WOUND));
+    assert_eq!(state.players[0].discard.len(), 2);
+    assert!(state
+        .combat
+        .as_ref()
+        .unwrap()
+        .per_enemy_attack
+        .contains_key(medusa_iid.as_str()));
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        m.effect,
+        ModifierEffect::DuelingTarget {
+            attack_applied: true,
+            ..
+        }
+    )));
+    assert_undo_allowed(
+        &state,
+        &undo,
+        "EndCombatPhase(AssignDamage -> Attack) with Paralyze discard + Dueling",
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_state_restored_except_epoch(
+        &state,
+        &before_assign_end,
+        epoch + 1,
+        "Undo EndCombatPhase(AssignDamage -> Attack) with Paralyze + Dueling",
+    );
+}
+
+#[test]
+fn combat_rejected_actions_and_cooperative_cross_player_undo_boundary() {
+    // 1. Rejected calls outside combat leave an existing UndoStack untouched.
+    let mut state = base_playing_state(Hero::Arythea);
+    let mut undo = UndoStack::new();
+    undo.save(&state);
+    let before = state.clone();
+    let epoch = state.action_epoch;
+
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DeclareBlock {
+            enemy_instance_id: CombatInstanceId::from(MISSING_ENEMY_ID),
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .is_err());
+    assert!(apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch).is_err());
+    assert!(apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).is_err());
+    assert_eq!(undo.depth(), 1);
+    assert!(!undo.is_checkpoint_active());
+    assert_state_restored_except_epoch(&state, &before, epoch, "Rejected combat actions outside combat");
+
+    // 2. Rejected DeclareBlock (unknown enemy / attack_count(def) bound / missing attacks_blocked
+    //    slot / already-blocked attack) and rejected ResolveAttack (no declaration / invalid
+    //    target) inside combat leave UndoStack untouched.
+    execute_enter_combat(
+        &mut state,
+        0,
+        &[EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let prowlers_iid = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+    let mut undo = UndoStack::new();
+    undo.save(&state);
+    let before = state.clone();
+    let epoch = state.action_epoch;
+
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DeclareBlock {
+            enemy_instance_id: CombatInstanceId::from(MISSING_ENEMY_ID),
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .is_err());
+    // Out-of-range index against enemy definition's attack_count(def) bound.
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DeclareBlock {
+            enemy_instance_id: prowlers_iid.clone(),
+            attack_index: 99,
+        },
+        epoch,
+    )
+    .is_err());
+    assert!(apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch).is_err());
+    assert_eq!(undo.depth(), 1);
+    assert!(!undo.is_checkpoint_active());
+    assert_state_restored_except_epoch(
+        &state,
+        &before,
+        epoch,
+        "Rejected DeclareBlock/ResolveAttack before attack declaration",
+    );
+
+    // Defined attack (index 0 < attack_count(def)) with truncated attacks_blocked storage and
+    // sufficient block: tests the pre-save attacks_blocked.len() bound directly (without it,
+    // undo_stack.save would push a snapshot before attacks_blocked.get_mut(0) returned Err).
+    state.players[0].combat_accumulator.block = 4;
+    state.players[0].combat_accumulator.block_elements.physical = 4;
+    state.combat.as_mut().unwrap().enemies[0].attacks_blocked.clear();
+    let before_missing_slot = state.clone();
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DeclareBlock {
+            enemy_instance_id: prowlers_iid.clone(),
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .is_err());
+    assert_eq!(undo.depth(), 1);
+    assert!(!undo.is_checkpoint_active());
+    assert_state_restored_except_epoch(
+        &state,
+        &before_missing_slot,
+        epoch,
+        "Rejected DeclareBlock with missing attacks_blocked slot",
+    );
+
+    // Already-blocked attack is ineligible for DeclareBlock and must not mutate undo_stack.
+    state.combat.as_mut().unwrap().enemies[0].attacks_blocked = vec![true];
+    let before_already_blocked = state.clone();
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DeclareBlock {
+            enemy_instance_id: prowlers_iid,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .is_err());
+    assert_eq!(undo.depth(), 1);
+    assert!(!undo.is_checkpoint_active());
+    assert_state_restored_except_epoch(
+        &state,
+        &before_already_blocked,
+        epoch,
+        "Rejected DeclareBlock on already-blocked attack",
+    );
+
+    {
+        let combat = state.combat.as_mut().unwrap();
+        combat.phase = CombatPhase::Attack;
+        combat.declared_attack_targets = Some(vec![CombatInstanceId::from(MISSING_ENEMY_ID)]);
+        combat.declared_attack_type = Some(CombatType::Melee);
+    }
+    let before_bad_target = state.clone();
+    assert!(apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch).is_err());
+    assert_eq!(undo.depth(), 1);
+    assert!(!undo.is_checkpoint_active());
+    assert_state_restored_except_epoch(
+        &state,
+        &before_bad_target,
+        epoch,
+        "Rejected ResolveAttack with invalid target",
+    );
+
+    // 3. Cooperative assault: rejected EndCombatPhase with unresolved invitee damage leaves
+    //    undo intact; invitee damage sets cross-player checkpoint; active player's subsequent
+    //    EndCombatPhase(AssignDamage -> Attack) is undoable back to post-invitee state only.
+    let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.current_player_index = 0;
+    let mut assignments = std::collections::BTreeMap::new();
+    assignments.insert(
+        state.players[0].id.as_str().to_string(),
+        vec![COOP_ENEMY_0_ID.to_string()],
+    );
+    assignments.insert(
+        state.players[1].id.as_str().to_string(),
+        vec![COOP_ENEMY_1_ID.to_string()],
+    );
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::AssignDamage,
+        combat_context: CombatContext::CooperativeAssault,
+        enemies: vec![
+            build_combat_enemy(
+                CombatInstanceId::from(COOP_ENEMY_0_ID),
+                EnemyId::from(ENEMY_PROWLERS),
+                1,
+                true,
+                None,
+                CombatEnemyOrigin::EncounterOnly,
+            ),
+            build_combat_enemy(
+                CombatInstanceId::from(COOP_ENEMY_1_ID),
+                EnemyId::from(ENEMY_PROWLERS),
+                1,
+                true,
+                None,
+                CombatEnemyOrigin::EncounterOnly,
+            ),
+        ],
+        enemy_assignments: Some(assignments),
+        ..CombatState::default()
+    }));
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(undo.depth(), 1);
+    assert!(!undo.is_checkpoint_active());
+
+    // Active player attempting EndCombatPhase while invitee still has unassigned damage fails
+    // without mutating undo_stack.
+    let before_rejected_end = state.clone();
+    let epoch = state.action_epoch;
+    assert!(apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).is_err());
+    assert_eq!(undo.depth(), 1);
+    assert!(!undo.is_checkpoint_active());
+    assert_state_restored_except_epoch(
+        &state,
+        &before_rejected_end,
+        epoch,
+        "Rejected EndCombatPhase during unresolved cooperative damage",
+    );
+
+    // Invitee (player 1) assigns damage -> cross-player checkpoint blocks undoing past it.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 1,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(undo.is_checkpoint_active());
+    assert_undo_blocked(&state, &undo, "After invitee cooperative damage assignment");
+    let post_invitee_state = state.clone();
+
+    // Active player advances AssignDamage -> Attack -> undoable back to post-invitee state.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Attack);
+    assert_eq!(undo.depth(), 1);
+    assert_undo_allowed(&state, &undo, "Coop EndCombatPhase(AssignDamage -> Attack)");
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_state_restored_except_epoch(
+        &state,
+        &post_invitee_state,
+        epoch + 1,
+        "Undo coop EndCombatPhase(AssignDamage -> Attack)",
+    );
+    assert!(undo.is_checkpoint_active());
+    assert_undo_blocked(&state, &undo, "Cannot undo back past invitee action");
+}
+
+#[test]
+fn combat_completion_sets_checkpoint_on_victory_and_retreat() {
+    // 1. Victory conquering an already-revealed Keep sets checkpoint on EndCombatPhase(Attack).
+    let mut state = base_playing_state(Hero::Arythea);
+    state.time_of_day = TimeOfDay::Day;
+    let start = HexCoord::new(0, 0);
+    let keep_coord = HexCoord::new(1, 0);
+    state.players[0].position = Some(start);
+    state.players[0].move_points = 10;
+    let mut keep_enemies = arrayvec::ArrayVec::<HexEnemy, MAX_HEX_ENEMIES>::new();
+    keep_enemies.push(HexEnemy {
+        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_CROSSBOWMEN, 1)),
+        color: EnemyColor::Gray,
+        is_revealed: true,
+    });
+    state.map.hexes.insert(
+        keep_coord.key(),
+        HexState {
+            coord: keep_coord,
+            terrain: Terrain::Plains,
+            tile_id: state.map.tiles[0].tile_id,
+            site: Some(Site {
+                site_type: SiteType::Keep,
+                owner: None,
+                is_conquered: false,
+                is_burned: false,
+                city_color: None,
+                mine_color: None,
+                deep_mine_colors: None,
+            }),
+            rampaging_enemies: Default::default(),
+            enemies: keep_enemies,
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        },
+    );
+
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let assault_action = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::Move { target, .. } if *target == keep_coord))
+        .unwrap()
+        .clone();
+    apply_legal_action(&mut state, &mut undo, 0, &assault_action, legal.epoch).unwrap();
+    assert!(state.combat.is_some());
+    assert_undo_allowed(&state, &undo, "Assaulting already-revealed Keep");
+
+    // Advance RangedSiege -> Block -> AssignDamage -> Attack, defeat Crossbowmen (armor 4).
+    for _ in 0..3 {
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    }
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Attack);
+    let garrison_iid = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+    state.players[0].combat_accumulator.attack.normal = 4;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 4;
+    {
+        let combat = state.combat.as_mut().unwrap();
+        combat.declared_attack_targets = Some(vec![garrison_iid]);
+        combat.declared_attack_type = Some(CombatType::Melee);
+    }
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch).unwrap();
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+    assert_undo_allowed(&state, &undo, "Before EndCombatPhase(Attack) on Keep victory");
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert!(state.combat.is_none());
+    assert!(state.map.hexes[&keep_coord.key()].site.as_ref().unwrap().is_conquered);
+    assert!(undo.is_checkpoint_active());
+    assert_undo_blocked(&state, &undo, "EndCombatPhase(Attack) victory conquering Keep");
+
+    // 2. Retreating with zero enemies defeated and no site/rewards also sets checkpoint.
+    let mut state = base_playing_state(Hero::Arythea);
+    execute_enter_combat(
+        &mut state,
+        0,
+        &[EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    let mut undo = UndoStack::new();
+    for _ in 0..3 {
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    }
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Attack);
+    assert_eq!(undo.depth(), 3);
+    assert_undo_allowed(&state, &undo, "Before EndCombatPhase(Attack) on retreat");
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert!(state.combat.is_none());
+    assert_eq!(state.players[0].fame, 0);
+    assert!(undo.is_checkpoint_active());
+    assert_undo_blocked(&state, &undo, "EndCombatPhase(Attack) retreat with 0 defeats");
 }

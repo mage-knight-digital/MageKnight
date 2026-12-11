@@ -13,8 +13,10 @@ use mk_types::{
     modifier::{ModifierDuration, ModifierEffect, ModifierScope, ShapeshiftTarget},
     pending::{ActivePending, ChoiceResolution, PendingChoice},
 };
+use mk_data::cards::{CARD_STAMINA, CARD_TRANQUILITY};
+use mk_data::skills::SKILL_ARYTHEA_INVOCATION;
 
-const PRIVATE_CARD: &str = "stamina";
+const PRIVATE_CARD: &str = CARD_STAMINA;
 
 #[test]
 fn undescribed_standard_effect_cannot_leak_its_private_debug_fields() {
@@ -79,7 +81,7 @@ fn undescribed_standard_effect_cannot_leak_its_private_debug_fields() {
 #[test]
 fn manual_choice_event_omits_private_card_and_skill_sources() {
     use mk_types::ids::SkillId;
-    const PRIVATE_SKILL: &str = "arythea_invocation";
+    const PRIVATE_SKILL: &str = SKILL_ARYTHEA_INVOCATION;
     let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     state.round_phase = RoundPhase::PlayerTurns;
     state.players[0].hand = vec![CardId::from(PRIVATE_CARD)];
@@ -174,8 +176,8 @@ fn auto_resolved_choice_emits_event_without_approved_description() {
 #[test]
 fn manual_choice_event_keeps_visible_card_and_skill_sources() {
     use mk_types::ids::SkillId;
-    const PUBLIC_CARD: &str = "tranquility";
-    const PUBLIC_SKILL: &str = "arythea_invocation";
+    const PUBLIC_CARD: &str = CARD_TRANQUILITY;
+    const PUBLIC_SKILL: &str = SKILL_ARYTHEA_INVOCATION;
     let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     state.round_phase = RoundPhase::PlayerTurns;
     state.players[0].play_area.push(CardId::from(PUBLIC_CARD));
@@ -207,7 +209,7 @@ fn manual_choice_event_keeps_visible_card_and_skill_sources() {
 #[test]
 fn manual_choice_event_keeps_public_skill_offer_source() {
     use mk_types::ids::SkillId;
-    const OFFER_SKILL: &str = "arythea_invocation";
+    const OFFER_SKILL: &str = SKILL_ARYTHEA_INVOCATION;
     let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     state.round_phase = RoundPhase::PlayerTurns;
     state.players[0].skills.clear();

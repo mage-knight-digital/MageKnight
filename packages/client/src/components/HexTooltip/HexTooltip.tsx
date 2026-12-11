@@ -10,7 +10,7 @@
  * controlled by user settings later.
  */
 
-import type { HexCoord, ClientHexState, ClientSite, TimeOfDay } from "@mage-knight/shared";
+import type { HexCoord, ClientHexState, ClientPlayer, ClientSite, TimeOfDay } from "@mage-knight/shared";
 import { SiteTooltipContent } from "./SiteTooltipContent";
 import { EnemyTooltipContent } from "./EnemyTooltipContent";
 import { getTooltipLineStyle } from "./tooltipAnimation";
@@ -20,7 +20,7 @@ import "./HexTooltip.css";
  * Count how many animated lines the site tooltip will have.
  * Used to chain enemy tooltip animation after site content.
  */
-function countSiteLines(site: ClientSite): number {
+function countSiteLines(site: ClientSite, shieldTokens?: readonly string[]): number {
   // Header + divider = 2 lines always
   let count = 2;
 
@@ -54,6 +54,10 @@ function countSiteLines(site: ClientSite): number {
     count += 1; // fallback
   }
 
+  if (type === "city" && shieldTokens && shieldTokens.length > 0) {
+    count += 1;
+  }
+
   return count;
 }
 
@@ -70,6 +74,8 @@ export interface HexTooltipProps {
   isVisible: boolean;
   /** Current time of day (affects reveal rules display) */
   timeOfDay?: TimeOfDay;
+  /** Players in game (for resolving city shield hero names & colors) */
+  players?: readonly Pick<ClientPlayer, "id" | "hero">[];
   /** Show site information (default true) */
   showSite?: boolean;
   /** Show enemy information (default true) */
@@ -87,6 +93,7 @@ export function HexTooltip({
   hexRadius,
   isVisible,
   timeOfDay,
+  players,
   showSite = true,
   showEnemies = true,
   onMouseEnter,
@@ -106,7 +113,7 @@ export function HexTooltip({
   }
 
   // Calculate starting index for enemy content (after site lines)
-  const enemyStartIndex = hasSite && hex.site ? countSiteLines(hex.site) : 0;
+  const enemyStartIndex = hasSite && hex.site ? countSiteLines(hex.site, hex.shieldTokens) : 0;
 
   // Position tooltip directly adjacent to the right edge of the hex
   // Use actual hex radius (accounts for zoom) + tiny gap
@@ -133,6 +140,8 @@ export function HexTooltip({
             isAnimating
             timeOfDay={timeOfDay}
             enemies={hex.enemies}
+            shieldTokens={hex.shieldTokens}
+            players={players}
           />
         )}
         {hasEnemies && hex.enemies && hex.enemies.length > 0 && (

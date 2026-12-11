@@ -1,4 +1,12 @@
 use super::*;
+use mk_data::cards::{
+    CARD_AMBUSH, CARD_CRYSTALLIZE, CARD_DETERMINATION, CARD_MARCH, CARD_PROMISE, CARD_RAGE,
+    CARD_STAMINA, CARD_SWIFTNESS, CARD_WOUND,
+};
+use mk_data::tactics::{
+    TACTIC_EARLY_BIRD, TACTIC_GREAT_START, TACTIC_MANA_STEAL, TACTIC_PLANNING, TACTIC_RETHINK,
+    TACTIC_THE_RIGHT_MOMENT,
+};
 
 // =========================================================================
 // Tactics phase
@@ -30,7 +38,7 @@ fn tactics_use_canonical_turn_order() {
     // Tactics follow canonical turn order (not lexicographic).
     assert_eq!(
         ids,
-        vec!["early_bird", "rethink", "mana_steal", "planning", "great_start", "the_right_moment"]
+        vec![TACTIC_EARLY_BIRD, TACTIC_RETHINK, TACTIC_MANA_STEAL, TACTIC_PLANNING, TACTIC_GREAT_START, TACTIC_THE_RIGHT_MOMENT]
     );
 }
 
@@ -40,7 +48,7 @@ fn tactics_use_canonical_turn_order() {
 
 #[test]
 fn end_turn_not_available_without_card_play() {
-    let state = setup_game(vec!["march"]);
+    let state = setup_game(vec![CARD_MARCH]);
     let legal = enumerate_legal_actions(&state, 0);
 
     let has_end = legal
@@ -55,7 +63,7 @@ fn end_turn_not_available_without_card_play() {
 
 #[test]
 fn end_turn_available_after_card_play() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0]
         .flags
         .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -70,7 +78,7 @@ fn end_turn_available_after_card_play() {
 
 #[test]
 fn end_turn_available_after_rest() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0]
         .flags
         .insert(PlayerFlags::HAS_RESTED_THIS_TURN);
@@ -85,7 +93,7 @@ fn end_turn_available_after_rest() {
 
 #[test]
 fn declare_rest_available() {
-    let state = setup_game(vec!["march"]);
+    let state = setup_game(vec![CARD_MARCH]);
     let legal = enumerate_legal_actions(&state, 0);
 
     let has_rest = legal
@@ -97,7 +105,7 @@ fn declare_rest_available() {
 
 #[test]
 fn complete_rest_available_when_resting() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0].flags.insert(PlayerFlags::IS_RESTING);
     let legal = enumerate_legal_actions(&state, 0);
 
@@ -113,7 +121,7 @@ fn complete_rest_available_when_resting() {
 
 #[test]
 fn no_rest_after_action() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0]
         .flags
         .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
@@ -136,7 +144,7 @@ fn no_rest_after_action() {
 #[test]
 fn complete_rest_standard_enumerates_per_non_wound() {
     // Hand: march, wound → standard rest enumerates only march (index 0).
-    let mut state = setup_game(vec!["march", "wound"]);
+    let mut state = setup_game(vec![CARD_MARCH, CARD_WOUND]);
     state.players[0].flags.insert(PlayerFlags::IS_RESTING);
     let legal = enumerate_legal_actions(&state, 0);
 
@@ -157,7 +165,7 @@ fn complete_rest_standard_enumerates_per_non_wound() {
 #[test]
 fn complete_rest_standard_multiple_non_wounds() {
     // Hand: march, rage, wound → 2 CompleteRest options (indices 0 and 1).
-    let mut state = setup_game(vec!["march", "rage", "wound"]);
+    let mut state = setup_game(vec![CARD_MARCH, CARD_RAGE, CARD_WOUND]);
     state.players[0].flags.insert(PlayerFlags::IS_RESTING);
     let legal = enumerate_legal_actions(&state, 0);
 
@@ -172,7 +180,7 @@ fn complete_rest_standard_multiple_non_wounds() {
 #[test]
 fn complete_rest_slow_recovery_all_wounds() {
     // Hand: wound, wound → slow recovery enumerates per wound.
-    let mut state = setup_game(vec!["wound", "wound"]);
+    let mut state = setup_game(vec![CARD_WOUND, CARD_WOUND]);
     state.players[0].deck.clear(); // empty deck for slow recovery
     state.players[0].flags.insert(PlayerFlags::IS_RESTING);
     let legal = enumerate_legal_actions(&state, 0);
@@ -209,7 +217,7 @@ fn complete_rest_empty_hand() {
 
 #[test]
 fn no_declare_rest_after_move() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0]
         .flags
         .insert(PlayerFlags::HAS_MOVED_THIS_TURN);
@@ -225,7 +233,7 @@ fn no_declare_rest_after_move() {
 #[test]
 fn end_turn_blocked_while_resting() {
     // While IS_RESTING, EndTurn should not be available (even if a card was played).
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0].flags.insert(PlayerFlags::IS_RESTING);
     state.players[0]
         .flags
@@ -244,7 +252,7 @@ fn end_turn_blocked_while_resting() {
 
 #[test]
 fn move_blocked_while_resting() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0].flags.insert(PlayerFlags::IS_RESTING);
     state.players[0].move_points = 5;
     let legal = enumerate_legal_actions(&state, 0);
@@ -259,7 +267,7 @@ fn move_blocked_while_resting() {
 #[test]
 fn no_sideways_after_rest_without_site_interaction() {
     // After HAS_RESTED_THIS_TURN but NOT interacting: no sideways at all.
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0]
         .flags
         .insert(PlayerFlags::HAS_RESTED_THIS_TURN);
@@ -276,7 +284,7 @@ fn no_sideways_after_rest_without_site_interaction() {
 #[test]
 fn no_sideways_after_rest_even_if_interaction_flag_stuck() {
     // Resting should not preserve site interaction context.
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0]
         .flags
         .insert(PlayerFlags::HAS_RESTED_THIS_TURN);
@@ -298,7 +306,7 @@ fn no_sideways_after_rest_even_if_interaction_flag_stuck() {
 
 #[test]
 fn begin_interaction_commits_action_and_blocks_alternate_turn_paths() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0].position = Some(HexCoord::new(1, 0));
     state.players[0].move_points = 5;
     state.map.tile_deck.countryside = vec![TileId::Countryside1];
@@ -385,7 +393,7 @@ fn begin_interaction_commits_action_and_blocks_alternate_turn_paths() {
 
 #[test]
 fn undo_available_when_stack_has_entries() {
-    let state = setup_game(vec!["march"]);
+    let state = setup_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     undo.save(&state);
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -399,7 +407,7 @@ fn undo_available_when_stack_has_entries() {
 
 #[test]
 fn undo_not_available_when_stack_empty() {
-    let state = setup_game(vec!["march"]);
+    let state = setup_game(vec![CARD_MARCH]);
     let legal = enumerate_legal_actions(&state, 0);
 
     let has_undo = legal.actions.iter().any(|a| matches!(a, LegalAction::Undo));
@@ -469,7 +477,7 @@ fn dummy_turn_auto_executed_on_end_turn() {
 
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
-    state.players[0].hand = vec![CardId::from("march"), CardId::from("rage")];
+    state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
 
     let dummy_deck_before = state.dummy_player.as_ref().unwrap().deck.len();
 
@@ -507,11 +515,11 @@ fn dummy_deck_exhausted_announces_round_end() {
     }
 
     // Give human enough cards for 2 turns
-    state.players[0].hand = vec![CardId::from("march"), CardId::from("rage")];
+    state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
     state.players[0].deck = vec![
-        CardId::from("stamina"),
-        CardId::from("swiftness"),
-        CardId::from("promise"),
+        CardId::from(CARD_STAMINA),
+        CardId::from(CARD_SWIFTNESS),
+        CardId::from(CARD_PROMISE),
     ];
 
     // Play a card and end turn (triggers dummy turn → announcement)
@@ -571,7 +579,7 @@ fn solo_tactics_removed_at_round_end() {
     let dummy_tactic = state.dummy_player_tactic.clone().unwrap();
 
     // Force round end: set hand to 1 card + empty deck → both empty after play
-    state.players[0].hand = vec![CardId::from("march")];
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
     state.players[0].deck.clear();
     play_card(&mut state, 0, 0, false, None).unwrap();
     end_turn(&mut state, 0).unwrap();
@@ -605,7 +613,7 @@ fn solo_tactics_removed_at_round_end() {
 
 #[test]
 fn begin_peaceful_moment_healing_available_when_flag_set() {
-    let mut state = setup_game(vec!["wound"]);
+    let mut state = setup_game(vec![CARD_WOUND]);
     state.players[0].flags.insert(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING);
     let legal = enumerate_legal_actions(&state, 0);
     let has_begin = legal
@@ -617,7 +625,7 @@ fn begin_peaceful_moment_healing_available_when_flag_set() {
 
 #[test]
 fn begin_peaceful_moment_healing_not_available_without_flag() {
-    let state = setup_game(vec!["wound"]);
+    let state = setup_game(vec![CARD_WOUND]);
     let legal = enumerate_legal_actions(&state, 0);
     let has_begin = legal
         .actions
@@ -628,7 +636,7 @@ fn begin_peaceful_moment_healing_not_available_without_flag() {
 
 #[test]
 fn begin_peaceful_moment_healing_executable() {
-    let mut state = setup_game(vec!["wound"]);
+    let mut state = setup_game(vec![CARD_WOUND]);
     state.players[0].influence_points = 4;
     state.players[0].flags.insert(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING);
     state.players[0].flags.insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
@@ -650,7 +658,7 @@ fn begin_peaceful_moment_healing_executable() {
 
 #[test]
 fn healing_window_allows_sideways_influence_cards() {
-    let mut state = setup_game(vec!["march", "rage"]);
+    let mut state = setup_game(vec![CARD_MARCH, CARD_RAGE]);
     state.players[0].flags.insert(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING);
     state.players[0].flags.insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
     let legal = enumerate_legal_actions(&state, 0);
@@ -672,7 +680,7 @@ fn healing_window_allows_sideways_influence_cards() {
 
 #[test]
 fn healing_window_suppresses_site_interaction() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     // Place player at a village
     let hex = state.map.hexes.get_mut("0,0").unwrap();
     hex.site = Some(Site {
@@ -709,11 +717,11 @@ fn healing_window_suppresses_site_interaction() {
 fn end_turn_available_with_empty_hand_and_cards_in_deck() {
     let mut state = setup_game(vec![]); // empty hand
     state.players[0].deck = vec![
-        CardId::from("crystallize"),
-        CardId::from("ambush"),
-        CardId::from("march"),
-        CardId::from("stamina"),
-        CardId::from("determination"),
+        CardId::from(CARD_CRYSTALLIZE),
+        CardId::from(CARD_AMBUSH),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_STAMINA),
+        CardId::from(CARD_DETERMINATION),
     ];
     // Simulate time-bent extra turn interacting at a conquered mage tower
     state.players[0].flags.insert(PlayerFlags::IS_TIME_BENT_TURN);
@@ -739,7 +747,7 @@ fn end_turn_available_with_empty_hand_and_cards_in_deck() {
 #[test]
 fn end_turn_available_empty_hand_cards_in_deck_no_interaction() {
     let mut state = setup_game(vec![]); // empty hand
-    state.players[0].deck = vec![CardId::from("march"), CardId::from("rage")];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
 
     let legal = enumerate_legal_actions(&state, 0);
 

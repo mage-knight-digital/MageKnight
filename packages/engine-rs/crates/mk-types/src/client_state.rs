@@ -273,6 +273,7 @@ pub struct ClientHexState {
     pub site: Option<ClientSite>,
     pub rampaging_enemies: Vec<RampagingEnemyType>,
     pub enemies: Vec<ClientHexEnemy>,
+    pub shield_tokens: Vec<PlayerId>,
 }
 
 /// Filtered hex enemy — token_id hidden when unrevealed.

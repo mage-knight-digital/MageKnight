@@ -1,4 +1,5 @@
 use super::*;
+use mk_data::cards::CARD_MARCH;
 
 // =========================================================================
 // Normal turn: explore
@@ -6,7 +7,7 @@ use super::*;
 
 #[test]
 fn explore_with_tiles_available() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0].move_points = 5;
     state.players[0].position = Some(HexCoord::new(1, 0));
     state.map.tile_deck.countryside = vec![TileId::Countryside1];
@@ -29,7 +30,7 @@ fn explore_with_tiles_available() {
 
 #[test]
 fn explore_wedge_targets_valid() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0].move_points = 10;
     // Place player at NE edge — can explore both NE and E targets
     state.players[0].position = Some(HexCoord::new(1, -1));
@@ -67,7 +68,7 @@ fn explore_wedge_targets_valid() {
 
 #[test]
 fn coastline_blocks_core_tile() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0].move_points = 10;
     state.map = crate::setup::place_starting_tile(TileId::StartingA);
 
@@ -103,7 +104,7 @@ fn coastline_blocks_core_tile() {
 
 #[test]
 fn coastline_allows_countryside() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0].move_points = 10;
     state.map = crate::setup::place_starting_tile(TileId::StartingA);
 
@@ -148,7 +149,7 @@ fn coastline_allows_countryside() {
 /// Player hex (7,-8) is distance 1 from target hex (6,-8).
 #[test]
 fn explore_gap_slot_adjacent_to_player() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0].move_points = 3;
     state.map = crate::setup::place_starting_tile(TileId::StartingA);
 
@@ -216,7 +217,7 @@ fn explore_gap_slot_adjacent_to_player() {
 /// A slot that is only adjacent to 1 tile should not be offered for core tile exploration.
 #[test]
 fn core_tile_requires_two_adjacent_tiles() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0].move_points = 10;
     state.map = crate::setup::place_starting_tile(TileId::StartingA);
 
@@ -351,7 +352,7 @@ fn has_well_connected_neighbor_for_target(state: &GameState, target: HexCoord) -
 /// exploration to slots that fail both conditions.
 #[test]
 fn countryside_adjacency_rule_blocks_poorly_connected_slots() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0].move_points = 10;
     state.map = crate::setup::place_starting_tile(TileId::StartingA);
 
@@ -428,7 +429,7 @@ fn countryside_adjacency_rule_blocks_poorly_connected_slots() {
 /// hex (3,-4) of that slot is within distance 1 of (4,-3).
 #[test]
 fn explore_from_adjacent_tile_edge() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0].move_points = 10;
     state.map = crate::setup::place_starting_tile(TileId::StartingA);
 

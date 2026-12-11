@@ -41,6 +41,7 @@ pub(super) fn apply_declare_block(
     player_idx: usize,
     enemy_instance_id: &CombatInstanceId,
     attack_index: usize,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let player_id = state.players[player_idx].id.clone();
 
@@ -58,6 +59,7 @@ pub(super) fn apply_declare_block(
     let def = get_enemy(enemy_id.as_str())
         .ok_or_else(|| ApplyError::InternalError("DeclareBlock: unknown enemy".into()))?;
     if attack_index >= attack_count(def)
+        || attack_index >= enemy.attacks_blocked.len()
         || !combat_resolution::can_attack_player(
             combat,
             enemy,
@@ -84,6 +86,8 @@ pub(super) fn apply_declare_block(
         attack.element,
         attack.is_swift,
     );
+
+    undo_stack.save(state);
 
     if block_result.success {
         {
@@ -173,22 +177,22 @@ pub(super) fn apply_burning_shield_on_block(
         }
         BurningShieldMode::Destroy => {
             // Attempt to destroy the blocked enemy
-            let fame_award = {
+            let destroy_idx = {
                 let active_modifiers = &state.active_modifiers;
-                let combat = state.combat.as_deref_mut().ok_or_else(|| {
+                let combat = state.combat.as_deref().ok_or_else(|| {
                     ApplyError::InternalError("BurningShield: not in combat".into())
                 })?;
-                let enemy = combat
+                let enemy_idx = combat
                     .enemies
-                    .iter_mut()
-                    .find(|e| e.instance_id == *blocked_enemy_id)
+                    .iter()
+                    .position(|e| e.instance_id == *blocked_enemy_id)
                     .ok_or_else(|| {
                         ApplyError::InternalError(format!(
                             "BurningShield: unknown enemy {}",
                             blocked_enemy_id.as_str()
                         ))
                     })?;
-                let is_summoned = enemy.summoned_by_instance_id.is_some();
+                let enemy = &combat.enemies[enemy_idx];
                 let def = get_enemy(enemy.enemy_id.as_str()).ok_or_else(|| {
                     ApplyError::InternalError(format!(
                         "BurningShield: unknown enemy definition {}",
@@ -209,19 +213,13 @@ pub(super) fn apply_burning_shield_on_block(
                     .contains(&EnemyAbilityType::ArcaneImmunity);
 
                 if !has_fire_resist && !has_arcane_immune {
-                    enemy.is_defeated = true;
-                    if !is_summoned {
-                        combat.fame_gained += def.fame;
-                        def.fame
-                    } else {
-                        0
-                    }
+                    Some(enemy_idx)
                 } else {
-                    0
+                    None
                 }
             };
-            if fame_award > 0 {
-                state.players[player_idx].fame += fame_award;
+            if let Some(enemy_idx) = destroy_idx {
+                crate::combat::settle_defeated_enemies(state, player_idx, &[enemy_idx])?;
             }
         }
     }
@@ -337,6 +335,7 @@ fn apply_shield_bash_on_block(
 pub(super) fn apply_resolve_attack(
     state: &mut GameState,
     player_idx: usize,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let combat = state
         .combat
@@ -358,6 +357,9 @@ pub(super) fn apply_resolve_attack(
         attack_type,
     )
     .ok_or_else(|| ApplyError::InternalError("ResolveAttack: invalid targets".into()))?;
+
+    undo_stack.save(state);
+
     let combat = combat_mut(state, "ResolveAttack")?;
     combat.declared_attack_targets = None;
     combat.declared_attack_type = None;
@@ -378,66 +380,21 @@ pub(super) fn apply_resolve_attack(
         .iter()
         .map(|&index| combat.enemies[index].enemy_id.clone())
         .collect();
-    let target_count = target_indices.len();
 
     // Phase 3: Apply mutations on success
     let mut total_fame_gained = 0u32;
     if result.success {
-        let (defeated_summoned_flags, defeated_enemy_ids, in_ranged_siege) = {
-            let combat = combat_mut(state, "ResolveAttack")?;
-            for &idx in &target_indices {
-                combat.enemies[idx].is_defeated = true;
-            }
-            combat.fame_gained += result.fame_gained;
-
-            let defeated_summoned_flags: Vec<bool> = target_indices
-                .iter()
-                .map(|&idx| combat.enemies[idx].summoned_by_instance_id.is_some())
-                .collect();
-            let defeated_enemy_ids: Vec<String> = target_indices
-                .iter()
-                .map(|&idx| combat.enemies[idx].enemy_id.as_str().to_string())
-                .collect();
-            (
-                defeated_summoned_flags,
-                defeated_enemy_ids,
-                combat.phase == CombatPhase::RangedSiege,
-            )
-        };
-
-        let player = &mut state.players[player_idx];
-        player.fame += result.fame_gained;
-        player.enemies_defeated_this_turn += target_count as u32;
-        player.reputation = (player.reputation as i32 + result.reputation_delta).clamp(-7, 7) as i8;
-
-        // Hook: FamePerEnemyDefeated bonus (Banner of Glory, Sword of Justice)
-        let bonus_fame = count_fame_per_enemy_bonus(
-            &state.active_modifiers,
-            &state.players[player_idx].id,
-            &defeated_summoned_flags,
-        );
-        // Hook: ScoutFameBonus — +fame if a peeked enemy was defeated
-        let scout_bonus = count_scout_fame_bonus(
-            &state.active_modifiers,
-            &state.players[player_idx].id,
-            &defeated_enemy_ids,
-        );
-        let extra_fame = bonus_fame + scout_bonus;
-        if extra_fame > 0 {
-            state.players[player_idx].fame += extra_fame;
+        let in_ranged_siege = combat_ref(state, "ResolveAttack")?.phase == CombatPhase::RangedSiege;
+        let settlement =
+            crate::combat::settle_defeated_enemies(state, player_idx, &target_indices)?;
+        if in_ranged_siege && settlement.non_summoned_count > 0 {
+            combat_mut(state, "ResolveAttack")?.ranged_siege_defeats +=
+                settlement.non_summoned_count;
         }
-        if extra_fame > 0 || in_ranged_siege {
-            let combat = combat_mut(state, "ResolveAttack")?;
-            combat.fame_gained += extra_fame;
-            if in_ranged_siege {
-                combat.ranged_siege_defeats += target_count as u32;
-            }
-        }
-
-        total_fame_gained = result.fame_gained + extra_fame;
+        total_fame_gained = settlement.total_fame_gained;
 
         // Hook: SoulHarvesterCrystalTracking — award crystals per defeated enemy
-        resolve_soul_harvester_crystals(state, player_idx, &defeated_summoned_flags);
+        resolve_soul_harvester_crystals(state, player_idx, &settlement.defeated_summoned_flags);
     }
 
     // Mark used attack as assigned (consumed whether success or failure)
@@ -566,7 +523,9 @@ pub(super) fn apply_spend_move_on_cumbersome(
 ///
 /// For enemies with per-attack Summon (like Dragon Summoner), each Summon attack
 /// triggers a separate draw.
-pub(super) fn resolve_summons(state: &mut GameState) -> Result<(), ApplyError> {
+/// Returns `Ok(true)` iff at least one call to `draw_enemy_token` drew a token
+/// (revealing hidden information / potentially reshuffling the discard pile via RNG).
+pub(super) fn resolve_summons(state: &mut GameState) -> Result<bool, ApplyError> {
     let combat = state
         .combat
         .as_ref()
@@ -657,7 +616,7 @@ pub(super) fn resolve_summons(state: &mut GameState) -> Result<(), ApplyError> {
     }
 
     if requests.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
 
     // Process summon requests — draw from piles (needs &mut state for rng + enemy_tokens)
@@ -672,6 +631,7 @@ pub(super) fn resolve_summons(state: &mut GameState) -> Result<(), ApplyError> {
 
     let mut summoned_enemies: Vec<SummonedEnemy> = Vec::new();
     let mut summoner_indices_to_hide: Vec<usize> = Vec::new();
+    let mut drew_any_token = false;
     let mut next_id = combat_ref(state, "ResolveSummons")?.enemies.len();
 
     for request in &requests {
@@ -682,7 +642,10 @@ pub(super) fn resolve_summons(state: &mut GameState) -> Result<(), ApplyError> {
                 draw_enemy_token(&mut state.enemy_tokens, request.color, &mut state.rng);
 
             let token_id = match token {
-                Some(t) => t,
+                Some(t) => {
+                    drew_any_token = true;
+                    t
+                }
                 None => continue,
             };
 
@@ -734,28 +697,33 @@ pub(super) fn resolve_summons(state: &mut GameState) -> Result<(), ApplyError> {
         combat.enemies[idx].is_summoner_hidden = true;
     }
 
-    Ok(())
+    Ok(drew_any_token)
 }
 
 
 pub(super) fn apply_end_combat_phase(
     state: &mut GameState,
     player_idx: usize,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let player_id = state.players[player_idx].id.clone();
     let mut phase_events: Vec<GameEvent> = Vec::new();
 
-    let combat = state
+    let phase = state
         .combat
-        .as_mut()
-        .ok_or_else(|| ApplyError::InternalError("EndCombatPhase with no combat".into()))?;
+        .as_ref()
+        .ok_or_else(|| ApplyError::InternalError("EndCombatPhase with no combat".into()))?
+        .phase;
 
-    // Clear any active attack declaration (player chose to end phase, abandoning the attack)
-    combat.declared_attack_targets = None;
-    combat.declared_attack_type = None;
-
-    match combat.phase {
+    match phase {
         CombatPhase::RangedSiege => {
+            undo_stack.save(state);
+            // Clear any active attack declaration (player chose to end phase, abandoning the attack)
+            {
+                let combat = combat_mut(state, "EndCombatPhase")?;
+                combat.declared_attack_targets = None;
+                combat.declared_attack_type = None;
+            }
             // Check whether any ranged/siege attack occurred in this phase
             let no_ranged_siege_attack = {
                 let c = combat_ref(state, "EndCombatPhase")?;
@@ -814,8 +782,10 @@ pub(super) fn apply_end_combat_phase(
 
             combat_mut(state, "EndCombatPhase")?.phase = CombatPhase::Block;
 
-            // Resolve summons at the start of Block phase
-            resolve_summons(state)?;
+            // Resolve summons at the start of Block phase; checkpoint only if a hidden token was drawn.
+            if resolve_summons(state)? {
+                undo_stack.set_checkpoint();
+            }
 
             phase_events.push(GameEvent::CombatPhaseChanged {
                 phase: CombatPhase::Block,
@@ -823,6 +793,12 @@ pub(super) fn apply_end_combat_phase(
             });
         }
         CombatPhase::Block => {
+            undo_stack.save(state);
+            {
+                let combat = combat_mut(state, "EndCombatPhase")?;
+                combat.declared_attack_targets = None;
+                combat.declared_attack_type = None;
+            }
             record_zeroed_attacks_as_blocked(state, &player_id)?;
 
             // Check whether player skipped blocking (unblocked attacks exist and nothing was blocked)
@@ -863,50 +839,30 @@ pub(super) fn apply_end_combat_phase(
             }
 
             // Check DefeatIfBlocked: enemies with the modifier whose ALL attacks are blocked → defeated
-            let fame_from_defeat_if_blocked = {
-                let defeat_indices: Vec<usize> = {
-                    let combat = combat_ref(state, "EndCombatPhase")?;
-                    let mut indices = Vec::new();
-                    for (idx, enemy) in combat.enemies.iter().enumerate() {
-                        if enemy.is_defeated {
-                            continue;
-                        }
-                        if !combat_resolution::has_defeat_if_blocked_for_player(
-                            &state.active_modifiers,
-                            enemy.instance_id.as_str(),
-                            Some(&player_id),
-                        ) {
-                            continue;
-                        }
-                        if !enemy.attacks_blocked.is_empty()
-                            && enemy.attacks_blocked.iter().all(|&blocked| blocked)
-                        {
-                            indices.push(idx);
-                        }
+            let defeat_indices: Vec<usize> = {
+                let combat = combat_ref(state, "EndCombatPhase")?;
+                let mut indices = Vec::new();
+                for (idx, enemy) in combat.enemies.iter().enumerate() {
+                    if enemy.is_defeated {
+                        continue;
                     }
-                    indices
-                };
-
-                // Award fame and mark defeated
-                let mut total_fame = 0u32;
-                if !defeat_indices.is_empty() {
-                    let combat = combat_mut(state, "EndCombatPhase")?;
-                    for idx in &defeat_indices {
-                        let enemy = &mut combat.enemies[*idx];
-                        let is_summoned = enemy.summoned_by_instance_id.is_some();
-                        if let Some(def) = get_enemy(enemy.enemy_id.as_str()) {
-                            if !is_summoned {
-                                total_fame += def.fame;
-                                combat.fame_gained += def.fame;
-                            }
-                        }
-                        enemy.is_defeated = true;
+                    if !combat_resolution::has_defeat_if_blocked_for_player(
+                        &state.active_modifiers,
+                        enemy.instance_id.as_str(),
+                        Some(&player_id),
+                    ) {
+                        continue;
+                    }
+                    if !enemy.attacks_blocked.is_empty()
+                        && enemy.attacks_blocked.iter().all(|&blocked| blocked)
+                    {
+                        indices.push(idx);
                     }
                 }
-                total_fame
+                indices
             };
-            if fame_from_defeat_if_blocked > 0 {
-                state.players[player_idx].fame += fame_from_defeat_if_blocked;
+            if !defeat_indices.is_empty() {
+                crate::combat::settle_defeated_enemies(state, player_idx, &defeat_indices)?;
             }
 
             // Clear block accumulator
@@ -979,6 +935,12 @@ pub(super) fn apply_end_combat_phase(
             }
         }
         CombatPhase::AssignDamage => {
+            undo_stack.save(state);
+            {
+                let combat = combat_mut(state, "EndCombatPhase")?;
+                combat.declared_attack_targets = None;
+                combat.declared_attack_type = None;
+            }
             // Apply paralyze effect: if any unblocked Paralyze attack dealt wounds to hero,
             // discard all non-wound cards from hand
             if combat_ref(state, "EndCombatPhase")?.has_paralyze_damage_to_hero {
@@ -1027,7 +989,9 @@ pub(super) fn apply_end_combat_phase(
             });
         }
         CombatPhase::Attack => {
-            // End combat — remove defeated enemies from map, discard tokens
+            // Combat completion is unconditionally irreversible (conquest rewards,
+            // RNG rolls, token reconciliation, and scenario end).
+            undo_stack.set_checkpoint();
             combat_end::end_combat(state, player_idx);
             return Ok(ApplyResult {
                 needs_reenumeration: true,
@@ -1472,12 +1436,14 @@ pub(super) fn apply_assign_damage_to_unit(
         resistances
     };
 
+    let effective_armor =
+        combat_resolution::effective_unit_armor(state, player_idx, unit_idx, unit_def.armor);
     let damage_result = combat_resolution::calculate_unit_damage(
         effective_damage,
         attack_element,
         is_poison,
         is_paralyze,
-        unit_def.armor,
+        effective_armor,
         unit.wounded,
         unit.used_resistance_this_combat,
         &unit_resistances,
@@ -1495,14 +1461,7 @@ pub(super) fn apply_assign_damage_to_unit(
             && !state.players[player_idx].units[unit_idx].wounded
             && sites::try_negate_wound_with_fortitude(state, player_idx, unit_instance_id);
         if !negated {
-            state.players[player_idx].units.remove(unit_idx);
-            // Keep OneUnit modifier indices aligned after removing a unit
-            let destroyed_owner = state.players[player_idx].id.clone();
-            crate::modifiers::reindex_unit_modifiers_on_destroy(
-                &mut state.active_modifiers,
-                &destroyed_owner,
-                unit_idx,
-            );
+            super::units::remove_player_unit(state, player_idx, unit_idx);
             actually_destroyed = true;
         } else if damage_result.resistance_used {
             state.players[player_idx].units[unit_idx].used_resistance_this_combat = true;
@@ -1571,55 +1530,6 @@ pub(super) fn apply_assign_damage_to_unit(
 // =============================================================================
 // Combat modifier hook helpers
 // =============================================================================
-
-/// Count bonus fame from FamePerEnemyDefeated modifiers for defeated enemies.
-pub(super) fn count_fame_per_enemy_bonus(
-    modifiers: &[mk_types::modifier::ActiveModifier],
-    player_id: &PlayerId,
-    defeated_summoned_flags: &[bool],
-) -> u32 {
-    use mk_types::modifier::ModifierEffect;
-
-    let mut total_bonus = 0u32;
-    for m in crate::modifiers::modifiers_for(
-        modifiers,
-        crate::modifiers::ModifierTarget::Player(player_id),
-    ) {
-        if let ModifierEffect::FamePerEnemyDefeated { fame_per_enemy, exclude_summoned } = &m.effect {
-            let eligible_count = if *exclude_summoned {
-                defeated_summoned_flags.iter().filter(|&&is_summoned| !is_summoned).count()
-            } else {
-                defeated_summoned_flags.len()
-            };
-            total_bonus += fame_per_enemy * eligible_count as u32;
-        }
-    }
-    total_bonus
-}
-
-
-/// Count bonus fame from ScoutFameBonus modifiers when matching enemies are defeated.
-fn count_scout_fame_bonus(
-    modifiers: &[mk_types::modifier::ActiveModifier],
-    player_id: &PlayerId,
-    defeated_enemy_ids: &[String],
-) -> u32 {
-    use mk_types::modifier::ModifierEffect;
-
-    let mut total = 0u32;
-    for m in crate::modifiers::modifiers_for(
-        modifiers,
-        crate::modifiers::ModifierTarget::Player(player_id),
-    ) {
-        if let ModifierEffect::ScoutFameBonus { revealed_enemy_ids, fame } = &m.effect {
-            let any_match = defeated_enemy_ids.iter().any(|eid| revealed_enemy_ids.contains(eid));
-            if any_match {
-                total += fame;
-            }
-        }
-    }
-    total
-}
 
 /// Award crystals from SoulHarvesterCrystalTracking modifiers on enemy defeat.
 ///

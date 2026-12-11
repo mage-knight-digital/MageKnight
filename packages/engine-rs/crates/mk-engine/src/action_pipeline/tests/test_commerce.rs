@@ -3,31 +3,19 @@
 
 use super::*;
 use arrayvec::ArrayVec;
-use mk_data::cards::CARD_WOUND;
-use mk_data::units::{UNIT_ALTEM_MAGES, UNIT_THUGS};
+use mk_data::cards::{
+    CARD_AGILITY, CARD_BLOOD_RAGE, CARD_CRYSTAL_MASTERY, CARD_FIREBALL, CARD_ICE_BOLT, CARD_MARCH,
+    CARD_POWER_OF_CRYSTALS, CARD_RESTORATION, CARD_RUBY_RING, CARD_SNOWSTORM, CARD_WOUND,
+};
+use mk_data::units::{
+    UNIT_ALTEM_MAGES, UNIT_FORESTERS, UNIT_HERBALIST, UNIT_HERO_BLUE, UNIT_NORTHERN_MONKS,
+    UNIT_PEASANTS, UNIT_SCOUTS, UNIT_THUGS, UNIT_UTEM_GUARDSMEN, UNIT_UTEM_SWORDSMEN,
+};
 use mk_types::hex::HexCoord;
 use mk_types::ids::{PlayerId, UnitId, UnitInstanceId};
 use mk_types::state::{ManaToken, ManaTokenSource};
 
-const CARD_MARCH: &str = "march";
-const CARD_FIREBALL: &str = "fireball";
-const CARD_SNOWSTORM: &str = "snowstorm";
-const CARD_RESTORATION: &str = "restoration";
-const CARD_BLOOD_RAGE: &str = "blood_rage";
-const CARD_ICE_BOLT: &str = "ice_bolt";
-const CARD_AGILITY: &str = "agility";
-const CARD_CRYSTAL_MASTERY: &str = "crystal_mastery";
-const CARD_POWER_OF_CRYSTALS: &str = "power_of_crystals";
-const CARD_RUBY_RING: &str = "ruby_ring";
 
-const UNIT_PEASANTS: &str = "peasants";
-const UNIT_FORESTERS: &str = "foresters";
-const UNIT_HERBALIST: &str = "herbalist";
-const UNIT_SCOUTS: &str = "scouts";
-const UNIT_UTEM_GUARDSMEN: &str = "utem_guardsmen";
-const UNIT_UTEM_SWORDSMEN: &str = "utem_swordsmen";
-const UNIT_NORTHERN_MONKS: &str = "northern_monks";
-const UNIT_HERO_BLUE: &str = "hero_blue";
 
 const INSTANCE_WOUNDED: &str = "u_wounded";
 const INSTANCE_EXISTING: &str = "u_existing";

@@ -33,19 +33,56 @@ pub use sites::try_negate_wound_with_fortitude;
 pub use crate::select_enemy::apply_select_enemy_effects_pub;
 pub(crate) use units::{apply_attack_with_modifiers, execute_unit_ability, UnitAbilityActor};
 pub use skills::{apply_power_of_pain_pub, push_passive_skill_modifiers};
-pub use skills_interactive::place_skill_in_center_pub;
 
 // Crate-internal re-exports (used by other modules within this crate)
 pub(crate) use conversions::{effective_influence_to_block_cost, effective_move_to_attack_cost};
+pub(crate) use turn_flow::end_turn_result_to_apply;
 // =============================================================================
 // Error & result types
 // =============================================================================
 
-pub use crate::action_result::{ApplyError, ApplyResult};
+pub use crate::action_result::{ApplyError, ApplyResult, CheckedApplyError};
 
 // =============================================================================
 // Public API
 // =============================================================================
+
+/// Validate epoch and current legality before applying an untrusted action.
+///
+/// Intended for untrusted boundaries (`mk-server`). Internal simulation callers
+/// (`mk-env`, `mk-adapter`, `combat_search`, `commerce_search`, `mk-cli`) call
+/// `apply_legal_action()` directly on freshly enumerated actions.
+///
+/// Any `Err` leaves `state`, `state.action_epoch`, and `undo_stack` untouched.
+pub fn apply_checked_action(
+    state: &mut GameState,
+    undo_stack: &mut UndoStack,
+    player_idx: usize,
+    action: &LegalAction,
+    expected_epoch: u64,
+) -> Result<ApplyResult, CheckedApplyError> {
+    if state.action_epoch != expected_epoch {
+        return Err(CheckedApplyError::StaleActionSet {
+            expected: state.action_epoch,
+            got: expected_epoch,
+        });
+    }
+
+    let action_set =
+        crate::legal_actions::enumerate_legal_actions_with_undo(state, player_idx, undo_stack);
+    if !action_set.actions.contains(action) {
+        return Err(CheckedApplyError::ActionNotLegal);
+    }
+
+    apply_legal_action(state, undo_stack, player_idx, action, expected_epoch).map_err(|err| {
+        match err {
+            ApplyError::StaleActionSet { expected, got } => {
+                CheckedApplyError::StaleActionSet { expected, got }
+            }
+            ApplyError::InternalError(msg) => CheckedApplyError::InternalError(msg),
+        }
+    })
+}
 
 /// Apply a legal action to the game state.
 ///
@@ -84,7 +121,7 @@ pub fn apply_legal_action(
             .filter(|c| c.as_str() == CARD_WOUND)
             .count()
     };
-    let pre_crystals = state.players[player_idx].crystals;
+    let pre_crystals: Vec<Crystals> = state.players.iter().map(|p| p.crystals).collect();
     let pre_defeated: Vec<CombatInstanceId> = state
         .combat
         .as_ref()
@@ -179,9 +216,14 @@ pub fn apply_legal_action(
             enemy_instance_id,
             attack_index,
         } => {
-            // Irreversible: set checkpoint
-            undo_stack.set_checkpoint();
-            combat_actions::apply_declare_block(state, player_idx, enemy_instance_id, *attack_index)?
+            // Reversible: handler saves snapshot only after validation succeeds
+            combat_actions::apply_declare_block(
+                state,
+                player_idx,
+                enemy_instance_id,
+                *attack_index,
+                undo_stack,
+            )?
         }
 
         LegalAction::ResolveChoice { choice_index } => {
@@ -537,9 +579,8 @@ pub fn apply_legal_action(
         }
 
         LegalAction::ResolveAttack => {
-            // Irreversible: attack resolution (defeats enemies, triggers abilities)
-            undo_stack.set_checkpoint();
-            combat_actions::apply_resolve_attack(state, player_idx)?
+            // Reversible: handler saves snapshot only after validation succeeds
+            combat_actions::apply_resolve_attack(state, player_idx, undo_stack)?
         }
 
         LegalAction::EndCombatPhase => {
@@ -548,9 +589,8 @@ pub fn apply_legal_action(
                     "EndCombatPhase: cooperative damage still unresolved".into(),
                 ));
             }
-            // Irreversible: set checkpoint
-            undo_stack.set_checkpoint();
-            combat_actions::apply_end_combat_phase(state, player_idx)?
+            // Undo snapshot/checkpoint handled per phase after combat validation
+            combat_actions::apply_end_combat_phase(state, player_idx, undo_stack)?
         }
 
         LegalAction::UseSkill { skill_id } => {
@@ -647,11 +687,10 @@ pub fn apply_legal_action(
         }
 
         LegalAction::Undo => {
-            let r = turn_flow::apply_undo(state, undo_stack)?;
-            events.push(GameEvent::Undone {
-                player_id: player_id.clone(),
-            });
-            r
+            let mut result = turn_flow::apply_undo(state, undo_stack)?;
+            state.action_epoch += 1;
+            result.events.push(GameEvent::Undone { player_id });
+            return Ok(result);
         }
 
         LegalAction::ResolveSourceOpeningReroll { reroll } => {
@@ -861,9 +900,14 @@ pub fn apply_legal_action(
             card_id,
             unit_instance_id,
         } => {
-            // Free action: save snapshot (reversible)
-            undo_stack.save(state);
-            sites::apply_assign_banner(state, player_idx, *hand_index, card_id, unit_instance_id)?
+            sites::apply_assign_banner(
+                state,
+                player_idx,
+                *hand_index,
+                card_id,
+                unit_instance_id,
+                undo_stack,
+            )?
         }
 
         LegalAction::UseBannerCourage { unit_instance_id } => {
@@ -958,8 +1002,13 @@ pub fn apply_legal_action(
             unit_instance_id,
             reward_unit_id,
         } => {
-            undo_stack.set_checkpoint();
-            sites::apply_disband_unit_for_reward(state, player_idx, unit_instance_id, reward_unit_id)?
+            sites::apply_disband_unit_for_reward(
+                state,
+                player_idx,
+                unit_instance_id,
+                reward_unit_id,
+                undo_stack,
+            )?
         }
     };
 
@@ -1084,19 +1133,22 @@ pub fn apply_legal_action(
         }
     }
 
-    // Detect crystal gains
-    let post_crystals = state.players[player_idx].crystals;
-    for (color, pre, post) in [
-        (BasicManaColor::Red, pre_crystals.red, post_crystals.red),
-        (BasicManaColor::Blue, pre_crystals.blue, post_crystals.blue),
-        (BasicManaColor::Green, pre_crystals.green, post_crystals.green),
-        (BasicManaColor::White, pre_crystals.white, post_crystals.white),
-    ] {
-        for _ in pre..post {
-            delta_events.push(GameEvent::CrystalGained {
-                player_id: player_id.clone(),
-                color,
-            });
+    // Detect crystal gains across all players (e.g. out-of-turn Source Opening settlement
+    // crediting the skill owner on the returning player's EndTurn).
+    for (player, pre) in state.players.iter().zip(pre_crystals.iter()) {
+        let post = player.crystals;
+        for (color, pre_count, post_count) in [
+            (BasicManaColor::Red, pre.red, post.red),
+            (BasicManaColor::Blue, pre.blue, post.blue),
+            (BasicManaColor::Green, pre.green, post.green),
+            (BasicManaColor::White, pre.white, post.white),
+        ] {
+            for _ in pre_count..post_count {
+                delta_events.push(GameEvent::CrystalGained {
+                    player_id: player.id.clone(),
+                    color,
+                });
+            }
         }
     }
 

@@ -18,21 +18,13 @@ use mk_types::pending::{ActivePending, ChoiceResolution};
 use mk_types::state::{
     CombatEnemy, CombatState, GameState, ManaToken, ManaTokenSource, SourceDie, StoredManaDie,
 };
+use mk_data::cards::{
+    CARD_CHARM, CARD_MANA_BOLT, CARD_MANA_MELTDOWN, CARD_MIND_READ, CARD_OFFERING, CARD_PURE_MAGIC,
+    CARD_SONG_OF_WIND, CARD_SWIFTNESS, CARD_WINGS_OF_WIND, CARD_WOUND,
+};
+use mk_data::enemies::{ENEMY_ORC_STONETHROWERS, ENEMY_ORC_SUMMONERS, ENEMY_SHADOW};
+use mk_data::skills::{SKILL_BRAEVALAR_SECRET_WAYS, SKILL_KRANG_MANA_ENHANCEMENT};
 
-const WINGS_OF_WIND: &str = "wings_of_wind";
-const CHARM: &str = "charm";
-const MIND_READ: &str = "mind_read";
-const MANA_MELTDOWN: &str = "mana_meltdown";
-const MANA_BOLT: &str = "mana_bolt";
-const PURE_MAGIC: &str = "pure_magic";
-const OFFERING: &str = "offering";
-const SWIFTNESS: &str = "swiftness";
-const SONG_OF_WIND: &str = "song_of_wind";
-const WOUND: &str = "wound";
-const BRAEVALAR_LAKE_SKILL: &str = "braevalar_secret_ways";
-const SHADOW: &str = "shadow";
-const ORC_STONETHROWERS: &str = "orc_stonethrowers";
-const ORC_SUMMONERS: &str = "orc_summoners";
 const ENEMY_0: &str = "enemy_0";
 const ENEMY_1: &str = "enemy_1";
 const MOD_BOW: &str = "bow_transform";
@@ -43,7 +35,6 @@ const DIE_BLUE: &str = "die_blue";
 const DIE_BLUE_STEAL: &str = "die_blue_steal";
 const DIE_GOLD: &str = "die_gold";
 const DIE_WHITE: &str = "die_white";
-const KRANG_MANA_ENHANCEMENT: &str = "krang_mana_enhancement";
 
 fn make_token(color: ManaColor, cannot_power_spells: bool) -> ManaToken {
     ManaToken {
@@ -137,34 +128,34 @@ fn install_self_modifier(state: &mut GameState, id: &str, effect: ModifierEffect
 #[test]
 fn enemy_target_spells_gated_by_targetability_and_hidden_summoners_end_to_end() {
     // Only Arcane Immune enemy → neither Wings of Night nor Possess is offered.
-    let state_immune = combat_block_state(&[WINGS_OF_WIND, CHARM], vec![make_enemy(ENEMY_0, SHADOW)]);
-    assert!(find_powered_play(&state_immune, WINGS_OF_WIND).is_none());
-    assert!(find_powered_play(&state_immune, CHARM).is_none());
+    let state_immune = combat_block_state(&[CARD_WINGS_OF_WIND, CARD_CHARM], vec![make_enemy(ENEMY_0, ENEMY_SHADOW)]);
+    assert!(find_powered_play(&state_immune, CARD_WINGS_OF_WIND).is_none());
+    assert!(find_powered_play(&state_immune, CARD_CHARM).is_none());
 
     // Only defeated non-arcane-immune enemy → neither is offered.
-    let mut defeated = make_enemy(ENEMY_0, ORC_STONETHROWERS);
+    let mut defeated = make_enemy(ENEMY_0, ENEMY_ORC_STONETHROWERS);
     defeated.is_defeated = true;
-    let state_defeated = combat_block_state(&[WINGS_OF_WIND, CHARM], vec![defeated]);
-    assert!(find_powered_play(&state_defeated, WINGS_OF_WIND).is_none());
-    assert!(find_powered_play(&state_defeated, CHARM).is_none());
+    let state_defeated = combat_block_state(&[CARD_WINGS_OF_WIND, CARD_CHARM], vec![defeated]);
+    assert!(find_powered_play(&state_defeated, CARD_WINGS_OF_WIND).is_none());
+    assert!(find_powered_play(&state_defeated, CARD_CHARM).is_none());
 
     // Hidden summoner + Arcane Immune summoned monster → neither is offered.
-    let mut hidden_summoner = make_enemy(ENEMY_0, ORC_SUMMONERS);
+    let mut hidden_summoner = make_enemy(ENEMY_0, ENEMY_ORC_SUMMONERS);
     hidden_summoner.is_summoner_hidden = true;
     let state_hidden_and_immune = combat_block_state(
-        &[WINGS_OF_WIND, CHARM],
-        vec![hidden_summoner.clone(), make_enemy(ENEMY_1, SHADOW)],
+        &[CARD_WINGS_OF_WIND, CARD_CHARM],
+        vec![hidden_summoner.clone(), make_enemy(ENEMY_1, ENEMY_SHADOW)],
     );
-    assert!(find_powered_play(&state_hidden_and_immune, WINGS_OF_WIND).is_none());
-    assert!(find_powered_play(&state_hidden_and_immune, CHARM).is_none());
+    assert!(find_powered_play(&state_hidden_and_immune, CARD_WINGS_OF_WIND).is_none());
+    assert!(find_powered_play(&state_hidden_and_immune, CARD_CHARM).is_none());
 
     // Hidden summoner + targetable summoned monster → Possess auto-targets only the visible monster.
     let mut state_possess = combat_block_state(
-        &[CHARM],
-        vec![hidden_summoner.clone(), make_enemy(ENEMY_1, ORC_STONETHROWERS)],
+        &[CARD_CHARM],
+        vec![hidden_summoner.clone(), make_enemy(ENEMY_1, ENEMY_ORC_STONETHROWERS)],
     );
     let mut undo = UndoStack::new();
-    let charm_action = find_powered_play(&state_possess, CHARM).expect("Charm powered should be playable");
+    let charm_action = find_powered_play(&state_possess, CARD_CHARM).expect("Charm powered should be playable");
     apply_action(&mut state_possess, &mut undo, &charm_action);
     assert!(state_possess.players[0].pending.active.is_none(), "single visible target should auto-resolve");
     assert!(state_possess.players[0].combat_accumulator.attack.normal > 0);
@@ -176,14 +167,14 @@ fn enemy_target_spells_gated_by_targetability_and_hidden_summoners_end_to_end() 
     // Hidden summoner + targetable enemy + second Wings of Wind in hand:
     // Casting the first Wings of Night targets ENEMY_1 only; the second copy is no longer offered.
     let mut state_wings = combat_block_state(
-        &[WINGS_OF_WIND, WINGS_OF_WIND],
-        vec![hidden_summoner, make_enemy(ENEMY_1, ORC_STONETHROWERS)],
+        &[CARD_WINGS_OF_WIND, CARD_WINGS_OF_WIND],
+        vec![hidden_summoner, make_enemy(ENEMY_1, ENEMY_ORC_STONETHROWERS)],
     );
     state_wings.players[0].pure_mana.push(make_token(ManaColor::White, false));
     state_wings.players[0].pure_mana.push(make_token(ManaColor::Black, false));
     let mut undo = UndoStack::new();
     let wings_action =
-        find_powered_play(&state_wings, WINGS_OF_WIND).expect("first Wings of Night should be playable");
+        find_powered_play(&state_wings, CARD_WINGS_OF_WIND).expect("first Wings of Night should be playable");
     apply_action(&mut state_wings, &mut undo, &wings_action);
 
     let choice_actions: Vec<LegalAction> = enumerate_legal_actions(&state_wings, 0).actions;
@@ -195,7 +186,7 @@ fn enemy_target_spells_gated_by_targetability_and_hidden_summoners_end_to_end() 
             && matches!(&m.scope, ModifierScope::OneEnemy { enemy_id } if enemy_id == ENEMY_1)
     }));
     assert!(
-        find_powered_play(&state_wings, WINGS_OF_WIND).is_none(),
+        find_powered_play(&state_wings, CARD_WINGS_OF_WIND).is_none(),
         "second Wings of Night must not be offered once all targetable enemies are already skipped"
     );
 }
@@ -205,17 +196,17 @@ fn wings_of_night_phase_gating_vs_possess_enemy_end_to_end() {
     // RangedSiege & Block: Wings of Night is offered.
     for phase in [CombatPhase::RangedSiege, CombatPhase::Block] {
         let mut state = combat_block_state(
-            &[WINGS_OF_WIND, CHARM],
-            vec![make_enemy(ENEMY_0, ORC_STONETHROWERS)],
+            &[CARD_WINGS_OF_WIND, CARD_CHARM],
+            vec![make_enemy(ENEMY_0, ENEMY_ORC_STONETHROWERS)],
         );
         state.combat.as_mut().unwrap().phase = phase;
         assert!(
-            find_powered_play(&state, WINGS_OF_WIND).is_some(),
+            find_powered_play(&state, CARD_WINGS_OF_WIND).is_some(),
             "Wings of Night should be playable in {:?} phase",
             phase
         );
         assert!(
-            find_powered_play(&state, CHARM).is_some(),
+            find_powered_play(&state, CARD_CHARM).is_some(),
             "Possess should be playable in {:?} phase",
             phase
         );
@@ -223,15 +214,15 @@ fn wings_of_night_phase_gating_vs_possess_enemy_end_to_end() {
 
     // Attack phase: Wings of Night is pruned, while Possess remains playable and grants melee attack.
     let mut attack_state = combat_block_state(
-        &[WINGS_OF_WIND, CHARM],
-        vec![make_enemy(ENEMY_0, ORC_STONETHROWERS)],
+        &[CARD_WINGS_OF_WIND, CARD_CHARM],
+        vec![make_enemy(ENEMY_0, ENEMY_ORC_STONETHROWERS)],
     );
     attack_state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     assert!(
-        find_powered_play(&attack_state, WINGS_OF_WIND).is_none(),
+        find_powered_play(&attack_state, CARD_WINGS_OF_WIND).is_none(),
         "Wings of Night must be pruned in Attack phase"
     );
-    let possess = find_powered_play(&attack_state, CHARM)
+    let possess = find_powered_play(&attack_state, CARD_CHARM)
         .expect("Possess should remain playable in Attack phase");
     let mut undo = UndoStack::new();
     apply_action(&mut attack_state, &mut undo, &possess);
@@ -250,10 +241,10 @@ fn wings_of_night_phase_gating_vs_possess_enemy_end_to_end() {
 fn wings_of_night_multi_target_done_and_continue_end_to_end() {
     let base_state = || {
         let mut state = combat_block_state(
-            &[WINGS_OF_WIND],
+            &[CARD_WINGS_OF_WIND],
             vec![
-                make_enemy(ENEMY_0, ORC_STONETHROWERS),
-                make_enemy(ENEMY_1, ORC_STONETHROWERS),
+                make_enemy(ENEMY_0, ENEMY_ORC_STONETHROWERS),
+                make_enemy(ENEMY_1, ENEMY_ORC_STONETHROWERS),
             ],
         );
         state.players[0].move_points = 1;
@@ -263,7 +254,7 @@ fn wings_of_night_multi_target_done_and_continue_end_to_end() {
     // Branch A: target first enemy (cost 0), then choose Done (choice 0).
     let mut state_done = base_state();
     let mut undo = UndoStack::new();
-    let cast = find_powered_play(&state_done, WINGS_OF_WIND).unwrap();
+    let cast = find_powered_play(&state_done, CARD_WINGS_OF_WIND).unwrap();
     apply_action(&mut state_done, &mut undo, &cast);
     apply_action(&mut state_done, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
     assert_eq!(state_done.players[0].move_points, 1);
@@ -283,7 +274,7 @@ fn wings_of_night_multi_target_done_and_continue_end_to_end() {
     // Branch B: target first enemy (cost 0), then pay 1 move to target second enemy (choice 1).
     let mut state_both = base_state();
     let mut undo = UndoStack::new();
-    let cast = find_powered_play(&state_both, WINGS_OF_WIND).unwrap();
+    let cast = find_powered_play(&state_both, CARD_WINGS_OF_WIND).unwrap();
     apply_action(&mut state_both, &mut undo, &cast);
     apply_action(&mut state_both, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
     apply_action(&mut state_both, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
@@ -304,11 +295,11 @@ fn wings_of_night_multi_target_done_and_continue_end_to_end() {
 #[test]
 fn mind_read_basic_and_powered_respect_eligible_color_order_end_to_end() {
     // Basic: red maxed → 3 choices [Blue, Green, White]; index 0 gains Blue.
-    let mut basic_state = solo_turn_state(&[MIND_READ], TimeOfDay::Day);
+    let mut basic_state = solo_turn_state(&[CARD_MIND_READ], TimeOfDay::Day);
     basic_state.players[0].crystals.red = 3;
     basic_state.players[0].pure_mana = vec![make_token(ManaColor::White, false)];
     let mut undo = UndoStack::new();
-    let play_basic = find_basic_play(&basic_state, MIND_READ).expect("Mind Read basic playable");
+    let play_basic = find_basic_play(&basic_state, CARD_MIND_READ).expect("Mind Read basic playable");
     apply_action(&mut basic_state, &mut undo, &play_basic);
     let choices = enumerate_legal_actions(&basic_state, 0).actions;
     assert_eq!(choices.len(), 3);
@@ -317,7 +308,7 @@ fn mind_read_basic_and_powered_respect_eligible_color_order_end_to_end() {
     assert!(basic_state.players[0].pure_mana.is_empty());
 
     // Powered: red maxed → index 2 gains White with no overflow tokens.
-    let mut powered_state = solo_turn_state(&[MIND_READ], TimeOfDay::Night);
+    let mut powered_state = solo_turn_state(&[CARD_MIND_READ], TimeOfDay::Night);
     powered_state.players[0].crystals.red = 3;
     powered_state.players[0].pure_mana = vec![
         make_token(ManaColor::White, false),
@@ -325,7 +316,7 @@ fn mind_read_basic_and_powered_respect_eligible_color_order_end_to_end() {
     ];
     let mut undo = UndoStack::new();
     let play_powered =
-        find_powered_play(&powered_state, MIND_READ).expect("Mind Read powered playable");
+        find_powered_play(&powered_state, CARD_MIND_READ).expect("Mind Read powered playable");
     apply_action(&mut powered_state, &mut undo, &play_powered);
     let choices = enumerate_legal_actions(&powered_state, 0).actions;
     assert_eq!(choices.len(), 3);
@@ -344,7 +335,7 @@ fn mana_meltdown_multiplayer_and_mana_radiance_end_to_end() {
     let mut mp_state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     mp_state.round_phase = RoundPhase::PlayerTurns;
     mp_state.source.dice.clear();
-    mp_state.players[0].hand = vec![CardId::from(MANA_MELTDOWN)];
+    mp_state.players[0].hand = vec![CardId::from(CARD_MANA_MELTDOWN)];
     mp_state.players[0].pure_mana = vec![make_token(ManaColor::Red, false)];
     mp_state.players[0].crystals.red = 3;
     mp_state.players[0].crystals.blue = 1;
@@ -367,7 +358,7 @@ fn mana_meltdown_multiplayer_and_mana_radiance_end_to_end() {
     // Powered (Mana Radiance) end-to-end: 2 red + 1 blue crystals + red/black tokens.
     // Because both Red token and Red crystal can pay for Red, PlayCardPowered prompts
     // ManaSourceSelect first (index 0 = pay Red token + Black token), then ManaMeltdownColorSelect.
-    let mut solo = solo_turn_state(&[MANA_MELTDOWN], TimeOfDay::Night);
+    let mut solo = solo_turn_state(&[CARD_MANA_MELTDOWN], TimeOfDay::Night);
     solo.players[0].pure_mana = vec![
         make_token(ManaColor::Red, false),
         make_token(ManaColor::Black, false),
@@ -376,7 +367,7 @@ fn mana_meltdown_multiplayer_and_mana_radiance_end_to_end() {
     solo.players[0].crystals.blue = 1;
     let mut undo = UndoStack::new();
     let play_radiance =
-        find_powered_play(&solo, MANA_MELTDOWN).expect("Mana Radiance should be playable");
+        find_powered_play(&solo, CARD_MANA_MELTDOWN).expect("Mana Radiance should be playable");
     apply_action(&mut solo, &mut undo, &play_radiance);
     assert!(matches!(
         solo.players[0].pending.active,
@@ -392,7 +383,7 @@ fn mana_meltdown_multiplayer_and_mana_radiance_end_to_end() {
     apply_action(&mut solo, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
     assert_eq!(solo.players[0].crystals.red, 3);
     assert_eq!(
-        solo.players[0].hand.iter().filter(|c| c.as_str() == WOUND).count(),
+        solo.players[0].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(),
         2
     );
     assert!(solo.players[0].pure_mana.is_empty(), "capped crystal must not overflow to token");
@@ -406,7 +397,7 @@ fn mana_meltdown_multiplayer_and_mana_radiance_end_to_end() {
 fn lake_payment_decline_accept_and_stale_rollback_end_to_end() {
     let build_lake_skill_state = || {
         let mut state = solo_turn_state(&[], TimeOfDay::Day);
-        state.players[0].skills = vec![SkillId::from(BRAEVALAR_LAKE_SKILL)];
+        state.players[0].skills = vec![SkillId::from(SKILL_BRAEVALAR_SECRET_WAYS)];
         state.players[0].pure_mana = vec![make_token(ManaColor::Blue, false)];
         state
     };
@@ -415,7 +406,7 @@ fn lake_payment_decline_accept_and_stale_rollback_end_to_end() {
     let mut decline_state = build_lake_skill_state();
     let mut undo = UndoStack::new();
     let use_skill = LegalAction::UseSkill {
-        skill_id: SkillId::from(BRAEVALAR_LAKE_SKILL),
+        skill_id: SkillId::from(SKILL_BRAEVALAR_SECRET_WAYS),
     };
     apply_action(&mut decline_state, &mut undo, &use_skill);
     assert!(matches!(
@@ -476,13 +467,13 @@ fn has_lake_zero_modifier(state: &GameState) -> bool {
 #[test]
 fn song_of_wind_powered_lake_decline_accept_and_stale_rollback_end_to_end() {
     // 1. Decline (choice 0): Blue token preserved, no Lake modifier added.
-    let mut decline_state = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    let mut decline_state = solo_turn_state(&[CARD_SONG_OF_WIND], TimeOfDay::Day);
     decline_state.players[0].pure_mana = vec![
         make_token(ManaColor::White, false),
         make_token(ManaColor::Blue, false),
     ];
     let mut undo = UndoStack::new();
-    let play_song = find_powered_play(&decline_state, SONG_OF_WIND)
+    let play_song = find_powered_play(&decline_state, CARD_SONG_OF_WIND)
         .expect("Song of Wind powered should be playable with White mana");
     apply_action(&mut decline_state, &mut undo, &play_song);
     assert_eq!(decline_state.players[0].move_points, 2);
@@ -496,24 +487,24 @@ fn song_of_wind_powered_lake_decline_accept_and_stale_rollback_end_to_end() {
     assert!(!has_lake_zero_modifier(&decline_state));
 
     // 2. Accept with Blue token (choice 1): consumes Blue token and installs Lake cost=0.
-    let mut token_state = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    let mut token_state = solo_turn_state(&[CARD_SONG_OF_WIND], TimeOfDay::Day);
     token_state.players[0].pure_mana = vec![
         make_token(ManaColor::White, false),
         make_token(ManaColor::Blue, false),
     ];
     let mut undo = UndoStack::new();
-    let play_song = find_powered_play(&token_state, SONG_OF_WIND).unwrap();
+    let play_song = find_powered_play(&token_state, CARD_SONG_OF_WIND).unwrap();
     apply_action(&mut token_state, &mut undo, &play_song);
     apply_action(&mut token_state, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
     assert!(token_state.players[0].pure_mana.is_empty());
     assert!(has_lake_zero_modifier(&token_state));
 
     // 3. Accept with Blue crystal (choice 1): consumes Blue crystal and installs Lake cost=0.
-    let mut crystal_state = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    let mut crystal_state = solo_turn_state(&[CARD_SONG_OF_WIND], TimeOfDay::Day);
     crystal_state.players[0].pure_mana = vec![make_token(ManaColor::White, false)];
     crystal_state.players[0].crystals.blue = 1;
     let mut undo = UndoStack::new();
-    let play_song = find_powered_play(&crystal_state, SONG_OF_WIND).unwrap();
+    let play_song = find_powered_play(&crystal_state, CARD_SONG_OF_WIND).unwrap();
     apply_action(&mut crystal_state, &mut undo, &play_song);
     assert!(matches!(
         crystal_state.players[0].pending.active,
@@ -525,7 +516,7 @@ fn song_of_wind_powered_lake_decline_accept_and_stale_rollback_end_to_end() {
     assert!(has_lake_zero_modifier(&crystal_state));
 
     // 4. Accept with Blue source die (choice 1): consumes Blue die and installs Lake cost=0.
-    let mut die_state = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    let mut die_state = solo_turn_state(&[CARD_SONG_OF_WIND], TimeOfDay::Day);
     die_state.players[0].pure_mana = vec![make_token(ManaColor::White, false)];
     die_state.source.dice.push(SourceDie {
         id: SourceDieId::from(DIE_BLUE),
@@ -534,7 +525,7 @@ fn song_of_wind_powered_lake_decline_accept_and_stale_rollback_end_to_end() {
         taken_by_player_id: None,
     });
     let mut undo = UndoStack::new();
-    let play_song = find_powered_play(&die_state, SONG_OF_WIND).unwrap();
+    let play_song = find_powered_play(&die_state, CARD_SONG_OF_WIND).unwrap();
     apply_action(&mut die_state, &mut undo, &play_song);
     assert!(matches!(
         die_state.players[0].pending.active,
@@ -549,13 +540,13 @@ fn song_of_wind_powered_lake_decline_accept_and_stale_rollback_end_to_end() {
     assert!(has_lake_zero_modifier(&die_state));
 
     // 5. Stale payment: clear Blue mana while choice is pending -> returns Err and restores pending.
-    let mut stale_state = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    let mut stale_state = solo_turn_state(&[CARD_SONG_OF_WIND], TimeOfDay::Day);
     stale_state.players[0].pure_mana = vec![
         make_token(ManaColor::White, false),
         make_token(ManaColor::Blue, false),
     ];
     let mut undo = UndoStack::new();
-    let play_song = find_powered_play(&stale_state, SONG_OF_WIND).unwrap();
+    let play_song = find_powered_play(&stale_state, CARD_SONG_OF_WIND).unwrap();
     apply_action(&mut stale_state, &mut undo, &play_song);
     stale_state.players[0].pure_mana.clear();
     assert!(resolve_pending_choice(&mut stale_state, 0, 1).is_err());
@@ -584,13 +575,13 @@ fn lake_payment_gold_mana_source_priority_and_mana_enhancement_end_to_end() {
     // 1. Gold token during Day pays for SongOfWindLake and SecretWaysLake.
     // With White + Gold tokens, ManaSourceSelect prompts first (0 = White token, 1 = Gold token);
     // choosing 0 spends White for Song of Wind and leaves Gold for SongOfWindLake.
-    let mut song_gold_token = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    let mut song_gold_token = solo_turn_state(&[CARD_SONG_OF_WIND], TimeOfDay::Day);
     song_gold_token.players[0].pure_mana = vec![
         make_token(ManaColor::White, false),
         make_token(ManaColor::Gold, false),
     ];
     let mut undo = UndoStack::new();
-    let play_song = find_powered_play(&song_gold_token, SONG_OF_WIND).unwrap();
+    let play_song = find_powered_play(&song_gold_token, CARD_SONG_OF_WIND).unwrap();
     apply_action(&mut song_gold_token, &mut undo, &play_song);
     apply_action(&mut song_gold_token, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
     assert!(matches!(
@@ -602,14 +593,14 @@ fn lake_payment_gold_mana_source_priority_and_mana_enhancement_end_to_end() {
     assert!(has_lake_modifier(&song_gold_token, 0));
 
     let mut skill_gold_token = solo_turn_state(&[], TimeOfDay::Day);
-    skill_gold_token.players[0].skills = vec![SkillId::from(BRAEVALAR_LAKE_SKILL)];
+    skill_gold_token.players[0].skills = vec![SkillId::from(SKILL_BRAEVALAR_SECRET_WAYS)];
     skill_gold_token.players[0].pure_mana = vec![make_token(ManaColor::Gold, false)];
     let mut undo = UndoStack::new();
     apply_action(
         &mut skill_gold_token,
         &mut undo,
         &LegalAction::UseSkill {
-            skill_id: SkillId::from(BRAEVALAR_LAKE_SKILL),
+            skill_id: SkillId::from(SKILL_BRAEVALAR_SECRET_WAYS),
         },
     );
     assert!(matches!(
@@ -623,7 +614,7 @@ fn lake_payment_gold_mana_source_priority_and_mana_enhancement_end_to_end() {
     // 2. Depleted Gold source die at Night with AllowGoldAtNight pays for SecretWaysLake
     //    ahead of a permanent Blue crystal.
     let mut night_override = solo_turn_state(&[], TimeOfDay::Night);
-    night_override.players[0].skills = vec![SkillId::from(BRAEVALAR_LAKE_SKILL)];
+    night_override.players[0].skills = vec![SkillId::from(SKILL_BRAEVALAR_SECRET_WAYS)];
     night_override.players[0].crystals.blue = 1;
     night_override.source.dice.push(SourceDie {
         id: SourceDieId::from(DIE_GOLD),
@@ -643,7 +634,7 @@ fn lake_payment_gold_mana_source_priority_and_mana_enhancement_end_to_end() {
         &mut night_override,
         &mut undo,
         &LegalAction::UseSkill {
-            skill_id: SkillId::from(BRAEVALAR_LAKE_SKILL),
+            skill_id: SkillId::from(SKILL_BRAEVALAR_SECRET_WAYS),
         },
     );
     apply_action(&mut night_override, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
@@ -656,9 +647,9 @@ fn lake_payment_gold_mana_source_priority_and_mana_enhancement_end_to_end() {
 
     // 3. Blue source die is spent ahead of permanent Blue crystal, and triggers ManaEnhancement
     //    after Song of Wind was powered with Gold mana.
-    let mut krang_state = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    let mut krang_state = solo_turn_state(&[CARD_SONG_OF_WIND], TimeOfDay::Day);
     krang_state.players[0].hero = Hero::Krang;
-    krang_state.players[0].skills = vec![SkillId::from(KRANG_MANA_ENHANCEMENT)];
+    krang_state.players[0].skills = vec![SkillId::from(SKILL_KRANG_MANA_ENHANCEMENT)];
     krang_state.players[0].pure_mana = vec![make_token(ManaColor::Gold, false)];
     krang_state.players[0].crystals.blue = 1;
     krang_state.source.dice.push(SourceDie {
@@ -668,10 +659,10 @@ fn lake_payment_gold_mana_source_priority_and_mana_enhancement_end_to_end() {
         taken_by_player_id: None,
     });
     let mut undo = UndoStack::new();
-    let play_song = find_powered_play(&krang_state, SONG_OF_WIND).unwrap();
+    let play_song = find_powered_play(&krang_state, CARD_SONG_OF_WIND).unwrap();
     apply_action(&mut krang_state, &mut undo, &play_song);
     assert!(
-        krang_state.mana_enhancement_center.is_none(),
+        krang_state.interactive_skill_center.is_empty(),
         "Gold mana powering Song of Wind should not trigger ManaEnhancement"
     );
     apply_action(&mut krang_state, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
@@ -681,7 +672,12 @@ fn lake_payment_gold_mana_source_priority_and_mana_enhancement_end_to_end() {
         "Blue die spent instead of crystal (still 1) + 1 Blue crystal gained from ManaEnhancement"
     );
     assert_eq!(
-        krang_state.mana_enhancement_center.as_ref().map(|c| c.marked_color),
+        krang_state.interactive_skill_center.iter().find_map(|p| match p.payload {
+            mk_types::state::InteractiveSkillPayload::ManaEnhancement { marked_color } => {
+                Some(marked_color)
+            }
+            _ => None,
+        }),
         Some(BasicManaColor::Blue)
     );
 }
@@ -690,7 +686,7 @@ fn lake_payment_gold_mana_source_priority_and_mana_enhancement_end_to_end() {
 fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
     // 1. At Night without AllowGoldAtNight, Gold tokens and Gold source dice are rejected
     //    for both SongOfWindLake and SecretWaysLake.
-    let mut night_song = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Night);
+    let mut night_song = solo_turn_state(&[CARD_SONG_OF_WIND], TimeOfDay::Night);
     night_song.players[0].pure_mana = vec![
         make_token(ManaColor::White, false),
         make_token(ManaColor::Gold, false),
@@ -702,7 +698,7 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
         taken_by_player_id: None,
     });
     let mut undo = UndoStack::new();
-    let play_song = find_powered_play(&night_song, SONG_OF_WIND).unwrap();
+    let play_song = find_powered_play(&night_song, CARD_SONG_OF_WIND).unwrap();
     apply_action(&mut night_song, &mut undo, &play_song);
     if matches!(
         night_song.players[0].pending.active,
@@ -762,7 +758,7 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
 
     // Resolution-time stale check if night_mana_rules activates after SecretWaysLake is offered.
     let mut dungeon_day = solo_turn_state(&[], TimeOfDay::Day);
-    dungeon_day.players[0].skills = vec![SkillId::from(BRAEVALAR_LAKE_SKILL)];
+    dungeon_day.players[0].skills = vec![SkillId::from(SKILL_BRAEVALAR_SECRET_WAYS)];
     dungeon_day.players[0].pure_mana = vec![make_token(ManaColor::Gold, false)];
     dungeon_day.source.dice.push(SourceDie {
         id: SourceDieId::from(DIE_GOLD),
@@ -775,7 +771,7 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
         &mut dungeon_day,
         &mut undo,
         &LegalAction::UseSkill {
-            skill_id: SkillId::from(BRAEVALAR_LAKE_SKILL),
+            skill_id: SkillId::from(SKILL_BRAEVALAR_SECRET_WAYS),
         },
     );
     dungeon_day.combat = Some(Box::new(CombatState {
@@ -792,7 +788,7 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
     ));
 
     let mut night_skill = solo_turn_state(&[], TimeOfDay::Night);
-    night_skill.players[0].skills = vec![SkillId::from(BRAEVALAR_LAKE_SKILL)];
+    night_skill.players[0].skills = vec![SkillId::from(SKILL_BRAEVALAR_SECRET_WAYS)];
     night_skill.players[0].pure_mana = vec![make_token(ManaColor::Gold, false)];
     night_skill.source.dice.push(SourceDie {
         id: SourceDieId::from(DIE_GOLD),
@@ -805,7 +801,7 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
         &mut night_skill,
         &mut undo,
         &LegalAction::UseSkill {
-            skill_id: SkillId::from(BRAEVALAR_LAKE_SKILL),
+            skill_id: SkillId::from(SKILL_BRAEVALAR_SECRET_WAYS),
         },
     );
     assert!(
@@ -819,7 +815,7 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
     //    -> Blue source die -> Gold source die -> Blue crystal.
     //    Verify restricted Blue token is spent before unrestricted Blue + Gold tokens.
     let mut token_prio = solo_turn_state(&[], TimeOfDay::Day);
-    token_prio.players[0].skills = vec![SkillId::from(BRAEVALAR_LAKE_SKILL)];
+    token_prio.players[0].skills = vec![SkillId::from(SKILL_BRAEVALAR_SECRET_WAYS)];
     token_prio.players[0].pure_mana = vec![
         make_token(ManaColor::Gold, false),
         make_token(ManaColor::Blue, false),
@@ -837,7 +833,7 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
         &mut token_prio,
         &mut undo,
         &LegalAction::UseSkill {
-            skill_id: SkillId::from(BRAEVALAR_LAKE_SKILL),
+            skill_id: SkillId::from(SKILL_BRAEVALAR_SECRET_WAYS),
         },
     );
     apply_action(&mut token_prio, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
@@ -851,7 +847,7 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
 
     //    Verify unrestricted Blue token is spent ahead of wild Gold token.
     let mut blue_over_gold = solo_turn_state(&[], TimeOfDay::Day);
-    blue_over_gold.players[0].skills = vec![SkillId::from(BRAEVALAR_LAKE_SKILL)];
+    blue_over_gold.players[0].skills = vec![SkillId::from(SKILL_BRAEVALAR_SECRET_WAYS)];
     blue_over_gold.players[0].pure_mana = vec![
         make_token(ManaColor::Gold, false),
         make_token(ManaColor::Blue, false),
@@ -861,7 +857,7 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
         &mut blue_over_gold,
         &mut undo,
         &LegalAction::UseSkill {
-            skill_id: SkillId::from(BRAEVALAR_LAKE_SKILL),
+            skill_id: SkillId::from(SKILL_BRAEVALAR_SECRET_WAYS),
         },
     );
     apply_action(&mut blue_over_gold, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
@@ -872,7 +868,7 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
     //    even when the stored Mana Steal die sits at index 0 in state.source.dice.
     let mut steal_vs_shared = solo_turn_state(&[], TimeOfDay::Day);
     let player_id = steal_vs_shared.players[0].id.clone();
-    steal_vs_shared.players[0].skills = vec![SkillId::from(BRAEVALAR_LAKE_SKILL)];
+    steal_vs_shared.players[0].skills = vec![SkillId::from(SKILL_BRAEVALAR_SECRET_WAYS)];
     steal_vs_shared.players[0].tactic_state.stored_mana_die = Some(StoredManaDie {
         die_id: SourceDieId::from(DIE_BLUE_STEAL),
         color: ManaColor::Blue,
@@ -896,7 +892,7 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
         &mut steal_vs_shared,
         &mut undo,
         &LegalAction::UseSkill {
-            skill_id: SkillId::from(BRAEVALAR_LAKE_SKILL),
+            skill_id: SkillId::from(SKILL_BRAEVALAR_SECRET_WAYS),
         },
     );
     apply_action(&mut steal_vs_shared, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
@@ -904,7 +900,7 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
     assert!(!steal_vs_shared.players[0].tactic_state.mana_steal_used_this_turn);
 
     //    Verify normal Day Gold source die pays for SongOfWindLake ahead of Blue crystal.
-    let mut day_gold_die = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    let mut day_gold_die = solo_turn_state(&[CARD_SONG_OF_WIND], TimeOfDay::Day);
     day_gold_die.players[0].pure_mana = vec![make_token(ManaColor::White, false)];
     day_gold_die.players[0].crystals.blue = 1;
     day_gold_die.source.dice.push(SourceDie {
@@ -914,7 +910,7 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
         taken_by_player_id: None,
     });
     let mut undo = UndoStack::new();
-    let play_song = find_powered_play(&day_gold_die, SONG_OF_WIND).unwrap();
+    let play_song = find_powered_play(&day_gold_die, CARD_SONG_OF_WIND).unwrap();
     apply_action(&mut day_gold_die, &mut undo, &play_song);
     if matches!(
         day_gold_die.players[0].pending.active,
@@ -928,7 +924,7 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
 
     //    Verify 1-per-turn Source die budget exhaustion: powering Song of Wind with a White
     //    source die leaves no remaining Source die allowance for an untaken Blue/Gold die.
-    let mut die_exhausted = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    let mut die_exhausted = solo_turn_state(&[CARD_SONG_OF_WIND], TimeOfDay::Day);
     die_exhausted.source.dice = vec![
         SourceDie {
             id: SourceDieId::from(DIE_WHITE),
@@ -944,7 +940,7 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
         },
     ];
     let mut undo = UndoStack::new();
-    let play_song = find_powered_play(&die_exhausted, SONG_OF_WIND).unwrap();
+    let play_song = find_powered_play(&die_exhausted, CARD_SONG_OF_WIND).unwrap();
     apply_action(&mut die_exhausted, &mut undo, &play_song);
     assert!(
         die_exhausted.players[0].pending.active.is_none(),
@@ -954,7 +950,7 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
 
     //    Verify Blue source die is spent ahead of Gold source die and Blue crystal.
     let mut die_prio = solo_turn_state(&[], TimeOfDay::Day);
-    die_prio.players[0].skills = vec![SkillId::from(BRAEVALAR_LAKE_SKILL)];
+    die_prio.players[0].skills = vec![SkillId::from(SKILL_BRAEVALAR_SECRET_WAYS)];
     die_prio.players[0].crystals.blue = 1;
     die_prio.source.dice = vec![
         SourceDie {
@@ -975,7 +971,7 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
         &mut die_prio,
         &mut undo,
         &LegalAction::UseSkill {
-            skill_id: SkillId::from(BRAEVALAR_LAKE_SKILL),
+            skill_id: SkillId::from(SKILL_BRAEVALAR_SECRET_WAYS),
         },
     );
     apply_action(&mut die_prio, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
@@ -987,8 +983,8 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
     let mut gold_no_enhance = solo_turn_state(&[], TimeOfDay::Day);
     gold_no_enhance.players[0].hero = Hero::Krang;
     gold_no_enhance.players[0].skills = vec![
-        SkillId::from(BRAEVALAR_LAKE_SKILL),
-        SkillId::from(KRANG_MANA_ENHANCEMENT),
+        SkillId::from(SKILL_BRAEVALAR_SECRET_WAYS),
+        SkillId::from(SKILL_KRANG_MANA_ENHANCEMENT),
     ];
     gold_no_enhance.players[0].pure_mana = vec![make_token(ManaColor::Gold, false)];
     let mut undo = UndoStack::new();
@@ -996,35 +992,45 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
         &mut gold_no_enhance,
         &mut undo,
         &LegalAction::UseSkill {
-            skill_id: SkillId::from(BRAEVALAR_LAKE_SKILL),
+            skill_id: SkillId::from(SKILL_BRAEVALAR_SECRET_WAYS),
         },
     );
     apply_action(&mut gold_no_enhance, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
-    assert!(gold_no_enhance.mana_enhancement_center.is_none());
+    assert!(gold_no_enhance.interactive_skill_center.is_empty());
     assert_eq!(gold_no_enhance.players[0].crystals, Default::default());
 
     //    b) Powering Song of Wind with White triggers ManaEnhancement (White), and subsequent
     //       Blue lake payment respects cooldown (does not grant a second crystal or overwrite center).
-    let mut white_then_blue = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    let mut white_then_blue = solo_turn_state(&[CARD_SONG_OF_WIND], TimeOfDay::Day);
     white_then_blue.players[0].hero = Hero::Krang;
-    white_then_blue.players[0].skills = vec![SkillId::from(KRANG_MANA_ENHANCEMENT)];
+    white_then_blue.players[0].skills = vec![SkillId::from(SKILL_KRANG_MANA_ENHANCEMENT)];
     white_then_blue.players[0].pure_mana = vec![
         make_token(ManaColor::White, false),
         make_token(ManaColor::Blue, false),
     ];
     let mut undo = UndoStack::new();
-    let play_song = find_powered_play(&white_then_blue, SONG_OF_WIND).unwrap();
+    let play_song = find_powered_play(&white_then_blue, CARD_SONG_OF_WIND).unwrap();
     apply_action(&mut white_then_blue, &mut undo, &play_song);
     assert_eq!(white_then_blue.players[0].crystals.white, 1);
     assert_eq!(
-        white_then_blue.mana_enhancement_center.as_ref().map(|c| c.marked_color),
+        white_then_blue.interactive_skill_center.iter().find_map(|p| match p.payload {
+            mk_types::state::InteractiveSkillPayload::ManaEnhancement { marked_color } => {
+                Some(marked_color)
+            }
+            _ => None,
+        }),
         Some(BasicManaColor::White)
     );
     apply_action(&mut white_then_blue, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
     assert_eq!(white_then_blue.players[0].crystals.white, 1);
     assert_eq!(white_then_blue.players[0].crystals.blue, 0);
     assert_eq!(
-        white_then_blue.mana_enhancement_center.as_ref().map(|c| c.marked_color),
+        white_then_blue.interactive_skill_center.iter().find_map(|p| match p.payload {
+            mk_types::state::InteractiveSkillPayload::ManaEnhancement { marked_color } => {
+                Some(marked_color)
+            }
+            _ => None,
+        }),
         Some(BasicManaColor::White)
     );
 
@@ -1032,8 +1038,8 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
     let mut lake_skill_crystal_enhance = solo_turn_state(&[], TimeOfDay::Day);
     lake_skill_crystal_enhance.players[0].hero = Hero::Krang;
     lake_skill_crystal_enhance.players[0].skills = vec![
-        SkillId::from(BRAEVALAR_LAKE_SKILL),
-        SkillId::from(KRANG_MANA_ENHANCEMENT),
+        SkillId::from(SKILL_BRAEVALAR_SECRET_WAYS),
+        SkillId::from(SKILL_KRANG_MANA_ENHANCEMENT),
     ];
     lake_skill_crystal_enhance.players[0].crystals.blue = 1;
     let mut undo = UndoStack::new();
@@ -1041,7 +1047,7 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
         &mut lake_skill_crystal_enhance,
         &mut undo,
         &LegalAction::UseSkill {
-            skill_id: SkillId::from(BRAEVALAR_LAKE_SKILL),
+            skill_id: SkillId::from(SKILL_BRAEVALAR_SECRET_WAYS),
         },
     );
     apply_action(
@@ -1056,16 +1062,21 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
     );
     assert_eq!(
         lake_skill_crystal_enhance
-            .mana_enhancement_center
-            .as_ref()
-            .map(|c| c.marked_color),
+            .interactive_skill_center
+            .iter()
+            .find_map(|p| match p.payload {
+                mk_types::state::InteractiveSkillPayload::ManaEnhancement { marked_color } => {
+                    Some(marked_color)
+                }
+                _ => None,
+            }),
         Some(BasicManaColor::Blue)
     );
 }
 
 #[test]
 fn song_of_wind_powered_with_white_source_die_does_not_offer_blue_die_lake_choice() {
-    let mut state = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    let mut state = solo_turn_state(&[CARD_SONG_OF_WIND], TimeOfDay::Day);
     state.source.dice = vec![
         SourceDie {
             id: SourceDieId::from(DIE_WHITE),
@@ -1082,7 +1093,7 @@ fn song_of_wind_powered_with_white_source_die_does_not_offer_blue_die_lake_choic
     ];
     let mut undo = UndoStack::new();
 
-    let play_song = find_powered_play(&state, SONG_OF_WIND)
+    let play_song = find_powered_play(&state, CARD_SONG_OF_WIND)
         .expect("Song of Wind powered should be playable with White source die");
     apply_action(&mut state, &mut undo, &play_song);
 
@@ -1099,14 +1110,14 @@ fn song_of_wind_powered_with_white_source_die_does_not_offer_blue_die_lake_choic
 
 #[test]
 fn song_of_wind_powered_lake_accept_succeeds_with_cannot_power_spells_blue_token() {
-    let mut state = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    let mut state = solo_turn_state(&[CARD_SONG_OF_WIND], TimeOfDay::Day);
     state.players[0].pure_mana = vec![
         make_token(ManaColor::White, false),
         make_token(ManaColor::Blue, true),
     ];
     let mut undo = UndoStack::new();
 
-    let play_song = find_powered_play(&state, SONG_OF_WIND)
+    let play_song = find_powered_play(&state, CARD_SONG_OF_WIND)
         .expect("Song of Wind powered should be playable with White token");
     apply_action(&mut state, &mut undo, &play_song);
     assert!(matches!(
@@ -1123,13 +1134,13 @@ fn song_of_wind_powered_lake_accept_succeeds_with_cannot_power_spells_blue_token
 #[test]
 fn song_of_wind_powered_lake_accept_undo_restores_mana_and_removes_modifier() {
     // 1. Token payment undo
-    let mut token_state = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    let mut token_state = solo_turn_state(&[CARD_SONG_OF_WIND], TimeOfDay::Day);
     token_state.players[0].pure_mana = vec![
         make_token(ManaColor::White, false),
         make_token(ManaColor::Blue, false),
     ];
     let mut undo = UndoStack::new();
-    let play_song = find_powered_play(&token_state, SONG_OF_WIND).unwrap();
+    let play_song = find_powered_play(&token_state, CARD_SONG_OF_WIND).unwrap();
     apply_action(&mut token_state, &mut undo, &play_song);
     apply_action(&mut token_state, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
     assert!(token_state.players[0].pure_mana.is_empty());
@@ -1149,7 +1160,7 @@ fn song_of_wind_powered_lake_accept_undo_restores_mana_and_removes_modifier() {
     assert!(!has_lake_zero_modifier(&token_state));
 
     // 2. Source die payment undo
-    let mut die_state = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    let mut die_state = solo_turn_state(&[CARD_SONG_OF_WIND], TimeOfDay::Day);
     die_state.players[0].pure_mana = vec![make_token(ManaColor::White, false)];
     die_state.source.dice.push(SourceDie {
         id: SourceDieId::from(DIE_BLUE),
@@ -1158,7 +1169,7 @@ fn song_of_wind_powered_lake_accept_undo_restores_mana_and_removes_modifier() {
         taken_by_player_id: None,
     });
     let mut undo = UndoStack::new();
-    let play_song = find_powered_play(&die_state, SONG_OF_WIND).unwrap();
+    let play_song = find_powered_play(&die_state, CARD_SONG_OF_WIND).unwrap();
     apply_action(&mut die_state, &mut undo, &play_song);
     apply_action(&mut die_state, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
     assert_eq!(
@@ -1183,7 +1194,7 @@ fn song_of_wind_powered_lake_movement_succeeds_at_cost_0_after_accept_and_impass
     let lake_hex = HexCoord::new(-1, 0);
 
     // 1. Accept: Lake hex becomes passable at cost 0.
-    let mut accept_state = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    let mut accept_state = solo_turn_state(&[CARD_SONG_OF_WIND], TimeOfDay::Day);
     assert_eq!(accept_state.players[0].position, Some(HexCoord::new(0, 0)));
     assert_eq!(
         accept_state.map.hexes.get(&lake_hex.key()).unwrap().terrain,
@@ -1194,7 +1205,7 @@ fn song_of_wind_powered_lake_movement_succeeds_at_cost_0_after_accept_and_impass
         make_token(ManaColor::Blue, false),
     ];
     let mut undo = UndoStack::new();
-    let play_song = find_powered_play(&accept_state, SONG_OF_WIND).unwrap();
+    let play_song = find_powered_play(&accept_state, CARD_SONG_OF_WIND).unwrap();
     apply_action(&mut accept_state, &mut undo, &play_song);
     apply_action(&mut accept_state, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
     assert_eq!(accept_state.players[0].move_points, 2);
@@ -1210,13 +1221,13 @@ fn song_of_wind_powered_lake_movement_succeeds_at_cost_0_after_accept_and_impass
     assert_eq!(accept_state.players[0].move_points, 2);
 
     // 2. Decline: Lake hex remains impassable.
-    let mut decline_state = solo_turn_state(&[SONG_OF_WIND], TimeOfDay::Day);
+    let mut decline_state = solo_turn_state(&[CARD_SONG_OF_WIND], TimeOfDay::Day);
     decline_state.players[0].pure_mana = vec![
         make_token(ManaColor::White, false),
         make_token(ManaColor::Blue, false),
     ];
     let mut undo = UndoStack::new();
-    let play_song = find_powered_play(&decline_state, SONG_OF_WIND).unwrap();
+    let play_song = find_powered_play(&decline_state, CARD_SONG_OF_WIND).unwrap();
     apply_action(&mut decline_state, &mut undo, &play_song);
     apply_action(&mut decline_state, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
     assert_eq!(decline_state.players[0].move_points, 2);
@@ -1236,10 +1247,10 @@ fn song_of_wind_powered_lake_movement_succeeds_at_cost_0_after_accept_and_impass
 
 #[test]
 fn attack_and_bow_resolved_share_coldfire_and_siege_mirror_end_to_end() {
-    let mut state = solo_turn_state(&[SWIFTNESS], TimeOfDay::Day);
+    let mut state = solo_turn_state(&[CARD_SWIFTNESS], TimeOfDay::Day);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
-        enemies: vec![make_enemy(ENEMY_0, ORC_STONETHROWERS)],
+        enemies: vec![make_enemy(ENEMY_0, ENEMY_ORC_STONETHROWERS)],
         ..CombatState::default()
     }));
     state.players[0].pure_mana = vec![make_token(ManaColor::White, false)];
@@ -1249,7 +1260,7 @@ fn attack_and_bow_resolved_share_coldfire_and_siege_mirror_end_to_end() {
 
     let mut undo = UndoStack::new();
     let play_swiftness =
-        find_powered_play(&state, SWIFTNESS).expect("Swiftness powered should be playable");
+        find_powered_play(&state, CARD_SWIFTNESS).expect("Swiftness powered should be playable");
     apply_action(&mut state, &mut undo, &play_swiftness);
 
     // Choice 0 = doubled Ranged (6), transformed to ColdFire + mirrored as Siege ColdFire (6).
@@ -1289,10 +1300,10 @@ fn pure_magic_and_mana_bolt_share_basic_token_filtering_end_to_end() {
     // Pending choice has one option per payable basic color, in basic color order
     // [Red=Attack (Gold), Blue=Block (Gold), Green=Move (Green), White=Influence (Gold)];
     // Attack phase enumeration prunes non-attack options down to the single Attack choice (index 0).
-    let mut pm_state = solo_turn_state(&[PURE_MAGIC], TimeOfDay::Day);
+    let mut pm_state = solo_turn_state(&[CARD_PURE_MAGIC], TimeOfDay::Day);
     pm_state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Attack,
-        enemies: vec![make_enemy(ENEMY_0, ORC_STONETHROWERS)],
+        enemies: vec![make_enemy(ENEMY_0, ENEMY_ORC_STONETHROWERS)],
         ..CombatState::default()
     }));
     pm_state.players[0].pure_mana = vec![
@@ -1301,7 +1312,7 @@ fn pure_magic_and_mana_bolt_share_basic_token_filtering_end_to_end() {
         make_token(ManaColor::Gold, false),
     ];
     let mut undo = UndoStack::new();
-    let play_pm = find_basic_play(&pm_state, PURE_MAGIC).expect("Pure Magic basic playable");
+    let play_pm = find_basic_play(&pm_state, CARD_PURE_MAGIC).expect("Pure Magic basic playable");
     apply_action(&mut pm_state, &mut undo, &play_pm);
     assert!(matches!(
         pm_state.players[0].pending.active,
@@ -1319,13 +1330,13 @@ fn pure_magic_and_mana_bolt_share_basic_token_filtering_end_to_end() {
     assert_eq!(pm_state.players[0].pure_mana.len(), 2, "Gold token consumed, Black + Green remain");
 
     // Out of combat: Green (cannot_power_spells=true) is usable for Pure Magic Move 4.
-    let mut pm_move = solo_turn_state(&[PURE_MAGIC], TimeOfDay::Day);
+    let mut pm_move = solo_turn_state(&[CARD_PURE_MAGIC], TimeOfDay::Day);
     pm_move.players[0].pure_mana = vec![
         make_token(ManaColor::Black, false),
         make_token(ManaColor::Green, true),
     ];
     let mut undo = UndoStack::new();
-    let play_pm_move = find_basic_play(&pm_move, PURE_MAGIC).expect("Pure Magic basic playable");
+    let play_pm_move = find_basic_play(&pm_move, CARD_PURE_MAGIC).expect("Pure Magic basic playable");
     apply_action(&mut pm_move, &mut undo, &play_pm_move);
     assert_eq!(pm_move.players[0].move_points, 4);
     assert_eq!(pm_move.players[0].pure_mana.len(), 1, "Green token consumed, Black remains");
@@ -1333,10 +1344,10 @@ fn pure_magic_and_mana_bolt_share_basic_token_filtering_end_to_end() {
     // Mana Bolt in combat: both Gold token (index 0) and Blue crystal (index 1) can pay Blue
     // at Day, so ManaSourceSelect prompts first. Paying the Blue crystal (index 1) leaves
     // Black (ignored), Red (cannot_power_spells=true), and Gold → 4 ManaBoltTokenSelect choices.
-    let mut mb_state = solo_turn_state(&[MANA_BOLT], TimeOfDay::Day);
+    let mut mb_state = solo_turn_state(&[CARD_MANA_BOLT], TimeOfDay::Day);
     mb_state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Attack,
-        enemies: vec![make_enemy(ENEMY_0, ORC_STONETHROWERS)],
+        enemies: vec![make_enemy(ENEMY_0, ENEMY_ORC_STONETHROWERS)],
         ..CombatState::default()
     }));
     mb_state.players[0].crystals.blue = 1;
@@ -1346,7 +1357,7 @@ fn pure_magic_and_mana_bolt_share_basic_token_filtering_end_to_end() {
         make_token(ManaColor::Gold, false),
     ];
     let mut undo = UndoStack::new();
-    let play_mb = find_basic_play(&mb_state, MANA_BOLT).expect("Mana Bolt basic playable");
+    let play_mb = find_basic_play(&mb_state, CARD_MANA_BOLT).expect("Mana Bolt basic playable");
     apply_action(&mut mb_state, &mut undo, &play_mb);
     assert!(matches!(
         mb_state.players[0].pending.active,
@@ -1373,14 +1384,14 @@ fn pure_magic_and_mana_bolt_share_basic_token_filtering_end_to_end() {
 
 #[test]
 fn offering_basic_completes_cleanly_with_wound_only_remaining_hand() {
-    let mut state = solo_turn_state(&[OFFERING, WOUND], TimeOfDay::Day);
+    let mut state = solo_turn_state(&[CARD_OFFERING, CARD_WOUND], TimeOfDay::Day);
     state.players[0].pure_mana = vec![make_token(ManaColor::Red, false)];
     let mut undo = UndoStack::new();
 
     let play_offering =
-        find_basic_play(&state, OFFERING).expect("Offering basic should be playable");
+        find_basic_play(&state, CARD_OFFERING).expect("Offering basic should be playable");
     apply_action(&mut state, &mut undo, &play_offering);
     assert!(state.players[0].pending.active.is_none());
     assert_eq!(state.players[0].crystals.red, 1);
-    assert_eq!(state.players[0].hand, vec![CardId::from(WOUND)]);
+    assert_eq!(state.players[0].hand, vec![CardId::from(CARD_WOUND)]);
 }

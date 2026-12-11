@@ -333,6 +333,19 @@ pub(super) fn apply_modifier(
         .last()
         .cloned()
         .unwrap_or_else(|| CardId::from("unknown"));
+    let mut effect = effect.clone();
+    if matches!(scope, ModifierScope::SelfScope | ModifierScope::AllPlayers) {
+        if let ModifierEffect::BannerGloryFameTracking {
+            ref mut unit_instance_ids_awarded,
+        } = effect
+        {
+            crate::select_enemy::seed_banner_glory_fame_tracking(
+                state,
+                player_idx,
+                unit_instance_ids_awarded,
+            );
+        }
+    }
     crate::modifiers::push_modifier(
         state,
         player_idx,
@@ -343,7 +356,7 @@ pub(super) fn apply_modifier(
         },
         *duration,
         scope.clone(),
-        effect.clone(),
+        effect,
     );
     ResolveResult::Applied
 }

@@ -1,10 +1,15 @@
 use super::{
     build_router, ws_recv_json, ws_send_json, LocalSessionRegistry, RoomRegistry, ERR_STALE_EPOCH,
 };
+use mk_data::cards::{CARD_BANNER_OF_COMMAND, CARD_FIREBALL, CARD_MARCH};
+use mk_data::enemies::ENEMY_PROWLERS;
+use mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P;
+use mk_data::skills::SKILL_ARYTHEA_DARK_PATHS;
+use mk_data::tactics::{TACTIC_EARLY_BIRD, TACTIC_RETHINK};
+use mk_data::units::UNIT_PEASANTS;
 use mk_server::protocol::{
     ClientMessage, CreateGameRequest, HttpErrorResponse, JoinGameRequest, LobbySlot, LobbyState,
     LobbyStatus, RoomBootstrapResponse, RoomStateResponse, ERR_INVALID_PAYLOAD,
-    SCENARIO_FULL_CONQUEST_2P,
 };
 use mk_types::enums::{
     BasicManaColor, CombatPhase, CombatType, Element, EnemyColor, GladeWoundChoice, Hero,
@@ -32,21 +37,19 @@ const FIXTURE_ROOM_ID: &str = "FIXTURE";
 const FIXTURE_SESSION_ID: &str = "fixture-session";
 const FIXTURE_SESSION_TOKEN: &str = "fixture-token";
 const MSG_STATE_UPDATE: &str = "state_update";
-const TACTIC_RETHINK: &str = "rethink";
 const SUBSET_CONFIRM: &str = "SubsetConfirm";
 
 const SAMPLE_PLAYER_ID: &str = "player_0";
 const SAMPLE_PLAYER_1_ID: &str = "player_1";
-const SAMPLE_TACTIC_ID: &str = "early_bird";
 const SAMPLE_GUARDSMEN_TOKEN: &str = "guardsmen_1";
 const SAMPLE_PROWLERS_TOKEN: &str = "prowlers_1";
-const SAMPLE_CARD_ID: &str = "march";
-const SAMPLE_SPELL_ID: &str = "fireball";
-const SAMPLE_ARTIFACT_ID: &str = "banner_of_command";
-const SAMPLE_SKILL_ID: &str = "arythea_dark_paths";
-const SAMPLE_UNIT_ID: &str = "peasants";
+const SAMPLE_CARD_ID: &str = CARD_MARCH;
+const SAMPLE_SPELL_ID: &str = CARD_FIREBALL;
+const SAMPLE_ARTIFACT_ID: &str = CARD_BANNER_OF_COMMAND;
+const SAMPLE_SKILL_ID: &str = SKILL_ARYTHEA_DARK_PATHS;
+const SAMPLE_UNIT_ID: &str = UNIT_PEASANTS;
 const SAMPLE_UNIT_INSTANCE_ID: &str = "unit_0";
-const SAMPLE_ENEMY_ID: &str = "prowlers";
+const SAMPLE_ENEMY_ID: &str = ENEMY_PROWLERS;
 const SAMPLE_COMBAT_INSTANCE_ID: &str = "enemy_0";
 const SAMPLE_DIE_ID: &str = "die_0";
 const SAMPLE_INTERACTION: &str = "BuySpell";
@@ -977,7 +980,7 @@ async fn websocket_contract_fixture() {
             state.round_phase = RoundPhase::PlayerTurns;
             state.current_player_index = 0;
             for player in &mut state.players {
-                player.selected_tactic = Some(TacticId::from(SAMPLE_TACTIC_ID));
+                player.selected_tactic = Some(TacticId::from(TACTIC_EARLY_BIRD));
                 player.flags.insert(PlayerFlags::TACTIC_FLIPPED);
             }
             let neighbors = city_coord.neighbors();

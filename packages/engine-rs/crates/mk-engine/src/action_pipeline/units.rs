@@ -1,7 +1,7 @@
 //! Unit recruitment, activation, ability resolution, and combat enemy selection.
 
 use metrics::counter;
-use mk_data::cards::CARD_WOUND;
+use mk_data::cards::{CARD_MYSTERIOUS_BOX, CARD_WOUND};
 use mk_data::units::UNIT_ALTEM_MAGES;
 use mk_types::enums::*;
 use mk_types::pending::ActivePending;
@@ -15,7 +15,8 @@ use crate::undo::UndoStack;
 
 use super::{ApplyError, ApplyResult};
 use crate::select_enemy::{
-    apply_select_enemy_effects, compute_unit_combat_bonuses, select_enemy_eligible_ids,
+    apply_select_enemy_effects, compute_unit_combat_bonuses, record_unit_attack_or_block,
+    select_enemy_eligible_ids,
 };
 use crate::skills::skills_complex;
 
@@ -262,20 +263,24 @@ pub(crate) fn execute_unit_ability(
         UnitAbility::Attack { value, element } => {
             let boosted = (value as i32 + unit_attack_bonus).max(0) as u32;
             apply_attack_with_modifiers(state, player_idx, boosted, CombatType::Melee, element);
+            record_unit_attack_or_block(state, player_idx, unit_instance_id);
         }
         UnitAbility::Block { value, element } => {
             let boosted = (value as i32 + unit_block_bonus).max(0) as u32;
             let acc = &mut state.players[player_idx].combat_accumulator;
             acc.block += boosted;
             add_to_elemental(&mut acc.block_elements, element, boosted);
+            record_unit_attack_or_block(state, player_idx, unit_instance_id);
         }
         UnitAbility::RangedAttack { value, element } => {
             let boosted = (value as i32 + unit_attack_bonus).max(0) as u32;
             apply_attack_with_modifiers(state, player_idx, boosted, CombatType::Ranged, element);
+            record_unit_attack_or_block(state, player_idx, unit_instance_id);
         }
         UnitAbility::SiegeAttack { value, element } => {
             let boosted = (value as i32 + unit_attack_bonus).max(0) as u32;
             apply_attack_with_modifiers(state, player_idx, boosted, CombatType::Siege, element);
+            record_unit_attack_or_block(state, player_idx, unit_instance_id);
         }
         UnitAbility::Move { value } => {
             state.players[player_idx].move_points += value;
@@ -345,6 +350,7 @@ pub(crate) fn execute_unit_ability(
             let new_rep = (state.players[player_idx].reputation as i16 + rep_change as i16)
                 .clamp(-7, 7) as i8;
             state.players[player_idx].reputation = new_rep;
+            record_unit_attack_or_block(state, player_idx, unit_instance_id);
         }
         UnitAbility::InfluenceWithRepCost { value, rep_change } => {
             state.players[player_idx].influence_points += value;
@@ -449,6 +455,7 @@ pub(crate) fn execute_unit_ability(
                     exclude_unit_instance_id: Some(unit_instance_id.clone()),
                 },
             );
+            record_unit_attack_or_block(state, player_idx, unit_instance_id);
         }
         UnitAbility::GrantAllResistances => {
             use mk_types::modifier::{
@@ -720,12 +727,14 @@ fn resolve_unit_ability_choice_option(
         UnitAbilityChoiceOption::GainAttack { value, element } => {
             let boosted = (value as i32 + unit_attack_bonus).max(0) as u32;
             apply_attack_with_modifiers(state, player_idx, boosted, CombatType::Melee, element);
+            record_unit_attack_or_block(state, player_idx, &unit_instance_id);
         }
         UnitAbilityChoiceOption::GainBlock { value, element } => {
             let boosted = (value as i32 + unit_block_bonus).max(0) as u32;
             let acc = &mut state.players[player_idx].combat_accumulator;
             acc.block += boosted;
             add_to_elemental(&mut acc.block_elements, element, boosted);
+            record_unit_attack_or_block(state, player_idx, &unit_instance_id);
         }
         UnitAbilityChoiceOption::GainManaToken { color } => {
             state.players[player_idx].pure_mana.push(ManaToken {
@@ -758,6 +767,7 @@ fn resolve_unit_ability_choice_option(
             consume_altem_mana(state, player_idx, mana_cost)?;
             let boosted = (value as i32 + unit_attack_bonus).max(0) as u32;
             apply_attack_with_modifiers(state, player_idx, boosted, CombatType::Melee, Element::ColdFire);
+            record_unit_attack_or_block(state, player_idx, &unit_instance_id);
         }
         UnitAbilityChoiceOption::GainColdFireBlock { value, mana_cost } => {
             consume_altem_mana(state, player_idx, mana_cost)?;
@@ -765,6 +775,7 @@ fn resolve_unit_ability_choice_option(
             let acc = &mut state.players[player_idx].combat_accumulator;
             acc.block += boosted;
             add_to_elemental(&mut acc.block_elements, Element::ColdFire, boosted);
+            record_unit_attack_or_block(state, player_idx, &unit_instance_id);
         }
         UnitAbilityChoiceOption::TransformAttacksToColdFire => {
             push_combat_modifier(state, player_idx, ModifierEffect::TransformAttacksColdFire);
@@ -1162,6 +1173,50 @@ fn push_scout_fame_bonus_modifier(
             revealed_enemy_ids,
             fame: fame_bonus,
         },
+    );
+}
+
+/// Detach every banner attached to `unit_instance_id` and return physical banner
+/// cards to `player.discard`. Temporary Mysterious Box attachments leave the
+/// physical `mysterious_box` card in `play_area` for end-of-turn cleanup.
+pub(super) fn detach_banners_for_unit(
+    player: &mut PlayerState,
+    unit_instance_id: &mk_types::ids::UnitInstanceId,
+) {
+    let mut i = 0;
+    while i < player.attached_banners.len() {
+        if player.attached_banners[i].unit_instance_id == *unit_instance_id {
+            let removed = player.attached_banners.remove(i);
+            if removed.banner_id.as_str() != CARD_MYSTERIOUS_BOX {
+                player.discard.push(removed.banner_id);
+            }
+        } else {
+            i += 1;
+        }
+    }
+}
+
+/// Remove a destroyed or disbanded unit and reconcile unit-bound state
+/// (Bonds of Loyalty, attached banners returned to discard, and `OneUnit`
+/// modifier indices).
+pub(super) fn remove_player_unit(state: &mut GameState, player_idx: usize, unit_idx: usize) {
+    let owner_id = {
+        let player = &mut state.players[player_idx];
+        let removed = player.units.remove(unit_idx);
+        if player
+            .bonds_of_loyalty_unit_instance_id
+            .as_ref()
+            .is_some_and(|id| id == &removed.instance_id)
+        {
+            player.bonds_of_loyalty_unit_instance_id = None;
+        }
+        detach_banners_for_unit(player, &removed.instance_id);
+        player.id.clone()
+    };
+    crate::modifiers::reindex_unit_modifiers_on_destroy(
+        &mut state.active_modifiers,
+        &owner_id,
+        unit_idx,
     );
 }
 

@@ -62,6 +62,8 @@ export interface WorldLayers {
   pathPreview: Container;
   /** Enemy tokens */
   enemies: Container;
+  /** Placed shield token stacks on sites and cities */
+  shields: Container;
   /** Hero token */
   hero: Container;
   /** Ghost hexes for exploration */

@@ -3,13 +3,19 @@ import {
   GAME_PHASE_ROUND,
   HERO_ARYTHEA,
   HERO_KRANG,
+  MANA_BLUE,
   ROUND_PHASE_PLAYER_TURNS,
   TACTIC_EARLY_BIRD,
+  TERRAIN_PLAINS,
   TIME_OF_DAY_DAY,
   UNIT_PEASANTS,
   type CardId,
   type ClientGameState,
+  type ClientHexEnemy,
+  type ClientHexState,
   type ClientPlayer,
+  type ClientSite,
+  type HexCoord,
 } from "@mage-knight/shared";
 import type { GameContextValue } from "../../src/context/GameContext";
 import {
@@ -21,6 +27,41 @@ import {
 
 const DEFAULT_OFFER_AA: CardId = "ambush" as CardId;
 const DEFAULT_OFFER_SPELL: CardId = "fireball" as CardId;
+const DEFAULT_CITY_TILE_ID = "core_city_blue";
+
+export const TEST_PLAYER_0 = "player_0";
+export const TEST_PLAYER_1 = "player_1";
+export const TEST_PLAYER_2 = "player_2";
+export const TEST_SITE_TYPE_CITY = "city";
+
+export interface CityHexOverrides {
+  readonly coord?: HexCoord;
+  readonly tileId?: string;
+  readonly isConquered?: boolean;
+  readonly owner?: string | null;
+  readonly shieldTokens?: readonly string[];
+  readonly enemies?: readonly ClientHexEnemy[];
+}
+
+export function createCityHexState(overrides: CityHexOverrides = {}): ClientHexState {
+  const site: ClientSite = {
+    siteType: TEST_SITE_TYPE_CITY,
+    owner: overrides.owner ?? null,
+    isConquered: overrides.isConquered ?? false,
+    isBurned: false,
+    cityColor: MANA_BLUE,
+  };
+  return {
+    coord: overrides.coord ?? { q: 5, r: 5 },
+    terrain: TERRAIN_PLAINS,
+    tileId: overrides.tileId ?? DEFAULT_CITY_TILE_ID,
+    site,
+    rampagingEnemies: [],
+    enemies: overrides.enemies ?? [],
+    ruinsToken: null,
+    shieldTokens: overrides.shieldTokens ?? [],
+  };
+}
 
 function createZeroCombatAccumulator(): ClientPlayer["combatAccumulator"] {
   return {

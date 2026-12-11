@@ -256,6 +256,8 @@ fn run_effects_internal(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mk_data::cards::{CARD_BLOOD_OF_ANCIENTS, CARD_BLOOD_RITUAL, CARD_MARCH};
+    use mk_data::skills::SKILL_KRANG_MASTER_OF_CHAOS;
     use crate::legal_actions::enumerate_legal_actions_with_undo;
     use crate::setup::create_solo_game;
     use mk_types::effect::CardEffect;
@@ -263,9 +265,9 @@ mod tests {
     use mk_types::pending::EffectMode;
     use serde_json::{json, Value};
 
-    const EFFECT_SOURCE: &str = "blood_ritual";
-    const PENDING_SOURCE: &str = "blood_of_ancients";
-    const CONTINUATION_SOURCE: &str = "march";
+    const EFFECT_SOURCE: &str = CARD_BLOOD_RITUAL;
+    const PENDING_SOURCE: &str = CARD_BLOOD_OF_ANCIENTS;
+    const CONTINUATION_SOURCE: &str = CARD_MARCH;
 
     #[test]
     fn game_state_without_custom_continuation_deserializes() {
@@ -591,7 +593,6 @@ mod tests {
 
     #[test]
     fn skill_unit_and_resolution_override_attributions_install_expected_pending() {
-        const SKILL_SOURCE: &str = "krang_master_of_chaos";
         const UNIT_SOURCE: &str = "unit_inst_0";
 
         let choice_effect = || QueuedEffect {
@@ -620,7 +621,7 @@ mod tests {
                 0,
                 choice_effect(),
                 Vec::new(),
-                PendingChoiceAttribution::skill(SkillId::from(SKILL_SOURCE))
+                PendingChoiceAttribution::skill(SkillId::from(SKILL_KRANG_MASTER_OF_CHAOS))
                     .with_resolution(ChoiceResolution::MasterOfChaosGoldChoice),
                 Some(&mut skill_undo),
             ),
@@ -633,7 +634,7 @@ mod tests {
         assert!(skill_pending.card_id.is_none());
         assert_eq!(
             skill_pending.skill_id.as_ref().map(SkillId::as_str),
-            Some(SKILL_SOURCE)
+            Some(SKILL_KRANG_MASTER_OF_CHAOS)
         );
         assert!(skill_pending.unit_instance_id.is_none());
         assert!(matches!(

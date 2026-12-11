@@ -314,9 +314,8 @@ pub(super) fn apply_resolve_unit_maintenance(
             cannot_power_spells: false,
         });
     } else {
-        // Disband: remove unit
-        let player = &mut state.players[player_idx];
-        let unit_idx = player
+        // Disband: remove unit and return attached banners to discard
+        let unit_idx = state.players[player_idx]
             .units
             .iter()
             .position(|u| u.instance_id == *unit_instance_id)
@@ -326,21 +325,7 @@ pub(super) fn apply_resolve_unit_maintenance(
                     unit_instance_id.as_str()
                 ))
             })?;
-        player.units.remove(unit_idx);
-
-        // Clear bonds_of_loyalty if matching
-        if player
-            .bonds_of_loyalty_unit_instance_id
-            .as_ref()
-            .is_some_and(|id| id == unit_instance_id)
-        {
-            player.bonds_of_loyalty_unit_instance_id = None;
-        }
-
-        // Remove attached banners for this unit
-        player
-            .attached_banners
-            .retain(|b| b.unit_instance_id != *unit_instance_id);
+        super::units::remove_player_unit(state, player_idx, unit_idx);
     }
 
     // Remove entry from pending list

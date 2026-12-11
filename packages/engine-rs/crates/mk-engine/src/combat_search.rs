@@ -1800,9 +1800,8 @@ fn build_combat_transposition_key(
         rng,
         wound_pile_count,
         game_ended,
-        mana_overload_center,
-        mana_enhancement_center,
-        source_opening_center,
+        interactive_skill_center,
+        pending_source_opening_returns,
     } = state;
 
     let player = &players[0];
@@ -1847,6 +1846,7 @@ fn build_combat_transposition_key(
         cards_played_this_turn,
         wounds_healed_from_hand_this_turn,
         units_healed_this_turn,
+        units_attacked_or_blocked_this_turn,
         units_recruited_this_interaction,
         spell_colors_cast_this_turn,
         spells_cast_by_color_this_turn,
@@ -1983,13 +1983,9 @@ fn build_combat_transposition_key(
         enc.write_slice(&sorted, |e, s| e.write_str(s.as_str()));
     }
 
-    let mk_types::state::SkillFlipState {
-        flipped_skills,
-        placement_turn,
-    } = skill_flip_state;
+    let mk_types::state::SkillFlipState { flipped_skills } = skill_flip_state;
     let sorted_flipped = sorted_clone(flipped_skills);
     enc.write_slice(&sorted_flipped, |e, s| e.write_str(s.as_str()));
-    enc.write_u32(*placement_turn);
 
     enc.write_if_changed(
         root_player.is_some_and(|rp| *remaining_hero_skills == rp.remaining_hero_skills),
@@ -2088,6 +2084,10 @@ fn build_combat_transposition_key(
 
     let sorted_units_healed = sorted_clone(units_healed_this_turn);
     enc.write_slice(&sorted_units_healed, |e, id| e.write_str(id.as_str()));
+    let sorted_units_attacked_or_blocked = sorted_clone(units_attacked_or_blocked_this_turn);
+    enc.write_slice(&sorted_units_attacked_or_blocked, |e, id| {
+        e.write_str(id.as_str())
+    });
     let sorted_units_recruited = sorted_clone(units_recruited_this_interaction);
     enc.write_slice(&sorted_units_recruited, |e, id| e.write_str(id.as_str()));
     let sorted_spell_colors = sorted_unstable_copy(spell_colors_cast_this_turn);
@@ -2212,6 +2212,7 @@ fn build_combat_transposition_key(
             wounds_to_hand_by_player,
             ranged_siege_defeats,
             city_color,
+            defeat_order: _,
         } = combat_state.as_ref();
 
         e.write_u8(match phase {
@@ -2308,6 +2309,11 @@ fn build_combat_transposition_key(
         }
         e.write_u32(*ranged_siege_defeats);
         e.write_option(city_color, |e, c| e.write_basic_mana_color(*c));
+        // Encode only the chronological player sequence for city-shield-eligible defeats via the
+        // canonical `combat::collect_city_shield_owners` helper so transposition keys and city
+        // shield attribution share one single source of truth.
+        let eligible_defeat_players = crate::combat::collect_city_shield_owners(combat_state);
+        e.write_slice(&eligible_defeat_players, |e, pid| e.write_str(pid.as_str()));
     });
 
     enc.write_slice(&source.dice, |e, die| e.write_source_die(die));
@@ -2317,38 +2323,43 @@ fn build_combat_transposition_key(
     enc.write_option(wound_pile_count, |e, c| e.write_u32(*c));
     enc.write_bool(*game_ended);
 
-    enc.write_if_changed(
-        root.is_some_and(|r| *mana_overload_center == r.mana_overload_center),
-        |e| {
-            e.write_option(mana_overload_center, |e, c| {
-                e.write_mana_color(c.marked_color);
-                e.write_str(c.owner_id.as_str());
-                e.write_str(c.skill_id.as_str());
-            });
-        },
-    );
-    enc.write_if_changed(
-        root.is_some_and(|r| *mana_enhancement_center == r.mana_enhancement_center),
-        |e| {
-            e.write_option(mana_enhancement_center, |e, c| {
-                e.write_basic_mana_color(c.marked_color);
-                e.write_str(c.owner_id.as_str());
-                e.write_str(c.skill_id.as_str());
-                e.write_u32(c.placement_turn);
-            });
-        },
-    );
-    enc.write_if_changed(
-        root.is_some_and(|r| *source_opening_center == r.source_opening_center),
-        |e| {
-            e.write_option(source_opening_center, |e, c| {
-                e.write_str(c.owner_id.as_str());
-                e.write_str(c.skill_id.as_str());
-                e.write_option(&c.returning_player_id, |e, pid| e.write_str(pid.as_str()));
-                e.write_u32(c.used_die_count_at_return);
-            });
-        },
-    );
+    let sorted_center = sorted_clone(interactive_skill_center);
+    enc.write_slice(&sorted_center, |e, placement| {
+        let mk_types::state::InteractiveSkillPlacement {
+            skill_id,
+            owner_id,
+            placement_turn,
+            payload,
+        } = placement;
+        e.write_str(skill_id.as_str());
+        e.write_str(owner_id.as_str());
+        e.write_u32(*placement_turn);
+        match payload {
+            mk_types::state::InteractiveSkillPayload::PrayerOfWeather => e.write_u8(0),
+            mk_types::state::InteractiveSkillPayload::RitualOfPain => e.write_u8(1),
+            mk_types::state::InteractiveSkillPayload::NaturesVengeance => e.write_u8(2),
+            mk_types::state::InteractiveSkillPayload::ManaOverload { marked_color } => {
+                e.write_u8(3);
+                e.write_mana_color(*marked_color);
+            }
+            mk_types::state::InteractiveSkillPayload::ManaEnhancement { marked_color } => {
+                e.write_u8(4);
+                e.write_basic_mana_color(*marked_color);
+            }
+            mk_types::state::InteractiveSkillPayload::SourceOpening => e.write_u8(5),
+        }
+    });
+    let sorted_source_opening_returns = sorted_clone(pending_source_opening_returns);
+    enc.write_slice(&sorted_source_opening_returns, |e, returned| {
+        let mk_types::state::ReturnedSourceOpening {
+            owner_id,
+            returning_player_id,
+            used_die_count_at_return,
+        } = returned;
+        e.write_str(owner_id.as_str());
+        e.write_str(returning_player_id.as_str());
+        e.write_u32(*used_die_count_at_return);
+    });
 
     enc.write_if_changed(root.is_some_and(|r| *enemy_tokens == r.enemy_tokens), |e| {
         e.write_enemy_token_piles(enemy_tokens);
@@ -2929,11 +2940,38 @@ fn state_has_special_defeat_or_armor_reduction(state: &GameState) -> bool {
     }
 
     // Any unused skill can also supply attack or armor reduction
-    player.skills.iter().any(|skill_id| {
+    if player.skills.iter().any(|skill_id| {
         !player.skill_cooldowns.used_this_round.contains(skill_id)
             && !player.skill_cooldowns.used_this_turn.contains(skill_id)
             && !player.skill_cooldowns.used_this_combat.contains(skill_id)
             && !player.skill_flip_state.flipped_skills.contains(skill_id)
+    }) {
+        return true;
+    }
+
+    // Eligible center interactive skills can supply attack not counted by max_remaining_attack
+    // (RitualOfPain sideways wounds, ManaOverload +4 powered attack) without active_modifiers.
+    state.interactive_skill_center.iter().any(|placement| {
+        match placement.payload {
+            mk_types::state::InteractiveSkillPayload::RitualOfPain => {
+                crate::skills::skills_interactive::is_center_placement_returnable_by(
+                    state,
+                    placement,
+                    &player.id,
+                )
+            }
+            mk_types::state::InteractiveSkillPayload::ManaOverload { .. } => {
+                crate::skills::skills_interactive::is_center_placement_usable_by(
+                    state,
+                    placement,
+                    &player.id,
+                )
+            }
+            mk_types::state::InteractiveSkillPayload::PrayerOfWeather
+            | mk_types::state::InteractiveSkillPayload::NaturesVengeance
+            | mk_types::state::InteractiveSkillPayload::ManaEnhancement { .. }
+            | mk_types::state::InteractiveSkillPayload::SourceOpening => false,
+        }
     })
 }
 
@@ -3382,34 +3420,31 @@ fn dfs(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mk_data::cards::{
+        CARD_BURNING_SHIELD, CARD_CHILL, CARD_COUNTERATTACK, CARD_DETERMINATION, CARD_EXPOSE,
+        CARD_ICE_BOLT, CARD_IMPROVISATION, CARD_IN_NEED, CARD_MARCH, CARD_RAGE, CARD_STAMINA,
+        CARD_SWIFTNESS, CARD_SWORD_OF_JUSTICE, CARD_TREMOR,
+    };
+    use mk_data::enemies::{
+        ENEMY_CLOUD_GRIFFONS, ENEMY_CRYSTAL_SPRITES, ENEMY_CURSED_HAGS, ENEMY_DIGGERS,
+        ENEMY_FIRE_ELEMENTAL, ENEMY_ORC_SKIRMISHERS, ENEMY_PROWLERS, ENEMY_WOLF_RIDERS,
+    };
+    use mk_data::enemy_piles::format_enemy_token_id;
+    use mk_data::skills::{
+        SKILL_ARYTHEA_DARK_NEGOTIATION, SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE,
+        SKILL_KRANG_BATTLE_HARDENED,
+    };
+    use mk_data::units::{UNIT_PEASANTS, UNIT_RED_CAPE_MONKS};
     use crate::setup::create_solo_game;
     use mk_types::enums::{Hero, RoundPhase};
     use mk_types::ids::{CardId, EnemyId, EnemyTokenId};
     use std::time::Instant;
 
-    const TEST_CHILL: &str = "chill";
-    const TEST_DIGGERS: &str = "diggers_1";
-    const TEST_EXPOSE: &str = "expose";
-    const TEST_FIRE_ELEMENTAL: &str = "fire_elemental_1";
-    const TEST_PROWLERS: &str = "prowlers_1";
-    const TEST_TREMOR: &str = "tremor";
-    const TEST_BURNING_SHIELD: &str = "burning_shield";
-    const TEST_DETERMINATION: &str = "determination";
-    const TEST_ICE_BOLT: &str = "ice_bolt";
-    const TEST_IMPROVISATION: &str = "improvisation";
-    const TEST_MARCH: &str = "march";
-    const TEST_RAGE: &str = "rage";
-    const TEST_RED_CAPE_MONKS: &str = "red_cape_monks";
-    const TEST_STAMINA: &str = "stamina";
-    const TEST_SWIFTNESS: &str = "swiftness";
-    const TEST_PEASANTS: &str = "peasants";
     const TEST_UNIT_INSTANCE: &str = "unit_0";
     const TEST_ENEMY_ZERO: &str = "enemy_0";
     const TEST_ENEMY_ONE: &str = "enemy_1";
     const TEST_MOD_ONE: &str = "mod_1";
     const TEST_MOD_TWO: &str = "mod_2";
-    const TEST_SKILL_SWIFT: &str = "arythea_dark_negotiation";
-    const TEST_SUMMONED_ORC: &str = "orc_skirmishers_1";
 
     fn setup_combat_state(enemy_ids: &[&str], hand: Vec<&str>) -> GameState {
         let mut state = create_solo_game(42, Hero::Arythea);
@@ -3475,7 +3510,7 @@ mod tests {
 
     #[test]
     fn search_finds_optimal_for_simple_combat() {
-        let state = setup_combat_state(&["diggers_1"], vec!["rage", "determination", "stamina"]);
+        let state = setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1)], vec![CARD_RAGE, CARD_DETERMINATION, CARD_STAMINA]);
 
         let result = search_combat(&state, &CombatSearchConfig::default());
 
@@ -3488,7 +3523,7 @@ mod tests {
     #[test]
     fn search_handles_no_combat() {
         let mut state =
-            setup_combat_state(&["diggers_1"], vec!["rage", "determination", "stamina"]);
+            setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1)], vec![CARD_RAGE, CARD_DETERMINATION, CARD_STAMINA]);
         state.combat = None;
 
         let result = search_combat(&state, &CombatSearchConfig::default());
@@ -3500,8 +3535,8 @@ mod tests {
     #[test]
     fn search_completes_multi_enemy() {
         let state = setup_combat_state(
-            &["diggers_1", "diggers_2"],
-            vec!["rage", "determination", "stamina", "march", "swiftness"],
+            &[&format_enemy_token_id(ENEMY_DIGGERS, 1), &format_enemy_token_id(ENEMY_DIGGERS, 2)],
+            vec![CARD_RAGE, CARD_DETERMINATION, CARD_STAMINA, CARD_MARCH, CARD_SWIFTNESS],
         );
 
         let config = CombatSearchConfig {
@@ -3520,7 +3555,7 @@ mod tests {
 
     #[test]
     fn greedy_search_resolves_combat_within_budget() {
-        let state = setup_combat_state(&["diggers_1"], vec!["rage", "determination", "stamina"]);
+        let state = setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1)], vec![CARD_RAGE, CARD_DETERMINATION, CARD_STAMINA]);
         let config = GreedyCombatConfig {
             node_limit: 500,
             ..GreedyCombatConfig::default()
@@ -3543,7 +3578,7 @@ mod tests {
 
     #[test]
     fn greedy_search_rejects_unsafe_or_exhausted_budgets() {
-        let state = setup_combat_state(&["diggers_1"], vec!["rage", "determination", "stamina"]);
+        let state = setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1)], vec![CARD_RAGE, CARD_DETERMINATION, CARD_STAMINA]);
         let unsafe_limit = GreedyCombatConfig {
             node_limit: MAX_GREEDY_COMBAT_NODE_LIMIT + 1,
             ..GreedyCombatConfig::default()
@@ -3569,7 +3604,7 @@ mod tests {
     #[test]
     fn greedy_search_fails_loudly_for_unknown_enemy() {
         let mut state =
-            setup_combat_state(&["diggers_1"], vec!["rage", "determination", "stamina"]);
+            setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1)], vec![CARD_RAGE, CARD_DETERMINATION, CARD_STAMINA]);
         state.combat.as_mut().unwrap().enemies[0].enemy_id = EnemyId::from("unknown_enemy");
 
         assert!(matches!(
@@ -3580,8 +3615,7 @@ mod tests {
 
     #[test]
     fn poison_projection_counts_each_discard_wound() {
-        const CURSED_HAGS_TOKEN: &str = "cursed_hags_1";
-        let mut state = advance_to_block(setup_combat_state(&[CURSED_HAGS_TOKEN], Vec::new()));
+        let mut state = advance_to_block(setup_combat_state(&[&format_enemy_token_id(ENEMY_CURSED_HAGS, 1)], Vec::new()));
         state.players[0].armor = 2;
         state.players[0].combat_accumulator.block_elements.physical = 3;
 
@@ -3596,14 +3630,14 @@ mod tests {
     #[test]
     fn greedy_combines_two_actions_for_a_complete_block() {
         let state = advance_to_block(setup_combat_state(
-            &["wolf_riders_1"],
+            &[&format_enemy_token_id(ENEMY_WOLF_RIDERS, 1)],
             vec![
-                "rage",
-                "determination",
-                "stamina",
-                "march",
-                "swiftness",
-                "improvisation",
+                CARD_RAGE,
+                CARD_DETERMINATION,
+                CARD_STAMINA,
+                CARD_MARCH,
+                CARD_SWIFTNESS,
+                CARD_IMPROVISATION,
             ],
         ));
 
@@ -3623,14 +3657,14 @@ mod tests {
     #[test]
     fn greedy_avoids_infeasible_multi_enemy_attack_set() {
         let state = advance_to_block(setup_combat_state(
-            &["diggers_1", "wolf_riders_1", "orc_skirmishers_1"],
+            &[&format_enemy_token_id(ENEMY_DIGGERS, 1), &format_enemy_token_id(ENEMY_WOLF_RIDERS, 1), &format_enemy_token_id(ENEMY_ORC_SKIRMISHERS, 1)],
             vec![
-                "rage",
-                "determination",
-                "stamina",
-                "march",
-                "swiftness",
-                "improvisation",
+                CARD_RAGE,
+                CARD_DETERMINATION,
+                CARD_STAMINA,
+                CARD_MARCH,
+                CARD_SWIFTNESS,
+                CARD_IMPROVISATION,
             ],
         ));
 
@@ -3646,13 +3680,13 @@ mod tests {
     #[test]
     fn greedy_avoids_infeasible_ranged_target_set() {
         let mut state = setup_combat_state(
-            &[TEST_DIGGERS, TEST_PROWLERS],
+            &[&format_enemy_token_id(ENEMY_DIGGERS, 1), &format_enemy_token_id(ENEMY_PROWLERS, 1)],
             vec![
-                TEST_SWIFTNESS,
-                TEST_RAGE,
-                TEST_DETERMINATION,
-                TEST_STAMINA,
-                TEST_MARCH,
+                CARD_SWIFTNESS,
+                CARD_RAGE,
+                CARD_DETERMINATION,
+                CARD_STAMINA,
+                CARD_MARCH,
             ],
         );
         state.source.dice[2].color = mk_types::enums::ManaColor::White;
@@ -3679,7 +3713,7 @@ mod tests {
 
     #[test]
     fn ranged_target_guard_respects_elemental_resistance() {
-        let mut state = setup_combat_state(&[TEST_FIRE_ELEMENTAL], vec![TEST_ICE_BOLT]);
+        let mut state = setup_combat_state(&[&format_enemy_token_id(ENEMY_FIRE_ELEMENTAL, 1)], vec![CARD_ICE_BOLT]);
         state.players[0]
             .combat_accumulator
             .attack
@@ -3696,9 +3730,7 @@ mod tests {
 
     #[test]
     fn greedy_target_guard_rejects_infeasible_attack_with_influence_scaling() {
-        const TEST_PROWLERS_TWO: &str = "prowlers_2";
-        const TEST_IN_NEED: &str = "in_need";
-        let mut state = setup_combat_state(&[TEST_PROWLERS, TEST_PROWLERS_TWO], vec![TEST_IN_NEED]);
+        let mut state = setup_combat_state(&[&format_enemy_token_id(ENEMY_PROWLERS, 1), &format_enemy_token_id(ENEMY_PROWLERS, 2)], vec![CARD_IN_NEED]);
         state.players[0].combat_accumulator.attack.ranged_elements.physical = 3;
         let combat = state.combat.as_mut().unwrap();
         combat.declared_attack_targets = Some(vec![TEST_ENEMY_ZERO.into(), TEST_ENEMY_ONE.into()]);
@@ -3708,8 +3740,7 @@ mod tests {
 
     #[test]
     fn greedy_target_guard_allows_counterattack_scaled_by_blocked_enemy() {
-        const TEST_COUNTERATTACK: &str = "counterattack";
-        let mut state = setup_combat_state(&[TEST_PROWLERS], vec![TEST_COUNTERATTACK]);
+        let mut state = setup_combat_state(&[&format_enemy_token_id(ENEMY_PROWLERS, 1)], vec![CARD_COUNTERATTACK]);
         for die in &mut state.source.dice {
             die.is_depleted = true;
         }
@@ -3723,7 +3754,7 @@ mod tests {
 
     #[test]
     fn ranged_target_guard_requires_siege_against_fortified_targets() {
-        let mut state = setup_combat_state(&[TEST_DIGGERS], vec![TEST_SWIFTNESS]);
+        let mut state = setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1)], vec![CARD_SWIFTNESS]);
         state.players[0]
             .combat_accumulator
             .attack
@@ -3744,20 +3775,20 @@ mod tests {
     fn greedy_vs_oracle_accuracy_speed_report() {
         let cases = [
             advance_to_block(setup_combat_state(
-                &["diggers_1"],
-                vec!["rage", "determination", "stamina"],
+                &[&format_enemy_token_id(ENEMY_DIGGERS, 1)],
+                vec![CARD_RAGE, CARD_DETERMINATION, CARD_STAMINA],
             )),
             advance_to_block(setup_combat_state(
-                &["prowlers_1"],
-                vec!["swiftness", "rage", "determination", "stamina"],
+                &[&format_enemy_token_id(ENEMY_PROWLERS, 1)],
+                vec![CARD_SWIFTNESS, CARD_RAGE, CARD_DETERMINATION, CARD_STAMINA],
             )),
             advance_to_block(setup_combat_state(
-                &["crystal_sprites_1"],
-                vec!["swiftness", "rage", "determination", "stamina"],
+                &[&format_enemy_token_id(ENEMY_CRYSTAL_SPRITES, 1)],
+                vec![CARD_SWIFTNESS, CARD_RAGE, CARD_DETERMINATION, CARD_STAMINA],
             )),
             advance_to_block(setup_combat_state(
-                &["diggers_1", "diggers_2"],
-                vec!["rage", "determination", "stamina", "march", "swiftness"],
+                &[&format_enemy_token_id(ENEMY_DIGGERS, 1), &format_enemy_token_id(ENEMY_DIGGERS, 2)],
+                vec![CARD_RAGE, CARD_DETERMINATION, CARD_STAMINA, CARD_MARCH, CARD_SWIFTNESS],
             )),
         ];
         let oracle_config = CombatSearchConfig {
@@ -3813,7 +3844,7 @@ mod tests {
 
     #[test]
     fn transposition_key_distinguishes_equal_sized_target_subsets() {
-        let mut s1 = setup_combat_state(&[TEST_DIGGERS, TEST_PROWLERS], vec![TEST_RAGE]);
+        let mut s1 = setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1), &format_enemy_token_id(ENEMY_PROWLERS, 1)], vec![CARD_RAGE]);
         let mut s2 = s1.clone();
         s1.combat.as_mut().unwrap().declared_attack_targets =
             Some(vec![mk_types::ids::CombatInstanceId::from(TEST_ENEMY_ZERO)]);
@@ -3835,14 +3866,14 @@ mod tests {
             ModifierSource,
         };
 
-        let mut s1 = setup_combat_state(&[TEST_DIGGERS, TEST_PROWLERS], vec![TEST_RAGE]);
+        let mut s1 = setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1), &format_enemy_token_id(ENEMY_PROWLERS, 1)], vec![CARD_RAGE]);
         let mut s2 = s1.clone();
         let player_id = s1.players[0].id.clone();
 
         s1.active_modifiers.push(ActiveModifier {
             id: ModifierId::from(TEST_MOD_ONE),
             source: ModifierSource::Card {
-                card_id: CardId::from(TEST_RAGE),
+                card_id: CardId::from(CARD_RAGE),
                 player_id: player_id.clone(),
             },
             duration: ModifierDuration::Combat,
@@ -3864,7 +3895,7 @@ mod tests {
         s2.active_modifiers.push(ActiveModifier {
             id: ModifierId::from(TEST_MOD_TWO),
             source: ModifierSource::Card {
-                card_id: CardId::from(TEST_RAGE),
+                card_id: CardId::from(CARD_RAGE),
                 player_id: player_id.clone(),
             },
             duration: ModifierDuration::Combat,
@@ -3896,11 +3927,11 @@ mod tests {
         use mk_types::effect::CardEffect;
         use mk_types::pending::{ActivePending, ChoiceResolution, PendingChoice};
 
-        let mut s1 = setup_combat_state(&[TEST_DIGGERS], vec![TEST_RAGE, TEST_MARCH]);
-        let mut s2 = setup_combat_state(&[TEST_DIGGERS], vec![TEST_MARCH, TEST_RAGE]);
+        let mut s1 = setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1)], vec![CARD_RAGE, CARD_MARCH]);
+        let mut s2 = setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1)], vec![CARD_MARCH, CARD_RAGE]);
 
         s1.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
-            card_id: Some(CardId::from(TEST_IMPROVISATION)),
+            card_id: Some(CardId::from(CARD_IMPROVISATION)),
             skill_id: None,
             unit_instance_id: None,
             options: vec![CardEffect::GainBlock {
@@ -3914,7 +3945,7 @@ mod tests {
             movement_bonus_applied: false,
         }));
         s2.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
-            card_id: Some(CardId::from(TEST_IMPROVISATION)),
+            card_id: Some(CardId::from(CARD_IMPROVISATION)),
             skill_id: None,
             unit_instance_id: None,
             options: vec![CardEffect::GainBlock {
@@ -3939,10 +3970,10 @@ mod tests {
             "root-relative keys must preserve hand order for positional discards"
         );
 
-        let mut s3 = setup_combat_state(&[TEST_DIGGERS], vec![TEST_RAGE, TEST_MARCH]);
+        let mut s3 = setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1)], vec![CARD_RAGE, CARD_MARCH]);
         let mut s4 = s3.clone();
         s3.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
-            card_id: Some(CardId::from(TEST_RAGE)),
+            card_id: Some(CardId::from(CARD_RAGE)),
             skill_id: None,
             unit_instance_id: None,
             options: vec![CardEffect::GainAttack {
@@ -3955,7 +3986,7 @@ mod tests {
             movement_bonus_applied: false,
         }));
         s4.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
-            card_id: Some(CardId::from(TEST_DETERMINATION)),
+            card_id: Some(CardId::from(CARD_DETERMINATION)),
             skill_id: None,
             unit_instance_id: None,
             options: vec![CardEffect::GainBlock {
@@ -3980,10 +4011,10 @@ mod tests {
         use mk_types::ids::{UnitId, UnitInstanceId};
         use mk_types::state::PlayerUnit;
 
-        let mut s1 = setup_combat_state(&[TEST_DIGGERS], vec![TEST_RAGE]);
+        let mut s1 = setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1)], vec![CARD_RAGE]);
         s1.players[0].units.push(PlayerUnit {
             instance_id: UnitInstanceId::from(TEST_UNIT_INSTANCE),
-            unit_id: UnitId::from(TEST_PEASANTS),
+            unit_id: UnitId::from(UNIT_PEASANTS),
             level: 1,
             state: UnitState::Ready,
             wounded: false,
@@ -4004,7 +4035,7 @@ mod tests {
 
     #[test]
     fn transposition_key_distinguishes_combat_pools_resources_and_cooldowns() {
-        let base = setup_combat_state(&[TEST_DIGGERS], vec![TEST_RAGE]);
+        let base = setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1)], vec![CARD_RAGE]);
 
         let mut with_phys_attack = base.clone();
         with_phys_attack.players[0]
@@ -4110,7 +4141,7 @@ mod tests {
         with_cooldown.players[0]
             .skill_cooldowns
             .used_this_combat
-            .push(mk_types::ids::SkillId::from(TEST_SKILL_SWIFT));
+            .push(mk_types::ids::SkillId::from(SKILL_ARYTHEA_DARK_NEGOTIATION));
         assert_ne!(
             combat_transposition_key(&base),
             combat_transposition_key(&with_cooldown)
@@ -4176,7 +4207,7 @@ mod tests {
         with_tokens_mutated
             .enemy_tokens
             .green_draw
-            .push(EnemyTokenId::from(TEST_SUMMONED_ORC));
+            .push(EnemyTokenId::from(format_enemy_token_id(ENEMY_ORC_SKIRMISHERS, 1)));
         assert_ne!(
             combat_transposition_key(&base),
             combat_transposition_key(&with_tokens_mutated)
@@ -4195,7 +4226,7 @@ mod tests {
             ModifierSource,
         };
 
-        let mut t1 = setup_combat_state(&[TEST_DIGGERS, TEST_PROWLERS], vec![TEST_RAGE]);
+        let mut t1 = setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1), &format_enemy_token_id(ENEMY_PROWLERS, 1)], vec![CARD_RAGE]);
         let mut t2 = t1.clone();
         t1.combat.as_mut().unwrap().declared_attack_targets = Some(vec![
             mk_types::ids::CombatInstanceId::from(TEST_ENEMY_ZERO),
@@ -4211,12 +4242,12 @@ mod tests {
             "declared target order must be preserved because auto_assign_defend is order-sensitive"
         );
 
-        let base = setup_combat_state(&[TEST_DIGGERS, TEST_PROWLERS], vec![TEST_RAGE]);
+        let base = setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1), &format_enemy_token_id(ENEMY_PROWLERS, 1)], vec![CARD_RAGE]);
         let player_id = base.players[0].id.clone();
         let mod_a = ActiveModifier {
             id: ModifierId::from(TEST_MOD_ONE),
             source: ModifierSource::Card {
-                card_id: CardId::from(TEST_CHILL),
+                card_id: CardId::from(CARD_CHILL),
                 player_id: player_id.clone(),
             },
             duration: ModifierDuration::Combat,
@@ -4238,7 +4269,7 @@ mod tests {
         let mod_b = ActiveModifier {
             id: ModifierId::from(TEST_MOD_TWO),
             source: ModifierSource::Card {
-                card_id: CardId::from(TEST_EXPOSE),
+                card_id: CardId::from(CARD_EXPOSE),
                 player_id: player_id.clone(),
             },
             duration: ModifierDuration::Combat,
@@ -4264,7 +4295,7 @@ mod tests {
         let bonus_a = ActiveModifier {
             id: ModifierId::from(TEST_MOD_ONE),
             source: ModifierSource::Card {
-                card_id: CardId::from(TEST_RAGE),
+                card_id: CardId::from(CARD_RAGE),
                 player_id: player_id.clone(),
             },
             duration: ModifierDuration::Turn,
@@ -4280,7 +4311,7 @@ mod tests {
         let bonus_b = ActiveModifier {
             id: ModifierId::from(TEST_MOD_TWO),
             source: ModifierSource::Card {
-                card_id: CardId::from(TEST_DETERMINATION),
+                card_id: CardId::from(CARD_DETERMINATION),
                 player_id: player_id.clone(),
             },
             duration: ModifierDuration::Turn,
@@ -4308,7 +4339,7 @@ mod tests {
         let bs_attack = ActiveModifier {
             id: ModifierId::from(TEST_MOD_ONE),
             source: ModifierSource::Card {
-                card_id: CardId::from(TEST_BURNING_SHIELD),
+                card_id: CardId::from(CARD_BURNING_SHIELD),
                 player_id: player_id.clone(),
             },
             duration: ModifierDuration::Turn,
@@ -4324,7 +4355,7 @@ mod tests {
         let bs_destroy = ActiveModifier {
             id: ModifierId::from(TEST_MOD_TWO),
             source: ModifierSource::Card {
-                card_id: CardId::from(TEST_BURNING_SHIELD),
+                card_id: CardId::from(CARD_BURNING_SHIELD),
                 player_id: player_id.clone(),
             },
             duration: ModifierDuration::Turn,
@@ -4353,20 +4384,20 @@ mod tests {
     #[test]
     fn transposition_key_and_replay_cache_hash_serve_distinct_roles() {
         let state = setup_combat_state(
-            &[TEST_DIGGERS],
-            vec![TEST_RAGE, TEST_DETERMINATION, TEST_MARCH],
+            &[&format_enemy_token_id(ENEMY_DIGGERS, 1)],
+            vec![CARD_RAGE, CARD_DETERMINATION, CARD_MARCH],
         );
         let rage_first = replay_combat(
             &state,
             &[
                 LegalAction::PlayCardSideways {
                     hand_index: 0,
-                    card_id: CardId::from(TEST_RAGE),
+                    card_id: CardId::from(CARD_RAGE),
                     sideways_as: SidewaysAs::Attack,
                 },
                 LegalAction::PlayCardSideways {
                     hand_index: 0,
-                    card_id: CardId::from(TEST_DETERMINATION),
+                    card_id: CardId::from(CARD_DETERMINATION),
                     sideways_as: SidewaysAs::Attack,
                 },
             ],
@@ -4376,12 +4407,12 @@ mod tests {
             &[
                 LegalAction::PlayCardSideways {
                     hand_index: 1,
-                    card_id: CardId::from(TEST_DETERMINATION),
+                    card_id: CardId::from(CARD_DETERMINATION),
                     sideways_as: SidewaysAs::Attack,
                 },
                 LegalAction::PlayCardSideways {
                     hand_index: 0,
-                    card_id: CardId::from(TEST_RAGE),
+                    card_id: CardId::from(CARD_RAGE),
                     sideways_as: SidewaysAs::Attack,
                 },
             ],
@@ -4401,8 +4432,8 @@ mod tests {
         );
 
         let reordered_hand = setup_combat_state(
-            &[TEST_DIGGERS],
-            vec![TEST_DETERMINATION, TEST_RAGE, TEST_MARCH],
+            &[&format_enemy_token_id(ENEMY_DIGGERS, 1)],
+            vec![CARD_DETERMINATION, CARD_RAGE, CARD_MARCH],
         );
         assert_ne!(
             combat_transposition_key(&state),
@@ -4416,12 +4447,12 @@ mod tests {
         );
 
         let stout_a = setup_combat_state(
-            &[TEST_DIGGERS],
-            vec![CARD_STOUT_RESOLVE, TEST_MARCH, TEST_RAGE],
+            &[&format_enemy_token_id(ENEMY_DIGGERS, 1)],
+            vec![CARD_STOUT_RESOLVE, CARD_MARCH, CARD_RAGE],
         );
         let stout_b = setup_combat_state(
-            &[TEST_DIGGERS],
-            vec![CARD_STOUT_RESOLVE, TEST_RAGE, TEST_MARCH],
+            &[&format_enemy_token_id(ENEMY_DIGGERS, 1)],
+            vec![CARD_STOUT_RESOLVE, CARD_RAGE, CARD_MARCH],
         );
         assert_ne!(
             combat_transposition_key(&stout_a),
@@ -4449,6 +4480,200 @@ mod tests {
             combat_transposition_key(&announced_round_end),
             "standalone key must distinguish end_of_round_announced_by for ReturnInteractiveSkill legality"
         );
+
+        let prayer_turn_0 = mk_types::state::InteractiveSkillPlacement {
+            skill_id: mk_types::ids::SkillId::from(mk_data::skills::SKILL_NOROWAS_PRAYER_OF_WEATHER),
+            owner_id: state.players[0].id.clone(),
+            placement_turn: 0,
+            payload: mk_types::state::InteractiveSkillPayload::PrayerOfWeather,
+        };
+        let prayer_turn_1 = mk_types::state::InteractiveSkillPlacement {
+            placement_turn: 1,
+            ..prayer_turn_0.clone()
+        };
+        let overload_red = mk_types::state::InteractiveSkillPlacement {
+            skill_id: mk_types::ids::SkillId::from(mk_data::skills::SKILL_TOVAK_MANA_OVERLOAD),
+            owner_id: state.players[0].id.clone(),
+            placement_turn: 0,
+            payload: mk_types::state::InteractiveSkillPayload::ManaOverload {
+                marked_color: mk_types::enums::ManaColor::Red,
+            },
+        };
+        let overload_blue = mk_types::state::InteractiveSkillPlacement {
+            payload: mk_types::state::InteractiveSkillPayload::ManaOverload {
+                marked_color: mk_types::enums::ManaColor::Blue,
+            },
+            ..overload_red.clone()
+        };
+
+        let mut with_prayer_t0 = state.clone();
+        with_prayer_t0.interactive_skill_center.push(prayer_turn_0.clone());
+        let mut with_prayer_t1 = state.clone();
+        with_prayer_t1.interactive_skill_center.push(prayer_turn_1);
+        assert_ne!(
+            combat_transposition_key(&state),
+            combat_transposition_key(&with_prayer_t0),
+            "key must distinguish empty vs populated interactive_skill_center"
+        );
+        assert_ne!(
+            combat_transposition_key(&with_prayer_t0),
+            combat_transposition_key(&with_prayer_t1),
+            "key must distinguish interactive skill placement_turn"
+        );
+        assert_ne!(
+            combat_transposition_key_with_root(&with_prayer_t0, &state),
+            combat_transposition_key_with_root(&with_prayer_t1, &state),
+            "root-relative key must distinguish interactive skill placement_turn"
+        );
+
+        let mut with_overload_red = state.clone();
+        with_overload_red.interactive_skill_center.push(overload_red.clone());
+        let mut with_overload_blue = state.clone();
+        with_overload_blue.interactive_skill_center.push(overload_blue);
+        assert_ne!(
+            combat_transposition_key(&with_overload_red),
+            combat_transposition_key(&with_overload_blue),
+            "key must distinguish interactive skill payload values"
+        );
+
+        let mut order_ab = state.clone();
+        order_ab.interactive_skill_center = vec![prayer_turn_0.clone(), overload_red.clone()];
+        let mut order_ba = state.clone();
+        order_ba.interactive_skill_center = vec![overload_red, prayer_turn_0];
+        assert_eq!(
+            combat_transposition_key(&order_ab),
+            combat_transposition_key(&order_ba),
+            "key must canonicalize interactive_skill_center order"
+        );
+        assert_eq!(
+            combat_transposition_key_with_root(&order_ab, &order_ab),
+            combat_transposition_key_with_root(&order_ba, &order_ab),
+            "root-relative key must canonicalize interactive_skill_center order"
+        );
+
+        let mut with_source_return_0 = state.clone();
+        with_source_return_0
+            .pending_source_opening_returns
+            .push(mk_types::state::ReturnedSourceOpening {
+                owner_id: state.players[0].id.clone(),
+                returning_player_id: state.players[0].id.clone(),
+                used_die_count_at_return: 0,
+            });
+        let mut with_source_return_1 = state.clone();
+        with_source_return_1
+            .pending_source_opening_returns
+            .push(mk_types::state::ReturnedSourceOpening {
+                owner_id: state.players[0].id.clone(),
+                returning_player_id: state.players[0].id.clone(),
+                used_die_count_at_return: 1,
+            });
+        assert_ne!(
+            combat_transposition_key(&state),
+            combat_transposition_key(&with_source_return_0),
+            "key must distinguish empty vs populated pending_source_opening_returns"
+        );
+        assert_ne!(
+            combat_transposition_key(&with_source_return_0),
+            combat_transposition_key(&with_source_return_1),
+            "key must distinguish used_die_count_at_return in pending_source_opening_returns"
+        );
+    }
+
+    #[test]
+    fn upper_bound_accounts_for_eligible_ritual_of_pain_and_mana_overload_in_center() {
+        use mk_data::cards::CARD_WOUND;
+        use mk_data::enemies::ENEMY_CURSED_HAGS;
+        use mk_data::skills::{SKILL_ARYTHEA_RITUAL_OF_PAIN, SKILL_TOVAK_MANA_OVERLOAD};
+        use mk_types::enums::{CombatPhase, ManaColor};
+        use mk_types::ids::SkillId;
+        use mk_types::state::{
+            InteractiveSkillPayload, InteractiveSkillPlacement, ManaToken, ManaTokenSource,
+        };
+
+        let weights = CombatEvalWeights::default();
+        let config = CombatSearchConfig {
+            node_limit: 50_000,
+            seed_rollouts: 0,
+            ..CombatSearchConfig::default()
+        };
+
+        // 1. Solo Turn 1 Attack phase: Ritual of Pain in center (placed Turn 0), only a Wound in hand
+        //    vs Prowlers (armor 3, fame 2). Returning Ritual of Pain lets the Wound play sideways for +3 Attack.
+        let mut ritual_state =
+            setup_combat_state(&[&format_enemy_token_id(ENEMY_PROWLERS, 1)], vec![CARD_WOUND]);
+        ritual_state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        ritual_state.turn_number = 1;
+        let ritual_id = SkillId::from(SKILL_ARYTHEA_RITUAL_OF_PAIN);
+        ritual_state.players[0].skills = vec![ritual_id.clone()];
+        ritual_state.players[0]
+            .skill_cooldowns
+            .used_this_round
+            .push(ritual_id.clone());
+        ritual_state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .push(ritual_id.clone());
+        ritual_state
+            .interactive_skill_center
+            .push(InteractiveSkillPlacement {
+                skill_id: ritual_id,
+                owner_id: ritual_state.players[0].id.clone(),
+                placement_turn: 0,
+                payload: InteractiveSkillPayload::RitualOfPain,
+            });
+        let ritual_pre = PreCombatSnapshot::from_state(&ritual_state);
+        let ritual_ub = upper_bound(&ritual_state, &ritual_pre, 2, &weights);
+        let ritual_res = search_combat(&ritual_state, &config);
+        assert!(
+            ritual_ub >= ritual_res.score,
+            "upper_bound ({ritual_ub}) must be >= achievable score ({}) with RitualOfPain in center",
+            ritual_res.score
+        );
+        assert_eq!(ritual_res.fame_gained, 2);
+
+        // 2. Solo Turn 1 Attack phase: Mana Overload (Red) in center (placed Turn 0) + Rage + Red mana
+        //    vs Cursed Hags (armor 5, fame 3). Powered Rage (4) + Mana Overload (+4) = 8 >= 5.
+        let mut overload_state = setup_combat_state(
+            &[&format_enemy_token_id(ENEMY_CURSED_HAGS, 1)],
+            vec![CARD_RAGE],
+        );
+        overload_state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        overload_state.turn_number = 1;
+        overload_state.source.dice.clear();
+        overload_state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        let overload_id = SkillId::from(SKILL_TOVAK_MANA_OVERLOAD);
+        overload_state.players[0].skills = vec![overload_id.clone()];
+        overload_state.players[0]
+            .skill_cooldowns
+            .used_this_round
+            .push(overload_id.clone());
+        overload_state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .push(overload_id.clone());
+        overload_state
+            .interactive_skill_center
+            .push(InteractiveSkillPlacement {
+                skill_id: overload_id,
+                owner_id: overload_state.players[0].id.clone(),
+                placement_turn: 0,
+                payload: InteractiveSkillPayload::ManaOverload {
+                    marked_color: ManaColor::Red,
+                },
+            });
+        let overload_pre = PreCombatSnapshot::from_state(&overload_state);
+        let overload_ub = upper_bound(&overload_state, &overload_pre, 3, &weights);
+        let overload_res = search_combat(&overload_state, &config);
+        assert!(
+            overload_ub >= overload_res.score,
+            "upper_bound ({overload_ub}) must be >= achievable score ({}) with ManaOverload in center",
+            overload_res.score
+        );
+        assert_eq!(overload_res.fame_gained, 3);
     }
 
     #[test]
@@ -4463,28 +4688,28 @@ mod tests {
             ..CombatSearchConfig::default()
         };
 
-        let simple = setup_combat_state(&[TEST_DIGGERS], vec![TEST_RAGE, TEST_DETERMINATION]);
+        let simple = setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1)], vec![CARD_RAGE, CARD_DETERMINATION]);
 
         let multi_enemy = advance_to_block(setup_combat_state(
-            &[TEST_DIGGERS, TEST_PROWLERS],
-            vec![TEST_RAGE, TEST_DETERMINATION, TEST_SWIFTNESS],
+            &[&format_enemy_token_id(ENEMY_DIGGERS, 1), &format_enemy_token_id(ENEMY_PROWLERS, 1)],
+            vec![CARD_RAGE, CARD_DETERMINATION, CARD_SWIFTNESS],
         ));
 
         let with_modifiers = setup_combat_state(
-            &[TEST_DIGGERS, TEST_PROWLERS],
-            vec![TEST_CHILL, TEST_TREMOR, TEST_RAGE],
+            &[&format_enemy_token_id(ENEMY_DIGGERS, 1), &format_enemy_token_id(ENEMY_PROWLERS, 1)],
+            vec![CARD_CHILL, CARD_TREMOR, CARD_RAGE],
         );
 
         let with_pending_choices = advance_to_block(setup_combat_state(
-            &[TEST_DIGGERS],
-            vec![TEST_IMPROVISATION, TEST_RAGE, TEST_DETERMINATION],
+            &[&format_enemy_token_id(ENEMY_DIGGERS, 1)],
+            vec![CARD_IMPROVISATION, CARD_RAGE, CARD_DETERMINATION],
         ));
 
         let mut with_unit =
-            advance_to_block(setup_combat_state(&[TEST_DIGGERS], vec![TEST_RAGE, TEST_MARCH]));
+            advance_to_block(setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1)], vec![CARD_RAGE, CARD_MARCH]));
         with_unit.players[0].units.push(PlayerUnit {
             instance_id: UnitInstanceId::from(TEST_UNIT_INSTANCE),
-            unit_id: UnitId::from(TEST_PEASANTS),
+            unit_id: UnitId::from(UNIT_PEASANTS),
             level: 1,
             state: UnitState::Ready,
             wounded: false,
@@ -4494,10 +4719,10 @@ mod tests {
             mana_token: None,
         });
 
-        let mut with_lethal_unit = advance_to_block(setup_combat_state(&[TEST_DIGGERS], vec![]));
+        let mut with_lethal_unit = advance_to_block(setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1)], vec![]));
         with_lethal_unit.players[0].units.push(PlayerUnit {
             instance_id: UnitInstanceId::from(TEST_UNIT_INSTANCE),
-            unit_id: UnitId::from(TEST_RED_CAPE_MONKS),
+            unit_id: UnitId::from(UNIT_RED_CAPE_MONKS),
             level: 2,
             state: UnitState::Ready,
             wounded: false,
@@ -4574,7 +4799,7 @@ mod tests {
 
     #[test]
     fn transposition_table_bounds_memory_while_preserving_exact_equality() {
-        let s1 = setup_combat_state(&[TEST_DIGGERS], vec![TEST_RAGE, TEST_DETERMINATION]);
+        let s1 = setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1)], vec![CARD_RAGE, CARD_DETERMINATION]);
         let mut s2 = s1.clone();
         s2.players[0].move_points = 1;
         let mut s3 = s1.clone();
@@ -4604,7 +4829,7 @@ mod tests {
     #[test]
     fn transposition_keys_distinguish_player_identity() {
         const OTHER_PLAYER: &str = "other_player";
-        let state = setup_combat_state(&[TEST_DIGGERS], vec![]);
+        let state = setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1)], vec![]);
         let mut other = state.clone();
         other.players[0].id = OTHER_PLAYER.into();
         assert_ne!(combat_transposition_key(&state), combat_transposition_key(&other));
@@ -4621,12 +4846,12 @@ mod tests {
             ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
         };
 
-        let mut state = setup_combat_state(&[TEST_DIGGERS], vec![]);
+        let mut state = setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1)], vec![]);
         let player_id = state.players[0].id.clone();
         let conversion = |id, from_element, to_element| ActiveModifier {
             id: ModifierId::from(id),
             source: ModifierSource::Card {
-                card_id: CardId::from(TEST_RAGE),
+                card_id: CardId::from(CARD_RAGE),
                 player_id: player_id.clone(),
             },
             duration: ModifierDuration::Combat,
@@ -4665,7 +4890,7 @@ mod tests {
 
     #[test]
     fn combat_score_bound_preserves_fame_after_combat_ends() {
-        let mut state = setup_combat_state(&[TEST_DIGGERS], vec![]);
+        let mut state = setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1)], vec![]);
         let bound = CombatScoreUpperBound::new(&state, CombatEvalWeights::default());
         state.players[0].fame += 2;
         state.combat = None;
@@ -4674,10 +4899,9 @@ mod tests {
 
     #[test]
     fn scaled_attack_card_keeps_upper_bound_conservative() {
-        const TEST_COUNTERATTACK: &str = "counterattack";
         // Prowlers have armor 3; Counterattack basic has base attack 2
         // (+2 per blocked enemy), so upper_bound must still credit full enemy fame.
-        let state = setup_combat_state(&[TEST_PROWLERS], vec![TEST_COUNTERATTACK]);
+        let state = setup_combat_state(&[&format_enemy_token_id(ENEMY_PROWLERS, 1)], vec![CARD_COUNTERATTACK]);
         assert!(state_has_special_defeat_or_armor_reduction(&state));
         let enemy_id = state.combat.as_ref().unwrap().enemies[0].enemy_id.as_str();
         let enemy_fame = mk_data::enemies::get_enemy(enemy_id).unwrap().fame;
@@ -4692,13 +4916,11 @@ mod tests {
 
     #[test]
     fn sword_of_justice_and_bow_transformation_keep_upper_bound_sound() {
-        const TEST_SWORD_OF_JUSTICE: &str = "sword_of_justice";
         const TEST_BOW_MOD: &str = "bow_mod";
-        const TEST_CURSED_HAGS: &str = "cursed_hags_1";
 
         // Sword of Justice adds +1/+2 fame per defeated enemy on top of base enemy fame,
         // so upper_bound must not prune using base enemy fame alone.
-        let sword_state = setup_combat_state(&[TEST_DIGGERS], vec![TEST_SWORD_OF_JUSTICE]);
+        let sword_state = setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1)], vec![CARD_SWORD_OF_JUSTICE]);
         let pre_sword = PreCombatSnapshot::from_state(&sword_state);
         let weights = CombatEvalWeights::default();
         assert!(
@@ -4707,11 +4929,11 @@ mod tests {
         );
 
         // BowAttackTransformation can double Swiftness's Ranged Attack 3 to 6.
-        let mut bow_state = setup_combat_state(&[TEST_CURSED_HAGS], vec![TEST_SWIFTNESS]);
+        let mut bow_state = setup_combat_state(&[&format_enemy_token_id(ENEMY_CURSED_HAGS, 1)], vec![CARD_SWIFTNESS]);
         bow_state.active_modifiers.push(mk_types::modifier::ActiveModifier {
             id: mk_types::ids::ModifierId::from(TEST_BOW_MOD),
             source: mk_types::modifier::ModifierSource::Card {
-                card_id: mk_types::ids::CardId::from(TEST_SWORD_OF_JUSTICE),
+                card_id: mk_types::ids::CardId::from(CARD_SWORD_OF_JUSTICE),
                 player_id: bow_state.players[0].id.clone(),
             },
             duration: mk_types::modifier::ModifierDuration::Turn,
@@ -4734,7 +4956,6 @@ mod tests {
 
     #[test]
     fn defeat_if_blocked_dueling_and_phase_armor_keep_upper_bound_sound() {
-        const TEST_CLOUD_GRIFFONS: &str = "cloud_griffons_1";
         const TEST_MOD_DEFEAT: &str = "mod_defeat";
         const TEST_MOD_DUEL: &str = "mod_duel";
         const TEST_MOD_WEAKEN: &str = "mod_weaken";
@@ -4742,7 +4963,7 @@ mod tests {
         let weights = CombatEvalWeights::default();
 
         // 1. DefeatIfBlocked with empty hand still credits full enemy fame.
-        let mut defeat_state = setup_combat_state(&[TEST_PROWLERS], vec![]);
+        let mut defeat_state = setup_combat_state(&[&format_enemy_token_id(ENEMY_PROWLERS, 1)], vec![]);
         let defeat_pid = defeat_state.players[0].id.clone();
         defeat_state.active_modifiers.push(mk_types::modifier::ActiveModifier {
             id: mk_types::ids::ModifierId::from(TEST_MOD_DEFEAT),
@@ -4771,12 +4992,12 @@ mod tests {
 
         // 2. DuelingTarget grants +1 fame when defeated without unit involvement, so
         // upper_bound skips score pruning while the modifier is active.
-        let mut duel_state = setup_combat_state(&[TEST_DIGGERS], vec![TEST_RAGE]);
+        let mut duel_state = setup_combat_state(&[&format_enemy_token_id(ENEMY_DIGGERS, 1)], vec![CARD_RAGE]);
         let duel_pid = duel_state.players[0].id.clone();
         duel_state.active_modifiers.push(mk_types::modifier::ActiveModifier {
             id: mk_types::ids::ModifierId::from(TEST_MOD_DUEL),
             source: mk_types::modifier::ModifierSource::Card {
-                card_id: mk_types::ids::CardId::from(TEST_RAGE),
+                card_id: mk_types::ids::CardId::from(CARD_RAGE),
                 player_id: duel_pid.clone(),
             },
             duration: mk_types::modifier::ModifierDuration::Combat,
@@ -4794,7 +5015,7 @@ mod tests {
 
         // 3. Elusive enemy in Block phase with -5 armor modifier (min 1) and 1 Attack
         // credits Attack-phase armor (1) rather than Block-phase armor (8 - 5 = 3).
-        let mut elusive_state = advance_to_block(setup_combat_state(&[TEST_CLOUD_GRIFFONS], vec![]));
+        let mut elusive_state = advance_to_block(setup_combat_state(&[&format_enemy_token_id(ENEMY_CLOUD_GRIFFONS, 1)], vec![]));
         let elusive_pid = elusive_state.players[0].id.clone();
         elusive_state.players[0]
             .combat_accumulator
@@ -4837,7 +5058,7 @@ mod tests {
 
     #[test]
     fn transposition_keys_distinguish_heroes_and_thugs_payments() {
-        let mut base = setup_combat_state(&[TEST_PROWLERS], vec![]);
+        let mut base = setup_combat_state(&[&format_enemy_token_id(ENEMY_PROWLERS, 1)], vec![]);
         let mut with_heroes_paid = base.clone();
         with_heroes_paid
             .combat
@@ -4889,12 +5110,10 @@ mod tests {
         use mk_types::ids::{ModifierId, SkillId};
         use mk_types::modifier::*;
 
-        const SKILL_BATTLE_HARDENED: &str = "krang_battle_hardened";
-        const SKILL_ELEM_RESIST: &str = "braevalar_elemental_resistance";
         const MOD_A: &str = "mod_bh";
         const MOD_B: &str = "mod_er";
 
-        let mut state_ab = setup_combat_state(&[TEST_PROWLERS], vec![]);
+        let mut state_ab = setup_combat_state(&[&format_enemy_token_id(ENEMY_PROWLERS, 1)], vec![]);
         let pid = state_ab.players[0].id.clone();
 
         let make_reduction = |mod_id: &str, skill_id: &str, amount: i32| ActiveModifier {
@@ -4913,8 +5132,8 @@ mod tests {
             created_by_player_id: pid.clone(),
         };
 
-        let mod_bh = make_reduction(MOD_A, SKILL_BATTLE_HARDENED, 2);
-        let mod_er = make_reduction(MOD_B, SKILL_ELEM_RESIST, 1);
+        let mod_bh = make_reduction(MOD_A, SKILL_KRANG_BATTLE_HARDENED, 2);
+        let mod_er = make_reduction(MOD_B, SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE, 1);
 
         let mut state_ba = state_ab.clone();
         state_ab.active_modifiers.push(mod_bh.clone());
@@ -4931,7 +5150,7 @@ mod tests {
 
     #[test]
     fn combat_score_uses_combat_local_wounds_and_printed_limit() {
-        let mut state = setup_combat_state(&[TEST_PROWLERS], vec![]);
+        let mut state = setup_combat_state(&[&format_enemy_token_id(ENEMY_PROWLERS, 1)], vec![]);
         let pid = state.players[0].id.clone();
         let weights = CombatEvalWeights::default();
 
@@ -4967,6 +5186,96 @@ mod tests {
         assert!(
             score_ko.knocked_out,
             "combat-local hand wounds reaching printed hand limit must report knockout"
+        );
+    }
+
+    #[test]
+    fn transposition_key_tracks_units_attacked_or_blocked_order_invariantly() {
+        const UNIT_A: &str = "unit_a";
+        const UNIT_B: &str = "unit_b";
+
+        let base = setup_combat_state(&[&format_enemy_token_id(ENEMY_PROWLERS, 1)], vec![]);
+        let mut with_a = base.clone();
+        with_a
+            .players[0]
+            .units_attacked_or_blocked_this_turn
+            .push(mk_types::ids::UnitInstanceId::from(UNIT_A));
+        assert_ne!(
+            combat_transposition_key(&base),
+            combat_transposition_key(&with_a),
+            "transposition key must distinguish units_attacked_or_blocked_this_turn"
+        );
+
+        let mut ab = with_a;
+        ab.players[0]
+            .units_attacked_or_blocked_this_turn
+            .push(mk_types::ids::UnitInstanceId::from(UNIT_B));
+
+        let mut ba = base;
+        ba.players[0]
+            .units_attacked_or_blocked_this_turn
+            .push(mk_types::ids::UnitInstanceId::from(UNIT_B));
+        ba.players[0]
+            .units_attacked_or_blocked_this_turn
+            .push(mk_types::ids::UnitInstanceId::from(UNIT_A));
+
+        assert_eq!(
+            combat_transposition_key(&ab),
+            combat_transposition_key(&ba),
+            "transposition key must be permutation-invariant over units_attacked_or_blocked_this_turn"
+        );
+    }
+
+    #[test]
+    fn transposition_key_distinguishes_multiplayer_defeat_order_and_preserves_solo_permutations() {
+        use mk_types::ids::{CombatInstanceId, PlayerId};
+
+        const INSTANCE_0: &str = "enemy_0";
+        const INSTANCE_1: &str = "enemy_1";
+        const PLAYER_0: &str = "player_0";
+        const PLAYER_1: &str = "player_1";
+
+        let mut base = setup_combat_state(&[ENEMY_PROWLERS, ENEMY_PROWLERS], vec![]);
+        {
+            let combat = base.combat.as_mut().unwrap();
+            for enemy in &mut combat.enemies {
+                enemy.is_required_for_conquest = true;
+                enemy.is_defeated = true;
+            }
+        }
+
+        // Different chronological player order for city-shield-eligible defeats must produce distinct keys.
+        let mut p0_then_p1 = base.clone();
+        p0_then_p1.combat.as_mut().unwrap().defeat_order = vec![
+            (CombatInstanceId::from(INSTANCE_0), PlayerId::from(PLAYER_0)),
+            (CombatInstanceId::from(INSTANCE_1), PlayerId::from(PLAYER_1)),
+        ];
+        let mut p1_then_p0 = base.clone();
+        p1_then_p0.combat.as_mut().unwrap().defeat_order = vec![
+            (CombatInstanceId::from(INSTANCE_1), PlayerId::from(PLAYER_1)),
+            (CombatInstanceId::from(INSTANCE_0), PlayerId::from(PLAYER_0)),
+        ];
+        assert_ne!(
+            combat_transposition_key(&p0_then_p1),
+            combat_transposition_key(&p1_then_p0),
+            "transposition key must distinguish different chronological multiplayer defeat orders"
+        );
+
+        // Solo permutation with identical player sequence must produce the exact same key.
+        let mut solo_01 = base.clone();
+        solo_01.combat.as_mut().unwrap().defeat_order = vec![
+            (CombatInstanceId::from(INSTANCE_0), PlayerId::from(PLAYER_0)),
+            (CombatInstanceId::from(INSTANCE_1), PlayerId::from(PLAYER_0)),
+        ];
+        let mut solo_10 = base;
+        solo_10.combat.as_mut().unwrap().defeat_order = vec![
+            (CombatInstanceId::from(INSTANCE_1), PlayerId::from(PLAYER_0)),
+            (CombatInstanceId::from(INSTANCE_0), PlayerId::from(PLAYER_0)),
+        ];
+        assert_eq!(
+            combat_transposition_key(&solo_01),
+            combat_transposition_key(&solo_10),
+            "transposition key must preserve solo defeat permutation invariance"
         );
     }
 }

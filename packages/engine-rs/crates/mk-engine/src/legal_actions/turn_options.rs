@@ -174,6 +174,7 @@ fn enumerate_banner_assignments(
         return;
     }
 
+    let banners_full = player.attached_banners.is_full();
     for (hand_index, card_id) in player.hand.iter().enumerate() {
         if !BANNER_CARD_IDS.contains(&card_id.as_str()) {
             continue;
@@ -183,8 +184,12 @@ fn enumerate_banner_assignments(
             let already_attached = player
                 .attached_banners
                 .iter()
-                .any(|b| b.banner_id.as_str() == card_id.as_str() && b.unit_instance_id == unit.instance_id);
-            if !already_attached {
+                .any(|b| b.banner_id == *card_id && b.unit_instance_id == unit.instance_id);
+            let replaces_existing = player
+                .attached_banners
+                .iter()
+                .any(|b| b.unit_instance_id == unit.instance_id);
+            if !already_attached && (replaces_existing || !banners_full) {
                 actions.push(LegalAction::AssignBanner {
                     hand_index,
                     card_id: card_id.clone(),

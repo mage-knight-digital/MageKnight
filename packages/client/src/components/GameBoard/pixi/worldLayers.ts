@@ -16,6 +16,7 @@ export function createWorldLayers(): { world: Container; layers: WorldLayers } {
     hexOverlays: new Container(),
     pathPreview: new Container(),
     enemies: new Container(),
+    shields: new Container(),
     hero: new Container(),
     ghostHexes: new Container(),
     ui: new Container(),
@@ -29,6 +30,9 @@ export function createWorldLayers(): { world: Container; layers: WorldLayers } {
   layers.hexOverlays.label = "hexOverlays";
   layers.pathPreview.label = "pathPreview";
   layers.enemies.label = "enemies";
+  layers.shields.label = "shields";
+  layers.shields.eventMode = "none";
+  layers.shields.interactiveChildren = false;
   layers.hero.label = "hero";
   layers.ghostHexes.label = "ghostHexes";
   layers.ui.label = "ui";
@@ -42,6 +46,9 @@ export function createWorldLayers(): { world: Container; layers: WorldLayers } {
   world.addChild(layers.pathPreview);
   world.addChild(layers.enemies);
   world.addChild(layers.hero);
+  // Placed above heroes (non-interactive) so city shield stacks and leader crowns stay visible
+  // when conquering heroes remain on the city hex.
+  world.addChild(layers.shields);
   world.addChild(layers.ghostHexes);
   world.addChild(layers.ui);
 

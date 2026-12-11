@@ -170,6 +170,8 @@ When resolution pauses, remaining queue entries become a source-attributed conti
 
 Every action flows through: validate → execute → compute valid actions.
 
+Untrusted external inputs (`mk-server`) enter through `apply_checked_action()`, which validates `action_epoch` and current legality via `enumerate_legal_actions_with_undo()` before delegating to `apply_legal_action()`.
+
 `LegalActionSet` is computed after each action and sent to the client. The client uses it to enable/disable UI elements.
 
 ### Mana System
@@ -236,7 +238,7 @@ Mulberry32 PRNG with seed-for-seed parity with the TS engine.
 `GameState.combat` is `Option<Box<CombatState>>` — boxed because CombatState is large and combat is uncommon.
 
 ### ArrayVec for Bounded Collections
-Units (max 8), banners (max 4), kept enemies (max 4) use `ArrayVec` to avoid heap allocation.
+Units (max 8), banners (max 8), kept enemies (max 4) use `ArrayVec` to avoid heap allocation.
 
 ### PoweredBy Enum
 - `PoweredBy::None` (wounds), `PoweredBy::Single(color)` (most cards), `PoweredBy::AnyBasic` (Crystal Joy)
@@ -248,7 +250,7 @@ Units (max 8), banners (max 4), kept enemies (max 4) use `ArrayVec` to avoid hea
 - `apply_use_skill()` does NOT set `HAS_TAKEN_ACTION` or `PLAYED_CARD_FROM_HAND`
 - Custom handlers return early (sideways skills, etc.), generic path uses EffectQueue
 - `push_passive_skill_modifiers()` called when skill acquired (Permanent duration)
-- Interactive skills: `place_skill_in_center()` (flip + Round/OtherPlayers markers), `ReturnInteractiveSkill` for returner benefits
+- Interactive skills: explicit `GameState::interactive_skill_center` (`InteractiveSkillPlacement { skill_id, owner_id, placement_turn, payload }`) and `GameState::pending_source_opening_returns` (`ReturnedSourceOpening`), kept separate from genuine `OtherPlayers` mechanical modifiers (only `NaturesVengeanceAttackBonus`); `ReturnInteractiveSkill` and `ManaOverload` share uniform Cooperative Skills eligibility (other player in multiplayer; owner on `turn == placement_turn + 1` in solo) and expiration (multiplayer: owner's next turn start; solo: turn start opens the next-turn window and expires placements once `turn > placement_turn + 1`; plus skipped turns, consecutive extra turns from `The Right Moment`/`Time Bending`, and `end_round`)
 - Motivation cross-player cooldown: scan all players' `used_this_round`
 - SIDEWAYS_SKILLS mutual exclusivity: check `active_modifiers` for conflicting sources
 
@@ -287,7 +289,7 @@ Do not mix failing and already-passing tests in the RED phase. Tests that confir
 
 ## No Magic Strings Policy
 
-All identifiers use exported constants or const strings. Use constants in comparisons, match arms, struct literals. Never raw strings. Shared Rust entity IDs live in `mk-data` under `mk_data::{cards::CARD_*, tactics::TACTIC_*, units::UNIT_*, skills::SKILL_*}` (and collection constants `*_IDS`).
+All identifiers use exported constants or const strings. Use constants in comparisons, match arms, struct literals. Never raw strings. Shared Rust entity IDs live in `mk-data` under `mk_data::{cards::CARD_*, enemies::ENEMY_*, scenarios::SCENARIO_*, skills::SKILL_*, tactics::TACTIC_*, units::UNIT_*}` (and collection constants `*_IDS`).
 
 ---
 
@@ -305,13 +307,13 @@ bun run build && bun run lint
 
 ## Pre-PR CodeRabbit Review
 
-Before opening a PR (or pushing fixes to one), commit your changes and run CodeRabbit locally from the repo root. `--committed` reviews only commits, so uncommitted work is skipped:
+Before opening a PR (or pushing fixes to one), commit your changes and run CodeRabbit locally from the repo root. `--committed` reviews only commits, so uncommitted work is skipped; pass `.coderabbit.yaml` alongside existing `.coderabbit/instructions/*.md` files via `-c` (passing `-c` overrides `.coderabbit.yaml` auto-discovery, and skipping `.coderabbit/pre-merge-checks/*.md` avoids running PR-wide gates locally):
 
 ```bash
-coderabbit review --agent --committed --base origin/main
+coderabbit review --agent --deep --committed --base origin/main -c .coderabbit.yaml .coderabbit/instructions/*.md
 ```
 
-- Fix bugs and missing/weak tests now. Commit each fix (`--committed` and `git push` only see commits), rerun the Pre-Push Verification commands, then rerun CodeRabbit once with `--fresh` to confirm (without it, the rerun reuses the previous run's checkpoint and doesn't review again).
+- Fix bugs and missing/weak tests now. Commit each fix (`--committed` and `git push` only see commits), rerun the Pre-Push Verification commands, then rerun CodeRabbit once with `--deep --committed --fresh` (`coderabbit review --agent --deep --committed --fresh --base origin/main -c .coderabbit.yaml .coderabbit/instructions/*.md`) to confirm (without `--fresh`, the rerun reuses the previous run's checkpoint and doesn't review again).
 - Ticket structural/tech-debt findings (`/ticket`) and link them in the PR instead of chasing them.
 - Stop after that second run: the review samples the diff, so each run can surface new nits.
 - Write the PR description before pushing: the initial body for `gh pr create`, or edits to an existing PR's body. Editing it while CodeRabbit runs makes the checks inconclusive.

@@ -16,16 +16,11 @@ use mk_types::{
     state::{GameState, ManaToken, ManaTokenSource},
 };
 use serde_json::{json, Value};
+use mk_data::cards::{
+    CARD_FIREBALL, CARD_MAGIC_TALENT, CARD_MARCH, CARD_MIND_READ, CARD_PROMISE, CARD_RESTORATION,
+    CARD_TREMOR, CARD_UNDERGROUND_TRAVEL, CARD_WINGS_OF_WIND,
+};
 
-const MAGIC_TALENT: &str = "magic_talent";
-const PROMISE: &str = "promise";
-const MARCH: &str = "march";
-const MIND_READ: &str = "mind_read";
-const WINGS_OF_WIND: &str = "wings_of_wind";
-const UNDERGROUND_TRAVEL: &str = "underground_travel";
-const FIREBALL: &str = "fireball";
-const TREMOR: &str = "tremor";
-const RESTORATION: &str = "restoration";
 
 const SCENARIO_BASIC_ZERO: &str = "basic_zero";
 const SCENARIO_POWERED_ZERO: &str = "powered_zero";
@@ -50,12 +45,12 @@ fn setup(spells: &[&str], powered: bool) -> GameState {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
     state.source.dice.clear();
-    state.players[0].hand = [MAGIC_TALENT, PROMISE]
+    state.players[0].hand = [CARD_MAGIC_TALENT, CARD_PROMISE]
         .into_iter()
         .map(CardId::from)
         .collect();
     state.offers.spells = spells.iter().map(|id| CardId::from(*id)).collect();
-    state.decks.spell_deck = vec![CardId::from(RESTORATION)];
+    state.decks.spell_deck = vec![CardId::from(CARD_RESTORATION)];
     if powered {
         state.players[0].pure_mana.push(token(ManaColor::Blue));
         state.players[0].pure_mana.push(token(ManaColor::Red));
@@ -67,7 +62,7 @@ fn setup(spells: &[&str], powered: bool) -> GameState {
 
 fn setup_multi_discard(spells: &[&str]) -> GameState {
     let mut state = setup(spells, false);
-    state.players[0].hand.push(CardId::from(MARCH));
+    state.players[0].hand.push(CardId::from(CARD_MARCH));
     state.players[0].pure_mana.push(token(ManaColor::Green));
     state
 }
@@ -105,7 +100,7 @@ fn step(state: &mut GameState, undo: &mut UndoStack, action: LegalAction, trace:
 fn run_trace(mut state: GameState, powered: bool, first_choice: usize) -> Vec<Value> {
     let mut undo = UndoStack::new();
     let mut trace = vec![snapshot(&state, &undo, json!([]))];
-    let id = CardId::from(MAGIC_TALENT);
+    let id = CardId::from(CARD_MAGIC_TALENT);
     let action = if powered {
         LegalAction::PlayCardPowered {
             hand_index: 0,
@@ -145,35 +140,35 @@ fn zero_trace(powered: bool) -> Value {
         } else {
             CardEffect::MagicTalentBasic
         },
-        Some(CardId::from(MAGIC_TALENT)),
+        Some(CardId::from(CARD_MAGIC_TALENT)),
     );
     let result = format!("{:?}", queue.drain(&mut state, 0));
     json!({"result": result, "snapshot": snapshot(&state, &UndoStack::new(), json!([]))})
 }
 
 fn continuation_trace() -> Vec<Value> {
-    let mut state = setup(&[MIND_READ, WINGS_OF_WIND], false);
+    let mut state = setup(&[CARD_MIND_READ, CARD_WINGS_OF_WIND], false);
     state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
-        card_id: Some(CardId::from(MAGIC_TALENT)),
+        card_id: Some(CardId::from(CARD_MAGIC_TALENT)),
         skill_id: None,
         unit_instance_id: None,
         options: vec![CardEffect::Noop; 2],
         continuation: vec![ContinuationEntry {
             effect: CardEffect::GainMove { amount: 2 },
-            source_card_id: Some(CardId::from(MARCH)),
+            source_card_id: Some(CardId::from(CARD_MARCH)),
         }],
         movement_bonus_applied: false,
         resolution: ChoiceResolution::MagicTalentSpellSelect {
             spell_entries: vec![
                 MagicTalentSpellEntry {
                     offer_index: 0,
-                    spell_id: CardId::from(MIND_READ),
+                    spell_id: CardId::from(CARD_MIND_READ),
                     spell_color: BasicManaColor::White,
                     mode: EffectMode::Basic,
                 },
                 MagicTalentSpellEntry {
                     offer_index: 1,
-                    spell_id: CardId::from(WINGS_OF_WIND),
+                    spell_id: CardId::from(CARD_WINGS_OF_WIND),
                     spell_color: BasicManaColor::White,
                     mode: EffectMode::Basic,
                 },
@@ -201,18 +196,18 @@ fn current_traces() -> Value {
     json!({
         SCENARIO_BASIC_ZERO: zero_trace(false),
         SCENARIO_POWERED_ZERO: zero_trace(true),
-        SCENARIO_BASIC_ONE_NESTED: play_trace(&[MIND_READ], false, 0),
-        SCENARIO_BASIC_MULTIPLE_NESTED: play_trace(&[MIND_READ, WINGS_OF_WIND], false, 0),
+        SCENARIO_BASIC_ONE_NESTED: play_trace(&[CARD_MIND_READ], false, 0),
+        SCENARIO_BASIC_MULTIPLE_NESTED: play_trace(&[CARD_MIND_READ, CARD_WINGS_OF_WIND], false, 0),
         SCENARIO_BASIC_MULTIPLE_DISCARDS: run_trace(
-            setup_multi_discard(&[MIND_READ, UNDERGROUND_TRAVEL]),
+            setup_multi_discard(&[CARD_MIND_READ, CARD_UNDERGROUND_TRAVEL]),
             false,
             0,
         ),
-        SCENARIO_POWERED_ONE: play_trace(&[FIREBALL], true, 0),
-        SCENARIO_POWERED_MULTIPLE: play_trace(&[FIREBALL, TREMOR], true, 0),
+        SCENARIO_POWERED_ONE: play_trace(&[CARD_FIREBALL], true, 0),
+        SCENARIO_POWERED_MULTIPLE: play_trace(&[CARD_FIREBALL, CARD_TREMOR], true, 0),
         SCENARIO_NESTED_CONTINUATION: continuation_trace(),
-        SCENARIO_BASIC_MULTIPLE_SECOND: play_trace(&[MIND_READ, WINGS_OF_WIND], false, 1),
-        SCENARIO_POWERED_MULTIPLE_SECOND: play_trace(&[FIREBALL, TREMOR], true, 1)
+        SCENARIO_BASIC_MULTIPLE_SECOND: play_trace(&[CARD_MIND_READ, CARD_WINGS_OF_WIND], false, 1),
+        SCENARIO_POWERED_MULTIPLE_SECOND: play_trace(&[CARD_FIREBALL, CARD_TREMOR], true, 1)
     })
 }
 

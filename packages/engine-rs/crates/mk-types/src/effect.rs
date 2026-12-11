@@ -584,7 +584,7 @@ pub enum CardEffect {
     HealAllUnits,
     /// Activate Banner of Protection — flag for end-turn wound removal.
     ActivateBannerProtection,
-    /// Apply FamePerEnemyDefeated tracking modifier (Banner of Glory, etc.).
+    /// Apply FamePerEnemyDefeated tracking modifier (Sword of Justice).
     FamePerEnemyDefeated {
         amount: u32,
         /// If true, summoned enemies don't count.
@@ -960,6 +960,15 @@ impl CardEffect {
                     ModifierEffect::TransformAttacksColdFire => Some("Attacks become ColdFire".to_string()),
                     ModifierEffect::RecruitDiscount { discount, .. } => {
                         Some(format!("Recruit discount -{discount}"))
+                    }
+                    ModifierEffect::UnitCombatBonus { attack_bonus, block_bonus } => {
+                        Some(format!("Units {attack_bonus:+} Attack/{block_bonus:+} Block"))
+                    }
+                    ModifierEffect::UnitArmorBonus { amount } => {
+                        Some(format!("Units {amount:+} Armor"))
+                    }
+                    ModifierEffect::BannerGloryFameTracking { .. } => {
+                        Some("+1 Fame per Unit that attacks or blocks".to_string())
                     }
                     _ => None,
                 }

@@ -244,6 +244,12 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mk_data::cards::CARD_MARCH;
+    use mk_data::enemies::ENEMY_PROWLERS;
+    use mk_data::enemy_piles::format_enemy_token_id;
+    use mk_data::skills::SKILL_ARYTHEA_DARK_PATHS;
+    use mk_data::tactics::TACTIC_RETHINK;
+    use mk_data::units::UNIT_PEASANTS;
     use mk_types::ids::{
         CardId, CombatInstanceId, EnemyId, EnemyTokenId, PlayerId, SkillId, SourceDieId, TacticId,
         UnitId, UnitInstanceId,
@@ -404,18 +410,18 @@ mod tests {
 
         // 6. Transparent ID newtypes export as string aliases and match JSON serialization
         let id_checks: [(&str, serde_json::Value); 10] = [
-            ("CardId", serde_json::to_value(CardId::from("march")).unwrap()),
+            ("CardId", serde_json::to_value(CardId::from(CARD_MARCH)).unwrap()),
             (
                 "CombatInstanceId",
                 serde_json::to_value(CombatInstanceId::from("enemy_0")).unwrap(),
             ),
             (
                 "EnemyId",
-                serde_json::to_value(EnemyId::from("prowlers")).unwrap(),
+                serde_json::to_value(EnemyId::from(ENEMY_PROWLERS)).unwrap(),
             ),
             (
                 "EnemyTokenId",
-                serde_json::to_value(EnemyTokenId::from("prowlers_0")).unwrap(),
+                serde_json::to_value(EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 0))).unwrap(),
             ),
             (
                 "PlayerId",
@@ -423,7 +429,7 @@ mod tests {
             ),
             (
                 "SkillId",
-                serde_json::to_value(SkillId::from("arythea_dark_paths")).unwrap(),
+                serde_json::to_value(SkillId::from(SKILL_ARYTHEA_DARK_PATHS)).unwrap(),
             ),
             (
                 "SourceDieId",
@@ -431,11 +437,11 @@ mod tests {
             ),
             (
                 "TacticId",
-                serde_json::to_value(TacticId::from("rethink")).unwrap(),
+                serde_json::to_value(TacticId::from(TACTIC_RETHINK)).unwrap(),
             ),
             (
                 "UnitId",
-                serde_json::to_value(UnitId::from("peasants")).unwrap(),
+                serde_json::to_value(UnitId::from(UNIT_PEASANTS)).unwrap(),
             ),
             (
                 "UnitInstanceId",

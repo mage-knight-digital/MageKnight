@@ -13,9 +13,9 @@ use mk_types::{
     pending::{ActivePending, ChoiceResolution, ContinuationEntry, PendingChoice},
     state::{GameState, SourceDie},
 };
+use mk_data::cards::{CARD_MANA_CLAIM, CARD_MARCH};
 
-const CLAIM: &str = "mana_claim";
-const TRAILING_SOURCE: &str = "march";
+const TRAILING_SOURCE: &str = CARD_MARCH;
 const BLUE_DIE: &str = "claim_blue";
 const RED_DIE: &str = "claim_red";
 
@@ -40,7 +40,7 @@ fn start(dice: Vec<SourceDie>) -> GameState {
     let mut queue = EffectQueue::new();
     queue.push(
         CardEffect::ManaClaim { with_curse: false },
-        Some(CardId::from(CLAIM)),
+        Some(CardId::from(CARD_MANA_CLAIM)),
     );
     queue.push(
         CardEffect::GainMove { amount: 2 },
@@ -54,7 +54,7 @@ fn start(dice: Vec<SourceDie>) -> GameState {
             resolution,
         } => {
             state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
-                card_id: Some(CardId::from(CLAIM)),
+                card_id: Some(CardId::from(CARD_MANA_CLAIM)),
                 skill_id: None,
                 unit_instance_id: None,
                 options,
@@ -78,7 +78,7 @@ fn assert_pending(state: &GameState, expect_mode: bool) {
     let Some(ActivePending::Choice(choice)) = &state.players[0].pending.active else {
         panic!("expected Mana Claim choice");
     };
-    assert_eq!(choice.card_id.as_ref().map(CardId::as_str), Some(CLAIM));
+    assert_eq!(choice.card_id.as_ref().map(CardId::as_str), Some(CARD_MANA_CLAIM));
     assert_eq!(choice.continuation.len(), 1);
     assert!(matches!(
         choice.continuation[0].effect,

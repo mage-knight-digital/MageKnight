@@ -1,4 +1,15 @@
 use super::*;
+use mk_data::cards::{
+    CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FEAR, CARD_BANNER_OF_FORTITUDE, CARD_BANNER_OF_GLORY,
+    CARD_BANNER_OF_PROTECTION, CARD_CALL_TO_ARMS, CARD_INTO_THE_HEAT, CARD_MARCH,
+    CARD_SWORD_OF_JUSTICE,
+};
+use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_GARGOYLE, ENEMY_MEDUSA, ENEMY_MUMMY, ENEMY_PROWLERS};
+use mk_data::enemy_piles::format_enemy_token_id;
+use mk_data::units::{
+    UNIT_ALTEM_GUARDIANS, UNIT_CATAPULTS, UNIT_FORESTERS, UNIT_HERBALIST, UNIT_ILLUSIONISTS,
+    UNIT_PEASANTS, UNIT_SHOCKTROOPS, UNIT_SORCERERS, UNIT_UTEM_CROSSBOWMEN, UNIT_UTEM_SWORDSMEN,
+};
 
 // =========================================================================
 // Step 2: UnitCombatBonus tests
@@ -19,7 +30,7 @@ fn setup_combat_with_unit_and_bonus(
     // Add a peasants unit (Attack 2 Physical, Block 2 Physical)
     state.players[0].units.push(PlayerUnit {
         instance_id: UnitInstanceId::from("unit_0"),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -34,7 +45,7 @@ fn setup_combat_with_unit_and_bonus(
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("ucb_1"),
             source: ModifierSource::Card {
-                card_id: CardId::from("banner_of_glory"),
+                card_id: CardId::from(CARD_BANNER_OF_GLORY),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Turn,
@@ -53,7 +64,7 @@ fn setup_combat_with_unit_and_bonus(
 
 #[test]
 fn unit_combat_bonus_adds_to_attack() {
-    let (mut state, mut undo) = setup_combat_with_unit_and_bonus(&["prowlers"], 2, 0);
+    let (mut state, mut undo) = setup_combat_with_unit_and_bonus(&[ENEMY_PROWLERS], 2, 0);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -73,7 +84,7 @@ fn unit_combat_bonus_adds_to_attack() {
 
 #[test]
 fn unit_combat_bonus_adds_to_block() {
-    let (mut state, mut undo) = setup_combat_with_unit_and_bonus(&["prowlers"], 0, 3);
+    let (mut state, mut undo) = setup_combat_with_unit_and_bonus(&[ENEMY_PROWLERS], 0, 3);
     // Move to Block phase
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     let epoch = state.action_epoch;
@@ -94,7 +105,7 @@ fn unit_combat_bonus_adds_to_block() {
 
 #[test]
 fn unit_combat_bonus_no_modifier_baseline() {
-    let (mut state, mut undo) = setup_combat_with_unit_and_bonus(&["prowlers"], 0, 0);
+    let (mut state, mut undo) = setup_combat_with_unit_and_bonus(&[ENEMY_PROWLERS], 0, 0);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -119,13 +130,13 @@ fn unit_combat_bonus_no_modifier_baseline() {
 fn setup_game_with_banner_and_unit() -> (GameState, UndoStack) {
     use mk_types::ids::UnitInstanceId;
 
-    let mut state = setup_playing_game(vec!["banner_of_courage"]);
+    let mut state = setup_playing_game(vec![CARD_BANNER_OF_COURAGE]);
     let undo = UndoStack::new();
 
     // Add a unit
     state.players[0].units.push(PlayerUnit {
         instance_id: UnitInstanceId::from("unit_0"),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -140,6 +151,8 @@ fn setup_game_with_banner_and_unit() -> (GameState, UndoStack) {
 
 #[test]
 fn assign_banner_moves_card_and_creates_attachment() {
+    use mk_data::cards::CARD_BANNER_OF_COURAGE;
+
     let (mut state, mut undo) = setup_game_with_banner_and_unit();
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -148,31 +161,40 @@ fn assign_banner_moves_card_and_creates_attachment() {
         0,
         &LegalAction::AssignBanner {
             hand_index: 0,
-            card_id: CardId::from("banner_of_courage"),
-            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+            card_id: CardId::from(CARD_BANNER_OF_COURAGE),
+            unit_instance_id: mk_types::ids::UnitInstanceId::from(UNIT_INSTANCE_0),
         },
         epoch,
     )
     .unwrap();
 
-    // Card removed from hand
+    // Card removed from hand and NOT pushed into recyclable play_area or discard
     assert!(state.players[0].hand.is_empty());
-    // Card added to play area
-    assert_eq!(state.players[0].play_area.len(), 1);
-    assert_eq!(state.players[0].play_area[0].as_str(), "banner_of_courage");
+    assert!(
+        state.players[0].play_area.is_empty(),
+        "Assigned banner must stay out of play_area"
+    );
+    assert!(state.players[0].discard.is_empty());
     // Banner attachment created
     assert_eq!(state.players[0].attached_banners.len(), 1);
     assert_eq!(
         state.players[0].attached_banners[0].banner_id.as_str(),
-        "banner_of_courage"
+        CARD_BANNER_OF_COURAGE
     );
     assert_eq!(
         state.players[0].attached_banners[0]
             .unit_instance_id
             .as_str(),
-        "unit_0"
+        UNIT_INSTANCE_0
     );
     assert!(!state.players[0].attached_banners[0].is_used_this_round);
+
+    // Undo restores the banner back to hand and removes the attachment
+    let undo_epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, undo_epoch).unwrap();
+    assert_eq!(state.players[0].hand, vec![CardId::from(CARD_BANNER_OF_COURAGE)]);
+    assert!(state.players[0].play_area.is_empty());
+    assert!(state.players[0].attached_banners.is_empty());
 }
 
 #[test]
@@ -185,7 +207,7 @@ fn assign_banner_is_free_action() {
         0,
         &LegalAction::AssignBanner {
             hand_index: 0,
-            card_id: CardId::from("banner_of_courage"),
+            card_id: CardId::from(CARD_BANNER_OF_COURAGE),
             unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
         },
         epoch,
@@ -211,7 +233,7 @@ fn banner_courage_readies_spent_unit() {
     state.players[0]
         .attached_banners
         .push(BannerAttachment {
-            banner_id: CardId::from("banner_of_courage"),
+            banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
             unit_instance_id: unit_iid.clone(),
             is_used_this_round: false,
         });
@@ -245,7 +267,7 @@ fn banner_courage_cannot_use_twice() {
     state.players[0]
         .attached_banners
         .push(BannerAttachment {
-            banner_id: CardId::from("banner_of_courage"),
+            banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
             unit_instance_id: unit_iid.clone(),
             is_used_this_round: true, // already used
         });
@@ -273,12 +295,12 @@ fn banner_courage_cannot_use_twice() {
 #[test]
 fn fortitude_negates_unit_wound() {
     let unit_iid = mk_types::ids::UnitInstanceId::from("unit_0");
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
 
     // Add unit
     state.players[0].units.push(PlayerUnit {
         instance_id: unit_iid.clone(),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -292,7 +314,7 @@ fn fortitude_negates_unit_wound() {
     state.players[0]
         .attached_banners
         .push(BannerAttachment {
-            banner_id: CardId::from("banner_of_fortitude"),
+            banner_id: CardId::from(CARD_BANNER_OF_FORTITUDE),
             unit_instance_id: unit_iid.clone(),
             is_used_this_round: false,
         });
@@ -306,11 +328,11 @@ fn fortitude_negates_unit_wound() {
 #[test]
 fn fortitude_only_negates_once() {
     let unit_iid = mk_types::ids::UnitInstanceId::from("unit_0");
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
 
     state.players[0].units.push(PlayerUnit {
         instance_id: unit_iid.clone(),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -323,7 +345,7 @@ fn fortitude_only_negates_once() {
     state.players[0]
         .attached_banners
         .push(BannerAttachment {
-            banner_id: CardId::from("banner_of_fortitude"),
+            banner_id: CardId::from(CARD_BANNER_OF_FORTITUDE),
             unit_instance_id: unit_iid.clone(),
             is_used_this_round: false,
         });
@@ -337,11 +359,11 @@ fn fortitude_only_negates_once() {
 #[test]
 fn fortitude_no_banner_no_negate() {
     let unit_iid = mk_types::ids::UnitInstanceId::from("unit_0");
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
 
     state.players[0].units.push(PlayerUnit {
         instance_id: unit_iid.clone(),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -363,13 +385,13 @@ fn fortitude_no_banner_no_negate() {
 fn banner_fear_cancels_attack_and_grants_fame() {
     let unit_iid = mk_types::ids::UnitInstanceId::from("unit_0");
     let enemy_iid = CombatInstanceId::from("enemy_0");
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     let mut undo = UndoStack::new();
 
     // Add unit
     state.players[0].units.push(PlayerUnit {
         instance_id: unit_iid.clone(),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -383,7 +405,7 @@ fn banner_fear_cancels_attack_and_grants_fame() {
     state.players[0]
         .attached_banners
         .push(BannerAttachment {
-            banner_id: CardId::from("banner_of_fear"),
+            banner_id: CardId::from(CARD_BANNER_OF_FEAR),
             unit_instance_id: unit_iid.clone(),
             is_used_this_round: false,
         });
@@ -423,7 +445,7 @@ fn banner_fear_cancels_attack_and_grants_fame() {
 
 /// Helper: setup combat with a unit and banner of glory UnitCombatBonus modifier.
 fn setup_glory_combat(attack_bonus: i32, block_bonus: i32) -> (GameState, UndoStack) {
-    setup_combat_with_unit_and_bonus(&["prowlers"], attack_bonus, block_bonus)
+    setup_combat_with_unit_and_bonus(&[ENEMY_PROWLERS], attack_bonus, block_bonus)
 }
 
 #[test]
@@ -464,7 +486,7 @@ fn glory_block_bonus_stacks_with_base() {
 #[test]
 fn glory_both_attack_and_block_bonus() {
     // +2 attack, +3 block stacks.
-    let (mut state, mut undo) = setup_combat_with_unit_and_bonus(&["prowlers"], 2, 3);
+    let (mut state, mut undo) = setup_combat_with_unit_and_bonus(&[ENEMY_PROWLERS], 2, 3);
 
     // Activate attack first
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
@@ -492,7 +514,7 @@ fn glory_multiple_modifiers_stack() {
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("ucb_2"),
         source: ModifierSource::Card {
-            card_id: CardId::from("into_the_heat"),
+            card_id: CardId::from(CARD_INTO_THE_HEAT),
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Turn,
@@ -526,13 +548,13 @@ fn glory_bonus_applies_to_ranged_attack() {
     use mk_types::modifier::*;
     use mk_types::ids::{ModifierId, UnitInstanceId};
 
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     let mut undo = UndoStack::new();
     let pid = state.players[0].id.clone();
 
     state.players[0].units.push(PlayerUnit {
         instance_id: UnitInstanceId::from("unit_0"),
-        unit_id: mk_types::ids::UnitId::from("utem_crossbowmen"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_UTEM_CROSSBOWMEN),
         level: 2,
         state: UnitState::Ready,
         wounded: false,
@@ -546,7 +568,7 @@ fn glory_bonus_applies_to_ranged_attack() {
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("ucb_r"),
         source: ModifierSource::Card {
-            card_id: CardId::from("banner_of_glory"),
+            card_id: CardId::from(CARD_BANNER_OF_GLORY),
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Turn,
@@ -575,7 +597,7 @@ fn glory_bonus_applies_to_ranged_attack() {
 #[test]
 fn glory_negative_bonus_floors_at_zero() {
     // If bonus is negative, attack/block shouldn't go below 0.
-    let (mut state, mut undo) = setup_combat_with_unit_and_bonus(&["prowlers"], -10, 0);
+    let (mut state, mut undo) = setup_combat_with_unit_and_bonus(&[ENEMY_PROWLERS], -10, 0);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -596,13 +618,13 @@ fn glory_unit_block_bonus_adds_to_block_not_attack() {
     use mk_types::modifier::*;
     use mk_types::ids::ModifierId;
 
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     let mut undo = UndoStack::new();
     let pid = state.players[0].id.clone();
 
     state.players[0].units.push(PlayerUnit {
         instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -616,7 +638,7 @@ fn glory_unit_block_bonus_adds_to_block_not_attack() {
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("ubb_1"),
         source: ModifierSource::Card {
-            card_id: CardId::from("banner_of_protection"),
+            card_id: CardId::from(CARD_BANNER_OF_PROTECTION),
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Turn,
@@ -647,13 +669,13 @@ fn glory_unit_block_bonus_does_not_affect_attack() {
     use mk_types::modifier::*;
     use mk_types::ids::ModifierId;
 
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     let mut undo = UndoStack::new();
     let pid = state.players[0].id.clone();
 
     state.players[0].units.push(PlayerUnit {
         instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -666,7 +688,7 @@ fn glory_unit_block_bonus_does_not_affect_attack() {
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("ubb_2"),
         source: ModifierSource::Card {
-            card_id: CardId::from("banner_of_protection"),
+            card_id: CardId::from(CARD_BANNER_OF_PROTECTION),
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Turn,
@@ -698,12 +720,12 @@ fn glory_unit_block_bonus_does_not_affect_attack() {
 fn banner_fear_unit_becomes_spent() {
     let unit_iid = mk_types::ids::UnitInstanceId::from("unit_0");
     let enemy_iid = CombatInstanceId::from("enemy_0");
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     let mut undo = UndoStack::new();
 
     state.players[0].units.push(PlayerUnit {
         instance_id: unit_iid.clone(),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -713,7 +735,7 @@ fn banner_fear_unit_becomes_spent() {
         mana_token: None,
     });
     state.players[0].attached_banners.push(BannerAttachment {
-        banner_id: CardId::from("banner_of_fear"),
+        banner_id: CardId::from(CARD_BANNER_OF_FEAR),
         unit_instance_id: unit_iid.clone(),
         is_used_this_round: false,
     });
@@ -737,12 +759,12 @@ fn banner_fear_unit_becomes_spent() {
 fn banner_fear_cannot_use_on_already_cancelled_attack() {
     let unit_iid = mk_types::ids::UnitInstanceId::from("unit_0");
     let enemy_iid = CombatInstanceId::from("enemy_0");
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     let mut undo = UndoStack::new();
 
     state.players[0].units.push(PlayerUnit {
         instance_id: unit_iid.clone(),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -752,7 +774,7 @@ fn banner_fear_cannot_use_on_already_cancelled_attack() {
         mana_token: None,
     });
     state.players[0].attached_banners.push(BannerAttachment {
-        banner_id: CardId::from("banner_of_fear"),
+        banner_id: CardId::from(CARD_BANNER_OF_FEAR),
         unit_instance_id: unit_iid.clone(),
         is_used_this_round: false,
     });
@@ -792,14 +814,14 @@ fn banner_fear_multiple_enemies() {
     // Two enemies — cancel one attack from each using two different banners.
     let unit0 = mk_types::ids::UnitInstanceId::from("unit_0");
     let unit1 = mk_types::ids::UnitInstanceId::from("unit_1");
-    let mut state = setup_combat_game(&["prowlers", "diggers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_DIGGERS]);
     let mut undo = UndoStack::new();
 
     // Two units
     for (i, uid) in [&unit0, &unit1].iter().enumerate() {
         state.players[0].units.push(PlayerUnit {
             instance_id: (*uid).clone(),
-            unit_id: mk_types::ids::UnitId::from("peasants"),
+            unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
             level: 1,
             state: UnitState::Ready,
             wounded: false,
@@ -809,7 +831,7 @@ fn banner_fear_multiple_enemies() {
             mana_token: None,
         });
         state.players[0].attached_banners.push(BannerAttachment {
-            banner_id: CardId::from("banner_of_fear"),
+            banner_id: CardId::from(CARD_BANNER_OF_FEAR),
             unit_instance_id: (*uid).clone(),
             is_used_this_round: false,
         });
@@ -855,12 +877,12 @@ fn banner_fear_multiple_enemies() {
 fn banner_fear_not_enumerated_outside_block_phase() {
     // UseBannerFear should NOT appear in legal actions during RangedSiege phase.
     let unit_iid = mk_types::ids::UnitInstanceId::from("unit_0");
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     let undo = UndoStack::new();
 
     state.players[0].units.push(PlayerUnit {
         instance_id: unit_iid.clone(),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -870,7 +892,7 @@ fn banner_fear_not_enumerated_outside_block_phase() {
         mana_token: None,
     });
     state.players[0].attached_banners.push(BannerAttachment {
-        banner_id: CardId::from("banner_of_fear"),
+        banner_id: CardId::from(CARD_BANNER_OF_FEAR),
         unit_instance_id: unit_iid.clone(),
         is_used_this_round: false,
     });
@@ -889,12 +911,12 @@ fn banner_fear_not_enumerated_outside_block_phase() {
 fn banner_fear_enumerated_in_block_phase() {
     // UseBannerFear SHOULD appear in legal actions during Block phase.
     let unit_iid = mk_types::ids::UnitInstanceId::from("unit_0");
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     let undo = UndoStack::new();
 
     state.players[0].units.push(PlayerUnit {
         instance_id: unit_iid.clone(),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -904,7 +926,7 @@ fn banner_fear_enumerated_in_block_phase() {
         mana_token: None,
     });
     state.players[0].attached_banners.push(BannerAttachment {
-        banner_id: CardId::from("banner_of_fear"),
+        banner_id: CardId::from(CARD_BANNER_OF_FEAR),
         unit_instance_id: unit_iid.clone(),
         is_used_this_round: false,
     });
@@ -932,7 +954,7 @@ fn fortitude_damage_test(
 
     state.players[0].units.push(PlayerUnit {
         instance_id: unit_iid.clone(),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -942,7 +964,7 @@ fn fortitude_damage_test(
         mana_token: None,
     });
     state.players[0].attached_banners.push(BannerAttachment {
-        banner_id: CardId::from("banner_of_fortitude"),
+        banner_id: CardId::from(CARD_BANNER_OF_FORTITUDE),
         unit_instance_id: unit_iid.clone(),
         is_used_this_round: false,
     });
@@ -971,7 +993,7 @@ fn fortitude_prevents_wound_from_damage_assignment() {
     // Prowlers: Attack 4 Physical, no abilities.
     // Peasants: Level 1, armor 3. Damage 4 > armor 3, so wound.
     // Fortitude prevents the wound.
-    let (state, is_wounded) = fortitude_damage_test("prowlers", 0);
+    let (state, is_wounded) = fortitude_damage_test(ENEMY_PROWLERS, 0);
 
     // Unit survives AND is NOT wounded (fortitude negated)
     assert!(!is_wounded);
@@ -984,12 +1006,12 @@ fn fortitude_prevents_wound_from_damage_assignment() {
 fn fortitude_prevents_wound_only_once_per_round() {
     // After first wound is negated, second wound goes through.
     let unit_iid = mk_types::ids::UnitInstanceId::from("unit_0");
-    let mut state = setup_combat_game(&["prowlers", "prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_PROWLERS]);
     let mut undo = UndoStack::new();
 
     state.players[0].units.push(PlayerUnit {
         instance_id: unit_iid.clone(),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -999,7 +1021,7 @@ fn fortitude_prevents_wound_only_once_per_round() {
         mana_token: None,
     });
     state.players[0].attached_banners.push(BannerAttachment {
-        banner_id: CardId::from("banner_of_fortitude"),
+        banner_id: CardId::from(CARD_BANNER_OF_FORTITUDE),
         unit_instance_id: unit_iid.clone(),
         is_used_this_round: false,
     });
@@ -1038,12 +1060,12 @@ fn fortitude_prevents_wound_only_once_per_round() {
 fn fortitude_does_not_prevent_unit_destruction() {
     // When fortitude is already used this round, Paralyze destroys the unit.
     let unit_iid = mk_types::ids::UnitInstanceId::from("unit_0");
-    let mut state = setup_combat_game(&["medusa"]);
+    let mut state = setup_combat_game(&[ENEMY_MEDUSA]);
     let mut undo = UndoStack::new();
 
     state.players[0].units.push(PlayerUnit {
         instance_id: unit_iid.clone(),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -1053,7 +1075,7 @@ fn fortitude_does_not_prevent_unit_destruction() {
         mana_token: None,
     });
     state.players[0].attached_banners.push(BannerAttachment {
-        banner_id: CardId::from("banner_of_fortitude"),
+        banner_id: CardId::from(CARD_BANNER_OF_FORTITUDE),
         unit_instance_id: unit_iid.clone(),
         is_used_this_round: true,
     });
@@ -1079,12 +1101,12 @@ fn fortitude_does_not_prevent_unit_destruction() {
 fn fortitude_without_banner_unit_gets_wounded() {
     // No banner attached — unit takes wound normally.
     let unit_iid = mk_types::ids::UnitInstanceId::from("unit_0");
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     let mut undo = UndoStack::new();
 
     state.players[0].units.push(PlayerUnit {
         instance_id: unit_iid.clone(),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -1111,7 +1133,7 @@ fn fortitude_without_banner_unit_gets_wounded() {
 }
 
 // =========================================================================
-// Combat Hook: FamePerEnemyDefeated (Banner of Glory, Sword of Justice)
+// Combat Hook: FamePerEnemyDefeated (Sword of Justice)
 // =========================================================================
 
 fn add_fame_per_enemy_modifier(state: &mut GameState, player_idx: usize, fame: u32, exclude_summoned: bool) {
@@ -1121,7 +1143,7 @@ fn add_fame_per_enemy_modifier(state: &mut GameState, player_idx: usize, fame: u
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("fame_per_enemy"),
         source: ModifierSource::Card {
-            card_id: CardId::from("banner_of_glory"),
+            card_id: CardId::from(CARD_SWORD_OF_JUSTICE),
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Combat,
@@ -1134,7 +1156,7 @@ fn add_fame_per_enemy_modifier(state: &mut GameState, player_idx: usize, fame: u
 
 #[test]
 fn fame_per_enemy_bonus_on_single_defeat() {
-    let mut state = setup_combat_game(&["prowlers"]); // fame 2
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // fame 2
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     add_fame_per_enemy_modifier(&mut state, 0, 1, false);
 
@@ -1151,7 +1173,7 @@ fn fame_per_enemy_bonus_on_single_defeat() {
 
 #[test]
 fn fame_per_enemy_bonus_on_multiple_defeats() {
-    let mut state = setup_combat_game(&["prowlers", "prowlers"]); // each fame 2
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_PROWLERS]); // each fame 2
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     add_fame_per_enemy_modifier(&mut state, 0, 1, false);
 
@@ -1168,7 +1190,7 @@ fn fame_per_enemy_bonus_on_multiple_defeats() {
 
 #[test]
 fn fame_per_enemy_excludes_summoned_when_flagged() {
-    let mut state = setup_combat_game(&["prowlers", "prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     // Mark second enemy as summoned
     state.combat.as_mut().unwrap().enemies[1].summoned_by_instance_id =
@@ -1188,7 +1210,7 @@ fn fame_per_enemy_excludes_summoned_when_flagged() {
 
 #[test]
 fn fame_per_enemy_includes_summoned_when_not_flagged() {
-    let mut state = setup_combat_game(&["prowlers", "prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     state.combat.as_mut().unwrap().enemies[1].summoned_by_instance_id =
         Some(mk_types::ids::CombatInstanceId::from("enemy_0"));
@@ -1206,122 +1228,129 @@ fn fame_per_enemy_includes_summoned_when_not_flagged() {
 }
 
 // =========================================================================
-// Cross-system edge case: Unit death + Banner attachment orphaning
+// Cross-system edge case: Unit death / disband + Banner attachment cleanup
 // =========================================================================
 
-/// Unit destroyed in combat does NOT clean up attached_banners.
-/// Documents existing behavior (gap): orphaned banner entries persist.
+/// Unit destroyed in combat detaches its banners, moves them to discard,
+/// clears Bonds of Loyalty if matching, and leaves other units' banners intact.
 #[test]
-fn unit_destroyed_in_combat_orphans_banner_attachment() {
+fn unit_destroyed_in_combat_detaches_banner_to_discard() {
+    use mk_data::cards::{CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_GLORY};
     use mk_types::ids::UnitInstanceId;
 
-    let unit_iid = UnitInstanceId::from("unit_0");
+    let destroyed_iid = UnitInstanceId::from(UNIT_INSTANCE_0);
+    let survivor_iid = UnitInstanceId::from(UNIT_INSTANCE_1);
     // Use medusa: attack 6 Melee Physical, Paralyze (> Peasants armor 3)
-    let mut state = setup_combat_game(&["medusa"]);
+    let mut state = setup_combat_game(&[ENEMY_MEDUSA]);
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
 
-    // Add an unwounded level-1 unit (Paralyze destroys it immediately)
-    state.players[0].units.push(PlayerUnit {
-        instance_id: unit_iid.clone(),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
-        level: 1,
-        state: UnitState::Ready,
-        wounded: false,
-        poisoned: false,
-        used_resistance_this_combat: false,
-        used_ability_indices: vec![],
-        mana_token: None,
-    });
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1));
+    state.players[0].bonds_of_loyalty_unit_instance_id = Some(destroyed_iid.clone());
 
-    // Attach banner of courage to this unit
     state.players[0].attached_banners.push(BannerAttachment {
-        banner_id: CardId::from("banner_of_courage"),
-        unit_instance_id: unit_iid.clone(),
+        banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
+        unit_instance_id: destroyed_iid.clone(),
+        is_used_this_round: false,
+    });
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_GLORY),
+        unit_instance_id: survivor_iid.clone(),
         is_used_this_round: false,
     });
 
-    // Assign Paralyze damage to the unit (medusa attack 6 Physical Paralyze vs Peasants armor 3 → destroyed)
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(
-        &mut state, &mut undo, 0,
+        &mut state,
+        &mut undo,
+        0,
         &LegalAction::AssignDamageToUnit {
             enemy_index: 0,
             attack_index: 0,
-            unit_instance_id: unit_iid.clone(),
+            unit_instance_id: destroyed_iid,
         },
         epoch,
-    ).unwrap();
+    )
+    .unwrap();
 
-    // Unit should be destroyed (removed)
-    assert!(
-        state.players[0].units.iter().all(|u| u.instance_id != unit_iid),
-        "Unit should be destroyed"
+    // Destroyed unit removed; survivor remains
+    assert_eq!(state.players[0].units.len(), 1);
+    assert_eq!(state.players[0].units[0].instance_id, survivor_iid);
+    assert_eq!(state.players[0].bonds_of_loyalty_unit_instance_id, None);
+    // Destroyed unit's banner detached to discard; survivor's banner remains attached
+    assert_eq!(state.players[0].attached_banners.len(), 1);
+    assert_eq!(
+        state.players[0].attached_banners[0].unit_instance_id,
+        survivor_iid
     );
-    // BUT: attached_banners still contains the orphaned entry (documents the gap)
-    assert!(
-        state.players[0].attached_banners.iter().any(|b| b.unit_instance_id == unit_iid),
-        "Banner attachment is orphaned after unit death in combat (known gap)"
+    assert_eq!(
+        state.players[0].attached_banners[0].banner_id.as_str(),
+        CARD_BANNER_OF_GLORY
+    );
+    assert_eq!(
+        state.players[0].discard,
+        vec![CardId::from(CARD_BANNER_OF_COURAGE)],
+        "Destroyed unit's banner should return to discard pile"
     );
 }
 
-/// Unit disbanded via ResolveUnitMaintenance correctly cleans up attached_banners.
+/// Unit disbanded via ResolveUnitMaintenance cleans up attached_banners and moves banner to discard.
 #[test]
 fn unit_disbanded_cleans_up_banner_attachment() {
+    use mk_data::cards::CARD_BANNER_OF_COURAGE;
     use mk_types::ids::UnitInstanceId;
     use mk_types::pending::{ActivePending, UnitMaintenanceEntry};
 
-    let unit_iid = UnitInstanceId::from("unit_0");
-    let mut state = setup_playing_game(vec!["march"]);
+    let unit_iid = UnitInstanceId::from(UNIT_INSTANCE_0);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
 
-    // Add a unit
-    state.players[0].units.push(PlayerUnit {
-        instance_id: unit_iid.clone(),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
-        level: 1,
-        state: UnitState::Ready,
-        wounded: false,
-        poisoned: false,
-        used_resistance_this_combat: false,
-        used_ability_indices: vec![],
-        mana_token: None,
-    });
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
 
-    // Attach banner
     state.players[0].attached_banners.push(BannerAttachment {
-        banner_id: CardId::from("banner_of_courage"),
+        banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
         unit_instance_id: unit_iid.clone(),
         is_used_this_round: false,
     });
 
-    // Set up unit maintenance pending (disband scenario)
     let mut entries = arrayvec::ArrayVec::new();
     entries.push(UnitMaintenanceEntry {
         unit_instance_id: unit_iid.clone(),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
     });
     state.players[0].pending.active = Some(ActivePending::UnitMaintenance(entries));
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
-    // Disband: keep_unit = false
     apply_legal_action(
-        &mut state, &mut undo, 0,
+        &mut state,
+        &mut undo,
+        0,
         &LegalAction::ResolveUnitMaintenance {
-            unit_instance_id: unit_iid.clone(),
+            unit_instance_id: unit_iid,
             keep_unit: false,
             crystal_color: None,
             new_mana_token_color: None,
         },
         epoch,
-    ).unwrap();
+    )
+    .unwrap();
 
-    // Unit removed
     assert!(state.players[0].units.is_empty());
-    // Banner attachment also cleaned up
     assert!(
         state.players[0].attached_banners.is_empty(),
         "Disband should clean up attached_banners"
+    );
+    assert_eq!(
+        state.players[0].discard,
+        vec![CardId::from(CARD_BANNER_OF_COURAGE)],
+        "Disbanded unit's banner should return to discard pile"
     );
 }
 
@@ -1331,13 +1360,13 @@ fn fortitude_cannot_prevent_destruction_of_already_wounded_unit() {
     use mk_types::ids::UnitInstanceId;
 
     let unit_iid = UnitInstanceId::from("unit_0");
-    let mut state = setup_combat_game(&["prowlers"]); // attack 4 Melee Physical (> Peasants armor 3)
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // attack 4 Melee Physical (> Peasants armor 3)
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
 
     // Level-1 already-wounded unit with banner of fortitude attached
     state.players[0].units.push(PlayerUnit {
         instance_id: unit_iid.clone(),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: true, // already wounded → ineligible for damage assignment
@@ -1348,7 +1377,7 @@ fn fortitude_cannot_prevent_destruction_of_already_wounded_unit() {
     });
 
     state.players[0].attached_banners.push(BannerAttachment {
-        banner_id: CardId::from("banner_of_fortitude"),
+        banner_id: CardId::from(CARD_BANNER_OF_FORTITUDE),
         unit_instance_id: unit_iid.clone(),
         is_used_this_round: false, // unused, available
     });
@@ -1375,7 +1404,7 @@ fn fortitude_cannot_prevent_destruction_of_already_wounded_unit() {
     assert!(
         state.players[0].attached_banners.iter().any(|b| {
             b.unit_instance_id == unit_iid
-                && b.banner_id.as_str() == "banner_of_fortitude"
+                && b.banner_id.as_str() == CARD_BANNER_OF_FORTITUDE
                 && !b.is_used_this_round
         }),
         "Fortitude attachment should remain intact and unused when assignment is rejected"
@@ -1386,7 +1415,7 @@ fn fortitude_cannot_prevent_destruction_of_already_wounded_unit() {
 fn fortitude_negates_poison_wounds() {
     // Mummy: Attack 4 Physical, Poison (> Peasants armor 3).
     // Official FAQ: Banner of Fortitude ignores the wound AND the Poison effect.
-    let (state, is_wounded) = fortitude_damage_test("mummy", 0);
+    let (state, is_wounded) = fortitude_damage_test(ENEMY_MUMMY, 0);
     assert!(!is_wounded);
     assert_eq!(state.players[0].units.len(), 1);
     assert!(!state.players[0].units[0].poisoned);
@@ -1398,9 +1427,2112 @@ fn fortitude_negates_poison_wounds() {
 fn fortitude_negates_paralyze_destruction_on_unwounded_unit() {
     // Medusa: Attack 6 Physical, Paralyze.
     // Official FAQ: Banner of Fortitude ignores the wound AND the Paralyze destruction.
-    let (state, is_wounded) = fortitude_damage_test("medusa", 0);
+    let (state, is_wounded) = fortitude_damage_test(ENEMY_MEDUSA, 0);
     assert!(!is_wounded);
     assert_eq!(state.players[0].units.len(), 1);
     assert!(state.players[0].attached_banners[0].is_used_this_round);
+}
+
+// =========================================================================
+// Printed Banner of Glory rules (#1368)
+// =========================================================================
+
+const UNIT_INSTANCE_0: &str = "unit_0";
+const UNIT_INSTANCE_1: &str = "unit_1";
+const MOD_ONE_UNIT_ARMOR: &str = "mod_one_unit_armor";
+
+fn make_ready_unit(instance_id: &str, unit_id: &str, level: u8) -> PlayerUnit {
+    PlayerUnit {
+        instance_id: mk_types::ids::UnitInstanceId::from(instance_id),
+        unit_id: mk_types::ids::UnitId::from(unit_id),
+        level,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    }
+}
+
+fn push_mana_token(state: &mut GameState, player_idx: usize, color: ManaColor) {
+    state.players[player_idx].pure_mana.push(ManaToken {
+        color,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+}
+
+#[test]
+fn banner_of_glory_powered_applies_printed_bonuses_and_fame() {
+    use mk_data::cards::CARD_BANNER_OF_GLORY;
+    use mk_types::ids::UnitInstanceId;
+
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+    state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_GLORY)];
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+    state.players[0].fame = 0;
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    let play_res = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_GLORY),
+            mana_color: None,
+        },
+        epoch,
+    )
+    .unwrap();
+    let played_desc = play_res.events.iter().find_map(|e| match e {
+        mk_types::events::GameEvent::CardPlayed {
+            effect_description, ..
+        } => effect_description.as_deref(),
+        _ => None,
+    });
+    assert_eq!(
+        played_desc,
+        Some("Units +1 Attack/+1 Block, Units +1 Armor, +1 Fame per Unit that attacks or blocks")
+    );
+
+    // AssignDamage: Prowlers deals 4 damage vs Peasants base armor 3 + 1 (Banner of Glory) = 4 -> no wound
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(
+        !state.players[0].units[0].wounded,
+        "Powered Banner of Glory +1 Armor should let Peasants (base 3) absorb 4 damage unwounded"
+    );
+
+    // Attack: Peasants base Attack 2 + 1 (Banner of Glory) = 3, and +1 Fame on attack
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+            ability_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 3);
+    assert_eq!(state.players[0].fame, 1);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 1);
+
+    // Defeating Prowlers (fame 2) should NOT add FamePerEnemyDefeated bonus
+    execute_attack(&mut state, &mut undo, CombatType::Melee, 1);
+    assert_eq!(state.players[0].fame, 3);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 3);
+}
+
+#[test]
+fn banner_of_glory_powered_awards_fame_once_per_distinct_unit_and_persists_through_turn() {
+    use mk_data::cards::CARD_BANNER_OF_GLORY;
+    use mk_types::ids::UnitInstanceId;
+    use mk_types::modifier::ModifierEffect;
+
+    // Play powered Banner of Glory outside combat first to verify Turn duration carries into combat.
+    let mut state = setup_playing_game(vec![CARD_BANNER_OF_GLORY, CARD_MARCH]);
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1));
+    state.players[0].fame = 0;
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_GLORY),
+            mana_color: None,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Enter combat in Block phase.
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    // unit_0 blocks: +1 block (2+1=3) and +1 Fame.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+            ability_index: 1,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.block, 3);
+    assert_eq!(state.players[0].fame, 1);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 1);
+
+    // Ready unit_0 mid-turn and attack in Attack phase: still gets +1 attack, NO second powered Fame.
+    state.players[0].units[0].state = UnitState::Ready;
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+            ability_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 3);
+    assert_eq!(state.players[0].fame, 1, "Same unit readied mid-turn must not double-count powered Glory Fame");
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 1);
+
+    // unit_1 attacks for the first time: +1 attack (3 -> 6) and +1 Fame (1 -> 2).
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_1),
+            ability_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 6);
+    assert_eq!(state.players[0].fame, 2);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 2);
+
+    // End combat 1: all three Turn-duration Glory modifiers must survive end_combat.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert!(state.combat.is_none());
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        m.effect,
+        ModifierEffect::UnitCombatBonus {
+            attack_bonus: 1,
+            block_bonus: 1
+        }
+    )));
+    assert!(state
+        .active_modifiers
+        .iter()
+        .any(|m| matches!(m.effect, ModifierEffect::UnitArmorBonus { amount: 1 })));
+    assert!(state
+        .active_modifiers
+        .iter()
+        .any(|m| matches!(m.effect, ModifierEffect::BannerGloryFameTracking { .. })));
+    assert_eq!(state.players[0].units_attacked_or_blocked_this_turn.len(), 2);
+
+    // Enter a second combat in the same turn before EndTurn: +1 Attack and +1 Block must
+    // still apply, while already-credited unit_0 must not earn duplicate powered Fame.
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 2))],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    state.players[0].units[0].state = UnitState::Ready;
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+            ability_index: 1,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.block, 3);
+    assert_eq!(state.players[0].fame, 2);
+
+    state.players[0].units[0].state = UnitState::Ready;
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+            ability_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 3);
+    assert_eq!(state.players[0].fame, 2);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert!(state.combat.is_none());
+
+    // End turn: Turn-duration modifiers expire and per-turn unit tracking clears.
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert!(state.players[0].units_attacked_or_blocked_this_turn.is_empty());
+    assert!(!state.active_modifiers.iter().any(|m| matches!(
+        m.effect,
+        ModifierEffect::UnitArmorBonus { .. }
+            | ModifierEffect::BannerGloryFameTracking { .. }
+            | ModifierEffect::UnitCombatBonus { .. }
+    )));
+}
+
+#[test]
+fn banner_of_glory_powered_credits_earlier_unit_attacks_and_blocks_retroactively() {
+    use mk_data::cards::CARD_BANNER_OF_GLORY;
+    use mk_types::ids::UnitInstanceId;
+
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+    state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_GLORY)];
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_UTEM_CROSSBOWMEN, 2));
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1));
+    state.players[0].fame = 0;
+
+    let mut undo = UndoStack::new();
+
+    // Step 1: unit_0 makes a Ranged Attack BEFORE powered Banner of Glory is played.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+            ability_index: 2, // Ranged 2 Physical
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 2);
+    assert_eq!(state.players[0].fame, 0);
+
+    // Step 2: Ready unit_0 and Block in Block phase BEFORE powered Banner of Glory is played.
+    state.players[0].units[0].state = UnitState::Ready;
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+            ability_index: 1, // Block 3 Physical
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].fame, 0);
+    assert_eq!(
+        state.players[0].units_attacked_or_blocked_this_turn,
+        vec![UnitInstanceId::from(UNIT_INSTANCE_0)]
+    );
+
+    // Step 3: Play powered Banner of Glory in Attack phase -> retroactively grants +1 Fame (not +2!).
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_GLORY),
+            mana_color: None,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].fame, 1);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 1);
+
+    // Step 4: Ready unit_0 and attack again -> +1 Attack (3+1=4), NO duplicate Fame.
+    state.players[0].units[0].state = UnitState::Ready;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+            ability_index: 0, // Attack 3 Physical
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+    assert_eq!(state.players[0].fame, 1);
+
+    // Step 5: unit_1 attacks for the first time -> +1 Attack (2+1=3 -> total 7) and +1 Fame (1 -> 2).
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_1),
+            ability_index: 0, // Attack 2 Physical
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 7);
+    assert_eq!(state.players[0].fame, 2);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 2);
+}
+
+#[test]
+fn banner_of_glory_basic_assigned_grants_armor_attack_block_and_repeatable_fame_only_to_attached_unit() {
+    use mk_data::cards::CARD_BANNER_OF_GLORY;
+    use mk_types::ids::UnitInstanceId;
+
+    let mut state = setup_playing_game(vec![CARD_BANNER_OF_GLORY]);
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1));
+    state.players[0].fame = 0;
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_GLORY),
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Enter combat vs two Prowlers (Attack 4) and one Gargoyle (Attack 5).
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[
+            mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+            mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 2)),
+            mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_GARGOYLE, 1)),
+        ],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+
+    // Block phase: attached unit_0 gets +1 Block (3) and +1 Fame; unattached unit_1 gets base Block (2) and 0 Fame.
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+            ability_index: 1,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.block, 3);
+    assert_eq!(state.players[0].fame, 1);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 1);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_1),
+            ability_index: 1,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.block, 5); // 3 + 2 (unattached gets no bonus)
+    assert_eq!(state.players[0].fame, 1);
+
+    // AssignDamage:
+    // - Prowlers (4 dmg) -> unit_0 (base 3 + 1 attached = 4): absorbed unwounded.
+    // - Prowlers (4 dmg) -> unit_1 (base 3, unattached): wounded.
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(!state.players[0].units[0].wounded);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 1,
+            attack_index: 0,
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_1),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.players[0].units[1].wounded);
+
+    // Gargoyle (5 dmg > 4 effective armor) -> unit_0 IS wounded (proves boundary is base+1).
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 2,
+            attack_index: 0,
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.players[0].units[0].wounded);
+
+    // Heal & ready both units in Attack phase: attached unit_0 attacks again -> +1 Attack (3) and +1 Fame AGAIN (1 -> 2).
+    state.players[0].units[0].wounded = false;
+    state.players[0].units[0].state = UnitState::Ready;
+    state.players[0].units[1].wounded = false;
+    state.players[0].units[1].state = UnitState::Ready;
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+            ability_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 3);
+    assert_eq!(state.players[0].fame, 2, "Attached Banner of Glory must grant +1 Fame every time the unit attacks or blocks");
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 2);
+
+    // Unattached unit_1 attacks: base 2 (3 -> 5), Fame stays 2.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_1),
+            ability_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 5);
+    assert_eq!(state.players[0].fame, 2);
+}
+
+#[test]
+fn banner_of_glory_covers_all_attack_and_block_unit_ability_variants() {
+    use mk_data::cards::CARD_BANNER_OF_GLORY;
+    use mk_data::units::{UNIT_ALTEM_MAGES, UNIT_THUGS};
+    use mk_types::ids::UnitInstanceId;
+
+    let mut undo = UndoStack::new();
+
+    // Helper: attach Banner of Glory to a single unit in combat, return (state, unit_iid).
+    let setup_attached_combat = |unit_id: &str, level: u8, enemies: &[&str], phase: CombatPhase| {
+        let mut state = setup_combat_game(enemies);
+        let unit_iid = UnitInstanceId::from(UNIT_INSTANCE_0);
+        state.players[0]
+            .units
+            .push(make_ready_unit(UNIT_INSTANCE_0, unit_id, level));
+        state.players[0].attached_banners.push(BannerAttachment {
+            banner_id: CardId::from(CARD_BANNER_OF_GLORY),
+            unit_instance_id: unit_iid.clone(),
+            is_used_this_round: false,
+        });
+        state.players[0].fame = 0;
+        state.combat.as_mut().unwrap().phase = phase;
+        (state, unit_iid)
+    };
+
+    // 1. RangedAttack (Utem Crossbowmen ability 2: Ranged 2 -> 3)
+    let (mut state, uid) =
+        setup_attached_combat(UNIT_UTEM_CROSSBOWMEN, 2, &[ENEMY_PROWLERS], CombatPhase::RangedSiege);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ActivateUnit { unit_instance_id: uid, ability_index: 2 }, epoch).unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 3);
+    assert_eq!(state.players[0].fame, 1);
+
+    // 2. SiegeAttack (Catapults ability 0: Siege 3 -> 4)
+    let (mut state, uid) =
+        setup_attached_combat(UNIT_CATAPULTS, 3, &[ENEMY_DIGGERS], CombatPhase::RangedSiege);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ActivateUnit { unit_instance_id: uid, ability_index: 0 }, epoch).unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.siege, 4);
+    assert_eq!(state.players[0].fame, 1);
+
+    // 3. AttackWithRepCost (Thugs ability 1: Attack 3 -> 4, Rep -1)
+    let (mut state, uid) =
+        setup_attached_combat(UNIT_THUGS, 1, &[ENEMY_PROWLERS], CombatPhase::Attack);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ActivateUnit { unit_instance_id: uid, ability_index: 1 }, epoch).unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+    assert_eq!(state.players[0].fame, 1);
+
+    // 4. AttackOrBlockWoundSelf — Attack path (Utem Swordsmen ability 2: Attack 6 -> 7)
+    let (mut state, uid) =
+        setup_attached_combat(UNIT_UTEM_SWORDSMEN, 2, &[ENEMY_PROWLERS], CombatPhase::Attack);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ActivateUnit { unit_instance_id: uid, ability_index: 2 }, epoch).unwrap();
+    assert_eq!(state.players[0].fame, 0, "Fame triggers when the choice resolves");
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveChoice { choice_index: 0 }, epoch).unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 7);
+    assert_eq!(state.players[0].fame, 1);
+
+    // 5. AttackOrBlockWoundSelf — Block path (Utem Swordsmen ability 2: Block 6 -> 7)
+    let (mut state, uid) =
+        setup_attached_combat(UNIT_UTEM_SWORDSMEN, 2, &[ENEMY_PROWLERS], CombatPhase::Block);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ActivateUnit { unit_instance_id: uid, ability_index: 2 }, epoch).unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveChoice { choice_index: 0 }, epoch).unwrap();
+    assert_eq!(state.players[0].combat_accumulator.block, 7);
+    assert_eq!(state.players[0].fame, 1);
+
+    // 6. CoordinatedFire (Shocktroops ability 0: Ranged 1 -> 2 + Fame +1)
+    let (mut state, uid) =
+        setup_attached_combat(UNIT_SHOCKTROOPS, 2, &[ENEMY_PROWLERS], CombatPhase::RangedSiege);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ActivateUnit { unit_instance_id: uid, ability_index: 0 }, epoch).unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 2);
+    assert_eq!(state.players[0].fame, 1);
+
+    // 7. AltemMagesColdFire — Attack path (ability 1, choice 0 = Free ColdFire Attack 5 -> 6)
+    let (mut state, uid) =
+        setup_attached_combat(UNIT_ALTEM_MAGES, 4, &[ENEMY_PROWLERS], CombatPhase::Attack);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ActivateUnit { unit_instance_id: uid, ability_index: 1 }, epoch).unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveChoice { choice_index: 0 }, epoch).unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 6);
+    assert_eq!(state.players[0].fame, 1);
+
+    // 8. AltemMagesColdFire — Block path (ability 1, choice 1 = Free ColdFire Block 5 -> 6)
+    let (mut state, uid) =
+        setup_attached_combat(UNIT_ALTEM_MAGES, 4, &[ENEMY_PROWLERS], CombatPhase::Block);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ActivateUnit { unit_instance_id: uid, ability_index: 1 }, epoch).unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveChoice { choice_index: 1 }, epoch).unwrap();
+    assert_eq!(state.players[0].combat_accumulator.block, 6);
+    assert_eq!(state.players[0].fame, 1);
+
+    // 9a. SelectCombatEnemy with bundled_ranged_attack > 0 — single enemy auto-resolve (Sorcerers ability 1: Ranged 3 -> 4)
+    let (mut state, uid) =
+        setup_attached_combat(UNIT_SORCERERS, 3, &[ENEMY_DIGGERS], CombatPhase::RangedSiege);
+    push_mana_token(&mut state, 0, ManaColor::White);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ActivateUnit { unit_instance_id: uid, ability_index: 1 }, epoch).unwrap();
+    let enemy_0_id = state.combat.as_ref().unwrap().enemies[0].instance_id.as_str().to_string();
+    assert_eq!(state.combat.as_ref().unwrap().per_enemy_attack[&enemy_0_id].ranged, 4);
+    assert_eq!(state.players[0].fame, 1);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 1);
+
+    // 9b. SelectCombatEnemy with bundled_ranged_attack > 0 — multi-enemy choice resolution (Sorcerers ability 2: Ranged 3 -> 4)
+    let (mut state, uid) = setup_attached_combat(
+        UNIT_SORCERERS,
+        3,
+        &[ENEMY_DIGGERS, ENEMY_PROWLERS],
+        CombatPhase::RangedSiege,
+    );
+    push_mana_token(&mut state, 0, ManaColor::Green);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ActivateUnit { unit_instance_id: uid, ability_index: 2 }, epoch).unwrap();
+    assert_eq!(state.players[0].fame, 0, "Fame must wait for SelectCombatEnemy target choice");
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveChoice { choice_index: 1 }, epoch).unwrap();
+    let enemy_1_id = state.combat.as_ref().unwrap().enemies[1].instance_id.as_str().to_string();
+    assert_eq!(state.combat.as_ref().unwrap().per_enemy_attack[&enemy_1_id].ranged, 4);
+    assert_eq!(state.players[0].fame, 1);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 1);
+}
+
+#[test]
+fn banner_of_glory_does_not_trigger_on_non_attack_or_block_abilities() {
+    use mk_data::cards::{CARD_BANNER_OF_FEAR, CARD_BANNER_OF_GLORY};
+    use mk_data::units::UNIT_ALTEM_MAGES;
+    use mk_types::ids::UnitInstanceId;
+
+    let mut undo = UndoStack::new();
+
+    // Helper: set up game with both powered AND attached Banner of Glory on unit_0.
+    let setup_with_both_glories = |unit_id: &str, level: u8, in_combat: bool| {
+        let mut state = if in_combat {
+            setup_combat_game(&[ENEMY_PROWLERS])
+        } else {
+            setup_playing_game(vec![CARD_BANNER_OF_GLORY])
+        };
+        if in_combat {
+            state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_GLORY)];
+        }
+        let unit_iid = UnitInstanceId::from(UNIT_INSTANCE_0);
+        state.players[0]
+            .units
+            .push(make_ready_unit(UNIT_INSTANCE_0, unit_id, level));
+        state.players[0].attached_banners.push(BannerAttachment {
+            banner_id: CardId::from(CARD_BANNER_OF_GLORY),
+            unit_instance_id: unit_iid.clone(),
+            is_used_this_round: false,
+        });
+        state.players[0].fame = 0;
+
+        let mut u = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut u,
+            0,
+            &LegalAction::PlayCardPowered {
+                hand_index: 0,
+                card_id: CardId::from(CARD_BANNER_OF_GLORY),
+                mana_color: None,
+            },
+            epoch,
+        )
+        .unwrap();
+        (state, unit_iid)
+    };
+
+    // Move (Peasants ability 3) and Influence (Peasants ability 2)
+    let (mut state, uid) = setup_with_both_glories(UNIT_PEASANTS, 1, false);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ActivateUnit { unit_instance_id: uid.clone(), ability_index: 3 }, epoch).unwrap();
+    state.players[0].units[0].state = UnitState::Ready;
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ActivateUnit { unit_instance_id: uid, ability_index: 2 }, epoch).unwrap();
+    assert_eq!(state.players[0].fame, 0);
+    assert!(state.players[0].units_attacked_or_blocked_this_turn.is_empty());
+
+    // Heal / ReadyUnit / GainMana (Herbalist)
+    let (mut state, uid) = setup_with_both_glories(UNIT_HERBALIST, 1, false);
+    state.players[0].hand.push(CardId::from(mk_data::cards::CARD_WOUND));
+    push_mana_token(&mut state, 0, ManaColor::Green);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ActivateUnit { unit_instance_id: uid.clone(), ability_index: 0 }, epoch).unwrap();
+    state.players[0].units[0].state = UnitState::Ready;
+    let mut spent_peasants = make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1);
+    spent_peasants.state = UnitState::Spent;
+    state.players[0].units.push(spent_peasants);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ActivateUnit { unit_instance_id: uid.clone(), ability_index: 1 }, epoch).unwrap();
+    assert_eq!(state.players[0].units[1].state, UnitState::Ready);
+    state.players[0].units[0].state = UnitState::Ready;
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ActivateUnit { unit_instance_id: uid, ability_index: 2 }, epoch).unwrap();
+    assert_eq!(state.players[0].fame, 0);
+    assert!(state.players[0].units_attacked_or_blocked_this_turn.is_empty());
+
+    // MoveOrInfluence (Magic Familiars ability 2)
+    let (mut state, uid) = setup_with_both_glories(mk_data::units::UNIT_MAGIC_FAMILIARS, 2, false);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ActivateUnit { unit_instance_id: uid, ability_index: 2 }, epoch).unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveChoice { choice_index: 0 }, epoch).unwrap();
+    assert_eq!(state.players[0].fame, 0);
+    assert!(state.players[0].units_attacked_or_blocked_this_turn.is_empty());
+
+    // GainCrystal (Illusionists ability 2, non-combat)
+    let (mut state, uid) = setup_with_both_glories(UNIT_ILLUSIONISTS, 2, false);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ActivateUnit { unit_instance_id: uid, ability_index: 2 }, epoch).unwrap();
+    assert_eq!(state.players[0].crystals.white, 1);
+    assert_eq!(state.players[0].fame, 0);
+    assert!(state.players[0].units_attacked_or_blocked_this_turn.is_empty());
+
+    // Pure debuff SelectCombatEnemy (Illusionists Cancel ability 1, in combat)
+    let (mut state, uid) = setup_with_both_glories(UNIT_ILLUSIONISTS, 2, true);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    push_mana_token(&mut state, 0, ManaColor::White);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ActivateUnit { unit_instance_id: uid, ability_index: 1 }, epoch).unwrap();
+    assert_eq!(state.players[0].fame, 0);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 0);
+    assert!(state.players[0].units_attacked_or_blocked_this_turn.is_empty());
+
+    // Pure debuff SelectCombatEnemy (Shocktroops Weaken ability 1 & Taunt ability 2)
+    let (mut state, uid) = setup_with_both_glories(UNIT_SHOCKTROOPS, 2, true);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ActivateUnit { unit_instance_id: uid.clone(), ability_index: 1 }, epoch).unwrap();
+    state.players[0].units[0].state = UnitState::Ready;
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ActivateUnit { unit_instance_id: uid, ability_index: 2 }, epoch).unwrap();
+    assert_eq!(state.players[0].fame, 0);
+    assert!(state.players[0].units_attacked_or_blocked_this_turn.is_empty());
+
+    // GrantAllResistances (Altem Guardians ability 2, non-combat Turn duration)
+    let (mut state, uid) = setup_with_both_glories(UNIT_ALTEM_GUARDIANS, 4, false);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ActivateUnit { unit_instance_id: uid, ability_index: 2 }, epoch).unwrap();
+    assert_eq!(state.players[0].fame, 0);
+    assert!(state.players[0].units_attacked_or_blocked_this_turn.is_empty());
+
+    // AltemMagesAttackModifier (ability 2: TransformAttacksToColdFire / AddSiegeToAllAttacks)
+    let (mut state, uid) = setup_with_both_glories(UNIT_ALTEM_MAGES, 4, true);
+    state.time_of_day = TimeOfDay::Night;
+    push_mana_token(&mut state, 0, ManaColor::Black);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ActivateUnit { unit_instance_id: uid, ability_index: 2 }, epoch).unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveChoice { choice_index: 0 }, epoch).unwrap();
+    assert_eq!(state.players[0].fame, 0);
+    assert!(state.players[0].units_attacked_or_blocked_this_turn.is_empty());
+
+    // UseBannerFear cancels an enemy attack (not a block) -> only Banner of Fear's +1 Fame, not Glory's.
+    let (mut state, uid) = setup_with_both_glories(UNIT_PEASANTS, 1, true);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_FEAR),
+        unit_instance_id: uid.clone(),
+        is_used_this_round: false,
+    });
+    let enemy_0_id = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseBannerFear {
+            unit_instance_id: uid,
+            enemy_instance_id: enemy_0_id,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].fame, 1, "Only Banner of Fear's +1 Fame should be awarded");
+    assert!(state.players[0].units_attacked_or_blocked_this_turn.is_empty());
+}
+
+#[test]
+fn banner_of_glory_unit_armor_bonus_respects_boundary_stacking_and_scope() {
+    use mk_data::cards::CARD_BANNER_OF_GLORY;
+    use mk_types::ids::{ModifierId, UnitInstanceId};
+    use mk_types::modifier::*;
+
+    let mut undo = UndoStack::new();
+
+    // 1. Poison boundary: Mummy (Attack 4 Physical Poison) vs Peasants (base 3) + Banner of Glory (+1 -> 4)
+    // Absorbed completely: no wound AND no poison.
+    let mut state = setup_combat_game(&[ENEMY_MUMMY]);
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_GLORY),
+        unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+        is_used_this_round: false,
+    });
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(!state.players[0].units[0].wounded);
+    assert!(!state.players[0].units[0].poisoned);
+
+    // 2. Stacking attached + powered Banner of Glory: Peasants (base 3) + 1 + 1 = 5
+    // Absorbs Gargoyle (5 dmg) unwounded, but Medusa (6 dmg Paralyze) destroys it.
+    let mut state = setup_combat_game(&[ENEMY_GARGOYLE, ENEMY_MEDUSA]);
+    state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_GLORY)];
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_GLORY),
+        unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+        is_used_this_round: false,
+    });
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_GLORY),
+            mana_color: None,
+        },
+        epoch,
+    )
+    .unwrap();
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(!state.players[0].units[0].wounded, "5 damage should be absorbed by effective armor 5");
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 1,
+            attack_index: 0,
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(
+        state.players[0].units.is_empty(),
+        "6 Paralyze damage (> effective armor 5) should destroy Peasants"
+    );
+
+    // 3. OneUnit-scoped UnitArmorBonus protects only the targeted unit.
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_PROWLERS]);
+    let pid = state.players[0].id.clone();
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1));
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_ONE_UNIT_ARMOR),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_BANNER_OF_GLORY),
+            player_id: pid.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::OneUnit { unit_index: 1 },
+        effect: ModifierEffect::UnitArmorBonus { amount: 1 },
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 1,
+            attack_index: 0,
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_1),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.players[0].units[0].wounded, "Unit 0 is outside OneUnit(1) scope");
+    assert!(!state.players[0].units[1].wounded, "Unit 1 is inside OneUnit(1) scope");
+
+    // 4. Multiplayer isolation: Player 0's powered Banner of Glory does NOT buff or grant Fame for Player 1.
+    let mut mp_state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    mp_state.round_phase = RoundPhase::PlayerTurns;
+    mp_state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_GLORY)];
+    mp_state.players[1]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+    mp_state.players[0].fame = 0;
+    mp_state.players[1].fame = 0;
+    let epoch = mp_state.action_epoch;
+    apply_legal_action(
+        &mut mp_state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_GLORY),
+            mana_color: None,
+        },
+        epoch,
+    )
+    .unwrap();
+    mp_state.current_player_index = 1;
+    crate::combat::execute_enter_combat(
+        &mut mp_state,
+        1,
+        &[mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    mp_state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let epoch = mp_state.action_epoch;
+    apply_legal_action(
+        &mut mp_state,
+        &mut undo,
+        1,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+            ability_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(mp_state.players[1].combat_accumulator.attack.normal, 2);
+    assert_eq!(mp_state.players[1].fame, 0);
+    assert_eq!(mp_state.players[0].fame, 0);
+
+    // Player 1's unit also does NOT receive Player 0's UnitArmorBonus.
+    mp_state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    let epoch = mp_state.action_epoch;
+    apply_legal_action(
+        &mut mp_state,
+        &mut undo,
+        1,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(mp_state.players[1].units[0].wounded);
+}
+
+#[test]
+fn banner_of_glory_basic_and_powered_stack_and_undo_restores_tracking() {
+    use mk_data::cards::CARD_BANNER_OF_GLORY;
+    use mk_types::ids::UnitInstanceId;
+    use mk_types::modifier::ModifierEffect;
+
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+    let unit_iid = UnitInstanceId::from(UNIT_INSTANCE_0);
+    state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_GLORY)];
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_GLORY),
+        unit_instance_id: unit_iid.clone(),
+        is_used_this_round: false,
+    });
+    state.players[0].fame = 0;
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_GLORY),
+            mana_color: None,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // First attack: +2 attack (base 2 + 1 attached + 1 powered = 4), +2 Fame (+1 attached + 1 powered).
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: unit_iid.clone(),
+            ability_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
+    assert_eq!(state.players[0].fame, 2);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 2);
+
+    // Undo restores Fame, combat.fame_gained, units_attacked_or_blocked_this_turn, and BannerGloryFameTracking.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_eq!(state.players[0].fame, 0);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 0);
+    assert!(state.players[0].units_attacked_or_blocked_this_turn.is_empty());
+    let tracking_empty = state.active_modifiers.iter().any(|m| {
+        matches!(
+            &m.effect,
+            ModifierEffect::BannerGloryFameTracking {
+                unit_instance_ids_awarded
+            } if unit_instance_ids_awarded.is_empty()
+        )
+    });
+    assert!(tracking_empty, "Undo must clear unit_instance_ids_awarded on BannerGloryFameTracking");
+
+    // Re-apply attack -> +2 Fame; ready and attack a 2nd time -> +1 attached Fame only (total 3).
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: unit_iid.clone(),
+            ability_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].fame, 2);
+    state.players[0].units[0].state = UnitState::Ready;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: unit_iid,
+            ability_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 8);
+    assert_eq!(state.players[0].fame, 3);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 3);
+}
+
+#[test]
+fn banner_of_glory_powered_applies_to_call_to_arms_borrowed_unit() {
+    use mk_data::cards::CARD_BANNER_OF_GLORY;
+    use mk_types::ids::{UnitId, UnitInstanceId};
+
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_GLORY), CardId::from(CARD_CALL_TO_ARMS)];
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+    // Attach basic Banner of Glory to recruited unit_0 — borrowed unit must NOT receive attached bonus.
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_GLORY),
+        unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+        is_used_this_round: false,
+    });
+    state.offers.units = vec![UnitId::from(UNIT_PEASANTS)];
+    push_mana_token(&mut state, 0, ManaColor::White);
+    state.players[0].fame = 0;
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_GLORY),
+            mana_color: None,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Cast Call to Arms basic to borrow Peasants Attack 2 from the Unit Offer.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CALL_TO_ARMS),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+
+    // Borrowed Peasants gets +1 from powered Glory (2+1=3, NOT +2 from unit_0's attached Glory)
+    // and +1 powered Fame (NOT +2).
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 3);
+    assert_eq!(state.players[0].fame, 1);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 1);
+}
+
+#[test]
+fn banner_of_glory_retroactive_call_to_arms_non_combat_and_forfeit_expiry() {
+    use mk_data::cards::CARD_BANNER_OF_GLORY;
+    use mk_types::ids::{UnitId, UnitInstanceId};
+    use mk_types::modifier::ModifierEffect;
+
+    // 1. Call to Arms borrowed attack BEFORE powered Glory -> retroactive +1 Fame when Glory
+    // is played, plus a distinct +1 Fame when recruited Peasants attacks afterward.
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].hand = vec![
+        CardId::from(CARD_CALL_TO_ARMS),
+        CardId::from(CARD_BANNER_OF_GLORY),
+    ];
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+    state.offers.units = vec![UnitId::from(UNIT_PEASANTS)];
+    push_mana_token(&mut state, 0, ManaColor::White);
+    state.players[0].fame = 0;
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CALL_TO_ARMS),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 2);
+    assert_eq!(state.players[0].fame, 0);
+    assert_eq!(state.players[0].units_attacked_or_blocked_this_turn.len(), 1);
+
+    // Play powered Banner of Glory -> retroactive +1 Fame for borrowed unit.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_GLORY),
+            mana_color: None,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].fame, 1);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 1);
+
+    // Activate recruited Peasants -> distinct ID earns second +1 Fame and +1 Attack.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+            ability_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 5); // 2 + 3
+    assert_eq!(state.players[0].fame, 2);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 2);
+
+    // 2. Playing powered Glory OUTSIDE combat after combat 1 ended credits earlier unit retroactively
+    // (state.combat == None), and ForfeitTurn retires all Turn-duration Glory modifiers + history.
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_GLORY)];
+    state.players[0].deck.clear();
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+    state.players[0].fame = 0;
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+            ability_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    // End combat before playing powered Glory.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert!(state.combat.is_none());
+
+    // Play powered Glory outside combat -> retroactive +1 Fame to player.fame.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_GLORY),
+            mana_color: None,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].fame, 1);
+
+    // ForfeitTurn must expire Turn-duration Banner of Glory modifiers and clear turn history.
+    state.end_of_round_announced_by = Some(mk_types::ids::PlayerId::from(
+        crate::dummy_player::DUMMY_PLAYER_ID,
+    ));
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ForfeitTurn, epoch).unwrap();
+    assert!(state.players[0].units_attacked_or_blocked_this_turn.is_empty());
+    assert!(!state.active_modifiers.iter().any(|m| matches!(
+        m.effect,
+        ModifierEffect::UnitCombatBonus { .. }
+            | ModifierEffect::UnitArmorBonus { .. }
+            | ModifierEffect::BannerGloryFameTracking { .. }
+    )));
+}
+
+// =========================================================================
+// Assigned banner card ownership & lifecycle (#1376)
+// =========================================================================
+
+const MOD_TB_TEST: &str = "tb_test";
+const MOD_ONE_UNIT_TEST: &str = "one_unit_test";
+
+#[test]
+fn assigned_banner_not_returned_to_hand_by_time_bending() {
+    use mk_data::cards::{CARD_BANNER_OF_COURAGE, CARD_SPACE_BENDING};
+    use mk_types::ids::{ModifierId, UnitInstanceId};
+    use mk_types::modifier::*;
+
+    let unit_0 = UnitInstanceId::from(UNIT_INSTANCE_0);
+    let mut state = setup_playing_game(vec![CARD_BANNER_OF_COURAGE, CARD_MARCH]);
+    state.players[0].deck.clear();
+    state.players[0].discard.clear();
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1));
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_COURAGE),
+            unit_instance_id: unit_0.clone(),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(
+        state.players[0].play_area.is_empty(),
+        "Assigned banner must not be placed in play_area"
+    );
+
+    // Play March and trigger Time Bending so play_area cards return to hand.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+        },
+        epoch,
+    )
+    .unwrap();
+    let pid = state.players[0].id.clone();
+    state.players[0]
+        .play_area
+        .push(CardId::from(CARD_SPACE_BENDING));
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_TB_TEST),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_SPACE_BENDING),
+            player_id: pid.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::RuleOverride {
+            rule: RuleOverride::TimeBendingActive,
+        },
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+    assert!(
+        state.players[0]
+            .hand
+            .iter()
+            .all(|c| c.as_str() != CARD_BANNER_OF_COURAGE),
+        "Time Bending must not return an assigned banner to hand"
+    );
+    assert!(
+        state.players[0]
+            .discard
+            .iter()
+            .all(|c| c.as_str() != CARD_BANNER_OF_COURAGE),
+        "Assigned banner must stay out of discard"
+    );
+    assert!(
+        state.players[0]
+            .hand
+            .iter()
+            .any(|c| c.as_str() == CARD_MARCH),
+        "Time Bending should still return normal played cards to hand"
+    );
+    assert_eq!(state.players[0].attached_banners.len(), 1);
+    assert_eq!(state.players[0].attached_banners[0].unit_instance_id, unit_0);
+
+    // Next turn must not offer re-assigning or powering the already-attached banner.
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::AssignBanner { card_id, .. }
+                | LegalAction::PlayCardPowered { card_id, .. }
+                if card_id.as_str() == CARD_BANNER_OF_COURAGE
+        )),
+        "Attached banner must not be re-playable or re-assignable after Time Bending"
+    );
+}
+
+#[test]
+fn assigned_banner_not_shuffled_into_deck_on_round_reset() {
+    use mk_data::cards::CARD_BANNER_OF_COURAGE;
+    use mk_types::ids::UnitInstanceId;
+
+    let unit_0 = UnitInstanceId::from(UNIT_INSTANCE_0);
+    let mut state = setup_playing_game(vec![CARD_BANNER_OF_COURAGE, CARD_MARCH]);
+    state.players[0].deck.clear();
+    state.players[0].discard.clear();
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1));
+    // Trigger round end immediately after this final turn.
+    state.end_of_round_announced_by = Some(state.players[0].id.clone());
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_COURAGE),
+            unit_instance_id: unit_0.clone(),
+        },
+        epoch,
+    )
+    .unwrap();
+    // Mark banner used this round so we also verify round reset refreshes it.
+    state.players[0].attached_banners[0].is_used_this_round = true;
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+    assert_eq!(state.round, 2, "Should have transitioned to round 2");
+    let p = &state.players[0];
+    assert!(
+        p.hand
+            .iter()
+            .chain(p.deck.iter())
+            .chain(p.discard.iter())
+            .chain(p.play_area.iter())
+            .all(|c| c.as_str() != CARD_BANNER_OF_COURAGE),
+        "Assigned banner must not be shuffled into deed deck or drawn on round reset"
+    );
+    assert_eq!(p.attached_banners.len(), 1);
+    assert_eq!(p.attached_banners[0].banner_id.as_str(), CARD_BANNER_OF_COURAGE);
+    assert_eq!(p.attached_banners[0].unit_instance_id, unit_0);
+    assert!(
+        !p.attached_banners[0].is_used_this_round,
+        "Round reset should flip attached banners face up"
+    );
+    assert_eq!(p.hand, vec![CardId::from(CARD_MARCH)]);
+}
+
+#[test]
+fn assigning_another_banner_to_same_unit_discards_previous_banner() {
+    use mk_data::cards::{CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FORTITUDE};
+    use mk_types::ids::UnitInstanceId;
+
+    let unit_0 = UnitInstanceId::from(UNIT_INSTANCE_0);
+    let mut state = setup_playing_game(vec![CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FORTITUDE]);
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_COURAGE),
+            unit_instance_id: unit_0.clone(),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Assign Banner of Fortitude to the same unit — Courage moves to discard (Rulebook 8a).
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_FORTITUDE),
+            unit_instance_id: unit_0.clone(),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(state.players[0].hand.is_empty());
+    assert!(state.players[0].play_area.is_empty());
+    assert_eq!(
+        state.players[0].discard,
+        vec![CardId::from(CARD_BANNER_OF_COURAGE)]
+    );
+    assert_eq!(state.players[0].attached_banners.len(), 1);
+    assert_eq!(
+        state.players[0].attached_banners[0].banner_id.as_str(),
+        CARD_BANNER_OF_FORTITUDE
+    );
+    assert_eq!(state.players[0].attached_banners[0].unit_instance_id, unit_0);
+
+    // Undo restores the previous banner attachment and hand/discard cleanly.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_eq!(
+        state.players[0].hand,
+        vec![CardId::from(CARD_BANNER_OF_FORTITUDE)]
+    );
+    assert!(state.players[0].discard.is_empty());
+    assert_eq!(state.players[0].attached_banners.len(), 1);
+    assert_eq!(
+        state.players[0].attached_banners[0].banner_id.as_str(),
+        CARD_BANNER_OF_COURAGE
+    );
+}
+
+#[test]
+fn disband_unit_for_reward_detaches_banner_rejects_bonds_unit_and_reindexes_modifiers() {
+    use mk_data::cards::CARD_BANNER_OF_COURAGE;
+    use mk_types::ids::{ModifierId, UnitId, UnitInstanceId};
+    use mk_types::modifier::*;
+    use mk_types::pending::{ActivePending, SiteReward};
+
+    let unit_0 = UnitInstanceId::from(UNIT_INSTANCE_0);
+    let unit_1 = UnitInstanceId::from(UNIT_INSTANCE_1);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].command_tokens = 2;
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1));
+    state.players[0].bonds_of_loyalty_unit_instance_id = Some(unit_1.clone());
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
+        unit_instance_id: unit_0.clone(),
+        is_used_this_round: false,
+    });
+    let pid = state.players[0].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_ONE_UNIT_TEST),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_MARCH),
+            player_id: pid.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::OneUnit { unit_index: 1 },
+        effect: ModifierEffect::UnitCombatBonus {
+            attack_bonus: 1,
+            block_bonus: 1,
+        },
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+    state.offers.units = vec![UnitId::from(UNIT_HERBALIST)];
+    state.decks.unit_deck = vec![UnitId::from(UNIT_FORESTERS)];
+    state.players[0].pending.active = Some(ActivePending::SiteRewardChoice {
+        reward: SiteReward::Unit,
+        reward_index: 0,
+    });
+
+    // Enumeration must offer ordinary unit_0 for disband, NOT Bonds of Loyalty unit_1.
+    let mut undo = UndoStack::new();
+    undo.save(&state);
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let disband_targets: Vec<UnitInstanceId> = legal
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::DisbandUnitForReward { unit_instance_id, .. } => {
+                Some(unit_instance_id.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        disband_targets,
+        vec![unit_0.clone()],
+        "Bonds of Loyalty unit must not be offered as a DisbandUnitForReward target"
+    );
+
+    // Direct DisbandUnitForReward targeting Bonds of Loyalty unit_1 must be rejected cleanly.
+    let epoch = state.action_epoch;
+    let bonds_err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DisbandUnitForReward {
+            unit_instance_id: unit_1.clone(),
+            reward_unit_id: UnitId::from(UNIT_HERBALIST),
+        },
+        epoch,
+    );
+    assert!(bonds_err.is_err());
+    assert!(
+        undo.can_undo(),
+        "Rejected Bonds DisbandUnitForReward must not clear undo checkpoint"
+    );
+    assert_eq!(state.players[0].bonds_of_loyalty_unit_instance_id, Some(unit_1.clone()));
+    assert!(state.players[0].pending.active.is_some());
+
+    // Rejected DisbandUnitForReward (reward unit not in offer) must not mutate state or undo stack.
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DisbandUnitForReward {
+            unit_instance_id: unit_0.clone(),
+            reward_unit_id: UnitId::from(UNIT_FORESTERS),
+        },
+        epoch,
+    );
+    assert!(err.is_err());
+    assert!(undo.can_undo(), "Rejected DisbandUnitForReward must not clear undo checkpoint");
+    assert!(state.players[0].pending.active.is_some());
+    assert_eq!(state.players[0].units.len(), 2);
+
+    // Valid DisbandUnitForReward on ordinary unit_0 detaches banner to discard and reindexes OneUnit.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DisbandUnitForReward {
+            unit_instance_id: unit_0,
+            reward_unit_id: UnitId::from(UNIT_HERBALIST),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(state.players[0].attached_banners.is_empty());
+    assert_eq!(
+        state.players[0].discard,
+        vec![CardId::from(CARD_BANNER_OF_COURAGE)]
+    );
+    assert_eq!(
+        state.players[0].bonds_of_loyalty_unit_instance_id,
+        Some(unit_1.clone())
+    );
+    assert_eq!(state.players[0].units[0].instance_id, unit_1);
+    assert!(matches!(
+        state.active_modifiers[0].scope,
+        ModifierScope::OneUnit { unit_index: 0 }
+    ));
+}
+
+#[test]
+fn unit_destroyed_with_mysterious_box_banner_does_not_duplicate_card() {
+    use mk_data::cards::{CARD_BANNER_OF_COURAGE, CARD_MYSTERIOUS_BOX};
+    use mk_types::ids::UnitInstanceId;
+    use mk_types::state::{MysteriousBoxState, MysteriousBoxUsage};
+
+    let unit_0 = UnitInstanceId::from(UNIT_INSTANCE_0);
+    let mut state = setup_combat_game(&[ENEMY_MEDUSA]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+    state.players[0].play_area.push(CardId::from(CARD_MYSTERIOUS_BOX));
+    state.players[0].mysterious_box_state = Some(MysteriousBoxState {
+        revealed_artifact_id: CardId::from(CARD_BANNER_OF_COURAGE),
+        used_as: MysteriousBoxUsage::Banner,
+        played_card_from_hand_before_play: true,
+    });
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_MYSTERIOUS_BOX),
+        unit_instance_id: unit_0.clone(),
+        is_used_this_round: false,
+    });
+    state.players[0].flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: unit_0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Temporary attachment removed without duplicating mysterious_box into discard early.
+    assert!(state.players[0].units.is_empty());
+    assert!(state.players[0].attached_banners.is_empty());
+    assert!(state.players[0].discard.is_empty());
+    assert_eq!(
+        state.players[0].play_area,
+        vec![CardId::from(CARD_MYSTERIOUS_BOX)]
+    );
+
+    // End combat and end turn: apply_mysterious_box_cleanup moves mysterious_box to discard once.
+    state.combat = None;
+    crate::end_turn::end_turn(&mut state, 0).unwrap();
+    let box_in_discard = state.players[0]
+        .discard
+        .iter()
+        .filter(|c| c.as_str() == CARD_MYSTERIOUS_BOX)
+        .count();
+    assert_eq!(box_in_discard, 1, "Mysterious Box must appear in discard exactly once");
+    assert!(state.players[0].play_area.is_empty());
+}
+
+#[test]
+fn assigned_banner_counts_for_greatest_loot_without_double_counting_mysterious_box() {
+    use mk_data::cards::{CARD_BANNER_OF_GLORY, CARD_MYSTERIOUS_BOX};
+    use mk_types::ids::UnitInstanceId;
+    use mk_types::scoring::{AchievementCategory, POINTS_PER_ARTIFACT};
+
+    let unit_0 = UnitInstanceId::from(UNIT_INSTANCE_0);
+    let mut state = setup_playing_game(vec![CARD_BANNER_OF_GLORY]);
+    state.players[0].deck.clear();
+    state.players[0].discard.clear();
+    state.players[0].crystals = Crystals::default();
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_GLORY),
+            unit_instance_id: unit_0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(
+        crate::scoring::calculate_category_base_points(
+            AchievementCategory::GreatestLoot,
+            &state.players[0],
+            &state,
+        ),
+        POINTS_PER_ARTIFACT,
+        "Assigned banner in attached_banners must still score Greatest Loot"
+    );
+
+    // Temporary Mysterious Box attached to a live unit while also in play_area scores once.
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1));
+    state.players[0].play_area.push(CardId::from(CARD_MYSTERIOUS_BOX));
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_MYSTERIOUS_BOX),
+        unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_1),
+        is_used_this_round: false,
+    });
+    assert_eq!(
+        crate::scoring::calculate_category_base_points(
+            AchievementCategory::GreatestLoot,
+            &state.players[0],
+            &state,
+        ),
+        2 * POINTS_PER_ARTIFACT,
+        "Temporary Mysterious Box banner must not be double-counted"
+    );
+}
+
+#[test]
+fn assign_banner_supports_all_six_banners_and_validates_before_mutating_undo() {
+    use mk_data::cards::{BANNER_CARD_IDS, CARD_BANNER_OF_COURAGE};
+    use mk_types::ids::UnitInstanceId;
+
+    let mut state = setup_playing_game(BANNER_CARD_IDS.to_vec());
+    for i in 0..BANNER_CARD_IDS.len() {
+        let iid = format!("unit_{}", i);
+        state.players[0]
+            .units
+            .push(make_ready_unit(&iid, UNIT_PEASANTS, 1));
+    }
+
+    let mut undo = UndoStack::new();
+    for (i, &banner_id) in BANNER_CARD_IDS.iter().enumerate() {
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::AssignBanner {
+                hand_index: 0,
+                card_id: CardId::from(banner_id),
+                unit_instance_id: UnitInstanceId::from(format!("unit_{}", i)),
+            },
+            epoch,
+        )
+        .unwrap();
+    }
+    assert_eq!(state.players[0].attached_banners.len(), BANNER_CARD_IDS.len());
+    assert!(state.players[0].play_area.is_empty());
+
+    // Invalid AssignBanner calls must fail without touching undo_stack or state.
+    let mut reject_state = setup_playing_game(vec![CARD_MARCH, CARD_BANNER_OF_COURAGE]);
+    reject_state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+    let mut reject_undo = UndoStack::new();
+
+    // Non-banner card rejected
+    let epoch = reject_state.action_epoch;
+    assert!(apply_legal_action(
+        &mut reject_state,
+        &mut reject_undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+        },
+        epoch,
+    )
+    .is_err());
+    assert!(!reject_undo.can_undo());
+
+    // During combat rejected
+    reject_state.combat = Some(Box::new(CombatState::default()));
+    let epoch = reject_state.action_epoch;
+    assert!(apply_legal_action(
+        &mut reject_state,
+        &mut reject_undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 1,
+            card_id: CardId::from(CARD_BANNER_OF_COURAGE),
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+        },
+        epoch,
+    )
+    .is_err());
+    assert!(!reject_undo.can_undo());
+
+    // While resting rejected
+    reject_state.combat = None;
+    reject_state.players[0].flags.insert(PlayerFlags::IS_RESTING);
+    let epoch = reject_state.action_epoch;
+    assert!(apply_legal_action(
+        &mut reject_state,
+        &mut reject_undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 1,
+            card_id: CardId::from(CARD_BANNER_OF_COURAGE),
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+        },
+        epoch,
+    )
+    .is_err());
+    assert!(!reject_undo.can_undo());
+
+    // Duplicate same banner on same unit rejected
+    reject_state.players[0].flags.remove(PlayerFlags::IS_RESTING);
+    reject_state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
+        unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+        is_used_this_round: false,
+    });
+    let epoch = reject_state.action_epoch;
+    assert!(apply_legal_action(
+        &mut reject_state,
+        &mut reject_undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 1,
+            card_id: CardId::from(CARD_BANNER_OF_COURAGE),
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+        },
+        epoch,
+    )
+    .is_err());
+    assert!(!reject_undo.can_undo());
+    assert_eq!(reject_state.players[0].hand.len(), 2);
+
+    // Active pending choice rejected
+    reject_state.players[0].attached_banners.clear();
+    reject_state.players[0].pending.active =
+        Some(mk_types::pending::ActivePending::BannerProtectionChoice);
+    let epoch = reject_state.action_epoch;
+    assert!(apply_legal_action(
+        &mut reject_state,
+        &mut reject_undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 1,
+            card_id: CardId::from(CARD_BANNER_OF_COURAGE),
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+        },
+        epoch,
+    )
+    .is_err());
+    assert!(!reject_undo.can_undo());
+    assert!(
+        matches!(
+            reject_state.players[0].pending.active,
+            Some(mk_types::pending::ActivePending::BannerProtectionChoice)
+        ),
+        "Rejected AssignBanner must preserve active pending choice"
+    );
+}
+
+#[test]
+fn assign_banner_capacity_guard_matches_enumeration_and_allows_replacement() {
+    use mk_data::cards::{CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FORTITUDE};
+    use mk_types::ids::UnitInstanceId;
+    use mk_types::state::MAX_BANNERS;
+
+    let unit_0 = UnitInstanceId::from(UNIT_INSTANCE_0);
+    let unit_1 = UnitInstanceId::from(UNIT_INSTANCE_1);
+    let mut state = setup_playing_game(vec![CARD_BANNER_OF_FORTITUDE]);
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1));
+
+    // Fill attached_banners to MAX_BANNERS on unit_0 while leaving unit_1 unbannered.
+    for _ in 0..MAX_BANNERS {
+        state.players[0].attached_banners.push(BannerAttachment {
+            banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
+            unit_instance_id: unit_0.clone(),
+            is_used_this_round: false,
+        });
+    }
+
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let assign_targets: Vec<UnitInstanceId> = legal
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::AssignBanner { unit_instance_id, .. } => Some(unit_instance_id.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        assign_targets,
+        vec![unit_0.clone()],
+        "At full capacity, only replacing an already-bannered unit should be enumerated"
+    );
+
+    // Direct apply to unbannered unit_1 must be rejected without panicking or saving undo.
+    let epoch = state.action_epoch;
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_FORTITUDE),
+            unit_instance_id: unit_1,
+        },
+        epoch,
+    )
+    .is_err());
+    assert!(!undo.can_undo());
+
+    // Direct apply replacing unit_0's banners succeeds cleanly.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_FORTITUDE),
+            unit_instance_id: unit_0.clone(),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].attached_banners.len(), 1);
+    assert_eq!(
+        state.players[0].attached_banners[0].banner_id.as_str(),
+        CARD_BANNER_OF_FORTITUDE
+    );
+    assert_eq!(state.players[0].discard.len(), MAX_BANNERS);
 }
 

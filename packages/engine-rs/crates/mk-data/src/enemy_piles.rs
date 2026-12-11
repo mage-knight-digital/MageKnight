@@ -31,7 +31,7 @@ pub fn create_enemy_token_piles(rng: &mut RngState) -> EnemyTokenPiles {
             let copies = get_enemy(id).map(|e| e.copies).unwrap_or(2);
             for _ in 0..copies {
                 counter += 1;
-                tokens.push(EnemyTokenId::from(format!("{}_{}", id, counter)));
+                tokens.push(EnemyTokenId::from(format_enemy_token_id(id, counter)));
             }
         }
         rng.shuffle(&mut tokens);
@@ -46,6 +46,13 @@ pub fn create_enemy_token_piles(rng: &mut RngState) -> EnemyTokenPiles {
 // =============================================================================
 // Token ID helpers
 // =============================================================================
+
+/// Format an enemy token ID from its canonical enemy ID and 1-based copy counter.
+///
+/// Inverse of [`enemy_id_from_token`]. Example: `(ENEMY_CURSED_HAGS, 3)` → `"cursed_hags_3"`.
+pub fn format_enemy_token_id(enemy_id: &str, counter: u32) -> String {
+    format!("{enemy_id}_{counter}")
+}
 
 /// Extract the enemy definition ID from a token ID.
 ///
@@ -227,20 +234,26 @@ mod tests {
 
     #[test]
     fn enemy_id_from_token_simple() {
-        let token = EnemyTokenId::from("prowlers_1");
-        assert_eq!(enemy_id_from_token(&token), "prowlers");
+        use crate::enemies::ENEMY_PROWLERS;
+        let token = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+        assert_eq!(token.as_str(), "prowlers_1");
+        assert_eq!(enemy_id_from_token(&token), ENEMY_PROWLERS);
     }
 
     #[test]
     fn enemy_id_from_token_underscored() {
-        let token = EnemyTokenId::from("cursed_hags_3");
-        assert_eq!(enemy_id_from_token(&token), "cursed_hags");
+        use crate::enemies::ENEMY_CURSED_HAGS;
+        let token = EnemyTokenId::from(format_enemy_token_id(ENEMY_CURSED_HAGS, 3));
+        assert_eq!(token.as_str(), "cursed_hags_3");
+        assert_eq!(enemy_id_from_token(&token), ENEMY_CURSED_HAGS);
     }
 
     #[test]
     fn enemy_id_from_token_deep_underscored() {
-        let token = EnemyTokenId::from("orc_war_beasts_7");
-        assert_eq!(enemy_id_from_token(&token), "orc_war_beasts");
+        use crate::enemies::ENEMY_ORC_WAR_BEASTS;
+        let token = EnemyTokenId::from(format_enemy_token_id(ENEMY_ORC_WAR_BEASTS, 7));
+        assert_eq!(token.as_str(), "orc_war_beasts_7");
+        assert_eq!(enemy_id_from_token(&token), ENEMY_ORC_WAR_BEASTS);
     }
 
     #[test]

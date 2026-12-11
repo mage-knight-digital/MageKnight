@@ -1,7 +1,7 @@
 //! Room registry, pre-game lobby state, session bootstrap, and online gameplay orchestration.
 
 use axum::http::StatusCode;
-use mk_engine::action_pipeline::{apply_legal_action, ApplyError};
+use mk_engine::action_pipeline::{apply_checked_action, CheckedApplyError};
 use mk_engine::client_state::to_client_state;
 use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
 use mk_engine::setup::{create_multiplayer_game, place_initial_tiles};
@@ -21,7 +21,7 @@ use crate::protocol::{
     ServerMessage, DEFAULT_PLAYER_ID, ERR_ACTION_NOT_LEGAL, ERR_GAME_ALREADY_STARTED,
     ERR_GAME_FULL, ERR_GAME_NOT_FOUND, ERR_GAME_NOT_STARTED, ERR_HERO_ALREADY_TAKEN,
     ERR_HERO_NOT_AVAILABLE, ERR_INTERNAL, ERR_INVALID_PLAYER_COUNT, ERR_INVALID_SCENARIO,
-    ERR_INVALID_SESSION, ERR_NOTHING_TO_UNDO, ERR_NOT_IN_LOBBY, ERR_NOT_IN_ROOM,
+    ERR_INVALID_SESSION, ERR_NOT_IN_LOBBY, ERR_NOT_IN_ROOM,
     ERR_SERVER_AT_CAPACITY, ERR_SESSION_SUPERSEDED, ERR_SLOW_CLIENT, ERR_STALE_EPOCH,
     MAX_ONLINE_PLAYERS, MIN_ONLINE_PLAYERS, PLAYER_ID_PREFIX, REDACTED_ONLINE_SEED,
 };
@@ -145,9 +145,20 @@ pub enum LobbyError {
     PlayerNotInRoom,
     StaleEpoch { expected: u64, got: u64 },
     ActionNotLegal,
-    NothingToUndo,
     ServerAtCapacity,
     Internal(String),
+}
+
+impl From<CheckedApplyError> for LobbyError {
+    fn from(err: CheckedApplyError) -> Self {
+        match err {
+            CheckedApplyError::StaleActionSet { expected, got } => {
+                Self::StaleEpoch { expected, got }
+            }
+            CheckedApplyError::ActionNotLegal => Self::ActionNotLegal,
+            CheckedApplyError::InternalError(msg) => Self::Internal(msg),
+        }
+    }
 }
 
 impl LobbyError {
@@ -168,7 +179,6 @@ impl LobbyError {
             Self::PlayerNotInRoom => ERR_NOT_IN_ROOM,
             Self::StaleEpoch { .. } => ERR_STALE_EPOCH,
             Self::ActionNotLegal => ERR_ACTION_NOT_LEGAL,
-            Self::NothingToUndo => ERR_NOTHING_TO_UNDO,
             Self::ServerAtCapacity => ERR_SERVER_AT_CAPACITY,
             Self::Internal(_) => ERR_INTERNAL,
         }
@@ -207,7 +217,6 @@ impl LobbyError {
                 format!("Stale epoch: state is at {expected}, you sent {got}. Re-fetch actions.")
             }
             Self::ActionNotLegal => "Action is not currently legal for this player.".to_string(),
-            Self::NothingToUndo => "Nothing to undo.".to_string(),
             Self::ServerAtCapacity => "Server room capacity reached. Try again later.".to_string(),
             Self::Internal(msg) => format!("Internal error: {msg}"),
         }
@@ -227,8 +236,7 @@ impl LobbyError {
             | Self::GameNotStarted(_)
             | Self::GameFull(_)
             | Self::SessionSuperseded
-            | Self::StaleEpoch { .. }
-            | Self::NothingToUndo => StatusCode::CONFLICT,
+            | Self::StaleEpoch { .. } => StatusCode::CONFLICT,
             Self::ServerAtCapacity | Self::SlowClient => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -975,80 +983,16 @@ impl RoomRegistry {
                 .as_mut()
                 .ok_or(LobbyError::GameNotStarted(key))?;
 
-            if game.state.action_epoch != epoch {
-                return Err(LobbyError::StaleEpoch {
-                    expected: game.state.action_epoch,
-                    got: epoch,
-                });
-            }
-
-            let action_set =
-                enumerate_legal_actions_with_undo(&game.state, player_idx, &game.undo_stack);
-            if !action_set.actions.contains(action) {
-                return Err(LobbyError::ActionNotLegal);
-            }
-
-            let result = apply_legal_action(
+            let result = apply_checked_action(
                 &mut game.state,
                 &mut game.undo_stack,
                 player_idx,
                 action,
                 epoch,
-            )
-            .map_err(|err| match err {
-                ApplyError::StaleActionSet { expected, got } => {
-                    LobbyError::StaleEpoch { expected, got }
-                }
-                ApplyError::InternalError(msg) => LobbyError::Internal(msg),
-            })?;
+            )?;
             result.events
         };
 
-        broadcast_state_updates(entry, &events, &self.clock);
-        Ok(())
-    }
-
-    pub fn undo(&mut self, game_id: &str, player_id: &str, conn_id: u64) -> Result<(), LobbyError> {
-        let now = self.clock.now();
-        let key = normalize_game_id(game_id);
-        self.remove_if_expired(&key, now);
-
-        let entry = self
-            .rooms
-            .get_mut(&key)
-            .ok_or_else(|| LobbyError::GameNotFound(key.clone()))?;
-
-        verify_active_connection(entry, player_id, conn_id)?;
-
-        let player_idx = entry
-            .room
-            .slot_index_for_player(player_id)
-            .ok_or(LobbyError::PlayerNotInRoom)?;
-
-        {
-            let game = entry
-                .room
-                .started_game
-                .as_mut()
-                .ok_or(LobbyError::GameNotStarted(key))?;
-
-            let action_set =
-                enumerate_legal_actions_with_undo(&game.state, player_idx, &game.undo_stack);
-            if !action_set.actions.contains(&LegalAction::Undo) {
-                return Err(LobbyError::NothingToUndo);
-            }
-
-            let next_epoch = game.state.action_epoch + 1;
-            let Some(mut restored) = game.undo_stack.undo() else {
-                return Err(LobbyError::NothingToUndo);
-            };
-            restored.action_epoch = next_epoch;
-            game.state = restored;
-        }
-
-        let events = [GameEvent::Undone {
-            player_id: PlayerId::from(player_id),
-        }];
         broadcast_state_updates(entry, &events, &self.clock);
         Ok(())
     }
@@ -1174,13 +1118,13 @@ fn broadcast_state_updates(entry: &mut RoomEntry, events: &[GameEvent], clock: &
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::{
-        SCENARIO_FULL_CONQUEST_2P, SCENARIO_FULL_CONQUEST_3P, SCENARIO_FULL_CONQUEST_4P,
+    use mk_data::scenarios::{
+        SCENARIO_BLITZ_CONQUEST_2P, SCENARIO_FULL_CONQUEST_2P, SCENARIO_FULL_CONQUEST_3P,
+        SCENARIO_FULL_CONQUEST_4P,
     };
     use mk_types::ids::TacticId;
 
     const TEST_PLAYER_1: &str = "player_1";
-    const TEST_SCENARIO_BLITZ_2P: &str = "blitz_conquest_2p";
 
     fn drain_messages(rx: &mut mpsc::Receiver<ServerMessage>) -> Vec<ServerMessage> {
         let mut out = Vec::new();
@@ -1229,7 +1173,9 @@ mod tests {
         let mut undo = UndoStack::new();
         let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
         let action = LegalAction::ResolveChoice { choice_index: 1 };
-        let result = apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).unwrap();
+        let result =
+            mk_engine::action_pipeline::apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch)
+                .unwrap();
         let update = make_player_state_update(&state, &undo, 1, result.events);
         let serialized = serde_json::to_value(update).unwrap();
         let event = serialized["events"]
@@ -1274,9 +1220,9 @@ mod tests {
         }
 
         let blitz = reg
-            .create_room(2, Some(TEST_SCENARIO_BLITZ_2P.to_string()), Some(42), None)
+            .create_room(2, Some(SCENARIO_BLITZ_CONQUEST_2P.to_string()), Some(42), None)
             .unwrap();
-        assert_eq!(blitz.lobby.scenario_id, TEST_SCENARIO_BLITZ_2P);
+        assert_eq!(blitz.lobby.scenario_id, SCENARIO_BLITZ_CONQUEST_2P);
 
         let mismatch = reg.create_room(
             2,
@@ -1465,7 +1411,14 @@ mod tests {
             LobbyError::GameNotStarted(p0.game_id.clone())
         );
         assert_eq!(
-            reg.undo(&p0.game_id, &p0.player_id, c0.conn_id).unwrap_err(),
+            reg.apply_action(
+                &p0.game_id,
+                &p0.player_id,
+                c0.conn_id,
+                &LegalAction::Undo,
+                0,
+            )
+            .unwrap_err(),
             LobbyError::GameNotStarted(p0.game_id.clone())
         );
 
@@ -1570,8 +1523,14 @@ mod tests {
             LobbyError::SessionSuperseded
         );
         assert_eq!(
-            reg.undo(&p0.game_id, &p0.player_id, old_conn.conn_id)
-                .unwrap_err(),
+            reg.apply_action(
+                &p0.game_id,
+                &p0.player_id,
+                old_conn.conn_id,
+                &LegalAction::Undo,
+                0,
+            )
+            .unwrap_err(),
             LobbyError::SessionSuperseded
         );
 
@@ -1624,9 +1583,15 @@ mod tests {
             LobbyError::ActionNotLegal
         );
         assert_eq!(
-            reg.undo(&p0.game_id, &p0.player_id, c0.conn_id)
-                .unwrap_err(),
-            LobbyError::NothingToUndo
+            reg.apply_action(
+                &p0.game_id,
+                &p0.player_id,
+                c0.conn_id,
+                &LegalAction::Undo,
+                epoch0,
+            )
+            .unwrap_err(),
+            LobbyError::ActionNotLegal
         );
 
         // Stale epoch is rejected
@@ -1743,14 +1708,47 @@ mod tests {
         assert!(post_play_epoch > turn_epoch);
 
         // Even with a non-empty undo_stack, the INACTIVE player cannot undo!
+        let pre_reject_epoch = reg.inspect_room_game(&p0.game_id, |s| s.action_epoch);
         assert_eq!(
-            reg.undo(&p0.game_id, &inactive_pid, inactive_cid)
-                .unwrap_err(),
-            LobbyError::NothingToUndo
+            reg.apply_action(
+                &p0.game_id,
+                &inactive_pid,
+                inactive_cid,
+                &LegalAction::Undo,
+                post_play_epoch,
+            )
+            .unwrap_err(),
+            LobbyError::ActionNotLegal
+        );
+        // Active player sending Undo with a stale epoch is rejected without mutating state.
+        assert_eq!(
+            reg.apply_action(
+                &p0.game_id,
+                &active_pid,
+                active_cid,
+                &LegalAction::Undo,
+                turn_epoch,
+            )
+            .unwrap_err(),
+            LobbyError::StaleEpoch {
+                expected: post_play_epoch,
+                got: turn_epoch,
+            }
+        );
+        assert_eq!(
+            reg.inspect_room_game(&p0.game_id, |s| s.action_epoch),
+            pre_reject_epoch
         );
 
-        // Active player undoes -> broadcasts Undone AND advances epoch strictly monotonically
-        reg.undo(&p0.game_id, &active_pid, active_cid).unwrap();
+        // Active player undoes via epoch-bound Action -> broadcasts only Undone AND advances epoch by 1
+        reg.apply_action(
+            &p0.game_id,
+            &active_pid,
+            active_cid,
+            &LegalAction::Undo,
+            post_play_epoch,
+        )
+        .unwrap();
         let after_undo_msgs = if active_pid == DEFAULT_PLAYER_ID {
             drain_messages(&mut rx0)
         } else {
@@ -1760,14 +1758,53 @@ mod tests {
             ServerMessage::StateUpdate { epoch, events, .. } => (*epoch, events),
             other => panic!("expected StateUpdate after undo, got {other:?}"),
         };
-        assert!(
-            post_undo_epoch > post_play_epoch,
-            "Epoch must strictly increase across undo (got {post_undo_epoch} <= {post_play_epoch})"
+        assert_eq!(
+            post_undo_epoch,
+            post_play_epoch + 1,
+            "Epoch must advance by 1 across undo (got {post_undo_epoch}, expected {})",
+            post_play_epoch + 1
         );
-        assert!(undo_events.iter().any(|ev| matches!(
-            ev,
-            GameEvent::Undone { player_id } if player_id.as_str() == active_pid
-        )));
+        assert_eq!(
+            undo_events,
+            &vec![GameEvent::Undone {
+                player_id: PlayerId::from(active_pid.as_str()),
+            }]
+        );
+
+        // Second Undo when nothing remains to undo returns ActionNotLegal without changing epoch
+        assert_eq!(
+            reg.apply_action(
+                &p0.game_id,
+                &active_pid,
+                active_cid,
+                &LegalAction::Undo,
+                post_undo_epoch,
+            )
+            .unwrap_err(),
+            LobbyError::ActionNotLegal
+        );
+        assert_eq!(
+            reg.inspect_room_game(&p0.game_id, |s| s.action_epoch),
+            post_undo_epoch
+        );
+
+        // Reconnecting after undo delivers a StateUpdate at the monotonic post-undo epoch
+        let active_token = if active_pid == DEFAULT_PLAYER_ID {
+            &p0.session_token
+        } else {
+            &p1.session_token
+        };
+        let (tx_re, mut rx_re) = mpsc::channel(CONNECTION_QUEUE_CAPACITY);
+        let (re_conn, _re_close_rx) = reg
+            .attach_connection(&p0.game_id, active_token, tx_re)
+            .unwrap();
+        let active_cid = re_conn.conn_id;
+        let re_msgs = drain_messages(&mut rx_re);
+        let re_epoch = match re_msgs.last().unwrap() {
+            ServerMessage::StateUpdate { epoch, .. } => *epoch,
+            other => panic!("expected StateUpdate on reconnect after undo, got {other:?}"),
+        };
+        assert_eq!(re_epoch, post_undo_epoch);
 
         // Replaying the pre-undo epoch fails with StaleEpoch
         assert_eq!(
@@ -1918,7 +1955,7 @@ mod tests {
         let err = reg
             .create_room(
                 2,
-                Some(crate::protocol::SCENARIO_FULL_CONQUEST_2P.to_string()),
+                Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
                 Some(42),
                 Some(Hero::Wolfhawk),
             )
@@ -1929,7 +1966,7 @@ mod tests {
         let p0 = reg
             .create_room(
                 2,
-                Some(crate::protocol::SCENARIO_FULL_CONQUEST_2P.to_string()),
+                Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
                 Some(42),
                 Some(Hero::Arythea),
             )
@@ -1984,7 +2021,13 @@ mod tests {
         assert_eq!(err.code(), ERR_SLOW_CLIENT);
 
         let undo_err = reg
-            .undo(&p0.game_id, &p0.player_id, c0.conn_id)
+            .apply_action(
+                &p0.game_id,
+                &p0.player_id,
+                c0.conn_id,
+                &LegalAction::Undo,
+                0,
+            )
             .unwrap_err();
         assert_eq!(undo_err, LobbyError::SlowClient);
 

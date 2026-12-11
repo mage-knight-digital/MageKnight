@@ -182,6 +182,7 @@ fn create_player(
         cards_played_this_turn: 0,
         wounds_healed_from_hand_this_turn: 0,
         units_healed_this_turn: Vec::new(),
+        units_attacked_or_blocked_this_turn: Vec::new(),
         units_recruited_this_interaction: Vec::new(),
         spell_colors_cast_this_turn: Vec::new(),
         spells_cast_by_color_this_turn: BTreeMap::new(),
@@ -437,9 +438,8 @@ pub fn create_solo_game_with_scenario(
         pending_cooperative_assault: None,
         final_score_result: None,
 
-        mana_overload_center: None,
-        mana_enhancement_center: None,
-        source_opening_center: None,
+        interactive_skill_center: Vec::new(),
+        pending_source_opening_returns: Vec::new(),
 
         dummy_player: Some(dummy),
 
@@ -607,9 +607,8 @@ pub fn create_multiplayer_game(
         pending_cooperative_assault: None,
         final_score_result: None,
 
-        mana_overload_center: None,
-        mana_enhancement_center: None,
-        source_opening_center: None,
+        interactive_skill_center: Vec::new(),
+        pending_source_opening_returns: Vec::new(),
 
         dummy_player: None,
 
@@ -626,7 +625,12 @@ pub fn create_multiplayer_game(
 /// Convenience wrapper around `create_multiplayer_game()` for tests.
 pub fn create_two_player_game(seed: u32, hero1: Hero, hero2: Hero) -> GameState {
     let scenario_config = mk_data::scenarios::first_reconnaissance_2p();
-    create_multiplayer_game(seed, &[hero1, hero2], scenario_config, "first_reconnaissance_2p")
+    create_multiplayer_game(
+        seed,
+        &[hero1, hero2],
+        scenario_config,
+        mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_2P,
+    )
 }
 
 /// Place initial countryside tiles adjacent to the starting tile.
@@ -784,6 +788,11 @@ fn initial_tile_directions(shape: MapShape) -> &'static [HexDirection] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mk_data::scenarios::{
+        SCENARIO_FIRST_RECONNAISSANCE_3P, SCENARIO_FIRST_RECONNAISSANCE_4P,
+        SCENARIO_FULL_CONQUEST_2P,
+    };
+    use mk_data::tactics::{TACTIC_EARLY_BIRD, TACTIC_THE_RIGHT_MOMENT};
 
     #[test]
     fn solo_game_creates_valid_state() {
@@ -913,8 +922,8 @@ mod tests {
         let state = create_solo_game(42, Hero::Arythea);
 
         assert_eq!(state.available_tactics.len(), 6);
-        assert_eq!(state.available_tactics[0].as_str(), "early_bird");
-        assert_eq!(state.available_tactics[5].as_str(), "the_right_moment");
+        assert_eq!(state.available_tactics[0].as_str(), TACTIC_EARLY_BIRD);
+        assert_eq!(state.available_tactics[5].as_str(), TACTIC_THE_RIGHT_MOMENT);
     }
 
     #[test]
@@ -1088,7 +1097,7 @@ mod tests {
             42,
             &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
             config,
-            "first_reconnaissance_3p",
+            SCENARIO_FIRST_RECONNAISSANCE_3P,
         );
 
         assert_eq!(state.players.len(), 3);
@@ -1107,7 +1116,7 @@ mod tests {
             42,
             &[Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas],
             config,
-            "first_reconnaissance_4p",
+            SCENARIO_FIRST_RECONNAISSANCE_4P,
         );
 
         assert_eq!(state.players.len(), 4);
@@ -1361,7 +1370,7 @@ mod tests {
             42,
             &[Hero::Arythea, Hero::Krang],
             base_config.clone(),
-            "full_conquest_2p",
+            SCENARIO_FULL_CONQUEST_2P,
         )
         .unwrap_err();
         assert_eq!(
@@ -1378,7 +1387,7 @@ mod tests {
             42,
             &[Hero::Arythea, Hero::Krang],
             enabled_config,
-            "full_conquest_2p",
+            SCENARIO_FULL_CONQUEST_2P,
         )
         .unwrap();
         assert_eq!(state.players.len(), 2);
@@ -1387,14 +1396,13 @@ mod tests {
 
     #[test]
     fn solo_and_multiplayer_decks_reflect_enabled_expansions() {
-        const MANA_DRAW: &str = "mana_draw";
-        const MANA_PULL: &str = "arythea_mana_pull";
-        const IMPROVISATION: &str = "improvisation";
-        const INSTINCT: &str = "tovak_instinct";
+        use mk_data::cards::{
+            CARD_ARYTHEA_MANA_PULL, CARD_IMPROVISATION, CARD_MANA_DRAW, CARD_TOVAK_INSTINCT,
+        };
 
         let solo_base = create_solo_game(42, Hero::Arythea);
-        assert!(player_has_card(&solo_base.players[0], MANA_DRAW));
-        assert!(!player_has_card(&solo_base.players[0], MANA_PULL));
+        assert!(player_has_card(&solo_base.players[0], CARD_MANA_DRAW));
+        assert!(!player_has_card(&solo_base.players[0], CARD_ARYTHEA_MANA_PULL));
 
         let mut ll_solo_cfg = mk_data::scenarios::first_reconnaissance();
         ll_solo_cfg.enabled_expansions = vec![ExpansionId::LostLegion];
@@ -1404,12 +1412,12 @@ mod tests {
             ll_solo_cfg,
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
         );
-        assert!(player_has_card(&solo_ll.players[0], MANA_PULL));
-        assert!(!player_has_card(&solo_ll.players[0], MANA_DRAW));
+        assert!(player_has_card(&solo_ll.players[0], CARD_ARYTHEA_MANA_PULL));
+        assert!(!player_has_card(&solo_ll.players[0], CARD_MANA_DRAW));
 
         let mp_base = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
-        assert!(player_has_card(&mp_base.players[0], MANA_DRAW));
-        assert!(player_has_card(&mp_base.players[1], IMPROVISATION));
+        assert!(player_has_card(&mp_base.players[0], CARD_MANA_DRAW));
+        assert!(player_has_card(&mp_base.players[1], CARD_IMPROVISATION));
 
         let mut ll_mp_cfg = mk_data::scenarios::first_reconnaissance_2p();
         ll_mp_cfg.enabled_expansions = vec![ExpansionId::LostLegion];
@@ -1417,16 +1425,15 @@ mod tests {
             42,
             &[Hero::Arythea, Hero::Tovak],
             ll_mp_cfg,
-            "first_reconnaissance_2p",
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_2P,
         );
-        assert!(player_has_card(&mp_ll.players[0], MANA_PULL));
-        assert!(player_has_card(&mp_ll.players[1], INSTINCT));
+        assert!(player_has_card(&mp_ll.players[0], CARD_ARYTHEA_MANA_PULL));
+        assert!(player_has_card(&mp_ll.players[1], CARD_TOVAK_INSTINCT));
     }
 
     #[test]
     fn solo_dummy_hero_and_deck_respect_enabled_expansions() {
-        const MANA_DRAW: &str = "mana_draw";
-        const MANA_PULL: &str = "arythea_mana_pull";
+        use mk_data::cards::{CARD_ARYTHEA_MANA_PULL, CARD_MANA_DRAW};
 
         for seed in 0..50 {
             let state = create_solo_game(seed, Hero::Tovak);
@@ -1437,8 +1444,8 @@ mod tests {
                 dummy.hero
             );
             if dummy.hero == Hero::Arythea {
-                assert!(dummy.deck.iter().any(|c| c.as_str() == MANA_DRAW));
-                assert!(!dummy.deck.iter().any(|c| c.as_str() == MANA_PULL));
+                assert!(dummy.deck.iter().any(|c| c.as_str() == CARD_MANA_DRAW));
+                assert!(!dummy.deck.iter().any(|c| c.as_str() == CARD_ARYTHEA_MANA_PULL));
             }
         }
 
@@ -1459,7 +1466,7 @@ mod tests {
                 saw_wolfhawk = true;
             }
             if dummy.hero == Hero::Arythea {
-                assert!(dummy.deck.iter().any(|c| c.as_str() == MANA_PULL));
+                assert!(dummy.deck.iter().any(|c| c.as_str() == CARD_ARYTHEA_MANA_PULL));
                 saw_arythea_ll = true;
             }
         }

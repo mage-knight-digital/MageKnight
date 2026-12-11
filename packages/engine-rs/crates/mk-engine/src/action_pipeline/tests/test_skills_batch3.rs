@@ -1,4 +1,11 @@
 use super::*;
+use mk_data::cards::{CARD_MARCH, CARD_TRANQUILITY};
+use mk_data::enemies::ENEMY_PROWLERS;
+use mk_data::skills::{
+    SKILL_GOLDYX_SOURCE_OPENING, SKILL_KRANG_MANA_ENHANCEMENT, SKILL_KRANG_MASTER_OF_CHAOS,
+    SKILL_TOVAK_MANA_OVERLOAD,
+};
+use mk_data::units::UNIT_HERBALIST;
 
 // =========================================================================
 // Batch 3: Mana Overload
@@ -6,8 +13,8 @@ use super::*;
 
 #[test]
 fn mana_overload_creates_color_choice() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, "tovak_mana_overload");
-    activate_skill(&mut state, &mut undo, "tovak_mana_overload");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    activate_skill(&mut state, &mut undo, SKILL_TOVAK_MANA_OVERLOAD);
     // Should have a pending choice with 5 options (Red, Blue, Green, White, Black)
     match &state.players[0].pending.active {
         Some(mk_types::pending::ActivePending::Choice(c)) => {
@@ -20,22 +27,31 @@ fn mana_overload_creates_color_choice() {
 
 #[test]
 fn mana_overload_color_select_sets_center() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, "tovak_mana_overload");
-    activate_skill(&mut state, &mut undo, "tovak_mana_overload");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    activate_skill(&mut state, &mut undo, SKILL_TOVAK_MANA_OVERLOAD);
     // Choose Red (index 0)
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: 0 }, epoch).unwrap();
     // Center should be set with Red
-    let center = state.mana_overload_center.as_ref().expect("center should be set");
-    assert_eq!(center.marked_color, ManaColor::Red);
+    let center = state
+        .interactive_skill_center
+        .iter()
+        .find(|p| p.skill_id.as_str() == mk_data::skills::SKILL_TOVAK_MANA_OVERLOAD)
+        .expect("center placement should be set");
+    assert_eq!(
+        center.payload,
+        InteractiveSkillPayload::ManaOverload {
+            marked_color: ManaColor::Red
+        }
+    );
     assert_eq!(center.owner_id.as_str(), "player_0");
 }
 
 #[test]
 fn mana_overload_color_select_gains_mana_token() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, "tovak_mana_overload");
-    activate_skill(&mut state, &mut undo, "tovak_mana_overload");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    activate_skill(&mut state, &mut undo, SKILL_TOVAK_MANA_OVERLOAD);
     let initial_mana = state.players[0].pure_mana.len();
     // Choose Blue (index 1) — the GainMana effect resolves via queue
     let epoch = state.action_epoch;
@@ -48,18 +64,21 @@ fn mana_overload_color_select_gains_mana_token() {
 
 #[test]
 fn mana_overload_trigger_on_matching_color() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, "tovak_mana_overload");
-    activate_skill(&mut state, &mut undo, "tovak_mana_overload");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    activate_skill(&mut state, &mut undo, SKILL_TOVAK_MANA_OVERLOAD);
     // Choose Green (index 2)
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: 2 }, epoch).unwrap();
-    assert!(state.mana_overload_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaOverload { .. })));
 
     // Switch to player_1 and give them a green mana token + march card
     switch_to_player_1(&mut state);
     state.source.dice.clear(); // control mana sources explicitly
-    state.players[1].hand = vec![CardId::from("march")];
+    state.players[1].hand = vec![CardId::from(CARD_MARCH)];
     state.players[1].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::Green,
         source: mk_types::state::ManaTokenSource::Effect,
@@ -70,29 +89,32 @@ fn mana_overload_trigger_on_matching_color() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 1,
         &LegalAction::PlayCardPowered {
-            hand_index: 0, card_id: CardId::from("march"),
+            hand_index: 0, card_id: CardId::from(CARD_MARCH),
             mana_color: Some(mk_types::enums::BasicManaColor::Green),
         }, epoch).unwrap();
     // March powered = 4 move, Mana Overload trigger = +4 move → 8 total
     assert_eq!(state.players[1].move_points, initial_move + 4 + 4);
     // Center should be cleared
-    assert!(state.mana_overload_center.is_none());
+    assert!(state.interactive_skill_center.is_empty());
 }
 
 #[test]
 fn mana_overload_no_trigger_wrong_color() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, "tovak_mana_overload");
-    activate_skill(&mut state, &mut undo, "tovak_mana_overload");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    activate_skill(&mut state, &mut undo, SKILL_TOVAK_MANA_OVERLOAD);
     // Choose Red (index 0)
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: 0 }, epoch).unwrap();
-    assert!(state.mana_overload_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaOverload { .. })));
 
     // Player 1 powers march with GREEN (not Red) → no trigger
     switch_to_player_1(&mut state);
     state.source.dice.clear(); // control mana sources explicitly
-    state.players[1].hand = vec![CardId::from("march")];
+    state.players[1].hand = vec![CardId::from(CARD_MARCH)];
     state.players[1].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::Green,
         source: mk_types::state::ManaTokenSource::Effect,
@@ -101,26 +123,29 @@ fn mana_overload_no_trigger_wrong_color() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 1,
         &LegalAction::PlayCardPowered {
-            hand_index: 0, card_id: CardId::from("march"),
+            hand_index: 0, card_id: CardId::from(CARD_MARCH),
             mana_color: Some(mk_types::enums::BasicManaColor::Green),
         }, epoch).unwrap();
     // March powered = 4 move, no bonus (wrong color)
     assert_eq!(state.players[1].move_points, 4);
     // Center should still be set
-    assert!(state.mana_overload_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaOverload { .. })));
 }
 
 #[test]
 fn mana_overload_skill_flipped_after_activation() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, "tovak_mana_overload");
-    activate_skill(&mut state, &mut undo, "tovak_mana_overload");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    activate_skill(&mut state, &mut undo, SKILL_TOVAK_MANA_OVERLOAD);
     // Choose any color
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: 0 }, epoch).unwrap();
     // Skill should be flipped
     assert!(state.players[0].skill_flip_state.flipped_skills.iter()
-        .any(|s| s.as_str() == "tovak_mana_overload"));
+        .any(|s| s.as_str() == SKILL_TOVAK_MANA_OVERLOAD));
 }
 
 // =========================================================================
@@ -129,9 +154,9 @@ fn mana_overload_skill_flipped_after_activation() {
 
 #[test]
 fn mana_enhancement_trigger_on_basic_mana() {
-    let (mut state, _undo) = setup_two_player_with_skill(Hero::Krang, "krang_mana_enhancement");
+    let (mut state, _undo) = setup_two_player_with_skill(Hero::Krang, SKILL_KRANG_MANA_ENHANCEMENT);
     state.source.dice.clear(); // control mana sources explicitly
-    state.players[0].hand = vec![CardId::from("march")];
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::Green,
         source: mk_types::state::ManaTokenSource::Effect,
@@ -143,21 +168,29 @@ fn mana_enhancement_trigger_on_basic_mana() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::PlayCardPowered {
-            hand_index: 0, card_id: CardId::from("march"),
+            hand_index: 0, card_id: CardId::from(CARD_MARCH),
             mana_color: Some(mk_types::enums::BasicManaColor::Green),
         }, epoch).unwrap();
     // Should gain 1 green crystal
     assert_eq!(state.players[0].crystals.green, initial_green_crystals + 1);
     // Center should be set
-    assert!(state.mana_enhancement_center.is_some());
-    let center = state.mana_enhancement_center.as_ref().unwrap();
-    assert_eq!(center.marked_color, mk_types::enums::BasicManaColor::Green);
+    let center = state
+        .interactive_skill_center
+        .iter()
+        .find(|p| p.skill_id.as_str() == mk_data::skills::SKILL_KRANG_MANA_ENHANCEMENT)
+        .expect("center placement should be set");
+    assert_eq!(
+        center.payload,
+        InteractiveSkillPayload::ManaEnhancement {
+            marked_color: mk_types::enums::BasicManaColor::Green,
+        }
+    );
 }
 
 #[test]
 fn mana_enhancement_no_trigger_gold_mana() {
-    let (mut state, _undo) = setup_two_player_with_skill(Hero::Krang, "krang_mana_enhancement");
-    state.players[0].hand = vec![CardId::from("march")];
+    let (mut state, _undo) = setup_two_player_with_skill(Hero::Krang, SKILL_KRANG_MANA_ENHANCEMENT);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
     // Give gold mana token (not a basic color)
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::Gold,
@@ -169,19 +202,19 @@ fn mana_enhancement_no_trigger_gold_mana() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::PlayCardPowered {
-            hand_index: 0, card_id: CardId::from("march"),
+            hand_index: 0, card_id: CardId::from(CARD_MARCH),
             mana_color: Some(mk_types::enums::BasicManaColor::Green),
         }, epoch).unwrap();
     // No crystal gain (gold mana not basic)
     assert_eq!(state.players[0].crystals, initial_crystals);
-    assert!(state.mana_enhancement_center.is_none());
+    assert!(state.interactive_skill_center.is_empty());
 }
 
 #[test]
 fn mana_enhancement_return_gives_mana_token() {
-    let (mut state, _undo) = setup_two_player_with_skill(Hero::Krang, "krang_mana_enhancement");
+    let (mut state, _undo) = setup_two_player_with_skill(Hero::Krang, SKILL_KRANG_MANA_ENHANCEMENT);
     state.source.dice.clear(); // control mana sources explicitly
-    state.players[0].hand = vec![CardId::from("march")];
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::Green,
         source: mk_types::state::ManaTokenSource::Effect,
@@ -191,10 +224,13 @@ fn mana_enhancement_return_gives_mana_token() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::PlayCardPowered {
-            hand_index: 0, card_id: CardId::from("march"),
+            hand_index: 0, card_id: CardId::from(CARD_MARCH),
             mana_color: Some(mk_types::enums::BasicManaColor::Green),
         }, epoch).unwrap();
-    assert!(state.mana_enhancement_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaEnhancement { .. })));
 
     // Player 1 returns the skill
     switch_to_player_1(&mut state);
@@ -202,20 +238,20 @@ fn mana_enhancement_return_gives_mana_token() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 1,
         &LegalAction::ReturnInteractiveSkill {
-            skill_id: mk_types::ids::SkillId::from("krang_mana_enhancement"),
+            skill_id: mk_types::ids::SkillId::from(SKILL_KRANG_MANA_ENHANCEMENT),
         }, epoch).unwrap();
     // Player 1 should gain 1 green mana token
     assert_eq!(state.players[1].pure_mana.len(), initial_p1_mana + 1);
     assert_eq!(state.players[1].pure_mana.last().unwrap().color, ManaColor::Green);
     // Center should be cleared
-    assert!(state.mana_enhancement_center.is_none());
+    assert!(state.interactive_skill_center.is_empty());
 }
 
 #[test]
 fn mana_enhancement_cooldown() {
-    let (mut state, _undo) = setup_two_player_with_skill(Hero::Krang, "krang_mana_enhancement");
+    let (mut state, _undo) = setup_two_player_with_skill(Hero::Krang, SKILL_KRANG_MANA_ENHANCEMENT);
     state.source.dice.clear(); // control mana sources explicitly
-    state.players[0].hand = vec![CardId::from("march"), CardId::from("march")];
+    state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_MARCH)];
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::Green,
         source: mk_types::state::ManaTokenSource::Effect,
@@ -225,12 +261,12 @@ fn mana_enhancement_cooldown() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::PlayCardPowered {
-            hand_index: 0, card_id: CardId::from("march"),
+            hand_index: 0, card_id: CardId::from(CARD_MARCH),
             mana_color: Some(mk_types::enums::BasicManaColor::Green),
         }, epoch).unwrap();
     // Should be in used_this_round cooldown
     assert!(state.players[0].skill_cooldowns.used_this_round.iter()
-        .any(|s| s.as_str() == "krang_mana_enhancement"));
+        .any(|s| s.as_str() == SKILL_KRANG_MANA_ENHANCEMENT));
 
     // Second powered play should NOT trigger again
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
@@ -242,7 +278,7 @@ fn mana_enhancement_cooldown() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::PlayCardPowered {
-            hand_index: 0, card_id: CardId::from("march"),
+            hand_index: 0, card_id: CardId::from(CARD_MARCH),
             mana_color: Some(mk_types::enums::BasicManaColor::Green),
         }, epoch).unwrap();
     // Crystals unchanged (cooldown prevents second trigger)
@@ -255,10 +291,10 @@ fn mana_enhancement_cooldown() {
 
 #[test]
 fn source_opening_creates_die_select() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, "goldyx_source_opening");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, SKILL_GOLDYX_SOURCE_OPENING);
     // Ensure there are available dice
     assert!(!state.source.dice.is_empty());
-    activate_skill(&mut state, &mut undo, "goldyx_source_opening");
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_SOURCE_OPENING);
     match &state.players[0].pending.active {
         Some(mk_types::pending::ActivePending::Choice(c)) => {
             // Options = number of available dice + 1 skip
@@ -274,37 +310,44 @@ fn source_opening_creates_die_select() {
 
 #[test]
 fn source_opening_skip_reroll_sets_center() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, "goldyx_source_opening");
-    activate_skill(&mut state, &mut undo, "goldyx_source_opening");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, SKILL_GOLDYX_SOURCE_OPENING);
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_SOURCE_OPENING);
     // Choose skip (index 0)
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: 0 }, epoch).unwrap();
     // Center should be set
-    assert!(state.source_opening_center.is_some());
-    let center = state.source_opening_center.as_ref().unwrap();
+    let center = state
+        .interactive_skill_center
+        .iter()
+        .find(|p| p.skill_id.as_str() == mk_data::skills::SKILL_GOLDYX_SOURCE_OPENING)
+        .expect("Source Opening placement should be in center");
     assert_eq!(center.owner_id.as_str(), "player_0");
+    assert_eq!(center.payload, InteractiveSkillPayload::SourceOpening);
 }
 
 #[test]
 fn source_opening_reroll_die_sets_center() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, "goldyx_source_opening");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, SKILL_GOLDYX_SOURCE_OPENING);
     let initial_rng_counter = state.rng.counter;
-    activate_skill(&mut state, &mut undo, "goldyx_source_opening");
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_SOURCE_OPENING);
     // Choose first die (index 1, since index 0 is Skip)
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: 1 }, epoch).unwrap();
     // Center should be set
-    assert!(state.source_opening_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| p.payload == InteractiveSkillPayload::SourceOpening));
     // RNG should have been consumed (reroll)
     assert!(state.rng.counter > initial_rng_counter);
 }
 
 #[test]
 fn source_opening_return_grants_extra_die() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, "goldyx_source_opening");
-    activate_skill(&mut state, &mut undo, "goldyx_source_opening");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, SKILL_GOLDYX_SOURCE_OPENING);
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_SOURCE_OPENING);
     // Skip reroll (index 0)
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
@@ -315,7 +358,7 @@ fn source_opening_return_grants_extra_die() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 1,
         &LegalAction::ReturnInteractiveSkill {
-            skill_id: mk_types::ids::SkillId::from("goldyx_source_opening"),
+            skill_id: mk_types::ids::SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
         }, epoch).unwrap();
     // Player 1 should have ExtraSourceDie modifier
     assert!(state.active_modifiers.iter().any(|m|
@@ -327,13 +370,16 @@ fn source_opening_return_grants_extra_die() {
 
 #[test]
 fn source_opening_no_dice_skips_to_center() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, "goldyx_source_opening");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, SKILL_GOLDYX_SOURCE_OPENING);
     // Clear all dice so none are available
     state.source.dice.clear();
-    activate_skill(&mut state, &mut undo, "goldyx_source_opening");
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_SOURCE_OPENING);
     // Should skip straight to center (no pending choice)
     assert!(state.players[0].pending.active.is_none());
-    assert!(state.source_opening_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| p.payload == InteractiveSkillPayload::SourceOpening));
 }
 
 // =========================================================================
@@ -345,7 +391,7 @@ fn master_of_chaos_initial_position_set() {
     let mut state = create_solo_game(42, Hero::Krang);
     state.round_phase = RoundPhase::PlayerTurns;
     state.phase = GamePhase::Round;
-    let skill_id = mk_types::ids::SkillId::from("krang_master_of_chaos");
+    let skill_id = mk_types::ids::SkillId::from(SKILL_KRANG_MASTER_OF_CHAOS);
     state.players[0].skills.push(skill_id.clone());
     // Initialize MoC state (simulating skill acquisition)
     init_master_of_chaos_if_needed(&mut state, 0, &skill_id);
@@ -364,28 +410,28 @@ fn master_of_chaos_rotates_clockwise() {
 
 #[test]
 fn master_of_chaos_white_gives_influence_2() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Krang, "krang_master_of_chaos");
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_MASTER_OF_CHAOS);
     // Set position to Black so rotating lands on White = Influence 2
     state.players[0].master_of_chaos_state = Some(MasterOfChaosState {
         position: ManaColor::Black,
         free_rotate_available: false,
     });
-    state.players[0].hand = vec![CardId::from("march")];
-    activate_skill(&mut state, &mut undo, "krang_master_of_chaos");
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_MASTER_OF_CHAOS);
     assert_eq!(state.players[0].influence_points, 2);
     assert_eq!(state.players[0].master_of_chaos_state.as_ref().unwrap().position, ManaColor::White);
 }
 
 #[test]
 fn master_of_chaos_green_gives_move_1() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Krang, "krang_master_of_chaos");
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_MASTER_OF_CHAOS);
     // Set position to Blue so rotating lands on Green
     state.players[0].master_of_chaos_state = Some(MasterOfChaosState {
         position: ManaColor::Blue,
         free_rotate_available: false,
     });
-    state.players[0].hand = vec![CardId::from("march")];
-    activate_skill(&mut state, &mut undo, "krang_master_of_chaos");
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_MASTER_OF_CHAOS);
     assert_eq!(state.players[0].move_points, 1);
     assert_eq!(state.players[0].master_of_chaos_state.as_ref().unwrap().position, ManaColor::Green);
 }
@@ -393,7 +439,7 @@ fn master_of_chaos_green_gives_move_1() {
 #[test]
 fn master_of_chaos_gold_gives_choice() {
     let (mut state, mut undo) = setup_two_player_combat_with_skill(
-        Hero::Krang, "krang_master_of_chaos", &["prowlers"],
+        Hero::Krang, SKILL_KRANG_MASTER_OF_CHAOS, &[ENEMY_PROWLERS],
     );
     // Use Attack phase so melee option is resolvable
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
@@ -402,7 +448,7 @@ fn master_of_chaos_gold_gives_choice() {
         position: ManaColor::Red,
         free_rotate_available: false,
     });
-    activate_skill(&mut state, &mut undo, "krang_master_of_chaos");
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_MASTER_OF_CHAOS);
     // In combat, Move and Influence are filtered out → 3 options remain (Block, Ranged, Melee)
     match &state.players[0].pending.active {
         Some(mk_types::pending::ActivePending::Choice(c)) => {
@@ -415,21 +461,21 @@ fn master_of_chaos_gold_gives_choice() {
 
 #[test]
 fn master_of_chaos_once_per_turn_cooldown() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Krang, "krang_master_of_chaos");
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_MASTER_OF_CHAOS);
     state.players[0].master_of_chaos_state = Some(MasterOfChaosState {
         position: ManaColor::Blue,
         free_rotate_available: false,
     });
-    state.players[0].hand = vec![CardId::from("march"), CardId::from("march")];
-    activate_skill(&mut state, &mut undo, "krang_master_of_chaos");
+    state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_MARCH)];
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_MASTER_OF_CHAOS);
     // Used this turn
     assert!(state.players[0].skill_cooldowns.used_this_turn.iter()
-        .any(|s| s.as_str() == "krang_master_of_chaos"));
+        .any(|s| s.as_str() == SKILL_KRANG_MASTER_OF_CHAOS));
     // Second activation should not be available
     let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(!actions.actions.iter().any(|a|
         matches!(a, LegalAction::UseSkill { skill_id }
-            if skill_id.as_str() == "krang_master_of_chaos")
+            if skill_id.as_str() == SKILL_KRANG_MASTER_OF_CHAOS)
     ));
 }
 
@@ -444,43 +490,52 @@ fn master_of_chaos_once_per_turn_cooldown() {
 #[test]
 fn mana_overload_no_trigger_on_basic_play() {
     // Playing a card as basic (not powered) should NOT trigger Mana Overload
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, "tovak_mana_overload");
-    activate_skill(&mut state, &mut undo, "tovak_mana_overload");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    activate_skill(&mut state, &mut undo, SKILL_TOVAK_MANA_OVERLOAD);
     // Choose Red (index 0)
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: 0 }, epoch).unwrap();
-    assert!(state.mana_overload_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaOverload { .. })));
 
     // Player 1 plays march BASIC (not powered) → should NOT trigger
     switch_to_player_1(&mut state);
-    state.players[1].hand = vec![CardId::from("march")];
+    state.players[1].hand = vec![CardId::from(CARD_MARCH)];
     let initial_move = state.players[1].move_points;
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 1,
         &LegalAction::PlayCardBasic {
-            hand_index: 0, card_id: CardId::from("march"),
+            hand_index: 0, card_id: CardId::from(CARD_MARCH),
         }, epoch).unwrap();
     // March basic = 2 move, no overload bonus
     assert_eq!(state.players[1].move_points, initial_move + 2);
     // Center should still be set
-    assert!(state.mana_overload_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaOverload { .. })));
 }
 
 #[test]
 fn mana_overload_no_trigger_on_effect_without_applicable_type() {
     // Powered effect with only Heal/Draw (no Move/Influence/Attack/Block) → no trigger
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, "tovak_mana_overload");
-    activate_skill(&mut state, &mut undo, "tovak_mana_overload");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    activate_skill(&mut state, &mut undo, SKILL_TOVAK_MANA_OVERLOAD);
     // Choose White (index 3)
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: 3 }, epoch).unwrap();
-    assert!(state.mana_overload_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaOverload { .. })));
 
     // Player 1 powers "tranquility" (White card: powered = Heal 2 → no Move/Influence/Attack/Block)
     switch_to_player_1(&mut state);
-    state.players[1].hand = vec![CardId::from("tranquility")];
+    state.players[1].hand = vec![CardId::from(CARD_TRANQUILITY)];
     state.players[1].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::White,
         source: mk_types::state::ManaTokenSource::Effect,
@@ -489,28 +544,34 @@ fn mana_overload_no_trigger_on_effect_without_applicable_type() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 1,
         &LegalAction::PlayCardPowered {
-            hand_index: 0, card_id: CardId::from("tranquility"),
+            hand_index: 0, card_id: CardId::from(CARD_TRANQUILITY),
             mana_color: Some(mk_types::enums::BasicManaColor::White),
         }, epoch).unwrap();
     // Center should still be set (no applicable bonus type)
-    assert!(state.mana_overload_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaOverload { .. })));
 }
 
 #[test]
 fn mana_overload_no_trigger_on_gold_mana() {
     // Powering with a Gold mana token should NOT match any Mana Overload color
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, "tovak_mana_overload");
-    activate_skill(&mut state, &mut undo, "tovak_mana_overload");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    activate_skill(&mut state, &mut undo, SKILL_TOVAK_MANA_OVERLOAD);
     // Choose Green (index 2)
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: 2 }, epoch).unwrap();
-    assert!(state.mana_overload_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaOverload { .. })));
 
     // Player 1 powers march with Gold mana (not Green)
     switch_to_player_1(&mut state);
     state.source.dice.clear(); // control mana sources explicitly
-    state.players[1].hand = vec![CardId::from("march")];
+    state.players[1].hand = vec![CardId::from(CARD_MARCH)];
     state.players[1].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::Gold,
         source: mk_types::state::ManaTokenSource::Effect,
@@ -519,21 +580,24 @@ fn mana_overload_no_trigger_on_gold_mana() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 1,
         &LegalAction::PlayCardPowered {
-            hand_index: 0, card_id: CardId::from("march"),
+            hand_index: 0, card_id: CardId::from(CARD_MARCH),
             mana_color: Some(mk_types::enums::BasicManaColor::Green),
         }, epoch).unwrap();
     // March powered = 4 move, no overload bonus (Gold mana used, not Green)
     assert_eq!(state.players[1].move_points, 4);
-    assert!(state.mana_overload_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaOverload { .. })));
 }
 
 #[test]
 fn mana_overload_round_cooldown() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, "tovak_mana_overload");
-    activate_skill(&mut state, &mut undo, "tovak_mana_overload");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    activate_skill(&mut state, &mut undo, SKILL_TOVAK_MANA_OVERLOAD);
     // Should be on round cooldown (Interactive = used_this_round)
     assert!(state.players[0].skill_cooldowns.used_this_round.iter()
-        .any(|s| s.as_str() == "tovak_mana_overload"));
+        .any(|s| s.as_str() == SKILL_TOVAK_MANA_OVERLOAD));
 }
 
 // =========================================================================
@@ -543,7 +607,7 @@ fn mana_overload_round_cooldown() {
 #[test]
 fn mana_enhancement_trigger_on_unit_activation() {
     // Mana Enhancement should trigger when Krang spends basic mana to activate a unit
-    let (mut state, _undo) = setup_two_player_with_skill(Hero::Krang, "krang_mana_enhancement");
+    let (mut state, _undo) = setup_two_player_with_skill(Hero::Krang, SKILL_KRANG_MANA_ENHANCEMENT);
 
     // Outside combat with a wound in hand, so Herbalist's Heal has a target
     // (healing is not allowed during combat).
@@ -552,7 +616,7 @@ fn mana_enhancement_trigger_on_unit_activation() {
 
     // Add a unit with Green mana cost (Herbalist — Heal 2, costed Green)
     state.players[0].units.push(PlayerUnit {
-        unit_id: mk_types::ids::UnitId::from("herbalist"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_HERBALIST),
         instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
         level: 1,
         state: UnitState::Ready,
@@ -579,24 +643,28 @@ fn mana_enhancement_trigger_on_unit_activation() {
         }, epoch).unwrap();
     // Should gain 1 green crystal from Mana Enhancement
     assert_eq!(state.players[0].crystals.green, initial_green_crystals + 1);
-    assert!(state.mana_enhancement_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaEnhancement { .. })));
 }
 
 #[test]
 fn mana_enhancement_no_trigger_on_unit_gold_mana() {
-    // Unit activation with Gold mana should NOT trigger Mana Enhancement
-    let (mut state, _undo) = setup_two_player_with_skill(Hero::Krang, "krang_mana_enhancement");
+    const UNIT_INSTANCE_0: &str = "unit_0";
 
+    // Paid unit activation paid with Gold (wild) mana should consume Gold and NOT trigger Mana Enhancement.
+    let (mut state, _undo) =
+        setup_two_player_with_skill(Hero::Krang, SKILL_KRANG_MANA_ENHANCEMENT);
+    state.source.dice.clear();
+    state.players[0].crystals.green = 0;
+
+    // Outside combat with a wound in hand so Herbalist's paid Heal 2 (Green cost) is usable.
     use mk_types::state::PlayerUnit;
-    // Attack phase, where Peasants' Attack 2 (ability 0) is usable.
-    state.combat = Some(Box::new(CombatState {
-        phase: CombatPhase::Attack,
-        ..CombatState::default()
-    }));
-
+    state.players[0].hand = vec![CardId::from(mk_data::cards::CARD_WOUND)];
     state.players[0].units.push(PlayerUnit {
-        unit_id: mk_types::ids::UnitId::from("peasants"),
-        instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_HERBALIST),
+        instance_id: mk_types::ids::UnitInstanceId::from(UNIT_INSTANCE_0),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -606,30 +674,45 @@ fn mana_enhancement_no_trigger_on_unit_gold_mana() {
         mana_token: None,
     });
 
-    // Give only Gold mana
-    state.players[0].pure_mana.push(mk_types::state::ManaToken {
+    // Give only Gold mana so the Green cost MUST be paid with Gold.
+    state.players[0].pure_mana = vec![mk_types::state::ManaToken {
         color: ManaColor::Gold,
         source: mk_types::state::ManaTokenSource::Effect,
         cannot_power_spells: false,
-    });
+    }];
     let initial_crystals = state.players[0].crystals;
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
-    apply_legal_action(&mut state, &mut undo, 0,
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
         &LegalAction::ActivateUnit {
-            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+            unit_instance_id: mk_types::ids::UnitInstanceId::from(UNIT_INSTANCE_0),
             ability_index: 0,
-        }, epoch).unwrap();
-    // No crystal gain (Gold mana not basic)
+        },
+        epoch,
+    )
+    .unwrap();
+    // Gold payment must actually be consumed and the heal must apply.
+    assert!(
+        state.players[0].pure_mana.is_empty(),
+        "Herbalist activation must consume the Gold token"
+    );
+    assert!(
+        state.players[0].hand.is_empty(),
+        "Herbalist Heal 2 should remove the wound from hand"
+    );
+    // No crystal gain and no center placement (Gold is not a basic color).
     assert_eq!(state.players[0].crystals, initial_crystals);
-    assert!(state.mana_enhancement_center.is_none());
+    assert!(state.interactive_skill_center.is_empty());
 }
 
 #[test]
 fn mana_enhancement_expires_at_owner_turn_start() {
-    let (mut state, _undo) = setup_two_player_with_skill(Hero::Krang, "krang_mana_enhancement");
+    let (mut state, _undo) = setup_two_player_with_skill(Hero::Krang, SKILL_KRANG_MANA_ENHANCEMENT);
     state.source.dice.clear(); // control mana sources explicitly
-    state.players[0].hand = vec![CardId::from("march")];
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::Green,
         source: mk_types::state::ManaTokenSource::Effect,
@@ -640,23 +723,29 @@ fn mana_enhancement_expires_at_owner_turn_start() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::PlayCardPowered {
-            hand_index: 0, card_id: CardId::from("march"),
+            hand_index: 0, card_id: CardId::from(CARD_MARCH),
             mana_color: Some(mk_types::enums::BasicManaColor::Green),
         }, epoch).unwrap();
-    assert!(state.mana_enhancement_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaEnhancement { .. })));
 
     // Simulate advance_turn twice: player_0 → player_1 → back to player_0
     // First advance: player_0 to player_1 (mana enhancement should persist)
     state.players[0].flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
     crate::end_turn::advance_turn_pub(&mut state, 0);
     // Now it's player_1's turn. Center should still exist because it's not owner's turn yet.
-    assert!(state.mana_enhancement_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaEnhancement { .. })));
 
     // Second advance: player_1 to player_0 (should expire)
     state.players[1].flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
     crate::end_turn::advance_turn_pub(&mut state, 1);
     // Now it's player_0 (Krang) again. Center should be cleared.
-    assert!(state.mana_enhancement_center.is_none());
+    assert!(state.interactive_skill_center.is_empty());
 }
 
 // =========================================================================
@@ -666,20 +755,23 @@ fn mana_enhancement_expires_at_owner_turn_start() {
 #[test]
 fn source_opening_no_crystal_when_no_extra_die_used() {
     // If returning player doesn't use the extra die, no crystal is granted
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, "goldyx_source_opening");
-    activate_skill(&mut state, &mut undo, "goldyx_source_opening");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, SKILL_GOLDYX_SOURCE_OPENING);
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_SOURCE_OPENING);
     let skip_idx = 0;
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: skip_idx }, epoch).unwrap();
-    assert!(state.source_opening_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| p.payload == InteractiveSkillPayload::SourceOpening));
 
     // Player 1 returns the skill
     switch_to_player_1(&mut state);
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 1,
         &LegalAction::ReturnInteractiveSkill {
-            skill_id: mk_types::ids::SkillId::from("goldyx_source_opening"),
+            skill_id: mk_types::ids::SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
         }, epoch).unwrap();
 
     // Player 1 does NOT use any extra die — used_die_ids is empty
@@ -695,7 +787,7 @@ fn source_opening_no_crystal_when_no_extra_die_used() {
 #[test]
 fn source_opening_no_crystal_when_gold_die_used() {
     // If the extra die is Gold (non-basic), no crystal is granted
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, "goldyx_source_opening");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, SKILL_GOLDYX_SOURCE_OPENING);
     // Set up source dice: one basic + one gold
     state.source.dice = vec![
         mk_types::state::SourceDie {
@@ -711,7 +803,7 @@ fn source_opening_no_crystal_when_gold_die_used() {
             taken_by_player_id: None,
         },
     ];
-    activate_skill(&mut state, &mut undo, "goldyx_source_opening");
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_SOURCE_OPENING);
     let skip_idx = 0;
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
@@ -722,7 +814,7 @@ fn source_opening_no_crystal_when_gold_die_used() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 1,
         &LegalAction::ReturnInteractiveSkill {
-            skill_id: mk_types::ids::SkillId::from("goldyx_source_opening"),
+            skill_id: mk_types::ids::SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
         }, epoch).unwrap();
 
     // Simulate player 1 using 2 dice: die_0 (normal) + die_1 (gold, extra)
@@ -747,8 +839,8 @@ fn source_opening_no_crystal_when_gold_die_used() {
 fn source_opening_no_crystal_when_only_normal_die_used() {
     // If returning player had already used their normal die before returning,
     // and uses no additional die after return, no crystal is granted.
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, "goldyx_source_opening");
-    activate_skill(&mut state, &mut undo, "goldyx_source_opening");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, SKILL_GOLDYX_SOURCE_OPENING);
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_SOURCE_OPENING);
     let skip_idx = 0;
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
@@ -762,7 +854,7 @@ fn source_opening_no_crystal_when_only_normal_die_used() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 1,
         &LegalAction::ReturnInteractiveSkill {
-            skill_id: mk_types::ids::SkillId::from("goldyx_source_opening"),
+            skill_id: mk_types::ids::SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
         }, epoch).unwrap();
 
     // No additional die used after return — extra_dice_used = 1 - 1 = 0
@@ -775,7 +867,7 @@ fn source_opening_no_crystal_when_only_normal_die_used() {
 #[test]
 fn source_opening_crystal_capped_at_max() {
     // If Goldyx is at max crystals for the die color, no extra crystal gained
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, "goldyx_source_opening");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, SKILL_GOLDYX_SOURCE_OPENING);
     // Set Goldyx to max red crystals
     state.players[0].crystals.red = 3;
     // Ensure source has a red die
@@ -793,7 +885,7 @@ fn source_opening_crystal_capped_at_max() {
             taken_by_player_id: None,
         },
     ];
-    activate_skill(&mut state, &mut undo, "goldyx_source_opening");
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_SOURCE_OPENING);
     let skip_idx = 0;
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
@@ -803,7 +895,7 @@ fn source_opening_crystal_capped_at_max() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 1,
         &LegalAction::ReturnInteractiveSkill {
-            skill_id: mk_types::ids::SkillId::from("goldyx_source_opening"),
+            skill_id: mk_types::ids::SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
         }, epoch).unwrap();
 
     // Player 1 uses 2 dice: die_0 (normal) + die_1 (red, extra)
@@ -820,10 +912,10 @@ fn source_opening_crystal_capped_at_max() {
 }
 
 #[test]
-fn source_opening_center_cleared_after_end_turn_no_extra_die() {
-    // If returning player doesn't use extra die, center is cleared at end of turn
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, "goldyx_source_opening");
-    activate_skill(&mut state, &mut undo, "goldyx_source_opening");
+fn source_opening_pending_return_cleared_after_end_turn_no_extra_die() {
+    // If returning player doesn't use extra die, pending Source Opening settlement is cleared at end of turn.
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, SKILL_GOLDYX_SOURCE_OPENING);
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_SOURCE_OPENING);
     let skip_idx = 0;
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
@@ -833,20 +925,21 @@ fn source_opening_center_cleared_after_end_turn_no_extra_die() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 1,
         &LegalAction::ReturnInteractiveSkill {
-            skill_id: mk_types::ids::SkillId::from("goldyx_source_opening"),
+            skill_id: mk_types::ids::SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
         }, epoch).unwrap();
-    assert!(state.source_opening_center.is_some());
+    assert!(state.interactive_skill_center.is_empty());
+    assert_eq!(state.pending_source_opening_returns.len(), 1);
 
-    // End turn check with no extra die → should clear center
+    // End turn check with no extra die → should clear pending settlement
     let got_crystal = crate::end_turn::check_source_opening_crystal(&mut state, 1);
     assert!(!got_crystal);
-    assert!(state.source_opening_center.is_none());
+    assert!(state.pending_source_opening_returns.is_empty());
 }
 
 #[test]
 fn source_opening_return_tracks_returning_player() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, "goldyx_source_opening");
-    activate_skill(&mut state, &mut undo, "goldyx_source_opening");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, SKILL_GOLDYX_SOURCE_OPENING);
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_SOURCE_OPENING);
     let skip_idx = 0;
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
@@ -856,18 +949,22 @@ fn source_opening_return_tracks_returning_player() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 1,
         &LegalAction::ReturnInteractiveSkill {
-            skill_id: mk_types::ids::SkillId::from("goldyx_source_opening"),
+            skill_id: mk_types::ids::SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
         }, epoch).unwrap();
 
-    let center = state.source_opening_center.as_ref().expect("center should exist");
-    assert_eq!(center.returning_player_id.as_ref().unwrap().as_str(), "player_1");
-    assert_eq!(center.owner_id.as_str(), "player_0");
+    assert!(state.interactive_skill_center.is_empty());
+    let returned = state
+        .pending_source_opening_returns
+        .first()
+        .expect("returned Source Opening settlement should exist");
+    assert_eq!(returned.returning_player_id.as_str(), "player_1");
+    assert_eq!(returned.owner_id.as_str(), "player_0");
 }
 
 #[test]
 fn source_opening_skill_flipped_on_owner() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, "goldyx_source_opening");
-    activate_skill(&mut state, &mut undo, "goldyx_source_opening");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, SKILL_GOLDYX_SOURCE_OPENING);
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_SOURCE_OPENING);
     let skip_idx = 0;
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
@@ -875,7 +972,7 @@ fn source_opening_skill_flipped_on_owner() {
 
     // Skill should be flipped on the owner
     assert!(state.players[0].skill_flip_state.flipped_skills.iter()
-        .any(|s| s.as_str() == "goldyx_source_opening"));
+        .any(|s| s.as_str() == SKILL_GOLDYX_SOURCE_OPENING));
 }
 
 // =========================================================================
@@ -886,13 +983,13 @@ fn source_opening_skill_flipped_on_owner() {
 fn master_of_chaos_green_to_black_ranged_coldfire_1() {
     // Green→Black gives Ranged ColdFire Attack 1 (requires combat)
     let (mut state, mut undo) = setup_two_player_combat_with_skill(
-        Hero::Krang, "krang_master_of_chaos", &["prowlers"],
+        Hero::Krang, SKILL_KRANG_MASTER_OF_CHAOS, &[ENEMY_PROWLERS],
     );
     state.players[0].master_of_chaos_state = Some(MasterOfChaosState {
         position: ManaColor::Green,
         free_rotate_available: false,
     });
-    activate_skill(&mut state, &mut undo, "krang_master_of_chaos");
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_MASTER_OF_CHAOS);
     assert_eq!(state.players[0].master_of_chaos_state.as_ref().unwrap().position, ManaColor::Black);
     assert_eq!(state.players[0].combat_accumulator.attack.ranged, 1);
     assert_eq!(state.players[0].combat_accumulator.attack.ranged_elements.cold_fire, 1);
@@ -902,14 +999,14 @@ fn master_of_chaos_green_to_black_ranged_coldfire_1() {
 fn master_of_chaos_white_to_red_attack_2() {
     // White→Red gives Melee Attack 2 (requires combat)
     let (mut state, mut undo) = setup_two_player_combat_with_skill(
-        Hero::Krang, "krang_master_of_chaos", &["prowlers"],
+        Hero::Krang, SKILL_KRANG_MASTER_OF_CHAOS, &[ENEMY_PROWLERS],
     );
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     state.players[0].master_of_chaos_state = Some(MasterOfChaosState {
         position: ManaColor::White,
         free_rotate_available: false,
     });
-    activate_skill(&mut state, &mut undo, "krang_master_of_chaos");
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_MASTER_OF_CHAOS);
     assert_eq!(state.players[0].master_of_chaos_state.as_ref().unwrap().position, ManaColor::Red);
     assert_eq!(state.players[0].combat_accumulator.attack.normal, 2);
     assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.physical, 2);
@@ -919,14 +1016,14 @@ fn master_of_chaos_white_to_red_attack_2() {
 fn master_of_chaos_gold_to_blue_block_3() {
     // Gold→Blue gives Block 3 (requires combat)
     let (mut state, mut undo) = setup_two_player_combat_with_skill(
-        Hero::Krang, "krang_master_of_chaos", &["prowlers"],
+        Hero::Krang, SKILL_KRANG_MASTER_OF_CHAOS, &[ENEMY_PROWLERS],
     );
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].master_of_chaos_state = Some(MasterOfChaosState {
         position: ManaColor::Gold,
         free_rotate_available: false,
     });
-    activate_skill(&mut state, &mut undo, "krang_master_of_chaos");
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_MASTER_OF_CHAOS);
     assert_eq!(state.players[0].master_of_chaos_state.as_ref().unwrap().position, ManaColor::Blue);
     assert_eq!(state.players[0].combat_accumulator.block, 3);
     assert_eq!(state.players[0].combat_accumulator.block_elements.physical, 3);
@@ -935,13 +1032,13 @@ fn master_of_chaos_gold_to_blue_block_3() {
 #[test]
 fn master_of_chaos_gold_choice_filters_outside_combat() {
     // Outside combat, Gold choice should only show Move + Influence (2 options)
-    let (mut state, mut undo) = setup_with_skill(Hero::Krang, "krang_master_of_chaos");
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_MASTER_OF_CHAOS);
     state.players[0].master_of_chaos_state = Some(MasterOfChaosState {
         position: ManaColor::Red,
         free_rotate_available: false,
     });
-    state.players[0].hand = vec![CardId::from("march")];
-    activate_skill(&mut state, &mut undo, "krang_master_of_chaos");
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_MASTER_OF_CHAOS);
     // Not in combat → Block, Attack, Ranged ColdFire all filtered → only Move + Influence
     match &state.players[0].pending.active {
         Some(mk_types::pending::ActivePending::Choice(c)) => {
@@ -959,7 +1056,7 @@ fn master_of_chaos_gold_choice_filters_outside_combat() {
 #[test]
 fn master_of_chaos_free_rotate_window_opens_on_turn_reset() {
     // After a turn where MoC was NOT used, free_rotate_available should be set to true
-    let (mut state, _undo) = setup_with_skill(Hero::Krang, "krang_master_of_chaos");
+    let (mut state, _undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_MASTER_OF_CHAOS);
     state.players[0].master_of_chaos_state = Some(MasterOfChaosState {
         position: ManaColor::Blue,
         free_rotate_available: false,
@@ -973,13 +1070,13 @@ fn master_of_chaos_free_rotate_window_opens_on_turn_reset() {
 #[test]
 fn master_of_chaos_free_rotate_not_opened_when_used() {
     // After a turn where MoC WAS used, free_rotate_available should stay false
-    let (mut state, _undo) = setup_with_skill(Hero::Krang, "krang_master_of_chaos");
+    let (mut state, _undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_MASTER_OF_CHAOS);
     state.players[0].master_of_chaos_state = Some(MasterOfChaosState {
         position: ManaColor::Green,
         free_rotate_available: false,
     });
     state.players[0].skill_cooldowns.used_this_turn.push(
-        mk_types::ids::SkillId::from("krang_master_of_chaos"));
+        mk_types::ids::SkillId::from(SKILL_KRANG_MASTER_OF_CHAOS));
     crate::end_turn::reset_player_turn(&mut state, 0);
     let moc = state.players[0].master_of_chaos_state.as_ref().unwrap();
     assert!(!moc.free_rotate_available, "free_rotate should NOT open when skill was used");
@@ -1024,8 +1121,8 @@ fn effect_has_block_negative_for_gain_mana() {
 
 #[test]
 fn issue_1210_source_opening_skip_is_index_0_matching_labels() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, "goldyx_source_opening");
-    activate_skill(&mut state, &mut undo, "goldyx_source_opening");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, SKILL_GOLDYX_SOURCE_OPENING);
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_SOURCE_OPENING);
 
     // Verify client_state labels index 0 as "Skip"
     let client = crate::client_state::to_client_state(&state, &state.players[0].id);

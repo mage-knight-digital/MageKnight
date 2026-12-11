@@ -8,6 +8,7 @@ use super::skills_complex::{
 };
 use crate::legal_actions::enumerate_legal_actions_with_undo;
 use crate::setup::create_solo_game;
+use mk_data::cards::CARD_MARCH;
 use mk_data::enemies::get_enemy;
 use mk_types::effect::CardEffect;
 use mk_types::ids::{CardId, EnemyTokenId, SkillId};
@@ -25,22 +26,36 @@ pub(super) fn setup_playing_game(hand: Vec<&str>) -> GameState {
     state
 }
 
+pub(super) fn apply_enumerated_for(
+    state: &mut GameState,
+    undo: &mut UndoStack,
+    player_idx: usize,
+    select: impl Fn(&LegalAction) -> bool,
+) -> ApplyResult {
+    let legal = enumerate_legal_actions_with_undo(state, player_idx, undo);
+    let action = legal
+        .actions
+        .iter()
+        .find(|action| select(action))
+        .unwrap_or_else(|| {
+            panic!(
+                "expected action missing for player {player_idx} from {:?}",
+                legal.actions
+            )
+        });
+    apply_legal_action(state, undo, player_idx, action, legal.epoch).unwrap()
+}
+
 pub(super) fn apply_enumerated(
     state: &mut GameState,
     undo: &mut UndoStack,
     select: impl Fn(&LegalAction) -> bool,
 ) -> ApplyResult {
-    let legal = enumerate_legal_actions_with_undo(state, 0, undo);
-    let action = legal
-        .actions
-        .iter()
-        .find(|action| select(action))
-        .unwrap_or_else(|| panic!("expected action missing from {:?}", legal.actions));
-    apply_legal_action(state, undo, 0, action, legal.epoch).unwrap()
+    apply_enumerated_for(state, undo, 0, select)
 }
 
 pub(super) fn setup_combat_game(enemy_ids: &[&str]) -> GameState {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let tokens: Vec<mk_types::ids::EnemyTokenId> = enemy_ids
         .iter()
         .map(|id| mk_types::ids::EnemyTokenId::from(format!("{}_1", id)))
@@ -97,12 +112,14 @@ pub(super) fn setup_with_skill(hero: Hero, skill_id: &str) -> (GameState, UndoSt
 
 pub(super) fn setup_two_player_with_skill(hero: Hero, skill_id: &str) -> (GameState, UndoStack) {
     let (mut state, undo) = setup_with_skill(hero, skill_id);
+    // Multiplayer game: no solo dummy player.
+    state.dummy_player = None;
     // Add a second player
     let mut p1 = state.players[0].clone();
     p1.id = mk_types::ids::PlayerId::from("player_1");
     p1.hero = Hero::Tovak;
     p1.skills.clear();
-    p1.hand = vec![CardId::from("march")];
+    p1.hand = vec![CardId::from(CARD_MARCH)];
     state.players.push(p1);
     state.turn_order = vec![
         mk_types::ids::PlayerId::from("player_0"),

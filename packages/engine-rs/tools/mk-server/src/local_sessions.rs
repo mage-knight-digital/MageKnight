@@ -4,8 +4,10 @@ use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
+use mk_data::cards::CARD_MARCH;
 use mk_data::heroes::validate_hero_available;
-use mk_engine::action_pipeline::{apply_legal_action, initial_events, ApplyError};
+use mk_engine::action_pipeline::{apply_checked_action, initial_events, CheckedApplyError};
+use mk_engine::legal_actions::is_turn_start_tactic_pending;
 use mk_engine::setup::{
     place_initial_tiles, try_create_multiplayer_game, try_create_solo_game_with_scenario,
 };
@@ -24,7 +26,7 @@ use crate::lobby::{
 };
 use crate::protocol::{
     LaunchMode, NewGamePlayer, ServerMessage, DEFAULT_PLAYER_ID, ERR_ACTION_NOT_LEGAL,
-    ERR_INTERNAL, ERR_INVALID_SESSION, ERR_LOCAL_SESSION_NOT_FOUND, ERR_NOTHING_TO_UNDO,
+    ERR_INTERNAL, ERR_INVALID_SESSION, ERR_LOCAL_SESSION_NOT_FOUND,
     ERR_SERVER_AT_CAPACITY, ERR_SESSION_SUPERSEDED, ERR_STALE_EPOCH, MAX_ONLINE_PLAYERS,
     MIN_ONLINE_PLAYERS, PLAYER_ID_PREFIX,
 };
@@ -56,8 +58,8 @@ fn parse_scenario_string(s: &str) -> Result<TrainingScenario, String> {
         "recon_explore" => Ok(TrainingScenario::ExplorationDrill {
             countryside_count: Some(8),
             core_tile_count: Some(2),
-            hand_override: Some(vec!["march".into(); 5]),
-            extra_cards: Some(vec!["march".into(); 20]),
+            hand_override: Some(vec![CARD_MARCH.into(); 5]),
+            extra_cards: Some(vec![CARD_MARCH.into(); 20]),
             starting_move_points: Some(1000),
         }),
         _ => serde_json::from_str(s)
@@ -86,13 +88,6 @@ pub(crate) struct GameSession {
     pending_events: Vec<GameEvent>,
     /// Bounded history of committed `(epoch, events)` batches for disconnect recovery.
     retained_event_batches: VecDeque<(u64, Vec<GameEvent>)>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum SessionActionError {
-    StaleEpoch { expected: u64, got: u64 },
-    ActionNotLegal,
-    Internal(String),
 }
 
 #[derive(Debug)]
@@ -244,84 +239,45 @@ impl GameSession {
         &mut self,
         action: &LegalAction,
         epoch: u64,
-    ) -> Result<(), SessionActionError> {
-        if self.state.action_epoch != epoch {
-            return Err(SessionActionError::StaleEpoch {
-                expected: self.state.action_epoch,
-                got: epoch,
-            });
-        }
-
-        let mut player_idx = self.view_player_idx();
-        let active_actions = mk_engine::legal_actions::enumerate_legal_actions_with_undo(
-            &self.state,
-            player_idx,
-            &self.undo_stack,
-        );
-        if !active_actions.actions.contains(action) {
-            if matches!(self.view, SessionView::Hotseat)
-                && matches!(action, LegalAction::ReturnInteractiveSkill { .. })
-            {
-                if let Some(other_idx) = (0..self.state.players.len()).find(|&idx| {
-                    idx != player_idx
-                        && mk_engine::legal_actions::enumerate_legal_actions_with_undo(
-                            &self.state,
-                            idx,
-                            &self.undo_stack,
-                        )
-                        .actions
-                        .contains(action)
-                }) {
-                    player_idx = other_idx;
-                } else {
-                    return Err(SessionActionError::ActionNotLegal);
-                }
-            } else {
-                return Err(SessionActionError::ActionNotLegal);
-            }
-        }
-        let result = apply_legal_action(
+    ) -> Result<(), CheckedApplyError> {
+        let player_idx = self.view_player_idx();
+        let result = match apply_checked_action(
             &mut self.state,
             &mut self.undo_stack,
             player_idx,
             action,
             epoch,
-        )
-        .map_err(|err| match err {
-            ApplyError::StaleActionSet { expected, got } => {
-                SessionActionError::StaleEpoch { expected, got }
+        ) {
+            Ok(result) => Ok(result),
+            Err(CheckedApplyError::ActionNotLegal)
+                if matches!(self.view, SessionView::Hotseat)
+                    && matches!(action, LegalAction::ReturnInteractiveSkill { .. }) =>
+            {
+                let mut fallback = Err(CheckedApplyError::ActionNotLegal);
+                for other_idx in 0..self.state.players.len() {
+                    if other_idx == player_idx {
+                        continue;
+                    }
+                    match apply_checked_action(
+                        &mut self.state,
+                        &mut self.undo_stack,
+                        other_idx,
+                        action,
+                        epoch,
+                    ) {
+                        Err(CheckedApplyError::ActionNotLegal) => continue,
+                        other => {
+                            fallback = other;
+                            break;
+                        }
+                    }
+                }
+                fallback
             }
-            ApplyError::InternalError(msg) => SessionActionError::Internal(msg),
-        })?;
+            Err(err) => Err(err),
+        }?;
         self.pending_events = result.events;
         Ok(())
-    }
-
-    pub(crate) fn undo(&mut self) -> bool {
-        if mk_engine::cooperative_assault::cooperative_damage_assignee(&self.state).is_some()
-            && !mk_engine::legal_actions::enumerate_legal_actions_with_undo(
-                &self.state,
-                self.view_player_idx(),
-                &self.undo_stack,
-            )
-            .actions
-            .contains(&LegalAction::Undo)
-        {
-            return false;
-        }
-
-        let next_epoch = self.state.action_epoch + 1;
-        if let Some(mut restored) = self.undo_stack.undo() {
-            restored.action_epoch = next_epoch;
-            self.state = restored;
-            let player_idx = self.view_player_idx();
-            self.pending_events = vec![GameEvent::Undone {
-                player_id: self.state.players[player_idx].id.clone(),
-            }];
-            true
-        } else {
-            false
-        }
     }
 
     pub(crate) fn view_player_idx(&self) -> usize {
@@ -350,18 +306,10 @@ impl GameSession {
                 // Start-of-turn tactic pendings (ManaSteal, Preparation, Rethink) wait until that
                 // player's own turn.
                 if let Some(pending_player) = self.state.players.iter().find(|p| {
-                    p.pending.active.as_ref().is_some_and(|active| {
-                        !matches!(
-                            active,
-                            mk_types::pending::ActivePending::TacticDecision(_)
-                                | mk_types::pending::ActivePending::SubsetSelection(
-                                    mk_types::pending::SubsetSelectionState {
-                                        kind: mk_types::pending::SubsetSelectionKind::Rethink,
-                                        ..
-                                    }
-                                )
-                        )
-                    })
+                    p.pending
+                        .active
+                        .as_ref()
+                        .is_some_and(|active| !is_turn_start_tactic_pending(active))
                 }) {
                     return pending_player.id.clone();
                 }
@@ -468,9 +416,20 @@ pub(crate) enum LocalSessionError {
     SessionSuperseded,
     StaleEpoch { expected: u64, got: u64 },
     ActionNotLegal,
-    NothingToUndo,
     ServerAtCapacity,
     Internal(String),
+}
+
+impl From<CheckedApplyError> for LocalSessionError {
+    fn from(err: CheckedApplyError) -> Self {
+        match err {
+            CheckedApplyError::StaleActionSet { expected, got } => {
+                Self::StaleEpoch { expected, got }
+            }
+            CheckedApplyError::ActionNotLegal => Self::ActionNotLegal,
+            CheckedApplyError::InternalError(msg) => Self::Internal(msg),
+        }
+    }
 }
 
 impl LocalSessionError {
@@ -481,7 +440,6 @@ impl LocalSessionError {
             Self::SessionSuperseded => ERR_SESSION_SUPERSEDED,
             Self::StaleEpoch { .. } => ERR_STALE_EPOCH,
             Self::ActionNotLegal => ERR_ACTION_NOT_LEGAL,
-            Self::NothingToUndo => ERR_NOTHING_TO_UNDO,
             Self::ServerAtCapacity => ERR_SERVER_AT_CAPACITY,
             Self::Internal(_) => ERR_INTERNAL,
         }
@@ -498,7 +456,6 @@ impl LocalSessionError {
                 format!("Stale epoch: state is at {expected}, you sent {got}. Re-fetch actions.")
             }
             Self::ActionNotLegal => "Action is not legal in the current state.".to_string(),
-            Self::NothingToUndo => "Nothing to undo.".to_string(),
             Self::ServerAtCapacity => {
                 "The game server is currently at local session capacity. Please try again in a moment."
                     .to_string()
@@ -802,37 +759,8 @@ impl LocalSessionRegistry {
             return Err(LocalSessionError::SessionSuperseded);
         }
 
-        match entry.session.apply_action(action, epoch) {
-            Ok(()) => Ok(entry.session.make_update()),
-            Err(SessionActionError::StaleEpoch { expected, got }) => {
-                Err(LocalSessionError::StaleEpoch { expected, got })
-            }
-            Err(SessionActionError::ActionNotLegal) => Err(LocalSessionError::ActionNotLegal),
-            Err(SessionActionError::Internal(msg)) => Err(LocalSessionError::Internal(msg)),
-        }
-    }
-
-    pub(crate) fn undo(
-        &mut self,
-        binding: &AttachedLocalSession,
-        now: Instant,
-    ) -> Result<ServerMessage, LocalSessionError> {
-        self.prune_expired(now);
-
-        let entry = self
-            .sessions
-            .get_mut(&binding.session_id)
-            .ok_or(LocalSessionError::NotFound)?;
-
-        if entry.active_conn_id != Some(binding.conn_id) {
-            return Err(LocalSessionError::SessionSuperseded);
-        }
-
-        if entry.session.undo() {
-            Ok(entry.session.make_update())
-        } else {
-            Err(LocalSessionError::NothingToUndo)
-        }
+        entry.session.apply_action(action, epoch)?;
+        Ok(entry.session.make_update())
     }
 
     pub(crate) fn detach_connection(&mut self, binding: &AttachedLocalSession, now: Instant) {

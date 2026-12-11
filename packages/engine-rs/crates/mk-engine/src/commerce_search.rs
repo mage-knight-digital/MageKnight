@@ -129,7 +129,7 @@ pub struct CommerceSearchResult {
 /// Returns the best action sequence found within the node budget.
 pub fn search_commerce(state: &GameState, config: &CommerceSearchConfig) -> CommerceSearchResult {
     let pre = PreCommerceSnapshot::from_state(state);
-    let action_set = enumerate_legal_actions(state, 0);
+    let action_set = filter_commerce_actions(&enumerate_legal_actions(state, 0));
     let weights = &config.eval_weights;
 
     let mut stats = DfsStats::new();
@@ -213,22 +213,15 @@ impl PreCommerceSnapshot {
     fn from_state(state: &GameState) -> Self {
         let player = &state.players[0];
 
-        let all_cards: Vec<&str> = player
-            .hand
-            .iter()
-            .chain(player.deck.iter())
-            .chain(player.discard.iter())
-            .chain(player.play_area.iter())
-            .map(|c| c.as_str())
-            .collect();
-
-        let wound_count = all_cards.iter().filter(|&&c| c == CARD_WOUND).count() as u32;
-
+        let mut wound_count = 0u32;
         let mut spell_count = 0u32;
         let mut aa_count = 0u32;
         let mut artifact_count = 0u32;
-        for &card_id in &all_cards {
-            if let Some(card_def) = mk_data::cards::get_card(card_id) {
+        for card_id in crate::scoring::owned_player_cards(player) {
+            if card_id.as_str() == CARD_WOUND {
+                wound_count += 1;
+            }
+            if let Some(card_def) = mk_data::cards::get_card(card_id.as_str()) {
                 match card_def.card_type {
                     DeedCardType::Spell => spell_count += 1,
                     DeedCardType::AdvancedAction => aa_count += 1,
@@ -274,24 +267,16 @@ impl CommerceScore {
     fn evaluate(pre: &PreCommerceSnapshot, state: &GameState, w: &CommerceEvalWeights) -> Self {
         let player = &state.players[0];
 
-        // Count current cards across all zones
-        let all_cards: Vec<&str> = player
-            .hand
-            .iter()
-            .chain(player.deck.iter())
-            .chain(player.discard.iter())
-            .chain(player.play_area.iter())
-            .map(|c| c.as_str())
-            .collect();
-
-        let wound_count_now = all_cards.iter().filter(|&&c| c == CARD_WOUND).count() as u32;
-        let wounds_healed = pre.wound_count.saturating_sub(wound_count_now);
-
+        // Count current cards across all owned zones (including attached banners)
+        let mut wound_count_now = 0u32;
         let mut spell_count_now = 0u32;
         let mut aa_count_now = 0u32;
         let mut artifact_count_now = 0u32;
-        for &card_id in &all_cards {
-            if let Some(card_def) = mk_data::cards::get_card(card_id) {
+        for card_id in crate::scoring::owned_player_cards(player) {
+            if card_id.as_str() == CARD_WOUND {
+                wound_count_now += 1;
+            }
+            if let Some(card_def) = mk_data::cards::get_card(card_id.as_str()) {
                 match card_def.card_type {
                     DeedCardType::Spell => spell_count_now += 1,
                     DeedCardType::AdvancedAction => aa_count_now += 1,
@@ -300,6 +285,8 @@ impl CommerceScore {
                 }
             }
         }
+
+        let wounds_healed = pre.wound_count.saturating_sub(wound_count_now);
 
         let spells_gained = spell_count_now.saturating_sub(pre.spell_count);
         let aas_gained = aa_count_now.saturating_sub(pre.aa_count);
@@ -401,13 +388,13 @@ fn is_commerce_terminal(state: &GameState, num_actions: usize) -> bool {
     false
 }
 
-/// Filter out actions that would start combat (BurnMonastery).
-/// The combat oracle should handle those, not the commerce oracle.
-fn filter_combat_actions(actions: &LegalActionSet) -> LegalActionSet {
+/// Filter out non-commerce actions (BurnMonastery starts combat; AssignBanner is a
+/// persistent strategic assignment that the commerce oracle does not value).
+fn filter_commerce_actions(actions: &LegalActionSet) -> LegalActionSet {
     let filtered: Vec<LegalAction> = actions
         .actions
         .iter()
-        .filter(|a| !matches!(a, LegalAction::BurnMonastery))
+        .filter(|a| !matches!(a, LegalAction::BurnMonastery | LegalAction::AssignBanner { .. }))
         .cloned()
         .collect();
     LegalActionSet {
@@ -424,7 +411,7 @@ fn step(state: &GameState, action: &LegalAction) -> Option<(GameState, LegalActi
     match apply_legal_action(&mut child, &mut undo, 0, action, epoch) {
         Ok(ApplyResult { .. }) => {
             let actions = enumerate_legal_actions(&child, 0);
-            Some((child, filter_combat_actions(&actions)))
+            Some((child, filter_commerce_actions(&actions)))
         }
         Err(_) => None,
     }
@@ -482,12 +469,21 @@ fn commerce_state_hash(state: &GameState) -> u64 {
         .map(|stored| (stored.die_id.as_str(), stored.color as u8))
         .hash(&mut h);
 
-    // Units (relevant for recruitment & healing decisions)
+    // Units (relevant for recruitment, activation, ready/spent, & healing decisions)
     p.units.len().hash(&mut h);
     for unit in &p.units {
+        (unit.state as u8).hash(&mut h);
         unit.wounded.hash(&mut h);
         unit.poisoned.hash(&mut h);
         unit.unit_id.as_str().hash(&mut h);
+    }
+
+    // Attached banners (relevant for pre-attached Banner of Courage activation)
+    p.attached_banners.len().hash(&mut h);
+    for banner in &p.attached_banners {
+        banner.banner_id.as_str().hash(&mut h);
+        banner.unit_instance_id.as_str().hash(&mut h);
+        banner.is_used_this_round.hash(&mut h);
     }
 
     // Unit offer (what's available to recruit)
@@ -764,6 +760,12 @@ fn dfs(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mk_data::cards::{CARD_DETERMINATION, CARD_MARCH, CARD_RAGE, CARD_THREATEN};
+    use mk_data::tactics::TACTIC_EARLY_BIRD;
+    use mk_data::units::{
+        UNIT_HERBALIST, UNIT_ILLUSIONISTS, UNIT_PEASANTS, UNIT_SHOCKTROOPS, UNIT_UTEM_GUARDSMEN,
+        UNIT_UTEM_SWORDSMEN,
+    };
     use crate::setup::{create_solo_game, place_initial_tiles};
     use mk_types::enums::Hero;
     use mk_types::hex::HexCoord;
@@ -794,8 +796,8 @@ mod tests {
             state.players[0].position = Some(HexCoord::new(parts[0], parts[1]));
 
             // Add wounds to hand
-            state.players[0].hand.push(CardId::from("wound"));
-            state.players[0].hand.push(CardId::from("wound"));
+            state.players[0].hand.push(CardId::from(CARD_WOUND));
+            state.players[0].hand.push(CardId::from(CARD_WOUND));
 
             // Set interacting flag
             state.players[0]
@@ -871,22 +873,22 @@ mod tests {
 
         // Set up hand: only non-wound cards (rage, determination)
         state.players[0].hand.clear();
-        state.players[0].hand.push(CardId::from("rage"));
-        state.players[0].hand.push(CardId::from("determination"));
+        state.players[0].hand.push(CardId::from(CARD_RAGE));
+        state.players[0].hand.push(CardId::from(CARD_DETERMINATION));
 
         // Set reputation to 3 (+1 influence bonus)
         state.players[0].reputation = 3;
 
         // Set unit offer to expensive units (cost 6 each)
         state.offers.units.clear();
-        state.offers.units.push(UnitId::from("utem_swordsmen"));
-        state.offers.units.push(UnitId::from("shocktroops"));
+        state.offers.units.push(UnitId::from(UNIT_UTEM_SWORDSMEN));
+        state.offers.units.push(UnitId::from(UNIT_SHOCKTROOPS));
 
         // Player already has 2 units and 2 command tokens — no room for more
         state.players[0].command_tokens = 2;
 
         // Simulate mid-turn: tactic already selected, action already taken
-        state.players[0].selected_tactic = Some(TacticId::from("early_bird"));
+        state.players[0].selected_tactic = Some(TacticId::from(TACTIC_EARLY_BIRD));
         state.players[0]
             .flags
             .insert(PlayerFlags::IS_INTERACTING);
@@ -965,8 +967,8 @@ mod tests {
         // Hand: threaten + rage (both can be played sideways for 1 influence each,
         // but threaten basic gives 2 influence)
         state.players[0].hand.clear();
-        state.players[0].hand.push(CardId::from("threaten"));
-        state.players[0].hand.push(CardId::from("rage"));
+        state.players[0].hand.push(CardId::from(CARD_THREATEN));
+        state.players[0].hand.push(CardId::from(CARD_RAGE));
 
         // Rep 1 gives +0 bonus, so we need exactly the card influence
         // Herbalist costs 3 influence
@@ -980,13 +982,13 @@ mod tests {
 
         // Offer a cheap unit
         state.offers.units.clear();
-        state.offers.units.push(UnitId::from("herbalist"));
+        state.offers.units.push(UnitId::from(UNIT_HERBALIST));
 
         // Give enough command tokens to recruit
         state.players[0].command_tokens = 3;
 
         // Mid-turn state
-        state.players[0].selected_tactic = Some(TacticId::from("early_bird"));
+        state.players[0].selected_tactic = Some(TacticId::from(TACTIC_EARLY_BIRD));
         state.players[0]
             .flags
             .insert(PlayerFlags::IS_INTERACTING);
@@ -1016,7 +1018,7 @@ mod tests {
         // Should use threaten basic (2 influence) not sideways (1 influence)
         // to minimize cards played
         let sideways_plays = result.actions.iter().filter(|a| {
-            matches!(a, LegalAction::PlayCardSideways { card_id, .. } if card_id.as_str() == "threaten")
+            matches!(a, LegalAction::PlayCardSideways { card_id, .. } if card_id.as_str() == CARD_THREATEN)
         }).count();
         assert_eq!(
             sideways_plays, 0,
@@ -1035,6 +1037,243 @@ mod tests {
             card_plays <= 1,
             "Should use at most 1 card to recruit herbalist (threaten basic + rep bonus), got {}",
             card_plays
+        );
+    }
+
+    #[test]
+    fn commerce_score_counts_attached_banners_as_owned_artifacts() {
+        use mk_data::cards::{CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_GLORY};
+        use mk_types::ids::{CardId, UnitId, UnitInstanceId};
+        use mk_types::state::{BannerAttachment, PlayerUnit};
+        use mk_types::enums::UnitState;
+
+        const UNIT_0: &str = "unit_0";
+
+        let mut state = create_solo_game(42, Hero::Arythea);
+        place_initial_tiles(&mut state);
+        state.round_phase = mk_types::enums::RoundPhase::PlayerTurns;
+        state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_COURAGE)];
+        state.players[0].deck.clear();
+        state.players[0].discard.clear();
+        state.players[0].play_area.clear();
+        state.players[0].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(UNIT_0),
+            unit_id: UnitId::from(UNIT_PEASANTS),
+            level: 1,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+
+        let pre = PreCommerceSnapshot::from_state(&state);
+        assert_eq!(pre.artifact_count, 1);
+
+        // Assigning the banner moves it out of hand into attached_banners (not play_area).
+        let mut undo = crate::undo::UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::AssignBanner {
+                hand_index: 0,
+                card_id: CardId::from(CARD_BANNER_OF_COURAGE),
+                unit_instance_id: UnitInstanceId::from(UNIT_0),
+            },
+            epoch,
+        )
+        .unwrap();
+        assert_eq!(state.players[0].attached_banners.len(), 1);
+        assert!(state.players[0].play_area.is_empty());
+
+        // Fresh baseline taken with banner already attached must count it (0 gained before acquisition).
+        let pre_attached = PreCommerceSnapshot::from_state(&state);
+        assert_eq!(pre_attached.artifact_count, 1);
+        let baseline_score =
+            CommerceScore::evaluate(&pre_attached, &state, &CommerceEvalWeights::default());
+        assert_eq!(baseline_score.artifacts_gained, 0);
+
+        // Acquiring a second artifact after assigning the banner must report +1 gained against both baselines.
+        state.players[0].deck.push(CardId::from(CARD_BANNER_OF_GLORY));
+        let score_from_hand = CommerceScore::evaluate(&pre, &state, &CommerceEvalWeights::default());
+        assert_eq!(score_from_hand.artifacts_gained, 1);
+        let score_from_attached =
+            CommerceScore::evaluate(&pre_attached, &state, &CommerceEvalWeights::default());
+        assert_eq!(score_from_attached.artifacts_gained, 1);
+
+        // Temporary Mysterious Box in both play_area and attached_banners counts once.
+        state.players[0].attached_banners.push(BannerAttachment {
+            banner_id: CardId::from(mk_data::cards::CARD_MYSTERIOUS_BOX),
+            unit_instance_id: UnitInstanceId::from(UNIT_0),
+            is_used_this_round: false,
+        });
+        state.players[0]
+            .play_area
+            .push(CardId::from(mk_data::cards::CARD_MYSTERIOUS_BOX));
+        let score_with_box =
+            CommerceScore::evaluate(&pre_attached, &state, &CommerceEvalWeights::default());
+        assert_eq!(score_with_box.artifacts_gained, 2);
+    }
+
+    #[test]
+    fn commerce_search_does_not_emit_spurious_assign_banner() {
+        use mk_data::cards::{CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FEAR, CARD_BANNER_OF_GLORY};
+        use mk_types::enums::{SiteType, UnitState};
+        use mk_types::ids::{CardId, UnitId, UnitInstanceId};
+        use mk_types::state::{BannerAttachment, PlayerUnit};
+
+        const UNIT_0: &str = "unit_0";
+
+        let mut state = create_solo_game(42, Hero::Arythea);
+        place_initial_tiles(&mut state);
+        state.round_phase = mk_types::enums::RoundPhase::PlayerTurns;
+
+        let village_coord = state
+            .map
+            .hexes
+            .values()
+            .find(|hex| {
+                hex.site
+                    .as_ref()
+                    .is_some_and(|s| s.site_type == SiteType::Village && !s.is_conquered)
+            })
+            .expect("starting tiles should contain a village")
+            .coord;
+        state.players[0].position = Some(village_coord);
+        state.players[0].reputation = 0;
+        state.players[0].command_tokens = 1;
+        state.players[0].deck = vec![CardId::from(CARD_MARCH)];
+        state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_FEAR)];
+        state.players[0].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(UNIT_0),
+            unit_id: UnitId::from(UNIT_UTEM_GUARDSMEN),
+            level: 2,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+        state.players[0].attached_banners.push(BannerAttachment {
+            banner_id: CardId::from(CARD_BANNER_OF_GLORY),
+            unit_instance_id: UnitInstanceId::from(UNIT_0),
+            is_used_this_round: false,
+        });
+        state.offers.units = vec![UnitId::from(UNIT_UTEM_SWORDSMEN)];
+        state.players[0].flags.insert(
+            PlayerFlags::IS_INTERACTING
+                | PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN
+                | PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN,
+        );
+
+        let root_legal = enumerate_legal_actions(&state, 0);
+        assert!(
+            root_legal
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::AssignBanner { .. })),
+            "Fixture must actually offer AssignBanner at root: {:?}",
+            root_legal.actions
+        );
+
+        let result_dfs = search_commerce(
+            &state,
+            &CommerceSearchConfig {
+                seed_rollouts: 0,
+                ..CommerceSearchConfig::default()
+            },
+        );
+        assert_eq!(
+            result_dfs.actions,
+            vec![LegalAction::EndTurn],
+            "commerce search DFS must not emit spurious AssignBanner actions"
+        );
+
+        // Also check greedy rollouts with a sideways-playable banner (Banner of Courage).
+        state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_COURAGE)];
+        let result_seeded = search_commerce(&state, &CommerceSearchConfig::default());
+        assert_eq!(
+            result_seeded.actions,
+            vec![LegalAction::EndTurn],
+            "commerce search with greedy rollouts must not emit spurious AssignBanner actions"
+        );
+    }
+
+    #[test]
+    fn commerce_search_uses_pre_attached_banner_of_courage_without_hash_pruning() {
+        use mk_data::cards::{CARD_BANNER_OF_COURAGE, CARD_WOUND};
+        use mk_types::enums::{SiteType, UnitState};
+        use mk_types::ids::{CardId, UnitId, UnitInstanceId};
+        use mk_types::state::{BannerAttachment, PlayerUnit};
+
+        const UNIT_0: &str = "unit_0";
+
+        let mut state = create_solo_game(42, Hero::Arythea);
+        place_initial_tiles(&mut state);
+        state.round_phase = mk_types::enums::RoundPhase::PlayerTurns;
+
+        let village_coord = state
+            .map
+            .hexes
+            .values()
+            .find(|hex| {
+                hex.site
+                    .as_ref()
+                    .is_some_and(|s| s.site_type == SiteType::Village && !s.is_conquered)
+            })
+            .expect("starting tiles should contain a village")
+            .coord;
+        state.players[0].position = Some(village_coord);
+        state.players[0].reputation = 0;
+        state.players[0].command_tokens = 1;
+        state.players[0].deck = vec![CardId::from(CARD_MARCH)];
+        state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+        state.players[0].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(UNIT_0),
+            unit_id: UnitId::from(UNIT_ILLUSIONISTS),
+            level: 2,
+            state: UnitState::Spent,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+        state.players[0].attached_banners.push(BannerAttachment {
+            banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
+            unit_instance_id: UnitInstanceId::from(UNIT_0),
+            is_used_this_round: false,
+        });
+        state.offers.units.clear();
+        state.players[0].flags.insert(
+            PlayerFlags::IS_INTERACTING
+                | PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN
+                | PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN,
+        );
+
+        let result = search_commerce(
+            &state,
+            &CommerceSearchConfig {
+                seed_rollouts: 0,
+                ..CommerceSearchConfig::default()
+            },
+        );
+        assert_eq!(
+            result.wounds_healed, 1,
+            "DFS should ready spent Illusionists with Banner of Courage to heal the wound: {:?}",
+            result.actions
+        );
+        assert!(
+            result
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::UseBannerCourage { .. })),
+            "Expected UseBannerCourage in optimal path, got {:?}",
+            result.actions
         );
     }
 }

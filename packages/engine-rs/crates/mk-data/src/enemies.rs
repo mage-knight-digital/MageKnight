@@ -46,7 +46,7 @@ pub struct EnemyDefinition {
 // =============================================================================
 
 static DIGGERS: EnemyDefinition = EnemyDefinition {
-    id: "diggers", name: "Diggers", color: EnemyColor::Green,
+    id: ENEMY_DIGGERS, name: "Diggers", color: EnemyColor::Green,
     attack: 3, attack_element: Element::Physical, armor: 3, fame: 2,
     resistances: &[], abilities: &[EnemyAbilityType::Fortified],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -54,7 +54,7 @@ static DIGGERS: EnemyDefinition = EnemyDefinition {
 };
 
 static PROWLERS: EnemyDefinition = EnemyDefinition {
-    id: "prowlers", name: "Prowlers", color: EnemyColor::Green,
+    id: ENEMY_PROWLERS, name: "Prowlers", color: EnemyColor::Green,
     attack: 4, attack_element: Element::Physical, armor: 3, fame: 2,
     resistances: &[], abilities: &[],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -62,7 +62,7 @@ static PROWLERS: EnemyDefinition = EnemyDefinition {
 };
 
 static CURSED_HAGS: EnemyDefinition = EnemyDefinition {
-    id: "cursed_hags", name: "Cursed Hags", color: EnemyColor::Green,
+    id: ENEMY_CURSED_HAGS, name: "Cursed Hags", color: EnemyColor::Green,
     attack: 3, attack_element: Element::Physical, armor: 5, fame: 3,
     resistances: &[], abilities: &[EnemyAbilityType::Poison],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -70,7 +70,7 @@ static CURSED_HAGS: EnemyDefinition = EnemyDefinition {
 };
 
 static WOLF_RIDERS: EnemyDefinition = EnemyDefinition {
-    id: "wolf_riders", name: "Wolf Riders", color: EnemyColor::Green,
+    id: ENEMY_WOLF_RIDERS, name: "Wolf Riders", color: EnemyColor::Green,
     attack: 3, attack_element: Element::Physical, armor: 4, fame: 3,
     resistances: &[], abilities: &[EnemyAbilityType::Swift],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -78,7 +78,7 @@ static WOLF_RIDERS: EnemyDefinition = EnemyDefinition {
 };
 
 static IRONCLADS: EnemyDefinition = EnemyDefinition {
-    id: "ironclads", name: "Ironclads", color: EnemyColor::Green,
+    id: ENEMY_IRONCLADS, name: "Ironclads", color: EnemyColor::Green,
     attack: 4, attack_element: Element::Physical, armor: 3, fame: 4,
     resistances: &[ResistanceElement::Physical], abilities: &[EnemyAbilityType::Brutal],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -86,7 +86,7 @@ static IRONCLADS: EnemyDefinition = EnemyDefinition {
 };
 
 static ORC_SUMMONERS: EnemyDefinition = EnemyDefinition {
-    id: "orc_summoners", name: "Orc Summoners", color: EnemyColor::Green,
+    id: ENEMY_ORC_SUMMONERS, name: "Orc Summoners", color: EnemyColor::Green,
     attack: 0, attack_element: Element::Physical, armor: 4, fame: 4,
     resistances: &[], abilities: &[EnemyAbilityType::Summon],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -94,7 +94,7 @@ static ORC_SUMMONERS: EnemyDefinition = EnemyDefinition {
 };
 
 static CENTAUR_OUTRIDERS: EnemyDefinition = EnemyDefinition {
-    id: "centaur_outriders", name: "Centaur Outriders", color: EnemyColor::Green,
+    id: ENEMY_CENTAUR_OUTRIDERS, name: "Centaur Outriders", color: EnemyColor::Green,
     attack: 3, attack_element: Element::Physical, armor: 5, fame: 2,
     resistances: &[], abilities: &[EnemyAbilityType::Swift],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -107,7 +107,7 @@ static ORC_SKIRMISHERS_ATTACKS: [EnemyAttack; 2] = [
 ];
 
 static ORC_SKIRMISHERS: EnemyDefinition = EnemyDefinition {
-    id: "orc_skirmishers", name: "Orc Skirmishers", color: EnemyColor::Green,
+    id: ENEMY_ORC_SKIRMISHERS, name: "Orc Skirmishers", color: EnemyColor::Green,
     attack: 0, attack_element: Element::Physical, armor: 4, fame: 2,
     resistances: &[], abilities: &[],
     attacks: Some(&ORC_SKIRMISHERS_ATTACKS),
@@ -116,7 +116,7 @@ static ORC_SKIRMISHERS: EnemyDefinition = EnemyDefinition {
 };
 
 static ORC_WAR_BEASTS: EnemyDefinition = EnemyDefinition {
-    id: "orc_war_beasts", name: "Orc War Beasts", color: EnemyColor::Green,
+    id: ENEMY_ORC_WAR_BEASTS, name: "Orc War Beasts", color: EnemyColor::Green,
     attack: 3, attack_element: Element::Physical, armor: 5, fame: 3,
     resistances: &[ResistanceElement::Fire, ResistanceElement::Ice],
     abilities: &[EnemyAbilityType::Unfortified, EnemyAbilityType::Brutal],
@@ -125,7 +125,7 @@ static ORC_WAR_BEASTS: EnemyDefinition = EnemyDefinition {
 };
 
 static ORC_STONETHROWERS: EnemyDefinition = EnemyDefinition {
-    id: "orc_stonethrowers", name: "Orc Stonethrowers", color: EnemyColor::Green,
+    id: ENEMY_ORC_STONETHROWERS, name: "Orc Stonethrowers", color: EnemyColor::Green,
     attack: 7, attack_element: Element::Physical, armor: 2, fame: 4,
     resistances: &[ResistanceElement::Physical],
     abilities: &[EnemyAbilityType::Fortified, EnemyAbilityType::Cumbersome],
@@ -134,7 +134,7 @@ static ORC_STONETHROWERS: EnemyDefinition = EnemyDefinition {
 };
 
 static ORC_TRACKER: EnemyDefinition = EnemyDefinition {
-    id: "orc_tracker", name: "Orc Tracker", color: EnemyColor::Green,
+    id: ENEMY_ORC_TRACKER, name: "Orc Tracker", color: EnemyColor::Green,
     attack: 4, attack_element: Element::Physical, armor: 3, fame: 3,
     resistances: &[],
     abilities: &[EnemyAbilityType::Elusive, EnemyAbilityType::Assassination],
@@ -143,7 +143,7 @@ static ORC_TRACKER: EnemyDefinition = EnemyDefinition {
 };
 
 static SKELETAL_WARRIORS: EnemyDefinition = EnemyDefinition {
-    id: "skeletal_warriors", name: "Skeletal Warriors", color: EnemyColor::Green,
+    id: ENEMY_SKELETAL_WARRIORS, name: "Skeletal Warriors", color: EnemyColor::Green,
     attack: 3, attack_element: Element::Physical, armor: 4, fame: 1,
     resistances: &[ResistanceElement::Fire], abilities: &[],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -151,7 +151,7 @@ static SKELETAL_WARRIORS: EnemyDefinition = EnemyDefinition {
 };
 
 static SHROUDED_NECROMANCERS: EnemyDefinition = EnemyDefinition {
-    id: "shrouded_necromancers", name: "Shrouded Necromancers", color: EnemyColor::Green,
+    id: ENEMY_SHROUDED_NECROMANCERS, name: "Shrouded Necromancers", color: EnemyColor::Green,
     attack: 0, attack_element: Element::Physical, armor: 5, fame: 3,
     resistances: &[],
     abilities: &[EnemyAbilityType::Fortified, EnemyAbilityType::SummonGreen],
@@ -160,7 +160,7 @@ static SHROUDED_NECROMANCERS: EnemyDefinition = EnemyDefinition {
 };
 
 static CORRUPTED_PRIESTS: EnemyDefinition = EnemyDefinition {
-    id: "corrupted_priests", name: "Corrupted Priests", color: EnemyColor::Green,
+    id: ENEMY_CORRUPTED_PRIESTS, name: "Corrupted Priests", color: EnemyColor::Green,
     attack: 4, attack_element: Element::ColdFire, armor: 5, fame: 3,
     resistances: &[], abilities: &[EnemyAbilityType::Defend],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -168,7 +168,7 @@ static CORRUPTED_PRIESTS: EnemyDefinition = EnemyDefinition {
 };
 
 static GIBBERING_GHOULS: EnemyDefinition = EnemyDefinition {
-    id: "gibbering_ghouls", name: "Gibbering Ghouls", color: EnemyColor::Green,
+    id: ENEMY_GIBBERING_GHOULS, name: "Gibbering Ghouls", color: EnemyColor::Green,
     attack: 4, attack_element: Element::Physical, armor: 4, fame: 2,
     resistances: &[], abilities: &[EnemyAbilityType::Vampiric],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -181,7 +181,7 @@ static ELEMENTAL_PRIESTS_ATTACKS: [EnemyAttack; 2] = [
 ];
 
 static ELEMENTAL_PRIESTS: EnemyDefinition = EnemyDefinition {
-    id: "elemental_priests", name: "Elemental Priests", color: EnemyColor::Green,
+    id: ENEMY_ELEMENTAL_PRIESTS, name: "Elemental Priests", color: EnemyColor::Green,
     attack: 0, attack_element: Element::Physical, armor: 4, fame: 3,
     resistances: &[ResistanceElement::Fire, ResistanceElement::Ice], abilities: &[],
     attacks: Some(&ELEMENTAL_PRIESTS_ATTACKS),
@@ -190,7 +190,7 @@ static ELEMENTAL_PRIESTS: EnemyDefinition = EnemyDefinition {
 };
 
 static ELVEN_PROTECTORS: EnemyDefinition = EnemyDefinition {
-    id: "elven_protectors", name: "Elven Protectors", color: EnemyColor::Green,
+    id: ENEMY_ELVEN_PROTECTORS, name: "Elven Protectors", color: EnemyColor::Green,
     attack: 3, attack_element: Element::Physical, armor: 4, fame: 2,
     resistances: &[ResistanceElement::Fire], abilities: &[EnemyAbilityType::Defend],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -198,7 +198,7 @@ static ELVEN_PROTECTORS: EnemyDefinition = EnemyDefinition {
 };
 
 static CLOUD_GRIFFONS: EnemyDefinition = EnemyDefinition {
-    id: "cloud_griffons", name: "Cloud Griffons", color: EnemyColor::Green,
+    id: ENEMY_CLOUD_GRIFFONS, name: "Cloud Griffons", color: EnemyColor::Green,
     attack: 4, attack_element: Element::Physical, armor: 4, fame: 3,
     resistances: &[],
     abilities: &[EnemyAbilityType::Unfortified, EnemyAbilityType::Swift, EnemyAbilityType::Elusive],
@@ -212,7 +212,7 @@ static CRYSTAL_SPRITES_ATTACKS: [EnemyAttack; 2] = [
 ];
 
 static CRYSTAL_SPRITES: EnemyDefinition = EnemyDefinition {
-    id: "crystal_sprites", name: "Crystal Sprites", color: EnemyColor::Green,
+    id: ENEMY_CRYSTAL_SPRITES, name: "Crystal Sprites", color: EnemyColor::Green,
     attack: 0, attack_element: Element::Physical, armor: 1, fame: 1,
     resistances: &[ResistanceElement::Ice],
     abilities: &[EnemyAbilityType::Elusive, EnemyAbilityType::Defend],
@@ -228,7 +228,7 @@ static ZOMBIE_HORDE_ATTACKS: [EnemyAttack; 3] = [
 ];
 
 static ZOMBIE_HORDE: EnemyDefinition = EnemyDefinition {
-    id: "zombie_horde", name: "Zombie Horde", color: EnemyColor::Green,
+    id: ENEMY_ZOMBIE_HORDE, name: "Zombie Horde", color: EnemyColor::Green,
     attack: 0, attack_element: Element::Physical, armor: 5, fame: 2,
     resistances: &[ResistanceElement::Ice], abilities: &[EnemyAbilityType::Cumbersome],
     attacks: Some(&ZOMBIE_HORDE_ATTACKS),
@@ -241,7 +241,7 @@ static ZOMBIE_HORDE: EnemyDefinition = EnemyDefinition {
 // =============================================================================
 
 static CROSSBOWMEN: EnemyDefinition = EnemyDefinition {
-    id: "crossbowmen", name: "Crossbowmen", color: EnemyColor::Gray,
+    id: ENEMY_CROSSBOWMEN, name: "Crossbowmen", color: EnemyColor::Gray,
     attack: 4, attack_element: Element::Physical, armor: 4, fame: 3,
     resistances: &[], abilities: &[EnemyAbilityType::Swift],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -249,7 +249,7 @@ static CROSSBOWMEN: EnemyDefinition = EnemyDefinition {
 };
 
 static GUARDSMEN: EnemyDefinition = EnemyDefinition {
-    id: "guardsmen", name: "Guardsmen", color: EnemyColor::Gray,
+    id: ENEMY_GUARDSMEN, name: "Guardsmen", color: EnemyColor::Gray,
     attack: 3, attack_element: Element::Physical, armor: 7, fame: 3,
     resistances: &[], abilities: &[EnemyAbilityType::Fortified],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -257,7 +257,7 @@ static GUARDSMEN: EnemyDefinition = EnemyDefinition {
 };
 
 static SWORDSMEN: EnemyDefinition = EnemyDefinition {
-    id: "swordsmen", name: "Swordsmen", color: EnemyColor::Gray,
+    id: ENEMY_SWORDSMEN, name: "Swordsmen", color: EnemyColor::Gray,
     attack: 6, attack_element: Element::Physical, armor: 5, fame: 4,
     resistances: &[], abilities: &[],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -265,7 +265,7 @@ static SWORDSMEN: EnemyDefinition = EnemyDefinition {
 };
 
 static GOLEMS: EnemyDefinition = EnemyDefinition {
-    id: "golems", name: "Golems", color: EnemyColor::Gray,
+    id: ENEMY_GOLEMS, name: "Golems", color: EnemyColor::Gray,
     attack: 2, attack_element: Element::Physical, armor: 5, fame: 4,
     resistances: &[ResistanceElement::Physical], abilities: &[],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -278,7 +278,7 @@ static HEROES_ATTACKS: [EnemyAttack; 2] = [
 ];
 
 static HEROES_ENEMY: EnemyDefinition = EnemyDefinition {
-    id: "heroes", name: "Heroes", color: EnemyColor::Gray,
+    id: ENEMY_HEROES, name: "Heroes", color: EnemyColor::Gray,
     attack: 5, attack_element: Element::Physical, armor: 4, fame: 5,
     resistances: &[], abilities: &[EnemyAbilityType::Fortified],
     attacks: Some(&HEROES_ATTACKS),
@@ -287,7 +287,7 @@ static HEROES_ENEMY: EnemyDefinition = EnemyDefinition {
 };
 
 static THUGS_GRAY: EnemyDefinition = EnemyDefinition {
-    id: "thugs_gray", name: "Thugs", color: EnemyColor::Gray,
+    id: ENEMY_THUGS_GRAY, name: "Thugs", color: EnemyColor::Gray,
     attack: 3, attack_element: Element::Physical, armor: 5, fame: 2,
     resistances: &[], abilities: &[EnemyAbilityType::Brutal],
     attacks: None, reputation_penalty: None, reputation_bonus: Some(1),
@@ -295,7 +295,7 @@ static THUGS_GRAY: EnemyDefinition = EnemyDefinition {
 };
 
 static SHOCKTROOPS_GRAY: EnemyDefinition = EnemyDefinition {
-    id: "shocktroops_gray", name: "Shocktroops", color: EnemyColor::Gray,
+    id: ENEMY_SHOCKTROOPS_GRAY, name: "Shocktroops", color: EnemyColor::Gray,
     attack: 5, attack_element: Element::Physical, armor: 3, fame: 3,
     resistances: &[],
     abilities: &[EnemyAbilityType::Unfortified, EnemyAbilityType::Elusive],
@@ -308,7 +308,7 @@ static SHOCKTROOPS_GRAY: EnemyDefinition = EnemyDefinition {
 // =============================================================================
 
 static AIR_ELEMENTAL: EnemyDefinition = EnemyDefinition {
-    id: "air_elemental", name: "Air Elemental", color: EnemyColor::Brown,
+    id: ENEMY_AIR_ELEMENTAL, name: "Air Elemental", color: EnemyColor::Brown,
     attack: 3, attack_element: Element::ColdFire, armor: 4, fame: 4,
     resistances: &[ResistanceElement::Fire, ResistanceElement::Ice],
     abilities: &[EnemyAbilityType::Swift, EnemyAbilityType::Elusive],
@@ -317,7 +317,7 @@ static AIR_ELEMENTAL: EnemyDefinition = EnemyDefinition {
 };
 
 static MINOTAUR: EnemyDefinition = EnemyDefinition {
-    id: "minotaur", name: "Minotaur", color: EnemyColor::Brown,
+    id: ENEMY_MINOTAUR, name: "Minotaur", color: EnemyColor::Brown,
     attack: 5, attack_element: Element::Physical, armor: 5, fame: 4,
     resistances: &[], abilities: &[EnemyAbilityType::Brutal],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -325,7 +325,7 @@ static MINOTAUR: EnemyDefinition = EnemyDefinition {
 };
 
 static GARGOYLE: EnemyDefinition = EnemyDefinition {
-    id: "gargoyle", name: "Gargoyle", color: EnemyColor::Brown,
+    id: ENEMY_GARGOYLE, name: "Gargoyle", color: EnemyColor::Brown,
     attack: 5, attack_element: Element::Physical, armor: 4, fame: 4,
     resistances: &[ResistanceElement::Physical], abilities: &[],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -333,7 +333,7 @@ static GARGOYLE: EnemyDefinition = EnemyDefinition {
 };
 
 static MEDUSA: EnemyDefinition = EnemyDefinition {
-    id: "medusa", name: "Medusa", color: EnemyColor::Brown,
+    id: ENEMY_MEDUSA, name: "Medusa", color: EnemyColor::Brown,
     attack: 6, attack_element: Element::Physical, armor: 4, fame: 5,
     resistances: &[], abilities: &[EnemyAbilityType::Paralyze],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -341,7 +341,7 @@ static MEDUSA: EnemyDefinition = EnemyDefinition {
 };
 
 static CRYPT_WORM: EnemyDefinition = EnemyDefinition {
-    id: "crypt_worm", name: "Crypt Worm", color: EnemyColor::Brown,
+    id: ENEMY_CRYPT_WORM, name: "Crypt Worm", color: EnemyColor::Brown,
     attack: 6, attack_element: Element::Physical, armor: 6, fame: 5,
     resistances: &[], abilities: &[EnemyAbilityType::Fortified],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -349,7 +349,7 @@ static CRYPT_WORM: EnemyDefinition = EnemyDefinition {
 };
 
 static WEREWOLF: EnemyDefinition = EnemyDefinition {
-    id: "werewolf", name: "Werewolf", color: EnemyColor::Brown,
+    id: ENEMY_WEREWOLF, name: "Werewolf", color: EnemyColor::Brown,
     attack: 7, attack_element: Element::Physical, armor: 5, fame: 5,
     resistances: &[], abilities: &[EnemyAbilityType::Swift],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -357,7 +357,7 @@ static WEREWOLF: EnemyDefinition = EnemyDefinition {
 };
 
 static SHADOW: EnemyDefinition = EnemyDefinition {
-    id: "shadow", name: "Shadow", color: EnemyColor::Brown,
+    id: ENEMY_SHADOW, name: "Shadow", color: EnemyColor::Brown,
     attack: 4, attack_element: Element::ColdFire, armor: 4, fame: 4,
     resistances: &[],
     abilities: &[EnemyAbilityType::Elusive, EnemyAbilityType::ArcaneImmunity],
@@ -366,7 +366,7 @@ static SHADOW: EnemyDefinition = EnemyDefinition {
 };
 
 static FIRE_ELEMENTAL: EnemyDefinition = EnemyDefinition {
-    id: "fire_elemental", name: "Fire Elemental", color: EnemyColor::Brown,
+    id: ENEMY_FIRE_ELEMENTAL, name: "Fire Elemental", color: EnemyColor::Brown,
     attack: 7, attack_element: Element::Physical, armor: 6, fame: 4,
     resistances: &[ResistanceElement::Fire], abilities: &[],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -374,7 +374,7 @@ static FIRE_ELEMENTAL: EnemyDefinition = EnemyDefinition {
 };
 
 static EARTH_ELEMENTAL: EnemyDefinition = EnemyDefinition {
-    id: "earth_elemental", name: "Earth Elemental", color: EnemyColor::Brown,
+    id: ENEMY_EARTH_ELEMENTAL, name: "Earth Elemental", color: EnemyColor::Brown,
     attack: 4, attack_element: Element::Physical, armor: 5, fame: 4,
     resistances: &[ResistanceElement::Physical],
     abilities: &[EnemyAbilityType::Fortified, EnemyAbilityType::Cumbersome, EnemyAbilityType::Brutal],
@@ -383,7 +383,7 @@ static EARTH_ELEMENTAL: EnemyDefinition = EnemyDefinition {
 };
 
 static MUMMY: EnemyDefinition = EnemyDefinition {
-    id: "mummy", name: "Mummy", color: EnemyColor::Brown,
+    id: ENEMY_MUMMY, name: "Mummy", color: EnemyColor::Brown,
     attack: 4, attack_element: Element::Physical, armor: 5, fame: 4,
     resistances: &[ResistanceElement::Ice, ResistanceElement::Physical],
     abilities: &[EnemyAbilityType::Poison],
@@ -398,7 +398,7 @@ static HYDRA_ATTACKS: [EnemyAttack; 3] = [
 ];
 
 static HYDRA: EnemyDefinition = EnemyDefinition {
-    id: "hydra", name: "Hydra", color: EnemyColor::Brown,
+    id: ENEMY_HYDRA, name: "Hydra", color: EnemyColor::Brown,
     attack: 0, attack_element: Element::Physical, armor: 6, fame: 5,
     resistances: &[ResistanceElement::Ice], abilities: &[],
     attacks: Some(&HYDRA_ATTACKS),
@@ -407,7 +407,7 @@ static HYDRA: EnemyDefinition = EnemyDefinition {
 };
 
 static MANTICORE: EnemyDefinition = EnemyDefinition {
-    id: "manticore", name: "Manticore", color: EnemyColor::Brown,
+    id: ENEMY_MANTICORE, name: "Manticore", color: EnemyColor::Brown,
     attack: 4, attack_element: Element::Physical, armor: 6, fame: 5,
     resistances: &[ResistanceElement::Fire],
     abilities: &[EnemyAbilityType::Swift, EnemyAbilityType::Assassination, EnemyAbilityType::Poison],
@@ -416,7 +416,7 @@ static MANTICORE: EnemyDefinition = EnemyDefinition {
 };
 
 static WATER_ELEMENTAL: EnemyDefinition = EnemyDefinition {
-    id: "water_elemental", name: "Water Elemental", color: EnemyColor::Brown,
+    id: ENEMY_WATER_ELEMENTAL, name: "Water Elemental", color: EnemyColor::Brown,
     attack: 6, attack_element: Element::Physical, armor: 7, fame: 4,
     resistances: &[ResistanceElement::Ice], abilities: &[],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -424,7 +424,7 @@ static WATER_ELEMENTAL: EnemyDefinition = EnemyDefinition {
 };
 
 static VAMPIRE: EnemyDefinition = EnemyDefinition {
-    id: "vampire", name: "Vampire", color: EnemyColor::Brown,
+    id: ENEMY_VAMPIRE, name: "Vampire", color: EnemyColor::Brown,
     attack: 5, attack_element: Element::Physical, armor: 5, fame: 4,
     resistances: &[],
     abilities: &[EnemyAbilityType::Elusive, EnemyAbilityType::Vampiric],
@@ -433,7 +433,7 @@ static VAMPIRE: EnemyDefinition = EnemyDefinition {
 };
 
 static BLOOD_DEMON: EnemyDefinition = EnemyDefinition {
-    id: "blood_demon", name: "Blood Demon", color: EnemyColor::Brown,
+    id: ENEMY_BLOOD_DEMON, name: "Blood Demon", color: EnemyColor::Brown,
     attack: 6, attack_element: Element::Physical, armor: 6, fame: 5,
     resistances: &[ResistanceElement::Fire],
     abilities: &[EnemyAbilityType::Brutal, EnemyAbilityType::Assassination, EnemyAbilityType::ArcaneImmunity],
@@ -442,7 +442,7 @@ static BLOOD_DEMON: EnemyDefinition = EnemyDefinition {
 };
 
 static PAIN_WRAITH: EnemyDefinition = EnemyDefinition {
-    id: "pain_wraith", name: "Pain Wraith", color: EnemyColor::Brown,
+    id: ENEMY_PAIN_WRAITH, name: "Pain Wraith", color: EnemyColor::Brown,
     attack: 4, attack_element: Element::Physical, armor: 4, fame: 3,
     resistances: &[],
     abilities: &[EnemyAbilityType::Elusive, EnemyAbilityType::Paralyze],
@@ -455,7 +455,7 @@ static PAIN_WRAITH: EnemyDefinition = EnemyDefinition {
 // =============================================================================
 
 static MONKS: EnemyDefinition = EnemyDefinition {
-    id: "monks", name: "Monks", color: EnemyColor::Violet,
+    id: ENEMY_MONKS, name: "Monks", color: EnemyColor::Violet,
     attack: 5, attack_element: Element::Physical, armor: 5, fame: 4,
     resistances: &[], abilities: &[EnemyAbilityType::Poison],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -463,7 +463,7 @@ static MONKS: EnemyDefinition = EnemyDefinition {
 };
 
 static ILLUSIONISTS: EnemyDefinition = EnemyDefinition {
-    id: "illusionists", name: "Illusionists", color: EnemyColor::Violet,
+    id: ENEMY_ILLUSIONISTS, name: "Illusionists", color: EnemyColor::Violet,
     attack: 0, attack_element: Element::Physical, armor: 3, fame: 4,
     resistances: &[ResistanceElement::Physical], abilities: &[EnemyAbilityType::Summon],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -471,7 +471,7 @@ static ILLUSIONISTS: EnemyDefinition = EnemyDefinition {
 };
 
 static ICE_MAGES: EnemyDefinition = EnemyDefinition {
-    id: "ice_mages", name: "Ice Mages", color: EnemyColor::Violet,
+    id: ENEMY_ICE_MAGES, name: "Ice Mages", color: EnemyColor::Violet,
     attack: 5, attack_element: Element::Ice, armor: 6, fame: 5,
     resistances: &[ResistanceElement::Ice], abilities: &[],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -479,7 +479,7 @@ static ICE_MAGES: EnemyDefinition = EnemyDefinition {
 };
 
 static FIRE_MAGES: EnemyDefinition = EnemyDefinition {
-    id: "fire_mages", name: "Fire Mages", color: EnemyColor::Violet,
+    id: ENEMY_FIRE_MAGES, name: "Fire Mages", color: EnemyColor::Violet,
     attack: 6, attack_element: Element::Fire, armor: 5, fame: 5,
     resistances: &[ResistanceElement::Fire], abilities: &[],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -487,7 +487,7 @@ static FIRE_MAGES: EnemyDefinition = EnemyDefinition {
 };
 
 static ICE_GOLEMS: EnemyDefinition = EnemyDefinition {
-    id: "ice_golems", name: "Ice Golems", color: EnemyColor::Violet,
+    id: ENEMY_ICE_GOLEMS, name: "Ice Golems", color: EnemyColor::Violet,
     attack: 2, attack_element: Element::Ice, armor: 4, fame: 5,
     resistances: &[ResistanceElement::Ice, ResistanceElement::Physical],
     abilities: &[EnemyAbilityType::Paralyze],
@@ -496,7 +496,7 @@ static ICE_GOLEMS: EnemyDefinition = EnemyDefinition {
 };
 
 static FIRE_GOLEMS: EnemyDefinition = EnemyDefinition {
-    id: "fire_golems", name: "Fire Golems", color: EnemyColor::Violet,
+    id: ENEMY_FIRE_GOLEMS, name: "Fire Golems", color: EnemyColor::Violet,
     attack: 3, attack_element: Element::Fire, armor: 4, fame: 5,
     resistances: &[ResistanceElement::Fire, ResistanceElement::Physical],
     abilities: &[EnemyAbilityType::Brutal],
@@ -505,7 +505,7 @@ static FIRE_GOLEMS: EnemyDefinition = EnemyDefinition {
 };
 
 static SORCERERS: EnemyDefinition = EnemyDefinition {
-    id: "sorcerers", name: "Sorcerers", color: EnemyColor::Violet,
+    id: ENEMY_SORCERERS, name: "Sorcerers", color: EnemyColor::Violet,
     attack: 6, attack_element: Element::Physical, armor: 6, fame: 5,
     resistances: &[],
     abilities: &[EnemyAbilityType::Assassination, EnemyAbilityType::Poison, EnemyAbilityType::ArcaneImmunity],
@@ -519,7 +519,7 @@ static MAGIC_FAMILIARS_ATTACKS: [EnemyAttack; 2] = [
 ];
 
 static MAGIC_FAMILIARS: EnemyDefinition = EnemyDefinition {
-    id: "magic_familiars", name: "Magic Familiars", color: EnemyColor::Violet,
+    id: ENEMY_MAGIC_FAMILIARS, name: "Magic Familiars", color: EnemyColor::Violet,
     attack: 0, attack_element: Element::Physical, armor: 7, fame: 5,
     resistances: &[],
     abilities: &[EnemyAbilityType::Unfortified, EnemyAbilityType::Brutal],
@@ -533,7 +533,7 @@ static MAGIC_FAMILIARS: EnemyDefinition = EnemyDefinition {
 // =============================================================================
 
 static THUGS: EnemyDefinition = EnemyDefinition {
-    id: "thugs", name: "Thugs", color: EnemyColor::White,
+    id: ENEMY_THUGS, name: "Thugs", color: EnemyColor::White,
     attack: 6, attack_element: Element::Physical, armor: 5, fame: 5,
     resistances: &[], abilities: &[],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -541,7 +541,7 @@ static THUGS: EnemyDefinition = EnemyDefinition {
 };
 
 static SHOCKTROOPS: EnemyDefinition = EnemyDefinition {
-    id: "shocktroops", name: "Shocktroops", color: EnemyColor::White,
+    id: ENEMY_SHOCKTROOPS, name: "Shocktroops", color: EnemyColor::White,
     attack: 5, attack_element: Element::Physical, armor: 5, fame: 5,
     resistances: &[], abilities: &[EnemyAbilityType::Swift, EnemyAbilityType::Brutal],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -549,7 +549,7 @@ static SHOCKTROOPS: EnemyDefinition = EnemyDefinition {
 };
 
 static FREEZERS: EnemyDefinition = EnemyDefinition {
-    id: "freezers", name: "Freezers", color: EnemyColor::White,
+    id: ENEMY_FREEZERS, name: "Freezers", color: EnemyColor::White,
     attack: 3, attack_element: Element::Ice, armor: 7, fame: 7,
     resistances: &[ResistanceElement::Fire],
     abilities: &[EnemyAbilityType::Paralyze, EnemyAbilityType::Swift],
@@ -558,7 +558,7 @@ static FREEZERS: EnemyDefinition = EnemyDefinition {
 };
 
 static GUNNERS: EnemyDefinition = EnemyDefinition {
-    id: "gunners", name: "Gunners", color: EnemyColor::White,
+    id: ENEMY_GUNNERS, name: "Gunners", color: EnemyColor::White,
     attack: 6, attack_element: Element::Fire, armor: 6, fame: 7,
     resistances: &[ResistanceElement::Ice], abilities: &[EnemyAbilityType::Brutal],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -566,7 +566,7 @@ static GUNNERS: EnemyDefinition = EnemyDefinition {
 };
 
 static FIRE_CATAPULT: EnemyDefinition = EnemyDefinition {
-    id: "fire_catapult", name: "Fire Catapult", color: EnemyColor::White,
+    id: ENEMY_FIRE_CATAPULT, name: "Fire Catapult", color: EnemyColor::White,
     attack: 8, attack_element: Element::Fire, armor: 7, fame: 7,
     resistances: &[],
     abilities: &[EnemyAbilityType::Fortified, EnemyAbilityType::Cumbersome],
@@ -575,7 +575,7 @@ static FIRE_CATAPULT: EnemyDefinition = EnemyDefinition {
 };
 
 static ICE_CATAPULT: EnemyDefinition = EnemyDefinition {
-    id: "ice_catapult", name: "Ice Catapult", color: EnemyColor::White,
+    id: ENEMY_ICE_CATAPULT, name: "Ice Catapult", color: EnemyColor::White,
     attack: 9, attack_element: Element::Ice, armor: 6, fame: 7,
     resistances: &[],
     abilities: &[EnemyAbilityType::Fortified, EnemyAbilityType::Cumbersome],
@@ -584,7 +584,7 @@ static ICE_CATAPULT: EnemyDefinition = EnemyDefinition {
 };
 
 static ALTEM_GUARDSMEN: EnemyDefinition = EnemyDefinition {
-    id: "altem_guardsmen", name: "Altem Guardsmen", color: EnemyColor::White,
+    id: ENEMY_ALTEM_GUARDSMEN, name: "Altem Guardsmen", color: EnemyColor::White,
     attack: 5, attack_element: Element::Physical, armor: 7, fame: 8,
     resistances: &[ResistanceElement::Physical, ResistanceElement::Fire, ResistanceElement::Ice],
     abilities: &[EnemyAbilityType::Fortified],
@@ -593,7 +593,7 @@ static ALTEM_GUARDSMEN: EnemyDefinition = EnemyDefinition {
 };
 
 static ALTEM_MAGES: EnemyDefinition = EnemyDefinition {
-    id: "altem_mages", name: "Altem Mages", color: EnemyColor::White,
+    id: ENEMY_ALTEM_MAGES, name: "Altem Mages", color: EnemyColor::White,
     attack: 4, attack_element: Element::ColdFire, armor: 8, fame: 8,
     resistances: &[ResistanceElement::Physical],
     abilities: &[EnemyAbilityType::Brutal, EnemyAbilityType::Poison],
@@ -602,7 +602,7 @@ static ALTEM_MAGES: EnemyDefinition = EnemyDefinition {
 };
 
 static DELPHANA_MASTERS: EnemyDefinition = EnemyDefinition {
-    id: "delphana_masters", name: "Delphana Masters", color: EnemyColor::White,
+    id: ENEMY_DELPHANA_MASTERS, name: "Delphana Masters", color: EnemyColor::White,
     attack: 5, attack_element: Element::ColdFire, armor: 8, fame: 9,
     resistances: &[ResistanceElement::Fire, ResistanceElement::Ice],
     abilities: &[EnemyAbilityType::Assassination, EnemyAbilityType::Paralyze],
@@ -611,7 +611,7 @@ static DELPHANA_MASTERS: EnemyDefinition = EnemyDefinition {
 };
 
 static GRIM_LEGIONNARIES: EnemyDefinition = EnemyDefinition {
-    id: "grim_legionnaries", name: "Grim Legionnaries", color: EnemyColor::White,
+    id: ENEMY_GRIM_LEGIONNARIES, name: "Grim Legionnaries", color: EnemyColor::White,
     attack: 11, attack_element: Element::Physical, armor: 10, fame: 8,
     resistances: &[],
     abilities: &[EnemyAbilityType::Unfortified, EnemyAbilityType::ArcaneImmunity],
@@ -624,7 +624,7 @@ static GRIM_LEGIONNARIES: EnemyDefinition = EnemyDefinition {
 // =============================================================================
 
 static SWAMP_DRAGON: EnemyDefinition = EnemyDefinition {
-    id: "swamp_dragon", name: "Swamp Dragon", color: EnemyColor::Red,
+    id: ENEMY_SWAMP_DRAGON, name: "Swamp Dragon", color: EnemyColor::Red,
     attack: 5, attack_element: Element::Physical, armor: 9, fame: 7,
     resistances: &[], abilities: &[EnemyAbilityType::Swift, EnemyAbilityType::Paralyze],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -632,7 +632,7 @@ static SWAMP_DRAGON: EnemyDefinition = EnemyDefinition {
 };
 
 static FIRE_DRAGON: EnemyDefinition = EnemyDefinition {
-    id: "fire_dragon", name: "Fire Dragon", color: EnemyColor::Red,
+    id: ENEMY_FIRE_DRAGON, name: "Fire Dragon", color: EnemyColor::Red,
     attack: 9, attack_element: Element::Fire, armor: 7, fame: 8,
     resistances: &[ResistanceElement::Physical, ResistanceElement::Fire],
     abilities: &[],
@@ -641,7 +641,7 @@ static FIRE_DRAGON: EnemyDefinition = EnemyDefinition {
 };
 
 static ICE_DRAGON: EnemyDefinition = EnemyDefinition {
-    id: "ice_dragon", name: "Ice Dragon", color: EnemyColor::Red,
+    id: ENEMY_ICE_DRAGON, name: "Ice Dragon", color: EnemyColor::Red,
     attack: 6, attack_element: Element::Ice, armor: 7, fame: 8,
     resistances: &[ResistanceElement::Physical, ResistanceElement::Ice],
     abilities: &[EnemyAbilityType::Paralyze],
@@ -650,7 +650,7 @@ static ICE_DRAGON: EnemyDefinition = EnemyDefinition {
 };
 
 static HIGH_DRAGON: EnemyDefinition = EnemyDefinition {
-    id: "high_dragon", name: "High Dragon", color: EnemyColor::Red,
+    id: ENEMY_HIGH_DRAGON, name: "High Dragon", color: EnemyColor::Red,
     attack: 6, attack_element: Element::ColdFire, armor: 9, fame: 9,
     resistances: &[ResistanceElement::Fire, ResistanceElement::Ice],
     abilities: &[EnemyAbilityType::Brutal],
@@ -659,7 +659,7 @@ static HIGH_DRAGON: EnemyDefinition = EnemyDefinition {
 };
 
 static DEATH_DRAGON: EnemyDefinition = EnemyDefinition {
-    id: "death_dragon", name: "Death Dragon", color: EnemyColor::Red,
+    id: ENEMY_DEATH_DRAGON, name: "Death Dragon", color: EnemyColor::Red,
     attack: 7, attack_element: Element::Physical, armor: 9, fame: 6,
     resistances: &[],
     abilities: &[EnemyAbilityType::Assassination, EnemyAbilityType::Paralyze],
@@ -668,7 +668,7 @@ static DEATH_DRAGON: EnemyDefinition = EnemyDefinition {
 };
 
 static LAVA_DRAGON: EnemyDefinition = EnemyDefinition {
-    id: "lava_dragon", name: "Lava Dragon", color: EnemyColor::Red,
+    id: ENEMY_LAVA_DRAGON, name: "Lava Dragon", color: EnemyColor::Red,
     attack: 6, attack_element: Element::Fire, armor: 8, fame: 8,
     resistances: &[ResistanceElement::Fire],
     abilities: &[EnemyAbilityType::Fortified, EnemyAbilityType::Brutal],
@@ -677,7 +677,7 @@ static LAVA_DRAGON: EnemyDefinition = EnemyDefinition {
 };
 
 static SAVAGE_DRAGON: EnemyDefinition = EnemyDefinition {
-    id: "savage_dragon", name: "Savage Dragon", color: EnemyColor::Red,
+    id: ENEMY_SAVAGE_DRAGON, name: "Savage Dragon", color: EnemyColor::Red,
     attack: 5, attack_element: Element::Physical, armor: 7, fame: 6,
     resistances: &[ResistanceElement::Physical], abilities: &[EnemyAbilityType::Brutal],
     attacks: None, reputation_penalty: None, reputation_bonus: None,
@@ -690,7 +690,7 @@ static DRAGON_SUMMONER_ATTACKS: [EnemyAttack; 2] = [
 ];
 
 static DRAGON_SUMMONER: EnemyDefinition = EnemyDefinition {
-    id: "dragon_summoner", name: "Dragon Summoner", color: EnemyColor::Red,
+    id: ENEMY_DRAGON_SUMMONER, name: "Dragon Summoner", color: EnemyColor::Red,
     attack: 0, attack_element: Element::Physical, armor: 8, fame: 9,
     resistances: &[ResistanceElement::Physical],
     abilities: &[EnemyAbilityType::ArcaneImmunity],
@@ -700,7 +700,7 @@ static DRAGON_SUMMONER: EnemyDefinition = EnemyDefinition {
 };
 
 static LIGHTNING_DRAGON: EnemyDefinition = EnemyDefinition {
-    id: "lightning_dragon", name: "Lightning Dragon", color: EnemyColor::Red,
+    id: ENEMY_LIGHTNING_DRAGON, name: "Lightning Dragon", color: EnemyColor::Red,
     attack: 6, attack_element: Element::ColdFire, armor: 7, fame: 7,
     resistances: &[ResistanceElement::Fire, ResistanceElement::Ice],
     abilities: &[EnemyAbilityType::Elusive],
@@ -709,7 +709,7 @@ static LIGHTNING_DRAGON: EnemyDefinition = EnemyDefinition {
 };
 
 static VAMPIRE_DRAGON: EnemyDefinition = EnemyDefinition {
-    id: "vampire_dragon", name: "Vampire Dragon", color: EnemyColor::Red,
+    id: ENEMY_VAMPIRE_DRAGON, name: "Vampire Dragon", color: EnemyColor::Red,
     attack: 8, attack_element: Element::Physical, armor: 8, fame: 7,
     resistances: &[],
     abilities: &[EnemyAbilityType::Elusive, EnemyAbilityType::Vampiric],
@@ -718,7 +718,7 @@ static VAMPIRE_DRAGON: EnemyDefinition = EnemyDefinition {
 };
 
 static STORM_DRAGON: EnemyDefinition = EnemyDefinition {
-    id: "storm_dragon", name: "Storm Dragon", color: EnemyColor::Red,
+    id: ENEMY_STORM_DRAGON, name: "Storm Dragon", color: EnemyColor::Red,
     attack: 4, attack_element: Element::Ice, armor: 7, fame: 7,
     resistances: &[ResistanceElement::Ice],
     abilities: &[EnemyAbilityType::Elusive, EnemyAbilityType::Swift],
@@ -727,128 +727,141 @@ static STORM_DRAGON: EnemyDefinition = EnemyDefinition {
 };
 
 // =============================================================================
-// Lookup functions
+// Shared Enemy ID Constants & Lookup Table
 // =============================================================================
 
-/// Look up an enemy definition by ID. Returns `None` for unknown IDs.
-pub fn get_enemy(id: &str) -> Option<&'static EnemyDefinition> {
-    match id {
-        // Green (20)
-        "diggers" => Some(&DIGGERS),
-        "prowlers" => Some(&PROWLERS),
-        "cursed_hags" => Some(&CURSED_HAGS),
-        "wolf_riders" => Some(&WOLF_RIDERS),
-        "ironclads" => Some(&IRONCLADS),
-        "orc_summoners" => Some(&ORC_SUMMONERS),
-        "centaur_outriders" => Some(&CENTAUR_OUTRIDERS),
-        "orc_skirmishers" => Some(&ORC_SKIRMISHERS),
-        "orc_war_beasts" => Some(&ORC_WAR_BEASTS),
-        "orc_stonethrowers" => Some(&ORC_STONETHROWERS),
-        "orc_tracker" => Some(&ORC_TRACKER),
-        "skeletal_warriors" => Some(&SKELETAL_WARRIORS),
-        "shrouded_necromancers" => Some(&SHROUDED_NECROMANCERS),
-        "corrupted_priests" => Some(&CORRUPTED_PRIESTS),
-        "gibbering_ghouls" => Some(&GIBBERING_GHOULS),
-        "elemental_priests" => Some(&ELEMENTAL_PRIESTS),
-        "elven_protectors" => Some(&ELVEN_PROTECTORS),
-        "cloud_griffons" => Some(&CLOUD_GRIFFONS),
-        "crystal_sprites" => Some(&CRYSTAL_SPRITES),
-        "zombie_horde" => Some(&ZOMBIE_HORDE),
-        // Gray (7)
-        "crossbowmen" => Some(&CROSSBOWMEN),
-        "guardsmen" => Some(&GUARDSMEN),
-        "swordsmen" => Some(&SWORDSMEN),
-        "golems" => Some(&GOLEMS),
-        "heroes" => Some(&HEROES_ENEMY),
-        "thugs_gray" => Some(&THUGS_GRAY),
-        "shocktroops_gray" => Some(&SHOCKTROOPS_GRAY),
-        // Brown (16)
-        "air_elemental" => Some(&AIR_ELEMENTAL),
-        "minotaur" => Some(&MINOTAUR),
-        "gargoyle" => Some(&GARGOYLE),
-        "medusa" => Some(&MEDUSA),
-        "crypt_worm" => Some(&CRYPT_WORM),
-        "werewolf" => Some(&WEREWOLF),
-        "shadow" => Some(&SHADOW),
-        "fire_elemental" => Some(&FIRE_ELEMENTAL),
-        "earth_elemental" => Some(&EARTH_ELEMENTAL),
-        "mummy" => Some(&MUMMY),
-        "hydra" => Some(&HYDRA),
-        "manticore" => Some(&MANTICORE),
-        "water_elemental" => Some(&WATER_ELEMENTAL),
-        "vampire" => Some(&VAMPIRE),
-        "blood_demon" => Some(&BLOOD_DEMON),
-        "pain_wraith" => Some(&PAIN_WRAITH),
-        // Violet (8)
-        "monks" => Some(&MONKS),
-        "illusionists" => Some(&ILLUSIONISTS),
-        "ice_mages" => Some(&ICE_MAGES),
-        "fire_mages" => Some(&FIRE_MAGES),
-        "ice_golems" => Some(&ICE_GOLEMS),
-        "fire_golems" => Some(&FIRE_GOLEMS),
-        "sorcerers" => Some(&SORCERERS),
-        "magic_familiars" => Some(&MAGIC_FAMILIARS),
-        // White (10)
-        "thugs" => Some(&THUGS),
-        "shocktroops" => Some(&SHOCKTROOPS),
-        "freezers" => Some(&FREEZERS),
-        "gunners" => Some(&GUNNERS),
-        "fire_catapult" => Some(&FIRE_CATAPULT),
-        "ice_catapult" => Some(&ICE_CATAPULT),
-        "altem_guardsmen" => Some(&ALTEM_GUARDSMEN),
-        "altem_mages" => Some(&ALTEM_MAGES),
-        "delphana_masters" => Some(&DELPHANA_MASTERS),
-        "grim_legionnaries" => Some(&GRIM_LEGIONNARIES),
-        // Red (11)
-        "swamp_dragon" => Some(&SWAMP_DRAGON),
-        "fire_dragon" => Some(&FIRE_DRAGON),
-        "ice_dragon" => Some(&ICE_DRAGON),
-        "high_dragon" => Some(&HIGH_DRAGON),
-        "death_dragon" => Some(&DEATH_DRAGON),
-        "lava_dragon" => Some(&LAVA_DRAGON),
-        "savage_dragon" => Some(&SAVAGE_DRAGON),
-        "dragon_summoner" => Some(&DRAGON_SUMMONER),
-        "lightning_dragon" => Some(&LIGHTNING_DRAGON),
-        "vampire_dragon" => Some(&VAMPIRE_DRAGON),
-        "storm_dragon" => Some(&STORM_DRAGON),
-        _ => None,
-    }
+/// Defines canonical `pub const ENEMY_*` wire IDs, per-color canonical ID slices,
+/// and `get_enemy` from a single table so each wire string is declared once.
+macro_rules! define_enemy_ids {
+    (
+        $(
+            $(#[$slice_meta:meta])*
+            $slice_const:ident => [
+                $($const_name:ident => ($id:literal, $def:ident)),* $(,)?
+            ]
+        ),* $(,)?
+    ) => {
+        $(
+            $(pub const $const_name: &str = $id;)*
+
+            $(#[$slice_meta])*
+            pub const $slice_const: &[&str] = &[$($const_name),*];
+        )*
+
+        /// Look up an enemy definition by ID. Returns `None` for unknown IDs.
+        pub fn get_enemy(id: &str) -> Option<&'static EnemyDefinition> {
+            match id {
+                $(
+                    $($const_name => Some(&$def),)*
+                )*
+                _ => None,
+            }
+        }
+    };
 }
+
+define_enemy_ids!(
+    /// All 20 Green (Marauding Orcs) enemy IDs in canonical order.
+    GREEN_ENEMY_IDS => [
+        ENEMY_DIGGERS => ("diggers", DIGGERS),
+        ENEMY_PROWLERS => ("prowlers", PROWLERS),
+        ENEMY_CURSED_HAGS => ("cursed_hags", CURSED_HAGS),
+        ENEMY_WOLF_RIDERS => ("wolf_riders", WOLF_RIDERS),
+        ENEMY_IRONCLADS => ("ironclads", IRONCLADS),
+        ENEMY_ORC_SUMMONERS => ("orc_summoners", ORC_SUMMONERS),
+        ENEMY_CENTAUR_OUTRIDERS => ("centaur_outriders", CENTAUR_OUTRIDERS),
+        ENEMY_ORC_SKIRMISHERS => ("orc_skirmishers", ORC_SKIRMISHERS),
+        ENEMY_ORC_WAR_BEASTS => ("orc_war_beasts", ORC_WAR_BEASTS),
+        ENEMY_ORC_STONETHROWERS => ("orc_stonethrowers", ORC_STONETHROWERS),
+        ENEMY_ORC_TRACKER => ("orc_tracker", ORC_TRACKER),
+        ENEMY_SKELETAL_WARRIORS => ("skeletal_warriors", SKELETAL_WARRIORS),
+        ENEMY_SHROUDED_NECROMANCERS => ("shrouded_necromancers", SHROUDED_NECROMANCERS),
+        ENEMY_CORRUPTED_PRIESTS => ("corrupted_priests", CORRUPTED_PRIESTS),
+        ENEMY_GIBBERING_GHOULS => ("gibbering_ghouls", GIBBERING_GHOULS),
+        ENEMY_ELEMENTAL_PRIESTS => ("elemental_priests", ELEMENTAL_PRIESTS),
+        ENEMY_ELVEN_PROTECTORS => ("elven_protectors", ELVEN_PROTECTORS),
+        ENEMY_CLOUD_GRIFFONS => ("cloud_griffons", CLOUD_GRIFFONS),
+        ENEMY_CRYSTAL_SPRITES => ("crystal_sprites", CRYSTAL_SPRITES),
+        ENEMY_ZOMBIE_HORDE => ("zombie_horde", ZOMBIE_HORDE),
+    ],
+    /// All 7 Gray (Keep Garrison) enemy IDs in canonical order.
+    GRAY_ENEMY_IDS => [
+        ENEMY_CROSSBOWMEN => ("crossbowmen", CROSSBOWMEN),
+        ENEMY_GUARDSMEN => ("guardsmen", GUARDSMEN),
+        ENEMY_SWORDSMEN => ("swordsmen", SWORDSMEN),
+        ENEMY_GOLEMS => ("golems", GOLEMS),
+        ENEMY_HEROES => ("heroes", HEROES_ENEMY),
+        ENEMY_THUGS_GRAY => ("thugs_gray", THUGS_GRAY),
+        ENEMY_SHOCKTROOPS_GRAY => ("shocktroops_gray", SHOCKTROOPS_GRAY),
+    ],
+    /// All 16 Brown (Dungeon Monsters) enemy IDs in canonical order.
+    BROWN_ENEMY_IDS => [
+        ENEMY_AIR_ELEMENTAL => ("air_elemental", AIR_ELEMENTAL),
+        ENEMY_MINOTAUR => ("minotaur", MINOTAUR),
+        ENEMY_GARGOYLE => ("gargoyle", GARGOYLE),
+        ENEMY_MEDUSA => ("medusa", MEDUSA),
+        ENEMY_CRYPT_WORM => ("crypt_worm", CRYPT_WORM),
+        ENEMY_WEREWOLF => ("werewolf", WEREWOLF),
+        ENEMY_SHADOW => ("shadow", SHADOW),
+        ENEMY_FIRE_ELEMENTAL => ("fire_elemental", FIRE_ELEMENTAL),
+        ENEMY_EARTH_ELEMENTAL => ("earth_elemental", EARTH_ELEMENTAL),
+        ENEMY_MUMMY => ("mummy", MUMMY),
+        ENEMY_HYDRA => ("hydra", HYDRA),
+        ENEMY_MANTICORE => ("manticore", MANTICORE),
+        ENEMY_WATER_ELEMENTAL => ("water_elemental", WATER_ELEMENTAL),
+        ENEMY_VAMPIRE => ("vampire", VAMPIRE),
+        ENEMY_BLOOD_DEMON => ("blood_demon", BLOOD_DEMON),
+        ENEMY_PAIN_WRAITH => ("pain_wraith", PAIN_WRAITH),
+    ],
+    /// All 8 Violet (Mage Tower Defenders) enemy IDs in canonical order.
+    VIOLET_ENEMY_IDS => [
+        ENEMY_MONKS => ("monks", MONKS),
+        ENEMY_ILLUSIONISTS => ("illusionists", ILLUSIONISTS),
+        ENEMY_ICE_MAGES => ("ice_mages", ICE_MAGES),
+        ENEMY_FIRE_MAGES => ("fire_mages", FIRE_MAGES),
+        ENEMY_ICE_GOLEMS => ("ice_golems", ICE_GOLEMS),
+        ENEMY_FIRE_GOLEMS => ("fire_golems", FIRE_GOLEMS),
+        ENEMY_SORCERERS => ("sorcerers", SORCERERS),
+        ENEMY_MAGIC_FAMILIARS => ("magic_familiars", MAGIC_FAMILIARS),
+    ],
+    /// All 10 White (City Garrison) enemy IDs in canonical order.
+    WHITE_ENEMY_IDS => [
+        ENEMY_THUGS => ("thugs", THUGS),
+        ENEMY_SHOCKTROOPS => ("shocktroops", SHOCKTROOPS),
+        ENEMY_FREEZERS => ("freezers", FREEZERS),
+        ENEMY_GUNNERS => ("gunners", GUNNERS),
+        ENEMY_FIRE_CATAPULT => ("fire_catapult", FIRE_CATAPULT),
+        ENEMY_ICE_CATAPULT => ("ice_catapult", ICE_CATAPULT),
+        ENEMY_ALTEM_GUARDSMEN => ("altem_guardsmen", ALTEM_GUARDSMEN),
+        ENEMY_ALTEM_MAGES => ("altem_mages", ALTEM_MAGES),
+        ENEMY_DELPHANA_MASTERS => ("delphana_masters", DELPHANA_MASTERS),
+        ENEMY_GRIM_LEGIONNARIES => ("grim_legionnaries", GRIM_LEGIONNARIES),
+    ],
+    /// All 11 Red (Draconum) enemy IDs in canonical order.
+    RED_ENEMY_IDS => [
+        ENEMY_SWAMP_DRAGON => ("swamp_dragon", SWAMP_DRAGON),
+        ENEMY_FIRE_DRAGON => ("fire_dragon", FIRE_DRAGON),
+        ENEMY_ICE_DRAGON => ("ice_dragon", ICE_DRAGON),
+        ENEMY_HIGH_DRAGON => ("high_dragon", HIGH_DRAGON),
+        ENEMY_DEATH_DRAGON => ("death_dragon", DEATH_DRAGON),
+        ENEMY_LAVA_DRAGON => ("lava_dragon", LAVA_DRAGON),
+        ENEMY_SAVAGE_DRAGON => ("savage_dragon", SAVAGE_DRAGON),
+        ENEMY_DRAGON_SUMMONER => ("dragon_summoner", DRAGON_SUMMONER),
+        ENEMY_LIGHTNING_DRAGON => ("lightning_dragon", LIGHTNING_DRAGON),
+        ENEMY_VAMPIRE_DRAGON => ("vampire_dragon", VAMPIRE_DRAGON),
+        ENEMY_STORM_DRAGON => ("storm_dragon", STORM_DRAGON),
+    ],
+);
 
 /// All enemy IDs for a given color.
 pub fn all_enemy_ids_for_color(color: EnemyColor) -> &'static [&'static str] {
     match color {
-        EnemyColor::Green => &[
-            "diggers", "prowlers", "cursed_hags", "wolf_riders", "ironclads",
-            "orc_summoners", "centaur_outriders", "orc_skirmishers", "orc_war_beasts",
-            "orc_stonethrowers", "orc_tracker", "skeletal_warriors", "shrouded_necromancers",
-            "corrupted_priests", "gibbering_ghouls", "elemental_priests", "elven_protectors",
-            "cloud_griffons", "crystal_sprites", "zombie_horde",
-        ],
-        EnemyColor::Gray => &[
-            "crossbowmen", "guardsmen", "swordsmen", "golems", "heroes",
-            "thugs_gray", "shocktroops_gray",
-        ],
-        EnemyColor::Brown => &[
-            "air_elemental", "minotaur", "gargoyle", "medusa", "crypt_worm",
-            "werewolf", "shadow", "fire_elemental", "earth_elemental", "mummy",
-            "hydra", "manticore", "water_elemental", "vampire", "blood_demon",
-            "pain_wraith",
-        ],
-        EnemyColor::Violet => &[
-            "monks", "illusionists", "ice_mages", "fire_mages", "ice_golems",
-            "fire_golems", "sorcerers", "magic_familiars",
-        ],
-        EnemyColor::White => &[
-            "thugs", "shocktroops", "freezers", "gunners", "fire_catapult",
-            "ice_catapult", "altem_guardsmen", "altem_mages", "delphana_masters",
-            "grim_legionnaries",
-        ],
-        EnemyColor::Red => &[
-            "swamp_dragon", "fire_dragon", "ice_dragon", "high_dragon",
-            "death_dragon", "lava_dragon", "savage_dragon", "dragon_summoner",
-            "lightning_dragon", "vampire_dragon", "storm_dragon",
-        ],
+        EnemyColor::Green => GREEN_ENEMY_IDS,
+        EnemyColor::Gray => GRAY_ENEMY_IDS,
+        EnemyColor::Brown => BROWN_ENEMY_IDS,
+        EnemyColor::Violet => VIOLET_ENEMY_IDS,
+        EnemyColor::White => WHITE_ENEMY_IDS,
+        EnemyColor::Red => RED_ENEMY_IDS,
     }
 }
 
@@ -870,8 +883,8 @@ mod tests {
 
     #[test]
     fn get_enemy_diggers() {
-        let e = get_enemy("diggers").unwrap();
-        assert_eq!(e.id, "diggers");
+        let e = get_enemy(ENEMY_DIGGERS).unwrap();
+        assert_eq!(e.id, ENEMY_DIGGERS);
         assert_eq!(e.name, "Diggers");
         assert_eq!(e.color, EnemyColor::Green);
         assert_eq!(e.attack, 3);
@@ -946,7 +959,7 @@ mod tests {
 
     #[test]
     fn multi_attack_enemy_orc_skirmishers() {
-        let e = get_enemy("orc_skirmishers").unwrap();
+        let e = get_enemy(ENEMY_ORC_SKIRMISHERS).unwrap();
         let attacks = e.attacks.unwrap();
         assert_eq!(attacks.len(), 2);
         assert_eq!(attacks[0].damage, 1);
@@ -955,7 +968,7 @@ mod tests {
 
     #[test]
     fn multi_attack_enemy_heroes() {
-        let e = get_enemy("heroes").unwrap();
+        let e = get_enemy(ENEMY_HEROES).unwrap();
         let attacks = e.attacks.unwrap();
         assert_eq!(attacks.len(), 2);
         assert_eq!(attacks[0].damage, 5);
@@ -965,7 +978,7 @@ mod tests {
 
     #[test]
     fn elusive_enemy_orc_tracker() {
-        let e = get_enemy("orc_tracker").unwrap();
+        let e = get_enemy(ENEMY_ORC_TRACKER).unwrap();
         assert_eq!(e.armor, 3);
         assert_eq!(e.armor_elusive, Some(6));
         assert!(e.abilities.contains(&EnemyAbilityType::Elusive));
@@ -973,7 +986,7 @@ mod tests {
 
     #[test]
     fn elusive_enemy_cloud_griffons() {
-        let e = get_enemy("cloud_griffons").unwrap();
+        let e = get_enemy(ENEMY_CLOUD_GRIFFONS).unwrap();
         assert_eq!(e.armor, 4);
         assert_eq!(e.armor_elusive, Some(8));
         assert!(e.abilities.contains(&EnemyAbilityType::Elusive));
@@ -981,7 +994,7 @@ mod tests {
 
     #[test]
     fn dragon_summoner_has_summon_attacks() {
-        let e = get_enemy("dragon_summoner").unwrap();
+        let e = get_enemy(ENEMY_DRAGON_SUMMONER).unwrap();
         let attacks = e.attacks.unwrap();
         assert_eq!(attacks.len(), 2);
         assert_eq!(attacks[0].ability, Some(EnemyAbilityType::Summon));
@@ -990,28 +1003,140 @@ mod tests {
 
     #[test]
     fn defend_enemy_corrupted_priests() {
-        let e = get_enemy("corrupted_priests").unwrap();
+        let e = get_enemy(ENEMY_CORRUPTED_PRIESTS).unwrap();
         assert_eq!(e.defend, Some(1));
         assert_eq!(e.attack_element, Element::ColdFire);
     }
 
     #[test]
     fn attack_count_single() {
-        let e = get_enemy("diggers").unwrap();
+        let e = get_enemy(ENEMY_DIGGERS).unwrap();
         assert_eq!(attack_count(e), 1);
     }
 
     #[test]
     fn attack_count_multi() {
-        let e = get_enemy("hydra").unwrap();
+        let e = get_enemy(ENEMY_HYDRA).unwrap();
         assert_eq!(attack_count(e), 3);
     }
 
     #[test]
     fn strongest_enemy_grim_legionnaries() {
-        let e = get_enemy("grim_legionnaries").unwrap();
+        let e = get_enemy(ENEMY_GRIM_LEGIONNARIES).unwrap();
         assert_eq!(e.attack, 11);
         assert_eq!(e.armor, 10);
         assert_eq!(e.fame, 8);
+    }
+
+    #[test]
+    fn exported_enemy_id_constants_resolve_and_match_wire_strings() {
+        let cases: &[(&str, &str, EnemyColor)] = &[
+            // Green (20)
+            (ENEMY_DIGGERS, "diggers", EnemyColor::Green),
+            (ENEMY_PROWLERS, "prowlers", EnemyColor::Green),
+            (ENEMY_CURSED_HAGS, "cursed_hags", EnemyColor::Green),
+            (ENEMY_WOLF_RIDERS, "wolf_riders", EnemyColor::Green),
+            (ENEMY_IRONCLADS, "ironclads", EnemyColor::Green),
+            (ENEMY_ORC_SUMMONERS, "orc_summoners", EnemyColor::Green),
+            (ENEMY_CENTAUR_OUTRIDERS, "centaur_outriders", EnemyColor::Green),
+            (ENEMY_ORC_SKIRMISHERS, "orc_skirmishers", EnemyColor::Green),
+            (ENEMY_ORC_WAR_BEASTS, "orc_war_beasts", EnemyColor::Green),
+            (ENEMY_ORC_STONETHROWERS, "orc_stonethrowers", EnemyColor::Green),
+            (ENEMY_ORC_TRACKER, "orc_tracker", EnemyColor::Green),
+            (ENEMY_SKELETAL_WARRIORS, "skeletal_warriors", EnemyColor::Green),
+            (ENEMY_SHROUDED_NECROMANCERS, "shrouded_necromancers", EnemyColor::Green),
+            (ENEMY_CORRUPTED_PRIESTS, "corrupted_priests", EnemyColor::Green),
+            (ENEMY_GIBBERING_GHOULS, "gibbering_ghouls", EnemyColor::Green),
+            (ENEMY_ELEMENTAL_PRIESTS, "elemental_priests", EnemyColor::Green),
+            (ENEMY_ELVEN_PROTECTORS, "elven_protectors", EnemyColor::Green),
+            (ENEMY_CLOUD_GRIFFONS, "cloud_griffons", EnemyColor::Green),
+            (ENEMY_CRYSTAL_SPRITES, "crystal_sprites", EnemyColor::Green),
+            (ENEMY_ZOMBIE_HORDE, "zombie_horde", EnemyColor::Green),
+            // Gray (7)
+            (ENEMY_CROSSBOWMEN, "crossbowmen", EnemyColor::Gray),
+            (ENEMY_GUARDSMEN, "guardsmen", EnemyColor::Gray),
+            (ENEMY_SWORDSMEN, "swordsmen", EnemyColor::Gray),
+            (ENEMY_GOLEMS, "golems", EnemyColor::Gray),
+            (ENEMY_HEROES, "heroes", EnemyColor::Gray),
+            (ENEMY_THUGS_GRAY, "thugs_gray", EnemyColor::Gray),
+            (ENEMY_SHOCKTROOPS_GRAY, "shocktroops_gray", EnemyColor::Gray),
+            // Brown (16)
+            (ENEMY_AIR_ELEMENTAL, "air_elemental", EnemyColor::Brown),
+            (ENEMY_MINOTAUR, "minotaur", EnemyColor::Brown),
+            (ENEMY_GARGOYLE, "gargoyle", EnemyColor::Brown),
+            (ENEMY_MEDUSA, "medusa", EnemyColor::Brown),
+            (ENEMY_CRYPT_WORM, "crypt_worm", EnemyColor::Brown),
+            (ENEMY_WEREWOLF, "werewolf", EnemyColor::Brown),
+            (ENEMY_SHADOW, "shadow", EnemyColor::Brown),
+            (ENEMY_FIRE_ELEMENTAL, "fire_elemental", EnemyColor::Brown),
+            (ENEMY_EARTH_ELEMENTAL, "earth_elemental", EnemyColor::Brown),
+            (ENEMY_MUMMY, "mummy", EnemyColor::Brown),
+            (ENEMY_HYDRA, "hydra", EnemyColor::Brown),
+            (ENEMY_MANTICORE, "manticore", EnemyColor::Brown),
+            (ENEMY_WATER_ELEMENTAL, "water_elemental", EnemyColor::Brown),
+            (ENEMY_VAMPIRE, "vampire", EnemyColor::Brown),
+            (ENEMY_BLOOD_DEMON, "blood_demon", EnemyColor::Brown),
+            (ENEMY_PAIN_WRAITH, "pain_wraith", EnemyColor::Brown),
+            // Violet (8)
+            (ENEMY_MONKS, "monks", EnemyColor::Violet),
+            (ENEMY_ILLUSIONISTS, "illusionists", EnemyColor::Violet),
+            (ENEMY_ICE_MAGES, "ice_mages", EnemyColor::Violet),
+            (ENEMY_FIRE_MAGES, "fire_mages", EnemyColor::Violet),
+            (ENEMY_ICE_GOLEMS, "ice_golems", EnemyColor::Violet),
+            (ENEMY_FIRE_GOLEMS, "fire_golems", EnemyColor::Violet),
+            (ENEMY_SORCERERS, "sorcerers", EnemyColor::Violet),
+            (ENEMY_MAGIC_FAMILIARS, "magic_familiars", EnemyColor::Violet),
+            // White (10)
+            (ENEMY_THUGS, "thugs", EnemyColor::White),
+            (ENEMY_SHOCKTROOPS, "shocktroops", EnemyColor::White),
+            (ENEMY_FREEZERS, "freezers", EnemyColor::White),
+            (ENEMY_GUNNERS, "gunners", EnemyColor::White),
+            (ENEMY_FIRE_CATAPULT, "fire_catapult", EnemyColor::White),
+            (ENEMY_ICE_CATAPULT, "ice_catapult", EnemyColor::White),
+            (ENEMY_ALTEM_GUARDSMEN, "altem_guardsmen", EnemyColor::White),
+            (ENEMY_ALTEM_MAGES, "altem_mages", EnemyColor::White),
+            (ENEMY_DELPHANA_MASTERS, "delphana_masters", EnemyColor::White),
+            (ENEMY_GRIM_LEGIONNARIES, "grim_legionnaries", EnemyColor::White),
+            // Red (11)
+            (ENEMY_SWAMP_DRAGON, "swamp_dragon", EnemyColor::Red),
+            (ENEMY_FIRE_DRAGON, "fire_dragon", EnemyColor::Red),
+            (ENEMY_ICE_DRAGON, "ice_dragon", EnemyColor::Red),
+            (ENEMY_HIGH_DRAGON, "high_dragon", EnemyColor::Red),
+            (ENEMY_DEATH_DRAGON, "death_dragon", EnemyColor::Red),
+            (ENEMY_LAVA_DRAGON, "lava_dragon", EnemyColor::Red),
+            (ENEMY_SAVAGE_DRAGON, "savage_dragon", EnemyColor::Red),
+            (ENEMY_DRAGON_SUMMONER, "dragon_summoner", EnemyColor::Red),
+            (ENEMY_LIGHTNING_DRAGON, "lightning_dragon", EnemyColor::Red),
+            (ENEMY_VAMPIRE_DRAGON, "vampire_dragon", EnemyColor::Red),
+            (ENEMY_STORM_DRAGON, "storm_dragon", EnemyColor::Red),
+        ];
+        let all_ids: Vec<&str> = [
+            EnemyColor::Green,
+            EnemyColor::Gray,
+            EnemyColor::Brown,
+            EnemyColor::Violet,
+            EnemyColor::White,
+            EnemyColor::Red,
+        ]
+        .into_iter()
+        .flat_map(|color| all_enemy_ids_for_color(color).iter().copied())
+        .collect();
+        assert_eq!(cases.len(), 72);
+        assert_eq!(
+            all_ids.len(),
+            cases.len(),
+            "pinned wire-string table must cover every exported enemy"
+        );
+        for (idx, &(constant, expected_wire, expected_color)) in cases.iter().enumerate() {
+            assert_eq!(constant, expected_wire);
+            assert_eq!(
+                all_ids[idx], expected_wire,
+                "canonical enemy slice order drifted at index {idx}"
+            );
+            let def = get_enemy(constant)
+                .unwrap_or_else(|| panic!("exported enemy constant '{constant}' did not resolve"));
+            assert_eq!(def.id, expected_wire);
+            assert_eq!(def.color, expected_color);
+        }
     }
 }

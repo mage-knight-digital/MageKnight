@@ -1,4 +1,28 @@
 use super::*;
+use mk_data::cards::{
+    CARD_CONCENTRATION, CARD_CRYSTALLIZE, CARD_DETERMINATION, CARD_IMPROVISATION, CARD_MANA_DRAW,
+    CARD_MARCH, CARD_PROMISE, CARD_RAGE, CARD_STAMINA, CARD_SWIFTNESS, CARD_THREATEN,
+    CARD_TRANQUILITY, CARD_WOUND,
+};
+use mk_data::enemies::{
+    ENEMY_CRYSTAL_SPRITES, ENEMY_CURSED_HAGS, ENEMY_DIGGERS, ENEMY_ELVEN_PROTECTORS,
+    ENEMY_FIRE_GOLEMS, ENEMY_GIBBERING_GHOULS, ENEMY_ICE_DRAGON, ENEMY_ICE_GOLEMS,
+    ENEMY_ORC_SKIRMISHERS, ENEMY_ORC_TRACKER, ENEMY_ORC_WAR_BEASTS, ENEMY_PROWLERS,
+    ENEMY_SHADOW, ENEMY_SKELETAL_WARRIORS, ENEMY_WOLF_RIDERS,
+};
+use mk_data::enemy_piles::format_enemy_token_id;
+use mk_data::skills::{
+    SKILL_ARYTHEA_DARK_PATHS, SKILL_ARYTHEA_INVOCATION, SKILL_ARYTHEA_POLARIZATION,
+    SKILL_ARYTHEA_POWER_OF_PAIN, SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE,
+    SKILL_BRAEVALAR_FERAL_ALLIES, SKILL_BRAEVALAR_FORKED_LIGHTNING,
+    SKILL_BRAEVALAR_LIGHTNING_STORM, SKILL_BRAEVALAR_SECRET_WAYS, SKILL_BRAEVALAR_SHAPESHIFT,
+    SKILL_BRAEVALAR_THUNDERSTORM, SKILL_GOLDYX_UNIVERSAL_POWER, SKILL_GOLDYX_WHITE_CRYSTAL_CRAFT,
+    SKILL_KRANG_CURSE, SKILL_KRANG_PUPPET_MASTER, SKILL_KRANG_REGENERATE,
+    SKILL_KRANG_SPIRIT_GUIDES, SKILL_NOROWAS_BONDS_OF_LOYALTY, SKILL_TOVAK_I_DONT_GIVE_A_DAMN,
+    SKILL_TOVAK_WHO_NEEDS_MAGIC, SKILL_WOLFHAWK_DUELING, SKILL_WOLFHAWK_KNOW_YOUR_PREY,
+    SKILL_WOLFHAWK_WOLFS_HOWL,
+};
+use mk_data::units::{UNIT_ICE_MAGES, UNIT_PEASANTS, UNIT_SHOCKTROOPS};
 
 // =============================================================================
 // Sideways value skill tests
@@ -7,12 +31,12 @@ use super::*;
 
 #[test]
 fn power_of_pain_pushes_modifiers() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, "arythea_power_of_pain");
-    state.players[0].hand = vec![CardId::from("wound")];
+    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_POWER_OF_PAIN);
+    state.players[0].hand = vec![CardId::from(CARD_WOUND)];
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("arythea_power_of_pain") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_ARYTHEA_POWER_OF_PAIN) },
         epoch,
     ).unwrap();
     // Should have 2 modifiers: RuleOverride(WoundsPlayableSideways) + SidewaysValue(for_wounds=true, 2)
@@ -30,11 +54,11 @@ fn power_of_pain_pushes_modifiers() {
 
 #[test]
 fn i_dont_give_a_damn_basic_action_plus2() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Tovak, "tovak_i_dont_give_a_damn");
+    let (mut state, mut undo) = setup_with_skill(Hero::Tovak, SKILL_TOVAK_I_DONT_GIVE_A_DAMN);
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("tovak_i_dont_give_a_damn") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_TOVAK_I_DONT_GIVE_A_DAMN) },
         epoch,
     ).unwrap();
     // Basic action sideways = 2 (not matched by the AA/Spell/Artifact +3 filter)
@@ -46,11 +70,11 @@ fn i_dont_give_a_damn_basic_action_plus2() {
 
 #[test]
 fn i_dont_give_a_damn_advanced_action_plus3() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Tovak, "tovak_i_dont_give_a_damn");
+    let (mut state, mut undo) = setup_with_skill(Hero::Tovak, SKILL_TOVAK_I_DONT_GIVE_A_DAMN);
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("tovak_i_dont_give_a_damn") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_TOVAK_I_DONT_GIVE_A_DAMN) },
         epoch,
     ).unwrap();
     // AA sideways = 3
@@ -62,11 +86,11 @@ fn i_dont_give_a_damn_advanced_action_plus3() {
 
 #[test]
 fn who_needs_magic_plus3_no_mana() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Tovak, "tovak_who_needs_magic");
+    let (mut state, mut undo) = setup_with_skill(Hero::Tovak, SKILL_TOVAK_WHO_NEEDS_MAGIC);
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("tovak_who_needs_magic") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_TOVAK_WHO_NEEDS_MAGIC) },
         epoch,
     ).unwrap();
     // +3 when no Source die used
@@ -82,13 +106,13 @@ fn who_needs_magic_plus3_no_mana() {
 
 #[test]
 fn who_needs_magic_plus2_after_mana() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Tovak, "tovak_who_needs_magic");
+    let (mut state, mut undo) = setup_with_skill(Hero::Tovak, SKILL_TOVAK_WHO_NEEDS_MAGIC);
     // Set mana used flag BEFORE activating skill
     state.players[0].flags.insert(PlayerFlags::USED_MANA_FROM_SOURCE);
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("tovak_who_needs_magic") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_TOVAK_WHO_NEEDS_MAGIC) },
         epoch,
     ).unwrap();
     // +2 when Source die already used (NoManaUsed condition fails)
@@ -104,7 +128,7 @@ fn who_needs_magic_plus2_after_mana() {
 
 #[test]
 fn universal_power_mana_choice() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, "goldyx_universal_power");
+    let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_UNIVERSAL_POWER);
     // Source dice and crystals also pay Universal Power; isolate the token cases.
     state.source.dice.clear();
     state.players[0].crystals = Default::default();
@@ -118,7 +142,7 @@ fn universal_power_mana_choice() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("goldyx_universal_power") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_GOLDYX_UNIVERSAL_POWER) },
         epoch,
     ).unwrap();
     // Should have pending choice (2 color options)
@@ -145,7 +169,7 @@ fn universal_power_mana_choice() {
 
 #[test]
 fn universal_power_auto_consume_single_mana() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, "goldyx_universal_power");
+    let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_UNIVERSAL_POWER);
     // Source dice and crystals also pay Universal Power; isolate the token cases.
     state.source.dice.clear();
     state.players[0].crystals = Default::default();
@@ -156,7 +180,7 @@ fn universal_power_auto_consume_single_mana() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("goldyx_universal_power") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_GOLDYX_UNIVERSAL_POWER) },
         epoch,
     ).unwrap();
     // Auto-consumed (no pending)
@@ -167,7 +191,7 @@ fn universal_power_auto_consume_single_mana() {
 
 #[test]
 fn universal_power_color_match_plus4() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, "goldyx_universal_power");
+    let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_UNIVERSAL_POWER);
     // Source dice and crystals also pay Universal Power; isolate the token cases.
     state.source.dice.clear();
     state.players[0].crystals = Default::default();
@@ -177,7 +201,7 @@ fn universal_power_color_match_plus4() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("goldyx_universal_power") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_GOLDYX_UNIVERSAL_POWER) },
         epoch,
     ).unwrap();
     // Green-powered BasicAction: matches WithManaMatchingColor → +4
@@ -195,46 +219,46 @@ fn universal_power_color_match_plus4() {
 #[test]
 fn mutual_exclusivity_blocks_second_skill() {
     // Activate one sideways skill, then check that a conflicting one is not enumerable
-    let (mut state, mut undo) = setup_with_skill(Hero::Tovak, "tovak_i_dont_give_a_damn");
-    state.players[0].skills.push(mk_types::ids::SkillId::from("tovak_who_needs_magic"));
+    let (mut state, mut undo) = setup_with_skill(Hero::Tovak, SKILL_TOVAK_I_DONT_GIVE_A_DAMN);
+    state.players[0].skills.push(mk_types::ids::SkillId::from(SKILL_TOVAK_WHO_NEEDS_MAGIC));
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("tovak_i_dont_give_a_damn") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_TOVAK_I_DONT_GIVE_A_DAMN) },
         epoch,
     ).unwrap();
     // Enumerate: who_needs_magic should NOT appear (mutual exclusivity)
     let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(
         !actions.actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id }
-            if skill_id.as_str() == "tovak_who_needs_magic")),
+            if skill_id.as_str() == SKILL_TOVAK_WHO_NEEDS_MAGIC)),
         "Conflicting sideways skill should be blocked"
     );
 }
 
 #[test]
 fn wound_enumerated_sideways_with_power_of_pain() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, "arythea_power_of_pain");
-    state.players[0].hand = vec![CardId::from("wound"), CardId::from("march")];
+    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_POWER_OF_PAIN);
+    state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_MARCH)];
     // Before skill: wound should NOT be sideways-playable
     let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(
         !actions.actions.iter().any(|a| matches!(a, LegalAction::PlayCardSideways { card_id, .. }
-            if card_id.as_str() == "wound")),
+            if card_id.as_str() == CARD_WOUND)),
         "Wound should not be sideways before Power of Pain"
     );
     // Activate Power of Pain
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("arythea_power_of_pain") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_ARYTHEA_POWER_OF_PAIN) },
         epoch,
     ).unwrap();
     // After skill: wound SHOULD be sideways-playable
     let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(
         actions.actions.iter().any(|a| matches!(a, LegalAction::PlayCardSideways { card_id, .. }
-            if card_id.as_str() == "wound")),
+            if card_id.as_str() == CARD_WOUND)),
         "Wound should be sideways after Power of Pain"
     );
 }
@@ -245,9 +269,9 @@ fn wound_enumerated_sideways_with_power_of_pain() {
 
 #[test]
 fn feral_allies_passive_explore_cost_reduction() {
-    let (mut state, _undo) = setup_with_skill(Hero::Braevalar, "braevalar_feral_allies");
+    let (mut state, _undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_FERAL_ALLIES);
     // Push passive modifiers (simulating skill acquisition)
-    push_passive_skill_modifiers(&mut state, 0, &mk_types::ids::SkillId::from("braevalar_feral_allies"));
+    push_passive_skill_modifiers(&mut state, 0, &mk_types::ids::SkillId::from(SKILL_BRAEVALAR_FERAL_ALLIES));
     // Should have ExploreCostReduction modifier
     let cost = crate::movement::get_effective_explore_cost(
         &state.active_modifiers,
@@ -258,24 +282,24 @@ fn feral_allies_passive_explore_cost_reduction() {
 
 #[test]
 fn feral_allies_enumerable_in_combat() {
-    let (mut state, undo) = setup_with_skill(Hero::Braevalar, "braevalar_feral_allies");
-    state.players[0].hand = vec![CardId::from("march")];
+    let (mut state, undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_FERAL_ALLIES);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
     // Not in combat → should NOT be enumerated (CombatOnly)
     let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(
         !actions.actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id }
-            if skill_id.as_str() == "braevalar_feral_allies")),
+            if skill_id.as_str() == SKILL_BRAEVALAR_FERAL_ALLIES)),
         "Feral Allies should not be available outside combat"
     );
     // Enter combat
-    let tokens = vec![EnemyTokenId::from("prowlers_1")];
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
     let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(
         actions.actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id }
-            if skill_id.as_str() == "braevalar_feral_allies")),
+            if skill_id.as_str() == SKILL_BRAEVALAR_FERAL_ALLIES)),
         "Feral Allies should be available in combat"
     );
 }
@@ -286,13 +310,13 @@ fn feral_allies_enumerable_in_combat() {
 
 #[test]
 fn secret_ways_grants_move_point() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, "braevalar_secret_ways");
-    state.players[0].hand = vec![CardId::from("march")];
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SECRET_WAYS);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
     let before_move = state.players[0].move_points;
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("braevalar_secret_ways") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_BRAEVALAR_SECRET_WAYS) },
         epoch,
     ).unwrap();
     assert_eq!(
@@ -304,8 +328,8 @@ fn secret_ways_grants_move_point() {
 
 #[test]
 fn secret_ways_blue_mana_creates_pending() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, "braevalar_secret_ways");
-    state.players[0].hand = vec![CardId::from("march")];
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SECRET_WAYS);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
     // Give player a blue mana token
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Blue,
@@ -315,7 +339,7 @@ fn secret_ways_blue_mana_creates_pending() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("braevalar_secret_ways") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_BRAEVALAR_SECRET_WAYS) },
         epoch,
     ).unwrap();
     // Should have a pending choice (decline/pay blue for lake)
@@ -327,8 +351,8 @@ fn secret_ways_blue_mana_creates_pending() {
 
 #[test]
 fn secret_ways_no_blue_no_pending() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, "braevalar_secret_ways");
-    state.players[0].hand = vec![CardId::from("march")];
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SECRET_WAYS);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
     // No blue mana available: clear tokens, crystals, and mark all blue dice as depleted
     state.players[0].pure_mana.clear();
     state.players[0].crystals.blue = 0;
@@ -340,7 +364,7 @@ fn secret_ways_no_blue_no_pending() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("braevalar_secret_ways") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_BRAEVALAR_SECRET_WAYS) },
         epoch,
     ).unwrap();
     // Should NOT have a pending choice (no blue mana = skip choice)
@@ -352,8 +376,8 @@ fn secret_ways_no_blue_no_pending() {
 
 #[test]
 fn secret_ways_passive_mountain_cost() {
-    let (mut state, _undo) = setup_with_skill(Hero::Braevalar, "braevalar_secret_ways");
-    push_passive_skill_modifiers(&mut state, 0, &mk_types::ids::SkillId::from("braevalar_secret_ways"));
+    let (mut state, _undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SECRET_WAYS);
+    push_passive_skill_modifiers(&mut state, 0, &mk_types::ids::SkillId::from(SKILL_BRAEVALAR_SECRET_WAYS));
     // Check that mountains now have a replace_cost via modifier
     let result = crate::movement::get_effective_terrain_cost(
         mk_types::enums::Terrain::Mountain,
@@ -371,9 +395,9 @@ fn secret_ways_passive_mountain_cost() {
 
 #[test]
 fn regenerate_requires_wound_in_hand() {
-    let (mut state, undo) = setup_with_skill(Hero::Krang, "krang_regenerate");
+    let (mut state, undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_REGENERATE);
     // No wounds in hand
-    state.players[0].hand = vec![CardId::from("march")];
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Red,
         source: ManaTokenSource::Effect,
@@ -382,16 +406,16 @@ fn regenerate_requires_wound_in_hand() {
     let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(
         !actions.actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id }
-            if skill_id.as_str() == "krang_regenerate")),
+            if skill_id.as_str() == SKILL_KRANG_REGENERATE)),
         "Regenerate should not be available without wounds"
     );
 }
 
 #[test]
 fn regenerate_requires_mana() {
-    let (mut state, undo) = setup_with_skill(Hero::Krang, "krang_regenerate");
+    let (mut state, undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_REGENERATE);
     // Has wound but no mana
-    state.players[0].hand = vec![CardId::from("wound")];
+    state.players[0].hand = vec![CardId::from(CARD_WOUND)];
     state.players[0].pure_mana.clear();
     state.players[0].crystals = Crystals::default();
     // Deplete all source dice
@@ -401,16 +425,16 @@ fn regenerate_requires_mana() {
     let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(
         !actions.actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id }
-            if skill_id.as_str() == "krang_regenerate")),
+            if skill_id.as_str() == SKILL_KRANG_REGENERATE)),
         "Regenerate should not be available without mana"
     );
 }
 
 #[test]
 fn regenerate_auto_consumes_single_mana() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Krang, "krang_regenerate");
-    state.players[0].hand = vec![CardId::from("wound"), CardId::from("march")];
-    state.players[0].deck = vec![CardId::from("rage")];
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_REGENERATE);
+    state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_MARCH)];
+    state.players[0].deck = vec![CardId::from(CARD_RAGE)];
     state.players[0].pure_mana = vec![ManaToken {
         color: ManaColor::Red,
         source: ManaTokenSource::Effect,
@@ -425,7 +449,7 @@ fn regenerate_auto_consumes_single_mana() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("krang_regenerate") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_KRANG_REGENERATE) },
         epoch,
     ).unwrap();
 
@@ -436,7 +460,7 @@ fn regenerate_auto_consumes_single_mana() {
     );
     // Wound removed
     assert!(
-        !state.players[0].hand.iter().any(|c| c.as_str() == "wound"),
+        !state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND),
         "Wound should be removed from hand"
     );
     // Red mana consumed
@@ -447,9 +471,9 @@ fn regenerate_auto_consumes_single_mana() {
 
 #[test]
 fn regenerate_no_draw_without_bonus_color() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Krang, "krang_regenerate");
-    state.players[0].hand = vec![CardId::from("wound"), CardId::from("march")];
-    state.players[0].deck = vec![CardId::from("rage")];
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_REGENERATE);
+    state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_MARCH)];
+    state.players[0].deck = vec![CardId::from(CARD_RAGE)];
     state.players[0].pure_mana = vec![ManaToken {
         color: ManaColor::Blue,
         source: ManaTokenSource::Effect,
@@ -463,7 +487,7 @@ fn regenerate_no_draw_without_bonus_color() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("krang_regenerate") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_KRANG_REGENERATE) },
         epoch,
     ).unwrap();
 
@@ -473,8 +497,8 @@ fn regenerate_no_draw_without_bonus_color() {
 
 #[test]
 fn regenerate_multiple_mana_creates_pending() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Krang, "krang_regenerate");
-    state.players[0].hand = vec![CardId::from("wound")];
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_REGENERATE);
+    state.players[0].hand = vec![CardId::from(CARD_WOUND)];
     state.players[0].pure_mana = vec![
         ManaToken { color: ManaColor::Red, source: ManaTokenSource::Effect, cannot_power_spells: false },
         ManaToken { color: ManaColor::Blue, source: ManaTokenSource::Effect, cannot_power_spells: false },
@@ -487,7 +511,7 @@ fn regenerate_multiple_mana_creates_pending() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("krang_regenerate") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_KRANG_REGENERATE) },
         epoch,
     ).unwrap();
 
@@ -513,10 +537,10 @@ fn regenerate_multiple_mana_creates_pending() {
 
 #[test]
 fn dueling_requires_eligible_enemies() {
-    let (mut state, undo) = setup_with_skill(Hero::Wolfhawk, "wolfhawk_dueling");
-    state.players[0].hand = vec![CardId::from("march")];
+    let (mut state, undo) = setup_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DUELING);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
     // Enter combat with enemy
-    let tokens = vec![EnemyTokenId::from("prowlers_1")];
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -525,16 +549,16 @@ fn dueling_requires_eligible_enemies() {
     let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(
         actions.actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id }
-            if skill_id.as_str() == "wolfhawk_dueling")),
+            if skill_id.as_str() == SKILL_WOLFHAWK_DUELING)),
         "Dueling should be available in Block phase with eligible enemies"
     );
 }
 
 #[test]
 fn dueling_grants_block_and_targets() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Wolfhawk, "wolfhawk_dueling");
-    state.players[0].hand = vec![CardId::from("march")];
-    let tokens = vec![EnemyTokenId::from("prowlers_1")];
+    let (mut state, mut undo) = setup_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DUELING);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -544,7 +568,7 @@ fn dueling_grants_block_and_targets() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("wolfhawk_dueling") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_WOLFHAWK_DUELING) },
         epoch,
     ).unwrap();
     assert_eq!(
@@ -563,9 +587,9 @@ fn dueling_grants_block_and_targets() {
 
 #[test]
 fn dueling_attack_bonus_at_phase_transition() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Wolfhawk, "wolfhawk_dueling");
-    state.players[0].hand = vec![CardId::from("march")];
-    let tokens = vec![EnemyTokenId::from("prowlers_1")];
+    let (mut state, mut undo) = setup_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DUELING);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -575,7 +599,7 @@ fn dueling_attack_bonus_at_phase_transition() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("wolfhawk_dueling") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_WOLFHAWK_DUELING) },
         epoch,
     ).unwrap();
 
@@ -606,9 +630,9 @@ fn dueling_attack_bonus_at_phase_transition() {
 
 #[test]
 fn dueling_fame_bonus_on_defeat() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Wolfhawk, "wolfhawk_dueling");
-    state.players[0].hand = vec![CardId::from("march")];
-    let tokens = vec![EnemyTokenId::from("prowlers_1")];
+    let (mut state, mut undo) = setup_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DUELING);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -618,7 +642,7 @@ fn dueling_fame_bonus_on_defeat() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("wolfhawk_dueling") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_WOLFHAWK_DUELING) },
         epoch,
     ).unwrap();
 
@@ -634,9 +658,9 @@ fn dueling_fame_bonus_on_defeat() {
 
 #[test]
 fn dueling_no_fame_with_unit_involvement() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Wolfhawk, "wolfhawk_dueling");
-    state.players[0].hand = vec![CardId::from("march")];
-    let tokens = vec![EnemyTokenId::from("prowlers_1")];
+    let (mut state, mut undo) = setup_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DUELING);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -646,7 +670,7 @@ fn dueling_no_fame_with_unit_involvement() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("wolfhawk_dueling") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_WOLFHAWK_DUELING) },
         epoch,
     ).unwrap();
 
@@ -662,11 +686,11 @@ fn dueling_no_fame_with_unit_involvement() {
 
 #[test]
 fn dueling_multiple_enemies_creates_pending() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Wolfhawk, "wolfhawk_dueling");
-    state.players[0].hand = vec![CardId::from("march")];
+    let (mut state, mut undo) = setup_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DUELING);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
     let tokens = vec![
-        EnemyTokenId::from("prowlers_1"),
-        EnemyTokenId::from("prowlers_2"),
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 2)),
     ];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
@@ -676,7 +700,7 @@ fn dueling_multiple_enemies_creates_pending() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("wolfhawk_dueling") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_WOLFHAWK_DUELING) },
         epoch,
     ).unwrap();
 
@@ -702,7 +726,7 @@ fn dueling_multiple_enemies_creates_pending() {
 
 #[test]
 fn bonds_adds_command_slot() {
-    let (state, _) = setup_with_skill(Hero::Norowas, "norowas_bonds_of_loyalty");
+    let (state, _) = setup_with_skill(Hero::Norowas, SKILL_NOROWAS_BONDS_OF_LOYALTY);
     let level_slots = mk_data::levels::get_level_stats(state.players[0].level).command_slots as usize;
     // Bonds should add +1 to the base command slots
     // We verify via legal_actions enumeration: with bonds, a player at level 1
@@ -715,7 +739,7 @@ fn bonds_adds_command_slot() {
 
 #[test]
 fn bonds_discount_when_slot_empty() {
-    let (state, _) = setup_with_skill(Hero::Norowas, "norowas_bonds_of_loyalty");
+    let (state, _) = setup_with_skill(Hero::Norowas, SKILL_NOROWAS_BONDS_OF_LOYALTY);
     assert!(
         state.players[0].bonds_of_loyalty_unit_instance_id.is_none(),
         "Bonds slot should be empty initially"
@@ -726,7 +750,7 @@ fn bonds_discount_when_slot_empty() {
 
 #[test]
 fn bonds_no_discount_after_slot_filled() {
-    let (mut state, _) = setup_with_skill(Hero::Norowas, "norowas_bonds_of_loyalty");
+    let (mut state, _) = setup_with_skill(Hero::Norowas, SKILL_NOROWAS_BONDS_OF_LOYALTY);
     state.players[0].bonds_of_loyalty_unit_instance_id =
         Some(mk_types::ids::UnitInstanceId::from("unit_0"));
     // With slot filled, no discount should apply
@@ -742,13 +766,13 @@ fn bonds_no_discount_after_slot_filled() {
 
 #[test]
 fn invocation_wound_creates_pending() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, "arythea_invocation");
-    state.players[0].hand = vec![CardId::from("wound")];
+    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_INVOCATION);
+    state.players[0].hand = vec![CardId::from(CARD_WOUND)];
 
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("arythea_invocation") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_ARYTHEA_INVOCATION) },
         epoch,
     ).unwrap();
 
@@ -783,13 +807,13 @@ fn invocation_wound_creates_pending() {
 
 #[test]
 fn invocation_non_wound_creates_pending() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, "arythea_invocation");
-    state.players[0].hand = vec![CardId::from("march")];
+    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_INVOCATION);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
 
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("arythea_invocation") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_ARYTHEA_INVOCATION) },
         epoch,
     ).unwrap();
 
@@ -814,19 +838,19 @@ fn invocation_non_wound_creates_pending() {
     assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Green);
     // Non-wound goes to discard, not wound pile
     assert_eq!(state.players[0].discard.len(), 1);
-    assert_eq!(state.players[0].discard[0].as_str(), "march");
+    assert_eq!(state.players[0].discard[0].as_str(), CARD_MARCH);
 }
 
 #[test]
 fn invocation_deduplicates_same_cards() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, "arythea_invocation");
+    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_INVOCATION);
     // Two copies of the same card should produce only 2 options (not 4)
-    state.players[0].hand = vec![CardId::from("march"), CardId::from("march")];
+    state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_MARCH)];
 
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("arythea_invocation") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_ARYTHEA_INVOCATION) },
         epoch,
     ).unwrap();
 
@@ -839,12 +863,12 @@ fn invocation_deduplicates_same_cards() {
 
 #[test]
 fn invocation_skipped_when_hand_empty() {
-    let (mut state, _undo) = setup_with_skill(Hero::Arythea, "arythea_invocation");
+    let (mut state, _undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_INVOCATION);
     state.players[0].hand.clear();
 
     let actions = crate::legal_actions::enumerate_legal_actions(&state, 0).actions;
     let has_invocation = actions.iter().any(|a| matches!(a,
-        LegalAction::UseSkill { skill_id } if skill_id.as_str() == "arythea_invocation"
+        LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_INVOCATION
     ));
     assert!(!has_invocation, "Invocation should not be available with empty hand");
 }
@@ -855,7 +879,7 @@ fn invocation_skipped_when_hand_empty() {
 
 #[test]
 fn polarization_basic_swap() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, "arythea_polarization");
+    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_POLARIZATION);
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Red,
         source: ManaTokenSource::Effect,
@@ -865,7 +889,7 @@ fn polarization_basic_swap() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("arythea_polarization") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_ARYTHEA_POLARIZATION) },
         epoch,
     ).unwrap();
 
@@ -895,7 +919,7 @@ fn polarization_basic_swap() {
 
 #[test]
 fn polarization_crystal_swap() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, "arythea_polarization");
+    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_POLARIZATION);
     state.players[0].crystals.green = 1;
     // Clear source dice to simplify
     state.source.dice.clear();
@@ -903,7 +927,7 @@ fn polarization_crystal_swap() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("arythea_polarization") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_ARYTHEA_POLARIZATION) },
         epoch,
     ).unwrap();
 
@@ -927,7 +951,7 @@ fn polarization_crystal_swap() {
 
 #[test]
 fn polarization_black_day_cannot_power_spells() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, "arythea_polarization");
+    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_POLARIZATION);
     state.time_of_day = mk_types::enums::TimeOfDay::Day;
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Black,
@@ -940,7 +964,7 @@ fn polarization_black_day_cannot_power_spells() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("arythea_polarization") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_ARYTHEA_POLARIZATION) },
         epoch,
     ).unwrap();
 
@@ -969,7 +993,7 @@ fn polarization_black_day_cannot_power_spells() {
 
 #[test]
 fn polarization_gold_night() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, "arythea_polarization");
+    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_POLARIZATION);
     state.time_of_day = mk_types::enums::TimeOfDay::Night;
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Gold,
@@ -982,7 +1006,7 @@ fn polarization_gold_night() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("arythea_polarization") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_ARYTHEA_POLARIZATION) },
         epoch,
     ).unwrap();
 
@@ -1007,8 +1031,8 @@ fn polarization_gold_night() {
 
 #[test]
 fn curse_attack_single_enemy() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Krang, "krang_curse");
-    let tokens = vec![EnemyTokenId::from("prowlers_1")];
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_CURSE);
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -1016,7 +1040,7 @@ fn curse_attack_single_enemy() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("krang_curse") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_KRANG_CURSE) },
         epoch,
     ).unwrap();
 
@@ -1045,8 +1069,8 @@ fn curse_attack_single_enemy() {
 
 #[test]
 fn curse_armor_non_ai() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Krang, "krang_curse");
-    let tokens = vec![EnemyTokenId::from("prowlers_1")];
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_CURSE);
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -1054,7 +1078,7 @@ fn curse_armor_non_ai() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("krang_curse") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_KRANG_CURSE) },
         epoch,
     ).unwrap();
 
@@ -1077,9 +1101,9 @@ fn curse_armor_non_ai() {
 
 #[test]
 fn curse_armor_blocked_by_ai() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Krang, "krang_curse");
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_CURSE);
     // Shadow has ArcaneImmunity + Elusive
-    let tokens = vec![EnemyTokenId::from("shadow_1")];
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_SHADOW, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -1087,7 +1111,7 @@ fn curse_armor_blocked_by_ai() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("krang_curse") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_KRANG_CURSE) },
         epoch,
     ).unwrap();
 
@@ -1106,9 +1130,9 @@ fn curse_armor_blocked_by_ai() {
 
 #[test]
 fn curse_multi_attack_index() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Krang, "krang_curse");
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_CURSE);
     // Orc Skirmishers have multi-attack (2 attacks)
-    let tokens = vec![EnemyTokenId::from("orc_skirmishers_1")];
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_ORC_SKIRMISHERS, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -1116,7 +1140,7 @@ fn curse_multi_attack_index() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("krang_curse") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_KRANG_CURSE) },
         epoch,
     ).unwrap();
 
@@ -1161,8 +1185,8 @@ fn curse_multi_attack_index() {
 
 #[test]
 fn forked_lightning_single_enemy_auto() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, "braevalar_forked_lightning");
-    let tokens = vec![EnemyTokenId::from("prowlers_1")];
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_FORKED_LIGHTNING);
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -1170,7 +1194,7 @@ fn forked_lightning_single_enemy_auto() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("braevalar_forked_lightning") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_BRAEVALAR_FORKED_LIGHTNING) },
         epoch,
     ).unwrap();
 
@@ -1189,11 +1213,11 @@ fn forked_lightning_single_enemy_auto() {
 
 #[test]
 fn forked_lightning_three_targets() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, "braevalar_forked_lightning");
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_FORKED_LIGHTNING);
     let tokens = vec![
-        EnemyTokenId::from("prowlers_1"),
-        EnemyTokenId::from("prowlers_2"),
-        EnemyTokenId::from("prowlers_3"),
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 2)),
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 3)),
     ];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
@@ -1202,7 +1226,7 @@ fn forked_lightning_three_targets() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("braevalar_forked_lightning") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_BRAEVALAR_FORKED_LIGHTNING) },
         epoch,
     ).unwrap();
 
@@ -1255,11 +1279,11 @@ fn forked_lightning_three_targets() {
 
 #[test]
 fn forked_lightning_done_early() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, "braevalar_forked_lightning");
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_FORKED_LIGHTNING);
     let tokens = vec![
-        EnemyTokenId::from("prowlers_1"),
-        EnemyTokenId::from("prowlers_2"),
-        EnemyTokenId::from("prowlers_3"),
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 2)),
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 3)),
     ];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
@@ -1268,7 +1292,7 @@ fn forked_lightning_done_early() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("braevalar_forked_lightning") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_BRAEVALAR_FORKED_LIGHTNING) },
         epoch,
     ).unwrap();
 
@@ -1307,9 +1331,9 @@ fn forked_lightning_done_early() {
 /// The per-enemy attack is bound to the targeted enemy, so a single enemy gets +1 only.
 #[test]
 fn forked_lightning_single_enemy_only_one_point() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, "braevalar_forked_lightning");
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_FORKED_LIGHTNING);
     // Single enemy
-    let tokens = vec![EnemyTokenId::from("prowlers_1")];
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -1317,7 +1341,7 @@ fn forked_lightning_single_enemy_only_one_point() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("braevalar_forked_lightning") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_BRAEVALAR_FORKED_LIGHTNING) },
         epoch,
     ).unwrap();
 
@@ -1335,10 +1359,10 @@ fn forked_lightning_single_enemy_only_one_point() {
 /// only when that enemy is in the declared attack target set.
 #[test]
 fn forked_lightning_per_enemy_attack_only_counts_for_target() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, "braevalar_forked_lightning");
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_FORKED_LIGHTNING);
     let tokens = vec![
-        EnemyTokenId::from("prowlers_1"),
-        EnemyTokenId::from("prowlers_2"),
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 2)),
     ];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
@@ -1348,7 +1372,7 @@ fn forked_lightning_per_enemy_attack_only_counts_for_target() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("braevalar_forked_lightning") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_BRAEVALAR_FORKED_LIGHTNING) },
         epoch,
     ).unwrap();
     // Pick enemy_0
@@ -1393,16 +1417,16 @@ fn forked_lightning_per_enemy_attack_only_counts_for_target() {
 
 #[test]
 fn know_your_prey_excludes_ai() {
-    let (mut state, _undo) = setup_with_skill(Hero::Wolfhawk, "wolfhawk_know_your_prey");
+    let (mut state, _undo) = setup_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_KNOW_YOUR_PREY);
     // Shadow has ArcaneImmunity
-    let tokens = vec![EnemyTokenId::from("shadow_1")];
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_SHADOW, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
 
     let actions = crate::legal_actions::enumerate_legal_actions(&state, 0).actions;
     let has_kyp = actions.iter().any(|a| matches!(a,
-        LegalAction::UseSkill { skill_id } if skill_id.as_str() == "wolfhawk_know_your_prey"
+        LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_WOLFHAWK_KNOW_YOUR_PREY
     ));
     assert!(!has_kyp, "Know Your Prey should not be available against AI enemies only");
 }
@@ -1411,13 +1435,12 @@ fn know_your_prey_excludes_ai() {
 fn know_your_prey_removes_swift_from_block_requirement() {
     use mk_data::skills::SKILL_WOLFHAWK_KNOW_YOUR_PREY as SKILL;
 
-    const WOLF_RIDERS_TOKEN: &str = "wolf_riders_1";
 
     let (mut state, mut undo) = setup_with_skill(Hero::Wolfhawk, SKILL);
     crate::combat::execute_enter_combat(
         &mut state,
         0,
-        &[EnemyTokenId::from(WOLF_RIDERS_TOKEN)],
+        &[EnemyTokenId::from(format_enemy_token_id(ENEMY_WOLF_RIDERS, 1))],
         false,
         None,
         Default::default(),
@@ -1448,9 +1471,9 @@ fn know_your_prey_removes_swift_from_block_requirement() {
 
 #[test]
 fn know_your_prey_remove_resistance() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Wolfhawk, "wolfhawk_know_your_prey");
+    let (mut state, mut undo) = setup_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_KNOW_YOUR_PREY);
     // Ice Dragon: Paralyze ability, Physical+Ice resistance, Ice attack
-    let tokens = vec![EnemyTokenId::from("ice_dragon_1")];
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_ICE_DRAGON, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -1458,7 +1481,7 @@ fn know_your_prey_remove_resistance() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("wolfhawk_know_your_prey") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_WOLFHAWK_KNOW_YOUR_PREY) },
         epoch,
     ).unwrap();
 
@@ -1493,10 +1516,13 @@ fn know_your_prey_remove_resistance() {
     assert!(modifier.is_some(), "Should have RemovePhysicalResistance modifier");
 }
 
-fn setup_prey_combat(tokens: &[&str]) -> (GameState, UndoStack) {
+fn setup_prey_combat(enemies: &[(&str, u32)]) -> (GameState, UndoStack) {
     let (mut state, undo) =
-        setup_with_skill(Hero::Wolfhawk, mk_data::skills::SKILL_WOLFHAWK_KNOW_YOUR_PREY);
-    let tokens: Vec<_> = tokens.iter().copied().map(EnemyTokenId::from).collect();
+        setup_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_KNOW_YOUR_PREY);
+    let tokens: Vec<_> = enemies
+        .iter()
+        .map(|&(enemy_id, copy)| EnemyTokenId::from(format_enemy_token_id(enemy_id, copy)))
+        .collect();
     crate::combat::execute_enter_combat(&mut state, 0, &tokens, false, None, Default::default())
         .unwrap();
     (state, undo)
@@ -1545,10 +1571,8 @@ fn know_your_prey_conversion_applies_to_one_attack_for_the_acting_player() {
     use mk_types::ids::PlayerId;
     use mk_types::pending::KnowYourPreyApplyOption;
 
-    const FIRST_SPRITES: &str = "crystal_sprites_1";
-    const SECOND_SPRITES: &str = "crystal_sprites_2";
     const ALLY: &str = "ally";
-    let (mut state, mut undo) = setup_prey_combat(&[FIRST_SPRITES, SECOND_SPRITES]);
+    let (mut state, mut undo) = setup_prey_combat(&[(ENEMY_CRYSTAL_SPRITES, 1), (ENEMY_CRYSTAL_SPRITES, 2)]);
     choose_prey_option(&mut state, &mut undo, 0, |option| matches!(
         option,
         KnowYourPreyApplyOption::ConvertElement {
@@ -1596,8 +1620,7 @@ fn know_your_prey_conversion_applies_to_one_attack_for_the_acting_player() {
 fn know_your_prey_removes_printed_fortification_from_a_keep_defender() {
     use mk_types::hex::HexCoord;
 
-    const DEFENDER: &str = "diggers_1";
-    let (mut state, mut undo) = setup_prey_combat(&[DEFENDER]);
+    let (mut state, mut undo) = setup_prey_combat(&[(ENEMY_DIGGERS, 1)]);
     let combat = state.combat.as_mut().unwrap();
     combat.is_at_fortified_site = true;
     combat.assault_origin = Some(HexCoord::new(0, 0));
@@ -1618,9 +1641,7 @@ fn know_your_prey_removes_printed_fortification_from_a_keep_defender() {
 fn know_your_prey_allows_ranged_attack_on_a_provoked_enemy_during_a_keep_assault() {
     use mk_types::hex::HexCoord;
 
-    const DEFENDER: &str = "diggers_1";
-    const RAMPAGER: &str = "diggers_2";
-    let (mut state, mut undo) = setup_prey_combat(&[DEFENDER, RAMPAGER]);
+    let (mut state, mut undo) = setup_prey_combat(&[(ENEMY_DIGGERS, 1), (ENEMY_DIGGERS, 2)]);
     let combat = state.combat.as_mut().unwrap();
     combat.is_at_fortified_site = true;
     combat.assault_origin = Some(HexCoord::new(0, 0));
@@ -1641,8 +1662,7 @@ fn know_your_prey_allows_ranged_attack_on_a_provoked_enemy_during_a_keep_assault
 fn know_your_prey_prevents_new_defend_bonus() {
     use mk_types::pending::KnowYourPreyApplyOption;
 
-    const PROTECTORS: &str = "elven_protectors_1";
-    let (mut state, mut undo) = setup_prey_combat(&[PROTECTORS]);
+    let (mut state, mut undo) = setup_prey_combat(&[(ENEMY_ELVEN_PROTECTORS, 1)]);
     choose_prey_option(&mut state, &mut undo, 0, |option| {
         matches!(
             option,
@@ -1661,9 +1681,8 @@ fn know_your_prey_prevents_new_defend_bonus() {
 
 #[test]
 fn know_your_prey_stops_future_vampiric_growth_and_keeps_armor_already_earned() {
-    const GHOULS: &str = "gibbering_ghouls_1";
     for (apply_before_damage, expected_armor) in [(true, 4), (false, 6)] {
-        let (mut state, mut undo) = setup_prey_combat(&[GHOULS]);
+        let (mut state, mut undo) = setup_prey_combat(&[(ENEMY_GIBBERING_GHOULS, 1)]);
         let nullify_vampiric = |state: &mut GameState, undo: &mut UndoStack| {
             choose_prey_option(state, undo, 0, |_| {
                 panic!("the only option, removing Vampiric, should apply automatically")
@@ -1698,16 +1717,13 @@ fn know_your_prey_stops_future_vampiric_growth_and_keeps_armor_already_earned() 
 fn vampiric_growth_requires_an_actual_unit_wound_and_an_active_ability() {
     use mk_types::ids::UnitInstanceId;
 
-    const GHOULS: &str = "gibbering_ghouls_1";
-    const PEASANTS: &str = "peasants";
-    const ICE_MAGES: &str = "ice_mages";
     const UNIT_INSTANCE: &str = "unit_0";
     for (unit, level, nullify, wounded, expected_growth) in [
-        (PEASANTS, 1, false, true, Some(1)),
-        (PEASANTS, 1, true, true, None),
-        (ICE_MAGES, 3, false, false, None),
+        (UNIT_PEASANTS, 1, false, true, Some(1)),
+        (UNIT_PEASANTS, 1, true, true, None),
+        (UNIT_ICE_MAGES, 3, false, false, None),
     ] {
-        let (mut state, mut undo) = setup_prey_combat(&[GHOULS]);
+        let (mut state, mut undo) = setup_prey_combat(&[(ENEMY_GIBBERING_GHOULS, 1)]);
         if nullify {
             choose_prey_option(&mut state, &mut undo, 0, |_| {
                 panic!("removing Vampiric should apply automatically")
@@ -1746,9 +1762,7 @@ fn vampiric_growth_requires_an_actual_unit_wound_and_an_active_ability() {
 fn know_your_prey_removes_elusive_from_only_one_enemy_in_a_group() {
     use mk_types::pending::KnowYourPreyApplyOption;
 
-    const FIRST_TRACKER: &str = "orc_tracker_1";
-    const SECOND_TRACKER: &str = "orc_tracker_2";
-    let (mut state, mut undo) = setup_prey_combat(&[FIRST_TRACKER, SECOND_TRACKER]);
+    let (mut state, mut undo) = setup_prey_combat(&[(ENEMY_ORC_TRACKER, 1), (ENEMY_ORC_TRACKER, 2)]);
     choose_prey_option(&mut state, &mut undo, 0, |option| {
         matches!(
             option,
@@ -1821,13 +1835,11 @@ fn know_your_prey_allows_unit_assignment_after_removing_assassination() {
     use mk_types::ids::UnitInstanceId;
     use mk_types::pending::KnowYourPreyApplyOption;
 
-    const TRACKER: &str = "orc_tracker_1";
-    const PEASANTS: &str = "peasants";
     const UNIT_INSTANCE: &str = "unit_0";
-    let (mut state, mut undo) = setup_prey_combat(&[TRACKER]);
+    let (mut state, mut undo) = setup_prey_combat(&[(ENEMY_ORC_TRACKER, 1)]);
     let unit_instance_id = UnitInstanceId::from(UNIT_INSTANCE);
     state.players[0].units.push(PlayerUnit {
-        unit_id: UnitId::from(PEASANTS),
+        unit_id: UnitId::from(UNIT_PEASANTS),
         instance_id: unit_instance_id.clone(),
         level: 1,
         state: UnitState::Ready,
@@ -1867,10 +1879,8 @@ fn know_your_prey_allows_unit_assignment_after_removing_assassination() {
 fn assassination_allows_unit_assignment_to_the_redirect_target() {
     use mk_types::ids::UnitInstanceId;
 
-    const TRACKER: &str = "orc_tracker_1";
-    const SHOCKTROOPS: &str = "shocktroops";
     const REDIRECT_UNIT: &str = "unit_0";
-    let (mut state, mut undo) = setup_prey_combat(&[TRACKER]);
+    let (mut state, mut undo) = setup_prey_combat(&[(ENEMY_ORC_TRACKER, 1)]);
     let combat = state.combat.as_mut().unwrap();
     combat.phase = CombatPhase::AssignDamage;
     combat
@@ -1878,7 +1888,7 @@ fn assassination_allows_unit_assignment_to_the_redirect_target() {
         .insert(combat.enemies[0].instance_id.to_string(), REDIRECT_UNIT.to_string());
     let unit_instance_id = UnitInstanceId::from(REDIRECT_UNIT);
     state.players[0].units.push(PlayerUnit {
-        unit_id: UnitId::from(SHOCKTROOPS),
+        unit_id: UnitId::from(UNIT_SHOCKTROOPS),
         instance_id: unit_instance_id.clone(),
         level: 2,
         state: UnitState::Spent,
@@ -1901,9 +1911,7 @@ fn assassination_allows_unit_assignment_to_the_redirect_target() {
 fn know_your_prey_removes_poison_from_only_one_attack_source() {
     use mk_types::events::GameEvent;
 
-    const FIRST_HAGS: &str = "cursed_hags_1";
-    const SECOND_HAGS: &str = "cursed_hags_2";
-    let (mut state, mut undo) = setup_prey_combat(&[FIRST_HAGS, SECOND_HAGS]);
+    let (mut state, mut undo) = setup_prey_combat(&[(ENEMY_CURSED_HAGS, 1), (ENEMY_CURSED_HAGS, 2)]);
     choose_prey_option(&mut state, &mut undo, 0, |_| {
         panic!("the only option, removing Poison, should apply automatically")
     });
@@ -1992,12 +2000,12 @@ fn verify_card_actions_after_tactic_selection() {
 
 #[test]
 fn wolfs_howl_base_value_4() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Wolfhawk, "wolfhawk_wolfs_howl");
+    let (mut state, mut undo) = setup_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_WOLFS_HOWL);
     // Level 1 has 1 command slot, 0 units = 1 empty slot → value = 4 + 1 = 5
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("wolfhawk_wolfs_howl") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL) },
         epoch,
     ).unwrap();
     let val = crate::card_play::get_effective_sideways_value(
@@ -2009,13 +2017,13 @@ fn wolfs_howl_base_value_4() {
 
 #[test]
 fn wolfs_howl_scales_with_empty_slots() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Wolfhawk, "wolfhawk_wolfs_howl");
+    let (mut state, mut undo) = setup_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_WOLFS_HOWL);
     // Set to level 5 (3 command slots), 1 unit → 2 empty slots → value = 4 + 2 = 6
     state.players[0].level = 5;
     state.players[0].fame = 35; // enough for level 5
     state.players[0].units.push(mk_types::state::PlayerUnit {
         instance_id: mk_types::ids::UnitInstanceId::from("unit_1"),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -2027,7 +2035,7 @@ fn wolfs_howl_scales_with_empty_slots() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("wolfhawk_wolfs_howl") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL) },
         epoch,
     ).unwrap();
     let val = crate::card_play::get_effective_sideways_value(
@@ -2038,21 +2046,21 @@ fn wolfs_howl_scales_with_empty_slots() {
 
 #[test]
 fn wolfs_howl_mutual_exclusivity() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Wolfhawk, "wolfhawk_wolfs_howl");
+    let (mut state, mut undo) = setup_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_WOLFS_HOWL);
     // Activate wolf's howl
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("wolfhawk_wolfs_howl") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL) },
         epoch,
     ).unwrap();
     // If player also had another sideways skill, it should be blocked.
     // Simulate by adding power_of_pain and checking enumeration.
-    state.players[0].skills.push(mk_types::ids::SkillId::from("arythea_power_of_pain"));
+    state.players[0].skills.push(mk_types::ids::SkillId::from(SKILL_ARYTHEA_POWER_OF_PAIN));
     let las = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(
         !las.actions.iter().any(|a|
-            matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == "arythea_power_of_pain")
+            matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_POWER_OF_PAIN)
         ),
         "Another sideways skill should be blocked after Wolf's Howl activation"
     );
@@ -2063,11 +2071,11 @@ fn wolfs_howl_mutual_exclusivity() {
 // =================================================================
 
 fn setup_puppet_master_state() -> (GameState, UndoStack) {
-    let (mut state, undo) = setup_with_skill(Hero::Krang, "krang_puppet_master");
+    let (mut state, undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_PUPPET_MASTER);
     state.combat = Some(Box::new(CombatState::default()));
     // Add a kept enemy token (prowlers: attack 4 Physical, armor 3, no resistances)
     state.players[0].kept_enemy_tokens.push(mk_types::state::KeptEnemyToken {
-        enemy_id: mk_types::ids::EnemyId::from("prowlers"),
+        enemy_id: mk_types::ids::EnemyId::from(ENEMY_PROWLERS),
         name: "Prowlers".to_string(),
         attack: 4,
         attack_element: Element::Physical,
@@ -2082,7 +2090,7 @@ fn puppet_master_expend_attack() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("krang_puppet_master") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_KRANG_PUPPET_MASTER) },
         epoch,
     ).unwrap();
     // Single token → auto-select → PuppetMasterUseMode pending
@@ -2105,7 +2113,7 @@ fn puppet_master_expend_block() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("krang_puppet_master") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_KRANG_PUPPET_MASTER) },
         epoch,
     ).unwrap();
     // Choose block (index 1)
@@ -2123,13 +2131,13 @@ fn puppet_master_expend_block() {
 #[test]
 fn puppet_master_block_element_from_resistance() {
     // skeletal_warriors: Fire resistance only → block = Ice
-    assert_eq!(derive_block_element_from_enemy("skeletal_warriors"), Element::Ice);
+    assert_eq!(derive_block_element_from_enemy(ENEMY_SKELETAL_WARRIORS), Element::Ice);
     // crystal_sprites: Ice resistance only → block = Fire
-    assert_eq!(derive_block_element_from_enemy("crystal_sprites"), Element::Fire);
+    assert_eq!(derive_block_element_from_enemy(ENEMY_CRYSTAL_SPRITES), Element::Fire);
     // orc_war_beasts: Fire + Ice resistance → block = ColdFire
-    assert_eq!(derive_block_element_from_enemy("orc_war_beasts"), Element::ColdFire);
+    assert_eq!(derive_block_element_from_enemy(ENEMY_ORC_WAR_BEASTS), Element::ColdFire);
     // prowlers: no resistance → block = Physical
-    assert_eq!(derive_block_element_from_enemy("prowlers"), Element::Physical);
+    assert_eq!(derive_block_element_from_enemy(ENEMY_PROWLERS), Element::Physical);
 }
 
 #[test]
@@ -2139,7 +2147,7 @@ fn puppet_master_token_removed_after_use() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("krang_puppet_master") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_KRANG_PUPPET_MASTER) },
         epoch,
     ).unwrap();
     // Choose attack (index 0)
@@ -2154,13 +2162,13 @@ fn puppet_master_token_removed_after_use() {
 
 #[test]
 fn puppet_master_not_available_without_tokens() {
-    let (mut state, undo) = setup_with_skill(Hero::Krang, "krang_puppet_master");
+    let (mut state, undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_PUPPET_MASTER);
     state.combat = Some(Box::new(CombatState::default()));
     // No tokens → should not enumerate
     let las = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(
         !las.actions.iter().any(|a|
-            matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == "krang_puppet_master")
+            matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_PUPPET_MASTER)
         ),
         "Puppet Master should not be available without kept tokens"
     );
@@ -2171,11 +2179,11 @@ fn puppet_master_not_available_without_tokens() {
 // =================================================================
 
 fn setup_shapeshift_state() -> (GameState, UndoStack) {
-    let (mut state, undo) = setup_with_skill(Hero::Braevalar, "braevalar_shapeshift");
+    let (mut state, undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
     state.combat = Some(Box::new(CombatState::default()));
     state.players[0].hand = vec![
-        CardId::from("march"),
-        CardId::from("rage"),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_RAGE),
     ];
     (state, undo)
 }
@@ -2186,7 +2194,7 @@ fn shapeshift_move_to_attack() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("braevalar_shapeshift") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_BRAEVALAR_SHAPESHIFT) },
         epoch,
     ).unwrap();
     // Multiple cards → ShapeshiftCardSelect pending
@@ -2211,7 +2219,7 @@ fn shapeshift_move_to_attack() {
     assert!(state.active_modifiers.iter().any(|m|
         matches!(&m.effect, mk_types::modifier::ModifierEffect::ShapeshiftActive {
             target_card_id, target_type, ..
-        } if target_card_id.as_str() == "march" && *target_type == mk_types::modifier::ShapeshiftTarget::Attack)
+        } if target_card_id.as_str() == CARD_MARCH && *target_type == mk_types::modifier::ShapeshiftTarget::Attack)
     ));
 }
 
@@ -2221,7 +2229,7 @@ fn shapeshift_attack_to_block() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("braevalar_shapeshift") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_BRAEVALAR_SHAPESHIFT) },
         epoch,
     ).unwrap();
     // Pick rage (index 1 in options → rage is Attack type)
@@ -2242,43 +2250,43 @@ fn shapeshift_attack_to_block() {
     assert!(state.active_modifiers.iter().any(|m|
         matches!(&m.effect, mk_types::modifier::ModifierEffect::ShapeshiftActive {
             target_card_id, target_type, ..
-        } if target_card_id.as_str() == "rage" && *target_type == mk_types::modifier::ShapeshiftTarget::Block)
+        } if target_card_id.as_str() == CARD_RAGE && *target_type == mk_types::modifier::ShapeshiftTarget::Block)
     ));
 }
 
 #[test]
 fn shapeshift_only_basic_actions() {
     // Move cards
-    assert!(classify_basic_action_for_shapeshift("march").is_some());
-    assert!(classify_basic_action_for_shapeshift("stamina").is_some());
-    assert!(classify_basic_action_for_shapeshift("swiftness").is_some());
+    assert!(classify_basic_action_for_shapeshift(CARD_MARCH).is_some());
+    assert!(classify_basic_action_for_shapeshift(CARD_STAMINA).is_some());
+    assert!(classify_basic_action_for_shapeshift(CARD_SWIFTNESS).is_some());
     // Choice cards (Attack/Block first option → classified as Attack)
-    assert!(classify_basic_action_for_shapeshift("rage").is_some());
-    assert!(classify_basic_action_for_shapeshift("determination").is_some());
+    assert!(classify_basic_action_for_shapeshift(CARD_RAGE).is_some());
+    assert!(classify_basic_action_for_shapeshift(CARD_DETERMINATION).is_some());
 }
 
 #[test]
 fn shapeshift_excludes_non_combat_cards() {
-    assert!(classify_basic_action_for_shapeshift("concentration").is_none());
-    assert!(classify_basic_action_for_shapeshift("wound").is_none());
-    assert!(classify_basic_action_for_shapeshift("mana_draw").is_none());
-    assert!(classify_basic_action_for_shapeshift("crystallize").is_none());
-    assert!(classify_basic_action_for_shapeshift("improvisation").is_none());
-    assert!(classify_basic_action_for_shapeshift("tranquility").is_none());
-    assert!(classify_basic_action_for_shapeshift("promise").is_none());
-    assert!(classify_basic_action_for_shapeshift("threaten").is_none());
+    assert!(classify_basic_action_for_shapeshift(CARD_CONCENTRATION).is_none());
+    assert!(classify_basic_action_for_shapeshift(CARD_WOUND).is_none());
+    assert!(classify_basic_action_for_shapeshift(CARD_MANA_DRAW).is_none());
+    assert!(classify_basic_action_for_shapeshift(CARD_CRYSTALLIZE).is_none());
+    assert!(classify_basic_action_for_shapeshift(CARD_IMPROVISATION).is_none());
+    assert!(classify_basic_action_for_shapeshift(CARD_TRANQUILITY).is_none());
+    assert!(classify_basic_action_for_shapeshift(CARD_PROMISE).is_none());
+    assert!(classify_basic_action_for_shapeshift(CARD_THREATEN).is_none());
 }
 
 #[test]
 fn shapeshift_modifier_applied() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, "braevalar_shapeshift");
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
     state.combat = Some(Box::new(CombatState::default()));
     // Single eligible card → auto-select card, then type select
-    state.players[0].hand = vec![CardId::from("march")];
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from("braevalar_shapeshift") },
+        &LegalAction::UseSkill { skill_id: mk_types::ids::SkillId::from(SKILL_BRAEVALAR_SHAPESHIFT) },
         epoch,
     ).unwrap();
     // Single card → auto-selected → ShapeshiftTypeSelect pending
@@ -2305,140 +2313,140 @@ fn shapeshift_modifier_applied() {
 
 #[test]
 fn know_your_prey_turn_cooldown() {
-    let (mut state, mut undo) = setup_combat_with_skill(Hero::Wolfhawk, "wolfhawk_know_your_prey", &["skeletal_warriors"]);
-    activate_skill(&mut state, &mut undo, "wolfhawk_know_your_prey");
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_KNOW_YOUR_PREY, &[ENEMY_SKELETAL_WARRIORS]);
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_KNOW_YOUR_PREY);
     assert!(state.players[0].skill_cooldowns.used_this_turn.iter()
-        .any(|s| s.as_str() == "wolfhawk_know_your_prey"));
+        .any(|s| s.as_str() == SKILL_WOLFHAWK_KNOW_YOUR_PREY));
 }
 
 #[test]
 fn know_your_prey_not_outside_combat() {
-    let (state, _undo) = setup_with_skill(Hero::Wolfhawk, "wolfhawk_know_your_prey");
+    let (state, _undo) = setup_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_KNOW_YOUR_PREY);
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(!actions.actions.iter().any(|a| matches!(a,
-        LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == "wolfhawk_know_your_prey")));
+        LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == SKILL_WOLFHAWK_KNOW_YOUR_PREY)));
 }
 
 // ---- Shapeshift: additional tests ----
 
 #[test]
 fn shapeshift_turn_cooldown() {
-    let (mut state, mut undo) = setup_combat_with_skill(Hero::Braevalar, "braevalar_shapeshift", &["prowlers"]);
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT, &[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
-    state.players[0].hand = vec![CardId::from("march")]; // Basic action: Move
-    activate_skill(&mut state, &mut undo, "braevalar_shapeshift");
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)]; // Basic action: Move
+    activate_skill(&mut state, &mut undo, SKILL_BRAEVALAR_SHAPESHIFT);
     assert!(state.players[0].skill_cooldowns.used_this_turn.iter()
-        .any(|s| s.as_str() == "braevalar_shapeshift"));
+        .any(|s| s.as_str() == SKILL_BRAEVALAR_SHAPESHIFT));
 }
 
 #[test]
 fn shapeshift_not_outside_combat() {
-    let (mut state, _undo) = setup_with_skill(Hero::Braevalar, "braevalar_shapeshift");
-    state.players[0].hand = vec![CardId::from("march")];
+    let (mut state, _undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(!actions.actions.iter().any(|a| matches!(a,
-        LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == "braevalar_shapeshift")));
+        LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == SKILL_BRAEVALAR_SHAPESHIFT)));
 }
 
 // ---- Puppet Master: additional tests ----
 
 #[test]
 fn puppet_master_turn_cooldown() {
-    let (mut state, mut undo) = setup_combat_with_skill(Hero::Krang, "krang_puppet_master", &["prowlers"]);
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Krang, SKILL_KRANG_PUPPET_MASTER, &[ENEMY_PROWLERS]);
     state.players[0].kept_enemy_tokens.push(mk_types::state::KeptEnemyToken {
-        enemy_id: mk_types::ids::EnemyId::from("prowlers"),
+        enemy_id: mk_types::ids::EnemyId::from(ENEMY_PROWLERS),
         name: "Prowlers".to_string(),
         attack: 4, attack_element: Element::Physical, armor: 3,
     });
-    activate_skill(&mut state, &mut undo, "krang_puppet_master");
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_PUPPET_MASTER);
     assert!(state.players[0].skill_cooldowns.used_this_turn.iter()
-        .any(|s| s.as_str() == "krang_puppet_master"));
+        .any(|s| s.as_str() == SKILL_KRANG_PUPPET_MASTER));
 }
 
 #[test]
 fn puppet_master_not_available_outside_combat() {
-    let (mut state, _undo) = setup_with_skill(Hero::Krang, "krang_puppet_master");
+    let (mut state, _undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_PUPPET_MASTER);
     state.players[0].kept_enemy_tokens.push(mk_types::state::KeptEnemyToken {
-        enemy_id: mk_types::ids::EnemyId::from("prowlers"),
+        enemy_id: mk_types::ids::EnemyId::from(ENEMY_PROWLERS),
         name: "Prowlers".to_string(),
         attack: 4, attack_element: Element::Physical, armor: 3,
     });
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(!actions.actions.iter().any(|a| matches!(a,
-        LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == "krang_puppet_master")));
+        LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == SKILL_KRANG_PUPPET_MASTER)));
 }
 
 // ---- Dueling: additional tests ----
 
 #[test]
 fn dueling_turn_cooldown() {
-    let (mut state, mut undo) = setup_combat_with_skill(Hero::Wolfhawk, "wolfhawk_dueling", &["prowlers"]);
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DUELING, &[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
-    activate_skill(&mut state, &mut undo, "wolfhawk_dueling");
+    activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_DUELING);
     assert!(state.players[0].skill_cooldowns.used_this_turn.iter()
-        .any(|s| s.as_str() == "wolfhawk_dueling"));
+        .any(|s| s.as_str() == SKILL_WOLFHAWK_DUELING));
 }
 
 #[test]
 fn dueling_not_in_attack_phase() {
-    let (mut state, _undo) = setup_combat_with_skill(Hero::Wolfhawk, "wolfhawk_dueling", &["prowlers"]);
+    let (mut state, _undo) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DUELING, &[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(!actions.actions.iter().any(|a| matches!(a,
-        LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == "wolfhawk_dueling")));
+        LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == SKILL_WOLFHAWK_DUELING)));
 }
 
 #[test]
 fn dueling_not_in_ranged_phase() {
-    let (state, _undo) = setup_combat_with_skill(Hero::Wolfhawk, "wolfhawk_dueling", &["prowlers"]);
+    let (state, _undo) = setup_combat_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_DUELING, &[ENEMY_PROWLERS]);
     // Default is RangedSiege
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(!actions.actions.iter().any(|a| matches!(a,
-        LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == "wolfhawk_dueling")));
+        LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == SKILL_WOLFHAWK_DUELING)));
 }
 
 // ---- Invocation: additional tests ----
 
 #[test]
 fn invocation_turn_cooldown() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, "arythea_invocation");
-    state.players[0].hand = vec![CardId::from("wound"), CardId::from("march")];
-    activate_skill(&mut state, &mut undo, "arythea_invocation");
+    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_INVOCATION);
+    state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_MARCH)];
+    activate_skill(&mut state, &mut undo, SKILL_ARYTHEA_INVOCATION);
     assert!(state.players[0].skill_cooldowns.used_this_turn.iter()
-        .any(|s| s.as_str() == "arythea_invocation"));
+        .any(|s| s.as_str() == SKILL_ARYTHEA_INVOCATION));
 }
 
 #[test]
 fn invocation_not_in_combat() {
-    let (mut state, _undo) = setup_combat_with_skill(Hero::Arythea, "arythea_invocation", &["prowlers"]);
-    state.players[0].hand = vec![CardId::from("march")];
+    let (mut state, _undo) = setup_combat_with_skill(Hero::Arythea, SKILL_ARYTHEA_INVOCATION, &[ENEMY_PROWLERS]);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(!actions.actions.iter().any(|a| matches!(a,
-        LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == "arythea_invocation")));
+        LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == SKILL_ARYTHEA_INVOCATION)));
 }
 
 // ---- Polarization: additional tests ----
 
 #[test]
 fn polarization_turn_cooldown() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, "arythea_polarization");
+    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_POLARIZATION);
     state.players[0].pure_mana = vec![ManaToken {
         color: ManaColor::Red, source: ManaTokenSource::Effect, cannot_power_spells: false,
     }];
-    activate_skill(&mut state, &mut undo, "arythea_polarization");
+    activate_skill(&mut state, &mut undo, SKILL_ARYTHEA_POLARIZATION);
     assert!(state.players[0].skill_cooldowns.used_this_turn.iter()
-        .any(|s| s.as_str() == "arythea_polarization"));
+        .any(|s| s.as_str() == SKILL_ARYTHEA_POLARIZATION));
 }
 
 #[test]
 fn polarization_not_in_combat() {
-    let (mut state, _undo) = setup_combat_with_skill(Hero::Arythea, "arythea_polarization", &["prowlers"]);
+    let (mut state, _undo) = setup_combat_with_skill(Hero::Arythea, SKILL_ARYTHEA_POLARIZATION, &[ENEMY_PROWLERS]);
     state.players[0].pure_mana = vec![ManaToken {
         color: ManaColor::Red, source: ManaTokenSource::Effect, cannot_power_spells: false,
     }];
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(!actions.actions.iter().any(|a| matches!(a,
-        LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == "arythea_polarization")));
+        LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == SKILL_ARYTHEA_POLARIZATION)));
 }
 
 // =========================================================================
@@ -2449,8 +2457,8 @@ fn polarization_not_in_combat() {
 
 #[test]
 fn thunderstorm_two_step_choice_green_green() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, "braevalar_thunderstorm");
-    activate_skill(&mut state, &mut undo, "braevalar_thunderstorm");
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_THUNDERSTORM);
+    activate_skill(&mut state, &mut undo, SKILL_BRAEVALAR_THUNDERSTORM);
     // First choice: Green (index 0)
     assert!(state.players[0].pending.active.is_some());
     resolve_choice(&mut state, &mut undo, 0); // Green
@@ -2465,8 +2473,8 @@ fn thunderstorm_two_step_choice_green_green() {
 
 #[test]
 fn thunderstorm_two_step_choice_blue_white() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, "braevalar_thunderstorm");
-    activate_skill(&mut state, &mut undo, "braevalar_thunderstorm");
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_THUNDERSTORM);
+    activate_skill(&mut state, &mut undo, SKILL_BRAEVALAR_THUNDERSTORM);
     resolve_choice(&mut state, &mut undo, 1); // Blue
     assert!(state.players[0].pure_mana.iter().any(|t| t.color == ManaColor::Blue));
     resolve_choice(&mut state, &mut undo, 1); // White
@@ -2475,27 +2483,27 @@ fn thunderstorm_two_step_choice_blue_white() {
 
 #[test]
 fn thunderstorm_round_cooldown() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, "braevalar_thunderstorm");
-    activate_skill(&mut state, &mut undo, "braevalar_thunderstorm");
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_THUNDERSTORM);
+    activate_skill(&mut state, &mut undo, SKILL_BRAEVALAR_THUNDERSTORM);
     assert!(state.players[0].skill_cooldowns.used_this_round.iter()
-        .any(|s| s.as_str() == "braevalar_thunderstorm"));
+        .any(|s| s.as_str() == SKILL_BRAEVALAR_THUNDERSTORM));
 }
 
 #[test]
 fn thunderstorm_available_in_combat() {
     // Phase restriction is None → should be available in combat
-    let (state, _undo) = setup_combat_with_skill(Hero::Braevalar, "braevalar_thunderstorm", &["prowlers"]);
+    let (state, _undo) = setup_combat_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_THUNDERSTORM, &[ENEMY_PROWLERS]);
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(actions.actions.iter().any(|a| matches!(a,
-        LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == "braevalar_thunderstorm")));
+        LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == SKILL_BRAEVALAR_THUNDERSTORM)));
 }
 
 // ---- Lightning Storm (Braevalar): Compound(Choice(Blue/Green), Choice(Blue/Red)) ----
 
 #[test]
 fn lightning_storm_two_step_blue_blue() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, "braevalar_lightning_storm");
-    activate_skill(&mut state, &mut undo, "braevalar_lightning_storm");
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_LIGHTNING_STORM);
+    activate_skill(&mut state, &mut undo, SKILL_BRAEVALAR_LIGHTNING_STORM);
     resolve_choice(&mut state, &mut undo, 0); // Blue
     resolve_choice(&mut state, &mut undo, 0); // Blue
     assert_eq!(state.players[0].pure_mana.iter().filter(|t| t.color == ManaColor::Blue).count(), 2);
@@ -2503,8 +2511,8 @@ fn lightning_storm_two_step_blue_blue() {
 
 #[test]
 fn lightning_storm_two_step_green_red() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, "braevalar_lightning_storm");
-    activate_skill(&mut state, &mut undo, "braevalar_lightning_storm");
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_LIGHTNING_STORM);
+    activate_skill(&mut state, &mut undo, SKILL_BRAEVALAR_LIGHTNING_STORM);
     resolve_choice(&mut state, &mut undo, 1); // Green
     resolve_choice(&mut state, &mut undo, 1); // Red
     assert!(state.players[0].pure_mana.iter().any(|t| t.color == ManaColor::Green));
@@ -2513,28 +2521,28 @@ fn lightning_storm_two_step_green_red() {
 
 #[test]
 fn lightning_storm_round_cooldown() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, "braevalar_lightning_storm");
-    activate_skill(&mut state, &mut undo, "braevalar_lightning_storm");
+    let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_LIGHTNING_STORM);
+    activate_skill(&mut state, &mut undo, SKILL_BRAEVALAR_LIGHTNING_STORM);
     assert!(state.players[0].skill_cooldowns.used_this_round.iter()
-        .any(|s| s.as_str() == "braevalar_lightning_storm"));
+        .any(|s| s.as_str() == SKILL_BRAEVALAR_LIGHTNING_STORM));
 }
 
 // ---- Infrastructure: skill does NOT set HAS_TAKEN_ACTION ----
 
 #[test]
 fn skill_does_not_set_has_taken_action() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, "arythea_dark_paths");
+    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_DARK_PATHS);
     assert!(!state.players[0].flags.contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN));
-    activate_skill(&mut state, &mut undo, "arythea_dark_paths");
+    activate_skill(&mut state, &mut undo, SKILL_ARYTHEA_DARK_PATHS);
     assert!(!state.players[0].flags.contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN),
         "UseSkill should NOT set HAS_TAKEN_ACTION");
 }
 
 #[test]
 fn skill_does_not_set_played_card_from_hand() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Krang, "krang_spirit_guides");
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_SPIRIT_GUIDES);
     assert!(!state.players[0].flags.contains(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN));
-    activate_skill(&mut state, &mut undo, "krang_spirit_guides");
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_SPIRIT_GUIDES);
     assert!(!state.players[0].flags.contains(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN),
         "UseSkill should NOT set PLAYED_CARD_FROM_HAND");
 }
@@ -2543,8 +2551,8 @@ fn skill_does_not_set_played_card_from_hand() {
 
 #[test]
 fn turn_cooldown_clears_on_turn_reset() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, "arythea_dark_paths");
-    activate_skill(&mut state, &mut undo, "arythea_dark_paths");
+    let (mut state, mut undo) = setup_with_skill(Hero::Arythea, SKILL_ARYTHEA_DARK_PATHS);
+    activate_skill(&mut state, &mut undo, SKILL_ARYTHEA_DARK_PATHS);
     assert!(!state.players[0].skill_cooldowns.used_this_turn.is_empty());
     crate::end_turn::reset_player_turn(&mut state, 0);
     assert!(state.players[0].skill_cooldowns.used_this_turn.is_empty(),
@@ -2553,8 +2561,8 @@ fn turn_cooldown_clears_on_turn_reset() {
 
 #[test]
 fn round_cooldown_clears_on_round_reset() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, "goldyx_white_crystal_craft");
-    activate_skill(&mut state, &mut undo, "goldyx_white_crystal_craft");
+    let (mut state, mut undo) = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_WHITE_CRYSTAL_CRAFT);
+    activate_skill(&mut state, &mut undo, SKILL_GOLDYX_WHITE_CRYSTAL_CRAFT);
     assert!(!state.players[0].skill_cooldowns.used_this_round.is_empty());
     // Simulate round reset by clearing round cooldowns (reset_player_round is private)
     state.players[0].skill_cooldowns.used_this_round.clear();
@@ -2562,7 +2570,7 @@ fn round_cooldown_clears_on_round_reset() {
         "Round cooldowns should clear on round reset");
     // Verify the skill can be used again after clearing
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
-    assert!(actions.actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == "goldyx_white_crystal_craft")),
+    assert!(actions.actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_WHITE_CRYSTAL_CRAFT)),
         "Skill should be usable after round cooldown reset");
 }
 
@@ -2570,9 +2578,9 @@ fn round_cooldown_clears_on_round_reset() {
 
 #[test]
 fn passive_modifiers_applied_on_acquisition() {
-    let (mut state, _undo) = setup_with_skill(Hero::Braevalar, "braevalar_feral_allies");
+    let (mut state, _undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_FERAL_ALLIES);
     push_passive_skill_modifiers(
-        &mut state, 0, &mk_types::ids::SkillId::from("braevalar_feral_allies"),
+        &mut state, 0, &mk_types::ids::SkillId::from(SKILL_BRAEVALAR_FERAL_ALLIES),
     );
     // Should have ExploreCostReduction modifier
     assert!(state.active_modifiers.iter().any(|m|
@@ -2583,9 +2591,9 @@ fn passive_modifiers_applied_on_acquisition() {
 
 #[test]
 fn passive_modifiers_are_permanent_duration() {
-    let (mut state, _undo) = setup_with_skill(Hero::Braevalar, "braevalar_feral_allies");
+    let (mut state, _undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_FERAL_ALLIES);
     push_passive_skill_modifiers(
-        &mut state, 0, &mk_types::ids::SkillId::from("braevalar_feral_allies"),
+        &mut state, 0, &mk_types::ids::SkillId::from(SKILL_BRAEVALAR_FERAL_ALLIES),
     );
     assert!(state.active_modifiers.iter().any(|m|
         matches!(&m.effect, mk_types::modifier::ModifierEffect::ExploreCostReduction { .. })
@@ -2595,9 +2603,9 @@ fn passive_modifiers_are_permanent_duration() {
 
 #[test]
 fn passive_modifiers_survive_turn_reset() {
-    let (mut state, _undo) = setup_with_skill(Hero::Braevalar, "braevalar_feral_allies");
+    let (mut state, _undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_FERAL_ALLIES);
     push_passive_skill_modifiers(
-        &mut state, 0, &mk_types::ids::SkillId::from("braevalar_feral_allies"),
+        &mut state, 0, &mk_types::ids::SkillId::from(SKILL_BRAEVALAR_FERAL_ALLIES),
     );
     let count_before = state.active_modifiers.iter().filter(|m|
         matches!(&m.duration, mk_types::modifier::ModifierDuration::Permanent)
@@ -2613,8 +2621,8 @@ fn passive_modifiers_survive_turn_reset() {
 
 #[test]
 fn elemental_resistance_fire_ice_reduction_2() {
-    let (mut state, mut undo) = setup_combat_with_skill(Hero::Braevalar, "braevalar_elemental_resistance", &["prowlers"]);
-    activate_skill(&mut state, &mut undo, "braevalar_elemental_resistance");
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE, &[ENEMY_PROWLERS]);
+    activate_skill(&mut state, &mut undo, SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE);
     resolve_choice(&mut state, &mut undo, 0); // Fire/Ice 2
     assert!(state.active_modifiers.iter().any(|m|
         matches!(&m.effect, mk_types::modifier::ModifierEffect::HeroDamageReduction {
@@ -2625,8 +2633,8 @@ fn elemental_resistance_fire_ice_reduction_2() {
 
 #[test]
 fn elemental_resistance_physical_coldfire_reduction_1() {
-    let (mut state, mut undo) = setup_combat_with_skill(Hero::Braevalar, "braevalar_elemental_resistance", &["prowlers"]);
-    activate_skill(&mut state, &mut undo, "braevalar_elemental_resistance");
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE, &[ENEMY_PROWLERS]);
+    activate_skill(&mut state, &mut undo, SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE);
     resolve_choice(&mut state, &mut undo, 1); // Physical/ColdFire 1
     assert!(state.active_modifiers.iter().any(|m|
         matches!(&m.effect, mk_types::modifier::ModifierEffect::HeroDamageReduction {
@@ -2637,18 +2645,18 @@ fn elemental_resistance_physical_coldfire_reduction_1() {
 
 #[test]
 fn elemental_resistance_turn_cooldown() {
-    let (mut state, mut undo) = setup_combat_with_skill(Hero::Braevalar, "braevalar_elemental_resistance", &["prowlers"]);
-    activate_skill(&mut state, &mut undo, "braevalar_elemental_resistance");
+    let (mut state, mut undo) = setup_combat_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE, &[ENEMY_PROWLERS]);
+    activate_skill(&mut state, &mut undo, SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE);
     assert!(state.players[0].skill_cooldowns.used_this_turn.iter()
-        .any(|s| s.as_str() == "braevalar_elemental_resistance"));
+        .any(|s| s.as_str() == SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE));
 }
 
 #[test]
 fn elemental_resistance_not_outside_combat() {
-    let (state, _undo) = setup_with_skill(Hero::Braevalar, "braevalar_elemental_resistance");
+    let (state, _undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE);
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(!actions.actions.iter().any(|a| matches!(a,
-        LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == "braevalar_elemental_resistance")));
+        LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE)));
 }
 
 // =========================================================================
@@ -2676,7 +2684,7 @@ fn add_remove_resistance_modifier(state: &mut GameState, player_idx: usize, effe
 #[test]
 fn remove_physical_resistance_enables_defeat_with_physical() {
     // ice_golems: armor 4, resist Physical + Ice
-    let mut state = setup_combat_game(&["ice_golems"]);
+    let mut state = setup_combat_game(&[ENEMY_ICE_GOLEMS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
 
     // 4 physical normally bounces off Physical resistance
@@ -2696,7 +2704,7 @@ fn remove_physical_resistance_enables_defeat_with_physical() {
 #[test]
 fn remove_fire_resistance_enables_defeat_with_fire() {
     // fire_golems: armor 4, resist Fire + Physical
-    let mut state = setup_combat_game(&["fire_golems"]);
+    let mut state = setup_combat_game(&[ENEMY_FIRE_GOLEMS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
 
     // 5 fire normally resisted, plus remove fire resistance
@@ -2729,7 +2737,7 @@ fn remove_fire_resistance_enables_defeat_with_fire() {
 #[test]
 fn remove_all_resistances_strips_everything() {
     // ice_golems: armor 4, resist Physical + Ice
-    let mut state = setup_combat_game(&["ice_golems"]);
+    let mut state = setup_combat_game(&[ENEMY_ICE_GOLEMS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
 
     // 4 physical + 1 ice = 5 total vs 4 armor
@@ -2750,7 +2758,7 @@ fn remove_all_resistances_strips_everything() {
 #[test]
 fn no_resistance_removal_physical_blocked() {
     // ice_golems: armor 4, resist Physical + Ice
-    let mut state = setup_combat_game(&["ice_golems"]);
+    let mut state = setup_combat_game(&[ENEMY_ICE_GOLEMS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
 
     // 4 physical → halved by Physical resistance → 2 effective
@@ -2768,7 +2776,7 @@ fn no_resistance_removal_physical_blocked() {
 #[test]
 fn remove_ice_resistance_with_ice_attack() {
     // ice_golems: armor 4, resist Physical + Ice
-    let mut state = setup_combat_game(&["ice_golems"]);
+    let mut state = setup_combat_game(&[ENEMY_ICE_GOLEMS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
 
     // 4 ice — normally halved by Ice resistance

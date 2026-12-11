@@ -153,6 +153,27 @@
   flex: 1;
 }
 
+.site-tooltip__shields {
+  margin-top: 0.25rem;
+  padding-top: 0.4rem;
+  border-top: 1px solid rgba(107, 83, 68, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+
+  /* Staggered animation */
+  opacity: 0;
+  animation: line-appear 0.25s ease-out forwards;
+}
+
+.site-tooltip__shields-title {
+  font-size: clamp(0.7rem, 1.05vw, 0.9rem);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #e8c476;
+}
+
 /* ============================================
    Enemy Tooltip Content
    ============================================ */

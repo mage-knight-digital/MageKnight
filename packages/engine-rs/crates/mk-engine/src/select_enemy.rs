@@ -323,6 +323,9 @@ pub(crate) fn apply_select_enemy_effects(
             .or_default();
         entry.ranged += boosted;
         entry.ranged_elements.physical += boosted;
+        if let Some(uid) = unit_instance_id {
+            record_unit_attack_or_block(state, player_idx, uid);
+        }
     }
 
     // remove_fire_resistance — blocked by ArcaneImmunity
@@ -332,46 +335,15 @@ pub(crate) fn apply_select_enemy_effects(
 
     // defeat — NOT blocked by ArcaneImmunity (physical destruction)
     if template.defeat {
-        // Mark enemy as defeated and grant fame
-        let (fame_gain, rep_bonus) = {
-            let combat = state
-                .combat
-                .as_deref()
-                .ok_or_else(|| ApplyError::InternalError("SelectCombatEnemy: no combat".into()))?;
-            if let Some(enemy) = combat
-                .enemies
-                .iter()
-                .find(|e| e.instance_id.as_str() == enemy_instance_id)
-            {
-                if !enemy.is_summoned() && !enemy.is_defeated {
-                    if let Some(def) = get_enemy(enemy.enemy_id.as_str()) {
-                        (def.fame, def.reputation_bonus.map(|b| b as i8).unwrap_or(0))
-                    } else {
-                        (0, 0)
-                    }
-                } else {
-                    (0, 0)
-                }
-            } else {
-                (0, 0)
-            }
-        };
-
-        if let Some(combat) = state.combat.as_mut() {
-            if let Some(enemy) = combat
-                .enemies
-                .iter_mut()
-                .find(|e| e.instance_id.as_str() == enemy_instance_id)
-            {
-                enemy.is_defeated = true;
-            }
-            combat.fame_gained += fame_gain;
-        }
-
-        state.players[player_idx].fame += fame_gain;
-        if rep_bonus != 0 {
-            state.players[player_idx].reputation =
-                (state.players[player_idx].reputation + rep_bonus).clamp(-7, 7);
+        let enemy_idx = state
+            .combat
+            .as_deref()
+            .ok_or_else(|| ApplyError::InternalError("SelectCombatEnemy: no combat".into()))?
+            .enemies
+            .iter()
+            .position(|e| e.instance_id.as_str() == enemy_instance_id);
+        if let Some(idx) = enemy_idx {
+            crate::combat::settle_defeated_enemies(state, player_idx, &[idx])?;
         }
     }
 
@@ -400,18 +372,19 @@ pub(crate) fn apply_select_enemy_effects(
     Ok(())
 }
 
-/// Compute `(attack_bonus, block_bonus)` from active modifiers applicable to `unit_instance_id`.
+/// Compute `(attack_bonus, block_bonus)` from active modifiers and attached Banner of Glory
+/// applicable to `unit_instance_id`.
 pub(crate) fn compute_unit_combat_bonuses(
     state: &GameState,
     player_idx: usize,
     unit_idx: Option<usize>,
     unit_instance_id: &mk_types::ids::UnitInstanceId,
 ) -> (i32, i32) {
-    let player_id = &state.players[player_idx].id;
-    crate::modifiers::modifiers_for(
+    let player = &state.players[player_idx];
+    let (atk, blk) = crate::modifiers::modifiers_for(
         &state.active_modifiers,
         crate::modifiers::ModifierTarget::Unit {
-            owner_id: player_id,
+            owner_id: &player.id,
             unit_index: unit_idx,
         },
     )
@@ -432,5 +405,77 @@ pub(crate) fn compute_unit_combat_bonuses(
         }
         ModifierEffect::UnitBlockBonus { amount } => (atk, blk + *amount),
         _ => (atk, blk),
-    })
+    });
+    let banner_glory_bonus =
+        combat_resolution::attached_banner_of_glory_count(player, unit_instance_id) as i32;
+    (atk + banner_glory_bonus, blk + banner_glory_bonus)
+}
+
+fn award_banner_glory_fame(state: &mut GameState, player_idx: usize, amount: u32) {
+    if amount > 0 {
+        state.players[player_idx].fame += amount;
+        if let Some(ref mut combat) = state.combat {
+            combat.fame_gained += amount;
+        }
+    }
+}
+
+/// Record that `unit_instance_id` made an attack or block this turn and award any
+/// Banner of Glory Fame (basic attached + powered `BannerGloryFameTracking`).
+pub(crate) fn record_unit_attack_or_block(
+    state: &mut GameState,
+    player_idx: usize,
+    unit_instance_id: &mk_types::ids::UnitInstanceId,
+) {
+    let player = &mut state.players[player_idx];
+    if !player
+        .units_attacked_or_blocked_this_turn
+        .contains(unit_instance_id)
+    {
+        player
+            .units_attacked_or_blocked_this_turn
+            .push(unit_instance_id.clone());
+    }
+
+    let player_id = player.id.clone();
+    let attached_fame = combat_resolution::attached_banner_of_glory_count(player, unit_instance_id);
+
+    let mut powered_fame = 0u32;
+    for m in &mut state.active_modifiers {
+        if !crate::modifiers::modifier_applies_to_player(m, &player_id) {
+            continue;
+        }
+        if let ModifierEffect::BannerGloryFameTracking {
+            ref mut unit_instance_ids_awarded,
+        } = m.effect
+        {
+            if !unit_instance_ids_awarded.contains(unit_instance_id) {
+                unit_instance_ids_awarded.push(unit_instance_id.clone());
+                unit_instance_ids_awarded.sort();
+                powered_fame += 1;
+            }
+        }
+    }
+
+    award_banner_glory_fame(state, player_idx, attached_fame + powered_fame);
+}
+
+/// Retroactively credit units that already attacked or blocked earlier this turn when
+/// a `BannerGloryFameTracking` modifier is applied.
+pub(crate) fn seed_banner_glory_fame_tracking(
+    state: &mut GameState,
+    player_idx: usize,
+    unit_instance_ids_awarded: &mut Vec<mk_types::ids::UnitInstanceId>,
+) {
+    let mut retroactive_fame = 0u32;
+    for uid in &state.players[player_idx].units_attacked_or_blocked_this_turn {
+        if !unit_instance_ids_awarded.contains(uid) {
+            unit_instance_ids_awarded.push(uid.clone());
+            retroactive_fame += 1;
+        }
+    }
+    if retroactive_fame > 0 {
+        unit_instance_ids_awarded.sort();
+        award_banner_glory_fame(state, player_idx, retroactive_fame);
+    }
 }

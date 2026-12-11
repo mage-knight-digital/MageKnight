@@ -221,6 +221,7 @@ pub fn expire_modifiers_round_end(modifiers: &mut Vec<ActiveModifier>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mk_data::cards::CARD_MARCH;
     use crate::setup::create_two_player_game;
     use mk_types::enums::Hero;
     use mk_types::ids::CardId;
@@ -234,7 +235,7 @@ mod tests {
         ActiveModifier {
             id: ModifierId::from(id),
             source: ModifierSource::Card {
-                card_id: CardId::from("march"),
+                card_id: CardId::from(CARD_MARCH),
                 player_id: creator.clone(),
             },
             duration,
@@ -256,7 +257,7 @@ mod tests {
             0,
             "mod",
             ModifierSource::Card {
-                card_id: CardId::from("march"),
+                card_id: CardId::from(CARD_MARCH),
                 player_id: pid.clone(),
             },
             ModifierDuration::Combat,
@@ -268,7 +269,7 @@ mod tests {
             0,
             "mod",
             ModifierSource::Card {
-                card_id: CardId::from("march"),
+                card_id: CardId::from(CARD_MARCH),
                 player_id: pid.clone(),
             },
             ModifierDuration::Combat,
@@ -281,7 +282,7 @@ mod tests {
             0,
             "mod",
             ModifierSource::Card {
-                card_id: CardId::from("march"),
+                card_id: CardId::from(CARD_MARCH),
                 player_id: pid,
             },
             ModifierDuration::Combat,

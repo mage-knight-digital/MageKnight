@@ -432,6 +432,7 @@ fn to_client_map(map: &MapState) -> ClientMapState {
                             },
                         })
                         .collect(),
+                    shield_tokens: hex.shield_tokens.clone(),
                 };
                 (key, value)
             })
@@ -608,7 +609,11 @@ fn to_client_dummy(dummy: &DummyPlayer, tactic_id: &Option<TacticId>) -> ClientD
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::setup::create_solo_game;
+    use mk_data::cards::{
+        CARD_BANNER_OF_COMMAND, CARD_BOOK_OF_WISDOM, CARD_FIREBALL, CARD_FLAME_WALL,
+        CARD_IMPROVISATION, CARD_MARCH, CARD_RAGE, CARD_SWIFTNESS, CARD_TRAINING, CARD_WOUND,
+    };
+    use crate::setup::{create_solo_game, create_two_player_game};
 
     #[test]
     fn basic_client_state_creation() {
@@ -738,7 +743,7 @@ mod tests {
     fn artifact_selection_exposes_choices_only_to_self() {
         let mut state = create_solo_game(42, Hero::Arythea);
         let mut choices = arrayvec::ArrayVec::new();
-        choices.push(CardId::from("banner_of_command"));
+        choices.push(CardId::from(CARD_BANNER_OF_COMMAND));
         choices.push(CardId::from("ring_of_flame"));
         state.players[0].pending.active = Some(ActivePending::ArtifactSelection(
             mk_types::pending::PendingArtifactSelection {
@@ -767,7 +772,7 @@ mod tests {
         let mut state = create_solo_game(42, Hero::Arythea);
         state.players[0].pending.active = Some(ActivePending::Choice(
             mk_types::pending::PendingChoice {
-                card_id: Some(CardId::from("improvisation")),
+                card_id: Some(CardId::from(CARD_IMPROVISATION)),
                 skill_id: None,
                 unit_instance_id: None,
                 options: vec![mk_types::effect::CardEffect::Noop; 2],
@@ -809,10 +814,10 @@ mod tests {
         assert!(other_view.players[0].pending.as_ref().unwrap().options.is_empty());
 
         // 2. Training (SelectCard + SelectFromOffer)
-        state.players[0].hand = vec![CardId::from("wound"), CardId::from("march")];
+        state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_MARCH)];
         state.players[0].pending.active = Some(ActivePending::Training(
             mk_types::pending::PendingTraining {
-                source_card_id: CardId::from("training"),
+                source_card_id: CardId::from(CARD_TRAINING),
                 mode: mk_types::pending::EffectMode::Basic,
                 phase: mk_types::pending::BookOfWisdomPhase::SelectCard,
                 thrown_card_color: None,
@@ -822,7 +827,7 @@ mod tests {
         let self_view = to_client_state(&state, &self_id);
         let self_pending = self_view.players[0].pending.as_ref().unwrap();
         assert_eq!(self_pending.kind, "training");
-        assert_eq!(self_pending.card_ids, vec![CardId::from("wound"), CardId::from("march")]);
+        assert_eq!(self_pending.card_ids, vec![CardId::from(CARD_WOUND), CardId::from(CARD_MARCH)]);
         assert_eq!(self_pending.options.len(), 2);
         let other_view = to_client_state(&state, &other_id);
         let other_pending = other_view.players[0].pending.as_ref().unwrap();
@@ -831,11 +836,11 @@ mod tests {
 
         // 3. Book of Wisdom (SelectFromOffer)
         let mut offer_cards = arrayvec::ArrayVec::new();
-        offer_cards.push(CardId::from("fireball"));
-        offer_cards.push(CardId::from("flame_wall"));
+        offer_cards.push(CardId::from(CARD_FIREBALL));
+        offer_cards.push(CardId::from(CARD_FLAME_WALL));
         state.players[0].pending.active = Some(ActivePending::BookOfWisdom(
             mk_types::pending::PendingBookOfWisdom {
-                source_card_id: CardId::from("book_of_wisdom"),
+                source_card_id: CardId::from(CARD_BOOK_OF_WISDOM),
                 mode: mk_types::pending::EffectMode::Powered,
                 phase: mk_types::pending::BookOfWisdomPhase::SelectFromOffer,
                 thrown_card_color: Some(BasicManaColor::Red),
@@ -847,7 +852,7 @@ mod tests {
         assert_eq!(self_pending.kind, "book_of_wisdom");
         assert_eq!(
             self_pending.card_ids,
-            vec![CardId::from("fireball"), CardId::from("flame_wall")]
+            vec![CardId::from(CARD_FIREBALL), CardId::from(CARD_FLAME_WALL)]
         );
         assert_eq!(self_pending.options.len(), 2);
         let other_view = to_client_state(&state, &other_id);
@@ -878,19 +883,16 @@ mod tests {
         assert!(other_pending.selected.is_empty());
 
         // 5. Meditation (PlaceCards): selected_card_ids is hidden from other viewers
-        const MARCH: &str = "march";
-        const RAGE: &str = "rage";
-        const SWIFTNESS: &str = "swiftness";
         state.players[0].discard = vec![
-            CardId::from(MARCH),
-            CardId::from(RAGE),
-            CardId::from(SWIFTNESS),
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_RAGE),
+            CardId::from(CARD_SWIFTNESS),
         ];
         state.players[0].pending.active = Some(ActivePending::Meditation(
             mk_types::pending::PendingMeditation {
                 version: mk_types::pending::EffectMode::Basic,
                 phase: mk_types::pending::MeditationPhase::PlaceCards,
-                selected_card_ids: vec![CardId::from(RAGE), CardId::from(SWIFTNESS)],
+                selected_card_ids: vec![CardId::from(CARD_RAGE), CardId::from(CARD_SWIFTNESS)],
                 selected_discard_indices: vec![1, 2],
             },
         ));
@@ -899,7 +901,7 @@ mod tests {
         assert_eq!(self_pending.kind, "meditation");
         assert_eq!(
             self_pending.card_ids,
-            vec![CardId::from(RAGE), CardId::from(SWIFTNESS)]
+            vec![CardId::from(CARD_RAGE), CardId::from(CARD_SWIFTNESS)]
         );
         let other_view = to_client_state(&state, &other_id);
         let other_pending = other_view.players[0].pending.as_ref().unwrap();
@@ -912,14 +914,11 @@ mod tests {
         use mk_types::ids::EnemyTokenId;
 
         const PLAYER_2_ID: &str = "player_2";
-        const CARD_MARCH: &str = "march";
-        const CARD_RAGE: &str = "rage";
-        const CARD_SWIFTNESS: &str = "swiftness";
         const HIDDEN_ENEMY_TOKEN: &str = "alchemists_1";
         const GUARDSMEN_TOKEN: &str = "guardsmen_1";
         const PROWLERS_TOKEN: &str = "prowlers_1";
 
-        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
         let mut p2 = state.players[1].clone();
         p2.id = PlayerId::from(PLAYER_2_ID);
         p2.hero = Hero::Goldyx;
@@ -1058,5 +1057,47 @@ mod tests {
         });
         let invalid_proposer_view = to_client_state(&state, &state.players[0].id);
         assert!(invalid_proposer_view.pending_cooperative_assault.is_none());
+    }
+
+    #[test]
+    fn client_map_serializes_hex_shield_tokens_in_chronological_order() {
+        let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        let p0 = state.players[0].id.clone();
+        let p1 = state.players[1].id.clone();
+        let city_coord = mk_types::hex::HexCoord::new(5, 5);
+        state.map.hexes.insert(
+            city_coord.key(),
+            HexState {
+                coord: city_coord,
+                terrain: Terrain::Plains,
+                tile_id: TileId::StartingA,
+                site: Some(Site {
+                    site_type: SiteType::City,
+                    owner: Some(p1.clone()),
+                    is_conquered: true,
+                    is_burned: false,
+                    city_color: Some(BasicManaColor::Blue),
+                    mine_color: None,
+                    deep_mine_colors: None,
+                }),
+                rampaging_enemies: arrayvec::ArrayVec::new(),
+                enemies: arrayvec::ArrayVec::new(),
+                ruins_token: None,
+                shield_tokens: vec![p1.clone(), p0.clone(), p1.clone()],
+            },
+        );
+
+        let client = to_client_state(&state, &p0);
+        let client_hex = client.map.hexes.get("5,5").expect("city hex present");
+        assert_eq!(
+            client_hex.shield_tokens,
+            vec![p1.clone(), p0.clone(), p1.clone()]
+        );
+
+        let json: serde_json::Value = serde_json::to_value(&client).unwrap();
+        assert_eq!(
+            json["map"]["hexes"]["5,5"]["shieldTokens"],
+            serde_json::json!([p1.as_str(), p0.as_str(), p1.as_str()])
+        );
     }
 }

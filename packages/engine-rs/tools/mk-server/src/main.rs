@@ -922,35 +922,6 @@ async fn handle_ws_text_frame(
         }
 
         ClientMessage::Ping => vec![ServerMessage::Pong],
-
-        ClientMessage::Undo => {
-            if let Some(binding) = slot.room_binding.as_ref() {
-                let res = {
-                    let mut reg = registry.lock().await;
-                    reg.undo(&binding.game_id, &binding.player_id, binding.conn_id)
-                };
-                let (msgs, close_reason) = resolve_room_frame_result(res, &mut slot.room_close_rx);
-                close_after_error = close_reason;
-                msgs
-            } else {
-                let msg = match slot.local_binding.as_ref() {
-                    None => ServerMessage::error("No active game. Send new_game first."),
-                    Some(binding) => {
-                        let res = local_sessions.lock().await.undo(binding, Instant::now());
-                        match res {
-                            Ok(update) => update,
-                            Err(err) => {
-                                if matches!(err, LocalSessionError::SessionSuperseded) {
-                                    close_after_error = Some(ConnectionCloseReason::Superseded);
-                                }
-                                err.to_server_error()
-                            }
-                        }
-                    }
-                };
-                vec![msg]
-            }
-        }
     };
 
     WsFrameOutcome {
@@ -1078,14 +1049,27 @@ mod tests {
         make_player_state_update, resolve_seed, ManualClock, RoomLifecycleConfig,
         CONNECTION_QUEUE_CAPACITY,
     };
-    use crate::local_sessions::{GameSession, SessionActionError};
+    use crate::local_sessions::GameSession;
     use crate::protocol::{
         LaunchMode, LobbySlot, LobbyState, LobbyStatus, NewGamePlayer, DEFAULT_PLAYER_ID,
-        ERR_GAME_ALREADY_STARTED, ERR_GAME_FULL, ERR_GAME_NOT_FOUND, ERR_INVALID_PLAYER_COUNT,
-        ERR_INVALID_SCENARIO, ERR_INVALID_SESSION, ERR_LOCAL_SESSION_NOT_FOUND,
-        ERR_SERVER_AT_CAPACITY, ERR_STALE_EPOCH, SCENARIO_FULL_CONQUEST_2P,
+        ERR_ACTION_NOT_LEGAL, ERR_GAME_ALREADY_STARTED, ERR_GAME_FULL, ERR_GAME_NOT_FOUND,
+        ERR_INVALID_PLAYER_COUNT, ERR_INVALID_SCENARIO, ERR_INVALID_SESSION,
+        ERR_LOCAL_SESSION_NOT_FOUND, ERR_SERVER_AT_CAPACITY, ERR_STALE_EPOCH,
+    };
+    use mk_data::cards::{
+        CARD_BANNER_OF_PROTECTION, CARD_BLOOD_RAGE, CARD_BOOK_OF_WISDOM, CARD_CRYSTALLIZE,
+        CARD_FIREBALL, CARD_FIRE_BOLT, CARD_FLAME_WALL, CARD_MARCH, CARD_RAGE, CARD_TRAINING,
+        CARD_WOUND,
+    };
+    use mk_data::enemies::ENEMY_PROWLERS;
+    use mk_data::enemy_piles::format_enemy_token_id;
+    use mk_data::scenarios::{
+        SCENARIO_BLITZ_CONQUEST_2P, SCENARIO_BLITZ_CONQUEST_3P, SCENARIO_FULL_CONQUEST_2P,
         SCENARIO_FULL_CONQUEST_3P,
     };
+    use mk_data::skills::SKILL_BRAEVALAR_NATURES_VENGEANCE;
+    use mk_data::tactics::{TACTIC_EARLY_BIRD, TACTIC_MANA_SEARCH, TACTIC_RETHINK};
+    use mk_engine::action_pipeline::CheckedApplyError;
     use mk_types::enums::{Hero, RoundPhase};
     use mk_types::ids::{PlayerId, TacticId};
     use mk_types::legal_action::LegalAction;
@@ -1319,7 +1303,7 @@ mod tests {
             Some(42),
             None,
             Some(LaunchMode::Hotseat),
-            Some("blitz_conquest_2p".to_string()),
+            Some(SCENARIO_BLITZ_CONQUEST_2P.to_string()),
             Some(vec![
                 NewGamePlayer {
                     player_id: DEFAULT_PLAYER_ID.to_string(),
@@ -1373,7 +1357,7 @@ mod tests {
                     matches!(
                         action,
                         LegalAction::SelectTactic { tactic_id }
-                            if tactic_id.as_str() == "early_bird"
+                            if tactic_id.as_str() == TACTIC_EARLY_BIRD
                     )
                 }));
                 epoch
@@ -1384,7 +1368,7 @@ mod tests {
         session
             .apply_action(
                 &LegalAction::SelectTactic {
-                    tactic_id: TacticId::from("early_bird"),
+                    tactic_id: TacticId::from(TACTIC_EARLY_BIRD),
                 },
                 epoch,
             )
@@ -1415,8 +1399,7 @@ mod tests {
 
     #[test]
     fn solo_new_game_validates_hero_expansion_and_wires_deck() {
-        const MANA_DRAW: &str = "mana_draw";
-        const MANA_PULL: &str = "arythea_mana_pull";
+        use mk_data::cards::{CARD_ARYTHEA_MANA_PULL, CARD_MANA_DRAW};
 
         let err = create_session_from_new_game(
             Some(Hero::Wolfhawk),
@@ -1456,12 +1439,12 @@ mod tests {
             .hand
             .iter()
             .chain(base_arythea.state.players[0].deck.iter())
-            .any(|c| c.as_str() == MANA_DRAW));
+            .any(|c| c.as_str() == CARD_MANA_DRAW));
         assert!(!base_arythea.state.players[0]
             .hand
             .iter()
             .chain(base_arythea.state.players[0].deck.iter())
-            .any(|c| c.as_str() == MANA_PULL));
+            .any(|c| c.as_str() == CARD_ARYTHEA_MANA_PULL));
 
         let ll_arythea = create_session_from_new_game(
             Some(Hero::Arythea),
@@ -1477,12 +1460,12 @@ mod tests {
             .hand
             .iter()
             .chain(ll_arythea.state.players[0].deck.iter())
-            .any(|c| c.as_str() == MANA_PULL));
+            .any(|c| c.as_str() == CARD_ARYTHEA_MANA_PULL));
         assert!(!ll_arythea.state.players[0]
             .hand
             .iter()
             .chain(ll_arythea.state.players[0].deck.iter())
-            .any(|c| c.as_str() == MANA_DRAW));
+            .any(|c| c.as_str() == CARD_MANA_DRAW));
     }
 
     #[test]
@@ -1575,7 +1558,7 @@ mod tests {
                 hero_id,
             } => {
                 assert_eq!(player_count, 3);
-                assert_eq!(scenario_id.as_deref(), Some("blitz_conquest_3p"));
+                assert_eq!(scenario_id.as_deref(), Some(SCENARIO_BLITZ_CONQUEST_3P));
                 assert_eq!(seed, Some(77));
                 assert_eq!(hero_id, Some(Hero::Goldyx));
             }
@@ -1931,7 +1914,7 @@ mod tests {
         ];
         let session = GameSession::new_hotseat(
             42,
-            "full_conquest_2p",
+            SCENARIO_FULL_CONQUEST_2P,
             &players,
             &[],
         )
@@ -1957,7 +1940,7 @@ mod tests {
         ];
         let mut session = GameSession::new_hotseat(
             42,
-            "full_conquest_2p",
+            SCENARIO_FULL_CONQUEST_2P,
             &players,
             &[],
         )
@@ -1984,7 +1967,7 @@ mod tests {
         session: &mut GameSession,
         action_json: &serde_json::Value,
         epoch: u64,
-    ) -> Result<serde_json::Value, SessionActionError> {
+    ) -> Result<serde_json::Value, CheckedApplyError> {
         let client_json = serde_json::json!({
             "type": "action",
             "action": action_json,
@@ -2013,13 +1996,13 @@ mod tests {
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.players[0].selected_tactic =
-            Some(mk_types::ids::TacticId::from("early_bird"));
+            Some(mk_types::ids::TacticId::from(TACTIC_EARLY_BIRD));
         session.state.players[0].hand = vec![
-            mk_types::ids::CardId::from("wound"),
-            mk_types::ids::CardId::from("march"),
+            mk_types::ids::CardId::from(CARD_WOUND),
+            mk_types::ids::CardId::from(CARD_MARCH),
         ];
         session.state.players[0].play_area =
-            vec![mk_types::ids::CardId::from("banner_of_protection")];
+            vec![mk_types::ids::CardId::from(CARD_BANNER_OF_PROTECTION)];
         session.state.players[0]
             .flags
             .insert(mk_types::state::PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -2059,7 +2042,7 @@ mod tests {
             session.state.players[0]
                 .removed_cards
                 .iter()
-                .any(|c| c.as_str() == "banner_of_protection"),
+                .any(|c| c.as_str() == CARD_BANNER_OF_PROTECTION),
             "Banner of Protection should be destroyed when remove_all is true"
         );
 
@@ -2067,7 +2050,7 @@ mod tests {
         let stale_err = apply_wire_action_json(&mut session, &keep_action, epoch).unwrap_err();
         assert_eq!(
             stale_err,
-            SessionActionError::StaleEpoch {
+            CheckedApplyError::StaleActionSet {
                 expected: epoch + 1,
                 got: epoch,
             }
@@ -2076,7 +2059,7 @@ mod tests {
         // Sending ResolveBannerProtection at current epoch when no pending is active is rejected
         let illegal_err =
             apply_wire_action_json(&mut session, &keep_action, epoch + 1).unwrap_err();
-        assert_eq!(illegal_err, SessionActionError::ActionNotLegal);
+        assert_eq!(illegal_err, CheckedApplyError::ActionNotLegal);
 
         // Keep path (`remove_all: false`): keeps wounds and Banner of Protection, advances turn
         let mut keep_session = GameSession::new_solo_scenario(
@@ -2088,13 +2071,13 @@ mod tests {
         .unwrap();
         keep_session.state.round_phase = RoundPhase::PlayerTurns;
         keep_session.state.players[0].selected_tactic =
-            Some(mk_types::ids::TacticId::from("early_bird"));
+            Some(mk_types::ids::TacticId::from(TACTIC_EARLY_BIRD));
         keep_session.state.players[0].hand = vec![
-            mk_types::ids::CardId::from("wound"),
-            mk_types::ids::CardId::from("march"),
+            mk_types::ids::CardId::from(CARD_WOUND),
+            mk_types::ids::CardId::from(CARD_MARCH),
         ];
         keep_session.state.players[0].play_area =
-            vec![mk_types::ids::CardId::from("banner_of_protection")];
+            vec![mk_types::ids::CardId::from(CARD_BANNER_OF_PROTECTION)];
         keep_session.state.players[0]
             .flags
             .insert(mk_types::state::PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -2118,14 +2101,14 @@ mod tests {
             !keep_session.state.players[0]
                 .removed_cards
                 .iter()
-                .any(|c| c.as_str() == "banner_of_protection"),
+                .any(|c| c.as_str() == CARD_BANNER_OF_PROTECTION),
             "Banner of Protection must NOT be destroyed when remove_all is false"
         );
         let kept_wounds = keep_session.state.players[0]
             .hand
             .iter()
             .chain(keep_session.state.players[0].discard.iter())
-            .filter(|c| c.as_str() == "wound")
+            .filter(|c| c.as_str() == CARD_WOUND)
             .count();
         assert_eq!(kept_wounds, 1, "Wound must remain when remove_all is false");
     }
@@ -2141,19 +2124,19 @@ mod tests {
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.players[0].selected_tactic =
-            Some(mk_types::ids::TacticId::from("early_bird"));
+            Some(mk_types::ids::TacticId::from(TACTIC_EARLY_BIRD));
         session.state.players[0].hand = vec![
-            mk_types::ids::CardId::from("wound"),
-            mk_types::ids::CardId::from("rage"),
-            mk_types::ids::CardId::from("march"),
+            mk_types::ids::CardId::from(CARD_WOUND),
+            mk_types::ids::CardId::from(CARD_RAGE),
+            mk_types::ids::CardId::from(CARD_MARCH),
         ];
         session.state.offers.advanced_actions = vec![
-            mk_types::ids::CardId::from("blood_rage"),
-            mk_types::ids::CardId::from("fire_bolt"),
+            mk_types::ids::CardId::from(CARD_BLOOD_RAGE),
+            mk_types::ids::CardId::from(CARD_FIRE_BOLT),
         ];
         session.state.players[0].pending.active = Some(mk_types::pending::ActivePending::Training(
             mk_types::pending::PendingTraining {
-                source_card_id: mk_types::ids::CardId::from("training"),
+                source_card_id: mk_types::ids::CardId::from(CARD_TRAINING),
                 mode: mk_types::pending::EffectMode::Basic,
                 phase: mk_types::pending::BookOfWisdomPhase::SelectCard,
                 thrown_card_color: None,
@@ -2189,7 +2172,7 @@ mod tests {
         assert_eq!(snap2["state"]["players"][0]["pending"]["kind"], "training");
         assert_eq!(
             snap2["state"]["players"][0]["pending"]["cardIds"],
-            serde_json::json!(["blood_rage", "fire_bolt"])
+            serde_json::json!([CARD_BLOOD_RAGE, CARD_FIRE_BOLT])
         );
         let pick_offer_0 = snap2["legal_actions"]
             .as_array()
@@ -2206,11 +2189,11 @@ mod tests {
         assert!(session.state.players[0]
             .removed_cards
             .iter()
-            .any(|c| c.as_str() == "rage"));
+            .any(|c| c.as_str() == CARD_RAGE));
         assert!(session.state.players[0]
             .discard
             .iter()
-            .any(|c| c.as_str() == "blood_rage"));
+            .any(|c| c.as_str() == CARD_BLOOD_RAGE));
     }
 
     #[test]
@@ -2224,20 +2207,20 @@ mod tests {
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.players[0].selected_tactic =
-            Some(mk_types::ids::TacticId::from("early_bird"));
+            Some(mk_types::ids::TacticId::from(TACTIC_EARLY_BIRD));
         session.state.players[0].hand = vec![
-            mk_types::ids::CardId::from("wound"),
-            mk_types::ids::CardId::from("book_of_wisdom"),
-            mk_types::ids::CardId::from("rage"),
+            mk_types::ids::CardId::from(CARD_WOUND),
+            mk_types::ids::CardId::from(CARD_BOOK_OF_WISDOM),
+            mk_types::ids::CardId::from(CARD_RAGE),
         ];
         session.state.offers.spells = vec![
-            mk_types::ids::CardId::from("fireball"),
-            mk_types::ids::CardId::from("flame_wall"),
+            mk_types::ids::CardId::from(CARD_FIREBALL),
+            mk_types::ids::CardId::from(CARD_FLAME_WALL),
         ];
         session.state.players[0].pending.active =
             Some(mk_types::pending::ActivePending::BookOfWisdom(
                 mk_types::pending::PendingBookOfWisdom {
-                    source_card_id: mk_types::ids::CardId::from("book_of_wisdom"),
+                    source_card_id: mk_types::ids::CardId::from(CARD_BOOK_OF_WISDOM),
                     mode: mk_types::pending::EffectMode::Powered,
                     phase: mk_types::pending::BookOfWisdomPhase::SelectCard,
                     thrown_card_color: None,
@@ -2264,7 +2247,7 @@ mod tests {
         let epoch2 = snap2["epoch"].as_u64().unwrap();
         assert_eq!(
             snap2["state"]["players"][0]["pending"]["cardIds"],
-            serde_json::json!(["fireball", "flame_wall"])
+            serde_json::json!([CARD_FIREBALL, CARD_FLAME_WALL])
         );
         let pick_spell_1 = snap2["legal_actions"]
             .as_array()
@@ -2279,24 +2262,21 @@ mod tests {
         assert!(session.state.players[0].pending.active.is_none());
         assert_eq!(
             session.state.players[0].deck.first().map(|c| c.as_str()),
-            Some("flame_wall")
+            Some(CARD_FLAME_WALL)
         );
         assert!(session.state.players[0].crystals.red >= 1);
     }
 
     #[test]
     fn issue_1328_tome_and_circlet_owner_visible_wire_and_opponent_redaction() {
-        const TOME: &str = "tome_of_all_spells";
-        const CIRCLET: &str = "circlet_of_proficiency";
-        const WOUND: &str = "wound";
-        const SWIFTNESS: &str = "swiftness";
-        const WINGS_OF_WIND: &str = "wings_of_wind";
-        const CHARM: &str = "charm";
-        const RESTORATION: &str = "restoration";
-        const DARK_PATHS: &str = "arythea_dark_paths";
-        const DARK_NEGOTIATION: &str = "arythea_dark_negotiation";
-        const RED_CRYSTAL_CRAFT: &str = "goldyx_red_crystal_craft";
-        const BONDS_OF_LOYALTY: &str = "norowas_bonds_of_loyalty";
+        use mk_data::cards::{
+            CARD_CHARM, CARD_CIRCLET_OF_PROFICIENCY, CARD_RESTORATION, CARD_SWIFTNESS,
+            CARD_TOME_OF_ALL_SPELLS, CARD_WINGS_OF_WIND, CARD_WOUND,
+        };
+        use mk_data::skills::{
+            SKILL_ARYTHEA_DARK_NEGOTIATION, SKILL_ARYTHEA_DARK_PATHS,
+            SKILL_GOLDYX_RED_CRYSTAL_CRAFT, SKILL_NOROWAS_BONDS_OF_LOYALTY,
+        };
 
         // 1. Tome of All Spells two-phase live wire
         let mut session = GameSession::new_solo_scenario(
@@ -2308,17 +2288,17 @@ mod tests {
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.players[0].selected_tactic =
-            Some(mk_types::ids::TacticId::from("early_bird"));
+            Some(mk_types::ids::TacticId::from(mk_data::tactics::TACTIC_EARLY_BIRD));
         session.state.players[0].hand = vec![
-            mk_types::ids::CardId::from(TOME),
-            mk_types::ids::CardId::from(WOUND),
-            mk_types::ids::CardId::from(WINGS_OF_WIND),
-            mk_types::ids::CardId::from(SWIFTNESS),
+            mk_types::ids::CardId::from(CARD_TOME_OF_ALL_SPELLS),
+            mk_types::ids::CardId::from(CARD_WOUND),
+            mk_types::ids::CardId::from(CARD_WINGS_OF_WIND),
+            mk_types::ids::CardId::from(CARD_SWIFTNESS),
         ];
         session.state.offers.spells = vec![
-            mk_types::ids::CardId::from(RESTORATION),
-            mk_types::ids::CardId::from(WINGS_OF_WIND),
-            mk_types::ids::CardId::from(CHARM),
+            mk_types::ids::CardId::from(CARD_RESTORATION),
+            mk_types::ids::CardId::from(CARD_WINGS_OF_WIND),
+            mk_types::ids::CardId::from(CARD_CHARM),
         ];
 
         let snap0 = serde_json::to_value(session.make_update()).unwrap();
@@ -2327,7 +2307,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .find(|a| a["PlayCardBasic"]["card_id"] == TOME)
+            .find(|a| a["PlayCardBasic"]["card_id"] == CARD_TOME_OF_ALL_SPELLS)
             .expect("must offer PlayCardBasic for Tome")
             .clone();
 
@@ -2341,7 +2321,7 @@ mod tests {
         );
         assert_eq!(
             pending1["cardIds"],
-            serde_json::json!([WOUND, WINGS_OF_WIND, SWIFTNESS])
+            serde_json::json!([CARD_WOUND, CARD_WINGS_OF_WIND, CARD_SWIFTNESS])
         );
         assert_eq!(
             pending1["options"],
@@ -2375,7 +2355,10 @@ mod tests {
             pending2["phase"],
             mk_engine::client_state::PENDING_PHASE_SELECT_SPELL
         );
-        assert_eq!(pending2["cardIds"], serde_json::json!([WINGS_OF_WIND, CHARM]));
+        assert_eq!(
+            pending2["cardIds"],
+            serde_json::json!([CARD_WINGS_OF_WIND, CARD_CHARM])
+        );
         assert_eq!(
             pending2["options"],
             serde_json::json!(["Cast Wings of Wind", "Cast Charm"])
@@ -2403,12 +2386,12 @@ mod tests {
         assert!(snap3_done["state"]["players"][0]["pending"].is_null());
 
         // 2. Circlet of Proficiency live wire
-        session.state.players[0].hand = vec![mk_types::ids::CardId::from(CIRCLET)];
+        session.state.players[0].hand = vec![mk_types::ids::CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
         session.state.offers.common_skills = vec![
-            mk_types::ids::SkillId::from(BONDS_OF_LOYALTY),
-            mk_types::ids::SkillId::from(DARK_PATHS),
-            mk_types::ids::SkillId::from(DARK_NEGOTIATION),
-            mk_types::ids::SkillId::from(RED_CRYSTAL_CRAFT),
+            mk_types::ids::SkillId::from(SKILL_NOROWAS_BONDS_OF_LOYALTY),
+            mk_types::ids::SkillId::from(SKILL_ARYTHEA_DARK_PATHS),
+            mk_types::ids::SkillId::from(SKILL_ARYTHEA_DARK_NEGOTIATION),
+            mk_types::ids::SkillId::from(SKILL_GOLDYX_RED_CRYSTAL_CRAFT),
         ];
         let blue_before = session.state.players[0].crystals.blue;
         let snap4 = serde_json::to_value(session.make_update()).unwrap();
@@ -2417,7 +2400,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .find(|a| a["PlayCardBasic"]["card_id"] == CIRCLET)
+            .find(|a| a["PlayCardBasic"]["card_id"] == CARD_CIRCLET_OF_PROFICIENCY)
             .expect("must offer PlayCardBasic for Circlet")
             .clone();
         let snap5 = apply_wire_action_json(&mut session, &play_circlet, epoch4).unwrap();
@@ -2426,7 +2409,7 @@ mod tests {
         assert_eq!(circlet_pending["kind"], "circlet_of_proficiency");
         assert_eq!(
             circlet_pending["skillIds"],
-            serde_json::json!([DARK_PATHS, RED_CRYSTAL_CRAFT])
+            serde_json::json!([SKILL_ARYTHEA_DARK_PATHS, SKILL_GOLDYX_RED_CRYSTAL_CRAFT])
         );
         assert_eq!(
             circlet_pending["options"],
@@ -2469,7 +2452,7 @@ mod tests {
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.players[0].selected_tactic =
-            Some(mk_types::ids::TacticId::from("mana_search"));
+            Some(mk_types::ids::TacticId::from(TACTIC_MANA_SEARCH));
         // Mark die 0 as taken so rerollable pool skips it
         session.state.source.dice[0].taken_by_player_id = Some(PlayerId::from("player_0"));
 
@@ -2538,7 +2521,7 @@ mod tests {
         )
         .unwrap();
         solo.state.round_phase = RoundPhase::PlayerTurns;
-        solo.state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from("early_bird"));
+        solo.state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from(TACTIC_EARLY_BIRD));
         solo.state.players[0].hand.clear();
         solo.state.players[0].deck.clear();
 
@@ -2567,12 +2550,12 @@ mod tests {
                 hero: Hero::Tovak,
             },
         ];
-        let mut mp = GameSession::new_hotseat(42, "full_conquest_2p", &players, &[]).unwrap();
+        let mut mp = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[]).unwrap();
         mp.state.round_phase = RoundPhase::PlayerTurns;
         mp.state.turn_order = vec![PlayerId::from("player_0"), PlayerId::from("player_1")];
         mp.state.current_player_index = 0;
-        mp.state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from("early_bird"));
-        mp.state.players[1].selected_tactic = Some(mk_types::ids::TacticId::from("rethink"));
+        mp.state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from(TACTIC_EARLY_BIRD));
+        mp.state.players[1].selected_tactic = Some(mk_types::ids::TacticId::from(TACTIC_RETHINK));
         mp.state.players[0].hand.clear();
         mp.state.players[0].deck.clear();
         mp.state.players[1].hand.clear();
@@ -2625,7 +2608,6 @@ mod tests {
         use mk_types::ids::EnemyTokenId;
         use mk_types::legal_action::LegalAction;
 
-        const PROWLERS_TOKENS: [&str; 2] = ["prowlers_1", "prowlers_2"];
         let players = [
             NewGamePlayer {
                 player_id: "player_0".to_owned(),
@@ -2636,7 +2618,7 @@ mod tests {
                 hero: Hero::Tovak,
             },
         ];
-        let mut session = GameSession::new_hotseat(42, "full_conquest_2p", &players, &[]).unwrap();
+        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[]).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = session
             .state
@@ -2645,7 +2627,7 @@ mod tests {
             .map(|player| player.id.clone())
             .collect();
         session.state.current_player_index = 0;
-        let tokens = PROWLERS_TOKENS.map(EnemyTokenId::from);
+        let tokens = [1, 2].map(|n| EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, n)));
         mk_engine::combat::execute_enter_combat(
             &mut session.state,
             0,
@@ -2679,8 +2661,22 @@ mod tests {
             .unwrap();
         assert_eq!(session.view_player_idx(), 1);
         assert!(session.undo_stack.can_undo());
-        assert!(!session.undo());
+        let _ = session.make_update();
+        let blocked_epoch = session.state.action_epoch;
+        let pre_snapshot = serde_json::to_value(session.make_snapshot_update(None)).unwrap();
+        assert_eq!(
+            session
+                .apply_action(&LegalAction::Undo, blocked_epoch)
+                .unwrap_err(),
+            CheckedApplyError::ActionNotLegal
+        );
         assert_eq!(session.view_player_idx(), 1);
+        assert_eq!(session.state.action_epoch, blocked_epoch);
+        assert!(session.undo_stack.can_undo());
+        assert_eq!(
+            serde_json::to_value(session.make_snapshot_update(None)).unwrap(),
+            pre_snapshot
+        );
         assert!(session.state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0]);
     }
 
@@ -2696,16 +2692,16 @@ mod tests {
                 hero: Hero::Tovak,
             },
         ];
-        let mut session = GameSession::new_hotseat(42, "full_conquest_2p", &players, &[]).unwrap();
+        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[]).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = vec![PlayerId::from("player_0"), PlayerId::from("player_1")];
         session.state.current_player_index = 0;
-        session.state.players[0].hand = vec![mk_types::ids::CardId::from("march")];
-        session.state.players[1].hand = vec![mk_types::ids::CardId::from("rage")];
+        session.state.players[0].hand = vec![mk_types::ids::CardId::from(CARD_MARCH)];
+        session.state.players[1].hand = vec![mk_types::ids::CardId::from(CARD_RAGE)];
         // Player 1 owns an active pending choice while currentPlayerId is still player_0
         session.state.players[1].pending.active = Some(mk_types::pending::ActivePending::Training(
             mk_types::pending::PendingTraining {
-                source_card_id: mk_types::ids::CardId::from("training"),
+                source_card_id: mk_types::ids::CardId::from(CARD_TRAINING),
                 mode: mk_types::pending::EffectMode::Basic,
                 phase: mk_types::pending::BookOfWisdomPhase::SelectCard,
                 thrown_card_color: None,
@@ -2718,10 +2714,10 @@ mod tests {
         assert_eq!(update["state"]["currentPlayerId"], "player_0");
         assert_eq!(update["state"]["viewerPlayerId"], "player_1");
         assert_eq!(update["state"]["players"][0]["hand"], serde_json::json!([]));
-        assert_eq!(update["state"]["players"][1]["hand"], serde_json::json!(["rage"]));
+        assert_eq!(update["state"]["players"][1]["hand"], serde_json::json!([CARD_RAGE]));
         assert_eq!(
             update["state"]["players"][1]["pending"]["cardIds"],
-            serde_json::json!(["rage"])
+            serde_json::json!([CARD_RAGE])
         );
         assert!(update["legal_actions"]
             .as_array()
@@ -2778,7 +2774,7 @@ mod tests {
                 hero: Hero::Tovak,
             },
         ];
-        let mut session = GameSession::new_hotseat(42, "full_conquest_2p", &players, &[]).unwrap();
+        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[]).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = vec![PlayerId::from("player_0"), PlayerId::from("player_1")];
         session.state.current_player_index = 0;
@@ -2786,7 +2782,7 @@ mod tests {
         // 1. Same-player ResolveChoice remains undoable by the active player
         session.state.players[0].pending.active = Some(mk_types::pending::ActivePending::Choice(
             mk_types::pending::PendingChoice {
-                card_id: Some(mk_types::ids::CardId::from("crystallize")),
+                card_id: Some(mk_types::ids::CardId::from(CARD_CRYSTALLIZE)),
                 skill_id: None,
                 unit_instance_id: None,
                 options: vec![
@@ -2822,7 +2818,7 @@ mod tests {
         session.state.players[1].pending.active = Some(mk_types::pending::ActivePending::Choice(
             mk_types::pending::PendingChoice {
                 card_id: None,
-                skill_id: Some(mk_types::ids::SkillId::from("braevalar_natures_vengeance")),
+                skill_id: Some(mk_types::ids::SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE)),
                 unit_instance_id: None,
                 options: vec![
                     mk_types::effect::CardEffect::GainMove { amount: 1 },
@@ -2952,7 +2948,7 @@ mod tests {
             &mut solo_ws,
             serde_json::json!({
                 "type": "action",
-                "action": { "SelectTactic": { "tactic_id": "early_bird" } },
+                "action": { "SelectTactic": { "tactic_id": TACTIC_EARLY_BIRD } },
                 "epoch": epoch0
             }),
         )
@@ -2967,7 +2963,7 @@ mod tests {
             &mut solo_ws,
             serde_json::json!({
                 "type": "action",
-                "action": { "SelectTactic": { "tactic_id": "early_bird" } },
+                "action": { "SelectTactic": { "tactic_id": TACTIC_EARLY_BIRD } },
                 "epoch": epoch0
             }),
         )
@@ -2989,7 +2985,7 @@ mod tests {
             .unwrap();
             solo_session.state.round_phase = RoundPhase::PlayerTurns;
             solo_session.state.players[0].selected_tactic =
-                Some(mk_types::ids::TacticId::from("early_bird"));
+                Some(mk_types::ids::TacticId::from(TACTIC_EARLY_BIRD));
             solo_session.state.players[0].hand.clear();
             solo_session.state.players[0].deck.clear();
             let (solo_binding, _solo_superseded_rx, _, solo_update) = local_sessions
@@ -3071,14 +3067,14 @@ mod tests {
                 state.turn_order = vec![PlayerId::from("player_0"), PlayerId::from("player_1")];
                 state.current_player_index = 0;
                 state.players[0].selected_tactic =
-                    Some(mk_types::ids::TacticId::from("early_bird"));
-                state.players[1].selected_tactic = Some(mk_types::ids::TacticId::from("rethink"));
+                    Some(mk_types::ids::TacticId::from(TACTIC_EARLY_BIRD));
+                state.players[1].selected_tactic = Some(mk_types::ids::TacticId::from(TACTIC_RETHINK));
                 state.players[0].hand = vec![
-                    mk_types::ids::CardId::from("wound"),
-                    mk_types::ids::CardId::from("march"),
+                    mk_types::ids::CardId::from(CARD_WOUND),
+                    mk_types::ids::CardId::from(CARD_MARCH),
                 ];
                 state.players[0].play_area =
-                    vec![mk_types::ids::CardId::from("banner_of_protection")];
+                    vec![mk_types::ids::CardId::from(CARD_BANNER_OF_PROTECTION)];
                 state.players[0]
                     .flags
                     .insert(mk_types::state::PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -3109,7 +3105,7 @@ mod tests {
             s.players[0]
                 .removed_cards
                 .iter()
-                .any(|c| c.as_str() == "banner_of_protection")
+                .any(|c| c.as_str() == CARD_BANNER_OF_PROTECTION)
         }));
 
         // Stale epoch on room /ws returns stale_epoch
@@ -3135,11 +3131,11 @@ mod tests {
                 state.players[0].removed_cards.clear();
                 state.players[0].discard.clear();
                 state.players[0].hand = vec![
-                    mk_types::ids::CardId::from("wound"),
-                    mk_types::ids::CardId::from("march"),
+                    mk_types::ids::CardId::from(CARD_WOUND),
+                    mk_types::ids::CardId::from(CARD_MARCH),
                 ];
                 state.players[0].play_area =
-                    vec![mk_types::ids::CardId::from("banner_of_protection")];
+                    vec![mk_types::ids::CardId::from(CARD_BANNER_OF_PROTECTION)];
                 state.players[0]
                     .flags
                     .insert(mk_types::state::PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -3168,12 +3164,12 @@ mod tests {
             !s.players[0]
                 .removed_cards
                 .iter()
-                .any(|c| c.as_str() == "banner_of_protection")
+                .any(|c| c.as_str() == CARD_BANNER_OF_PROTECTION)
                 && s.players[0]
                     .hand
                     .iter()
                     .chain(s.players[0].discard.iter())
-                    .any(|c| c.as_str() == "wound")
+                    .any(|c| c.as_str() == CARD_WOUND)
         }));
 
         // 3c. Training 2-phase over live /ws
@@ -3185,17 +3181,17 @@ mod tests {
                 state.players[0].removed_cards.clear();
                 state.players[0].discard.clear();
                 state.players[0].hand = vec![
-                    mk_types::ids::CardId::from("wound"),
-                    mk_types::ids::CardId::from("rage"),
-                    mk_types::ids::CardId::from("march"),
+                    mk_types::ids::CardId::from(CARD_WOUND),
+                    mk_types::ids::CardId::from(CARD_RAGE),
+                    mk_types::ids::CardId::from(CARD_MARCH),
                 ];
                 state.offers.advanced_actions = vec![
-                    mk_types::ids::CardId::from("blood_rage"),
-                    mk_types::ids::CardId::from("fire_bolt"),
+                    mk_types::ids::CardId::from(CARD_BLOOD_RAGE),
+                    mk_types::ids::CardId::from(CARD_FIRE_BOLT),
                 ];
                 state.players[0].pending.active = Some(mk_types::pending::ActivePending::Training(
                     mk_types::pending::PendingTraining {
-                        source_card_id: mk_types::ids::CardId::from("training"),
+                        source_card_id: mk_types::ids::CardId::from(CARD_TRAINING),
                         mode: mk_types::pending::EffectMode::Basic,
                         phase: mk_types::pending::BookOfWisdomPhase::SelectCard,
                         thrown_card_color: None,
@@ -3223,7 +3219,7 @@ mod tests {
         assert_eq!(tr_epoch2, tr_epoch1 + 1);
         assert_eq!(
             p0_tr2["state"]["players"][0]["pending"]["cardIds"],
-            serde_json::json!(["blood_rage", "fire_bolt"])
+            serde_json::json!([CARD_BLOOD_RAGE, CARD_FIRE_BOLT])
         );
 
         ws_send_json(
@@ -3247,18 +3243,18 @@ mod tests {
             .mutate_room_game_and_broadcast(&game_id, |state, _| {
                 state.current_player_index = 0;
                 state.players[0].hand = vec![
-                    mk_types::ids::CardId::from("wound"),
-                    mk_types::ids::CardId::from("book_of_wisdom"),
-                    mk_types::ids::CardId::from("rage"),
+                    mk_types::ids::CardId::from(CARD_WOUND),
+                    mk_types::ids::CardId::from(CARD_BOOK_OF_WISDOM),
+                    mk_types::ids::CardId::from(CARD_RAGE),
                 ];
                 state.offers.spells = vec![
-                    mk_types::ids::CardId::from("fireball"),
-                    mk_types::ids::CardId::from("flame_wall"),
+                    mk_types::ids::CardId::from(CARD_FIREBALL),
+                    mk_types::ids::CardId::from(CARD_FLAME_WALL),
                 ];
                 state.players[0].pending.active =
                     Some(mk_types::pending::ActivePending::BookOfWisdom(
                         mk_types::pending::PendingBookOfWisdom {
-                            source_card_id: mk_types::ids::CardId::from("book_of_wisdom"),
+                            source_card_id: mk_types::ids::CardId::from(CARD_BOOK_OF_WISDOM),
                             mode: mk_types::pending::EffectMode::Powered,
                             phase: mk_types::pending::BookOfWisdomPhase::SelectCard,
                             thrown_card_color: None,
@@ -3285,7 +3281,7 @@ mod tests {
         assert_eq!(bow_epoch2, bow_epoch1 + 1);
         assert_eq!(
             p0_bow2["state"]["players"][0]["pending"]["cardIds"],
-            serde_json::json!(["fireball", "flame_wall"])
+            serde_json::json!([CARD_FIREBALL, CARD_FLAME_WALL])
         );
 
         ws_send_json(
@@ -3309,7 +3305,7 @@ mod tests {
             .mutate_room_game_and_broadcast(&game_id, |state, _| {
                 state.current_player_index = 0;
                 state.players[0].selected_tactic =
-                    Some(mk_types::ids::TacticId::from("mana_search"));
+                    Some(mk_types::ids::TacticId::from(TACTIC_MANA_SEARCH));
                 state.players[0].tactic_state.mana_search_used_this_turn = false;
                 state.source.dice[0].taken_by_player_id = Some(PlayerId::from("player_0"));
             });
@@ -3389,7 +3385,7 @@ mod tests {
             .mutate_room_game_and_broadcast(&game_id, |state, _| {
                 state.current_player_index = 0;
                 state.players[0].selected_tactic =
-                    Some(mk_types::ids::TacticId::from("early_bird"));
+                    Some(mk_types::ids::TacticId::from(TACTIC_EARLY_BIRD));
                 state.end_of_round_announced_by = None;
                 state.players[0].hand.clear();
                 state.players[0].deck.clear();
@@ -3497,7 +3493,7 @@ mod tests {
         let action_outcome = handle_ws_text_frame(
             &serde_json::json!({
                 "type": "action",
-                "action": { "SelectTactic": { "tactic_id": "early_bird" } },
+                "action": { "SelectTactic": { "tactic_id": TACTIC_EARLY_BIRD } },
                 "epoch": epoch0,
             })
             .to_string(),
@@ -3548,7 +3544,7 @@ mod tests {
                 assert_eq!(state.round_phase, RoundPhase::PlayerTurns);
                 assert_eq!(
                     state.players[0].selected_tactic.as_ref().map(|t| t.as_str()),
-                    Some("early_bird")
+                    Some(TACTIC_EARLY_BIRD)
                 );
                 legal_actions
                     .iter()
@@ -3622,7 +3618,7 @@ mod tests {
         let action_outcome = handle_ws_text_frame(
             &serde_json::json!({
                 "type": "action",
-                "action": { "SelectTactic": { "tactic_id": "early_bird" } },
+                "action": { "SelectTactic": { "tactic_id": TACTIC_EARLY_BIRD } },
                 "epoch": epoch0,
             })
             .to_string(),
@@ -3768,7 +3764,7 @@ mod tests {
         let stale_socket_action = handle_ws_text_frame(
             &serde_json::json!({
                 "type": "action",
-                "action": { "SelectTactic": { "tactic_id": "early_bird" } },
+                "action": { "SelectTactic": { "tactic_id": TACTIC_EARLY_BIRD } },
                 "epoch": epoch0,
             })
             .to_string(),
@@ -4037,7 +4033,7 @@ mod tests {
         let action_outcome = handle_ws_text_frame(
             &serde_json::json!({
                 "type": "action",
-                "action": { "SelectTactic": { "tactic_id": "early_bird" } },
+                "action": { "SelectTactic": { "tactic_id": TACTIC_EARLY_BIRD } },
                 "epoch": epoch0,
             })
             .to_string(),
@@ -4734,7 +4730,7 @@ mod tests {
 
         // An inbound frame sent on slot0 before noticing the close signal gets ERR_SLOW_CLIENT + SlowClient close.
         let stale_action = handle_ws_text_frame(
-            r#"{"type":"undo"}"#,
+            r#"{"type":"action","action":"Undo","epoch":0}"#,
             &registry,
             &local_sessions,
             &mut slot0,
@@ -4817,7 +4813,7 @@ mod tests {
             }
         }
 
-        // Player 0 reconnects on slot0_re BEFORE slot0 processes its inbound Undo frame.
+        // Player 0 reconnects on slot0_re BEFORE slot0 processes its inbound Action frame.
         let old_binding = slot0.room_binding.as_ref().unwrap().clone();
         let mut slot0_re = SocketSessionSlot::new("caller_0".to_string());
         let rejoin_outcome = handle_ws_text_frame(
@@ -4841,9 +4837,9 @@ mod tests {
         assert_eq!(new_binding.player_id, old_binding.player_id);
         assert_ne!(new_binding.conn_id, old_binding.conn_id);
 
-        // slot0's Undo frame still reports SlowClient (its recorded eviction reason), not SessionSuperseded.
+        // slot0's Action frame still reports SlowClient (its recorded eviction reason), not SessionSuperseded.
         let stale_undo = handle_ws_text_frame(
-            r#"{"type":"undo"}"#,
+            r#"{"type":"action","action":"Undo","epoch":0}"#,
             &registry,
             &local_sessions,
             &mut slot0,
@@ -5038,5 +5034,547 @@ mod tests {
         }
 
         server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn issue_1250_legacy_undo_frame_rejected_without_mutation() {
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let mut slot = SocketSessionSlot::new("caller_legacy_undo".to_string());
+
+        // Start a solo session and advance to a reversible state with a non-empty undo stack.
+        let start = handle_ws_text_frame(
+            r#"{"type":"new_game","hero":"arythea","seed":42}"#,
+            &registry,
+            &local_sessions,
+            &mut slot,
+        )
+        .await;
+        let (session_id, session_token) = match &start.direct_responses[0] {
+            ServerMessage::LocalSessionCreated {
+                session_id,
+                session_token,
+            } => (session_id.clone(), session_token.clone()),
+            other => panic!("expected LocalSessionCreated, got {other:?}"),
+        };
+        let (epoch0, tactic) = match &start.direct_responses[1] {
+            ServerMessage::StateUpdate {
+                epoch,
+                legal_actions,
+                ..
+            } => (
+                *epoch,
+                legal_actions
+                    .iter()
+                    .find(|a| matches!(a, LegalAction::SelectTactic { tactic_id } if tactic_id.as_str() == mk_data::tactics::TACTIC_EARLY_BIRD))
+                    .cloned()
+                    .expect("early_bird tactic must be available"),
+            ),
+            other => panic!("expected initial StateUpdate, got {other:?}"),
+        };
+
+        let after_tactic = handle_ws_text_frame(
+            &serde_json::json!({ "type": "action", "action": tactic, "epoch": epoch0 }).to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot,
+        )
+        .await;
+        let (epoch1, sideways) = match &after_tactic.direct_responses[0] {
+            ServerMessage::StateUpdate {
+                epoch,
+                legal_actions,
+                ..
+            } => (
+                *epoch,
+                legal_actions
+                    .iter()
+                    .find(|a| matches!(a, LegalAction::PlayCardSideways { .. }))
+                    .cloned()
+                    .expect("sideways action must be available"),
+            ),
+            other => panic!("expected StateUpdate after tactic, got {other:?}"),
+        };
+
+        let after_play = handle_ws_text_frame(
+            &serde_json::json!({ "type": "action", "action": sideways, "epoch": epoch1 })
+                .to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot,
+        )
+        .await;
+        let (epoch2, legal_before) = match &after_play.direct_responses[0] {
+            ServerMessage::StateUpdate {
+                epoch,
+                legal_actions,
+                ..
+            } => (*epoch, legal_actions.clone()),
+            other => panic!("expected StateUpdate after sideways play, got {other:?}"),
+        };
+        assert!(legal_before.contains(&LegalAction::Undo));
+
+        // Legacy {"type":"undo"} frame must fail deserialization cleanly without mutating state.
+        let legacy_outcome = handle_ws_text_frame(
+            r#"{"type":"undo"}"#,
+            &registry,
+            &local_sessions,
+            &mut slot,
+        )
+        .await;
+        assert!(legacy_outcome.close_after_error.is_none());
+        match &legacy_outcome.direct_responses[0] {
+            ServerMessage::Error { error_code, .. } => {
+                assert_eq!(error_code.as_deref(), Some(ERR_INVALID_PAYLOAD));
+            }
+            other => panic!("expected ERR_INVALID_PAYLOAD, got {other:?}"),
+        }
+
+        // Epochless {"type":"action","action":"Undo"} frame must also fail deserialization
+        // cleanly without mutating state.
+        let epochless_outcome = handle_ws_text_frame(
+            r#"{"type":"action","action":"Undo"}"#,
+            &registry,
+            &local_sessions,
+            &mut slot,
+        )
+        .await;
+        assert!(epochless_outcome.close_after_error.is_none());
+        match &epochless_outcome.direct_responses[0] {
+            ServerMessage::Error { error_code, .. } => {
+                assert_eq!(error_code.as_deref(), Some(ERR_INVALID_PAYLOAD));
+            }
+            other => panic!("expected ERR_INVALID_PAYLOAD for epochless undo, got {other:?}"),
+        }
+
+        // Resuming confirms state, epoch, and undo availability were completely untouched.
+        let mut resume_slot = SocketSessionSlot::new("caller_legacy_undo".to_string());
+        let resumed = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "resume_local_game",
+                "sessionId": session_id,
+                "sessionToken": session_token,
+                "lastEpoch": epoch2,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut resume_slot,
+        )
+        .await;
+        match &resumed.direct_responses[0] {
+            ServerMessage::StateUpdate {
+                epoch,
+                legal_actions,
+                events,
+                ..
+            } => {
+                assert_eq!(*epoch, epoch2);
+                assert!(events.is_empty());
+                assert!(legal_actions.contains(&LegalAction::Undo));
+            }
+            other => panic!("expected StateUpdate on resume, got {other:?}"),
+        }
+
+        // Online room: raw {"type":"undo"} also fails deserialization cleanly without mutating room state.
+        let mut p0_slot = SocketSessionSlot::new("caller_online_0".to_string());
+        let _ = handle_ws_text_frame(
+            r#"{"type":"create_room","playerCount":2,"seed":42,"heroId":"arythea"}"#,
+            &registry,
+            &local_sessions,
+            &mut p0_slot,
+        )
+        .await;
+        let game_id = p0_slot.room_binding.as_ref().unwrap().game_id.clone();
+        let p1_token = {
+            let mut reg = registry.lock().await;
+            reg.join_or_rejoin_room(&game_id, None).unwrap().0.session_token
+        };
+        let mut p1_slot = SocketSessionSlot::new("caller_online_1".to_string());
+        let _ = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "join_game",
+                "gameId": game_id,
+                "sessionToken": p1_token,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut p1_slot,
+        )
+        .await;
+        let _ = handle_ws_text_frame(
+            r#"{"type":"select_hero","heroId":"tovak"}"#,
+            &registry,
+            &local_sessions,
+            &mut p1_slot,
+        )
+        .await;
+        while p0_slot.room_rx.as_mut().unwrap().try_recv().is_ok() {}
+        let epoch_before = registry
+            .lock()
+            .await
+            .inspect_room_game(&game_id, |s| s.action_epoch);
+        let online_legacy = handle_ws_text_frame(
+            r#"{"type":"undo"}"#,
+            &registry,
+            &local_sessions,
+            &mut p0_slot,
+        )
+        .await;
+        assert!(online_legacy.close_after_error.is_none());
+        match &online_legacy.direct_responses[0] {
+            ServerMessage::Error { error_code, .. } => {
+                assert_eq!(error_code.as_deref(), Some(ERR_INVALID_PAYLOAD));
+            }
+            other => panic!("expected ERR_INVALID_PAYLOAD for online room, got {other:?}"),
+        }
+        assert_eq!(
+            registry
+                .lock()
+                .await
+                .inspect_room_game(&game_id, |s| s.action_epoch),
+            epoch_before
+        );
+        assert!(p0_slot.room_rx.as_mut().unwrap().try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn issue_1250_local_undo_monotonic_epoch_noop_rejections_and_resume_replay() {
+        let registry = Arc::new(Mutex::new(RoomRegistry::new()));
+        let local_sessions = Arc::new(Mutex::new(LocalSessionRegistry::new()));
+        let mut slot = SocketSessionSlot::new("caller_local_undo".to_string());
+
+        let start = handle_ws_text_frame(
+            r#"{"type":"new_game","hero":"arythea","seed":42}"#,
+            &registry,
+            &local_sessions,
+            &mut slot,
+        )
+        .await;
+        let (session_id, session_token) = match &start.direct_responses[0] {
+            ServerMessage::LocalSessionCreated {
+                session_id,
+                session_token,
+            } => (session_id.clone(), session_token.clone()),
+            other => panic!("expected LocalSessionCreated, got {other:?}"),
+        };
+        let (epoch0, tactic) = match &start.direct_responses[1] {
+            ServerMessage::StateUpdate {
+                epoch,
+                legal_actions,
+                ..
+            } => (
+                *epoch,
+                legal_actions
+                    .iter()
+                    .find(|a| matches!(a, LegalAction::SelectTactic { tactic_id } if tactic_id.as_str() == mk_data::tactics::TACTIC_EARLY_BIRD))
+                    .cloned()
+                    .expect("early_bird tactic must be available"),
+            ),
+            other => panic!("expected initial StateUpdate, got {other:?}"),
+        };
+
+        let after_tactic = handle_ws_text_frame(
+            &serde_json::json!({ "type": "action", "action": tactic, "epoch": epoch0 }).to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot,
+        )
+        .await;
+        let (turn_epoch, sideways) = match &after_tactic.direct_responses[0] {
+            ServerMessage::StateUpdate {
+                epoch,
+                legal_actions,
+                ..
+            } => (
+                *epoch,
+                legal_actions
+                    .iter()
+                    .find(|a| matches!(a, LegalAction::PlayCardSideways { .. }))
+                    .cloned()
+                    .expect("sideways action must be available"),
+            ),
+            other => panic!("expected StateUpdate after tactic, got {other:?}"),
+        };
+
+        // Nothing to undo -> ERR_ACTION_NOT_LEGAL without mutating epoch or retained events.
+        let empty_undo = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "action",
+                "action": LegalAction::Undo,
+                "epoch": turn_epoch,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot,
+        )
+        .await;
+        match &empty_undo.direct_responses[0] {
+            ServerMessage::Error { error_code, .. } => {
+                assert_eq!(error_code.as_deref(), Some(ERR_ACTION_NOT_LEGAL));
+            }
+            other => panic!("expected ERR_ACTION_NOT_LEGAL, got {other:?}"),
+        }
+
+        // Play reversible sideways card.
+        let after_play = handle_ws_text_frame(
+            &serde_json::json!({ "type": "action", "action": sideways, "epoch": turn_epoch })
+                .to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot,
+        )
+        .await;
+        let pre_undo_epoch = match &after_play.direct_responses[0] {
+            ServerMessage::StateUpdate {
+                epoch,
+                legal_actions,
+                ..
+            } => {
+                assert!(legal_actions.contains(&LegalAction::Undo));
+                *epoch
+            }
+            other => panic!("expected StateUpdate after play, got {other:?}"),
+        };
+        assert_eq!(pre_undo_epoch, turn_epoch + 1);
+
+        // Stale-epoch Undo is rejected with ERR_STALE_EPOCH and does not pop undo_stack.
+        let stale_undo = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "action",
+                "action": LegalAction::Undo,
+                "epoch": turn_epoch,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot,
+        )
+        .await;
+        match &stale_undo.direct_responses[0] {
+            ServerMessage::Error { error_code, .. } => {
+                assert_eq!(error_code.as_deref(), Some(ERR_STALE_EPOCH));
+            }
+            other => panic!("expected ERR_STALE_EPOCH, got {other:?}"),
+        }
+
+        // Valid epoch-bound Undo succeeds, emits only [Undone], and advances epoch by 1.
+        let undone = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "action",
+                "action": LegalAction::Undo,
+                "epoch": pre_undo_epoch,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut slot,
+        )
+        .await;
+        let post_undo_epoch = match &undone.direct_responses[0] {
+            ServerMessage::StateUpdate {
+                epoch,
+                events,
+                legal_actions,
+                ..
+            } => {
+                assert_eq!(*epoch, pre_undo_epoch + 1);
+                assert_eq!(
+                    events,
+                    &vec![mk_types::events::GameEvent::Undone {
+                        player_id: PlayerId::from(DEFAULT_PLAYER_ID),
+                    }]
+                );
+                assert!(!legal_actions.contains(&LegalAction::Undo));
+                *epoch
+            }
+            other => panic!("expected StateUpdate after undo, got {other:?}"),
+        };
+
+        // Reattach with lastEpoch = pre_undo_epoch -> replays only the post-undo Undone event.
+        let mut reattach_missed = SocketSessionSlot::new("caller_local_undo".to_string());
+        let replay = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "resume_local_game",
+                "sessionId": session_id,
+                "sessionToken": session_token,
+                "lastEpoch": pre_undo_epoch,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut reattach_missed,
+        )
+        .await;
+        match &replay.direct_responses[0] {
+            ServerMessage::StateUpdate { epoch, events, .. } => {
+                assert_eq!(*epoch, post_undo_epoch);
+                assert_eq!(
+                    events,
+                    &vec![mk_types::events::GameEvent::Undone {
+                        player_id: PlayerId::from(DEFAULT_PLAYER_ID),
+                    }]
+                );
+            }
+            other => panic!("expected StateUpdate on resume with missed undo, got {other:?}"),
+        }
+
+        // Reattach with lastEpoch = post_undo_epoch -> up to date, zero replayed events.
+        let mut reattach_caught_up = SocketSessionSlot::new("caller_local_undo".to_string());
+        let caught_up = handle_ws_text_frame(
+            &serde_json::json!({
+                "type": "resume_local_game",
+                "sessionId": session_id,
+                "sessionToken": session_token,
+                "lastEpoch": post_undo_epoch,
+            })
+            .to_string(),
+            &registry,
+            &local_sessions,
+            &mut reattach_caught_up,
+        )
+        .await;
+        match &caught_up.direct_responses[0] {
+            ServerMessage::StateUpdate { epoch, events, .. } => {
+                assert_eq!(*epoch, post_undo_epoch);
+                assert!(events.is_empty());
+            }
+            other => panic!("expected StateUpdate on caught-up resume, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn issue_1250_hotseat_return_interactive_skill_and_coop_response_attribute_acting_player() {
+        use mk_data::skills::SKILL_NOROWAS_PRAYER_OF_WEATHER;
+        use mk_types::ids::SkillId;
+
+        let players = vec![
+            NewGamePlayer {
+                player_id: DEFAULT_PLAYER_ID.to_string(),
+                hero: Hero::Norowas,
+            },
+            NewGamePlayer {
+                player_id: TEST_PLAYER_1.to_string(),
+                hero: Hero::Tovak,
+            },
+        ];
+        let mut session =
+            GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[]).unwrap();
+        session.state.round_phase = RoundPhase::PlayerTurns;
+        session.state.turn_order = vec![
+            PlayerId::from(DEFAULT_PLAYER_ID),
+            PlayerId::from(TEST_PLAYER_1),
+        ];
+        session.state.current_player_index = 0;
+
+        let skill_id = SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER);
+        session.state.players[0].skills.push(skill_id.clone());
+
+        // Player 0 activates Prayer of Weather, placing it in the center for other players.
+        let epoch0 = session.state.action_epoch;
+        session
+            .apply_action(
+                &LegalAction::UseSkill {
+                    skill_id: skill_id.clone(),
+                },
+                epoch0,
+            )
+            .unwrap();
+        let _ = session.make_update();
+
+        // While hotseat focus stays on player_0, player_1 returning the interactive skill
+        // must still succeed via the hotseat fallback and attribute player_1.
+        assert_eq!(session.view_player_idx(), 0);
+        let return_action = LegalAction::ReturnInteractiveSkill {
+            skill_id: skill_id.clone(),
+        };
+        let epoch1 = session.state.action_epoch;
+        let pre_reject_snapshot = serde_json::to_value(session.make_snapshot_update(None)).unwrap();
+        assert_eq!(
+            session.apply_action(&return_action, epoch0).unwrap_err(),
+            CheckedApplyError::StaleActionSet {
+                expected: epoch1,
+                got: epoch0,
+            }
+        );
+        assert_eq!(
+            session
+                .apply_action(
+                    &LegalAction::ReturnInteractiveSkill {
+                        skill_id: SkillId::from(mk_data::skills::SKILL_GOLDYX_SOURCE_OPENING),
+                    },
+                    epoch1,
+                )
+                .unwrap_err(),
+            CheckedApplyError::ActionNotLegal
+        );
+        assert_eq!(
+            serde_json::to_value(session.make_snapshot_update(None)).unwrap(),
+            pre_reject_snapshot
+        );
+
+        session.apply_action(&return_action, epoch1).unwrap();
+        let update = session.make_update();
+        match update {
+            ServerMessage::StateUpdate { epoch, events, .. } => {
+                assert_eq!(epoch, epoch1 + 1);
+                assert_eq!(
+                    events,
+                    vec![mk_types::events::GameEvent::InteractiveSkillReturned {
+                        player_id: PlayerId::from(TEST_PLAYER_1),
+                        skill_id: skill_id.clone(),
+                    }],
+                    "ReturnInteractiveSkill fallback must attribute {TEST_PLAYER_1}"
+                );
+            }
+            other => panic!("expected StateUpdate, got {other:?}"),
+        }
+        assert!(
+            session.state.active_modifiers.iter().any(|m| matches!(
+                &m.source,
+                mk_types::modifier::ModifierSource::Skill { player_id, skill_id: sid }
+                    if player_id.as_str() == TEST_PLAYER_1 && sid == &skill_id
+            )),
+            "returned skill modifier must be owned by {TEST_PLAYER_1}"
+        );
+        assert!(
+            !session.undo_stack.can_undo(),
+            "cross-player interactive skill return must set an undo checkpoint"
+        );
+
+        // Cooperative proposal response while hotseat focuses invited player_1 attributes player_1.
+        session.state.pending_cooperative_assault =
+            Some(mk_types::state::CooperativeAssaultProposal {
+                proposer_idx: 0,
+                hex_coord: mk_types::hex::HexCoord::new(1, 0),
+                invited_player_idxs: vec![1],
+                accepted_player_idxs: vec![],
+                distribution: vec![(0, 1), (1, 1)],
+            });
+        assert_eq!(session.view_player_idx(), 1);
+        let coop_epoch = session.state.action_epoch;
+        session
+            .apply_action(
+                &LegalAction::RespondToCooperativeProposal { accept: false },
+                coop_epoch,
+            )
+            .unwrap();
+        assert!(session.state.pending_cooperative_assault.is_none());
+        match session.make_update() {
+            ServerMessage::StateUpdate { epoch, events, .. } => {
+                assert_eq!(epoch, coop_epoch + 1);
+                assert!(
+                    events.iter().any(|ev| matches!(
+                        ev,
+                        mk_types::events::GameEvent::ActionTaken { player_id, .. }
+                            if player_id.as_str() == TEST_PLAYER_1
+                    )),
+                    "cooperative proposal response must attribute {TEST_PLAYER_1}, got {events:?}"
+                );
+            }
+            other => panic!("expected StateUpdate, got {other:?}"),
+        }
     }
 }

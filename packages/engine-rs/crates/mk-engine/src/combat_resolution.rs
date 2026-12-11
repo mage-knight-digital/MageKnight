@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use mk_data::cards::CARD_BANNER_OF_GLORY;
 use mk_data::enemies::{attack_count, get_enemy, EnemyDefinition};
 use mk_types::enums::*;
 use mk_types::ids::{CombatInstanceId, EnemyId, ModifierId, PlayerId, UnitInstanceId};
@@ -523,8 +524,6 @@ pub struct AttackResult {
     pub success: bool,
     pub effective_attack: u32,
     pub total_armor: u32,
-    pub fame_gained: u32,
-    pub reputation_delta: i32,
 }
 
 /// Resolve an attack against one or more target enemies.
@@ -602,40 +601,14 @@ pub fn resolve_attack_with_city(
             cold_fire_resisted,
         ),
         total_armor,
-        targets,
     )
 }
 
-fn finish_attack(
-    effective_attack: u32,
-    total_armor: u32,
-    targets: &[(&CombatEnemy, &EnemyDefinition)],
-) -> AttackResult {
-    // Skip fame for summoned enemies
-    let fame_gained: u32 = targets
-        .iter()
-        .filter(|(enemy, _)| enemy.summoned_by_instance_id.is_none())
-        .map(|(_, def)| def.fame)
-        .sum();
-
-    let reputation_delta: i32 = targets
-        .iter()
-        .filter(|(enemy, _)| enemy.summoned_by_instance_id.is_none())
-        .map(|(_, def)| {
-            let bonus = def.reputation_bonus.unwrap_or(0) as i32;
-            let penalty = -(def.reputation_penalty.unwrap_or(0) as i32);
-            bonus + penalty
-        })
-        .sum();
-
-    let success = effective_attack >= total_armor;
-
+fn finish_attack(effective_attack: u32, total_armor: u32) -> AttackResult {
     AttackResult {
-        success,
+        success: effective_attack >= total_armor,
         effective_attack,
         total_armor,
-        fame_gained: if success { fame_gained } else { 0 },
-        reputation_delta: if success { reputation_delta } else { 0 },
     }
 }
 
@@ -774,7 +747,6 @@ pub(crate) fn evaluate_attack(
     let result = finish_attack(
         effective_attack_against_group(&available, &resistances, cold_fire_resisted),
         total_armor,
-        &targets,
     );
     Some(AttackEvaluation {
         result,
@@ -942,6 +914,45 @@ pub struct UnitDamageResult {
     pub unit_poisoned: bool,
     /// Whether a resistance was consumed for this damage calculation.
     pub resistance_used: bool,
+}
+
+/// Count copies of basic (attached) Banner of Glory assigned to `unit_instance_id`.
+pub(crate) fn attached_banner_of_glory_count(
+    player: &PlayerState,
+    unit_instance_id: &UnitInstanceId,
+) -> u32 {
+    player
+        .attached_banners
+        .iter()
+        .filter(|b| {
+            b.unit_instance_id == *unit_instance_id && b.banner_id.as_str() == CARD_BANNER_OF_GLORY
+        })
+        .count() as u32
+}
+
+/// Compute effective unit armor after `UnitArmorBonus` modifiers and attached Banner of Glory.
+pub(crate) fn effective_unit_armor(
+    state: &GameState,
+    player_idx: usize,
+    unit_idx: usize,
+    base_armor: u32,
+) -> u32 {
+    let player = &state.players[player_idx];
+    let modifier_bonus: i32 = crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Unit {
+            owner_id: &player.id,
+            unit_index: Some(unit_idx),
+        },
+    )
+    .filter_map(|m| match &m.effect {
+        ModifierEffect::UnitArmorBonus { amount } => Some(*amount),
+        _ => None,
+    })
+    .sum();
+    let attached_bonus =
+        attached_banner_of_glory_count(player, &player.units[unit_idx].instance_id) as i32;
+    (base_armor as i32 + modifier_bonus + attached_bonus).max(0) as u32
 }
 
 /// Calculate result of assigning an enemy attack to a unit.
@@ -1867,7 +1878,12 @@ pub(crate) fn enemy_fortification(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mk_data::enemies::get_enemy;
+    use mk_data::enemies::{
+        ENEMY_CORRUPTED_PRIESTS, ENEMY_CURSED_HAGS, ENEMY_ELVEN_PROTECTORS, ENEMY_FIRE_MAGES,
+        ENEMY_GIBBERING_GHOULS, ENEMY_ICE_MAGES, ENEMY_IRONCLADS, ENEMY_ORC_STONETHROWERS,
+        ENEMY_ORC_SUMMONERS, ENEMY_ORC_TRACKER, ENEMY_PROWLERS, ENEMY_SKELETAL_WARRIORS,
+        ENEMY_WOLF_RIDERS, get_enemy,
+    };
     use mk_types::ids::EnemyId;
     use mk_types::state::CombatEnemyOrigin;
 
@@ -2034,7 +2050,7 @@ mod tests {
     #[test]
     fn resolve_block_success() {
         // Prowlers: 4 physical attack, not swift
-        let def = get_enemy("prowlers").unwrap();
+        let def = get_enemy(ENEMY_PROWLERS).unwrap();
         let block = ElementalValues {
             physical: 5,
             fire: 0,
@@ -2050,7 +2066,7 @@ mod tests {
 
     #[test]
     fn resolve_block_failure() {
-        let def = get_enemy("prowlers").unwrap();
+        let def = get_enemy(ENEMY_PROWLERS).unwrap();
         let block = ElementalValues {
             physical: 3,
             fire: 0,
@@ -2066,7 +2082,7 @@ mod tests {
     #[test]
     fn resolve_block_swift_doubles_requirement() {
         // Wolf Riders: 3 physical attack, Swift
-        let def = get_enemy("wolf_riders").unwrap();
+        let def = get_enemy(ENEMY_WOLF_RIDERS).unwrap();
         let block = ElementalValues {
             physical: 5,
             fire: 0,
@@ -2093,10 +2109,10 @@ mod tests {
     #[test]
     fn resolve_attack_success() {
         // Prowlers: armor 3, fame 2, no resistances
-        let def = get_enemy("prowlers").unwrap();
+        let def = get_enemy(ENEMY_PROWLERS).unwrap();
         let enemy = CombatEnemy {
             instance_id: "enemy_0".into(),
-            enemy_id: "prowlers".into(),
+            enemy_id: ENEMY_PROWLERS.into(),
             is_blocked: false,
             is_defeated: false,
             damage_assigned: false,
@@ -2120,15 +2136,14 @@ mod tests {
         assert!(result.success);
         assert_eq!(result.effective_attack, 4);
         assert_eq!(result.total_armor, 3);
-        assert_eq!(result.fame_gained, 2);
     }
 
     #[test]
     fn resolve_attack_failure() {
-        let def = get_enemy("prowlers").unwrap();
+        let def = get_enemy(ENEMY_PROWLERS).unwrap();
         let enemy = CombatEnemy {
             instance_id: "enemy_0".into(),
-            enemy_id: "prowlers".into(),
+            enemy_id: ENEMY_PROWLERS.into(),
             is_blocked: false,
             is_defeated: false,
             damage_assigned: false,
@@ -2150,16 +2165,15 @@ mod tests {
 
         let result = resolve_attack(&attack, &[(&enemy, def)], CombatPhase::Attack, &BTreeMap::new());
         assert!(!result.success);
-        assert_eq!(result.fame_gained, 0);
     }
 
     #[test]
     fn resolve_attack_resistance_halves() {
         // Ironclads: armor 3, Physical resistance, fame 4
-        let def = get_enemy("ironclads").unwrap();
+        let def = get_enemy(ENEMY_IRONCLADS).unwrap();
         let enemy = CombatEnemy {
             instance_id: "enemy_0".into(),
-            enemy_id: "ironclads".into(),
+            enemy_id: ENEMY_IRONCLADS.into(),
             is_blocked: false,
             is_defeated: false,
             damage_assigned: false,
@@ -2200,28 +2214,28 @@ mod tests {
     fn elusive_armor_uses_higher_value_in_ranged_siege() {
         // Orc Tracker: armor=3, armor_elusive=6
         // Per rulebook: elusive enemies always use the HIGHER armor in Ranged/Siege
-        let def = get_enemy("orc_tracker").unwrap();
+        let def = get_enemy(ENEMY_ORC_TRACKER).unwrap();
         assert_eq!(get_enemy_armor_for_phase(def, CombatPhase::RangedSiege, false), 6);
     }
 
     #[test]
     fn elusive_armor_uses_lower_value_in_attack_when_blocked() {
         // Per rulebook: if ALL attacks were blocked, use the lower armor in Attack phase
-        let def = get_enemy("orc_tracker").unwrap();
+        let def = get_enemy(ENEMY_ORC_TRACKER).unwrap();
         assert_eq!(get_enemy_armor_for_phase(def, CombatPhase::Attack, true), 3);
     }
 
     #[test]
     fn elusive_armor_uses_higher_value_in_attack_when_not_blocked() {
         // Per rulebook: if NOT all attacks were blocked, keep the higher armor
-        let def = get_enemy("orc_tracker").unwrap();
+        let def = get_enemy(ENEMY_ORC_TRACKER).unwrap();
         assert_eq!(get_enemy_armor_for_phase(def, CombatPhase::Attack, false), 6);
     }
 
     #[test]
     fn non_elusive_enemy_armor_unaffected_by_blocked_flag() {
         // Non-elusive enemies always use base armor regardless of phase/blocked
-        let def = get_enemy("prowlers").unwrap(); // armor 3
+        let def = get_enemy(ENEMY_PROWLERS).unwrap(); // armor 3
         assert_eq!(get_enemy_armor_for_phase(def, CombatPhase::RangedSiege, false), 3);
         assert_eq!(get_enemy_armor_for_phase(def, CombatPhase::Attack, false), 3);
         assert_eq!(get_enemy_armor_for_phase(def, CombatPhase::Attack, true), 3);
@@ -2232,7 +2246,7 @@ mod tests {
     #[test]
     fn hero_wounds_basic() {
         // Prowlers: 4 physical, no Brutal/Poison
-        let def = get_enemy("prowlers").unwrap();
+        let def = get_enemy(ENEMY_PROWLERS).unwrap();
 
         // armor 2: ceil(4/2) = 2 wounds
         let (wounds, poison) = calculate_hero_wounds(def, 0, 2);
@@ -2251,7 +2265,7 @@ mod tests {
     #[test]
     fn hero_wounds_brutal_doubles() {
         // Ironclads: 4 physical, Brutal
-        let def = get_enemy("ironclads").unwrap();
+        let def = get_enemy(ENEMY_IRONCLADS).unwrap();
 
         // Brutal doubles: effective 8, armor 2: ceil(8/2) = 4 wounds
         let (wounds, _) = calculate_hero_wounds(def, 0, 2);
@@ -2261,7 +2275,7 @@ mod tests {
     #[test]
     fn hero_wounds_poison() {
         // Cursed Hags: 3 physical, Poison
-        let def = get_enemy("cursed_hags").unwrap();
+        let def = get_enemy(ENEMY_CURSED_HAGS).unwrap();
         let (wounds, poison) = calculate_hero_wounds(def, 0, 2);
         assert_eq!(wounds, 2); // ceil(3/2) = 2
         assert!(poison);
@@ -2270,7 +2284,7 @@ mod tests {
     #[test]
     fn hero_wounds_zero_damage() {
         // Orc Summoners: 0 attack
-        let def = get_enemy("orc_summoners").unwrap();
+        let def = get_enemy(ENEMY_ORC_SUMMONERS).unwrap();
         let (wounds, _) = calculate_hero_wounds(def, 0, 2);
         assert_eq!(wounds, 0);
     }
@@ -2279,8 +2293,8 @@ mod tests {
 
     #[test]
     fn combine_resistances_union() {
-        let ironclads = get_enemy("ironclads").unwrap(); // Physical
-        let skeletal = get_enemy("skeletal_warriors").unwrap(); // Fire
+        let ironclads = get_enemy(ENEMY_IRONCLADS).unwrap(); // Physical
+        let skeletal = get_enemy(ENEMY_SKELETAL_WARRIORS).unwrap(); // Fire
         let combined = combine_resistances(&[ironclads, skeletal]);
         assert!(combined.contains(&ResistanceElement::Physical));
         assert!(combined.contains(&ResistanceElement::Fire));
@@ -2312,71 +2326,11 @@ mod tests {
 
     // ---- reputation on defeat ----
 
-    #[test]
-    fn resolve_attack_reputation_bonus() {
-        // Thugs (gray): reputation_bonus=1
-        let def = get_enemy("thugs_gray").unwrap();
-        let enemy = CombatEnemy {
-            instance_id: "enemy_0".into(),
-            enemy_id: "thugs_gray".into(),
-            is_blocked: false,
-            is_defeated: false,
-            damage_assigned: false,
-            is_required_for_conquest: false,
-            summoned_by_instance_id: None,
-            is_summoner_hidden: false,
-            attacks_blocked: vec![false],
-            attacks_damage_assigned: vec![false],
-            attacks_cancelled: vec![false],
-            origin: CombatEnemyOrigin::EncounterOnly,
-        };
-
-        let attack = ElementalValues {
-            physical: 10,
-            fire: 0,
-            ice: 0,
-            cold_fire: 0,
-        };
-        let result = resolve_attack(&attack, &[(&enemy, def)], CombatPhase::Attack, &BTreeMap::new());
-        assert!(result.success);
-        assert_eq!(result.reputation_delta, 1);
-    }
-
-    #[test]
-    fn resolve_attack_reputation_penalty() {
-        // Heroes (gray): reputation_penalty=1
-        let def = get_enemy("heroes").unwrap();
-        let enemy = CombatEnemy {
-            instance_id: "enemy_0".into(),
-            enemy_id: "heroes".into(),
-            is_blocked: false,
-            is_defeated: false,
-            damage_assigned: false,
-            is_required_for_conquest: false,
-            summoned_by_instance_id: None,
-            is_summoner_hidden: false,
-            attacks_blocked: vec![false; 2],
-            attacks_damage_assigned: vec![false; 2],
-            attacks_cancelled: vec![false; 2],
-            origin: CombatEnemyOrigin::EncounterOnly,
-        };
-
-        let attack = ElementalValues {
-            physical: 10,
-            fire: 0,
-            ice: 0,
-            cold_fire: 0,
-        };
-        let result = resolve_attack(&attack, &[(&enemy, def)], CombatPhase::Attack, &BTreeMap::new());
-        assert!(result.success);
-        assert_eq!(result.reputation_delta, -1);
-    }
-
     // ---- get_effective_armor ----
 
     #[test]
     fn effective_armor_includes_vampiric_and_defend() {
-        let def = get_enemy("prowlers").unwrap(); // armor 3
+        let def = get_enemy(ENEMY_PROWLERS).unwrap(); // armor 3
         assert_eq!(get_effective_armor(def, CombatPhase::Attack, 0, 0, false), 3);
         assert_eq!(get_effective_armor(def, CombatPhase::Attack, 2, 0, false), 5);
         assert_eq!(get_effective_armor(def, CombatPhase::Attack, 0, 1, false), 4);
@@ -2385,7 +2339,7 @@ mod tests {
 
     #[test]
     fn effective_armor_elusive_plus_bonuses() {
-        let def = get_enemy("orc_tracker").unwrap(); // armor 3, elusive armor 6
+        let def = get_enemy(ENEMY_ORC_TRACKER).unwrap(); // armor 3, elusive armor 6
         // Ranged/Siege: always higher armor (6) + bonuses
         assert_eq!(get_effective_armor(def, CombatPhase::RangedSiege, 1, 0, false), 7);
         // Attack not blocked: higher armor (6) + bonuses
@@ -2399,10 +2353,10 @@ mod tests {
     #[test]
     fn resolve_attack_with_vampiric_bonus() {
         // Gibbering Ghouls: armor 4, Vampiric
-        let def = get_enemy("gibbering_ghouls").unwrap();
+        let def = get_enemy(ENEMY_GIBBERING_GHOULS).unwrap();
         let enemy = CombatEnemy {
             instance_id: "enemy_0".into(),
-            enemy_id: "gibbering_ghouls".into(),
+            enemy_id: ENEMY_GIBBERING_GHOULS.into(),
             is_blocked: false,
             is_defeated: false,
             damage_assigned: false,
@@ -2436,7 +2390,7 @@ mod tests {
         // Corrupted Priests: Defend with defend=1
         let defender = CombatEnemy {
             instance_id: "enemy_0".into(),
-            enemy_id: "corrupted_priests".into(),
+            enemy_id: ENEMY_CORRUPTED_PRIESTS.into(),
             is_blocked: false,
             is_defeated: false,
             damage_assigned: false,
@@ -2450,7 +2404,7 @@ mod tests {
         };
         let target = CombatEnemy {
             instance_id: "enemy_1".into(),
-            enemy_id: "prowlers".into(),
+            enemy_id: ENEMY_PROWLERS.into(),
             is_blocked: false,
             is_defeated: false,
             damage_assigned: false,
@@ -2482,7 +2436,7 @@ mod tests {
     fn auto_assign_defend_already_used() {
         let defender = CombatEnemy {
             instance_id: "enemy_0".into(),
-            enemy_id: "corrupted_priests".into(),
+            enemy_id: ENEMY_CORRUPTED_PRIESTS.into(),
             is_blocked: false,
             is_defeated: false,
             damage_assigned: false,
@@ -2509,7 +2463,7 @@ mod tests {
         // Defender can defend itself when targeted
         let defender = CombatEnemy {
             instance_id: "enemy_0".into(),
-            enemy_id: "elven_protectors".into(), // Defend with defend=2
+            enemy_id: ENEMY_ELVEN_PROTECTORS.into(), // Defend with defend=2
             is_blocked: false,
             is_defeated: false,
             damage_assigned: false,
@@ -2542,7 +2496,7 @@ mod tests {
         // Two defenders protect two targets
         let defender1 = CombatEnemy {
             instance_id: "enemy_0".into(),
-            enemy_id: "corrupted_priests".into(), // defend=1
+            enemy_id: ENEMY_CORRUPTED_PRIESTS.into(), // defend=1
             is_blocked: false,
             is_defeated: false,
             damage_assigned: false,
@@ -2556,7 +2510,7 @@ mod tests {
         };
         let defender2 = CombatEnemy {
             instance_id: "enemy_1".into(),
-            enemy_id: "elven_protectors".into(), // defend=2
+            enemy_id: ENEMY_ELVEN_PROTECTORS.into(), // defend=2
             is_blocked: false,
             is_defeated: false,
             damage_assigned: false,
@@ -2570,7 +2524,7 @@ mod tests {
         };
         let target = CombatEnemy {
             instance_id: "enemy_2".into(),
-            enemy_id: "prowlers".into(),
+            enemy_id: ENEMY_PROWLERS.into(),
             is_blocked: false,
             is_defeated: false,
             damage_assigned: false,
@@ -2617,7 +2571,7 @@ mod tests {
         // should not consume another defender for it (FAQ S29).
         let defender = CombatEnemy {
             instance_id: "enemy_0".into(),
-            enemy_id: "corrupted_priests".into(), // defend=1
+            enemy_id: ENEMY_CORRUPTED_PRIESTS.into(), // defend=1
             is_blocked: false,
             is_defeated: false,
             damage_assigned: false,
@@ -2631,7 +2585,7 @@ mod tests {
         };
         let target = CombatEnemy {
             instance_id: "enemy_1".into(),
-            enemy_id: "prowlers".into(),
+            enemy_id: ENEMY_PROWLERS.into(),
             is_blocked: false,
             is_defeated: false,
             damage_assigned: false,
@@ -2654,32 +2608,6 @@ mod tests {
         let result = plan_defend(enemies.iter(), &target_ids, &used, &existing_bonuses, &[], None);
         // No new assignment because the target already has a bonus
         assert!(result.is_empty());
-    }
-
-    // ---- resolve_attack skips fame for summoned ----
-
-    #[test]
-    fn resolve_attack_no_fame_for_summoned() {
-        let def = get_enemy("prowlers").unwrap(); // fame 2
-        let enemy = CombatEnemy {
-            instance_id: "summoned_0_prowlers".into(),
-            enemy_id: "prowlers".into(),
-            is_blocked: false,
-            is_defeated: false,
-            damage_assigned: false,
-            is_required_for_conquest: false,
-            summoned_by_instance_id: Some("enemy_0".into()),
-            is_summoner_hidden: false,
-            attacks_blocked: vec![false],
-            attacks_damage_assigned: vec![false],
-            attacks_cancelled: vec![false],
-            origin: CombatEnemyOrigin::EncounterOnly,
-        };
-
-        let attack = ElementalValues { physical: 5, fire: 0, ice: 0, cold_fire: 0 };
-        let result = resolve_attack(&attack, &[(&enemy, def)], CombatPhase::Attack, &BTreeMap::new());
-        assert!(result.success);
-        assert_eq!(result.fame_gained, 0, "No fame for summoned enemies");
     }
 
     // =========================================================================
@@ -2728,7 +2656,7 @@ mod tests {
     #[test]
     fn red_city_grants_brutal_to_physical() {
         // Prowlers: physical attack, no innate Brutal
-        let def = get_enemy("prowlers").unwrap();
+        let def = get_enemy(ENEMY_PROWLERS).unwrap();
         assert!(!has_ability(def, EnemyAbilityType::Brutal));
         assert!(has_ability_with_city(def, EnemyAbilityType::Brutal, Some(BasicManaColor::Red)));
     }
@@ -2736,14 +2664,14 @@ mod tests {
     #[test]
     fn red_city_no_brutal_for_non_physical() {
         // Ice Mages: ice attack — Red city shouldn't grant Brutal
-        let def = get_enemy("ice_mages").unwrap();
+        let def = get_enemy(ENEMY_ICE_MAGES).unwrap();
         assert!(!has_ability_with_city(def, EnemyAbilityType::Brutal, Some(BasicManaColor::Red)));
     }
 
     #[test]
     fn green_city_grants_poison_to_physical() {
         // Prowlers: physical attack, no innate Poison
-        let def = get_enemy("prowlers").unwrap();
+        let def = get_enemy(ENEMY_PROWLERS).unwrap();
         assert!(!has_ability(def, EnemyAbilityType::Poison));
         assert!(has_ability_with_city(def, EnemyAbilityType::Poison, Some(BasicManaColor::Green)));
     }
@@ -2751,14 +2679,14 @@ mod tests {
     #[test]
     fn green_city_no_poison_for_non_physical() {
         // Fire Mages: fire attack — Green city shouldn't grant Poison
-        let def = get_enemy("fire_mages").unwrap();
+        let def = get_enemy(ENEMY_FIRE_MAGES).unwrap();
         assert!(!has_ability_with_city(def, EnemyAbilityType::Poison, Some(BasicManaColor::Green)));
     }
 
     #[test]
     fn white_city_effective_armor_includes_bonus() {
         // Prowlers: armor 3, White city: +1 → 4
-        let def = get_enemy("prowlers").unwrap();
+        let def = get_enemy(ENEMY_PROWLERS).unwrap();
         let armor = get_effective_armor_with_city(def, CombatPhase::Block, 0, 0, Some(BasicManaColor::White), false);
         assert_eq!(armor, 4);
     }
@@ -2766,7 +2694,7 @@ mod tests {
     #[test]
     fn blue_city_attack_info_fire_mages() {
         // Fire Mages: base 6 Fire, Blue city +2 → 8 Fire
-        let def = get_enemy("fire_mages").unwrap();
+        let def = get_enemy(ENEMY_FIRE_MAGES).unwrap();
         let (dmg, elem, _swift) = get_enemy_attack_info_with_city(def, 0, Some(BasicManaColor::Blue));
         assert_eq!(dmg, 8);
         assert_eq!(elem, Element::Fire);
@@ -2775,7 +2703,7 @@ mod tests {
     #[test]
     fn blue_city_attack_info_ice_mages() {
         // Ice Mages: base 5 Ice, Blue city +2 → 7 Ice
-        let def = get_enemy("ice_mages").unwrap();
+        let def = get_enemy(ENEMY_ICE_MAGES).unwrap();
         let (dmg, elem, _swift) = get_enemy_attack_info_with_city(def, 0, Some(BasicManaColor::Blue));
         assert_eq!(dmg, 7);
         assert_eq!(elem, Element::Ice);
@@ -2784,7 +2712,7 @@ mod tests {
     #[test]
     fn blue_city_attack_info_coldfire() {
         // Corrupted Priests: base 4 ColdFire, Blue city +1 → 5 ColdFire
-        let def = get_enemy("corrupted_priests").unwrap();
+        let def = get_enemy(ENEMY_CORRUPTED_PRIESTS).unwrap();
         let (dmg, elem, _swift) = get_enemy_attack_info_with_city(def, 0, Some(BasicManaColor::Blue));
         assert_eq!(dmg, 5);
         assert_eq!(elem, Element::ColdFire);
@@ -2793,7 +2721,7 @@ mod tests {
     #[test]
     fn blue_city_no_bonus_to_physical_attacker() {
         // Prowlers: base 4 Physical, Blue city +0 → 4 Physical
-        let def = get_enemy("prowlers").unwrap();
+        let def = get_enemy(ENEMY_PROWLERS).unwrap();
         let (dmg, _, _) = get_enemy_attack_info_with_city(def, 0, Some(BasicManaColor::Blue));
         assert_eq!(dmg, 4);
     }
@@ -2801,7 +2729,7 @@ mod tests {
     #[test]
     fn red_city_hero_wounds_brutal_doubles() {
         // Prowlers at Red city: 4 Physical, Brutal from city → 8 effective, armor 2 → 4 wounds
-        let def = get_enemy("prowlers").unwrap();
+        let def = get_enemy(ENEMY_PROWLERS).unwrap();
         let (wounds, is_poison) = calculate_hero_wounds_with_city(def, 0, 2, Some(BasicManaColor::Red));
         assert_eq!(wounds, 4);
         assert!(!is_poison);
@@ -2810,7 +2738,7 @@ mod tests {
     #[test]
     fn green_city_hero_wounds_poison() {
         // Prowlers at Green city: 4 Physical, Poison from city → wounds=2, is_poison=true
-        let def = get_enemy("prowlers").unwrap();
+        let def = get_enemy(ENEMY_PROWLERS).unwrap();
         let (wounds, is_poison) = calculate_hero_wounds_with_city(def, 0, 2, Some(BasicManaColor::Green));
         assert_eq!(wounds, 2); // ceil(4/2) = 2
         assert!(is_poison);
@@ -2819,7 +2747,7 @@ mod tests {
     #[test]
     fn blue_city_hero_wounds_increased_damage() {
         // Fire Mages at Blue city: 6+2=8 Fire, armor 2 → ceil(8/2) = 4 wounds
-        let def = get_enemy("fire_mages").unwrap();
+        let def = get_enemy(ENEMY_FIRE_MAGES).unwrap();
         let (wounds, _) = calculate_hero_wounds_with_city(def, 0, 2, Some(BasicManaColor::Blue));
         assert_eq!(wounds, 4);
     }
@@ -2827,8 +2755,8 @@ mod tests {
     #[test]
     fn white_city_attack_needs_more_to_defeat() {
         // Prowlers: armor 3 + White city +1 = 4 total armor
-        let def = get_enemy("prowlers").unwrap();
-        let enemy = make_test_enemy("prowlers");
+        let def = get_enemy(ENEMY_PROWLERS).unwrap();
+        let enemy = make_test_enemy(ENEMY_PROWLERS);
 
         // 3 physical attack: not enough (was enough without city bonus)
         let attack = ElementalValues { physical: 3, fire: 0, ice: 0, cold_fire: 0 };
@@ -2850,7 +2778,7 @@ mod tests {
     #[test]
     fn blue_city_block_requires_more() {
         // Fire Mages: base 6 Fire attack, Blue city +2 → 8 required block
-        let def = get_enemy("fire_mages").unwrap();
+        let def = get_enemy(ENEMY_FIRE_MAGES).unwrap();
 
         // 7 ice block (efficient vs Fire): not enough with city bonus
         let block = ElementalValues { physical: 0, fire: 0, ice: 7, cold_fire: 0 };
@@ -2867,7 +2795,7 @@ mod tests {
     #[test]
     fn no_city_color_no_bonus() {
         // All functions with city_color=None should match non-city versions
-        let def = get_enemy("prowlers").unwrap();
+        let def = get_enemy(ENEMY_PROWLERS).unwrap();
         let (dmg, elem, swift) = get_enemy_attack_info(def, 0);
         let (dmg_c, elem_c, swift_c) = get_enemy_attack_info_with_city(def, 0, None);
         assert_eq!((dmg, elem, swift), (dmg_c, elem_c, swift_c));
@@ -2995,14 +2923,13 @@ mod tests {
         use mk_types::ids::ModifierId;
         use mk_types::modifier::*;
 
-        const ENEMY_STONETHROWERS: &str = "orc_stonethrowers";
         const CARD_TEST: &str = "know_your_prey";
         const MOD_NULLIFY: &str = "nullify_cumbersome";
 
         let pid = PlayerId::from("player_0");
         let other_pid = PlayerId::from("player_1");
         let combat = CombatState {
-            enemies: vec![make_test_enemy(ENEMY_STONETHROWERS)],
+            enemies: vec![make_test_enemy(ENEMY_ORC_STONETHROWERS)],
             ..CombatState::default()
         };
         assert!(has_cumbersome_enemy_in_combat(&combat, &[], &pid));

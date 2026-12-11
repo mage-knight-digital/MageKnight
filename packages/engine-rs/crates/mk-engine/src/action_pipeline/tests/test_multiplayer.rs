@@ -1,4 +1,9 @@
 use super::*;
+use mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_3P;
+use mk_data::skills::SKILL_NOROWAS_PRAYER_OF_WEATHER;
+use mk_data::tactics::{
+    TACTIC_EARLY_BIRD, TACTIC_MANA_STEAL, TACTIC_PLANNING, TACTIC_THE_RIGHT_MOMENT,
+};
 
 // =========================================================================
 // Multiplayer tests
@@ -16,21 +21,21 @@ fn multiplayer_tactic_selection_sequential() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, player_1_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("early_bird") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_EARLY_BIRD) },
         epoch,
     ).unwrap();
 
     // Still in TacticsSelection — player 0 hasn't picked yet
     assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
     assert_eq!(state.current_tactic_selector.as_ref().unwrap().as_str(), "player_0");
-    assert_eq!(state.players[player_1_idx].selected_tactic.as_ref().unwrap().as_str(), "early_bird");
+    assert_eq!(state.players[player_1_idx].selected_tactic.as_ref().unwrap().as_str(), TACTIC_EARLY_BIRD);
 
     // Player 0 selects
     let player_0_idx = state.players.iter().position(|p| p.id.as_str() == "player_0").unwrap();
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, player_0_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("planning") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_PLANNING) },
         epoch,
     ).unwrap();
 
@@ -51,7 +56,7 @@ fn multiplayer_tactic_removal_two_player() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p1_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("early_bird") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_EARLY_BIRD) },
         epoch,
     ).unwrap();
 
@@ -59,7 +64,7 @@ fn multiplayer_tactic_removal_two_player() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p0_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("planning") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_PLANNING) },
         epoch,
     ).unwrap();
 
@@ -78,7 +83,7 @@ fn multiplayer_turn_order_sorted_by_tactic() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p1_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("early_bird") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_EARLY_BIRD) },
         epoch,
     ).unwrap();
 
@@ -87,7 +92,7 @@ fn multiplayer_turn_order_sorted_by_tactic() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p0_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("the_right_moment") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_THE_RIGHT_MOMENT) },
         epoch,
     ).unwrap();
 
@@ -106,14 +111,14 @@ fn multiplayer_announce_end_of_round() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p1_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("early_bird") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_EARLY_BIRD) },
         epoch,
     ).unwrap();
     let p0_idx = state.players.iter().position(|p| p.id.as_str() == "player_0").unwrap();
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p0_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("planning") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_PLANNING) },
         epoch,
     ).unwrap();
 
@@ -150,14 +155,14 @@ fn multiplayer_announce_end_of_round_enumeration() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p1_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("early_bird") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_EARLY_BIRD) },
         epoch,
     ).unwrap();
     let p0_idx = state.players.iter().position(|p| p.id.as_str() == "player_0").unwrap();
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p0_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("planning") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_PLANNING) },
         epoch,
     ).unwrap();
 
@@ -182,7 +187,7 @@ fn solo_game_no_announce_end_of_round() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("early_bird") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_EARLY_BIRD) },
         epoch,
     ).unwrap();
 
@@ -202,14 +207,14 @@ fn multiplayer_check_round_end_auto_announce() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p1_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("early_bird") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_EARLY_BIRD) },
         epoch,
     ).unwrap();
     let p0_idx = state.players.iter().position(|p| p.id.as_str() == "player_0").unwrap();
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p0_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("planning") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_PLANNING) },
         epoch,
     ).unwrap();
 
@@ -242,7 +247,7 @@ fn multiplayer_mana_steal_from_source() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p1_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("mana_steal") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_MANA_STEAL) },
         epoch,
     ).unwrap();
 
@@ -273,7 +278,7 @@ fn multiplayer_three_player_tactic_selection() {
         42,
         &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
         config,
-        "first_reconnaissance_3p",
+        SCENARIO_FIRST_RECONNAISSANCE_3P,
     );
     let mut undo = UndoStack::new();
 
@@ -287,7 +292,7 @@ fn multiplayer_three_player_tactic_selection() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p2_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("early_bird") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_EARLY_BIRD) },
         epoch,
     ).unwrap();
     assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
@@ -297,7 +302,7 @@ fn multiplayer_three_player_tactic_selection() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p1_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("planning") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_PLANNING) },
         epoch,
     ).unwrap();
     assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
@@ -307,7 +312,7 @@ fn multiplayer_three_player_tactic_selection() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p0_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("mana_steal") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_MANA_STEAL) },
         epoch,
     ).unwrap();
 
@@ -403,14 +408,14 @@ fn setup_player_turns(state: &mut GameState) {
     let epoch = state.action_epoch;
     apply_legal_action(
         state, &mut undo, p1_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("early_bird") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_EARLY_BIRD) },
         epoch,
     ).unwrap();
     let p0_idx = state.players.iter().position(|p| p.id.as_str() == "player_0").unwrap();
     let epoch = state.action_epoch;
     apply_legal_action(
         state, &mut undo, p0_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("planning") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_PLANNING) },
         epoch,
     ).unwrap();
 }
@@ -469,64 +474,455 @@ fn flipped_token_auto_skips_turn_and_clears_flag() {
 
 #[test]
 fn flipped_token_expires_interactive_skills() {
-    let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
-    let mut undo = UndoStack::new();
-    setup_player_turns(&mut state);
+    use mk_data::skills::{
+        SKILL_ARYTHEA_RITUAL_OF_PAIN, SKILL_BRAEVALAR_NATURES_VENGEANCE,
+        SKILL_GOLDYX_SOURCE_OPENING, SKILL_KRANG_MANA_ENHANCEMENT, SKILL_TOVAK_MANA_OVERLOAD,
+    };
+    use mk_types::modifier::*;
 
-    let first_idx = first_player_idx(&state);
-    let second_idx = second_player_idx(&state);
+    // 3-player game so skipping player 1 advances to player 2 (not back to player 0),
+    // letting us prove skip cleanup expires ONLY the skipped owner's placements.
+    let mut state = crate::setup::create_multiplayer_game(
+        42,
+        &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+        mk_data::scenarios::first_reconnaissance_2p(),
+        SCENARIO_FIRST_RECONNAISSANCE_3P,
+    );
+    let mut undo = UndoStack::new();
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+    state.current_player_index = 0;
+
+    let first_idx = 0;
+    let second_idx = 1;
+    let first_id = state.players[first_idx].id.clone();
     let second_id = state.players[second_idx].id.clone();
 
-    // Place an interactive skill modifier owned by second player
-    use mk_types::modifier::*;
-    use mk_types::ids::ModifierId;
-    state.active_modifiers.push(ActiveModifier {
-        id: ModifierId::from("test_prayer"),
-        effect: ModifierEffect::TerrainCost {
-            terrain: TerrainOrAll::All,
-            amount: -1,
-            minimum: 1,
-            replace_cost: None,
-            coordinate: None,
+    // Place center skills owned by first player — these MUST survive skipping second player.
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        first_idx,
+        &SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER),
+        InteractiveSkillPayload::PrayerOfWeather,
+    );
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        first_idx,
+        &SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE),
+        InteractiveSkillPayload::NaturesVengeance,
+    );
+
+    // Place all 6 interactive skill payloads in center owned by the skipped second player.
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        second_idx,
+        &SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER),
+        InteractiveSkillPayload::PrayerOfWeather,
+    );
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        second_idx,
+        &SkillId::from(SKILL_ARYTHEA_RITUAL_OF_PAIN),
+        InteractiveSkillPayload::RitualOfPain,
+    );
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        second_idx,
+        &SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE),
+        InteractiveSkillPayload::NaturesVengeance,
+    );
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        second_idx,
+        &SkillId::from(SKILL_TOVAK_MANA_OVERLOAD),
+        InteractiveSkillPayload::ManaOverload {
+            marked_color: ManaColor::Red,
         },
-        source: ModifierSource::Skill {
-            skill_id: SkillId::from("norowas_prayer_of_weather"),
-            player_id: second_id.clone(),
+    );
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        second_idx,
+        &SkillId::from(SKILL_KRANG_MANA_ENHANCEMENT),
+        InteractiveSkillPayload::ManaEnhancement {
+            marked_color: BasicManaColor::Blue,
         },
-        duration: ModifierDuration::Round,
-        scope: ModifierScope::OtherPlayers,
-        created_at_round: 1,
-        created_by_player_id: second_id.clone(),
-    });
+    );
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        second_idx,
+        &SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
+        InteractiveSkillPayload::SourceOpening,
+    );
+    // Also attach an unsettled Source Opening return owned by first_id (returned by second_id)
+    // and ensure second_id's placements expire without touching first_id's settlement tracking.
+    let seeded_return = ReturnedSourceOpening {
+        owner_id: first_id.clone(),
+        returning_player_id: second_id.clone(),
+        used_die_count_at_return: 0,
+    };
+    state
+        .pending_source_opening_returns
+        .push(seeded_return.clone());
 
     // Flip second player's token
     state.players[second_idx]
         .flags
         .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
 
-    // End first player's turn
+    // End first player's turn via enumerated EndTurn
     state.players[first_idx]
         .flags
         .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
-    let epoch = state.action_epoch;
-    apply_legal_action(
-        &mut state, &mut undo, first_idx,
-        &LegalAction::EndTurn,
-        epoch,
-    ).unwrap();
+    apply_enumerated_for(&mut state, &mut undo, first_idx, |a| {
+        matches!(a, LegalAction::EndTurn)
+    });
 
-    // Interactive skill modifiers owned by second player should be expired
-    let has_skill_mod = state.active_modifiers.iter().any(|m| {
+    assert_eq!(
+        state.current_player_index, 2,
+        "second player should be skipped so third player starts their turn"
+    );
+
+    // All 6 center placements and OtherPlayers modifiers owned by second player must be expired.
+    assert!(
+        !state
+            .interactive_skill_center
+            .iter()
+            .any(|p| p.owner_id == second_id),
+        "all interactive skill placements owned by skipped player should expire"
+    );
+    let has_second_skill_mod = state.active_modifiers.iter().any(|m| {
         matches!(
             &m.source,
             ModifierSource::Skill { player_id, .. }
             if *player_id == second_id
-        ) && matches!(m.duration, ModifierDuration::Round)
-            && matches!(m.scope, ModifierScope::OtherPlayers)
+        ) && matches!(m.scope, ModifierScope::OtherPlayers)
     });
     assert!(
-        !has_skill_mod,
-        "Interactive skill modifiers should be expired when turn is skipped"
+        !has_second_skill_mod,
+        "Interactive skill OtherPlayers modifiers should be expired when turn is skipped"
+    );
+
+    // First player's placements and OtherPlayers modifier must survive skipping second player.
+    let first_placements: Vec<_> = state
+        .interactive_skill_center
+        .iter()
+        .filter(|p| p.owner_id == first_id)
+        .collect();
+    assert_eq!(
+        first_placements.len(),
+        2,
+        "skipping second player must preserve first player's center placements"
+    );
+    assert!(first_placements
+        .iter()
+        .any(|p| p.payload == InteractiveSkillPayload::PrayerOfWeather));
+    assert!(first_placements
+        .iter()
+        .any(|p| p.payload == InteractiveSkillPayload::NaturesVengeance));
+    assert!(
+        state.active_modifiers.iter().any(|m| {
+            matches!(
+                &m.source,
+                ModifierSource::Skill { player_id, .. } if *player_id == first_id
+            ) && matches!(m.scope, ModifierScope::OtherPlayers)
+                && matches!(m.effect, ModifierEffect::NaturesVengeanceAttackBonus { amount: 1 })
+        }),
+        "skipping second player must preserve first player's OtherPlayers modifier"
+    );
+
+    // Skipping second_id's turn does not clobber unrelated pending Source Opening returns.
+    assert_eq!(state.pending_source_opening_returns, vec![seeded_return]);
+}
+
+#[test]
+fn coop_flipped_token_skip_returns_dice_and_expires_turn_modifiers() {
+    use mk_data::cards::CARD_MANA_DRAW;
+    use mk_types::ids::{ModifierId, SourceDieId};
+    use mk_types::modifier::*;
+
+    const DIE_USED: &str = "die_0";
+    const DIE_MANA_DRAW: &str = "die_1";
+    const DIE_STEAL: &str = "die_2";
+    const DIE_P2_USED: &str = "die_3";
+    const DIE_FREE: &str = "die_4";
+    const MOD_P1_EXTRA: &str = "p1_extra_source_die";
+    const MOD_P2_EXTRA: &str = "p2_extra_source_die";
+
+    let mut state = crate::setup::create_multiplayer_game(
+        42,
+        &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+        mk_data::scenarios::first_reconnaissance_2p(),
+        SCENARIO_FIRST_RECONNAISSANCE_3P,
+    );
+    let mut undo = UndoStack::new();
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.time_of_day = TimeOfDay::Day;
+    state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+    state.current_player_index = 0;
+
+    let p1_id = state.players[1].id.clone();
+    let p2_id = state.players[2].id.clone();
+
+    state.source.dice = vec![
+        SourceDie {
+            id: SourceDieId::from(DIE_USED),
+            color: ManaColor::Red,
+            is_depleted: false,
+            taken_by_player_id: Some(p1_id.clone()),
+        },
+        SourceDie {
+            id: SourceDieId::from(DIE_MANA_DRAW),
+            color: ManaColor::Blue,
+            is_depleted: false,
+            taken_by_player_id: Some(p1_id.clone()),
+        },
+        SourceDie {
+            id: SourceDieId::from(DIE_STEAL),
+            color: ManaColor::Green,
+            is_depleted: false,
+            taken_by_player_id: Some(p1_id.clone()),
+        },
+        SourceDie {
+            id: SourceDieId::from(DIE_P2_USED),
+            color: ManaColor::White,
+            is_depleted: false,
+            taken_by_player_id: Some(p2_id.clone()),
+        },
+        SourceDie {
+            id: SourceDieId::from(DIE_FREE),
+            color: ManaColor::Gold,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+    ];
+
+    // Player 1 holds a used die, a Mana Draw die, an unused Mana Steal die, and a Turn ExtraSourceDie.
+    state.players[1].used_die_ids.push(SourceDieId::from(DIE_USED));
+    state.players[1]
+        .mana_draw_die_ids
+        .push(SourceDieId::from(DIE_MANA_DRAW));
+    state.players[1]
+        .flags
+        .insert(PlayerFlags::USED_MANA_FROM_SOURCE | PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+    state.players[1].tactic_state.stored_mana_die = Some(StoredManaDie {
+        die_id: SourceDieId::from(DIE_STEAL),
+        color: ManaColor::Green,
+    });
+    state.players[1].tactic_state.mana_steal_used_this_turn = false;
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_P1_EXTRA),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_MANA_DRAW),
+            player_id: p1_id.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::RuleOverride {
+            rule: RuleOverride::ExtraSourceDie,
+        },
+        created_at_round: state.round,
+        created_by_player_id: p1_id.clone(),
+    });
+
+    // Player 2 also holds a used die and a Turn ExtraSourceDie that must survive skipping Player 1.
+    state.players[2]
+        .used_die_ids
+        .push(SourceDieId::from(DIE_P2_USED));
+    state.players[2]
+        .flags
+        .insert(PlayerFlags::USED_MANA_FROM_SOURCE);
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_P2_EXTRA),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_MANA_DRAW),
+            player_id: p2_id.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::RuleOverride {
+            rule: RuleOverride::ExtraSourceDie,
+        },
+        created_at_round: state.round,
+        created_by_player_id: p2_id.clone(),
+    });
+
+    // End Player 0's turn so advance_turn skips Player 1 and moves to Player 2.
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    apply_enumerated_for(&mut state, &mut undo, 0, |a| {
+        matches!(a, LegalAction::EndTurn)
+    });
+
+    assert_eq!(state.current_player_index, 2);
+    assert!(
+        !state.players[1]
+            .flags
+            .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
+    );
+    assert!(state.players[1].used_die_ids.is_empty());
+    assert!(state.players[1].mana_draw_die_ids.is_empty());
+    assert!(
+        !state.players[1]
+            .flags
+            .contains(PlayerFlags::USED_MANA_FROM_SOURCE)
+    );
+
+    // Used die returned & available in Source (taken_by_player_id cleared).
+    let used_die = state
+        .source
+        .dice
+        .iter()
+        .find(|d| d.id.as_str() == DIE_USED)
+        .unwrap();
+    assert!(
+        used_die.taken_by_player_id.is_none(),
+        "skipped player's used die must clear taken_by_player_id"
+    );
+    assert!(crate::mana::is_in_source(&state, used_die));
+
+    // Mana Draw die returned without reroll (color preserved, taken_by_player_id cleared).
+    let draw_die = state
+        .source
+        .dice
+        .iter()
+        .find(|d| d.id.as_str() == DIE_MANA_DRAW)
+        .unwrap();
+    assert!(
+        draw_die.taken_by_player_id.is_none(),
+        "skipped player's Mana Draw die must clear taken_by_player_id"
+    );
+    assert_eq!(
+        draw_die.color,
+        ManaColor::Blue,
+        "skipped player's Mana Draw die must keep its chosen color"
+    );
+    assert!(crate::mana::is_in_source(&state, draw_die));
+
+    // Unused Mana Steal die stays reserved for Player 1.
+    let steal_die = state
+        .source
+        .dice
+        .iter()
+        .find(|d| d.id.as_str() == DIE_STEAL)
+        .unwrap();
+    assert_eq!(steal_die.taken_by_player_id.as_ref(), Some(&p1_id));
+    assert!(!crate::mana::is_in_source(&state, steal_die));
+    assert!(state.players[1].tactic_state.stored_mana_die.is_some());
+
+    // Player 1's Turn-duration ExtraSourceDie expired; allowance back to 1.
+    assert_eq!(
+        crate::mana::source_dice_allowance(&state, 1, false),
+        1,
+        "skipped player's Turn ExtraSourceDie modifier must expire"
+    );
+
+    // Player 2's held die and Turn-duration ExtraSourceDie remain untouched.
+    let p2_die = state
+        .source
+        .dice
+        .iter()
+        .find(|d| d.id.as_str() == DIE_P2_USED)
+        .unwrap();
+    assert_eq!(p2_die.taken_by_player_id.as_ref(), Some(&p2_id));
+    assert_eq!(crate::mana::source_dice_allowance(&state, 2, false), 2);
+}
+
+#[test]
+fn coop_flipped_token_skip_returns_spent_mana_steal_and_expires_source_blocked() {
+    use mk_data::skills::SKILL_TOVAK_WHO_NEEDS_MAGIC;
+    use mk_types::ids::{ModifierId, SkillId, SourceDieId};
+    use mk_types::modifier::*;
+
+    const DIE_STEAL: &str = "die_0";
+    const DIE_FREE: &str = "die_1";
+    const MOD_P1_BLOCKED: &str = "p1_source_blocked";
+
+    let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    let mut undo = UndoStack::new();
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.time_of_day = TimeOfDay::Day;
+    state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+    state.current_player_index = 0;
+
+    let p1_id = state.players[1].id.clone();
+
+    state.source.dice = vec![
+        SourceDie {
+            id: SourceDieId::from(DIE_STEAL),
+            color: ManaColor::Red,
+            is_depleted: false,
+            taken_by_player_id: Some(p1_id.clone()),
+        },
+        SourceDie {
+            id: SourceDieId::from(DIE_FREE),
+            color: ManaColor::Blue,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+    ];
+
+    // Player 1 spent their Mana Steal die this turn, has Turn-scoped SourceBlocked,
+    // and carries a Meditation hand-limit bonus that must survive a no-draw skip.
+    state.players[1].tactic_state.stored_mana_die = Some(StoredManaDie {
+        die_id: SourceDieId::from(DIE_STEAL),
+        color: ManaColor::Red,
+    });
+    state.players[1].tactic_state.mana_steal_used_this_turn = true;
+    state.players[1].meditation_hand_limit_bonus = 2;
+    state.players[1]
+        .flags
+        .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_P1_BLOCKED),
+        source: ModifierSource::Skill {
+            skill_id: SkillId::from(SKILL_TOVAK_WHO_NEEDS_MAGIC),
+            player_id: p1_id.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::RuleOverride {
+            rule: RuleOverride::SourceBlocked,
+        },
+        created_at_round: state.round,
+        created_by_player_id: p1_id,
+    });
+
+    assert_eq!(crate::mana::source_dice_remaining(&state, 1, false), 0);
+
+    // End Player 0's turn -> advance_turn skips Player 1 and wraps back to Player 0.
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    apply_enumerated_for(&mut state, &mut undo, 0, |a| {
+        matches!(a, LegalAction::EndTurn)
+    });
+
+    assert_eq!(state.current_player_index, 0);
+    assert!(state.players[1].tactic_state.stored_mana_die.is_none());
+    assert!(!state.players[1].tactic_state.mana_steal_used_this_turn);
+    let steal_die = state
+        .source
+        .dice
+        .iter()
+        .find(|d| d.id.as_str() == DIE_STEAL)
+        .unwrap();
+    assert!(
+        steal_die.taken_by_player_id.is_none(),
+        "spent Mana Steal die must be returned and cleared when player is skipped"
+    );
+    assert!(crate::mana::is_in_source(&state, steal_die));
+    assert!(
+        !crate::modifiers::is_rule_active(&state, 1, RuleOverride::SourceBlocked),
+        "Turn-scoped SourceBlocked must expire when player is skipped"
+    );
+    assert_eq!(crate::mana::source_dice_remaining(&state, 1, false), 1);
+    assert_eq!(
+        state.players[1].meditation_hand_limit_bonus, 2,
+        "skipped turn without draw must preserve meditation_hand_limit_bonus"
     );
 }
 

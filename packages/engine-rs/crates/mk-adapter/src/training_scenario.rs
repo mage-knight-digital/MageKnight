@@ -397,6 +397,12 @@ fn setup_exploration_drill(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mk_data::cards::{
+        CARD_CRYSTALLIZE, CARD_DETERMINATION, CARD_IMPROVISATION, CARD_RAGE, CARD_STAMINA,
+    };
+    use mk_data::enemies::ENEMY_DIGGERS;
+    use mk_data::enemy_piles::format_enemy_token_id;
+    use mk_data::units::UNIT_PEASANTS;
 
     #[test]
     fn full_game_scenario_produces_valid_state() {
@@ -408,7 +414,7 @@ mod tests {
     #[test]
     fn combat_drill_starts_in_combat() {
         let scenario = TrainingScenario::CombatDrill {
-            enemy_tokens: vec!["diggers_1".to_string()],
+            enemy_tokens: vec![format_enemy_token_id(ENEMY_DIGGERS, 1)],
             is_fortified: false,
             hand_override: None,
             extra_cards: None,
@@ -425,7 +431,7 @@ mod tests {
     #[test]
     fn combat_drill_has_no_tile_deck() {
         let scenario = TrainingScenario::CombatDrill {
-            enemy_tokens: vec!["diggers_1".to_string()],
+            enemy_tokens: vec![format_enemy_token_id(ENEMY_DIGGERS, 1)],
             is_fortified: false,
             hand_override: None,
             extra_cards: None,
@@ -441,7 +447,7 @@ mod tests {
     #[test]
     fn combat_drill_fortified() {
         let scenario = TrainingScenario::CombatDrill {
-            enemy_tokens: vec!["diggers_1".to_string()],
+            enemy_tokens: vec![format_enemy_token_id(ENEMY_DIGGERS, 1)],
             is_fortified: true,
             hand_override: None,
             extra_cards: None,
@@ -457,7 +463,7 @@ mod tests {
     #[test]
     fn combat_drill_round_limit() {
         let scenario = TrainingScenario::CombatDrill {
-            enemy_tokens: vec!["diggers_1".to_string()],
+            enemy_tokens: vec![format_enemy_token_id(ENEMY_DIGGERS, 1)],
             is_fortified: false,
             hand_override: None,
             extra_cards: None,
@@ -477,12 +483,12 @@ mod tests {
     fn combat_drill_hand_override() {
         // Arythea has 1 rage, 1 determination, 2 stamina in her deck
         let scenario = TrainingScenario::CombatDrill {
-            enemy_tokens: vec!["diggers_1".to_string()],
+            enemy_tokens: vec![format_enemy_token_id(ENEMY_DIGGERS, 1)],
             is_fortified: false,
             hand_override: Some(vec![
-                "rage".to_string(),
-                "determination".to_string(),
-                "stamina".to_string(),
+                CARD_RAGE.to_string(),
+                CARD_DETERMINATION.to_string(),
+                CARD_STAMINA.to_string(),
             ]),
             extra_cards: None,
             units: None,
@@ -492,18 +498,18 @@ mod tests {
         let result = create_training_game(42, Hero::Arythea, &scenario);
         let hand: Vec<&str> = result.state.players[0].hand.iter().map(|c| c.as_str()).collect();
         assert_eq!(hand.len(), 3);
-        assert_eq!(hand.iter().filter(|&&c| c == "rage").count(), 1);
-        assert_eq!(hand.iter().filter(|&&c| c == "determination").count(), 1);
-        assert_eq!(hand.iter().filter(|&&c| c == "stamina").count(), 1);
+        assert_eq!(hand.iter().filter(|&&c| c == CARD_RAGE).count(), 1);
+        assert_eq!(hand.iter().filter(|&&c| c == CARD_DETERMINATION).count(), 1);
+        assert_eq!(hand.iter().filter(|&&c| c == CARD_STAMINA).count(), 1);
     }
 
     #[test]
     fn combat_drill_hand_override_missing_card_skipped() {
         let scenario = TrainingScenario::CombatDrill {
-            enemy_tokens: vec!["diggers_1".to_string()],
+            enemy_tokens: vec![format_enemy_token_id(ENEMY_DIGGERS, 1)],
             is_fortified: false,
             hand_override: Some(vec![
-                "rage".to_string(),
+                CARD_RAGE.to_string(),
                 "nonexistent_card".to_string(),
             ]),
             extra_cards: None,
@@ -515,7 +521,7 @@ mod tests {
         let hand: Vec<&str> = result.state.players[0].hand.iter().map(|c| c.as_str()).collect();
         // Only "rage" should be in hand, "nonexistent_card" skipped
         assert_eq!(hand.len(), 1);
-        assert_eq!(hand[0], "rage");
+        assert_eq!(hand[0], CARD_RAGE);
     }
 
     #[test]
@@ -529,7 +535,7 @@ mod tests {
                 hand_override,
                 ..
             } => {
-                assert_eq!(enemy_tokens, vec!["diggers_1"]);
+                assert_eq!(enemy_tokens, vec![format_enemy_token_id(ENEMY_DIGGERS, 1)]);
                 assert!(!is_fortified);
                 assert!(hand_override.is_none());
             }
@@ -548,7 +554,7 @@ mod tests {
             } => {
                 assert_eq!(
                     hand_override,
-                    Some(vec!["rage".to_string(), "rage".to_string(), "determination".to_string()])
+                    Some(vec![CARD_RAGE.to_string(), CARD_RAGE.to_string(), CARD_DETERMINATION.to_string()])
                 );
             }
             _ => panic!("Expected CombatDrill"),
@@ -566,13 +572,13 @@ mod tests {
     fn combat_drill_extra_cards_in_deck() {
         // Arythea has 16 cards. Adding 3 extra cards should result in 19 total.
         let scenario = TrainingScenario::CombatDrill {
-            enemy_tokens: vec!["diggers_1".to_string()],
+            enemy_tokens: vec![format_enemy_token_id(ENEMY_DIGGERS, 1)],
             is_fortified: false,
             hand_override: None,
             extra_cards: Some(vec![
                 "assault".to_string(),
-                "crystallize".to_string(),
-                "improvisation".to_string(),
+                CARD_CRYSTALLIZE.to_string(),
+                CARD_IMPROVISATION.to_string(),
             ]),
             units: None,
             skills: None,
@@ -588,7 +594,7 @@ mod tests {
     fn combat_drill_extra_cards_with_hand_override() {
         // Extra cards added to deck, then hand_override pulls specific cards.
         let scenario = TrainingScenario::CombatDrill {
-            enemy_tokens: vec!["diggers_1".to_string()],
+            enemy_tokens: vec![format_enemy_token_id(ENEMY_DIGGERS, 1)],
             is_fortified: false,
             hand_override: Some(vec!["assault".to_string()]),
             extra_cards: Some(vec!["assault".to_string()]),
@@ -605,24 +611,24 @@ mod tests {
     #[test]
     fn combat_drill_with_units() {
         let scenario = TrainingScenario::CombatDrill {
-            enemy_tokens: vec!["diggers_1".to_string()],
+            enemy_tokens: vec![format_enemy_token_id(ENEMY_DIGGERS, 1)],
             is_fortified: false,
             hand_override: None,
             extra_cards: None,
-            units: Some(vec!["peasants".to_string()]),
+            units: Some(vec![UNIT_PEASANTS.to_string()]),
             skills: None,
             crystals: None,
         };
         let result = create_training_game(42, Hero::Arythea, &scenario);
         assert_eq!(result.state.players[0].units.len(), 1);
-        assert_eq!(result.state.players[0].units[0].unit_id.as_str(), "peasants");
+        assert_eq!(result.state.players[0].units[0].unit_id.as_str(), UNIT_PEASANTS);
         assert_eq!(result.state.players[0].units[0].state, mk_types::enums::UnitState::Ready);
     }
 
     #[test]
     fn combat_drill_with_skills() {
         let scenario = TrainingScenario::CombatDrill {
-            enemy_tokens: vec!["diggers_1".to_string()],
+            enemy_tokens: vec![format_enemy_token_id(ENEMY_DIGGERS, 1)],
             is_fortified: false,
             hand_override: None,
             extra_cards: None,
@@ -640,7 +646,7 @@ mod tests {
     #[test]
     fn combat_drill_with_crystals() {
         let scenario = TrainingScenario::CombatDrill {
-            enemy_tokens: vec!["diggers_1".to_string()],
+            enemy_tokens: vec![format_enemy_token_id(ENEMY_DIGGERS, 1)],
             is_fortified: false,
             hand_override: None,
             extra_cards: None,
@@ -663,7 +669,7 @@ mod tests {
     #[test]
     fn combat_drill_crystals_capped_at_3() {
         let scenario = TrainingScenario::CombatDrill {
-            enemy_tokens: vec!["diggers_1".to_string()],
+            enemy_tokens: vec![format_enemy_token_id(ENEMY_DIGGERS, 1)],
             is_fortified: false,
             hand_override: None,
             extra_cards: None,
@@ -817,7 +823,7 @@ mod tests {
                 assert_eq!(countryside_count, Some(2));
                 assert_eq!(
                     hand_override,
-                    Some(vec!["rage".to_string(), "stamina".to_string()])
+                    Some(vec![CARD_RAGE.to_string(), CARD_STAMINA.to_string()])
                 );
             }
             _ => panic!("Expected ExplorationDrill"),
@@ -884,7 +890,7 @@ mod tests {
                 ..
             } => {
                 assert_eq!(extra_cards, Some(vec!["assault".to_string()]));
-                assert_eq!(units, Some(vec!["peasants".to_string()]));
+                assert_eq!(units, Some(vec![UNIT_PEASANTS.to_string()]));
                 assert_eq!(skills, Some(vec!["resistance".to_string()]));
                 let c = crystals.unwrap();
                 assert_eq!(c.red, 1);

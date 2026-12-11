@@ -1,15 +1,16 @@
 use super::*;
-use mk_data::cards::{CARD_BOOK_OF_WISDOM, CARD_MYSTERIOUS_BOX, CARD_TOME_OF_ALL_SPELLS};
+use mk_data::cards::{
+    CARD_BOOK_OF_WISDOM, CARD_BOW_OF_STARSDAWN, CARD_FIREBALL, CARD_MARCH, CARD_MYSTERIOUS_BOX,
+    CARD_REFRESHING_WALK, CARD_SOUL_HARVESTER, CARD_SWORD_OF_JUSTICE, CARD_TOME_OF_ALL_SPELLS,
+};
+use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_GARGOYLE, ENEMY_PROWLERS};
 
-const TEST_FIREBALL_CARD_ID: &str = "fireball";
-const TEST_MARCH_CARD_ID: &str = "march";
 
 #[test]
 fn mysterious_box_awards_fame_after_book_of_wisdom_resolves() {
-    const REFRESHING_WALK: &str = "refreshing_walk";
-    let mut state = setup_playing_game(vec![CARD_MYSTERIOUS_BOX, TEST_MARCH_CARD_ID]);
+    let mut state = setup_playing_game(vec![CARD_MYSTERIOUS_BOX, CARD_MARCH]);
     state.offers.artifacts = vec![CardId::from(CARD_BOOK_OF_WISDOM)];
-    state.offers.advanced_actions = vec![CardId::from(REFRESHING_WALK)];
+    state.offers.advanced_actions = vec![CardId::from(CARD_REFRESHING_WALK)];
     state.decks.advanced_action_deck.clear();
     let initial_fame = state.players[0].fame;
     let mut undo = UndoStack::new();
@@ -22,13 +23,13 @@ fn mysterious_box_awards_fame_after_book_of_wisdom_resolves() {
     apply_enumerated(&mut state, &mut undo, |action| matches!(action,
         LegalAction::ResolveBookOfWisdom { selection_index: 0 }));
     assert_eq!(state.players[0].fame, initial_fame + 1);
-    assert!(state.players[0].discard.iter().any(|card| card.as_str() == REFRESHING_WALK));
+    assert!(state.players[0].discard.iter().any(|card| card.as_str() == CARD_REFRESHING_WALK));
 }
 
 #[test]
 fn book_of_wisdom_excludes_spells_from_both_modes() {
     for mode in [EffectMode::Basic, EffectMode::Powered] {
-        let mut state = setup_playing_game(vec![TEST_FIREBALL_CARD_ID, TEST_MARCH_CARD_ID]);
+        let mut state = setup_playing_game(vec![CARD_FIREBALL, CARD_MARCH]);
         state.players[0].pending.active = Some(ActivePending::BookOfWisdom(
             mk_types::pending::PendingBookOfWisdom {
                 source_card_id: CardId::from(CARD_BOOK_OF_WISDOM),
@@ -54,7 +55,7 @@ fn book_of_wisdom_excludes_spells_from_both_modes() {
 
 #[test]
 fn tome_of_all_spells_discards_selected_action_card() {
-    let mut state = setup_playing_game(vec![TEST_MARCH_CARD_ID]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.players[0].pending.active = Some(ActivePending::TomeOfAllSpells(
         mk_types::pending::PendingTomeOfAllSpells {
             source_card_id: CardId::from(CARD_TOME_OF_ALL_SPELLS),
@@ -76,8 +77,8 @@ fn tome_of_all_spells_discards_selected_action_card() {
     )
     .unwrap();
 
-    assert_eq!(state.players[0].discard, vec![CardId::from(TEST_MARCH_CARD_ID)]);
-    assert!(!state.players[0].hand.iter().any(|card| card.as_str() == TEST_MARCH_CARD_ID));
+    assert_eq!(state.players[0].discard, vec![CardId::from(CARD_MARCH)]);
+    assert!(!state.players[0].hand.iter().any(|card| card.as_str() == CARD_MARCH));
 }
 
 // =========================================================================
@@ -89,14 +90,14 @@ fn soul_harvester_basic_grants_one_crystal() {
     use mk_types::modifier::*;
     use mk_types::ids::ModifierId;
 
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     let pid = state.players[0].id.clone();
 
     // Add SoulHarvesterCrystalTracking modifier (basic: limit 1)
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("sh_1"),
         source: ModifierSource::Card {
-            card_id: CardId::from("soul_harvester"),
+            card_id: CardId::from(CARD_SOUL_HARVESTER),
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Combat,
@@ -121,13 +122,13 @@ fn soul_harvester_basic_limits_to_one_even_with_multiple_defeats() {
     use mk_types::modifier::*;
     use mk_types::ids::ModifierId;
 
-    let mut state = setup_combat_game(&["prowlers", "diggers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_DIGGERS]);
     let pid = state.players[0].id.clone();
 
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("sh_1"),
         source: ModifierSource::Card {
-            card_id: CardId::from("soul_harvester"),
+            card_id: CardId::from(CARD_SOUL_HARVESTER),
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Combat,
@@ -156,13 +157,13 @@ fn soul_harvester_powered_grants_one_per_defeat() {
     use mk_types::modifier::*;
     use mk_types::ids::ModifierId;
 
-    let mut state = setup_combat_game(&["prowlers", "diggers", "prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_DIGGERS, ENEMY_PROWLERS]);
     let pid = state.players[0].id.clone();
 
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("sh_p"),
         source: ModifierSource::Card {
-            card_id: CardId::from("soul_harvester"),
+            card_id: CardId::from(CARD_SOUL_HARVESTER),
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Combat,
@@ -190,13 +191,13 @@ fn soul_harvester_excludes_summoned_enemies() {
     use mk_types::modifier::*;
     use mk_types::ids::ModifierId;
 
-    let mut state = setup_combat_game(&["prowlers", "diggers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_DIGGERS]);
     let pid = state.players[0].id.clone();
 
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("sh_s"),
         source: ModifierSource::Card {
-            card_id: CardId::from("soul_harvester"),
+            card_id: CardId::from(CARD_SOUL_HARVESTER),
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Combat,
@@ -222,7 +223,7 @@ fn soul_harvester_excludes_summoned_enemies() {
 
 #[test]
 fn soul_harvester_no_modifier_does_nothing() {
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     // No modifier added
     resolve_soul_harvester_crystals(&mut state, 0, &[false]);
 
@@ -238,7 +239,7 @@ fn soul_harvester_crystal_overflow_cycles_colors() {
     use mk_types::modifier::*;
     use mk_types::ids::ModifierId;
 
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     let pid = state.players[0].id.clone();
 
     // Max out red crystals
@@ -247,7 +248,7 @@ fn soul_harvester_crystal_overflow_cycles_colors() {
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("sh_o"),
         source: ModifierSource::Card {
-            card_id: CardId::from("soul_harvester"),
+            card_id: CardId::from(CARD_SOUL_HARVESTER),
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Combat,
@@ -272,13 +273,13 @@ fn soul_harvester_decrements_limit() {
     use mk_types::modifier::*;
     use mk_types::ids::ModifierId;
 
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     let pid = state.players[0].id.clone();
 
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("sh_d"),
         source: ModifierSource::Card {
-            card_id: CardId::from("soul_harvester"),
+            card_id: CardId::from(CARD_SOUL_HARVESTER),
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Combat,
@@ -315,7 +316,7 @@ fn add_double_physical_modifier(state: &mut GameState, player_idx: usize) {
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("double_phys"),
         source: ModifierSource::Card {
-            card_id: CardId::from("sword_of_justice"),
+            card_id: CardId::from(CARD_SWORD_OF_JUSTICE),
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Combat,
@@ -328,12 +329,10 @@ fn add_double_physical_modifier(state: &mut GameState, player_idx: usize) {
 
 #[test]
 fn powered_sword_of_justice_offers_and_resolves_attack_against_gargoyle() {
-    const GARGOYLE: &str = "gargoyle";
-    const SWORD_OF_JUSTICE: &str = "sword_of_justice";
 
-    let mut state = setup_combat_game(&[GARGOYLE]);
+    let mut state = setup_combat_game(&[ENEMY_GARGOYLE]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
-    state.players[0].hand = vec![CardId::from(SWORD_OF_JUSTICE)];
+    state.players[0].hand = vec![CardId::from(CARD_SWORD_OF_JUSTICE)];
     state.players[0].combat_accumulator.attack.normal = 2;
     state.players[0]
         .combat_accumulator
@@ -357,7 +356,7 @@ fn powered_sword_of_justice_offers_and_resolves_attack_against_gargoyle() {
 
 #[test]
 fn double_physical_doubles_melee_physical_attack() {
-    let mut state = setup_combat_game(&["prowlers"]); // armor 3
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // armor 3
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     add_double_physical_modifier(&mut state, 0);
 
@@ -373,7 +372,7 @@ fn double_physical_doubles_melee_physical_attack() {
 
 #[test]
 fn double_physical_does_not_double_elemental_attack() {
-    let mut state = setup_combat_game(&["prowlers"]); // armor 3
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // armor 3
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     add_double_physical_modifier(&mut state, 0);
 
@@ -390,7 +389,7 @@ fn double_physical_does_not_double_elemental_attack() {
 
 #[test]
 fn double_physical_works_with_ranged() {
-    let mut state = setup_combat_game(&["prowlers"]); // armor 3
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // armor 3
     // RangedSiege phase for ranged attacks
     state.players[0].combat_accumulator.attack.ranged = 2;
     state.players[0].combat_accumulator.attack.ranged_elements.physical = 2;
@@ -405,7 +404,7 @@ fn double_physical_works_with_ranged() {
 
 #[test]
 fn double_physical_without_modifier_no_doubling() {
-    let mut state = setup_combat_game(&["prowlers"]); // armor 3
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // armor 3
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     // No modifier! 2 physical → stays 2
 
@@ -430,7 +429,7 @@ fn add_bow_phase_fame_modifier(state: &mut GameState, player_idx: usize, fame_pe
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("bow_fame"),
         source: ModifierSource::Card {
-            card_id: CardId::from("bow_of_starsdawn"),
+            card_id: CardId::from(CARD_BOW_OF_STARSDAWN),
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Combat,
@@ -443,7 +442,7 @@ fn add_bow_phase_fame_modifier(state: &mut GameState, player_idx: usize, fame_pe
 
 #[test]
 fn bow_phase_fame_awards_on_ranged_siege_transition() {
-    let mut state = setup_combat_game(&["prowlers"]); // armor 3
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // armor 3
     // RangedSiege phase — defeat with ranged
     add_bow_phase_fame_modifier(&mut state, 0, 2);
 
@@ -469,7 +468,7 @@ fn bow_phase_fame_awards_on_ranged_siege_transition() {
 
 #[test]
 fn bow_phase_fame_zero_defeats_no_bonus() {
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     add_bow_phase_fame_modifier(&mut state, 0, 2);
     state.players[0].fame = 0;
 
@@ -488,7 +487,7 @@ fn bow_phase_fame_zero_defeats_no_bonus() {
 
 #[test]
 fn bow_phase_fame_multiple_defeats() {
-    let mut state = setup_combat_game(&["prowlers", "prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_PROWLERS]);
     add_bow_phase_fame_modifier(&mut state, 0, 1);
 
     state.players[0].combat_accumulator.attack.ranged = 20;
@@ -521,7 +520,7 @@ fn add_soul_harvester_modifier(state: &mut GameState, player_idx: usize, limit: 
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("sh_stack"),
         source: ModifierSource::Card {
-            card_id: CardId::from("soul_harvester"),
+            card_id: CardId::from(CARD_SOUL_HARVESTER),
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Combat,
@@ -541,7 +540,7 @@ fn double_physical_and_fame_per_enemy_stack() {
     use mk_types::modifier::*;
     use mk_types::ids::ModifierId;
 
-    let mut state = setup_combat_game(&["prowlers"]); // armor 3, fame 2
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // armor 3, fame 2
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
 
     // Both modifiers active
@@ -550,7 +549,7 @@ fn double_physical_and_fame_per_enemy_stack() {
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("fame_bonus"),
         source: ModifierSource::Card {
-            card_id: CardId::from("banner_of_glory"),
+            card_id: CardId::from(CARD_SWORD_OF_JUSTICE),
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Combat,
@@ -582,7 +581,7 @@ fn soul_harvester_and_fame_per_enemy_both_fire() {
     use mk_types::modifier::*;
     use mk_types::ids::ModifierId;
 
-    let mut state = setup_combat_game(&["prowlers"]); // armor 3
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // armor 3
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
 
     // Both hooks active
@@ -591,7 +590,7 @@ fn soul_harvester_and_fame_per_enemy_both_fire() {
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("fame_bonus_2"),
         source: ModifierSource::Card {
-            card_id: CardId::from("banner_of_glory"),
+            card_id: CardId::from(CARD_SWORD_OF_JUSTICE),
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Combat,
@@ -627,7 +626,7 @@ fn combat_modifiers_expire_after_end_combat() {
     use mk_types::modifier::*;
     use mk_types::ids::ModifierId;
 
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     let pid = state.players[0].id.clone();
 
     // Push two Combat-duration modifiers
@@ -635,7 +634,7 @@ fn combat_modifiers_expire_after_end_combat() {
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("fame_combat"),
         source: ModifierSource::Card {
-            card_id: CardId::from("banner_of_glory"),
+            card_id: CardId::from(CARD_SWORD_OF_JUSTICE),
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Combat,
@@ -686,7 +685,7 @@ fn combat_modifiers_expire_after_end_combat() {
 /// before combat end would expire it.
 #[test]
 fn bow_phase_fame_fires_before_combat_modifier_expiry() {
-    let mut state = setup_combat_game(&["prowlers"]); // armor 3
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // armor 3
     add_bow_phase_fame_modifier(&mut state, 0, 2);
 
     // Defeat in RangedSiege

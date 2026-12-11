@@ -967,6 +967,9 @@ fn enemy_color_one_hot(color: EnemyColor) -> [f32; 6] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_MINOTAUR, ENEMY_PROWLERS};
+    use mk_data::enemy_piles::format_enemy_token_id;
+    use mk_data::skills::SKILL_ARYTHEA_DARK_PATHS;
     use mk_engine::setup::{create_solo_game, place_initial_tiles};
     use mk_types::enums::Hero;
 
@@ -1033,19 +1036,19 @@ mod tests {
         let target_coord = HexCoord::new(0, 0);
         let hex = state.map.hexes.get_mut(&target_coord.key()).unwrap();
         hex.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("prowlers_1"),
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
             color: EnemyColor::Green,
             is_revealed: true,
         });
         hex.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("diggers_2"),
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 2)),
             color: EnemyColor::Green,
             is_revealed: false,
         });
 
         let features = encode_state(&state, 0);
         assert_eq!(features.map_enemy_ids.len(), 2);
-        let expected_prowlers = ENEMY_VOCAB.encode("prowlers");
+        let expected_prowlers = ENEMY_VOCAB.encode(ENEMY_PROWLERS);
         assert!(expected_prowlers > 0);
         assert_eq!(
             features.map_enemy_ids[0], expected_prowlers,
@@ -1084,9 +1087,6 @@ mod tests {
         state.players[0].combat_accumulator.assigned_attack.normal = 4;
         state.players[0].combat_accumulator.block = 3;
 
-        const PROWLERS: &str = "prowlers"; // armor 3, attack 4
-        const DIGGERS: &str = "diggers"; // armor 3, attack 3
-        const MINOTAUR: &str = "minotaur"; // armor 5, attack 5
         const ENEMY_INST_0: &str = "e0";
         const ENEMY_INST_1: &str = "e1";
         const ENEMY_INST_2: &str = "e2";
@@ -1095,7 +1095,7 @@ mod tests {
             enemies: vec![
                 CombatEnemy {
                     instance_id: CombatInstanceId::from(ENEMY_INST_0),
-                    enemy_id: EnemyId::from(DIGGERS),
+                    enemy_id: EnemyId::from(ENEMY_DIGGERS),
                     is_blocked: false,
                     is_defeated: false,
                     damage_assigned: false,
@@ -1109,7 +1109,7 @@ mod tests {
                 },
                 CombatEnemy {
                     instance_id: CombatInstanceId::from(ENEMY_INST_1),
-                    enemy_id: EnemyId::from(MINOTAUR),
+                    enemy_id: EnemyId::from(ENEMY_MINOTAUR),
                     is_blocked: false,
                     is_defeated: false,
                     damage_assigned: false,
@@ -1123,7 +1123,7 @@ mod tests {
                 },
                 CombatEnemy {
                     instance_id: CombatInstanceId::from(ENEMY_INST_2),
-                    enemy_id: EnemyId::from(PROWLERS),
+                    enemy_id: EnemyId::from(ENEMY_PROWLERS),
                     is_blocked: false,
                     is_defeated: false,
                     damage_assigned: false,
@@ -1170,12 +1170,11 @@ mod tests {
         let mut state = create_solo_game(42, Hero::Arythea);
         place_initial_tiles(&mut state);
         let pid = state.players[0].id.clone();
-        const DARK_PATHS: &str = "arythea_dark_paths";
         const TEST_FOREST_MOD_ID: &str = "test_forest_mod";
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from(TEST_FOREST_MOD_ID),
             source: ModifierSource::Skill {
-                skill_id: SkillId::from(DARK_PATHS),
+                skill_id: SkillId::from(SKILL_ARYTHEA_DARK_PATHS),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Turn,

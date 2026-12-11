@@ -5,7 +5,7 @@
 //! - `core/src/engine/scoring/standardAchievements.ts`
 //! - `core/src/engine/scoring/baseScore.ts`
 
-use mk_data::cards::CARD_WOUND;
+use mk_data::cards::{CARD_MYSTERIOUS_BOX, CARD_WOUND};
 use mk_types::enums::{DeedCardType, ScenarioEndTrigger, SiteType};
 use mk_types::scoring::*;
 use mk_types::state::{GameState, PlayerState};
@@ -32,11 +32,10 @@ pub fn calculate_category_base_points(
 
 /// Greatest Knowledge: +2 per Spell, +1 per Advanced Action.
 fn calculate_greatest_knowledge(player: &PlayerState) -> i32 {
-    let all_cards = all_player_cards(player);
     let mut spells = 0i32;
     let mut advanced_actions = 0i32;
 
-    for card_id in &all_cards {
+    for card_id in owned_player_cards(player) {
         if let Some(card_def) = mk_data::cards::get_card(card_id.as_str()) {
             match card_def.card_type {
                 DeedCardType::Spell => spells += 1,
@@ -51,10 +50,9 @@ fn calculate_greatest_knowledge(player: &PlayerState) -> i32 {
 
 /// Greatest Loot: +2 per Artifact, +1 per 2 crystals.
 fn calculate_greatest_loot(player: &PlayerState) -> i32 {
-    let all_cards = all_player_cards(player);
     let mut artifacts = 0i32;
 
-    for card_id in &all_cards {
+    for card_id in owned_player_cards(player) {
         if let Some(card_def) = mk_data::cards::get_card(card_id.as_str()) {
             if card_def.card_type == DeedCardType::Artifact {
                 artifacts += 1;
@@ -122,9 +120,7 @@ fn calculate_greatest_adventurer(player: &PlayerState, state: &GameState) -> i32
 
 /// Greatest Beating: -2 per wound in deck (penalty).
 fn calculate_greatest_beating(player: &PlayerState) -> i32 {
-    let all_cards = all_player_cards(player);
-    let wound_count = all_cards
-        .iter()
+    let wound_count = owned_player_cards(player)
         .filter(|c| c.as_str() == CARD_WOUND)
         .count() as i32;
     wound_count * POINTS_PER_WOUND
@@ -158,16 +154,23 @@ fn is_adventure_site(site_type: SiteType) -> bool {
 // Card collection helper
 // =============================================================================
 
-/// Collect all cards a player owns (hand + deck + discard + play area).
-fn all_player_cards(player: &PlayerState) -> Vec<&mk_types::ids::CardId> {
-    let mut cards = Vec::with_capacity(
-        player.hand.len() + player.deck.len() + player.discard.len() + player.play_area.len(),
-    );
-    cards.extend(player.hand.iter());
-    cards.extend(player.deck.iter());
-    cards.extend(player.discard.iter());
-    cards.extend(player.play_area.iter());
-    cards
+/// Iterate all cards a player owns across deck zones and live banner attachments.
+/// Temporary Mysterious Box banner attachments are excluded because the physical
+/// `mysterious_box` card already lives in `play_area`.
+pub(crate) fn owned_player_cards(player: &PlayerState) -> impl Iterator<Item = &mk_types::ids::CardId> {
+    player
+        .hand
+        .iter()
+        .chain(player.deck.iter())
+        .chain(player.discard.iter())
+        .chain(player.play_area.iter())
+        .chain(
+            player
+                .attached_banners
+                .iter()
+                .filter(|b| b.banner_id.as_str() != CARD_MYSTERIOUS_BOX)
+                .map(|b| &b.banner_id),
+        )
 }
 
 // =============================================================================
