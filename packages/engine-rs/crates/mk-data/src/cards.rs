@@ -4165,7 +4165,7 @@ fn banner_of_glory() -> CardDefinition {
                 },
                 CardEffect::FamePerEnemyDefeated {
                     amount: 1,
-                    exclude_summoned: false,
+                    exclude_summoned: true,
                 },
             ],
         },
@@ -4205,7 +4205,7 @@ fn sword_of_justice() -> CardDefinition {
                 },
                 CardEffect::FamePerEnemyDefeated {
                     amount: 1,
-                    exclude_summoned: false,
+                    exclude_summoned: true,
                 },
             ],
         },
@@ -4223,7 +4223,7 @@ fn sword_of_justice() -> CardDefinition {
                 },
                 CardEffect::FamePerEnemyDefeated {
                     amount: 1,
-                    exclude_summoned: false,
+                    exclude_summoned: true,
                 },
             ],
         },
