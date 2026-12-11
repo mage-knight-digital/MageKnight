@@ -99,32 +99,6 @@ fn completed_combat(combat: &CombatState) -> CompletedCombat {
     }
 }
 
-/// Collect per-defeated-defender shield owners for city assaults in exact chronological
-/// defeat order from `combat.defeat_order`, skipping rampaging and summoned enemies.
-fn collect_city_shield_owners(combat: &CombatState, has_any_required: bool) -> Vec<PlayerId> {
-    let mut owners = Vec::new();
-    let mut recorded_indices = vec![false; combat.enemies.len()];
-
-    for (instance_id, player_id) in &combat.defeat_order {
-        if let Some((idx, enemy)) = combat
-            .enemies
-            .iter()
-            .enumerate()
-            .find(|(_, e)| e.instance_id == *instance_id)
-        {
-            if !recorded_indices[idx]
-                && enemy.is_defeated
-                && crate::combat::is_city_shield_eligible(enemy, has_any_required)
-            {
-                recorded_indices[idx] = true;
-                owners.push(player_id.clone());
-            }
-        }
-    }
-
-    owners
-}
-
 fn summarize_combat_end(combat: &CombatState) -> CombatEndSummary {
     let has_any_required = combat.enemies.iter().any(|e| e.is_required_for_conquest);
     let all_required_defeated = combat
@@ -142,7 +116,7 @@ fn summarize_combat_end(combat: &CombatState) -> CombatEndSummary {
     let site_conquered = (has_any_required && all_required_defeated)
         || (!has_any_required && all_non_summoned_defeated);
 
-    let city_shield_owners = collect_city_shield_owners(combat, has_any_required);
+    let city_shield_owners = crate::combat::collect_city_shield_owners(combat);
 
     let mut defeated_map_tokens_by_hex: Vec<(HexCoord, Vec<EnemyTokenId>)> = Vec::new();
     let mut failure_discard_tokens_by_hex: Vec<(HexCoord, Vec<EnemyTokenId>)> = Vec::new();

@@ -7880,12 +7880,13 @@ fn issue_474_multi_wave_city_assault_via_move_does_not_redraw_garrison() {
     crate::combat::settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
     super::combat_end::end_combat(&mut state, 0);
 
-    {
+    let surviving_token_id = {
         let hex = state.map.hexes.get(&city_coord.key()).unwrap();
         assert!(!hex.site.as_ref().unwrap().is_conquered);
         assert_eq!(hex.enemies.len(), 1);
         assert_eq!(hex.shield_tokens, vec![p0_id.clone()]);
-    }
+        hex.enemies[0].token_id.clone()
+    };
 
     // Wave 2: P1 moves into the same city — must fight ONLY the 1 surviving defender, not redraw 2 more.
     state.players[1].position = Some(origin);
@@ -7902,10 +7903,19 @@ fn issue_474_multi_wave_city_assault_via_move_does_not_redraw_garrison() {
         epoch,
     )
     .unwrap();
+    let wave2_combat = state.combat.as_ref().unwrap();
     assert_eq!(
-        state.combat.as_ref().unwrap().enemies.len(),
+        wave2_combat.enemies.len(),
         1,
         "Wave 2 Move must not redraw a second city garrison on top of surviving defenders"
+    );
+    assert_eq!(
+        wave2_combat.enemies[0].origin,
+        CombatEnemyOrigin::MapToken {
+            hex_coord: city_coord,
+            token_id: surviving_token_id,
+        },
+        "Wave 2 Move must engage the exact surviving Wave 1 defender token"
     );
     crate::combat::settle_defeated_enemies(&mut state, 1, &[0]).unwrap();
     super::combat_end::end_combat(&mut state, 1);

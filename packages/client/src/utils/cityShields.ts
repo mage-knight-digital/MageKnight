@@ -5,18 +5,8 @@
  * on conquered cities) — the client never recomputes leader tie-breaks.
  */
 
-import {
-  HERO_ARYTHEA,
-  HERO_BRAEVALAR,
-  HERO_GOLDYX,
-  HERO_KRANG,
-  HERO_NOROWAS,
-  HERO_TOVAK,
-  HERO_WOLFHAWK,
-  type ClientPlayer,
-  type HeroId,
-} from "@mage-knight/shared";
-import { getHeroDisplayName } from "../components/Setup/heroMeta";
+import type { ClientPlayer } from "@mage-knight/shared";
+import { getHeroDisplayName, HERO_COLOR_PALETTE } from "../components/Setup/heroMeta";
 
 export interface ShieldAppearance {
   readonly displayName: string;
@@ -32,21 +22,6 @@ export interface CityShieldEntry extends ShieldAppearance {
   readonly firstIndex: number;
 }
 
-/**
- * Flat heraldic fill colors + CSS swatch hex strings for all 7 playable heroes.
- * Separate from `PortalEffect.HERO_COLORS`, which stores 3-stop particle glow
- * tuples and omits expansion heroes like Krang.
- */
-const HERO_SHIELD_PALETTE: Record<HeroId, { fillColor: number; colorHex: string }> = {
-  [HERO_ARYTHEA]: { fillColor: 0xb52b2b, colorHex: "#c93b3b" },
-  [HERO_TOVAK]: { fillColor: 0x3b6fa8, colorHex: "#4d86c4" },
-  [HERO_GOLDYX]: { fillColor: 0x2f8a5b, colorHex: "#3ca670" },
-  [HERO_NOROWAS]: { fillColor: 0xb89a3d, colorHex: "#d1b34f" },
-  [HERO_WOLFHAWK]: { fillColor: 0x8e59b5, colorHex: "#a56fd1" },
-  [HERO_KRANG]: { fillColor: 0xc26a2b, colorHex: "#d97e3b" },
-  [HERO_BRAEVALAR]: { fillColor: 0x2c8a8a, colorHex: "#3aa6a6" },
-};
-
 const FALLBACK_SHIELD_COLOR = { fillColor: 0x6b7280, colorHex: "#8b95a5" };
 
 /**
@@ -58,14 +33,14 @@ export function getShieldAppearance(
 ): ShieldAppearance {
   const player = players?.find((p) => p.id === playerId);
   const heroId = player?.hero ?? null;
-  if (heroId && heroId in HERO_SHIELD_PALETTE) {
+  if (heroId && heroId in HERO_COLOR_PALETTE) {
     const displayName = getHeroDisplayName(heroId);
-    const palette = HERO_SHIELD_PALETTE[heroId];
+    const palette = HERO_COLOR_PALETTE[heroId];
     return {
       displayName,
       initial: displayName.charAt(0).toUpperCase(),
-      fillColor: palette.fillColor,
-      colorHex: palette.colorHex,
+      fillColor: palette.shieldFill,
+      colorHex: palette.shieldHex,
     };
   }
 

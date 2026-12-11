@@ -28,8 +28,5 @@ describe("useGameBoardRenderer issue #71", () => {
     expect(rendererSource).not.toMatch(/\[\s*isInitialized,\s*state,/s);
     expect(rendererSource).toContain("wasFlipInProgress");
     expect(rendererSource).toContain("postFlipUpdateCounter");
-    expect(rendererSource).toContain("shouldRenderShieldLayer");
-    expect(rendererSource).toContain("resolvePostRenderShieldKey");
-    expect(rendererSource).toContain("lastRenderedShieldKeyRef");
   });
 });

@@ -7,6 +7,8 @@
  */
 
 import { Container, Graphics } from "pixi.js";
+import type { HeroId } from "@mage-knight/shared";
+import { HERO_COLOR_PALETTE, type HeroPortalColors } from "../../../Setup/heroMeta";
 import type { PixelPosition } from "../types";
 import { HEX_SIZE } from "../types";
 import type { Particle } from "./types";
@@ -60,59 +62,12 @@ export class PortalEffect {
     energy: number;
   };
 
-  // Hero color palettes based on their artwork
-  private static readonly HERO_COLORS: Record<
-    string,
-    {
-      primary: number;
-      secondary: number;
-      glow: number;
-      energy: number;
-    }
-  > = {
-    arythea: {
-      primary: 0x8b1a1a, // Deep crimson
-      secondary: 0xcc3333, // Blood red
-      glow: 0x4a0a0a, // Dark red glow
-      energy: 0xff6666, // Bright red
-    },
-    tovak: {
-      primary: 0x6b6b2a, // Olive gold
-      secondary: 0x9a9a3a, // Khaki
-      glow: 0x3a3a15, // Dark olive
-      energy: 0xcccc66, // Bright gold
-    },
-    goldyx: {
-      primary: 0x4a6a7a, // Steel blue-grey
-      secondary: 0x7a9aaa, // Lighter blue-grey
-      glow: 0x2a3a4a, // Dark blue
-      energy: 0x99ccdd, // Ice blue
-    },
-    norowas: {
-      primary: 0x3a5a5a, // Teal grey
-      secondary: 0x5a8a8a, // Steel blue
-      glow: 0x1a2a2a, // Dark teal
-      energy: 0x88bbbb, // Pale cyan
-    },
-    wolfhawk: {
-      primary: 0x8a6a5a, // Bronze/copper
-      secondary: 0xaa8a7a, // Dusty rose
-      glow: 0x4a3a2a, // Dark bronze
-      energy: 0xddaa99, // Warm copper
-    },
-    braevalar: {
-      primary: 0x2a5a4a, // Forest green
-      secondary: 0x4a8a7a, // Teal green
-      glow: 0x1a3a2a, // Dark forest
-      energy: 0x77aa99, // Sage green
-    },
-    // Default fallback for other heroes
-    default: {
-      primary: 0x6633ff, // Purple
-      secondary: 0x9966ff, // Lighter purple
-      glow: 0x3311aa, // Dark purple
-      energy: 0xaa88ff, // Bright purple
-    },
+  // Default fallback colors for unrecognized heroes
+  private static readonly DEFAULT_PORTAL_COLORS: HeroPortalColors = {
+    primary: 0x6633ff, // Purple
+    secondary: 0x9966ff, // Lighter purple
+    glow: 0x3311aa, // Dark purple
+    energy: 0xaa88ff, // Bright purple
   };
 
   constructor(
@@ -130,16 +85,10 @@ export class PortalEffect {
     this.onHeroEmerge = options.onHeroEmerge;
     this.onComplete = options.onComplete;
 
-    // Set colors based on hero - default fallback is always defined
-    const defaultColors = {
-      primary: 0x6633ff,
-      secondary: 0x9966ff,
-      glow: 0x3311aa,
-      energy: 0xaa88ff,
-    };
-    const heroColors = options.heroId
-      ? (PortalEffect.HERO_COLORS[options.heroId] ?? defaultColors)
-      : defaultColors;
+    const heroColors =
+      options.heroId && options.heroId in HERO_COLOR_PALETTE
+        ? HERO_COLOR_PALETTE[options.heroId as HeroId].portal
+        : PortalEffect.DEFAULT_PORTAL_COLORS;
 
     this.colors = {
       primary: heroColors.primary,

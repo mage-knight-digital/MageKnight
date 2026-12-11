@@ -269,12 +269,40 @@ pub(crate) struct DefeatSettlement {
 /// When a combat includes conquest-required garrison enemies, only those non-summoned
 /// defenders award city shields (provoked rampaging and summoned enemies award none).
 /// When no enemy is marked required (legacy test fixtures), all non-summoned enemies qualify.
-pub(crate) fn is_city_shield_eligible(enemy: &CombatEnemy, has_any_required: bool) -> bool {
+fn is_city_shield_eligible(enemy: &CombatEnemy, has_any_required: bool) -> bool {
     if has_any_required {
         enemy.is_required_for_conquest && !enemy.is_summoned()
     } else {
         !enemy.is_summoned()
     }
+}
+
+/// Collect chronological player IDs for city-shield-eligible defeats from
+/// `combat.defeat_order`, deduplicating by enemy index and skipping rampaging
+/// and summoned enemies.
+pub(crate) fn collect_city_shield_owners(combat: &CombatState) -> Vec<PlayerId> {
+    let has_any_required = combat.enemies.iter().any(|e| e.is_required_for_conquest);
+    let mut owners = Vec::new();
+    let mut recorded_indices = vec![false; combat.enemies.len()];
+
+    for (instance_id, player_id) in &combat.defeat_order {
+        if let Some((idx, enemy)) = combat
+            .enemies
+            .iter()
+            .enumerate()
+            .find(|(_, e)| e.instance_id == *instance_id)
+        {
+            if !recorded_indices[idx]
+                && enemy.is_defeated
+                && is_city_shield_eligible(enemy, has_any_required)
+            {
+                recorded_indices[idx] = true;
+                owners.push(player_id.clone());
+            }
+        }
+    }
+
+    owners
 }
 
 /// Settle one or more enemies defeated in combat across all defeat paths

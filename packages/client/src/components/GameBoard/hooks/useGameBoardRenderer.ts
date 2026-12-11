@@ -635,7 +635,7 @@ export function useGameBoardRenderer({
                   );
                   if (isCancelledOrReset()) return;
 
-                  // Render placed shield tokens on sites/cities and commit shield key only after render
+                  // Render placed shield tokens on sites/cities and commit signatures only after layers render
                   const introShieldPlayers = latestPlayersRef.current ?? [];
                   const introShieldKey = computeShieldRenderKey(
                     currentSignatures.shields,
@@ -651,6 +651,7 @@ export function useGameBoardRenderer({
                     introShieldKey,
                     true
                   );
+                  prevMapSignaturesRef.current = currentSignatures;
 
                   // Render all heroes with intro animation using latest player state
                   const introPlayers = latestPlayersRef.current ?? [];
@@ -767,7 +768,6 @@ export function useGameBoardRenderer({
             },
           });
 
-          prevMapSignaturesRef.current = currentSignatures;
           return;
         }
 

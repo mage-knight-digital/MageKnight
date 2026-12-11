@@ -878,7 +878,7 @@ mod tests {
                 rampaging_enemies: arrayvec::ArrayVec::new(),
                 enemies: arrayvec::ArrayVec::new(),
                 ruins_token: None,
-                shield_tokens: vec![p0.clone(), p1.clone(), p1.clone()],
+                shield_tokens: vec![p1.clone(), p0.clone(), p1.clone()],
             },
         );
 
@@ -886,13 +886,13 @@ mod tests {
         let client_hex = client.map.hexes.get("5,5").expect("city hex present");
         assert_eq!(
             client_hex.shield_tokens,
-            vec![p0.clone(), p1.clone(), p1.clone()]
+            vec![p1.clone(), p0.clone(), p1.clone()]
         );
 
         let json: serde_json::Value = serde_json::to_value(&client).unwrap();
         assert_eq!(
             json["map"]["hexes"]["5,5"]["shieldTokens"],
-            serde_json::json!([p0.as_str(), p1.as_str(), p1.as_str()])
+            serde_json::json!([p1.as_str(), p0.as_str(), p1.as_str()])
         );
     }
 }
