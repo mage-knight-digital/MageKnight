@@ -766,27 +766,15 @@ pub(super) fn apply_end_combat_phase(
         .ok_or_else(|| ApplyError::InternalError("EndCombatPhase with no combat".into()))?
         .phase;
 
-    if phase == CombatPhase::Attack {
-        // Combat completion is unconditionally irreversible (conquest rewards,
-        // RNG rolls, token reconciliation, and scenario end).
-        undo_stack.set_checkpoint();
-        combat_end::end_combat(state, player_idx);
-        return Ok(ApplyResult {
-            needs_reenumeration: true,
-            game_ended: false,
-            events: Vec::new(),
-        });
-    }
-
-    undo_stack.save(state);
-
-    // Clear any active attack declaration (player chose to end phase, abandoning the attack)
-    let combat = combat_mut(state, "EndCombatPhase")?;
-    combat.declared_attack_targets = None;
-    combat.declared_attack_type = None;
-
     match phase {
         CombatPhase::RangedSiege => {
+            undo_stack.save(state);
+            // Clear any active attack declaration (player chose to end phase, abandoning the attack)
+            {
+                let combat = combat_mut(state, "EndCombatPhase")?;
+                combat.declared_attack_targets = None;
+                combat.declared_attack_type = None;
+            }
             // Check whether any ranged/siege attack occurred in this phase
             let no_ranged_siege_attack = {
                 let c = combat_ref(state, "EndCombatPhase")?;
@@ -856,6 +844,12 @@ pub(super) fn apply_end_combat_phase(
             });
         }
         CombatPhase::Block => {
+            undo_stack.save(state);
+            {
+                let combat = combat_mut(state, "EndCombatPhase")?;
+                combat.declared_attack_targets = None;
+                combat.declared_attack_type = None;
+            }
             record_zeroed_attacks_as_blocked(state, &player_id)?;
 
             // Check whether player skipped blocking (unblocked attacks exist and nothing was blocked)
@@ -1012,6 +1006,12 @@ pub(super) fn apply_end_combat_phase(
             }
         }
         CombatPhase::AssignDamage => {
+            undo_stack.save(state);
+            {
+                let combat = combat_mut(state, "EndCombatPhase")?;
+                combat.declared_attack_targets = None;
+                combat.declared_attack_type = None;
+            }
             // Apply paralyze effect: if any unblocked Paralyze attack dealt wounds to hero,
             // discard all non-wound cards from hand
             if combat_ref(state, "EndCombatPhase")?.has_paralyze_damage_to_hero {
@@ -1059,7 +1059,17 @@ pub(super) fn apply_end_combat_phase(
                 summary: None,
             });
         }
-        CombatPhase::Attack => unreachable!("Attack phase handled before saving undo snapshot"),
+        CombatPhase::Attack => {
+            // Combat completion is unconditionally irreversible (conquest rewards,
+            // RNG rolls, token reconciliation, and scenario end).
+            undo_stack.set_checkpoint();
+            combat_end::end_combat(state, player_idx);
+            return Ok(ApplyResult {
+                needs_reenumeration: true,
+                game_ended: false,
+                events: Vec::new(),
+            });
+        }
     }
 
     Ok(ApplyResult {

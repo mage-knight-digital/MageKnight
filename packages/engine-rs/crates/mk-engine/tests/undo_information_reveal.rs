@@ -1788,6 +1788,53 @@ fn combat_side_effectful_triggers_restore_exact_state_on_undo() {
         "Undo EndCombatPhase(Block -> AssignDamage) auto-damage + DefeatIfBlocked",
     );
 
+    // 3b. EndCombatPhase(Block -> AssignDamage) auto-assigned Paralyze WITHOUT Knockout:
+    //     one Medusa (6 dmg) vs armor 3 -> 2 wounds (< printed hand limit 5, no KO),
+    //     so non-wound hand discard is strictly from apply_auto_damage's Paralyze cleanup.
+    let mut state = base_playing_state(Hero::Arythea);
+    state.players[0].armor = 3;
+    state.players[0].hand = vec![CardId::from(MARCH_ID), CardId::from(RAGE_ID)];
+    execute_enter_combat(
+        &mut state,
+        0,
+        &[EnemyTokenId::from(MEDUSA_TOKEN_ID)],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    let before_paralyze_auto = state.clone();
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::AssignDamage);
+    assert!(!state.players[0].flags.contains(PlayerFlags::KNOCKED_OUT));
+    assert!(!state.combat.as_ref().unwrap().has_paralyze_damage_to_hero);
+    assert_eq!(
+        state.players[0].hand,
+        vec![CardId::from(CARD_WOUND), CardId::from(CARD_WOUND)]
+    );
+    assert_eq!(
+        state.players[0].discard,
+        vec![CardId::from(MARCH_ID), CardId::from(RAGE_ID)]
+    );
+    assert_undo_allowed(
+        &state,
+        &undo,
+        "EndCombatPhase(Block -> AssignDamage) auto-assigned Paralyze without Knockout",
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_state_restored_except_epoch(
+        &state,
+        &before_paralyze_auto,
+        epoch + 1,
+        "Undo EndCombatPhase(Block -> AssignDamage) auto-assigned Paralyze without Knockout",
+    );
+
     // 4. EndCombatPhase(AssignDamage -> Attack) triggering Paralyze hand discard + Dueling bonus
     let mut state = base_playing_state(Hero::Wolfhawk);
     state.players[0].armor = 3; // Medusa 6 dmg -> 2 wounds (< hand_limit 5, so Paralyze discards on AssignDamage -> Attack)
@@ -1915,8 +1962,9 @@ fn combat_rejected_actions_and_cooperative_cross_player_undo_boundary() {
     assert!(!undo.is_checkpoint_active());
     assert_state_restored_except_epoch(&state, &before, epoch, "Rejected combat actions outside combat");
 
-    // 2. Rejected DeclareBlock (unknown enemy / out-of-range attack_index) and rejected
-    //    ResolveAttack (no declaration / invalid target) inside combat leave UndoStack untouched.
+    // 2. Rejected DeclareBlock (unknown enemy / attack_count(def) bound / missing attacks_blocked
+    //    slot / already-blocked attack) and rejected ResolveAttack (no declaration / invalid
+    //    target) inside combat leave UndoStack untouched.
     execute_enter_combat(
         &mut state,
         0,
@@ -1944,6 +1992,7 @@ fn combat_rejected_actions_and_cooperative_cross_player_undo_boundary() {
         epoch,
     )
     .is_err());
+    // Out-of-range index against enemy definition's attack_count(def) bound.
     assert!(apply_legal_action(
         &mut state,
         &mut undo,
@@ -1965,8 +2014,35 @@ fn combat_rejected_actions_and_cooperative_cross_player_undo_boundary() {
         "Rejected DeclareBlock/ResolveAttack before attack declaration",
     );
 
+    // Defined attack (index 0 < attack_count(def)) with truncated attacks_blocked storage and
+    // sufficient block: tests the pre-save attacks_blocked.len() bound directly (without it,
+    // undo_stack.save would push a snapshot before attacks_blocked.get_mut(0) returned Err).
+    state.players[0].combat_accumulator.block = 4;
+    state.players[0].combat_accumulator.block_elements.physical = 4;
+    state.combat.as_mut().unwrap().enemies[0].attacks_blocked.clear();
+    let before_missing_slot = state.clone();
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DeclareBlock {
+            enemy_instance_id: prowlers_iid.clone(),
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .is_err());
+    assert_eq!(undo.depth(), 1);
+    assert!(!undo.is_checkpoint_active());
+    assert_state_restored_except_epoch(
+        &state,
+        &before_missing_slot,
+        epoch,
+        "Rejected DeclareBlock with missing attacks_blocked slot",
+    );
+
     // Already-blocked attack is ineligible for DeclareBlock and must not mutate undo_stack.
-    state.combat.as_mut().unwrap().enemies[0].attacks_blocked[0] = true;
+    state.combat.as_mut().unwrap().enemies[0].attacks_blocked = vec![true];
     let before_already_blocked = state.clone();
     assert!(apply_legal_action(
         &mut state,
