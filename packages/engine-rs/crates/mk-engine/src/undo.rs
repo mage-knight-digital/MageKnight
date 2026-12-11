@@ -4,8 +4,9 @@
 //! Before each reversible action, the full game state is cloned and pushed onto
 //! a stack. Undo pops the stack and replaces the current state.
 //!
-//! Irreversible actions (tile reveal, RNG-consuming operations, combat entry)
-//! set a checkpoint that clears the stack, preventing undo past that point.
+//! Irreversible actions (tile reveal, RNG-consuming operations, hidden-information
+//! reveals, combat completion) set a checkpoint that clears the stack, preventing
+//! undo past that point.
 
 use mk_types::state::GameState;
 
@@ -48,7 +49,8 @@ impl UndoStack {
     }
 
     /// Set a checkpoint — clears the entire stack.
-    /// Used after irreversible actions (tile reveal, combat entry, etc.).
+    /// Used after irreversible actions (tile reveal, RNG-consuming operations,
+    /// hidden-information reveals, combat completion, etc.).
     pub fn set_checkpoint(&mut self) {
         self.snapshots.clear();
         self.checkpoint_active = true;

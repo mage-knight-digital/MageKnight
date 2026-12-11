@@ -6121,16 +6121,21 @@ fn coop_players_track_knockout_hand_wounds_independently() {
 fn combat_actions_without_active_combat_return_err() {
     let mut state = setup_playing_game(vec!["march"]);
     state.combat = None;
+    let mut undo = UndoStack::new();
 
     assert!(super::combat_actions::apply_auto_damage(&mut state, 0).is_err());
-    assert!(super::combat_actions::apply_end_combat_phase(&mut state, 0).is_err());
+    assert!(super::combat_actions::apply_end_combat_phase(&mut state, 0, &mut undo).is_err());
+    assert!(super::combat_actions::apply_resolve_attack(&mut state, 0, &mut undo).is_err());
     assert!(super::combat_actions::apply_declare_block(
         &mut state,
         0,
         &CombatInstanceId::from("enemy_0"),
         0,
+        &mut undo,
     )
     .is_err());
+    assert!(!undo.can_undo());
+    assert!(!undo.is_checkpoint_active());
 }
 
 #[test]
