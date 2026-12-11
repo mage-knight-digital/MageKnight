@@ -182,6 +182,7 @@ fn create_player(
         cards_played_this_turn: 0,
         wounds_healed_from_hand_this_turn: 0,
         units_healed_this_turn: Vec::new(),
+        units_attacked_or_blocked_this_turn: Vec::new(),
         units_recruited_this_interaction: Vec::new(),
         spell_colors_cast_this_turn: Vec::new(),
         spells_cast_by_color_this_turn: BTreeMap::new(),

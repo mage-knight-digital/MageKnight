@@ -584,7 +584,7 @@ pub enum CardEffect {
     HealAllUnits,
     /// Activate Banner of Protection — flag for end-turn wound removal.
     ActivateBannerProtection,
-    /// Apply FamePerEnemyDefeated tracking modifier (Banner of Glory, etc.).
+    /// Apply FamePerEnemyDefeated tracking modifier (Sword of Justice).
     FamePerEnemyDefeated {
         amount: u32,
         /// If true, summoned enemies don't count.

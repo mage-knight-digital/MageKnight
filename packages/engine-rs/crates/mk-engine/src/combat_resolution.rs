@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use mk_data::cards::CARD_BANNER_OF_GLORY;
 use mk_data::enemies::{attack_count, get_enemy, EnemyDefinition};
 use mk_types::enums::*;
 use mk_types::ids::{CombatInstanceId, EnemyId, ModifierId, PlayerId, UnitInstanceId};
@@ -942,6 +943,45 @@ pub struct UnitDamageResult {
     pub unit_poisoned: bool,
     /// Whether a resistance was consumed for this damage calculation.
     pub resistance_used: bool,
+}
+
+/// Count copies of basic (attached) Banner of Glory assigned to `unit_instance_id`.
+pub(crate) fn attached_banner_of_glory_count(
+    player: &PlayerState,
+    unit_instance_id: &UnitInstanceId,
+) -> u32 {
+    player
+        .attached_banners
+        .iter()
+        .filter(|b| {
+            b.unit_instance_id == *unit_instance_id && b.banner_id.as_str() == CARD_BANNER_OF_GLORY
+        })
+        .count() as u32
+}
+
+/// Compute effective unit armor after `UnitArmorBonus` modifiers and attached Banner of Glory.
+pub(crate) fn effective_unit_armor(
+    state: &GameState,
+    player_idx: usize,
+    unit_idx: usize,
+    base_armor: u32,
+) -> u32 {
+    let player = &state.players[player_idx];
+    let modifier_bonus: i32 = crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Unit {
+            owner_id: &player.id,
+            unit_index: Some(unit_idx),
+        },
+    )
+    .filter_map(|m| match &m.effect {
+        ModifierEffect::UnitArmorBonus { amount } => Some(*amount),
+        _ => None,
+    })
+    .sum();
+    let attached_bonus =
+        attached_banner_of_glory_count(player, &player.units[unit_idx].instance_id) as i32;
+    (base_armor as i32 + modifier_bonus + attached_bonus).max(0) as u32
 }
 
 /// Calculate result of assigning an enemy attack to a unit.

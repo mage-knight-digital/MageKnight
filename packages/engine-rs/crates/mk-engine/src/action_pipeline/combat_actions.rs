@@ -1472,12 +1472,14 @@ pub(super) fn apply_assign_damage_to_unit(
         resistances
     };
 
+    let effective_armor =
+        combat_resolution::effective_unit_armor(state, player_idx, unit_idx, unit_def.armor);
     let damage_result = combat_resolution::calculate_unit_damage(
         effective_damage,
         attack_element,
         is_poison,
         is_paralyze,
-        unit_def.armor,
+        effective_armor,
         unit.wounded,
         unit.used_resistance_this_combat,
         &unit_resistances,

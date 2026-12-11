@@ -1847,6 +1847,7 @@ fn build_combat_transposition_key(
         cards_played_this_turn,
         wounds_healed_from_hand_this_turn,
         units_healed_this_turn,
+        units_attacked_or_blocked_this_turn,
         units_recruited_this_interaction,
         spell_colors_cast_this_turn,
         spells_cast_by_color_this_turn,
@@ -2088,6 +2089,10 @@ fn build_combat_transposition_key(
 
     let sorted_units_healed = sorted_clone(units_healed_this_turn);
     enc.write_slice(&sorted_units_healed, |e, id| e.write_str(id.as_str()));
+    let sorted_units_attacked_or_blocked = sorted_clone(units_attacked_or_blocked_this_turn);
+    enc.write_slice(&sorted_units_attacked_or_blocked, |e, id| {
+        e.write_str(id.as_str())
+    });
     let sorted_units_recruited = sorted_clone(units_recruited_this_interaction);
     enc.write_slice(&sorted_units_recruited, |e, id| e.write_str(id.as_str()));
     let sorted_spell_colors = sorted_unstable_copy(spell_colors_cast_this_turn);
@@ -4967,6 +4972,43 @@ mod tests {
         assert!(
             score_ko.knocked_out,
             "combat-local hand wounds reaching printed hand limit must report knockout"
+        );
+    }
+
+    #[test]
+    fn transposition_key_tracks_units_attacked_or_blocked_order_invariantly() {
+        const UNIT_A: &str = "unit_a";
+        const UNIT_B: &str = "unit_b";
+
+        let base = setup_combat_state(&[TEST_PROWLERS], vec![]);
+        let mut with_a = base.clone();
+        with_a
+            .players[0]
+            .units_attacked_or_blocked_this_turn
+            .push(mk_types::ids::UnitInstanceId::from(UNIT_A));
+        assert_ne!(
+            combat_transposition_key(&base),
+            combat_transposition_key(&with_a),
+            "transposition key must distinguish units_attacked_or_blocked_this_turn"
+        );
+
+        let mut ab = with_a;
+        ab.players[0]
+            .units_attacked_or_blocked_this_turn
+            .push(mk_types::ids::UnitInstanceId::from(UNIT_B));
+
+        let mut ba = base;
+        ba.players[0]
+            .units_attacked_or_blocked_this_turn
+            .push(mk_types::ids::UnitInstanceId::from(UNIT_B));
+        ba.players[0]
+            .units_attacked_or_blocked_this_turn
+            .push(mk_types::ids::UnitInstanceId::from(UNIT_A));
+
+        assert_eq!(
+            combat_transposition_key(&ab),
+            combat_transposition_key(&ba),
+            "transposition key must be permutation-invariant over units_attacked_or_blocked_this_turn"
         );
     }
 }

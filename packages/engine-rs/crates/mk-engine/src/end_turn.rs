@@ -807,6 +807,7 @@ fn reset_player_turn_inner(player: &mut PlayerState, clear_hand_limit_bonus: boo
     player.cards_played_this_turn = 0;
     player.wounds_healed_from_hand_this_turn = 0;
     player.units_healed_this_turn.clear();
+    player.units_attacked_or_blocked_this_turn.clear();
     player.units_recruited_this_interaction.clear();
     player.spell_colors_cast_this_turn.clear();
     player.spells_cast_by_color_this_turn.clear();

@@ -457,6 +457,8 @@ pub struct PlayerState {
     pub cards_played_this_turn: u8,
     pub wounds_healed_from_hand_this_turn: u32,
     pub units_healed_this_turn: Vec<UnitInstanceId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub units_attacked_or_blocked_this_turn: Vec<UnitInstanceId>,
     pub units_recruited_this_interaction: Vec<UnitId>,
     pub spell_colors_cast_this_turn: Vec<ManaColor>,
     pub spells_cast_by_color_this_turn: BTreeMap<ManaColor, u32>,
