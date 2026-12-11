@@ -46,7 +46,7 @@ function isLobby(value: unknown): boolean {
     );
 }
 
-function isCooperativeProposal(value: unknown): boolean {
+export function isCooperativeProposal(value: unknown): boolean {
   if (!isRecord(value)) return false;
   const {
     initiatorId,

@@ -1,9 +1,10 @@
 /* Cooperative Assault launcher and modal overlays */
 
+/* Sits above the End Turn seal; the deck and discard piles cover the bottom-right corner. */
 .coop-assault-launcher {
   position: fixed;
-  bottom: 136px;
-  right: 1rem;
+  bottom: calc(1rem + clamp(80px, 10vh, 140px) + 0.75rem);
+  left: 1rem;
   z-index: 60;
   display: inline-flex;
   align-items: center;
@@ -39,11 +40,11 @@
   background: var(--surface-hover-lift);
   border-color: var(--accent);
   color: var(--text-primary);
-  transform: translateX(-2px);
+  transform: translateX(2px);
 }
 
 .coop-assault-launcher:active {
-  transform: translateX(-1px);
+  transform: translateX(1px);
 }
 
 .coop-assault-panel {

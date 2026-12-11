@@ -348,8 +348,8 @@ function CooperativeAssaultView({
   );
 
   // Move focus into the active dialog on open (unless covered by handoff/reconnect modal),
-  // and restore focus on close. Re-checks on epoch so dismissal of HotseatPassScreen into
-  // another player's dialog moves focus in cleanly.
+  // and restore focus on close. Re-checks on every snapshot so that dismissing the handoff screen
+  // or finishing a reconnect, which can repeat the same epoch, moves focus back in.
   useEffect(() => {
     const dialog = dialogRef.current;
     if (activeModalKind !== null && dialog) {
@@ -383,7 +383,7 @@ function CooperativeAssaultView({
     }
 
     wasAnyModalOpenRef.current = activeModalKind !== null;
-  }, [activeModalKind, epoch, model.mode]);
+  }, [activeModalKind, epoch, model]);
 
   // Trap Tab navigation while this dialog is topmost; suspend during HotseatPassScreen handoff
   useEffect(() => {

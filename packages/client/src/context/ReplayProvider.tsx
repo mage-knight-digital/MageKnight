@@ -16,7 +16,7 @@ import {
   type GameContextValue,
 } from "./GameContext";
 import { SESSION_MODE_REPLAY, type LegalAction } from "../rust";
-import { isActionToken } from "../rust/decodeServerMessage";
+import { isActionToken, isCooperativeProposal } from "../rust/decodeServerMessage";
 import { ReplayContext, type ReplayContextValue } from "./ReplayContext";
 
 // ---------------------------------------------------------------------------
@@ -321,11 +321,10 @@ export function validateReplayArtifact(data: unknown): ReplayArtifactValidationR
     if (entry.message_type !== "state_update" || !entry.payload?.state) {
       continue;
     }
-    const state = entry.payload.state as unknown;
-    const players =
-      typeof state === "object" && state !== null
-        ? (state as { players?: unknown }).players
-        : undefined;
+    const { players, pendingCooperativeAssault } = entry.payload.state as {
+      players?: unknown;
+      pendingCooperativeAssault?: unknown;
+    };
     if (!Array.isArray(players) || !players.every(isValidReplayPlayer)) {
       return {
         ok: false,
@@ -334,8 +333,22 @@ export function validateReplayArtifact(data: unknown): ReplayArtifactValidationR
           "Invalid artifact format: state_update entry must include a valid 'players' array.",
       };
     }
-    const legalActions: unknown = entry.payload.legal_actions ?? [];
-    if (!Array.isArray(legalActions) || !legalActions.every(isActionToken)) {
+    if (
+      pendingCooperativeAssault !== undefined &&
+      !isCooperativeProposal(pendingCooperativeAssault)
+    ) {
+      return {
+        ok: false,
+        code: REPLAY_ERROR_INVALID_STRUCTURE,
+        message:
+          "Invalid artifact format: state_update entry contains a malformed 'pendingCooperativeAssault'.",
+      };
+    }
+    const legalActions: unknown = entry.payload.legal_actions;
+    if (
+      legalActions !== undefined &&
+      !(Array.isArray(legalActions) && legalActions.every(isActionToken))
+    ) {
       return {
         ok: false,
         code: REPLAY_ERROR_INVALID_STRUCTURE,

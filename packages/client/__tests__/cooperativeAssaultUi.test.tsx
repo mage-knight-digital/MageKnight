@@ -1651,6 +1651,8 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
       expect(reconnectHarness.socketCount()).toBeGreaterThanOrEqual(2);
       reconnectHarness.flush();
       expect(reconnectHarness.dom.query(".online-reconnect-overlay")).toBeNull();
+      // The same epoch is redelivered, so focus must return without waiting for a Tab press
+      expect(pendingDialog?.contains(document.activeElement)).toBe(true);
 
       // With reconnect overlay cleared, Tab traps back inside the waiting initiator dialog
       act(() => {

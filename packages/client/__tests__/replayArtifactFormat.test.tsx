@@ -259,15 +259,19 @@ describe("replay artifact boundary validation and format fixtures", () => {
     }
   });
 
-  it("rejects malformed legal_actions and accepts wire tokens and mk-cli debug strings", () => {
-    const validateActions = (legalActions: unknown) =>
+  it("rejects malformed legal_actions and proposals, and accepts wire tokens and mk-cli debug strings", () => {
+    const validateFrame = (legalActions: unknown, stateFields: object = {}) =>
       validateReplayArtifact({
         run: { seed: 1, outcome: "ended", steps: 1 },
         messageLog: [
           {
             player_id: "player_0",
             message_type: "state_update",
-            payload: { state: createMinimalState(), events: [], legal_actions: legalActions },
+            payload: {
+              state: { ...createMinimalState(), ...stateFields },
+              events: [],
+              legal_actions: legalActions,
+            },
           },
         ],
       });
@@ -280,7 +284,7 @@ describe("replay artifact boundary validation and format fixtures", () => {
       ],
     };
 
-    const accepted = validateActions([
+    const accepted = validateFrame([
       "EndTurn",
       'PlayCardBasic { hand_index: 0, card_id: CardId("march") }',
       { ProposeCooperativeAssault: propose },
@@ -288,7 +292,26 @@ describe("replay artifact boundary validation and format fixtures", () => {
     ]);
     expect(accepted.ok).toBe(true);
 
+    const proposal = {
+      initiatorId: "player_0",
+      initiatorIdx: 0,
+      hexCoord: { q: 2, r: 0 },
+      invitedPlayerIds: ["player_1"],
+      invitedPlayerIdxs: [1],
+      distribution: [{ playerId: "player_0", playerIdx: 0, enemyCount: 1 }],
+      acceptedPlayerIds: [],
+      acceptedPlayerIdxs: [],
+    };
+    expect(validateFrame([], { pendingCooperativeAssault: proposal }).ok).toBe(true);
+    const malformedProposal = validateFrame([], {
+      pendingCooperativeAssault: { ...proposal, distribution: null },
+    });
+    expect(malformedProposal.ok ? "accepted" : malformedProposal.code).toBe(
+      REPLAY_ERROR_INVALID_STRUCTURE
+    );
+
     for (const malformed of [
+      null,
       "EndTurn",
       [null],
       [{ ProposeCooperativeAssault: null }],
@@ -296,7 +319,7 @@ describe("replay artifact boundary validation and format fixtures", () => {
       [{ ProposeCooperativeAssault: { ...propose, distribution: [null] } }],
       [{ RespondToCooperativeProposal: {} }],
     ]) {
-      const result = validateActions(malformed);
+      const result = validateFrame(malformed);
       expect(result.ok ? "accepted" : result.code, JSON.stringify(malformed)).toBe(
         REPLAY_ERROR_INVALID_STRUCTURE
       );
