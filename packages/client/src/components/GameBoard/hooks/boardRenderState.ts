@@ -258,6 +258,20 @@ export function computeHeroRenderSignature(
 }
 
 /**
+ * Compute a deterministic key for shield token rendering combining hex shield stacks
+ * with player-to-hero bindings (used for shield color and hero initial).
+ */
+export function computeShieldRenderKey(
+  mapShieldsSignature: string,
+  players: readonly Pick<ClientPlayer, "id" | "hero">[] | null | undefined
+): string {
+  const playerHeroes = players
+    ? players.map((p) => `${p.id}:${p.hero}`).join("|")
+    : "";
+  return `${mapShieldsSignature}#${playerHeroes}`;
+}
+
+/**
  * Compute the visual key for a single hero container so position-only moves avoid rebuilding sprites/masks.
  */
 export function computeHeroVisualKey(

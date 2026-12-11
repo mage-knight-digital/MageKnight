@@ -6786,9 +6786,13 @@ fn issue_474_resolve_city_leader_counts_and_earliest_shield_tie_break() {
     use crate::end_turn::resolve_city_leader;
     use mk_types::ids::PlayerId;
 
-    let p0 = PlayerId::from("player_0");
-    let p1 = PlayerId::from("player_1");
-    let p2 = PlayerId::from("player_2");
+    const PLAYER_0: &str = "player_0";
+    const PLAYER_1: &str = "player_1";
+    const PLAYER_2: &str = "player_2";
+
+    let p0 = PlayerId::from(PLAYER_0);
+    let p1 = PlayerId::from(PLAYER_1);
+    let p2 = PlayerId::from(PLAYER_2);
 
     assert_eq!(resolve_city_leader(&[]), None);
     assert_eq!(resolve_city_leader(std::slice::from_ref(&p0)), Some(&p0));
@@ -7600,4 +7604,253 @@ fn issue_474_coop_failure_without_assault_origin_leaves_unmoved_positions_intact
     assert_eq!(hex.shield_tokens, vec![state.players[1].id.clone()]);
     assert_eq!(state.players[0].position, Some(p0_start));
     assert_eq!(state.players[1].position, Some(p1_start));
+}
+
+#[test]
+fn issue_474_rampaging_victory_and_conquered_dungeon_reentry_add_no_shields() {
+    use mk_data::cards::CARD_MARCH;
+
+    const TOKEN_PROWLERS: &str = "prowlers_1";
+    const TOKEN_DUNGEON_ENEMY: &str = "crypt_worm_1";
+
+    // 1. Defeating a rampaging enemy on a siteless hex via ChallengeRampaging must not place a shield.
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let origin = HexCoord::new(0, 0);
+    let rampaging_coord = HexCoord::new(1, 0);
+    state.players[0].position = Some(origin);
+    {
+        let hex = state.map.hexes.get_mut(&rampaging_coord.key()).unwrap();
+        hex.site = None;
+        hex.shield_tokens.clear();
+        hex.rampaging_enemies.clear();
+        hex.enemies.clear();
+        hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+        hex.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(TOKEN_PROWLERS),
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+    }
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ChallengeRampaging {
+            hex: rampaging_coord,
+        },
+        epoch,
+    )
+    .unwrap();
+    crate::combat::settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
+    super::combat_end::end_combat(&mut state, 0);
+
+    assert!(
+        state
+            .map
+            .hexes
+            .get(&rampaging_coord.key())
+            .unwrap()
+            .shield_tokens
+            .is_empty(),
+        "Defeating a rampaging enemy on a siteless hex must never push a shield token"
+    );
+
+    // 2. Re-entering and clearing an already-conquered Dungeon must not add a duplicate shield.
+    let dungeon_coord = place_player_on_site(&mut state, SiteType::Dungeon);
+    let p0_id = state.players[0].id.clone();
+    {
+        let hex = state.map.hexes.get_mut(&dungeon_coord.key()).unwrap();
+        let site = hex.site.as_mut().unwrap();
+        site.is_conquered = true;
+        site.owner = Some(p0_id.clone());
+        hex.shield_tokens = vec![p0_id.clone()];
+    }
+    state.players[0]
+        .flags
+        .remove(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::HAS_COMBATTED_THIS_TURN);
+    state.enemy_tokens.brown_draw = vec![EnemyTokenId::from(TOKEN_DUNGEON_ENEMY)];
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch).unwrap();
+    crate::combat::settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
+    super::combat_end::end_combat(&mut state, 0);
+
+    assert_eq!(
+        state
+            .map
+            .hexes
+            .get(&dungeon_coord.key())
+            .unwrap()
+            .shield_tokens,
+        vec![p0_id],
+        "Re-entering an already-conquered Dungeon must not push a duplicate shield token"
+    );
+}
+
+#[test]
+fn issue_474_multi_wave_city_assault_via_move_does_not_redraw_garrison() {
+    let mut state = crate::setup::create_two_player_game(88, Hero::Arythea, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.scenario_config.cities_can_be_entered = true;
+    state.scenario_config.default_city_level = 1; // Blue level 1 = 2 defenders
+
+    let p0_id = state.players[0].id.clone();
+    let p1_id = state.players[1].id.clone();
+    let origin = HexCoord::new(0, 0);
+    let city_coord = HexCoord::new(1, 0);
+    let high_city_coord = HexCoord::new(0, 1);
+
+    // Prepare an unconquered Blue Level 1 city with NO pre-drawn enemies (real explored city).
+    {
+        let hex = state.map.hexes.get_mut(&city_coord.key()).unwrap();
+        hex.terrain = Terrain::Plains;
+        hex.enemies.clear();
+        hex.rampaging_enemies.clear();
+        hex.shield_tokens.clear();
+        hex.site = Some(Site {
+            site_type: SiteType::City,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            city_color: Some(BasicManaColor::Blue),
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+    }
+    state.cities.insert(
+        city_coord.key(),
+        CityState {
+            color: BasicManaColor::Blue,
+            garrison: Vec::new(),
+            level: 1,
+        },
+    );
+
+    // Wave 1: P0 moves into city, draws 2 defenders, defeats 1, fails and withdraws.
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 10;
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::Move {
+            target: city_coord,
+            cost: 2,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().enemies.len(), 2);
+    crate::combat::settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
+    super::combat_end::end_combat(&mut state, 0);
+
+    {
+        let hex = state.map.hexes.get(&city_coord.key()).unwrap();
+        assert!(!hex.site.as_ref().unwrap().is_conquered);
+        assert_eq!(hex.enemies.len(), 1);
+        assert_eq!(hex.shield_tokens, vec![p0_id.clone()]);
+    }
+
+    // Wave 2: P1 moves into the same city — must fight ONLY the 1 surviving defender, not redraw 2 more.
+    state.players[1].position = Some(origin);
+    state.players[1].move_points = 10;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::Move {
+            target: city_coord,
+            cost: 2,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(
+        state.combat.as_ref().unwrap().enemies.len(),
+        1,
+        "Wave 2 Move must not redraw a second city garrison on top of surviving defenders"
+    );
+    crate::combat::settle_defeated_enemies(&mut state, 1, &[0]).unwrap();
+    super::combat_end::end_combat(&mut state, 1);
+
+    let hex = state.map.hexes.get(&city_coord.key()).unwrap();
+    assert!(hex.site.as_ref().unwrap().is_conquered);
+    assert_eq!(hex.shield_tokens, vec![p0_id.clone(), p1_id]);
+    assert_eq!(
+        hex.site.as_ref().unwrap().owner,
+        Some(p0_id),
+        "Wave 1 earliest shield must win 1-1 tie after Wave 2 conquest via Move"
+    );
+
+    // High-level (5-defender) city Wave 2 via Move must not overflow MAX_HEX_ENEMIES (8).
+    {
+        let hex = state.map.hexes.get_mut(&high_city_coord.key()).unwrap();
+        hex.terrain = Terrain::Plains;
+        hex.enemies.clear();
+        hex.rampaging_enemies.clear();
+        hex.shield_tokens.clear();
+        hex.site = Some(Site {
+            site_type: SiteType::City,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            city_color: Some(BasicManaColor::Blue),
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+    }
+    state.cities.insert(
+        high_city_coord.key(),
+        CityState {
+            color: BasicManaColor::Blue,
+            garrison: Vec::new(),
+            level: 10, // 5 defenders
+        },
+    );
+    state.players[0].position = Some(origin);
+    state.players[0].move_points = 10;
+    state.players[0]
+        .flags
+        .remove(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::HAS_COMBATTED_THIS_TURN);
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::Move {
+            target: high_city_coord,
+            cost: 2,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().enemies.len(), 5);
+    crate::combat::settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
+    super::combat_end::end_combat(&mut state, 0);
+
+    // Wave 2 with 4 survivors must fight exactly 4 (would panic with 4 + 5 > 8 before fix).
+    state.players[1].position = Some(origin);
+    state.players[1].move_points = 10;
+    state.players[1]
+        .flags
+        .remove(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::HAS_COMBATTED_THIS_TURN);
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::Move {
+            target: high_city_coord,
+            cost: 2,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().enemies.len(), 4);
 }

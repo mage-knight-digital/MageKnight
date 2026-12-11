@@ -5,6 +5,7 @@ import {
   HERO_ARYTHEA,
   HERO_GOLDYX,
   HERO_TOVAK,
+  MANA_BLUE,
   TERRAIN_PLAINS,
   type ClientHexState,
   type ClientSite,
@@ -22,10 +23,17 @@ import {
   createMockGameContext,
 } from "./helpers/clientStateFixtures";
 
+const PLAYER_0 = "player_0";
+const PLAYER_1 = "player_1";
+const PLAYER_2 = "player_2";
+const SITE_TYPE_CITY = "city";
+const TILE_CORE_CITY_BLUE = "core_city_blue";
+const CITY_HEX_KEY = "5,5";
+
 const PLAYERS = [
-  createMinimalPlayer({ id: "player_0", hero: HERO_ARYTHEA }),
-  createMinimalPlayer({ id: "player_1", hero: HERO_TOVAK }),
-  createMinimalPlayer({ id: "player_2", hero: HERO_GOLDYX }),
+  createMinimalPlayer({ id: PLAYER_0, hero: HERO_ARYTHEA }),
+  createMinimalPlayer({ id: PLAYER_1, hero: HERO_TOVAK }),
+  createMinimalPlayer({ id: PLAYER_2, hero: HERO_GOLDYX }),
 ];
 
 function createCityHex(
@@ -36,16 +44,16 @@ function createCityHex(
   } = {}
 ): ClientHexState {
   const site: ClientSite = {
-    siteType: "city",
+    siteType: SITE_TYPE_CITY,
     owner: overrides.owner ?? null,
     isConquered: overrides.isConquered ?? false,
     isBurned: false,
-    cityColor: "blue",
+    cityColor: MANA_BLUE,
   };
   return {
     coord: { q: 5, r: 5 },
     terrain: TERRAIN_PLAINS,
-    tileId: "core_city_blue",
+    tileId: TILE_CORE_CITY_BLUE,
     site,
     rampagingEnemies: [],
     enemies: [],
@@ -58,25 +66,25 @@ describe("cityShields helpers", () => {
   it("resolves City Leader by highest count and earliest shield tie-break", () => {
     expect(resolveCityLeader(undefined)).toBeNull();
     expect(resolveCityLeader([])).toBeNull();
-    expect(resolveCityLeader(["player_0"])).toBe("player_0");
-    expect(resolveCityLeader(["player_0", "player_1", "player_1"])).toBe("player_1");
-    // Interleaved 2-2 tie: player_0 reaches 2 before player_1 does, but player_1 placed index 0.
-    expect(resolveCityLeader(["player_1", "player_0", "player_0", "player_1"])).toBe("player_1");
+    expect(resolveCityLeader([PLAYER_0])).toBe(PLAYER_0);
+    expect(resolveCityLeader([PLAYER_0, PLAYER_1, PLAYER_1])).toBe(PLAYER_1);
+    // Interleaved 2-2 tie: PLAYER_0 reaches 2 before PLAYER_1 does, but PLAYER_1 placed index 0.
+    expect(resolveCityLeader([PLAYER_1, PLAYER_0, PLAYER_0, PLAYER_1])).toBe(PLAYER_1);
     // 3-way 1-1-1 tie picks earliest placement.
-    expect(resolveCityLeader(["player_2", "player_0", "player_1"])).toBe("player_2");
+    expect(resolveCityLeader([PLAYER_2, PLAYER_0, PLAYER_1])).toBe(PLAYER_2);
   });
 
   it("summarizes shield entries leader-first with resolved hero display names", () => {
     const summary = summarizeCityShields(
-      ["player_0", "player_1", "player_1"],
+      [PLAYER_0, PLAYER_1, PLAYER_1],
       PLAYERS
     );
     expect(summary).not.toBeNull();
-    expect(summary!.leaderId).toBe("player_1");
+    expect(summary!.leaderId).toBe(PLAYER_1);
     expect(summary!.total).toBe(3);
     expect(summary!.entries.map((e) => [e.playerId, e.displayName, e.count, e.isLeader])).toEqual([
-      ["player_1", "Tovak", 2, true],
-      ["player_0", "Arythea", 1, false],
+      [PLAYER_1, "Tovak", 2, true],
+      [PLAYER_0, "Arythea", 1, false],
     ]);
   });
 });
@@ -85,8 +93,8 @@ describe("SiteTooltipContent & HexTooltip shield stack display", () => {
   it("renders City Leader and Participant badges on a conquered city", () => {
     const hex = createCityHex({
       isConquered: true,
-      owner: "player_1",
-      shieldTokens: ["player_0", "player_1", "player_1"],
+      owner: PLAYER_1,
+      shieldTokens: [PLAYER_0, PLAYER_1, PLAYER_1],
     });
     const html = renderToStaticMarkup(
       <HexTooltip
@@ -108,8 +116,8 @@ describe("SiteTooltipContent & HexTooltip shield stack display", () => {
     expect(html).toContain("1 shield");
     expect(html).toContain("Leader +2 / Participant +1 hand limit");
     // Leader row appears before participant row.
-    expect(html.indexOf('data-player-id="player_1"')).toBeLessThan(
-      html.indexOf('data-player-id="player_0"')
+    expect(html.indexOf(`data-player-id="${PLAYER_1}"`)).toBeLessThan(
+      html.indexOf(`data-player-id="${PLAYER_0}"`)
     );
   });
 
@@ -117,7 +125,7 @@ describe("SiteTooltipContent & HexTooltip shield stack display", () => {
     const hex = createCityHex({
       isConquered: false,
       owner: null,
-      shieldTokens: ["player_0"],
+      shieldTokens: [PLAYER_0],
     });
     const html = renderToStaticMarkup(
       <SiteTooltipContent
@@ -164,8 +172,8 @@ describe("SitePanel city shield stack display", () => {
   it("renders tied City Leader vs Participant badges using earliest-shield tie-break", () => {
     const hex = createCityHex({
       isConquered: true,
-      owner: "player_1",
-      shieldTokens: ["player_1", "player_0", "player_0", "player_1"],
+      owner: PLAYER_1,
+      shieldTokens: [PLAYER_1, PLAYER_0, PLAYER_0, PLAYER_1],
     });
     const state = createMinimalState({ players: PLAYERS });
     const ctx = createMockGameContext(state, []);
@@ -183,8 +191,8 @@ describe("SitePanel city shield stack display", () => {
     expect(html).toContain("Arythea");
     expect(html).toContain("Participant");
     expect(html).toContain("Leader: +2 hand limit");
-    expect(html.indexOf('data-player-id="player_1"')).toBeLessThan(
-      html.indexOf('data-player-id="player_0"')
+    expect(html.indexOf(`data-player-id="${PLAYER_1}"`)).toBeLessThan(
+      html.indexOf(`data-player-id="${PLAYER_0}"`)
     );
   });
 
@@ -192,7 +200,7 @@ describe("SitePanel city shield stack display", () => {
     const hex = createCityHex({
       isConquered: false,
       owner: null,
-      shieldTokens: ["player_0"],
+      shieldTokens: [PLAYER_0],
     });
     const state = createMinimalState({ players: PLAYERS });
     const ctx = createMockGameContext(state, []);
@@ -217,19 +225,19 @@ describe("Pixi renderShieldTokens", () => {
     const { layers } = createWorldLayers();
     const hex = createCityHex({
       isConquered: true,
-      owner: "player_1",
-      shieldTokens: ["player_0", "player_1", "player_1"],
+      owner: PLAYER_1,
+      shieldTokens: [PLAYER_0, PLAYER_1, PLAYER_1],
     });
 
-    renderShieldTokens(layers, { "5,5": hex }, PLAYERS);
+    renderShieldTokens(layers, { [CITY_HEX_KEY]: hex }, PLAYERS);
 
     expect(layers.shields.children.length).toBe(1);
     const stack = layers.shields.children[0] as Container;
-    expect(stack.label).toBe("shield-stack-5,5");
+    expect(stack.label).toBe(`shield-stack-${CITY_HEX_KEY}`);
     expect(stack.children.map((c) => c.label)).toEqual([
-      "shield-token-0-player_0",
-      "shield-token-1-player_1",
-      "shield-token-2-player_1",
+      `shield-token-0-${PLAYER_0}`,
+      `shield-token-1-${PLAYER_1}`,
+      `shield-token-2-${PLAYER_1}`,
     ]);
 
     // Strictly left-to-right chronological placement order.
@@ -237,7 +245,7 @@ describe("Pixi renderShieldTokens", () => {
     expect(xs[0]!).toBeLessThan(xs[1]!);
     expect(xs[1]!).toBeLessThan(xs[2]!);
 
-    // Leader crown marker placed only on leader's first shield (index 1, player_1).
+    // Leader crown marker placed only on leader's first shield (index 1, PLAYER_1).
     const token0 = stack.children[0] as Container;
     const token1 = stack.children[1] as Container;
     const token2 = stack.children[2] as Container;
@@ -251,19 +259,19 @@ describe("Pixi renderShieldTokens", () => {
     const partialHex = createCityHex({
       isConquered: false,
       owner: null,
-      shieldTokens: ["player_0"],
+      shieldTokens: [PLAYER_0],
     });
 
-    renderShieldTokens(layers, { "5,5": partialHex }, PLAYERS);
+    renderShieldTokens(layers, { [CITY_HEX_KEY]: partialHex }, PLAYERS);
 
     expect(layers.shields.children.length).toBe(1);
     const stack = layers.shields.children[0] as Container;
-    expect(stack.children.map((c) => c.label)).toEqual(["shield-token-0-player_0"]);
+    expect(stack.children.map((c) => c.label)).toEqual([`shield-token-0-${PLAYER_0}`]);
     const token0 = stack.children[0] as Container;
     expect(token0.children.some((c) => c.label === "shield-leader-marker")).toBe(false);
 
     // Scrubbing backward to no shields removes all previous shield containers.
-    renderShieldTokens(layers, { "5,5": createCityHex({ shieldTokens: [] }) }, PLAYERS);
+    renderShieldTokens(layers, { [CITY_HEX_KEY]: createCityHex({ shieldTokens: [] }) }, PLAYERS);
     expect(layers.shields.children.length).toBe(0);
   });
 });

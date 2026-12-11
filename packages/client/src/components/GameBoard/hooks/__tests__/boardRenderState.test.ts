@@ -14,6 +14,7 @@ import {
   computeHeroRenderSignature,
   computeHeroVisualKey,
   computeMapRenderSignatures,
+  computeShieldRenderKey,
   getPositionedPlayerIds,
   getTileSlots,
   planBoardLayerUpdates,
@@ -446,6 +447,18 @@ describe("boardRenderState", () => {
       renderRuins: false,
       renderShields: true,
     });
+
+    // Shield render key changes when player hero bindings change even if shield layout is unchanged.
+    const shieldsSig = computeMapRenderSignatures(conqueredCityMap).shields;
+    const keyBefore = computeShieldRenderKey(shieldsSig, [
+      createMinimalPlayer({ id: "player_0", hero: HERO_ARYTHEA }),
+      createMinimalPlayer({ id: "player_1", hero: HERO_TOVAK }),
+    ]);
+    const keyAfterHeroChange = computeShieldRenderKey(shieldsSig, [
+      createMinimalPlayer({ id: "player_0", hero: HERO_TOVAK }),
+      createMinimalPlayer({ id: "player_1", hero: HERO_ARYTHEA }),
+    ]);
+    expect(keyAfterHeroChange).not.toBe(keyBefore);
   });
 
   it("supports replay backward scrubbing for removed tiles and unrevealed enemies", () => {

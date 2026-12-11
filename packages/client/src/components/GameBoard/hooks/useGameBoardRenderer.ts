@@ -50,6 +50,7 @@ import {
   computeHeroRenderSignature,
   computeHeroVisualKey,
   computeMapRenderSignatures,
+  computeShieldRenderKey,
   getPositionedPlayerIds,
   getTileSlots,
   planBoardLayerUpdates,
@@ -122,6 +123,7 @@ export function useGameBoardRenderer({
   const prevHeroPositionsRef = useRef<Map<string, HexCoord>>(new Map());
   const prevHeroVisualKeysRef = useRef<Map<string, string>>(new Map());
   const prevMapSignaturesRef = useRef<MapRenderSignatures | null>(null);
+  const lastRenderedShieldKeyRef = useRef<string | null>(null);
   const introPlayedRef = useRef(false);
   const introInProgressRef = useRef(false);
   const prevTileCountRef = useRef(0);
@@ -142,6 +144,10 @@ export function useGameBoardRenderer({
 
   const mapSignatures = useMemo(() => computeMapRenderSignatures(map), [map]);
   const mapRenderSignature = mapSignatures.combined;
+  const shieldRenderKey = useMemo(
+    () => computeShieldRenderKey(mapSignatures.shields, players),
+    [mapSignatures.shields, players]
+  );
   const hasHeroRightClick = Boolean(onHeroRightClick);
   const heroRenderSignature = useMemo(
     () => computeHeroRenderSignature(players, myPlayerId, hasHeroRightClick),
@@ -214,6 +220,7 @@ export function useGameBoardRenderer({
     clearAllTimers();
     revealingHexKeysRef.current = new Set();
     prevMapSignaturesRef.current = null;
+    lastRenderedShieldKeyRef.current = null;
     prevHeroPositionsRef.current = new Map();
     prevHeroVisualKeysRef.current = new Map();
     introInProgressRef.current = false;
@@ -626,11 +633,16 @@ export function useGameBoardRenderer({
                   );
                   if (isCancelledOrReset()) return;
 
-                  // Render placed shield tokens on sites/cities
+                  // Render placed shield tokens on sites/cities and commit shield key only after render
+                  const introShieldPlayers = latestPlayersRef.current ?? [];
                   renderShieldTokens(
                     layers,
                     currentMap.hexes,
-                    latestPlayersRef.current ?? []
+                    introShieldPlayers
+                  );
+                  lastRenderedShieldKeyRef.current = computeShieldRenderKey(
+                    currentSignatures.shields,
+                    introShieldPlayers
                   );
 
                   // Render all heroes with intro animation using latest player state
@@ -893,8 +905,16 @@ export function useGameBoardRenderer({
           }
         }
 
-        if (layerPlan.renderShields) {
+        const targetShieldKey = computeShieldRenderKey(
+          currentSignatures.shields,
+          currentPlayers
+        );
+        if (
+          layerPlan.renderShields ||
+          lastRenderedShieldKeyRef.current !== targetShieldKey
+        ) {
           renderShieldTokens(layers, currentMap.hexes, currentPlayers);
+          lastRenderedShieldKeyRef.current = targetShieldKey;
         }
 
         prevMapSignaturesRef.current = resolvePostRenderMapSignatures(
@@ -937,6 +957,7 @@ export function useGameBoardRenderer({
   }, [
     isInitialized,
     mapRenderSignature,
+    shieldRenderKey,
     postFlipUpdateCounter,
     centerAndApplyCamera,
     emitAnimationEvent,

@@ -416,7 +416,7 @@ fn detect_assault(state: &GameState, player_idx: usize, target: HexCoord) -> Opt
     }
 
     Some(AssaultInfo {
-        needs_city_draw: site.site_type == SiteType::City,
+        needs_city_draw: site.site_type == SiteType::City && hex.enemies.is_empty(),
         city_color: site.city_color,
         city_level: city_level_at(state, target),
         is_other_player_keep: false,
@@ -486,6 +486,15 @@ fn draw_city_defenders(
         None => return, // No city color means no garrison to draw
     };
 
+    if state
+        .map
+        .hexes
+        .get(&target.key())
+        .is_none_or(|hex| !hex.enemies.is_empty())
+    {
+        return;
+    }
+
     let garrison = get_city_garrison(color, city_level);
 
     let mut drawn: Vec<HexEnemy> = Vec::new();
@@ -503,6 +512,9 @@ fn draw_city_defenders(
 
     if let Some(hex) = state.map.hexes.get_mut(&target.key()) {
         for enemy in drawn {
+            if hex.enemies.is_full() {
+                break;
+            }
             hex.enemies.push(enemy);
         }
     }

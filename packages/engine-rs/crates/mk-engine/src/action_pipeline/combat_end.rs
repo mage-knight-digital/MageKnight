@@ -386,9 +386,9 @@ fn resolve_site_conquest(
                             if !site.is_conquered {
                                 site.is_conquered = true;
                                 site.owner = Some(player_id.clone());
+                                hex.shield_tokens.push(player_id);
                             }
                         }
-                        hex.shield_tokens.push(player_id);
                     }
                 }
             }
@@ -465,9 +465,9 @@ fn resolve_site_conquest(
                                 site.is_conquered = true;
                                 site.owner = Some(player_id.clone());
                                 outcomes.conquered_site_type = Some(site.site_type);
+                                hex.shield_tokens.push(player_id.clone());
                             }
                         }
-                        hex.shield_tokens.push(player_id.clone());
                     }
                 }
             }
