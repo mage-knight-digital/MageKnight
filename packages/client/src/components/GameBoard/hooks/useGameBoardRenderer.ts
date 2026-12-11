@@ -37,6 +37,7 @@ import {
   renderEnemies,
   animateEnemyFlips,
   renderRuinsTokens,
+  renderShieldTokens,
   renderHeroIntoContainer,
   getOrCreateHeroContainer,
   cleanupStaleHeroContainers,
@@ -625,6 +626,13 @@ export function useGameBoardRenderer({
                   );
                   if (isCancelledOrReset()) return;
 
+                  // Render placed shield tokens on sites/cities
+                  renderShieldTokens(
+                    layers,
+                    currentMap.hexes,
+                    latestPlayersRef.current ?? []
+                  );
+
                   // Render all heroes with intro animation using latest player state
                   const introPlayers = latestPlayersRef.current ?? [];
                   const introMyPlayerId = latestMyPlayerIdRef.current;
@@ -883,6 +891,10 @@ export function useGameBoardRenderer({
             await renderRuinsTokens(layers, currentMap.hexes);
             if (isCancelledOrReset()) return;
           }
+        }
+
+        if (layerPlan.renderShields) {
+          renderShieldTokens(layers, currentMap.hexes, currentPlayers);
         }
 
         prevMapSignaturesRef.current = resolvePostRenderMapSignatures(

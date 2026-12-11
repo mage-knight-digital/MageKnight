@@ -153,6 +153,89 @@
   flex: 1;
 }
 
+.site-tooltip__shields {
+  margin-top: 0.25rem;
+  padding-top: 0.4rem;
+  border-top: 1px solid rgba(107, 83, 68, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+
+  /* Staggered animation */
+  opacity: 0;
+  animation: line-appear 0.25s ease-out forwards;
+}
+
+.site-tooltip__shields-title {
+  font-size: clamp(0.7rem, 1.05vw, 0.9rem);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #e8c476;
+}
+
+.site-tooltip__shield-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.site-tooltip__shield-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  font-size: clamp(0.75rem, 1.15vw, 0.95rem);
+  color: #e6d8be;
+}
+
+.site-tooltip__shield-swatch {
+  width: 0.65em;
+  height: 0.65em;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  flex-shrink: 0;
+}
+
+.site-tooltip__shield-name {
+  font-weight: 600;
+}
+
+.site-tooltip__shield-role {
+  font-size: 0.72em;
+  padding: 0.08em 0.35em;
+  border-radius: 3px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  font-weight: 700;
+}
+
+.site-tooltip__shield-role--leader {
+  background: rgba(255, 215, 0, 0.22);
+  border: 1px solid rgba(255, 215, 0, 0.65);
+  color: #ffd700;
+}
+
+.site-tooltip__shield-role--participant {
+  background: rgba(168, 152, 120, 0.18);
+  border: 1px solid rgba(168, 152, 120, 0.4);
+  color: #c8ba9e;
+}
+
+.site-tooltip__shield-count {
+  margin-left: auto;
+  color: #b8a88c;
+  font-size: 0.85em;
+}
+
+.site-tooltip__shields-note {
+  font-size: clamp(0.68rem, 1vw, 0.84rem);
+  color: #b8a88c;
+  font-style: italic;
+}
+
 /* ============================================
    Enemy Tooltip Content
    ============================================ */

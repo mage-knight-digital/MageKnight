@@ -8,8 +8,9 @@
  * - Special rules (night mana, no units, etc.)
  */
 
-import type { ClientSite, ClientHexEnemy, TimeOfDay } from "@mage-knight/shared";
+import type { ClientSite, ClientHexEnemy, ClientPlayer, TimeOfDay } from "@mage-knight/shared";
 import { TIME_OF_DAY_NIGHT, getSiteTooltipInfo } from "@mage-knight/shared";
+import { summarizeCityShields } from "../../utils/cityShields";
 import { CrystalIcon, GameIcon } from "../Icons";
 import { getTooltipLineStyle } from "./tooltipAnimation";
 
@@ -38,6 +39,10 @@ export interface SiteTooltipContentProps {
   timeOfDay?: TimeOfDay;
   /** Enemies on this hex (for showing enemy info) */
   enemies?: readonly ClientHexEnemy[];
+  /** Chronological shield tokens placed on this hex */
+  shieldTokens?: readonly string[];
+  /** Players in game (for resolving hero names & shield colors) */
+  players?: readonly Pick<ClientPlayer, "id" | "hero">[];
 }
 
 interface SiteInfo {
@@ -229,12 +234,23 @@ function getSiteInfo({ site, timeOfDay, enemies }: GetSiteInfoOptions): SiteInfo
   }
 }
 
-export function SiteTooltipContent({ site, isAnimating, startIndex = 0, timeOfDay, enemies }: SiteTooltipContentProps) {
+export function SiteTooltipContent({
+  site,
+  isAnimating,
+  startIndex = 0,
+  timeOfDay,
+  enemies,
+  shieldTokens,
+  players,
+}: SiteTooltipContentProps) {
   const info = getSiteInfo({ site, timeOfDay, enemies });
+  const cityShields =
+    site.siteType === SITE_CITY ? summarizeCityShields(shieldTokens, players) : null;
   const fightIndex = startIndex + 2;
   const rewardIndex = fightIndex + (info.fight ? 1 : 0);
   const interactionIndex = rewardIndex + (info.reward ? 1 : 0);
   const specialBaseIndex = interactionIndex + (info.interaction ? 1 : 0);
+  const shieldsIndex = specialBaseIndex + (info.special?.length ?? 0);
 
   return (
     <div className="site-tooltip">
@@ -288,6 +304,52 @@ export function SiteTooltipContent({ site, isAnimating, startIndex = 0, timeOfDa
           <span className="site-tooltip__line-text">{rule}</span>
         </div>
       ))}
+
+      {cityShields && (
+        <div
+          className="site-tooltip__shields"
+          data-testid="site-tooltip-shields"
+          style={getTooltipLineStyle(shieldsIndex, isAnimating)}
+        >
+          <div className="site-tooltip__shields-title">
+            {site.isConquered ? "City Shields" : "Partial Assault Shields"}
+          </div>
+          <ul className="site-tooltip__shield-list">
+            {cityShields.entries.map((entry) => (
+              <li
+                key={entry.playerId}
+                className="site-tooltip__shield-row"
+                data-player-id={entry.playerId}
+              >
+                <span
+                  className="site-tooltip__shield-swatch"
+                  style={{ backgroundColor: entry.colorHex }}
+                />
+                <span className="site-tooltip__shield-name">{entry.displayName}</span>
+                {site.isConquered && (
+                  <span
+                    className={`site-tooltip__shield-role ${
+                      entry.isLeader
+                        ? "site-tooltip__shield-role--leader"
+                        : "site-tooltip__shield-role--participant"
+                    }`}
+                  >
+                    {entry.isLeader ? "Leader" : "Participant"}
+                  </span>
+                )}
+                <span className="site-tooltip__shield-count">
+                  {entry.count} {entry.count === 1 ? "shield" : "shields"}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <div className="site-tooltip__shields-note">
+            {site.isConquered
+              ? "Leader +2 / Participant +1 hand limit • +1 Influence per shield"
+              : "Unconquered — shields persist across assault waves"}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

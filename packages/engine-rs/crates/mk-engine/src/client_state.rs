@@ -377,6 +377,7 @@ fn to_client_map(map: &MapState) -> ClientMapState {
                             },
                         })
                         .collect(),
+                    shield_tokens: hex.shield_tokens.clone(),
                 };
                 (key, value)
             })
@@ -553,7 +554,7 @@ fn to_client_dummy(dummy: &DummyPlayer, tactic_id: &Option<TacticId>) -> ClientD
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::setup::create_solo_game;
+    use crate::setup::{create_solo_game, create_two_player_game};
 
     #[test]
     fn basic_client_state_creation() {
@@ -850,5 +851,47 @@ mod tests {
         let other_pending = other_view.players[0].pending.as_ref().unwrap();
         assert!(other_pending.card_ids.is_empty());
         assert!(other_pending.options.is_empty());
+    }
+
+    #[test]
+    fn client_map_serializes_hex_shield_tokens_in_chronological_order() {
+        let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        let p0 = state.players[0].id.clone();
+        let p1 = state.players[1].id.clone();
+        let city_coord = mk_types::hex::HexCoord::new(5, 5);
+        state.map.hexes.insert(
+            city_coord.key(),
+            HexState {
+                coord: city_coord,
+                terrain: Terrain::Plains,
+                tile_id: TileId::StartingA,
+                site: Some(Site {
+                    site_type: SiteType::City,
+                    owner: Some(p1.clone()),
+                    is_conquered: true,
+                    is_burned: false,
+                    city_color: Some(BasicManaColor::Blue),
+                    mine_color: None,
+                    deep_mine_colors: None,
+                }),
+                rampaging_enemies: arrayvec::ArrayVec::new(),
+                enemies: arrayvec::ArrayVec::new(),
+                ruins_token: None,
+                shield_tokens: vec![p0.clone(), p1.clone(), p1.clone()],
+            },
+        );
+
+        let client = to_client_state(&state, &p0);
+        let client_hex = client.map.hexes.get("5,5").expect("city hex present");
+        assert_eq!(
+            client_hex.shield_tokens,
+            vec![p0.clone(), p1.clone(), p1.clone()]
+        );
+
+        let json: serde_json::Value = serde_json::to_value(&client).unwrap();
+        assert_eq!(
+            json["map"]["hexes"]["5,5"]["shieldTokens"],
+            serde_json::json!([p0.as_str(), p1.as_str(), p1.as_str()])
+        );
     }
 }

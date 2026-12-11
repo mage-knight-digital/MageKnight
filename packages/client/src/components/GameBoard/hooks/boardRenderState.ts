@@ -10,6 +10,7 @@ export interface MapRenderSignatures {
   readonly tileSlots: string;
   readonly enemies: string;
   readonly ruins: string;
+  readonly shields: string;
 }
 
 export interface BoardLayerUpdatePlan {
@@ -17,6 +18,7 @@ export interface BoardLayerUpdatePlan {
   readonly renderTiles: boolean;
   readonly renderEnemies: boolean;
   readonly renderRuins: boolean;
+  readonly renderShields: boolean;
 }
 
 export interface DeferEnemiesParams {
@@ -37,6 +39,7 @@ const EMPTY_MAP_SIGNATURES: MapRenderSignatures = {
   tileSlots: "",
   enemies: "",
   ruins: "",
+  shields: "",
 };
 
 /**
@@ -101,12 +104,26 @@ export function computeMapRenderSignatures(
     .filter(Boolean)
     .join("|");
 
+  const shields = hexKeys
+    .map((k) => {
+      const hex = map.hexes[k];
+      const tokens = hex?.shieldTokens;
+      if (!hex || !tokens || tokens.length === 0) return "";
+      const siteState = hex.site
+        ? `${hex.site.siteType}:${hex.site.isConquered ? 1 : 0}:${hex.site.owner ?? ""}`
+        : "";
+      return `${k}:${siteState}:${tokens.join(",")}`;
+    })
+    .filter(Boolean)
+    .join("|");
+
   return {
-    combined: `${tiles}#${tileSlots}#${enemies}#${ruins}`,
+    combined: `${tiles}#${tileSlots}#${enemies}#${ruins}#${shields}`,
     tiles,
     tileSlots,
     enemies,
     ruins,
+    shields,
   };
 }
 
@@ -124,6 +141,7 @@ export function planBoardLayerUpdates(
       renderTiles: true,
       renderEnemies: true,
       renderRuins: true,
+      renderShields: true,
     };
   }
 
@@ -131,12 +149,14 @@ export function planBoardLayerUpdates(
   const renderTiles = prev.tiles !== next.tiles;
   const renderEnemies = prev.enemies !== next.enemies;
   const renderRuins = renderEnemies || prev.ruins !== next.ruins;
+  const renderShields = prev.shields !== next.shields;
 
   return {
     renderBoardShape,
     renderTiles,
     renderEnemies,
     renderRuins,
+    renderShields,
   };
 }
 

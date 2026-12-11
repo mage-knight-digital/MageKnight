@@ -535,6 +535,7 @@ export function PixiHexGrid({
         hexRadius={screenHexRadius}
         isVisible={isTooltipVisible && isIntroComplete && !isOverlayActive && !isSitePanelOpen}
         timeOfDay={state?.timeOfDay}
+        players={state?.players}
         onMouseEnter={handleTooltipMouseEnter}
         onMouseLeave={handleTooltipMouseLeave}
       />

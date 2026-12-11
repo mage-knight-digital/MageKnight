@@ -438,10 +438,10 @@ The scoring system needs read access to:
 | Player Cards | `player.hand + deck + discard` | Achievement calculations |
 | Player Units | `player.units` | Greatest Leader |
 | Player Crystals | `player.crystals` | Greatest Loot |
-| Site Ownership | `hex.site.owner`, `hex.shieldTokens` | Conqueror/Adventurer |
+| Site Ownership | `hex.site.owner`, `hex.shield_tokens` (`shieldTokens` on wire) | Conqueror/Adventurer |
 | Card Types | `getCardDefinition(id).cardType` | Knowledge/Loot/Beating |
 | Round Info | `state.round`, `state.totalRounds` | Time efficiency |
-| City State | `state.cities[color].leaderId` | City conquest |
+| City State | `hex.site.is_conquered`, `hex.site.owner`, chronological `hex.shield_tokens` (`resolve_city_leader`) | City conquest (#451) |
 
 ---
 

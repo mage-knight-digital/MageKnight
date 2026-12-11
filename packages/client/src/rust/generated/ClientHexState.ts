@@ -2,6 +2,7 @@
 import type { ClientHexEnemy } from "./ClientHexEnemy";
 import type { ClientSite } from "./ClientSite";
 import type { HexCoord } from "./HexCoord";
+import type { PlayerId } from "./PlayerId";
 import type { RampagingEnemyType } from "./RampagingEnemyType";
 import type { Terrain } from "./Terrain";
 import type { TileId } from "./TileId";
@@ -9,4 +10,4 @@ import type { TileId } from "./TileId";
 /**
  * Filtered hex state.
  */
-export type ClientHexState = { coord: HexCoord, terrain: Terrain, tileId: TileId, site: ClientSite | null, rampagingEnemies: Array<RampagingEnemyType>, enemies: Array<ClientHexEnemy>, };
+export type ClientHexState = { coord: HexCoord, terrain: Terrain, tileId: TileId, site: ClientSite | null, rampagingEnemies: Array<RampagingEnemyType>, enemies: Array<ClientHexEnemy>, shieldTokens: Array<PlayerId>, };

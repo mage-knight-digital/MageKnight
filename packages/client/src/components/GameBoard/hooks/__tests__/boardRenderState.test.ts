@@ -80,6 +80,7 @@ describe("boardRenderState", () => {
       tileSlots: "",
       enemies: "",
       ruins: "",
+      shields: "",
     });
     expect(computeMapRenderSignatures(undefined)).toEqual(emptySig);
     expect(getTileSlots(null)).toBeUndefined();
@@ -93,12 +94,14 @@ describe("boardRenderState", () => {
       renderTiles: true,
       renderEnemies: true,
       renderRuins: true,
+      renderShields: true,
     });
     expect(planBoardLayerUpdates(emptySig, nextSig)).toEqual({
       renderBoardShape: true,
       renderTiles: true,
       renderEnemies: true,
       renderRuins: true,
+      renderShields: true,
     });
   });
 
@@ -232,6 +235,7 @@ describe("boardRenderState", () => {
       renderTiles: true,
       renderEnemies: false,
       renderRuins: false,
+      renderShields: false,
     });
   });
 
@@ -275,6 +279,7 @@ describe("boardRenderState", () => {
       renderTiles: false,
       renderEnemies: true,
       renderRuins: true,
+      renderShields: false,
     });
 
     const reorderedMap: ClientMapState = {
@@ -301,6 +306,7 @@ describe("boardRenderState", () => {
       renderTiles: false,
       renderEnemies: true,
       renderRuins: true,
+      renderShields: false,
     });
 
     const oneKilledMap: ClientMapState = {
@@ -324,6 +330,7 @@ describe("boardRenderState", () => {
       renderTiles: false,
       renderEnemies: true,
       renderRuins: true,
+      renderShields: false,
     });
   });
 
@@ -349,6 +356,7 @@ describe("boardRenderState", () => {
       renderTiles: false,
       renderEnemies: false,
       renderRuins: true,
+      renderShields: false,
     });
 
     const removedRuinsMap: ClientMapState = {
@@ -371,6 +379,72 @@ describe("boardRenderState", () => {
       renderTiles: false,
       renderEnemies: false,
       renderRuins: true,
+      renderShields: false,
+    });
+  });
+
+  it("plans shield-only updates when shieldTokens or conquered city status change", () => {
+    const baseMap = createBaseMap();
+    const partialAssaultMap: ClientMapState = {
+      ...baseMap,
+      hexes: {
+        ...baseMap.hexes,
+        "0,0": {
+          ...baseMap.hexes["0,0"]!,
+          site: {
+            siteType: "city",
+            owner: null,
+            isConquered: false,
+            isBurned: false,
+            cityColor: "blue",
+          },
+          shieldTokens: ["player_0"],
+        },
+      },
+    };
+
+    expect(
+      planBoardLayerUpdates(
+        computeMapRenderSignatures(baseMap),
+        computeMapRenderSignatures(partialAssaultMap)
+      )
+    ).toEqual({
+      renderBoardShape: false,
+      renderTiles: false,
+      renderEnemies: false,
+      renderRuins: false,
+      renderShields: true,
+    });
+
+    const conqueredCityMap: ClientMapState = {
+      ...partialAssaultMap,
+      hexes: {
+        ...partialAssaultMap.hexes,
+        "0,0": {
+          ...partialAssaultMap.hexes["0,0"]!,
+          site: {
+            siteType: "city",
+            owner: "player_1",
+            isConquered: true,
+            isBurned: false,
+            cityColor: "blue",
+          },
+          shieldTokens: ["player_0", "player_1", "player_1"],
+        },
+      },
+    };
+
+    expect(
+      planBoardLayerUpdates(
+        computeMapRenderSignatures(partialAssaultMap),
+        computeMapRenderSignatures(conqueredCityMap)
+      )
+    ).toEqual({
+      renderBoardShape: false,
+      renderTiles: false,
+      renderEnemies: false,
+      renderRuins: false,
+      renderShields: true,
     });
   });
 
@@ -414,6 +488,7 @@ describe("boardRenderState", () => {
       renderTiles: false,
       renderEnemies: true,
       renderRuins: true,
+      renderShields: false,
     });
     expect(
       planBoardLayerUpdates(
@@ -470,6 +545,7 @@ describe("boardRenderState", () => {
       renderTiles: false,
       renderEnemies: true,
       renderRuins: true,
+      renderShields: false,
     });
   });
 
