@@ -13,8 +13,9 @@ use mk_types::{
     pending::{ActivePending, ChoiceResolution, InvocationOption, PendingChoice},
     state::GameState,
 };
+use mk_data::cards::{CARD_STAMINA, CARD_WOUND};
 
-const PRIVATE_CARD: &str = "stamina";
+const PRIVATE_CARD: &str = CARD_STAMINA;
 
 fn state_with_choice(resolution: ChoiceResolution, count: usize) -> GameState {
     let mut state = create_two_player_game(42, Hero::Arythea, Hero::Braevalar);
@@ -167,7 +168,6 @@ fn discard_for_crystal_optional_skip_does_not_discard() {
 
 #[test]
 fn invocation_wound_choice_does_not_claim_it_was_discarded() {
-    use mk_data::cards::CARD_WOUND;
     let mut state = state_with_choice(
         ChoiceResolution::InvocationDiscard {
             options: vec![InvocationOption {

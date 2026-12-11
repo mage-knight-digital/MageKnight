@@ -14,17 +14,12 @@ use mk_types::{
     },
     state::GameState,
 };
+use mk_data::cards::{
+    CARD_BOOK_OF_WISDOM, CARD_FIREBALL, CARD_FLAME_WALL, CARD_MARCH, CARD_RAGE,
+    CARD_TOME_OF_ALL_SPELLS, CARD_TRAINING, CARD_WOUND,
+};
+use mk_data::skills::{SKILL_ARYTHEA_DARK_NEGOTIATION, SKILL_ARYTHEA_DARK_PATHS};
 
-const MARCH: &str = "march";
-const RAGE: &str = "rage";
-const WOUND: &str = "wound";
-const FIREBALL: &str = "fireball";
-const FLAME_WALL: &str = "flame_wall";
-const BOOK_OF_WISDOM: &str = "book_of_wisdom";
-const TRAINING: &str = "training";
-const TOME_OF_ALL_SPELLS: &str = "tome_of_all_spells";
-const DARK_PATHS: &str = "arythea_dark_paths";
-const DARK_NEGOTIATION: &str = "arythea_dark_negotiation";
 
 fn label_and_legal(state: &GameState, position: usize, action: LegalAction) {
     let player = &state.players[0];
@@ -68,9 +63,9 @@ fn banner_options_map_to_their_boolean_actions() {
 fn card_selection_labels_keep_hand_indexes_across_filtering() {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
-    state.players[0].hand = vec![CardId::from(WOUND), CardId::from(MARCH)];
+    state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_MARCH)];
     state.players[0].pending.active = Some(ActivePending::Training(PendingTraining {
-        source_card_id: CardId::from(TRAINING),
+        source_card_id: CardId::from(CARD_TRAINING),
         mode: EffectMode::Basic,
         phase: BookOfWisdomPhase::SelectCard,
         thrown_card_color: None,
@@ -90,7 +85,7 @@ fn card_selection_labels_keep_hand_indexes_across_filtering() {
         Some(LegalAction::ResolveTraining { selection_index: 0 })
     );
     state.players[0].pending.active = Some(ActivePending::BookOfWisdom(PendingBookOfWisdom {
-        source_card_id: CardId::from(BOOK_OF_WISDOM),
+        source_card_id: CardId::from(CARD_BOOK_OF_WISDOM),
         mode: EffectMode::Basic,
         phase: BookOfWisdomPhase::SelectCard,
         thrown_card_color: None,
@@ -148,9 +143,9 @@ fn card_offer_choices_map_to_the_matching_selection_action() {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
     let mut offered = arrayvec::ArrayVec::new();
-    offered.push(CardId::from(MARCH));
+    offered.push(CardId::from(CARD_MARCH));
     state.players[0].pending.active = Some(ActivePending::Training(PendingTraining {
-        source_card_id: CardId::from(TRAINING),
+        source_card_id: CardId::from(CARD_TRAINING),
         mode: EffectMode::Basic,
         phase: BookOfWisdomPhase::SelectFromOffer,
         thrown_card_color: None,
@@ -162,7 +157,7 @@ fn card_offer_choices_map_to_the_matching_selection_action() {
         LegalAction::ResolveTraining { selection_index: 0 },
     );
     state.players[0].pending.active = Some(ActivePending::BookOfWisdom(PendingBookOfWisdom {
-        source_card_id: CardId::from(BOOK_OF_WISDOM),
+        source_card_id: CardId::from(CARD_BOOK_OF_WISDOM),
         mode: EffectMode::Basic,
         phase: BookOfWisdomPhase::SelectFromOffer,
         thrown_card_color: None,
@@ -213,15 +208,15 @@ fn tome_of_all_spells_options_preserve_sparse_hand_indexes_and_spell_order() {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
     state.players[0].hand = vec![
-        CardId::from(WOUND),
-        CardId::from(TOME_OF_ALL_SPELLS),
-        CardId::from(FIREBALL),
-        CardId::from(RAGE),
-        CardId::from(MARCH),
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_TOME_OF_ALL_SPELLS),
+        CardId::from(CARD_FIREBALL),
+        CardId::from(CARD_RAGE),
+        CardId::from(CARD_MARCH),
     ];
     state.players[0].pending.active = Some(ActivePending::TomeOfAllSpells(
         PendingTomeOfAllSpells {
-            source_card_id: CardId::from(TOME_OF_ALL_SPELLS),
+            source_card_id: CardId::from(CARD_TOME_OF_ALL_SPELLS),
             mode: EffectMode::Basic,
             phase: TomeOfAllSpellsPhase::SelectCard,
             discarded_color: None,
@@ -253,11 +248,11 @@ fn tome_of_all_spells_options_preserve_sparse_hand_indexes_and_spell_order() {
 
     state.players[0].pending.active = Some(ActivePending::TomeOfAllSpells(
         PendingTomeOfAllSpells {
-            source_card_id: CardId::from(TOME_OF_ALL_SPELLS),
+            source_card_id: CardId::from(CARD_TOME_OF_ALL_SPELLS),
             mode: EffectMode::Powered,
             phase: TomeOfAllSpellsPhase::SelectSpell,
             discarded_color: None,
-            available_spells: vec![CardId::from(FIREBALL), CardId::from(FLAME_WALL)],
+            available_spells: vec![CardId::from(CARD_FIREBALL), CardId::from(CARD_FLAME_WALL)],
         },
     ));
     label_and_legal(
@@ -281,7 +276,7 @@ fn tome_of_all_spells_options_preserve_sparse_hand_indexes_and_spell_order() {
 fn circlet_of_proficiency_options_map_one_to_one_to_available_skills() {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
-    let skills = vec![SkillId::from(DARK_PATHS), SkillId::from(DARK_NEGOTIATION)];
+    let skills = vec![SkillId::from(SKILL_ARYTHEA_DARK_PATHS), SkillId::from(SKILL_ARYTHEA_DARK_NEGOTIATION)];
 
     state.players[0].pending.active = Some(ActivePending::CircletOfProficiency(
         PendingCircletOfProficiency {

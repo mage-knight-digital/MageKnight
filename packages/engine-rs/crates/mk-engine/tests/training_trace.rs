@@ -12,22 +12,19 @@ use mk_types::{
     state::{GameState, ManaToken, ManaTokenSource},
 };
 use serde_json::{json, Value};
-const TRAINING: &str = "training";
-const MARCH: &str = "march";
-const WOUND: &str = "wound";
-const FIREBALL: &str = "fireball";
-const WALK: &str = "refreshing_walk";
-const PATH: &str = "path_finding";
-const RAGE: &str = "blood_rage";
+use mk_data::cards::{
+    CARD_BLOOD_RAGE, CARD_FIREBALL, CARD_MARCH, CARD_PATH_FINDING, CARD_REFRESHING_WALK,
+    CARD_TRAINING, CARD_WOUND,
+};
 fn setup(offer: &[&str], powered: bool) -> GameState {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
-    state.players[0].hand = [TRAINING, WOUND, FIREBALL, MARCH]
+    state.players[0].hand = [CARD_TRAINING, CARD_WOUND, CARD_FIREBALL, CARD_MARCH]
         .into_iter()
         .map(CardId::from)
         .collect();
     state.offers.advanced_actions = offer.iter().map(|id| CardId::from(*id)).collect();
-    state.decks.advanced_action_deck = vec![CardId::from(RAGE)];
+    state.decks.advanced_action_deck = vec![CardId::from(CARD_BLOOD_RAGE)];
     state.source.dice.clear();
     if powered {
         state.players[0].pure_mana.push(ManaToken {
@@ -72,13 +69,13 @@ fn play_trace(offer: &[&str], powered: bool, offer_choice: Option<usize>) -> Vec
     let action = if powered {
         LegalAction::PlayCardPowered {
             hand_index: 0,
-            card_id: CardId::from(TRAINING),
+            card_id: CardId::from(CARD_TRAINING),
             mana_color: Some(BasicManaColor::Green),
         }
     } else {
         LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from(TRAINING),
+            card_id: CardId::from(CARD_TRAINING),
         }
     };
     step(&mut state, &mut undo, action, &mut trace);
@@ -99,20 +96,20 @@ fn play_trace(offer: &[&str], powered: bool, offer_choice: Option<usize>) -> Vec
     trace
 }
 fn no_eligible() -> Value {
-    let mut state = setup(&[WALK], false);
-    state.players[0].hand = vec![CardId::from(WOUND), CardId::from(FIREBALL)];
+    let mut state = setup(&[CARD_REFRESHING_WALK], false);
+    state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_FIREBALL)];
     let mut queue = EffectQueue::new();
     queue.push(
         CardEffect::Training {
             mode: EffectMode::Basic,
         },
-        Some(CardId::from(TRAINING)),
+        Some(CardId::from(CARD_TRAINING)),
     );
     json!({"result": format!("{:?}", queue.drain(&mut state, 0)), "snapshot": snapshot(&state, &UndoStack::new(), json!([]))})
 }
 #[test]
 fn training_matches_main_baseline() {
-    let actual = json!({"no_eligible": no_eligible(), "basic_no_match": play_trace(&[RAGE], false, None), "basic_one": play_trace(&[WALK], false, None), "basic_multiple_first": play_trace(&[WALK, PATH], false, Some(0)), "basic_multiple_second": play_trace(&[WALK, PATH], false, Some(1)), "powered_one": play_trace(&[WALK], true, None), "powered_multiple_second": play_trace(&[WALK, PATH], true, Some(1))});
+    let actual = json!({"no_eligible": no_eligible(), "basic_no_match": play_trace(&[CARD_BLOOD_RAGE], false, None), "basic_one": play_trace(&[CARD_REFRESHING_WALK], false, None), "basic_multiple_first": play_trace(&[CARD_REFRESHING_WALK, CARD_PATH_FINDING], false, Some(0)), "basic_multiple_second": play_trace(&[CARD_REFRESHING_WALK, CARD_PATH_FINDING], false, Some(1)), "powered_one": play_trace(&[CARD_REFRESHING_WALK], true, None), "powered_multiple_second": play_trace(&[CARD_REFRESHING_WALK, CARD_PATH_FINDING], true, Some(1))});
     let expected: Value =
         serde_json::from_str(include_str!("fixtures/training_main.json")).unwrap();
     assert_eq!(actual, expected);

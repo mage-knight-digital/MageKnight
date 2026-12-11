@@ -11,20 +11,18 @@ use mk_types::{
     state::{GameState, ManaToken, ManaTokenSource},
 };
 use serde_json::{json, Value};
+use mk_data::cards::{
+    CARD_BLOOD_OF_ANCIENTS, CARD_BLOOD_RAGE, CARD_BLOOD_RITUAL, CARD_ICE_BOLT, CARD_INTIMIDATE,
+    CARD_MARCH,
+};
 
-const BLOOD: &str = "blood_of_ancients";
-const RAGE: &str = "blood_rage";
-const RITUAL: &str = "blood_ritual";
-const INTIMIDATE: &str = "intimidate";
-const BOLT: &str = "ice_bolt";
-const MARCH: &str = "march";
 
 fn setup(offer: &[&str], tokens: &[ManaColor], red_crystals: u8) -> GameState {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
-    state.players[0].hand = vec![CardId::from(BLOOD), CardId::from(MARCH)];
+    state.players[0].hand = vec![CardId::from(CARD_BLOOD_OF_ANCIENTS), CardId::from(CARD_MARCH)];
     state.offers.advanced_actions = offer.iter().map(|id| CardId::from(*id)).collect();
-    state.decks.advanced_action_deck = vec![CardId::from(BOLT)];
+    state.decks.advanced_action_deck = vec![CardId::from(CARD_ICE_BOLT)];
     state.source.dice.clear();
     state.players[0].crystals.red = red_crystals;
     state.players[0].pure_mana = tokens
@@ -77,13 +75,13 @@ fn play_trace(
     let action = if powered {
         LegalAction::PlayCardPowered {
             hand_index: 0,
-            card_id: CardId::from(BLOOD),
+            card_id: CardId::from(CARD_BLOOD_OF_ANCIENTS),
             mana_color: Some(BasicManaColor::Red),
         }
     } else {
         LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from(BLOOD),
+            card_id: CardId::from(CARD_BLOOD_OF_ANCIENTS),
         }
     };
     step(&mut state, &mut undo, action, &mut trace);
@@ -102,7 +100,7 @@ fn empty_powered() -> Value {
     let mut queue = EffectQueue::new();
     queue.push(
         CardEffect::BloodOfAncientsPowered,
-        Some(CardId::from(BLOOD)),
+        Some(CardId::from(CARD_BLOOD_OF_ANCIENTS)),
     );
     json!({"result": format!("{:?}", queue.drain(&mut state, 0)), "snapshot": snapshot(&state, &UndoStack::new(), json!([]))})
 }
@@ -113,12 +111,12 @@ fn blood_matches_main_baseline() {
     for (key, actual) in [
         (
             "basic_single",
-            Value::Array(play_trace(&[RAGE], &[ManaColor::Red], 0, false, &[])),
+            Value::Array(play_trace(&[CARD_BLOOD_RAGE], &[ManaColor::Red], 0, false, &[])),
         ),
         (
             "basic_multi_mana_and_aa",
             Value::Array(play_trace(
-                &[RAGE, INTIMIDATE, BOLT],
+                &[CARD_BLOOD_RAGE, CARD_INTIMIDATE, CARD_ICE_BOLT],
                 &[ManaColor::Red, ManaColor::Blue],
                 0,
                 false,
@@ -127,15 +125,15 @@ fn blood_matches_main_baseline() {
         ),
         (
             "basic_crystal",
-            Value::Array(play_trace(&[RAGE, BOLT], &[ManaColor::Red], 1, false, &[1])),
+            Value::Array(play_trace(&[CARD_BLOOD_RAGE, CARD_ICE_BOLT], &[ManaColor::Red], 1, false, &[1])),
         ),
         (
             "powered_hand_nested",
-            Value::Array(play_trace(&[RITUAL, BOLT], &[ManaColor::Red], 0, true, &[0, 0, 0, 0, 0])),
+            Value::Array(play_trace(&[CARD_BLOOD_RITUAL, CARD_ICE_BOLT], &[ManaColor::Red], 0, true, &[0, 0, 0, 0, 0])),
         ),
         (
             "powered_discard_second",
-            Value::Array(play_trace(&[RAGE, BOLT], &[ManaColor::Red], 0, true, &[1, 1])),
+            Value::Array(play_trace(&[CARD_BLOOD_RAGE, CARD_ICE_BOLT], &[ManaColor::Red], 0, true, &[1, 1])),
         ),
         ("powered_empty", empty_powered()),
     ] {
@@ -144,20 +142,20 @@ fn blood_matches_main_baseline() {
 
     // Issue #1319: the basic effect is no longer playable when its mana can't be paid
     // (it used to give a Wound and nothing else), so `basic_none` left the baseline.
-    let unpaid = setup(&[RAGE], &[], 0);
+    let unpaid = setup(&[CARD_BLOOD_RAGE], &[], 0);
     assert!(
         !enumerate_legal_actions_with_undo(&unpaid, 0, &UndoStack::new())
             .actions
             .contains(&LegalAction::PlayCardBasic {
                 hand_index: 0,
-                card_id: CardId::from(BLOOD),
+                card_id: CardId::from(CARD_BLOOD_OF_ANCIENTS),
             }),
         "Blood of Ancients basic must not be playable without payable mana"
     );
 
     // Issue #1210 fixed `basic_single_multiple_aa`: with 1 mana option and multiple matching AAs,
     // Blood of Ancients now presents BloodBasicAaSelect instead of spending mana and granting nothing.
-    let arr = play_trace(&[RAGE, INTIMIDATE], &[ManaColor::Red], 0, false, &[1]);
+    let arr = play_trace(&[CARD_BLOOD_RAGE, CARD_INTIMIDATE], &[ManaColor::Red], 0, false, &[1]);
     assert_eq!(arr.len(), 3, "initial + BloodBasicAaSelect pause + resolved");
     assert_eq!(
         arr[1]["state"]["players"][0]["pending"]["active"]["resolution"],
@@ -168,7 +166,7 @@ fn blood_matches_main_baseline() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|c| c == INTIMIDATE),
+            .any(|c| c == CARD_INTIMIDATE),
         "resolving choice 1 should add intimidate to hand"
     );
 }

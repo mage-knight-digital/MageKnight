@@ -11,8 +11,9 @@ use mk_types::{
     legal_action::LegalAction,
     pending::{ActivePending, ChoiceResolution, PendingChoice},
 };
+use mk_data::cards::CARD_STAMINA;
 
-const PRIVATE_CARD: &str = "stamina";
+const PRIVATE_CARD: &str = CARD_STAMINA;
 
 #[test]
 fn discard_choice_public_event_describes_effect_without_revealing_card() {
