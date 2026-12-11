@@ -327,13 +327,13 @@ mod tests {
     use mk_types::state::CombatState;
 
     use super::*;
+    use mk_data::cards::CARD_MARCH;
+    use mk_data::skills::SKILL_ARYTHEA_DARK_PATHS;
+    use mk_data::tactics::TACTIC_EARLY_BIRD;
+    use mk_data::units::UNIT_PEASANTS;
 
-    const TEST_CARD_ID: &str = "march";
-    const TEST_UNIT_ID: &str = "peasants";
     const TEST_UNIT_INST_ID: &str = "unit_0";
     const TEST_ENEMY_INST_ID: &str = "enemy_0";
-    const TEST_SKILL_ID: &str = "arythea_dark_paths";
-    const TEST_TACTIC_ID: &str = "early_bird";
 
     fn base_state(in_combat: bool) -> GameState {
         let mut state = create_solo_game(1, Hero::Arythea);
@@ -347,12 +347,12 @@ mod tests {
 
     #[test]
     fn derived_sources_match_source_vocab_exactly() {
-        let card_id = CardId::from(TEST_CARD_ID);
-        let unit_id = UnitId::from(TEST_UNIT_ID);
+        let card_id = CardId::from(CARD_MARCH);
+        let unit_id = UnitId::from(UNIT_PEASANTS);
         let unit_inst = UnitInstanceId::from(TEST_UNIT_INST_ID);
         let enemy_inst = CombatInstanceId::from(TEST_ENEMY_INST_ID);
-        let skill_id = SkillId::from(TEST_SKILL_ID);
-        let tactic_id = TacticId::from(TEST_TACTIC_ID);
+        let skill_id = SkillId::from(SKILL_ARYTHEA_DARK_PATHS);
+        let tactic_id = TacticId::from(TACTIC_EARLY_BIRD);
         let hex = HexCoord::new(0, 0);
 
         let mut cases: Vec<(GameState, LegalAction)> = Vec::new();

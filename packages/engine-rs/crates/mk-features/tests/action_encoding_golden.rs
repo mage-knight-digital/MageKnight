@@ -41,35 +41,23 @@ use mk_types::pending::{
 use mk_types::state::{
     CombatEnemy, CombatState, GameState, HexEnemy, KeptEnemyToken, PlayerUnit, Site, SourceDie,
 };
+use mk_data::cards::{
+    CARD_BLOOD_RAGE, CARD_FIREBALL, CARD_ICE_BOLT, CARD_INTIMIDATE, CARD_MARCH,
+    CARD_MYSTERIOUS_BOX, CARD_RAGE, CARD_RUBY_RING, CARD_SWIFTNESS, CARD_WOUND,
+};
+use mk_data::enemies::{ENEMY_ELEMENTAL_PRIESTS, ENEMY_FREEZERS, ENEMY_MINOTAUR, ENEMY_PROWLERS};
+use mk_data::enemy_piles::format_enemy_token_id;
+use mk_data::skills::SKILL_GOLDYX_SOURCE_OPENING;
+use mk_data::units::{UNIT_FIRE_MAGES, UNIT_FORESTERS, UNIT_PEASANTS};
 
 // Named ID constants (No Magic Strings policy)
-const CARD_MARCH: &str = "march";
-const CARD_RAGE: &str = "rage";
-const CARD_SWIFTNESS: &str = "swiftness";
-const CARD_FIREBALL: &str = "fireball";
-const CARD_BLOOD_RAGE: &str = "blood_rage";
-const CARD_INTIMIDATE: &str = "intimidate";
-const CARD_ICE_BOLT: &str = "ice_bolt";
-const CARD_RUBY_RING: &str = "ruby_ring";
-const CARD_MYSTERIOUS_BOX: &str = "mysterious_box";
-const CARD_WOUND: &str = "wound";
 
-const UNIT_PEASANTS: &str = "peasants";
-const UNIT_FORESTERS: &str = "foresters";
-const UNIT_FIRE_MAGES: &str = "fire_mages";
 const UNIT_INST_0: &str = "unit_0";
 const UNIT_INST_1: &str = "unit_1";
 
-const ENEMY_PROWLERS: &str = "prowlers";
-const ENEMY_MINOTAUR: &str = "minotaur";
-const ENEMY_FREEZERS: &str = "freezers";
-const ENEMY_ELEMENTAL_PRIESTS: &str = "elemental_priests";
 const ENEMY_INST_0: &str = "enemy_0";
 const ENEMY_INST_1: &str = "enemy_1";
 const ENEMY_INST_2: &str = "enemy_2";
-const ENEMY_TOKEN_PROWLERS: &str = "prowlers_1";
-
-const SKILL_SOURCE_OPENING: &str = "goldyx_source_opening";
 
 const DIE_0: &str = "die_0";
 const DIE_1: &str = "die_1";
@@ -293,7 +281,7 @@ fn golden_move_action_pins_disjoint_hex_context_slots() {
     });
     target_hex.enemies.clear();
     target_hex.enemies.push(HexEnemy {
-        token_id: EnemyTokenId::from(ENEMY_TOKEN_PROWLERS),
+        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
         color: EnemyColor::Green,
         is_revealed: true,
     });
@@ -304,7 +292,7 @@ fn golden_move_action_pins_disjoint_hex_context_slots() {
     ramp_hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
     ramp_hex.enemies.clear();
     ramp_hex.enemies.push(HexEnemy {
-        token_id: EnemyTokenId::from(ENEMY_TOKEN_PROWLERS),
+        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
         color: EnemyColor::Green,
         is_revealed: true,
     });
@@ -625,7 +613,7 @@ fn source_opening_skip_and_die_colors_match_live_skill_choice() {
     state.round_phase = RoundPhase::PlayerTurns;
     state.players[0]
         .skills
-        .push(SkillId::from(SKILL_SOURCE_OPENING));
+        .push(SkillId::from(SKILL_GOLDYX_SOURCE_OPENING));
     state.source.dice = vec![
         SourceDie {
             id: SourceDieId::from(DIE_0),
@@ -644,7 +632,7 @@ fn source_opening_skip_and_die_colors_match_live_skill_choice() {
     let mut undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let use_skill = LegalAction::UseSkill {
-        skill_id: SkillId::from(SKILL_SOURCE_OPENING),
+        skill_id: SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
     };
     assert!(legal.actions.contains(&use_skill));
     apply_legal_action(&mut state, &mut undo, 0, &use_skill, legal.epoch).unwrap();

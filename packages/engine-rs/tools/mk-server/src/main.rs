@@ -1056,7 +1056,19 @@ mod tests {
         ERR_INVALID_PLAYER_COUNT, ERR_INVALID_SCENARIO, ERR_INVALID_SESSION,
         ERR_LOCAL_SESSION_NOT_FOUND, ERR_SERVER_AT_CAPACITY, ERR_STALE_EPOCH,
     };
-    use mk_data::scenarios::{SCENARIO_FULL_CONQUEST_2P, SCENARIO_FULL_CONQUEST_3P};
+    use mk_data::cards::{
+        CARD_BANNER_OF_PROTECTION, CARD_BLOOD_RAGE, CARD_BOOK_OF_WISDOM, CARD_CRYSTALLIZE,
+        CARD_FIREBALL, CARD_FIRE_BOLT, CARD_FLAME_WALL, CARD_MARCH, CARD_RAGE, CARD_TRAINING,
+        CARD_WOUND,
+    };
+    use mk_data::enemies::ENEMY_PROWLERS;
+    use mk_data::enemy_piles::format_enemy_token_id;
+    use mk_data::scenarios::{
+        SCENARIO_BLITZ_CONQUEST_2P, SCENARIO_BLITZ_CONQUEST_3P, SCENARIO_FULL_CONQUEST_2P,
+        SCENARIO_FULL_CONQUEST_3P,
+    };
+    use mk_data::skills::SKILL_BRAEVALAR_NATURES_VENGEANCE;
+    use mk_data::tactics::{TACTIC_EARLY_BIRD, TACTIC_MANA_SEARCH, TACTIC_RETHINK};
     use mk_engine::action_pipeline::CheckedApplyError;
     use mk_types::enums::{Hero, RoundPhase};
     use mk_types::ids::{PlayerId, TacticId};
@@ -1291,7 +1303,7 @@ mod tests {
             Some(42),
             None,
             Some(LaunchMode::Hotseat),
-            Some("blitz_conquest_2p".to_string()),
+            Some(SCENARIO_BLITZ_CONQUEST_2P.to_string()),
             Some(vec![
                 NewGamePlayer {
                     player_id: DEFAULT_PLAYER_ID.to_string(),
@@ -1345,7 +1357,7 @@ mod tests {
                     matches!(
                         action,
                         LegalAction::SelectTactic { tactic_id }
-                            if tactic_id.as_str() == "early_bird"
+                            if tactic_id.as_str() == TACTIC_EARLY_BIRD
                     )
                 }));
                 epoch
@@ -1356,7 +1368,7 @@ mod tests {
         session
             .apply_action(
                 &LegalAction::SelectTactic {
-                    tactic_id: TacticId::from("early_bird"),
+                    tactic_id: TacticId::from(TACTIC_EARLY_BIRD),
                 },
                 epoch,
             )
@@ -1546,7 +1558,7 @@ mod tests {
                 hero_id,
             } => {
                 assert_eq!(player_count, 3);
-                assert_eq!(scenario_id.as_deref(), Some("blitz_conquest_3p"));
+                assert_eq!(scenario_id.as_deref(), Some(SCENARIO_BLITZ_CONQUEST_3P));
                 assert_eq!(seed, Some(77));
                 assert_eq!(hero_id, Some(Hero::Goldyx));
             }
@@ -1902,7 +1914,7 @@ mod tests {
         ];
         let session = GameSession::new_hotseat(
             42,
-            "full_conquest_2p",
+            SCENARIO_FULL_CONQUEST_2P,
             &players,
             &[],
         )
@@ -1928,7 +1940,7 @@ mod tests {
         ];
         let mut session = GameSession::new_hotseat(
             42,
-            "full_conquest_2p",
+            SCENARIO_FULL_CONQUEST_2P,
             &players,
             &[],
         )
@@ -1984,13 +1996,13 @@ mod tests {
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.players[0].selected_tactic =
-            Some(mk_types::ids::TacticId::from("early_bird"));
+            Some(mk_types::ids::TacticId::from(TACTIC_EARLY_BIRD));
         session.state.players[0].hand = vec![
-            mk_types::ids::CardId::from("wound"),
-            mk_types::ids::CardId::from("march"),
+            mk_types::ids::CardId::from(CARD_WOUND),
+            mk_types::ids::CardId::from(CARD_MARCH),
         ];
         session.state.players[0].play_area =
-            vec![mk_types::ids::CardId::from("banner_of_protection")];
+            vec![mk_types::ids::CardId::from(CARD_BANNER_OF_PROTECTION)];
         session.state.players[0]
             .flags
             .insert(mk_types::state::PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -2030,7 +2042,7 @@ mod tests {
             session.state.players[0]
                 .removed_cards
                 .iter()
-                .any(|c| c.as_str() == "banner_of_protection"),
+                .any(|c| c.as_str() == CARD_BANNER_OF_PROTECTION),
             "Banner of Protection should be destroyed when remove_all is true"
         );
 
@@ -2059,13 +2071,13 @@ mod tests {
         .unwrap();
         keep_session.state.round_phase = RoundPhase::PlayerTurns;
         keep_session.state.players[0].selected_tactic =
-            Some(mk_types::ids::TacticId::from("early_bird"));
+            Some(mk_types::ids::TacticId::from(TACTIC_EARLY_BIRD));
         keep_session.state.players[0].hand = vec![
-            mk_types::ids::CardId::from("wound"),
-            mk_types::ids::CardId::from("march"),
+            mk_types::ids::CardId::from(CARD_WOUND),
+            mk_types::ids::CardId::from(CARD_MARCH),
         ];
         keep_session.state.players[0].play_area =
-            vec![mk_types::ids::CardId::from("banner_of_protection")];
+            vec![mk_types::ids::CardId::from(CARD_BANNER_OF_PROTECTION)];
         keep_session.state.players[0]
             .flags
             .insert(mk_types::state::PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -2089,14 +2101,14 @@ mod tests {
             !keep_session.state.players[0]
                 .removed_cards
                 .iter()
-                .any(|c| c.as_str() == "banner_of_protection"),
+                .any(|c| c.as_str() == CARD_BANNER_OF_PROTECTION),
             "Banner of Protection must NOT be destroyed when remove_all is false"
         );
         let kept_wounds = keep_session.state.players[0]
             .hand
             .iter()
             .chain(keep_session.state.players[0].discard.iter())
-            .filter(|c| c.as_str() == "wound")
+            .filter(|c| c.as_str() == CARD_WOUND)
             .count();
         assert_eq!(kept_wounds, 1, "Wound must remain when remove_all is false");
     }
@@ -2112,19 +2124,19 @@ mod tests {
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.players[0].selected_tactic =
-            Some(mk_types::ids::TacticId::from("early_bird"));
+            Some(mk_types::ids::TacticId::from(TACTIC_EARLY_BIRD));
         session.state.players[0].hand = vec![
-            mk_types::ids::CardId::from("wound"),
-            mk_types::ids::CardId::from("rage"),
-            mk_types::ids::CardId::from("march"),
+            mk_types::ids::CardId::from(CARD_WOUND),
+            mk_types::ids::CardId::from(CARD_RAGE),
+            mk_types::ids::CardId::from(CARD_MARCH),
         ];
         session.state.offers.advanced_actions = vec![
-            mk_types::ids::CardId::from("blood_rage"),
-            mk_types::ids::CardId::from("fire_bolt"),
+            mk_types::ids::CardId::from(CARD_BLOOD_RAGE),
+            mk_types::ids::CardId::from(CARD_FIRE_BOLT),
         ];
         session.state.players[0].pending.active = Some(mk_types::pending::ActivePending::Training(
             mk_types::pending::PendingTraining {
-                source_card_id: mk_types::ids::CardId::from("training"),
+                source_card_id: mk_types::ids::CardId::from(CARD_TRAINING),
                 mode: mk_types::pending::EffectMode::Basic,
                 phase: mk_types::pending::BookOfWisdomPhase::SelectCard,
                 thrown_card_color: None,
@@ -2160,7 +2172,7 @@ mod tests {
         assert_eq!(snap2["state"]["players"][0]["pending"]["kind"], "training");
         assert_eq!(
             snap2["state"]["players"][0]["pending"]["cardIds"],
-            serde_json::json!(["blood_rage", "fire_bolt"])
+            serde_json::json!([CARD_BLOOD_RAGE, CARD_FIRE_BOLT])
         );
         let pick_offer_0 = snap2["legal_actions"]
             .as_array()
@@ -2177,11 +2189,11 @@ mod tests {
         assert!(session.state.players[0]
             .removed_cards
             .iter()
-            .any(|c| c.as_str() == "rage"));
+            .any(|c| c.as_str() == CARD_RAGE));
         assert!(session.state.players[0]
             .discard
             .iter()
-            .any(|c| c.as_str() == "blood_rage"));
+            .any(|c| c.as_str() == CARD_BLOOD_RAGE));
     }
 
     #[test]
@@ -2195,20 +2207,20 @@ mod tests {
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.players[0].selected_tactic =
-            Some(mk_types::ids::TacticId::from("early_bird"));
+            Some(mk_types::ids::TacticId::from(TACTIC_EARLY_BIRD));
         session.state.players[0].hand = vec![
-            mk_types::ids::CardId::from("wound"),
-            mk_types::ids::CardId::from("book_of_wisdom"),
-            mk_types::ids::CardId::from("rage"),
+            mk_types::ids::CardId::from(CARD_WOUND),
+            mk_types::ids::CardId::from(CARD_BOOK_OF_WISDOM),
+            mk_types::ids::CardId::from(CARD_RAGE),
         ];
         session.state.offers.spells = vec![
-            mk_types::ids::CardId::from("fireball"),
-            mk_types::ids::CardId::from("flame_wall"),
+            mk_types::ids::CardId::from(CARD_FIREBALL),
+            mk_types::ids::CardId::from(CARD_FLAME_WALL),
         ];
         session.state.players[0].pending.active =
             Some(mk_types::pending::ActivePending::BookOfWisdom(
                 mk_types::pending::PendingBookOfWisdom {
-                    source_card_id: mk_types::ids::CardId::from("book_of_wisdom"),
+                    source_card_id: mk_types::ids::CardId::from(CARD_BOOK_OF_WISDOM),
                     mode: mk_types::pending::EffectMode::Powered,
                     phase: mk_types::pending::BookOfWisdomPhase::SelectCard,
                     thrown_card_color: None,
@@ -2235,7 +2247,7 @@ mod tests {
         let epoch2 = snap2["epoch"].as_u64().unwrap();
         assert_eq!(
             snap2["state"]["players"][0]["pending"]["cardIds"],
-            serde_json::json!(["fireball", "flame_wall"])
+            serde_json::json!([CARD_FIREBALL, CARD_FLAME_WALL])
         );
         let pick_spell_1 = snap2["legal_actions"]
             .as_array()
@@ -2250,7 +2262,7 @@ mod tests {
         assert!(session.state.players[0].pending.active.is_none());
         assert_eq!(
             session.state.players[0].deck.first().map(|c| c.as_str()),
-            Some("flame_wall")
+            Some(CARD_FLAME_WALL)
         );
         assert!(session.state.players[0].crystals.red >= 1);
     }
@@ -2440,7 +2452,7 @@ mod tests {
         .unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.players[0].selected_tactic =
-            Some(mk_types::ids::TacticId::from("mana_search"));
+            Some(mk_types::ids::TacticId::from(TACTIC_MANA_SEARCH));
         // Mark die 0 as taken so rerollable pool skips it
         session.state.source.dice[0].taken_by_player_id = Some(PlayerId::from("player_0"));
 
@@ -2509,7 +2521,7 @@ mod tests {
         )
         .unwrap();
         solo.state.round_phase = RoundPhase::PlayerTurns;
-        solo.state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from("early_bird"));
+        solo.state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from(TACTIC_EARLY_BIRD));
         solo.state.players[0].hand.clear();
         solo.state.players[0].deck.clear();
 
@@ -2538,12 +2550,12 @@ mod tests {
                 hero: Hero::Tovak,
             },
         ];
-        let mut mp = GameSession::new_hotseat(42, "full_conquest_2p", &players, &[]).unwrap();
+        let mut mp = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[]).unwrap();
         mp.state.round_phase = RoundPhase::PlayerTurns;
         mp.state.turn_order = vec![PlayerId::from("player_0"), PlayerId::from("player_1")];
         mp.state.current_player_index = 0;
-        mp.state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from("early_bird"));
-        mp.state.players[1].selected_tactic = Some(mk_types::ids::TacticId::from("rethink"));
+        mp.state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from(TACTIC_EARLY_BIRD));
+        mp.state.players[1].selected_tactic = Some(mk_types::ids::TacticId::from(TACTIC_RETHINK));
         mp.state.players[0].hand.clear();
         mp.state.players[0].deck.clear();
         mp.state.players[1].hand.clear();
@@ -2596,7 +2608,6 @@ mod tests {
         use mk_types::ids::EnemyTokenId;
         use mk_types::legal_action::LegalAction;
 
-        const PROWLERS_TOKENS: [&str; 2] = ["prowlers_1", "prowlers_2"];
         let players = [
             NewGamePlayer {
                 player_id: "player_0".to_owned(),
@@ -2607,7 +2618,7 @@ mod tests {
                 hero: Hero::Tovak,
             },
         ];
-        let mut session = GameSession::new_hotseat(42, "full_conquest_2p", &players, &[]).unwrap();
+        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[]).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = session
             .state
@@ -2616,7 +2627,7 @@ mod tests {
             .map(|player| player.id.clone())
             .collect();
         session.state.current_player_index = 0;
-        let tokens = PROWLERS_TOKENS.map(EnemyTokenId::from);
+        let tokens = [1, 2].map(|n| EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, n)));
         mk_engine::combat::execute_enter_combat(
             &mut session.state,
             0,
@@ -2681,16 +2692,16 @@ mod tests {
                 hero: Hero::Tovak,
             },
         ];
-        let mut session = GameSession::new_hotseat(42, "full_conquest_2p", &players, &[]).unwrap();
+        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[]).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = vec![PlayerId::from("player_0"), PlayerId::from("player_1")];
         session.state.current_player_index = 0;
-        session.state.players[0].hand = vec![mk_types::ids::CardId::from("march")];
-        session.state.players[1].hand = vec![mk_types::ids::CardId::from("rage")];
+        session.state.players[0].hand = vec![mk_types::ids::CardId::from(CARD_MARCH)];
+        session.state.players[1].hand = vec![mk_types::ids::CardId::from(CARD_RAGE)];
         // Player 1 owns an active pending choice while currentPlayerId is still player_0
         session.state.players[1].pending.active = Some(mk_types::pending::ActivePending::Training(
             mk_types::pending::PendingTraining {
-                source_card_id: mk_types::ids::CardId::from("training"),
+                source_card_id: mk_types::ids::CardId::from(CARD_TRAINING),
                 mode: mk_types::pending::EffectMode::Basic,
                 phase: mk_types::pending::BookOfWisdomPhase::SelectCard,
                 thrown_card_color: None,
@@ -2703,10 +2714,10 @@ mod tests {
         assert_eq!(update["state"]["currentPlayerId"], "player_0");
         assert_eq!(update["state"]["viewerPlayerId"], "player_1");
         assert_eq!(update["state"]["players"][0]["hand"], serde_json::json!([]));
-        assert_eq!(update["state"]["players"][1]["hand"], serde_json::json!(["rage"]));
+        assert_eq!(update["state"]["players"][1]["hand"], serde_json::json!([CARD_RAGE]));
         assert_eq!(
             update["state"]["players"][1]["pending"]["cardIds"],
-            serde_json::json!(["rage"])
+            serde_json::json!([CARD_RAGE])
         );
         assert!(update["legal_actions"]
             .as_array()
@@ -2763,7 +2774,7 @@ mod tests {
                 hero: Hero::Tovak,
             },
         ];
-        let mut session = GameSession::new_hotseat(42, "full_conquest_2p", &players, &[]).unwrap();
+        let mut session = GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[]).unwrap();
         session.state.round_phase = RoundPhase::PlayerTurns;
         session.state.turn_order = vec![PlayerId::from("player_0"), PlayerId::from("player_1")];
         session.state.current_player_index = 0;
@@ -2771,7 +2782,7 @@ mod tests {
         // 1. Same-player ResolveChoice remains undoable by the active player
         session.state.players[0].pending.active = Some(mk_types::pending::ActivePending::Choice(
             mk_types::pending::PendingChoice {
-                card_id: Some(mk_types::ids::CardId::from("crystallize")),
+                card_id: Some(mk_types::ids::CardId::from(CARD_CRYSTALLIZE)),
                 skill_id: None,
                 unit_instance_id: None,
                 options: vec![
@@ -2807,7 +2818,7 @@ mod tests {
         session.state.players[1].pending.active = Some(mk_types::pending::ActivePending::Choice(
             mk_types::pending::PendingChoice {
                 card_id: None,
-                skill_id: Some(mk_types::ids::SkillId::from("braevalar_natures_vengeance")),
+                skill_id: Some(mk_types::ids::SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE)),
                 unit_instance_id: None,
                 options: vec![
                     mk_types::effect::CardEffect::GainMove { amount: 1 },
@@ -2937,7 +2948,7 @@ mod tests {
             &mut solo_ws,
             serde_json::json!({
                 "type": "action",
-                "action": { "SelectTactic": { "tactic_id": "early_bird" } },
+                "action": { "SelectTactic": { "tactic_id": TACTIC_EARLY_BIRD } },
                 "epoch": epoch0
             }),
         )
@@ -2952,7 +2963,7 @@ mod tests {
             &mut solo_ws,
             serde_json::json!({
                 "type": "action",
-                "action": { "SelectTactic": { "tactic_id": "early_bird" } },
+                "action": { "SelectTactic": { "tactic_id": TACTIC_EARLY_BIRD } },
                 "epoch": epoch0
             }),
         )
@@ -2974,7 +2985,7 @@ mod tests {
             .unwrap();
             solo_session.state.round_phase = RoundPhase::PlayerTurns;
             solo_session.state.players[0].selected_tactic =
-                Some(mk_types::ids::TacticId::from("early_bird"));
+                Some(mk_types::ids::TacticId::from(TACTIC_EARLY_BIRD));
             solo_session.state.players[0].hand.clear();
             solo_session.state.players[0].deck.clear();
             let (solo_binding, _solo_superseded_rx, _, solo_update) = local_sessions
@@ -3056,14 +3067,14 @@ mod tests {
                 state.turn_order = vec![PlayerId::from("player_0"), PlayerId::from("player_1")];
                 state.current_player_index = 0;
                 state.players[0].selected_tactic =
-                    Some(mk_types::ids::TacticId::from("early_bird"));
-                state.players[1].selected_tactic = Some(mk_types::ids::TacticId::from("rethink"));
+                    Some(mk_types::ids::TacticId::from(TACTIC_EARLY_BIRD));
+                state.players[1].selected_tactic = Some(mk_types::ids::TacticId::from(TACTIC_RETHINK));
                 state.players[0].hand = vec![
-                    mk_types::ids::CardId::from("wound"),
-                    mk_types::ids::CardId::from("march"),
+                    mk_types::ids::CardId::from(CARD_WOUND),
+                    mk_types::ids::CardId::from(CARD_MARCH),
                 ];
                 state.players[0].play_area =
-                    vec![mk_types::ids::CardId::from("banner_of_protection")];
+                    vec![mk_types::ids::CardId::from(CARD_BANNER_OF_PROTECTION)];
                 state.players[0]
                     .flags
                     .insert(mk_types::state::PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -3094,7 +3105,7 @@ mod tests {
             s.players[0]
                 .removed_cards
                 .iter()
-                .any(|c| c.as_str() == "banner_of_protection")
+                .any(|c| c.as_str() == CARD_BANNER_OF_PROTECTION)
         }));
 
         // Stale epoch on room /ws returns stale_epoch
@@ -3120,11 +3131,11 @@ mod tests {
                 state.players[0].removed_cards.clear();
                 state.players[0].discard.clear();
                 state.players[0].hand = vec![
-                    mk_types::ids::CardId::from("wound"),
-                    mk_types::ids::CardId::from("march"),
+                    mk_types::ids::CardId::from(CARD_WOUND),
+                    mk_types::ids::CardId::from(CARD_MARCH),
                 ];
                 state.players[0].play_area =
-                    vec![mk_types::ids::CardId::from("banner_of_protection")];
+                    vec![mk_types::ids::CardId::from(CARD_BANNER_OF_PROTECTION)];
                 state.players[0]
                     .flags
                     .insert(mk_types::state::PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -3153,12 +3164,12 @@ mod tests {
             !s.players[0]
                 .removed_cards
                 .iter()
-                .any(|c| c.as_str() == "banner_of_protection")
+                .any(|c| c.as_str() == CARD_BANNER_OF_PROTECTION)
                 && s.players[0]
                     .hand
                     .iter()
                     .chain(s.players[0].discard.iter())
-                    .any(|c| c.as_str() == "wound")
+                    .any(|c| c.as_str() == CARD_WOUND)
         }));
 
         // 3c. Training 2-phase over live /ws
@@ -3170,17 +3181,17 @@ mod tests {
                 state.players[0].removed_cards.clear();
                 state.players[0].discard.clear();
                 state.players[0].hand = vec![
-                    mk_types::ids::CardId::from("wound"),
-                    mk_types::ids::CardId::from("rage"),
-                    mk_types::ids::CardId::from("march"),
+                    mk_types::ids::CardId::from(CARD_WOUND),
+                    mk_types::ids::CardId::from(CARD_RAGE),
+                    mk_types::ids::CardId::from(CARD_MARCH),
                 ];
                 state.offers.advanced_actions = vec![
-                    mk_types::ids::CardId::from("blood_rage"),
-                    mk_types::ids::CardId::from("fire_bolt"),
+                    mk_types::ids::CardId::from(CARD_BLOOD_RAGE),
+                    mk_types::ids::CardId::from(CARD_FIRE_BOLT),
                 ];
                 state.players[0].pending.active = Some(mk_types::pending::ActivePending::Training(
                     mk_types::pending::PendingTraining {
-                        source_card_id: mk_types::ids::CardId::from("training"),
+                        source_card_id: mk_types::ids::CardId::from(CARD_TRAINING),
                         mode: mk_types::pending::EffectMode::Basic,
                         phase: mk_types::pending::BookOfWisdomPhase::SelectCard,
                         thrown_card_color: None,
@@ -3208,7 +3219,7 @@ mod tests {
         assert_eq!(tr_epoch2, tr_epoch1 + 1);
         assert_eq!(
             p0_tr2["state"]["players"][0]["pending"]["cardIds"],
-            serde_json::json!(["blood_rage", "fire_bolt"])
+            serde_json::json!([CARD_BLOOD_RAGE, CARD_FIRE_BOLT])
         );
 
         ws_send_json(
@@ -3232,18 +3243,18 @@ mod tests {
             .mutate_room_game_and_broadcast(&game_id, |state, _| {
                 state.current_player_index = 0;
                 state.players[0].hand = vec![
-                    mk_types::ids::CardId::from("wound"),
-                    mk_types::ids::CardId::from("book_of_wisdom"),
-                    mk_types::ids::CardId::from("rage"),
+                    mk_types::ids::CardId::from(CARD_WOUND),
+                    mk_types::ids::CardId::from(CARD_BOOK_OF_WISDOM),
+                    mk_types::ids::CardId::from(CARD_RAGE),
                 ];
                 state.offers.spells = vec![
-                    mk_types::ids::CardId::from("fireball"),
-                    mk_types::ids::CardId::from("flame_wall"),
+                    mk_types::ids::CardId::from(CARD_FIREBALL),
+                    mk_types::ids::CardId::from(CARD_FLAME_WALL),
                 ];
                 state.players[0].pending.active =
                     Some(mk_types::pending::ActivePending::BookOfWisdom(
                         mk_types::pending::PendingBookOfWisdom {
-                            source_card_id: mk_types::ids::CardId::from("book_of_wisdom"),
+                            source_card_id: mk_types::ids::CardId::from(CARD_BOOK_OF_WISDOM),
                             mode: mk_types::pending::EffectMode::Powered,
                             phase: mk_types::pending::BookOfWisdomPhase::SelectCard,
                             thrown_card_color: None,
@@ -3270,7 +3281,7 @@ mod tests {
         assert_eq!(bow_epoch2, bow_epoch1 + 1);
         assert_eq!(
             p0_bow2["state"]["players"][0]["pending"]["cardIds"],
-            serde_json::json!(["fireball", "flame_wall"])
+            serde_json::json!([CARD_FIREBALL, CARD_FLAME_WALL])
         );
 
         ws_send_json(
@@ -3294,7 +3305,7 @@ mod tests {
             .mutate_room_game_and_broadcast(&game_id, |state, _| {
                 state.current_player_index = 0;
                 state.players[0].selected_tactic =
-                    Some(mk_types::ids::TacticId::from("mana_search"));
+                    Some(mk_types::ids::TacticId::from(TACTIC_MANA_SEARCH));
                 state.players[0].tactic_state.mana_search_used_this_turn = false;
                 state.source.dice[0].taken_by_player_id = Some(PlayerId::from("player_0"));
             });
@@ -3374,7 +3385,7 @@ mod tests {
             .mutate_room_game_and_broadcast(&game_id, |state, _| {
                 state.current_player_index = 0;
                 state.players[0].selected_tactic =
-                    Some(mk_types::ids::TacticId::from("early_bird"));
+                    Some(mk_types::ids::TacticId::from(TACTIC_EARLY_BIRD));
                 state.end_of_round_announced_by = None;
                 state.players[0].hand.clear();
                 state.players[0].deck.clear();
@@ -3482,7 +3493,7 @@ mod tests {
         let action_outcome = handle_ws_text_frame(
             &serde_json::json!({
                 "type": "action",
-                "action": { "SelectTactic": { "tactic_id": "early_bird" } },
+                "action": { "SelectTactic": { "tactic_id": TACTIC_EARLY_BIRD } },
                 "epoch": epoch0,
             })
             .to_string(),
@@ -3533,7 +3544,7 @@ mod tests {
                 assert_eq!(state.round_phase, RoundPhase::PlayerTurns);
                 assert_eq!(
                     state.players[0].selected_tactic.as_ref().map(|t| t.as_str()),
-                    Some("early_bird")
+                    Some(TACTIC_EARLY_BIRD)
                 );
                 legal_actions
                     .iter()
@@ -3607,7 +3618,7 @@ mod tests {
         let action_outcome = handle_ws_text_frame(
             &serde_json::json!({
                 "type": "action",
-                "action": { "SelectTactic": { "tactic_id": "early_bird" } },
+                "action": { "SelectTactic": { "tactic_id": TACTIC_EARLY_BIRD } },
                 "epoch": epoch0,
             })
             .to_string(),
@@ -3753,7 +3764,7 @@ mod tests {
         let stale_socket_action = handle_ws_text_frame(
             &serde_json::json!({
                 "type": "action",
-                "action": { "SelectTactic": { "tactic_id": "early_bird" } },
+                "action": { "SelectTactic": { "tactic_id": TACTIC_EARLY_BIRD } },
                 "epoch": epoch0,
             })
             .to_string(),
@@ -4022,7 +4033,7 @@ mod tests {
         let action_outcome = handle_ws_text_frame(
             &serde_json::json!({
                 "type": "action",
-                "action": { "SelectTactic": { "tactic_id": "early_bird" } },
+                "action": { "SelectTactic": { "tactic_id": TACTIC_EARLY_BIRD } },
                 "epoch": epoch0,
             })
             .to_string(),
