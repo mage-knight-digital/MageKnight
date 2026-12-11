@@ -11,15 +11,11 @@ use mk_types::{
     state::{GameState, ManaToken, ManaTokenSource},
 };
 use serde_json::{json, Value};
-const FORGE: &str = "spell_forge";
-const MARCH: &str = "march";
-const FIREBALL: &str = "fireball";
-const TREMOR: &str = "tremor";
-const RESTORATION: &str = "restoration";
+use mk_data::cards::{CARD_FIREBALL, CARD_MARCH, CARD_RESTORATION, CARD_SPELL_FORGE, CARD_TREMOR};
 fn setup(spells: &[&str], powered: bool, capped: bool) -> GameState {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
-    state.players[0].hand = [FORGE, MARCH].into_iter().map(CardId::from).collect();
+    state.players[0].hand = [CARD_SPELL_FORGE, CARD_MARCH].into_iter().map(CardId::from).collect();
     state.offers.spells = spells.iter().map(|id| CardId::from(*id)).collect();
     state.source.dice.clear();
     if powered {
@@ -68,13 +64,13 @@ fn play_trace(spells: &[&str], powered: bool, capped: bool, selections: &[usize]
     let action = if powered {
         LegalAction::PlayCardPowered {
             hand_index: 0,
-            card_id: CardId::from(FORGE),
+            card_id: CardId::from(CARD_SPELL_FORGE),
             mana_color: Some(BasicManaColor::Blue),
         }
     } else {
         LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from(FORGE),
+            card_id: CardId::from(CARD_SPELL_FORGE),
         }
     };
     step(&mut state, &mut undo, action, &mut trace);
@@ -97,7 +93,7 @@ fn no_offer(powered: bool) -> Value {
         } else {
             CardEffect::SpellForgeBasic
         },
-        Some(CardId::from(FORGE)),
+        Some(CardId::from(CARD_SPELL_FORGE)),
     );
     json!({"result": format!("{:?}", queue.drain(&mut state, 0)), "snapshot": snapshot(&state, &UndoStack::new(), json!([]))})
 }
@@ -105,14 +101,14 @@ fn no_offer(powered: bool) -> Value {
 fn spell_forge_matches_main_baseline() {
     let actual = json!({
       "basic_zero": no_offer(false), "powered_zero": no_offer(true),
-      "basic_one": play_trace(&[FIREBALL], false, false, &[]),
-      "basic_multiple_first": play_trace(&[FIREBALL, RESTORATION], false, false, &[0]),
-      "basic_multiple_second": play_trace(&[FIREBALL, RESTORATION], false, false, &[1]),
-      "basic_capped": play_trace(&[FIREBALL], false, true, &[]),
-      "powered_one": play_trace(&[FIREBALL], true, false, &[]),
-      "powered_multiple_first": play_trace(&[FIREBALL, RESTORATION, TREMOR], true, false, &[0, 1]),
-      "powered_multiple_second": play_trace(&[FIREBALL, RESTORATION, TREMOR], true, false, &[1, 1]),
-      "powered_same_color": play_trace(&[FIREBALL, TREMOR], true, false, &[0, 0])
+      "basic_one": play_trace(&[CARD_FIREBALL], false, false, &[]),
+      "basic_multiple_first": play_trace(&[CARD_FIREBALL, CARD_RESTORATION], false, false, &[0]),
+      "basic_multiple_second": play_trace(&[CARD_FIREBALL, CARD_RESTORATION], false, false, &[1]),
+      "basic_capped": play_trace(&[CARD_FIREBALL], false, true, &[]),
+      "powered_one": play_trace(&[CARD_FIREBALL], true, false, &[]),
+      "powered_multiple_first": play_trace(&[CARD_FIREBALL, CARD_RESTORATION, CARD_TREMOR], true, false, &[0, 1]),
+      "powered_multiple_second": play_trace(&[CARD_FIREBALL, CARD_RESTORATION, CARD_TREMOR], true, false, &[1, 1]),
+      "powered_same_color": play_trace(&[CARD_FIREBALL, CARD_TREMOR], true, false, &[0, 0])
     });
     let expected: Value =
         serde_json::from_str(include_str!("fixtures/spell_forge_main.json")).unwrap();
@@ -180,7 +176,7 @@ fn powered_second_choice_preserves_source_attributed_continuation() {
     };
     pending.continuation.push(ContinuationEntry {
         effect: CardEffect::GainMove { amount: 2 },
-        source_card_id: Some(CardId::from(MARCH)),
+        source_card_id: Some(CardId::from(CARD_MARCH)),
     });
     let mut undo = UndoStack::new();
     let mut trace = Vec::new();
@@ -198,7 +194,7 @@ fn powered_second_choice_preserves_source_attributed_continuation() {
             .source_card_id
             .as_ref()
             .map(CardId::as_str),
-        Some(MARCH)
+        Some(CARD_MARCH)
     );
     step(
         &mut state,

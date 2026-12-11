@@ -790,6 +790,11 @@ fn initial_tile_directions(shape: MapShape) -> &'static [HexDirection] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mk_data::scenarios::{
+        SCENARIO_FIRST_RECONNAISSANCE_3P, SCENARIO_FIRST_RECONNAISSANCE_4P,
+        SCENARIO_FULL_CONQUEST_2P,
+    };
+    use mk_data::tactics::{TACTIC_EARLY_BIRD, TACTIC_THE_RIGHT_MOMENT};
 
     #[test]
     fn solo_game_creates_valid_state() {
@@ -919,8 +924,8 @@ mod tests {
         let state = create_solo_game(42, Hero::Arythea);
 
         assert_eq!(state.available_tactics.len(), 6);
-        assert_eq!(state.available_tactics[0].as_str(), "early_bird");
-        assert_eq!(state.available_tactics[5].as_str(), "the_right_moment");
+        assert_eq!(state.available_tactics[0].as_str(), TACTIC_EARLY_BIRD);
+        assert_eq!(state.available_tactics[5].as_str(), TACTIC_THE_RIGHT_MOMENT);
     }
 
     #[test]
@@ -1094,7 +1099,7 @@ mod tests {
             42,
             &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
             config,
-            "first_reconnaissance_3p",
+            SCENARIO_FIRST_RECONNAISSANCE_3P,
         );
 
         assert_eq!(state.players.len(), 3);
@@ -1113,7 +1118,7 @@ mod tests {
             42,
             &[Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas],
             config,
-            "first_reconnaissance_4p",
+            SCENARIO_FIRST_RECONNAISSANCE_4P,
         );
 
         assert_eq!(state.players.len(), 4);
@@ -1367,7 +1372,7 @@ mod tests {
             42,
             &[Hero::Arythea, Hero::Krang],
             base_config.clone(),
-            "full_conquest_2p",
+            SCENARIO_FULL_CONQUEST_2P,
         )
         .unwrap_err();
         assert_eq!(
@@ -1384,7 +1389,7 @@ mod tests {
             42,
             &[Hero::Arythea, Hero::Krang],
             enabled_config,
-            "full_conquest_2p",
+            SCENARIO_FULL_CONQUEST_2P,
         )
         .unwrap();
         assert_eq!(state.players.len(), 2);

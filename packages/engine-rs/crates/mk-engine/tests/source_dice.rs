@@ -7,9 +7,12 @@ use mk_types::ids::{CardId, SourceDieId};
 use mk_types::legal_action::LegalAction;
 use mk_types::rng::RngState;
 use mk_types::state::{EndTurnStage, GameState, SourceDie};
+use mk_data::cards::{
+    CARD_CRYSTALLIZE, CARD_MANA_CLAIM, CARD_MANA_DRAW, CARD_MANA_STORM, CARD_MARCH,
+    CARD_RESTORATION, CARD_STAMINA, CARD_WINGS_OF_WIND, CARD_WOUND,
+};
+use mk_data::skills::SKILL_ARYTHEA_POLARIZATION;
 
-const MANA_STORM: &str = "mana_storm";
-const WINGS_OF_WIND: &str = "wings_of_wind";
 const WHITE_DIE: &str = "test_white_die";
 
 fn setup(cards: &[&str]) -> GameState {
@@ -57,7 +60,7 @@ fn powered(state: &mut GameState, undo: &mut UndoStack, card: &str) {
 
 #[test]
 fn mana_storm_cannot_reroll_or_reuse_its_payment_die() {
-    let mut state = setup(&[MANA_STORM, WINGS_OF_WIND]);
+    let mut state = setup(&[CARD_MANA_STORM, CARD_WINGS_OF_WIND]);
     let mut undo = UndoStack::new();
     state
         .source
@@ -74,7 +77,7 @@ fn mana_storm_cannot_reroll_or_reuse_its_payment_die() {
     );
     let before = state.rng;
 
-    powered(&mut state, &mut undo, MANA_STORM);
+    powered(&mut state, &mut undo, CARD_MANA_STORM);
 
     assert_eq!(
         state.source.dice[0].taken_by_player_id.as_ref(),
@@ -82,37 +85,32 @@ fn mana_storm_cannot_reroll_or_reuse_its_payment_die() {
     );
     assert_eq!(state.rng.counter, before.counter);
     assert!(!enumerate_legal_actions_with_undo(&state, 0, &undo).actions.iter().any(|action| {
-        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == WINGS_OF_WIND)
+        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_WINGS_OF_WIND)
     }));
 }
 
-const MANA_DRAW: &str = "mana_draw";
-const MARCH: &str = "march";
-const STAMINA: &str = "stamina";
-const CRYSTALLIZE: &str = "crystallize";
 const GREEN_DIE: &str = "test_green_die";
 const BLUE_DIE: &str = "test_blue_die";
 const RED_DIE: &str = "test_red_die";
 const BLACK_DIE: &str = "test_black_die";
-const POLARIZATION: &str = "arythea_polarization";
 const OTHER_PLAYER: &str = "other_player";
 
 #[test]
 fn polarization_not_offered_when_shared_source_allowance_is_spent() {
     let mut state = setup(&[]);
-    state.players[0].skills.push(POLARIZATION.into());
+    state.players[0].skills.push(SKILL_ARYTHEA_POLARIZATION.into());
     state.players[0].flags.insert(mk_types::state::PlayerFlags::USED_MANA_FROM_SOURCE);
     state.source.dice.push(source_die(BLUE_DIE, ManaColor::Blue));
 
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(!actions.actions.iter().any(|action| matches!(
-        action, LegalAction::UseSkill { skill_id } if skill_id.as_str() == POLARIZATION
+        action, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_POLARIZATION
     )));
 }
 
 fn has_polarization(state: &GameState) -> bool {
     enumerate_legal_actions_with_undo(state, 0, &UndoStack::new()).actions.iter().any(|action| {
-        matches!(action, LegalAction::UseSkill { skill_id } if skill_id.as_str() == POLARIZATION)
+        matches!(action, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_POLARIZATION)
     })
 }
 
@@ -121,7 +119,7 @@ fn polarization_uses_only_eligible_reserved_mana_steal_die() {
     use mk_types::state::{PlayerFlags, StoredManaDie};
 
     let mut state = setup(&[]);
-    state.players[0].skills.push(POLARIZATION.into());
+    state.players[0].skills.push(SKILL_ARYTHEA_POLARIZATION.into());
     state.players[0].flags.insert(PlayerFlags::USED_MANA_FROM_SOURCE);
     let mut die = source_die(BLUE_DIE, ManaColor::Blue);
     die.taken_by_player_id = Some(state.players[0].id.clone());
@@ -145,18 +143,18 @@ fn polarization_uses_only_eligible_reserved_mana_steal_die() {
     assert!(!has_polarization(&ineligible));
 
     apply(&mut state, &mut UndoStack::new(), 0, |action| {
-        matches!(action, LegalAction::UseSkill { skill_id } if skill_id.as_str() == POLARIZATION)
+        matches!(action, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_POLARIZATION)
     });
     assert!(state.players[0].tactic_state.mana_steal_used_this_turn);
     assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Red);
-    assert!(state.players[0].skill_cooldowns.used_this_turn.iter().any(|id| id.as_str() == POLARIZATION));
+    assert!(state.players[0].skill_cooldowns.used_this_turn.iter().any(|id| id.as_str() == SKILL_ARYTHEA_POLARIZATION));
 }
 
 #[test]
 fn polarization_no_options_does_not_consume_cooldown() {
     let mut state = setup(&[]);
-    state.players[0].skills.push(POLARIZATION.into());
-    let action = LegalAction::UseSkill { skill_id: POLARIZATION.into() };
+    state.players[0].skills.push(SKILL_ARYTHEA_POLARIZATION.into());
+    let action = LegalAction::UseSkill { skill_id: SKILL_ARYTHEA_POLARIZATION.into() };
     let epoch = state.action_epoch;
     assert!(apply_legal_action(&mut state, &mut UndoStack::new(), 0, &action, epoch).is_err());
     assert!(state.players[0].skill_cooldowns.used_this_turn.is_empty());
@@ -166,15 +164,15 @@ fn polarization_no_options_does_not_consume_cooldown() {
 fn polarization_accepts_shared_and_extra_source_allowance() {
     use mk_types::state::PlayerFlags;
 
-    let mut state = setup(&[MANA_DRAW]);
-    state.players[0].skills.push(POLARIZATION.into());
+    let mut state = setup(&[CARD_MANA_DRAW]);
+    state.players[0].skills.push(SKILL_ARYTHEA_POLARIZATION.into());
     state.source.dice.push(source_die(BLUE_DIE, ManaColor::Blue));
     assert!(has_polarization(&state));
-    basic(&mut state, &mut UndoStack::new(), MANA_DRAW);
+    basic(&mut state, &mut UndoStack::new(), CARD_MANA_DRAW);
     state.players[0].flags.insert(PlayerFlags::USED_MANA_FROM_SOURCE);
     assert!(has_polarization(&state));
     apply(&mut state, &mut UndoStack::new(), 0, |action| {
-        matches!(action, LegalAction::UseSkill { skill_id } if skill_id.as_str() == POLARIZATION)
+        matches!(action, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_POLARIZATION)
     });
     assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Red);
 }
@@ -189,12 +187,12 @@ fn polarization_die_color_and_time_rules_match_activation() {
     ] {
         let mut state = setup(&[]);
         state.time_of_day = time;
-        state.players[0].skills.push(POLARIZATION.into());
+        state.players[0].skills.push(SKILL_ARYTHEA_POLARIZATION.into());
         state.source.dice.push(source_die(BLACK_DIE, color));
         assert_eq!(has_polarization(&state), offered, "{time:?} {color:?}");
         if offered {
             apply(&mut state, &mut UndoStack::new(), 0, |action| {
-                matches!(action, LegalAction::UseSkill { skill_id } if skill_id.as_str() == POLARIZATION)
+                matches!(action, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_POLARIZATION)
             });
         }
     }
@@ -210,7 +208,7 @@ fn basic(state: &mut GameState, undo: &mut UndoStack, card: &str) {
 
 #[test]
 fn mana_draw_allows_two_shared_spends_across_action_cards_and_spells() {
-    let mut state = setup(&[MANA_DRAW, MARCH, STAMINA, WINGS_OF_WIND]);
+    let mut state = setup(&[CARD_MANA_DRAW, CARD_MARCH, CARD_STAMINA, CARD_WINGS_OF_WIND]);
     let mut undo = UndoStack::new();
     state.source.dice = vec![
         source_die(GREEN_DIE, ManaColor::Green),
@@ -218,21 +216,21 @@ fn mana_draw_allows_two_shared_spends_across_action_cards_and_spells() {
         source_die(WHITE_DIE, ManaColor::White),
     ];
 
-    basic(&mut state, &mut undo, MANA_DRAW);
-    powered(&mut state, &mut undo, MARCH);
-    powered(&mut state, &mut undo, STAMINA);
+    basic(&mut state, &mut undo, CARD_MANA_DRAW);
+    powered(&mut state, &mut undo, CARD_MARCH);
+    powered(&mut state, &mut undo, CARD_STAMINA);
     assert_eq!(
         state.players[0].used_die_ids,
         vec![SourceDieId::from(GREEN_DIE), SourceDieId::from(BLUE_DIE)]
     );
     assert!(!enumerate_legal_actions_with_undo(&state, 0, &undo).actions.iter().any(|action| {
-        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == WINGS_OF_WIND)
+        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_WINGS_OF_WIND)
     }));
 
     apply(&mut state, &mut undo, 0, |action| {
         matches!(action, LegalAction::Undo)
     });
-    basic(&mut state, &mut undo, WINGS_OF_WIND);
+    basic(&mut state, &mut undo, CARD_WINGS_OF_WIND);
     assert_eq!(
         state.players[0].used_die_ids,
         vec![SourceDieId::from(GREEN_DIE), SourceDieId::from(WHITE_DIE)]
@@ -241,16 +239,16 @@ fn mana_draw_allows_two_shared_spends_across_action_cards_and_spells() {
 
 #[test]
 fn crystallize_uses_the_same_extra_die_allowance() {
-    let mut state = setup(&[MANA_DRAW, MARCH, CRYSTALLIZE, STAMINA]);
+    let mut state = setup(&[CARD_MANA_DRAW, CARD_MARCH, CARD_CRYSTALLIZE, CARD_STAMINA]);
     let mut undo = UndoStack::new();
     state.source.dice = vec![
         source_die(GREEN_DIE, ManaColor::Green),
         source_die(RED_DIE, ManaColor::Red),
     ];
 
-    basic(&mut state, &mut undo, MANA_DRAW);
-    powered(&mut state, &mut undo, MARCH);
-    basic(&mut state, &mut undo, CRYSTALLIZE);
+    basic(&mut state, &mut undo, CARD_MANA_DRAW);
+    powered(&mut state, &mut undo, CARD_MARCH);
+    basic(&mut state, &mut undo, CARD_CRYSTALLIZE);
     assert_eq!(state.players[0].crystals.red, 1);
     assert_eq!(
         state.players[0].used_die_ids,
@@ -265,7 +263,7 @@ fn reserved_mana_steal_die_is_additional_and_returns_after_use_in_multiplayer() 
 
     let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     state.round_phase = RoundPhase::PlayerTurns;
-    state.players[0].hand = vec![CardId::from(STAMINA), CardId::from(MARCH)];
+    state.players[0].hand = vec![CardId::from(CARD_STAMINA), CardId::from(CARD_MARCH)];
     state.players[0].pure_mana.clear();
     state.players[0].crystals = Default::default();
     let player_id = state.players[0].id.clone();
@@ -278,8 +276,8 @@ fn reserved_mana_steal_die_is_additional_and_returns_after_use_in_multiplayer() 
     });
     let mut undo = UndoStack::new();
 
-    powered(&mut state, &mut undo, STAMINA);
-    powered(&mut state, &mut undo, MARCH);
+    powered(&mut state, &mut undo, CARD_STAMINA);
+    powered(&mut state, &mut undo, CARD_MARCH);
     assert_eq!(
         state.players[0].used_die_ids,
         vec![SourceDieId::from(BLUE_DIE)]
@@ -306,7 +304,7 @@ fn reserved_mana_steal_die_is_additional_and_returns_after_use_in_multiplayer() 
 fn normal_end_turn_rerolls_spent_dice_but_returns_mana_draw_on_its_chosen_face() {
     use mk_types::state::{ManaToken, ManaTokenSource};
 
-    let mut state = setup(&[MANA_DRAW, MARCH]);
+    let mut state = setup(&[CARD_MANA_DRAW, CARD_MARCH]);
     let mut undo = UndoStack::new();
     state.source.dice = vec![
         source_die(BLUE_DIE, ManaColor::Blue),
@@ -318,14 +316,14 @@ fn normal_end_turn_rerolls_spent_dice_but_returns_mana_draw_on_its_chosen_face()
         cannot_power_spells: false,
     });
 
-    powered(&mut state, &mut undo, MANA_DRAW);
+    powered(&mut state, &mut undo, CARD_MANA_DRAW);
     // Take the blue die, then set it to red.
     for _ in 0..2 {
         apply(&mut state, &mut undo, 0, |action| {
             matches!(action, LegalAction::ResolveChoice { choice_index: 0 })
         });
     }
-    powered(&mut state, &mut undo, MARCH);
+    powered(&mut state, &mut undo, CARD_MARCH);
     let before = state.rng.counter;
     apply(&mut state, &mut undo, 0, |action| {
         matches!(action, LegalAction::EndTurn)
@@ -346,10 +344,8 @@ fn normal_end_turn_rerolls_spent_dice_but_returns_mana_draw_on_its_chosen_face()
 #[test]
 fn stale_spell_payment_keeps_both_sources_and_the_pending_choice() {
     use mk_types::state::{ManaToken, ManaTokenSource};
-    const RESTORATION: &str = "restoration";
-    const WOUND: &str = "wound";
 
-    let mut state = setup(&[RESTORATION, WOUND]);
+    let mut state = setup(&[CARD_RESTORATION, CARD_WOUND]);
     state.time_of_day = TimeOfDay::Night;
     state.players[0].crystals.green = 1;
     state.players[0].pure_mana.push(ManaToken {
@@ -362,7 +358,7 @@ fn stale_spell_payment_keeps_both_sources_and_the_pending_choice() {
         .dice
         .push(source_die(BLACK_DIE, ManaColor::Black));
     let mut undo = UndoStack::new();
-    powered(&mut state, &mut undo, RESTORATION);
+    powered(&mut state, &mut undo, CARD_RESTORATION);
 
     // Simulate a saved prompt whose shared-die option has become unavailable.
     state.source.dice[0].taken_by_player_id = Some(state.players[0].id.clone());
@@ -389,7 +385,7 @@ fn stale_spell_payment_keeps_both_sources_and_the_pending_choice() {
 fn mana_storm_leaves_held_dice_alone_and_rerolls_depleted_source_dice() {
     use mk_types::state::{ManaToken, ManaTokenSource};
 
-    let mut state = setup(&[MANA_STORM]);
+    let mut state = setup(&[CARD_MANA_STORM]);
     let mut undo = UndoStack::new();
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::White,
@@ -403,7 +399,7 @@ fn mana_storm_leaves_held_dice_alone_and_rerolls_depleted_source_dice() {
     state.source.dice = vec![held, depleted];
     let before = state.rng.counter;
 
-    powered(&mut state, &mut undo, MANA_STORM);
+    powered(&mut state, &mut undo, CARD_MANA_STORM);
 
     assert_eq!(state.rng.counter - before, 1);
     assert_eq!(state.source.dice[0].color, ManaColor::Red);
@@ -414,13 +410,13 @@ fn source_opening_does_not_reroll_its_die_again_at_turn_end() {
     use mk_types::pending::ActivePending;
 
     for reroll in [false, true] {
-        let mut state = setup(&[MARCH]);
+        let mut state = setup(&[CARD_MARCH]);
         let mut undo = UndoStack::new();
         state
             .source
             .dice
             .push(source_die(GREEN_DIE, ManaColor::Green));
-        powered(&mut state, &mut undo, MARCH);
+        powered(&mut state, &mut undo, CARD_MARCH);
         state.players[0].end_turn_step = EndTurnStage::PrepareLevelUps;
         state.players[0].pending.active = Some(ActivePending::SourceOpeningReroll {
             die_id: SourceDieId::from(GREEN_DIE),
@@ -445,14 +441,14 @@ fn source_opening_does_not_reroll_its_die_again_at_turn_end() {
 fn end_turn_returns_dice_before_pausing_for_level_up_rewards() {
     use mk_types::pending::ActivePending;
 
-    let mut state = setup(&[MARCH]);
+    let mut state = setup(&[CARD_MARCH]);
     let mut undo = UndoStack::new();
     state.players[0].fame = 3;
     state
         .source
         .dice
         .push(source_die(GREEN_DIE, ManaColor::Green));
-    powered(&mut state, &mut undo, MARCH);
+    powered(&mut state, &mut undo, CARD_MARCH);
 
     apply(&mut state, &mut undo, 0, |action| {
         matches!(action, LegalAction::EndTurn)
@@ -480,9 +476,8 @@ fn end_turn_returns_dice_before_pausing_for_level_up_rewards() {
 #[test]
 fn mana_claim_die_remains_out_of_the_source_after_the_turn() {
     use mk_types::state::{ManaToken, ManaTokenSource};
-    const MANA_CLAIM: &str = "mana_claim";
 
-    let mut state = setup(&[MANA_CLAIM]);
+    let mut state = setup(&[CARD_MANA_CLAIM]);
     let mut undo = UndoStack::new();
     state.source.dice.push(source_die(RED_DIE, ManaColor::Red));
     state.players[0].pure_mana.push(ManaToken {
@@ -491,7 +486,7 @@ fn mana_claim_die_remains_out_of_the_source_after_the_turn() {
         cannot_power_spells: false,
     });
 
-    basic(&mut state, &mut undo, MANA_CLAIM);
+    basic(&mut state, &mut undo, CARD_MANA_CLAIM);
     apply(&mut state, &mut undo, 0, |action| {
         matches!(action, LegalAction::ResolveChoice { choice_index: 0 })
     });

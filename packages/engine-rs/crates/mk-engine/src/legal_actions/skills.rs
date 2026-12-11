@@ -121,6 +121,13 @@ pub(super) fn enumerate_card_drawing_skills(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mk_data::skills::{
+        SKILL_ARYTHEA_BURNING_POWER, SKILL_ARYTHEA_DARK_NEGOTIATION, SKILL_ARYTHEA_DARK_PATHS,
+        SKILL_ARYTHEA_HOT_SWORDSMANSHIP, SKILL_BRAEVALAR_BEGUILE, SKILL_BRAEVALAR_THUNDERSTORM,
+        SKILL_GOLDYX_GLITTERING_FORTUNE, SKILL_KRANG_BATTLE_HARDENED,
+        SKILL_NOROWAS_BRIGHT_NEGOTIATION, SKILL_NOROWAS_LEADERSHIP, SKILL_TOVAK_SHIELD_MASTERY,
+        SKILL_WOLFHAWK_ON_HER_OWN,
+    };
     use mk_types::enums::*;
     use mk_types::ids::SkillId;
     use mk_types::state::*;
@@ -137,26 +144,26 @@ mod tests {
 
     #[test]
     fn owned_skill_enumerated() {
-        let state = test_state_with_skill("arythea_dark_paths");
+        let state = test_state_with_skill(SKILL_ARYTHEA_DARK_PATHS);
         let mut actions = Vec::new();
         enumerate_skill_activations(&state, 0, &mut actions);
         assert!(
-            actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == "arythea_dark_paths")),
+            actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_DARK_PATHS)),
             "Should enumerate arythea_dark_paths"
         );
     }
 
     #[test]
     fn cooldown_blocks_reuse() {
-        let mut state = test_state_with_skill("arythea_dark_paths");
+        let mut state = test_state_with_skill(SKILL_ARYTHEA_DARK_PATHS);
         state.players[0]
             .skill_cooldowns
             .used_this_turn
-            .push(SkillId::from("arythea_dark_paths"));
+            .push(SkillId::from(SKILL_ARYTHEA_DARK_PATHS));
         let mut actions = Vec::new();
         enumerate_skill_activations(&state, 0, &mut actions);
         assert!(
-            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == "arythea_dark_paths")),
+            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_DARK_PATHS)),
             "Should not enumerate used skill"
         );
     }
@@ -164,12 +171,12 @@ mod tests {
     #[test]
     fn combat_phase_gating() {
         // arythea_hot_swordsmanship requires MeleeAttackOnly
-        let mut state = test_state_with_skill("arythea_hot_swordsmanship");
+        let mut state = test_state_with_skill(SKILL_ARYTHEA_HOT_SWORDSMANSHIP);
         // Not in combat → should not enumerate
         let mut actions = Vec::new();
         enumerate_skill_activations(&state, 0, &mut actions);
         assert!(
-            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == "arythea_hot_swordsmanship")),
+            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_HOT_SWORDSMANSHIP)),
             "Should not enumerate MeleeAttackOnly outside combat"
         );
 
@@ -181,38 +188,38 @@ mod tests {
         let mut actions = Vec::new();
         enumerate_skill_activations(&state, 0, &mut actions);
         assert!(
-            actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == "arythea_hot_swordsmanship")),
+            actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_HOT_SWORDSMANSHIP)),
             "Should enumerate MeleeAttackOnly in Attack phase"
         );
     }
 
     #[test]
     fn flipped_blocks_activation() {
-        let mut state = test_state_with_skill("arythea_dark_paths");
+        let mut state = test_state_with_skill(SKILL_ARYTHEA_DARK_PATHS);
         state.players[0]
             .skill_flip_state
             .flipped_skills
-            .push(SkillId::from("arythea_dark_paths"));
+            .push(SkillId::from(SKILL_ARYTHEA_DARK_PATHS));
         let mut actions = Vec::new();
         enumerate_skill_activations(&state, 0, &mut actions);
         assert!(
-            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == "arythea_dark_paths")),
+            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_DARK_PATHS)),
             "Flipped skills should be blocked"
         );
     }
 
     #[test]
     fn motivation_cross_cooldown() {
-        let mut state = test_state_with_skill("arythea_motivation");
+        let mut state = test_state_with_skill(SKILL_ARYTHEA_MOTIVATION);
         // Another player already used a motivation this round
         state.players[0]
             .skill_cooldowns
             .used_this_round
-            .push(SkillId::from("tovak_motivation"));
+            .push(SkillId::from(SKILL_TOVAK_MOTIVATION));
         let mut actions = Vec::new();
         enumerate_skill_activations(&state, 0, &mut actions);
         assert!(
-            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == "arythea_motivation")),
+            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_MOTIVATION)),
             "Motivation should be blocked when another motivation was used this round"
         );
     }
@@ -231,19 +238,19 @@ mod tests {
 
     #[test]
     fn no_combat_skill_blocked_in_combat() {
-        let mut state = test_state_with_skill("arythea_dark_negotiation");
+        let mut state = test_state_with_skill(SKILL_ARYTHEA_DARK_NEGOTIATION);
         state.combat = Some(Box::new(CombatState::default()));
         let mut actions = Vec::new();
         enumerate_skill_activations(&state, 0, &mut actions);
         assert!(
-            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == "arythea_dark_negotiation")),
+            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_DARK_NEGOTIATION)),
             "NoCombat skills should be blocked in combat"
         );
     }
 
     #[test]
     fn ranged_siege_or_attack_phases() {
-        let mut state = test_state_with_skill("arythea_burning_power");
+        let mut state = test_state_with_skill(SKILL_ARYTHEA_BURNING_POWER);
 
         // Block phase → not allowed
         state.combat = Some(Box::new(CombatState {
@@ -253,7 +260,7 @@ mod tests {
         let mut actions = Vec::new();
         enumerate_skill_activations(&state, 0, &mut actions);
         assert!(
-            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == "arythea_burning_power")),
+            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_BURNING_POWER)),
             "RangedSiegeOrAttack should not be available in Block phase"
         );
 
@@ -262,7 +269,7 @@ mod tests {
         let mut actions = Vec::new();
         enumerate_skill_activations(&state, 0, &mut actions);
         assert!(
-            actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == "arythea_burning_power")),
+            actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_BURNING_POWER)),
             "RangedSiegeOrAttack should be available in RangedSiege phase"
         );
     }
@@ -271,13 +278,13 @@ mod tests {
 
     #[test]
     fn shield_mastery_only_in_block_phase() {
-        let mut state = test_state_with_skill("tovak_shield_mastery");
+        let mut state = test_state_with_skill(SKILL_TOVAK_SHIELD_MASTERY);
 
         // Outside combat → not available
         let mut actions = Vec::new();
         enumerate_skill_activations(&state, 0, &mut actions);
         assert!(
-            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == "tovak_shield_mastery")),
+            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_TOVAK_SHIELD_MASTERY)),
             "BlockOnly skill should not be available outside combat"
         );
 
@@ -289,7 +296,7 @@ mod tests {
         let mut actions = Vec::new();
         enumerate_skill_activations(&state, 0, &mut actions);
         assert!(
-            actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == "tovak_shield_mastery")),
+            actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_TOVAK_SHIELD_MASTERY)),
             "BlockOnly skill should be available in Block phase"
         );
 
@@ -298,20 +305,20 @@ mod tests {
         let mut actions = Vec::new();
         enumerate_skill_activations(&state, 0, &mut actions);
         assert!(
-            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == "tovak_shield_mastery")),
+            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_TOVAK_SHIELD_MASTERY)),
             "BlockOnly skill should not be available in Attack phase"
         );
     }
 
     #[test]
     fn battle_hardened_combat_only() {
-        let mut state = test_state_with_skill("krang_battle_hardened");
+        let mut state = test_state_with_skill(SKILL_KRANG_BATTLE_HARDENED);
 
         // Outside combat → not available
         let mut actions = Vec::new();
         enumerate_skill_activations(&state, 0, &mut actions);
         assert!(
-            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == "krang_battle_hardened")),
+            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_BATTLE_HARDENED)),
             "CombatOnly skill should not be available outside combat"
         );
 
@@ -320,20 +327,20 @@ mod tests {
         let mut actions = Vec::new();
         enumerate_skill_activations(&state, 0, &mut actions);
         assert!(
-            actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == "krang_battle_hardened")),
+            actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_BATTLE_HARDENED)),
             "CombatOnly skill should be available in combat"
         );
     }
 
     #[test]
     fn leadership_combat_only() {
-        let mut state = test_state_with_skill("norowas_leadership");
+        let mut state = test_state_with_skill(SKILL_NOROWAS_LEADERSHIP);
 
         // Outside combat → not available (combat-only)
         let mut actions = Vec::new();
         enumerate_skill_activations(&state, 0, &mut actions);
         assert!(
-            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == "norowas_leadership")),
+            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_NOROWAS_LEADERSHIP)),
         );
 
         // In combat → available
@@ -341,36 +348,36 @@ mod tests {
         let mut actions = Vec::new();
         enumerate_skill_activations(&state, 0, &mut actions);
         assert!(
-            actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == "norowas_leadership")),
+            actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_NOROWAS_LEADERSHIP)),
         );
     }
 
     #[test]
     fn influence_only_skill_suppressed_when_not_interacting() {
-        let state = test_state_with_skill("wolfhawk_on_her_own");
+        let state = test_state_with_skill(SKILL_WOLFHAWK_ON_HER_OWN);
         let mut actions = Vec::new();
         enumerate_skill_activations(&state, 0, &mut actions);
         assert!(
-            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == "wolfhawk_on_her_own")),
+            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_WOLFHAWK_ON_HER_OWN)),
             "Influence-only skill should be suppressed when not interacting"
         );
     }
 
     #[test]
     fn influence_only_skill_available_when_interacting() {
-        let mut state = test_state_with_skill("wolfhawk_on_her_own");
+        let mut state = test_state_with_skill(SKILL_WOLFHAWK_ON_HER_OWN);
         state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
         let mut actions = Vec::new();
         enumerate_skill_activations(&state, 0, &mut actions);
         assert!(
-            actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == "wolfhawk_on_her_own")),
+            actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_WOLFHAWK_ON_HER_OWN)),
             "Influence-only skill should be available when interacting"
         );
     }
 
     #[test]
     fn influence_only_skill_suppressed_after_rest_even_if_interacting_flag_stuck() {
-        let mut state = test_state_with_skill("wolfhawk_on_her_own");
+        let mut state = test_state_with_skill(SKILL_WOLFHAWK_ON_HER_OWN);
         state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
         state.players[0]
             .flags
@@ -378,7 +385,7 @@ mod tests {
         let mut actions = Vec::new();
         enumerate_skill_activations(&state, 0, &mut actions);
         assert!(
-            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == "wolfhawk_on_her_own")),
+            !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_WOLFHAWK_ON_HER_OWN)),
             "Influence-only skill should stay suppressed after resting"
         );
     }
@@ -386,11 +393,11 @@ mod tests {
     #[test]
     fn all_influence_only_skills_suppressed_when_not_interacting() {
         let influence_skills = [
-            "arythea_dark_negotiation",
-            "goldyx_glittering_fortune",
-            "norowas_bright_negotiation",
-            "wolfhawk_on_her_own",
-            "braevalar_beguile",
+            SKILL_ARYTHEA_DARK_NEGOTIATION,
+            SKILL_GOLDYX_GLITTERING_FORTUNE,
+            SKILL_NOROWAS_BRIGHT_NEGOTIATION,
+            SKILL_WOLFHAWK_ON_HER_OWN,
+            SKILL_BRAEVALAR_BEGUILE,
         ];
         for id in influence_skills {
             let state = test_state_with_skill(id);
@@ -410,7 +417,7 @@ mod tests {
         // Note: braevalar_beguile is influence-only, so it's correctly suppressed
         // when not interacting (tested separately).
         let no_combat_skills = [
-            "tovak_i_feel_no_pain",
+            SKILL_TOVAK_I_FEEL_NO_PAIN,
         ];
         for id in no_combat_skills {
             let state = test_state_with_skill(id);
@@ -427,21 +434,21 @@ mod tests {
     #[test]
     fn tier2_no_restriction_skills_available_everywhere() {
         // goldyx_flight is OncePerRound+NoCombat, braevalar_thunderstorm is OncePerRound+None
-        let state = test_state_with_skill("braevalar_thunderstorm");
+        let state = test_state_with_skill(SKILL_BRAEVALAR_THUNDERSTORM);
         let mut actions = Vec::new();
         enumerate_skill_activations(&state, 0, &mut actions);
         assert!(
-            actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == "braevalar_thunderstorm")),
+            actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_BRAEVALAR_THUNDERSTORM)),
             "No-restriction skill should be available outside combat"
         );
 
         // Also in combat
-        let mut state = test_state_with_skill("braevalar_thunderstorm");
+        let mut state = test_state_with_skill(SKILL_BRAEVALAR_THUNDERSTORM);
         state.combat = Some(Box::new(CombatState::default()));
         let mut actions = Vec::new();
         enumerate_skill_activations(&state, 0, &mut actions);
         assert!(
-            actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == "braevalar_thunderstorm")),
+            actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_BRAEVALAR_THUNDERSTORM)),
             "No-restriction skill should be available in combat"
         );
     }

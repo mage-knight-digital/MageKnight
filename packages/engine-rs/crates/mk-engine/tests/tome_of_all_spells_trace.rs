@@ -12,29 +12,22 @@ use mk_types::{
     state::GameState,
 };
 use serde_json::{json, Value};
-const TOME: &str = "tome_of_all_spells";
-const WOUND: &str = "wound";
-const FIREBALL: &str = "fireball";
-const RAGE: &str = "rage";
-const MANA_MELTDOWN: &str = "mana_meltdown";
-const FLAME_WALL: &str = "flame_wall";
-const ICE_BOLT: &str = "ice_bolt";
-const RESTORATION: &str = "restoration";
-const TREMOR: &str = "tremor";
-const MIND_READ: &str = "mind_read";
-const PROMISE: &str = "promise";
+use mk_data::cards::{
+    CARD_FIREBALL, CARD_FLAME_WALL, CARD_ICE_BOLT, CARD_MANA_MELTDOWN, CARD_MIND_READ,
+    CARD_PROMISE, CARD_RAGE, CARD_RESTORATION, CARD_TOME_OF_ALL_SPELLS, CARD_TREMOR, CARD_WOUND,
+};
 fn setup(offer: &[&str], _powered: bool) -> GameState {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
-    state.players[0].hand = [TOME, WOUND, FIREBALL, RAGE]
+    state.players[0].hand = [CARD_TOME_OF_ALL_SPELLS, CARD_WOUND, CARD_FIREBALL, CARD_RAGE]
         .into_iter()
         .map(CardId::from)
         .collect();
     state.offers.spells = offer.iter().map(|id| CardId::from(*id)).collect();
-    state.decks.spell_deck = vec![CardId::from(RESTORATION)];
-    state.decks.advanced_action_deck = vec![CardId::from(ICE_BOLT)];
+    state.decks.spell_deck = vec![CardId::from(CARD_RESTORATION)];
+    state.decks.advanced_action_deck = vec![CardId::from(CARD_ICE_BOLT)];
     state.source.dice.clear();
-    if offer.contains(&MANA_MELTDOWN) {
+    if offer.contains(&CARD_MANA_MELTDOWN) {
         state.players[0].crystals.red = 1;
         state.players[0].crystals.green = 1;
     }
@@ -75,13 +68,13 @@ fn play_trace(offer: &[&str], powered: bool, offer_choice: Option<usize>) -> Vec
     let action = if powered {
         LegalAction::PlayCardPowered {
             hand_index: 0,
-            card_id: CardId::from(TOME),
+            card_id: CardId::from(CARD_TOME_OF_ALL_SPELLS),
             mana_color: None,
         }
     } else {
         LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from(TOME),
+            card_id: CardId::from(CARD_TOME_OF_ALL_SPELLS),
         }
     };
     step(&mut state, &mut undo, action, &mut trace);
@@ -102,14 +95,14 @@ fn play_trace(offer: &[&str], powered: bool, offer_choice: Option<usize>) -> Vec
     trace
 }
 fn no_eligible() -> Value {
-    let mut state = setup(&[FIREBALL], false);
-    state.players[0].hand = vec![CardId::from(WOUND), CardId::from(FIREBALL)];
+    let mut state = setup(&[CARD_FIREBALL], false);
+    state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_FIREBALL)];
     let mut queue = EffectQueue::new();
     queue.push(
         CardEffect::TomeOfAllSpells {
             mode: EffectMode::Basic,
         },
-        Some(CardId::from(TOME)),
+        Some(CardId::from(CARD_TOME_OF_ALL_SPELLS)),
     );
     json!({"result": format!("{:?}", queue.drain(&mut state, 0)), "snapshot": snapshot(&state, &UndoStack::new(), json!([]))})
 }
@@ -120,14 +113,14 @@ fn baseline_with_auto_choice_event() -> Value {
     // of falling back to a generic action event.
     for scenario in ["basic_multiple_second", "powered_multiple_second"] {
         baseline[scenario][3]["events"] = json!([{
-            "type": "choiceResolved", "player_id": "player_0", "choice_index": 0, "card_id": TREMOR
+            "type": "choiceResolved", "player_id": "player_0", "choice_index": 0, "card_id": CARD_TREMOR
         }]);
     }
     baseline
 }
 #[test]
 fn tome_matches_main_baseline() {
-    let mut actual = json!({"no_eligible": no_eligible(), "basic_no_match": play_trace(&[RESTORATION], false, None), "basic_one": play_trace(&[FIREBALL], false, Some(0)), "basic_multiple_first": play_trace(&[FIREBALL, TREMOR], false, Some(0)), "basic_multiple_second": play_trace(&[FIREBALL, TREMOR], false, Some(1)), "basic_nested": play_trace(&[FLAME_WALL], false, Some(0)), "powered_nested": play_trace(&[MANA_MELTDOWN], true, Some(0)), "powered_one": play_trace(&[FIREBALL], true, Some(0)), "powered_multiple_second": play_trace(&[FIREBALL, TREMOR], true, Some(1))});
+    let mut actual = json!({"no_eligible": no_eligible(), "basic_no_match": play_trace(&[CARD_RESTORATION], false, None), "basic_one": play_trace(&[CARD_FIREBALL], false, Some(0)), "basic_multiple_first": play_trace(&[CARD_FIREBALL, CARD_TREMOR], false, Some(0)), "basic_multiple_second": play_trace(&[CARD_FIREBALL, CARD_TREMOR], false, Some(1)), "basic_nested": play_trace(&[CARD_FLAME_WALL], false, Some(0)), "powered_nested": play_trace(&[CARD_MANA_MELTDOWN], true, Some(0)), "powered_one": play_trace(&[CARD_FIREBALL], true, Some(0)), "powered_multiple_second": play_trace(&[CARD_FIREBALL, CARD_TREMOR], true, Some(1))});
     let mut expected = baseline_with_auto_choice_event();
     // This legacy trace deliberately captured the lost Mana Meltdown choice.
     // The corrected behavior is asserted independently below.
@@ -203,11 +196,11 @@ fn invalid_selections_restore_pending_in_both_phases() {
 fn powered_tome_preserves_spell_choice_and_resumes_after_serialization() {
     use mk_types::pending::{ActivePending, ChoiceResolution};
 
-    let mut state = setup(&[MANA_MELTDOWN], true);
+    let mut state = setup(&[CARD_MANA_MELTDOWN], true);
     let mut undo = UndoStack::new();
     let mut trace = Vec::new();
     step(&mut state, &mut undo, LegalAction::PlayCardPowered {
-        hand_index: 0, card_id: CardId::from(TOME), mana_color: None,
+        hand_index: 0, card_id: CardId::from(CARD_TOME_OF_ALL_SPELLS), mana_color: None,
     }, &mut trace);
     step(&mut state, &mut undo,
         LegalAction::ResolveTomeOfAllSpells { selection_index: 2 }, &mut trace);
@@ -218,7 +211,7 @@ fn powered_tome_preserves_spell_choice_and_resumes_after_serialization() {
 
     match &state.players[0].pending.active {
         Some(ActivePending::Choice(choice)) => {
-            assert_eq!(choice.card_id, Some(CardId::from(MANA_MELTDOWN)));
+            assert_eq!(choice.card_id, Some(CardId::from(CARD_MANA_MELTDOWN)));
             assert!(matches!(&choice.resolution,
                 ChoiceResolution::ManaMeltdownColorSelect { available_colors }
                     if available_colors.len() == 2));
@@ -227,7 +220,7 @@ fn powered_tome_preserves_spell_choice_and_resumes_after_serialization() {
     }
     assert_eq!(serde_json::to_value(&state.rng).unwrap(), rng_before);
     assert_eq!((undo.depth(), undo.is_checkpoint_active()), (undo_before.0 + 1, undo_before.1));
-    assert_eq!(state.offers.spells, vec![CardId::from(MANA_MELTDOWN)]);
+    assert_eq!(state.offers.spells, vec![CardId::from(CARD_MANA_MELTDOWN)]);
     let choices = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(choices.actions.contains(&LegalAction::ResolveChoice { choice_index: 0 }));
     assert!(choices.actions.contains(&LegalAction::ResolveChoice { choice_index: 1 }));
@@ -241,20 +234,20 @@ fn powered_tome_preserves_spell_choice_and_resumes_after_serialization() {
         serde_json::from_value(trace.last().unwrap()["events"].clone()).unwrap();
     assert!(events.iter().any(|event| matches!(event,
         mk_types::events::GameEvent::ChoiceResolved { card_id: Some(id), .. }
-            if id.as_str() == MANA_MELTDOWN)));
-    assert!(state.players[0].hand.iter().any(|id| id.as_str() == WOUND));
+            if id.as_str() == CARD_MANA_MELTDOWN)));
+    assert!(state.players[0].hand.iter().any(|id| id.as_str() == CARD_WOUND));
     assert_eq!(serde_json::to_value(&state.rng).unwrap(), rng_before);
 }
 
 #[test]
 fn basic_tome_installs_and_resolves_mind_read_choice() {
     use mk_types::pending::{ActivePending, ChoiceResolution};
-    let mut state = setup(&[MIND_READ], false);
-    state.players[0].hand[3] = CardId::from(PROMISE);
+    let mut state = setup(&[CARD_MIND_READ], false);
+    state.players[0].hand[3] = CardId::from(CARD_PROMISE);
     let mut undo = UndoStack::new();
     let mut trace = Vec::new();
     step(&mut state, &mut undo, LegalAction::PlayCardBasic {
-        hand_index: 0, card_id: CardId::from(TOME),
+        hand_index: 0, card_id: CardId::from(CARD_TOME_OF_ALL_SPELLS),
     }, &mut trace);
     step(&mut state, &mut undo,
         LegalAction::ResolveTomeOfAllSpells { selection_index: 2 }, &mut trace);
@@ -262,10 +255,10 @@ fn basic_tome_installs_and_resolves_mind_read_choice() {
         LegalAction::ResolveTomeOfAllSpells { selection_index: 0 }, &mut trace);
     assert!(matches!(&state.players[0].pending.active,
         Some(ActivePending::Choice(choice))
-            if choice.card_id == Some(CardId::from(MIND_READ))
+            if choice.card_id == Some(CardId::from(CARD_MIND_READ))
                 && matches!(choice.resolution, ChoiceResolution::MindReadColorSelect { .. })));
     step(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 }, &mut trace);
     assert!(!state.players[0].pending.has_active());
     assert_eq!(state.players[0].crystals.red, 1);
-    assert_eq!(state.offers.spells, vec![CardId::from(MIND_READ)]);
+    assert_eq!(state.offers.spells, vec![CardId::from(CARD_MIND_READ)]);
 }

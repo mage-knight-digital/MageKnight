@@ -19,23 +19,16 @@ use mk_types::{
     pending::{ActivePending, ChoiceResolution},
     state::{CombatEnemy, CombatState, Crystals, GameState, ManaToken, ManaTokenSource, SourceDie},
 };
+use mk_data::cards::{
+    CARD_BLOOD_OF_ANCIENTS, CARD_BLOOD_RAGE, CARD_CRYSTALLIZE, CARD_GOLDYX_CRYSTAL_JOY,
+    CARD_ICE_BOLT, CARD_MANA_BOLT, CARD_MARCH, CARD_PURE_MAGIC, CARD_RAGE, CARD_WOUND,
+};
+use mk_data::enemies::ENEMY_PROWLERS;
+use mk_data::skills::{SKILL_GOLDYX_UNIVERSAL_POWER, SKILL_KRANG_REGENERATE};
 
-const PURE_MAGIC: &str = "pure_magic";
-const MANA_BOLT: &str = "mana_bolt";
-const BLOOD_OF_ANCIENTS: &str = "blood_of_ancients";
-const CRYSTALLIZE: &str = "crystallize";
-const CRYSTAL_JOY: &str = "goldyx_crystal_joy";
-const MARCH: &str = "march";
-const RAGE: &str = "rage";
-const WOUND: &str = "wound";
-const BLOOD_RAGE: &str = "blood_rage";
-const ICE_BOLT: &str = "ice_bolt";
-const UNIVERSAL_POWER: &str = "goldyx_universal_power";
-const KRANG_REGENERATE: &str = "krang_regenerate";
 const DIE_0: &str = "die_0";
 const DIE_1: &str = "die_1";
 const ENEMY_INST_0: &str = "enemy_0";
-const PROWLERS: &str = "prowlers";
 
 // =============================================================================
 // Helpers
@@ -88,7 +81,7 @@ fn enter_combat(state: &mut GameState, phase: CombatPhase) {
         phase,
         enemies: vec![CombatEnemy {
             instance_id: CombatInstanceId::from(ENEMY_INST_0),
-            enemy_id: EnemyId::from(PROWLERS),
+            enemy_id: EnemyId::from(ENEMY_PROWLERS),
             is_blocked: false,
             is_defeated: false,
             damage_assigned: false,
@@ -156,20 +149,20 @@ fn pending_resolution(state: &GameState) -> &ChoiceResolution {
 
 #[test]
 fn pure_magic_basic_not_playable_without_mana() {
-    let state = setup_state(Hero::Arythea, &[PURE_MAGIC, MARCH]);
+    let state = setup_state(Hero::Arythea, &[CARD_PURE_MAGIC, CARD_MARCH]);
     assert!(
-        !legal_actions(&state).contains(&play_basic(PURE_MAGIC, 0)),
+        !legal_actions(&state).contains(&play_basic(CARD_PURE_MAGIC, 0)),
         "Pure Magic S2: the basic effect requires paying a basic-color mana"
     );
 }
 
 #[test]
 fn pure_magic_basic_pays_with_a_crystal() {
-    let mut state = setup_state(Hero::Arythea, &[PURE_MAGIC, MARCH]);
+    let mut state = setup_state(Hero::Arythea, &[CARD_PURE_MAGIC, CARD_MARCH]);
     state.players[0].crystals.green = 1;
     let mut undo = UndoStack::new();
 
-    apply_action(&mut state, &mut undo, play_basic(PURE_MAGIC, 0));
+    apply_action(&mut state, &mut undo, play_basic(CARD_PURE_MAGIC, 0));
 
     assert_eq!(state.players[0].crystals.green, 0);
     assert_eq!(state.players[0].move_points, 4);
@@ -177,11 +170,11 @@ fn pure_magic_basic_pays_with_a_crystal() {
 
 #[test]
 fn pure_magic_basic_pays_with_a_source_die() {
-    let mut state = setup_state(Hero::Arythea, &[PURE_MAGIC, MARCH]);
+    let mut state = setup_state(Hero::Arythea, &[CARD_PURE_MAGIC, CARD_MARCH]);
     add_die(&mut state, ManaColor::White, false);
     let mut undo = UndoStack::new();
 
-    apply_action(&mut state, &mut undo, play_basic(PURE_MAGIC, 0));
+    apply_action(&mut state, &mut undo, play_basic(CARD_PURE_MAGIC, 0));
 
     assert!(die_taken(&state));
     assert_eq!(state.players[0].influence_points, 4);
@@ -189,16 +182,16 @@ fn pure_magic_basic_pays_with_a_source_die() {
 
 #[test]
 fn pure_magic_powered_needs_a_second_mana_after_the_blue() {
-    let mut state = setup_state(Hero::Arythea, &[PURE_MAGIC, MARCH]);
+    let mut state = setup_state(Hero::Arythea, &[CARD_PURE_MAGIC, CARD_MARCH]);
     give_token(&mut state, ManaColor::Blue);
     assert!(
-        !legal_actions(&state).contains(&play_powered_blue(PURE_MAGIC, 0)),
+        !legal_actions(&state).contains(&play_powered_blue(CARD_PURE_MAGIC, 0)),
         "Pure Magic S2: the blue powering mana can't also pay the extra mana"
     );
 
     state.players[0].crystals.white = 1;
     let mut undo = UndoStack::new();
-    apply_action(&mut state, &mut undo, play_powered_blue(PURE_MAGIC, 0));
+    apply_action(&mut state, &mut undo, play_powered_blue(CARD_PURE_MAGIC, 0));
 
     assert!(state.players[0].pure_mana.is_empty());
     assert_eq!(state.players[0].crystals.white, 0);
@@ -207,13 +200,13 @@ fn pure_magic_powered_needs_a_second_mana_after_the_blue() {
 
 #[test]
 fn pure_magic_rejects_gold_at_night() {
-    let mut state = setup_state(Hero::Arythea, &[PURE_MAGIC, MARCH]);
+    let mut state = setup_state(Hero::Arythea, &[CARD_PURE_MAGIC, CARD_MARCH]);
     state.time_of_day = TimeOfDay::Night;
     give_token(&mut state, ManaColor::Gold);
-    assert!(!legal_actions(&state).contains(&play_basic(PURE_MAGIC, 0)));
+    assert!(!legal_actions(&state).contains(&play_basic(CARD_PURE_MAGIC, 0)));
 
     state.time_of_day = TimeOfDay::Day;
-    assert!(legal_actions(&state).contains(&play_basic(PURE_MAGIC, 0)));
+    assert!(legal_actions(&state).contains(&play_basic(CARD_PURE_MAGIC, 0)));
 }
 
 // =============================================================================
@@ -222,24 +215,24 @@ fn pure_magic_rejects_gold_at_night() {
 
 #[test]
 fn mana_bolt_not_castable_with_only_its_blue_mana() {
-    let mut state = setup_state(Hero::Arythea, &[MANA_BOLT, MARCH]);
+    let mut state = setup_state(Hero::Arythea, &[CARD_MANA_BOLT, CARD_MARCH]);
     enter_combat(&mut state, CombatPhase::Attack);
     give_token(&mut state, ManaColor::Blue);
     assert!(
-        !legal_actions(&state).contains(&play_basic(MANA_BOLT, 0)),
+        !legal_actions(&state).contains(&play_basic(CARD_MANA_BOLT, 0)),
         "Mana Bolt S1: the blue casting mana can't also pay the second mana"
     );
 }
 
 #[test]
 fn mana_bolt_pays_with_a_blue_die_and_a_red_crystal() {
-    let mut state = setup_state(Hero::Arythea, &[MANA_BOLT, MARCH]);
+    let mut state = setup_state(Hero::Arythea, &[CARD_MANA_BOLT, CARD_MARCH]);
     enter_combat(&mut state, CombatPhase::Attack);
     add_die(&mut state, ManaColor::Blue, false);
     state.players[0].crystals.red = 1;
     let mut undo = UndoStack::new();
 
-    apply_action(&mut state, &mut undo, play_basic(MANA_BOLT, 0));
+    apply_action(&mut state, &mut undo, play_basic(CARD_MANA_BOLT, 0));
 
     assert!(die_taken(&state));
     assert_eq!(state.players[0].crystals.red, 0);
@@ -250,12 +243,12 @@ fn mana_bolt_pays_with_a_blue_die_and_a_red_crystal() {
 
 #[test]
 fn mana_bolt_pays_with_two_blue_crystals() {
-    let mut state = setup_state(Hero::Arythea, &[MANA_BOLT, MARCH]);
+    let mut state = setup_state(Hero::Arythea, &[CARD_MANA_BOLT, CARD_MARCH]);
     enter_combat(&mut state, CombatPhase::Attack);
     state.players[0].crystals.blue = 2;
     let mut undo = UndoStack::new();
 
-    apply_action(&mut state, &mut undo, play_basic(MANA_BOLT, 0));
+    apply_action(&mut state, &mut undo, play_basic(CARD_MANA_BOLT, 0));
 
     assert_eq!(state.players[0].crystals.blue, 0);
     assert_eq!(
@@ -270,7 +263,7 @@ fn mana_bolt_pays_with_two_blue_crystals() {
 
 #[test]
 fn mana_thunderbolt_needs_a_basic_mana_beyond_its_blue_and_black() {
-    let mut state = setup_state(Hero::Arythea, &[MANA_BOLT, MARCH]);
+    let mut state = setup_state(Hero::Arythea, &[CARD_MANA_BOLT, CARD_MARCH]);
     state.time_of_day = TimeOfDay::Night;
     enter_combat(&mut state, CombatPhase::Attack);
     give_token(&mut state, ManaColor::Blue);
@@ -278,13 +271,13 @@ fn mana_thunderbolt_needs_a_basic_mana_beyond_its_blue_and_black() {
     add_die_with_id(&mut state, DIE_1, ManaColor::Red, false);
     // The black die uses the one-die allowance, so the red die can't pay the third mana.
     assert!(
-        !legal_actions(&state).contains(&play_powered_blue(MANA_BOLT, 0)),
+        !legal_actions(&state).contains(&play_powered_blue(CARD_MANA_BOLT, 0)),
         "Mana Bolt S1: Mana Thunderbolt needs blue, black and a basic-color mana"
     );
 
     state.players[0].crystals.red = 1;
     let mut undo = UndoStack::new();
-    apply_action(&mut state, &mut undo, play_powered_blue(MANA_BOLT, 0));
+    apply_action(&mut state, &mut undo, play_powered_blue(CARD_MANA_BOLT, 0));
 
     assert!(state.players[0].pure_mana.is_empty());
     assert!(
@@ -306,9 +299,9 @@ fn mana_thunderbolt_needs_a_basic_mana_beyond_its_blue_and_black() {
 // =============================================================================
 
 fn setup_blood(offer: &[&str]) -> GameState {
-    let mut state = setup_state(Hero::Arythea, &[BLOOD_OF_ANCIENTS, MARCH]);
+    let mut state = setup_state(Hero::Arythea, &[CARD_BLOOD_OF_ANCIENTS, CARD_MARCH]);
     state.offers.advanced_actions = offer.iter().map(|id| CardId::from(*id)).collect();
-    state.decks.advanced_action_deck = vec![CardId::from(RAGE)];
+    state.decks.advanced_action_deck = vec![CardId::from(CARD_RAGE)];
     state
 }
 
@@ -318,24 +311,24 @@ fn hand_contains(state: &GameState, card: &str) -> bool {
 
 #[test]
 fn blood_of_ancients_basic_pays_with_a_source_die() {
-    let mut state = setup_blood(&[ICE_BOLT]);
+    let mut state = setup_blood(&[CARD_ICE_BOLT]);
     add_die(&mut state, ManaColor::Blue, false);
     let mut undo = UndoStack::new();
 
-    apply_action(&mut state, &mut undo, play_basic(BLOOD_OF_ANCIENTS, 0));
+    apply_action(&mut state, &mut undo, play_basic(CARD_BLOOD_OF_ANCIENTS, 0));
 
     assert!(die_taken(&state));
-    assert!(hand_contains(&state, WOUND));
-    assert!(hand_contains(&state, ICE_BOLT));
+    assert!(hand_contains(&state, CARD_WOUND));
+    assert!(hand_contains(&state, CARD_ICE_BOLT));
 }
 
 #[test]
 fn blood_of_ancients_basic_pays_gold_as_any_color_by_day() {
-    let mut state = setup_blood(&[BLOOD_RAGE, ICE_BOLT]);
+    let mut state = setup_blood(&[CARD_BLOOD_RAGE, CARD_ICE_BOLT]);
     give_token(&mut state, ManaColor::Gold);
     let mut undo = UndoStack::new();
 
-    apply_action(&mut state, &mut undo, play_basic(BLOOD_OF_ANCIENTS, 0));
+    apply_action(&mut state, &mut undo, play_basic(CARD_BLOOD_OF_ANCIENTS, 0));
     let ChoiceResolution::BloodBasicManaSelect { mana_options } = pending_resolution(&state) else {
         panic!("expected a Blood of Ancients mana choice");
     };
@@ -354,20 +347,20 @@ fn blood_of_ancients_basic_pays_gold_as_any_color_by_day() {
     resolve_choice(&mut state, &mut undo, 1);
 
     assert!(state.players[0].pure_mana.is_empty());
-    assert!(hand_contains(&state, ICE_BOLT));
+    assert!(hand_contains(&state, CARD_ICE_BOLT));
 }
 
 #[test]
 fn blood_of_ancients_basic_not_playable_with_gold_at_night_or_unmatched_mana() {
-    let mut state = setup_blood(&[ICE_BOLT]);
+    let mut state = setup_blood(&[CARD_ICE_BOLT]);
     state.time_of_day = TimeOfDay::Night;
     give_token(&mut state, ManaColor::Gold);
-    assert!(!legal_actions(&state).contains(&play_basic(BLOOD_OF_ANCIENTS, 0)));
+    assert!(!legal_actions(&state).contains(&play_basic(CARD_BLOOD_OF_ANCIENTS, 0)));
 
     // A red crystal can't buy the only (blue) Advanced Action.
     state.players[0].pure_mana.clear();
     state.players[0].crystals.red = 1;
-    assert!(!legal_actions(&state).contains(&play_basic(BLOOD_OF_ANCIENTS, 0)));
+    assert!(!legal_actions(&state).contains(&play_basic(CARD_BLOOD_OF_ANCIENTS, 0)));
 }
 
 // =============================================================================
@@ -397,11 +390,11 @@ fn universal_power_bonuses(state: &GameState) -> Vec<u32> {
 
 #[test]
 fn universal_power_offers_every_basic_color_for_gold_by_day() {
-    let mut state = setup_with_skill(Hero::Goldyx, UNIVERSAL_POWER, &[MARCH]);
+    let mut state = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_UNIVERSAL_POWER, &[CARD_MARCH]);
     give_token(&mut state, ManaColor::Gold);
     let mut undo = UndoStack::new();
 
-    apply_action(&mut state, &mut undo, use_skill(UNIVERSAL_POWER));
+    apply_action(&mut state, &mut undo, use_skill(SKILL_GOLDYX_UNIVERSAL_POWER));
     let ChoiceResolution::UniversalPowerMana { available_colors } = pending_resolution(&state)
     else {
         panic!("expected a Universal Power color choice");
@@ -424,11 +417,11 @@ fn universal_power_offers_every_basic_color_for_gold_by_day() {
 
 #[test]
 fn universal_power_pays_with_a_crystal() {
-    let mut state = setup_with_skill(Hero::Goldyx, UNIVERSAL_POWER, &[MARCH]);
+    let mut state = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_UNIVERSAL_POWER, &[CARD_MARCH]);
     state.players[0].crystals.green = 1;
     let mut undo = UndoStack::new();
 
-    apply_action(&mut state, &mut undo, use_skill(UNIVERSAL_POWER));
+    apply_action(&mut state, &mut undo, use_skill(SKILL_GOLDYX_UNIVERSAL_POWER));
 
     assert_eq!(state.players[0].crystals.green, 0);
     assert_universal_power_matches(&state, BasicManaColor::Green, BasicManaColor::Red);
@@ -436,29 +429,29 @@ fn universal_power_pays_with_a_crystal() {
 
 #[test]
 fn universal_power_rejects_depleted_dice() {
-    let mut state = setup_with_skill(Hero::Goldyx, UNIVERSAL_POWER, &[MARCH]);
+    let mut state = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_UNIVERSAL_POWER, &[CARD_MARCH]);
     state.time_of_day = TimeOfDay::Night;
     add_die(&mut state, ManaColor::Green, true);
     assert!(
-        !legal_actions(&state).contains(&use_skill(UNIVERSAL_POWER)),
+        !legal_actions(&state).contains(&use_skill(SKILL_GOLDYX_UNIVERSAL_POWER)),
         "Universal Power S4: depleted dice can't be used"
     );
 
     state.source.dice[0].is_depleted = false;
     let mut undo = UndoStack::new();
-    apply_action(&mut state, &mut undo, use_skill(UNIVERSAL_POWER));
+    apply_action(&mut state, &mut undo, use_skill(SKILL_GOLDYX_UNIVERSAL_POWER));
     assert!(die_taken(&state));
 }
 
 #[test]
 fn universal_power_black_at_night_gives_only_plus_three() {
-    let mut state = setup_with_skill(Hero::Goldyx, UNIVERSAL_POWER, &[MARCH]);
+    let mut state = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_UNIVERSAL_POWER, &[CARD_MARCH]);
     give_token(&mut state, ManaColor::Black);
-    assert!(!legal_actions(&state).contains(&use_skill(UNIVERSAL_POWER)));
+    assert!(!legal_actions(&state).contains(&use_skill(SKILL_GOLDYX_UNIVERSAL_POWER)));
 
     state.time_of_day = TimeOfDay::Night;
     let mut undo = UndoStack::new();
-    apply_action(&mut state, &mut undo, use_skill(UNIVERSAL_POWER));
+    apply_action(&mut state, &mut undo, use_skill(SKILL_GOLDYX_UNIVERSAL_POWER));
 
     assert!(state.players[0].pure_mana.is_empty());
     assert_eq!(universal_power_bonuses(&state), vec![3]);
@@ -481,11 +474,11 @@ fn universal_power_black_at_night_gives_only_plus_three() {
 
 #[test]
 fn crystal_joy_basic_turns_a_gold_die_into_a_chosen_crystal_by_day() {
-    let mut state = setup_state(Hero::Goldyx, &[CRYSTAL_JOY, MARCH]);
+    let mut state = setup_state(Hero::Goldyx, &[CARD_GOLDYX_CRYSTAL_JOY, CARD_MARCH]);
     add_die(&mut state, ManaColor::Gold, false);
     let mut undo = UndoStack::new();
 
-    apply_action(&mut state, &mut undo, play_basic(CRYSTAL_JOY, 0));
+    apply_action(&mut state, &mut undo, play_basic(CARD_GOLDYX_CRYSTAL_JOY, 0));
     assert!(matches!(
         pending_resolution(&state),
         ChoiceResolution::CrystallizeConsume
@@ -505,15 +498,15 @@ fn crystal_joy_basic_turns_a_gold_die_into_a_chosen_crystal_by_day() {
 
 #[test]
 fn crystallize_basic_not_playable_with_gold_at_night_or_only_a_crystal() {
-    let mut state = setup_state(Hero::Arythea, &[CRYSTALLIZE, MARCH]);
+    let mut state = setup_state(Hero::Arythea, &[CARD_CRYSTALLIZE, CARD_MARCH]);
     state.time_of_day = TimeOfDay::Night;
     give_token(&mut state, ManaColor::Gold);
-    assert!(!legal_actions(&state).contains(&play_basic(CRYSTALLIZE, 0)));
+    assert!(!legal_actions(&state).contains(&play_basic(CARD_CRYSTALLIZE, 0)));
 
     state.players[0].pure_mana.clear();
     state.players[0].crystals.red = 1;
     assert!(
-        !legal_actions(&state).contains(&play_basic(CRYSTALLIZE, 0)),
+        !legal_actions(&state).contains(&play_basic(CARD_CRYSTALLIZE, 0)),
         "a crystal can't be crystallized into itself"
     );
 }
@@ -523,8 +516,8 @@ fn crystallize_basic_not_playable_with_gold_at_night_or_only_a_crystal() {
 // =============================================================================
 
 fn setup_regenerate() -> GameState {
-    let mut state = setup_with_skill(Hero::Krang, KRANG_REGENERATE, &[WOUND]);
-    state.players[0].deck = vec![CardId::from(MARCH)];
+    let mut state = setup_with_skill(Hero::Krang, SKILL_KRANG_REGENERATE, &[CARD_WOUND]);
+    state.players[0].deck = vec![CardId::from(CARD_MARCH)];
     state
 }
 
@@ -534,12 +527,12 @@ fn regenerate_counts_gold_by_day_as_red_for_the_draw() {
     give_token(&mut state, ManaColor::Gold);
     let mut undo = UndoStack::new();
 
-    apply_action(&mut state, &mut undo, use_skill(KRANG_REGENERATE));
+    apply_action(&mut state, &mut undo, use_skill(SKILL_KRANG_REGENERATE));
 
     assert!(state.players[0].pure_mana.is_empty());
-    assert!(!hand_contains(&state, WOUND));
+    assert!(!hand_contains(&state, CARD_WOUND));
     assert!(
-        hand_contains(&state, MARCH),
+        hand_contains(&state, CARD_MARCH),
         "gold used as red should trigger Krang's red-mana draw"
     );
 }
@@ -549,17 +542,17 @@ fn regenerate_pays_with_a_gold_die_by_day_and_rejects_it_depleted_at_night() {
     let mut state = setup_regenerate();
     state.time_of_day = TimeOfDay::Night;
     add_die(&mut state, ManaColor::Gold, true);
-    assert!(!legal_actions(&state).contains(&use_skill(KRANG_REGENERATE)));
+    assert!(!legal_actions(&state).contains(&use_skill(SKILL_KRANG_REGENERATE)));
 
     state.time_of_day = TimeOfDay::Day;
     state.source.dice[0].is_depleted = false;
     let mut undo = UndoStack::new();
-    apply_action(&mut state, &mut undo, use_skill(KRANG_REGENERATE));
+    apply_action(&mut state, &mut undo, use_skill(SKILL_KRANG_REGENERATE));
 
     assert!(die_taken(&state));
-    assert!(!hand_contains(&state, WOUND));
+    assert!(!hand_contains(&state, CARD_WOUND));
     assert!(
-        hand_contains(&state, MARCH),
+        hand_contains(&state, CARD_MARCH),
         "a gold die used as red should trigger Krang's red-mana draw"
     );
 }
@@ -569,18 +562,18 @@ fn regenerate_rejects_gold_at_night_and_black_by_day() {
     let mut state = setup_regenerate();
     state.time_of_day = TimeOfDay::Night;
     give_token(&mut state, ManaColor::Gold);
-    assert!(!legal_actions(&state).contains(&use_skill(KRANG_REGENERATE)));
+    assert!(!legal_actions(&state).contains(&use_skill(SKILL_KRANG_REGENERATE)));
 
     state.players[0].pure_mana.clear();
     give_token(&mut state, ManaColor::Black);
     state.time_of_day = TimeOfDay::Day;
-    assert!(!legal_actions(&state).contains(&use_skill(KRANG_REGENERATE)));
+    assert!(!legal_actions(&state).contains(&use_skill(SKILL_KRANG_REGENERATE)));
 
     // Regenerate S2: black is allowed at night.
     state.time_of_day = TimeOfDay::Night;
     let mut undo = UndoStack::new();
-    apply_action(&mut state, &mut undo, use_skill(KRANG_REGENERATE));
+    apply_action(&mut state, &mut undo, use_skill(SKILL_KRANG_REGENERATE));
     assert!(state.players[0].pure_mana.is_empty());
-    assert!(!hand_contains(&state, WOUND));
-    assert!(!hand_contains(&state, MARCH), "black is not red: no draw");
+    assert!(!hand_contains(&state, CARD_WOUND));
+    assert!(!hand_contains(&state, CARD_MARCH), "black is not red: no draw");
 }

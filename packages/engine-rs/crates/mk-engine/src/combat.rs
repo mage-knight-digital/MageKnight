@@ -450,6 +450,10 @@ fn count_scout_fame_bonus(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mk_data::enemies::{
+        ENEMY_DIGGERS, ENEMY_GUARDSMEN, ENEMY_HEROES, ENEMY_HYDRA, ENEMY_PROWLERS, ENEMY_THUGS_GRAY, ENEMY_WOLF_RIDERS,
+    };
+    use mk_data::enemy_piles::format_enemy_token_id;
     use crate::setup::create_solo_game;
     use mk_types::enums::Hero;
 
@@ -463,8 +467,8 @@ mod tests {
     fn enter_combat_creates_combat_state() {
         let mut state = setup_playing_game();
         let tokens = vec![
-            EnemyTokenId::from("diggers_1"),
-            EnemyTokenId::from("prowlers_2"),
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1)),
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 2)),
         ];
 
         execute_enter_combat(
@@ -474,9 +478,9 @@ mod tests {
         let combat = state.combat.as_ref().unwrap();
         assert_eq!(combat.enemies.len(), 2);
         assert_eq!(combat.enemies[0].instance_id.as_str(), "enemy_0");
-        assert_eq!(combat.enemies[0].enemy_id.as_str(), "diggers");
+        assert_eq!(combat.enemies[0].enemy_id.as_str(), ENEMY_DIGGERS);
         assert_eq!(combat.enemies[1].instance_id.as_str(), "enemy_1");
-        assert_eq!(combat.enemies[1].enemy_id.as_str(), "prowlers");
+        assert_eq!(combat.enemies[1].enemy_id.as_str(), ENEMY_PROWLERS);
         assert_eq!(combat.phase, CombatPhase::RangedSiege);
     }
 
@@ -484,7 +488,7 @@ mod tests {
     fn enter_combat_clears_healing_points() {
         let mut state = setup_playing_game();
         state.players[0].healing_points = 5;
-        let tokens = vec![EnemyTokenId::from("diggers_1")];
+        let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1))];
 
         execute_enter_combat(
             &mut state, 0, &tokens, false, None, Default::default(),
@@ -496,7 +500,7 @@ mod tests {
     #[test]
     fn enter_combat_fortified() {
         let mut state = setup_playing_game();
-        let tokens = vec![EnemyTokenId::from("guardsmen_1")];
+        let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_GUARDSMEN, 1))];
 
         execute_enter_combat(
             &mut state, 0, &tokens, true, None, Default::default(),
@@ -508,7 +512,7 @@ mod tests {
     #[test]
     fn enter_combat_multi_attack_enemy() {
         let mut state = setup_playing_game();
-        let tokens = vec![EnemyTokenId::from("hydra_1")];
+        let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_HYDRA, 1))];
 
         execute_enter_combat(
             &mut state, 0, &tokens, false, None, Default::default(),
@@ -523,7 +527,7 @@ mod tests {
     #[test]
     fn enter_combat_single_attack_enemy() {
         let mut state = setup_playing_game();
-        let tokens = vec![EnemyTokenId::from("diggers_1")];
+        let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1))];
 
         execute_enter_combat(
             &mut state, 0, &tokens, false, None, Default::default(),
@@ -555,7 +559,7 @@ mod tests {
     #[test]
     fn enter_combat_with_hex_coord() {
         let mut state = setup_playing_game();
-        let tokens = vec![EnemyTokenId::from("wolf_riders_1")];
+        let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_WOLF_RIDERS, 1))];
         let hex = HexCoord::new(1, -1);
 
         execute_enter_combat(
@@ -567,13 +571,12 @@ mod tests {
 
     #[test]
     fn settle_defeated_enemies_validates_all_indices_before_mutating() {
-        const TOKEN_PROWLERS: &str = "prowlers_1";
 
         let mut state = setup_playing_game();
         execute_enter_combat(
             &mut state,
             0,
-            &[EnemyTokenId::from(TOKEN_PROWLERS)],
+            &[EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))],
             false,
             None,
             Default::default(),
@@ -598,13 +601,12 @@ mod tests {
 
     #[test]
     fn settle_defeated_enemies_skips_already_defeated_and_duplicate_indices() {
-        const TOKEN_THUGS: &str = "thugs_gray_1";
 
         let mut state = setup_playing_game();
         execute_enter_combat(
             &mut state,
             0,
-            &[EnemyTokenId::from(TOKEN_THUGS)],
+            &[EnemyTokenId::from(format_enemy_token_id(ENEMY_THUGS_GRAY, 1))],
             false,
             None,
             Default::default(),
@@ -650,8 +652,6 @@ mod tests {
 
     #[test]
     fn settle_defeated_enemies_applies_reputation_penalty_and_skips_summoned_fame() {
-        const TOKEN_HEROES: &str = "heroes_1";
-        const TOKEN_PROWLERS: &str = "prowlers_1";
         const SUMMONER_ID: &str = "enemy_summoner";
 
         let mut state = setup_playing_game();
@@ -659,8 +659,8 @@ mod tests {
             &mut state,
             0,
             &[
-                EnemyTokenId::from(TOKEN_HEROES),
-                EnemyTokenId::from(TOKEN_PROWLERS),
+                EnemyTokenId::from(format_enemy_token_id(ENEMY_HEROES, 1)),
+                EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
             ],
             false,
             None,

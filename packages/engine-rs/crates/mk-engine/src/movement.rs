@@ -1181,6 +1181,9 @@ pub fn execute_explore(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mk_data::cards::{CARD_CRYSTAL_MASTERY, CARD_POWER_OF_CRYSTALS};
+    use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_GUARDSMEN, ENEMY_PROWLERS, ENEMY_SORCERERS};
+    use mk_data::enemy_piles::format_enemy_token_id;
     use crate::setup::create_solo_game;
     use mk_types::ids::*;
 
@@ -1282,7 +1285,7 @@ mod tests {
         let hex = state.map.hexes.get_mut("1,0").unwrap();
         hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
         hex.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("prowlers_1"),
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
             color: EnemyColor::Green,
             is_revealed: true,
         });
@@ -1397,7 +1400,7 @@ mod tests {
         let hex = state.map.hexes.get_mut("0,-1").unwrap();
         hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
         hex.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("prowlers_1"),
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
             color: EnemyColor::Green,
             is_revealed: true,
         });
@@ -1746,7 +1749,7 @@ mod tests {
         let hex = state.map.hexes.get_mut("0,-1").unwrap();
         hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
         hex.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("prowlers_1"),
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
             color: EnemyColor::Green,
             is_revealed: true,
         });
@@ -1758,7 +1761,7 @@ mod tests {
         assert!(state.combat.is_some(), "Provocation should trigger combat");
         let combat = state.combat.as_ref().unwrap();
         assert_eq!(combat.enemies.len(), 1);
-        assert_eq!(combat.enemies[0].enemy_id.as_str(), "prowlers");
+        assert_eq!(combat.enemies[0].enemy_id.as_str(), ENEMY_PROWLERS);
     }
 
     #[test]
@@ -1784,7 +1787,7 @@ mod tests {
             deep_mine_colors: None,
         });
         hex.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("guardsmen_1"),
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_GUARDSMEN, 1)),
             color: EnemyColor::Gray,
             is_revealed: false,
         });
@@ -1801,7 +1804,7 @@ mod tests {
         let combat = state.combat.as_ref().unwrap();
         assert!(combat.is_at_fortified_site);
         assert_eq!(combat.enemies.len(), 1);
-        assert_eq!(combat.enemies[0].enemy_id.as_str(), "guardsmen");
+        assert_eq!(combat.enemies[0].enemy_id.as_str(), ENEMY_GUARDSMEN);
         assert!(combat.enemies[0].is_required_for_conquest);
     }
 
@@ -1849,7 +1852,7 @@ mod tests {
             deep_mine_colors: None,
         });
         hex.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("sorcerers_1"),
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_SORCERERS, 1)),
             color: EnemyColor::Violet,
             is_revealed: false,
         });
@@ -1917,7 +1920,7 @@ mod tests {
             deep_mine_colors: None,
         });
         hex.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("guardsmen_1"),
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_GUARDSMEN, 1)),
             color: EnemyColor::Gray,
             is_revealed: false,
         });
@@ -1928,7 +1931,7 @@ mod tests {
             .rampaging_enemies
             .push(RampagingEnemyType::OrcMarauder);
         hex_nw.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("prowlers_1"),
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
             color: EnemyColor::Green,
             is_revealed: true,
         });
@@ -1985,7 +1988,7 @@ mod tests {
                 enemies: {
                     let mut e = ArrayVec::new();
                     e.push(HexEnemy {
-                        token_id: EnemyTokenId::from("guardsmen_2"),
+                        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_GUARDSMEN, 2)),
                         color: EnemyColor::Gray,
                         is_revealed: false,
                     });
@@ -2032,7 +2035,7 @@ mod tests {
                 enemies: {
                     let mut e = ArrayVec::new();
                     e.push(HexEnemy {
-                        token_id: EnemyTokenId::from("guardsmen_2"),
+                        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_GUARDSMEN, 2)),
                         color: EnemyColor::Gray,
                         is_revealed: false,
                     });
@@ -2227,7 +2230,7 @@ mod tests {
         let hex = state.map.hexes.get_mut("1,0").unwrap();
         hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
         hex.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("prowlers_1"),
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
             color: EnemyColor::Green,
             is_revealed: true,
         });
@@ -2251,7 +2254,7 @@ mod tests {
         let hex = state.map.hexes.get_mut("0,-1").unwrap();
         hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
         hex.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("prowlers_1"),
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
             color: EnemyColor::Green,
             is_revealed: true,
         });
@@ -2277,7 +2280,7 @@ mod tests {
         let hex = state.map.hexes.get_mut("1,0").unwrap();
         hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
         hex.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("prowlers_1"),
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
             color: EnemyColor::Green,
             is_revealed: true,
         });
@@ -2300,7 +2303,7 @@ mod tests {
         let hex = state.map.hexes.get_mut("1,0").unwrap();
         hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
         hex.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("prowlers_1"),
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
             color: EnemyColor::Green,
             is_revealed: true,
         });
@@ -2327,7 +2330,7 @@ mod tests {
             deep_mine_colors: None,
         });
         hex.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("guardsmen_1"),
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_GUARDSMEN, 1)),
             color: EnemyColor::Gray,
             is_revealed: false,
         });
@@ -2338,7 +2341,7 @@ mod tests {
             .rampaging_enemies
             .push(RampagingEnemyType::OrcMarauder);
         hex_nw.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("prowlers_1"),
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
             color: EnemyColor::Green,
             is_revealed: true,
         });
@@ -2386,7 +2389,7 @@ mod tests {
         let hex = state.map.hexes.get_mut("0,-1").unwrap();
         hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
         hex.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("prowlers_1"),
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
             color: EnemyColor::Green,
             is_revealed: true,
         });
@@ -2497,7 +2500,7 @@ mod tests {
                 enemies: {
                     let mut e = ArrayVec::new();
                     e.push(HexEnemy {
-                        token_id: EnemyTokenId::from("guardsmen_2"),
+                        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_GUARDSMEN, 2)),
                         color: EnemyColor::Gray,
                         is_revealed: false,
                     });
@@ -2529,7 +2532,7 @@ mod tests {
                 enemies: {
                     let mut e = ArrayVec::new();
                     e.push(HexEnemy {
-                        token_id: EnemyTokenId::from("guardsmen_3"),
+                        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_GUARDSMEN, 3)),
                         color: EnemyColor::Gray,
                         is_revealed: false,
                     });
@@ -2580,7 +2583,7 @@ mod tests {
                 enemies: {
                     let mut e = ArrayVec::new();
                     e.push(HexEnemy {
-                        token_id: EnemyTokenId::from("guardsmen_3"),
+                        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_GUARDSMEN, 3)),
                         color: EnemyColor::Gray,
                         is_revealed: false,
                     });
@@ -2625,7 +2628,7 @@ mod tests {
                 enemies: {
                     let mut e = ArrayVec::new();
                     e.push(HexEnemy {
-                        token_id: EnemyTokenId::from("guardsmen_2"),
+                        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_GUARDSMEN, 2)),
                         color: EnemyColor::Gray,
                         is_revealed: false,
                     });
@@ -2664,11 +2667,11 @@ mod tests {
         state
             .decks
             .advanced_action_deck
-            .push(CardId::from("crystal_mastery"));
+            .push(CardId::from(CARD_CRYSTAL_MASTERY));
         state
             .decks
             .advanced_action_deck
-            .push(CardId::from("power_of_crystals"));
+            .push(CardId::from(CARD_POWER_OF_CRYSTALS));
 
         let initial_monastery_count = state.offers.monastery_advanced_actions.len();
 
@@ -2690,7 +2693,7 @@ mod tests {
         state
             .decks
             .advanced_action_deck
-            .push(CardId::from("crystal_mastery"));
+            .push(CardId::from(CARD_CRYSTAL_MASTERY));
 
         let initial_count = state.offers.monastery_advanced_actions.len();
 
@@ -2906,7 +2909,10 @@ mod tests {
             );
         }
 
-        for (coord, token) in [(ramp1, "prowlers_1"), (ramp2, "diggers_1")] {
+        for (coord, token) in [
+            (ramp1, format_enemy_token_id(ENEMY_PROWLERS, 1)),
+            (ramp2, format_enemy_token_id(ENEMY_DIGGERS, 1)),
+        ] {
             let mut ramp = ArrayVec::new();
             ramp.push(RampagingEnemyType::OrcMarauder);
             let mut enemies = ArrayVec::new();

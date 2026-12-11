@@ -1,4 +1,10 @@
 use super::*;
+use mk_data::cards::{
+    CARD_BLOOD_RAGE, CARD_CONCENTRATION, CARD_DECOMPOSE, CARD_FIREBALL, CARD_ICE_BOLT,
+    CARD_IN_NEED, CARD_MARCH, CARD_MAXIMAL_EFFECT, CARD_PATH_FINDING, CARD_RAGE,
+    CARD_REFRESHING_WALK, CARD_STAMINA, CARD_STEADY_TEMPO, CARD_STOUT_RESOLVE, CARD_SWIFTNESS,
+    CARD_TRAINING, CARD_TRANQUILITY, CARD_WOUND,
+};
 
 // =========================================================================
 // Training card tests
@@ -6,14 +12,11 @@ use super::*;
 
 #[test]
 fn training_rejects_non_action_card_without_mutating_state() {
-    const TRAINING: &str = "training";
-    const MARCH: &str = "march";
-    const WOUND: &str = "wound";
-    let mut state = setup_playing_game(vec![TRAINING, MARCH, WOUND]);
+    let mut state = setup_playing_game(vec![CARD_TRAINING, CARD_MARCH, CARD_WOUND]);
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardBasic {
-        hand_index: 0, card_id: CardId::from(TRAINING),
+        hand_index: 0, card_id: CardId::from(CARD_TRAINING),
     }, epoch).unwrap();
     let before = serde_json::to_value(&state).unwrap();
     let epoch = state.action_epoch;
@@ -25,13 +28,13 @@ fn training_rejects_non_action_card_without_mutating_state() {
 
 #[test]
 fn training_creates_pending_select_card() {
-    let mut state = setup_playing_game(vec!["training", "march"]);
-    state.offers.advanced_actions = vec![CardId::from("refreshing_walk")];
+    let mut state = setup_playing_game(vec![CARD_TRAINING, CARD_MARCH]);
+    state.offers.advanced_actions = vec![CardId::from(CARD_REFRESHING_WALK)];
     state.decks.advanced_action_deck = vec![];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardBasic {
-        hand_index: 0, card_id: CardId::from("training"),
+        hand_index: 0, card_id: CardId::from(CARD_TRAINING),
     }, epoch).unwrap();
     match &state.players[0].pending.active {
         Some(ActivePending::Training(t)) => {
@@ -44,37 +47,37 @@ fn training_creates_pending_select_card() {
 
 #[test]
 fn training_phase1_throws_card_removes_from_hand() {
-    let mut state = setup_playing_game(vec!["training", "march"]);
+    let mut state = setup_playing_game(vec![CARD_TRAINING, CARD_MARCH]);
     // No green AAs in offer so it clears pending after throw
-    state.offers.advanced_actions = vec![CardId::from("blood_rage")];
+    state.offers.advanced_actions = vec![CardId::from(CARD_BLOOD_RAGE)];
     state.decks.advanced_action_deck = vec![];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardBasic {
-        hand_index: 0, card_id: CardId::from("training"),
+        hand_index: 0, card_id: CardId::from(CARD_TRAINING),
     }, epoch).unwrap();
     // Resolve phase 1: throw march (index 0 in remaining hand)
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveTraining {
         selection_index: 0,
     }, epoch).unwrap();
-    assert!(state.players[0].removed_cards.iter().any(|c| c.as_str() == "march"));
-    assert!(!state.players[0].hand.iter().any(|c| c.as_str() == "march"));
+    assert!(state.players[0].removed_cards.iter().any(|c| c.as_str() == CARD_MARCH));
+    assert!(!state.players[0].hand.iter().any(|c| c.as_str() == CARD_MARCH));
 }
 
 #[test]
 fn training_phase1_matching_color_transitions_phase2() {
-    let mut state = setup_playing_game(vec!["training", "march"]);
+    let mut state = setup_playing_game(vec![CARD_TRAINING, CARD_MARCH]);
     // march is green, put 2 green AAs in offer
     state.offers.advanced_actions = vec![
-        CardId::from("refreshing_walk"),
-        CardId::from("path_finding"),
+        CardId::from(CARD_REFRESHING_WALK),
+        CardId::from(CARD_PATH_FINDING),
     ];
     state.decks.advanced_action_deck = vec![];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardBasic {
-        hand_index: 0, card_id: CardId::from("training"),
+        hand_index: 0, card_id: CardId::from(CARD_TRAINING),
     }, epoch).unwrap();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveTraining {
@@ -91,38 +94,38 @@ fn training_phase1_matching_color_transitions_phase2() {
 
 #[test]
 fn training_phase1_single_match_auto_selects() {
-    let mut state = setup_playing_game(vec!["training", "march"]);
+    let mut state = setup_playing_game(vec![CARD_TRAINING, CARD_MARCH]);
     // march is green; 1 green AA in offer → auto-select
-    state.offers.advanced_actions = vec![CardId::from("refreshing_walk")];
+    state.offers.advanced_actions = vec![CardId::from(CARD_REFRESHING_WALK)];
     state.decks.advanced_action_deck = vec![];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardBasic {
-        hand_index: 0, card_id: CardId::from("training"),
+        hand_index: 0, card_id: CardId::from(CARD_TRAINING),
     }, epoch).unwrap();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveTraining {
         selection_index: 0,
     }, epoch).unwrap();
     // Basic mode → AA goes to discard
-    assert!(state.players[0].discard.iter().any(|c| c.as_str() == "refreshing_walk"));
+    assert!(state.players[0].discard.iter().any(|c| c.as_str() == CARD_REFRESHING_WALK));
     // Pending should be cleared
     assert!(state.players[0].pending.active.is_none());
 }
 
 #[test]
 fn training_basic_phase2_aa_to_discard() {
-    let mut state = setup_playing_game(vec!["training", "march"]);
+    let mut state = setup_playing_game(vec![CARD_TRAINING, CARD_MARCH]);
     state.offers.advanced_actions = vec![
-        CardId::from("refreshing_walk"),
-        CardId::from("path_finding"),
+        CardId::from(CARD_REFRESHING_WALK),
+        CardId::from(CARD_PATH_FINDING),
     ];
     state.decks.advanced_action_deck = vec![];
     let mut undo = UndoStack::new();
     // Play training basic
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardBasic {
-        hand_index: 0, card_id: CardId::from("training"),
+        hand_index: 0, card_id: CardId::from(CARD_TRAINING),
     }, epoch).unwrap();
     // Throw march → 2 green AAs → SelectFromOffer
     let epoch = state.action_epoch;
@@ -135,16 +138,16 @@ fn training_basic_phase2_aa_to_discard() {
         selection_index: 0,
     }, epoch).unwrap();
     // Basic mode → discard
-    assert!(state.players[0].discard.iter().any(|c| c.as_str() == "refreshing_walk"));
-    assert!(!state.players[0].hand.iter().any(|c| c.as_str() == "refreshing_walk"));
+    assert!(state.players[0].discard.iter().any(|c| c.as_str() == CARD_REFRESHING_WALK));
+    assert!(!state.players[0].hand.iter().any(|c| c.as_str() == CARD_REFRESHING_WALK));
 }
 
 #[test]
 fn training_powered_phase2_aa_to_hand() {
-    let mut state = setup_playing_game(vec!["training", "march"]);
+    let mut state = setup_playing_game(vec![CARD_TRAINING, CARD_MARCH]);
     state.offers.advanced_actions = vec![
-        CardId::from("refreshing_walk"),
-        CardId::from("path_finding"),
+        CardId::from(CARD_REFRESHING_WALK),
+        CardId::from(CARD_PATH_FINDING),
     ];
     state.decks.advanced_action_deck = vec![];
     state.source.dice.clear(); // Prevent mana source ambiguity
@@ -158,7 +161,7 @@ fn training_powered_phase2_aa_to_hand() {
     // Play training powered
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardPowered {
-        hand_index: 0, card_id: CardId::from("training"), mana_color: Some(BasicManaColor::Green),
+        hand_index: 0, card_id: CardId::from(CARD_TRAINING), mana_color: Some(BasicManaColor::Green),
     }, epoch).unwrap();
     // Throw march → 2 green AAs → SelectFromOffer
     let epoch = state.action_epoch;
@@ -171,18 +174,18 @@ fn training_powered_phase2_aa_to_hand() {
         selection_index: 0,
     }, epoch).unwrap();
     // Powered mode → hand
-    assert!(state.players[0].hand.iter().any(|c| c.as_str() == "refreshing_walk"));
+    assert!(state.players[0].hand.iter().any(|c| c.as_str() == CARD_REFRESHING_WALK));
 }
 
 #[test]
 fn training_excludes_wounds() {
-    let mut state = setup_playing_game(vec!["training", "wound", "march"]);
-    state.offers.advanced_actions = vec![CardId::from("refreshing_walk")];
+    let mut state = setup_playing_game(vec![CARD_TRAINING, CARD_WOUND, CARD_MARCH]);
+    state.offers.advanced_actions = vec![CardId::from(CARD_REFRESHING_WALK)];
     state.decks.advanced_action_deck = vec![];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardBasic {
-        hand_index: 0, card_id: CardId::from("training"),
+        hand_index: 0, card_id: CardId::from(CARD_TRAINING),
     }, epoch).unwrap();
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let training_actions: Vec<_> = actions.actions.iter()
@@ -197,13 +200,13 @@ fn training_excludes_wounds() {
 
 #[test]
 fn training_excludes_spells() {
-    let mut state = setup_playing_game(vec!["training", "fireball", "march"]);
-    state.offers.advanced_actions = vec![CardId::from("refreshing_walk")];
+    let mut state = setup_playing_game(vec![CARD_TRAINING, CARD_FIREBALL, CARD_MARCH]);
+    state.offers.advanced_actions = vec![CardId::from(CARD_REFRESHING_WALK)];
     state.decks.advanced_action_deck = vec![];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardBasic {
-        hand_index: 0, card_id: CardId::from("training"),
+        hand_index: 0, card_id: CardId::from(CARD_TRAINING),
     }, epoch).unwrap();
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let training_actions: Vec<_> = actions.actions.iter()
@@ -215,14 +218,14 @@ fn training_excludes_spells() {
 
 #[test]
 fn training_card_permanently_removed() {
-    let mut state = setup_playing_game(vec!["training", "rage"]);
+    let mut state = setup_playing_game(vec![CARD_TRAINING, CARD_RAGE]);
     // rage is red; 0 red AAs in offer
-    state.offers.advanced_actions = vec![CardId::from("refreshing_walk")];
+    state.offers.advanced_actions = vec![CardId::from(CARD_REFRESHING_WALK)];
     state.decks.advanced_action_deck = vec![];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardBasic {
-        hand_index: 0, card_id: CardId::from("training"),
+        hand_index: 0, card_id: CardId::from(CARD_TRAINING),
     }, epoch).unwrap();
     // Throw rage (red)
     let epoch = state.action_epoch;
@@ -230,40 +233,40 @@ fn training_card_permanently_removed() {
         selection_index: 0,
     }, epoch).unwrap();
     // rage should be in removed_cards (permanently removed), not in discard
-    assert!(state.players[0].removed_cards.iter().any(|c| c.as_str() == "rage"));
-    assert!(!state.players[0].discard.iter().any(|c| c.as_str() == "rage"));
+    assert!(state.players[0].removed_cards.iter().any(|c| c.as_str() == CARD_RAGE));
+    assert!(!state.players[0].discard.iter().any(|c| c.as_str() == CARD_RAGE));
 }
 
 #[test]
 fn training_offer_replenished() {
-    let mut state = setup_playing_game(vec!["training", "march"]);
+    let mut state = setup_playing_game(vec![CARD_TRAINING, CARD_MARCH]);
     // 1 green AA in offer → auto-select
-    state.offers.advanced_actions = vec![CardId::from("refreshing_walk")];
+    state.offers.advanced_actions = vec![CardId::from(CARD_REFRESHING_WALK)];
     // Deck has a card to replenish from
-    state.decks.advanced_action_deck = vec![CardId::from("blood_rage")];
+    state.decks.advanced_action_deck = vec![CardId::from(CARD_BLOOD_RAGE)];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardBasic {
-        hand_index: 0, card_id: CardId::from("training"),
+        hand_index: 0, card_id: CardId::from(CARD_TRAINING),
     }, epoch).unwrap();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveTraining {
         selection_index: 0,
     }, epoch).unwrap();
     // Offer should have been replenished with blood_rage
-    assert!(state.offers.advanced_actions.iter().any(|c| c.as_str() == "blood_rage"));
+    assert!(state.offers.advanced_actions.iter().any(|c| c.as_str() == CARD_BLOOD_RAGE));
 }
 
 #[test]
 fn training_no_matching_clears_pending() {
-    let mut state = setup_playing_game(vec!["training", "rage"]);
+    let mut state = setup_playing_game(vec![CARD_TRAINING, CARD_RAGE]);
     // rage is red, only green/blue AAs in offer → no match
-    state.offers.advanced_actions = vec![CardId::from("refreshing_walk"), CardId::from("ice_bolt")];
+    state.offers.advanced_actions = vec![CardId::from(CARD_REFRESHING_WALK), CardId::from(CARD_ICE_BOLT)];
     state.decks.advanced_action_deck = vec![];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardBasic {
-        hand_index: 0, card_id: CardId::from("training"),
+        hand_index: 0, card_id: CardId::from(CARD_TRAINING),
     }, epoch).unwrap();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveTraining {
@@ -272,18 +275,18 @@ fn training_no_matching_clears_pending() {
     // No matching red AAs → pending cleared
     assert!(state.players[0].pending.active.is_none());
     // Card still thrown away
-    assert!(state.players[0].removed_cards.iter().any(|c| c.as_str() == "rage"));
+    assert!(state.players[0].removed_cards.iter().any(|c| c.as_str() == CARD_RAGE));
 }
 
 #[test]
 fn training_legal_actions_phase1() {
-    let mut state = setup_playing_game(vec!["training", "march", "rage", "wound"]);
-    state.offers.advanced_actions = vec![CardId::from("refreshing_walk")];
+    let mut state = setup_playing_game(vec![CARD_TRAINING, CARD_MARCH, CARD_RAGE, CARD_WOUND]);
+    state.offers.advanced_actions = vec![CardId::from(CARD_REFRESHING_WALK)];
     state.decks.advanced_action_deck = vec![];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardBasic {
-        hand_index: 0, card_id: CardId::from("training"),
+        hand_index: 0, card_id: CardId::from(CARD_TRAINING),
     }, epoch).unwrap();
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let training_actions: Vec<_> = actions.actions.iter()
@@ -296,13 +299,13 @@ fn training_legal_actions_phase1() {
 #[test]
 fn training_legal_actions_phase2() {
     use mk_types::pending::{PendingTraining, BookOfWisdomPhase, MAX_OFFER_CARDS};
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     // Manually set up SelectFromOffer pending
     let mut available = arrayvec::ArrayVec::<CardId, MAX_OFFER_CARDS>::new();
-    available.push(CardId::from("refreshing_walk"));
-    available.push(CardId::from("path_finding"));
+    available.push(CardId::from(CARD_REFRESHING_WALK));
+    available.push(CardId::from(CARD_PATH_FINDING));
     state.players[0].pending.active = Some(ActivePending::Training(PendingTraining {
-        source_card_id: CardId::from("training"),
+        source_card_id: CardId::from(CARD_TRAINING),
         mode: EffectMode::Basic,
         phase: BookOfWisdomPhase::SelectFromOffer,
         thrown_card_color: Some(BasicManaColor::Green),
@@ -318,13 +321,13 @@ fn training_legal_actions_phase2() {
 #[test]
 fn training_both_action_types_eligible() {
     // Both BasicAction (march) and AdvancedAction (refreshing_walk) should be throwable
-    let mut state = setup_playing_game(vec!["training", "march", "refreshing_walk"]);
-    state.offers.advanced_actions = vec![CardId::from("in_need")];
+    let mut state = setup_playing_game(vec![CARD_TRAINING, CARD_MARCH, CARD_REFRESHING_WALK]);
+    state.offers.advanced_actions = vec![CardId::from(CARD_IN_NEED)];
     state.decks.advanced_action_deck = vec![];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardBasic {
-        hand_index: 0, card_id: CardId::from("training"),
+        hand_index: 0, card_id: CardId::from(CARD_TRAINING),
     }, epoch).unwrap();
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let training_actions: Vec<_> = actions.actions.iter()
@@ -337,7 +340,7 @@ fn training_both_action_types_eligible() {
 #[test]
 fn training_resolvable() {
     // Training is resolvable when player has at least one non-wound action card
-    let state = setup_playing_game(vec!["training", "march"]);
+    let state = setup_playing_game(vec![CARD_TRAINING, CARD_MARCH]);
     let effect = CardEffect::Training { mode: EffectMode::Basic };
     assert!(crate::effect_queue::is_resolvable(&state, 0, &effect));
 }
@@ -348,12 +351,10 @@ fn training_resolvable() {
 
 #[test]
 fn maximal_basic_stout_resolve_resolves_all_three_copies() {
-    const MAXIMAL_EFFECT: &str = "maximal_effect";
-    const STOUT_RESOLVE: &str = "stout_resolve";
-    let mut state = setup_playing_game(vec![MAXIMAL_EFFECT, STOUT_RESOLVE]);
+    let mut state = setup_playing_game(vec![CARD_MAXIMAL_EFFECT, CARD_STOUT_RESOLVE]);
     let mut undo = UndoStack::new();
     apply_enumerated(&mut state, &mut undo, |action| matches!(action,
-        LegalAction::PlayCardBasic { hand_index: 0, card_id } if card_id.as_str() == MAXIMAL_EFFECT));
+        LegalAction::PlayCardBasic { hand_index: 0, card_id } if card_id.as_str() == CARD_MAXIMAL_EFFECT));
     apply_enumerated(&mut state, &mut undo, |action| matches!(action,
         LegalAction::ResolveMaximalEffect { hand_index: 0 }));
     apply_enumerated(&mut state, &mut undo, |action| matches!(action,
@@ -370,22 +371,17 @@ fn maximal_basic_stout_resolve_resolves_all_three_copies() {
 
 #[test]
 fn maximal_basic_decompose_resolves_each_copy() {
-    const MAXIMAL: &str = "maximal_effect";
-    const DECOMPOSE: &str = "decompose";
-    const MARCH: &str = "march";
-    const RAGE: &str = "rage";
-    const SWIFTNESS: &str = "swiftness";
-    let mut state = setup_playing_game(vec![MAXIMAL, DECOMPOSE, MARCH, RAGE, SWIFTNESS]);
+    let mut state = setup_playing_game(vec![CARD_MAXIMAL_EFFECT, CARD_DECOMPOSE, CARD_MARCH, CARD_RAGE, CARD_SWIFTNESS]);
     let mut undo = UndoStack::new();
     apply_enumerated(&mut state, &mut undo, |action| matches!(action,
-        LegalAction::PlayCardBasic { hand_index: 0, card_id } if card_id.as_str() == MAXIMAL));
+        LegalAction::PlayCardBasic { hand_index: 0, card_id } if card_id.as_str() == CARD_MAXIMAL_EFFECT));
     apply_enumerated(&mut state, &mut undo, |action| matches!(action,
         LegalAction::ResolveMaximalEffect { hand_index: 0 }));
     for _ in 0..3 {
         apply_enumerated(&mut state, &mut undo, |action| matches!(action,
             LegalAction::ResolveDecompose { hand_index: 0 }));
     }
-    for id in [MARCH, RAGE, SWIFTNESS] {
+    for id in [CARD_MARCH, CARD_RAGE, CARD_SWIFTNESS] {
         assert!(state.players[0].removed_cards.iter().any(|card| card.as_str() == id));
     }
     assert!(state.players[0].hand.is_empty());
@@ -394,28 +390,20 @@ fn maximal_basic_decompose_resolves_each_copy() {
 
 #[test]
 fn maximal_basic_training_refreshes_offer_between_copies() {
-    const MAXIMAL: &str = "maximal_effect";
-    const TRAINING: &str = "training";
-    const MARCH: &str = "march";
-    const TRANQUILITY: &str = "tranquility";
-    const CONCENTRATION: &str = "concentration";
-    const REFRESHING_WALK: &str = "refreshing_walk";
-    const PATH_FINDING: &str = "path_finding";
-    const IN_NEED: &str = "in_need";
     // All three sacrificed actions are green.
-    let mut state = setup_playing_game(vec![MAXIMAL, TRAINING, MARCH, TRANQUILITY, CONCENTRATION]);
-    state.offers.advanced_actions = vec![CardId::from(REFRESHING_WALK)];
-    state.decks.advanced_action_deck = vec![CardId::from(PATH_FINDING), CardId::from(IN_NEED)];
+    let mut state = setup_playing_game(vec![CARD_MAXIMAL_EFFECT, CARD_TRAINING, CARD_MARCH, CARD_TRANQUILITY, CARD_CONCENTRATION]);
+    state.offers.advanced_actions = vec![CardId::from(CARD_REFRESHING_WALK)];
+    state.decks.advanced_action_deck = vec![CardId::from(CARD_PATH_FINDING), CardId::from(CARD_IN_NEED)];
     let mut undo = UndoStack::new();
     apply_enumerated(&mut state, &mut undo, |action| matches!(action,
-        LegalAction::PlayCardBasic { hand_index: 0, card_id } if card_id.as_str() == MAXIMAL));
+        LegalAction::PlayCardBasic { hand_index: 0, card_id } if card_id.as_str() == CARD_MAXIMAL_EFFECT));
     apply_enumerated(&mut state, &mut undo, |action| matches!(action,
         LegalAction::ResolveMaximalEffect { hand_index: 0 }));
     for _ in 0..3 {
         apply_enumerated(&mut state, &mut undo, |action| matches!(action,
             LegalAction::ResolveTraining { selection_index: 0 }));
     }
-    for id in [REFRESHING_WALK, PATH_FINDING, IN_NEED] {
+    for id in [CARD_REFRESHING_WALK, CARD_PATH_FINDING, CARD_IN_NEED] {
         assert!(state.players[0].discard.iter().any(|card| card.as_str() == id));
     }
     assert!(state.players[0].pending.active.is_none());
@@ -423,11 +411,10 @@ fn maximal_basic_training_refreshes_offer_between_copies() {
 
 #[test]
 fn maximal_basic_druidic_paths_resolves_all_three_hex_choices() {
-    const MAXIMAL: &str = "maximal_effect";
-    let mut state = setup_playing_game(vec![MAXIMAL, mk_data::cards::CARD_BRAEVALAR_DRUIDIC_PATHS]);
+    let mut state = setup_playing_game(vec![CARD_MAXIMAL_EFFECT, mk_data::cards::CARD_BRAEVALAR_DRUIDIC_PATHS]);
     let mut undo = UndoStack::new();
     apply_enumerated(&mut state, &mut undo, |action| matches!(action,
-        LegalAction::PlayCardBasic { hand_index: 0, card_id } if card_id.as_str() == MAXIMAL));
+        LegalAction::PlayCardBasic { hand_index: 0, card_id } if card_id.as_str() == CARD_MAXIMAL_EFFECT));
     apply_enumerated(&mut state, &mut undo, |action| matches!(action,
         LegalAction::ResolveMaximalEffect { hand_index: 0 }));
     for expected_move in [2, 4, 6] {
@@ -440,10 +427,7 @@ fn maximal_basic_druidic_paths_resolves_all_three_hex_choices() {
 
 #[test]
 fn maximal_powered_stout_resolve_allows_independent_choices() {
-    const MAXIMAL: &str = "maximal_effect";
-    const STOUT: &str = "stout_resolve";
-    const WOUND: &str = "wound";
-    let mut state = setup_playing_game(vec![MAXIMAL, STOUT, WOUND]);
+    let mut state = setup_playing_game(vec![CARD_MAXIMAL_EFFECT, CARD_STOUT_RESOLVE, CARD_WOUND]);
     state.source.dice.clear();
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Red,
@@ -453,7 +437,7 @@ fn maximal_powered_stout_resolve_allows_independent_choices() {
     let mut undo = UndoStack::new();
     apply_enumerated(&mut state, &mut undo, |action| matches!(action,
         LegalAction::PlayCardPowered { hand_index: 0, card_id, mana_color: Some(BasicManaColor::Red) }
-            if card_id.as_str() == MAXIMAL));
+            if card_id.as_str() == CARD_MAXIMAL_EFFECT));
     apply_enumerated(&mut state, &mut undo, |action| matches!(action,
         LegalAction::ResolveMaximalEffect { hand_index: 0 }));
     for discard_count in [0, 1] {
@@ -461,19 +445,19 @@ fn maximal_powered_stout_resolve_allows_independent_choices() {
             LegalAction::ResolveDiscardForBonus { choice_index: 0, discard_count: count } if *count == discard_count));
     }
     assert_eq!(state.players[0].move_points, 8);
-    assert!(state.players[0].discard.iter().any(|card| card.as_str() == WOUND));
+    assert!(state.players[0].discard.iter().any(|card| card.as_str() == CARD_WOUND));
     assert!(state.players[0].pending.active.is_none());
 }
 
 #[test]
 fn maximal_basic_creates_pending_multiplier_3() {
-    let mut state = setup_playing_game(vec!["maximal_effect", "march"]);
+    let mut state = setup_playing_game(vec![CARD_MAXIMAL_EFFECT, CARD_MARCH]);
     state.offers.advanced_actions = vec![];
     state.decks.advanced_action_deck = vec![];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardBasic {
-        hand_index: 0, card_id: CardId::from("maximal_effect"),
+        hand_index: 0, card_id: CardId::from(CARD_MAXIMAL_EFFECT),
     }, epoch).unwrap();
     match &state.players[0].pending.active {
         Some(ActivePending::MaximalEffect(m)) => {
@@ -486,7 +470,7 @@ fn maximal_basic_creates_pending_multiplier_3() {
 
 #[test]
 fn maximal_powered_creates_pending_multiplier_2() {
-    let mut state = setup_playing_game(vec!["maximal_effect", "march"]);
+    let mut state = setup_playing_game(vec![CARD_MAXIMAL_EFFECT, CARD_MARCH]);
     state.offers.advanced_actions = vec![];
     state.decks.advanced_action_deck = vec![];
     state.source.dice.clear(); // Prevent mana source ambiguity
@@ -499,7 +483,7 @@ fn maximal_powered_creates_pending_multiplier_2() {
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardPowered {
-        hand_index: 0, card_id: CardId::from("maximal_effect"), mana_color: Some(BasicManaColor::Red),
+        hand_index: 0, card_id: CardId::from(CARD_MAXIMAL_EFFECT), mana_color: Some(BasicManaColor::Red),
     }, epoch).unwrap();
     match &state.players[0].pending.active {
         Some(ActivePending::MaximalEffect(m)) => {
@@ -512,13 +496,13 @@ fn maximal_powered_creates_pending_multiplier_2() {
 
 #[test]
 fn maximal_basic_march_triples_move() {
-    let mut state = setup_playing_game(vec!["maximal_effect", "march"]);
+    let mut state = setup_playing_game(vec![CARD_MAXIMAL_EFFECT, CARD_MARCH]);
     state.offers.advanced_actions = vec![];
     state.decks.advanced_action_deck = vec![];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardBasic {
-        hand_index: 0, card_id: CardId::from("maximal_effect"),
+        hand_index: 0, card_id: CardId::from(CARD_MAXIMAL_EFFECT),
     }, epoch).unwrap();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveMaximalEffect {
@@ -530,7 +514,7 @@ fn maximal_basic_march_triples_move() {
 
 #[test]
 fn maximal_powered_march_doubles_powered() {
-    let mut state = setup_playing_game(vec!["maximal_effect", "march"]);
+    let mut state = setup_playing_game(vec![CARD_MAXIMAL_EFFECT, CARD_MARCH]);
     state.offers.advanced_actions = vec![];
     state.decks.advanced_action_deck = vec![];
     state.source.dice.clear();
@@ -542,7 +526,7 @@ fn maximal_powered_march_doubles_powered() {
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardPowered {
-        hand_index: 0, card_id: CardId::from("maximal_effect"), mana_color: Some(BasicManaColor::Red),
+        hand_index: 0, card_id: CardId::from(CARD_MAXIMAL_EFFECT), mana_color: Some(BasicManaColor::Red),
     }, epoch).unwrap();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveMaximalEffect {
@@ -554,32 +538,32 @@ fn maximal_powered_march_doubles_powered() {
 
 #[test]
 fn maximal_card_permanently_removed() {
-    let mut state = setup_playing_game(vec!["maximal_effect", "march"]);
+    let mut state = setup_playing_game(vec![CARD_MAXIMAL_EFFECT, CARD_MARCH]);
     state.offers.advanced_actions = vec![];
     state.decks.advanced_action_deck = vec![];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardBasic {
-        hand_index: 0, card_id: CardId::from("maximal_effect"),
+        hand_index: 0, card_id: CardId::from(CARD_MAXIMAL_EFFECT),
     }, epoch).unwrap();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveMaximalEffect {
         hand_index: 0,
     }, epoch).unwrap();
     // march consumed → in removed_cards
-    assert!(state.players[0].removed_cards.iter().any(|c| c.as_str() == "march"));
-    assert!(!state.players[0].hand.iter().any(|c| c.as_str() == "march"));
+    assert!(state.players[0].removed_cards.iter().any(|c| c.as_str() == CARD_MARCH));
+    assert!(!state.players[0].hand.iter().any(|c| c.as_str() == CARD_MARCH));
 }
 
 #[test]
 fn maximal_excludes_wounds() {
-    let mut state = setup_playing_game(vec!["maximal_effect", "wound", "march"]);
+    let mut state = setup_playing_game(vec![CARD_MAXIMAL_EFFECT, CARD_WOUND, CARD_MARCH]);
     state.offers.advanced_actions = vec![];
     state.decks.advanced_action_deck = vec![];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardBasic {
-        hand_index: 0, card_id: CardId::from("maximal_effect"),
+        hand_index: 0, card_id: CardId::from(CARD_MAXIMAL_EFFECT),
     }, epoch).unwrap();
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let maximal_actions: Vec<_> = actions.actions.iter()
@@ -592,13 +576,13 @@ fn maximal_excludes_wounds() {
 
 #[test]
 fn maximal_excludes_spells() {
-    let mut state = setup_playing_game(vec!["maximal_effect", "fireball", "march"]);
+    let mut state = setup_playing_game(vec![CARD_MAXIMAL_EFFECT, CARD_FIREBALL, CARD_MARCH]);
     state.offers.advanced_actions = vec![];
     state.decks.advanced_action_deck = vec![];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardBasic {
-        hand_index: 0, card_id: CardId::from("maximal_effect"),
+        hand_index: 0, card_id: CardId::from(CARD_MAXIMAL_EFFECT),
     }, epoch).unwrap();
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let maximal_actions: Vec<_> = actions.actions.iter()
@@ -610,20 +594,20 @@ fn maximal_excludes_spells() {
 
 #[test]
 fn maximal_not_resolvable_wounds_only() {
-    let state = setup_playing_game(vec!["maximal_effect", "wound"]);
+    let state = setup_playing_game(vec![CARD_MAXIMAL_EFFECT, CARD_WOUND]);
     let effect = CardEffect::MaximalEffect { mode: EffectMode::Basic };
     assert!(!crate::effect_queue::is_resolvable(&state, 0, &effect));
 }
 
 #[test]
 fn maximal_legal_actions_enumerate() {
-    let mut state = setup_playing_game(vec!["maximal_effect", "march", "rage", "swiftness"]);
+    let mut state = setup_playing_game(vec![CARD_MAXIMAL_EFFECT, CARD_MARCH, CARD_RAGE, CARD_SWIFTNESS]);
     state.offers.advanced_actions = vec![];
     state.decks.advanced_action_deck = vec![];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardBasic {
-        hand_index: 0, card_id: CardId::from("maximal_effect"),
+        hand_index: 0, card_id: CardId::from(CARD_MAXIMAL_EFFECT),
     }, epoch).unwrap();
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let maximal_actions: Vec<_> = actions.actions.iter()
@@ -635,13 +619,13 @@ fn maximal_legal_actions_enumerate() {
 
 #[test]
 fn maximal_empty_hand_no_actions() {
-    let mut state = setup_playing_game(vec!["maximal_effect"]);
+    let mut state = setup_playing_game(vec![CARD_MAXIMAL_EFFECT]);
     state.offers.advanced_actions = vec![];
     state.decks.advanced_action_deck = vec![];
     // Manually set pending since we can't play with empty hand after removing maximal_effect
     state.players[0].pending.active = Some(ActivePending::MaximalEffect(
         mk_types::pending::PendingMaximalEffect {
-            source_card_id: CardId::from("maximal_effect"),
+            source_card_id: CardId::from(CARD_MAXIMAL_EFFECT),
             multiplier: 3,
             effect_kind: EffectMode::Basic,
         },
@@ -658,7 +642,7 @@ fn maximal_empty_hand_no_actions() {
 fn maximal_basic_attack_triples() {
     // maximal_effect powered (mult=2, effect_kind=Powered) consumes swiftness
     // swiftness powered = GainAttack(3 Ranged Physical) × 2 = 6 ranged attack
-    let mut state = setup_playing_game(vec!["maximal_effect", "swiftness"]);
+    let mut state = setup_playing_game(vec![CARD_MAXIMAL_EFFECT, CARD_SWIFTNESS]);
     state.offers.advanced_actions = vec![];
     state.decks.advanced_action_deck = vec![];
     state.combat = Some(Box::new(CombatState::default()));
@@ -671,7 +655,7 @@ fn maximal_basic_attack_triples() {
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardPowered {
-        hand_index: 0, card_id: CardId::from("maximal_effect"), mana_color: Some(BasicManaColor::Red),
+        hand_index: 0, card_id: CardId::from(CARD_MAXIMAL_EFFECT), mana_color: Some(BasicManaColor::Red),
     }, epoch).unwrap();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveMaximalEffect {
@@ -684,7 +668,7 @@ fn maximal_basic_attack_triples() {
 #[test]
 fn maximal_choice_card_creates_pending() {
     // rage basic = Choice(Attack 2 Melee / Block 2) → should create NeedsChoice pending
-    let mut state = setup_playing_game(vec!["maximal_effect", "rage"]);
+    let mut state = setup_playing_game(vec![CARD_MAXIMAL_EFFECT, CARD_RAGE]);
     state.offers.advanced_actions = vec![];
     state.decks.advanced_action_deck = vec![];
     state.combat = Some(Box::new(CombatState {
@@ -694,7 +678,7 @@ fn maximal_choice_card_creates_pending() {
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardBasic {
-        hand_index: 0, card_id: CardId::from("maximal_effect"),
+        hand_index: 0, card_id: CardId::from(CARD_MAXIMAL_EFFECT),
     }, epoch).unwrap();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveMaximalEffect {
@@ -710,13 +694,13 @@ fn maximal_choice_card_creates_pending() {
 #[test]
 fn maximal_compound_triples_move() {
     // stamina basic = GainMove(2), ×3 = 6
-    let mut state = setup_playing_game(vec!["maximal_effect", "stamina"]);
+    let mut state = setup_playing_game(vec![CARD_MAXIMAL_EFFECT, CARD_STAMINA]);
     state.offers.advanced_actions = vec![];
     state.decks.advanced_action_deck = vec![];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardBasic {
-        hand_index: 0, card_id: CardId::from("maximal_effect"),
+        hand_index: 0, card_id: CardId::from(CARD_MAXIMAL_EFFECT),
     }, epoch).unwrap();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveMaximalEffect {
@@ -727,13 +711,13 @@ fn maximal_compound_triples_move() {
 
 #[test]
 fn maximal_basic_includes_basic_and_aa() {
-    let mut state = setup_playing_game(vec!["maximal_effect", "march", "refreshing_walk"]);
+    let mut state = setup_playing_game(vec![CARD_MAXIMAL_EFFECT, CARD_MARCH, CARD_REFRESHING_WALK]);
     state.offers.advanced_actions = vec![];
     state.decks.advanced_action_deck = vec![];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardBasic {
-        hand_index: 0, card_id: CardId::from("maximal_effect"),
+        hand_index: 0, card_id: CardId::from(CARD_MAXIMAL_EFFECT),
     }, epoch).unwrap();
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let maximal_actions: Vec<_> = actions.actions.iter()
@@ -745,13 +729,13 @@ fn maximal_basic_includes_basic_and_aa() {
 
 #[test]
 fn maximal_pending_cleared_after_resolve() {
-    let mut state = setup_playing_game(vec!["maximal_effect", "march"]);
+    let mut state = setup_playing_game(vec![CARD_MAXIMAL_EFFECT, CARD_MARCH]);
     state.offers.advanced_actions = vec![];
     state.decks.advanced_action_deck = vec![];
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardBasic {
-        hand_index: 0, card_id: CardId::from("maximal_effect"),
+        hand_index: 0, card_id: CardId::from(CARD_MAXIMAL_EFFECT),
     }, epoch).unwrap();
     assert!(state.players[0].pending.active.is_some());
     let epoch = state.action_epoch;
@@ -765,19 +749,17 @@ fn maximal_pending_cleared_after_resolve() {
 
 #[test]
 fn maximal_steady_tempo_does_not_offer_removed_card_placement() {
-    const MAXIMAL: &str = "maximal_effect";
-    const TEMPO: &str = "steady_tempo";
-    let mut state = setup_playing_game(vec![MAXIMAL, TEMPO]);
+    let mut state = setup_playing_game(vec![CARD_MAXIMAL_EFFECT, CARD_STEADY_TEMPO]);
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PlayCardBasic {
-        hand_index: 0, card_id: CardId::from(MAXIMAL),
+        hand_index: 0, card_id: CardId::from(CARD_MAXIMAL_EFFECT),
     }, epoch).unwrap();
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveMaximalEffect {
         hand_index: 0,
     }, epoch).unwrap();
-    assert!(state.players[0].removed_cards.contains(&CardId::from(TEMPO)));
+    assert!(state.players[0].removed_cards.contains(&CardId::from(CARD_STEADY_TEMPO)));
     crate::end_turn::end_turn(&mut state, 0).unwrap();
     assert!(!matches!(state.players[0].pending.active, Some(ActivePending::CardEndTurnEffect(_))));
 }

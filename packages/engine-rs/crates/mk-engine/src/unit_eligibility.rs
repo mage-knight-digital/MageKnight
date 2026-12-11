@@ -74,11 +74,12 @@ mod tests {
     use mk_types::ids::{UnitId, UnitInstanceId};
 
     use super::*;
+    use mk_data::units::UNIT_PEASANTS;
 
     fn unit(level: u8, state: UnitState, wounded: bool, instance: &str) -> PlayerUnit {
         PlayerUnit {
             instance_id: UnitInstanceId::from(instance),
-            unit_id: UnitId::from("peasants"),
+            unit_id: UnitId::from(UNIT_PEASANTS),
             level,
             state,
             wounded,
