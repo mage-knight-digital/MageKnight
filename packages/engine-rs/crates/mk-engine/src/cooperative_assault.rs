@@ -2488,20 +2488,38 @@ mod tests {
             source: ManaTokenSource::Effect,
             cannot_power_spells: false,
         }];
-        let mut expected_rng_after_4_rolls = state.rng;
-        for _ in 0..4 {
-            let _ = expected_rng_after_4_rolls.next_f64();
-        }
+        state.rng = mk_types::rng::RngState::new(27);
         play_card(&mut state, 1, 0, true, None).unwrap();
         resolve_mana_source_choice_if_pending(&mut state, 1, is_token_payment);
 
-        // Only the 4 in-Source dice were rerolled; Participant 0's held DIE_0 was untouched.
+        // Only the 4 in-Source dice were rerolled; Participant 0's held DIE_0 was untouched,
+        // and each rerolled die updated both face color and Day depletion state.
         assert_eq!(
-            state.rng, expected_rng_after_4_rolls,
+            state.rng,
+            mk_types::rng::RngState {
+                seed: 27,
+                counter: 4,
+            },
             "Mana Storm powered must reroll only the 4 in-Source dice, skipping DIE_0"
         );
         assert_eq!(find_die(&state, DIE_0).color, ManaColor::Red);
+        assert!(!find_die(&state, DIE_0).is_depleted);
         assert_eq!(find_die(&state, DIE_0).taken_by_player_id.as_ref(), Some(&p0_id));
+
+        for (die_id, expected_color, expected_depleted) in [
+            (DIE_1, ManaColor::Green, false),
+            (DIE_2, ManaColor::Blue, false),
+            (DIE_3, ManaColor::Black, true),
+            (DIE_4, ManaColor::Gold, false),
+        ] {
+            let die = find_die(&state, die_id);
+            assert_eq!(die.color, expected_color, "{die_id} should reroll to {expected_color:?}");
+            assert_eq!(
+                die.is_depleted, expected_depleted,
+                "{die_id} Day depletion should match rerolled face"
+            );
+            assert!(die.taken_by_player_id.is_none());
+        }
 
         // 3x ExtraSourceDie + BlackAsAnyColor + GoldAsAnyColor are SelfScope to Participant 1 only.
         assert_eq!(mana::source_dice_allowance(&state, 1, false), 4);
