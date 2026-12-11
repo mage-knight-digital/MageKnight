@@ -6519,8 +6519,7 @@ mod tests {
 
     #[test]
     fn exported_card_id_constants_resolve_and_match_wire_strings() {
-        let cases: &[(&str, &str)] = &[
-            // Basic actions (13)
+        let basic_cases: &[(&str, &str)] = &[
             (CARD_MARCH, "march"),
             (CARD_STAMINA, "stamina"),
             (CARD_SWIFTNESS, "swiftness"),
@@ -6534,7 +6533,8 @@ mod tests {
             (CARD_CONCENTRATION, "concentration"),
             (CARD_IMPROVISATION, "improvisation"),
             (CARD_WOUND, "wound"),
-            // Hero-specific basic actions (16)
+        ];
+        let hero_cases: &[(&str, &str)] = &[
             (CARD_ARYTHEA_BATTLE_VERSATILITY, "arythea_battle_versatility"),
             (CARD_TOVAK_COLD_TOUGHNESS, "tovak_cold_toughness"),
             (CARD_GOLDYX_WILL_FOCUS, "goldyx_will_focus"),
@@ -6551,7 +6551,8 @@ mod tests {
             (CARD_NOROWAS_REJUVENATE, "norowas_rejuvenate"),
             (CARD_AXE_THROW, "axe_throw"),
             (CARD_ARYTHEA_MANA_PULL, "arythea_mana_pull"),
-            // Advanced actions (44)
+        ];
+        let aa_cases: &[(&str, &str)] = &[
             (CARD_BLOOD_RAGE, "blood_rage"),
             (CARD_INTIMIDATE, "intimidate"),
             (CARD_BLOOD_RITUAL, "blood_ritual"),
@@ -6596,7 +6597,8 @@ mod tests {
             (CARD_EXPLOSIVE_BOLT, "explosive_bolt"),
             (CARD_RUSH_OF_ADRENALINE, "rush_of_adrenaline"),
             (CARD_CHILLING_STARE, "chilling_stare"),
-            // Spells (24)
+        ];
+        let spell_cases: &[(&str, &str)] = &[
             (CARD_FIREBALL, "fireball"),
             (CARD_FLAME_WALL, "flame_wall"),
             (CARD_TREMOR, "tremor"),
@@ -6621,7 +6623,8 @@ mod tests {
             (CARD_MIND_READ, "mind_read"),
             (CARD_WINGS_OF_WIND, "wings_of_wind"),
             (CARD_CHARM, "charm"),
-            // Artifacts (25)
+        ];
+        let artifact_cases: &[(&str, &str)] = &[
             (CARD_RUBY_RING, "ruby_ring"),
             (CARD_SAPPHIRE_RING, "sapphire_ring"),
             (CARD_DIAMOND_RING, "diamond_ring"),
@@ -6648,30 +6651,50 @@ mod tests {
             (CARD_DRUIDIC_STAFF, "druidic_staff"),
             (CARD_MYSTERIOUS_BOX, "mysterious_box"),
         ];
-        let all_groups: Vec<&str> = BASIC_ACTION_IDS
-            .iter()
-            .chain(HERO_CARD_IDS.iter())
-            .chain(ADVANCED_ACTION_IDS.iter())
-            .chain(SPELL_IDS.iter())
-            .chain(ARTIFACT_IDS.iter())
-            .copied()
-            .collect();
-        assert_eq!(cases.len(), 122);
-        assert_eq!(
-            all_groups.len(),
-            cases.len(),
-            "pinned wire-string table must cover every exported card group"
-        );
-        for (idx, &(constant, expected_wire)) in cases.iter().enumerate() {
-            assert_eq!(constant, expected_wire);
+
+        let groups: &[(&str, &[&str], fn(&str) -> Option<CardDefinition>, &[(&str, &str)])] = &[
+            ("basic", BASIC_ACTION_IDS, get_basic_action_card, basic_cases),
+            ("hero", HERO_CARD_IDS, get_hero_card, hero_cases),
+            ("advanced_action", ADVANCED_ACTION_IDS, get_advanced_action_card, aa_cases),
+            ("spell", SPELL_IDS, get_spell_card, spell_cases),
+            ("artifact", ARTIFACT_IDS, get_artifact_card, artifact_cases),
+        ];
+
+        let mut total = 0;
+        for &(group_name, slice, lookup, cases) in groups {
             assert_eq!(
-                all_groups[idx], expected_wire,
-                "canonical card slice order drifted at index {idx}"
+                slice.len(),
+                cases.len(),
+                "{group_name} slice length drifted"
             );
-            let def = get_card(constant)
-                .unwrap_or_else(|| panic!("exported card constant '{constant}' did not resolve"));
-            assert_eq!(def.id, expected_wire);
+            for (idx, &(constant, expected_wire)) in cases.iter().enumerate() {
+                assert_eq!(constant, expected_wire);
+                assert_eq!(
+                    slice[idx], expected_wire,
+                    "{group_name} canonical slice order drifted at index {idx}"
+                );
+                let group_def = lookup(constant).unwrap_or_else(|| {
+                    panic!("{group_name} constant '{constant}' did not resolve via group lookup")
+                });
+                assert_eq!(group_def.id, expected_wire);
+                let def = get_card(constant).unwrap_or_else(|| {
+                    panic!("exported card constant '{constant}' did not resolve via get_card")
+                });
+                assert_eq!(def.id, expected_wire);
+            }
+            total += cases.len();
         }
+        assert_eq!(total, 122);
+
+        // Hero-specific basic actions must not leak into standard basic action lookup
+        // (Shapeshift relies on get_basic_action_card excluding hero-only cards).
+        for &(constant, _) in hero_cases {
+            assert!(
+                get_basic_action_card(constant).is_none(),
+                "hero card '{constant}' must not resolve via get_basic_action_card"
+            );
+        }
+
         assert_eq!(BANNER_CARD_IDS.len(), 6);
         for &banner_id in &BANNER_CARD_IDS {
             let def = get_artifact_card(banner_id).expect("banner constant must resolve as artifact");

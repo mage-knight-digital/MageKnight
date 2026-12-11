@@ -738,27 +738,30 @@ mod tests {
 
     #[test]
     fn exported_scenario_id_constants_resolve_and_match_wire_strings() {
-        let cases: &[(&str, &str)] = &[
-            (SCENARIO_FIRST_RECONNAISSANCE, "first_reconnaissance"),
-            (SCENARIO_SOLO_CONQUEST, "solo_conquest"),
-            (SCENARIO_FIRST_RECONNAISSANCE_2P, "first_reconnaissance_2p"),
-            (SCENARIO_FIRST_RECONNAISSANCE_3P, "first_reconnaissance_3p"),
-            (SCENARIO_FIRST_RECONNAISSANCE_4P, "first_reconnaissance_4p"),
-            (SCENARIO_FULL_CONQUEST_2P, "full_conquest_2p"),
-            (SCENARIO_FULL_CONQUEST_3P, "full_conquest_3p"),
-            (SCENARIO_FULL_CONQUEST_4P, "full_conquest_4p"),
-            (SCENARIO_BLITZ_CONQUEST_2P, "blitz_conquest_2p"),
-            (SCENARIO_BLITZ_CONQUEST_3P, "blitz_conquest_3p"),
-            (SCENARIO_BLITZ_CONQUEST_4P, "blitz_conquest_4p"),
+        let cases: &[(&str, &str, fn() -> ScenarioConfig)] = &[
+            (SCENARIO_FIRST_RECONNAISSANCE, "first_reconnaissance", first_reconnaissance),
+            (SCENARIO_SOLO_CONQUEST, "solo_conquest", solo_conquest),
+            (SCENARIO_FIRST_RECONNAISSANCE_2P, "first_reconnaissance_2p", first_reconnaissance_2p),
+            (SCENARIO_FIRST_RECONNAISSANCE_3P, "first_reconnaissance_3p", first_reconnaissance_3p),
+            (SCENARIO_FIRST_RECONNAISSANCE_4P, "first_reconnaissance_4p", first_reconnaissance_4p),
+            (SCENARIO_FULL_CONQUEST_2P, "full_conquest_2p", full_conquest_2p),
+            (SCENARIO_FULL_CONQUEST_3P, "full_conquest_3p", full_conquest_3p),
+            (SCENARIO_FULL_CONQUEST_4P, "full_conquest_4p", full_conquest_4p),
+            (SCENARIO_BLITZ_CONQUEST_2P, "blitz_conquest_2p", blitz_conquest_2p),
+            (SCENARIO_BLITZ_CONQUEST_3P, "blitz_conquest_3p", blitz_conquest_3p),
+            (SCENARIO_BLITZ_CONQUEST_4P, "blitz_conquest_4p", blitz_conquest_4p),
         ];
         assert_eq!(cases.len(), 11);
         assert_eq!(ALL_SCENARIO_IDS.len(), cases.len());
-        for (idx, &(constant, expected_wire)) in cases.iter().enumerate() {
+        for (idx, &(constant, expected_wire, expected_builder)) in cases.iter().enumerate() {
             assert_eq!(constant, expected_wire);
             assert_eq!(ALL_SCENARIO_IDS[idx], expected_wire);
-            assert!(
-                get_scenario(constant).is_some(),
-                "exported scenario constant '{constant}' did not resolve"
+            let resolved = get_scenario(constant)
+                .unwrap_or_else(|| panic!("exported scenario constant '{constant}' did not resolve"));
+            assert_eq!(
+                serde_json::to_value(&resolved).unwrap(),
+                serde_json::to_value(expected_builder()).unwrap(),
+                "scenario '{constant}' resolved to mismatched builder config"
             );
         }
     }
