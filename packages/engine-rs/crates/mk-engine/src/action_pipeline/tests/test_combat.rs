@@ -6501,47 +6501,60 @@ fn summoned_enemy_defeat_awards_zero_fame_rep_and_count_across_all_paths() {
     use mk_types::modifier::*;
 
     const ENEMY_THUGS_GRAY: &str = "thugs_gray";
+    const ENEMY_MINOTAUR: &str = "minotaur";
+    const ENEMY_PROWLERS: &str = "prowlers";
     const ENEMY_0: &str = "enemy_0";
     const SUMMONER_ID: &str = "enemy_summoner";
     const CARD_SWORD_OF_JUSTICE: &str = "sword_of_justice";
+    const CARD_DEMOLISH: &str = "demolish";
     const CARD_MARCH: &str = "march";
     const MOD_DEFEAT_IF_BLOCKED: &str = "defeat_if_blocked_summoned";
     const MOD_SCOUT_BONUS: &str = "scout_bonus_summoned";
 
-    let setup_summoned_combat = |phase: CombatPhase, artifact_id: &str| {
+    let setup_combat_with_artifact = |phase: CombatPhase, artifact_id: &str, is_summoned: bool| {
         // thugs_gray: fame 2, reputation_bonus +1, attack 3 physical, armor 5.
         let mut state = setup_combat_game(&[ENEMY_THUGS_GRAY]);
         {
             let combat = state.combat.as_mut().unwrap();
             combat.phase = phase;
-            combat.enemies[0].summoned_by_instance_id = Some(CombatInstanceId::from(SUMMONER_ID));
+            if is_summoned {
+                combat.enemies[0].summoned_by_instance_id =
+                    Some(CombatInstanceId::from(SUMMONER_ID));
+            }
         }
         state.players[0].fame = 0;
         state.players[0].reputation = 0;
         state.players[0].enemies_defeated_this_turn = 0;
         state.players[0].hand = vec![CardId::from(artifact_id)];
-        let pid = state.players[0].id.clone();
-        state.active_modifiers.push(ActiveModifier {
-            id: ModifierId::from(MOD_SCOUT_BONUS),
-            source: ModifierSource::Unit {
-                unit_index: 0,
-                player_id: pid.clone(),
-            },
-            duration: ModifierDuration::Turn,
-            scope: ModifierScope::SelfScope,
-            effect: ModifierEffect::ScoutFameBonus {
-                revealed_enemy_ids: vec![ENEMY_THUGS_GRAY.to_string()],
-                fame: 2,
-            },
-            created_at_round: state.round,
-            created_by_player_id: pid,
-        });
+        if is_summoned {
+            let pid = state.players[0].id.clone();
+            state.active_modifiers.push(ActiveModifier {
+                id: ModifierId::from(MOD_SCOUT_BONUS),
+                source: ModifierSource::Unit {
+                    unit_index: 0,
+                    player_id: pid.clone(),
+                },
+                duration: ModifierDuration::Turn,
+                scope: ModifierScope::SelfScope,
+                effect: ModifierEffect::ScoutFameBonus {
+                    revealed_enemy_ids: vec![ENEMY_THUGS_GRAY.to_string()],
+                    fame: 2,
+                },
+                created_at_round: state.round,
+                created_by_player_id: pid,
+            });
+        }
         state
     };
 
-    // 1. BurningShieldMode::Destroy vs summoned enemy with Sword of Justice AND Banner of Glory powered.
-    for artifact_id in [CARD_SWORD_OF_JUSTICE, CARD_BANNER_OF_GLORY] {
-        let mut state = setup_summoned_combat(CombatPhase::Block, artifact_id);
+    // 1. BurningShieldMode::Destroy with Sword of Justice & Banner of Glory powered:
+    //    paired outcomes prove Banner of Glory awards base+1 on an ordinary enemy and 0 on summoned.
+    for (artifact_id, is_summoned, expected_fame, expected_rep, expected_count) in [
+        (CARD_SWORD_OF_JUSTICE, true, 0u32, 0i8, 0u32),
+        (CARD_BANNER_OF_GLORY, false, 3u32, 1i8, 1u32),
+        (CARD_BANNER_OF_GLORY, true, 0u32, 0i8, 0u32),
+    ] {
+        let mut state = setup_combat_with_artifact(CombatPhase::Block, artifact_id, is_summoned);
         push_burning_shield_modifier(
             &mut state,
             0,
@@ -6558,16 +6571,6 @@ fn summoned_enemy_defeat_awards_zero_fame_rep_and_count_across_all_paths() {
                 if card_id.as_str() == artifact_id
             )
         });
-        assert!(
-            state.active_modifiers.iter().any(|m| matches!(
-                m.effect,
-                ModifierEffect::FamePerEnemyDefeated {
-                    fame_per_enemy: 1,
-                    exclude_summoned: true,
-                }
-            )),
-            "powered {artifact_id} must push FamePerEnemyDefeated with exclude_summoned: true"
-        );
         apply_enumerated(&mut state, &mut undo, |action| {
             matches!(
                 action,
@@ -6578,15 +6581,22 @@ fn summoned_enemy_defeat_awards_zero_fame_rep_and_count_across_all_paths() {
 
         let combat = state.combat.as_ref().unwrap();
         assert!(combat.enemies[0].is_defeated);
-        assert_eq!(state.players[0].fame, 0, "{artifact_id} burning shield fame");
-        assert_eq!(combat.fame_gained, 0, "{artifact_id} burning shield combat fame");
-        assert_eq!(state.players[0].reputation, 0);
-        assert_eq!(state.players[0].enemies_defeated_this_turn, 0);
+        assert_eq!(
+            state.players[0].fame, expected_fame,
+            "{artifact_id} (summoned={is_summoned}) burning shield fame"
+        );
+        assert_eq!(
+            combat.fame_gained, expected_fame,
+            "{artifact_id} (summoned={is_summoned}) burning shield combat fame"
+        );
+        assert_eq!(state.players[0].reputation, expected_rep);
+        assert_eq!(state.players[0].enemies_defeated_this_turn, expected_count);
     }
 
     // 2. DefeatIfBlocked vs summoned enemy with Sword of Justice powered.
     {
-        let mut state = setup_summoned_combat(CombatPhase::Block, CARD_SWORD_OF_JUSTICE);
+        let mut state =
+            setup_combat_with_artifact(CombatPhase::Block, CARD_SWORD_OF_JUSTICE, true);
         let pid = state.players[0].id.clone();
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from(MOD_DEFEAT_IF_BLOCKED),
@@ -6612,16 +6622,6 @@ fn summoned_enemy_defeat_awards_zero_fame_rep_and_count_across_all_paths() {
                 if card_id.as_str() == CARD_SWORD_OF_JUSTICE
             )
         });
-        assert!(
-            state.active_modifiers.iter().any(|m| matches!(
-                m.effect,
-                ModifierEffect::FamePerEnemyDefeated {
-                    fame_per_enemy: 1,
-                    exclude_summoned: true,
-                }
-            )),
-            "powered Sword of Justice must push FamePerEnemyDefeated with exclude_summoned: true"
-        );
         apply_enumerated(&mut state, &mut undo, |action| {
             matches!(
                 action,
@@ -6641,10 +6641,14 @@ fn summoned_enemy_defeat_awards_zero_fame_rep_and_count_across_all_paths() {
         assert_eq!(state.players[0].enemies_defeated_this_turn, 0);
     }
 
-    // 3. ResolveAttack vs summoned enemy with basic Sword of Justice active
-    //    must award 0 fame and not increment enemies_defeated_this_turn.
-    {
-        let mut state = setup_summoned_combat(CombatPhase::Attack, CARD_SWORD_OF_JUSTICE);
+    // 3. ResolveAttack with basic Sword of Justice: paired outcomes prove
+    //    ordinary enemy gets base+1 fame while summoned enemy gets 0 fame and 0 count.
+    for (is_summoned, expected_fame, expected_rep, expected_count) in [
+        (false, 3u32, 1i8, 1u32),
+        (true, 0u32, 0i8, 0u32),
+    ] {
+        let mut state =
+            setup_combat_with_artifact(CombatPhase::Attack, CARD_SWORD_OF_JUSTICE, is_summoned);
         state.players[0].hand.push(CardId::from(CARD_MARCH));
         state.players[0].combat_accumulator.attack.normal = 10;
         state.players[0].combat_accumulator.attack.normal_elements.physical = 10;
@@ -6657,16 +6661,6 @@ fn summoned_enemy_defeat_awards_zero_fame_rep_and_count_across_all_paths() {
                 if card_id.as_str() == CARD_SWORD_OF_JUSTICE
             )
         });
-        assert!(
-            state.active_modifiers.iter().any(|m| matches!(
-                m.effect,
-                ModifierEffect::FamePerEnemyDefeated {
-                    fame_per_enemy: 1,
-                    exclude_summoned: true,
-                }
-            )),
-            "basic Sword of Justice must push FamePerEnemyDefeated with exclude_summoned: true"
-        );
         apply_enumerated(&mut state, &mut undo, |action| {
             matches!(action, LegalAction::SubsetSelect { index: 0 })
         });
@@ -6676,6 +6670,85 @@ fn summoned_enemy_defeat_awards_zero_fame_rep_and_count_across_all_paths() {
 
         let combat = state.combat.as_ref().unwrap();
         assert!(combat.enemies[0].is_defeated);
+        assert_eq!(
+            state.players[0].fame, expected_fame,
+            "basic Sword of Justice (summoned={is_summoned}) fame"
+        );
+        assert_eq!(
+            combat.fame_gained, expected_fame,
+            "basic Sword of Justice (summoned={is_summoned}) combat fame"
+        );
+        assert_eq!(state.players[0].reputation, expected_rep);
+        assert_eq!(state.players[0].enemies_defeated_this_turn, expected_count);
+    }
+
+    // 4. SelectCombatEnemy template.defeat (powered Disintegrate) with an explicit
+    //    target choice between a summoned Minotaur and an ordinary Prowlers.
+    {
+        let mut state = setup_combat_game(&[ENEMY_MINOTAUR, ENEMY_PROWLERS]);
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::Attack;
+            combat.enemies[0].summoned_by_instance_id =
+                Some(CombatInstanceId::from(SUMMONER_ID));
+        }
+        state.time_of_day = TimeOfDay::Night;
+        state.source.dice.clear();
+        state.players[0].fame = 0;
+        state.players[0].reputation = 0;
+        state.players[0].enemies_defeated_this_turn = 0;
+        state.players[0].hand = vec![
+            CardId::from(CARD_SWORD_OF_JUSTICE),
+            CardId::from(CARD_DEMOLISH),
+        ];
+        state.players[0].pure_mana = [ManaColor::Red, ManaColor::Black]
+            .into_iter()
+            .map(|color| ManaToken {
+                color,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            })
+            .collect();
+        let pid = state.players[0].id.clone();
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_SCOUT_BONUS),
+            source: ModifierSource::Unit {
+                unit_index: 0,
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::ScoutFameBonus {
+                revealed_enemy_ids: vec![ENEMY_MINOTAUR.to_string()],
+                fame: 2,
+            },
+            created_at_round: state.round,
+            created_by_player_id: pid,
+        });
+
+        let mut undo = UndoStack::new();
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(
+                action,
+                LegalAction::PlayCardPowered { card_id, .. }
+                if card_id.as_str() == CARD_SWORD_OF_JUSTICE
+            )
+        });
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(
+                action,
+                LegalAction::PlayCardPowered { card_id, .. }
+                if card_id.as_str() == CARD_DEMOLISH
+            )
+        });
+        // Two eligible enemies create a pending choice; choose index 0 (summoned Minotaur).
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(action, LegalAction::ResolveChoice { choice_index: 0 })
+        });
+
+        let combat = state.combat.as_ref().unwrap();
+        assert!(combat.enemies[0].is_defeated, "summoned Minotaur must be defeated");
+        assert!(!combat.enemies[1].is_defeated, "ordinary Prowlers must remain alive");
         assert_eq!(state.players[0].fame, 0);
         assert_eq!(combat.fame_gained, 0);
         assert_eq!(state.players[0].reputation, 0);

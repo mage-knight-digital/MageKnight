@@ -604,4 +604,52 @@ mod tests {
         let err = settle_defeated_enemies(&mut state, 0, &[0]).unwrap_err();
         assert!(matches!(err, ApplyError::InternalError(_)));
     }
+
+    #[test]
+    fn settle_defeated_enemies_applies_reputation_penalty_and_skips_summoned_fame() {
+        const TOKEN_HEROES: &str = "heroes_1";
+        const TOKEN_PROWLERS: &str = "prowlers_1";
+        const SUMMONER_ID: &str = "enemy_summoner";
+
+        let mut state = setup_playing_game();
+        execute_enter_combat(
+            &mut state,
+            0,
+            &[
+                EnemyTokenId::from(TOKEN_HEROES),
+                EnemyTokenId::from(TOKEN_PROWLERS),
+            ],
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        state.combat.as_mut().unwrap().enemies[1].summoned_by_instance_id =
+            Some(CombatInstanceId::from(SUMMONER_ID));
+        state.players[0].fame = 0;
+        state.players[0].reputation = 0;
+        state.players[0].enemies_defeated_this_turn = 0;
+
+        // Summoned prowlers grants 0 fame, 0 reputation, and 0 defeat count.
+        let summoned = settle_defeated_enemies(&mut state, 0, &[1]).unwrap();
+        assert_eq!(summoned.total_fame_gained, 0);
+        assert_eq!(summoned.non_summoned_count, 0);
+        assert_eq!(summoned.defeated_summoned_flags, vec![true]);
+        assert!(state.combat.as_ref().unwrap().enemies[1].is_defeated);
+        assert_eq!(state.players[0].fame, 0);
+        assert_eq!(state.combat.as_ref().unwrap().fame_gained, 0);
+        assert_eq!(state.players[0].reputation, 0);
+        assert_eq!(state.players[0].enemies_defeated_this_turn, 0);
+
+        // Non-summoned heroes grants base fame 5, reputation penalty -1, and defeat count +1.
+        let heroes = settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
+        assert_eq!(heroes.total_fame_gained, 5);
+        assert_eq!(heroes.non_summoned_count, 1);
+        assert_eq!(heroes.defeated_summoned_flags, vec![false]);
+        assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+        assert_eq!(state.players[0].fame, 5);
+        assert_eq!(state.combat.as_ref().unwrap().fame_gained, 5);
+        assert_eq!(state.players[0].reputation, -1);
+        assert_eq!(state.players[0].enemies_defeated_this_turn, 1);
+    }
 }
