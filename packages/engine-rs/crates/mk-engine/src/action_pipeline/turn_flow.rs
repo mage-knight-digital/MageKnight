@@ -199,6 +199,16 @@ pub(super) fn apply_announce_end_of_round(
     state: &mut GameState,
     player_idx: usize,
 ) -> Result<ApplyResult, ApplyError> {
+    if state.pending_cooperative_assault_end_turn.is_some()
+        || state.players[player_idx]
+            .flags
+            .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
+    {
+        return Err(ApplyError::InternalError(
+            "AnnounceEndOfRound: forbidden with flipped Round Order token or during cooperative Step 8"
+                .into(),
+        ));
+    }
     let player_id = state.players[player_idx].id.clone();
     state.end_of_round_announced_by = Some(player_id.clone());
 

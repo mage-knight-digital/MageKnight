@@ -1339,3 +1339,259 @@ fn forfeit_removes_from_final_turn_list() {
     );
 }
 
+#[test]
+fn faq_s16_three_player_step8_and_multi_skip_clears_flags_skills_and_modifiers() {
+    use mk_data::cards::CARD_MARCH;
+    use mk_data::enemies::ENEMY_GUARDSMEN;
+    use mk_data::enemy_piles::format_enemy_token_id;
+    use mk_data::skills::SKILL_NOROWAS_PRAYER_OF_WEATHER;
+    use mk_types::ids::{EnemyTokenId, ModifierId};
+    use mk_types::modifier::*;
+
+    const MOD_P0_UNTIL: &str = "s16_p0_until_next_turn";
+    const MOD_P2_UNTIL: &str = "s16_p2_until_next_turn";
+
+    let mut state = crate::setup::create_multiplayer_game(
+        42,
+        &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+        mk_data::scenarios::first_reconnaissance_2p(),
+        SCENARIO_FIRST_RECONNAISSANCE_3P,
+    );
+    state.phase = GamePhase::Round;
+    state.round_phase = RoundPhase::PlayerTurns;
+    let p0_id = state.players[0].id.clone();
+    let p1_id = state.players[1].id.clone();
+    let p2_id = state.players[2].id.clone();
+    state.turn_order = vec![p0_id.clone(), p1_id.clone(), p2_id.clone()];
+    state.current_player_index = 1;
+
+    // Place a 3-enemy city at (2, 0) and place all 3 players adjacent to it.
+    let city_pos = HexCoord::new(2, 0);
+    let mut enemies = arrayvec::ArrayVec::new();
+    for n in 1..=3 {
+        enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_GUARDSMEN, n)),
+            color: EnemyColor::Gray,
+            is_revealed: true,
+        });
+    }
+    state.map.hexes.insert(
+        city_pos.key(),
+        HexState {
+            coord: city_pos,
+            terrain: Terrain::Plains,
+            tile_id: TileId::Core5GreenCity,
+            site: Some(Site {
+                site_type: SiteType::City,
+                owner: None,
+                is_conquered: false,
+                is_burned: false,
+                city_color: Some(BasicManaColor::Green),
+                mine_color: None,
+                deep_mine_colors: None,
+            }),
+            rampaging_enemies: arrayvec::ArrayVec::new(),
+            enemies,
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        },
+    );
+    let neighbors = [
+        HexCoord::new(1, 0),
+        HexCoord::new(2, -1),
+        HexCoord::new(3, -1),
+    ];
+    for (idx, pos) in neighbors.iter().enumerate() {
+        state.players[idx].position = Some(*pos);
+        state.players[idx].hand = vec![CardId::from(CARD_MARCH); 2];
+        state.players[idx].deck = vec![CardId::from(CARD_MARCH); 6];
+    }
+
+    // Seed interactive skill placements and UntilNextTurn modifiers on both invitees (p0 and p2).
+    for (idx, mod_id) in [(0usize, MOD_P0_UNTIL), (2usize, MOD_P2_UNTIL)] {
+        let pid = state.players[idx].id.clone();
+        crate::skills::skills_interactive::place_skill_in_center(
+            &mut state,
+            idx,
+            &SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER),
+            InteractiveSkillPayload::PrayerOfWeather,
+        );
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(mod_id),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_MARCH),
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::UntilNextTurn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::RuleOverride {
+                rule: RuleOverride::MoveCardsInCombat,
+            },
+            created_at_round: state.round,
+            created_by_player_id: pid,
+        });
+    }
+
+    // Proposer p1 initiates cooperative assault with both p0 and p2.
+    crate::cooperative_assault::apply_propose(&mut state, 1, city_pos, &[0, 2], &[(1, 1), (0, 1), (2, 1)])
+        .unwrap();
+    crate::cooperative_assault::apply_respond(&mut state, 0, true).unwrap();
+    crate::cooperative_assault::apply_respond(&mut state, 2, true).unwrap();
+
+    // Win combat cleanly via pipeline.
+    {
+        let combat = state.combat.as_mut().unwrap();
+        combat.phase = CombatPhase::Attack;
+        for enemy in &mut combat.enemies {
+            enemy.is_defeated = true;
+        }
+    }
+    let mut undo = UndoStack::new();
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::EndCombatPhase)
+    });
+
+    // Step 8 runs in cyclic Round Order: p1 -> p2 -> p0.
+    for participant_idx in [1usize, 2, 0] {
+        assert_eq!(
+            crate::cooperative_assault::cooperative_end_turn_participant(&state),
+            Some(participant_idx)
+        );
+        apply_enumerated_for(&mut state, &mut undo, participant_idx, |a| {
+            matches!(a, LegalAction::EndTurn)
+        });
+    }
+
+    // After Step 8: p2 and p0 were both skipped in Round Order, their flags/skills/UntilNextTurn
+    // modifiers cleared, and turn returned cleanly to p1 (index 1).
+    assert!(state.pending_cooperative_assault_end_turn.is_none());
+    assert_eq!(state.current_player_index, 1);
+    assert!(!state.players[0]
+        .flags
+        .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED));
+    assert!(!state.players[2]
+        .flags
+        .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED));
+    assert!(state.interactive_skill_center.is_empty());
+    assert!(!state.active_modifiers.iter().any(|m| m.id.as_str() == MOD_P0_UNTIL));
+    assert!(!state.active_modifiers.iter().any(|m| m.id.as_str() == MOD_P2_UNTIL));
+
+    // Next normal turn for p1 advances cleanly to p2 without double-skipping!
+    state.players[1]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::EndTurn)
+    });
+    assert_eq!(state.current_player_index, 2);
+}
+
+#[test]
+fn faq_s17_cooperative_city_conquest_skips_flipped_final_turns() {
+    use mk_data::cards::CARD_MARCH;
+    use mk_data::enemies::ENEMY_GUARDSMEN;
+    use mk_data::enemy_piles::format_enemy_token_id;
+    use mk_types::ids::EnemyTokenId;
+
+    // 3P game where p0 proposes with p1 (flipped), leaving p2 unflipped.
+    // Conquering the sole city sets final_turns_remaining = Some(3).
+    // After Step 8 (p0 -> p1), advance_turn decrements 3 -> 2 (p0), skips p1 (2 -> 1),
+    // and grants ONLY p2 their final turn (ending game when p2 finishes).
+    let mut cfg = mk_data::scenarios::first_reconnaissance_2p();
+    cfg.end_trigger = ScenarioEndTrigger::CityConquered;
+    cfg.city_tile_count = 1;
+    let mut state = crate::setup::create_multiplayer_game(
+        42,
+        &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+        cfg,
+        SCENARIO_FIRST_RECONNAISSANCE_3P,
+    );
+    state.phase = GamePhase::Round;
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+    state.current_player_index = 0;
+
+    let city_pos = HexCoord::new(2, 0);
+    let mut enemies = arrayvec::ArrayVec::new();
+    for n in 1..=2 {
+        enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_GUARDSMEN, n)),
+            color: EnemyColor::Gray,
+            is_revealed: true,
+        });
+    }
+    state.map.hexes.insert(
+        city_pos.key(),
+        HexState {
+            coord: city_pos,
+            terrain: Terrain::Plains,
+            tile_id: TileId::Core5GreenCity,
+            site: Some(Site {
+                site_type: SiteType::City,
+                owner: None,
+                is_conquered: false,
+                is_burned: false,
+                city_color: Some(BasicManaColor::Green),
+                mine_color: None,
+                deep_mine_colors: None,
+            }),
+            rampaging_enemies: arrayvec::ArrayVec::new(),
+            enemies,
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        },
+    );
+    state.players[0].position = Some(HexCoord::new(1, 0));
+    state.players[1].position = Some(HexCoord::new(2, -1));
+    state.players[2].position = Some(HexCoord::new(0, 0));
+    for p in &mut state.players {
+        p.hand = vec![CardId::from(CARD_MARCH); 2];
+        p.deck = vec![CardId::from(CARD_MARCH); 6];
+    }
+
+    crate::cooperative_assault::apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)])
+        .unwrap();
+    crate::cooperative_assault::apply_respond(&mut state, 1, true).unwrap();
+
+    {
+        let combat = state.combat.as_mut().unwrap();
+        combat.phase = CombatPhase::Attack;
+        for enemy in &mut combat.enemies {
+            enemy.is_defeated = true;
+        }
+    }
+    let mut undo = UndoStack::new();
+    apply_enumerated_for(&mut state, &mut undo, 0, |a| {
+        matches!(a, LegalAction::EndCombatPhase)
+    });
+
+    assert!(state.scenario_end_triggered);
+    assert_eq!(state.final_turns_remaining, Some(3));
+    assert!(!state.game_ended);
+
+    // Both participants complete Step 8 before final_turns_remaining counts down.
+    apply_enumerated_for(&mut state, &mut undo, 0, |a| matches!(a, LegalAction::EndTurn));
+    assert_eq!(state.final_turns_remaining, Some(3));
+    assert_eq!(
+        crate::cooperative_assault::cooperative_end_turn_participant(&state),
+        Some(1)
+    );
+
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| matches!(a, LegalAction::EndTurn));
+    assert!(!state.game_ended);
+    assert_eq!(state.current_player_index, 2);
+    assert_eq!(
+        state.final_turns_remaining,
+        Some(1),
+        "p0's conquering turn and p1's skipped final turn must both count down final_turns_remaining"
+    );
+
+    // p2 takes the sole remaining final turn -> game ends immediately (p0 gets no extra turn).
+    state.players[2]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    apply_enumerated_for(&mut state, &mut undo, 2, |a| matches!(a, LegalAction::EndTurn));
+    assert!(state.game_ended);
+    assert_eq!(state.final_turns_remaining, Some(0));
+}
+

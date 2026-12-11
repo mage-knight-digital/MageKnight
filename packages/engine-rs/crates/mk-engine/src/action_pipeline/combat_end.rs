@@ -447,12 +447,16 @@ pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
     state.completed_combat = state.combat.as_deref().map(completed_combat);
     let summary = state.combat.as_deref().map(summarize_combat_end);
 
-    let (outcomes, participant_player_ids) = if let Some(ref summary) = summary {
+    let (outcomes, combat_context, participant_player_ids) = if let Some(ref summary) = summary {
         reconcile_combat_tokens(state, player_idx, summary);
         let outcomes = resolve_site_conquest(state, player_idx, summary);
-        (outcomes, summary.participant_player_ids.clone())
+        (
+            outcomes,
+            Some(summary.combat_context),
+            summary.participant_player_ids.clone(),
+        )
     } else {
-        (CombatEndOutcomes::default(), Vec::new())
+        (CombatEndOutcomes::default(), None, Vec::new())
     };
 
     if outcomes.burn_monastery_reward {
@@ -493,6 +497,14 @@ pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
                 player.position = Some(origin);
             }
         }
+    }
+
+    if combat_context == Some(CombatContext::CooperativeAssault) {
+        crate::cooperative_assault::begin_post_assault_end_turn(
+            state,
+            player_idx,
+            &participant_player_ids,
+        );
     }
 }
 

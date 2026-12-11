@@ -569,6 +569,15 @@ pub(super) fn apply_activate_tactic(
         .cloned()
         .ok_or_else(|| ApplyError::InternalError("ActivateTactic: no selected tactic".into()))?;
 
+    if tactic_id.as_str() == TACTIC_THE_RIGHT_MOMENT
+        && crate::cooperative_assault::is_extra_turn_forbidden(state, player_idx)
+    {
+        return Err(ApplyError::InternalError(
+            "ActivateTactic: The Right Moment is forbidden with flipped token or during Step 8"
+                .into(),
+        ));
+    }
+
     state.players[player_idx].flags.insert(PlayerFlags::TACTIC_FLIPPED);
 
     match tactic_id.as_str() {

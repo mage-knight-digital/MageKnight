@@ -515,6 +515,24 @@ fn distribute_remaining(
     }
 }
 
+/// Yield player indices in cyclic Round Order starting from `start_turn_idx`,
+/// filtered by `include(player_id)`.
+fn round_order_participants<'a>(
+    state: &'a GameState,
+    start_turn_idx: usize,
+    mut include: impl FnMut(&PlayerId) -> bool + 'a,
+) -> impl Iterator<Item = usize> + 'a {
+    let start = start_turn_idx.min(state.turn_order.len());
+    state
+        .turn_order
+        .iter()
+        .cycle()
+        .skip(start)
+        .take(state.turn_order.len())
+        .filter(move |id| include(id))
+        .filter_map(|id| state.players.iter().position(|player| player.id == *id))
+}
+
 /// During cooperative damage assignment, resolve each owner in round order,
 /// starting with the proposer. The turn index continues to identify the proposer.
 pub fn cooperative_damage_assignee(state: &GameState) -> Option<usize> {
@@ -523,23 +541,89 @@ pub fn cooperative_damage_assignee(state: &GameState) -> Option<usize> {
         return None;
     }
     let assignments = combat.enemy_assignments.as_ref()?;
-    state
+    round_order_participants(state, state.current_player_index as usize, |id| {
+        assignments.contains_key(id.as_str())
+    })
+    .find(|&index| {
+        crate::combat_resolution::unassigned_attacks(
+            combat,
+            &state.players[index].id,
+            &state.active_modifiers,
+        )
+        .next()
+        .is_some()
+    })
+}
+
+/// Start cooperative assault Rulebook Step 8 (post-assault Healing / Special Effects
+/// and End-of-Turn sequence) across all assault participants in cyclic Round Order
+/// starting with `proposer_idx`.
+///
+/// Leaves invitees' turn flags untouched until each invitee receives Step 8 control.
+pub fn begin_post_assault_end_turn(
+    state: &mut GameState,
+    proposer_idx: usize,
+    participants: &[PlayerId],
+) {
+    let Some(proposer_id) = state.players.get(proposer_idx).map(|p| p.id.clone()) else {
+        return;
+    };
+
+    let start_turn_idx = state
         .turn_order
         .iter()
-        .cycle()
-        .skip(state.current_player_index as usize)
-        .take(state.turn_order.len())
-        .filter(|id| assignments.contains_key(id.as_str()))
-        .filter_map(|id| state.players.iter().position(|player| player.id == *id))
-        .find(|&index| {
-            crate::combat_resolution::unassigned_attacks(
-                combat,
-                &state.players[index].id,
-                &state.active_modifiers,
-            )
-            .next()
-            .is_some()
-        })
+        .position(|id| *id == proposer_id)
+        .unwrap_or(state.current_player_index as usize);
+
+    let mut participant_order = Vec::new();
+    for idx in round_order_participants(state, start_turn_idx, |id| {
+        *id == proposer_id || participants.contains(id)
+    }) {
+        let pid = state.players[idx].id.clone();
+        if !participant_order.contains(&pid) {
+            participant_order.push(pid);
+        }
+    }
+
+    if participant_order.len() <= 1 {
+        return;
+    }
+
+    state.pending_cooperative_assault_end_turn = Some(CooperativeAssaultEndTurn {
+        proposer_idx,
+        participant_order,
+        completed_participants: Vec::new(),
+        proposer_time_bending: false,
+    });
+}
+
+/// During cooperative assault Step 8, return the `player_idx` of the participant
+/// currently taking their post-assault Healing / Special Effects and End-of-Turn window.
+pub fn cooperative_end_turn_participant(state: &GameState) -> Option<usize> {
+    if state.combat.is_some() {
+        return None;
+    }
+    let step8 = state.pending_cooperative_assault_end_turn.as_ref()?;
+    let active_id = step8.participant_order.first()?;
+    state.players.iter().position(|player| player.id == *active_id)
+}
+
+/// Return `true` when `player_idx` may not gain an extra turn (`The Right Moment`
+/// or powered `Space Bending` / Time Bending): either their Round Order token is
+/// flipped (they gave up their next turn) or they are a non-proposer participant
+/// in cooperative assault Step 8.
+pub(crate) fn is_extra_turn_forbidden(state: &GameState, player_idx: usize) -> bool {
+    let player = &state.players[player_idx];
+    if player
+        .flags
+        .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
+    {
+        return true;
+    }
+    state
+        .pending_cooperative_assault_end_turn
+        .as_ref()
+        .is_some_and(|step8| step8.proposer_idx != player_idx)
 }
 /// An enemy belongs to its assigned player, or to everyone in non-cooperative combat.
 pub fn is_enemy_assigned_to_player(
@@ -2737,7 +2821,6 @@ mod tests {
     #[test]
     fn coop_source_opening_return_preserved_when_owner_ends_turn_before_returner() {
         use crate::action_pipeline::apply_legal_action;
-        use crate::end_turn::{self, EndTurnResult};
         use crate::legal_actions::enumerate_legal_actions;
         use crate::mana;
         use crate::undo::UndoStack;
@@ -2845,8 +2928,9 @@ mod tests {
         )
         .unwrap();
 
-        // Owner (Goldyx) ends turn FIRST -> must NOT wipe Tovak's ReturnedSourceOpening,
-        // ExtraSourceDie, or held dice.
+        // Owner (Goldyx) ends turn FIRST in Step 8 -> Step 8 hands off to Tovak (p1)
+        // while keeping current_player_index on Goldyx (0), and must NOT wipe Tovak's
+        // ReturnedSourceOpening, ExtraSourceDie, or held dice.
         let blue_before = state.players[0].crystals.blue;
         let legal_end_turn = enumerate_legal_actions(&state, 0);
         apply_legal_action(
@@ -2858,7 +2942,8 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(state.current_player_index, 1);
+        assert_eq!(state.current_player_index, 0);
+        assert_eq!(cooperative_end_turn_participant(&state), Some(1));
         assert!(find_die(&state, DIE_0).taken_by_player_id.is_none());
         assert_eq!(
             state.pending_source_opening_returns.len(),
@@ -2869,32 +2954,660 @@ mod tests {
         assert_eq!(find_die(&state, DIE_1).taken_by_player_id.as_ref(), Some(&p1_id));
         assert_eq!(find_die(&state, DIE_2).taken_by_player_id.as_ref(), Some(&p1_id));
 
-        // Co-participant (Tovak) now settles EndTurn -> Goldyx gains 1 Blue crystal and
-        // Tovak receives SourceOpeningReroll for DIE_1.
-        state.players[1]
-            .flags
-            .insert(PlayerFlags::HAS_COMBATTED_THIS_TURN);
-        let res = end_turn::end_turn(&mut state, 1).unwrap();
-        assert!(matches!(res, EndTurnResult::AwaitingEndTurnChoice));
+        // Co-participant (Tovak) now settles Step 8 EndTurn via enumerated action ->
+        // Goldyx gains 1 Blue crystal and Tovak receives SourceOpeningReroll for DIE_1.
+        let legal_tovak_end = enumerate_legal_actions(&state, 1);
+        assert!(legal_tovak_end.actions.contains(&LegalAction::EndTurn));
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::EndTurn,
+            legal_tovak_end.epoch,
+        )
+        .unwrap();
         assert_eq!(state.players[0].crystals.blue, blue_before + 1);
         assert!(matches!(
             state.players[1].pending.active,
             Some(ActivePending::SourceOpeningReroll { ref die_id }) if die_id.as_str() == DIE_1
         ));
         assert!(state.pending_source_opening_returns.is_empty());
+        assert_eq!(cooperative_end_turn_participant(&state), Some(1));
 
-        // Resolve reroll choice (keep color) -> DIE_1 keeps Blue and both Tovak's dice return.
-        let epoch = state.action_epoch;
+        // Resolve reroll choice (keep color) -> DIE_1 keeps Blue, both Tovak's dice return,
+        // Step 8 completes, and turn advances to p2 (index 1 in turn_order [p0, p2, p1]).
+        let legal_reroll = enumerate_legal_actions(&state, 1);
+        assert!(legal_reroll
+            .actions
+            .contains(&LegalAction::ResolveSourceOpeningReroll { reroll: false }));
         apply_legal_action(
             &mut state,
             &mut undo,
             1,
             &LegalAction::ResolveSourceOpeningReroll { reroll: false },
-            epoch,
+            legal_reroll.epoch,
         )
         .unwrap();
+        assert!(state.pending_cooperative_assault_end_turn.is_none());
+        assert_eq!(state.current_player_index, 1);
         assert_eq!(find_die(&state, DIE_1).color, ManaColor::Blue);
         assert!(find_die(&state, DIE_1).taken_by_player_id.is_none());
         assert!(find_die(&state, DIE_2).taken_by_player_id.is_none());
+    }
+
+    /// Fast-forward an active cooperative assault combat to Attack with all enemies defeated
+    /// and end combat via `EndCombatPhase`.
+    fn finish_coop_combat_via_pipeline(
+        state: &mut GameState,
+        undo: &mut crate::undo::UndoStack,
+        proposer_idx: usize,
+    ) {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::legal_actions::enumerate_legal_actions;
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::Attack;
+            for enemy in &mut combat.enemies {
+                enemy.is_defeated = true;
+            }
+        }
+        let legal = enumerate_legal_actions(state, proposer_idx);
+        assert!(legal.actions.contains(&LegalAction::EndCombatPhase));
+        apply_legal_action(
+            state,
+            undo,
+            proposer_idx,
+            &LegalAction::EndCombatPhase,
+            legal.epoch,
+        )
+        .unwrap();
+        assert!(state.combat.is_none());
+    }
+
+    #[test]
+    fn step8_round_order_handoff_and_invitee_gating() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::client_state::to_client_state;
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::undo::UndoStack;
+        use mk_data::cards::{CARD_SPACE_BENDING, CARD_TRANQUILITY};
+        use mk_data::tactics::TACTIC_THE_RIGHT_MOMENT;
+        use mk_data::units::UNIT_HERBALIST;
+        use mk_types::ids::{TacticId, UnitId, UnitInstanceId};
+
+        const INST_HERBALIST: &str = "unit_p2_herbalist";
+        const INST_WOUNDED_PEASANTS: &str = "unit_p2_wounded_peasants";
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game_with_heroes(
+            city_pos,
+            3,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+        );
+        place_players_adjacent(&mut state, city_pos);
+        // Night so Space Bending powered (blue + black mana) is genuinely gated by
+        // is_extra_turn_forbidden rather than Day-time black-mana rules.
+        state.time_of_day = TimeOfDay::Night;
+
+        // Turn order [p0, p1, p2], proposer is p1 -> Step 8 cyclic Round Order must be [p1, p2, p0].
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        let p2_id = state.players[2].id.clone();
+        state.turn_order = vec![p0_id.clone(), p1_id.clone(), p2_id.clone()];
+        state.current_player_index = 1;
+
+        apply_propose(&mut state, 1, city_pos, &[0, 2], &[(1, 1), (0, 1), (2, 1)]).unwrap();
+        apply_respond(&mut state, 0, true).unwrap();
+        apply_respond(&mut state, 2, true).unwrap();
+
+        let mut undo = UndoStack::new();
+        finish_coop_combat_via_pipeline(&mut state, &mut undo, 1);
+
+        // Step 8 initialized in cyclic Round Order starting with proposer p1: [p1, p2, p0].
+        let step8 = state
+            .pending_cooperative_assault_end_turn
+            .as_ref()
+            .expect("Step 8 should be active after cooperative combat");
+        assert_eq!(step8.proposer_idx, 1);
+        assert_eq!(
+            step8.participant_order,
+            vec![p1_id.clone(), p2_id.clone(), p0_id.clone()]
+        );
+        // Invitees must NOT have HAS_COMBATTED_THIS_TURN until they receive Step 8 control.
+        assert!(!state.players[2]
+            .flags
+            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::HAS_COMBATTED_THIS_TURN));
+        assert!(!state.players[0]
+            .flags
+            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::HAS_COMBATTED_THIS_TURN));
+
+        // Client current_player_id is p1; proposer CAN activate The Right Moment (not flipped),
+        // and cannot AnnounceEndOfRound during Step 8.
+        state.players[1].deck.clear();
+        state.players[1].selected_tactic = Some(TacticId::from(TACTIC_THE_RIGHT_MOMENT));
+        state.players[1].flags.remove(PlayerFlags::TACTIC_FLIPPED);
+        let p1_legal = enumerate_legal_actions(&state, 1);
+        assert!(p1_legal.actions.contains(&LegalAction::EndTurn));
+        assert!(
+            p1_legal.actions.contains(&LegalAction::ActivateTactic),
+            "Proposer p1 (unflipped) should still be allowed to activate The Right Moment"
+        );
+        assert!(!p1_legal.actions.contains(&LegalAction::AnnounceEndOfRound));
+        let client_before_skip = to_client_state(&state, &p1_id);
+        assert_eq!(client_before_skip.current_player_id, p1_id);
+        assert!(
+            !client_before_skip.players[1].round_order_token_flipped,
+            "Proposer must expose round_order_token_flipped == false"
+        );
+        assert!(
+            client_before_skip.players[0].round_order_token_flipped
+                && client_before_skip.players[2].round_order_token_flipped,
+            "Invitees must expose round_order_token_flipped == true before skip"
+        );
+        assert!(
+            !enumerate_legal_actions(&state, 2)
+                .actions
+                .contains(&LegalAction::EndTurn),
+            "Non-current Step 8 participant p2 must not be able to act yet"
+        );
+
+        // Prepare p2 with EMPTY hand + deck, a ready unwounded Herbalist + wounded Peasants,
+        // plus an unflipped The Right Moment tactic to prove empty hand+deck doesn't trap p2
+        // in ForfeitTurn and extra-turn tactics are genuinely blocked by is_extra_turn_forbidden.
+        state.players[2].hand.clear();
+        state.players[2].deck.clear();
+        state.players[2].selected_tactic = Some(TacticId::from(TACTIC_THE_RIGHT_MOMENT));
+        state.players[2].flags.remove(PlayerFlags::TACTIC_FLIPPED);
+        state.players[2].pure_mana.push(ManaToken {
+            color: ManaColor::Green,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        state.players[2].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(INST_HERBALIST),
+            unit_id: UnitId::from(UNIT_HERBALIST),
+            level: 1,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+        state.players[2].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(INST_WOUNDED_PEASANTS),
+            unit_id: UnitId::from(UNIT_PEASANTS),
+            level: 1,
+            state: UnitState::Ready,
+            wounded: true,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+
+        // Prepare p0 with Tranquility (healing card), a wound, Space Bending + blue/black mana,
+        // and an unflipped The Right Moment tactic to verify healing is allowed while Space Bending
+        // powered and The Right Moment are blocked.
+        state.players[0].hand = vec![
+            CardId::from(CARD_TRANQUILITY),
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_SPACE_BENDING),
+        ];
+        state.players[0].deck.clear();
+        state.players[0].selected_tactic = Some(TacticId::from(TACTIC_THE_RIGHT_MOMENT));
+        state.players[0].flags.remove(PlayerFlags::TACTIC_FLIPPED);
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Blue,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Black,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        state.players[0].move_points = 4;
+
+        // 1) Proposer p1 ends Step 8 -> control passes to p2 while current_player_index stays 1.
+        apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndTurn, p1_legal.epoch)
+            .unwrap();
+        assert_eq!(state.current_player_index, 1);
+        assert_eq!(cooperative_end_turn_participant(&state), Some(2));
+        assert_eq!(to_client_state(&state, &p2_id).current_player_id, p2_id);
+        assert!(state.players[2]
+            .flags
+            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::HAS_COMBATTED_THIS_TURN));
+        assert!(!state.players[2]
+            .flags
+            .contains(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN));
+
+        let p2_legal = enumerate_legal_actions(&state, 2);
+        assert!(
+            p2_legal.actions.contains(&LegalAction::EndTurn),
+            "Step 8 participant with empty hand & deck must still get EndTurn"
+        );
+        assert!(!p2_legal.actions.contains(&LegalAction::ForfeitTurn));
+        assert!(!p2_legal.actions.contains(&LegalAction::AnnounceEndOfRound));
+        assert!(!p2_legal.actions.contains(&LegalAction::ActivateTactic));
+        assert!(
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                2,
+                &LegalAction::AnnounceEndOfRound,
+                p2_legal.epoch,
+            )
+            .is_err(),
+            "Direct AnnounceEndOfRound must be rejected for flipped Step 8 participant"
+        );
+        assert!(
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                2,
+                &LegalAction::ActivateTactic,
+                p2_legal.epoch,
+            )
+            .is_err(),
+            "Direct ActivateTactic (The Right Moment) must be rejected for flipped Step 8 participant"
+        );
+        assert!(
+            !state.players[2].flags.contains(PlayerFlags::TACTIC_FLIPPED),
+            "Rejected ActivateTactic must not mutate TACTIC_FLIPPED"
+        );
+        assert!(
+            p2_legal
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::ActivateUnit { unit_instance_id, .. } if unit_instance_id.as_str() == INST_HERBALIST)),
+            "Step 8 participant with empty hand & deck should still be able to activate healing units"
+        );
+
+        // 2) p2 ends Step 8 -> control passes to p0 while current_player_index stays 1.
+        apply_legal_action(&mut state, &mut undo, 2, &LegalAction::EndTurn, p2_legal.epoch)
+            .unwrap();
+        assert_eq!(state.current_player_index, 1);
+        assert_eq!(cooperative_end_turn_participant(&state), Some(0));
+        assert_eq!(to_client_state(&state, &p0_id).current_player_id, p0_id);
+
+        let p0_legal = enumerate_legal_actions(&state, 0);
+        assert!(p0_legal.actions.contains(&LegalAction::EndTurn));
+        assert!(
+            p0_legal.actions.contains(&LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_TRANQUILITY),
+            }),
+            "Invitee p0 must be able to play Healing cards in Step 8"
+        );
+        assert!(!p0_legal.actions.contains(&LegalAction::AnnounceEndOfRound));
+        assert!(!p0_legal.actions.contains(&LegalAction::ActivateTactic));
+        assert!(
+            !p0_legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_SPACE_BENDING
+            )),
+            "Invitee p0 must not play Space Bending powered (Time Bending) in Step 8"
+        );
+        assert!(
+            !p0_legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::Move { .. }
+                    | LegalAction::Explore { .. }
+                    | LegalAction::DeclareRest
+                    | LegalAction::ChallengeRampaging { .. }
+                    | LegalAction::ProposeCooperativeAssault { .. }
+            )),
+            "Invitee p0 must not move, explore, rest, or start a new action in Step 8"
+        );
+
+        // p0 heals their wound with Tranquility, then ends Step 8.
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_TRANQUILITY),
+            },
+            p0_legal.epoch,
+        )
+        .unwrap();
+        assert!(
+            !state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND),
+            "Tranquility should heal p0's wound during Step 8"
+        );
+
+        // Give p1 and p2 cards so deferred EoR does not end the round here — we want to check multi-skip wrap.
+        state.players[1].deck.push(CardId::from(CARD_MARCH));
+        state.players[2].deck.push(CardId::from(CARD_MARCH));
+        state.players[0].deck.push(CardId::from(CARD_MARCH));
+
+        let p0_end = enumerate_legal_actions(&state, 0);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, p0_end.epoch)
+            .unwrap();
+
+        // Step 8 cleared, both flipped invitees (p2, p0) skipped, turn wraps back to p1.
+        assert!(state.pending_cooperative_assault_end_turn.is_none());
+        assert_eq!(state.current_player_index, 1);
+        let client_after_skip = to_client_state(&state, &p1_id);
+        assert_eq!(client_after_skip.current_player_id, p1_id);
+        assert!(
+            !client_after_skip.players[0].round_order_token_flipped
+                && !client_after_skip.players[1].round_order_token_flipped
+                && !client_after_skip.players[2].round_order_token_flipped,
+            "ClientPlayer.round_order_token_flipped must clear for all players after skips"
+        );
+        assert!(!state.players[2]
+            .flags
+            .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED));
+        assert!(!state.players[0]
+            .flags
+            .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED));
+    }
+
+    #[test]
+    fn step8_level_up_resumption_and_deferred_eor_allows_all_draws() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::undo::UndoStack;
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game_with_heroes(
+            city_pos,
+            3,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+        );
+        place_players_adjacent(&mut state, city_pos);
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        let p2_id = state.players[2].id.clone();
+        state.turn_order = vec![p0_id.clone(), p1_id.clone(), p2_id.clone()];
+        state.current_player_index = 1;
+
+        apply_propose(&mut state, 1, city_pos, &[0, 2], &[(1, 1), (0, 1), (2, 1)]).unwrap();
+        apply_respond(&mut state, 0, true).unwrap();
+        apply_respond(&mut state, 2, true).unwrap();
+
+        let mut undo = UndoStack::new();
+        finish_coop_combat_via_pipeline(&mut state, &mut undo, 1);
+
+        // Proposer p1 has EMPTY hand and EMPTY deck after combat -> would trigger auto-EoR
+        // if check_round_end ran prematurely after p1's EndTurn!
+        state.players[1].hand.clear();
+        state.players[1].deck.clear();
+
+        // Invitee p2 crossed level 2 (fame 3) -> triggers LevelUpReward pause during Step 8!
+        state.players[2].fame = 3;
+        state.players[2].hand.clear();
+        state.players[2].deck = vec![CardId::from(CARD_MARCH); 6];
+
+        // Invitee p0 also has cards in deck to verify Step 8 draw is NOT suppressed by p1's empty deck.
+        state.players[0].hand.clear();
+        state.players[0].deck = vec![CardId::from(CARD_MARCH); 6];
+
+        // 1) p1 finishes Step 8 -> EoR must still be None so p2 and p0 draw normally!
+        let p1_legal = enumerate_legal_actions(&state, 1);
+        apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndTurn, p1_legal.epoch)
+            .unwrap();
+        assert!(
+            state.end_of_round_announced_by.is_none(),
+            "Proposer's empty hand+deck must not announce EoR before invitees finish Step 8"
+        );
+        assert_eq!(cooperative_end_turn_participant(&state), Some(2));
+
+        // 2) p2 calls EndTurn -> pauses on LevelUpReward while participant_order stays [p2, p0].
+        let p2_legal = enumerate_legal_actions(&state, 2);
+        apply_legal_action(&mut state, &mut undo, 2, &LegalAction::EndTurn, p2_legal.epoch)
+            .unwrap();
+        assert!(matches!(
+            state.players[2].pending.active,
+            Some(mk_types::pending::ActivePending::LevelUpReward(_))
+        ));
+        assert_eq!(
+            state
+                .pending_cooperative_assault_end_turn
+                .as_ref()
+                .unwrap()
+                .participant_order,
+            vec![p2_id.clone(), p0_id.clone()]
+        );
+        assert_eq!(state.current_player_index, 1);
+
+        // Resolve p2's level-up skill + AA choices -> p2 draws to hand limit, then hands off to p0.
+        let skill_legal = enumerate_legal_actions(&state, 2);
+        let choose_skill = skill_legal
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::ChooseLevelUpSkill { .. }))
+            .cloned()
+            .expect("Expected ChooseLevelUpSkill");
+        apply_legal_action(&mut state, &mut undo, 2, &choose_skill, skill_legal.epoch).unwrap();
+
+        let aa_legal = enumerate_legal_actions(&state, 2);
+        let choose_aa = aa_legal
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::ChooseLevelUpAdvancedAction { .. }))
+            .cloned()
+            .expect("Expected ChooseLevelUpAdvancedAction");
+        apply_legal_action(&mut state, &mut undo, 2, &choose_aa, aa_legal.epoch).unwrap();
+
+        assert_eq!(
+            state.players[2].hand.len(),
+            state.players[2].hand_limit as usize,
+            "Invitee p2 must draw up to hand limit after LevelUpReward in Step 8"
+        );
+        assert!(state.end_of_round_announced_by.is_none());
+        assert_eq!(cooperative_end_turn_participant(&state), Some(0));
+
+        // 3) p0 finishes Step 8 -> p0 draws, then deferred EoR (from p1) + skipping p2 & p0
+        // exhausts players_with_final_turn and immediately triggers end_round (Round 2)!
+        let p0_legal = enumerate_legal_actions(&state, 0);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, p0_legal.epoch)
+            .unwrap();
+
+        assert!(state.pending_cooperative_assault_end_turn.is_none());
+        assert_eq!(
+            state.round, 2,
+            "After all Step 8 participants finish and both flipped invitees are skipped, round must end"
+        );
+        assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+    }
+
+    #[test]
+    fn step8_invitee_auto_eor_preserves_proposer_final_turn() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::undo::UndoStack;
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        state.turn_order = vec![p0_id.clone(), p1_id.clone()];
+        state.current_player_index = 0;
+
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        let mut undo = UndoStack::new();
+        finish_coop_combat_via_pipeline(&mut state, &mut undo, 0);
+
+        // Proposer p0 still has cards; invitee p1 empties hand + deck during Step 8.
+        state.players[0].deck = vec![CardId::from(CARD_MARCH); 6];
+        state.players[1].hand.clear();
+        state.players[1].deck.clear();
+
+        let p0_legal = enumerate_legal_actions(&state, 0);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, p0_legal.epoch)
+            .unwrap();
+        let p1_legal = enumerate_legal_actions(&state, 1);
+        apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndTurn, p1_legal.epoch)
+            .unwrap();
+
+        // Invitee p1 auto-announced EoR, p1's flipped token was skipped, and proposer p0
+        // keeps their 1 final turn (round does NOT end prematurely!).
+        assert_eq!(state.round, 1);
+        assert_eq!(state.round_phase, RoundPhase::PlayerTurns);
+        assert_eq!(state.end_of_round_announced_by.as_ref(), Some(&p1_id));
+        assert_eq!(state.players_with_final_turn, vec![p0_id]);
+        assert_eq!(state.current_player_index, 0);
+        assert!(!state.players[1]
+            .flags
+            .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED));
+    }
+
+    #[test]
+    fn step8_long_night_resumption_keeps_step8_order() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::undo::UndoStack;
+        use mk_data::tactics::TACTIC_LONG_NIGHT;
+        use mk_types::ids::TacticId;
+        use mk_types::legal_action::TacticDecisionData;
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        state.time_of_day = TimeOfDay::Night;
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        state.turn_order = vec![p0_id, p1_id];
+        state.current_player_index = 0;
+
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        let mut undo = UndoStack::new();
+        finish_coop_combat_via_pipeline(&mut state, &mut undo, 0);
+
+        // Invitee p1 has Long Night tactic (unflipped), 1 card in deck, and 4 cards in discard ->
+        // drawing up to hand_limit 5 empties deck mid-draw and pauses at AfterLongNight.
+        state.players[0].deck = vec![CardId::from(CARD_MARCH); 6];
+        state.players[1].selected_tactic = Some(TacticId::from(TACTIC_LONG_NIGHT));
+        state.players[1].flags.remove(PlayerFlags::TACTIC_FLIPPED);
+        state.players[1].hand.clear();
+        state.players[1].deck = vec![CardId::from(CARD_MARCH)];
+        state.players[1].discard = vec![CardId::from(CARD_SWIFTNESS); 4];
+
+        let p0_legal = enumerate_legal_actions(&state, 0);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, p0_legal.epoch)
+            .unwrap();
+
+        let p1_legal = enumerate_legal_actions(&state, 1);
+        apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndTurn, p1_legal.epoch)
+            .unwrap();
+        assert_eq!(state.players[1].end_turn_step, EndTurnStage::AfterLongNight);
+        assert_eq!(cooperative_end_turn_participant(&state), Some(1));
+
+        let ln_legal = enumerate_legal_actions(&state, 1);
+        assert!(ln_legal.actions.contains(&LegalAction::ResolveTacticDecision {
+            data: TacticDecisionData::LongNightActivate,
+        }));
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::ResolveTacticDecision {
+                data: TacticDecisionData::LongNightActivate,
+            },
+            ln_legal.epoch,
+        )
+        .unwrap();
+
+        assert!(state.pending_cooperative_assault_end_turn.is_none());
+        assert_eq!(state.players[1].end_turn_step, EndTurnStage::Start);
+        assert!(!state.players[1]
+            .flags
+            .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED));
+        assert_eq!(state.current_player_index, 0);
+        assert!(
+            state.players[1].hand.len() > 1,
+            "Long Night should replenish deck and continue Step 8 draw for invitee"
+        );
+    }
+
+    #[test]
+    fn step8_proposer_time_bending_runs_after_all_participants_finish() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::undo::UndoStack;
+        use mk_data::cards::CARD_SPACE_BENDING;
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        state.time_of_day = TimeOfDay::Night;
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        state.turn_order = vec![p0_id, p1_id];
+        state.current_player_index = 0;
+
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        let mut undo = UndoStack::new();
+        finish_coop_combat_via_pipeline(&mut state, &mut undo, 0);
+
+        // Proposer p0 plays Space Bending powered (Time Bending) during Step 8.
+        state.players[0].hand = vec![CardId::from(CARD_SPACE_BENDING)];
+        state.players[0].play_area = vec![CardId::from(CARD_MARCH)];
+        state.players[0].pure_mana = vec![
+            ManaToken {
+                color: ManaColor::Blue,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            },
+            ManaToken {
+                color: ManaColor::Black,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            },
+        ];
+        state.players[1].deck = vec![CardId::from(CARD_MARCH); 6];
+
+        let p0_play = enumerate_legal_actions(&state, 0);
+        let play_sb = p0_play
+            .actions
+            .iter()
+            .find(|a| matches!(
+                a,
+                LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_SPACE_BENDING
+            ))
+            .cloned()
+            .expect("Proposer should be allowed to play Space Bending powered in Step 8");
+        apply_legal_action(&mut state, &mut undo, 0, &play_sb, p0_play.epoch).unwrap();
+
+        let p0_end = enumerate_legal_actions(&state, 0);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, p0_end.epoch)
+            .unwrap();
+        // Step 8 must still run for invitee p1 before p0's Time Bent extra turn begins!
+        assert_eq!(cooperative_end_turn_participant(&state), Some(1));
+        assert!(
+            state
+                .pending_cooperative_assault_end_turn
+                .as_ref()
+                .unwrap()
+                .proposer_time_bending
+        );
+
+        let p1_end = enumerate_legal_actions(&state, 1);
+        apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndTurn, p1_end.epoch)
+            .unwrap();
+
+        // Now p0 starts their Time Bent extra turn; p1's flipped token stays flipped until after!
+        assert!(state.pending_cooperative_assault_end_turn.is_none());
+        assert_eq!(state.current_player_index, 0);
+        assert!(state.players[0]
+            .flags
+            .contains(PlayerFlags::IS_TIME_BENT_TURN));
+        assert!(
+            state.players[1]
+                .flags
+                .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED),
+            "Invitee's flipped token must remain flipped during proposer's Time Bent extra turn"
+        );
     }
 }

@@ -328,6 +328,11 @@ impl GameSession {
                 if let Some(assignee) = mk_engine::cooperative_assault::cooperative_damage_assignee(&self.state) {
                     return self.state.players[assignee].id.clone();
                 }
+                if let Some(step8_idx) =
+                    mk_engine::cooperative_assault::cooperative_end_turn_participant(&self.state)
+                {
+                    return self.state.players[step8_idx].id.clone();
+                }
                 let idx = self.state.current_player_index as usize;
                 self.state
                     .turn_order

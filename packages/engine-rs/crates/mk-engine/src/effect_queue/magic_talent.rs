@@ -56,7 +56,8 @@ fn is_offer_spell_castable(
     let player = &state.players[player_idx];
     if mode == EffectMode::Powered
         && spell_def.id == CARD_SPACE_BENDING
-        && player.flags.contains(PlayerFlags::IS_TIME_BENT_TURN)
+        && (player.flags.contains(PlayerFlags::IS_TIME_BENT_TURN)
+            || crate::cooperative_assault::is_extra_turn_forbidden(state, player_idx))
     {
         return false;
     }

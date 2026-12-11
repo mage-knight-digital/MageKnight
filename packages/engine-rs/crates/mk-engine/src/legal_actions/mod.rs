@@ -249,6 +249,7 @@ pub fn enumerate_legal_actions_with_undo(
         && player.deck.is_empty()
         && !player.flags.contains(PlayerFlags::IS_RESTING)
         && state.combat.is_none()
+        && state.pending_cooperative_assault_end_turn.is_none()
     {
         if state.players.len() == 1 {
             // Solo: forfeit turn (which triggers round end via check_round_end)
@@ -324,6 +325,7 @@ fn can_activate_tactic_in_combat(state: &GameState, player_idx: usize) -> bool {
     // Only The Right Moment can be activated during combat
     player.selected_tactic.as_ref().map(|t| t.as_str()) == Some(TACTIC_THE_RIGHT_MOMENT)
         && state.end_of_round_announced_by.is_none()
+        && !crate::cooperative_assault::is_extra_turn_forbidden(state, player_idx)
 }
 
 pub fn is_turn_start_tactic_pending(active: &mk_types::pending::ActivePending) -> bool {
@@ -346,6 +348,11 @@ pub(crate) fn is_active_player(state: &GameState, player_idx: usize) -> bool {
             .as_ref()
             .is_some_and(|selector| *selector == state.players[player_idx].id),
         RoundPhase::PlayerTurns => {
+            if let Some(step8_idx) =
+                crate::cooperative_assault::cooperative_end_turn_participant(state)
+            {
+                return player_idx == step8_idx;
+            }
             let current_idx = state.current_player_index as usize;
             current_idx < state.turn_order.len()
                 && state.turn_order[current_idx] == state.players[player_idx].id
