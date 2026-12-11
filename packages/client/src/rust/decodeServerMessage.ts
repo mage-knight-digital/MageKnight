@@ -9,6 +9,7 @@ import {
   SERVER_MSG_PONG,
   SERVER_MSG_SESSION_JOINED,
   SERVER_MSG_STATE_UPDATE,
+  type LegalAction,
   type ServerMessage,
 } from "./types";
 
@@ -121,7 +122,7 @@ function isCooperativeRespondPayload(payload: Record<string, unknown>): boolean 
 
 // Action tokens stay opaque so the exact value can be sent back to Rust,
 // while structured UI actions validate the payload fields consumed on render.
-function isActionToken(value: unknown): boolean {
+export function isActionToken(value: unknown): value is LegalAction {
   if (isId(value)) return true;
   if (!isRecord(value)) return false;
   const keys = Object.keys(value);

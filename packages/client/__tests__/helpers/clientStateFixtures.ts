@@ -23,6 +23,7 @@ import {
   type ClientGameState as WireClientGameState,
   type ClientPlayer as WireClientPlayer,
   type LegalAction,
+  type RustClientGameState,
 } from "../../src/rust";
 
 const DEFAULT_OFFER_AA: CardId = "ambush" as CardId;
@@ -126,7 +127,9 @@ export function createMinimalPlayer(overrides: Partial<ClientPlayer> = {}): Clie
   };
 }
 
-export function createMinimalState(overrides: Partial<ClientGameState> = {}): ClientGameState {
+export function createMinimalState(
+  overrides: Partial<RustClientGameState> = {}
+): RustClientGameState {
   return {
     phase: GAME_PHASE_ROUND,
     roundPhase: ROUND_PHASE_PLAYER_TURNS,

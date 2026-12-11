@@ -31,6 +31,7 @@ import { CityShieldSummary } from "../CityShieldSummary/CityShieldSummary";
 import { getEnemyTokenBackUrl } from "../../assets/assetPaths";
 import { SiteIcon, GameIcon, type SiteIconType, type GameIconType } from "../Icons";
 import { getEnemyAttackElements, getEnemyAttacks, groupEnemyAttacks } from "../../utils/enemyAttacks";
+import { formatCityName } from "../../utils/formatCityName";
 import "./SitePanel.css";
 
 // =============================================================================
@@ -594,7 +595,7 @@ export interface SitePanelProps {
 function formatSiteName(siteType: string, site?: { cityColor?: string; mineColor?: string } | null): string {
   // Handle special cases with colors
   if (siteType === "city" && site?.cityColor) {
-    return `${capitalize(site.cityColor)} City`;
+    return formatCityName(site.cityColor);
   }
   if (siteType === "mine" && site?.mineColor) {
     return `${capitalize(site.mineColor)} Mine`;

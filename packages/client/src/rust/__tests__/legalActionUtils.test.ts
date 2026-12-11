@@ -14,7 +14,6 @@ import {
   UNIT_STATE_READY,
   UNIT_STATE_SPENT,
   type ClientCombatState,
-  type ClientGameState,
   type ClientPlayer,
   type UnitId,
 } from "@mage-knight/shared";
@@ -38,7 +37,12 @@ import {
   pickNextHealingAction,
   reputationInfluenceBonus,
 } from "../legalActionUtils";
-import type { LegalAction, RustClientPlayerFields, RustClientUnitFields } from "../types";
+import type {
+  LegalAction,
+  RustClientGameState,
+  RustClientPlayerFields,
+  RustClientUnitFields,
+} from "../types";
 import {
   createMinimalPlayer,
   createMinimalState,
@@ -509,29 +513,11 @@ describe("cooperative assault legal action extractors", () => {
 
     const proposeExtracted = extractCooperativeAssaultActions(["EndTurn", propose1, propose2]);
     expect(proposeExtracted.proposeOptions).toHaveLength(2);
-    expect(proposeExtracted.proposeOptions[0]?.invitedPlayerIdxs).toEqual([1]);
     expect(proposeExtracted.proposeOptions[0]?.action).toBe(propose1);
-    expect(proposeExtracted.proposeOptions[1]?.invitedPlayerIdxs).toEqual([1]);
     expect(proposeExtracted.proposeOptions[1]?.action).toBe(propose2);
     expect(proposeExtracted.acceptAction).toBeUndefined();
     expect(proposeExtracted.declineAction).toBeUndefined();
     expect(proposeExtracted.cancelAction).toBeUndefined();
-
-    // Replay actions are not validated at WebSocket ingest; null/non-object payloads must be ignored cleanly
-    const malformedReplayActions: LegalAction[] = JSON.parse(
-      JSON.stringify([
-        { ProposeCooperativeAssault: null },
-        { ProposeCooperativeAssault: { hex_coord: null, invited_player_idxs: [1], distribution: [] } },
-        { RespondToCooperativeProposal: null },
-        { RespondToCooperativeProposal: {} },
-      ]),
-    );
-    expect(extractCooperativeAssaultActions(malformedReplayActions)).toEqual({
-      proposeOptions: [],
-      acceptAction: undefined,
-      declineAction: undefined,
-      cancelAction: undefined,
-    });
 
     const respondExtracted = extractCooperativeAssaultActions([accept, decline]);
     expect(respondExtracted.proposeOptions).toEqual([]);
@@ -546,7 +532,7 @@ describe("cooperative assault legal action extractors", () => {
   it("validates responder eligibility strictly against proposal, viewerPlayerId, and legalActions", () => {
     const accept: LegalAction = { RespondToCooperativeProposal: { accept: true } };
     const decline: LegalAction = { RespondToCooperativeProposal: { accept: false } };
-    const baseProposal: NonNullable<ClientGameState["pendingCooperativeAssault"]> = {
+    const baseProposal: NonNullable<RustClientGameState["pendingCooperativeAssault"]> = {
       initiatorId: "player_0",
       initiatorIdx: 0,
       hexCoord: { q: 2, r: 0 },

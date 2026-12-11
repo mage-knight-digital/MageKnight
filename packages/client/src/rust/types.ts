@@ -1,4 +1,7 @@
-import type { ClientPendingInfo as LegacyClientPendingInfo } from "@mage-knight/shared";
+import type {
+  ClientGameState as LegacyClientGameState,
+  ClientPendingInfo as LegacyClientPendingInfo,
+} from "@mage-knight/shared";
 import type {
   ClientCooperativeAssaultProposal,
   ClientCooperativeDistributionEntry,
@@ -49,8 +52,11 @@ export type {
 } from "./generated";
 
 // =============================================================================
-// Legacy ClientPlayer extensions derived from generated wire types (until #1326)
+// Legacy shared-type extensions derived from generated wire types (until #1326)
 // =============================================================================
+
+export type RustClientGameState = LegacyClientGameState &
+  Pick<ClientGameState, "viewerPlayerId" | "pendingCooperativeAssault">;
 
 export type RustClientUnitFields = Partial<
   Pick<ClientPlayerUnit, "level" | "woundCount">

@@ -2,8 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   HERO_NAMES,
   hexKey,
-  type BasicManaColor,
-  type ClientGameState,
   type ClientPlayer,
   type HexCoord,
 } from "@mage-knight/shared";
@@ -15,30 +13,28 @@ import {
   isCooperativeAssaultViewerReady,
   isCooperativeProposalResponder,
 } from "../../rust/legalActionUtils";
-import type { LegalAction } from "../../rust/types";
-import { capitalize } from "../CardInteraction";
+import type { LegalAction, RustClientGameState } from "../../rust/types";
+import { formatCityName } from "../../utils/formatCityName";
 import "./CooperativeAssaultOverlay.css";
 
-export type CooperativeParticipantStatus = "initiator" | "accepted" | "pending";
+type CooperativeParticipantStatus = "initiator" | "accepted" | "pending";
 
-export interface CooperativeParticipantDisplay {
+interface CooperativeParticipantDisplay {
   readonly playerId: string;
-  readonly playerIdx: number;
   readonly heroName: string;
   readonly enemyCount: number;
-  readonly isInitiator: boolean;
   readonly isSelf: boolean;
   readonly status: CooperativeParticipantStatus;
 }
 
-export interface CooperativeDistributionChoice {
+interface CooperativeDistributionChoice {
   readonly key: string;
   readonly summary: string;
   readonly participants: readonly CooperativeParticipantDisplay[];
   readonly action: LegalAction;
 }
 
-export interface CooperativeCityProposalGroup {
+interface CooperativeCityProposalGroup {
   readonly hexKey: string;
   readonly hexCoord: HexCoord;
   readonly cityName: string;
@@ -47,7 +43,7 @@ export interface CooperativeCityProposalGroup {
   readonly distributions: readonly CooperativeDistributionChoice[];
 }
 
-export type CooperativeAssaultViewModel =
+type CooperativeAssaultViewModel =
   | { readonly mode: "hidden" }
   | {
       readonly mode: "propose_available";
@@ -72,29 +68,8 @@ export type CooperativeAssaultViewModel =
 
 const HIDDEN_MODEL: CooperativeAssaultViewModel = { mode: "hidden" };
 
-function resolvePlayerInfo(
-  players: readonly ClientPlayer[],
-  idxOrId: number | string,
-): { playerId: string; heroName: string } {
-  const player =
-    typeof idxOrId === "number"
-      ? players[idxOrId]
-      : players.find((p) => p.id === idxOrId);
-  if (!player) {
-    throw new Error(`Missing cooperative assault player: ${String(idxOrId)}`);
-  }
-  return {
-    playerId: player.id,
-    heroName: HERO_NAMES[player.hero],
-  };
-}
-
-function formatCityName(
-  coord: HexCoord,
-  cityColor?: BasicManaColor | string,
-): string {
-  const prefix = cityColor ? `${capitalize(cityColor)} City` : "City";
-  return `${prefix} (${coord.q}, ${coord.r})`;
+function formatCityLabel(coord: HexCoord, cityColor: string | undefined): string {
+  return `${cityColor ? formatCityName(cityColor) : "City"} (${coord.q}, ${coord.r})`;
 }
 
 function formatEnemyCount(count: number): string {
@@ -112,39 +87,43 @@ function formatParticipantStatus(status: CooperativeParticipantStatus): string {
   }
 }
 
-function buildPendingParticipants(
-  state: ClientGameState,
+/**
+ * Describe each participant's share of the garrison, or return null when the split names a
+ * player who is not in the game. `mk-server` never sends that, but an imported replay can.
+ */
+function buildParticipants(
+  players: readonly ClientPlayer[],
+  split: readonly (readonly [playerIdx: number, enemyCount: number])[],
+  initiatorId: string,
+  acceptedPlayerIds: readonly string[],
   selfPlayerId: string,
-): CooperativeParticipantDisplay[] {
-  const proposal = state.pendingCooperativeAssault;
-  if (!proposal) return [];
-
-  return proposal.distribution.map((entry) => {
-    const info = resolvePlayerInfo(state.players, entry.playerId);
-    const isInitiator = entry.playerId === proposal.initiatorId;
-    const status: CooperativeParticipantStatus = isInitiator
-      ? "initiator"
-      : proposal.acceptedPlayerIds.includes(entry.playerId)
-        ? "accepted"
-        : "pending";
-    return {
-      playerId: info.playerId,
-      playerIdx: entry.playerIdx,
-      heroName: info.heroName,
-      enemyCount: entry.enemyCount,
-      isInitiator,
-      isSelf: info.playerId === selfPlayerId,
-      status,
-    };
-  });
+): CooperativeParticipantDisplay[] | null {
+  const participants: CooperativeParticipantDisplay[] = [];
+  for (const [playerIdx, enemyCount] of split) {
+    const player = players[playerIdx];
+    if (!player) return null;
+    participants.push({
+      playerId: player.id,
+      heroName: HERO_NAMES[player.hero],
+      enemyCount,
+      isSelf: player.id === selfPlayerId,
+      status:
+        player.id === initiatorId
+          ? "initiator"
+          : acceptedPlayerIds.includes(player.id)
+            ? "accepted"
+            : "pending",
+    });
+  }
+  return participants;
 }
 
 /**
  * Derive the cooperative assault UI model strictly from the authoritative
- * `ClientGameState`, displayed `player`, and exact server `legalActions`.
+ * `RustClientGameState`, displayed `player`, and exact server `legalActions`.
  */
 export function buildCooperativeAssaultModel(
-  state: ClientGameState | null,
+  state: RustClientGameState | null,
   player: ClientPlayer | null,
   legalActions: readonly LegalAction[],
 ): CooperativeAssaultViewModel {
@@ -156,19 +135,25 @@ export function buildCooperativeAssaultModel(
   const proposal = state.pendingCooperativeAssault;
 
   if (proposal) {
-    const cityColor =
-      proposal.cityColor ??
-      state.map.hexes[hexKey(proposal.hexCoord)]?.site?.cityColor;
-    const cityName = formatCityName(proposal.hexCoord, cityColor);
-    const participants = buildPendingParticipants(state, player.id);
+    const cityName = formatCityLabel(proposal.hexCoord, proposal.cityColor);
+    const initiator = state.players[proposal.initiatorIdx];
+    const participants = buildParticipants(
+      state.players,
+      proposal.distribution.map((entry) => [entry.playerIdx, entry.enemyCount]),
+      proposal.initiatorId,
+      proposal.acceptedPlayerIds,
+      player.id,
+    );
+    if (!initiator || !participants) {
+      return HIDDEN_MODEL;
+    }
 
     if (isCooperativeProposalResponder(proposal, player.id, coopActions)) {
-      const initiatorInfo = resolvePlayerInfo(state.players, proposal.initiatorId);
       return {
         mode: "respond",
         cityName,
         hexCoord: proposal.hexCoord,
-        initiatorHeroName: initiatorInfo.heroName,
+        initiatorHeroName: HERO_NAMES[initiator.hero],
         participants,
         acceptAction: coopActions.acceptAction,
         declineAction: coopActions.declineAction,
@@ -211,42 +196,27 @@ export function buildCooperativeAssaultModel(
   >();
 
   for (const opt of coopActions.proposeOptions) {
+    const participants = buildParticipants(
+      state.players,
+      opt.distribution,
+      player.id,
+      [],
+      player.id,
+    );
+    if (!participants) continue;
+
     const key = hexKey(opt.hexCoord);
     let group = groupMap.get(key);
     if (!group) {
-      const siteColor = state.map.hexes[key]?.site?.cityColor;
-      const garrisonCount = opt.distribution.reduce(
-        (sum, [, count]) => sum + count,
-        0,
-      );
-      const invitedHeroes = opt.invitedPlayerIdxs.map(
-        (idx) => resolvePlayerInfo(state.players, idx).heroName,
-      );
       group = {
         hexCoord: opt.hexCoord,
-        cityName: formatCityName(opt.hexCoord, siteColor),
-        garrisonCount,
-        invitedHeroes,
+        cityName: formatCityLabel(opt.hexCoord, state.map.hexes[key]?.site?.cityColor),
+        garrisonCount: participants.reduce((sum, p) => sum + p.enemyCount, 0),
+        invitedHeroes: participants.filter((p) => !p.isSelf).map((p) => p.heroName),
         distributions: [],
       };
       groupMap.set(key, group);
     }
-
-    const participants: CooperativeParticipantDisplay[] = opt.distribution.map(
-      ([playerIdx, enemyCount]) => {
-        const info = resolvePlayerInfo(state.players, playerIdx);
-        const isInitiator = info.playerId === player.id;
-        return {
-          playerId: info.playerId,
-          playerIdx,
-          heroName: info.heroName,
-          enemyCount,
-          isInitiator,
-          isSelf: isInitiator,
-          status: isInitiator ? "initiator" : "pending",
-        };
-      },
-    );
 
     const summary = participants
       .map(
@@ -262,6 +232,10 @@ export function buildCooperativeAssaultModel(
       participants,
       action: opt.action,
     });
+  }
+
+  if (groupMap.size === 0) {
+    return HIDDEN_MODEL;
   }
 
   const cityGroups: CooperativeCityProposalGroup[] = Array.from(
@@ -332,7 +306,7 @@ function isTopmostDialog(dialog: HTMLElement): boolean {
   return modals.length > 0 && modals[modals.length - 1] === dialog;
 }
 
-export interface CooperativeAssaultViewProps {
+interface CooperativeAssaultViewProps {
   readonly model: CooperativeAssaultViewModel;
   readonly epoch: number;
   readonly onDispatch: (action: LegalAction, actionEpoch: number) => void;
@@ -340,7 +314,7 @@ export interface CooperativeAssaultViewProps {
   readonly onProposeModalOpenChange: (isOpen: boolean) => void;
 }
 
-export function CooperativeAssaultView({
+function CooperativeAssaultView({
   model,
   epoch,
   onDispatch,

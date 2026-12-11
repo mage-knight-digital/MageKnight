@@ -92,6 +92,7 @@ const CITY_MAP_HEXES: WireClientGameState["map"]["hexes"] = {
       { color: "gray", isRevealed: true, tokenId: "prowlers_1" },
       { color: "violet", isRevealed: true, tokenId: "alchemists_1" },
     ],
+    shieldTokens: [],
   },
 };
 
@@ -905,6 +906,54 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
       unknownDom.unmount();
     }
 
+    // An imported replay can name players who are not in the game: skip those splits, keep the rest
+    const replayProposer = { ...sharedState, viewerPlayerId: "player_0" };
+    const makePropose = (invitedIdx: number): LegalAction => ({
+      ProposeCooperativeAssault: {
+        hex_coord: CITY_COORD,
+        invited_player_idxs: [invitedIdx],
+        distribution: [
+          [0, 1],
+          [invitedIdx, 2],
+        ],
+      },
+    });
+    const unresolvedPropose = makePropose(9);
+    const resolvedPropose = makePropose(1);
+    const proposeModel = buildCooperativeAssaultModel(
+      { ...replayProposer, pendingCooperativeAssault: undefined },
+      sharedState.players[0]!,
+      [unresolvedPropose, resolvedPropose],
+    );
+    expect(
+      proposeModel.mode === "propose_available" &&
+        proposeModel.cityGroups.map((g) => ({
+          heroes: g.invitedHeroes,
+          garrison: g.garrisonCount,
+          actions: g.distributions.map((d) => d.action),
+        })),
+    ).toEqual([{ heroes: ["Tovak"], garrison: 3, actions: [resolvedPropose] }]);
+    expect(
+      buildCooperativeAssaultModel(
+        { ...replayProposer, pendingCooperativeAssault: undefined },
+        sharedState.players[0]!,
+        [unresolvedPropose],
+      ).mode,
+    ).toBe("hidden");
+    expect(
+      buildCooperativeAssaultModel(
+        {
+          ...replayProposer,
+          pendingCooperativeAssault: {
+            ...proposal,
+            distribution: [{ playerId: "player_9", playerIdx: 9, enemyCount: 3 }],
+          },
+        },
+        sharedState.players[0]!,
+        [cancelAction],
+      ).mode,
+    ).toBe("hidden");
+
     // Mismatched viewerPlayerId hides even for invited player_1
     const mismatchModel = buildCooperativeAssaultModel(
       { ...sharedState, viewerPlayerId: "player_0" },
@@ -1294,6 +1343,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
                 },
                 rampagingEnemies: [],
                 enemies: [],
+                shieldTokens: [],
               },
             },
             tiles: [],

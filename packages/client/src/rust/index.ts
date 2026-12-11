@@ -4,6 +4,7 @@ export {
   type ClientGameState,
   type ClientMessage,
   type ClientPlayer,
+  type RustClientGameState,
   type GameEvent,
   type LegalAction,
   type LobbySlot,

@@ -259,6 +259,50 @@ describe("replay artifact boundary validation and format fixtures", () => {
     }
   });
 
+  it("rejects malformed legal_actions and accepts wire tokens and mk-cli debug strings", () => {
+    const validateActions = (legalActions: unknown) =>
+      validateReplayArtifact({
+        run: { seed: 1, outcome: "ended", steps: 1 },
+        messageLog: [
+          {
+            player_id: "player_0",
+            message_type: "state_update",
+            payload: { state: createMinimalState(), events: [], legal_actions: legalActions },
+          },
+        ],
+      });
+    const propose = {
+      hex_coord: { q: 2, r: 0 },
+      invited_player_idxs: [1],
+      distribution: [
+        [0, 2],
+        [1, 1],
+      ],
+    };
+
+    const accepted = validateActions([
+      "EndTurn",
+      'PlayCardBasic { hand_index: 0, card_id: CardId("march") }',
+      { ProposeCooperativeAssault: propose },
+      { RespondToCooperativeProposal: { accept: false } },
+    ]);
+    expect(accepted.ok).toBe(true);
+
+    for (const malformed of [
+      "EndTurn",
+      [null],
+      [{ ProposeCooperativeAssault: null }],
+      [{ ProposeCooperativeAssault: { ...propose, hex_coord: null } }],
+      [{ ProposeCooperativeAssault: { ...propose, distribution: [null] } }],
+      [{ RespondToCooperativeProposal: {} }],
+    ]) {
+      const result = validateActions(malformed);
+      expect(result.ok ? "accepted" : result.code, JSON.stringify(malformed)).toBe(
+        REPLAY_ERROR_INVALID_STRUCTURE
+      );
+    }
+  });
+
   it("rejects malformed artifacts and empty messageLog artifacts explicitly", () => {
     const malformed = validateReplayArtifact({ foo: "bar" });
     expect(malformed.ok).toBe(false);

@@ -11,7 +11,6 @@ import {
   RECRUIT_SITE_MONASTERY,
   RECRUIT_SITE_VILLAGE,
   UNITS,
-  type ClientGameState,
   type ClientPlayer,
   type UnitId,
   type UnitState,
@@ -21,6 +20,7 @@ import {
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
   type LegalAction,
+  type RustClientGameState,
   type RustClientPlayerFields,
   type RustClientUnitFields,
   actionType,
@@ -1253,7 +1253,6 @@ export function findAction(actions: LegalAction[], type: string): LegalAction | 
 
 export interface CooperativeProposalOption {
   readonly hexCoord: { readonly q: number; readonly r: number };
-  readonly invitedPlayerIdxs: readonly number[];
   readonly distribution: readonly (readonly [number, number])[];
   readonly action: LegalAction;
 }
@@ -1282,36 +1281,13 @@ export function extractCooperativeAssaultActions(
       cancelAction = action;
       continue;
     }
-    if (typeof action !== "object" || action === null) continue;
+    if (typeof action === "string") continue;
 
     if (ACTION_PROPOSE_COOPERATIVE_ASSAULT in action) {
-      const payload = action.ProposeCooperativeAssault;
-      if (
-        typeof payload !== "object" ||
-        payload === null ||
-        typeof payload.hex_coord !== "object" ||
-        payload.hex_coord === null ||
-        !Array.isArray(payload.invited_player_idxs) ||
-        !Array.isArray(payload.distribution)
-      ) {
-        continue;
-      }
-      proposeOptions.push({
-        hexCoord: payload.hex_coord,
-        invitedPlayerIdxs: payload.invited_player_idxs,
-        distribution: payload.distribution,
-        action,
-      });
+      const { hex_coord, distribution } = action.ProposeCooperativeAssault;
+      proposeOptions.push({ hexCoord: hex_coord, distribution, action });
     } else if (ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL in action) {
-      const payload = action.RespondToCooperativeProposal;
-      if (
-        typeof payload !== "object" ||
-        payload === null ||
-        typeof payload.accept !== "boolean"
-      ) {
-        continue;
-      }
-      if (payload.accept) {
+      if (action.RespondToCooperativeProposal.accept) {
         acceptAction = action;
       } else {
         declineAction = action;
@@ -1332,9 +1308,9 @@ export function extractCooperativeAssaultActions(
  * and no combat is active, allowing cooperative assault controls to render.
  */
 export function isCooperativeAssaultViewerReady(
-  state: ClientGameState | null,
+  state: RustClientGameState | null,
   playerId: string | null | undefined,
-): state is ClientGameState {
+): state is RustClientGameState {
   if (!state || !playerId || state.combat != null) return false;
   if (state.viewerPlayerId && state.viewerPlayerId !== playerId) return false;
   return true;
@@ -1345,7 +1321,7 @@ export function isCooperativeAssaultViewerReady(
  * `coopActions` includes a server response action.
  */
 export function isCooperativeProposalResponder(
-  proposal: ClientGameState["pendingCooperativeAssault"],
+  proposal: RustClientGameState["pendingCooperativeAssault"],
   playerId: string,
   coopActions: CooperativeAssaultActions,
 ): boolean {
@@ -1362,7 +1338,7 @@ export function isCooperativeProposalResponder(
  * response action.
  */
 export function isCooperativeAssaultResponder(
-  state: ClientGameState | null,
+  state: RustClientGameState | null,
   playerId: string | null | undefined,
   actions: readonly LegalAction[],
 ): boolean {

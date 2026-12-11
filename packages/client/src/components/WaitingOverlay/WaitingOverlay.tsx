@@ -2,6 +2,7 @@ import { useGame } from "../../hooks/useGame";
 import { useIsMyTurn } from "../../hooks/useIsMyTurn";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { isCooperativeAssaultResponder } from "../../rust/legalActionUtils";
+import type { RustClientGameState } from "../../rust/types";
 import "./WaitingOverlay.css";
 
 /**
@@ -11,7 +12,9 @@ import "./WaitingOverlay.css";
  * Uses pointer-events: none to allow viewing the game state without interaction.
  */
 export function WaitingOverlay() {
-  const { state, legalActions } = useGame();
+  const game = useGame();
+  const { legalActions } = game;
+  const state: RustClientGameState | null = game.state;
   const isMyTurn = useIsMyTurn();
   const myPlayer = useMyPlayer();
 

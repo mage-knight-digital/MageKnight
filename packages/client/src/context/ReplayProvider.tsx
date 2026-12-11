@@ -16,6 +16,7 @@ import {
   type GameContextValue,
 } from "./GameContext";
 import { SESSION_MODE_REPLAY, type LegalAction } from "../rust";
+import { isActionToken } from "../rust/decodeServerMessage";
 import { ReplayContext, type ReplayContextValue } from "./ReplayContext";
 
 // ---------------------------------------------------------------------------
@@ -331,6 +332,15 @@ export function validateReplayArtifact(data: unknown): ReplayArtifactValidationR
         code: REPLAY_ERROR_INVALID_STRUCTURE,
         message:
           "Invalid artifact format: state_update entry must include a valid 'players' array.",
+      };
+    }
+    const legalActions: unknown = entry.payload.legal_actions ?? [];
+    if (!Array.isArray(legalActions) || !legalActions.every(isActionToken)) {
+      return {
+        ok: false,
+        code: REPLAY_ERROR_INVALID_STRUCTURE,
+        message:
+          "Invalid artifact format: state_update 'legal_actions' contains malformed actions.",
       };
     }
     const events = entry.payload.events;
