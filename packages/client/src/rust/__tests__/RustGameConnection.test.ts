@@ -256,99 +256,296 @@ test("invalid Rust WebSocket frames are reported before callbacks", () => {
       acceptedPlayerIdxs: [],
     };
     const baseState = createMinimalState({ currentPlayerId: "player_0" });
-    const invalidFrames = [
-      "{",
-      new Uint8Array(),
-      "null",
-      JSON.stringify({ type: SERVER_MSG_STATE_UPDATE, state: [], legal_actions: [], epoch: 0, events: [] }),
-      JSON.stringify({ type: SERVER_MSG_STATE_UPDATE, state: baseState, legal_actions: [{ ProposeCooperativeAssault: {} }], epoch: 0, events: [] }),
+    const makeStateFrame = (
+      state: unknown,
+      legalActions: unknown[] = [],
+    ): string =>
       JSON.stringify({
         type: SERVER_MSG_STATE_UPDATE,
-        state: baseState,
-        legal_actions: [{
-          ProposeCooperativeAssault: {
-            hex_coord: { q: "bad", r: 0 },
-            invited_player_idxs: [1],
-            distribution: [[0, 1], [1, 1]],
+        state,
+        legal_actions: legalActions,
+        epoch: 0,
+        events: [],
+      });
+
+    const invalidCases: Array<{ label: string; frame: unknown }> = [
+      { label: "malformed JSON", frame: "{" },
+      { label: "binary frame", frame: new Uint8Array() },
+      { label: "null frame", frame: "null" },
+      { label: "array snapshot", frame: makeStateFrame([]) },
+      {
+        label: "propose empty payload",
+        frame: makeStateFrame(baseState, [{ ProposeCooperativeAssault: {} }]),
+      },
+      {
+        label: "propose missing hex_coord",
+        frame: makeStateFrame(baseState, [
+          {
+            ProposeCooperativeAssault: {
+              invited_player_idxs: [1],
+              distribution: [
+                [0, 1],
+                [1, 1],
+              ],
+            },
           },
-        }],
-        epoch: 0,
-        events: [],
-      }),
-      JSON.stringify({
-        type: SERVER_MSG_STATE_UPDATE,
-        state: baseState,
-        legal_actions: [{
-          ProposeCooperativeAssault: {
-            hex_coord: { q: 2, r: 0 },
-            invited_player_idxs: [1],
-            distribution: [[0]],
+        ]),
+      },
+      {
+        label: "propose non-integer hex_coord",
+        frame: makeStateFrame(baseState, [
+          {
+            ProposeCooperativeAssault: {
+              hex_coord: { q: "bad", r: 0 },
+              invited_player_idxs: [1],
+              distribution: [
+                [0, 1],
+                [1, 1],
+              ],
+            },
           },
-        }],
-        epoch: 0,
-        events: [],
-      }),
-      JSON.stringify({
-        type: SERVER_MSG_STATE_UPDATE,
-        state: baseState,
-        legal_actions: [{ RespondToCooperativeProposal: {} }],
-        epoch: 0,
-        events: [],
-      }),
-      JSON.stringify({
-        type: SERVER_MSG_STATE_UPDATE,
-        state: baseState,
-        legal_actions: [{ RespondToCooperativeProposal: { accept: "yes" } }],
-        epoch: 0,
-        events: [],
-      }),
-      JSON.stringify({
-        type: SERVER_MSG_STATE_UPDATE,
-        state: { ...baseState, pendingCooperativeAssault: { ...validProposal, distribution: null } },
-        legal_actions: [],
-        epoch: 0,
-        events: [],
-      }),
-      JSON.stringify({
-        type: SERVER_MSG_STATE_UPDATE,
-        state: { ...baseState, pendingCooperativeAssault: { ...validProposal, initiatorId: "" } },
-        legal_actions: [],
-        epoch: 0,
-        events: [],
-      }),
-      JSON.stringify({
-        type: SERVER_MSG_STATE_UPDATE,
-        state: { ...baseState, pendingCooperativeAssault: { ...validProposal, hexCoord: { q: 1.5, r: 0 } } },
-        legal_actions: [],
-        epoch: 0,
-        events: [],
-      }),
-      JSON.stringify({
-        type: SERVER_MSG_STATE_UPDATE,
-        state: { ...baseState, pendingCooperativeAssault: { ...validProposal, invitedPlayerIds: "player_1" } },
-        legal_actions: [],
-        epoch: 0,
-        events: [],
-      }),
-      JSON.stringify({ type: SERVER_MSG_SESSION_JOINED, gameId: "FIXTURE", lobby: null }),
-      JSON.stringify({ type: "unsupported_message" }),
+        ]),
+      },
+      {
+        label: "propose missing invited_player_idxs",
+        frame: makeStateFrame(baseState, [
+          {
+            ProposeCooperativeAssault: {
+              hex_coord: { q: 2, r: 0 },
+              distribution: [
+                [0, 1],
+                [1, 1],
+              ],
+            },
+          },
+        ]),
+      },
+      {
+        label: "propose non-counter invited_player_idxs",
+        frame: makeStateFrame(baseState, [
+          {
+            ProposeCooperativeAssault: {
+              hex_coord: { q: 2, r: 0 },
+              invited_player_idxs: ["1"],
+              distribution: [
+                [0, 1],
+                [1, 1],
+              ],
+            },
+          },
+        ]),
+      },
+      {
+        label: "propose missing distribution",
+        frame: makeStateFrame(baseState, [
+          {
+            ProposeCooperativeAssault: {
+              hex_coord: { q: 2, r: 0 },
+              invited_player_idxs: [1],
+            },
+          },
+        ]),
+      },
+      {
+        label: "propose distribution tuple wrong length",
+        frame: makeStateFrame(baseState, [
+          {
+            ProposeCooperativeAssault: {
+              hex_coord: { q: 2, r: 0 },
+              invited_player_idxs: [1],
+              distribution: [[0]],
+            },
+          },
+        ]),
+      },
+      {
+        label: "propose negative playerIdx in distribution tuple",
+        frame: makeStateFrame(baseState, [
+          {
+            ProposeCooperativeAssault: {
+              hex_coord: { q: 2, r: 0 },
+              invited_player_idxs: [1],
+              distribution: [[-1, 1]],
+            },
+          },
+        ]),
+      },
+      {
+        label: "propose non-integer enemyCount in distribution tuple",
+        frame: makeStateFrame(baseState, [
+          {
+            ProposeCooperativeAssault: {
+              hex_coord: { q: 2, r: 0 },
+              invited_player_idxs: [1],
+              distribution: [[0, 1.5]],
+            },
+          },
+        ]),
+      },
+      {
+        label: "respond missing accept",
+        frame: makeStateFrame(baseState, [{ RespondToCooperativeProposal: {} }]),
+      },
+      {
+        label: "respond non-boolean accept",
+        frame: makeStateFrame(baseState, [{ RespondToCooperativeProposal: { accept: "yes" } }]),
+      },
+      {
+        label: "proposal null instead of undefined",
+        frame: makeStateFrame({ ...baseState, pendingCooperativeAssault: null }),
+      },
+      {
+        label: "proposal empty initiatorId",
+        frame: makeStateFrame({
+          ...baseState,
+          pendingCooperativeAssault: { ...validProposal, initiatorId: "" },
+        }),
+      },
+      {
+        label: "proposal negative initiatorIdx",
+        frame: makeStateFrame({
+          ...baseState,
+          pendingCooperativeAssault: { ...validProposal, initiatorIdx: -1 },
+        }),
+      },
+      {
+        label: "proposal fractional hexCoord",
+        frame: makeStateFrame({
+          ...baseState,
+          pendingCooperativeAssault: { ...validProposal, hexCoord: { q: 1.5, r: 0 } },
+        }),
+      },
+      {
+        label: "proposal non-string cityColor",
+        frame: makeStateFrame({
+          ...baseState,
+          pendingCooperativeAssault: { ...validProposal, cityColor: 5 },
+        }),
+      },
+      {
+        label: "proposal non-array invitedPlayerIds",
+        frame: makeStateFrame({
+          ...baseState,
+          pendingCooperativeAssault: { ...validProposal, invitedPlayerIds: "player_1" },
+        }),
+      },
+      {
+        label: "proposal empty string in invitedPlayerIds",
+        frame: makeStateFrame({
+          ...baseState,
+          pendingCooperativeAssault: { ...validProposal, invitedPlayerIds: [""] },
+        }),
+      },
+      {
+        label: "proposal non-counter in invitedPlayerIdxs",
+        frame: makeStateFrame({
+          ...baseState,
+          pendingCooperativeAssault: { ...validProposal, invitedPlayerIdxs: ["1"] },
+        }),
+      },
+      {
+        label: "proposal null distribution",
+        frame: makeStateFrame({
+          ...baseState,
+          pendingCooperativeAssault: { ...validProposal, distribution: null },
+        }),
+      },
+      {
+        label: "proposal non-record distribution entry",
+        frame: makeStateFrame({
+          ...baseState,
+          pendingCooperativeAssault: { ...validProposal, distribution: ["bad"] },
+        }),
+      },
+      {
+        label: "proposal empty playerId in distribution entry",
+        frame: makeStateFrame({
+          ...baseState,
+          pendingCooperativeAssault: {
+            ...validProposal,
+            distribution: [{ playerId: "", playerIdx: 0, enemyCount: 1 }],
+          },
+        }),
+      },
+      {
+        label: "proposal negative playerIdx in distribution entry",
+        frame: makeStateFrame({
+          ...baseState,
+          pendingCooperativeAssault: {
+            ...validProposal,
+            distribution: [{ playerId: "player_0", playerIdx: -1, enemyCount: 1 }],
+          },
+        }),
+      },
+      {
+        label: "proposal fractional enemyCount in distribution entry",
+        frame: makeStateFrame({
+          ...baseState,
+          pendingCooperativeAssault: {
+            ...validProposal,
+            distribution: [{ playerId: "player_0", playerIdx: 0, enemyCount: 1.5 }],
+          },
+        }),
+      },
+      {
+        label: "proposal empty string in acceptedPlayerIds",
+        frame: makeStateFrame({
+          ...baseState,
+          pendingCooperativeAssault: { ...validProposal, acceptedPlayerIds: [""] },
+        }),
+      },
+      {
+        label: "proposal negative acceptedPlayerIdxs",
+        frame: makeStateFrame({
+          ...baseState,
+          pendingCooperativeAssault: { ...validProposal, acceptedPlayerIdxs: [-1] },
+        }),
+      },
+      {
+        label: "sessionJoined null lobby",
+        frame: JSON.stringify({ type: SERVER_MSG_SESSION_JOINED, gameId: "FIXTURE", lobby: null }),
+      },
+      {
+        label: "unsupported message type",
+        frame: JSON.stringify({ type: "unsupported_message" }),
+      },
     ];
-    invalidFrames.forEach(deliver);
-    expect(options.onError).toHaveBeenCalledTimes(invalidFrames.length);
+
+    for (const { label, frame } of invalidCases) {
+      options.onError.mockClear();
+      deliver(frame);
+      expect({ label, errorCount: options.onError.mock.calls.length }).toEqual({
+        label,
+        errorCount: 1,
+      });
+    }
     expect(options.onGameUpdate).not.toHaveBeenCalled();
     expect(options.onSessionJoined).not.toHaveBeenCalled();
 
-    // Control: valid pendingCooperativeAssault snapshot succeeds cleanly
+    // Control: valid pendingCooperativeAssault snapshot + cooperative action tokens succeed cleanly
+    options.onError.mockClear();
     deliver(
       JSON.stringify({
         type: SERVER_MSG_STATE_UPDATE,
         state: { ...baseState, pendingCooperativeAssault: validProposal },
-        legal_actions: [],
+        legal_actions: [
+          {
+            ProposeCooperativeAssault: {
+              hex_coord: { q: 2, r: 0 },
+              invited_player_idxs: [1],
+              distribution: [
+                [0, 1],
+                [1, 1],
+              ],
+            },
+          },
+          { RespondToCooperativeProposal: { accept: true } },
+        ],
         epoch: 1,
         events: [],
       }),
     );
-    expect(options.onError).toHaveBeenCalledTimes(invalidFrames.length);
+    expect(options.onError).not.toHaveBeenCalled();
     expect(options.onGameUpdate).toHaveBeenCalledTimes(1);
   } finally {
     connection.disconnect();

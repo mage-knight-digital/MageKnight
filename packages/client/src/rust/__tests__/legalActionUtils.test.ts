@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   CARD_WOUND,
   CARD_MARCH,
+  CITY_COLOR_BLUE,
   COMBAT_PHASE_RANGED_SIEGE,
   HERO_ARYTHEA,
   MANA_RED,
@@ -13,6 +14,7 @@ import {
   UNIT_STATE_READY,
   UNIT_STATE_SPENT,
   type ClientCombatState,
+  type ClientGameState,
   type ClientPlayer,
   type UnitId,
 } from "@mage-knight/shared";
@@ -507,11 +509,29 @@ describe("cooperative assault legal action extractors", () => {
 
     const proposeExtracted = extractCooperativeAssaultActions(["EndTurn", propose1, propose2]);
     expect(proposeExtracted.proposeOptions).toHaveLength(2);
+    expect(proposeExtracted.proposeOptions[0]?.invitedPlayerIdxs).toEqual([1]);
     expect(proposeExtracted.proposeOptions[0]?.action).toBe(propose1);
+    expect(proposeExtracted.proposeOptions[1]?.invitedPlayerIdxs).toEqual([1]);
     expect(proposeExtracted.proposeOptions[1]?.action).toBe(propose2);
     expect(proposeExtracted.acceptAction).toBeUndefined();
     expect(proposeExtracted.declineAction).toBeUndefined();
     expect(proposeExtracted.cancelAction).toBeUndefined();
+
+    // Replay actions are not validated at WebSocket ingest; null/non-object payloads must be ignored cleanly
+    const malformedReplayActions: LegalAction[] = JSON.parse(
+      JSON.stringify([
+        { ProposeCooperativeAssault: null },
+        { ProposeCooperativeAssault: { hex_coord: null, invited_player_idxs: [1], distribution: [] } },
+        { RespondToCooperativeProposal: null },
+        { RespondToCooperativeProposal: {} },
+      ]),
+    );
+    expect(extractCooperativeAssaultActions(malformedReplayActions)).toEqual({
+      proposeOptions: [],
+      acceptAction: undefined,
+      declineAction: undefined,
+      cancelAction: undefined,
+    });
 
     const respondExtracted = extractCooperativeAssaultActions([accept, decline]);
     expect(respondExtracted.proposeOptions).toEqual([]);
@@ -526,6 +546,21 @@ describe("cooperative assault legal action extractors", () => {
   it("validates responder eligibility strictly against proposal, viewerPlayerId, and legalActions", () => {
     const accept: LegalAction = { RespondToCooperativeProposal: { accept: true } };
     const decline: LegalAction = { RespondToCooperativeProposal: { accept: false } };
+    const baseProposal: NonNullable<ClientGameState["pendingCooperativeAssault"]> = {
+      initiatorId: "player_0",
+      initiatorIdx: 0,
+      hexCoord: { q: 2, r: 0 },
+      cityColor: CITY_COLOR_BLUE,
+      invitedPlayerIds: ["player_1", "player_2"],
+      invitedPlayerIdxs: [1, 2],
+      distribution: [
+        { playerId: "player_0", playerIdx: 0, enemyCount: 1 },
+        { playerId: "player_1", playerIdx: 1, enemyCount: 1 },
+        { playerId: "player_2", playerIdx: 2, enemyCount: 1 },
+      ],
+      acceptedPlayerIds: ["player_2"],
+      acceptedPlayerIdxs: [2],
+    };
     const state = createMinimalState({
       turnOrder: ["player_0", "player_1", "player_2", "player_3"],
       currentPlayerId: "player_0",
@@ -536,26 +571,28 @@ describe("cooperative assault legal action extractors", () => {
         createMinimalPlayer({ id: "player_2" }),
         createMinimalPlayer({ id: "player_3" }),
       ],
-      pendingCooperativeAssault: {
-        initiatorId: "player_0",
-        initiatorIdx: 0,
-        hexCoord: { q: 2, r: 0 },
-        cityColor: "blue",
-        invitedPlayerIds: ["player_1", "player_2"],
-        invitedPlayerIdxs: [1, 2],
-        distribution: [
-          { playerId: "player_0", playerIdx: 0, enemyCount: 1 },
-          { playerId: "player_1", playerIdx: 1, enemyCount: 1 },
-          { playerId: "player_2", playerIdx: 2, enemyCount: 1 },
-        ],
-        acceptedPlayerIds: ["player_2"],
-        acceptedPlayerIdxs: [2],
-      },
+      pendingCooperativeAssault: baseProposal,
     });
 
     expect(isCooperativeAssaultResponder(state, "player_1", [accept, decline])).toBe(true);
     // Initiator is never a responder even if response tokens were injected
     expect(isCooperativeAssaultResponder({ ...state, viewerPlayerId: "player_0" }, "player_0", [accept])).toBe(false);
+    // Unmasked initiator exclusion: even if initiator id appears in invitedPlayerIds, initiator cannot respond
+    expect(
+      isCooperativeAssaultResponder(
+        {
+          ...state,
+          viewerPlayerId: "player_0",
+          pendingCooperativeAssault: {
+            ...baseProposal,
+            invitedPlayerIds: ["player_0", "player_1", "player_2"],
+            invitedPlayerIdxs: [0, 1, 2],
+          },
+        },
+        "player_0",
+        [accept, decline],
+      ),
+    ).toBe(false);
     // Already-accepted invitee cannot respond again
     expect(isCooperativeAssaultResponder({ ...state, viewerPlayerId: "player_2" }, "player_2", [accept])).toBe(false);
     // Non-initiator, uninvited player with matching viewerPlayerId and response actions is excluded

@@ -444,7 +444,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
 
       expect(mounted.dom.container.textContent).toContain("Pass to Arythea");
       mounted.dom.clickText("button", "Reveal turn");
-      expect(mounted.getContext()?.state?.combat).not.toBeNull();
+      expect(mounted.getContext()?.state?.combat?.phase).toBe(COMBAT_PHASE_RANGED_SIEGE);
       expect(mounted.dom.queryButton("coop-accept-btn")).toBeNull();
       expect(mounted.dom.queryButton("coop-propose-open-btn")).toBeNull();
     } finally {
@@ -728,6 +728,61 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
       inviteeOnline.dispose();
     }
 
+    // 2b. Idle online invitee returns cleanly to waiting view if proposer cancels first
+    const idleInviteeOnline = mountCoopSessionHarness({
+      onlinePlayerId: "player_1",
+      initialSnapshot: {
+        epoch: 50,
+        legalActions: [acceptAction, declineAction],
+        state: createWireState({
+          turnOrder: ["player_0", "player_1", "player_2"],
+          currentPlayerId: "player_0",
+          viewerPlayerId: "player_1",
+          map: { hexes: CITY_MAP_HEXES, tiles: [], tileSlots: {} },
+          pendingCooperativeAssault: makeProposal(),
+          players: [
+            createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA, hand: [], handCount: 1 }),
+            createWirePlayer({ id: "player_1", hero: HERO_TOVAK, hand: [CARD_RAGE], handCount: 1 }),
+            createWirePlayer({ id: "player_2", hero: HERO_GOLDYX, hand: [], handCount: 1 }),
+          ],
+        }),
+      },
+      children: (
+        <>
+          <WaitingOverlay />
+          <CooperativeAssaultOverlay />
+        </>
+      ),
+    });
+    try {
+      expect(idleInviteeOnline.dom.queryButton("coop-accept-btn")).not.toBeNull();
+      expect(idleInviteeOnline.dom.queryButton("coop-decline-btn")).not.toBeNull();
+      expect(idleInviteeOnline.dom.container.textContent).not.toContain("Waiting for");
+
+      idleInviteeOnline.pushServerSnapshot({
+        epoch: 51,
+        legalActions: ["EndTurn"],
+        state: createWireState({
+          turnOrder: ["player_0", "player_1", "player_2"],
+          currentPlayerId: "player_0",
+          viewerPlayerId: "player_1",
+          map: { hexes: CITY_MAP_HEXES, tiles: [], tileSlots: {} },
+          players: [
+            createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA, hand: [], handCount: 1 }),
+            createWirePlayer({ id: "player_1", hero: HERO_TOVAK, hand: [CARD_RAGE], handCount: 1 }),
+            createWirePlayer({ id: "player_2", hero: HERO_GOLDYX, hand: [], handCount: 1 }),
+          ],
+        }),
+      });
+
+      expect(idleInviteeOnline.dom.queryButton("coop-accept-btn")).toBeNull();
+      expect(idleInviteeOnline.dom.queryButton("coop-decline-btn")).toBeNull();
+      expect(idleInviteeOnline.dom.container.textContent).toContain("Waiting for arythea's turn...");
+      expect(idleInviteeOnline.sentActions).toEqual([]);
+    } finally {
+      idleInviteeOnline.dispose();
+    }
+
     // 3. Online uninvited 3rd player sees WaitingOverlay, zero cooperative action buttons
     // (even if response tokens were injected alongside uninvited status)
     const uninvitedOnline = mountCoopSessionHarness({
@@ -772,6 +827,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
   it("enforces wrong-player, viewer mismatch, and non-offered action guards", () => {
     const acceptAction: LegalAction = { RespondToCooperativeProposal: { accept: true } };
     const declineAction: LegalAction = { RespondToCooperativeProposal: { accept: false } };
+    const cancelAction: LegalAction = "CancelCooperativeProposal";
     const proposal = makeProposal({
       invitedPlayerIds: ["player_1", "player_2"],
       invitedPlayerIdxs: [1, 2],
@@ -921,6 +977,202 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
     } finally {
       combatDom.unmount();
     }
+
+    // Active combat also suppresses eligible proposer controls (Cancel & Propose) and clearing combat restores them
+    const initiatorCombatState = { ...sharedState, viewerPlayerId: "player_0", combat: activeCombat };
+    expect(
+      buildCooperativeAssaultModel(initiatorCombatState, initiatorCombatState.players[0]!, [
+        cancelAction,
+      ]).mode,
+    ).toBe("hidden");
+    const initiatorCombatDom = mountInDom(
+      <GameContext.Provider
+        value={createMockGameContext(initiatorCombatState, [cancelAction], () => {}, {
+          myPlayerId: "player_0",
+          epoch: 7,
+        })}
+      >
+        <OverlayProvider>
+          <CooperativeAssaultOverlay />
+        </OverlayProvider>
+      </GameContext.Provider>,
+    );
+    try {
+      expect(initiatorCombatDom.queryButton("coop-cancel-btn")).toBeNull();
+    } finally {
+      initiatorCombatDom.unmount();
+    }
+
+    const initiatorClearedDom = mountInDom(
+      <GameContext.Provider
+        value={createMockGameContext(
+          { ...initiatorCombatState, combat: null },
+          [cancelAction],
+          () => {},
+          { myPlayerId: "player_0", epoch: 8 },
+        )}
+      >
+        <OverlayProvider>
+          <CooperativeAssaultOverlay />
+        </OverlayProvider>
+      </GameContext.Provider>,
+    );
+    try {
+      expect(initiatorClearedDom.queryButton("coop-cancel-btn")).not.toBeNull();
+    } finally {
+      initiatorClearedDom.unmount();
+    }
+
+    const proposeEligibleState = {
+      ...sharedState,
+      viewerPlayerId: "player_0",
+      pendingCooperativeAssault: undefined,
+    };
+    const proposeActionForGuard: LegalAction = {
+      ProposeCooperativeAssault: {
+        hex_coord: CITY_COORD,
+        invited_player_idxs: [1],
+        distribution: [
+          [0, 1],
+          [1, 1],
+        ],
+      },
+    };
+    expect(
+      buildCooperativeAssaultModel(
+        { ...proposeEligibleState, combat: activeCombat },
+        proposeEligibleState.players[0]!,
+        [proposeActionForGuard],
+      ).mode,
+    ).toBe("hidden");
+    const proposeCombatDom = mountInDom(
+      <GameContext.Provider
+        value={createMockGameContext(
+          { ...proposeEligibleState, combat: activeCombat },
+          [proposeActionForGuard],
+          () => {},
+          { myPlayerId: "player_0", epoch: 9 },
+        )}
+      >
+        <OverlayProvider>
+          <CooperativeAssaultOverlay />
+        </OverlayProvider>
+      </GameContext.Provider>,
+    );
+    try {
+      expect(proposeCombatDom.queryButton("coop-propose-open-btn")).toBeNull();
+    } finally {
+      proposeCombatDom.unmount();
+    }
+    const proposeClearedDom = mountInDom(
+      <GameContext.Provider
+        value={createMockGameContext(
+          { ...proposeEligibleState, combat: null },
+          [proposeActionForGuard],
+          () => {},
+          { myPlayerId: "player_0", epoch: 10 },
+        )}
+      >
+        <OverlayProvider>
+          <CooperativeAssaultOverlay />
+        </OverlayProvider>
+      </GameContext.Provider>,
+    );
+    try {
+      expect(proposeClearedDom.queryButton("coop-propose-open-btn")).not.toBeNull();
+    } finally {
+      proposeClearedDom.unmount();
+    }
+
+    // Direct sendAction(action, actionEpoch) assertions before GameProvider's fallback epoch logic
+    const dispatchedCalls: Array<{ action: LegalAction; actionEpoch: number | undefined }> = [];
+    const recordSendAction = (action: LegalAction, actionEpoch?: number) => {
+      dispatchedCalls.push({ action, actionEpoch });
+    };
+
+    const proposeEpochDom = mountInDom(
+      <GameContext.Provider
+        value={createMockGameContext(
+          { ...proposeEligibleState, combat: null },
+          [proposeActionForGuard],
+          recordSendAction,
+          { myPlayerId: "player_0", epoch: 41 },
+        )}
+      >
+        <OverlayProvider>
+          <CooperativeAssaultOverlay />
+        </OverlayProvider>
+      </GameContext.Provider>,
+    );
+    try {
+      proposeEpochDom.clickButton("coop-propose-open-btn");
+      proposeEpochDom.clickButton("coop-propose-submit-btn");
+    } finally {
+      proposeEpochDom.unmount();
+    }
+
+    const cancelEpochDom = mountInDom(
+      <GameContext.Provider
+        value={createMockGameContext(
+          { ...sharedState, viewerPlayerId: "player_0" },
+          [cancelAction],
+          recordSendAction,
+          { myPlayerId: "player_0", epoch: 42 },
+        )}
+      >
+        <OverlayProvider>
+          <CooperativeAssaultOverlay />
+        </OverlayProvider>
+      </GameContext.Provider>,
+    );
+    try {
+      cancelEpochDom.clickButton("coop-cancel-btn");
+    } finally {
+      cancelEpochDom.unmount();
+    }
+
+    const acceptEpochDom = mountInDom(
+      <GameContext.Provider
+        value={createMockGameContext(sharedState, [acceptAction, declineAction], recordSendAction, {
+          myPlayerId: "player_1",
+          epoch: 43,
+        })}
+      >
+        <OverlayProvider>
+          <CooperativeAssaultOverlay />
+        </OverlayProvider>
+      </GameContext.Provider>,
+    );
+    try {
+      acceptEpochDom.clickButton("coop-accept-btn");
+    } finally {
+      acceptEpochDom.unmount();
+    }
+
+    const declineEpochDom = mountInDom(
+      <GameContext.Provider
+        value={createMockGameContext(sharedState, [acceptAction, declineAction], recordSendAction, {
+          myPlayerId: "player_1",
+          epoch: 44,
+        })}
+      >
+        <OverlayProvider>
+          <CooperativeAssaultOverlay />
+        </OverlayProvider>
+      </GameContext.Provider>,
+    );
+    try {
+      declineEpochDom.clickButton("coop-decline-btn");
+    } finally {
+      declineEpochDom.unmount();
+    }
+
+    expect(dispatchedCalls).toEqual([
+      { action: proposeActionForGuard, actionEpoch: 41 },
+      { action: cancelAction, actionEpoch: 42 },
+      { action: acceptAction, actionEpoch: 43 },
+      { action: declineAction, actionEpoch: 44 },
+    ]);
   });
 
   it("blocks duplicate in-flight responses, recovers on error, and supports multi-city proposal selection", () => {

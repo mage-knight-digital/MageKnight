@@ -1286,6 +1286,16 @@ export function extractCooperativeAssaultActions(
 
     if (ACTION_PROPOSE_COOPERATIVE_ASSAULT in action) {
       const payload = action.ProposeCooperativeAssault;
+      if (
+        typeof payload !== "object" ||
+        payload === null ||
+        typeof payload.hex_coord !== "object" ||
+        payload.hex_coord === null ||
+        !Array.isArray(payload.invited_player_idxs) ||
+        !Array.isArray(payload.distribution)
+      ) {
+        continue;
+      }
       proposeOptions.push({
         hexCoord: payload.hex_coord,
         invitedPlayerIdxs: payload.invited_player_idxs,
@@ -1293,7 +1303,15 @@ export function extractCooperativeAssaultActions(
         action,
       });
     } else if (ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL in action) {
-      if (action.RespondToCooperativeProposal.accept) {
+      const payload = action.RespondToCooperativeProposal;
+      if (
+        typeof payload !== "object" ||
+        payload === null ||
+        typeof payload.accept !== "boolean"
+      ) {
+        continue;
+      }
+      if (payload.accept) {
         acceptAction = action;
       } else {
         declineAction = action;
