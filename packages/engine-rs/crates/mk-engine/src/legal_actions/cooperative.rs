@@ -1,16 +1,19 @@
 //! Legal action enumeration for cooperative assaults.
 //!
-//! Two entry points:
+//! Three entry points:
 //! - `enumerate_cooperative_response()` — called before the active-player guard
 //!   to allow invited (non-active) players to respond to proposals
+//! - `enumerate_pending_proposal()` — called before normal turn enumeration to
+//!   hold the initiator's turn until the proposal is answered or withdrawn
 //! - `enumerate_cooperative_actions()` — called during normal turn enumeration
-//!   to allow the initiator to propose or cancel
+//!   to allow the initiator to propose
 
 use mk_types::enums::*;
 use mk_types::legal_action::LegalAction;
 use mk_types::state::*;
 
 use crate::cooperative_assault;
+use crate::undo::UndoStack;
 
 /// Check if a non-active player should receive cooperative assault response actions.
 ///
@@ -36,24 +39,37 @@ pub(super) fn enumerate_cooperative_response(
     ])
 }
 
-/// Enumerate cooperative assault actions during a normal turn.
+/// Restrict the initiator to withdrawing their proposal while invitees decide.
 ///
-/// - If a proposal is pending and the player is the initiator: emit Cancel
-/// - If no proposal is pending: check for proposable cities and emit Propose variants
+/// Positions, participants, and the garrison split are validated only when the proposal is made,
+/// so moving, fighting, or ending the turn would let an invitee accept a stale assault.
+///
+/// Returns `None` if the player has no proposal pending.
+pub(super) fn enumerate_pending_proposal(
+    state: &GameState,
+    player_idx: usize,
+    undo: &UndoStack,
+) -> Option<Vec<LegalAction>> {
+    let proposal = state.pending_cooperative_assault.as_ref()?;
+    if proposal.proposer_idx != player_idx {
+        return None;
+    }
+
+    let mut actions = vec![LegalAction::CancelCooperativeProposal];
+    if undo.can_undo() {
+        actions.push(LegalAction::Undo);
+    }
+    Some(actions)
+}
+
+/// Enumerate cooperative assault proposals during a normal turn.
+///
+/// Emits a Propose variant per valid split of each adjacent unconquered city.
 pub(super) fn enumerate_cooperative_actions(
     state: &GameState,
     player_idx: usize,
     actions: &mut Vec<LegalAction>,
 ) {
-    // If a proposal is pending
-    if let Some(ref proposal) = state.pending_cooperative_assault {
-        if proposal.proposer_idx == player_idx {
-            actions.push(LegalAction::CancelCooperativeProposal);
-        }
-        return;
-    }
-
-    // Guards for proposing
     let player = &state.players[player_idx];
 
     // Can't propose if end of round announced

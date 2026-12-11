@@ -1289,6 +1289,44 @@ mod tests {
     }
 
     #[test]
+    fn pending_proposal_limits_proposer_to_withdrawing_it() {
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        let mut undo = crate::undo::UndoStack::new();
+
+        let propose = crate::legal_actions::enumerate_legal_actions(&state, 0)
+            .actions
+            .into_iter()
+            .find(|a| matches!(a, LegalAction::ProposeCooperativeAssault { .. }))
+            .expect("proposer is eligible");
+        let epoch = state.action_epoch;
+        crate::action_pipeline::apply_legal_action(&mut state, &mut undo, 0, &propose, epoch)
+            .unwrap();
+
+        let pending =
+            crate::legal_actions::enumerate_legal_actions_with_undo(&state, 0, &undo).actions;
+        assert_eq!(
+            pending,
+            vec![LegalAction::CancelCooperativeProposal, LegalAction::Undo],
+            "moving, fighting, or ending the turn would leave invitees answering a stale proposal"
+        );
+
+        let epoch = state.action_epoch;
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::CancelCooperativeProposal,
+            epoch,
+        )
+        .unwrap();
+        let resumed =
+            crate::legal_actions::enumerate_legal_actions_with_undo(&state, 0, &undo).actions;
+        assert!(resumed.contains(&propose), "cancelling restores the normal turn");
+    }
+
+    #[test]
     fn propose_not_enumerated_when_no_eligible_invitees() {
         let city_pos = HexCoord::new(2, 0);
         let mut state = setup_coop_game(city_pos, 2);

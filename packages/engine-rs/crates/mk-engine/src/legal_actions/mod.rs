@@ -194,6 +194,16 @@ pub fn enumerate_legal_actions_with_undo(
         };
     }
 
+    // An unanswered cooperative assault proposal holds the proposer's turn.
+    if let Some(proposal_actions) = cooperative::enumerate_pending_proposal(state, player_idx, undo)
+    {
+        return LegalActionSet {
+            epoch,
+            player_idx,
+            actions: proposal_actions,
+        };
+    }
+
     // Combat blocks normal turn.
     if let Some(ref combat) = state.combat {
         if combat.phase == CombatPhase::AssignDamage {
