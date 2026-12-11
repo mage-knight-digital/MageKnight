@@ -22,6 +22,7 @@ import type { CombatPhase } from "../combatPhases.js";
 import type { SiteReward } from "../siteRewards.js";
 import type { RuinsTokenId } from "../ruinsTokens.js";
 import type { HeroId } from "../hero.js";
+import type { FinalScoreResult } from "../scoring/types.js";
 
 // Dummy player state visible to the client (solo mode)
 export interface ClientDummyPlayer {
@@ -378,6 +379,9 @@ export interface ClientGameState {
 
   // Scenario
   readonly scenarioEndTriggered: boolean;
+  readonly gameEnded?: boolean;
+  readonly winningPlayerId?: string | null;
+  readonly finalScoreResult?: FinalScoreResult;
 
   // Deck counts (never reveal contents)
   readonly deckCounts: {

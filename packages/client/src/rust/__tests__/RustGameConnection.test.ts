@@ -118,9 +118,11 @@ test("generated wire types enforce drifted variants and optionality at compile t
 
   const validDiagnostics = typecheckAgainstGeneratedWireTypes(`
     import type {
+      ClientGameState,
       ClientMessage,
       CreateGameRequest,
       Element,
+      FinalScoreResult,
       GameEvent,
       JoinGameRequest,
       LegalAction,
@@ -184,18 +186,50 @@ test("generated wire types enforce drifted variants and optionality at compile t
       { type: "action", action: "PayHeroesAssaultInfluence", epoch: 0 },
       { type: "action", action: "Undo", epoch: 0 },
     ];
+    export const validFinalScore: FinalScoreResult = {
+      config: {
+        baseScoreMode: "individual_fame",
+        achievements: { enabled: true, mode: "competitive", overrides: {} },
+        modules: [],
+      },
+      playerResults: [
+        {
+          playerId: "player_0",
+          baseScore: 10,
+          moduleResults: [
+            {
+              moduleType: "city_conquest",
+              points: 12,
+              breakdown: [{ description: "City leader", points: 7, quantity: 1 }],
+              title: { name: "Greatest City Conqueror", bonus: 5, isTied: false },
+            },
+          ],
+          totalScore: 22,
+        },
+      ],
+      rankings: ["player_0"],
+      isTied: false,
+      objectiveCompleted: true,
+    };
+    export type WinningPlayerIdAcceptsNull = Assert<
+      Equal<ClientGameState["winningPlayerId"], string | null>
+    >;
+    export type FinalScoreResultIsOptional = Assert<
+      Equal<ClientGameState["finalScoreResult"], FinalScoreResult | undefined>
+    >;
   `);
   expect(validDiagnostics).toEqual([]);
 
   // Guardrail: prove the virtual tsc checker actually rejects drifted shapes and null violations.
   const badDiagnostics = typecheckAgainstGeneratedWireTypes(`
-    import type { ClientMessage, LegalAction, ServerMessage } from "${importPath}";
+    import type { ClientMessage, FinalScoreResult, LegalAction, ServerMessage } from "${importPath}";
     export const wrongPayHeroes: LegalAction = { PayHeroesAssaultInfluence: {} };
     export const wrongErrorCodeNull: ServerMessage = { type: "error", message: "boom", errorCode: null };
     export const legacyUndoFrame: ClientMessage = { type: "undo" };
     export const epochlessUndo: ClientMessage = { type: "action", action: "Undo" };
+    export const wrongObjectiveNull: FinalScoreResult["objectiveCompleted"] = null;
   `);
-  expect(badDiagnostics.length).toBeGreaterThanOrEqual(4);
+  expect(badDiagnostics.length).toBeGreaterThanOrEqual(5);
 });
 
 test("production action utilities and connection dispatch handle corrected LegalAction variants", () => {
@@ -361,6 +395,7 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
     const importPath = GENERATED_TYPES_INDEX.replace(/\\/g, "/");
     const contractCheckSource = `
       import type {
+        ClientGameState,
         ClientMessage,
         GameEvent,
         HttpErrorResponse,
@@ -392,6 +427,7 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
       export const httpBootstrap: RoomBootstrapResponse = ${JSON.stringify(samples["httpBootstrap"])};
       export const httpRoomState: RoomStateResponse = ${JSON.stringify(samples["httpRoomState"])};
       export const httpError: HttpErrorResponse = ${JSON.stringify(samples["httpError"])};
+      export const endedState: ClientGameState = ${JSON.stringify(samples["endedState"])};
     `;
     const diagnostics = typecheckAgainstGeneratedWireTypes(contractCheckSource);
     expect(diagnostics).toEqual([]);
