@@ -3071,7 +3071,7 @@ fn assigning_another_banner_to_same_unit_discards_previous_banner() {
 }
 
 #[test]
-fn disband_unit_for_reward_detaches_banner_to_discard_clears_bonds_and_reindexes_modifiers() {
+fn disband_unit_for_reward_detaches_banner_rejects_bonds_unit_and_reindexes_modifiers() {
     use mk_data::cards::CARD_BANNER_OF_COURAGE;
     use mk_types::ids::{ModifierId, UnitId, UnitInstanceId};
     use mk_types::modifier::*;
@@ -3087,7 +3087,7 @@ fn disband_unit_for_reward_detaches_banner_to_discard_clears_bonds_and_reindexes
     state.players[0]
         .units
         .push(make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1));
-    state.players[0].bonds_of_loyalty_unit_instance_id = Some(unit_0.clone());
+    state.players[0].bonds_of_loyalty_unit_instance_id = Some(unit_1.clone());
     state.players[0].attached_banners.push(BannerAttachment {
         banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
         unit_instance_id: unit_0.clone(),
@@ -3116,9 +3116,47 @@ fn disband_unit_for_reward_detaches_banner_to_discard_clears_bonds_and_reindexes
         reward_index: 0,
     });
 
-    // Rejected DisbandUnitForReward (reward unit not in offer) must not mutate state or undo stack.
+    // Enumeration must offer ordinary unit_0 for disband, NOT Bonds of Loyalty unit_1.
     let mut undo = UndoStack::new();
     undo.save(&state);
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let disband_targets: Vec<UnitInstanceId> = legal
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::DisbandUnitForReward { unit_instance_id, .. } => {
+                Some(unit_instance_id.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        disband_targets,
+        vec![unit_0.clone()],
+        "Bonds of Loyalty unit must not be offered as a DisbandUnitForReward target"
+    );
+
+    // Direct DisbandUnitForReward targeting Bonds of Loyalty unit_1 must be rejected cleanly.
+    let epoch = state.action_epoch;
+    let bonds_err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DisbandUnitForReward {
+            unit_instance_id: unit_1.clone(),
+            reward_unit_id: UnitId::from(UNIT_HERBALIST),
+        },
+        epoch,
+    );
+    assert!(bonds_err.is_err());
+    assert!(
+        undo.can_undo(),
+        "Rejected Bonds DisbandUnitForReward must not clear undo checkpoint"
+    );
+    assert_eq!(state.players[0].bonds_of_loyalty_unit_instance_id, Some(unit_1.clone()));
+    assert!(state.players[0].pending.active.is_some());
+
+    // Rejected DisbandUnitForReward (reward unit not in offer) must not mutate state or undo stack.
     let epoch = state.action_epoch;
     let err = apply_legal_action(
         &mut state,
@@ -3135,7 +3173,7 @@ fn disband_unit_for_reward_detaches_banner_to_discard_clears_bonds_and_reindexes
     assert!(state.players[0].pending.active.is_some());
     assert_eq!(state.players[0].units.len(), 2);
 
-    // Valid DisbandUnitForReward detaches banner to discard, clears Bonds, reindexes OneUnit.
+    // Valid DisbandUnitForReward on ordinary unit_0 detaches banner to discard and reindexes OneUnit.
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state,
@@ -3154,7 +3192,10 @@ fn disband_unit_for_reward_detaches_banner_to_discard_clears_bonds_and_reindexes
         state.players[0].discard,
         vec![CardId::from(CARD_BANNER_OF_COURAGE)]
     );
-    assert_eq!(state.players[0].bonds_of_loyalty_unit_instance_id, None);
+    assert_eq!(
+        state.players[0].bonds_of_loyalty_unit_instance_id,
+        Some(unit_1.clone())
+    );
     assert_eq!(state.players[0].units[0].instance_id, unit_1);
     assert!(matches!(
         state.active_modifiers[0].scope,
@@ -3263,7 +3304,10 @@ fn assigned_banner_counts_for_greatest_loot_without_double_counting_mysterious_b
         "Assigned banner in attached_banners must still score Greatest Loot"
     );
 
-    // Temporary Mysterious Box present in both play_area and attached_banners scores once.
+    // Temporary Mysterious Box attached to a live unit while also in play_area scores once.
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1));
     state.players[0].play_area.push(CardId::from(CARD_MYSTERIOUS_BOX));
     state.players[0].attached_banners.push(BannerAttachment {
         banner_id: CardId::from(CARD_MYSTERIOUS_BOX),
@@ -3412,6 +3456,13 @@ fn assign_banner_supports_all_six_banners_and_validates_before_mutating_undo() {
     )
     .is_err());
     assert!(!reject_undo.can_undo());
+    assert!(
+        matches!(
+            reject_state.players[0].pending.active,
+            Some(mk_types::pending::ActivePending::BannerProtectionChoice)
+        ),
+        "Rejected AssignBanner must preserve active pending choice"
+    );
 }
 
 #[test]

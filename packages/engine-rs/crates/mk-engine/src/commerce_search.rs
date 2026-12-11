@@ -1084,10 +1084,20 @@ mod tests {
         assert_eq!(state.players[0].attached_banners.len(), 1);
         assert!(state.players[0].play_area.is_empty());
 
-        // Acquiring a second artifact after assigning the banner must still report +1 gained.
+        // Fresh baseline taken with banner already attached must count it (0 gained before acquisition).
+        let pre_attached = PreCommerceSnapshot::from_state(&state);
+        assert_eq!(pre_attached.artifact_count, 1);
+        let baseline_score =
+            CommerceScore::evaluate(&pre_attached, &state, &CommerceEvalWeights::default());
+        assert_eq!(baseline_score.artifacts_gained, 0);
+
+        // Acquiring a second artifact after assigning the banner must report +1 gained against both baselines.
         state.players[0].deck.push(CardId::from(CARD_BANNER_OF_GLORY));
-        let score = CommerceScore::evaluate(&pre, &state, &CommerceEvalWeights::default());
-        assert_eq!(score.artifacts_gained, 1);
+        let score_from_hand = CommerceScore::evaluate(&pre, &state, &CommerceEvalWeights::default());
+        assert_eq!(score_from_hand.artifacts_gained, 1);
+        let score_from_attached =
+            CommerceScore::evaluate(&pre_attached, &state, &CommerceEvalWeights::default());
+        assert_eq!(score_from_attached.artifacts_gained, 1);
 
         // Temporary Mysterious Box in both play_area and attached_banners counts once.
         state.players[0].attached_banners.push(BannerAttachment {
@@ -1098,7 +1108,8 @@ mod tests {
         state.players[0]
             .play_area
             .push(CardId::from(mk_data::cards::CARD_MYSTERIOUS_BOX));
-        let score_with_box = CommerceScore::evaluate(&pre, &state, &CommerceEvalWeights::default());
+        let score_with_box =
+            CommerceScore::evaluate(&pre_attached, &state, &CommerceEvalWeights::default());
         assert_eq!(score_with_box.artifacts_gained, 2);
     }
 

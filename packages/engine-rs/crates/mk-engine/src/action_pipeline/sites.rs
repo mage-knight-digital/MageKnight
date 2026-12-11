@@ -1586,6 +1586,17 @@ pub(super) fn apply_disband_unit_for_reward(
         }
     }
 
+    if state.players[player_idx]
+        .bonds_of_loyalty_unit_instance_id
+        .as_ref()
+        == Some(unit_instance_id)
+    {
+        return Err(ApplyError::InternalError(format!(
+            "DisbandUnitForReward: Bonds of Loyalty unit {:?} cannot be disbanded",
+            unit_instance_id
+        )));
+    }
+
     let unit_idx = state.players[player_idx]
         .units
         .iter()
