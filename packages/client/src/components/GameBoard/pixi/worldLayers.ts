@@ -45,8 +45,10 @@ export function createWorldLayers(): { world: Container; layers: WorldLayers } {
   world.addChild(layers.hexOverlays);
   world.addChild(layers.pathPreview);
   world.addChild(layers.enemies);
-  world.addChild(layers.shields);
   world.addChild(layers.hero);
+  // Placed above heroes (non-interactive) so city shield stacks and leader crowns stay visible
+  // when conquering heroes remain on the city hex.
+  world.addChild(layers.shields);
   world.addChild(layers.ghostHexes);
   world.addChild(layers.ui);
 

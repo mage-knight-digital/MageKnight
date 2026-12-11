@@ -221,8 +221,14 @@ describe("SitePanel city shield stack display", () => {
 });
 
 describe("Pixi renderShieldTokens", () => {
-  it("renders shields in chronological placement order and marks conquered City Leader", () => {
-    const { layers } = createWorldLayers();
+  it("renders shields above heroes (non-interactive) in chronological order and marks conquered City Leader", () => {
+    const { world, layers } = createWorldLayers();
+    expect(world.getChildIndex(layers.shields)).toBeGreaterThan(
+      world.getChildIndex(layers.hero)
+    );
+    expect(layers.shields.eventMode).toBe("none");
+    expect(layers.shields.interactiveChildren).toBe(false);
+
     const hex = createCityHex({
       isConquered: true,
       owner: PLAYER_1,

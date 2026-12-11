@@ -18,7 +18,9 @@ const SHIELD_HALF_WIDTH = 9;
 const SHIELD_HALF_HEIGHT = 11;
 const SHIELD_MAX_ROW_SPAN = HEX_SIZE * 1.1;
 const SHIELD_MAX_SPACING = 20;
-const SHIELD_Y_OFFSET = HEX_SIZE * 0.56;
+// Anchored along the lower hex rim on `layers.shields` (above non-blocking hero layer)
+// so shields and leader crowns stay legible even when a hero occupies the city hex.
+const SHIELD_Y_OFFSET = HEX_SIZE * 0.64;
 const LEADER_STROKE_COLOR = 0xffd700;
 const DEFAULT_STROKE_COLOR = 0xf0e6d2;
 
