@@ -1,7 +1,8 @@
 //! Site interactions: enter, interact, plunder, commerce, banners, rewards.
 
 use mk_data::cards::{
-    CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FEAR, CARD_BANNER_OF_FORTITUDE, CARD_WOUND,
+    BANNER_CARD_IDS, CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FEAR, CARD_BANNER_OF_FORTITUDE,
+    CARD_WOUND,
 };
 use mk_data::enemy_piles::{draw_enemy_token, enemy_id_from_token};
 use mk_data::offers::take_from_offer;
@@ -763,32 +764,75 @@ pub(super) fn apply_assign_banner(
     hand_index: usize,
     card_id: &CardId,
     unit_instance_id: &mk_types::ids::UnitInstanceId,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
-    let player = &mut state.players[player_idx];
+    if state.combat.is_some() {
+        return Err(ApplyError::InternalError(
+            "AssignBanner: cannot assign banner during combat".into(),
+        ));
+    }
 
-    // Validate hand index
+    let player = &state.players[player_idx];
+    if player.flags.contains(PlayerFlags::IS_RESTING) {
+        return Err(ApplyError::InternalError(
+            "AssignBanner: cannot assign banner while resting".into(),
+        ));
+    }
+    if player.pending.has_active() {
+        return Err(ApplyError::InternalError(
+            "AssignBanner: cannot assign banner while pending choice is active".into(),
+        ));
+    }
+    if !BANNER_CARD_IDS.contains(&card_id.as_str()) {
+        return Err(ApplyError::InternalError(format!(
+            "AssignBanner: card '{}' is not a banner",
+            card_id.as_str()
+        )));
+    }
     if hand_index >= player.hand.len() || player.hand[hand_index] != *card_id {
         return Err(ApplyError::InternalError(format!(
             "AssignBanner: hand_index {} invalid or card mismatch",
             hand_index
         )));
     }
-
-    // Validate unit exists
     if !player.units.iter().any(|u| u.instance_id == *unit_instance_id) {
         return Err(ApplyError::InternalError(format!(
             "AssignBanner: unit '{}' not found",
             unit_instance_id.as_str()
         )));
     }
+    if player
+        .attached_banners
+        .iter()
+        .any(|b| b.banner_id == *card_id && b.unit_instance_id == *unit_instance_id)
+    {
+        return Err(ApplyError::InternalError(format!(
+            "AssignBanner: banner '{}' is already attached to unit '{}'",
+            card_id.as_str(),
+            unit_instance_id.as_str()
+        )));
+    }
+    let replaces_existing = player
+        .attached_banners
+        .iter()
+        .any(|b| b.unit_instance_id == *unit_instance_id);
+    if !replaces_existing && player.attached_banners.is_full() {
+        return Err(ApplyError::InternalError(
+            "AssignBanner: attached banner capacity reached".into(),
+        ));
+    }
 
-    // Remove card from hand, add to play area
+    // Free action: save snapshot only after full validation succeeds
+    undo_stack.save(state);
+
+    let player = &mut state.players[player_idx];
+    // Rulebook 8a: assigning another Banner to the same Unit sends the previous Banner to discard.
+    super::units::detach_banners_for_unit(player, unit_instance_id);
+
+    // Move banner directly from hand to attached_banners (kept out of play_area recycling).
     let card = player.hand.remove(hand_index);
-    player.play_area.push(card);
-
-    // Create banner attachment
     player.attached_banners.push(BannerAttachment {
-        banner_id: card_id.clone(),
+        banner_id: card,
         unit_instance_id: unit_instance_id.clone(),
         is_used_this_round: false,
     });
@@ -1526,33 +1570,49 @@ pub(super) fn apply_disband_unit_for_reward(
     player_idx: usize,
     unit_instance_id: &mk_types::ids::UnitInstanceId,
     reward_unit_id: &mk_types::ids::UnitId,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
-    let pending = state.players[player_idx].pending.active.take().ok_or_else(|| {
-        ApplyError::InternalError("DisbandUnitForReward: no active pending".into())
-    })?;
-
-    match pending {
-        ActivePending::SiteRewardChoice { reward: SiteReward::Unit, .. } => {}
-        _ => {
+    match state.players[player_idx].pending.active.as_ref() {
+        Some(ActivePending::SiteRewardChoice { reward: SiteReward::Unit, .. }) => {}
+        Some(_) => {
             return Err(ApplyError::InternalError(
                 "DisbandUnitForReward: active pending is not SiteRewardChoice(Unit)".into(),
             ));
         }
+        None => {
+            return Err(ApplyError::InternalError(
+                "DisbandUnitForReward: no active pending".into(),
+            ));
+        }
     }
 
-    // Remove the unit being disbanded
-    let player = &mut state.players[player_idx];
-    let unit_idx = player.units.iter().position(|u| u.instance_id == *unit_instance_id)
-        .ok_or_else(|| ApplyError::InternalError(
-            format!("DisbandUnitForReward: unit {:?} not found", unit_instance_id),
-        ))?;
-    player.units.remove(unit_idx);
+    let unit_idx = state.players[player_idx]
+        .units
+        .iter()
+        .position(|u| u.instance_id == *unit_instance_id)
+        .ok_or_else(|| {
+            ApplyError::InternalError(format!(
+                "DisbandUnitForReward: unit {:?} not found",
+                unit_instance_id
+            ))
+        })?;
 
-    // Take reward unit from offer
-    let offer_idx = state.offers.units.iter().position(|u| u == reward_unit_id)
-        .ok_or_else(|| ApplyError::InternalError(
-            format!("DisbandUnitForReward: unit {:?} not in offer", reward_unit_id),
-        ))?;
+    let offer_idx = state
+        .offers
+        .units
+        .iter()
+        .position(|u| u == reward_unit_id)
+        .ok_or_else(|| {
+            ApplyError::InternalError(format!(
+                "DisbandUnitForReward: unit {:?} not in offer",
+                reward_unit_id
+            ))
+        })?;
+
+    undo_stack.set_checkpoint();
+
+    state.players[player_idx].pending.active = None;
+    super::units::remove_player_unit(state, player_idx, unit_idx);
     state.offers.units.remove(offer_idx);
 
     // Create a PlayerUnit and add to player

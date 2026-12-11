@@ -1,7 +1,7 @@
 //! Unit recruitment, activation, ability resolution, and combat enemy selection.
 
 use metrics::counter;
-use mk_data::cards::CARD_WOUND;
+use mk_data::cards::{CARD_MYSTERIOUS_BOX, CARD_WOUND};
 use mk_data::units::UNIT_ALTEM_MAGES;
 use mk_types::enums::*;
 use mk_types::pending::ActivePending;
@@ -1173,6 +1173,50 @@ fn push_scout_fame_bonus_modifier(
             revealed_enemy_ids,
             fame: fame_bonus,
         },
+    );
+}
+
+/// Detach every banner attached to `unit_instance_id` and return physical banner
+/// cards to `player.discard`. Temporary Mysterious Box attachments leave the
+/// physical `mysterious_box` card in `play_area` for end-of-turn cleanup.
+pub(super) fn detach_banners_for_unit(
+    player: &mut PlayerState,
+    unit_instance_id: &mk_types::ids::UnitInstanceId,
+) {
+    let mut i = 0;
+    while i < player.attached_banners.len() {
+        if player.attached_banners[i].unit_instance_id == *unit_instance_id {
+            let removed = player.attached_banners.remove(i);
+            if removed.banner_id.as_str() != CARD_MYSTERIOUS_BOX {
+                player.discard.push(removed.banner_id);
+            }
+        } else {
+            i += 1;
+        }
+    }
+}
+
+/// Remove a destroyed or disbanded unit and reconcile unit-bound state
+/// (Bonds of Loyalty, attached banners returned to discard, and `OneUnit`
+/// modifier indices).
+pub(super) fn remove_player_unit(state: &mut GameState, player_idx: usize, unit_idx: usize) {
+    let owner_id = {
+        let player = &mut state.players[player_idx];
+        let removed = player.units.remove(unit_idx);
+        if player
+            .bonds_of_loyalty_unit_instance_id
+            .as_ref()
+            .is_some_and(|id| id == &removed.instance_id)
+        {
+            player.bonds_of_loyalty_unit_instance_id = None;
+        }
+        detach_banners_for_unit(player, &removed.instance_id);
+        player.id.clone()
+    };
+    crate::modifiers::reindex_unit_modifiers_on_destroy(
+        &mut state.active_modifiers,
+        &owner_id,
+        unit_idx,
     );
 }
 

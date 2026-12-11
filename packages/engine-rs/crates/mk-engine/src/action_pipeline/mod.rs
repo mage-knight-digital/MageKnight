@@ -900,9 +900,14 @@ pub fn apply_legal_action(
             card_id,
             unit_instance_id,
         } => {
-            // Free action: save snapshot (reversible)
-            undo_stack.save(state);
-            sites::apply_assign_banner(state, player_idx, *hand_index, card_id, unit_instance_id)?
+            sites::apply_assign_banner(
+                state,
+                player_idx,
+                *hand_index,
+                card_id,
+                unit_instance_id,
+                undo_stack,
+            )?
         }
 
         LegalAction::UseBannerCourage { unit_instance_id } => {
@@ -997,8 +1002,13 @@ pub fn apply_legal_action(
             unit_instance_id,
             reward_unit_id,
         } => {
-            undo_stack.set_checkpoint();
-            sites::apply_disband_unit_for_reward(state, player_idx, unit_instance_id, reward_unit_id)?
+            sites::apply_disband_unit_for_reward(
+                state,
+                player_idx,
+                unit_instance_id,
+                reward_unit_id,
+                undo_stack,
+            )?
         }
     };
 

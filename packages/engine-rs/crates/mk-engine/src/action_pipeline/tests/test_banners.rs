@@ -140,6 +140,8 @@ fn setup_game_with_banner_and_unit() -> (GameState, UndoStack) {
 
 #[test]
 fn assign_banner_moves_card_and_creates_attachment() {
+    use mk_data::cards::CARD_BANNER_OF_COURAGE;
+
     let (mut state, mut undo) = setup_game_with_banner_and_unit();
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -148,31 +150,40 @@ fn assign_banner_moves_card_and_creates_attachment() {
         0,
         &LegalAction::AssignBanner {
             hand_index: 0,
-            card_id: CardId::from("banner_of_courage"),
-            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+            card_id: CardId::from(CARD_BANNER_OF_COURAGE),
+            unit_instance_id: mk_types::ids::UnitInstanceId::from(UNIT_INSTANCE_0),
         },
         epoch,
     )
     .unwrap();
 
-    // Card removed from hand
+    // Card removed from hand and NOT pushed into recyclable play_area or discard
     assert!(state.players[0].hand.is_empty());
-    // Card added to play area
-    assert_eq!(state.players[0].play_area.len(), 1);
-    assert_eq!(state.players[0].play_area[0].as_str(), "banner_of_courage");
+    assert!(
+        state.players[0].play_area.is_empty(),
+        "Assigned banner must stay out of play_area"
+    );
+    assert!(state.players[0].discard.is_empty());
     // Banner attachment created
     assert_eq!(state.players[0].attached_banners.len(), 1);
     assert_eq!(
         state.players[0].attached_banners[0].banner_id.as_str(),
-        "banner_of_courage"
+        CARD_BANNER_OF_COURAGE
     );
     assert_eq!(
         state.players[0].attached_banners[0]
             .unit_instance_id
             .as_str(),
-        "unit_0"
+        UNIT_INSTANCE_0
     );
     assert!(!state.players[0].attached_banners[0].is_used_this_round);
+
+    // Undo restores the banner back to hand and removes the attachment
+    let undo_epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, undo_epoch).unwrap();
+    assert_eq!(state.players[0].hand, vec![CardId::from(CARD_BANNER_OF_COURAGE)]);
+    assert!(state.players[0].play_area.is_empty());
+    assert!(state.players[0].attached_banners.is_empty());
 }
 
 #[test]
@@ -1207,122 +1218,129 @@ fn fame_per_enemy_includes_summoned_when_not_flagged() {
 }
 
 // =========================================================================
-// Cross-system edge case: Unit death + Banner attachment orphaning
+// Cross-system edge case: Unit death / disband + Banner attachment cleanup
 // =========================================================================
 
-/// Unit destroyed in combat does NOT clean up attached_banners.
-/// Documents existing behavior (gap): orphaned banner entries persist.
+/// Unit destroyed in combat detaches its banners, moves them to discard,
+/// clears Bonds of Loyalty if matching, and leaves other units' banners intact.
 #[test]
-fn unit_destroyed_in_combat_orphans_banner_attachment() {
+fn unit_destroyed_in_combat_detaches_banner_to_discard() {
+    use mk_data::cards::{CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_GLORY};
     use mk_types::ids::UnitInstanceId;
 
-    let unit_iid = UnitInstanceId::from("unit_0");
+    let destroyed_iid = UnitInstanceId::from(UNIT_INSTANCE_0);
+    let survivor_iid = UnitInstanceId::from(UNIT_INSTANCE_1);
     // Use medusa: attack 6 Melee Physical, Paralyze (> Peasants armor 3)
-    let mut state = setup_combat_game(&["medusa"]);
+    let mut state = setup_combat_game(&[ENEMY_MEDUSA]);
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
 
-    // Add an unwounded level-1 unit (Paralyze destroys it immediately)
-    state.players[0].units.push(PlayerUnit {
-        instance_id: unit_iid.clone(),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
-        level: 1,
-        state: UnitState::Ready,
-        wounded: false,
-        poisoned: false,
-        used_resistance_this_combat: false,
-        used_ability_indices: vec![],
-        mana_token: None,
-    });
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1));
+    state.players[0].bonds_of_loyalty_unit_instance_id = Some(destroyed_iid.clone());
 
-    // Attach banner of courage to this unit
     state.players[0].attached_banners.push(BannerAttachment {
-        banner_id: CardId::from("banner_of_courage"),
-        unit_instance_id: unit_iid.clone(),
+        banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
+        unit_instance_id: destroyed_iid.clone(),
+        is_used_this_round: false,
+    });
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_GLORY),
+        unit_instance_id: survivor_iid.clone(),
         is_used_this_round: false,
     });
 
-    // Assign Paralyze damage to the unit (medusa attack 6 Physical Paralyze vs Peasants armor 3 → destroyed)
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(
-        &mut state, &mut undo, 0,
+        &mut state,
+        &mut undo,
+        0,
         &LegalAction::AssignDamageToUnit {
             enemy_index: 0,
             attack_index: 0,
-            unit_instance_id: unit_iid.clone(),
+            unit_instance_id: destroyed_iid,
         },
         epoch,
-    ).unwrap();
+    )
+    .unwrap();
 
-    // Unit should be destroyed (removed)
-    assert!(
-        state.players[0].units.iter().all(|u| u.instance_id != unit_iid),
-        "Unit should be destroyed"
+    // Destroyed unit removed; survivor remains
+    assert_eq!(state.players[0].units.len(), 1);
+    assert_eq!(state.players[0].units[0].instance_id, survivor_iid);
+    assert_eq!(state.players[0].bonds_of_loyalty_unit_instance_id, None);
+    // Destroyed unit's banner detached to discard; survivor's banner remains attached
+    assert_eq!(state.players[0].attached_banners.len(), 1);
+    assert_eq!(
+        state.players[0].attached_banners[0].unit_instance_id,
+        survivor_iid
     );
-    // BUT: attached_banners still contains the orphaned entry (documents the gap)
-    assert!(
-        state.players[0].attached_banners.iter().any(|b| b.unit_instance_id == unit_iid),
-        "Banner attachment is orphaned after unit death in combat (known gap)"
+    assert_eq!(
+        state.players[0].attached_banners[0].banner_id.as_str(),
+        CARD_BANNER_OF_GLORY
+    );
+    assert_eq!(
+        state.players[0].discard,
+        vec![CardId::from(CARD_BANNER_OF_COURAGE)],
+        "Destroyed unit's banner should return to discard pile"
     );
 }
 
-/// Unit disbanded via ResolveUnitMaintenance correctly cleans up attached_banners.
+/// Unit disbanded via ResolveUnitMaintenance cleans up attached_banners and moves banner to discard.
 #[test]
 fn unit_disbanded_cleans_up_banner_attachment() {
+    use mk_data::cards::CARD_BANNER_OF_COURAGE;
     use mk_types::ids::UnitInstanceId;
     use mk_types::pending::{ActivePending, UnitMaintenanceEntry};
 
-    let unit_iid = UnitInstanceId::from("unit_0");
-    let mut state = setup_playing_game(vec!["march"]);
+    let unit_iid = UnitInstanceId::from(UNIT_INSTANCE_0);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
 
-    // Add a unit
-    state.players[0].units.push(PlayerUnit {
-        instance_id: unit_iid.clone(),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
-        level: 1,
-        state: UnitState::Ready,
-        wounded: false,
-        poisoned: false,
-        used_resistance_this_combat: false,
-        used_ability_indices: vec![],
-        mana_token: None,
-    });
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
 
-    // Attach banner
     state.players[0].attached_banners.push(BannerAttachment {
-        banner_id: CardId::from("banner_of_courage"),
+        banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
         unit_instance_id: unit_iid.clone(),
         is_used_this_round: false,
     });
 
-    // Set up unit maintenance pending (disband scenario)
     let mut entries = arrayvec::ArrayVec::new();
     entries.push(UnitMaintenanceEntry {
         unit_instance_id: unit_iid.clone(),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
     });
     state.players[0].pending.active = Some(ActivePending::UnitMaintenance(entries));
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
-    // Disband: keep_unit = false
     apply_legal_action(
-        &mut state, &mut undo, 0,
+        &mut state,
+        &mut undo,
+        0,
         &LegalAction::ResolveUnitMaintenance {
-            unit_instance_id: unit_iid.clone(),
+            unit_instance_id: unit_iid,
             keep_unit: false,
             crystal_color: None,
             new_mana_token_color: None,
         },
         epoch,
-    ).unwrap();
+    )
+    .unwrap();
 
-    // Unit removed
     assert!(state.players[0].units.is_empty());
-    // Banner attachment also cleaned up
     assert!(
         state.players[0].attached_banners.is_empty(),
         "Disband should clean up attached_banners"
+    );
+    assert_eq!(
+        state.players[0].discard,
+        vec![CardId::from(CARD_BANNER_OF_COURAGE)],
+        "Disbanded unit's banner should return to discard pile"
     );
 }
 
@@ -2792,5 +2810,686 @@ fn banner_of_glory_retroactive_call_to_arms_non_combat_and_forfeit_expiry() {
             | ModifierEffect::UnitArmorBonus { .. }
             | ModifierEffect::BannerGloryFameTracking { .. }
     )));
+}
+
+// =========================================================================
+// Assigned banner card ownership & lifecycle (#1376)
+// =========================================================================
+
+const UNIT_FORESTERS: &str = "foresters";
+const MOD_TB_TEST: &str = "tb_test";
+const MOD_ONE_UNIT_TEST: &str = "one_unit_test";
+
+#[test]
+fn assigned_banner_not_returned_to_hand_by_time_bending() {
+    use mk_data::cards::{CARD_BANNER_OF_COURAGE, CARD_SPACE_BENDING};
+    use mk_types::ids::{ModifierId, UnitInstanceId};
+    use mk_types::modifier::*;
+
+    let unit_0 = UnitInstanceId::from(UNIT_INSTANCE_0);
+    let mut state = setup_playing_game(vec![CARD_BANNER_OF_COURAGE, CARD_MARCH]);
+    state.players[0].deck.clear();
+    state.players[0].discard.clear();
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1));
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_COURAGE),
+            unit_instance_id: unit_0.clone(),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(
+        state.players[0].play_area.is_empty(),
+        "Assigned banner must not be placed in play_area"
+    );
+
+    // Play March and trigger Time Bending so play_area cards return to hand.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+        },
+        epoch,
+    )
+    .unwrap();
+    let pid = state.players[0].id.clone();
+    state.players[0]
+        .play_area
+        .push(CardId::from(CARD_SPACE_BENDING));
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_TB_TEST),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_SPACE_BENDING),
+            player_id: pid.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::RuleOverride {
+            rule: RuleOverride::TimeBendingActive,
+        },
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+    assert!(
+        state.players[0]
+            .hand
+            .iter()
+            .all(|c| c.as_str() != CARD_BANNER_OF_COURAGE),
+        "Time Bending must not return an assigned banner to hand"
+    );
+    assert!(
+        state.players[0]
+            .discard
+            .iter()
+            .all(|c| c.as_str() != CARD_BANNER_OF_COURAGE),
+        "Assigned banner must stay out of discard"
+    );
+    assert!(
+        state.players[0]
+            .hand
+            .iter()
+            .any(|c| c.as_str() == CARD_MARCH),
+        "Time Bending should still return normal played cards to hand"
+    );
+    assert_eq!(state.players[0].attached_banners.len(), 1);
+    assert_eq!(state.players[0].attached_banners[0].unit_instance_id, unit_0);
+
+    // Next turn must not offer re-assigning or powering the already-attached banner.
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::AssignBanner { card_id, .. }
+                | LegalAction::PlayCardPowered { card_id, .. }
+                if card_id.as_str() == CARD_BANNER_OF_COURAGE
+        )),
+        "Attached banner must not be re-playable or re-assignable after Time Bending"
+    );
+}
+
+#[test]
+fn assigned_banner_not_shuffled_into_deck_on_round_reset() {
+    use mk_data::cards::CARD_BANNER_OF_COURAGE;
+    use mk_types::ids::UnitInstanceId;
+
+    let unit_0 = UnitInstanceId::from(UNIT_INSTANCE_0);
+    let mut state = setup_playing_game(vec![CARD_BANNER_OF_COURAGE, CARD_MARCH]);
+    state.players[0].deck.clear();
+    state.players[0].discard.clear();
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1));
+    // Trigger round end immediately after this final turn.
+    state.end_of_round_announced_by = Some(state.players[0].id.clone());
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_COURAGE),
+            unit_instance_id: unit_0.clone(),
+        },
+        epoch,
+    )
+    .unwrap();
+    // Mark banner used this round so we also verify round reset refreshes it.
+    state.players[0].attached_banners[0].is_used_this_round = true;
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+    assert_eq!(state.round, 2, "Should have transitioned to round 2");
+    let p = &state.players[0];
+    assert!(
+        p.hand
+            .iter()
+            .chain(p.deck.iter())
+            .chain(p.discard.iter())
+            .chain(p.play_area.iter())
+            .all(|c| c.as_str() != CARD_BANNER_OF_COURAGE),
+        "Assigned banner must not be shuffled into deed deck or drawn on round reset"
+    );
+    assert_eq!(p.attached_banners.len(), 1);
+    assert_eq!(p.attached_banners[0].banner_id.as_str(), CARD_BANNER_OF_COURAGE);
+    assert_eq!(p.attached_banners[0].unit_instance_id, unit_0);
+    assert!(
+        !p.attached_banners[0].is_used_this_round,
+        "Round reset should flip attached banners face up"
+    );
+    assert_eq!(p.hand, vec![CardId::from(CARD_MARCH)]);
+}
+
+#[test]
+fn assigning_another_banner_to_same_unit_discards_previous_banner() {
+    use mk_data::cards::{CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FORTITUDE};
+    use mk_types::ids::UnitInstanceId;
+
+    let unit_0 = UnitInstanceId::from(UNIT_INSTANCE_0);
+    let mut state = setup_playing_game(vec![CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FORTITUDE]);
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_COURAGE),
+            unit_instance_id: unit_0.clone(),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Assign Banner of Fortitude to the same unit — Courage moves to discard (Rulebook 8a).
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_FORTITUDE),
+            unit_instance_id: unit_0.clone(),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(state.players[0].hand.is_empty());
+    assert!(state.players[0].play_area.is_empty());
+    assert_eq!(
+        state.players[0].discard,
+        vec![CardId::from(CARD_BANNER_OF_COURAGE)]
+    );
+    assert_eq!(state.players[0].attached_banners.len(), 1);
+    assert_eq!(
+        state.players[0].attached_banners[0].banner_id.as_str(),
+        CARD_BANNER_OF_FORTITUDE
+    );
+    assert_eq!(state.players[0].attached_banners[0].unit_instance_id, unit_0);
+
+    // Undo restores the previous banner attachment and hand/discard cleanly.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_eq!(
+        state.players[0].hand,
+        vec![CardId::from(CARD_BANNER_OF_FORTITUDE)]
+    );
+    assert!(state.players[0].discard.is_empty());
+    assert_eq!(state.players[0].attached_banners.len(), 1);
+    assert_eq!(
+        state.players[0].attached_banners[0].banner_id.as_str(),
+        CARD_BANNER_OF_COURAGE
+    );
+}
+
+#[test]
+fn disband_unit_for_reward_detaches_banner_to_discard_clears_bonds_and_reindexes_modifiers() {
+    use mk_data::cards::CARD_BANNER_OF_COURAGE;
+    use mk_types::ids::{ModifierId, UnitId, UnitInstanceId};
+    use mk_types::modifier::*;
+    use mk_types::pending::{ActivePending, SiteReward};
+
+    let unit_0 = UnitInstanceId::from(UNIT_INSTANCE_0);
+    let unit_1 = UnitInstanceId::from(UNIT_INSTANCE_1);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].command_tokens = 2;
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1));
+    state.players[0].bonds_of_loyalty_unit_instance_id = Some(unit_0.clone());
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
+        unit_instance_id: unit_0.clone(),
+        is_used_this_round: false,
+    });
+    let pid = state.players[0].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_ONE_UNIT_TEST),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_MARCH),
+            player_id: pid.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::OneUnit { unit_index: 1 },
+        effect: ModifierEffect::UnitCombatBonus {
+            attack_bonus: 1,
+            block_bonus: 1,
+        },
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+    state.offers.units = vec![UnitId::from(UNIT_HERBALIST)];
+    state.decks.unit_deck = vec![UnitId::from(UNIT_FORESTERS)];
+    state.players[0].pending.active = Some(ActivePending::SiteRewardChoice {
+        reward: SiteReward::Unit,
+        reward_index: 0,
+    });
+
+    // Rejected DisbandUnitForReward (reward unit not in offer) must not mutate state or undo stack.
+    let mut undo = UndoStack::new();
+    undo.save(&state);
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DisbandUnitForReward {
+            unit_instance_id: unit_0.clone(),
+            reward_unit_id: UnitId::from(UNIT_FORESTERS),
+        },
+        epoch,
+    );
+    assert!(err.is_err());
+    assert!(undo.can_undo(), "Rejected DisbandUnitForReward must not clear undo checkpoint");
+    assert!(state.players[0].pending.active.is_some());
+    assert_eq!(state.players[0].units.len(), 2);
+
+    // Valid DisbandUnitForReward detaches banner to discard, clears Bonds, reindexes OneUnit.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DisbandUnitForReward {
+            unit_instance_id: unit_0,
+            reward_unit_id: UnitId::from(UNIT_HERBALIST),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(state.players[0].attached_banners.is_empty());
+    assert_eq!(
+        state.players[0].discard,
+        vec![CardId::from(CARD_BANNER_OF_COURAGE)]
+    );
+    assert_eq!(state.players[0].bonds_of_loyalty_unit_instance_id, None);
+    assert_eq!(state.players[0].units[0].instance_id, unit_1);
+    assert!(matches!(
+        state.active_modifiers[0].scope,
+        ModifierScope::OneUnit { unit_index: 0 }
+    ));
+}
+
+#[test]
+fn unit_destroyed_with_mysterious_box_banner_does_not_duplicate_card() {
+    use mk_data::cards::{CARD_BANNER_OF_COURAGE, CARD_MYSTERIOUS_BOX};
+    use mk_types::ids::UnitInstanceId;
+    use mk_types::state::{MysteriousBoxState, MysteriousBoxUsage};
+
+    let unit_0 = UnitInstanceId::from(UNIT_INSTANCE_0);
+    let mut state = setup_combat_game(&[ENEMY_MEDUSA]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+    state.players[0].play_area.push(CardId::from(CARD_MYSTERIOUS_BOX));
+    state.players[0].mysterious_box_state = Some(MysteriousBoxState {
+        revealed_artifact_id: CardId::from(CARD_BANNER_OF_COURAGE),
+        used_as: MysteriousBoxUsage::Banner,
+        played_card_from_hand_before_play: true,
+    });
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_MYSTERIOUS_BOX),
+        unit_instance_id: unit_0.clone(),
+        is_used_this_round: false,
+    });
+    state.players[0].flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: unit_0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Temporary attachment removed without duplicating mysterious_box into discard early.
+    assert!(state.players[0].units.is_empty());
+    assert!(state.players[0].attached_banners.is_empty());
+    assert!(state.players[0].discard.is_empty());
+    assert_eq!(
+        state.players[0].play_area,
+        vec![CardId::from(CARD_MYSTERIOUS_BOX)]
+    );
+
+    // End combat and end turn: apply_mysterious_box_cleanup moves mysterious_box to discard once.
+    state.combat = None;
+    crate::end_turn::end_turn(&mut state, 0).unwrap();
+    let box_in_discard = state.players[0]
+        .discard
+        .iter()
+        .filter(|c| c.as_str() == CARD_MYSTERIOUS_BOX)
+        .count();
+    assert_eq!(box_in_discard, 1, "Mysterious Box must appear in discard exactly once");
+    assert!(state.players[0].play_area.is_empty());
+}
+
+#[test]
+fn assigned_banner_counts_for_greatest_loot_without_double_counting_mysterious_box() {
+    use mk_data::cards::{CARD_BANNER_OF_GLORY, CARD_MYSTERIOUS_BOX};
+    use mk_types::ids::UnitInstanceId;
+    use mk_types::scoring::{AchievementCategory, POINTS_PER_ARTIFACT};
+
+    let unit_0 = UnitInstanceId::from(UNIT_INSTANCE_0);
+    let mut state = setup_playing_game(vec![CARD_BANNER_OF_GLORY]);
+    state.players[0].deck.clear();
+    state.players[0].discard.clear();
+    state.players[0].crystals = Crystals::default();
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_GLORY),
+            unit_instance_id: unit_0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(
+        crate::scoring::calculate_category_base_points(
+            AchievementCategory::GreatestLoot,
+            &state.players[0],
+            &state,
+        ),
+        POINTS_PER_ARTIFACT,
+        "Assigned banner in attached_banners must still score Greatest Loot"
+    );
+
+    // Temporary Mysterious Box present in both play_area and attached_banners scores once.
+    state.players[0].play_area.push(CardId::from(CARD_MYSTERIOUS_BOX));
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_MYSTERIOUS_BOX),
+        unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_1),
+        is_used_this_round: false,
+    });
+    assert_eq!(
+        crate::scoring::calculate_category_base_points(
+            AchievementCategory::GreatestLoot,
+            &state.players[0],
+            &state,
+        ),
+        2 * POINTS_PER_ARTIFACT,
+        "Temporary Mysterious Box banner must not be double-counted"
+    );
+}
+
+#[test]
+fn assign_banner_supports_all_six_banners_and_validates_before_mutating_undo() {
+    use mk_data::cards::{BANNER_CARD_IDS, CARD_BANNER_OF_COURAGE};
+    use mk_types::ids::UnitInstanceId;
+
+    let mut state = setup_playing_game(BANNER_CARD_IDS.to_vec());
+    for i in 0..BANNER_CARD_IDS.len() {
+        let iid = format!("unit_{}", i);
+        state.players[0]
+            .units
+            .push(make_ready_unit(&iid, UNIT_PEASANTS, 1));
+    }
+
+    let mut undo = UndoStack::new();
+    for (i, &banner_id) in BANNER_CARD_IDS.iter().enumerate() {
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::AssignBanner {
+                hand_index: 0,
+                card_id: CardId::from(banner_id),
+                unit_instance_id: UnitInstanceId::from(format!("unit_{}", i)),
+            },
+            epoch,
+        )
+        .unwrap();
+    }
+    assert_eq!(state.players[0].attached_banners.len(), BANNER_CARD_IDS.len());
+    assert!(state.players[0].play_area.is_empty());
+
+    // Invalid AssignBanner calls must fail without touching undo_stack or state.
+    let mut reject_state = setup_playing_game(vec![CARD_MARCH, CARD_BANNER_OF_COURAGE]);
+    reject_state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+    let mut reject_undo = UndoStack::new();
+
+    // Non-banner card rejected
+    let epoch = reject_state.action_epoch;
+    assert!(apply_legal_action(
+        &mut reject_state,
+        &mut reject_undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+        },
+        epoch,
+    )
+    .is_err());
+    assert!(!reject_undo.can_undo());
+
+    // During combat rejected
+    reject_state.combat = Some(Box::new(CombatState::default()));
+    let epoch = reject_state.action_epoch;
+    assert!(apply_legal_action(
+        &mut reject_state,
+        &mut reject_undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 1,
+            card_id: CardId::from(CARD_BANNER_OF_COURAGE),
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+        },
+        epoch,
+    )
+    .is_err());
+    assert!(!reject_undo.can_undo());
+
+    // While resting rejected
+    reject_state.combat = None;
+    reject_state.players[0].flags.insert(PlayerFlags::IS_RESTING);
+    let epoch = reject_state.action_epoch;
+    assert!(apply_legal_action(
+        &mut reject_state,
+        &mut reject_undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 1,
+            card_id: CardId::from(CARD_BANNER_OF_COURAGE),
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+        },
+        epoch,
+    )
+    .is_err());
+    assert!(!reject_undo.can_undo());
+
+    // Duplicate same banner on same unit rejected
+    reject_state.players[0].flags.remove(PlayerFlags::IS_RESTING);
+    reject_state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
+        unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+        is_used_this_round: false,
+    });
+    let epoch = reject_state.action_epoch;
+    assert!(apply_legal_action(
+        &mut reject_state,
+        &mut reject_undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 1,
+            card_id: CardId::from(CARD_BANNER_OF_COURAGE),
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+        },
+        epoch,
+    )
+    .is_err());
+    assert!(!reject_undo.can_undo());
+    assert_eq!(reject_state.players[0].hand.len(), 2);
+
+    // Active pending choice rejected
+    reject_state.players[0].attached_banners.clear();
+    reject_state.players[0].pending.active =
+        Some(mk_types::pending::ActivePending::BannerProtectionChoice);
+    let epoch = reject_state.action_epoch;
+    assert!(apply_legal_action(
+        &mut reject_state,
+        &mut reject_undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 1,
+            card_id: CardId::from(CARD_BANNER_OF_COURAGE),
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+        },
+        epoch,
+    )
+    .is_err());
+    assert!(!reject_undo.can_undo());
+}
+
+#[test]
+fn assign_banner_capacity_guard_matches_enumeration_and_allows_replacement() {
+    use mk_data::cards::{CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FORTITUDE};
+    use mk_types::ids::UnitInstanceId;
+    use mk_types::state::MAX_BANNERS;
+
+    let unit_0 = UnitInstanceId::from(UNIT_INSTANCE_0);
+    let unit_1 = UnitInstanceId::from(UNIT_INSTANCE_1);
+    let mut state = setup_playing_game(vec![CARD_BANNER_OF_FORTITUDE]);
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_1, UNIT_PEASANTS, 1));
+
+    // Fill attached_banners to MAX_BANNERS on unit_0 while leaving unit_1 unbannered.
+    for _ in 0..MAX_BANNERS {
+        state.players[0].attached_banners.push(BannerAttachment {
+            banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
+            unit_instance_id: unit_0.clone(),
+            is_used_this_round: false,
+        });
+    }
+
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let assign_targets: Vec<UnitInstanceId> = legal
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::AssignBanner { unit_instance_id, .. } => Some(unit_instance_id.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        assign_targets,
+        vec![unit_0.clone()],
+        "At full capacity, only replacing an already-bannered unit should be enumerated"
+    );
+
+    // Direct apply to unbannered unit_1 must be rejected without panicking or saving undo.
+    let epoch = state.action_epoch;
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_FORTITUDE),
+            unit_instance_id: unit_1,
+        },
+        epoch,
+    )
+    .is_err());
+    assert!(!undo.can_undo());
+
+    // Direct apply replacing unit_0's banners succeeds cleanly.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_FORTITUDE),
+            unit_instance_id: unit_0.clone(),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].attached_banners.len(), 1);
+    assert_eq!(
+        state.players[0].attached_banners[0].banner_id.as_str(),
+        CARD_BANNER_OF_FORTITUDE
+    );
+    assert_eq!(state.players[0].discard.len(), MAX_BANNERS);
 }
 

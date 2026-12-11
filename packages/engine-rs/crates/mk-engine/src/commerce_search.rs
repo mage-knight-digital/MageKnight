@@ -213,22 +213,15 @@ impl PreCommerceSnapshot {
     fn from_state(state: &GameState) -> Self {
         let player = &state.players[0];
 
-        let all_cards: Vec<&str> = player
-            .hand
-            .iter()
-            .chain(player.deck.iter())
-            .chain(player.discard.iter())
-            .chain(player.play_area.iter())
-            .map(|c| c.as_str())
-            .collect();
-
-        let wound_count = all_cards.iter().filter(|&&c| c == CARD_WOUND).count() as u32;
-
+        let mut wound_count = 0u32;
         let mut spell_count = 0u32;
         let mut aa_count = 0u32;
         let mut artifact_count = 0u32;
-        for &card_id in &all_cards {
-            if let Some(card_def) = mk_data::cards::get_card(card_id) {
+        for card_id in crate::scoring::owned_player_cards(player) {
+            if card_id.as_str() == CARD_WOUND {
+                wound_count += 1;
+            }
+            if let Some(card_def) = mk_data::cards::get_card(card_id.as_str()) {
                 match card_def.card_type {
                     DeedCardType::Spell => spell_count += 1,
                     DeedCardType::AdvancedAction => aa_count += 1,
@@ -274,24 +267,16 @@ impl CommerceScore {
     fn evaluate(pre: &PreCommerceSnapshot, state: &GameState, w: &CommerceEvalWeights) -> Self {
         let player = &state.players[0];
 
-        // Count current cards across all zones
-        let all_cards: Vec<&str> = player
-            .hand
-            .iter()
-            .chain(player.deck.iter())
-            .chain(player.discard.iter())
-            .chain(player.play_area.iter())
-            .map(|c| c.as_str())
-            .collect();
-
-        let wound_count_now = all_cards.iter().filter(|&&c| c == CARD_WOUND).count() as u32;
-        let wounds_healed = pre.wound_count.saturating_sub(wound_count_now);
-
+        // Count current cards across all owned zones (including attached banners)
+        let mut wound_count_now = 0u32;
         let mut spell_count_now = 0u32;
         let mut aa_count_now = 0u32;
         let mut artifact_count_now = 0u32;
-        for &card_id in &all_cards {
-            if let Some(card_def) = mk_data::cards::get_card(card_id) {
+        for card_id in crate::scoring::owned_player_cards(player) {
+            if card_id.as_str() == CARD_WOUND {
+                wound_count_now += 1;
+            }
+            if let Some(card_def) = mk_data::cards::get_card(card_id.as_str()) {
                 match card_def.card_type {
                     DeedCardType::Spell => spell_count_now += 1,
                     DeedCardType::AdvancedAction => aa_count_now += 1,
@@ -300,6 +285,8 @@ impl CommerceScore {
                 }
             }
         }
+
+        let wounds_healed = pre.wound_count.saturating_sub(wound_count_now);
 
         let spells_gained = spell_count_now.saturating_sub(pre.spell_count);
         let aas_gained = aa_count_now.saturating_sub(pre.aa_count);
@@ -1036,5 +1023,73 @@ mod tests {
             "Should use at most 1 card to recruit herbalist (threaten basic + rep bonus), got {}",
             card_plays
         );
+    }
+
+    #[test]
+    fn commerce_score_counts_attached_banners_as_owned_artifacts() {
+        use mk_data::cards::{CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_GLORY};
+        use mk_types::ids::{CardId, UnitId, UnitInstanceId};
+        use mk_types::state::{BannerAttachment, PlayerUnit};
+        use mk_types::enums::UnitState;
+
+        const PEASANTS: &str = "peasants";
+        const UNIT_0: &str = "unit_0";
+
+        let mut state = create_solo_game(42, Hero::Arythea);
+        place_initial_tiles(&mut state);
+        state.round_phase = mk_types::enums::RoundPhase::PlayerTurns;
+        state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_COURAGE)];
+        state.players[0].deck.clear();
+        state.players[0].discard.clear();
+        state.players[0].play_area.clear();
+        state.players[0].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(UNIT_0),
+            unit_id: UnitId::from(PEASANTS),
+            level: 1,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+
+        let pre = PreCommerceSnapshot::from_state(&state);
+        assert_eq!(pre.artifact_count, 1);
+
+        // Assigning the banner moves it out of hand into attached_banners (not play_area).
+        let mut undo = crate::undo::UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::AssignBanner {
+                hand_index: 0,
+                card_id: CardId::from(CARD_BANNER_OF_COURAGE),
+                unit_instance_id: UnitInstanceId::from(UNIT_0),
+            },
+            epoch,
+        )
+        .unwrap();
+        assert_eq!(state.players[0].attached_banners.len(), 1);
+        assert!(state.players[0].play_area.is_empty());
+
+        // Acquiring a second artifact after assigning the banner must still report +1 gained.
+        state.players[0].deck.push(CardId::from(CARD_BANNER_OF_GLORY));
+        let score = CommerceScore::evaluate(&pre, &state, &CommerceEvalWeights::default());
+        assert_eq!(score.artifacts_gained, 1);
+
+        // Temporary Mysterious Box in both play_area and attached_banners counts once.
+        state.players[0].attached_banners.push(BannerAttachment {
+            banner_id: CardId::from(mk_data::cards::CARD_MYSTERIOUS_BOX),
+            unit_instance_id: UnitInstanceId::from(UNIT_0),
+            is_used_this_round: false,
+        });
+        state.players[0]
+            .play_area
+            .push(CardId::from(mk_data::cards::CARD_MYSTERIOUS_BOX));
+        let score_with_box = CommerceScore::evaluate(&pre, &state, &CommerceEvalWeights::default());
+        assert_eq!(score_with_box.artifacts_gained, 2);
     }
 }

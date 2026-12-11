@@ -1461,14 +1461,7 @@ pub(super) fn apply_assign_damage_to_unit(
             && !state.players[player_idx].units[unit_idx].wounded
             && sites::try_negate_wound_with_fortitude(state, player_idx, unit_instance_id);
         if !negated {
-            state.players[player_idx].units.remove(unit_idx);
-            // Keep OneUnit modifier indices aligned after removing a unit
-            let destroyed_owner = state.players[player_idx].id.clone();
-            crate::modifiers::reindex_unit_modifiers_on_destroy(
-                &mut state.active_modifiers,
-                &destroyed_owner,
-                unit_idx,
-            );
+            super::units::remove_player_unit(state, player_idx, unit_idx);
             actually_destroyed = true;
         } else if damage_result.resistance_used {
             state.players[player_idx].units[unit_idx].used_resistance_this_combat = true;
