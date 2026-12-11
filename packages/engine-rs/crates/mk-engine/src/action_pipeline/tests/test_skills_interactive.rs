@@ -1,7 +1,11 @@
 use super::*;
-use mk_data::cards::CARD_WOUND;
 use crate::legal_actions::enumerate_legal_actions;
-use mk_data::skills::SKILL_ARYTHEA_RITUAL_OF_PAIN;
+use mk_data::cards::{CARD_SPACE_BENDING, CARD_WOUND};
+use mk_data::skills::{
+    SKILL_ARYTHEA_RITUAL_OF_PAIN, SKILL_BRAEVALAR_NATURES_VENGEANCE, SKILL_GOLDYX_SOURCE_OPENING,
+    SKILL_KRANG_MANA_ENHANCEMENT, SKILL_NOROWAS_PRAYER_OF_WEATHER, SKILL_TOVAK_MANA_OVERLOAD,
+};
+use mk_data::tactics::TACTIC_THE_RIGHT_MOMENT;
 
 // =========================================================================
 // Interactive Skill tests
@@ -31,15 +35,26 @@ fn prayer_of_weather_owner_terrain_cost_minus_2() {
 
 #[test]
 fn prayer_of_weather_center_marker() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Norowas, "norowas_prayer_of_weather");
-    activate_skill(&mut state, &mut undo, "norowas_prayer_of_weather");
-    // Should have Round/OtherPlayers center marker
-    assert!(state.active_modifiers.iter().any(|m|
-        matches!(&m.duration, mk_types::modifier::ModifierDuration::Round)
-        && matches!(&m.scope, mk_types::modifier::ModifierScope::OtherPlayers)
-        && matches!(&m.source, mk_types::modifier::ModifierSource::Skill { skill_id, .. }
-            if skill_id.as_str() == "norowas_prayer_of_weather")
-    ));
+    let (mut state, mut undo) =
+        setup_two_player_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_PRAYER_OF_WEATHER);
+    // Should be recorded explicitly in interactive_skill_center with zero dummy TerrainCost(0) modifiers.
+    assert_eq!(
+        state.interactive_skill_center,
+        vec![InteractiveSkillPlacement {
+            skill_id: SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER),
+            owner_id: state.players[0].id.clone(),
+            placement_turn: state.turn_number,
+            payload: InteractiveSkillPayload::PrayerOfWeather,
+        }]
+    );
+    assert!(!state.active_modifiers.iter().any(|m| {
+        matches!(m.scope, mk_types::modifier::ModifierScope::OtherPlayers)
+            || matches!(
+                m.effect,
+                mk_types::modifier::ModifierEffect::TerrainCost { amount: 0, .. }
+            )
+    }));
 }
 
 #[test]
@@ -89,7 +104,8 @@ fn prayer_of_weather_center_cleared_on_return() {
         },
         epoch,
     ).unwrap();
-    // No more OtherPlayers modifiers from player_0
+    // Center placement should be cleared while leaving no OtherPlayers modifiers from player_0
+    assert!(state.interactive_skill_center.is_empty());
     assert!(!state.active_modifiers.iter().any(|m|
         matches!(&m.scope, mk_types::modifier::ModifierScope::OtherPlayers)
         && matches!(&m.source, mk_types::modifier::ModifierSource::Skill { player_id, .. }
@@ -103,7 +119,7 @@ const CARD_MARCH: &str = "march";
 const CLIENT_WOUND_PILE_COUNT_KEY: &str = "woundPileCount";
 
 fn assert_ritual_of_pain_in_center(state: &GameState) {
-    use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, RuleOverride};
+    use mk_types::modifier::{ModifierEffect, ModifierScope, RuleOverride};
 
     assert!(
         state.players[0]
@@ -114,40 +130,27 @@ fn assert_ritual_of_pain_in_center(state: &GameState) {
         "Ritual of Pain should be flipped face-down in center"
     );
     assert!(
-        state.active_modifiers.iter().any(|m| {
-            matches!(
-                &m.effect,
-                ModifierEffect::RuleOverride {
-                    rule: RuleOverride::WoundsPlayableSideways
-                }
-            ) && m.duration == ModifierDuration::Round
-                && matches!(&m.scope, ModifierScope::OtherPlayers)
-                && matches!(
-                    &m.source,
-                    ModifierSource::Skill { skill_id, .. }
-                        if skill_id.as_str() == SKILL_ARYTHEA_RITUAL_OF_PAIN
-                )
+        state.interactive_skill_center.iter().any(|p| {
+            p.skill_id.as_str() == SKILL_ARYTHEA_RITUAL_OF_PAIN
+                && p.owner_id == state.players[0].id
+                && p.payload == InteractiveSkillPayload::RitualOfPain
         }),
-        "Center should hold Round/OtherPlayers WoundsPlayableSideways modifier"
+        "Center should hold explicit RitualOfPain placement"
     );
     assert!(
-        state.active_modifiers.iter().any(|m| {
-            matches!(
-                &m.effect,
-                ModifierEffect::SidewaysValue {
-                    new_value: 3,
-                    for_wounds: true,
-                    ..
-                }
-            ) && m.duration == ModifierDuration::Round
-                && matches!(&m.scope, ModifierScope::OtherPlayers)
-                && matches!(
-                    &m.source,
-                    ModifierSource::Skill { skill_id, .. }
-                        if skill_id.as_str() == SKILL_ARYTHEA_RITUAL_OF_PAIN
+        !state.active_modifiers.iter().any(|m| {
+            matches!(m.scope, ModifierScope::OtherPlayers)
+                || matches!(
+                    &m.effect,
+                    ModifierEffect::RuleOverride {
+                        rule: RuleOverride::WoundsPlayableSideways
+                    } | ModifierEffect::SidewaysValue {
+                        for_wounds: true,
+                        ..
+                    }
                 )
         }),
-        "Center should hold Round/OtherPlayers SidewaysValue(3) for wounds modifier"
+        "Placing Ritual of Pain must not push passive OtherPlayers or wound modifiers"
     );
 }
 
@@ -638,22 +641,14 @@ fn non_active_player_can_return_prayer_of_weather() {
 
 #[test]
 fn non_active_player_can_return_ritual_of_pain() {
-    let (mut state, _undo) = setup_two_player_with_skill(Hero::Arythea, SKILL_ARYTHEA_RITUAL_OF_PAIN);
-
-    // Manually place ritual of pain center modifiers (simulating activation)
-    use mk_types::modifier::*;
-    use mk_types::ids::ModifierId;
-    state.active_modifiers.push(ActiveModifier {
-        id: ModifierId::from("test_mod"),
-        effect: ModifierEffect::RuleOverride { rule: RuleOverride::WoundsPlayableSideways },
-        source: ModifierSource::Skill {
-            skill_id: SkillId::from(SKILL_ARYTHEA_RITUAL_OF_PAIN),
-            player_id: mk_types::ids::PlayerId::from("player_0"),
-        },
-        duration: ModifierDuration::Round,
-        scope: ModifierScope::OtherPlayers,
-        created_at_round: 1,
-        created_by_player_id: mk_types::ids::PlayerId::from("player_0"),
+    let (mut state, mut undo) =
+        setup_two_player_with_skill(Hero::Arythea, SKILL_ARYTHEA_RITUAL_OF_PAIN);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)]; // no wounds → skip directly to center
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_RITUAL_OF_PAIN
+        )
     });
 
     // Player 1 should see return option out-of-turn
@@ -667,30 +662,22 @@ fn non_active_player_can_return_ritual_of_pain() {
 
 #[test]
 fn natures_vengeance_gated_on_combat_even_out_of_turn() {
-    let (mut state, _undo) = setup_two_player_with_skill(Hero::Braevalar, "braevalar_natures_vengeance");
+    let (mut state, _undo) =
+        setup_two_player_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_NATURES_VENGEANCE);
 
-    // Manually place natures_vengeance center modifiers (simulating activation)
-    use mk_types::modifier::*;
-    use mk_types::ids::ModifierId;
-    state.active_modifiers.push(ActiveModifier {
-        id: ModifierId::from("test_mod"),
-        effect: ModifierEffect::RuleOverride { rule: RuleOverride::WoundsPlayableSideways },
-        source: ModifierSource::Skill {
-            skill_id: SkillId::from("braevalar_natures_vengeance"),
-            player_id: mk_types::ids::PlayerId::from("player_0"),
-        },
-        duration: ModifierDuration::Round,
-        scope: ModifierScope::OtherPlayers,
-        created_at_round: 1,
-        created_by_player_id: mk_types::ids::PlayerId::from("player_0"),
-    });
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        0,
+        &SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE),
+        InteractiveSkillPayload::NaturesVengeance,
+    );
 
     // Outside combat: return should NOT be available (requires combat)
     assert!(state.combat.is_none());
     let actions = enumerate_legal_actions_with_undo(&state, 1, &UndoStack::new());
     assert!(!actions.actions.iter().any(|a|
         matches!(a, LegalAction::ReturnInteractiveSkill { skill_id }
-            if skill_id.as_str() == "braevalar_natures_vengeance")
+            if skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE)
     ), "Should NOT see return outside combat for natures_vengeance");
 
     // Enter combat: now should be available
@@ -700,20 +687,20 @@ fn natures_vengeance_gated_on_combat_even_out_of_turn() {
     let actions = enumerate_legal_actions_with_undo(&state, 1, &UndoStack::new());
     assert!(actions.actions.iter().any(|a|
         matches!(a, LegalAction::ReturnInteractiveSkill { skill_id }
-            if skill_id.as_str() == "braevalar_natures_vengeance")
+            if skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE)
     ), "Should see return in combat for natures_vengeance");
 }
 
 // =========================================================================
-// Ritual of Pain: OtherPlayers scope must NOT apply to owner
+// Ritual of Pain: no passive sideways wound buff for EITHER player until returned
 // =========================================================================
 
 #[test]
-fn ritual_of_pain_owner_wounds_not_playable_sideways() {
-    // Bug: OtherPlayers-scoped modifiers from Ritual of Pain incorrectly apply
-    // to Arythea (the owner). The scope means only OTHER players should benefit.
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Arythea, SKILL_ARYTHEA_RITUAL_OF_PAIN);
+fn ritual_of_pain_wounds_not_playable_sideways_until_returned() {
+    let (mut state, mut undo) =
+        setup_two_player_with_skill(Hero::Arythea, SKILL_ARYTHEA_RITUAL_OF_PAIN);
     state.players[0].hand = vec![CardId::from(CARD_MARCH)]; // no wounds → skip to center
+    state.players[1].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_MARCH)];
     apply_enumerated(&mut state, &mut undo, |action| {
         matches!(
             action,
@@ -721,33 +708,78 @@ fn ritual_of_pain_owner_wounds_not_playable_sideways() {
         )
     });
 
-    // Confirm OtherPlayers-scoped modifiers exist in the center
-    assert!(state.active_modifiers.iter().any(|m|
-        matches!(&m.effect, mk_types::modifier::ModifierEffect::RuleOverride {
-            rule: mk_types::modifier::RuleOverride::WoundsPlayableSideways
-        })
-        && matches!(&m.scope, mk_types::modifier::ModifierScope::OtherPlayers)
-    ));
+    assert_ritual_of_pain_in_center(&state);
 
-    // Now give Arythea a wound to test sideways play
+    // Give Arythea (owner) a wound as well.
     state.players[0].hand.push(CardId::from(CARD_WOUND));
 
-    // WoundsPlayableSideways should NOT be active for the owner
+    // Neither owner (player 0) nor other player (player 1) gets WoundsPlayableSideways before returning.
+    for player_idx in [0usize, 1usize] {
+        assert!(
+            !crate::card_play::is_rule_active(
+                &state,
+                player_idx,
+                mk_types::modifier::RuleOverride::WoundsPlayableSideways,
+            ),
+            "WoundsPlayableSideways must NOT be active for player {player_idx} before Ritual of Pain is returned",
+        );
+        let sw_val = crate::card_play::get_effective_sideways_value(
+            &state,
+            player_idx,
+            true,
+            mk_types::enums::DeedCardType::Wound,
+            None,
+        );
+        assert_eq!(
+            sw_val, 0,
+            "Wound sideways value must be 0 for player {player_idx} before Ritual of Pain is returned"
+        );
+    }
+
+    // Play March and end player 0's turn via real EndTurn so player 1 becomes active.
+    apply_enumerated_for(&mut state, &mut undo, 0, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    apply_enumerated_for(&mut state, &mut undo, 0, |a| matches!(a, LegalAction::EndTurn));
+    assert_eq!(state.current_player_index, 1);
+
+    // Ensure player 1 has a wound in hand and cannot play it sideways BEFORE returning Ritual of Pain.
+    state.players[1].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_MARCH)];
+    let before_return = enumerate_legal_actions_with_undo(&state, 1, &undo);
     assert!(
-        !crate::card_play::is_rule_active(
-            &state, 0,
-            mk_types::modifier::RuleOverride::WoundsPlayableSideways,
-        ),
-        "WoundsPlayableSideways should NOT be active for the skill owner (OtherPlayers scope)",
+        !before_return.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardSideways { card_id, .. } if card_id.as_str() == CARD_WOUND
+        )),
+        "Player 1 must not be able to play wounds sideways before returning Ritual of Pain"
     );
 
-    // Wound sideways value should remain 0 for the owner
-    let sw_val = crate::card_play::get_effective_sideways_value(
-        &state, 0, true,
-        mk_types::enums::DeedCardType::Wound,
-        None,
+    // Return Ritual of Pain → NOW player 1 can play wounds sideways for value 3.
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(
+            a,
+            LegalAction::ReturnInteractiveSkill { skill_id }
+                if skill_id.as_str() == SKILL_ARYTHEA_RITUAL_OF_PAIN
+        )
+    });
+    let after_return = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert!(
+        after_return.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardSideways { card_id, .. } if card_id.as_str() == CARD_WOUND
+        )),
+        "Player 1 should be able to play wounds sideways after returning Ritual of Pain"
     );
-    assert_eq!(sw_val, 0, "Wound sideways value should be 0 for the skill owner");
+    assert_eq!(
+        crate::card_play::get_effective_sideways_value(
+            &state,
+            1,
+            true,
+            mk_types::enums::DeedCardType::Wound,
+            None,
+        ),
+        3
+    );
 }
 
 // =========================================================================
@@ -797,32 +829,20 @@ fn solo_self_return_not_available_same_turn() {
 
 #[test]
 fn solo_self_return_expired_after_window() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Norowas, "norowas_prayer_of_weather");
-    activate_skill(&mut state, &mut undo, "norowas_prayer_of_weather");
+    let (mut state, mut undo) = setup_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_PRAYER_OF_WEATHER);
 
-    // Placement was at turn_number=0. Set turn_number=2 to simulate two turns later.
-    // The return window is placement_turn + 1, so turn_number > pt + 1 means expired.
-    state.turn_number = 2;
-
-    // solo_return_window_open checks placement_turn < turn_number (0 < 2 = true),
-    // but the EXPIRY logic in advance_turn cleans up the modifiers. Since we're testing
-    // the enumeration logic directly, the modifiers still exist here.
-    // The return should still be offered if modifiers exist and window is open.
-    // What we really want to test is that advance_turn expires them.
-    // Simulate the expiry that advance_turn would do:
+    // Turn 0 → Turn 1: returnable; Turn 1 → Turn 2: expired (turn_number > placement_turn + 1).
+    solo_advance_turn(&mut state);
+    assert_eq!(state.interactive_skill_center.len(), 1);
     solo_advance_turn(&mut state);
 
-    // After advance with turn_number > pt + 1, modifiers should be expired
-    let has_center_modifier = state.active_modifiers.iter().any(|m|
-        matches!(&m.source, mk_types::modifier::ModifierSource::Skill { skill_id, .. }
-            if skill_id.as_str() == "norowas_prayer_of_weather")
-        && matches!(m.duration, mk_types::modifier::ModifierDuration::Round)
-        && matches!(m.scope, mk_types::modifier::ModifierScope::OtherPlayers)
+    assert!(
+        state.interactive_skill_center.is_empty(),
+        "Center placements should be expired after solo return window passes"
     );
-    assert!(!has_center_modifier,
-        "Center modifiers should be expired after return window passes");
 
-    // And return should not be available (no modifiers to return)
+    // And return should not be available
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(!actions.actions.iter().any(|a|
         matches!(a, LegalAction::ReturnInteractiveSkill { .. })
@@ -896,126 +916,133 @@ fn solo_ritual_of_pain_self_return() {
 
 #[test]
 fn solo_mana_enhancement_available_next_turn() {
-    let (mut state, _undo) = setup_with_skill(Hero::Krang, "krang_mana_enhancement");
-
-    // Manually trigger mana enhancement (simulating card play with mana consumption)
-    let skill_id = mk_types::ids::SkillId::from("krang_mana_enhancement");
-    state.mana_enhancement_center = Some(mk_types::state::ManaEnhancementCenter {
-        marked_color: BasicManaColor::Red,
-        owner_id: state.players[0].id.clone(),
-        skill_id: skill_id.clone(),
-        placement_turn: state.turn_number,
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_MANA_ENHANCEMENT);
+    state.source.dice.clear();
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
     });
-    // Push the dummy center marker modifier
-    use mk_types::modifier::*;
-    use mk_types::ids::ModifierId;
-    state.active_modifiers.push(ActiveModifier {
-        id: ModifierId::from("me_marker"),
-        effect: ModifierEffect::TerrainCost {
-            terrain: TerrainOrAll::All,
-            amount: 0,
-            minimum: 0,
-            replace_cost: None,
-            coordinate: None,
-        },
-        source: ModifierSource::Skill {
-            skill_id,
-            player_id: state.players[0].id.clone(),
-        },
-        duration: ModifierDuration::Round,
-        scope: ModifierScope::OtherPlayers,
-        created_at_round: 1,
-        created_by_player_id: state.players[0].id.clone(),
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH
+        )
     });
 
     // Same turn: NOT available
-    let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(!actions.actions.iter().any(|a|
         matches!(a, LegalAction::ReturnInteractiveSkill { skill_id }
-            if skill_id.as_str() == "krang_mana_enhancement")
+            if skill_id.as_str() == SKILL_KRANG_MANA_ENHANCEMENT)
     ), "Mana Enhancement return should NOT be available on same turn");
 
-    // Advance turn
-    solo_advance_turn(&mut state);
+    // End turn via real EndTurn
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndTurn));
 
     // Next turn: available
-    let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(actions.actions.iter().any(|a|
         matches!(a, LegalAction::ReturnInteractiveSkill { skill_id }
-            if skill_id.as_str() == "krang_mana_enhancement")
+            if skill_id.as_str() == SKILL_KRANG_MANA_ENHANCEMENT)
     ), "Mana Enhancement return should be available on next turn in solo");
 }
 
 #[test]
 fn solo_mana_enhancement_expired_after_window() {
-    let (mut state, _undo) = setup_with_skill(Hero::Krang, "krang_mana_enhancement");
-
-    let skill_id = mk_types::ids::SkillId::from("krang_mana_enhancement");
-    state.mana_enhancement_center = Some(mk_types::state::ManaEnhancementCenter {
-        marked_color: BasicManaColor::Red,
-        owner_id: state.players[0].id.clone(),
-        skill_id: skill_id.clone(),
-        placement_turn: state.turn_number,
+    let (mut state, mut undo) = setup_with_skill(Hero::Krang, SKILL_KRANG_MANA_ENHANCEMENT);
+    state.source.dice.clear();
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH); 6];
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
     });
-    use mk_types::modifier::*;
-    use mk_types::ids::ModifierId;
-    state.active_modifiers.push(ActiveModifier {
-        id: ModifierId::from("me_marker"),
-        effect: ModifierEffect::TerrainCost {
-            terrain: TerrainOrAll::All,
-            amount: 0,
-            minimum: 0,
-            replace_cost: None,
-            coordinate: None,
-        },
-        source: ModifierSource::Skill {
-            skill_id,
-            player_id: state.players[0].id.clone(),
-        },
-        duration: ModifierDuration::Round,
-        scope: ModifierScope::OtherPlayers,
-        created_at_round: 1,
-        created_by_player_id: state.players[0].id.clone(),
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH
+        )
     });
 
-    // Advance twice — should expire
-    solo_advance_turn(&mut state);
-    solo_advance_turn(&mut state);
+    // End Turn 0 -> Turn 1 (still in center), then play March and end Turn 1 -> Turn 2 (expired).
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndTurn));
+    assert_eq!(state.interactive_skill_center.len(), 1);
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MARCH
+        )
+    });
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndTurn));
 
-    // Mana Enhancement center should be cleared
-    assert!(state.mana_enhancement_center.is_none(),
-        "Mana Enhancement should be expired after return window passes");
+    assert!(
+        state.interactive_skill_center.is_empty(),
+        "Mana Enhancement should be expired after return window passes"
+    );
 }
 
 #[test]
 fn time_bending_expires_center_skills() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Norowas, "norowas_prayer_of_weather");
-    activate_skill(&mut state, &mut undo, "norowas_prayer_of_weather");
+    let (mut state, mut undo) =
+        setup_two_player_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
+    state.time_of_day = TimeOfDay::Night;
+    state.source.dice.clear();
+    state.players[0].skills.extend([
+        SkillId::from(SKILL_TOVAK_MANA_OVERLOAD),
+        SkillId::from(SKILL_KRANG_MANA_ENHANCEMENT),
+        SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
+    ]);
+    state.players[0].hand = vec![CardId::from(CARD_SPACE_BENDING), CardId::from(CARD_MARCH)];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH); 5];
+    // Blue + Black mana to power Space Bending (Time Bending) at Night.
+    state.players[0].pure_mana.extend([
+        ManaToken {
+            color: ManaColor::Blue,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        },
+        ManaToken {
+            color: ManaColor::Black,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        },
+    ]);
 
-    // Confirm center modifiers exist
-    assert!(state.active_modifiers.iter().any(|m|
-        matches!(&m.scope, mk_types::modifier::ModifierScope::OtherPlayers)
-        && matches!(&m.source, mk_types::modifier::ModifierSource::Skill { skill_id, .. }
-            if skill_id.as_str() == "norowas_prayer_of_weather")
-    ), "Center modifiers should exist before Time Bending");
+    // Place Prayer of Weather, Mana Overload, Source Opening, and trigger Mana Enhancement via Time Bending.
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_NOROWAS_PRAYER_OF_WEATHER)
+    });
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_TOVAK_MANA_OVERLOAD)
+    });
+    apply_enumerated(&mut state, &mut undo, |a| *a == LegalAction::ResolveChoice { choice_index: 0 });
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_SPACE_BENDING
+        )
+    });
+    assert_eq!(state.interactive_skill_center.len(), 4);
 
-    // Simulate Time Bending: set the flag and call advance_turn with is_time_bending
-    state.players[0].flags.insert(PlayerFlags::IS_TIME_BENT_TURN);
-    // Use advance_turn_pub which calls advance_turn(state, idx, false)
-    // But we need Time Bending path. Let's manually trigger via end_turn with the right state.
-    // Actually the Time Bending flag is checked in advance_turn, so let's simulate it:
-    // The tactic state's extra_turn_pending + IS_TIME_BENT_TURN logic is different.
-    // Time Bending in advance_turn is via the `is_time_bending` parameter.
-    // We can't easily trigger it via the public API in a unit test, so let's verify
-    // that expire_interactive_skills_for_player works correctly.
-    crate::end_turn::expire_interactive_skills_for_player_pub(&state.players[0].id.clone(), &mut state);
-
-    // Center modifiers should be cleared
-    assert!(!state.active_modifiers.iter().any(|m|
-        matches!(&m.scope, mk_types::modifier::ModifierScope::OtherPlayers)
-        && matches!(&m.source, mk_types::modifier::ModifierSource::Skill { skill_id, .. }
-            if skill_id.as_str() == "norowas_prayer_of_weather")
-    ), "Center modifiers should be cleared by Time Bending expiry");
+    // End turn via real EndTurn — Time Bending grants consecutive turn and expires all owned placements.
+    let turn_before = state.turn_number;
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndTurn));
+    assert_eq!(state.current_player_index, 0);
+    assert_eq!(state.turn_number, turn_before + 1);
+    assert!(
+        state.players[0].flags.contains(PlayerFlags::IS_TIME_BENT_TURN),
+        "player 0 should now be on the Time Bending extra turn"
+    );
+    assert!(
+        state.interactive_skill_center.is_empty(),
+        "Time Bending must expire all center placements owned by the active player"
+    );
 }
 
 #[test]
@@ -1050,4 +1077,768 @@ fn multiplayer_return_still_works_after_solo_changes() {
         && matches!(&m.scope, mk_types::modifier::ModifierScope::SelfScope)
     ), "Multiplayer return benefit should be granted");
 }
+
+// =========================================================================
+// Explicit interactive skill center behavioral test matrix (#1228)
+// =========================================================================
+
+const ENEMY_PROWLERS: &str = "prowlers";
+const DIE_0: &str = "die_0";
+const DIE_1: &str = "die_1";
+const TEST_PLAYER_0: &str = "player_0";
+const TEST_PLAYER_1: &str = "player_1";
+
+fn play_march_and_end_turn(state: &mut GameState, undo: &mut UndoStack, player_idx: usize) {
+    apply_enumerated_for(state, undo, player_idx, |a| {
+        matches!(
+            a,
+            LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MARCH
+        )
+    });
+    apply_enumerated_for(state, undo, player_idx, |a| {
+        matches!(a, LegalAction::EndTurn)
+    });
+}
+
+fn has_return_action(state: &GameState, undo: &UndoStack, player_idx: usize, skill_id: &str) -> bool {
+    enumerate_legal_actions_with_undo(state, player_idx, undo)
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::ReturnInteractiveSkill { skill_id: sid } if sid.as_str() == skill_id))
+}
+
+#[test]
+fn solo_two_placements_on_different_turns_have_independent_windows() {
+    let (mut state, mut undo) = setup_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
+    state
+        .players[0]
+        .skills
+        .push(SkillId::from(SKILL_ARYTHEA_RITUAL_OF_PAIN));
+    state.players[0].hand = vec![CardId::from(CARD_MARCH); 3];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH); 12];
+
+    // Turn 0: place Prayer of Weather (placement_turn = 0). Not returnable on same turn.
+    assert_eq!(state.turn_number, 0);
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_NOROWAS_PRAYER_OF_WEATHER)
+    });
+    assert!(!has_return_action(&state, &undo, 0, SKILL_NOROWAS_PRAYER_OF_WEATHER));
+
+    // End Turn 0 → Turn 1
+    play_march_and_end_turn(&mut state, &mut undo, 0);
+    assert_eq!(state.turn_number, 1);
+
+    // Turn 1: Prayer of Weather is returnable; place Ritual of Pain (placement_turn = 1).
+    assert!(has_return_action(&state, &undo, 0, SKILL_NOROWAS_PRAYER_OF_WEATHER));
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_RITUAL_OF_PAIN)
+    });
+    // Placing Skill B on turn 1 must NOT overwrite Skill A's turn-0 window.
+    assert!(has_return_action(&state, &undo, 0, SKILL_NOROWAS_PRAYER_OF_WEATHER));
+    assert!(!has_return_action(&state, &undo, 0, SKILL_ARYTHEA_RITUAL_OF_PAIN));
+
+    // End Turn 1 → Turn 2: Skill A expires (2 > 0 + 1); only Skill B is returnable (2 == 1 + 1).
+    play_march_and_end_turn(&mut state, &mut undo, 0);
+    assert_eq!(state.turn_number, 2);
+    assert!(!has_return_action(&state, &undo, 0, SKILL_NOROWAS_PRAYER_OF_WEATHER));
+    assert!(has_return_action(&state, &undo, 0, SKILL_ARYTHEA_RITUAL_OF_PAIN));
+    assert_eq!(state.interactive_skill_center.len(), 1);
+    assert_eq!(
+        state.interactive_skill_center[0].skill_id.as_str(),
+        SKILL_ARYTHEA_RITUAL_OF_PAIN
+    );
+
+    // End Turn 2 → Turn 3: Skill B expires (3 > 1 + 1).
+    play_march_and_end_turn(&mut state, &mut undo, 0);
+    assert_eq!(state.turn_number, 3);
+    assert!(!has_return_action(&state, &undo, 0, SKILL_ARYTHEA_RITUAL_OF_PAIN));
+    assert!(state.interactive_skill_center.is_empty());
+}
+
+#[test]
+fn zero_dummy_modifiers_and_out_of_turn_return_preserves_owner_modifiers() {
+    use mk_types::modifier::{EnemyStat, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, RuleOverride};
+
+    // 1. Placing Prayer of Weather, Mana Enhancement, Source Opening, Ritual of Pain, and
+    //    Mana Overload pushes zero TerrainCost(0) and zero OtherPlayers modifiers.
+    let (mut state, mut undo) =
+        setup_two_player_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
+    state.source.dice.clear();
+    state.players[0].skills.extend([
+        SkillId::from(SKILL_ARYTHEA_RITUAL_OF_PAIN),
+        SkillId::from(SKILL_TOVAK_MANA_OVERLOAD),
+        SkillId::from(SKILL_KRANG_MANA_ENHANCEMENT),
+        SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
+    ]);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_NOROWAS_PRAYER_OF_WEATHER)
+    });
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_RITUAL_OF_PAIN)
+    });
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_TOVAK_MANA_OVERLOAD)
+    });
+    apply_enumerated(&mut state, &mut undo, |a| *a == LegalAction::ResolveChoice { choice_index: 0 });
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+
+    assert_eq!(state.interactive_skill_center.len(), 5);
+    assert!(
+        !state.active_modifiers.iter().any(|m| {
+            matches!(m.scope, ModifierScope::OtherPlayers)
+                || matches!(m.effect, ModifierEffect::TerrainCost { amount: 0, .. })
+                || matches!(
+                    m.effect,
+                    ModifierEffect::RuleOverride {
+                        rule: RuleOverride::WoundsPlayableSideways
+                    }
+                )
+        }),
+        "Non-Nature's-Vengeance placements must push zero dummy or OtherPlayers modifiers"
+    );
+
+    // Out-of-turn return of Prayer of Weather during player 0's turn must NOT delete
+    // player 0's active Turn/SelfScope TerrainCost(-2) modifier.
+    assert_eq!(state.current_player_index, 0);
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_NOROWAS_PRAYER_OF_WEATHER)
+    });
+    assert!(
+        state.active_modifiers.iter().any(|m| {
+            matches!(
+                &m.source,
+                ModifierSource::Skill { skill_id, player_id }
+                    if skill_id.as_str() == SKILL_NOROWAS_PRAYER_OF_WEATHER
+                        && player_id.as_str() == TEST_PLAYER_0
+            ) && m.duration == ModifierDuration::Turn
+                && matches!(m.scope, ModifierScope::SelfScope)
+                && matches!(m.effect, ModifierEffect::TerrainCost { amount: -2, minimum: 1, .. })
+        }),
+        "Out-of-turn return of Prayer of Weather must preserve owner's Turn/SelfScope TerrainCost(-2)"
+    );
+    assert!(
+        state.active_modifiers.iter().any(|m| {
+            matches!(
+                &m.source,
+                ModifierSource::Skill { skill_id, player_id }
+                    if skill_id.as_str() == SKILL_NOROWAS_PRAYER_OF_WEATHER
+                        && player_id.as_str() == TEST_PLAYER_1
+            ) && m.duration == ModifierDuration::Turn
+                && matches!(m.scope, ModifierScope::SelfScope)
+                && matches!(m.effect, ModifierEffect::TerrainCost { amount: -1, minimum: 1, .. })
+        }),
+        "Returner should receive Turn/SelfScope TerrainCost(-1)"
+    );
+
+    // 2. Out-of-turn return of Nature's Vengeance removes only Round/OtherPlayers
+    //    NaturesVengeanceAttackBonus and preserves owner's Combat/OneEnemy Attack(-1) + Cumbersome.
+    let (mut combat_state, mut combat_undo) = setup_two_player_combat_with_skill(
+        Hero::Braevalar,
+        SKILL_BRAEVALAR_NATURES_VENGEANCE,
+        &[ENEMY_PROWLERS],
+    );
+    apply_enumerated(&mut combat_state, &mut combat_undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE)
+    });
+    assert!(combat_state.active_modifiers.iter().any(|m| {
+        matches!(m.scope, ModifierScope::OtherPlayers)
+            && matches!(m.effect, ModifierEffect::NaturesVengeanceAttackBonus { amount: 1 })
+    }));
+
+    apply_enumerated_for(&mut combat_state, &mut combat_undo, 1, |a| {
+        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE)
+    });
+    assert!(combat_state.interactive_skill_center.is_empty());
+    assert!(
+        !combat_state.active_modifiers.iter().any(|m| {
+            matches!(m.scope, ModifierScope::OtherPlayers)
+                && matches!(m.effect, ModifierEffect::NaturesVengeanceAttackBonus { .. })
+        }),
+        "OtherPlayers NaturesVengeanceAttackBonus must be removed on return"
+    );
+    assert!(
+        combat_state.active_modifiers.iter().any(|m| {
+            matches!(
+                &m.source,
+                ModifierSource::Skill { skill_id, player_id }
+                    if skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE
+                        && player_id.as_str() == TEST_PLAYER_0
+            ) && matches!(m.scope, ModifierScope::OneEnemy { .. })
+                && matches!(
+                    m.effect,
+                    ModifierEffect::EnemyStat {
+                        stat: EnemyStat::Attack,
+                        amount: -1,
+                        ..
+                    }
+                )
+        }),
+        "Owner's Combat/OneEnemy Attack(-1) modifier must survive out-of-turn return"
+    );
+    assert!(
+        combat_state.active_modifiers.iter().any(|m| {
+            matches!(
+                &m.source,
+                ModifierSource::Skill { skill_id, player_id }
+                    if skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE
+                        && player_id.as_str() == TEST_PLAYER_0
+            ) && matches!(m.scope, ModifierScope::OneEnemy { .. })
+                && matches!(
+                    m.effect,
+                    ModifierEffect::GrantEnemyAbility {
+                        ability: EnemyAbilityType::Cumbersome
+                    }
+                )
+        }),
+        "Owner's Combat/OneEnemy Cumbersome modifier must survive out-of-turn return"
+    );
+}
+
+#[test]
+fn mana_overload_eligibility_no_owner_self_trigger_and_solo_mixed_window() {
+    // 1. Multiplayer: owner cannot trigger their own Mana Overload and neither player sees it as ReturnInteractiveSkill.
+    let (mut mp, mut mp_undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    mp.source.dice.clear();
+    mp.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_MARCH)];
+    mp.players[0].deck = vec![CardId::from(CARD_MARCH); 6];
+    mp.players[1].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_MARCH)];
+    mp.players[1].deck = vec![CardId::from(CARD_MARCH); 6];
+
+    apply_enumerated(&mut mp, &mut mp_undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_TOVAK_MANA_OVERLOAD)
+    });
+    // Choose Green (index 2) — also grants player 0 a Green mana token.
+    apply_enumerated(&mut mp, &mut mp_undo, |a| *a == LegalAction::ResolveChoice { choice_index: 2 });
+
+    assert!(!has_return_action(&mp, &mp_undo, 0, SKILL_TOVAK_MANA_OVERLOAD));
+    assert!(!has_return_action(&mp, &mp_undo, 1, SKILL_TOVAK_MANA_OVERLOAD));
+
+    // Owner powers March with Green mana → MUST NOT self-trigger Mana Overload (+4 only, center intact).
+    apply_enumerated_for(&mut mp, &mut mp_undo, 0, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    assert_eq!(mp.players[0].move_points, 4);
+    assert_eq!(mp.interactive_skill_center.len(), 1);
+
+    // End player 0's turn → player 1 powers March with Green → triggers Mana Overload (+8 total) and clears center.
+    apply_enumerated_for(&mut mp, &mut mp_undo, 0, |a| matches!(a, LegalAction::EndTurn));
+    assert_eq!(mp.current_player_index, 1);
+    mp.players[1].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    apply_enumerated_for(&mut mp, &mut mp_undo, 1, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    assert_eq!(mp.players[1].move_points, 8);
+    assert!(mp.interactive_skill_center.is_empty());
+
+    // 2. Solo Edge Case #3: Mana Overload placed on turn 0 + Prayer of Weather placed on turn 1.
+    let (mut solo_base, mut solo_undo) = setup_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
+    solo_base.source.dice.clear();
+    solo_base
+        .players[0]
+        .skills
+        .push(SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER));
+    solo_base.players[0].hand = vec![CardId::from(CARD_MARCH); 3];
+    solo_base.players[0].deck = vec![CardId::from(CARD_MARCH); 12];
+
+    apply_enumerated(&mut solo_base, &mut solo_undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_TOVAK_MANA_OVERLOAD)
+    });
+    apply_enumerated(&mut solo_base, &mut solo_undo, |a| *a == LegalAction::ResolveChoice { choice_index: 2 });
+
+    // Turn 0 (same turn): cannot self-trigger Mana Overload and never offered as ReturnInteractiveSkill.
+    assert!(!has_return_action(&solo_base, &solo_undo, 0, SKILL_TOVAK_MANA_OVERLOAD));
+    apply_enumerated(&mut solo_base, &mut solo_undo, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    assert_eq!(solo_base.players[0].move_points, 4);
+    assert_eq!(solo_base.interactive_skill_center.len(), 1);
+
+    // End Turn 0 → Turn 1, then place Prayer of Weather on Turn 1.
+    apply_enumerated(&mut solo_base, &mut solo_undo, |a| matches!(a, LegalAction::EndTurn));
+    assert_eq!(solo_base.turn_number, 1);
+    apply_enumerated(&mut solo_base, &mut solo_undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_NOROWAS_PRAYER_OF_WEATHER)
+    });
+    // On Turn 1: Prayer of Weather is NOT returnable yet; Mana Overload is never manually returnable.
+    assert!(!has_return_action(&solo_base, &solo_undo, 0, SKILL_NOROWAS_PRAYER_OF_WEATHER));
+    assert!(!has_return_action(&solo_base, &solo_undo, 0, SKILL_TOVAK_MANA_OVERLOAD));
+
+    // Branch A: On Turn 1, Mana Overload CAN auto-trigger for the solo player (+8 move) while Prayer stays.
+    let mut branch_a = solo_base.clone();
+    let mut undo_a = UndoStack::new();
+    branch_a.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    apply_enumerated(&mut branch_a, &mut undo_a, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    assert_eq!(branch_a.players[0].move_points, 8);
+    assert_eq!(branch_a.interactive_skill_center.len(), 1);
+    assert_eq!(
+        branch_a.interactive_skill_center[0].skill_id.as_str(),
+        SKILL_NOROWAS_PRAYER_OF_WEATHER
+    );
+
+    // Branch B: Don't trigger Mana Overload on Turn 1 → End Turn 1 → Turn 2:
+    // Mana Overload expires without triggering while Prayer of Weather becomes returnable.
+    let mut branch_b = solo_base;
+    let mut undo_b = UndoStack::new();
+    play_march_and_end_turn(&mut branch_b, &mut undo_b, 0);
+    assert_eq!(branch_b.turn_number, 2);
+    assert!(has_return_action(&branch_b, &undo_b, 0, SKILL_NOROWAS_PRAYER_OF_WEATHER));
+    assert_eq!(branch_b.interactive_skill_center.len(), 1);
+    assert_eq!(
+        branch_b.interactive_skill_center[0].skill_id.as_str(),
+        SKILL_NOROWAS_PRAYER_OF_WEATHER
+    );
+    branch_b.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    apply_enumerated(&mut branch_b, &mut undo_b, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    assert_eq!(
+        branch_b.players[0].move_points, 4,
+        "Expired Mana Overload must not grant +4 bonus on turn 2"
+    );
+}
+
+#[test]
+fn source_opening_end_to_end_in_turn_and_out_of_turn_across_real_end_turn() {
+    let setup_source_opening = || {
+        let (mut state, undo) =
+            setup_two_player_with_skill(Hero::Goldyx, SKILL_GOLDYX_SOURCE_OPENING);
+        state.players[0].hand = vec![CardId::from(CARD_MARCH); 2];
+        state.players[0].deck = vec![CardId::from(CARD_MARCH); 6];
+        state.players[1].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_SPACE_BENDING)];
+        state.players[1].deck = vec![CardId::from(CARD_MARCH); 6];
+        state.source.dice = vec![
+            SourceDie {
+                id: mk_types::ids::SourceDieId::from(DIE_0),
+                color: ManaColor::Green,
+                is_depleted: false,
+                taken_by_player_id: None,
+            },
+            SourceDie {
+                id: mk_types::ids::SourceDieId::from(DIE_1),
+                color: ManaColor::Blue,
+                is_depleted: false,
+                taken_by_player_id: None,
+            },
+        ];
+        (state, undo)
+    };
+
+    // Case 1: In-turn return after Goldyx's real EndTurn.
+    let (mut state, mut undo) = setup_source_opening();
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    // Skip reroll (index 0) → placed in center.
+    apply_enumerated(&mut state, &mut undo, |a| *a == LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(state.interactive_skill_center.len(), 1);
+
+    // Goldyx executes real EndTurn → placement MUST survive!
+    play_march_and_end_turn(&mut state, &mut undo, 0);
+    assert_eq!(state.current_player_index, 1);
+    assert_eq!(
+        state.interactive_skill_center.len(),
+        1,
+        "Owner EndTurn must not wipe unreturned Source Opening from center"
+    );
+    assert!(has_return_action(&state, &undo, 1, SKILL_GOLDYX_SOURCE_OPENING));
+
+    // Player 1 returns Source Opening → removed from center (cannot be returned twice).
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    assert!(state.interactive_skill_center.is_empty());
+    assert!(!has_return_action(&state, &undo, 1, SKILL_GOLDYX_SOURCE_OPENING));
+    assert_eq!(state.pending_source_opening_returns.len(), 1);
+
+    // Player 1 uses normal Green die on March and Source Opening's extra Blue die on Space Bending (Spell).
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_SPACE_BENDING)
+    });
+    assert_eq!(state.players[1].used_die_ids.len(), 2);
+
+    // Player 1 executes real EndTurn → Goldyx gains 1 Blue crystal (extra die) and Player 1 gets SourceOpeningReroll(DIE_1).
+    let blue_before = state.players[0].crystals.blue;
+    let green_before = state.players[0].crystals.green;
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| matches!(a, LegalAction::EndTurn));
+    assert_eq!(state.players[0].crystals.blue, blue_before + 1);
+    assert_eq!(state.players[0].crystals.green, green_before);
+    assert!(matches!(
+        state.players[1].pending.active,
+        Some(mk_types::pending::ActivePending::SourceOpeningReroll { ref die_id })
+            if die_id.as_str() == DIE_1
+    ));
+    assert!(state.pending_source_opening_returns.is_empty());
+
+    // Complete reroll choice → EndTurn resumes cleanly to player 0.
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::ResolveSourceOpeningReroll { reroll: false })
+    });
+    assert_eq!(state.current_player_index, 0);
+
+    // Case 2 (Edge Case #1): Out-of-turn return during Goldyx's turn, followed by Goldyx's real EndTurn.
+    let (mut oot, mut oot_undo) = setup_source_opening();
+    apply_enumerated(&mut oot, &mut oot_undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    apply_enumerated(&mut oot, &mut oot_undo, |a| *a == LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(oot.current_player_index, 0);
+
+    // Player 1 returns Source Opening out-of-turn during Goldyx's turn.
+    apply_enumerated_for(&mut oot, &mut oot_undo, 1, |a| {
+        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    assert!(oot.interactive_skill_center.is_empty());
+    assert!(!has_return_action(&oot, &oot_undo, 1, SKILL_GOLDYX_SOURCE_OPENING));
+    assert_eq!(oot.pending_source_opening_returns.len(), 1);
+
+    // Goldyx executes real EndTurn → must NOT clear Player 1's ReturnedSourceOpening or ExtraSourceDie.
+    play_march_and_end_turn(&mut oot, &mut oot_undo, 0);
+    assert_eq!(oot.current_player_index, 1);
+    assert_eq!(
+        oot.pending_source_opening_returns.len(),
+        1,
+        "Goldyx's EndTurn must not clear Player 1's out-of-turn ReturnedSourceOpening settlement"
+    );
+
+    // Player 1 spends both dice on their turn (normal Green on March, extra Blue on Space Bending)
+    // and executes real EndTurn → Goldyx gains Blue crystal + reroll prompt.
+    apply_enumerated_for(&mut oot, &mut oot_undo, 1, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    apply_enumerated_for(&mut oot, &mut oot_undo, 1, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_SPACE_BENDING)
+    });
+    let oot_blue_before = oot.players[0].crystals.blue;
+    let oot_green_before = oot.players[0].crystals.green;
+    apply_enumerated_for(&mut oot, &mut oot_undo, 1, |a| matches!(a, LegalAction::EndTurn));
+    assert_eq!(oot.players[0].crystals.blue, oot_blue_before + 1);
+    assert_eq!(oot.players[0].crystals.green, oot_green_before);
+    assert!(matches!(
+        oot.players[1].pending.active,
+        Some(mk_types::pending::ActivePending::SourceOpeningReroll { ref die_id })
+            if die_id.as_str() == DIE_1
+    ));
+    assert!(oot.pending_source_opening_returns.is_empty());
+}
+
+#[test]
+fn the_right_moment_and_owner_turn_start_expire_only_owners_placements() {
+    use mk_types::modifier::{ModifierEffect, ModifierScope, ModifierSource};
+
+    // Setup 2-player game where BOTH player 0 and player 1 hold center placements simultaneously
+    // (including Mana Overload, Mana Enhancement, Source Opening, and Nature's Vengeance with
+    // OtherPlayers modifiers) plus an unsettled pending Source Opening return.
+    let (mut state, mut undo) =
+        setup_two_player_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
+    state.source.dice.clear();
+    state.players[0].hand = vec![CardId::from(CARD_MARCH); 3];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH); 6];
+    state.players[0].selected_tactic = Some(mk_types::TacticId::from(TACTIC_THE_RIGHT_MOMENT));
+    state.players[1].hand = vec![CardId::from(CARD_MARCH); 3];
+    state.players[1].deck = vec![CardId::from(CARD_MARCH); 6];
+
+    // Player 0's placements
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        0,
+        &SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER),
+        InteractiveSkillPayload::PrayerOfWeather,
+    );
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        0,
+        &SkillId::from(SKILL_TOVAK_MANA_OVERLOAD),
+        InteractiveSkillPayload::ManaOverload {
+            marked_color: ManaColor::Red,
+        },
+    );
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        0,
+        &SkillId::from(SKILL_KRANG_MANA_ENHANCEMENT),
+        InteractiveSkillPayload::ManaEnhancement {
+            marked_color: BasicManaColor::Blue,
+        },
+    );
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        0,
+        &SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
+        InteractiveSkillPayload::SourceOpening,
+    );
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        0,
+        &SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE),
+        InteractiveSkillPayload::NaturesVengeance,
+    );
+
+    // Player 1's placements + returned Source Opening settlement
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        1,
+        &SkillId::from(SKILL_ARYTHEA_RITUAL_OF_PAIN),
+        InteractiveSkillPayload::RitualOfPain,
+    );
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        1,
+        &SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE),
+        InteractiveSkillPayload::NaturesVengeance,
+    );
+    state
+        .pending_source_opening_returns
+        .push(ReturnedSourceOpening {
+            owner_id: PlayerId::from(TEST_PLAYER_0),
+            returning_player_id: PlayerId::from(TEST_PLAYER_1),
+            used_die_count_at_return: 0,
+        });
+
+    // 1. The Right Moment via real ActivateTactic + EndTurn:
+    //    increments turn_number, expires ALL of player 0's placements + OtherPlayers modifiers,
+    //    and leaves player 1's placements, OtherPlayers modifier, and Source Opening settlement intact.
+    let turn_before = state.turn_number;
+    apply_enumerated_for(&mut state, &mut undo, 0, |a| {
+        matches!(a, LegalAction::ActivateTactic)
+    });
+    play_march_and_end_turn(&mut state, &mut undo, 0);
+
+    assert_eq!(state.current_player_index, 0);
+    assert_eq!(state.turn_number, turn_before + 1);
+    assert!(
+        !state
+            .interactive_skill_center
+            .iter()
+            .any(|p| p.owner_id.as_str() == TEST_PLAYER_0),
+        "The Right Moment must expire all placements owned by player 0"
+    );
+    assert_eq!(
+        state
+            .interactive_skill_center
+            .iter()
+            .filter(|p| p.owner_id.as_str() == TEST_PLAYER_1)
+            .count(),
+        2,
+        "The Right Moment must leave player 1's placements intact"
+    );
+    assert!(!state.active_modifiers.iter().any(|m| {
+        matches!(m.scope, ModifierScope::OtherPlayers)
+            && matches!(&m.source, ModifierSource::Skill { player_id, .. } if player_id.as_str() == TEST_PLAYER_0)
+    }));
+    assert!(state.active_modifiers.iter().any(|m| {
+        matches!(m.scope, ModifierScope::OtherPlayers)
+            && matches!(m.effect, ModifierEffect::NaturesVengeanceAttackBonus { amount: 1 })
+            && matches!(&m.source, ModifierSource::Skill { player_id, .. } if player_id.as_str() == TEST_PLAYER_1)
+    }));
+    assert_eq!(state.pending_source_opening_returns.len(), 1);
+
+    // 2. Multiplayer owner turn start: player 0 re-places Prayer of Weather and ends turn →
+    //    player 1's turn starts → player 1's placements expire while player 0's Prayer survives.
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        0,
+        &SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER),
+        InteractiveSkillPayload::PrayerOfWeather,
+    );
+    play_march_and_end_turn(&mut state, &mut undo, 0);
+    assert_eq!(state.current_player_index, 1);
+    assert!(
+        !state
+            .interactive_skill_center
+            .iter()
+            .any(|p| p.owner_id.as_str() == TEST_PLAYER_1),
+        "Player 1's placements must expire when player 1's turn starts"
+    );
+    assert!(
+        state
+            .interactive_skill_center
+            .iter()
+            .any(|p| p.owner_id.as_str() == TEST_PLAYER_0
+                && p.skill_id.as_str() == SKILL_NOROWAS_PRAYER_OF_WEATHER),
+        "Player 0's placement must survive into player 1's turn"
+    );
+}
+
+#[test]
+fn round_cleanup_via_real_end_turn_clears_center_and_source_opening_returns() {
+    use mk_types::modifier::ModifierEffect;
+
+    let (mut state, mut undo) =
+        setup_two_player_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
+    state.source.dice.clear();
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].deck.clear();
+    state.players[1].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[1].deck = vec![CardId::from(CARD_MARCH); 4];
+
+    // End of round already announced by player 0; player 1 is on the final turn of Round 1.
+    state.end_of_round_announced_by = Some(PlayerId::from(TEST_PLAYER_0));
+    state.players_with_final_turn = vec![PlayerId::from(TEST_PLAYER_1)];
+    state.current_player_index = 1;
+
+    // Populate center with Mana Overload, Mana Enhancement, Source Opening, Nature's Vengeance,
+    // plus an unsettled ReturnedSourceOpening belonging to player 0 (never ended another turn).
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        0,
+        &SkillId::from(SKILL_TOVAK_MANA_OVERLOAD),
+        InteractiveSkillPayload::ManaOverload {
+            marked_color: ManaColor::Red,
+        },
+    );
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        0,
+        &SkillId::from(SKILL_KRANG_MANA_ENHANCEMENT),
+        InteractiveSkillPayload::ManaEnhancement {
+            marked_color: BasicManaColor::Green,
+        },
+    );
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        0,
+        &SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
+        InteractiveSkillPayload::SourceOpening,
+    );
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        0,
+        &SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE),
+        InteractiveSkillPayload::NaturesVengeance,
+    );
+    state
+        .pending_source_opening_returns
+        .push(ReturnedSourceOpening {
+            owner_id: PlayerId::from(TEST_PLAYER_1),
+            returning_player_id: PlayerId::from(TEST_PLAYER_0),
+            used_die_count_at_return: 0,
+        });
+
+    assert_eq!(state.round, 1);
+    play_march_and_end_turn(&mut state, &mut undo, 1);
+
+    assert_eq!(state.round, 2, "final turn EndTurn should transition to Round 2");
+    assert!(
+        state.interactive_skill_center.is_empty(),
+        "end_round must clear all remaining interactive_skill_center placements"
+    );
+    assert!(
+        state.pending_source_opening_returns.is_empty(),
+        "end_round must clear unsettled pending_source_opening_returns"
+    );
+    assert!(
+        !state
+            .active_modifiers
+            .iter()
+            .any(|m| matches!(m.effect, ModifierEffect::NaturesVengeanceAttackBonus { .. })),
+        "end_round must expire Round-duration NaturesVengeanceAttackBonus modifiers"
+    );
+}
+
+#[test]
+fn gamestate_serde_round_trip_preserves_explicit_interactive_skill_center() {
+    let (mut state, _undo) =
+        setup_two_player_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
+
+    state.interactive_skill_center = vec![
+        InteractiveSkillPlacement {
+            skill_id: SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER),
+            owner_id: PlayerId::from(TEST_PLAYER_0),
+            placement_turn: 0,
+            payload: InteractiveSkillPayload::PrayerOfWeather,
+        },
+        InteractiveSkillPlacement {
+            skill_id: SkillId::from(SKILL_ARYTHEA_RITUAL_OF_PAIN),
+            owner_id: PlayerId::from(TEST_PLAYER_0),
+            placement_turn: 1,
+            payload: InteractiveSkillPayload::RitualOfPain,
+        },
+        InteractiveSkillPlacement {
+            skill_id: SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE),
+            owner_id: PlayerId::from(TEST_PLAYER_1),
+            placement_turn: 2,
+            payload: InteractiveSkillPayload::NaturesVengeance,
+        },
+        InteractiveSkillPlacement {
+            skill_id: SkillId::from(SKILL_TOVAK_MANA_OVERLOAD),
+            owner_id: PlayerId::from(TEST_PLAYER_0),
+            placement_turn: 3,
+            payload: InteractiveSkillPayload::ManaOverload {
+                marked_color: ManaColor::Black,
+            },
+        },
+        InteractiveSkillPlacement {
+            skill_id: SkillId::from(SKILL_KRANG_MANA_ENHANCEMENT),
+            owner_id: PlayerId::from(TEST_PLAYER_1),
+            placement_turn: 4,
+            payload: InteractiveSkillPayload::ManaEnhancement {
+                marked_color: BasicManaColor::White,
+            },
+        },
+        InteractiveSkillPlacement {
+            skill_id: SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
+            owner_id: PlayerId::from(TEST_PLAYER_0),
+            placement_turn: 5,
+            payload: InteractiveSkillPayload::SourceOpening,
+        },
+    ];
+    state.pending_source_opening_returns = vec![ReturnedSourceOpening {
+        owner_id: PlayerId::from(TEST_PLAYER_0),
+        returning_player_id: PlayerId::from(TEST_PLAYER_1),
+        used_die_count_at_return: 1,
+    }];
+    state.players[0]
+        .skill_flip_state
+        .flipped_skills
+        .push(SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER));
+
+    let json_val = serde_json::to_value(&state).unwrap();
+    assert!(json_val.get("mana_overload_center").is_none());
+    assert!(json_val.get("mana_enhancement_center").is_none());
+    assert!(json_val.get("source_opening_center").is_none());
+    assert!(json_val["players"][0]["skill_flip_state"]
+        .get("placement_turn")
+        .is_none());
+
+    let restored: GameState = serde_json::from_value(json_val).unwrap();
+    assert_eq!(restored.interactive_skill_center, state.interactive_skill_center);
+    assert_eq!(
+        restored.pending_source_opening_returns,
+        state.pending_source_opening_returns
+    );
+    assert_eq!(
+        restored.players[0].skill_flip_state.flipped_skills,
+        state.players[0].skill_flip_state.flipped_skills
+    );
+}
+
 

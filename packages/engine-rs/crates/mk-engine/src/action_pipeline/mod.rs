@@ -33,7 +33,6 @@ pub use sites::try_negate_wound_with_fortitude;
 pub use crate::select_enemy::apply_select_enemy_effects_pub;
 pub(crate) use units::{apply_attack_with_modifiers, execute_unit_ability, UnitAbilityActor};
 pub use skills::{apply_power_of_pain_pub, push_passive_skill_modifiers};
-pub use skills_interactive::place_skill_in_center_pub;
 
 // Crate-internal re-exports (used by other modules within this crate)
 pub(crate) use conversions::{effective_influence_to_block_cost, effective_move_to_attack_cost};

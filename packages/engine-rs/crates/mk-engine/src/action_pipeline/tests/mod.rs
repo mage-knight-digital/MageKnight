@@ -25,18 +25,32 @@ pub(super) fn setup_playing_game(hand: Vec<&str>) -> GameState {
     state
 }
 
+pub(super) fn apply_enumerated_for(
+    state: &mut GameState,
+    undo: &mut UndoStack,
+    player_idx: usize,
+    select: impl Fn(&LegalAction) -> bool,
+) -> ApplyResult {
+    let legal = enumerate_legal_actions_with_undo(state, player_idx, undo);
+    let action = legal
+        .actions
+        .iter()
+        .find(|action| select(action))
+        .unwrap_or_else(|| {
+            panic!(
+                "expected action missing for player {player_idx} from {:?}",
+                legal.actions
+            )
+        });
+    apply_legal_action(state, undo, player_idx, action, legal.epoch).unwrap()
+}
+
 pub(super) fn apply_enumerated(
     state: &mut GameState,
     undo: &mut UndoStack,
     select: impl Fn(&LegalAction) -> bool,
 ) -> ApplyResult {
-    let legal = enumerate_legal_actions_with_undo(state, 0, undo);
-    let action = legal
-        .actions
-        .iter()
-        .find(|action| select(action))
-        .unwrap_or_else(|| panic!("expected action missing from {:?}", legal.actions));
-    apply_legal_action(state, undo, 0, action, legal.epoch).unwrap()
+    apply_enumerated_for(state, undo, 0, select)
 }
 
 pub(super) fn setup_combat_game(enemy_ids: &[&str]) -> GameState {
@@ -97,6 +111,8 @@ pub(super) fn setup_with_skill(hero: Hero, skill_id: &str) -> (GameState, UndoSt
 
 pub(super) fn setup_two_player_with_skill(hero: Hero, skill_id: &str) -> (GameState, UndoStack) {
     let (mut state, undo) = setup_with_skill(hero, skill_id);
+    // Multiplayer game: no solo dummy player.
+    state.dummy_player = None;
     // Add a second player
     let mut p1 = state.players[0].clone();
     p1.id = mk_types::ids::PlayerId::from("player_1");

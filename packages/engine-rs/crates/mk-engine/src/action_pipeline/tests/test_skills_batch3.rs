@@ -27,8 +27,17 @@ fn mana_overload_color_select_sets_center() {
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: 0 }, epoch).unwrap();
     // Center should be set with Red
-    let center = state.mana_overload_center.as_ref().expect("center should be set");
-    assert_eq!(center.marked_color, ManaColor::Red);
+    let center = state
+        .interactive_skill_center
+        .iter()
+        .find(|p| p.skill_id.as_str() == mk_data::skills::SKILL_TOVAK_MANA_OVERLOAD)
+        .expect("center placement should be set");
+    assert_eq!(
+        center.payload,
+        InteractiveSkillPayload::ManaOverload {
+            marked_color: ManaColor::Red
+        }
+    );
     assert_eq!(center.owner_id.as_str(), "player_0");
 }
 
@@ -54,7 +63,10 @@ fn mana_overload_trigger_on_matching_color() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: 2 }, epoch).unwrap();
-    assert!(state.mana_overload_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaOverload { .. })));
 
     // Switch to player_1 and give them a green mana token + march card
     switch_to_player_1(&mut state);
@@ -76,7 +88,7 @@ fn mana_overload_trigger_on_matching_color() {
     // March powered = 4 move, Mana Overload trigger = +4 move → 8 total
     assert_eq!(state.players[1].move_points, initial_move + 4 + 4);
     // Center should be cleared
-    assert!(state.mana_overload_center.is_none());
+    assert!(state.interactive_skill_center.is_empty());
 }
 
 #[test]
@@ -87,7 +99,10 @@ fn mana_overload_no_trigger_wrong_color() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: 0 }, epoch).unwrap();
-    assert!(state.mana_overload_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaOverload { .. })));
 
     // Player 1 powers march with GREEN (not Red) → no trigger
     switch_to_player_1(&mut state);
@@ -107,7 +122,10 @@ fn mana_overload_no_trigger_wrong_color() {
     // March powered = 4 move, no bonus (wrong color)
     assert_eq!(state.players[1].move_points, 4);
     // Center should still be set
-    assert!(state.mana_overload_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaOverload { .. })));
 }
 
 #[test]
@@ -149,9 +167,17 @@ fn mana_enhancement_trigger_on_basic_mana() {
     // Should gain 1 green crystal
     assert_eq!(state.players[0].crystals.green, initial_green_crystals + 1);
     // Center should be set
-    assert!(state.mana_enhancement_center.is_some());
-    let center = state.mana_enhancement_center.as_ref().unwrap();
-    assert_eq!(center.marked_color, mk_types::enums::BasicManaColor::Green);
+    let center = state
+        .interactive_skill_center
+        .iter()
+        .find(|p| p.skill_id.as_str() == mk_data::skills::SKILL_KRANG_MANA_ENHANCEMENT)
+        .expect("center placement should be set");
+    assert_eq!(
+        center.payload,
+        InteractiveSkillPayload::ManaEnhancement {
+            marked_color: mk_types::enums::BasicManaColor::Green,
+        }
+    );
 }
 
 #[test]
@@ -174,7 +200,7 @@ fn mana_enhancement_no_trigger_gold_mana() {
         }, epoch).unwrap();
     // No crystal gain (gold mana not basic)
     assert_eq!(state.players[0].crystals, initial_crystals);
-    assert!(state.mana_enhancement_center.is_none());
+    assert!(state.interactive_skill_center.is_empty());
 }
 
 #[test]
@@ -194,7 +220,10 @@ fn mana_enhancement_return_gives_mana_token() {
             hand_index: 0, card_id: CardId::from("march"),
             mana_color: Some(mk_types::enums::BasicManaColor::Green),
         }, epoch).unwrap();
-    assert!(state.mana_enhancement_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaEnhancement { .. })));
 
     // Player 1 returns the skill
     switch_to_player_1(&mut state);
@@ -208,7 +237,7 @@ fn mana_enhancement_return_gives_mana_token() {
     assert_eq!(state.players[1].pure_mana.len(), initial_p1_mana + 1);
     assert_eq!(state.players[1].pure_mana.last().unwrap().color, ManaColor::Green);
     // Center should be cleared
-    assert!(state.mana_enhancement_center.is_none());
+    assert!(state.interactive_skill_center.is_empty());
 }
 
 #[test]
@@ -281,9 +310,13 @@ fn source_opening_skip_reroll_sets_center() {
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: 0 }, epoch).unwrap();
     // Center should be set
-    assert!(state.source_opening_center.is_some());
-    let center = state.source_opening_center.as_ref().unwrap();
+    let center = state
+        .interactive_skill_center
+        .iter()
+        .find(|p| p.skill_id.as_str() == mk_data::skills::SKILL_GOLDYX_SOURCE_OPENING)
+        .expect("Source Opening placement should be in center");
     assert_eq!(center.owner_id.as_str(), "player_0");
+    assert_eq!(center.payload, InteractiveSkillPayload::SourceOpening);
 }
 
 #[test]
@@ -296,7 +329,10 @@ fn source_opening_reroll_die_sets_center() {
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: 1 }, epoch).unwrap();
     // Center should be set
-    assert!(state.source_opening_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| p.payload == InteractiveSkillPayload::SourceOpening));
     // RNG should have been consumed (reroll)
     assert!(state.rng.counter > initial_rng_counter);
 }
@@ -333,7 +369,10 @@ fn source_opening_no_dice_skips_to_center() {
     activate_skill(&mut state, &mut undo, "goldyx_source_opening");
     // Should skip straight to center (no pending choice)
     assert!(state.players[0].pending.active.is_none());
-    assert!(state.source_opening_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| p.payload == InteractiveSkillPayload::SourceOpening));
 }
 
 // =========================================================================
@@ -450,7 +489,10 @@ fn mana_overload_no_trigger_on_basic_play() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: 0 }, epoch).unwrap();
-    assert!(state.mana_overload_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaOverload { .. })));
 
     // Player 1 plays march BASIC (not powered) → should NOT trigger
     switch_to_player_1(&mut state);
@@ -464,7 +506,10 @@ fn mana_overload_no_trigger_on_basic_play() {
     // March basic = 2 move, no overload bonus
     assert_eq!(state.players[1].move_points, initial_move + 2);
     // Center should still be set
-    assert!(state.mana_overload_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaOverload { .. })));
 }
 
 #[test]
@@ -476,7 +521,10 @@ fn mana_overload_no_trigger_on_effect_without_applicable_type() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: 3 }, epoch).unwrap();
-    assert!(state.mana_overload_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaOverload { .. })));
 
     // Player 1 powers "tranquility" (White card: powered = Heal 2 → no Move/Influence/Attack/Block)
     switch_to_player_1(&mut state);
@@ -493,7 +541,10 @@ fn mana_overload_no_trigger_on_effect_without_applicable_type() {
             mana_color: Some(mk_types::enums::BasicManaColor::White),
         }, epoch).unwrap();
     // Center should still be set (no applicable bonus type)
-    assert!(state.mana_overload_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaOverload { .. })));
 }
 
 #[test]
@@ -505,7 +556,10 @@ fn mana_overload_no_trigger_on_gold_mana() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: 2 }, epoch).unwrap();
-    assert!(state.mana_overload_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaOverload { .. })));
 
     // Player 1 powers march with Gold mana (not Green)
     switch_to_player_1(&mut state);
@@ -524,7 +578,10 @@ fn mana_overload_no_trigger_on_gold_mana() {
         }, epoch).unwrap();
     // March powered = 4 move, no overload bonus (Gold mana used, not Green)
     assert_eq!(state.players[1].move_points, 4);
-    assert!(state.mana_overload_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaOverload { .. })));
 }
 
 #[test]
@@ -579,7 +636,10 @@ fn mana_enhancement_trigger_on_unit_activation() {
         }, epoch).unwrap();
     // Should gain 1 green crystal from Mana Enhancement
     assert_eq!(state.players[0].crystals.green, initial_green_crystals + 1);
-    assert!(state.mana_enhancement_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaEnhancement { .. })));
 }
 
 #[test]
@@ -622,7 +682,7 @@ fn mana_enhancement_no_trigger_on_unit_gold_mana() {
         }, epoch).unwrap();
     // No crystal gain (Gold mana not basic)
     assert_eq!(state.players[0].crystals, initial_crystals);
-    assert!(state.mana_enhancement_center.is_none());
+    assert!(state.interactive_skill_center.is_empty());
 }
 
 #[test]
@@ -643,20 +703,26 @@ fn mana_enhancement_expires_at_owner_turn_start() {
             hand_index: 0, card_id: CardId::from("march"),
             mana_color: Some(mk_types::enums::BasicManaColor::Green),
         }, epoch).unwrap();
-    assert!(state.mana_enhancement_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaEnhancement { .. })));
 
     // Simulate advance_turn twice: player_0 → player_1 → back to player_0
     // First advance: player_0 to player_1 (mana enhancement should persist)
     state.players[0].flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
     crate::end_turn::advance_turn_pub(&mut state, 0);
     // Now it's player_1's turn. Center should still exist because it's not owner's turn yet.
-    assert!(state.mana_enhancement_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaEnhancement { .. })));
 
     // Second advance: player_1 to player_0 (should expire)
     state.players[1].flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
     crate::end_turn::advance_turn_pub(&mut state, 1);
     // Now it's player_0 (Krang) again. Center should be cleared.
-    assert!(state.mana_enhancement_center.is_none());
+    assert!(state.interactive_skill_center.is_empty());
 }
 
 // =========================================================================
@@ -672,7 +738,10 @@ fn source_opening_no_crystal_when_no_extra_die_used() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
         &LegalAction::ResolveChoice { choice_index: skip_idx }, epoch).unwrap();
-    assert!(state.source_opening_center.is_some());
+    assert!(state
+        .interactive_skill_center
+        .iter()
+        .any(|p| p.payload == InteractiveSkillPayload::SourceOpening));
 
     // Player 1 returns the skill
     switch_to_player_1(&mut state);
@@ -835,12 +904,13 @@ fn source_opening_center_cleared_after_end_turn_no_extra_die() {
         &LegalAction::ReturnInteractiveSkill {
             skill_id: mk_types::ids::SkillId::from("goldyx_source_opening"),
         }, epoch).unwrap();
-    assert!(state.source_opening_center.is_some());
+    assert!(state.interactive_skill_center.is_empty());
+    assert_eq!(state.pending_source_opening_returns.len(), 1);
 
-    // End turn check with no extra die → should clear center
+    // End turn check with no extra die → should clear pending settlement
     let got_crystal = crate::end_turn::check_source_opening_crystal(&mut state, 1);
     assert!(!got_crystal);
-    assert!(state.source_opening_center.is_none());
+    assert!(state.pending_source_opening_returns.is_empty());
 }
 
 #[test]
@@ -859,9 +929,13 @@ fn source_opening_return_tracks_returning_player() {
             skill_id: mk_types::ids::SkillId::from("goldyx_source_opening"),
         }, epoch).unwrap();
 
-    let center = state.source_opening_center.as_ref().expect("center should exist");
-    assert_eq!(center.returning_player_id.as_ref().unwrap().as_str(), "player_1");
-    assert_eq!(center.owner_id.as_str(), "player_0");
+    assert!(state.interactive_skill_center.is_empty());
+    let returned = state
+        .pending_source_opening_returns
+        .first()
+        .expect("returned Source Opening settlement should exist");
+    assert_eq!(returned.returning_player_id.as_str(), "player_1");
+    assert_eq!(returned.owner_id.as_str(), "player_0");
 }
 
 #[test]

@@ -678,30 +678,24 @@ fn apply_mana_overload_bonus(state: &mut GameState, player_idx: usize, bonus_typ
 }
 
 /// Check and trigger Mana Overload after a powered card play.
-/// If the consumed mana color matches the marked color, apply +4 bonus and clear center.
+/// If an eligible Mana Overload placement matches the consumed color and the
+/// powered effect provides Move/Influence/Attack/Block, apply +4 and consume it.
 pub(crate) fn check_mana_overload_trigger(
     state: &mut GameState,
     player_idx: usize,
     consumed_color: ManaColor,
     powered_effect: &mk_types::effect::CardEffect,
 ) {
-    let center = match &state.mana_overload_center {
-        Some(c) => c.clone(),
-        None => return,
-    };
-    // Check: consumed color matches marked color
-    if consumed_color != center.marked_color {
+    let Some(bonus_type) = detect_first_bonus_type(powered_effect) else {
         return;
-    }
-    // Check: effect provides Move/Influence/Attack/Block
-    let bonus_type = match detect_first_bonus_type(powered_effect) {
-        Some(bt) => bt,
-        None => return,
     };
-    // Apply +4 to first applicable type
-    apply_mana_overload_bonus(state, player_idx, bonus_type);
-    // Clear center — skill stays flipped on owner
-    state.mana_overload_center = None;
+    if crate::skills::skills_interactive::consume_mana_overload_for_player(
+        state,
+        player_idx,
+        consumed_color,
+    ) {
+        apply_mana_overload_bonus(state, player_idx, bonus_type);
+    }
 }
 
 /// Check and trigger Mana Enhancement after a powered card play.
@@ -737,15 +731,15 @@ pub(crate) fn check_mana_enhancement_trigger(
     crate::effect_queue::gain_crystal_color(state, player_idx, basic_color);
     // Mark used this round
     state.players[player_idx].skill_cooldowns.used_this_round.push(skill_id.clone());
-    // Set center state
-    state.mana_enhancement_center = Some(ManaEnhancementCenter {
-        marked_color: basic_color,
-        owner_id: state.players[player_idx].id.clone(),
-        skill_id: skill_id.clone(),
-        placement_turn: state.turn_number,
-    });
-    // Place skill in center (flip + dummy marker for returnable_skills detection)
-    crate::action_pipeline::place_skill_in_center_pub(state, player_idx, &skill_id);
+    // Flip and place in explicit interactive skill center
+    crate::skills::skills_interactive::place_skill_in_center(
+        state,
+        player_idx,
+        &skill_id,
+        InteractiveSkillPayload::ManaEnhancement {
+            marked_color: basic_color,
+        },
+    );
 }
 
 // =============================================================================

@@ -438,9 +438,8 @@ pub fn create_solo_game_with_scenario(
         pending_cooperative_assault: None,
         final_score_result: None,
 
-        mana_overload_center: None,
-        mana_enhancement_center: None,
-        source_opening_center: None,
+        interactive_skill_center: Vec::new(),
+        pending_source_opening_returns: Vec::new(),
 
         dummy_player: Some(dummy),
 
@@ -608,9 +607,8 @@ pub fn create_multiplayer_game(
         pending_cooperative_assault: None,
         final_score_result: None,
 
-        mana_overload_center: None,
-        mana_enhancement_center: None,
-        source_opening_center: None,
+        interactive_skill_center: Vec::new(),
+        pending_source_opening_returns: Vec::new(),
 
         dummy_player: None,
 
