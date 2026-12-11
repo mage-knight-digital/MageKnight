@@ -3,6 +3,14 @@ use crate::legal_actions::combat::{
     enumerate_attack_declarations, enumerate_block_declarations, enumerate_cumbersome_actions,
     enumerate_resolve_attack,
 };
+use mk_data::cards::{
+    CARD_AGILITY, CARD_ARYTHEA_BATTLE_VERSATILITY, CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FEAR,
+    CARD_BLOOD_RAGE, CARD_CHIVALRY, CARD_CONCENTRATION, CARD_COUNTERATTACK, CARD_DETERMINATION,
+    CARD_DIPLOMACY, CARD_IMPROVISATION, CARD_MARCH, CARD_RAGE, CARD_STAMINA, CARD_SWIFT_BOLT,
+    CARD_THREATEN, CARD_TRANQUILITY, CARD_WOUND,
+};
+use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_ORC_STONETHROWERS, ENEMY_PROWLERS, ENEMY_SORCERERS};
+use mk_data::units::{UNIT_ALTEM_MAGES, UNIT_PEASANTS};
 
 // =========================================================================
 // Combat
@@ -10,7 +18,7 @@ use crate::legal_actions::combat::{
 
 #[test]
 fn combat_emits_combat_actions() {
-    let mut state = setup_game(vec!["march", "swift_bolt"]);
+    let mut state = setup_game(vec![CARD_MARCH, CARD_SWIFT_BOLT]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
         ..CombatState::default()
@@ -26,7 +34,7 @@ fn combat_emits_combat_actions() {
 
     // swift_bolt should be playable (ranged attack)
     let swift_bolt_basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "swift_bolt"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_SWIFT_BOLT),
     );
     assert!(swift_bolt_basic, "swift_bolt basic should be playable in combat (ranged attack)");
 
@@ -55,7 +63,7 @@ fn combat_emits_combat_actions() {
 
 #[test]
 fn wound_not_playable_basic_in_combat() {
-    let mut state = setup_game(vec!["wound"]);
+    let mut state = setup_game(vec![CARD_WOUND]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
         ..CombatState::default()
@@ -63,7 +71,7 @@ fn wound_not_playable_basic_in_combat() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let wound_basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "wound"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_WOUND),
     );
     assert!(
         !wound_basic,
@@ -73,11 +81,11 @@ fn wound_not_playable_basic_in_combat() {
 
 #[test]
 fn wound_not_playable_basic_outside_combat() {
-    let state = setup_game(vec!["wound"]);
+    let state = setup_game(vec![CARD_WOUND]);
     let legal = enumerate_legal_actions(&state, 0);
 
     let wound_basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "wound"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_WOUND),
     );
     assert!(
         !wound_basic,
@@ -93,10 +101,10 @@ fn wound_not_playable_basic_outside_combat() {
 fn assign_banner_enumerated_when_banner_in_hand_and_unit_present() {
     use mk_types::ids::UnitInstanceId;
 
-    let mut state = setup_game(vec!["banner_of_courage"]);
+    let mut state = setup_game(vec![CARD_BANNER_OF_COURAGE]);
     state.players[0].units.push(PlayerUnit {
         instance_id: UnitInstanceId::from("unit_0"),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -113,7 +121,7 @@ fn assign_banner_enumerated_when_banner_in_hand_and_unit_present() {
 
 #[test]
 fn assign_banner_not_enumerated_without_units() {
-    let state = setup_game(vec!["banner_of_courage"]);
+    let state = setup_game(vec![CARD_BANNER_OF_COURAGE]);
     // No units
     let legal = enumerate_legal_actions(&state, 0);
     let assign_count = legal.actions.iter().filter(|a| matches!(a, LegalAction::AssignBanner { .. })).count();
@@ -124,10 +132,10 @@ fn assign_banner_not_enumerated_without_units() {
 fn assign_banner_not_enumerated_for_non_banner_cards() {
     use mk_types::ids::UnitInstanceId;
 
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0].units.push(PlayerUnit {
         instance_id: UnitInstanceId::from("unit_0"),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -146,11 +154,11 @@ fn assign_banner_not_enumerated_for_non_banner_cards() {
 fn assign_banner_multiple_units_get_multiple_actions() {
     use mk_types::ids::UnitInstanceId;
 
-    let mut state = setup_game(vec!["banner_of_courage"]);
+    let mut state = setup_game(vec![CARD_BANNER_OF_COURAGE]);
     for i in 0..3 {
         state.players[0].units.push(PlayerUnit {
             instance_id: UnitInstanceId::from(format!("unit_{}", i).as_str()),
-            unit_id: mk_types::ids::UnitId::from("peasants"),
+            unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
             level: 1,
             state: UnitState::Ready,
             wounded: false,
@@ -171,10 +179,10 @@ fn assign_banner_already_attached_skipped() {
     use mk_types::ids::UnitInstanceId;
     use mk_types::state::BannerAttachment;
 
-    let mut state = setup_game(vec!["banner_of_courage"]);
+    let mut state = setup_game(vec![CARD_BANNER_OF_COURAGE]);
     state.players[0].units.push(PlayerUnit {
         instance_id: UnitInstanceId::from("unit_0"),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -185,7 +193,7 @@ fn assign_banner_already_attached_skipped() {
     });
     // Already attached
     state.players[0].attached_banners.push(BannerAttachment {
-        banner_id: CardId::from("banner_of_courage"),
+        banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
         unit_instance_id: UnitInstanceId::from("unit_0"),
         is_used_this_round: false,
     });
@@ -204,10 +212,10 @@ fn banner_courage_enumerated_for_spent_unit() {
     use mk_types::ids::UnitInstanceId;
     use mk_types::state::BannerAttachment;
 
-    let mut state = setup_game(vec!["march"]); // some card so turn is valid
+    let mut state = setup_game(vec![CARD_MARCH]); // some card so turn is valid
     state.players[0].units.push(PlayerUnit {
         instance_id: UnitInstanceId::from("unit_0"),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Spent,
         wounded: false,
@@ -217,7 +225,7 @@ fn banner_courage_enumerated_for_spent_unit() {
         mana_token: None,
     });
     state.players[0].attached_banners.push(BannerAttachment {
-        banner_id: CardId::from("banner_of_courage"),
+        banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
         unit_instance_id: UnitInstanceId::from("unit_0"),
         is_used_this_round: false,
     });
@@ -232,10 +240,10 @@ fn banner_courage_not_enumerated_for_ready_unit() {
     use mk_types::ids::UnitInstanceId;
     use mk_types::state::BannerAttachment;
 
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0].units.push(PlayerUnit {
         instance_id: UnitInstanceId::from("unit_0"),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready, // Already ready
         wounded: false,
@@ -245,7 +253,7 @@ fn banner_courage_not_enumerated_for_ready_unit() {
         mana_token: None,
     });
     state.players[0].attached_banners.push(BannerAttachment {
-        banner_id: CardId::from("banner_of_courage"),
+        banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
         unit_instance_id: UnitInstanceId::from("unit_0"),
         is_used_this_round: false,
     });
@@ -260,10 +268,10 @@ fn banner_courage_not_enumerated_when_used_this_round() {
     use mk_types::ids::UnitInstanceId;
     use mk_types::state::BannerAttachment;
 
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0].units.push(PlayerUnit {
         instance_id: UnitInstanceId::from("unit_0"),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Spent,
         wounded: false,
@@ -273,7 +281,7 @@ fn banner_courage_not_enumerated_when_used_this_round() {
         mana_token: None,
     });
     state.players[0].attached_banners.push(BannerAttachment {
-        banner_id: CardId::from("banner_of_courage"),
+        banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
         unit_instance_id: UnitInstanceId::from("unit_0"),
         is_used_this_round: true, // Already used
     });
@@ -293,11 +301,11 @@ fn banner_fear_arcane_immune_enemies_excluded() {
     use mk_types::state::BannerAttachment;
 
     // Sorcerers have ArcaneImmunity
-    let mut state = setup_fear_combat(&["sorcerers"]);
+    let mut state = setup_fear_combat(&[ENEMY_SORCERERS]);
 
     state.players[0].units.push(PlayerUnit {
         instance_id: UnitInstanceId::from("unit_0"),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -307,7 +315,7 @@ fn banner_fear_arcane_immune_enemies_excluded() {
         mana_token: None,
     });
     state.players[0].attached_banners.push(BannerAttachment {
-        banner_id: CardId::from("banner_of_fear"),
+        banner_id: CardId::from(CARD_BANNER_OF_FEAR),
         unit_instance_id: UnitInstanceId::from("unit_0"),
         is_used_this_round: false,
     });
@@ -323,11 +331,11 @@ fn banner_fear_spent_unit_not_eligible() {
     use mk_types::ids::UnitInstanceId;
     use mk_types::state::BannerAttachment;
 
-    let mut state = setup_fear_combat(&["prowlers"]);
+    let mut state = setup_fear_combat(&[ENEMY_PROWLERS]);
 
     state.players[0].units.push(PlayerUnit {
         instance_id: UnitInstanceId::from("unit_0"),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Spent, // Spent!
         wounded: false,
@@ -337,7 +345,7 @@ fn banner_fear_spent_unit_not_eligible() {
         mana_token: None,
     });
     state.players[0].attached_banners.push(BannerAttachment {
-        banner_id: CardId::from("banner_of_fear"),
+        banner_id: CardId::from(CARD_BANNER_OF_FEAR),
         unit_instance_id: UnitInstanceId::from("unit_0"),
         is_used_this_round: false,
     });
@@ -353,11 +361,11 @@ fn banner_fear_defeated_enemy_not_targetable() {
     use mk_types::ids::UnitInstanceId;
     use mk_types::state::BannerAttachment;
 
-    let mut state = setup_fear_combat(&["prowlers"]);
+    let mut state = setup_fear_combat(&[ENEMY_PROWLERS]);
 
     state.players[0].units.push(PlayerUnit {
         instance_id: UnitInstanceId::from("unit_0"),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -367,7 +375,7 @@ fn banner_fear_defeated_enemy_not_targetable() {
         mana_token: None,
     });
     state.players[0].attached_banners.push(BannerAttachment {
-        banner_id: CardId::from("banner_of_fear"),
+        banner_id: CardId::from(CARD_BANNER_OF_FEAR),
         unit_instance_id: UnitInstanceId::from("unit_0"),
         is_used_this_round: false,
     });
@@ -385,11 +393,11 @@ fn banner_fear_already_cancelled_attack_excluded() {
     use mk_types::ids::UnitInstanceId;
     use mk_types::state::BannerAttachment;
 
-    let mut state = setup_fear_combat(&["prowlers"]);
+    let mut state = setup_fear_combat(&[ENEMY_PROWLERS]);
 
     state.players[0].units.push(PlayerUnit {
         instance_id: UnitInstanceId::from("unit_0"),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -399,7 +407,7 @@ fn banner_fear_already_cancelled_attack_excluded() {
         mana_token: None,
     });
     state.players[0].attached_banners.push(BannerAttachment {
-        banner_id: CardId::from("banner_of_fear"),
+        banner_id: CardId::from(CARD_BANNER_OF_FEAR),
         unit_instance_id: UnitInstanceId::from("unit_0"),
         is_used_this_round: false,
     });
@@ -417,12 +425,12 @@ fn banner_fear_multiple_units_multiple_enemies() {
     use mk_types::ids::UnitInstanceId;
     use mk_types::state::BannerAttachment;
 
-    let mut state = setup_fear_combat(&["prowlers", "diggers"]);
+    let mut state = setup_fear_combat(&[ENEMY_PROWLERS, ENEMY_DIGGERS]);
 
     for i in 0..2 {
         state.players[0].units.push(PlayerUnit {
             instance_id: UnitInstanceId::from(format!("unit_{}", i).as_str()),
-            unit_id: mk_types::ids::UnitId::from("peasants"),
+            unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
             level: 1,
             state: UnitState::Ready,
             wounded: false,
@@ -432,7 +440,7 @@ fn banner_fear_multiple_units_multiple_enemies() {
             mana_token: None,
         });
         state.players[0].attached_banners.push(BannerAttachment {
-            banner_id: CardId::from("banner_of_fear"),
+            banner_id: CardId::from(CARD_BANNER_OF_FEAR),
             unit_instance_id: UnitInstanceId::from(format!("unit_{}", i).as_str()),
             is_used_this_round: false,
         });
@@ -451,7 +459,7 @@ fn banner_fear_multiple_units_multiple_enemies() {
 
 #[test]
 fn blood_rage_not_playable_in_ranged_siege() {
-    let mut state = setup_game(vec!["blood_rage"]);
+    let mut state = setup_game(vec![CARD_BLOOD_RAGE]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
         ..CombatState::default()
@@ -459,10 +467,10 @@ fn blood_rage_not_playable_in_ranged_siege() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "blood_rage"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_BLOOD_RAGE),
     );
     let powered = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == "blood_rage"),
+        |a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_BLOOD_RAGE),
     );
     assert!(!basic, "blood_rage basic (all-melee Choice) should not be playable in RangedSiege");
     assert!(!powered, "blood_rage powered (all-melee Choice) should not be playable in RangedSiege");
@@ -470,7 +478,7 @@ fn blood_rage_not_playable_in_ranged_siege() {
 
 #[test]
 fn counterattack_not_playable_in_ranged_siege() {
-    let mut state = setup_game(vec!["counterattack"]);
+    let mut state = setup_game(vec![CARD_COUNTERATTACK]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
         ..CombatState::default()
@@ -478,10 +486,10 @@ fn counterattack_not_playable_in_ranged_siege() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "counterattack"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_COUNTERATTACK),
     );
     let powered = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == "counterattack"),
+        |a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_COUNTERATTACK),
     );
     assert!(!basic, "counterattack basic (Scaling melee) should not be playable in RangedSiege");
     assert!(!powered, "counterattack powered (Scaling melee) should not be playable in RangedSiege");
@@ -489,7 +497,7 @@ fn counterattack_not_playable_in_ranged_siege() {
 
 #[test]
 fn chivalry_not_playable_in_ranged_siege() {
-    let mut state = setup_game(vec!["chivalry"]);
+    let mut state = setup_game(vec![CARD_CHIVALRY]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
         ..CombatState::default()
@@ -497,10 +505,10 @@ fn chivalry_not_playable_in_ranged_siege() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "chivalry"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_CHIVALRY),
     );
     let powered = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == "chivalry"),
+        |a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_CHIVALRY),
     );
     assert!(!basic, "chivalry basic (all-melee Choice) should not be playable in RangedSiege");
     assert!(!powered, "chivalry powered (all-melee Choice) should not be playable in RangedSiege");
@@ -509,7 +517,7 @@ fn chivalry_not_playable_in_ranged_siege() {
 #[test]
 fn rage_basic_not_playable_in_ranged_siege() {
     // rage basic is Choice(Melee | Block) — both options dominated in RangedSiege
-    let mut state = setup_game(vec!["rage"]);
+    let mut state = setup_game(vec![CARD_RAGE]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
         ..CombatState::default()
@@ -517,7 +525,7 @@ fn rage_basic_not_playable_in_ranged_siege() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "rage"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_RAGE),
     );
     assert!(!basic, "rage basic (Choice(Melee|Block)) should not be playable in RangedSiege — both options dominated");
 }
@@ -525,7 +533,7 @@ fn rage_basic_not_playable_in_ranged_siege() {
 #[test]
 fn rage_powered_not_playable_in_ranged_siege() {
     // rage powered is GainAttack{Melee 4} — pure melee, should be filtered
-    let mut state = setup_game(vec!["rage"]);
+    let mut state = setup_game(vec![CARD_RAGE]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
         ..CombatState::default()
@@ -533,7 +541,7 @@ fn rage_powered_not_playable_in_ranged_siege() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let powered = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == "rage"),
+        |a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_RAGE),
     );
     assert!(!powered, "rage powered (pure melee) should not be playable in RangedSiege");
 }
@@ -543,7 +551,7 @@ fn melee_cards_playable_in_ranged_siege_with_altem_mages_modifier() {
     use mk_types::modifier::{ActiveModifier, ModifierDuration, ModifierScope, ModifierSource};
     use mk_types::ids::ModifierId;
 
-    let mut state = setup_game(vec!["blood_rage"]);
+    let mut state = setup_game(vec![CARD_BLOOD_RAGE]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
         ..CombatState::default()
@@ -552,7 +560,7 @@ fn melee_cards_playable_in_ranged_siege_with_altem_mages_modifier() {
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("test_mod"),
         source: ModifierSource::Card {
-            card_id: CardId::from("altem_mages"),
+            card_id: CardId::from(UNIT_ALTEM_MAGES),
             player_id: player_id.clone(),
         },
         duration: ModifierDuration::Combat,
@@ -564,14 +572,14 @@ fn melee_cards_playable_in_ranged_siege_with_altem_mages_modifier() {
 
     let legal = enumerate_legal_actions(&state, 0);
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "blood_rage"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_BLOOD_RAGE),
     );
     assert!(basic, "blood_rage should be playable in RangedSiege with TransformAttacksColdFire modifier");
 }
 
 #[test]
 fn melee_cards_playable_in_attack_phase() {
-    let mut state = setup_game(vec!["blood_rage"]);
+    let mut state = setup_game(vec![CARD_BLOOD_RAGE]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Attack,
         ..CombatState::default()
@@ -579,14 +587,14 @@ fn melee_cards_playable_in_attack_phase() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "blood_rage"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_BLOOD_RAGE),
     );
     assert!(basic, "blood_rage should be playable in Attack phase");
 }
 
 #[test]
 fn move_card_not_playable_in_ranged_siege() {
-    let mut state = setup_game(vec!["stamina"]);
+    let mut state = setup_game(vec![CARD_STAMINA]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
         ..CombatState::default()
@@ -594,14 +602,14 @@ fn move_card_not_playable_in_ranged_siege() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "stamina"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_STAMINA),
     );
     assert!(!basic, "stamina (GainMove) should not be playable in RangedSiege");
 }
 
 #[test]
 fn influence_card_not_playable_in_ranged_siege() {
-    let mut state = setup_game(vec!["threaten"]);
+    let mut state = setup_game(vec![CARD_THREATEN]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
         ..CombatState::default()
@@ -609,7 +617,7 @@ fn influence_card_not_playable_in_ranged_siege() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "threaten"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_THREATEN),
     );
     assert!(!basic, "threaten (GainInfluence) should not be playable in RangedSiege");
 }
@@ -617,7 +625,7 @@ fn influence_card_not_playable_in_ranged_siege() {
 #[test]
 fn block_card_not_playable_in_ranged_siege() {
     // determination basic = Choice(Melee|Block) — both dominated
-    let mut state = setup_game(vec!["determination"]);
+    let mut state = setup_game(vec![CARD_DETERMINATION]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
         ..CombatState::default()
@@ -625,7 +633,7 @@ fn block_card_not_playable_in_ranged_siege() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "determination"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_DETERMINATION),
     );
     assert!(!basic, "determination basic (Choice(Melee|Block)) should not be playable in RangedSiege");
 }
@@ -633,7 +641,7 @@ fn block_card_not_playable_in_ranged_siege() {
 #[test]
 fn improvisation_not_playable_in_ranged_siege() {
     // improvisation basic = Choice(Move|Influence|Melee|Block) — all dominated
-    let mut state = setup_game(vec!["improvisation"]);
+    let mut state = setup_game(vec![CARD_IMPROVISATION]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
         ..CombatState::default()
@@ -641,14 +649,14 @@ fn improvisation_not_playable_in_ranged_siege() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "improvisation"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_IMPROVISATION),
     );
     assert!(!basic, "improvisation basic (all 4 options dominated) should not be playable in RangedSiege");
 }
 
 #[test]
 fn ranged_card_playable_in_ranged_siege() {
-    let mut state = setup_game(vec!["swift_bolt"]);
+    let mut state = setup_game(vec![CARD_SWIFT_BOLT]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
         ..CombatState::default()
@@ -656,14 +664,14 @@ fn ranged_card_playable_in_ranged_siege() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "swift_bolt"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_SWIFT_BOLT),
     );
     assert!(basic, "swift_bolt (ranged attack) should be playable in RangedSiege");
 }
 
 #[test]
 fn mana_card_playable_in_ranged_siege() {
-    let mut state = setup_game(vec!["concentration"]);
+    let mut state = setup_game(vec![CARD_CONCENTRATION]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
         ..CombatState::default()
@@ -671,7 +679,7 @@ fn mana_card_playable_in_ranged_siege() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "concentration"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_CONCENTRATION),
     );
     assert!(basic, "concentration (mana gain) should be playable in RangedSiege");
 }
@@ -681,7 +689,7 @@ fn move_playable_with_move_in_combat_rule() {
     use mk_types::modifier::{ActiveModifier, ModifierDuration, ModifierScope, ModifierSource};
     use mk_types::ids::ModifierId;
 
-    let mut state = setup_game(vec!["stamina"]);
+    let mut state = setup_game(vec![CARD_STAMINA]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
         ..CombatState::default()
@@ -690,7 +698,7 @@ fn move_playable_with_move_in_combat_rule() {
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("test_mod"),
         source: ModifierSource::Card {
-            card_id: CardId::from("agility"),
+            card_id: CardId::from(CARD_AGILITY),
             player_id: player_id.clone(),
         },
         duration: ModifierDuration::Combat,
@@ -702,7 +710,7 @@ fn move_playable_with_move_in_combat_rule() {
 
     let legal = enumerate_legal_actions(&state, 0);
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "stamina"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_STAMINA),
     );
     assert!(basic, "stamina should be playable in RangedSiege with MoveCardsInCombat rule active");
 }
@@ -712,7 +720,7 @@ fn influence_playable_with_influence_in_combat_rule() {
     use mk_types::modifier::{ActiveModifier, ModifierDuration, ModifierScope, ModifierSource};
     use mk_types::ids::ModifierId;
 
-    let mut state = setup_game(vec!["threaten"]);
+    let mut state = setup_game(vec![CARD_THREATEN]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
         ..CombatState::default()
@@ -721,7 +729,7 @@ fn influence_playable_with_influence_in_combat_rule() {
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("test_mod"),
         source: ModifierSource::Card {
-            card_id: CardId::from("diplomacy"),
+            card_id: CardId::from(CARD_DIPLOMACY),
             player_id: player_id.clone(),
         },
         duration: ModifierDuration::Combat,
@@ -733,7 +741,7 @@ fn influence_playable_with_influence_in_combat_rule() {
 
     let legal = enumerate_legal_actions(&state, 0);
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "threaten"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_THREATEN),
     );
     assert!(basic, "threaten should be playable in RangedSiege with InfluenceCardsInCombat rule active");
 }
@@ -742,7 +750,7 @@ fn influence_playable_with_influence_in_combat_rule() {
 fn tranquility_not_playable_in_ranged_siege() {
     // tranquility basic = Choice(GainHealing | DrawCards) — healing icon means
     // the card is not playable in any combat phase (MK rules).
-    let mut state = setup_game(vec!["tranquility", "wound"]);
+    let mut state = setup_game(vec![CARD_TRANQUILITY, CARD_WOUND]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
         ..CombatState::default()
@@ -750,7 +758,7 @@ fn tranquility_not_playable_in_ranged_siege() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "tranquility"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_TRANQUILITY),
     );
     assert!(!basic, "tranquility should not be playable in RangedSiege (healing card)");
 }
@@ -758,7 +766,7 @@ fn tranquility_not_playable_in_ranged_siege() {
 #[test]
 fn tranquility_not_playable_in_attack_phase() {
     // Healing cards are not playable in any combat phase, including Attack.
-    let mut state = setup_game(vec!["tranquility", "wound"]);
+    let mut state = setup_game(vec![CARD_TRANQUILITY, CARD_WOUND]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Attack,
         ..CombatState::default()
@@ -766,14 +774,14 @@ fn tranquility_not_playable_in_attack_phase() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "tranquility"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_TRANQUILITY),
     );
     assert!(!basic, "tranquility should not be playable in Attack phase (healing card)");
 }
 
 #[test]
 fn tranquility_not_playable_in_block_phase() {
-    let mut state = setup_game(vec!["tranquility", "wound"]);
+    let mut state = setup_game(vec![CARD_TRANQUILITY, CARD_WOUND]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Block,
         ..CombatState::default()
@@ -781,7 +789,7 @@ fn tranquility_not_playable_in_block_phase() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "tranquility"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_TRANQUILITY),
     );
     assert!(!basic, "tranquility should not be playable in Block phase (healing card)");
 }
@@ -793,7 +801,7 @@ fn tranquility_not_playable_in_block_phase() {
 #[test]
 fn attack_card_not_playable_in_block_phase() {
     // swift_bolt powered = GainAttack{Ranged} — attack useless in Block
-    let mut state = setup_game(vec!["swift_bolt"]);
+    let mut state = setup_game(vec![CARD_SWIFT_BOLT]);
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::White,
         source: ManaTokenSource::Effect,
@@ -807,13 +815,13 @@ fn attack_card_not_playable_in_block_phase() {
 
     // swift_bolt basic = GainCrystal(White) — useful, should be playable
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "swift_bolt"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_SWIFT_BOLT),
     );
     assert!(basic, "swift_bolt basic (GainCrystal) should be playable in Block phase");
 
     // swift_bolt powered = GainAttack{Ranged} — useless in Block
     let powered = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == "swift_bolt"),
+        |a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_SWIFT_BOLT),
     );
     assert!(!powered, "swift_bolt powered (ranged attack) should not be playable in Block phase");
 }
@@ -821,7 +829,7 @@ fn attack_card_not_playable_in_block_phase() {
 #[test]
 fn blood_rage_not_playable_in_block_phase() {
     // blood_rage: both basic options are melee attack — useless in Block
-    let mut state = setup_game(vec!["blood_rage"]);
+    let mut state = setup_game(vec![CARD_BLOOD_RAGE]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Block,
         ..CombatState::default()
@@ -829,10 +837,10 @@ fn blood_rage_not_playable_in_block_phase() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "blood_rage"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_BLOOD_RAGE),
     );
     let powered = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == "blood_rage"),
+        |a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_BLOOD_RAGE),
     );
     assert!(!basic, "blood_rage basic (all-melee) should not be playable in Block phase");
     assert!(!powered, "blood_rage powered (melee) should not be playable in Block phase");
@@ -841,7 +849,7 @@ fn blood_rage_not_playable_in_block_phase() {
 #[test]
 fn rage_basic_playable_in_block_phase() {
     // rage basic = Choice(Melee|Block) — block option IS useful in Block phase
-    let mut state = setup_game(vec!["rage"]);
+    let mut state = setup_game(vec![CARD_RAGE]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Block,
         ..CombatState::default()
@@ -849,7 +857,7 @@ fn rage_basic_playable_in_block_phase() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "rage"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_RAGE),
     );
     assert!(basic, "rage basic (Choice(Melee|Block)) should be playable in Block — block option is useful");
 }
@@ -857,7 +865,7 @@ fn rage_basic_playable_in_block_phase() {
 #[test]
 fn rage_powered_not_playable_in_block_phase() {
     // rage powered = GainAttack{Melee 4} — pure melee attack, useless in Block
-    let mut state = setup_game(vec!["rage"]);
+    let mut state = setup_game(vec![CARD_RAGE]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Block,
         ..CombatState::default()
@@ -865,7 +873,7 @@ fn rage_powered_not_playable_in_block_phase() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let powered = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == "rage"),
+        |a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_RAGE),
     );
     assert!(!powered, "rage powered (pure melee) should not be playable in Block phase");
 }
@@ -873,7 +881,7 @@ fn rage_powered_not_playable_in_block_phase() {
 #[test]
 fn block_card_playable_in_block_phase() {
     // determination powered = GainBlock(3, Physical) — useful in Block
-    let mut state = setup_game(vec!["determination"]);
+    let mut state = setup_game(vec![CARD_DETERMINATION]);
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Blue,
         source: ManaTokenSource::Effect,
@@ -886,14 +894,14 @@ fn block_card_playable_in_block_phase() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let powered = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == "determination"),
+        |a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_DETERMINATION),
     );
     assert!(powered, "determination powered (GainBlock) should be playable in Block phase");
 }
 
 #[test]
 fn mana_card_playable_in_block_phase() {
-    let mut state = setup_game(vec!["concentration"]);
+    let mut state = setup_game(vec![CARD_CONCENTRATION]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Block,
         ..CombatState::default()
@@ -901,7 +909,7 @@ fn mana_card_playable_in_block_phase() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "concentration"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_CONCENTRATION),
     );
     assert!(basic, "concentration (mana gain) should be playable in Block phase");
 }
@@ -909,7 +917,7 @@ fn mana_card_playable_in_block_phase() {
 #[test]
 fn move_card_not_playable_in_block_without_cumbersome() {
     // No cumbersome enemies → move has no value in Block phase
-    let mut state = setup_game(vec!["stamina"]);
+    let mut state = setup_game(vec![CARD_STAMINA]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Block,
         ..CombatState::default()
@@ -917,7 +925,7 @@ fn move_card_not_playable_in_block_without_cumbersome() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "stamina"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_STAMINA),
     );
     assert!(!basic, "stamina (GainMove) should not be playable in Block without cumbersome enemies");
 }
@@ -925,20 +933,20 @@ fn move_card_not_playable_in_block_without_cumbersome() {
 #[test]
 fn move_card_playable_in_block_with_cumbersome() {
     // Cumbersome enemies present → move IS useful (spend on cumbersome)
-    let mut state = setup_combat_game(&["orc_stonethrowers"]); // Cumbersome enemy
+    let mut state = setup_combat_game(&[ENEMY_ORC_STONETHROWERS]); // Cumbersome enemy
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
-    state.players[0].hand.push(CardId::from("stamina"));
+    state.players[0].hand.push(CardId::from(CARD_STAMINA));
     let legal = enumerate_legal_actions(&state, 0);
 
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "stamina"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_STAMINA),
     );
     assert!(basic, "stamina (GainMove) should be playable in Block with cumbersome enemies");
 }
 
 #[test]
 fn influence_not_playable_in_block_without_diplomacy() {
-    let mut state = setup_game(vec!["threaten"]);
+    let mut state = setup_game(vec![CARD_THREATEN]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Block,
         ..CombatState::default()
@@ -946,7 +954,7 @@ fn influence_not_playable_in_block_without_diplomacy() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "threaten"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_THREATEN),
     );
     assert!(!basic, "threaten (GainInfluence) should not be playable in Block without Diplomacy");
 }
@@ -956,7 +964,7 @@ fn influence_playable_in_block_with_diplomacy() {
     use mk_types::modifier::{ActiveModifier, ModifierDuration, ModifierScope, ModifierSource};
     use mk_types::ids::ModifierId;
 
-    let mut state = setup_game(vec!["threaten"]);
+    let mut state = setup_game(vec![CARD_THREATEN]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Block,
         ..CombatState::default()
@@ -965,7 +973,7 @@ fn influence_playable_in_block_with_diplomacy() {
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("test_mod"),
         source: ModifierSource::Card {
-            card_id: CardId::from("diplomacy"),
+            card_id: CardId::from(CARD_DIPLOMACY),
             player_id: player_id.clone(),
         },
         duration: ModifierDuration::Combat,
@@ -977,7 +985,7 @@ fn influence_playable_in_block_with_diplomacy() {
 
     let legal = enumerate_legal_actions(&state, 0);
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "threaten"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_THREATEN),
     );
     assert!(basic, "threaten should be playable in Block with InfluenceCardsInCombat (Diplomacy) active");
 }
@@ -986,7 +994,7 @@ fn influence_playable_in_block_with_diplomacy() {
 fn counterattack_not_playable_in_block_phase() {
     // counterattack basic = Scaling(PerEnemyBlocked, base=GainAttack{Melee})
     // Even though it scales by blocked enemies, the base effect is attack — not useful in Block
-    let mut state = setup_game(vec!["counterattack"]);
+    let mut state = setup_game(vec![CARD_COUNTERATTACK]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Block,
         ..CombatState::default()
@@ -994,7 +1002,7 @@ fn counterattack_not_playable_in_block_phase() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "counterattack"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_COUNTERATTACK),
     );
     assert!(!basic, "counterattack (Scaling melee attack) should not be playable in Block phase");
 }
@@ -1005,7 +1013,7 @@ fn counterattack_not_playable_in_block_phase() {
 
 #[test]
 fn influence_not_playable_in_attack_phase() {
-    let mut state = setup_game(vec!["threaten"]);
+    let mut state = setup_game(vec![CARD_THREATEN]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Attack,
         ..CombatState::default()
@@ -1013,7 +1021,7 @@ fn influence_not_playable_in_attack_phase() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "threaten"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_THREATEN),
     );
     assert!(!basic, "threaten (GainInfluence) should not be playable in Attack phase");
 }
@@ -1021,7 +1029,7 @@ fn influence_not_playable_in_attack_phase() {
 #[test]
 fn block_card_not_playable_in_attack_phase() {
     // determination powered = GainBlock — useless in Attack
-    let mut state = setup_game(vec!["determination"]);
+    let mut state = setup_game(vec![CARD_DETERMINATION]);
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Blue,
         source: ManaTokenSource::Effect,
@@ -1034,14 +1042,14 @@ fn block_card_not_playable_in_attack_phase() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let powered = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == "determination"),
+        |a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_DETERMINATION),
     );
     assert!(!powered, "determination powered (GainBlock) should not be playable in Attack phase");
 }
 
 #[test]
 fn move_card_not_playable_in_attack_phase() {
-    let mut state = setup_game(vec!["stamina"]);
+    let mut state = setup_game(vec![CARD_STAMINA]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Attack,
         ..CombatState::default()
@@ -1049,14 +1057,14 @@ fn move_card_not_playable_in_attack_phase() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "stamina"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_STAMINA),
     );
     assert!(!basic, "stamina (GainMove) should not be playable in Attack phase");
 }
 
 #[test]
 fn attack_card_playable_in_attack_phase() {
-    let mut state = setup_game(vec!["blood_rage"]);
+    let mut state = setup_game(vec![CARD_BLOOD_RAGE]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Attack,
         ..CombatState::default()
@@ -1064,7 +1072,7 @@ fn attack_card_playable_in_attack_phase() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "blood_rage"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_BLOOD_RAGE),
     );
     assert!(basic, "blood_rage (melee attack) should be playable in Attack phase");
 }
@@ -1075,7 +1083,7 @@ fn influence_not_playable_in_attack_even_with_diplomacy() {
     use mk_types::modifier::{ActiveModifier, ModifierDuration, ModifierScope, ModifierSource};
     use mk_types::ids::ModifierId;
 
-    let mut state = setup_game(vec!["threaten"]);
+    let mut state = setup_game(vec![CARD_THREATEN]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Attack,
         ..CombatState::default()
@@ -1084,7 +1092,7 @@ fn influence_not_playable_in_attack_even_with_diplomacy() {
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("test_mod"),
         source: ModifierSource::Card {
-            card_id: CardId::from("diplomacy"),
+            card_id: CardId::from(CARD_DIPLOMACY),
             player_id: player_id.clone(),
         },
         duration: ModifierDuration::Combat,
@@ -1096,7 +1104,7 @@ fn influence_not_playable_in_attack_even_with_diplomacy() {
 
     let legal = enumerate_legal_actions(&state, 0);
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "threaten"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_THREATEN),
     );
     assert!(!basic, "threaten should NOT be playable in Attack even with Diplomacy (influence as block is Block phase only)");
 }
@@ -1107,7 +1115,7 @@ fn influence_not_playable_in_attack_even_with_diplomacy() {
 
 #[test]
 fn no_sideways_attack_in_rangedsiege_by_default() {
-    let mut state = setup_game(vec!["rage"]);
+    let mut state = setup_game(vec![CARD_RAGE]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
         ..CombatState::default()
@@ -1123,7 +1131,7 @@ fn no_sideways_attack_in_rangedsiege_by_default() {
 fn sideways_attack_in_rangedsiege_with_coldfire_modifier() {
     use mk_types::modifier::{ActiveModifier, ModifierDuration, ModifierScope, ModifierSource};
     use mk_types::ids::ModifierId;
-    let mut state = setup_game(vec!["rage"]);
+    let mut state = setup_game(vec![CARD_RAGE]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
         ..CombatState::default()
@@ -1132,7 +1140,7 @@ fn sideways_attack_in_rangedsiege_with_coldfire_modifier() {
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("test_mod"),
         source: ModifierSource::Card {
-            card_id: CardId::from("altem_mages"),
+            card_id: CardId::from(UNIT_ALTEM_MAGES),
             player_id: player_id.clone(),
         },
         duration: ModifierDuration::Combat,
@@ -1153,7 +1161,7 @@ fn sideways_attack_in_rangedsiege_with_coldfire_modifier() {
 fn sideways_attack_in_rangedsiege_with_siege_modifier() {
     use mk_types::modifier::{ActiveModifier, ModifierDuration, ModifierScope, ModifierSource};
     use mk_types::ids::ModifierId;
-    let mut state = setup_game(vec!["rage"]);
+    let mut state = setup_game(vec![CARD_RAGE]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
         ..CombatState::default()
@@ -1162,7 +1170,7 @@ fn sideways_attack_in_rangedsiege_with_siege_modifier() {
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("test_mod"),
         source: ModifierSource::Card {
-            card_id: CardId::from("altem_mages"),
+            card_id: CardId::from(UNIT_ALTEM_MAGES),
             player_id: player_id.clone(),
         },
         duration: ModifierDuration::Combat,
@@ -1185,7 +1193,7 @@ fn sideways_attack_in_rangedsiege_with_siege_modifier() {
 
 #[test]
 fn block_enumerated_when_sufficient() {
-    let mut state = setup_combat_game(&["prowlers"]); // 4 physical attack
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // 4 physical attack
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].combat_accumulator.block_elements = ElementalValues {
         physical: 5,
@@ -1209,7 +1217,7 @@ fn block_enumerated_when_sufficient() {
 
 #[test]
 fn block_not_enumerated_when_insufficient() {
-    let mut state = setup_combat_game(&["prowlers"]); // 4 physical
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // 4 physical
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].combat_accumulator.block_elements = ElementalValues {
         physical: 3,
@@ -1226,7 +1234,7 @@ fn block_not_enumerated_when_insufficient() {
 
 #[test]
 fn block_not_enumerated_for_already_blocked() {
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.combat.as_mut().unwrap().enemies[0].attacks_blocked[0] = true;
     state.players[0].combat_accumulator.block_elements = ElementalValues {
@@ -1244,7 +1252,7 @@ fn block_not_enumerated_for_already_blocked() {
 
 #[test]
 fn block_not_enumerated_outside_block_phase() {
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
     state.players[0].combat_accumulator.block_elements = ElementalValues {
         physical: 10,
@@ -1263,7 +1271,7 @@ fn block_not_enumerated_outside_block_phase() {
 
 #[test]
 fn attack_enumerated_for_feasible_targets() {
-    let mut state = setup_combat_game(&["prowlers"]); // armor 3
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // armor 3
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     state.players[0].combat_accumulator.attack.normal_elements = ElementalValues {
         physical: 5,
@@ -1284,7 +1292,7 @@ fn attack_enumerated_for_feasible_targets() {
 
 #[test]
 fn attack_target_available_without_accumulated_attack() {
-    let mut state = setup_combat_game(&["prowlers"]); // armor 3
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // armor 3
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     // No attack accumulated (all zeros) — SubsetSelect should still appear (declare-first flow)
 
@@ -1299,7 +1307,7 @@ fn attack_target_available_without_accumulated_attack() {
 
 #[test]
 fn resolve_attack_not_available_without_sufficient_attack() {
-    let mut state = setup_combat_game(&["prowlers"]); // armor 3
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // armor 3
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     // Declare targets but don't accumulate enough attack
     let combat = state.combat.as_mut().unwrap();
@@ -1318,7 +1326,7 @@ fn resolve_attack_not_available_without_sufficient_attack() {
 #[test]
 fn rangedsiege_emits_subset_select_per_enemy() {
     // In RangedSiege, one SubsetSelect per eligible enemy
-    let mut state = setup_combat_game(&["prowlers"]); // non-fortified, single enemy
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // non-fortified, single enemy
     state.players[0].combat_accumulator.attack.ranged_elements = ElementalValues {
         physical: 10,
         fire: 0,
@@ -1335,7 +1343,7 @@ fn rangedsiege_emits_subset_select_per_enemy() {
 
 #[test]
 fn rangedsiege_fortified_emits_subset_select() {
-    let state = setup_combat_game(&["diggers"]); // Fortified, armor 3
+    let state = setup_combat_game(&[ENEMY_DIGGERS]); // Fortified, armor 3
 
     let mut actions = Vec::new();
     enumerate_attack_declarations(&state, 0, &mut actions);
@@ -1349,7 +1357,7 @@ fn rangedsiege_fortified_emits_subset_select() {
 #[test]
 fn rangedsiege_combined_pools_sufficient() {
     // Prowlers: armor 3. 2 siege + 2 ranged = 4 total → sufficient
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     state.players[0].combat_accumulator.attack.siege_elements = ElementalValues {
         physical: 2,
         fire: 0,
@@ -1378,7 +1386,7 @@ fn rangedsiege_combined_pools_sufficient() {
 #[test]
 fn rangedsiege_siege_only_when_fortified() {
     // Diggers: Fortified, armor 3. 2 siege + 10 ranged → only 2 siege counts → insufficient
-    let mut state = setup_combat_game(&["diggers"]);
+    let mut state = setup_combat_game(&[ENEMY_DIGGERS]);
     state.players[0].combat_accumulator.attack.siege_elements = ElementalValues {
         physical: 2,
         fire: 0,
@@ -1407,7 +1415,7 @@ fn rangedsiege_siege_only_when_fortified() {
 #[test]
 fn rangedsiege_siege_sufficient_when_fortified() {
     // Diggers: Fortified, armor 3. 5 siege → sufficient even with fortification
-    let mut state = setup_combat_game(&["diggers"]);
+    let mut state = setup_combat_game(&[ENEMY_DIGGERS]);
     state.players[0].combat_accumulator.attack.siege_elements = ElementalValues {
         physical: 5,
         fire: 0,
@@ -1432,7 +1440,7 @@ fn rangedsiege_siege_sufficient_when_fortified() {
 #[test]
 fn cumbersome_enumerated_in_block_phase_with_move_points() {
     // Orc Stonethrowers: Cumbersome, 7 physical attack
-    let mut state = setup_combat_game(&["orc_stonethrowers"]);
+    let mut state = setup_combat_game(&[ENEMY_ORC_STONETHROWERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].move_points = 2;
 
@@ -1449,7 +1457,7 @@ fn cumbersome_enumerated_in_block_phase_with_move_points() {
 
 #[test]
 fn cumbersome_not_enumerated_without_move_points() {
-    let mut state = setup_combat_game(&["orc_stonethrowers"]);
+    let mut state = setup_combat_game(&[ENEMY_ORC_STONETHROWERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].move_points = 0;
 
@@ -1461,7 +1469,7 @@ fn cumbersome_not_enumerated_without_move_points() {
 
 #[test]
 fn cumbersome_not_enumerated_outside_block_phase() {
-    let mut state = setup_combat_game(&["orc_stonethrowers"]);
+    let mut state = setup_combat_game(&[ENEMY_ORC_STONETHROWERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
     state.players[0].move_points = 2;
 
@@ -1474,7 +1482,7 @@ fn cumbersome_not_enumerated_outside_block_phase() {
 #[test]
 fn cumbersome_not_enumerated_when_fully_reduced() {
     // Orc Stonethrowers: 7 attack, already reduced by 7
-    let mut state = setup_combat_game(&["orc_stonethrowers"]);
+    let mut state = setup_combat_game(&[ENEMY_ORC_STONETHROWERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].move_points = 2;
     state.combat.as_mut().unwrap().cumbersome_reductions
@@ -1489,7 +1497,7 @@ fn cumbersome_not_enumerated_when_fully_reduced() {
 #[test]
 fn cumbersome_not_enumerated_for_non_cumbersome() {
     // Prowlers: no Cumbersome
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].move_points = 2;
 
@@ -1506,7 +1514,7 @@ fn cumbersome_not_enumerated_for_non_cumbersome() {
 #[test]
 fn battle_versatility_basic_playable_in_ranged_siege() {
     // Basic has Ranged Attack 1 as one option — should be available in RangedSiege.
-    let mut state = setup_game(vec!["arythea_battle_versatility"]);
+    let mut state = setup_game(vec![CARD_ARYTHEA_BATTLE_VERSATILITY]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
         ..CombatState::default()
@@ -1514,7 +1522,7 @@ fn battle_versatility_basic_playable_in_ranged_siege() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let basic = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "arythea_battle_versatility"),
+        |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_ARYTHEA_BATTLE_VERSATILITY),
     );
     assert!(
         basic,
@@ -1526,7 +1534,7 @@ fn battle_versatility_basic_playable_in_ranged_siege() {
 #[test]
 fn battle_versatility_powered_playable_in_ranged_siege() {
     // Powered has Ranged Attack 3 and Siege Attack 2 as options — should be available in RangedSiege.
-    let mut state = setup_game(vec!["arythea_battle_versatility"]);
+    let mut state = setup_game(vec![CARD_ARYTHEA_BATTLE_VERSATILITY]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
         ..CombatState::default()
@@ -1537,7 +1545,7 @@ fn battle_versatility_powered_playable_in_ranged_siege() {
     let legal = enumerate_legal_actions(&state, 0);
 
     let powered = legal.actions.iter().any(
-        |a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == "arythea_battle_versatility"),
+        |a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_ARYTHEA_BATTLE_VERSATILITY),
     );
     assert!(
         powered,

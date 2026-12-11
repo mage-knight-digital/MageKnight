@@ -563,20 +563,30 @@ pub fn is_enemy_assigned_to_player(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mk_data::cards::{
+        CARD_BURNING_SHIELD, CARD_CHILL, CARD_ICE_BOLT, CARD_SHIELD_BASH, CARD_SWORD_OF_JUSTICE,
+    };
+    use mk_data::enemies::{
+        ENEMY_CROSSBOWMEN, ENEMY_GUARDSMEN, ENEMY_ICE_MAGES, ENEMY_PROWLERS,
+        ENEMY_SKELETAL_WARRIORS, ENEMY_SWORDSMEN,
+    };
+    use mk_data::enemy_piles::format_enemy_token_id;
+    use mk_data::tactics::TACTIC_PLANNING;
+    use mk_data::units::{UNIT_AMOTEP_FREEZERS, UNIT_PEASANTS};
     use crate::setup::create_two_player_game;
     use mk_types::enums::Hero;
     use mk_types::legal_action::LegalAction;
 
-    /// Different enemy token IDs for varied garrison composition.
-    const GARRISON_TOKENS: [(&str, EnemyColor); 8] = [
-        ("guardsmen_1", EnemyColor::Gray),
-        ("prowlers_1", EnemyColor::Gray),
-        ("crossbowmen_1", EnemyColor::Gray),
-        ("swordsmen_1", EnemyColor::Gray),
-        ("guardsmen_2", EnemyColor::Gray),
-        ("prowlers_2", EnemyColor::Gray),
-        ("crossbowmen_2", EnemyColor::Gray),
-        ("swordsmen_2", EnemyColor::Gray),
+    /// Different enemy token specs for varied garrison composition.
+    const GARRISON_TOKENS: [(&str, u32, EnemyColor); 8] = [
+        (ENEMY_GUARDSMEN, 1, EnemyColor::Gray),
+        (ENEMY_PROWLERS, 1, EnemyColor::Gray),
+        (ENEMY_CROSSBOWMEN, 1, EnemyColor::Gray),
+        (ENEMY_SWORDSMEN, 1, EnemyColor::Gray),
+        (ENEMY_GUARDSMEN, 2, EnemyColor::Gray),
+        (ENEMY_PROWLERS, 2, EnemyColor::Gray),
+        (ENEMY_CROSSBOWMEN, 2, EnemyColor::Gray),
+        (ENEMY_SWORDSMEN, 2, EnemyColor::Gray),
     ];
 
     /// Set up a two-player game with a city hex at `city_pos` that has `garrison_count` enemies.
@@ -586,7 +596,7 @@ mod tests {
 
         // Clear tactic selection state so players can act
         for player in &mut state.players {
-            player.selected_tactic = Some(TacticId::from("planning"));
+            player.selected_tactic = Some(TacticId::from(TACTIC_PLANNING));
             player.flags.insert(PlayerFlags::TACTIC_FLIPPED);
         }
 
@@ -608,9 +618,9 @@ mod tests {
             enemies: {
                 let mut enemies = arrayvec::ArrayVec::new();
                 for i in 0..garrison_count {
-                    let (token_str, color) = GARRISON_TOKENS[i % GARRISON_TOKENS.len()];
+                    let (enemy_id, copy, color) = GARRISON_TOKENS[i % GARRISON_TOKENS.len()];
                     enemies.push(HexEnemy {
-                        token_id: EnemyTokenId::from(token_str),
+                        token_id: EnemyTokenId::from(format_enemy_token_id(enemy_id, copy)),
                         color,
                         is_revealed: true,
                     });
@@ -721,9 +731,9 @@ mod tests {
         place_players_adjacent(&mut state, city_pos);
         // Replace invitee's hand with all wounds
         state.players[1].hand = vec![
-            CardId::from("wound"),
-            CardId::from("wound"),
-            CardId::from("wound"),
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_WOUND),
         ];
 
         let result = apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]);
@@ -1600,7 +1610,6 @@ mod tests {
         use crate::legal_actions::enumerate_legal_actions;
         use crate::undo::UndoStack;
 
-        const UNIT_PEASANTS: &str = "peasants";
         const INST_P0: &str = "unit_p0";
         const INST_P1: &str = "unit_p1";
         const SKILL_TEST: &str = "test_combat_skill";
@@ -1668,7 +1677,6 @@ mod tests {
         use mk_types::modifier::*;
 
         const MOD_SKIP_P0: &str = "skip_p0_enemy";
-        const CARD_TRICK: &str = "ice_bolt";
 
         let city_pos = HexCoord::new(2, 0);
         let mut state = setup_coop_game(city_pos, 2);
@@ -1703,7 +1711,7 @@ mod tests {
         state.active_modifiers.push(ActiveModifier {
             id: mk_types::ids::ModifierId::from(MOD_SKIP_P0),
             source: ModifierSource::Card {
-                card_id: CardId::from(CARD_TRICK),
+                card_id: CardId::from(CARD_ICE_BOLT),
                 player_id: p0_id.clone(),
             },
             duration: ModifierDuration::Combat,
@@ -1749,14 +1757,7 @@ mod tests {
         use mk_types::modifier::*;
         use mk_types::pending::SelectEnemyTemplate;
 
-        const UNIT_AMOTEP_FREEZERS: &str = "amotep_freezers";
         const UNIT_P1_AF: &str = "unit_p1_af";
-        const ENEMY_ICE_MAGES: &str = "ice_mages";
-        const ENEMY_SKELETAL_WARRIORS: &str = "skeletal_warriors";
-        const CARD_CHILL: &str = "chill";
-        const CARD_SWORD_OF_JUSTICE: &str = "sword_of_justice";
-        const CARD_BURNING_SHIELD: &str = "burning_shield";
-        const CARD_SHIELD_BASH: &str = "shield_bash";
         const MOD_P0_ALL_ICE: &str = "mod_p0_all_ice";
         const MOD_P0_SELF_FIRE: &str = "mod_p0_self_fire";
         const MOD_P1_BURNING_SHIELD: &str = "mod_p1_burning_shield";

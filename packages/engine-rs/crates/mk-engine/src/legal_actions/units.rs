@@ -417,6 +417,10 @@ fn has_scout_peek_targets(state: &GameState, player_idx: usize, distance: u32) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mk_data::units::{
+        UNIT_ALTEM_MAGES, UNIT_FORESTERS, UNIT_HERO_BLUE, UNIT_HERO_RED, UNIT_PEASANTS, UNIT_THUGS,
+        UNIT_UTEM_SWORDSMEN,
+    };
     use crate::mana::can_afford_basic_mana as can_afford_mana;
     use crate::commerce::{
         refugee_camp_cost_modifier, reputation_cost_modifier, violates_hero_thug_exclusion,
@@ -457,19 +461,19 @@ mod tests {
 
     #[test]
     fn camp_mod_village_unit() {
-        let u = get_unit("peasants").unwrap();
+        let u = get_unit(UNIT_PEASANTS).unwrap();
         assert_eq!(refugee_camp_cost_modifier(u), 0);
     }
 
     #[test]
     fn camp_mod_keep_unit() {
-        let u = get_unit("utem_swordsmen").unwrap();
+        let u = get_unit(UNIT_UTEM_SWORDSMEN).unwrap();
         assert_eq!(refugee_camp_cost_modifier(u), 1);
     }
 
     #[test]
     fn camp_mod_city_unit() {
-        let u = get_unit("altem_mages").unwrap();
+        let u = get_unit(UNIT_ALTEM_MAGES).unwrap();
         assert_eq!(refugee_camp_cost_modifier(u), 3);
     }
 
@@ -477,20 +481,20 @@ mod tests {
 
     #[test]
     fn hero_blocked_by_thugs() {
-        let recruited = vec![UnitId::from("thugs")];
-        assert!(violates_hero_thug_exclusion("hero_blue", &recruited));
+        let recruited = vec![UnitId::from(UNIT_THUGS)];
+        assert!(violates_hero_thug_exclusion(UNIT_HERO_BLUE, &recruited));
     }
 
     #[test]
     fn thugs_blocked_by_hero() {
-        let recruited = vec![UnitId::from("hero_red")];
-        assert!(violates_hero_thug_exclusion("thugs", &recruited));
+        let recruited = vec![UnitId::from(UNIT_HERO_RED)];
+        assert!(violates_hero_thug_exclusion(UNIT_THUGS, &recruited));
     }
 
     #[test]
     fn no_exclusion_normal() {
-        let recruited = vec![UnitId::from("peasants")];
-        assert!(!violates_hero_thug_exclusion("foresters", &recruited));
+        let recruited = vec![UnitId::from(UNIT_PEASANTS)];
+        assert!(!violates_hero_thug_exclusion(UNIT_FORESTERS, &recruited));
     }
 
     // --- can_afford_mana ---

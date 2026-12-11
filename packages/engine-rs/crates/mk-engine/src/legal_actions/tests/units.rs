@@ -1,4 +1,19 @@
 use super::*;
+use mk_data::cards::{CARD_CALL_TO_ARMS, CARD_EXPOSE, CARD_MARCH, CARD_RAGE, CARD_WOUND};
+use mk_data::enemies::{
+    ENEMY_BLOOD_DEMON, ENEMY_CRYSTAL_SPRITES, ENEMY_DIGGERS, ENEMY_ELEMENTAL_PRIESTS,
+    ENEMY_GUARDSMEN, ENEMY_HEROES, ENEMY_ICE_MAGES, ENEMY_IRONCLADS, ENEMY_MEDUSA, ENEMY_MUMMY,
+    ENEMY_ORC_STONETHROWERS, ENEMY_ORC_TRACKER, ENEMY_ORC_WAR_BEASTS, ENEMY_PROWLERS, ENEMY_SHADOW,
+    ENEMY_WOLF_RIDERS,
+};
+use mk_data::enemy_piles::format_enemy_token_id;
+use mk_data::units::{
+    UNIT_ALTEM_GUARDIANS, UNIT_ALTEM_MAGES, UNIT_AMOTEP_FREEZERS, UNIT_CATAPULTS,
+    UNIT_DELPHANA_MASTERS, UNIT_FIRE_GOLEMS, UNIT_FIRE_MAGES, UNIT_FORESTERS, UNIT_GUARDIAN_GOLEMS,
+    UNIT_HERBALIST, UNIT_HERO_BLUE, UNIT_HERO_GREEN, UNIT_HERO_RED, UNIT_HERO_WHITE,
+    UNIT_ILLUSIONISTS, UNIT_MAGIC_FAMILIARS, UNIT_PEASANTS, UNIT_RED_CAPE_MONKS, UNIT_SCOUTS,
+    UNIT_SHOCKTROOPS, UNIT_SORCERERS, UNIT_THUGS, UNIT_UTEM_CROSSBOWMEN, UNIT_UTEM_SWORDSMEN,
+};
 
 // =========================================================================
 // Unit recruitment
@@ -58,7 +73,7 @@ fn recruit_deducts_influence_and_creates_unit() {
     let peasant_action = legal
         .actions
         .iter()
-        .find(|a| matches!(a, LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == "peasants"))
+        .find(|a| matches!(a, LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_PEASANTS))
         .expect("peasants should be recruitable");
 
     let influence_before = state.players[0].influence_points;
@@ -80,7 +95,7 @@ fn recruit_deducts_influence_and_creates_unit() {
     );
     assert_eq!(
         state.players[0].units.last().unwrap().unit_id.as_str(),
-        "peasants"
+        UNIT_PEASANTS
     );
     assert_eq!(
         state.offers.units.len(),
@@ -99,7 +114,7 @@ fn recruit_undo_restores_state() {
     let peasant_action = legal
         .actions
         .iter()
-        .find(|a| matches!(a, LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == "peasants"))
+        .find(|a| matches!(a, LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_PEASANTS))
         .expect("peasants should be recruitable");
 
     let state_before = state.clone();
@@ -363,12 +378,12 @@ fn activate_attack_updates_accumulator() {
 
 #[test]
 fn mana_costed_ability_requires_mana() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     // Add a guardian golem unit
     use mk_types::ids::UnitInstanceId;
     state.players[0].units.push(mk_types::state::PlayerUnit {
         instance_id: UnitInstanceId::from("unit_2"),
-        unit_id: mk_types::ids::UnitId::from("guardian_golems"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_GUARDIAN_GOLEMS),
         level: 2,
         state: UnitState::Ready,
         wounded: false,
@@ -418,14 +433,14 @@ fn mana_costed_ability_requires_mana() {
 
 #[test]
 fn activate_mana_costed_consumes_mana() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
 
     // Add guardian golem + red mana
     use mk_types::ids::UnitInstanceId;
     state.players[0].units.push(mk_types::state::PlayerUnit {
         instance_id: UnitInstanceId::from("unit_2"),
-        unit_id: mk_types::ids::UnitId::from("guardian_golems"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_GUARDIAN_GOLEMS),
         level: 2,
         state: UnitState::Ready,
         wounded: false,
@@ -463,14 +478,14 @@ fn activate_mana_costed_consumes_mana() {
 
 #[test]
 fn heal_ability_removes_wounds() {
-    let mut state = setup_game(vec!["wound", "wound", "march"]);
+    let mut state = setup_game(vec![CARD_WOUND, CARD_WOUND, CARD_MARCH]);
     let mut undo = UndoStack::new();
 
     // Add magic familiars unit (has Heal(2) at index 3, free)
     use mk_types::ids::UnitInstanceId;
     state.players[0].units.push(mk_types::state::PlayerUnit {
         instance_id: UnitInstanceId::from("unit_3"),
-        unit_id: mk_types::ids::UnitId::from("magic_familiars"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_MAGIC_FAMILIARS),
         level: 2,
         state: UnitState::Ready,
         wounded: false,
@@ -490,18 +505,18 @@ fn heal_ability_removes_wounds() {
     let result = apply_legal_action(&mut state, &mut undo, 0, heal_action, legal.epoch);
     assert!(result.is_ok());
 
-    let wound_count = state.players[0].hand.iter().filter(|c| c.as_str() == "wound").count();
+    let wound_count = state.players[0].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count();
     assert_eq!(wound_count, 0, "both wounds healed by Heal(2)");
     assert_eq!(state.players[0].hand.len(), 1, "only march remains");
 }
 
 #[test]
 fn heal_ability_not_available_without_wounds() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     use mk_types::ids::UnitInstanceId;
     state.players[0].units.push(mk_types::state::PlayerUnit {
         instance_id: UnitInstanceId::from("unit_3"),
-        unit_id: mk_types::ids::UnitId::from("magic_familiars"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_MAGIC_FAMILIARS),
         level: 2,
         state: UnitState::Ready,
         wounded: false,
@@ -531,11 +546,11 @@ fn contract_test_unit_activations() {
 #[test]
 fn ranged_blocked_at_fortified_site_in_rangedsiege() {
     // Utem Crossbowmen have: Attack(3, Phys), Block(3, Phys), RangedAttack(2, Phys)
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     use mk_types::ids::UnitInstanceId;
     state.players[0].units.push(mk_types::state::PlayerUnit {
         instance_id: UnitInstanceId::from("unit_xbow"),
-        unit_id: mk_types::ids::UnitId::from("utem_crossbowmen"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_UTEM_CROSSBOWMEN),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -571,11 +586,11 @@ fn ranged_blocked_at_fortified_site_in_rangedsiege() {
 #[test]
 fn siege_allowed_at_fortified_site_in_rangedsiege() {
     // Catapults have: Siege(3, Phys), Siege(5, Fire)[red], Siege(5, Ice)[blue]
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     use mk_types::ids::UnitInstanceId;
     state.players[0].units.push(mk_types::state::PlayerUnit {
         instance_id: UnitInstanceId::from("unit_cat"),
-        unit_id: mk_types::ids::UnitId::from("catapults"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_CATAPULTS),
         level: 3,
         state: UnitState::Ready,
         wounded: false,
@@ -611,11 +626,11 @@ fn siege_allowed_at_fortified_site_in_rangedsiege() {
 fn ranged_and_siege_at_fortified_with_mana() {
     // Catapults at fortified site with red mana — siege ok, ranged not applicable (catapults don't have ranged)
     // Use fire_golems: Attack(3, Phys), Block(3, Phys), RangedAttack(4, Fire)[red]
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     use mk_types::ids::UnitInstanceId;
     state.players[0].units.push(mk_types::state::PlayerUnit {
         instance_id: UnitInstanceId::from("unit_fg"),
-        unit_id: mk_types::ids::UnitId::from("fire_golems"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_FIRE_GOLEMS),
         level: 2,
         state: UnitState::Ready,
         wounded: false,
@@ -669,14 +684,14 @@ fn ranged_and_siege_at_fortified_with_mana() {
 
 #[test]
 fn two_units_both_contribute_in_attack_phase() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     use mk_types::ids::UnitInstanceId;
 
     // Add two peasant units
     state.players[0].units.push(mk_types::state::PlayerUnit {
         instance_id: UnitInstanceId::from("unit_a"),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -687,7 +702,7 @@ fn two_units_both_contribute_in_attack_phase() {
     });
     state.players[0].units.push(mk_types::state::PlayerUnit {
         instance_id: UnitInstanceId::from("unit_b"),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -734,14 +749,14 @@ fn two_units_both_contribute_in_attack_phase() {
 
 #[test]
 fn elemental_values_tracked_across_unit_activations() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     use mk_types::ids::UnitInstanceId;
 
     // Add guardian golem (Attack 2 Phys, Block 2 Phys, Block 4 Fire [red], Block 4 Ice [blue])
     state.players[0].units.push(mk_types::state::PlayerUnit {
         instance_id: UnitInstanceId::from("unit_golem"),
-        unit_id: mk_types::ids::UnitId::from("guardian_golems"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_GUARDIAN_GOLEMS),
         level: 2,
         state: UnitState::Ready,
         wounded: false,
@@ -754,7 +769,7 @@ fn elemental_values_tracked_across_unit_activations() {
     // Also add a red cape monk (Attack 3 Phys, Block 3 Phys, Attack 4 Fire [red], Block 4 Fire [red])
     state.players[0].units.push(mk_types::state::PlayerUnit {
         instance_id: UnitInstanceId::from("unit_monk"),
-        unit_id: mk_types::ids::UnitId::from("red_cape_monks"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_RED_CAPE_MONKS),
         level: 2,
         state: UnitState::Ready,
         wounded: false,
@@ -813,14 +828,14 @@ fn elemental_values_tracked_across_unit_activations() {
 
 #[test]
 fn block_elemental_values_from_multiple_units() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     use mk_types::ids::UnitInstanceId;
 
     // Peasant: Block 2 Phys at index 1
     state.players[0].units.push(mk_types::state::PlayerUnit {
         instance_id: UnitInstanceId::from("unit_p"),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -833,7 +848,7 @@ fn block_elemental_values_from_multiple_units() {
     // Guardian Golems: Block 4 Fire at index 2 (red mana)
     state.players[0].units.push(mk_types::state::PlayerUnit {
         instance_id: UnitInstanceId::from("unit_g"),
-        unit_id: mk_types::ids::UnitId::from("guardian_golems"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_GUARDIAN_GOLEMS),
         level: 2,
         state: UnitState::Ready,
         wounded: false,
@@ -888,7 +903,7 @@ fn block_elemental_values_from_multiple_units() {
 
 #[test]
 fn herbalist_gain_green_mana() {
-    let (mut state, mut undo) = setup_complex_unit("herbalist", "unit_herb");
+    let (mut state, mut undo) = setup_complex_unit(UNIT_HERBALIST, "unit_herb");
     state.players[0].pure_mana.clear();
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -905,11 +920,11 @@ fn herbalist_gain_green_mana() {
 
 #[test]
 fn herbalist_ready_unit_auto() {
-    let (mut state, mut undo) = setup_complex_unit("herbalist", "unit_herb");
+    let (mut state, mut undo) = setup_complex_unit(UNIT_HERBALIST, "unit_herb");
     // Add a spent peasant at level 1 (within max_level=2)
     state.players[0].units.push(mk_types::state::PlayerUnit {
         instance_id: mk_types::ids::UnitInstanceId::from("unit_peas"),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Spent,
         wounded: false,
@@ -934,7 +949,7 @@ fn herbalist_ready_unit_auto() {
 
 #[test]
 fn herbalist_ready_unit_not_enumerated_when_no_eligible() {
-    let (state, undo) = setup_complex_unit("herbalist", "unit_herb");
+    let (state, undo) = setup_complex_unit(UNIT_HERBALIST, "unit_herb");
     // No other units are spent, so ReadyUnit should NOT be enumerated
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let ready_action = legal.actions.iter().find(|a| matches!(a,
@@ -946,7 +961,7 @@ fn herbalist_ready_unit_not_enumerated_when_no_eligible() {
 
 #[test]
 fn illusionists_gain_white_crystal() {
-    let (mut state, mut undo) = setup_complex_unit("illusionists", "unit_ill");
+    let (mut state, mut undo) = setup_complex_unit(UNIT_ILLUSIONISTS, "unit_ill");
     state.players[0].crystals.white = 0;
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -962,7 +977,7 @@ fn illusionists_gain_white_crystal() {
 
 #[test]
 fn fire_mages_gain_mana_and_crystal() {
-    let (mut state, mut undo) = setup_complex_unit("fire_mages", "unit_fm");
+    let (mut state, mut undo) = setup_complex_unit(UNIT_FIRE_MAGES, "unit_fm");
     state.players[0].pure_mana.clear();
     state.players[0].crystals.red = 0;
 
@@ -981,7 +996,7 @@ fn fire_mages_gain_mana_and_crystal() {
 
 #[test]
 fn thugs_attack_with_rep_cost() {
-    let (mut state, mut undo) = setup_complex_unit("thugs", "unit_thug");
+    let (mut state, mut undo) = setup_complex_unit(UNIT_THUGS, "unit_thug");
     state.players[0].reputation = 0;
     // Enter combat
     state.combat = Some(Box::new(CombatState::default()));
@@ -1002,7 +1017,7 @@ fn thugs_attack_with_rep_cost() {
 
 #[test]
 fn thugs_influence_with_rep_cost() {
-    let (mut state, mut undo) = setup_complex_unit("thugs", "unit_thug");
+    let (mut state, mut undo) = setup_complex_unit(UNIT_THUGS, "unit_thug");
     state.players[0].reputation = 3;
     state.players[0].influence_points = 0;
 
@@ -1020,7 +1035,7 @@ fn thugs_influence_with_rep_cost() {
 
 #[test]
 fn magic_familiars_move_or_influence_creates_pending() {
-    let (mut state, mut undo) = setup_complex_unit("magic_familiars", "unit_mf");
+    let (mut state, mut undo) = setup_complex_unit(UNIT_MAGIC_FAMILIARS, "unit_mf");
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     // Magic Familiars ability index 2 = MoveOrInfluence { value: 3 }
@@ -1046,7 +1061,7 @@ fn magic_familiars_move_or_influence_creates_pending() {
 
 #[test]
 fn magic_familiars_choose_move() {
-    let (mut state, mut undo) = setup_complex_unit("magic_familiars", "unit_mf");
+    let (mut state, mut undo) = setup_complex_unit(UNIT_MAGIC_FAMILIARS, "unit_mf");
     state.players[0].move_points = 0;
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -1067,7 +1082,7 @@ fn magic_familiars_choose_move() {
 
 #[test]
 fn magic_familiars_choose_influence() {
-    let (mut state, mut undo) = setup_complex_unit("magic_familiars", "unit_mf");
+    let (mut state, mut undo) = setup_complex_unit(UNIT_MAGIC_FAMILIARS, "unit_mf");
     state.players[0].influence_points = 0;
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -1090,7 +1105,7 @@ fn magic_familiars_choose_influence() {
 fn activate_unit_emits_events_for_choice_ability() {
     use mk_types::events::GameEvent;
 
-    let (mut state, mut undo) = setup_complex_unit("magic_familiars", "unit_mf");
+    let (mut state, mut undo) = setup_complex_unit(UNIT_MAGIC_FAMILIARS, "unit_mf");
     state.players[0].move_points = 0;
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -1125,7 +1140,7 @@ fn activate_unit_emits_event_for_immediate_ability() {
     use mk_types::events::GameEvent;
 
     // Herbalist ability 2 = GainMana { color: Green } (immediate, no choice)
-    let (mut state, mut undo) = setup_complex_unit("herbalist", "unit_herb");
+    let (mut state, mut undo) = setup_complex_unit(UNIT_HERBALIST, "unit_herb");
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let action = legal.actions.iter().find(|a| matches!(a,
@@ -1144,7 +1159,6 @@ fn activate_unit_emits_event_for_immediate_ability() {
 
 #[test]
 fn utem_swordsmen_attack_phase_grants_only_attack_and_wounds_self() {
-    const UNIT_UTEM_SWORDSMEN: &str = "utem_swordsmen";
     const UNIT_INST: &str = "unit_us";
     const ATTACK_OR_BLOCK_ABILITY_INDEX: usize = 2;
 
@@ -1295,7 +1309,6 @@ fn utem_swordsmen_attack_phase_grants_only_attack_and_wounds_self() {
 
 #[test]
 fn utem_swordsmen_block_phase_only_grants_block_and_rejects_attack() {
-    const UNIT_UTEM_SWORDSMEN: &str = "utem_swordsmen";
     const UNIT_INST: &str = "unit_us";
     const ATTACK_OR_BLOCK_ABILITY_INDEX: usize = 2;
 
@@ -1449,7 +1462,6 @@ fn utem_swordsmen_block_phase_only_grants_block_and_rejects_attack() {
 
 #[test]
 fn unit_ability_choice_rejects_attack_and_block_outside_their_phases() {
-    const UNIT_UTEM_SWORDSMEN: &str = "utem_swordsmen";
     const UNIT_INST: &str = "unit_us";
 
     for combat_phase in [Some(CombatPhase::RangedSiege), Some(CombatPhase::AssignDamage), None] {
@@ -1505,7 +1517,7 @@ fn unit_ability_choice_rejects_attack_and_block_outside_their_phases() {
 
 #[test]
 fn altem_guardians_grant_all_resistances() {
-    let (mut state, mut undo) = setup_complex_unit("altem_guardians", "unit_ag");
+    let (mut state, mut undo) = setup_complex_unit(UNIT_ALTEM_GUARDIANS, "unit_ag");
     assert!(state.active_modifiers.is_empty());
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -1534,7 +1546,7 @@ fn altem_guardians_grant_all_resistances() {
 
 #[test]
 fn rep_cost_clamped_at_minus_seven() {
-    let (mut state, mut undo) = setup_complex_unit("thugs", "unit_thug");
+    let (mut state, mut undo) = setup_complex_unit(UNIT_THUGS, "unit_thug");
     state.players[0].reputation = -7;
     state.players[0].influence_points = 0;
 
@@ -1551,7 +1563,7 @@ fn rep_cost_clamped_at_minus_seven() {
 
 #[test]
 fn attack_or_block_available_in_block_phase() {
-    let (mut state, undo) = setup_complex_unit("utem_swordsmen", "unit_us");
+    let (mut state, undo) = setup_complex_unit(UNIT_UTEM_SWORDSMEN, "unit_us");
     state.combat = Some(Box::new(CombatState::default()));
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
 
@@ -1565,7 +1577,7 @@ fn attack_or_block_available_in_block_phase() {
 
 #[test]
 fn attack_with_rep_cost_only_in_attack_phase() {
-    let (mut state, undo) = setup_complex_unit("thugs", "unit_thug");
+    let (mut state, undo) = setup_complex_unit(UNIT_THUGS, "unit_thug");
     state.combat = Some(Box::new(CombatState::default()));
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
 
@@ -1584,7 +1596,7 @@ fn attack_with_rep_cost_only_in_attack_phase() {
 
 #[test]
 fn illusionists_cancel_attack_auto_resolves_single_enemy() {
-    let (mut state, mut undo) = setup_select_enemy_combat("illusionists", "unit_ill", &["prowlers"]);
+    let (mut state, mut undo) = setup_select_enemy_combat(UNIT_ILLUSIONISTS, "unit_ill", &[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     // Give white mana for the cancel attack ability (ability_index 1, costs white)
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
@@ -1616,7 +1628,7 @@ fn illusionists_cancel_attack_auto_resolves_single_enemy() {
 fn illusionists_cancel_attack_excludes_fortified() {
     // Diggers have Fortified ability — the only enemy is filtered out, so the
     // cancel is not offered.
-    let (mut state, undo) = setup_select_enemy_combat("illusionists", "unit_ill", &["diggers"]);
+    let (mut state, undo) = setup_select_enemy_combat(UNIT_ILLUSIONISTS, "unit_ill", &[ENEMY_DIGGERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::White,
@@ -1630,7 +1642,7 @@ fn illusionists_cancel_attack_excludes_fortified() {
 #[test]
 fn illusionists_cancel_attack_excludes_arcane_immune() {
     // Shadow has ArcaneImmunity — the only enemy is filtered out.
-    let (mut state, undo) = setup_select_enemy_combat("illusionists", "unit_ill", &["shadow"]);
+    let (mut state, undo) = setup_select_enemy_combat(UNIT_ILLUSIONISTS, "unit_ill", &[ENEMY_SHADOW]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::White,
@@ -1645,7 +1657,7 @@ fn illusionists_cancel_attack_excludes_arcane_immune() {
 fn illusionists_cancel_attack_offered_once_fortification_is_nullified() {
     // Eligibility uses active modifiers: once the Diggers lose Fortified,
     // the cancel has a target again and is offered.
-    let (mut state, undo) = setup_select_enemy_combat("illusionists", "unit_ill", &["diggers"]);
+    let (mut state, undo) = setup_select_enemy_combat(UNIT_ILLUSIONISTS, "unit_ill", &[ENEMY_DIGGERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::White,
@@ -1675,7 +1687,7 @@ fn illusionists_cancel_attack_not_offered_without_eligible_enemy() {
     // Diggers are fortified and Shadow is Arcane Immune: the cancel filters
     // out both, so offering it would only waste the White mana and the unit.
     let (mut state, undo) =
-        setup_select_enemy_combat("illusionists", "unit_ill", &["diggers", "shadow"]);
+        setup_select_enemy_combat(UNIT_ILLUSIONISTS, "unit_ill", &[ENEMY_DIGGERS, ENEMY_SHADOW]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::White,
@@ -1695,7 +1707,7 @@ fn illusionists_cancel_attack_not_offered_without_eligible_enemy() {
 
 #[test]
 fn illusionists_cancel_attack_multi_enemy_creates_pending() {
-    let (mut state, mut undo) = setup_select_enemy_combat("illusionists", "unit_ill", &["prowlers", "orc_tracker"]);
+    let (mut state, mut undo) = setup_select_enemy_combat(UNIT_ILLUSIONISTS, "unit_ill", &[ENEMY_PROWLERS, ENEMY_ORC_TRACKER]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::White,
@@ -1732,13 +1744,9 @@ fn illusionists_cancel_attack_multi_enemy_creates_pending() {
 
 #[test]
 fn select_combat_enemy_invalid_index_preserves_pending_continuation_and_undo() {
-    const UNIT_ILLUSIONISTS: &str = "illusionists";
     const UNIT_INST: &str = "unit_ill";
-    const ENEMY_PROWLERS: &str = "prowlers";
-    const ENEMY_ORC_TRACKER: &str = "orc_tracker";
     const ENEMY_INST_0: &str = "enemy_0";
     const ENEMY_INST_1: &str = "enemy_1";
-    const SOURCE_CARD_CALL: &str = "call_to_arms";
 
     let (mut state, mut undo) =
         setup_select_enemy_combat(UNIT_ILLUSIONISTS, UNIT_INST, &[ENEMY_PROWLERS, ENEMY_ORC_TRACKER]);
@@ -1756,7 +1764,7 @@ fn select_combat_enemy_invalid_index_preserves_pending_continuation_and_undo() {
                 color: ManaColor::Red,
                 amount: 1,
             },
-            source_card_id: Some(CardId::from(SOURCE_CARD_CALL)),
+            source_card_id: Some(CardId::from(CARD_CALL_TO_ARMS)),
         }],
     });
 
@@ -1846,7 +1854,7 @@ fn deep_mine_choice_invalid_index_preserves_pending_and_undo() {
 
 #[test]
 fn shocktroops_weaken_applies_armor_and_attack_modifiers() {
-    let (mut state, mut undo) = setup_select_enemy_combat("shocktroops", "unit_st", &["prowlers"]);
+    let (mut state, mut undo) = setup_select_enemy_combat(UNIT_SHOCKTROOPS, "unit_st", &[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -1874,7 +1882,7 @@ fn shocktroops_weaken_applies_armor_and_attack_modifiers() {
 #[test]
 fn shocktroops_weaken_unfiltered_still_offered_against_arcane_immune() {
     // Weaken has no target filters, so an Arcane Immune enemy is still a target.
-    let (mut state, undo) = setup_select_enemy_combat("shocktroops", "unit_st", &["shadow"]);
+    let (mut state, undo) = setup_select_enemy_combat(UNIT_SHOCKTROOPS, "unit_st", &[ENEMY_SHADOW]);
     state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
 
     assert!(shocktroops_weaken_offered(&state, &undo));
@@ -1882,7 +1890,7 @@ fn shocktroops_weaken_unfiltered_still_offered_against_arcane_immune() {
 
 #[test]
 fn shocktroops_weaken_not_offered_once_every_enemy_is_defeated() {
-    let (mut state, undo) = setup_select_enemy_combat("shocktroops", "unit_st", &["prowlers"]);
+    let (mut state, undo) = setup_select_enemy_combat(UNIT_SHOCKTROOPS, "unit_st", &[ENEMY_PROWLERS]);
     let combat = state.combat.as_mut().unwrap();
     combat.phase = CombatPhase::Attack;
     combat.enemies[0].is_defeated = true;
@@ -1899,7 +1907,7 @@ fn shocktroops_weaken_offered(state: &GameState, undo: &UndoStack) -> bool {
 
 #[test]
 fn shocktroops_taunt_applies_attack_reduction_and_redirect() {
-    let (mut state, mut undo) = setup_select_enemy_combat("shocktroops", "unit_st", &["prowlers"]);
+    let (mut state, mut undo) = setup_select_enemy_combat(UNIT_SHOCKTROOPS, "unit_st", &[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -1925,7 +1933,7 @@ fn shocktroops_taunt_applies_attack_reduction_and_redirect() {
 
 #[test]
 fn shocktroops_coordinated_fire_adds_ranged_and_modifier() {
-    let (mut state, mut undo) = setup_select_enemy_combat("shocktroops", "unit_st", &["prowlers"]);
+    let (mut state, mut undo) = setup_select_enemy_combat(UNIT_SHOCKTROOPS, "unit_st", &[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -1954,7 +1962,7 @@ fn shocktroops_coordinated_fire_adds_ranged_and_modifier() {
 
 #[test]
 fn coordinated_fire_only_in_ranged_phase() {
-    let (mut state, undo) = setup_select_enemy_combat("shocktroops", "unit_st", &["prowlers"]);
+    let (mut state, undo) = setup_select_enemy_combat(UNIT_SHOCKTROOPS, "unit_st", &[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -1968,21 +1976,18 @@ fn coordinated_fire_only_in_ranged_phase() {
 
 #[test]
 fn coordinated_fire_bonus_enables_ranged_defeat_end_to_end() {
-    const SHOCKTROOPS_UNIT: &str = "shocktroops";
     const SHOCKTROOPS_ID: &str = "unit_st";
-    const CROSSBOWMEN_UNIT: &str = "utem_crossbowmen";
     const CROSSBOWMEN_ID: &str = "unit_xb";
-    const WOLF_RIDERS: &str = "wolf_riders";
     const COORDINATED_FIRE_ABILITY: usize = 0;
     const CROSSBOWMEN_RANGED_ABILITY: usize = 2;
 
     let (mut state, mut undo) =
-        setup_select_enemy_combat(SHOCKTROOPS_UNIT, SHOCKTROOPS_ID, &[WOLF_RIDERS]);
+        setup_select_enemy_combat(UNIT_SHOCKTROOPS, SHOCKTROOPS_ID, &[ENEMY_WOLF_RIDERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
     state.players[0].units.push(mk_types::state::PlayerUnit {
         instance_id: UnitInstanceId::from(CROSSBOWMEN_ID),
-        unit_id: UnitId::from(CROSSBOWMEN_UNIT),
-        level: mk_data::units::get_unit(CROSSBOWMEN_UNIT).unwrap().level,
+        unit_id: UnitId::from(UNIT_UTEM_CROSSBOWMEN),
+        level: mk_data::units::get_unit(UNIT_UTEM_CROSSBOWMEN).unwrap().level,
         state: UnitState::Ready,
         wounded: false,
         poisoned: false,
@@ -2160,26 +2165,22 @@ fn activate_unit_ability(
 
 #[test]
 fn coordinated_fire_preserves_phase_combat_type_and_element() {
-    const SHOCKTROOPS_UNIT: &str = "shocktroops";
     const SHOCKTROOPS_ID: &str = "unit_st";
-    const CATAPULTS_UNIT: &str = "catapults";
     const CATAPULTS_ID: &str = "unit_cat";
-    const MONKS_UNIT: &str = "red_cape_monks";
     const MONKS_ID: &str = "unit_rcm";
-    const PROWLERS: &str = "prowlers";
     const COORDINATED_FIRE_ABILITY: usize = 0;
     const CATAPULTS_ICE_SIEGE_ABILITY: usize = 2;
     const MONKS_FIRE_ATTACK_ABILITY: usize = 2;
 
     let (mut state, mut undo) =
-        setup_select_enemy_combat(SHOCKTROOPS_UNIT, SHOCKTROOPS_ID, &[PROWLERS]);
+        setup_select_enemy_combat(UNIT_SHOCKTROOPS, SHOCKTROOPS_ID, &[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
     state.players[0]
         .units
-        .push(make_ready_unit(CATAPULTS_UNIT, CATAPULTS_ID));
+        .push(make_ready_unit(UNIT_CATAPULTS, CATAPULTS_ID));
     state.players[0]
         .units
-        .push(make_ready_unit(MONKS_UNIT, MONKS_ID));
+        .push(make_ready_unit(UNIT_RED_CAPE_MONKS, MONKS_ID));
     push_mana_token(&mut state, 0, ManaColor::Blue);
     push_mana_token(&mut state, 0, ManaColor::Red);
 
@@ -2220,18 +2221,13 @@ fn coordinated_fire_preserves_phase_combat_type_and_element() {
 
 #[test]
 fn coordinated_fire_applies_to_choice_attacks_bundled_ranged_and_stacks() {
-    const SHOCKTROOPS_UNIT: &str = "shocktroops";
     const SHOCKTROOPS_1_ID: &str = "unit_st_0";
     const SHOCKTROOPS_2_ID: &str = "unit_st_1";
-    const SWORDSMEN_UNIT: &str = "utem_swordsmen";
     const SWORDSMEN_ATK_ID: &str = "unit_us_atk";
     const SWORDSMEN_BLK_ID: &str = "unit_us_blk";
-    const ALTEM_UNIT: &str = "altem_mages";
     const ALTEM_ATK_ID: &str = "unit_am_atk";
     const ALTEM_BLK_ID: &str = "unit_am_blk";
-    const SORCERERS_UNIT: &str = "sorcerers";
     const SORCERERS_ID: &str = "unit_sorc";
-    const DIGGERS: &str = "diggers";
     const ENEMY_0: &str = "enemy_0";
     const COORDINATED_FIRE_ABILITY: usize = 0;
     const SWORDSMEN_CHOICE_ABILITY: usize = 2;
@@ -2240,26 +2236,26 @@ fn coordinated_fire_applies_to_choice_attacks_bundled_ranged_and_stacks() {
 
     // 1. Two Shocktroops stack (+1 + +1 = +2) and boost Sorcerers' bundled_ranged_attack (3 + 2 = 5)
     let (mut state, mut undo) =
-        setup_select_enemy_combat(SHOCKTROOPS_UNIT, SHOCKTROOPS_1_ID, &[DIGGERS]);
+        setup_select_enemy_combat(UNIT_SHOCKTROOPS, SHOCKTROOPS_1_ID, &[ENEMY_DIGGERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
     state.players[0]
         .units
-        .push(make_ready_unit(SHOCKTROOPS_UNIT, SHOCKTROOPS_2_ID));
+        .push(make_ready_unit(UNIT_SHOCKTROOPS, SHOCKTROOPS_2_ID));
     state.players[0]
         .units
-        .push(make_ready_unit(SORCERERS_UNIT, SORCERERS_ID));
+        .push(make_ready_unit(UNIT_SORCERERS, SORCERERS_ID));
     state.players[0]
         .units
-        .push(make_ready_unit(SWORDSMEN_UNIT, SWORDSMEN_ATK_ID));
+        .push(make_ready_unit(UNIT_UTEM_SWORDSMEN, SWORDSMEN_ATK_ID));
     state.players[0]
         .units
-        .push(make_ready_unit(SWORDSMEN_UNIT, SWORDSMEN_BLK_ID));
+        .push(make_ready_unit(UNIT_UTEM_SWORDSMEN, SWORDSMEN_BLK_ID));
     state.players[0]
         .units
-        .push(make_ready_unit(ALTEM_UNIT, ALTEM_ATK_ID));
+        .push(make_ready_unit(UNIT_ALTEM_MAGES, ALTEM_ATK_ID));
     state.players[0]
         .units
-        .push(make_ready_unit(ALTEM_UNIT, ALTEM_BLK_ID));
+        .push(make_ready_unit(UNIT_ALTEM_MAGES, ALTEM_BLK_ID));
     push_mana_token(&mut state, 0, ManaColor::White);
 
     activate_unit_ability(&mut state, &mut undo, 0, SHOCKTROOPS_1_ID, COORDINATED_FIRE_ABILITY);
@@ -2356,25 +2352,21 @@ fn coordinated_fire_applies_to_choice_attacks_bundled_ranged_and_stacks() {
 
 #[test]
 fn coordinated_fire_excludes_self_and_survives_unit_index_shift() {
-    const PEASANTS_UNIT: &str = "peasants";
     const PEASANTS_ID: &str = "unit_p";
-    const SHOCKTROOPS_UNIT: &str = "shocktroops";
     const SHOCKTROOPS_ID: &str = "unit_st";
-    const CROSSBOWMEN_UNIT: &str = "utem_crossbowmen";
     const CROSSBOWMEN_ID: &str = "unit_xb";
-    const MEDUSA: &str = "medusa";
     const COORDINATED_FIRE_ABILITY: usize = 0;
     const CROSSBOWMEN_RANGED_ABILITY: usize = 2;
 
     // Order: [peasants (0), shocktroops (1), utem_crossbowmen (2)]
     let (mut state, mut undo) =
-        setup_select_enemy_combat(PEASANTS_UNIT, PEASANTS_ID, &[MEDUSA]);
+        setup_select_enemy_combat(UNIT_PEASANTS, PEASANTS_ID, &[ENEMY_MEDUSA]);
     state.players[0]
         .units
-        .push(make_ready_unit(SHOCKTROOPS_UNIT, SHOCKTROOPS_ID));
+        .push(make_ready_unit(UNIT_SHOCKTROOPS, SHOCKTROOPS_ID));
     state.players[0]
         .units
-        .push(make_ready_unit(CROSSBOWMEN_UNIT, CROSSBOWMEN_ID));
+        .push(make_ready_unit(UNIT_UTEM_CROSSBOWMEN, CROSSBOWMEN_ID));
     state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
 
     // Activate Shocktroops (index 1): ranged = 1, pushes self-excluding UnitAttackBonus
@@ -2436,12 +2428,9 @@ fn unit_attack_bonus_respects_player_and_one_unit_scope_and_ignores_non_attack_a
         ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
     };
 
-    const SHOCKTROOPS_UNIT: &str = "shocktroops";
     const SHOCKTROOPS_ID: &str = "unit_st";
-    const PEASANTS_UNIT: &str = "peasants";
     const PEASANTS_P0_ID: &str = "unit_p0";
     const PEASANTS_P1_ID: &str = "unit_p1";
-    const CROSSBOWMEN_UNIT: &str = "utem_crossbowmen";
     const CROSSBOWMEN_P1_ID: &str = "unit_xb1";
     const COORDINATED_FIRE_ABILITY: usize = 0;
     const PEASANTS_ATTACK_ABILITY: usize = 0;
@@ -2458,21 +2447,21 @@ fn unit_attack_bonus_respects_player_and_one_unit_scope_and_ignores_non_attack_a
     }
     state.players[0]
         .units
-        .push(make_ready_unit(SHOCKTROOPS_UNIT, SHOCKTROOPS_ID));
+        .push(make_ready_unit(UNIT_SHOCKTROOPS, SHOCKTROOPS_ID));
     state.players[0]
         .units
-        .push(make_ready_unit(PEASANTS_UNIT, PEASANTS_P0_ID));
+        .push(make_ready_unit(UNIT_PEASANTS, PEASANTS_P0_ID));
     state.players[1]
         .units
-        .push(make_ready_unit(CROSSBOWMEN_UNIT, CROSSBOWMEN_P1_ID));
+        .push(make_ready_unit(UNIT_UTEM_CROSSBOWMEN, CROSSBOWMEN_P1_ID));
     state.players[1]
         .units
-        .push(make_ready_unit(PEASANTS_UNIT, PEASANTS_P1_ID));
+        .push(make_ready_unit(UNIT_PEASANTS, PEASANTS_P1_ID));
 
     crate::combat::execute_enter_combat(
         &mut state,
         0,
-        &[EnemyTokenId::from("prowlers_1")],
+        &[EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))],
         false,
         None,
         Default::default(),
@@ -2505,7 +2494,7 @@ fn unit_attack_bonus_respects_player_and_one_unit_scope_and_ignores_non_attack_a
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("one_unit_atk_bonus"),
         source: ModifierSource::Card {
-            card_id: CardId::from("march"),
+            card_id: CardId::from(CARD_MARCH),
             player_id: p1_id.clone(),
         },
         duration: ModifierDuration::Combat,
@@ -2552,21 +2541,18 @@ fn unit_attack_bonus_respects_player_and_one_unit_scope_and_ignores_non_attack_a
 
 #[test]
 fn coordinated_fire_bonus_expires_on_combat_end_and_undo() {
-    const SHOCKTROOPS_UNIT: &str = "shocktroops";
     const SHOCKTROOPS_ID: &str = "unit_st";
-    const CROSSBOWMEN_UNIT: &str = "utem_crossbowmen";
     const CROSSBOWMEN_ID: &str = "unit_xb";
-    const PROWLERS: &str = "prowlers";
     const COORDINATED_FIRE_ABILITY: usize = 0;
     const CROSSBOWMEN_RANGED_ABILITY: usize = 2;
 
     // Case 1: Undo removes UnitAttackBonus and subsequent unit attack gets base value
     let (mut state, mut undo) =
-        setup_select_enemy_combat(SHOCKTROOPS_UNIT, SHOCKTROOPS_ID, &[PROWLERS]);
+        setup_select_enemy_combat(UNIT_SHOCKTROOPS, SHOCKTROOPS_ID, &[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
     state.players[0]
         .units
-        .push(make_ready_unit(CROSSBOWMEN_UNIT, CROSSBOWMEN_ID));
+        .push(make_ready_unit(UNIT_UTEM_CROSSBOWMEN, CROSSBOWMEN_ID));
 
     activate_unit_ability(&mut state, &mut undo, 0, SHOCKTROOPS_ID, COORDINATED_FIRE_ABILITY);
     assert!(state.active_modifiers.iter().any(|m| {
@@ -2608,11 +2594,11 @@ fn coordinated_fire_bonus_expires_on_combat_end_and_undo() {
 
     // Case 2: Combat end expires UnitAttackBonus; a second combat gets base value only
     let (mut state, mut undo) =
-        setup_select_enemy_combat(SHOCKTROOPS_UNIT, SHOCKTROOPS_ID, &[PROWLERS]);
+        setup_select_enemy_combat(UNIT_SHOCKTROOPS, SHOCKTROOPS_ID, &[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
     state.players[0]
         .units
-        .push(make_ready_unit(CROSSBOWMEN_UNIT, CROSSBOWMEN_ID));
+        .push(make_ready_unit(UNIT_UTEM_CROSSBOWMEN, CROSSBOWMEN_ID));
 
     activate_unit_ability(&mut state, &mut undo, 0, SHOCKTROOPS_ID, COORDINATED_FIRE_ABILITY);
     // Complete combat by advancing phases and assigning unblocked damage to hero
@@ -2631,7 +2617,7 @@ fn coordinated_fire_bonus_expires_on_combat_end_and_undo() {
     crate::combat::execute_enter_combat(
         &mut state,
         0,
-        &[EnemyTokenId::from("prowlers_1")],
+        &[EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))],
         false,
         None,
         Default::default(),
@@ -2653,7 +2639,7 @@ fn coordinated_fire_bonus_expires_on_combat_end_and_undo() {
 
 #[test]
 fn sorcerers_strip_fort_adds_nullifier_and_ranged() {
-    let (mut state, mut undo) = setup_select_enemy_combat("sorcerers", "unit_sorc", &["diggers"]);
+    let (mut state, mut undo) = setup_select_enemy_combat(UNIT_SORCERERS, "unit_sorc", &[ENEMY_DIGGERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
     // Give white mana for strip_fort (ability_index 1, costs white)
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
@@ -2686,7 +2672,7 @@ fn sorcerers_strip_fort_adds_nullifier_and_ranged() {
 #[test]
 fn sorcerers_strip_resist_adds_remove_resistances_and_ranged() {
     // Use orc_war_beasts (Fire+Ice resist) to verify resistances removed
-    let (mut state, mut undo) = setup_select_enemy_combat("sorcerers", "unit_sorc", &["orc_war_beasts"]);
+    let (mut state, mut undo) = setup_select_enemy_combat(UNIT_SORCERERS, "unit_sorc", &[ENEMY_ORC_WAR_BEASTS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
     // Give green mana for strip_resist (ability_index 2, costs green)
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
@@ -2717,7 +2703,7 @@ fn sorcerers_strip_resist_adds_remove_resistances_and_ranged() {
 
 #[test]
 fn amotep_freezers_freeze_applies_skip_attack_and_armor_reduction() {
-    let (mut state, mut undo) = setup_select_enemy_combat("amotep_freezers", "unit_af", &["prowlers"]);
+    let (mut state, mut undo) = setup_select_enemy_combat(UNIT_AMOTEP_FREEZERS, "unit_af", &[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     // Give blue mana for freeze (ability_index 2, costs blue)
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
@@ -2748,7 +2734,7 @@ fn amotep_freezers_freeze_applies_skip_attack_and_armor_reduction() {
 fn amotep_freezers_excludes_ice_resistant() {
     // Crystal sprites have Ice resistance — the only enemy is filtered out, so
     // freeze is not offered.
-    let (mut state, undo) = setup_select_enemy_combat("amotep_freezers", "unit_af", &["crystal_sprites"]);
+    let (mut state, undo) = setup_select_enemy_combat(UNIT_AMOTEP_FREEZERS, "unit_af", &[ENEMY_CRYSTAL_SPRITES]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::Blue,
@@ -2766,7 +2752,7 @@ fn amotep_freezers_excludes_ice_resistant() {
 
 #[test]
 fn delphana_masters_destroy_if_blocked() {
-    let (mut state, mut undo) = setup_select_enemy_combat("delphana_masters", "unit_dm", &["prowlers"]);
+    let (mut state, mut undo) = setup_select_enemy_combat(UNIT_DELPHANA_MASTERS, "unit_dm", &[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     // Give red mana for destroy_if_blocked (ability_index 1, costs red)
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
@@ -2790,7 +2776,7 @@ fn delphana_masters_destroy_if_blocked() {
 
 #[test]
 fn delphana_masters_strip_defenses() {
-    let (mut state, mut undo) = setup_select_enemy_combat("delphana_masters", "unit_dm", &["diggers"]);
+    let (mut state, mut undo) = setup_select_enemy_combat(UNIT_DELPHANA_MASTERS, "unit_dm", &[ENEMY_DIGGERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     // Give white mana for strip_defenses (ability_index 3, costs white)
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
@@ -2821,7 +2807,6 @@ fn delphana_masters_strip_defenses() {
 fn delphana_masters_white_enables_blue_cancel_against_crystal_sprites() {
     const UNIT_DM_WHITE: &str = "unit_dm_white";
     const UNIT_DM_BLUE: &str = "unit_dm_blue";
-    const ENEMY_CRYSTAL_SPRITES: &str = "crystal_sprites";
     const DELPHANA_CANCEL_ABILITY: usize = 0;
     const DELPHANA_STRIP_DEFENSES_ABILITY: usize = 3;
 
@@ -2892,10 +2877,7 @@ fn delphana_masters_white_enables_blue_cancel_against_crystal_sprites() {
 
 #[test]
 fn amotep_freezers_freeze_targets_ice_resistant_enemy_after_resistance_removal() {
-    const UNIT_AMOTEP_FREEZERS: &str = "amotep_freezers";
     const UNIT_AF_ID: &str = "unit_af";
-    const CARD_EXPOSE: &str = "expose";
-    const ENEMY_ICE_MAGES: &str = "ice_mages";
     const ENEMY_0: &str = "enemy_0";
     const FREEZE_ABILITY: usize = 2;
 
@@ -2975,7 +2957,6 @@ fn amotep_freezers_freeze_targets_ice_resistant_enemy_after_resistance_removal()
 fn arcane_immune_enemy_keeps_resistance_after_strip_defenses() {
     const UNIT_DM_WHITE: &str = "unit_dm_white";
     const UNIT_DM_RED: &str = "unit_dm_red";
-    const ENEMY_BLOOD_DEMON: &str = "blood_demon";
     const ENEMY_0: &str = "enemy_0";
     const DELPHANA_DESTROY_IF_BLOCKED_ABILITY: usize = 1;
     const DELPHANA_STRIP_DEFENSES_ABILITY: usize = 3;
@@ -3037,7 +3018,7 @@ fn arcane_immune_enemy_keeps_resistance_after_strip_defenses() {
 fn arcane_immunity_blocks_skip_attack() {
     // Shadow has ArcaneImmunity. Weaken template: armor_change blocked by AI, attack_change not.
     // Use shocktroops weaken (no AI exclusion filter) against shadow.
-    let (mut state2, mut undo2) = setup_select_enemy_combat("shocktroops", "unit_st", &["shadow"]);
+    let (mut state2, mut undo2) = setup_select_enemy_combat(UNIT_SHOCKTROOPS, "unit_st", &[ENEMY_SHADOW]);
     state2.combat.as_mut().unwrap().phase = CombatPhase::Block;
 
     let legal = enumerate_legal_actions_with_undo(&state2, 0, &undo2);
@@ -3070,7 +3051,7 @@ fn arcane_immunity_blocks_skip_attack() {
 #[test]
 fn arcane_immunity_does_not_block_damage_redirect() {
     // Taunt has damage_redirect_from_unit=true — should bypass AI
-    let (mut state, mut undo) = setup_select_enemy_combat("shocktroops", "unit_st", &["shadow"]);
+    let (mut state, mut undo) = setup_select_enemy_combat(UNIT_SHOCKTROOPS, "unit_st", &[ENEMY_SHADOW]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -3097,7 +3078,7 @@ fn arcane_immunity_does_not_block_damage_redirect() {
 #[test]
 fn arcane_immunity_does_not_block_bundled_ranged() {
     // Sorcerer strip_fort against AI enemy: nullify_fortified blocked, but bundled_ranged should apply
-    let (mut state, mut undo) = setup_select_enemy_combat("sorcerers", "unit_sorc", &["shadow"]);
+    let (mut state, mut undo) = setup_select_enemy_combat(UNIT_SORCERERS, "unit_sorc", &[ENEMY_SHADOW]);
     state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::White,
@@ -3130,7 +3111,7 @@ fn arcane_immunity_does_not_block_bundled_ranged() {
 #[test]
 fn select_combat_enemy_all_phases_allowed() {
     // SelectCombatEnemy abilities should be available in all combat phases
-    let (mut state, undo) = setup_select_enemy_combat("shocktroops", "unit_st", &["prowlers"]);
+    let (mut state, undo) = setup_select_enemy_combat(UNIT_SHOCKTROOPS, "unit_st", &[ENEMY_PROWLERS]);
 
     for phase in &[CombatPhase::RangedSiege, CombatPhase::Block, CombatPhase::Attack] {
         state.combat.as_mut().unwrap().phase = *phase;
@@ -3149,7 +3130,7 @@ fn select_combat_enemy_all_phases_allowed() {
 #[test]
 fn select_combat_enemy_not_outside_combat() {
     // SelectCombatEnemy should NOT be available outside combat
-    let (state, undo) = setup_complex_unit("shocktroops", "unit_st");
+    let (state, undo) = setup_complex_unit(UNIT_SHOCKTROOPS, "unit_st");
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     // Weaken (index 1) should NOT be available outside combat
@@ -3163,14 +3144,14 @@ fn select_combat_enemy_not_outside_combat() {
 #[test]
 fn contract_test_select_combat_enemy_abilities() {
     // Ensure all new SelectCombatEnemy and CoordinatedFire abilities are executable
-    let (mut state, undo) = setup_select_enemy_combat("shocktroops", "unit_st", &["prowlers", "orc_tracker"]);
+    let (mut state, undo) = setup_select_enemy_combat(UNIT_SHOCKTROOPS, "unit_st", &[ENEMY_PROWLERS, ENEMY_ORC_TRACKER]);
     state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
     assert_all_executable(&state, &undo, 0);
 }
 
 #[test]
 fn contract_test_delphana_masters_all_abilities() {
-    let (mut state, undo) = setup_select_enemy_combat("delphana_masters", "unit_dm", &["prowlers", "orc_tracker"]);
+    let (mut state, undo) = setup_select_enemy_combat(UNIT_DELPHANA_MASTERS, "unit_dm", &[ENEMY_PROWLERS, ENEMY_ORC_TRACKER]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     // Give mana for all 4 abilities (blue, red, green, white)
     for color in [ManaColor::Blue, ManaColor::Red, ManaColor::Green, ManaColor::White] {
@@ -3189,7 +3170,7 @@ fn contract_test_delphana_masters_all_abilities() {
 
 #[test]
 fn foresters_activation_grants_move_and_terrain_modifiers() {
-    let (mut state, mut undo) = setup_complex_unit("foresters", "unit_for");
+    let (mut state, mut undo) = setup_complex_unit(UNIT_FORESTERS, "unit_for");
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     // Foresters ability index 1 = MoveWithTerrainReduction
@@ -3379,7 +3360,7 @@ fn foresters_terrain_cost_desert_unchanged() {
 
 #[test]
 fn assign_damage_to_hero_available_in_assign_damage_phase() {
-    let (state, undo) = setup_damage_assignment_combat("peasants", "unit_p", &["prowlers"]);
+    let (state, undo) = setup_damage_assignment_combat(UNIT_PEASANTS, "unit_p", &[ENEMY_PROWLERS]);
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let hero_action = legal.actions.iter().find(|a| matches!(a,
@@ -3390,7 +3371,7 @@ fn assign_damage_to_hero_available_in_assign_damage_phase() {
 
 #[test]
 fn assign_damage_to_unit_available_when_units_present() {
-    let (state, undo) = setup_damage_assignment_combat("peasants", "unit_p", &["prowlers"]);
+    let (state, undo) = setup_damage_assignment_combat(UNIT_PEASANTS, "unit_p", &[ENEMY_PROWLERS]);
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let unit_action = legal.actions.iter().find(|a| matches!(a,
@@ -3401,7 +3382,7 @@ fn assign_damage_to_unit_available_when_units_present() {
 
 #[test]
 fn assign_damage_no_unit_options_when_units_not_allowed() {
-    let (mut state, undo) = setup_damage_assignment_combat("peasants", "unit_p", &["prowlers"]);
+    let (mut state, undo) = setup_damage_assignment_combat(UNIT_PEASANTS, "unit_p", &[ENEMY_PROWLERS]);
     // Dungeons: units_allowed = false
     state.combat.as_mut().unwrap().units_allowed = false;
 
@@ -3420,7 +3401,7 @@ fn assign_damage_no_unit_options_when_units_not_allowed() {
 #[test]
 fn assign_damage_sequential_only_first_attack() {
     // Two enemies — only the first unassigned attack should be enumerated
-    let (state, undo) = setup_damage_assignment_combat("peasants", "unit_p", &["prowlers", "diggers"]);
+    let (state, undo) = setup_damage_assignment_combat(UNIT_PEASANTS, "unit_p", &[ENEMY_PROWLERS, ENEMY_DIGGERS]);
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     // Should only have enemy_index=0 actions (prowlers first)
@@ -3436,7 +3417,7 @@ fn assign_damage_sequential_only_first_attack() {
 
 #[test]
 fn end_combat_phase_only_when_all_assigned() {
-    let (mut state, undo) = setup_damage_assignment_combat("peasants", "unit_p", &["prowlers"]);
+    let (mut state, undo) = setup_damage_assignment_combat(UNIT_PEASANTS, "unit_p", &[ENEMY_PROWLERS]);
 
     // Not all assigned yet
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -3454,7 +3435,7 @@ fn end_combat_phase_only_when_all_assigned() {
 #[test]
 fn assign_damage_to_hero_adds_wound_cards() {
     // Prowlers: 4 physical attack. Hero armor is 2 (Arythea level 1). Wounds = ceil((4-2)/1) = 2
-    let (mut state, mut undo) = setup_damage_assignment_combat("peasants", "unit_p", &["prowlers"]);
+    let (mut state, mut undo) = setup_damage_assignment_combat(UNIT_PEASANTS, "unit_p", &[ENEMY_PROWLERS]);
     let initial_hand_len = state.players[0].hand.len();
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -3465,7 +3446,7 @@ fn assign_damage_to_hero_adds_wound_cards() {
     let _ = apply_legal_action(&mut state, &mut undo, 0, action, legal.epoch);
 
     // Wound cards should have been added to hand
-    let wound_count = state.players[0].hand.iter().filter(|c| c.as_str() == "wound").count();
+    let wound_count = state.players[0].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count();
     assert!(wound_count > 0, "Hero should have received wound cards");
     assert!(state.players[0].hand.len() > initial_hand_len, "Hand should be larger after taking wounds");
 }
@@ -3475,7 +3456,7 @@ fn assign_damage_poison_gives_unit_two_wounds() {
     // Mummy: 4 physical attack, Poison.
     // Peasants: level 1, armor 3 (4 > 3 → wounded).
     // Official rulebook §6a: Poison gives the unit 2 Wound cards instead of 1 (NOT destruction).
-    let (mut state, mut undo) = setup_damage_assignment_combat("peasants", "unit_p", &["mummy"]);
+    let (mut state, mut undo) = setup_damage_assignment_combat(UNIT_PEASANTS, "unit_p", &[ENEMY_MUMMY]);
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let action = legal.actions.iter().find(|a| matches!(a,
@@ -3494,7 +3475,7 @@ fn assign_damage_poison_gives_unit_two_wounds() {
 fn assign_damage_unit_absorbs_within_armor() {
     // Altem Guardians: level 4, armor 7. Diggers: 3 attack.
     // 3 <= 7 → fully absorbed, no wound.
-    let (mut state, mut undo) = setup_damage_assignment_combat("altem_guardians", "unit_ag", &["diggers"]);
+    let (mut state, mut undo) = setup_damage_assignment_combat(UNIT_ALTEM_GUARDIANS, "unit_ag", &[ENEMY_DIGGERS]);
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let action = legal.actions.iter().find(|a| matches!(a,
@@ -3510,7 +3491,7 @@ fn assign_damage_unit_absorbs_within_armor() {
 fn assign_damage_unit_wounded_when_damage_exceeds_armor() {
     // Prowlers: 4 physical attack. Peasants: level 1, armor 3.
     // 4 > 3 → unit wounded (first wound).
-    let (mut state, mut undo) = setup_damage_assignment_combat("peasants", "unit_p", &["prowlers"]);
+    let (mut state, mut undo) = setup_damage_assignment_combat(UNIT_PEASANTS, "unit_p", &[ENEMY_PROWLERS]);
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let action = legal.actions.iter().find(|a| matches!(a,
@@ -3527,7 +3508,7 @@ fn assign_damage_unit_wounded_when_damage_exceeds_armor() {
 fn assign_damage_wounded_unit_not_eligible() {
     // Rules: "You can assign damage to a Unit as long as it is not Wounded."
     // Pre-wound the unit → AssignDamageToUnit should NOT be offered.
-    let (mut state, _undo) = setup_damage_assignment_combat("peasants", "unit_p", &["prowlers"]);
+    let (mut state, _undo) = setup_damage_assignment_combat(UNIT_PEASANTS, "unit_p", &[ENEMY_PROWLERS]);
     state.players[0].units[0].wounded = true;
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &_undo);
@@ -3546,7 +3527,7 @@ fn assign_damage_wounded_unit_not_eligible() {
 #[test]
 fn assign_damage_paralyze_destroys_unit() {
     // Medusa: 6 physical attack, Paralyze. Unit should be instantly destroyed.
-    let (mut state, mut undo) = setup_damage_assignment_combat("peasants", "unit_p", &["medusa"]);
+    let (mut state, mut undo) = setup_damage_assignment_combat(UNIT_PEASANTS, "unit_p", &[ENEMY_MEDUSA]);
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let action = legal.actions.iter().find(|a| matches!(a,
@@ -3562,10 +3543,10 @@ fn no_units_auto_assigns_all_to_hero() {
     // When no units: Block→AssignDamage should auto-assign and allow EndCombatPhase
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
-    state.players[0].hand = vec![CardId::from("march"), CardId::from("rage")];
+    state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
     state.players[0].units.clear(); // No units
 
-    let tokens = vec![mk_types::ids::EnemyTokenId::from("prowlers_1")];
+    let tokens = vec![mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))];
     crate::combat::execute_enter_combat(&mut state, 0, &tokens, false, None, Default::default()).unwrap();
 
     // Go directly to Block phase and end it (no blocks)
@@ -3592,7 +3573,7 @@ fn no_units_auto_assigns_all_to_hero() {
 #[test]
 fn all_enemies_blocked_skips_interactive_assignment() {
     // When all enemy attacks are blocked, AssignDamage has nothing to assign
-    let (mut state, undo) = setup_damage_assignment_combat("peasants", "unit_p", &["prowlers"]);
+    let (mut state, undo) = setup_damage_assignment_combat(UNIT_PEASANTS, "unit_p", &[ENEMY_PROWLERS]);
     // Mark all attacks as blocked
     state.combat.as_mut().unwrap().enemies[0].attacks_blocked[0] = true;
 
@@ -3607,17 +3588,17 @@ fn all_enemies_blocked_skips_interactive_assignment() {
 #[test]
 fn assign_damage_paralyze_to_hero_discards_hand() {
     // Medusa: Paralyze. After AssignDamage phase ends, non-wound cards discarded from hand.
-    let (mut state, mut undo) = setup_damage_assignment_combat("peasants", "unit_p", &["medusa"]);
+    let (mut state, mut undo) = setup_damage_assignment_combat(UNIT_PEASANTS, "unit_p", &[ENEMY_MEDUSA]);
     // Remove unit so damage goes to hero
     state.players[0].units.clear();
     // Re-enter combat to get clean state
     state.combat = None;
-    let tokens = vec![mk_types::ids::EnemyTokenId::from("medusa_1")];
+    let tokens = vec![mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_MEDUSA, 1))];
     crate::combat::execute_enter_combat(&mut state, 0, &tokens, false, None, Default::default()).unwrap();
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
 
     // Make sure hand has non-wound cards
-    state.players[0].hand = vec![CardId::from("march"), CardId::from("rage"), CardId::from("wound")];
+    state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE), CardId::from(CARD_WOUND)];
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let action = legal.actions.iter().find(|a| matches!(a,
@@ -3631,7 +3612,7 @@ fn assign_damage_paralyze_to_hero_discards_hand() {
     let _ = apply_legal_action(&mut state, &mut undo, 0, end_phase, legal.epoch);
 
     // All non-wound cards should be in discard, only wounds remain in hand
-    let non_wounds_in_hand = state.players[0].hand.iter().filter(|c| c.as_str() != "wound").count();
+    let non_wounds_in_hand = state.players[0].hand.iter().filter(|c| c.as_str() != CARD_WOUND).count();
     assert_eq!(non_wounds_in_hand, 0, "Paralyze should discard all non-wound cards from hand");
 }
 
@@ -3643,7 +3624,7 @@ fn assign_damage_paralyze_to_hero_discards_hand() {
 
 #[test]
 fn altem_mages_gain_mana_enumerated_outside_combat() {
-    let (state, undo) = setup_complex_unit("altem_mages", "unit_am");
+    let (state, undo) = setup_complex_unit(UNIT_ALTEM_MAGES, "unit_am");
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let action = legal.actions.iter().find(|a| matches!(a,
         LegalAction::ActivateUnit { unit_instance_id, ability_index: 0, .. }
@@ -3665,7 +3646,7 @@ fn altem_mages_gain_mana_not_in_combat() {
 
 #[test]
 fn altem_mages_gain_mana_creates_pending_with_remaining() {
-    let (mut state, mut undo) = setup_complex_unit("altem_mages", "unit_am");
+    let (mut state, mut undo) = setup_complex_unit(UNIT_ALTEM_MAGES, "unit_am");
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let action = legal.actions.iter().find(|a| matches!(a,
         LegalAction::ActivateUnit { unit_instance_id, ability_index: 0, .. }
@@ -3683,7 +3664,7 @@ fn altem_mages_gain_mana_creates_pending_with_remaining() {
 
 #[test]
 fn altem_mages_gain_mana_two_sequential_choices() {
-    let (mut state, mut undo) = setup_complex_unit("altem_mages", "unit_am");
+    let (mut state, mut undo) = setup_complex_unit(UNIT_ALTEM_MAGES, "unit_am");
     state.players[0].pure_mana.clear();
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -4035,7 +4016,7 @@ fn altem_mages_siege_modifier_adds_siege() {
 fn coldfire_modifier_transforms_subsequent_card_attack() {
     let (mut state, mut undo) = setup_altem_mages_combat(CombatPhase::Attack);
     state.time_of_day = TimeOfDay::Night;
-    state.players[0].hand = vec![CardId::from("rage")];
+    state.players[0].hand = vec![CardId::from(CARD_RAGE)];
     state.players[0].pure_mana.clear();
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::Black,
@@ -4058,7 +4039,7 @@ fn coldfire_modifier_transforms_subsequent_card_attack() {
     // Now play Rage basic (GainAttack 2 Physical Melee)
     let legal3 = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let rage = legal3.actions.iter().find(|a| matches!(a,
-        LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "rage"
+        LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_RAGE
     )).unwrap();
     let _ = apply_legal_action(&mut state, &mut undo, 0, rage, legal3.epoch);
 
@@ -4078,7 +4059,7 @@ fn coldfire_modifier_transforms_subsequent_card_attack() {
 fn siege_modifier_mirrors_attack_to_siege() {
     let (mut state, mut undo) = setup_altem_mages_combat(CombatPhase::Attack);
     state.time_of_day = TimeOfDay::Night;
-    state.players[0].hand = vec![CardId::from("rage")];
+    state.players[0].hand = vec![CardId::from(CARD_RAGE)];
     state.players[0].pure_mana.clear();
     state.players[0].pure_mana.push(mk_types::state::ManaToken {
         color: ManaColor::Black,
@@ -4101,7 +4082,7 @@ fn siege_modifier_mirrors_attack_to_siege() {
     // Now play Rage basic (GainAttack 2 Physical Melee)
     let legal3 = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let rage = legal3.actions.iter().find(|a| matches!(a,
-        LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == "rage"
+        LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_RAGE
     )).unwrap();
     let _ = apply_legal_action(&mut state, &mut undo, 0, rage, legal3.epoch);
 
@@ -4123,7 +4104,7 @@ fn siege_modifier_mirrors_attack_to_siege() {
 
 #[test]
 fn scouts_extended_explore_enumerated_outside_combat() {
-    let (state, undo) = setup_complex_unit("scouts", "unit_scout");
+    let (state, undo) = setup_complex_unit(UNIT_SCOUTS, "unit_scout");
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let has_extended_explore = legal.actions.iter().any(|a| matches!(a,
@@ -4135,7 +4116,7 @@ fn scouts_extended_explore_enumerated_outside_combat() {
 
 #[test]
 fn scouts_extended_explore_not_in_combat() {
-    let (mut state, undo) = setup_complex_unit("scouts", "unit_scout");
+    let (mut state, undo) = setup_complex_unit(UNIT_SCOUTS, "unit_scout");
     state.combat = Some(Box::new(CombatState::default()));
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -4148,7 +4129,7 @@ fn scouts_extended_explore_not_in_combat() {
 
 #[test]
 fn scouts_extended_explore_grants_move_and_modifier() {
-    let (mut state, mut undo) = setup_complex_unit("scouts", "unit_scout");
+    let (mut state, mut undo) = setup_complex_unit(UNIT_SCOUTS, "unit_scout");
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let action = legal.actions.iter().find(|a| matches!(a,
@@ -4174,7 +4155,7 @@ fn scouts_extended_explore_grants_move_and_modifier() {
 
 #[test]
 fn scouts_peek_enumerated_outside_combat() {
-    let (state, undo) = setup_complex_unit("scouts", "unit_scout");
+    let (state, undo) = setup_complex_unit(UNIT_SCOUTS, "unit_scout");
     // Ensure draw piles are non-empty (they should be by default from create_solo_game)
     assert!(!state.enemy_tokens.green_draw.is_empty(), "green draw pile should be non-empty");
 
@@ -4188,7 +4169,7 @@ fn scouts_peek_enumerated_outside_combat() {
 
 #[test]
 fn scouts_peek_not_in_combat() {
-    let (mut state, undo) = setup_complex_unit("scouts", "unit_scout");
+    let (mut state, undo) = setup_complex_unit(UNIT_SCOUTS, "unit_scout");
     state.combat = Some(Box::new(CombatState::default()));
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -4201,7 +4182,7 @@ fn scouts_peek_not_in_combat() {
 
 #[test]
 fn scouts_peek_not_enumerated_without_targets() {
-    let (mut state, undo) = setup_complex_unit("scouts", "unit_scout");
+    let (mut state, undo) = setup_complex_unit(UNIT_SCOUTS, "unit_scout");
 
     // Clear ALL draw piles
     state.enemy_tokens.green_draw.clear();
@@ -4226,7 +4207,7 @@ fn scouts_peek_not_enumerated_without_targets() {
 
 #[test]
 fn scouts_peek_pile_pushes_fame_modifier() {
-    let (mut state, mut undo) = setup_complex_unit("scouts", "unit_scout");
+    let (mut state, mut undo) = setup_complex_unit(UNIT_SCOUTS, "unit_scout");
     assert!(!state.enemy_tokens.green_draw.is_empty());
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -4269,11 +4250,11 @@ fn scouts_peek_pile_pushes_fame_modifier() {
 
 #[test]
 fn scouts_peek_hex_pushes_fame_modifier_without_revealing() {
-    let (mut state, mut undo) = setup_complex_unit("scouts", "unit_scout");
+    let (mut state, mut undo) = setup_complex_unit(UNIT_SCOUTS, "unit_scout");
 
     // Place a face-down enemy on a hex within distance 3 of player
     let player_pos = state.players[0].position.unwrap();
-    let token_id = mk_types::ids::EnemyTokenId::from("prowlers_99");
+    let token_id = mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 99));
     if let Some(hex) = state.map.hexes.get_mut(&player_pos.key()) {
         hex.enemies.push(mk_types::state::HexEnemy {
             token_id: token_id.clone(),
@@ -4336,7 +4317,7 @@ fn scouts_fame_bonus_modifier_matches_correct_enemy() {
         duration: ModifierDuration::Turn,
         scope: ModifierScope::SelfScope,
         effect: ModifierEffect::ScoutFameBonus {
-            revealed_enemy_ids: vec!["prowlers".to_string()],
+            revealed_enemy_ids: vec![ENEMY_PROWLERS.to_string()],
             fame: 1,
         },
         created_at_round: 1,
@@ -4344,7 +4325,7 @@ fn scouts_fame_bonus_modifier_matches_correct_enemy() {
     }];
 
     // Matching enemy: should find the modifier
-    let defeated_matching = vec!["prowlers".to_string()];
+    let defeated_matching = vec![ENEMY_PROWLERS.to_string()];
     let bonus_match = modifiers.iter().find(|m| {
         if let ModifierEffect::ScoutFameBonus { revealed_enemy_ids, .. } = &m.effect {
             defeated_matching.iter().any(|eid| revealed_enemy_ids.contains(eid))
@@ -4369,7 +4350,7 @@ fn scouts_fame_bonus_not_on_non_matching_enemy() {
         duration: ModifierDuration::Turn,
         scope: ModifierScope::SelfScope,
         effect: ModifierEffect::ScoutFameBonus {
-            revealed_enemy_ids: vec!["prowlers".to_string()],
+            revealed_enemy_ids: vec![ENEMY_PROWLERS.to_string()],
             fame: 1,
         },
         created_at_round: 1,
@@ -4391,7 +4372,7 @@ fn scouts_fame_bonus_not_on_non_matching_enemy() {
 #[test]
 fn scouts_siege_still_works_in_combat() {
     // Scouts ability 0 (siege) should still work in combat
-    let (mut state, undo) = setup_complex_unit("scouts", "unit_scout");
+    let (mut state, undo) = setup_complex_unit(UNIT_SCOUTS, "unit_scout");
     state.combat = Some(Box::new(CombatState::default()));
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -4404,12 +4385,8 @@ fn scouts_siege_still_works_in_combat() {
 
 #[test]
 fn shocktroops_taunt_redirects_damage_through_combat_completion() {
-    const UNIT_SHOCKTROOPS: &str = "shocktroops";
-    const UNIT_PEASANTS: &str = "peasants";
     const INST_SHOCKTROOPS: &str = "unit_st";
     const INST_PEASANTS: &str = "unit_p";
-    const ENEMY_PROWLERS: &str = "prowlers";
-    const CARD_RAGE: &str = "rage";
     const TAUNT_ABILITY_IDX: usize = 2;
 
     let (mut state, mut undo) =
@@ -4565,11 +4542,8 @@ fn shocktroops_taunt_redirects_damage_through_combat_completion() {
 
 #[test]
 fn shocktroops_taunt_overrides_assassination_and_falls_back_to_hero_only() {
-    const UNIT_SHOCKTROOPS: &str = "shocktroops";
-    const UNIT_PEASANTS: &str = "peasants";
     const INST_SHOCKTROOPS: &str = "unit_st";
     const INST_PEASANTS: &str = "unit_p";
-    const ENEMY_ORC_TRACKER: &str = "orc_tracker";
     const TAUNT_ABILITY_IDX: usize = 2;
 
     let (mut state, mut undo) =
@@ -4647,11 +4621,8 @@ fn shocktroops_taunt_overrides_assassination_and_falls_back_to_hero_only() {
 
 #[test]
 fn shocktroops_taunt_multi_attack_wounding_redirect_falls_back_for_second_attack() {
-    const UNIT_SHOCKTROOPS: &str = "shocktroops";
-    const UNIT_PEASANTS: &str = "peasants";
     const INST_SHOCKTROOPS: &str = "unit_st";
     const INST_PEASANTS: &str = "unit_p";
-    const ENEMY_HEROES: &str = "heroes";
     const ENEMY_INST: &str = "enemy_0";
     const MOD_ID: &str = "test_attack_boost";
     const TAUNT_ABILITY_IDX: usize = 2;
@@ -4674,7 +4645,7 @@ fn shocktroops_taunt_multi_attack_wounding_redirect_falls_back_for_second_attack
     state.active_modifiers.push(mk_types::modifier::ActiveModifier {
         id: mk_types::ids::ModifierId::from(MOD_ID),
         source: mk_types::modifier::ModifierSource::Card {
-            card_id: CardId::from("march"),
+            card_id: CardId::from(CARD_MARCH),
             player_id: pid.clone(),
         },
         duration: mk_types::modifier::ModifierDuration::Combat,
@@ -4765,11 +4736,8 @@ fn shocktroops_taunt_multi_attack_wounding_redirect_falls_back_for_second_attack
 
 #[test]
 fn shocktroops_taunt_multi_attack_non_wounding_and_blocked_first_attack() {
-    const UNIT_SHOCKTROOPS: &str = "shocktroops";
-    const UNIT_PEASANTS: &str = "peasants";
     const INST_SHOCKTROOPS: &str = "unit_st";
     const INST_PEASANTS: &str = "unit_p";
-    const ENEMY_ELEMENTAL_PRIESTS: &str = "elemental_priests";
     const ENEMY_INST: &str = "enemy_0";
     const TAUNT_ABILITY_IDX: usize = 2;
 
@@ -4888,20 +4856,15 @@ fn shocktroops_taunt_multi_attack_non_wounding_and_blocked_first_attack() {
 
 #[test]
 fn shocktroops_taunt_wounded_or_destroyed_redirect_target_falls_back() {
-    const UNIT_SHOCKTROOPS: &str = "shocktroops";
-    const UNIT_PEASANTS: &str = "peasants";
     const INST_SHOCKTROOPS: &str = "unit_st";
     const INST_PEASANTS: &str = "unit_p";
-    const ENEMY_STONETHROWERS: &str = "orc_stonethrowers";
-    const ENEMY_MEDUSA: &str = "medusa";
-    const ENEMY_PROWLERS: &str = "prowlers";
     const TAUNT_ABILITY_IDX: usize = 2;
 
     // Subcase A: Shocktroops wounded by earlier enemy in AssignDamage -> redirected enemy falls back
     let (mut state, mut undo) = setup_select_enemy_combat(
         UNIT_SHOCKTROOPS,
         INST_SHOCKTROOPS,
-        &[ENEMY_STONETHROWERS, ENEMY_PROWLERS],
+        &[ENEMY_ORC_STONETHROWERS, ENEMY_PROWLERS],
     );
     state.players[0].units.push(mk_types::state::PlayerUnit {
         instance_id: UnitInstanceId::from(INST_PEASANTS),
@@ -5103,12 +5066,9 @@ fn shocktroops_taunt_wounded_or_destroyed_redirect_target_falls_back() {
 fn shocktroops_taunt_rejects_unsupported_manual_assignments_and_coop_cross_player() {
     use std::collections::BTreeMap;
 
-    const UNIT_SHOCKTROOPS: &str = "shocktroops";
-    const UNIT_PEASANTS: &str = "peasants";
     const INST_SHOCKTROOPS: &str = "unit_st";
     const INST_PEASANTS: &str = "unit_p";
     const INST_P1_PEASANTS: &str = "p1_unit_p";
-    const ENEMY_PROWLERS: &str = "prowlers";
     const TAUNT_ABILITY_IDX: usize = 2;
 
     let (mut state, mut undo) =
@@ -5245,8 +5205,8 @@ fn shocktroops_taunt_rejects_unsupported_manual_assignments_and_coop_cross_playe
         mana_token: None,
     });
     let tokens = vec![
-        EnemyTokenId::from("prowlers_1"),
-        EnemyTokenId::from("prowlers_2"),
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 2)),
     ];
     crate::combat::execute_enter_combat(
         &mut coop_state,
@@ -5324,15 +5284,12 @@ fn shocktroops_taunt_rejects_unsupported_manual_assignments_and_coop_cross_playe
 
 #[test]
 fn shocktroops_taunt_undo_restores_redirect_and_clears_redirect() {
-    const UNIT_SHOCKTROOPS: &str = "shocktroops";
-    const UNIT_PEASANTS: &str = "peasants";
     const INST_SHOCKTROOPS: &str = "unit_st";
     const INST_PEASANTS: &str = "unit_p";
-    const ENEMY_STONETHROWERS: &str = "orc_stonethrowers";
     const TAUNT_ABILITY_IDX: usize = 2;
 
     let (mut state, mut undo) =
-        setup_select_enemy_combat(UNIT_SHOCKTROOPS, INST_SHOCKTROOPS, &[ENEMY_STONETHROWERS]);
+        setup_select_enemy_combat(UNIT_SHOCKTROOPS, INST_SHOCKTROOPS, &[ENEMY_ORC_STONETHROWERS]);
     state.players[0].units.push(mk_types::state::PlayerUnit {
         instance_id: UnitInstanceId::from(INST_PEASANTS),
         unit_id: UnitId::from(UNIT_PEASANTS),
@@ -5446,16 +5403,6 @@ fn shocktroops_taunt_undo_restores_redirect_and_clears_redirect() {
 // Issue #1262: Heroes assault & Thugs damage influence payment enforcement
 // =========================================================================
 
-const HERO_BLUE_UNIT_ID: &str = "hero_blue";
-const HERO_RED_UNIT_ID: &str = "hero_red";
-const HERO_GREEN_UNIT_ID: &str = "hero_green";
-const HERO_WHITE_UNIT_ID: &str = "hero_white";
-const PEASANTS_UNIT_ID: &str = "peasants";
-const ENEMY_PROWLERS_TOKEN: &str = "prowlers_1";
-const ENEMY_PROWLERS_2_TOKEN: &str = "prowlers_2";
-const ENEMY_IRONCLADS_TOKEN: &str = "ironclads_1";
-const ENEMY_IRONCLADS_2_TOKEN: &str = "ironclads_2";
-const ENEMY_ORC_TRACKER_TOKEN: &str = "orc_tracker_1";
 
 fn make_test_player_unit(instance_id: &str, unit_id: &str, level: u8) -> mk_types::state::PlayerUnit {
     mk_types::state::PlayerUnit {
@@ -5476,7 +5423,7 @@ fn setup_assault_combat_with_units(
     influence: u32,
     phase: CombatPhase,
 ) -> (GameState, UndoStack) {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     let origin = state.players[0].position.unwrap();
     state.players[0].influence_points = influence;
     state.players[0].units = units.into_iter().collect();
@@ -5484,7 +5431,7 @@ fn setup_assault_combat_with_units(
     crate::combat::execute_enter_combat(
         &mut state,
         0,
-        &[EnemyTokenId::from(ENEMY_PROWLERS_TOKEN)],
+        &[EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))],
         true,
         None,
         Default::default(),
@@ -5504,13 +5451,13 @@ fn issue_1262_all_hero_types_gated_and_enabled_in_block_and_attack_phases() {
     let hero_cases: &[(&str, usize, usize, Option<ManaColor>)] = &[
         // (unit_id, block_ability_idx, attack_ability_idx, extra_mana)
         // hero_blue: [0]=Atk5, [1]=Blk5, [2]=Inf5, [3]=Blk8 CF (Blue)
-        (HERO_BLUE_UNIT_ID, 3, 0, Some(ManaColor::Blue)),
+        (UNIT_HERO_BLUE, 3, 0, Some(ManaColor::Blue)),
         // hero_red: [0]=Atk5, [1]=Blk5, [2]=Inf5, [3]=Atk6 CF (Red)
-        (HERO_RED_UNIT_ID, 1, 3, Some(ManaColor::Red)),
+        (UNIT_HERO_RED, 1, 3, Some(ManaColor::Red)),
         // hero_green: [0]=Atk5, [1]=Blk5, [2]=Inf5, [3]=Heal4 (Green)
-        (HERO_GREEN_UNIT_ID, 1, 0, None),
+        (UNIT_HERO_GREEN, 1, 0, None),
         // hero_white: [0]=Atk5, [1]=Blk5, [2]=Inf5, [3]=Rng7 (White, usable in Attack)
-        (HERO_WHITE_UNIT_ID, 1, 3, Some(ManaColor::White)),
+        (UNIT_HERO_WHITE, 1, 3, Some(ManaColor::White)),
         // generic heroes: [0]=Atk5, [1]=Blk5, [2]=Inf5
         (UNIT_HEROES, 1, 0, None),
     ];
@@ -5630,7 +5577,7 @@ fn issue_1262_all_hero_types_gated_and_enabled_in_block_and_attack_phases() {
 #[test]
 fn issue_1262_heroes_fortified_ranged_siege_not_offered_and_rejected() {
     let (mut state, mut undo) = setup_assault_combat_with_units(
-        vec![make_test_player_unit("unit_hw", HERO_WHITE_UNIT_ID, 3)],
+        vec![make_test_player_unit("unit_hw", UNIT_HERO_WHITE, 3)],
         4,
         CombatPhase::RangedSiege,
     );
@@ -5674,13 +5621,13 @@ fn issue_1262_heroes_assault_eligibility_variants() {
         coop.players[0].influence_points = 2;
         coop.players[0]
             .units
-            .push(make_test_player_unit("unit_hb", HERO_BLUE_UNIT_ID, 3));
+            .push(make_test_player_unit("unit_hb", UNIT_HERO_BLUE, 3));
         crate::combat::execute_enter_combat(
             &mut coop,
             0,
             &[
-                EnemyTokenId::from(ENEMY_PROWLERS_TOKEN),
-                EnemyTokenId::from(ENEMY_PROWLERS_2_TOKEN),
+                EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+                EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 2)),
             ],
             true,
             None,
@@ -5751,7 +5698,7 @@ fn issue_1262_heroes_assault_eligibility_variants() {
     // 2. OtherPlayerKeep assault -> gated (combined and context-only)
     {
         let (mut state, mut undo) = setup_assault_combat_with_units(
-            vec![make_test_player_unit("unit_hr", HERO_RED_UNIT_ID, 3)],
+            vec![make_test_player_unit("unit_hr", UNIT_HERO_RED, 3)],
             2,
             CombatPhase::Attack,
         );
@@ -5806,15 +5753,15 @@ fn issue_1262_heroes_assault_eligibility_variants() {
 
     // 3. Non-assault combat (even against a fortified enemy when !is_at_fortified_site) -> free
     {
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
         state.players[0].influence_points = 0;
         state.players[0]
             .units
-            .push(make_test_player_unit("unit_hb", HERO_BLUE_UNIT_ID, 3));
+            .push(make_test_player_unit("unit_hb", UNIT_HERO_BLUE, 3));
         crate::combat::execute_enter_combat(
             &mut state,
             0,
-            &[EnemyTokenId::from("guardsmen_1")], // fortified enemy, non-assault combat
+            &[EnemyTokenId::from(format_enemy_token_id(ENEMY_GUARDSMEN, 1))], // fortified enemy, non-assault combat
             false,
             None,
             Default::default(),
@@ -5848,11 +5795,11 @@ fn issue_1262_heroes_assault_eligibility_variants() {
 
     // 4. Non-combat turn -> Heroes activate non-combat abilities freely
     {
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
         state.players[0].influence_points = 0;
         state.players[0]
             .units
-            .push(make_test_player_unit("unit_hg", HERO_GREEN_UNIT_ID, 3));
+            .push(make_test_player_unit("unit_hg", UNIT_HERO_GREEN, 3));
         let mut undo = UndoStack::new();
         let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
         let inf_act = legal
@@ -5868,7 +5815,7 @@ fn issue_1262_heroes_assault_eligibility_variants() {
     // 5. units_allowed = false -> PayHeroesAssaultInfluence not offered & rejected
     {
         let (mut state, mut undo) = setup_assault_combat_with_units(
-            vec![make_test_player_unit("unit_hb", HERO_BLUE_UNIT_ID, 3)],
+            vec![make_test_player_unit("unit_hb", UNIT_HERO_BLUE, 3)],
             2,
             CombatPhase::Block,
         );
@@ -5891,7 +5838,7 @@ fn issue_1262_heroes_assault_eligibility_variants() {
     // 6. Assigning damage to a Hero during assault does NOT require paying assault influence
     {
         let (mut state, mut undo) = setup_assault_combat_with_units(
-            vec![make_test_player_unit("unit_hb", HERO_BLUE_UNIT_ID, 3)],
+            vec![make_test_player_unit("unit_hb", UNIT_HERO_BLUE, 3)],
             0,
             CombatPhase::AssignDamage,
         );
@@ -5899,7 +5846,7 @@ fn issue_1262_heroes_assault_eligibility_variants() {
         crate::combat::execute_enter_combat(
             &mut state,
             0,
-            &[EnemyTokenId::from(ENEMY_IRONCLADS_TOKEN)],
+            &[EnemyTokenId::from(format_enemy_token_id(ENEMY_IRONCLADS, 1))],
             true,
             None,
             Default::default(),
@@ -5940,8 +5887,8 @@ fn issue_1262_multiple_heroes_and_payment_lifetime_across_actions() {
     {
         let (mut state, mut undo) = setup_assault_combat_with_units(
             vec![
-                make_test_player_unit("unit_hb", HERO_BLUE_UNIT_ID, 3),
-                make_test_player_unit("unit_hr", HERO_RED_UNIT_ID, 3),
+                make_test_player_unit("unit_hb", UNIT_HERO_BLUE, 3),
+                make_test_player_unit("unit_hr", UNIT_HERO_RED, 3),
             ],
             4,
             CombatPhase::Block,
@@ -5995,8 +5942,8 @@ fn issue_1262_multiple_heroes_and_payment_lifetime_across_actions() {
     {
         let (mut state, mut undo) = setup_assault_combat_with_units(
             vec![
-                make_test_player_unit("unit_hb", HERO_BLUE_UNIT_ID, 3),
-                make_test_player_unit("unit_hr", HERO_RED_UNIT_ID, 3),
+                make_test_player_unit("unit_hb", UNIT_HERO_BLUE, 3),
+                make_test_player_unit("unit_hr", UNIT_HERO_RED, 3),
             ],
             2,
             CombatPhase::Block,
@@ -6020,7 +5967,7 @@ fn issue_1262_multiple_heroes_and_payment_lifetime_across_actions() {
     // 3. Re-readied Hero in same assault requires a fresh 2 influence payment
     {
         let (mut state, mut undo) = setup_assault_combat_with_units(
-            vec![make_test_player_unit("unit_hb", HERO_BLUE_UNIT_ID, 3)],
+            vec![make_test_player_unit("unit_hb", UNIT_HERO_BLUE, 3)],
             4,
             CombatPhase::Block,
         );
@@ -6057,8 +6004,8 @@ fn issue_1262_multiple_heroes_and_payment_lifetime_across_actions() {
     {
         let (mut state, mut undo) = setup_assault_combat_with_units(
             vec![
-                make_test_player_unit("unit_peas", PEASANTS_UNIT_ID, 1),
-                make_test_player_unit("unit_hb", HERO_BLUE_UNIT_ID, 3),
+                make_test_player_unit("unit_peas", UNIT_PEASANTS, 1),
+                make_test_player_unit("unit_hb", UNIT_HERO_BLUE, 3),
             ],
             2,
             CombatPhase::Block,
@@ -6119,7 +6066,7 @@ fn issue_1262_multiple_heroes_and_payment_lifetime_across_actions() {
     // 5. Ending an assault with an UNUSED Heroes credit must NOT leak into the next assault
     {
         let (mut state, mut undo) = setup_assault_combat_with_units(
-            vec![make_test_player_unit("unit_hb", HERO_BLUE_UNIT_ID, 3)],
+            vec![make_test_player_unit("unit_hb", UNIT_HERO_BLUE, 3)],
             4,
             CombatPhase::Attack,
         );
@@ -6143,7 +6090,7 @@ fn issue_1262_multiple_heroes_and_payment_lifetime_across_actions() {
         crate::combat::execute_enter_combat(
             &mut state,
             0,
-            &[EnemyTokenId::from(ENEMY_PROWLERS_TOKEN)],
+            &[EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))],
             true,
             None,
             Default::default(),
@@ -6169,7 +6116,7 @@ fn issue_1262_multiple_heroes_and_payment_lifetime_across_actions() {
     // 6. Out-of-phase Heroes slot during Block is rejected without spending unit or credit
     {
         let (mut state, mut undo) = setup_assault_combat_with_units(
-            vec![make_test_player_unit("unit_hb", HERO_BLUE_UNIT_ID, 3)],
+            vec![make_test_player_unit("unit_hb", UNIT_HERO_BLUE, 3)],
             2,
             CombatPhase::Block,
         );
@@ -6223,7 +6170,7 @@ fn issue_1262_thugs_damage_payment_before_after_unrelated_and_multiple_thugs() {
     use mk_data::units::UNIT_THUGS;
     use mk_types::ids::UnitInstanceId;
 
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0].influence_points = 4;
     state.players[0]
         .units
@@ -6233,14 +6180,14 @@ fn issue_1262_thugs_damage_payment_before_after_unrelated_and_multiple_thugs() {
         .push(make_test_player_unit("unit_thug_2", UNIT_THUGS, 1));
     state.players[0]
         .units
-        .push(make_test_player_unit("unit_peas", PEASANTS_UNIT_ID, 1));
+        .push(make_test_player_unit("unit_peas", UNIT_PEASANTS, 1));
 
     crate::combat::execute_enter_combat(
         &mut state,
         0,
         &[
-            EnemyTokenId::from(ENEMY_IRONCLADS_TOKEN),
-            EnemyTokenId::from(ENEMY_IRONCLADS_2_TOKEN),
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_IRONCLADS, 1)),
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_IRONCLADS, 2)),
         ],
         false,
         None,
@@ -6395,7 +6342,7 @@ fn issue_1262_thugs_payment_edge_cases_rejected() {
 
     // 1. Non-AssignDamage phase -> not offered & rejected
     {
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
         state.players[0].influence_points = 2;
         state.players[0]
             .units
@@ -6403,7 +6350,7 @@ fn issue_1262_thugs_payment_edge_cases_rejected() {
         crate::combat::execute_enter_combat(
             &mut state,
             0,
-            &[EnemyTokenId::from(ENEMY_IRONCLADS_TOKEN)],
+            &[EnemyTokenId::from(format_enemy_token_id(ENEMY_IRONCLADS, 1))],
             false,
             None,
             Default::default(),
@@ -6430,7 +6377,7 @@ fn issue_1262_thugs_payment_edge_cases_rejected() {
 
     // 2. Wounded Thugs, units_allowed = false, and Assassination-only enemy -> not offered & rejected
     for case in ["wounded", "units_disallowed", "assassination"] {
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
         state.players[0].influence_points = 2;
         let mut thug = make_test_player_unit("unit_thug", UNIT_THUGS, 1);
         if case == "wounded" {
@@ -6438,9 +6385,9 @@ fn issue_1262_thugs_payment_edge_cases_rejected() {
         }
         state.players[0].units.push(thug);
         let token = if case == "assassination" {
-            ENEMY_ORC_TRACKER_TOKEN
+            format_enemy_token_id(ENEMY_ORC_TRACKER, 1)
         } else {
-            ENEMY_PROWLERS_TOKEN
+            format_enemy_token_id(ENEMY_PROWLERS, 1)
         };
         let options = crate::combat::EnterCombatOptions {
             units_allowed: case != "units_disallowed",
@@ -6507,8 +6454,8 @@ fn issue_1262_thugs_cooperative_multiplayer_player_isolation() {
         &mut state,
         0,
         &[
-            EnemyTokenId::from(ENEMY_IRONCLADS_TOKEN),
-            EnemyTokenId::from(ENEMY_IRONCLADS_2_TOKEN),
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_IRONCLADS, 1)),
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_IRONCLADS, 2)),
         ],
         true,
         None,
@@ -6637,7 +6584,7 @@ fn issue_1262_undo_parity_for_heroes_and_thugs_and_rejected_actions() {
     // 1. Heroes undo parity & rejected action leaves undo stack clean
     {
         let (mut state, mut undo) = setup_assault_combat_with_units(
-            vec![make_test_player_unit("unit_hb", HERO_BLUE_UNIT_ID, 3)],
+            vec![make_test_player_unit("unit_hb", UNIT_HERO_BLUE, 3)],
             2,
             CombatPhase::Block,
         );
@@ -6692,7 +6639,7 @@ fn issue_1262_undo_parity_for_heroes_and_thugs_and_rejected_actions() {
 
     // 2. Thugs undo parity & rejected action leaves undo stack clean
     {
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
         state.players[0].influence_points = 2;
         state.players[0]
             .units
@@ -6700,7 +6647,7 @@ fn issue_1262_undo_parity_for_heroes_and_thugs_and_rejected_actions() {
         crate::combat::execute_enter_combat(
             &mut state,
             0,
-            &[EnemyTokenId::from(ENEMY_IRONCLADS_TOKEN)],
+            &[EnemyTokenId::from(format_enemy_token_id(ENEMY_IRONCLADS, 1))],
             false,
             None,
             Default::default(),
@@ -6805,7 +6752,7 @@ fn issue_1262_block_to_assign_damage_enters_interactive_for_payable_thugs() {
     // 1. With 2 influence and only Thugs, EndCombatPhase (Block -> AssignDamage)
     // must enter interactive AssignDamage rather than auto-assigning to Hero.
     {
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
         state.players[0].influence_points = 2;
         state.players[0]
             .units
@@ -6813,7 +6760,7 @@ fn issue_1262_block_to_assign_damage_enters_interactive_for_payable_thugs() {
         crate::combat::execute_enter_combat(
             &mut state,
             0,
-            &[EnemyTokenId::from(ENEMY_IRONCLADS_TOKEN)],
+            &[EnemyTokenId::from(format_enemy_token_id(ENEMY_IRONCLADS, 1))],
             false,
             None,
             Default::default(),
@@ -6866,7 +6813,7 @@ fn issue_1262_block_to_assign_damage_enters_interactive_for_payable_thugs() {
 
     // 2. With 0 influence and only unpaid Thugs, EndCombatPhase auto-assigns to Hero.
     {
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
         state.players[0].influence_points = 0;
         state.players[0]
             .units
@@ -6874,7 +6821,7 @@ fn issue_1262_block_to_assign_damage_enters_interactive_for_payable_thugs() {
         crate::combat::execute_enter_combat(
             &mut state,
             0,
-            &[EnemyTokenId::from(ENEMY_IRONCLADS_TOKEN)],
+            &[EnemyTokenId::from(format_enemy_token_id(ENEMY_IRONCLADS, 1))],
             false,
             None,
             Default::default(),
