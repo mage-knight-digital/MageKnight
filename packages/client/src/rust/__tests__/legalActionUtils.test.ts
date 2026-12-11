@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   CARD_WOUND,
   CARD_MARCH,
+  COMBAT_PHASE_RANGED_SIEGE,
   HERO_ARYTHEA,
   MANA_RED,
   MANA_BLUE,
@@ -11,6 +12,7 @@ import {
   RECRUIT_SITE_VILLAGE,
   UNIT_STATE_READY,
   UNIT_STATE_SPENT,
+  type ClientCombatState,
   type ClientPlayer,
   type UnitId,
 } from "@mage-knight/shared";
@@ -564,5 +566,19 @@ describe("cooperative assault legal action extractors", () => {
     expect(isCooperativeAssaultResponder({ ...state, viewerPlayerId: "player_0" }, "player_1", [accept])).toBe(false);
     // Requires at least one RespondToCooperativeProposal legal action
     expect(isCooperativeAssaultResponder(state, "player_1", ["EndTurn"])).toBe(false);
+    // Active combat suppresses cooperative responder gating even when proposal and response actions are present
+    const activeCombat: ClientCombatState = {
+      phase: COMBAT_PHASE_RANGED_SIEGE,
+      enemies: [],
+      woundsThisCombat: 0,
+      fameGained: 0,
+      isAtFortifiedSite: true,
+      declaredAttackTargets: null,
+      declaredAttackType: null,
+      declaredAttackArmorNeeded: null,
+    };
+    expect(
+      isCooperativeAssaultResponder({ ...state, combat: activeCombat }, "player_1", [accept, decline]),
+    ).toBe(false);
   });
 });

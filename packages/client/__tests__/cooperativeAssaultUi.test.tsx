@@ -15,6 +15,7 @@ import {
   SCENARIO_FULL_CONQUEST_2P,
   SCENARIO_FULL_CONQUEST_3P,
   TERRAIN_PLAINS,
+  type ClientCombatState,
   type GameConfig,
 } from "@mage-knight/shared";
 import { GameContext, type GameContextValue } from "../src/context/GameContext";
@@ -881,6 +882,44 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
       expect(declineOnlyDom.queryButton("coop-decline-btn")).not.toBeNull();
     } finally {
       declineOnlyDom.unmount();
+    }
+
+    // Active combat suppresses both responder controls and model even when pending proposal & tokens exist
+    const activeCombat: ClientCombatState = {
+      phase: COMBAT_PHASE_RANGED_SIEGE,
+      enemies: [],
+      woundsThisCombat: 0,
+      fameGained: 0,
+      isAtFortifiedSite: true,
+      declaredAttackTargets: null,
+      declaredAttackType: null,
+      declaredAttackArmorNeeded: null,
+    };
+    const combatState = { ...sharedState, viewerPlayerId: "player_1", combat: activeCombat };
+    expect(
+      buildCooperativeAssaultModel(combatState, combatState.players[1]!, [acceptAction, declineAction])
+        .mode,
+    ).toBe("hidden");
+
+    const combatDom = mountInDom(
+      <GameContext.Provider
+        value={createMockGameContext(combatState, [acceptAction, declineAction], () => {}, {
+          myPlayerId: "player_1",
+          epoch: 7,
+        })}
+      >
+        <OverlayProvider>
+          <CooperativeAssaultOverlay />
+        </OverlayProvider>
+      </GameContext.Provider>
+    );
+    try {
+      expect(combatDom.queryButton("coop-accept-btn")).toBeNull();
+      expect(combatDom.queryButton("coop-decline-btn")).toBeNull();
+      expect(combatDom.queryButton("coop-cancel-btn")).toBeNull();
+      expect(combatDom.queryButton("coop-propose-open-btn")).toBeNull();
+    } finally {
+      combatDom.unmount();
     }
   });
 
