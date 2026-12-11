@@ -1,4 +1,6 @@
 use super::*;
+use mk_data::cards::{CARD_MARCH, CARD_RAGE, CARD_SWIFTNESS, CARD_WOUND};
+use mk_data::tactics::TACTIC_EARLY_BIRD;
 
 // =========================================================================
 // Determinism
@@ -14,7 +16,7 @@ fn deterministic_enumeration() {
 
 #[test]
 fn deterministic_normal_turn() {
-    let mut state = setup_game(vec!["march", "rage", "swiftness"]);
+    let mut state = setup_game(vec![CARD_MARCH, CARD_RAGE, CARD_SWIFTNESS]);
     state.players[0].move_points = 5;
     let a = enumerate_legal_actions(&state, 0);
     let b = enumerate_legal_actions(&state, 0);
@@ -34,7 +36,7 @@ fn wrong_player_empty() {
 
 #[test]
 fn game_ended_empty() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.game_ended = true;
     let legal = enumerate_legal_actions(&state, 0);
     assert!(legal.actions.is_empty());
@@ -46,7 +48,7 @@ fn game_ended_empty() {
 
 #[test]
 fn epoch_matches_state() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.action_epoch = 42;
     let legal = enumerate_legal_actions(&state, 0);
     assert_eq!(legal.epoch, 42);
@@ -58,7 +60,7 @@ fn epoch_matches_state() {
 
 #[test]
 fn category_order_basic_before_powered_before_sideways() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Green,
         source: ManaTokenSource::Effect,
@@ -92,7 +94,7 @@ fn category_order_basic_before_powered_before_sideways() {
 
 #[test]
 fn category_order_cards_before_end_turn() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0]
         .flags
         .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -144,14 +146,14 @@ fn contract_tactics_phase() {
 
 #[test]
 fn contract_normal_turn_fresh() {
-    let state = setup_game(vec!["march", "rage", "swiftness"]);
+    let state = setup_game(vec![CARD_MARCH, CARD_RAGE, CARD_SWIFTNESS]);
     let undo = UndoStack::new();
     assert_all_executable(&state, &undo, 0);
 }
 
 #[test]
 fn contract_normal_turn_with_move_points() {
-    let mut state = setup_game(vec!["march", "rage"]);
+    let mut state = setup_game(vec![CARD_MARCH, CARD_RAGE]);
     state.players[0].move_points = 10;
     let undo = UndoStack::new();
     assert_all_executable(&state, &undo, 0);
@@ -162,7 +164,7 @@ fn contract_pending_choice() {
     use mk_types::effect::CardEffect;
     use mk_types::pending::{ChoiceResolution, PendingChoice};
 
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
         card_id: None,
         skill_id: None,
@@ -182,7 +184,7 @@ fn contract_pending_choice() {
 
 #[test]
 fn contract_combat_stub() {
-    let mut state = setup_game(vec!["march", "rage"]);
+    let mut state = setup_game(vec![CARD_MARCH, CARD_RAGE]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
         ..CombatState::default()
@@ -194,7 +196,7 @@ fn contract_combat_stub() {
 #[test]
 fn contract_powered_requires_mana() {
     // Without mana (no tokens, crystals, or source dice): no powered actions
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.source.dice.clear();
     let legal = enumerate_legal_actions(&state, 0);
     let has_powered = legal
@@ -204,7 +206,7 @@ fn contract_powered_requires_mana() {
     assert!(!has_powered, "should not emit powered without mana");
 
     // With mana: powered action emitted and executable
-    let mut state_with_mana = setup_game(vec!["march"]);
+    let mut state_with_mana = setup_game(vec![CARD_MARCH]);
     state_with_mana.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Green,
         source: ManaTokenSource::Effect,
@@ -217,7 +219,7 @@ fn contract_powered_requires_mana() {
 #[test]
 fn contract_end_turn_requires_card_play() {
     // Fresh turn: no EndTurn
-    let state = setup_game(vec!["march"]);
+    let state = setup_game(vec![CARD_MARCH]);
     let legal = enumerate_legal_actions(&state, 0);
     let has_end = legal
         .actions
@@ -229,7 +231,7 @@ fn contract_end_turn_requires_card_play() {
     );
 
     // After card play: EndTurn available and executable
-    let mut state2 = setup_game(vec!["march"]);
+    let mut state2 = setup_game(vec![CARD_MARCH]);
     state2.players[0]
         .flags
         .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -240,26 +242,26 @@ fn contract_end_turn_requires_card_play() {
 #[test]
 fn contract_resting_flow() {
     // DeclareRest then CompleteRest should both be executable
-    let state = setup_game(vec!["march"]);
+    let state = setup_game(vec![CARD_MARCH]);
     let undo = UndoStack::new();
     assert_all_executable(&state, &undo, 0);
 
     // Standard rest: march in hand while resting
-    let mut resting_state = setup_game(vec!["march"]);
+    let mut resting_state = setup_game(vec![CARD_MARCH]);
     resting_state.players[0]
         .flags
         .insert(PlayerFlags::IS_RESTING);
     assert_all_executable(&resting_state, &undo, 0);
 
     // Standard rest with wounds: march + wound
-    let mut resting_mixed = setup_game(vec!["march", "wound"]);
+    let mut resting_mixed = setup_game(vec![CARD_MARCH, CARD_WOUND]);
     resting_mixed.players[0]
         .flags
         .insert(PlayerFlags::IS_RESTING);
     assert_all_executable(&resting_mixed, &undo, 0);
 
     // Slow recovery: all wounds
-    let mut resting_slow = setup_game(vec!["wound", "wound"]);
+    let mut resting_slow = setup_game(vec![CARD_WOUND, CARD_WOUND]);
     resting_slow.players[0]
         .flags
         .insert(PlayerFlags::IS_RESTING);
@@ -355,7 +357,7 @@ fn solo_game_has_tile_deck() {
 
 #[test]
 fn explore_awards_fame() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0].move_points = 4;
     state.players[0].position = Some(HexCoord { q: 0, r: 0 });
 
@@ -383,7 +385,7 @@ fn explore_awards_fame() {
 
 #[test]
 fn explore_city_tile_triggers_scenario_end() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0].move_points = 4;
 
     // Put player on a hex at the map edge
@@ -422,7 +424,7 @@ fn explore_city_tile_triggers_scenario_end() {
 
 #[test]
 fn final_turns_countdown_ends_game() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0].deck = (0..5).map(|i| CardId::from(format!("card_{}", i))).collect();
 
     // Simulate scenario end triggered with 1 final turn remaining
@@ -444,7 +446,7 @@ fn final_turns_countdown_ends_game() {
 
 #[test]
 fn round_limit_ends_game() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0].deck.clear(); // Force round end on end_turn
 
     // Set round to total_rounds so end_round triggers game end
@@ -464,7 +466,7 @@ fn round_limit_ends_game() {
 
 #[test]
 fn game_ended_blocks_actions() {
-    let mut state = setup_game(vec!["march", "rage"]);
+    let mut state = setup_game(vec![CARD_MARCH, CARD_RAGE]);
     state.game_ended = true;
     state.phase = GamePhase::End;
 
@@ -481,20 +483,20 @@ fn game_ended_blocks_actions() {
 #[test]
 fn tactic_removal_mode_drives_removal() {
     // AllUsed mode: used tactics should be removed between rounds
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0].deck.clear();
-    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from("early_bird"));
+    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from(TACTIC_EARLY_BIRD));
     assert_eq!(state.scenario_config.tactic_removal_mode, TacticRemovalMode::AllUsed);
 
     crate::card_play::play_card(&mut state, 0, 0, false, None).unwrap();
     crate::end_turn::end_turn(&mut state, 0).unwrap();
 
     assert!(
-        state.removed_tactics.iter().any(|t| t.as_str() == "early_bird"),
+        state.removed_tactics.iter().any(|t| t.as_str() == TACTIC_EARLY_BIRD),
         "AllUsed mode should add used tactics to removed_tactics"
     );
     assert!(
-        !state.available_tactics.iter().any(|t| t.as_str() == "early_bird"),
+        !state.available_tactics.iter().any(|t| t.as_str() == TACTIC_EARLY_BIRD),
         "Removed tactic should not be in available_tactics"
     );
 }

@@ -5,7 +5,16 @@
 
 use std::time::Instant;
 
-use mk_data::cards::CARD_WOUND;
+use mk_data::cards::{
+    CARD_ARYTHEA_BATTLE_VERSATILITY, CARD_BLOOD_RAGE, CARD_DETERMINATION, CARD_FIREBALL,
+    CARD_ICE_BOLT, CARD_IMPROVISATION, CARD_MARCH, CARD_RAGE, CARD_SHIELD_BASH, CARD_STAMINA,
+    CARD_SWIFTNESS, CARD_SWORD_OF_JUSTICE, CARD_WOUND,
+};
+use mk_data::enemies::{
+    ENEMY_CENTAUR_OUTRIDERS, ENEMY_CURSED_HAGS, ENEMY_DIGGERS, ENEMY_FIRE_ELEMENTAL,
+    ENEMY_IRONCLADS, ENEMY_ORC_SKIRMISHERS, ENEMY_ORC_SUMMONERS, ENEMY_WOLF_RIDERS,
+};
+use mk_data::enemy_piles::format_enemy_token_id;
 use mk_engine::action_pipeline::{apply_legal_action, ApplyResult};
 use mk_engine::combat_search::{
     benchmark_combat_search, CombatSearchConfig, CombatSearchResult,
@@ -27,14 +36,14 @@ mod tests {
 
     #[test]
     fn benchmark_uses_engine_solver_reproducibly_and_replays_its_path() {
-        const DIGGERS: &str = "diggers_1";
-        const RAGE: &str = "rage";
-        const DETERMINATION: &str = "determination";
-        const STAMINA: &str = "stamina";
         let scenario = TrainingScenario::CombatDrill {
-            enemy_tokens: vec![DIGGERS.into()],
+            enemy_tokens: vec![format_enemy_token_id(ENEMY_DIGGERS, 1)],
             is_fortified: false,
-            hand_override: Some(vec![RAGE.into(), DETERMINATION.into(), STAMINA.into()]),
+            hand_override: Some(vec![
+                CARD_RAGE.into(),
+                CARD_DETERMINATION.into(),
+                CARD_STAMINA.into(),
+            ]),
             extra_cards: None,
             units: None,
             skills: None,
@@ -1657,9 +1666,13 @@ fn main() {
     run_scenario(
         "1x Diggers (rage+determination+stamina)",
         TrainingScenario::CombatDrill {
-            enemy_tokens: vec!["diggers_1".into()],
+            enemy_tokens: vec![format_enemy_token_id(ENEMY_DIGGERS, 1)],
             is_fortified: false,
-            hand_override: Some(vec!["rage".into(), "determination".into(), "stamina".into()]),
+            hand_override: Some(vec![
+                CARD_RAGE.into(),
+                CARD_DETERMINATION.into(),
+                CARD_STAMINA.into(),
+            ]),
             extra_cards: None,
             units: None,
             skills: None,
@@ -1675,7 +1688,7 @@ fn main() {
     run_scenario(
         "1x Diggers (random hand)",
         TrainingScenario::CombatDrill {
-            enemy_tokens: vec!["diggers_1".into()],
+            enemy_tokens: vec![format_enemy_token_id(ENEMY_DIGGERS, 1)],
             is_fortified: false,
             hand_override: None,
             extra_cards: None,
@@ -1693,7 +1706,10 @@ fn main() {
     run_scenario(
         "2x Diggers (random hand)",
         TrainingScenario::CombatDrill {
-            enemy_tokens: vec!["diggers_1".into(), "diggers_2".into()],
+            enemy_tokens: vec![
+                format_enemy_token_id(ENEMY_DIGGERS, 1),
+                format_enemy_token_id(ENEMY_DIGGERS, 2),
+            ],
             is_fortified: false,
             hand_override: None,
             extra_cards: None,
@@ -1712,12 +1728,18 @@ fn main() {
         "3x enemies (6 cards, level 5)",
         TrainingScenario::CombatDrill {
             enemy_tokens: vec![
-                "diggers_1".into(), "wolf_riders_1".into(), "orc_skirmishers_1".into(),
+                format_enemy_token_id(ENEMY_DIGGERS, 1),
+                format_enemy_token_id(ENEMY_WOLF_RIDERS, 1),
+                format_enemy_token_id(ENEMY_ORC_SKIRMISHERS, 1),
             ],
             is_fortified: false,
             hand_override: Some(vec![
-                "rage".into(), "determination".into(), "stamina".into(),
-                "march".into(), "swiftness".into(), "improvisation".into(),
+                CARD_RAGE.into(),
+                CARD_DETERMINATION.into(),
+                CARD_STAMINA.into(),
+                CARD_MARCH.into(),
+                CARD_SWIFTNESS.into(),
+                CARD_IMPROVISATION.into(),
             ]),
             extra_cards: None,
             units: None,
@@ -1735,14 +1757,20 @@ fn main() {
         "4x enemies (7 cards, level 9)",
         TrainingScenario::CombatDrill {
             enemy_tokens: vec![
-                "diggers_1".into(), "diggers_2".into(),
-                "wolf_riders_1".into(), "orc_skirmishers_1".into(),
+                format_enemy_token_id(ENEMY_DIGGERS, 1),
+                format_enemy_token_id(ENEMY_DIGGERS, 2),
+                format_enemy_token_id(ENEMY_WOLF_RIDERS, 1),
+                format_enemy_token_id(ENEMY_ORC_SKIRMISHERS, 1),
             ],
             is_fortified: false,
             hand_override: Some(vec![
-                "rage".into(), "determination".into(), "stamina".into(),
-                "march".into(), "swiftness".into(), "improvisation".into(),
-                "arythea_battle_versatility".into(),
+                CARD_RAGE.into(),
+                CARD_DETERMINATION.into(),
+                CARD_STAMINA.into(),
+                CARD_MARCH.into(),
+                CARD_SWIFTNESS.into(),
+                CARD_IMPROVISATION.into(),
+                CARD_ARYTHEA_BATTLE_VERSATILITY.into(),
             ]),
             extra_cards: None,
             units: None,
@@ -1760,12 +1788,17 @@ fn main() {
         "Orc Summoners + Diggers (summoner test, level 5)",
         TrainingScenario::CombatDrill {
             enemy_tokens: vec![
-                "orc_summoners_1".into(), "diggers_1".into(),
+                format_enemy_token_id(ENEMY_ORC_SUMMONERS, 1),
+                format_enemy_token_id(ENEMY_DIGGERS, 1),
             ],
             is_fortified: false,
             hand_override: Some(vec![
-                "rage".into(), "determination".into(), "stamina".into(),
-                "march".into(), "swiftness".into(), "improvisation".into(),
+                CARD_RAGE.into(),
+                CARD_DETERMINATION.into(),
+                CARD_STAMINA.into(),
+                CARD_MARCH.into(),
+                CARD_SWIFTNESS.into(),
+                CARD_IMPROVISATION.into(),
             ]),
             extra_cards: None,
             units: None,
@@ -1784,16 +1817,23 @@ fn main() {
         "2x enemies with AAs + spell (level 5)",
         TrainingScenario::CombatDrill {
             enemy_tokens: vec![
-                "ironclads_1".into(), "cursed_hags_1".into(),
+                format_enemy_token_id(ENEMY_IRONCLADS, 1),
+                format_enemy_token_id(ENEMY_CURSED_HAGS, 1),
             ],
             is_fortified: false,
             hand_override: Some(vec![
-                "blood_rage".into(), "ice_bolt".into(), "shield_bash".into(),
-                "fireball".into(), "stamina".into(), "determination".into(),
+                CARD_BLOOD_RAGE.into(),
+                CARD_ICE_BOLT.into(),
+                CARD_SHIELD_BASH.into(),
+                CARD_FIREBALL.into(),
+                CARD_STAMINA.into(),
+                CARD_DETERMINATION.into(),
             ]),
             extra_cards: Some(vec![
-                "blood_rage".into(), "ice_bolt".into(), "shield_bash".into(),
-                "fireball".into(),
+                CARD_BLOOD_RAGE.into(),
+                CARD_ICE_BOLT.into(),
+                CARD_SHIELD_BASH.into(),
+                CARD_FIREBALL.into(),
             ]),
             units: None,
             skills: None,
@@ -1810,15 +1850,20 @@ fn main() {
         "Fortified ironclads with artifacts (level 7)",
         TrainingScenario::CombatDrill {
             enemy_tokens: vec![
-                "ironclads_1".into(), "diggers_1".into(),
+                format_enemy_token_id(ENEMY_IRONCLADS, 1),
+                format_enemy_token_id(ENEMY_DIGGERS, 1),
             ],
             is_fortified: true,
             hand_override: Some(vec![
-                "sword_of_justice".into(), "rage".into(), "determination".into(),
-                "stamina".into(), "swiftness".into(), "improvisation".into(),
+                CARD_SWORD_OF_JUSTICE.into(),
+                CARD_RAGE.into(),
+                CARD_DETERMINATION.into(),
+                CARD_STAMINA.into(),
+                CARD_SWIFTNESS.into(),
+                CARD_IMPROVISATION.into(),
             ]),
             extra_cards: Some(vec![
-                "sword_of_justice".into(),
+                CARD_SWORD_OF_JUSTICE.into(),
             ]),
             units: None,
             skills: None,
@@ -1835,15 +1880,19 @@ fn main() {
         "Fire elemental + ice bolt/fireball (level 5)",
         TrainingScenario::CombatDrill {
             enemy_tokens: vec![
-                "fire_elemental_1".into(),
+                format_enemy_token_id(ENEMY_FIRE_ELEMENTAL, 1),
             ],
             is_fortified: false,
             hand_override: Some(vec![
-                "ice_bolt".into(), "fireball".into(), "rage".into(),
-                "determination".into(), "stamina".into(),
+                CARD_ICE_BOLT.into(),
+                CARD_FIREBALL.into(),
+                CARD_RAGE.into(),
+                CARD_DETERMINATION.into(),
+                CARD_STAMINA.into(),
             ]),
             extra_cards: Some(vec![
-                "ice_bolt".into(), "fireball".into(),
+                CARD_ICE_BOLT.into(),
+                CARD_FIREBALL.into(),
             ]),
             units: None,
             skills: None,
@@ -1860,12 +1909,16 @@ fn main() {
         "Centaur Outriders (swift) + basic hand (level 3)",
         TrainingScenario::CombatDrill {
             enemy_tokens: vec![
-                "centaur_outriders_1".into(), "diggers_1".into(),
+                format_enemy_token_id(ENEMY_CENTAUR_OUTRIDERS, 1),
+                format_enemy_token_id(ENEMY_DIGGERS, 1),
             ],
             is_fortified: false,
             hand_override: Some(vec![
-                "rage".into(), "determination".into(), "stamina".into(),
-                "swiftness".into(), "march".into(),
+                CARD_RAGE.into(),
+                CARD_DETERMINATION.into(),
+                CARD_STAMINA.into(),
+                CARD_SWIFTNESS.into(),
+                CARD_MARCH.into(),
             ]),
             extra_cards: None,
             units: None,

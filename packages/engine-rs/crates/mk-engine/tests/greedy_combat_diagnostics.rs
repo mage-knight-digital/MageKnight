@@ -11,7 +11,20 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use mk_data::cards::CARD_WOUND;
+use mk_data::cards::{
+    CARD_ARYTHEA_BATTLE_VERSATILITY, CARD_BLOOD_RAGE, CARD_CONCENTRATION, CARD_DETERMINATION,
+    CARD_FIREBALL, CARD_HEROIC_TALE, CARD_ICE_BOLT, CARD_IMPROVISATION, CARD_MARCH, CARD_PROMISE,
+    CARD_RAGE, CARD_STAMINA, CARD_SWIFTNESS, CARD_SWORD_OF_JUSTICE, CARD_WOUND,
+};
+use mk_data::enemies::{
+    ENEMY_CENTAUR_OUTRIDERS, ENEMY_CLOUD_GRIFFONS, ENEMY_CORRUPTED_PRIESTS, ENEMY_CRYSTAL_SPRITES, ENEMY_CURSED_HAGS, ENEMY_DIGGERS,
+    ENEMY_ELEMENTAL_PRIESTS, ENEMY_FIRE_ELEMENTAL, ENEMY_FIRE_GOLEMS, ENEMY_ICE_GOLEMS, ENEMY_IRONCLADS, ENEMY_ORC_SKIRMISHERS,
+    ENEMY_ORC_STONETHROWERS, ENEMY_ORC_SUMMONERS, ENEMY_ORC_TRACKER, ENEMY_PROWLERS, ENEMY_SKELETAL_WARRIORS, ENEMY_SWORDSMEN, ENEMY_WOLF_RIDERS,
+};
+use mk_data::enemy_piles::format_enemy_token_id;
+use mk_data::units::{
+    UNIT_FORESTERS, UNIT_PEASANTS, UNIT_UTEM_CROSSBOWMEN, UNIT_UTEM_GUARDSMEN, UNIT_UTEM_SWORDSMEN,
+};
 use mk_engine::action_pipeline::apply_legal_action;
 use mk_engine::combat::execute_enter_combat;
 use mk_engine::combat_search::{
@@ -25,48 +38,8 @@ use mk_types::ids::{CardId, EnemyTokenId, SourceDieId, UnitId, UnitInstanceId};
 use mk_types::legal_action::LegalAction;
 use mk_types::state::{Crystals, GameState, PlayerUnit, SourceDie};
 
-const E_DIGGERS_1: &str = "diggers_1";
-const E_DIGGERS_2: &str = "diggers_2";
-const E_PROWLERS_1: &str = "prowlers_1";
-const E_PROWLERS_2: &str = "prowlers_2";
-const E_CURSED_HAGS_1: &str = "cursed_hags_1";
-const E_WOLF_RIDERS_1: &str = "wolf_riders_1";
-const E_IRONCLADS_1: &str = "ironclads_1";
-const E_ORC_SUMMONERS_1: &str = "orc_summoners_1";
-const E_CENTAUR_OUTRIDERS_1: &str = "centaur_outriders_1";
-const E_ORC_SKIRMISHERS_1: &str = "orc_skirmishers_1";
-const E_ORC_STONETHROWERS_1: &str = "orc_stonethrowers_1";
-const E_ORC_TRACKER_1: &str = "orc_tracker_1";
-const E_SKELETAL_WARRIORS_1: &str = "skeletal_warriors_1";
-const E_CORRUPTED_PRIESTS_1: &str = "corrupted_priests_1";
-const E_ELEMENTAL_PRIESTS_1: &str = "elemental_priests_1";
-const E_CLOUD_GRIFFONS_1: &str = "cloud_griffons_1";
-const E_CRYSTAL_SPRITES_1: &str = "crystal_sprites_1";
-const E_SWORDSMEN_1: &str = "swordsmen_1";
-const E_ICE_GOLEMS_1: &str = "ice_golems_1";
-const E_FIRE_GOLEMS_1: &str = "fire_golems_1";
-const E_FIRE_ELEMENTAL_1: &str = "fire_elemental_1";
 
-const C_RAGE: &str = "rage";
-const C_DETERMINATION: &str = "determination";
-const C_STAMINA: &str = "stamina";
-const C_MARCH: &str = "march";
-const C_SWIFTNESS: &str = "swiftness";
-const C_IMPROVISATION: &str = "improvisation";
-const C_CONCENTRATION: &str = "concentration";
-const C_PROMISE: &str = "promise";
-const C_BATTLE_VERSATILITY: &str = "arythea_battle_versatility";
-const C_BLOOD_RAGE: &str = "blood_rage";
-const C_ICE_BOLT: &str = "ice_bolt";
-const C_FIREBALL: &str = "fireball";
-const C_SWORD_OF_JUSTICE: &str = "sword_of_justice";
-const C_HEROIC_TALE: &str = "heroic_tale";
 
-const U_PEASANTS: &str = "peasants";
-const U_FORESTERS: &str = "foresters";
-const U_UTEM_CROSSBOWMEN: &str = "utem_crossbowmen";
-const U_UTEM_GUARDSMEN: &str = "utem_guardsmen";
-const U_UTEM_SWORDSMEN: &str = "utem_swordsmen";
 
 const SOURCE_DIE_RED: &str = "diagnostic_die_red";
 const SOURCE_DIE_BLUE: &str = "diagnostic_die_blue";
@@ -122,7 +95,7 @@ struct FixtureSpec {
     difficulty: Difficulty,
     hand_strength: HandStrength,
     phase: PhaseTag,
-    enemies: &'static [&'static str],
+    enemies: &'static [(&'static str, u32)],
     hand: &'static [&'static str],
     units: &'static [&'static str],
     crystals: [u8; 4],
@@ -154,7 +127,7 @@ fn fixture(
     difficulty: Difficulty,
     hand_strength: HandStrength,
     phase: PhaseTag,
-    enemies: &'static [&'static str],
+    enemies: &'static [(&'static str, u32)],
     hand: &'static [&'static str],
 ) -> FixtureSpec {
     FixtureSpec {
@@ -184,70 +157,70 @@ fn representative_fixtures() -> Vec<FixtureSpec> {
             Easy,
             Strong,
             RangedSiege,
-            &[E_DIGGERS_1],
-            &[C_SWIFTNESS, C_RAGE, C_DETERMINATION, C_STAMINA, C_MARCH],
+            &[(ENEMY_DIGGERS, 1)],
+            &[CARD_SWIFTNESS, CARD_RAGE, CARD_DETERMINATION, CARD_STAMINA, CARD_MARCH],
         ),
         fixture(
             "easy_diggers_block_weak",
             Easy,
             Weak,
             Block,
-            &[E_DIGGERS_1],
-            &[C_DETERMINATION, C_STAMINA, C_PROMISE],
+            &[(ENEMY_DIGGERS, 1)],
+            &[CARD_DETERMINATION, CARD_STAMINA, CARD_PROMISE],
         ),
         fixture(
             "easy_prowlers_block_balanced",
             Easy,
             Balanced,
             Block,
-            &[E_PROWLERS_1],
-            &[C_RAGE, C_DETERMINATION, C_STAMINA, C_MARCH, C_SWIFTNESS],
+            &[(ENEMY_PROWLERS, 1)],
+            &[CARD_RAGE, CARD_DETERMINATION, CARD_STAMINA, CARD_MARCH, CARD_SWIFTNESS],
         ),
         fixture(
             "easy_crystal_sprites_attack",
             Easy,
             Balanced,
             Attack,
-            &[E_CRYSTAL_SPRITES_1],
-            &[C_RAGE, C_STAMINA, C_MARCH, C_SWIFTNESS],
+            &[(ENEMY_CRYSTAL_SPRITES, 1)],
+            &[CARD_RAGE, CARD_STAMINA, CARD_MARCH, CARD_SWIFTNESS],
         ),
         fixture(
             "easy_skeletal_attack_weak",
             Easy,
             Weak,
             Attack,
-            &[E_SKELETAL_WARRIORS_1],
-            &[C_RAGE, C_MARCH, C_PROMISE],
+            &[(ENEMY_SKELETAL_WARRIORS, 1)],
+            &[CARD_RAGE, CARD_MARCH, CARD_PROMISE],
         ),
         fixture(
             "easy_diggers_preserve_artifact",
             Easy,
             Preserve,
             Attack,
-            &[E_DIGGERS_1],
-            &[C_SWORD_OF_JUSTICE, C_RAGE, C_STAMINA, C_MARCH, C_SWIFTNESS],
+            &[(ENEMY_DIGGERS, 1)],
+            &[CARD_SWORD_OF_JUSTICE, CARD_RAGE, CARD_STAMINA, CARD_MARCH, CARD_SWIFTNESS],
         ),
         fixture(
             "easy_prowlers_unit_damage",
             Easy,
             Balanced,
             AssignDamage,
-            &[E_PROWLERS_1],
-            &[C_RAGE, C_DETERMINATION, C_STAMINA, C_MARCH],
+            &[(ENEMY_PROWLERS, 1)],
+            &[CARD_RAGE, CARD_DETERMINATION, CARD_STAMINA, CARD_MARCH],
         ),
         fixture(
             "easy_wolf_rider_block_strong",
             Easy,
             Strong,
             Block,
-            &[E_WOLF_RIDERS_1],
+            &[(ENEMY_WOLF_RIDERS, 1)],
             &[
-                C_RAGE,
-                C_DETERMINATION,
-                C_STAMINA,
-                C_MARCH,
-                C_SWIFTNESS,
-                C_IMPROVISATION,
+                CARD_RAGE,
+                CARD_DETERMINATION,
+                CARD_STAMINA,
+                CARD_MARCH,
+                CARD_SWIFTNESS,
+                CARD_IMPROVISATION,
             ],
         ),
         fixture(
@@ -255,53 +228,53 @@ fn representative_fixtures() -> Vec<FixtureSpec> {
             Easy,
             Balanced,
             Block,
-            &[E_ORC_SKIRMISHERS_1],
-            &[C_RAGE, C_DETERMINATION, C_STAMINA, C_MARCH],
+            &[(ENEMY_ORC_SKIRMISHERS, 1)],
+            &[CARD_RAGE, CARD_DETERMINATION, CARD_STAMINA, CARD_MARCH],
         ),
         fixture(
             "easy_diggers_depleted_attack",
             Easy,
             Weak,
             Attack,
-            &[E_DIGGERS_1],
-            &[C_RAGE, C_MARCH, CARD_WOUND],
+            &[(ENEMY_DIGGERS, 1)],
+            &[CARD_RAGE, CARD_MARCH, CARD_WOUND],
         ),
         fixture(
             "medium_cursed_hags_block",
             Medium,
             Balanced,
             Block,
-            &[E_CURSED_HAGS_1],
-            &[C_RAGE, C_DETERMINATION, C_STAMINA, C_MARCH, C_SWIFTNESS],
+            &[(ENEMY_CURSED_HAGS, 1)],
+            &[CARD_RAGE, CARD_DETERMINATION, CARD_STAMINA, CARD_MARCH, CARD_SWIFTNESS],
         ),
         fixture(
             "medium_wolf_rider_ranged",
             Medium,
             Strong,
             RangedSiege,
-            &[E_WOLF_RIDERS_1],
-            &[C_SWIFTNESS, C_ICE_BOLT, C_RAGE, C_DETERMINATION, C_STAMINA],
+            &[(ENEMY_WOLF_RIDERS, 1)],
+            &[CARD_SWIFTNESS, CARD_ICE_BOLT, CARD_RAGE, CARD_DETERMINATION, CARD_STAMINA],
         ),
         fixture(
             "medium_centaur_ranged",
             Medium,
             Balanced,
             RangedSiege,
-            &[E_CENTAUR_OUTRIDERS_1],
-            &[C_SWIFTNESS, C_RAGE, C_DETERMINATION, C_STAMINA, C_MARCH],
+            &[(ENEMY_CENTAUR_OUTRIDERS, 1)],
+            &[CARD_SWIFTNESS, CARD_RAGE, CARD_DETERMINATION, CARD_STAMINA, CARD_MARCH],
         ),
         fixture(
             "medium_ironclads_attack_resistance",
             Medium,
             Strong,
             Attack,
-            &[E_IRONCLADS_1],
+            &[(ENEMY_IRONCLADS, 1)],
             &[
-                C_BLOOD_RAGE,
-                C_RAGE,
-                C_IMPROVISATION,
-                C_CONCENTRATION,
-                C_STAMINA,
+                CARD_BLOOD_RAGE,
+                CARD_RAGE,
+                CARD_IMPROVISATION,
+                CARD_CONCENTRATION,
+                CARD_STAMINA,
             ],
         ),
         fixture(
@@ -309,38 +282,38 @@ fn representative_fixtures() -> Vec<FixtureSpec> {
             Medium,
             Strong,
             RangedSiege,
-            &[E_FIRE_ELEMENTAL_1],
-            &[C_ICE_BOLT, C_FIREBALL, C_RAGE, C_DETERMINATION, C_STAMINA],
+            &[(ENEMY_FIRE_ELEMENTAL, 1)],
+            &[CARD_ICE_BOLT, CARD_FIREBALL, CARD_RAGE, CARD_DETERMINATION, CARD_STAMINA],
         ),
         fixture(
             "medium_ice_golem_attack",
             Medium,
             Balanced,
             Attack,
-            &[E_ICE_GOLEMS_1],
-            &[C_FIREBALL, C_RAGE, C_IMPROVISATION, C_STAMINA, C_MARCH],
+            &[(ENEMY_ICE_GOLEMS, 1)],
+            &[CARD_FIREBALL, CARD_RAGE, CARD_IMPROVISATION, CARD_STAMINA, CARD_MARCH],
         ),
         fixture(
             "medium_orc_tracker_block",
             Medium,
             Balanced,
             Block,
-            &[E_ORC_TRACKER_1],
-            &[C_RAGE, C_DETERMINATION, C_STAMINA, C_SWIFTNESS, C_MARCH],
+            &[(ENEMY_ORC_TRACKER, 1)],
+            &[CARD_RAGE, CARD_DETERMINATION, CARD_STAMINA, CARD_SWIFTNESS, CARD_MARCH],
         ),
         fixture(
             "medium_two_prowlers_block",
             Medium,
             Strong,
             Block,
-            &[E_PROWLERS_1, E_PROWLERS_2],
+            &[(ENEMY_PROWLERS, 1), (ENEMY_PROWLERS, 2)],
             &[
-                C_RAGE,
-                C_DETERMINATION,
-                C_STAMINA,
-                C_MARCH,
-                C_SWIFTNESS,
-                C_IMPROVISATION,
+                CARD_RAGE,
+                CARD_DETERMINATION,
+                CARD_STAMINA,
+                CARD_MARCH,
+                CARD_SWIFTNESS,
+                CARD_IMPROVISATION,
             ],
         ),
         fixture(
@@ -348,22 +321,22 @@ fn representative_fixtures() -> Vec<FixtureSpec> {
             Medium,
             Balanced,
             Attack,
-            &[E_DIGGERS_1, E_DIGGERS_2],
-            &[C_RAGE, C_DETERMINATION, C_STAMINA, C_MARCH, C_SWIFTNESS],
+            &[(ENEMY_DIGGERS, 1), (ENEMY_DIGGERS, 2)],
+            &[CARD_RAGE, CARD_DETERMINATION, CARD_STAMINA, CARD_MARCH, CARD_SWIFTNESS],
         ),
         fixture(
             "medium_preserve_fireball_block",
             Medium,
             Preserve,
             Block,
-            &[E_WOLF_RIDERS_1],
+            &[(ENEMY_WOLF_RIDERS, 1)],
             &[
-                C_FIREBALL,
-                C_RAGE,
-                C_DETERMINATION,
-                C_STAMINA,
-                C_MARCH,
-                C_SWIFTNESS,
+                CARD_FIREBALL,
+                CARD_RAGE,
+                CARD_DETERMINATION,
+                CARD_STAMINA,
+                CARD_MARCH,
+                CARD_SWIFTNESS,
             ],
         ),
         fixture(
@@ -371,14 +344,14 @@ fn representative_fixtures() -> Vec<FixtureSpec> {
             Hard,
             Strong,
             Block,
-            &[E_SWORDSMEN_1],
+            &[(ENEMY_SWORDSMEN, 1)],
             &[
-                C_RAGE,
-                C_DETERMINATION,
-                C_STAMINA,
-                C_MARCH,
-                C_SWIFTNESS,
-                C_IMPROVISATION,
+                CARD_RAGE,
+                CARD_DETERMINATION,
+                CARD_STAMINA,
+                CARD_MARCH,
+                CARD_SWIFTNESS,
+                CARD_IMPROVISATION,
             ],
         ),
         fixture(
@@ -386,21 +359,21 @@ fn representative_fixtures() -> Vec<FixtureSpec> {
             Hard,
             Balanced,
             Block,
-            &[E_ORC_STONETHROWERS_1],
-            &[C_RAGE, C_DETERMINATION, C_STAMINA, C_MARCH, C_SWIFTNESS],
+            &[(ENEMY_ORC_STONETHROWERS, 1)],
+            &[CARD_RAGE, CARD_DETERMINATION, CARD_STAMINA, CARD_MARCH, CARD_SWIFTNESS],
         ),
         fixture(
             "hard_elemental_priests_block",
             Hard,
             Strong,
             Block,
-            &[E_ELEMENTAL_PRIESTS_1],
+            &[(ENEMY_ELEMENTAL_PRIESTS, 1)],
             &[
-                C_FIREBALL,
-                C_ICE_BOLT,
-                C_DETERMINATION,
-                C_STAMINA,
-                C_IMPROVISATION,
+                CARD_FIREBALL,
+                CARD_ICE_BOLT,
+                CARD_DETERMINATION,
+                CARD_STAMINA,
+                CARD_IMPROVISATION,
             ],
         ),
         fixture(
@@ -408,14 +381,14 @@ fn representative_fixtures() -> Vec<FixtureSpec> {
             Hard,
             Strong,
             RangedSiege,
-            &[E_CLOUD_GRIFFONS_1],
+            &[(ENEMY_CLOUD_GRIFFONS, 1)],
             &[
-                C_SWIFTNESS,
-                C_ICE_BOLT,
-                C_FIREBALL,
-                C_RAGE,
-                C_DETERMINATION,
-                C_STAMINA,
+                CARD_SWIFTNESS,
+                CARD_ICE_BOLT,
+                CARD_FIREBALL,
+                CARD_RAGE,
+                CARD_DETERMINATION,
+                CARD_STAMINA,
             ],
         ),
         fixture(
@@ -423,13 +396,13 @@ fn representative_fixtures() -> Vec<FixtureSpec> {
             Hard,
             Strong,
             Attack,
-            &[E_CORRUPTED_PRIESTS_1],
+            &[(ENEMY_CORRUPTED_PRIESTS, 1)],
             &[
-                C_BLOOD_RAGE,
-                C_RAGE,
-                C_IMPROVISATION,
-                C_CONCENTRATION,
-                C_STAMINA,
+                CARD_BLOOD_RAGE,
+                CARD_RAGE,
+                CARD_IMPROVISATION,
+                CARD_CONCENTRATION,
+                CARD_STAMINA,
             ],
         ),
         fixture(
@@ -437,15 +410,15 @@ fn representative_fixtures() -> Vec<FixtureSpec> {
             Hard,
             Strong,
             Attack,
-            &[E_IRONCLADS_1, E_CURSED_HAGS_1],
+            &[(ENEMY_IRONCLADS, 1), (ENEMY_CURSED_HAGS, 1)],
             &[
-                C_BLOOD_RAGE,
-                C_RAGE,
-                C_IMPROVISATION,
-                C_CONCENTRATION,
-                C_STAMINA,
-                C_MARCH,
-                C_SWIFTNESS,
+                CARD_BLOOD_RAGE,
+                CARD_RAGE,
+                CARD_IMPROVISATION,
+                CARD_CONCENTRATION,
+                CARD_STAMINA,
+                CARD_MARCH,
+                CARD_SWIFTNESS,
             ],
         ),
         fixture(
@@ -453,14 +426,14 @@ fn representative_fixtures() -> Vec<FixtureSpec> {
             Hard,
             Strong,
             Block,
-            &[E_WOLF_RIDERS_1, E_IRONCLADS_1],
+            &[(ENEMY_WOLF_RIDERS, 1), (ENEMY_IRONCLADS, 1)],
             &[
-                C_RAGE,
-                C_DETERMINATION,
-                C_STAMINA,
-                C_MARCH,
-                C_SWIFTNESS,
-                C_IMPROVISATION,
+                CARD_RAGE,
+                CARD_DETERMINATION,
+                CARD_STAMINA,
+                CARD_MARCH,
+                CARD_SWIFTNESS,
+                CARD_IMPROVISATION,
             ],
         ),
         fixture(
@@ -468,14 +441,14 @@ fn representative_fixtures() -> Vec<FixtureSpec> {
             Hard,
             Strong,
             RangedSiege,
-            &[E_IRONCLADS_1],
+            &[(ENEMY_IRONCLADS, 1)],
             &[
-                C_FIREBALL,
-                C_ICE_BOLT,
-                C_SWORD_OF_JUSTICE,
-                C_RAGE,
-                C_DETERMINATION,
-                C_STAMINA,
+                CARD_FIREBALL,
+                CARD_ICE_BOLT,
+                CARD_SWORD_OF_JUSTICE,
+                CARD_RAGE,
+                CARD_DETERMINATION,
+                CARD_STAMINA,
             ],
         ),
         fixture(
@@ -483,14 +456,14 @@ fn representative_fixtures() -> Vec<FixtureSpec> {
             Hard,
             Preserve,
             Block,
-            &[E_SWORDSMEN_1],
+            &[(ENEMY_SWORDSMEN, 1)],
             &[
-                C_SWORD_OF_JUSTICE,
-                C_HEROIC_TALE,
-                C_RAGE,
-                C_DETERMINATION,
-                C_STAMINA,
-                C_MARCH,
+                CARD_SWORD_OF_JUSTICE,
+                CARD_HEROIC_TALE,
+                CARD_RAGE,
+                CARD_DETERMINATION,
+                CARD_STAMINA,
+                CARD_MARCH,
             ],
         ),
         fixture(
@@ -498,30 +471,30 @@ fn representative_fixtures() -> Vec<FixtureSpec> {
             Hard,
             Weak,
             Attack,
-            &[E_SWORDSMEN_1],
-            &[C_RAGE, C_MARCH, C_STAMINA, CARD_WOUND],
+            &[(ENEMY_SWORDSMEN, 1)],
+            &[CARD_RAGE, CARD_MARCH, CARD_STAMINA, CARD_WOUND],
         ),
         fixture(
             "mixed_diggers_prowlers_ranged",
             Mixed,
             Balanced,
             RangedSiege,
-            &[E_DIGGERS_1, E_PROWLERS_1],
-            &[C_SWIFTNESS, C_RAGE, C_DETERMINATION, C_STAMINA, C_MARCH],
+            &[(ENEMY_DIGGERS, 1), (ENEMY_PROWLERS, 1)],
+            &[CARD_SWIFTNESS, CARD_RAGE, CARD_DETERMINATION, CARD_STAMINA, CARD_MARCH],
         ),
         fixture(
             "mixed_three_green_block",
             Mixed,
             Strong,
             Block,
-            &[E_DIGGERS_1, E_WOLF_RIDERS_1, E_ORC_SKIRMISHERS_1],
+            &[(ENEMY_DIGGERS, 1), (ENEMY_WOLF_RIDERS, 1), (ENEMY_ORC_SKIRMISHERS, 1)],
             &[
-                C_RAGE,
-                C_DETERMINATION,
-                C_STAMINA,
-                C_MARCH,
-                C_SWIFTNESS,
-                C_IMPROVISATION,
+                CARD_RAGE,
+                CARD_DETERMINATION,
+                CARD_STAMINA,
+                CARD_MARCH,
+                CARD_SWIFTNESS,
+                CARD_IMPROVISATION,
             ],
         ),
         fixture(
@@ -529,14 +502,14 @@ fn representative_fixtures() -> Vec<FixtureSpec> {
             Mixed,
             Strong,
             Block,
-            &[E_ORC_SUMMONERS_1, E_DIGGERS_1],
+            &[(ENEMY_ORC_SUMMONERS, 1), (ENEMY_DIGGERS, 1)],
             &[
-                C_RAGE,
-                C_DETERMINATION,
-                C_STAMINA,
-                C_MARCH,
-                C_SWIFTNESS,
-                C_IMPROVISATION,
+                CARD_RAGE,
+                CARD_DETERMINATION,
+                CARD_STAMINA,
+                CARD_MARCH,
+                CARD_SWIFTNESS,
+                CARD_IMPROVISATION,
             ],
         ),
         fixture(
@@ -544,14 +517,14 @@ fn representative_fixtures() -> Vec<FixtureSpec> {
             Mixed,
             Strong,
             Attack,
-            &[E_FIRE_GOLEMS_1, E_ICE_GOLEMS_1],
+            &[(ENEMY_FIRE_GOLEMS, 1), (ENEMY_ICE_GOLEMS, 1)],
             &[
-                C_FIREBALL,
-                C_ICE_BOLT,
-                C_RAGE,
-                C_IMPROVISATION,
-                C_CONCENTRATION,
-                C_STAMINA,
+                CARD_FIREBALL,
+                CARD_ICE_BOLT,
+                CARD_RAGE,
+                CARD_IMPROVISATION,
+                CARD_CONCENTRATION,
+                CARD_STAMINA,
             ],
         ),
         fixture(
@@ -559,14 +532,14 @@ fn representative_fixtures() -> Vec<FixtureSpec> {
             Mixed,
             Strong,
             RangedSiege,
-            &[E_FIRE_ELEMENTAL_1, E_IRONCLADS_1],
+            &[(ENEMY_FIRE_ELEMENTAL, 1), (ENEMY_IRONCLADS, 1)],
             &[
-                C_FIREBALL,
-                C_ICE_BOLT,
-                C_SWORD_OF_JUSTICE,
-                C_RAGE,
-                C_DETERMINATION,
-                C_STAMINA,
+                CARD_FIREBALL,
+                CARD_ICE_BOLT,
+                CARD_SWORD_OF_JUSTICE,
+                CARD_RAGE,
+                CARD_DETERMINATION,
+                CARD_STAMINA,
             ],
         ),
         fixture(
@@ -574,23 +547,23 @@ fn representative_fixtures() -> Vec<FixtureSpec> {
             Mixed,
             Strong,
             AssignDamage,
-            &[E_PROWLERS_1, E_PROWLERS_2],
-            &[C_RAGE, C_DETERMINATION, C_STAMINA, C_MARCH, C_SWIFTNESS],
+            &[(ENEMY_PROWLERS, 1), (ENEMY_PROWLERS, 2)],
+            &[CARD_RAGE, CARD_DETERMINATION, CARD_STAMINA, CARD_MARCH, CARD_SWIFTNESS],
         ),
         fixture(
             "mixed_three_enemy_attack",
             Mixed,
             Strong,
             Attack,
-            &[E_DIGGERS_1, E_PROWLERS_1, E_WOLF_RIDERS_1],
+            &[(ENEMY_DIGGERS, 1), (ENEMY_PROWLERS, 1), (ENEMY_WOLF_RIDERS, 1)],
             &[
-                C_BLOOD_RAGE,
-                C_RAGE,
-                C_IMPROVISATION,
-                C_CONCENTRATION,
-                C_STAMINA,
-                C_MARCH,
-                C_SWIFTNESS,
+                CARD_BLOOD_RAGE,
+                CARD_RAGE,
+                CARD_IMPROVISATION,
+                CARD_CONCENTRATION,
+                CARD_STAMINA,
+                CARD_MARCH,
+                CARD_SWIFTNESS,
             ],
         ),
         fixture(
@@ -598,15 +571,15 @@ fn representative_fixtures() -> Vec<FixtureSpec> {
             Mixed,
             Preserve,
             Block,
-            &[E_DIGGERS_1, E_PROWLERS_1, E_WOLF_RIDERS_1],
+            &[(ENEMY_DIGGERS, 1), (ENEMY_PROWLERS, 1), (ENEMY_WOLF_RIDERS, 1)],
             &[
-                C_SWORD_OF_JUSTICE,
-                C_FIREBALL,
-                C_RAGE,
-                C_DETERMINATION,
-                C_STAMINA,
-                C_MARCH,
-                C_SWIFTNESS,
+                CARD_SWORD_OF_JUSTICE,
+                CARD_FIREBALL,
+                CARD_RAGE,
+                CARD_DETERMINATION,
+                CARD_STAMINA,
+                CARD_MARCH,
+                CARD_SWIFTNESS,
             ],
         ),
         fixture(
@@ -614,14 +587,14 @@ fn representative_fixtures() -> Vec<FixtureSpec> {
             Mixed,
             Strong,
             RangedSiege,
-            &[E_DIGGERS_1, E_IRONCLADS_1],
+            &[(ENEMY_DIGGERS, 1), (ENEMY_IRONCLADS, 1)],
             &[
-                C_FIREBALL,
-                C_ICE_BOLT,
-                C_SWORD_OF_JUSTICE,
-                C_RAGE,
-                C_DETERMINATION,
-                C_STAMINA,
+                CARD_FIREBALL,
+                CARD_ICE_BOLT,
+                CARD_SWORD_OF_JUSTICE,
+                CARD_RAGE,
+                CARD_DETERMINATION,
+                CARD_STAMINA,
             ],
         ),
         fixture(
@@ -629,38 +602,38 @@ fn representative_fixtures() -> Vec<FixtureSpec> {
             Mixed,
             Strong,
             Attack,
-            &[E_DIGGERS_1, E_DIGGERS_2, E_PROWLERS_1, E_PROWLERS_2],
+            &[(ENEMY_DIGGERS, 1), (ENEMY_DIGGERS, 2), (ENEMY_PROWLERS, 1), (ENEMY_PROWLERS, 2)],
             &[
-                C_BLOOD_RAGE,
-                C_RAGE,
-                C_IMPROVISATION,
-                C_CONCENTRATION,
-                C_STAMINA,
-                C_MARCH,
-                C_SWIFTNESS,
-                C_BATTLE_VERSATILITY,
+                CARD_BLOOD_RAGE,
+                CARD_RAGE,
+                CARD_IMPROVISATION,
+                CARD_CONCENTRATION,
+                CARD_STAMINA,
+                CARD_MARCH,
+                CARD_SWIFTNESS,
+                CARD_ARYTHEA_BATTLE_VERSATILITY,
             ],
         ),
     ];
 
-    fixtures[6].units = &[U_PEASANTS];
+    fixtures[6].units = &[UNIT_PEASANTS];
     fixtures[6].blocking_relevant = true;
     fixtures[9].source_depleted = true;
     fixtures[11].crystals = [0, 2, 0, 1];
     fixtures[13].crystals = [2, 0, 0, 0];
     fixtures[14].crystals = [1, 2, 0, 0];
     fixtures[15].crystals = [2, 1, 0, 0];
-    fixtures[20].units = &[U_UTEM_GUARDSMEN];
+    fixtures[20].units = &[UNIT_UTEM_GUARDSMEN];
     fixtures[22].crystals = [2, 2, 0, 0];
-    fixtures[23].units = &[U_UTEM_CROSSBOWMEN];
+    fixtures[23].units = &[UNIT_UTEM_CROSSBOWMEN];
     fixtures[27].fortified = true;
     fixtures[27].crystals = [1, 2, 0, 1];
-    fixtures[28].units = &[U_UTEM_SWORDSMEN];
+    fixtures[28].units = &[UNIT_UTEM_SWORDSMEN];
     fixtures[33].crystals = [2, 2, 0, 0];
     fixtures[34].fortified = true;
     fixtures[34].crystals = [1, 2, 0, 1];
-    fixtures[35].units = &[U_PEASANTS, U_FORESTERS];
-    fixtures[37].units = &[U_UTEM_SWORDSMEN];
+    fixtures[35].units = &[UNIT_PEASANTS, UNIT_FORESTERS];
+    fixtures[37].units = &[UNIT_UTEM_SWORDSMEN];
     fixtures[38].fortified = true;
     fixtures[38].crystals = [1, 2, 0, 1];
     fixtures
@@ -758,7 +731,7 @@ fn build_state(spec: &FixtureSpec, seed: u32) -> GameState {
     let tokens: Vec<EnemyTokenId> = spec
         .enemies
         .iter()
-        .map(|&enemy| EnemyTokenId::from(enemy))
+        .map(|&(enemy_id, copy)| EnemyTokenId::from(format_enemy_token_id(enemy_id, copy)))
         .collect();
     execute_enter_combat(
         &mut state,

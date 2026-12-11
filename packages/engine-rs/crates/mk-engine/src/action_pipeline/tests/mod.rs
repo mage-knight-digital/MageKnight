@@ -8,6 +8,7 @@ use super::skills_complex::{
 };
 use crate::legal_actions::enumerate_legal_actions_with_undo;
 use crate::setup::create_solo_game;
+use mk_data::cards::CARD_MARCH;
 use mk_data::enemies::get_enemy;
 use mk_types::effect::CardEffect;
 use mk_types::ids::{CardId, EnemyTokenId, SkillId};
@@ -54,7 +55,7 @@ pub(super) fn apply_enumerated(
 }
 
 pub(super) fn setup_combat_game(enemy_ids: &[&str]) -> GameState {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let tokens: Vec<mk_types::ids::EnemyTokenId> = enemy_ids
         .iter()
         .map(|id| mk_types::ids::EnemyTokenId::from(format!("{}_1", id)))
@@ -118,7 +119,7 @@ pub(super) fn setup_two_player_with_skill(hero: Hero, skill_id: &str) -> (GameSt
     p1.id = mk_types::ids::PlayerId::from("player_1");
     p1.hero = Hero::Tovak;
     p1.skills.clear();
-    p1.hand = vec![CardId::from("march")];
+    p1.hand = vec![CardId::from(CARD_MARCH)];
     state.players.push(p1);
     state.turn_order = vec![
         mk_types::ids::PlayerId::from("player_0"),

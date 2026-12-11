@@ -1,4 +1,9 @@
 use super::*;
+use mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_3P;
+use mk_data::skills::SKILL_NOROWAS_PRAYER_OF_WEATHER;
+use mk_data::tactics::{
+    TACTIC_EARLY_BIRD, TACTIC_MANA_STEAL, TACTIC_PLANNING, TACTIC_THE_RIGHT_MOMENT,
+};
 
 // =========================================================================
 // Multiplayer tests
@@ -16,21 +21,21 @@ fn multiplayer_tactic_selection_sequential() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, player_1_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("early_bird") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_EARLY_BIRD) },
         epoch,
     ).unwrap();
 
     // Still in TacticsSelection — player 0 hasn't picked yet
     assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
     assert_eq!(state.current_tactic_selector.as_ref().unwrap().as_str(), "player_0");
-    assert_eq!(state.players[player_1_idx].selected_tactic.as_ref().unwrap().as_str(), "early_bird");
+    assert_eq!(state.players[player_1_idx].selected_tactic.as_ref().unwrap().as_str(), TACTIC_EARLY_BIRD);
 
     // Player 0 selects
     let player_0_idx = state.players.iter().position(|p| p.id.as_str() == "player_0").unwrap();
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, player_0_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("planning") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_PLANNING) },
         epoch,
     ).unwrap();
 
@@ -51,7 +56,7 @@ fn multiplayer_tactic_removal_two_player() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p1_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("early_bird") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_EARLY_BIRD) },
         epoch,
     ).unwrap();
 
@@ -59,7 +64,7 @@ fn multiplayer_tactic_removal_two_player() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p0_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("planning") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_PLANNING) },
         epoch,
     ).unwrap();
 
@@ -78,7 +83,7 @@ fn multiplayer_turn_order_sorted_by_tactic() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p1_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("early_bird") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_EARLY_BIRD) },
         epoch,
     ).unwrap();
 
@@ -87,7 +92,7 @@ fn multiplayer_turn_order_sorted_by_tactic() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p0_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("the_right_moment") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_THE_RIGHT_MOMENT) },
         epoch,
     ).unwrap();
 
@@ -106,14 +111,14 @@ fn multiplayer_announce_end_of_round() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p1_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("early_bird") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_EARLY_BIRD) },
         epoch,
     ).unwrap();
     let p0_idx = state.players.iter().position(|p| p.id.as_str() == "player_0").unwrap();
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p0_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("planning") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_PLANNING) },
         epoch,
     ).unwrap();
 
@@ -150,14 +155,14 @@ fn multiplayer_announce_end_of_round_enumeration() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p1_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("early_bird") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_EARLY_BIRD) },
         epoch,
     ).unwrap();
     let p0_idx = state.players.iter().position(|p| p.id.as_str() == "player_0").unwrap();
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p0_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("planning") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_PLANNING) },
         epoch,
     ).unwrap();
 
@@ -182,7 +187,7 @@ fn solo_game_no_announce_end_of_round() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("early_bird") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_EARLY_BIRD) },
         epoch,
     ).unwrap();
 
@@ -202,14 +207,14 @@ fn multiplayer_check_round_end_auto_announce() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p1_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("early_bird") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_EARLY_BIRD) },
         epoch,
     ).unwrap();
     let p0_idx = state.players.iter().position(|p| p.id.as_str() == "player_0").unwrap();
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p0_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("planning") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_PLANNING) },
         epoch,
     ).unwrap();
 
@@ -242,7 +247,7 @@ fn multiplayer_mana_steal_from_source() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p1_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("mana_steal") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_MANA_STEAL) },
         epoch,
     ).unwrap();
 
@@ -273,7 +278,7 @@ fn multiplayer_three_player_tactic_selection() {
         42,
         &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
         config,
-        "first_reconnaissance_3p",
+        SCENARIO_FIRST_RECONNAISSANCE_3P,
     );
     let mut undo = UndoStack::new();
 
@@ -287,7 +292,7 @@ fn multiplayer_three_player_tactic_selection() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p2_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("early_bird") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_EARLY_BIRD) },
         epoch,
     ).unwrap();
     assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
@@ -297,7 +302,7 @@ fn multiplayer_three_player_tactic_selection() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p1_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("planning") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_PLANNING) },
         epoch,
     ).unwrap();
     assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
@@ -307,7 +312,7 @@ fn multiplayer_three_player_tactic_selection() {
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, p0_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("mana_steal") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_MANA_STEAL) },
         epoch,
     ).unwrap();
 
@@ -403,14 +408,14 @@ fn setup_player_turns(state: &mut GameState) {
     let epoch = state.action_epoch;
     apply_legal_action(
         state, &mut undo, p1_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("early_bird") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_EARLY_BIRD) },
         epoch,
     ).unwrap();
     let p0_idx = state.players.iter().position(|p| p.id.as_str() == "player_0").unwrap();
     let epoch = state.action_epoch;
     apply_legal_action(
         state, &mut undo, p0_idx,
-        &LegalAction::SelectTactic { tactic_id: TacticId::from("planning") },
+        &LegalAction::SelectTactic { tactic_id: TacticId::from(TACTIC_PLANNING) },
         epoch,
     ).unwrap();
 }
@@ -471,8 +476,7 @@ fn flipped_token_auto_skips_turn_and_clears_flag() {
 fn flipped_token_expires_interactive_skills() {
     use mk_data::skills::{
         SKILL_ARYTHEA_RITUAL_OF_PAIN, SKILL_BRAEVALAR_NATURES_VENGEANCE,
-        SKILL_GOLDYX_SOURCE_OPENING, SKILL_KRANG_MANA_ENHANCEMENT,
-        SKILL_NOROWAS_PRAYER_OF_WEATHER, SKILL_TOVAK_MANA_OVERLOAD,
+        SKILL_GOLDYX_SOURCE_OPENING, SKILL_KRANG_MANA_ENHANCEMENT, SKILL_TOVAK_MANA_OVERLOAD,
     };
     use mk_types::modifier::*;
 
@@ -482,7 +486,7 @@ fn flipped_token_expires_interactive_skills() {
         42,
         &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
         mk_data::scenarios::first_reconnaissance_2p(),
-        "first_reconnaissance_3p_test",
+        SCENARIO_FIRST_RECONNAISSANCE_3P,
     );
     let mut undo = UndoStack::new();
     state.round_phase = RoundPhase::PlayerTurns;

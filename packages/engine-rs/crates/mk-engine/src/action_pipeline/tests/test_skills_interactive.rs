@@ -1,6 +1,8 @@
 use super::*;
 use crate::legal_actions::enumerate_legal_actions;
-use mk_data::cards::{CARD_SPACE_BENDING, CARD_WOUND};
+use mk_data::cards::{CARD_MARCH, CARD_SPACE_BENDING, CARD_WOUND};
+use mk_data::enemies::{ENEMY_ORC_SUMMONERS, ENEMY_PROWLERS, ENEMY_SHADOW};
+use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::skills::{
     SKILL_ARYTHEA_RITUAL_OF_PAIN, SKILL_BRAEVALAR_NATURES_VENGEANCE, SKILL_GOLDYX_SOURCE_OPENING,
     SKILL_KRANG_MANA_ENHANCEMENT, SKILL_NOROWAS_PRAYER_OF_WEATHER, SKILL_TOVAK_MANA_OVERLOAD,
@@ -21,8 +23,8 @@ use mk_data::tactics::TACTIC_THE_RIGHT_MOMENT;
 
 #[test]
 fn prayer_of_weather_owner_terrain_cost_minus_2() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Norowas, "norowas_prayer_of_weather");
-    activate_skill(&mut state, &mut undo, "norowas_prayer_of_weather");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_PRAYER_OF_WEATHER);
     // Owner should have Turn/SelfScope TerrainCost -2
     assert!(state.active_modifiers.iter().any(|m|
         matches!(&m.effect, mk_types::modifier::ModifierEffect::TerrainCost {
@@ -59,23 +61,23 @@ fn prayer_of_weather_center_marker() {
 
 #[test]
 fn prayer_of_weather_skill_flipped() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Norowas, "norowas_prayer_of_weather");
-    activate_skill(&mut state, &mut undo, "norowas_prayer_of_weather");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_PRAYER_OF_WEATHER);
     assert!(state.players[0].skill_flip_state.flipped_skills.iter()
-        .any(|s| s.as_str() == "norowas_prayer_of_weather"));
+        .any(|s| s.as_str() == SKILL_NOROWAS_PRAYER_OF_WEATHER));
 }
 
 #[test]
 fn prayer_of_weather_return_gives_minus_1() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Norowas, "norowas_prayer_of_weather");
-    activate_skill(&mut state, &mut undo, "norowas_prayer_of_weather");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_PRAYER_OF_WEATHER);
     // Switch to player 1 and return it
     switch_to_player_1(&mut state);
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 1,
         &LegalAction::ReturnInteractiveSkill {
-            skill_id: mk_types::ids::SkillId::from("norowas_prayer_of_weather"),
+            skill_id: mk_types::ids::SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER),
         },
         epoch,
     ).unwrap();
@@ -93,14 +95,14 @@ fn prayer_of_weather_return_gives_minus_1() {
 
 #[test]
 fn prayer_of_weather_center_cleared_on_return() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Norowas, "norowas_prayer_of_weather");
-    activate_skill(&mut state, &mut undo, "norowas_prayer_of_weather");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_PRAYER_OF_WEATHER);
     switch_to_player_1(&mut state);
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 1,
         &LegalAction::ReturnInteractiveSkill {
-            skill_id: mk_types::ids::SkillId::from("norowas_prayer_of_weather"),
+            skill_id: mk_types::ids::SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER),
         },
         epoch,
     ).unwrap();
@@ -115,7 +117,6 @@ fn prayer_of_weather_center_cleared_on_return() {
 
 // ---- Ritual of Pain ----
 
-const CARD_MARCH: &str = "march";
 const CLIENT_WOUND_PILE_COUNT_KEY: &str = "woundPileCount";
 
 fn assert_ritual_of_pain_in_center(state: &GameState) {
@@ -434,9 +435,9 @@ fn ritual_of_pain_return_wounds_sideways() {
 #[test]
 fn natures_vengeance_attack_minus_1() {
     let (mut state, mut undo) = setup_two_player_combat_with_skill(
-        Hero::Braevalar, "braevalar_natures_vengeance", &["prowlers"],
+        Hero::Braevalar, SKILL_BRAEVALAR_NATURES_VENGEANCE, &[ENEMY_PROWLERS],
     );
-    activate_skill(&mut state, &mut undo, "braevalar_natures_vengeance");
+    activate_skill(&mut state, &mut undo, SKILL_BRAEVALAR_NATURES_VENGEANCE);
     // Single enemy → auto-apply. Should have EnemyStat Attack -1
     assert!(state.active_modifiers.iter().any(|m|
         matches!(&m.effect, mk_types::modifier::ModifierEffect::EnemyStat {
@@ -448,9 +449,9 @@ fn natures_vengeance_attack_minus_1() {
 #[test]
 fn natures_vengeance_grants_cumbersome() {
     let (mut state, mut undo) = setup_two_player_combat_with_skill(
-        Hero::Braevalar, "braevalar_natures_vengeance", &["prowlers"],
+        Hero::Braevalar, SKILL_BRAEVALAR_NATURES_VENGEANCE, &[ENEMY_PROWLERS],
     );
-    activate_skill(&mut state, &mut undo, "braevalar_natures_vengeance");
+    activate_skill(&mut state, &mut undo, SKILL_BRAEVALAR_NATURES_VENGEANCE);
     assert!(state.active_modifiers.iter().any(|m|
         matches!(&m.effect, mk_types::modifier::ModifierEffect::GrantEnemyAbility {
             ability
@@ -461,9 +462,9 @@ fn natures_vengeance_grants_cumbersome() {
 #[test]
 fn natures_vengeance_cumbersome_spend_move() {
     let (mut state, mut undo) = setup_two_player_combat_with_skill(
-        Hero::Braevalar, "braevalar_natures_vengeance", &["prowlers"],
+        Hero::Braevalar, SKILL_BRAEVALAR_NATURES_VENGEANCE, &[ENEMY_PROWLERS],
     );
-    activate_skill(&mut state, &mut undo, "braevalar_natures_vengeance");
+    activate_skill(&mut state, &mut undo, SKILL_BRAEVALAR_NATURES_VENGEANCE);
     // Player needs move points + correct combat phase to spend on cumbersome
     state.players[0].move_points = 2;
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
@@ -478,13 +479,13 @@ fn natures_vengeance_cumbersome_spend_move() {
 #[test]
 fn natures_vengeance_excludes_summoners() {
     let (state, _undo) = setup_two_player_combat_with_skill(
-        Hero::Braevalar, "braevalar_natures_vengeance", &["orc_summoners"],
+        Hero::Braevalar, SKILL_BRAEVALAR_NATURES_VENGEANCE, &[ENEMY_ORC_SUMMONERS],
     );
     // orc_summoners has Summon ability → should NOT show UseSkill
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(!actions.actions.iter().any(|a|
         matches!(a, LegalAction::UseSkill { skill_id }
-            if skill_id.as_str() == "braevalar_natures_vengeance")
+            if skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE)
     ));
 }
 
@@ -492,9 +493,9 @@ fn natures_vengeance_excludes_summoners() {
 fn natures_vengeance_allows_arcane_immune() {
     // shadow has ArcaneImmunity — NV should still target it
     let (mut state, mut undo) = setup_two_player_combat_with_skill(
-        Hero::Braevalar, "braevalar_natures_vengeance", &["shadow"],
+        Hero::Braevalar, SKILL_BRAEVALAR_NATURES_VENGEANCE, &[ENEMY_SHADOW],
     );
-    activate_skill(&mut state, &mut undo, "braevalar_natures_vengeance");
+    activate_skill(&mut state, &mut undo, SKILL_BRAEVALAR_NATURES_VENGEANCE);
     // Auto-apply (single enemy). Should have the modifiers
     assert!(state.active_modifiers.iter().any(|m|
         matches!(&m.effect, mk_types::modifier::ModifierEffect::EnemyStat {
@@ -506,9 +507,9 @@ fn natures_vengeance_allows_arcane_immune() {
 #[test]
 fn natures_vengeance_center_penalty() {
     let (mut state, mut undo) = setup_two_player_combat_with_skill(
-        Hero::Braevalar, "braevalar_natures_vengeance", &["prowlers"],
+        Hero::Braevalar, SKILL_BRAEVALAR_NATURES_VENGEANCE, &[ENEMY_PROWLERS],
     );
-    activate_skill(&mut state, &mut undo, "braevalar_natures_vengeance");
+    activate_skill(&mut state, &mut undo, SKILL_BRAEVALAR_NATURES_VENGEANCE);
     // NaturesVengeanceAttackBonus marker in center
     assert!(state.active_modifiers.iter().any(|m|
         matches!(&m.effect, mk_types::modifier::ModifierEffect::NaturesVengeanceAttackBonus {
@@ -523,31 +524,31 @@ fn natures_vengeance_center_penalty() {
 
 #[test]
 fn interactive_skill_cooldown() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Norowas, "norowas_prayer_of_weather");
-    activate_skill(&mut state, &mut undo, "norowas_prayer_of_weather");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_PRAYER_OF_WEATHER);
     // Skill in used_this_round → should not be usable again
     assert!(state.players[0].skill_cooldowns.used_this_round.iter()
-        .any(|s| s.as_str() == "norowas_prayer_of_weather"));
+        .any(|s| s.as_str() == SKILL_NOROWAS_PRAYER_OF_WEATHER));
 }
 
 #[test]
 fn interactive_skill_not_available_when_flipped() {
-    let (mut state, _undo) = setup_two_player_with_skill(Hero::Norowas, "norowas_prayer_of_weather");
+    let (mut state, _undo) = setup_two_player_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
     // Pre-flip the skill
     state.players[0].skill_flip_state.flipped_skills.push(
-        mk_types::ids::SkillId::from("norowas_prayer_of_weather")
+        mk_types::ids::SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER)
     );
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(!actions.actions.iter().any(|a|
         matches!(a, LegalAction::UseSkill { skill_id }
-            if skill_id.as_str() == "norowas_prayer_of_weather")
+            if skill_id.as_str() == SKILL_NOROWAS_PRAYER_OF_WEATHER)
     ));
 }
 
 #[test]
 fn returnable_skill_not_shown_for_owner() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Norowas, "norowas_prayer_of_weather");
-    activate_skill(&mut state, &mut undo, "norowas_prayer_of_weather");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_PRAYER_OF_WEATHER);
     // Owner (player 0) should NOT see ReturnInteractiveSkill
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(!actions.actions.iter().any(|a|
@@ -558,7 +559,7 @@ fn returnable_skill_not_shown_for_owner() {
     let actions = enumerate_legal_actions_with_undo(&state, 1, &UndoStack::new());
     assert!(actions.actions.iter().any(|a|
         matches!(a, LegalAction::ReturnInteractiveSkill { skill_id }
-            if skill_id.as_str() == "norowas_prayer_of_weather")
+            if skill_id.as_str() == SKILL_NOROWAS_PRAYER_OF_WEATHER)
     ));
 }
 
@@ -568,8 +569,8 @@ fn returnable_skill_not_shown_for_owner() {
 
 #[test]
 fn cannot_return_skill_after_last_turn_complete() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Norowas, "norowas_prayer_of_weather");
-    activate_skill(&mut state, &mut undo, "norowas_prayer_of_weather");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_PRAYER_OF_WEATHER);
 
     // Simulate: player_0 announced end of round, player_1 took their final turn.
     // Now player_1's last turn is over (not in players_with_final_turn).
@@ -585,8 +586,8 @@ fn cannot_return_skill_after_last_turn_complete() {
 
 #[test]
 fn can_return_skill_during_final_turn() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Norowas, "norowas_prayer_of_weather");
-    activate_skill(&mut state, &mut undo, "norowas_prayer_of_weather");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_PRAYER_OF_WEATHER);
 
     // Player_0 announced end of round, player_1 still has final turn.
     state.end_of_round_announced_by = Some(mk_types::ids::PlayerId::from("player_0"));
@@ -597,16 +598,16 @@ fn can_return_skill_during_final_turn() {
     let actions = enumerate_legal_actions_with_undo(&state, 1, &UndoStack::new());
     assert!(actions.actions.iter().any(|a|
         matches!(a, LegalAction::ReturnInteractiveSkill { skill_id }
-            if skill_id.as_str() == "norowas_prayer_of_weather")
+            if skill_id.as_str() == SKILL_NOROWAS_PRAYER_OF_WEATHER)
     ), "Should be able to return skill during final turn");
 }
 
 #[test]
 fn announcer_cannot_return_after_their_turn_ends() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Norowas, "norowas_prayer_of_weather");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
 
     // Player 0 activates prayer, then switch to player_1 who also has a skill
-    activate_skill(&mut state, &mut undo, "norowas_prayer_of_weather");
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_PRAYER_OF_WEATHER);
 
     // Player 1 announced end of round (so they still need to end their turn,
     // but after they do, they can't return).
@@ -627,15 +628,15 @@ fn announcer_cannot_return_after_their_turn_ends() {
 
 #[test]
 fn non_active_player_can_return_prayer_of_weather() {
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Norowas, "norowas_prayer_of_weather");
-    activate_skill(&mut state, &mut undo, "norowas_prayer_of_weather");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_PRAYER_OF_WEATHER);
 
     // Player 0 is current player. Player 1 should be able to return out-of-turn.
     assert_eq!(state.current_player_index, 0);
     let actions = enumerate_legal_actions_with_undo(&state, 1, &UndoStack::new());
     assert!(actions.actions.iter().any(|a|
         matches!(a, LegalAction::ReturnInteractiveSkill { skill_id }
-            if skill_id.as_str() == "norowas_prayer_of_weather")
+            if skill_id.as_str() == SKILL_NOROWAS_PRAYER_OF_WEATHER)
     ), "Non-active player should be able to return interactive skill out-of-turn");
 }
 
@@ -681,7 +682,7 @@ fn natures_vengeance_gated_on_combat_even_out_of_turn() {
     ), "Should NOT see return outside combat for natures_vengeance");
 
     // Enter combat: now should be available
-    let tokens: Vec<mk_types::ids::EnemyTokenId> = vec![mk_types::ids::EnemyTokenId::from("prowlers_1")];
+    let tokens: Vec<mk_types::ids::EnemyTokenId> = vec![mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))];
     crate::combat::execute_enter_combat(&mut state, 0, &tokens, false, None, Default::default()).unwrap();
     assert!(state.combat.is_some());
     let actions = enumerate_legal_actions_with_undo(&state, 1, &UndoStack::new());
@@ -796,8 +797,8 @@ fn solo_advance_turn(state: &mut GameState) {
 
 #[test]
 fn solo_self_return_available_next_turn() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Norowas, "norowas_prayer_of_weather");
-    activate_skill(&mut state, &mut undo, "norowas_prayer_of_weather");
+    let (mut state, mut undo) = setup_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_PRAYER_OF_WEATHER);
 
     // On the same turn, return should NOT be available (owner == self, same turn)
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
@@ -812,14 +813,14 @@ fn solo_self_return_available_next_turn() {
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(actions.actions.iter().any(|a|
         matches!(a, LegalAction::ReturnInteractiveSkill { skill_id }
-            if skill_id.as_str() == "norowas_prayer_of_weather")
+            if skill_id.as_str() == SKILL_NOROWAS_PRAYER_OF_WEATHER)
     ), "Should be able to self-return on the next turn in solo");
 }
 
 #[test]
 fn solo_self_return_not_available_same_turn() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Norowas, "norowas_prayer_of_weather");
-    activate_skill(&mut state, &mut undo, "norowas_prayer_of_weather");
+    let (mut state, mut undo) = setup_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_PRAYER_OF_WEATHER);
 
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(!actions.actions.iter().any(|a|
@@ -851,8 +852,8 @@ fn solo_self_return_expired_after_window() {
 
 #[test]
 fn solo_self_return_grants_terrain_cost_benefit() {
-    let (mut state, mut undo) = setup_with_skill(Hero::Norowas, "norowas_prayer_of_weather");
-    activate_skill(&mut state, &mut undo, "norowas_prayer_of_weather");
+    let (mut state, mut undo) = setup_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_PRAYER_OF_WEATHER);
     solo_advance_turn(&mut state);
 
     // Return the skill
@@ -860,7 +861,7 @@ fn solo_self_return_grants_terrain_cost_benefit() {
     apply_legal_action(
         &mut state, &mut undo, 0,
         &LegalAction::ReturnInteractiveSkill {
-            skill_id: mk_types::ids::SkillId::from("norowas_prayer_of_weather"),
+            skill_id: mk_types::ids::SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER),
         },
         epoch,
     ).unwrap();
@@ -1048,15 +1049,15 @@ fn time_bending_expires_center_skills() {
 #[test]
 fn multiplayer_return_still_works_after_solo_changes() {
     // Regression: ensure multiplayer return is unaffected by the solo changes
-    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Norowas, "norowas_prayer_of_weather");
-    activate_skill(&mut state, &mut undo, "norowas_prayer_of_weather");
+    let (mut state, mut undo) = setup_two_player_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
+    activate_skill(&mut state, &mut undo, SKILL_NOROWAS_PRAYER_OF_WEATHER);
     switch_to_player_1(&mut state);
 
     // Player 1 should see return option
     let actions = enumerate_legal_actions_with_undo(&state, 1, &UndoStack::new());
     assert!(actions.actions.iter().any(|a|
         matches!(a, LegalAction::ReturnInteractiveSkill { skill_id }
-            if skill_id.as_str() == "norowas_prayer_of_weather")
+            if skill_id.as_str() == SKILL_NOROWAS_PRAYER_OF_WEATHER)
     ), "Multiplayer return should still work");
 
     // Execute the return
@@ -1064,7 +1065,7 @@ fn multiplayer_return_still_works_after_solo_changes() {
     apply_legal_action(
         &mut state, &mut undo, 1,
         &LegalAction::ReturnInteractiveSkill {
-            skill_id: mk_types::ids::SkillId::from("norowas_prayer_of_weather"),
+            skill_id: mk_types::ids::SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER),
         },
         epoch,
     ).unwrap();
@@ -1082,7 +1083,6 @@ fn multiplayer_return_still_works_after_solo_changes() {
 // Explicit interactive skill center behavioral test matrix (#1228)
 // =========================================================================
 
-const ENEMY_PROWLERS: &str = "prowlers";
 const DIE_0: &str = "die_0";
 const DIE_1: &str = "die_1";
 const TEST_PLAYER_0: &str = "player_0";
@@ -1851,7 +1851,7 @@ fn setup_three_player_dual_source_opening(
         42,
         &[Hero::Goldyx, Hero::Goldyx, Hero::Tovak],
         mk_data::scenarios::first_reconnaissance_2p(),
-        "first_reconnaissance_3p_test",
+        mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_3P,
     );
     state.round_phase = RoundPhase::PlayerTurns;
     state.phase = GamePhase::Round;

@@ -10,17 +10,13 @@ use mk_types::modifier::{
 };
 use mk_types::pending::{ActivePending, CardManaPayment, ChoiceResolution};
 use mk_types::state::{CombatState, GameState, ManaToken, ManaTokenSource, SourceDie};
+use mk_data::cards::{CARD_FIREBALL, CARD_RAGE, CARD_RESTORATION, CARD_WINGS_OF_WIND, CARD_WOUND};
 
-const RESTORATION: &str = "restoration";
-const WOUND: &str = "wound";
-const FIREBALL: &str = "fireball";
-const WINGS_OF_WIND: &str = "wings_of_wind";
 const RED_DIE: &str = "red_die";
 const BLACK_DIE: &str = "black_die";
 const ADDITIONAL_DIE: &str = "additional_die";
 const BLACK_AT_DAY: &str = "black_at_day";
 const RING: &str = "ring";
-const RAGE: &str = "rage";
 const GOLD_DIE: &str = "gold_die";
 const GOLD_AT_NIGHT: &str = "gold_at_night";
 
@@ -30,8 +26,8 @@ fn spell_state(card: &str, time_of_day: TimeOfDay) -> GameState {
     state.time_of_day = time_of_day;
     state.source.dice.clear();
     state.players[0].hand = vec![CardId::from(card)];
-    if card == RESTORATION {
-        state.players[0].hand.push(CardId::from(WOUND));
+    if card == CARD_RESTORATION {
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
     }
     state.players[0].pure_mana.clear();
     state.players[0].crystals = Default::default();
@@ -90,13 +86,13 @@ fn cast(state: &mut GameState, undo: &mut UndoStack, powered: bool) {
 
 #[test]
 fn unaffordable_cast_leaves_card_mana_and_undo_unchanged() {
-    let mut state = spell_state(RESTORATION, TimeOfDay::Day);
+    let mut state = spell_state(CARD_RESTORATION, TimeOfDay::Day);
     let mut undo = UndoStack::new();
     state.players[0].pure_mana.push(mana_token(ManaColor::Blue));
     let before = serde_json::to_value(&state).unwrap();
     let action = LegalAction::PlayCardBasic {
         hand_index: 0,
-        card_id: CardId::from(RESTORATION),
+        card_id: CardId::from(CARD_RESTORATION),
     };
     let epoch = state.action_epoch;
 
@@ -107,7 +103,7 @@ fn unaffordable_cast_leaves_card_mana_and_undo_unchanged() {
 
 #[test]
 fn strong_spell_pays_black_and_its_color_at_night() {
-    let mut state = spell_state(RESTORATION, TimeOfDay::Day);
+    let mut state = spell_state(CARD_RESTORATION, TimeOfDay::Day);
     let mut undo = UndoStack::new();
     state.players[0].pure_mana = vec![mana_token(ManaColor::Green), mana_token(ManaColor::Black)];
     assert!(
@@ -140,7 +136,7 @@ fn strong_spell_pays_black_and_its_color_at_night() {
 
 #[test]
 fn dungeon_allows_black_dice_and_blocks_gold_mana() {
-    let mut state = spell_state(FIREBALL, TimeOfDay::Day);
+    let mut state = spell_state(CARD_FIREBALL, TimeOfDay::Day);
     let mut undo = UndoStack::new();
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
@@ -163,7 +159,7 @@ fn dungeon_allows_black_dice_and_blocks_gold_mana() {
 
 #[test]
 fn dungeon_rejects_gold_die_for_powered_action_card() {
-    let mut state = spell_state(RAGE, TimeOfDay::Day);
+    let mut state = spell_state(CARD_RAGE, TimeOfDay::Day);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Attack,
         night_mana_rules: true,
@@ -176,7 +172,7 @@ fn dungeon_rejects_gold_die_for_powered_action_card() {
 
 #[test]
 fn action_card_gold_payments_follow_time_and_override() {
-    let mut state = spell_state(RAGE, TimeOfDay::Day);
+    let mut state = spell_state(CARD_RAGE, TimeOfDay::Day);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Attack,
         ..CombatState::default()
@@ -199,7 +195,7 @@ fn action_card_gold_payments_follow_time_and_override() {
 
 #[test]
 fn two_source_dice_require_an_extra_die_allowance() {
-    let mut state = spell_state(FIREBALL, TimeOfDay::Night);
+    let mut state = spell_state(CARD_FIREBALL, TimeOfDay::Night);
     let mut undo = UndoStack::new();
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
@@ -227,7 +223,7 @@ fn two_source_dice_require_an_extra_die_allowance() {
 
 #[test]
 fn endless_black_mana_still_respects_the_day_override() {
-    let mut state = spell_state(RESTORATION, TimeOfDay::Day);
+    let mut state = spell_state(CARD_RESTORATION, TimeOfDay::Day);
     let mut undo = UndoStack::new();
     install_modifier(
         &mut state,
@@ -253,7 +249,7 @@ fn endless_black_mana_still_respects_the_day_override() {
 
 #[test]
 fn deferred_basic_payment_resumes_the_spell_choice_and_can_be_undone() {
-    let mut state = spell_state(WINGS_OF_WIND, TimeOfDay::Day);
+    let mut state = spell_state(CARD_WINGS_OF_WIND, TimeOfDay::Day);
     let mut undo = UndoStack::new();
     state.players[0]
         .pure_mana
@@ -290,12 +286,12 @@ fn deferred_basic_payment_resumes_the_spell_choice_and_can_be_undone() {
     ));
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
-    assert_eq!(state.players[0].hand, vec![CardId::from(WINGS_OF_WIND)]);
+    assert_eq!(state.players[0].hand, vec![CardId::from(CARD_WINGS_OF_WIND)]);
 }
 
 #[test]
 fn deferred_strong_payment_survives_serialization_and_spends_both_sources() {
-    let mut state = spell_state(RESTORATION, TimeOfDay::Night);
+    let mut state = spell_state(CARD_RESTORATION, TimeOfDay::Night);
     let mut undo = UndoStack::new();
     state.players[0].pure_mana = vec![mana_token(ManaColor::Green), mana_token(ManaColor::Black)];
     state.source.dice = vec![die(BLACK_DIE, ManaColor::Black, false)];

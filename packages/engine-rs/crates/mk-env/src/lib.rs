@@ -1396,6 +1396,9 @@ impl VecEnv {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mk_data::cards::{CARD_DETERMINATION, CARD_RAGE, CARD_STAMINA};
+    use mk_data::enemies::ENEMY_DIGGERS;
+    use mk_data::enemy_piles::format_enemy_token_id;
     use std::time::Instant;
 
     fn test_config(num_envs: usize, base_seed: u32, max_steps: u64) -> VecEnvConfig {
@@ -1511,12 +1514,12 @@ mod tests {
     #[test]
     fn search_combat_modes_both_resolve_real_outcomes() {
         let scenario = TrainingScenario::CombatDrill {
-            enemy_tokens: vec!["diggers_1".to_string()],
+            enemy_tokens: vec![format_enemy_token_id(ENEMY_DIGGERS, 1)],
             is_fortified: false,
             hand_override: Some(vec![
-                "rage".to_string(),
-                "determination".to_string(),
-                "stamina".to_string(),
+                CARD_RAGE.to_string(),
+                CARD_DETERMINATION.to_string(),
+                CARD_STAMINA.to_string(),
             ]),
             extra_cards: None,
             units: None,
@@ -1552,12 +1555,12 @@ mod tests {
     #[test]
     fn cheap_combat_batch_cache_computes_identical_state_once() {
         let scenario = TrainingScenario::CombatDrill {
-            enemy_tokens: vec!["diggers_1".to_string()],
+            enemy_tokens: vec![format_enemy_token_id(ENEMY_DIGGERS, 1)],
             is_fortified: false,
             hand_override: Some(vec![
-                "rage".to_string(),
-                "determination".to_string(),
-                "stamina".to_string(),
+                CARD_RAGE.to_string(),
+                CARD_DETERMINATION.to_string(),
+                CARD_STAMINA.to_string(),
             ]),
             extra_cards: None,
             units: None,
@@ -1964,7 +1967,7 @@ mod tests {
     #[test]
     fn combat_drill_vec_env_runs() {
         let scenario = TrainingScenario::CombatDrill {
-            enemy_tokens: vec!["diggers_1".to_string()],
+            enemy_tokens: vec![format_enemy_token_id(ENEMY_DIGGERS, 1)],
             is_fortified: false,
             hand_override: None,
             extra_cards: None,
@@ -1992,7 +1995,7 @@ mod tests {
     #[test]
     fn combat_drill_auto_resets() {
         let scenario = TrainingScenario::CombatDrill {
-            enemy_tokens: vec!["diggers_1".to_string()],
+            enemy_tokens: vec![format_enemy_token_id(ENEMY_DIGGERS, 1)],
             is_fortified: false,
             hand_override: None,
             extra_cards: None,
@@ -2022,7 +2025,7 @@ mod tests {
     fn combat_drill_ends_when_combat_resolves() {
         // Use a high max_steps so truncation isn't the cause of ending
         let scenario = TrainingScenario::CombatDrill {
-            enemy_tokens: vec!["diggers_1".to_string()],
+            enemy_tokens: vec![format_enemy_token_id(ENEMY_DIGGERS, 1)],
             is_fortified: false,
             hand_override: None,
             extra_cards: None,
@@ -2060,7 +2063,7 @@ mod tests {
     fn combat_oracle_auto_resolves() {
         // Use CombatDrill with oracle=true — combat should resolve in a single step
         let scenario = TrainingScenario::CombatDrill {
-            enemy_tokens: vec!["diggers_1".to_string()],
+            enemy_tokens: vec![format_enemy_token_id(ENEMY_DIGGERS, 1)],
             is_fortified: false,
             hand_override: None,
             extra_cards: None,

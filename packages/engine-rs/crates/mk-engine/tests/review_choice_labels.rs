@@ -4,9 +4,10 @@ use mk_types::{
     ids::UnitInstanceId,
     pending::{ActivePending, AltemMagesManaScaling, UnitAbilityChoiceOption},
 };
+use mk_data::cards::CARD_STAMINA;
+use mk_data::units::{UNIT_GUARDIAN_GOLEMS, UNIT_MAGIC_FAMILIARS};
 
 const TEST_UNIT: &str = "test_unit";
-const GUARDIAN_GOLEMS: &str = "guardian_golems";
 
 #[test]
 fn call_to_arms_ability_labels_are_readable_and_distinct() {
@@ -24,7 +25,7 @@ fn call_to_arms_ability_labels_are_readable_and_distinct() {
         continuation: vec![],
         movement_bonus_applied: false,
         resolution: ChoiceResolution::CallToArmsAbilitySelect {
-            unit_id: UnitId::from(GUARDIAN_GOLEMS),
+            unit_id: UnitId::from(UNIT_GUARDIAN_GOLEMS),
             ability_indices: vec![0, 2, 3],
         },
     }));
@@ -161,9 +162,8 @@ fn discard_label_includes_the_selected_effect() {
         ids::CardId,
         pending::{ChoiceResolution, PendingChoice},
     };
-    const CARD: &str = "stamina";
     let mut state = create_solo_game(42, Hero::Arythea);
-    state.players[0].hand = vec![CardId::from(CARD)];
+    state.players[0].hand = vec![CardId::from(CARD_STAMINA)];
     state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
         card_id: None,
         skill_id: None,
@@ -189,11 +189,10 @@ fn ready_units_choice_shows_remaining_budget() {
         pending::{ChoiceResolution, PendingChoice},
         state::PlayerUnit,
     };
-    const UNIT: &str = "magic_familiars";
     let mut state = create_solo_game(42, Hero::Arythea);
     state.players[0].units.push(PlayerUnit {
         instance_id: UnitInstanceId::from(TEST_UNIT),
-        unit_id: UnitId::from(UNIT),
+        unit_id: UnitId::from(UNIT_MAGIC_FAMILIARS),
         level: 1,
         state: UnitState::Spent,
         wounded: false,

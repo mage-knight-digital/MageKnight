@@ -65,37 +65,37 @@ mod tests {
     #[test]
     fn day_has_6_tactics() {
         assert_eq!(DAY_TACTIC_IDS.len(), 6);
-        assert_eq!(DAY_TACTIC_IDS[0], "early_bird");
-        assert_eq!(DAY_TACTIC_IDS[5], "the_right_moment");
+        assert_eq!(DAY_TACTIC_IDS[0], TACTIC_EARLY_BIRD);
+        assert_eq!(DAY_TACTIC_IDS[5], TACTIC_THE_RIGHT_MOMENT);
     }
 
     #[test]
     fn night_has_6_tactics() {
         assert_eq!(NIGHT_TACTIC_IDS.len(), 6);
-        assert_eq!(NIGHT_TACTIC_IDS[0], "from_the_dusk");
-        assert_eq!(NIGHT_TACTIC_IDS[5], "sparing_power");
+        assert_eq!(NIGHT_TACTIC_IDS[0], TACTIC_FROM_THE_DUSK);
+        assert_eq!(NIGHT_TACTIC_IDS[5], TACTIC_SPARING_POWER);
     }
 
     #[test]
     fn get_tactics_returns_correct_set() {
         let day = get_tactics_for_time(TimeOfDay::Day);
-        assert_eq!(day[0], "early_bird");
+        assert_eq!(day[0], TACTIC_EARLY_BIRD);
 
         let night = get_tactics_for_time(TimeOfDay::Night);
-        assert_eq!(night[0], "from_the_dusk");
+        assert_eq!(night[0], TACTIC_FROM_THE_DUSK);
     }
 
     #[test]
     fn tactic_turn_order_day() {
-        assert_eq!(tactic_turn_order("early_bird"), Some(1));
-        assert_eq!(tactic_turn_order("rethink"), Some(2));
-        assert_eq!(tactic_turn_order("the_right_moment"), Some(6));
+        assert_eq!(tactic_turn_order(TACTIC_EARLY_BIRD), Some(1));
+        assert_eq!(tactic_turn_order(TACTIC_RETHINK), Some(2));
+        assert_eq!(tactic_turn_order(TACTIC_THE_RIGHT_MOMENT), Some(6));
     }
 
     #[test]
     fn tactic_turn_order_night() {
-        assert_eq!(tactic_turn_order("from_the_dusk"), Some(1));
-        assert_eq!(tactic_turn_order("sparing_power"), Some(6));
+        assert_eq!(tactic_turn_order(TACTIC_FROM_THE_DUSK), Some(1));
+        assert_eq!(tactic_turn_order(TACTIC_SPARING_POWER), Some(6));
     }
 
     #[test]

@@ -1,10 +1,21 @@
 use super::*;
 use super::utils::{colored_card_offer_entries, scale_effect};
 use mk_data::cards::{
-    CARD_BOOK_OF_WISDOM, CARD_DRUIDIC_STAFF, CARD_MAGIC_TALENT, CARD_TOME_OF_ALL_SPELLS,
-    CARD_WINGS_OF_WIND, CARD_WOUND,
+    CARD_AMBUSH, CARD_BLOOD_RAGE, CARD_BOOK_OF_WISDOM, CARD_BOW_OF_STARSDAWN, CARD_CHILL,
+    CARD_CONCENTRATION, CARD_DECOMPOSE, CARD_DRUIDIC_STAFF, CARD_ENDLESS_BAG_OF_GOLD,
+    CARD_FIREBALL, CARD_FORCE_OF_NATURE, CARD_FROST_BRIDGE, CARD_GOLDEN_GRAIL, CARD_ICE_BOLT,
+    CARD_INTIMIDATE, CARD_MAGIC_TALENT, CARD_MARCH, CARD_MIND_READ, CARD_MIST_FORM,
+    CARD_PEACEFUL_MOMENT, CARD_PROMISE, CARD_RAGE, CARD_RESTORATION, CARD_RITUAL_ATTACK,
+    CARD_RUBY_RING, CARD_SAPPHIRE_RING, CARD_SNOWSTORM, CARD_SONG_OF_WIND, CARD_STAMINA,
+    CARD_STOUT_RESOLVE, CARD_SWIFTNESS, CARD_SWORD_OF_JUSTICE, CARD_TOME_OF_ALL_SPELLS,
+    CARD_TRANQUILITY, CARD_TREMOR, CARD_WINGS_OF_WIND, CARD_WOUND,
 };
-use mk_data::units::UNIT_MAGIC_FAMILIARS;
+use mk_data::enemies::{
+    ENEMY_DIGGERS, ENEMY_ORC_STONETHROWERS, ENEMY_ORC_SUMMONERS, ENEMY_PROWLERS, ENEMY_SHADOW,
+};
+use mk_data::enemy_piles::format_enemy_token_id;
+use mk_data::skills::SKILL_BRAEVALAR_NATURES_VENGEANCE;
+use mk_data::units::{UNIT_MAGIC_FAMILIARS, UNIT_PEASANTS, UNIT_RED_CAPE_MONKS, UNIT_SHOCKTROOPS};
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::hex::HexCoord;
@@ -17,22 +28,11 @@ use mk_types::pending::{
 use mk_types::rng::RngState;
 use mk_types::state::*;
 
-const TEST_MARCH_CARD_ID: &str = "march";
-const TEST_AMBUSH_CARD_ID: &str = "ambush";
-const TEST_FIREBALL_CARD_ID: &str = "fireball";
-const TEST_SNOWSTORM_CARD_ID: &str = "snowstorm";
-const TEST_STAMINA_CARD_ID: &str = "stamina";
-const TEST_SWIFTNESS_CARD_ID: &str = "swiftness";
-const TEST_SONG_OF_WIND_CARD_ID: &str = "song_of_wind";
-const TEST_RAGE_CARD_ID: &str = "rage";
-const TEST_RUBY_RING_CARD_ID: &str = "ruby_ring";
 const TEST_UNKNOWN_CARD_ID: &str = "unknown_test_card";
-const TEST_CALL_TO_ARMS_UNIT_ID: &str = "peasants";
-const TEST_COMBAT_ONLY_UNIT_ID: &str = "red_cape_monks";
-const TEST_ANY_PHASE_UNIT_ID: &str = "shocktroops";
-const TEST_FREE_RECRUIT_UNIT_ID: &str = "peasants";
-const TEST_PROWLERS_ENEMY_ID: &str = "prowlers";
-const TEST_DIGGERS_ENEMY_ID: &str = "diggers";
+const TEST_CALL_TO_ARMS_UNIT_ID: &str = UNIT_PEASANTS;
+const TEST_COMBAT_ONLY_UNIT_ID: &str = UNIT_RED_CAPE_MONKS;
+const TEST_ANY_PHASE_UNIT_ID: &str = UNIT_SHOCKTROOPS;
+const TEST_FREE_RECRUIT_UNIT_ID: &str = UNIT_PEASANTS;
 const TEST_ENEMY_INSTANCE_0: &str = "enemy_0";
 const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
 
@@ -97,9 +97,9 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             command_tokens: 1,
             hand: vec![],
             deck: vec![
-                CardId::from("march"),
-                CardId::from("swiftness"),
-                CardId::from("rage"),
+                CardId::from(CARD_MARCH),
+                CardId::from(CARD_SWIFTNESS),
+                CardId::from(CARD_RAGE),
             ],
             discard: vec![],
             play_area: vec![],
@@ -226,8 +226,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         queue.drain(&mut state, 0);
         assert_eq!(state.players[0].hand.len(), 2);
         assert_eq!(state.players[0].deck.len(), 1);
-        assert_eq!(state.players[0].hand[0].as_str(), "march");
-        assert_eq!(state.players[0].hand[1].as_str(), "swiftness");
+        assert_eq!(state.players[0].hand[0].as_str(), CARD_MARCH);
+        assert_eq!(state.players[0].hand[1].as_str(), CARD_SWIFTNESS);
     }
 
     #[test]
@@ -294,16 +294,16 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         queue.push(CardEffect::TakeWound, None);
         queue.drain(&mut state, 0);
         assert_eq!(state.players[0].hand.len(), 1);
-        assert_eq!(state.players[0].hand[0].as_str(), "wound");
+        assert_eq!(state.players[0].hand[0].as_str(), CARD_WOUND);
     }
 
     #[test]
     fn gain_healing_removes_wounds() {
         let mut state = test_state();
         state.players[0].hand = vec![
-            CardId::from("wound"),
-            CardId::from("march"),
-            CardId::from("wound"),
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_WOUND),
         ];
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::GainHealing { amount: 1 }, None);
@@ -450,7 +450,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn choice_auto_resolve_emits_event() {
         let mut state = test_state();
-        state.players[0].play_area.push(CardId::from("tranquility"));
+        state.players[0].play_area.push(CardId::from(CARD_TRANQUILITY));
         let mut queue = EffectQueue::new();
         // Tranquility-like: Healing OR Draw. No wounds → only Draw is resolvable.
         queue.push(
@@ -460,7 +460,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                     CardEffect::DrawCards { count: 1 },
                 ],
             },
-            Some(CardId::from("tranquility")),
+            Some(CardId::from(CARD_TRANQUILITY)),
         );
         queue.drain(&mut state, 0);
         assert_eq!(state.event_buffer.len(), 1);
@@ -472,7 +472,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         } = &state.event_buffer[0]
         {
             assert_eq!(*choice_index, 0);
-            assert_eq!(card_id.as_ref().unwrap().as_str(), "tranquility");
+            assert_eq!(card_id.as_ref().unwrap().as_str(), CARD_TRANQUILITY);
             assert_eq!(chosen_description.as_deref(), Some("Draw 1"));
         } else {
             panic!("Expected ChoiceResolved event");
@@ -624,10 +624,10 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn scaling_per_wound_in_hand() {
         let mut state = test_state();
         state.players[0].hand = vec![
-            CardId::from("wound"),
-            CardId::from("march"),
-            CardId::from("wound"),
-            CardId::from("wound"),
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_WOUND),
         ];
         let mut queue = EffectQueue::new();
         queue.push(
@@ -1145,7 +1145,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn card_boost_only_wounds_skips() {
         let mut state = test_state();
-        state.players[0].hand = vec![CardId::from("wound"), CardId::from("wound")];
+        state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_WOUND)];
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::CardBoost { bonus: 2 }, None);
         let result = queue.drain(&mut state, 0);
@@ -1155,7 +1155,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn card_boost_single_eligible_auto_selects() {
         let mut state = test_state();
-        state.players[0].hand = vec![CardId::from("march")];
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::CardBoost { bonus: 2 }, None);
         let result = queue.drain(&mut state, 0);
@@ -1163,7 +1163,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         // march moved from hand to play_area
         assert!(state.players[0].hand.is_empty());
         assert_eq!(state.players[0].play_area.len(), 1);
-        assert_eq!(state.players[0].play_area[0].as_str(), "march");
+        assert_eq!(state.players[0].play_area[0].as_str(), CARD_MARCH);
         // march powered_effect is GainMove{4}, boosted by 2 → GainMove{6}
         assert_eq!(state.players[0].move_points, 6);
     }
@@ -1171,7 +1171,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn card_boost_multiple_eligible_returns_choice() {
         let mut state = test_state();
-        state.players[0].hand = vec![CardId::from("march"), CardId::from("rage")];
+        state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::CardBoost { bonus: 1 }, None);
         let result = queue.drain(&mut state, 0);
@@ -1303,7 +1303,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         // Put a card in play area so source tracking works
         state.players[0]
             .play_area
-            .push(CardId::from("frost_bridge"));
+            .push(CardId::from(CARD_FROST_BRIDGE));
         let mut queue = EffectQueue::new();
         queue.push(
             CardEffect::ApplyModifier {
@@ -1336,7 +1336,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         // Source should be the card on top of play area
         match &state.active_modifiers[0].source {
             ModifierSource::Card { card_id, .. } => {
-                assert_eq!(card_id.as_ref(), "frost_bridge");
+                assert_eq!(card_id.as_ref(), CARD_FROST_BRIDGE);
             }
             other => panic!("Expected Card source, got {:?}", other),
         }
@@ -1393,7 +1393,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn discard_cost_auto_discards_single_eligible() {
         let mut state = test_state();
         // Only 1 eligible card → auto-discard, then_effect resolves immediately
-        state.players[0].hand = vec![CardId::from("march")];
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
         let mut queue = EffectQueue::new();
         queue.push(
             CardEffect::DiscardCost {
@@ -1418,7 +1418,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn discard_cost_multiple_eligible_returns_choice() {
         let mut state = test_state();
         // 2 eligible cards → NeedsChoice (player picks which to discard)
-        state.players[0].hand = vec![CardId::from("march"), CardId::from("rage")];
+        state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
         let mut queue = EffectQueue::new();
         queue.push(
             CardEffect::DiscardCost {
@@ -1457,7 +1457,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn discard_cost_filter_wounds_skips_wounds() {
         let mut state = test_state();
         // Only wound cards in hand — can't discard if filter_wounds
-        state.players[0].hand = vec![CardId::from("wound"), CardId::from("wound")];
+        state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_WOUND)];
         let mut queue = EffectQueue::new();
         queue.push(
             CardEffect::DiscardCost {
@@ -1479,7 +1479,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let mut state = test_state();
         // 1 non-wound + 1 wound (filter_wounds=true) → 1 eligible → auto-discard
         // then_effect is a Choice → NeedsChoice for the inner choice
-        state.players[0].hand = vec![CardId::from("march"), CardId::from("wound")];
+        state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_WOUND)];
         let mut queue = EffectQueue::new();
         queue.push(
             CardEffect::DiscardCost {
@@ -1538,7 +1538,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn resolve_pending_choice_applies_chosen_option() {
         let mut state = test_state();
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
-            card_id: Some(CardId::from("concentration")),
+            card_id: Some(CardId::from(CARD_CONCENTRATION)),
             skill_id: None,
             unit_instance_id: None,
             options: vec![
@@ -1873,7 +1873,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn ready_unit_in_compound_with_healing() {
         let mut state = test_state();
         // Add a wound to heal
-        state.players[0].hand.push(CardId::from("wound"));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
         // Add a spent unit
         state.players[0].units.push(make_unit("u0", 1, true));
         let mut queue = EffectQueue::new();
@@ -1889,7 +1889,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
         // Wound healed
-        assert!(!state.players[0].hand.iter().any(|c| c.as_str() == "wound"));
+        assert!(!state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND));
         // Unit readied
         assert_eq!(state.players[0].units[0].state, UnitState::Ready);
     }
@@ -2108,7 +2108,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn discard_for_bonus_sets_pending() {
         let mut state = test_state();
-        state.players[0].play_area.push(CardId::from("stout_resolve"));
+        state.players[0].play_area.push(CardId::from(CARD_STOUT_RESOLVE));
         let mut queue = EffectQueue::new();
         queue.push(
             CardEffect::DiscardForBonus {
@@ -2120,7 +2120,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                 max_discards: 1,
                 discard_filter: DiscardForBonusFilter::WoundOnly,
             },
-            Some(CardId::from("stout_resolve")),
+            Some(CardId::from(CARD_STOUT_RESOLVE)),
         );
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::PendingSet));
@@ -2206,13 +2206,13 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn resolve_discard_for_bonus_no_discard() {
         let mut state = test_state();
         state.players[0].hand = vec![
-            CardId::from("march"),
-            CardId::from("wound"),
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_WOUND),
         ];
         // Set up a DiscardForBonus pending
         state.players[0].pending.active = Some(ActivePending::DiscardForBonus(
             mk_types::pending::PendingDiscardForBonus {
-                source_card_id: CardId::from("stout_resolve"),
+                source_card_id: CardId::from(CARD_STOUT_RESOLVE),
                 choice_options: vec![
                     CardEffect::GainMove { amount: 2 },
                     CardEffect::GainInfluence { amount: 2 },
@@ -2235,12 +2235,12 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn resolve_discard_for_bonus_with_wound_discard() {
         let mut state = test_state();
         state.players[0].hand = vec![
-            CardId::from("march"),
-            CardId::from("wound"),
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_WOUND),
         ];
         state.players[0].pending.active = Some(ActivePending::DiscardForBonus(
             mk_types::pending::PendingDiscardForBonus {
-                source_card_id: CardId::from("stout_resolve"),
+                source_card_id: CardId::from(CARD_STOUT_RESOLVE),
                 choice_options: vec![
                     CardEffect::GainMove { amount: 2 },
                     CardEffect::GainInfluence { amount: 2 },
@@ -2257,7 +2257,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         assert!(state.players[0].pending.active.is_none());
         assert_eq!(state.players[0].move_points, 3); // 2 + 1 (bonus)
         assert_eq!(state.players[0].hand.len(), 1); // wound removed
-        assert_eq!(state.players[0].hand[0].as_str(), "march"); // march remains
+        assert_eq!(state.players[0].hand[0].as_str(), CARD_MARCH); // march remains
         assert_eq!(state.players[0].discard.len(), 1); // wound in discard
     }
 
@@ -2265,13 +2265,13 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn resolve_discard_for_bonus_powered_multiple_discards() {
         let mut state = test_state();
         state.players[0].hand = vec![
-            CardId::from("march"),
-            CardId::from("rage"),
-            CardId::from("wound"),
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_RAGE),
+            CardId::from(CARD_WOUND),
         ];
         state.players[0].pending.active = Some(ActivePending::DiscardForBonus(
             mk_types::pending::PendingDiscardForBonus {
-                source_card_id: CardId::from("stout_resolve"),
+                source_card_id: CardId::from(CARD_STOUT_RESOLVE),
                 choice_options: vec![
                     CardEffect::GainMove { amount: 3 },
                 ],
@@ -2294,7 +2294,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let mut state = test_state();
         state.players[0].pending.active = Some(ActivePending::DiscardForBonus(
             mk_types::pending::PendingDiscardForBonus {
-                source_card_id: CardId::from("stout_resolve"),
+                source_card_id: CardId::from(CARD_STOUT_RESOLVE),
                 choice_options: vec![
                     CardEffect::GainMove { amount: 2 },
                 ],
@@ -2337,17 +2337,17 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn decompose_sets_pending_with_eligible_cards() {
         let mut state = test_state();
         state.players[0].hand = vec![
-            CardId::from("march"),
-            CardId::from("rage"),
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_RAGE),
         ];
-        state.players[0].play_area = vec![CardId::from("decompose")];
+        state.players[0].play_area = vec![CardId::from(CARD_DECOMPOSE)];
 
         let mut queue = EffectQueue::new();
         queue.push(
             CardEffect::Decompose {
                 mode: mk_types::pending::EffectMode::Basic,
             },
-            Some(CardId::from("decompose")),
+            Some(CardId::from(CARD_DECOMPOSE)),
         );
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::PendingSet));
@@ -2361,14 +2361,14 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn decompose_skips_when_no_eligible_cards() {
         let mut state = test_state();
         // Only wound cards in hand (not action cards)
-        state.players[0].hand = vec![CardId::from("wound")];
+        state.players[0].hand = vec![CardId::from(CARD_WOUND)];
 
         let mut queue = EffectQueue::new();
         queue.push(
             CardEffect::Decompose {
                 mode: mk_types::pending::EffectMode::Basic,
             },
-            Some(CardId::from("decompose")),
+            Some(CardId::from(CARD_DECOMPOSE)),
         );
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
@@ -2377,10 +2377,10 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn resolve_decompose_basic_gains_two_matching_crystals() {
         let mut state = test_state();
-        state.players[0].hand = vec![CardId::from("march")]; // Green card
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)]; // Green card
         state.players[0].pending.active =
             Some(ActivePending::Decompose(PendingDecompose {
-                source_card_id: CardId::from("decompose"),
+                source_card_id: CardId::from(CARD_DECOMPOSE),
                 mode: mk_types::pending::EffectMode::Basic,
             }));
 
@@ -2390,7 +2390,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         // Card removed from hand to removed_cards
         assert!(state.players[0].hand.is_empty());
         assert_eq!(state.players[0].removed_cards.len(), 1);
-        assert_eq!(state.players[0].removed_cards[0].as_str(), "march");
+        assert_eq!(state.players[0].removed_cards[0].as_str(), CARD_MARCH);
 
         // Gained 2 green crystals
         assert_eq!(state.players[0].crystals.green, 2);
@@ -2402,10 +2402,10 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn resolve_decompose_powered_gains_non_matching_crystals() {
         let mut state = test_state();
-        state.players[0].hand = vec![CardId::from("rage")]; // Red card
+        state.players[0].hand = vec![CardId::from(CARD_RAGE)]; // Red card
         state.players[0].pending.active =
             Some(ActivePending::Decompose(PendingDecompose {
-                source_card_id: CardId::from("decompose"),
+                source_card_id: CardId::from(CARD_DECOMPOSE),
                 mode: mk_types::pending::EffectMode::Powered,
             }));
 
@@ -2426,10 +2426,10 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn resolve_decompose_rejects_non_action_card() {
         let mut state = test_state();
-        state.players[0].hand = vec![CardId::from("wound")]; // Not an action card
+        state.players[0].hand = vec![CardId::from(CARD_WOUND)]; // Not an action card
         state.players[0].pending.active =
             Some(ActivePending::Decompose(PendingDecompose {
-                source_card_id: CardId::from("decompose"),
+                source_card_id: CardId::from(CARD_DECOMPOSE),
                 mode: mk_types::pending::EffectMode::Basic,
             }));
 
@@ -2442,10 +2442,10 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn resolve_decompose_rejects_invalid_index() {
         let mut state = test_state();
-        state.players[0].hand = vec![CardId::from("march")];
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
         state.players[0].pending.active =
             Some(ActivePending::Decompose(PendingDecompose {
-                source_card_id: CardId::from("decompose"),
+                source_card_id: CardId::from(CARD_DECOMPOSE),
                 mode: mk_types::pending::EffectMode::Basic,
             }));
 
@@ -2461,7 +2461,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn discard_for_attack_auto_discards_single_eligible_card() {
         let mut state = test_state();
         state.combat = Some(Box::new(CombatState::default()));
-        state.players[0].hand = vec![CardId::from("march")]; // Green card
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)]; // Green card
 
         let attacks = vec![
             (
@@ -2479,7 +2479,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             CardEffect::DiscardForAttack {
                 attacks_by_color: attacks,
             },
-            Some(CardId::from("ritual_attack")),
+            Some(CardId::from(CARD_RITUAL_ATTACK)),
         );
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
@@ -2497,7 +2497,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn discard_for_attack_skips_outside_combat() {
         let mut state = test_state();
         // No combat
-        state.players[0].hand = vec![CardId::from("march")];
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
 
         let attacks = vec![
             (
@@ -2528,8 +2528,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let mut state = test_state();
         state.combat = Some(Box::new(CombatState::default()));
         state.players[0].hand = vec![
-            CardId::from("march"),      // Green
-            CardId::from("rage"),        // Red
+            CardId::from(CARD_MARCH),      // Green
+            CardId::from(CARD_RAGE),        // Red
         ];
 
         let attacks = vec![
@@ -2556,7 +2556,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             CardEffect::DiscardForAttack {
                 attacks_by_color: attacks,
             },
-            Some(CardId::from("ritual_attack")),
+            Some(CardId::from(CARD_RITUAL_ATTACK)),
         );
         let result = queue.drain(&mut state, 0);
 
@@ -2594,7 +2594,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn discard_for_attack_skips_when_no_matching_cards() {
         let mut state = test_state();
         state.combat = Some(Box::new(CombatState::default()));
-        state.players[0].hand = vec![CardId::from("wound")]; // No action cards
+        state.players[0].hand = vec![CardId::from(CARD_WOUND)]; // No action cards
 
         let attacks = vec![
             (
@@ -3077,7 +3077,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.combat = Some(Box::new(CombatState {
             enemies: vec![make_combat_enemy(
                 TEST_ENEMY_INSTANCE_0,
-                TEST_PROWLERS_ENEMY_ID,
+                ENEMY_PROWLERS,
                 true,
             )],
             ..Default::default()
@@ -3096,7 +3096,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.combat = Some(Box::new(CombatState {
             enemies: vec![make_combat_enemy(
                 TEST_ENEMY_INSTANCE_0,
-                TEST_PROWLERS_ENEMY_ID,
+                ENEMY_PROWLERS,
                 false,
             )],
             ..Default::default()
@@ -3119,12 +3119,12 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             enemies: vec![
                 make_combat_enemy(
                     TEST_ENEMY_INSTANCE_0,
-                    TEST_PROWLERS_ENEMY_ID,
+                    ENEMY_PROWLERS,
                     false,
                 ),
                 make_combat_enemy(
                     TEST_ENEMY_INSTANCE_1,
-                    TEST_DIGGERS_ENEMY_ID,
+                    ENEMY_DIGGERS,
                     false,
                 ),
             ],
@@ -3297,7 +3297,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn discard_for_crystal_optional_skip() {
         let mut state = test_state();
-        state.players[0].hand = vec![CardId::from("march")]; // Green card
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)]; // Green card
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::DiscardForCrystal { optional: true }, None);
         let result = queue.drain(&mut state, 0);
@@ -3339,7 +3339,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn discard_for_crystal_discard_one_card() {
         let mut state = test_state();
-        state.players[0].hand = vec![CardId::from("march")]; // Green card
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)]; // Green card
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::DiscardForCrystal { optional: true }, None);
         let result = queue.drain(&mut state, 0);
@@ -3380,7 +3380,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn discard_for_crystal_wound_not_eligible() {
         let mut state = test_state();
-        state.players[0].hand = vec![CardId::from("wound")]; // Only wounds
+        state.players[0].hand = vec![CardId::from(CARD_WOUND)]; // Only wounds
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::DiscardForCrystal { optional: true }, None);
         let result = queue.drain(&mut state, 0);
@@ -3416,7 +3416,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn discard_for_crystal_non_optional_auto_selects() {
         let mut state = test_state();
-        state.players[0].hand = vec![CardId::from("rage")]; // Red card, only one
+        state.players[0].hand = vec![CardId::from(CARD_RAGE)]; // Red card, only one
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::DiscardForCrystal { optional: false }, None);
         let result = queue.drain(&mut state, 0);
@@ -3434,7 +3434,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn discard_for_crystal_colorless_single_auto() {
         // Single colorless artifact in hand, non-optional → auto-discards → color choice
         let mut state = test_state();
-        state.players[0].hand = vec![CardId::from("endless_bag_of_gold")];
+        state.players[0].hand = vec![CardId::from(CARD_ENDLESS_BAG_OF_GOLD)];
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::DiscardForCrystal { optional: false }, None);
         let result = queue.drain(&mut state, 0);
@@ -3479,8 +3479,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         // Multiple cards including a colorless artifact → pick artifact → color choice
         let mut state = test_state();
         state.players[0].hand = vec![
-            CardId::from("march"),                // Green
-            CardId::from("endless_bag_of_gold"),  // Colorless
+            CardId::from(CARD_MARCH),                // Green
+            CardId::from(CARD_ENDLESS_BAG_OF_GOLD),  // Colorless
         ];
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::DiscardForCrystal { optional: false }, None);
@@ -3533,7 +3533,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn discard_for_crystal_colored_unchanged() {
         // Regression: normal colored card still auto-grants matching crystal
         let mut state = test_state();
-        state.players[0].hand = vec![CardId::from("rage")]; // Red card
+        state.players[0].hand = vec![CardId::from(CARD_RAGE)]; // Red card
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::DiscardForCrystal { optional: false }, None);
         let result = queue.drain(&mut state, 0);
@@ -3888,8 +3888,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
 
     #[test]
     fn enemy_target_spells_require_an_eligible_enemy() {
-        const ARCANE_IMMUNE_ENEMY: &str = "shadow";
-        const TARGETABLE_ENEMY: &str = "orc_stonethrowers";
+        const ARCANE_IMMUNE_ENEMY: &str = ENEMY_SHADOW;
+        const TARGETABLE_ENEMY: &str = ENEMY_ORC_STONETHROWERS;
         let mut state = test_state();
 
         for effect in [CardEffect::WingsOfNight, CardEffect::PossessEnemy] {
@@ -3919,7 +3919,6 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
 
     #[test]
     fn mandatory_discard_for_crystal_requires_non_wound_card() {
-        const MARCH: &str = "march";
         let mut state = test_state();
         let mandatory = CardEffect::DiscardForCrystal { optional: false };
         let optional = CardEffect::DiscardForCrystal { optional: true };
@@ -3934,13 +3933,13 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         assert!(is_resolvable(&state, 0, &optional));
 
         // Non-wound card present: mandatory becomes resolvable.
-        state.players[0].hand.push(CardId::from(MARCH));
+        state.players[0].hand.push(CardId::from(CARD_MARCH));
         assert!(is_resolvable(&state, 0, &mandatory));
     }
 
     #[test]
     fn enemy_target_spells_ignore_hidden_summoners() {
-        const SUMMONER_ENEMY: &str = "orc_summoners";
+        const SUMMONER_ENEMY: &str = ENEMY_ORC_SUMMONERS;
         let mut state = test_state();
         let mut hidden_summoner = make_combat_enemy(TEST_ENEMY_INSTANCE_0, SUMMONER_ENEMY, false);
         hidden_summoner.is_summoner_hidden = true;
@@ -3961,7 +3960,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
 
     #[test]
     fn wings_of_night_not_resolvable_when_all_enemies_already_targeted() {
-        const TARGETABLE_ENEMY: &str = "orc_stonethrowers";
+        const TARGETABLE_ENEMY: &str = ENEMY_ORC_STONETHROWERS;
         let mut state = test_state();
         state.combat = Some(Box::new(CombatState {
             enemies: vec![make_combat_enemy(TEST_ENEMY_INSTANCE_0, TARGETABLE_ENEMY, false)],
@@ -4003,7 +4002,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                 },
                 duration: ModifierDuration::Combat,
             },
-            Some(CardId::from("force_of_nature")),
+            Some(CardId::from(CARD_FORCE_OF_NATURE)),
         );
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
@@ -4022,7 +4021,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                 },
                 duration: ModifierDuration::Combat,
             },
-            Some(CardId::from("force_of_nature")),
+            Some(CardId::from(CARD_FORCE_OF_NATURE)),
         );
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
@@ -4046,7 +4045,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                 },
                 duration: ModifierDuration::Combat,
             },
-            Some(CardId::from("force_of_nature")),
+            Some(CardId::from(CARD_FORCE_OF_NATURE)),
         );
         let result = queue.drain(&mut state, 0);
         match result {
@@ -4065,7 +4064,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.players[0].units.push(make_unit("u1", 1, true));
         // Set up pending choice as if NeedsChoice was returned
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
-            card_id: Some(CardId::from("force_of_nature")),
+            card_id: Some(CardId::from(CARD_FORCE_OF_NATURE)),
             skill_id: None,
             unit_instance_id: None,
             options: vec![CardEffect::Noop, CardEffect::Noop],
@@ -4130,7 +4129,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                     },
                 ],
             },
-            Some(CardId::from("force_of_nature")),
+            Some(CardId::from(CARD_FORCE_OF_NATURE)),
         );
         let result = queue.drain(&mut state, 0);
         match result {
@@ -4145,7 +4144,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn force_of_nature_powered_siege_resolves() {
         let mut state = combat_state();
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
-            card_id: Some(CardId::from("force_of_nature")),
+            card_id: Some(CardId::from(CARD_FORCE_OF_NATURE)),
             skill_id: None,
             unit_instance_id: None,
             options: vec![
@@ -4227,13 +4226,13 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let mut state = test_state();
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Blue));
         let mut queue = EffectQueue::new();
-        queue.push(CardEffect::SongOfWindPowered, Some(CardId::from(TEST_SONG_OF_WIND_CARD_ID)));
+        queue.push(CardEffect::SongOfWindPowered, Some(CardId::from(CARD_SONG_OF_WIND)));
         let DrainResult::NeedsChoice { options, continuation, resolution } = queue.drain(&mut state, 0) else {
             panic!("Expected NeedsChoice for lake");
         };
         assert!(matches!(resolution, ChoiceResolution::SongOfWindLake));
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
-            card_id: Some(CardId::from(TEST_SONG_OF_WIND_CARD_ID)),
+            card_id: Some(CardId::from(CARD_SONG_OF_WIND)),
             skill_id: None,
             unit_instance_id: None,
             options,
@@ -4262,13 +4261,13 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let mut state = test_state();
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Blue));
         let mut queue = EffectQueue::new();
-        queue.push(CardEffect::SongOfWindPowered, Some(CardId::from(TEST_SONG_OF_WIND_CARD_ID)));
+        queue.push(CardEffect::SongOfWindPowered, Some(CardId::from(CARD_SONG_OF_WIND)));
         let DrainResult::NeedsChoice { options, continuation, resolution } = queue.drain(&mut state, 0) else {
             panic!("Expected NeedsChoice for lake");
         };
         assert!(matches!(resolution, ChoiceResolution::SongOfWindLake));
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
-            card_id: Some(CardId::from(TEST_SONG_OF_WIND_CARD_ID)),
+            card_id: Some(CardId::from(CARD_SONG_OF_WIND)),
             skill_id: None,
             unit_instance_id: None,
             options,
@@ -4431,7 +4430,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn rush_basic_empty_deck_graceful() {
         let mut state = test_state();
         state.players[0].wounds_received_this_turn.hand = 2;
-        state.players[0].deck = vec![CardId::from("march")]; // only 1 card
+        state.players[0].deck = vec![CardId::from(CARD_MARCH)]; // only 1 card
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::RushOfAdrenaline { mode: EffectMode::Basic }, None);
         queue.drain(&mut state, 0);
@@ -4466,15 +4465,15 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn rush_powered_throws_first_wound() {
         let mut state = test_state();
         state.players[0].wounds_received_this_turn.hand = 1;
-        state.players[0].hand.push(CardId::from("wound"));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
         let initial_deck = state.players[0].deck.len();
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::RushOfAdrenaline { mode: EffectMode::Powered }, None);
         queue.drain(&mut state, 0);
         // Wound thrown to removed_cards
-        assert!(state.players[0].removed_cards.iter().any(|c| c.as_str() == "wound"));
+        assert!(state.players[0].removed_cards.iter().any(|c| c.as_str() == CARD_WOUND));
         // Wound removed from hand
-        assert!(!state.players[0].hand.iter().any(|c| c.as_str() == "wound"));
+        assert!(!state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND));
         // 1 draw for the thrown wound
         let cards_drawn = initial_deck - state.players[0].deck.len();
         assert!(cards_drawn >= 1);
@@ -4484,13 +4483,13 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn rush_powered_throw_plus_retroactive() {
         let mut state = test_state();
         state.players[0].wounds_received_this_turn.hand = 3;
-        state.players[0].hand.push(CardId::from("wound"));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
         // 3 cards in deck
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::RushOfAdrenaline { mode: EffectMode::Powered }, None);
         queue.drain(&mut state, 0);
         // thrown=true, 1 draw for throw + 2 retroactive = 3 draws total
-        assert!(state.players[0].removed_cards.iter().any(|c| c.as_str() == "wound"));
+        assert!(state.players[0].removed_cards.iter().any(|c| c.as_str() == CARD_WOUND));
         // Modifier: remaining = 3 - 2 = 1
         let m = state.active_modifiers.iter().find(|m| {
             matches!(&m.effect, ModifierEffect::RushOfAdrenalineActive { .. })
@@ -4505,13 +4504,13 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn rush_powered_max_scenario_no_modifier() {
         let mut state = test_state();
         state.players[0].wounds_received_this_turn.hand = 4;
-        state.players[0].hand.push(CardId::from("wound"));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
         // Need enough deck to draw
         state.players[0].deck = vec![
-            CardId::from("march"),
-            CardId::from("swiftness"),
-            CardId::from("rage"),
-            CardId::from("stamina"),
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_SWIFTNESS),
+            CardId::from(CARD_RAGE),
+            CardId::from(CARD_STAMINA),
         ];
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::RushOfAdrenaline { mode: EffectMode::Powered }, None);
@@ -4561,13 +4560,13 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn rush_powered_empty_deck_for_throw() {
         let mut state = test_state();
         state.players[0].wounds_received_this_turn.hand = 1;
-        state.players[0].hand.push(CardId::from("wound"));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
         state.players[0].deck.clear();
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::RushOfAdrenaline { mode: EffectMode::Powered }, None);
         queue.drain(&mut state, 0);
         // Wound thrown
-        assert!(state.players[0].removed_cards.iter().any(|c| c.as_str() == "wound"));
+        assert!(state.players[0].removed_cards.iter().any(|c| c.as_str() == CARD_WOUND));
         // No draw happened (empty deck)
         assert!(state.players[0].hand.is_empty());
     }
@@ -5010,8 +5009,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn spell_forge_basic_multiple_needs_choice() {
         let mut state = test_state();
         state.offers.spells = vec![
-            CardId::from("fireball"),      // Red
-            CardId::from("snowstorm"),     // Blue
+            CardId::from(CARD_FIREBALL),      // Red
+            CardId::from(CARD_SNOWSTORM),     // Blue
         ];
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::SpellForgeBasic, None);
@@ -5033,8 +5032,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn spell_forge_basic_choice_does_not_chain_to_second_spell() {
         let mut state = test_state();
         state.offers.spells = vec![
-            CardId::from("fireball"),
-            CardId::from("snowstorm"),
+            CardId::from(CARD_FIREBALL),
+            CardId::from(CARD_SNOWSTORM),
         ];
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::SpellForgeBasic, None);
@@ -5062,7 +5061,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn spell_forge_basic_single_auto() {
         let mut state = test_state();
-        state.offers.spells = vec![CardId::from("fireball")]; // Red
+        state.offers.spells = vec![CardId::from(CARD_FIREBALL)]; // Red
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::SpellForgeBasic, None);
         let result = queue.drain(&mut state, 0);
@@ -5083,7 +5082,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn spell_forge_basic_gains_crystal_of_spell_color() {
         let mut state = test_state();
-        state.offers.spells = vec![CardId::from("fireball"), CardId::from("snowstorm")];
+        state.offers.spells = vec![CardId::from(CARD_FIREBALL), CardId::from(CARD_SNOWSTORM)];
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
             card_id: None,
             skill_id: None,
@@ -5107,8 +5106,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn spell_forge_powered_chains_to_second() {
         let mut state = test_state();
         state.offers.spells = vec![
-            CardId::from("fireball"),
-            CardId::from("snowstorm"),
+            CardId::from(CARD_FIREBALL),
+            CardId::from(CARD_SNOWSTORM),
         ];
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::SpellForgePowered, None);
@@ -5166,7 +5165,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn spell_forge_powered_single_spell_one_crystal() {
         let mut state = test_state();
-        state.offers.spells = vec![CardId::from("fireball")];
+        state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::SpellForgePowered, None);
         let result = queue.drain(&mut state, 0);
@@ -5178,9 +5177,9 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn spell_forge_powered_excludes_first_pick() {
         let mut state = test_state();
         state.offers.spells = vec![
-            CardId::from("fireball"),
-            CardId::from("snowstorm"),
-            CardId::from("restoration"),
+            CardId::from(CARD_FIREBALL),
+            CardId::from(CARD_SNOWSTORM),
+            CardId::from(CARD_RESTORATION),
         ];
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
             card_id: None,
@@ -5217,8 +5216,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn spell_forge_powered_same_color_spells() {
         let mut state = test_state();
         state.offers.spells = vec![
-            CardId::from("snowstorm"),
-            CardId::from("chill"),
+            CardId::from(CARD_SNOWSTORM),
+            CardId::from(CARD_CHILL),
         ];
         // Both blue spells
         let mut queue = EffectQueue::new();
@@ -5235,7 +5234,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn spell_forge_resolvable() {
         let mut state = test_state();
-        state.offers.spells = vec![CardId::from("fireball")];
+        state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
         assert!(is_resolvable(&state, 0, &CardEffect::SpellForgeBasic));
 
         let mut state2 = test_state();
@@ -5245,17 +5244,12 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
 
     // ---- Magic Talent ----
 
-    const TEST_MIND_READ_CARD_ID: &str = "mind_read";
-    const TEST_MIST_FORM_CARD_ID: &str = "mist_form";
-    const TEST_TREMOR_CARD_ID: &str = "tremor";
-    const TEST_RESTORATION_CARD_ID: &str = "restoration";
-    const TEST_PROMISE_CARD_ID: &str = "promise";
 
     #[test]
     fn magic_talent_basic_no_spells_skips() {
         let mut state = test_state();
         state.offers.spells = vec![];
-        state.players[0].hand = vec![CardId::from(TEST_MARCH_CARD_ID)];
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Green));
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MagicTalentBasic, None);
@@ -5266,10 +5260,10 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn magic_talent_basic_no_colored_hand_skips() {
         let mut state = test_state();
-        state.offers.spells = vec![CardId::from(TEST_MIND_READ_CARD_ID)];
+        state.offers.spells = vec![CardId::from(CARD_MIND_READ)];
         state.players[0].hand = vec![
             CardId::from(CARD_WOUND),
-            CardId::from(TEST_RUBY_RING_CARD_ID),
+            CardId::from(CARD_RUBY_RING),
         ];
         state.players[0].pure_mana.push(make_mana_token(ManaColor::White));
         assert!(!is_resolvable(&state, 0, &CardEffect::MagicTalentBasic));
@@ -5284,12 +5278,12 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn magic_talent_basic_skips_when_only_self_or_colorless_or_unmatched_color() {
         let mut state = test_state();
-        state.offers.spells = vec![CardId::from(TEST_MIST_FORM_CARD_ID)]; // Blue
+        state.offers.spells = vec![CardId::from(CARD_MIST_FORM)]; // Blue
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Blue));
         state.players[0].hand = vec![
             CardId::from(CARD_MAGIC_TALENT),  // Blue (excluded by hand_index 0)
-            CardId::from(TEST_MARCH_CARD_ID),    // Green (unmatched)
-            CardId::from(TEST_RUBY_RING_CARD_ID), // Artifact (colorless)
+            CardId::from(CARD_MARCH),    // Green (unmatched)
+            CardId::from(CARD_RUBY_RING), // Artifact (colorless)
             CardId::from(CARD_WOUND),         // Wound (colorless)
         ];
 
@@ -5311,18 +5305,18 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn magic_talent_basic_single_match_auto() {
         let mut state = test_state();
         state.combat = Some(Box::new(CombatState::default()));
-        state.offers.spells = vec![CardId::from(TEST_FIREBALL_CARD_ID)]; // Red combat spell
-        state.players[0].hand = vec![CardId::from(TEST_RAGE_CARD_ID)]; // Matching Red card
+        state.offers.spells = vec![CardId::from(CARD_FIREBALL)]; // Red combat spell
+        state.players[0].hand = vec![CardId::from(CARD_RAGE)]; // Matching Red card
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Red));
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MagicTalentBasic, None);
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
         assert!(state.players[0].hand.is_empty());
-        assert!(state.players[0].discard.iter().any(|c| c.as_str() == TEST_RAGE_CARD_ID));
+        assert!(state.players[0].discard.iter().any(|c| c.as_str() == CARD_RAGE));
         assert!(state.players[0].pure_mana.is_empty());
         assert_eq!(state.players[0].combat_accumulator.attack.ranged, 5);
-        assert!(state.offers.spells.iter().any(|s| s.as_str() == TEST_FIREBALL_CARD_ID));
+        assert!(state.offers.spells.iter().any(|s| s.as_str() == CARD_FIREBALL));
     }
 
     #[test]
@@ -5330,10 +5324,10 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let mut state = test_state();
         state.combat = Some(Box::new(CombatState::default()));
         state.offers.spells = vec![
-            CardId::from(TEST_FIREBALL_CARD_ID),
-            CardId::from(TEST_TREMOR_CARD_ID),
+            CardId::from(CARD_FIREBALL),
+            CardId::from(CARD_TREMOR),
         ];
-        state.players[0].hand = vec![CardId::from(TEST_RAGE_CARD_ID)];
+        state.players[0].hand = vec![CardId::from(CARD_RAGE)];
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Red));
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MagicTalentBasic, None);
@@ -5347,7 +5341,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         }
         // Single eligible Red card was auto-discarded before spell selection
         assert!(state.players[0].hand.is_empty());
-        assert!(state.players[0].discard.iter().any(|c| c.as_str() == TEST_RAGE_CARD_ID));
+        assert!(state.players[0].discard.iter().any(|c| c.as_str() == CARD_RAGE));
     }
 
     #[test]
@@ -5355,8 +5349,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let mut state = test_state();
         state.combat = Some(Box::new(CombatState::default()));
         state.offers.spells = vec![
-            CardId::from(TEST_FIREBALL_CARD_ID),
-            CardId::from(TEST_TREMOR_CARD_ID),
+            CardId::from(CARD_FIREBALL),
+            CardId::from(CARD_TREMOR),
         ];
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Red));
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
@@ -5369,13 +5363,13 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                 spell_entries: vec![
                     mk_types::pending::MagicTalentSpellEntry {
                         offer_index: 0,
-                        spell_id: CardId::from(TEST_FIREBALL_CARD_ID),
+                        spell_id: CardId::from(CARD_FIREBALL),
                         spell_color: BasicManaColor::Red,
                         mode: EffectMode::Basic,
                     },
                     mk_types::pending::MagicTalentSpellEntry {
                         offer_index: 1,
-                        spell_id: CardId::from(TEST_TREMOR_CARD_ID),
+                        spell_id: CardId::from(CARD_TREMOR),
                         spell_color: BasicManaColor::Red,
                         mode: EffectMode::Basic,
                     },
@@ -5385,7 +5379,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         }));
         resolve_pending_choice(&mut state, 0, 0).unwrap();
         // Spell should still be in offer (basic just uses the effect, doesn't take the card)
-        assert!(state.offers.spells.iter().any(|s| s.as_str() == TEST_FIREBALL_CARD_ID));
+        assert!(state.offers.spells.iter().any(|s| s.as_str() == CARD_FIREBALL));
         // And normal spell mana was paid
         assert!(state.players[0].pure_mana.is_empty());
         assert_eq!(state.players[0].combat_accumulator.attack.ranged, 5);
@@ -5394,7 +5388,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn magic_talent_powered_no_matching_mana_skips() {
         let mut state = test_state();
-        state.offers.spells = vec![CardId::from(TEST_FIREBALL_CARD_ID)]; // Red
+        state.offers.spells = vec![CardId::from(CARD_FIREBALL)]; // Red
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Blue)); // Wrong color
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MagicTalentPowered, None);
@@ -5405,7 +5399,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn magic_talent_powered_single_match_auto() {
         let mut state = test_state();
-        state.offers.spells = vec![CardId::from(TEST_FIREBALL_CARD_ID)]; // Red
+        state.offers.spells = vec![CardId::from(CARD_FIREBALL)]; // Red
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Red));
         state.decks.spell_deck = vec![]; // Prevent replenish
         let mut queue = EffectQueue::new();
@@ -5415,17 +5409,17 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         // Token consumed
         assert!(state.players[0].pure_mana.is_empty());
         // Spell moved to discard
-        assert!(state.players[0].discard.iter().any(|c| c.as_str() == TEST_FIREBALL_CARD_ID));
+        assert!(state.players[0].discard.iter().any(|c| c.as_str() == CARD_FIREBALL));
         // Removed from offer
-        assert!(!state.offers.spells.iter().any(|s| s.as_str() == TEST_FIREBALL_CARD_ID));
+        assert!(!state.offers.spells.iter().any(|s| s.as_str() == CARD_FIREBALL));
     }
 
     #[test]
     fn magic_talent_powered_multiple_needs_choice() {
         let mut state = test_state();
         state.offers.spells = vec![
-            CardId::from(TEST_FIREBALL_CARD_ID), // Red
-            CardId::from(TEST_TREMOR_CARD_ID),   // Red
+            CardId::from(CARD_FIREBALL), // Red
+            CardId::from(CARD_TREMOR),   // Red
         ];
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Red));
         let mut queue = EffectQueue::new();
@@ -5444,8 +5438,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn magic_talent_powered_gains_spell_to_discard() {
         let mut state = test_state();
         state.offers.spells = vec![
-            CardId::from(TEST_FIREBALL_CARD_ID),
-            CardId::from(TEST_TREMOR_CARD_ID),
+            CardId::from(CARD_FIREBALL),
+            CardId::from(CARD_TREMOR),
         ];
         state.decks.spell_deck = vec![];
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Red));
@@ -5457,8 +5451,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             continuation: vec![],
             resolution: ChoiceResolution::MagicTalentGainSelect {
                 gain_entries: vec![
-                    (0, CardId::from(TEST_FIREBALL_CARD_ID), BasicManaColor::Red),
-                    (1, CardId::from(TEST_TREMOR_CARD_ID), BasicManaColor::Red),
+                    (0, CardId::from(CARD_FIREBALL), BasicManaColor::Red),
+                    (1, CardId::from(CARD_TREMOR), BasicManaColor::Red),
                 ],
             },
             movement_bonus_applied: false,
@@ -5467,41 +5461,41 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         // Token consumed
         assert!(state.players[0].pure_mana.is_empty());
         // Spell in discard
-        assert!(state.players[0].discard.iter().any(|c| c.as_str() == TEST_FIREBALL_CARD_ID));
+        assert!(state.players[0].discard.iter().any(|c| c.as_str() == CARD_FIREBALL));
         // Removed from offer
-        assert!(!state.offers.spells.iter().any(|s| s.as_str() == TEST_FIREBALL_CARD_ID));
+        assert!(!state.offers.spells.iter().any(|s| s.as_str() == CARD_FIREBALL));
     }
 
     #[test]
     fn magic_talent_powered_offer_replenished() {
         let mut state = test_state();
-        state.offers.spells = vec![CardId::from(TEST_FIREBALL_CARD_ID)]; // Red
-        state.decks.spell_deck = vec![CardId::from(TEST_RESTORATION_CARD_ID)]; // Replenish
+        state.offers.spells = vec![CardId::from(CARD_FIREBALL)]; // Red
+        state.decks.spell_deck = vec![CardId::from(CARD_RESTORATION)]; // Replenish
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Red));
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MagicTalentPowered, None);
         queue.drain(&mut state, 0);
         // Offer replenished from deck
-        assert!(state.offers.spells.iter().any(|s| s.as_str() == TEST_RESTORATION_CARD_ID));
+        assert!(state.offers.spells.iter().any(|s| s.as_str() == CARD_RESTORATION));
     }
 
     #[test]
     fn magic_talent_resolvable() {
         let mut state = test_state();
-        state.offers.spells = vec![CardId::from(TEST_MIND_READ_CARD_ID)]; // White non-combat spell
-        state.players[0].hand = vec![CardId::from(TEST_PROMISE_CARD_ID)]; // White card
+        state.offers.spells = vec![CardId::from(CARD_MIND_READ)]; // White non-combat spell
+        state.players[0].hand = vec![CardId::from(CARD_PROMISE)]; // White card
         state.players[0].pure_mana.push(make_mana_token(ManaColor::White));
         assert!(is_resolvable(&state, 0, &CardEffect::MagicTalentBasic));
 
         // Powered: need matching mana
         let mut state2 = test_state();
-        state2.offers.spells = vec![CardId::from(TEST_FIREBALL_CARD_ID)];
+        state2.offers.spells = vec![CardId::from(CARD_FIREBALL)];
         state2.players[0].pure_mana.push(make_mana_token(ManaColor::Red));
         assert!(is_resolvable(&state2, 0, &CardEffect::MagicTalentPowered));
 
         // Powered: no matching mana
         let mut state3 = test_state();
-        state3.offers.spells = vec![CardId::from(TEST_FIREBALL_CARD_ID)];
+        state3.offers.spells = vec![CardId::from(CARD_FIREBALL)];
         state3.players[0].pure_mana.push(make_mana_token(ManaColor::Blue));
         assert!(!is_resolvable(&state3, 0, &CardEffect::MagicTalentPowered));
     }
@@ -5511,14 +5505,14 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn blood_basic_takes_wound_offers_mana() {
         let mut state = test_state();
-        state.offers.advanced_actions = vec![CardId::from("blood_rage"), CardId::from("ice_bolt")];
+        state.offers.advanced_actions = vec![CardId::from(CARD_BLOOD_RAGE), CardId::from(CARD_ICE_BOLT)];
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Red));
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Blue));
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::BloodOfAncientsBasic, None);
         let result = queue.drain(&mut state, 0);
         // Wound taken to hand
-        assert!(state.players[0].hand.iter().any(|c| c.as_str() == "wound"));
+        assert!(state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND));
         assert_eq!(state.players[0].wounds_received_this_turn.hand, 1);
         // Mana choice offered
         match result {
@@ -5532,19 +5526,19 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn blood_basic_no_mana_wound_only() {
         let mut state = test_state();
-        state.offers.advanced_actions = vec![CardId::from("blood_rage")]; // Red AA
+        state.offers.advanced_actions = vec![CardId::from(CARD_BLOOD_RAGE)]; // Red AA
         // No mana tokens or crystals
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::BloodOfAncientsBasic, None);
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
-        assert!(state.players[0].hand.iter().any(|c| c.as_str() == "wound"));
+        assert!(state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND));
     }
 
     #[test]
     fn blood_basic_single_option_auto() {
         let mut state = test_state();
-        state.offers.advanced_actions = vec![CardId::from("blood_rage")]; // Red AA
+        state.offers.advanced_actions = vec![CardId::from(CARD_BLOOD_RAGE)]; // Red AA
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Red));
         state.decks.advanced_action_deck = vec![];
         let mut queue = EffectQueue::new();
@@ -5554,15 +5548,15 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         // Token consumed
         assert!(state.players[0].pure_mana.is_empty());
         // AA gained to hand
-        assert!(state.players[0].hand.iter().any(|c| c.as_str() == "blood_rage"));
+        assert!(state.players[0].hand.iter().any(|c| c.as_str() == CARD_BLOOD_RAGE));
     }
 
     #[test]
     fn blood_basic_mana_then_aa_chain() {
         let mut state = test_state();
         state.offers.advanced_actions = vec![
-            CardId::from("blood_rage"),    // Red
-            CardId::from("intimidate"),    // Red
+            CardId::from(CARD_BLOOD_RAGE),    // Red
+            CardId::from(CARD_INTIMIDATE),    // Red
         ];
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Red));
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
@@ -5598,7 +5592,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn blood_basic_only_matching_colors() {
         let mut state = test_state();
-        state.offers.advanced_actions = vec![CardId::from("ice_bolt")]; // Blue AA only
+        state.offers.advanced_actions = vec![CardId::from(CARD_ICE_BOLT)]; // Blue AA only
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Red)); // Red token
         // Red token but no red AAs → Red not in options
         let mut queue = EffectQueue::new();
@@ -5630,7 +5624,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn blood_powered_wound_destination_choice() {
         let mut state = test_state();
-        state.offers.advanced_actions = vec![CardId::from("blood_rage")];
+        state.offers.advanced_actions = vec![CardId::from(CARD_BLOOD_RAGE)];
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::BloodOfAncientsPowered, None);
         let result = queue.drain(&mut state, 0);
@@ -5646,7 +5640,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn blood_powered_wound_to_hand() {
         let mut state = test_state();
-        state.offers.advanced_actions = vec![CardId::from("blood_rage")];
+        state.offers.advanced_actions = vec![CardId::from(CARD_BLOOD_RAGE)];
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
             card_id: None,
             skill_id: None,
@@ -5658,7 +5652,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         }));
         resolve_pending_choice(&mut state, 0, 0).unwrap();
         // Wound to hand
-        assert!(state.players[0].hand.iter().any(|c| c.as_str() == "wound"));
+        assert!(state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND));
         assert_eq!(state.players[0].wounds_received_this_turn.hand, 1);
         // Chains to BloodPoweredAaSelect
         assert!(matches!(&state.players[0].pending.active, Some(ActivePending::Choice(pc)) if matches!(&pc.resolution, ChoiceResolution::BloodPoweredAaSelect)));
@@ -5667,7 +5661,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn blood_powered_wound_to_discard() {
         let mut state = test_state();
-        state.offers.advanced_actions = vec![CardId::from("blood_rage")];
+        state.offers.advanced_actions = vec![CardId::from(CARD_BLOOD_RAGE)];
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
             card_id: None,
             skill_id: None,
@@ -5678,7 +5672,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             movement_bonus_applied: false,
         }));
         resolve_pending_choice(&mut state, 0, 1).unwrap();
-        assert!(state.players[0].discard.iter().any(|c| c.as_str() == "wound"));
+        assert!(state.players[0].discard.iter().any(|c| c.as_str() == CARD_WOUND));
         assert_eq!(state.players[0].wounds_received_this_turn.discard, 1);
     }
 
@@ -5686,8 +5680,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn blood_powered_aa_select() {
         let mut state = test_state();
         state.offers.advanced_actions = vec![
-            CardId::from("blood_rage"),
-            CardId::from("ice_bolt"),
+            CardId::from(CARD_BLOOD_RAGE),
+            CardId::from(CARD_ICE_BOLT),
         ];
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
             card_id: None,
@@ -5726,7 +5720,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn peaceful_action_sets_healing_flags() {
         let mut state = test_state();
-        state.players[0].hand.push(CardId::from("wound"));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
         let mut queue = EffectQueue::new();
         queue.push(
             CardEffect::PeacefulMomentAction { influence: 3, allow_refresh: false },
@@ -5743,7 +5737,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn peaceful_action_powered_sets_refresh_flag() {
         let mut state = test_state();
-        state.players[0].hand.push(CardId::from("wound"));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
         let mut queue = EffectQueue::new();
         queue.push(
             CardEffect::PeacefulMomentAction { influence: 6, allow_refresh: true },
@@ -5833,7 +5827,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn peaceful_convert_wound_offers_heal() {
         let mut state = test_state();
-        state.players[0].hand.push(CardId::from("wound"));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
         let mut queue = EffectQueue::new();
         queue.push(
             CardEffect::PeacefulMomentConvert { influence_remaining: 3, allow_refresh: false, refreshed: false },
@@ -5851,7 +5845,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn peaceful_heal_removes_wound_costs_2() {
         let mut state = test_state();
-        state.players[0].hand.push(CardId::from("wound"));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
             card_id: None,
             skill_id: None,
@@ -5868,13 +5862,13 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         }));
         resolve_pending_choice(&mut state, 0, 1).unwrap();
         // Wound removed from hand
-        assert!(!state.players[0].hand.iter().any(|c| c.as_str() == "wound"));
+        assert!(!state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND));
     }
 
     #[test]
     fn peaceful_done_exits() {
         let mut state = test_state();
-        state.players[0].hand.push(CardId::from("wound"));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
             card_id: None,
             skill_id: None,
@@ -5897,8 +5891,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn peaceful_heal_then_loop() {
         let mut state = test_state();
-        state.players[0].hand.push(CardId::from("wound"));
-        state.players[0].hand.push(CardId::from("wound"));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
             card_id: None,
             skill_id: None,
@@ -5928,7 +5922,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn peaceful_insufficient_influence_exits() {
         let mut state = test_state();
-        state.players[0].hand.push(CardId::from("wound"));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
         let mut queue = EffectQueue::new();
         queue.push(
             CardEffect::PeacefulMomentConvert { influence_remaining: 1, allow_refresh: false, refreshed: false },
@@ -5990,7 +5984,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn peaceful_refresh_level2_costs_4() {
         let mut state = test_state();
         state.players[0].units.push(make_unit("u0", 2, true)); // Level 2 spent unit
-        state.players[0].hand.push(CardId::from("wound"));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
             card_id: None,
             skill_id: None,
@@ -6027,7 +6021,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn peaceful_refresh_not_offered_twice() {
         let mut state = test_state();
         state.players[0].units.push(make_unit("u0", 1, true));
-        state.players[0].hand.push(CardId::from("wound"));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
         let mut queue = EffectQueue::new();
         queue.push(
             CardEffect::PeacefulMomentConvert {
@@ -6051,7 +6045,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn peaceful_basic_no_refresh() {
         let mut state = test_state();
         state.players[0].units.push(make_unit("u0", 1, true));
-        state.players[0].hand.push(CardId::from("wound"));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
         let mut queue = EffectQueue::new();
         queue.push(
             CardEffect::PeacefulMomentConvert {
@@ -6111,7 +6105,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         // should skip — healing is not allowed in combat. The GainInfluence
         // in the Compound still fires, giving influence for the combat rule.
         let mut state = test_state();
-        state.players[0].hand.push(CardId::from("wound"));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
         // Put the game in combat
         state.combat = Some(Box::new(CombatState::default()));
         let mut queue = EffectQueue::new();
@@ -6133,12 +6127,12 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         // AND set IS_PEACEFUL_MOMENT_HEALING for the accumulation window.
         let mut state = test_state();
         state.players[0].hand = vec![
-            CardId::from("peaceful_moment"),
-            CardId::from("wound"),
+            CardId::from(CARD_PEACEFUL_MOMENT),
+            CardId::from(CARD_WOUND),
         ];
-        let card_def = mk_data::cards::get_card("peaceful_moment").unwrap();
+        let card_def = mk_data::cards::get_card(CARD_PEACEFUL_MOMENT).unwrap();
         let mut queue = EffectQueue::new();
-        queue.push(card_def.basic_effect.clone(), Some(CardId::from("peaceful_moment")));
+        queue.push(card_def.basic_effect.clone(), Some(CardId::from(CARD_PEACEFUL_MOMENT)));
         let result = queue.drain(&mut state, 0);
         // Should have gained 3 influence already
         assert_eq!(state.players[0].influence_points, 3, "influence should be granted before heal choice");
@@ -6189,7 +6183,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         unit.wounded = true;
         state.players[0].units.push(unit);
         // Also add a wound in hand so the loop continues after healing the unit
-        state.players[0].hand.push(CardId::from("wound"));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
             card_id: None,
             skill_id: None,
@@ -6229,7 +6223,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         // enter_peaceful_moment_conversion should read accumulated influence,
         // clear flags, and set up a PeacefulMomentConversion pending choice.
         let mut state = test_state();
-        state.players[0].hand.push(CardId::from("wound"));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
         state.players[0].influence_points = 5;
         state.players[0].flags.insert(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING);
         enter_peaceful_moment_conversion(&mut state, 0);
@@ -6252,7 +6246,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn enter_peaceful_moment_conversion_with_refresh() {
         let mut state = test_state();
-        state.players[0].hand.push(CardId::from("wound"));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
         state.players[0].influence_points = 6;
         state.players[0].flags.insert(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING);
         state.players[0].flags.insert(PlayerFlags::PEACEFUL_MOMENT_ALLOW_REFRESH);
@@ -6339,7 +6333,6 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
 
     #[test]
     fn fame_per_enemy_defeated_adds_modifier() {
-        const CARD_SWORD_OF_JUSTICE: &str = "sword_of_justice";
         let mut state = test_state();
         state.players[0].play_area.push(CardId::from(CARD_SWORD_OF_JUSTICE));
         state.combat = Some(Box::new(CombatState::default()));
@@ -6366,7 +6359,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let initial_wounds: usize = state.players[0]
             .hand
             .iter()
-            .filter(|c| c.as_str() == "wound")
+            .filter(|c| c.as_str() == CARD_WOUND)
             .count();
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::RollDieForWound { die_count: 3 }, None);
@@ -6376,7 +6369,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let final_wounds: usize = state.players[0]
             .hand
             .iter()
-            .filter(|c| c.as_str() == "wound")
+            .filter(|c| c.as_str() == CARD_WOUND)
             .count();
         // Just verify it ran without error - exact count depends on RNG
         assert!(final_wounds >= initial_wounds);
@@ -6465,11 +6458,11 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.players[0].hand = vec![
             CardId::from(CARD_WOUND),
             CardId::from(CARD_DRUIDIC_STAFF),
-            CardId::from(TEST_MARCH_CARD_ID),
-            CardId::from(TEST_STAMINA_CARD_ID),
-            CardId::from(TEST_SWIFTNESS_CARD_ID),
-            CardId::from(TEST_RAGE_CARD_ID),
-            CardId::from(TEST_RUBY_RING_CARD_ID),
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_STAMINA),
+            CardId::from(CARD_SWIFTNESS),
+            CardId::from(CARD_RAGE),
+            CardId::from(CARD_RUBY_RING),
         ];
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::DruidicStaffBasic, None);
@@ -6508,7 +6501,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                 ));
 
                 resolve_pending_choice(&mut state, 0, 4).unwrap();
-                assert_eq!(state.players[0].discard, vec![CardId::from(TEST_RUBY_RING_CARD_ID)]);
+                assert_eq!(state.players[0].discard, vec![CardId::from(CARD_RUBY_RING)]);
                 assert_eq!(state.players[0].hand.len(), 6);
             }
             other => panic!("Expected pending choice with DiscardThenContinue, got {other:?}"),
@@ -6519,7 +6512,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn mysterious_box_reveals_artifact_and_offers_choices() {
         let mut state = test_state();
         // Put ruby_ring in artifact offer
-        state.offers.artifacts.push(CardId::from("ruby_ring"));
+        state.offers.artifacts.push(CardId::from(CARD_RUBY_RING));
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MysteriousBox, None);
         let result = queue.drain(&mut state, 0);
@@ -6534,7 +6527,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         // mysterious_box_state should be set
         assert!(state.players[0].mysterious_box_state.is_some());
         let box_state = state.players[0].mysterious_box_state.as_ref().unwrap();
-        assert_eq!(box_state.revealed_artifact_id.as_str(), "ruby_ring");
+        assert_eq!(box_state.revealed_artifact_id.as_str(), CARD_RUBY_RING);
         assert!(matches!(box_state.used_as, MysteriousBoxUsage::Unused));
         // Artifact should have been removed from offer
         assert!(state.offers.artifacts.is_empty());
@@ -6566,7 +6559,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn mysterious_box_basic_choice_grants_fame_and_effect() {
         let mut state = test_state();
-        state.offers.artifacts.push(CardId::from("ruby_ring"));
+        state.offers.artifacts.push(CardId::from(CARD_RUBY_RING));
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MysteriousBox, None);
         drain_and_set_pending(&mut queue, &mut state, 0);
@@ -6585,7 +6578,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn mysterious_box_powered_choice_sets_powered_usage() {
         let mut state = test_state();
-        state.offers.artifacts.push(CardId::from("ruby_ring"));
+        state.offers.artifacts.push(CardId::from(CARD_RUBY_RING));
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MysteriousBox, None);
         drain_and_set_pending(&mut queue, &mut state, 0);
@@ -6604,7 +6597,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn mysterious_box_skip_choice_no_fame() {
         let mut state = test_state();
-        state.offers.artifacts.push(CardId::from("ruby_ring"));
+        state.offers.artifacts.push(CardId::from(CARD_RUBY_RING));
         let initial_fame = state.players[0].fame;
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MysteriousBox, None);
@@ -6621,7 +6614,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         assert_eq!(state.players[0].fame, initial_fame);
         // Artifact removed from offer (revealed), held in mysterious_box_state for end-of-turn return
         assert!(state.offers.artifacts.is_empty());
-        assert_eq!(box_state.revealed_artifact_id.as_str(), "ruby_ring");
+        assert_eq!(box_state.revealed_artifact_id.as_str(), CARD_RUBY_RING);
     }
 
     #[test]
@@ -6638,8 +6631,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn book_of_wisdom_sets_pending() {
         let mut state = test_state();
         // Need a colored card in hand (not wound, not book_of_wisdom)
-        state.players[0].hand.push(CardId::from("march"));
-        state.players[0].play_area.push(CardId::from("book_of_wisdom"));
+        state.players[0].hand.push(CardId::from(CARD_MARCH));
+        state.players[0].play_area.push(CardId::from(CARD_BOOK_OF_WISDOM));
         let mut queue = EffectQueue::new();
         queue.push(
             CardEffect::BookOfWisdom {
@@ -6656,7 +6649,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn book_of_wisdom_no_eligible_cards_skipped() {
         for mode in [mk_types::pending::EffectMode::Basic, mk_types::pending::EffectMode::Powered] {
             let mut state = test_state();
-            state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(TEST_FIREBALL_CARD_ID)];
+            state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_FIREBALL)];
             let mut queue = EffectQueue::new();
             queue.push(CardEffect::BookOfWisdom { mode }, None);
             assert!(matches!(queue.drain(&mut state, 0), DrainResult::Complete));
@@ -6667,8 +6660,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn colored_hand_card_scopes_match_artifact_rules() {
         let hand = vec![
-            CardId::from(TEST_MARCH_CARD_ID),
-            CardId::from(TEST_FIREBALL_CARD_ID),
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_FIREBALL),
             CardId::from(CARD_WOUND),
             CardId::from(CARD_BOOK_OF_WISDOM),
         ];
@@ -6679,15 +6672,15 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             ColoredHandCardScope::ActionCards,
         );
         assert_eq!(action_cards.len(), 1);
-        assert_eq!(hand[action_cards[0].0].as_str(), TEST_MARCH_CARD_ID);
+        assert_eq!(hand[action_cards[0].0].as_str(), CARD_MARCH);
     }
 
     #[test]
     fn colored_card_offer_entries_preserve_indices_and_filter_uncolored_cards() {
         let offer = vec![
-            CardId::from(TEST_FIREBALL_CARD_ID),
-            CardId::from(TEST_RUBY_RING_CARD_ID),
-            CardId::from(TEST_SNOWSTORM_CARD_ID),
+            CardId::from(CARD_FIREBALL),
+            CardId::from(CARD_RUBY_RING),
+            CardId::from(CARD_SNOWSTORM),
         ];
 
         let entries = colored_card_offer_entries(&offer, mk_data::cards::get_spell_color);
@@ -6695,8 +6688,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         assert_eq!(
             entries,
             vec![
-                (0, CardId::from(TEST_FIREBALL_CARD_ID), BasicManaColor::Red),
-                (2, CardId::from(TEST_SNOWSTORM_CARD_ID), BasicManaColor::Blue),
+                (0, CardId::from(CARD_FIREBALL), BasicManaColor::Red),
+                (2, CardId::from(CARD_SNOWSTORM), BasicManaColor::Blue),
             ]
         );
     }
@@ -6704,11 +6697,11 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn eligible_action_hand_cards_excludes_spells_wounds_artifacts_and_unknown_cards() {
         let hand = vec![
-            CardId::from(TEST_MARCH_CARD_ID),
-            CardId::from(TEST_AMBUSH_CARD_ID),
-            CardId::from(TEST_FIREBALL_CARD_ID),
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_AMBUSH),
+            CardId::from(CARD_FIREBALL),
             CardId::from(CARD_WOUND),
-            CardId::from(TEST_RUBY_RING_CARD_ID),
+            CardId::from(CARD_RUBY_RING),
             CardId::from(TEST_UNKNOWN_CARD_ID),
         ];
 
@@ -6720,7 +6713,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn colored_hand_card_selection_uses_requested_destination() {
         let mut player = test_player();
-        player.hand = vec![CardId::from(TEST_MARCH_CARD_ID), CardId::from(TEST_MARCH_CARD_ID)];
+        player.hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_MARCH)];
 
         let (_, march_color) = select_colored_hand_card(
             &mut player,
@@ -6730,8 +6723,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             HandCardDestination::Removed,
         )
         .expect("march is an eligible action card");
-        assert_eq!(Some(march_color), mk_data::cards::get_card_color(TEST_MARCH_CARD_ID));
-        assert_eq!(player.removed_cards, vec![CardId::from(TEST_MARCH_CARD_ID)]);
+        assert_eq!(Some(march_color), mk_data::cards::get_card_color(CARD_MARCH));
+        assert_eq!(player.removed_cards, vec![CardId::from(CARD_MARCH)]);
         assert!(player.discard.is_empty());
 
         let (_, discard_color) = select_colored_hand_card(
@@ -6742,8 +6735,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             HandCardDestination::Discard,
         )
         .expect("march is an eligible action card");
-        assert_eq!(Some(discard_color), mk_data::cards::get_card_color(TEST_MARCH_CARD_ID));
-        assert_eq!(player.discard, vec![CardId::from(TEST_MARCH_CARD_ID)]);
+        assert_eq!(Some(discard_color), mk_data::cards::get_card_color(CARD_MARCH));
+        assert_eq!(player.discard, vec![CardId::from(CARD_MARCH)]);
         assert_eq!(player.hand.len(), 0);
     }
 
@@ -6784,7 +6777,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
 
         // MysteriousBox: need artifacts in offer
         assert!(!is_resolvable(&state, 0, &CardEffect::MysteriousBox));
-        state.offers.artifacts.push(CardId::from("ruby_ring"));
+        state.offers.artifacts.push(CardId::from(CARD_RUBY_RING));
         assert!(is_resolvable(&state, 0, &CardEffect::MysteriousBox));
     }
 
@@ -6816,7 +6809,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         // Simulates Rejuvenate basic: Choice of Heal 1, Draw 1, Green mana, ReadyUnit(2)
         // With no units, ReadyUnit should be filtered out → 3 options remain
         let mut state = test_state();
-        state.players[0].hand.push(CardId::from("wound")); // so healing is useful
+        state.players[0].hand.push(CardId::from(CARD_WOUND)); // so healing is useful
         let mut queue = EffectQueue::new();
         queue.push(
             CardEffect::Choice {
@@ -6842,7 +6835,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn rejuvenate_choice_includes_ready_unit_when_spent_units_exist() {
         let mut state = test_state();
-        state.players[0].hand.push(CardId::from("wound"));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
         state.players[0].units.push(make_unit("u0", 1, true)); // spent level 1
         let mut queue = EffectQueue::new();
         queue.push(
@@ -6877,7 +6870,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("bow_1"),
             source: ModifierSource::Card {
-                card_id: CardId::from("bow_of_starsdawn"),
+                card_id: CardId::from(CARD_BOW_OF_STARSDAWN),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Turn,
@@ -7062,15 +7055,15 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let pid = state.players[0].id.clone();
 
         // Add 3 wounds to hand
-        state.players[0].hand.push(CardId::from("wound"));
-        state.players[0].hand.push(CardId::from("wound"));
-        state.players[0].hand.push(CardId::from("wound"));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
 
         // Add GoldenGrailFameTracking modifier (e.g. from basic play: heal 2, track 2)
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("gg_fame"),
             source: ModifierSource::Card {
-                card_id: CardId::from("golden_grail"),
+                card_id: CardId::from(CARD_GOLDEN_GRAIL),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Turn,
@@ -7106,12 +7099,12 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let pid = state.players[0].id.clone();
 
         // Add 1 wound
-        state.players[0].hand.push(CardId::from("wound"));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
 
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("gg_partial"),
             source: ModifierSource::Card {
-                card_id: CardId::from("golden_grail"),
+                card_id: CardId::from(CARD_GOLDEN_GRAIL),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Turn,
@@ -7157,7 +7150,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("gg_nw"),
             source: ModifierSource::Card {
-                card_id: CardId::from("golden_grail"),
+                card_id: CardId::from(CARD_GOLDEN_GRAIL),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Turn,
@@ -7192,17 +7185,17 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let pid = state.players[0].id.clone();
 
         // Add 2 wounds to hand
-        state.players[0].hand.push(CardId::from("wound"));
-        state.players[0].hand.push(CardId::from("wound"));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
         // Add cards to deck so draw doesn't fail
-        state.players[0].deck.push(CardId::from("march"));
-        state.players[0].deck.push(CardId::from("rage"));
+        state.players[0].deck.push(CardId::from(CARD_MARCH));
+        state.players[0].deck.push(CardId::from(CARD_RAGE));
 
         // Add GoldenGrailDrawOnHeal modifier (from powered play)
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("gg_draw"),
             source: ModifierSource::Card {
-                card_id: CardId::from("golden_grail"),
+                card_id: CardId::from(CARD_GOLDEN_GRAIL),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Turn,
@@ -7235,12 +7228,12 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
 
         // No wounds in hand
         state.players[0].hand.clear();
-        state.players[0].deck.push(CardId::from("march"));
+        state.players[0].deck.push(CardId::from(CARD_MARCH));
 
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("gg_d2"),
             source: ModifierSource::Card {
-                card_id: CardId::from("golden_grail"),
+                card_id: CardId::from(CARD_GOLDEN_GRAIL),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Turn,
@@ -7269,16 +7262,16 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let pid = state.players[0].id.clone();
 
         // 2 wounds + 2 deck cards
-        state.players[0].hand.push(CardId::from("wound"));
-        state.players[0].hand.push(CardId::from("wound"));
-        state.players[0].deck.push(CardId::from("march"));
-        state.players[0].deck.push(CardId::from("rage"));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
+        state.players[0].deck.push(CardId::from(CARD_MARCH));
+        state.players[0].deck.push(CardId::from(CARD_RAGE));
 
         // Both modifiers active
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("gg_f"),
             source: ModifierSource::Card {
-                card_id: CardId::from("golden_grail"),
+                card_id: CardId::from(CARD_GOLDEN_GRAIL),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Turn,
@@ -7292,7 +7285,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("gg_doh"),
             source: ModifierSource::Card {
-                card_id: CardId::from("golden_grail"),
+                card_id: CardId::from(CARD_GOLDEN_GRAIL),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Turn,
@@ -7328,14 +7321,14 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
 
         // Add 4 wounds to hand
         for _ in 0..4 {
-            state.players[0].hand.push(CardId::from("wound"));
+            state.players[0].hand.push(CardId::from(CARD_WOUND));
         }
 
         // Fame tracking: remaining=3
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("gg_compound"),
             source: ModifierSource::Card {
-                card_id: CardId::from("golden_grail"),
+                card_id: CardId::from(CARD_GOLDEN_GRAIL),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Turn,
@@ -7384,14 +7377,14 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let pid = state.players[0].id.clone();
 
         // 1 wound in hand, cards in deck for draw
-        state.players[0].hand.push(CardId::from("wound"));
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
         state.players[0].deck.push(CardId::from("extra_card"));
 
         // GoldenGrailDrawOnHeal active
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("gg_draw_compound"),
             source: ModifierSource::Card {
-                card_id: CardId::from("golden_grail"),
+                card_id: CardId::from(CARD_GOLDEN_GRAIL),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Turn,
@@ -7402,7 +7395,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         });
 
         // Enter combat so GainAttack resolves
-        let tokens = vec![mk_types::ids::EnemyTokenId::from("prowlers_1")];
+        let tokens = vec![mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))];
         crate::combat::execute_enter_combat(
             &mut state, 0, &tokens, false, None, Default::default(),
         ).unwrap();
@@ -7442,14 +7435,14 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
 
         // 3 wounds in hand
         for _ in 0..3 {
-            state.players[0].hand.push(CardId::from("wound"));
+            state.players[0].hand.push(CardId::from(CARD_WOUND));
         }
 
         // Fame tracking: remaining=1 (will exhaust after 1 heal point)
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("gg_exhaust"),
             source: ModifierSource::Card {
-                card_id: CardId::from("golden_grail"),
+                card_id: CardId::from(CARD_GOLDEN_GRAIL),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Turn,
@@ -7478,7 +7471,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         );
         // All 3 wounds still healed despite tracker exhaustion
         let wounds_in_hand = state.players[0].hand.iter()
-            .filter(|c| c.as_str() == "wound")
+            .filter(|c| c.as_str() == CARD_WOUND)
             .count();
         assert_eq!(wounds_in_hand, 0, "All 3 wounds should be healed");
     }
@@ -7503,7 +7496,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("sapphire"),
             source: ModifierSource::Card {
-                card_id: CardId::from("sapphire_ring"),
+                card_id: CardId::from(CARD_SAPPHIRE_RING),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Turn,
@@ -7538,7 +7531,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("ring_r"),
             source: ModifierSource::Card {
-                card_id: CardId::from("ruby_ring"),
+                card_id: CardId::from(CARD_RUBY_RING),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Turn,
@@ -7570,7 +7563,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("ruby"),
             source: ModifierSource::Card {
-                card_id: CardId::from("ruby_ring"),
+                card_id: CardId::from(CARD_RUBY_RING),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Turn,
@@ -7586,7 +7579,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("sapphire"),
             source: ModifierSource::Card {
-                card_id: CardId::from("sapphire_ring"),
+                card_id: CardId::from(CARD_SAPPHIRE_RING),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Turn,
@@ -7621,10 +7614,10 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn gain_healing_removes_wounds_from_hand() {
         let mut state = test_state();
         state.players[0].hand = vec![
-            CardId::from("march"),
-            CardId::from("wound"),
-            CardId::from("wound"),
-            CardId::from("rage"),
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_RAGE),
         ];
 
         let mut queue = EffectQueue::new();
@@ -7633,14 +7626,14 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
 
         // 1 wound removed, 3 cards remain
         assert_eq!(state.players[0].hand.len(), 3);
-        let wound_count = state.players[0].hand.iter().filter(|c| c.as_str() == "wound").count();
+        let wound_count = state.players[0].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count();
         assert_eq!(wound_count, 1); // 1 wound left (had 2, removed 1)
     }
 
     #[test]
     fn gain_healing_excess_goes_to_healing_points() {
         let mut state = test_state();
-        state.players[0].hand = vec![CardId::from("wound")];
+        state.players[0].hand = vec![CardId::from(CARD_WOUND)];
 
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::GainHealing { amount: 3 }, None);
@@ -7655,8 +7648,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn gain_healing_tracks_wounds_healed_from_hand() {
         let mut state = test_state();
         state.players[0].hand = vec![
-            CardId::from("wound"),
-            CardId::from("wound"),
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_WOUND),
         ];
 
         let mut queue = EffectQueue::new();
@@ -7707,7 +7700,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.offers.units = vec![UnitId::from(TEST_ANY_PHASE_UNIT_ID)];
         state.combat = Some(Box::new(CombatState {
             phase: CombatPhase::Block,
-            enemies: vec![make_combat_enemy("enemy_0", "prowlers", false)],
+            enemies: vec![make_combat_enemy("enemy_0", ENEMY_PROWLERS, false)],
             ..CombatState::default()
         }));
         assert!(is_resolvable(&state, 0, &CardEffect::CallToArms));
@@ -7723,8 +7716,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let mut state = test_state();
         state.combat = Some(Box::new(CombatState {
             enemies: vec![
-                make_combat_enemy("enemy_0", "prowlers", false),
-                make_combat_enemy("enemy_1", "prowlers", false),
+                make_combat_enemy("enemy_0", ENEMY_PROWLERS, false),
+                make_combat_enemy("enemy_1", ENEMY_PROWLERS, false),
             ],
             enemy_assignments: Some(std::collections::BTreeMap::from([(
                 "p1".to_string(),
@@ -7818,8 +7811,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn issue_1210_blood_of_ancients_single_mana_multi_aa_presents_choice() {
         let mut state = test_state();
         state.offers.advanced_actions = vec![
-            CardId::from("blood_rage"),   // Red
-            CardId::from("intimidate"),   // Red
+            CardId::from(CARD_BLOOD_RAGE),   // Red
+            CardId::from(CARD_INTIMIDATE),   // Red
         ];
         state.players[0].pure_mana.clear();
         state.players[0].crystals = Crystals {
@@ -7855,7 +7848,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn issue_1210_has_cumbersome_enemy_checks_granted_ability_modifier() {
         let mut state = test_state();
-        let enemy = make_combat_enemy("enemy_0", "prowlers", false);
+        let enemy = make_combat_enemy("enemy_0", ENEMY_PROWLERS, false);
         state.combat = Some(Box::new(CombatState {
             phase: CombatPhase::Block,
             enemies: vec![enemy],
@@ -7864,7 +7857,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.active_modifiers.push(ActiveModifier {
             id: mk_types::ids::ModifierId::from("m_cumb"),
             source: ModifierSource::Skill {
-                skill_id: mk_types::ids::SkillId::from("braevalar_natures_vengeance"),
+                skill_id: mk_types::ids::SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE),
                 player_id: state.players[0].id.clone(),
             },
             duration: ModifierDuration::Combat,

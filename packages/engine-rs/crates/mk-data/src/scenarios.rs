@@ -5,10 +5,38 @@ use mk_types::scoring::*;
 use mk_types::state::ScenarioConfig;
 use std::collections::BTreeMap;
 
-/// Scenario ID: First Reconnaissance (solo).
-pub const SCENARIO_FIRST_RECONNAISSANCE: &str = "first_reconnaissance";
-/// Scenario ID: Solo Conquest.
-pub const SCENARIO_SOLO_CONQUEST: &str = "solo_conquest";
+/// Defines canonical `pub const SCENARIO_*` wire IDs, `ALL_SCENARIO_IDS`,
+/// and `get_scenario` from a single table so each wire string is declared once.
+macro_rules! define_scenarios {
+    ($($const_name:ident => ($id:literal, $builder:ident)),* $(,)?) => {
+        $(pub const $const_name: &str = $id;)*
+
+        /// All 11 scenario IDs in canonical order.
+        pub const ALL_SCENARIO_IDS: &[&str] = &[$($const_name),*];
+
+        /// Look up a scenario by ID string.
+        pub fn get_scenario(id: &str) -> Option<ScenarioConfig> {
+            match id {
+                $($const_name => Some($builder()),)*
+                _ => None,
+            }
+        }
+    };
+}
+
+define_scenarios!(
+    SCENARIO_FIRST_RECONNAISSANCE => ("first_reconnaissance", first_reconnaissance),
+    SCENARIO_SOLO_CONQUEST => ("solo_conquest", solo_conquest),
+    SCENARIO_FIRST_RECONNAISSANCE_2P => ("first_reconnaissance_2p", first_reconnaissance_2p),
+    SCENARIO_FIRST_RECONNAISSANCE_3P => ("first_reconnaissance_3p", first_reconnaissance_3p),
+    SCENARIO_FIRST_RECONNAISSANCE_4P => ("first_reconnaissance_4p", first_reconnaissance_4p),
+    SCENARIO_FULL_CONQUEST_2P => ("full_conquest_2p", full_conquest_2p),
+    SCENARIO_FULL_CONQUEST_3P => ("full_conquest_3p", full_conquest_3p),
+    SCENARIO_FULL_CONQUEST_4P => ("full_conquest_4p", full_conquest_4p),
+    SCENARIO_BLITZ_CONQUEST_2P => ("blitz_conquest_2p", blitz_conquest_2p),
+    SCENARIO_BLITZ_CONQUEST_3P => ("blitz_conquest_3p", blitz_conquest_3p),
+    SCENARIO_BLITZ_CONQUEST_4P => ("blitz_conquest_4p", blitz_conquest_4p),
+);
 
 /// Solo Conquest garrison level for the first revealed city.
 pub const SOLO_CONQUEST_FIRST_CITY_LEVEL: u32 = 5;
@@ -537,24 +565,6 @@ pub fn solo_conquest() -> ScenarioConfig {
     }
 }
 
-/// Look up a scenario by ID string.
-pub fn get_scenario(id: &str) -> Option<ScenarioConfig> {
-    match id {
-        SCENARIO_FIRST_RECONNAISSANCE => Some(first_reconnaissance()),
-        SCENARIO_SOLO_CONQUEST => Some(solo_conquest()),
-        "first_reconnaissance_2p" => Some(first_reconnaissance_2p()),
-        "first_reconnaissance_3p" => Some(first_reconnaissance_3p()),
-        "first_reconnaissance_4p" => Some(first_reconnaissance_4p()),
-        "full_conquest_2p" => Some(full_conquest_2p()),
-        "full_conquest_3p" => Some(full_conquest_3p()),
-        "full_conquest_4p" => Some(full_conquest_4p()),
-        "blitz_conquest_2p" => Some(blitz_conquest_2p()),
-        "blitz_conquest_3p" => Some(blitz_conquest_3p()),
-        "blitz_conquest_4p" => Some(blitz_conquest_4p()),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -706,7 +716,11 @@ mod tests {
 
     #[test]
     fn existing_scenarios_keep_default_solo_conquest_fields() {
-        for id in ["first_reconnaissance", "full_conquest_2p", "blitz_conquest_3p"] {
+        for id in [
+            SCENARIO_FIRST_RECONNAISSANCE,
+            SCENARIO_FULL_CONQUEST_2P,
+            SCENARIO_BLITZ_CONQUEST_3P,
+        ] {
             let config = get_scenario(id).unwrap();
             assert!(config.city_levels.is_empty(), "{id}: city_levels should be empty");
             assert!(!config.remove_competitive_spells, "{id}");
@@ -716,18 +730,40 @@ mod tests {
 
     #[test]
     fn get_scenario_lookup() {
-        assert!(get_scenario(SCENARIO_SOLO_CONQUEST).is_some());
-        assert!(get_scenario("first_reconnaissance").is_some());
-        assert!(get_scenario("first_reconnaissance_2p").is_some());
-        assert!(get_scenario("first_reconnaissance_3p").is_some());
-        assert!(get_scenario("first_reconnaissance_4p").is_some());
-        assert!(get_scenario("full_conquest_2p").is_some());
-        assert!(get_scenario("full_conquest_3p").is_some());
-        assert!(get_scenario("full_conquest_4p").is_some());
-        assert!(get_scenario("blitz_conquest_2p").is_some());
-        assert!(get_scenario("blitz_conquest_3p").is_some());
-        assert!(get_scenario("blitz_conquest_4p").is_some());
+        for &id in ALL_SCENARIO_IDS {
+            assert!(get_scenario(id).is_some(), "scenario '{id}' should resolve");
+        }
         assert!(get_scenario("nonexistent_scenario").is_none());
+    }
+
+    #[test]
+    fn exported_scenario_id_constants_resolve_and_match_wire_strings() {
+        let cases: &[(&str, &str, fn() -> ScenarioConfig)] = &[
+            (SCENARIO_FIRST_RECONNAISSANCE, "first_reconnaissance", first_reconnaissance),
+            (SCENARIO_SOLO_CONQUEST, "solo_conquest", solo_conquest),
+            (SCENARIO_FIRST_RECONNAISSANCE_2P, "first_reconnaissance_2p", first_reconnaissance_2p),
+            (SCENARIO_FIRST_RECONNAISSANCE_3P, "first_reconnaissance_3p", first_reconnaissance_3p),
+            (SCENARIO_FIRST_RECONNAISSANCE_4P, "first_reconnaissance_4p", first_reconnaissance_4p),
+            (SCENARIO_FULL_CONQUEST_2P, "full_conquest_2p", full_conquest_2p),
+            (SCENARIO_FULL_CONQUEST_3P, "full_conquest_3p", full_conquest_3p),
+            (SCENARIO_FULL_CONQUEST_4P, "full_conquest_4p", full_conquest_4p),
+            (SCENARIO_BLITZ_CONQUEST_2P, "blitz_conquest_2p", blitz_conquest_2p),
+            (SCENARIO_BLITZ_CONQUEST_3P, "blitz_conquest_3p", blitz_conquest_3p),
+            (SCENARIO_BLITZ_CONQUEST_4P, "blitz_conquest_4p", blitz_conquest_4p),
+        ];
+        assert_eq!(cases.len(), 11);
+        assert_eq!(ALL_SCENARIO_IDS.len(), cases.len());
+        for (idx, &(constant, expected_wire, expected_builder)) in cases.iter().enumerate() {
+            assert_eq!(constant, expected_wire);
+            assert_eq!(ALL_SCENARIO_IDS[idx], expected_wire);
+            let resolved = get_scenario(constant)
+                .unwrap_or_else(|| panic!("exported scenario constant '{constant}' did not resolve"));
+            assert_eq!(
+                serde_json::to_value(&resolved).unwrap(),
+                serde_json::to_value(expected_builder()).unwrap(),
+                "scenario '{constant}' resolved to mismatched builder config"
+            );
+        }
     }
 
     #[test]
@@ -795,7 +831,11 @@ mod tests {
 
     #[test]
     fn existing_scenarios_have_zero_blitz_fields() {
-        for id in ["first_reconnaissance", "first_reconnaissance_2p", "full_conquest_2p"] {
+        for id in [
+            SCENARIO_FIRST_RECONNAISSANCE,
+            SCENARIO_FIRST_RECONNAISSANCE_2P,
+            SCENARIO_FULL_CONQUEST_2P,
+        ] {
             let config = get_scenario(id).unwrap();
             assert_eq!(config.fame_per_level_crossed, 0, "{id}: fame_per_level_crossed should be 0");
             assert_eq!(config.extra_source_dice, 0, "{id}: extra_source_dice should be 0");

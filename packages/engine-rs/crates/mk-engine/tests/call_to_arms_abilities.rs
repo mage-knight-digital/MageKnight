@@ -12,20 +12,14 @@ use mk_types::{
     pending::{ActivePending, ChoiceResolution, ContinuationEntry},
     state::{CombatEnemy, CombatState, GameState, ManaToken, ManaTokenSource},
 };
+use mk_data::cards::{CARD_CALL_TO_ARMS, CARD_WOUND};
+use mk_data::enemies::{ENEMY_PROWLERS, ENEMY_SHADOW};
+use mk_data::units::{
+    UNIT_ALTEM_MAGES, UNIT_DELPHANA_MASTERS, UNIT_HERBALIST, UNIT_ILLUSIONISTS,
+    UNIT_MAGIC_FAMILIARS, UNIT_SHOCKTROOPS, UNIT_UTEM_CROSSBOWMEN, UNIT_UTEM_GUARDSMEN,
+    UNIT_UTEM_SWORDSMEN,
+};
 
-const CALL: &str = "call_to_arms";
-const WOUND: &str = "wound";
-const HERBALIST: &str = "herbalist";
-const ILLUSIONISTS: &str = "illusionists";
-const UTEM_GUARDSMEN: &str = "utem_guardsmen";
-const UTEM_CROSSBOWMEN: &str = "utem_crossbowmen";
-const UTEM_SWORDSMEN: &str = "utem_swordsmen";
-const SHOCKTROOPS: &str = "shocktroops";
-const DELPHANA_MASTERS: &str = "delphana_masters";
-const MAGIC_FAMILIARS: &str = "magic_familiars";
-const ALTEM_MAGES: &str = "altem_mages";
-const PROWLERS: &str = "prowlers";
-const SHADOW: &str = "shadow";
 const ENEMY_INST_0: &str = "enemy_0";
 const ENEMY_INST_1: &str = "enemy_1";
 
@@ -41,7 +35,7 @@ fn token(color: ManaColor) -> ManaToken {
 fn setup(units: &[&str]) -> GameState {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
-    state.players[0].hand = vec![CardId::from(CALL)];
+    state.players[0].hand = vec![CardId::from(CARD_CALL_TO_ARMS)];
     state.offers.units = units.iter().map(|id| UnitId::from(*id)).collect();
     state.source.dice.clear();
     state.players[0].pure_mana = vec![token(ManaColor::White)];
@@ -54,7 +48,7 @@ fn enter_combat(state: &mut GameState, phase: CombatPhase, units_allowed: bool) 
         units_allowed,
         enemies: vec![CombatEnemy {
             instance_id: CombatInstanceId::from(ENEMY_INST_0),
-            enemy_id: EnemyId::from(PROWLERS),
+            enemy_id: EnemyId::from(ENEMY_PROWLERS),
             is_blocked: false,
             is_defeated: false,
             damage_assigned: false,
@@ -114,7 +108,7 @@ fn apply(state: &mut GameState, undo: &mut UndoStack, action: LegalAction) {
 fn cast_basic() -> LegalAction {
     LegalAction::PlayCardBasic {
         hand_index: 0,
-        card_id: CardId::from(CALL),
+        card_id: CardId::from(CARD_CALL_TO_ARMS),
     }
 }
 
@@ -128,7 +122,7 @@ fn green_tokens(state: &GameState) -> usize {
 
 #[test]
 fn herbalist_only_offer_grants_its_green_mana_ability() {
-    let mut state = setup(&[HERBALIST]);
+    let mut state = setup(&[UNIT_HERBALIST]);
     let mut undo = UndoStack::new();
     apply(&mut state, &mut undo, cast_basic());
     apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
@@ -140,8 +134,8 @@ fn herbalist_only_offer_grants_its_green_mana_ability() {
 
 #[test]
 fn costed_ability_is_offered_and_charges_its_mana() {
-    let mut state = setup(&[HERBALIST]);
-    state.players[0].hand.push(CardId::from(WOUND));
+    let mut state = setup(&[UNIT_HERBALIST]);
+    state.players[0].hand.push(CardId::from(CARD_WOUND));
     state.players[0].pure_mana.push(token(ManaColor::Green));
     let mut undo = UndoStack::new();
     apply(&mut state, &mut undo, cast_basic());
@@ -151,14 +145,14 @@ fn costed_ability_is_offered_and_charges_its_mana() {
     assert_eq!(offered_ability_indices(&state), vec![0, 2]);
     apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
 
-    assert!(!state.players[0].hand.iter().any(|c| c.as_str() == WOUND));
+    assert!(!state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND));
     assert_eq!(green_tokens(&state), 0, "Heal's Green mana cost should be paid");
 }
 
 #[test]
 fn costed_ability_must_stay_affordable_after_casting() {
     // In combat Illusionists offer only their White-cost cancel; the White token casts the spell.
-    let mut state = setup(&[ILLUSIONISTS]);
+    let mut state = setup(&[UNIT_ILLUSIONISTS]);
     enter_combat(&mut state, CombatPhase::RangedSiege, true);
     assert!(!can_cast(&state));
 
@@ -174,7 +168,7 @@ fn costed_ability_must_stay_affordable_after_casting() {
 
 #[test]
 fn not_playable_where_units_are_disallowed() {
-    let mut state = setup(&[UTEM_GUARDSMEN]);
+    let mut state = setup(&[UNIT_UTEM_GUARDSMEN]);
     enter_combat(&mut state, CombatPhase::Block, true);
     assert!(can_cast(&state));
 
@@ -185,7 +179,7 @@ fn not_playable_where_units_are_disallowed() {
 
 #[test]
 fn combat_offers_only_abilities_for_the_current_phase() {
-    let mut state = setup(&[UTEM_CROSSBOWMEN]);
+    let mut state = setup(&[UNIT_UTEM_CROSSBOWMEN]);
     enter_combat(&mut state, CombatPhase::Block, true);
     let mut undo = UndoStack::new();
     apply(&mut state, &mut undo, cast_basic());
@@ -199,7 +193,7 @@ fn combat_offers_only_abilities_for_the_current_phase() {
 #[test]
 fn delphana_masters_are_never_borrowed() {
     // Block phase: their enemy-targeting abilities fit any phase and every color is affordable.
-    let mut state = setup(&[DELPHANA_MASTERS]);
+    let mut state = setup(&[UNIT_DELPHANA_MASTERS]);
     enter_combat(&mut state, CombatPhase::Block, true);
     for color in [ManaColor::White, ManaColor::Blue, ManaColor::Red, ManaColor::Green] {
         state.players[0].pure_mana.push(token(color));
@@ -210,7 +204,7 @@ fn delphana_masters_are_never_borrowed() {
 #[test]
 fn magic_familiars_are_never_borrowed_in_combat() {
     // Block phase: Magic Familiars' free Block 4 would otherwise be usable.
-    let mut state = setup(&[MAGIC_FAMILIARS]);
+    let mut state = setup(&[UNIT_MAGIC_FAMILIARS]);
     enter_combat(&mut state, CombatPhase::Block, true);
     assert!(!can_cast(&state));
 }
@@ -230,19 +224,19 @@ fn borrowed_heroes_need_the_assault_payment() {
 fn illusionists_cancel_is_not_borrowed_without_an_eligible_enemy() {
     // Block phase: Illusionists' only combat ability is the White cancel,
     // which excludes Arcane Immune enemies.
-    let mut state = setup(&[ILLUSIONISTS]);
+    let mut state = setup(&[UNIT_ILLUSIONISTS]);
     enter_combat(&mut state, CombatPhase::Block, true);
     state.players[0].pure_mana.push(token(ManaColor::White));
-    state.combat.as_mut().unwrap().enemies[0].enemy_id = EnemyId::from(SHADOW);
+    state.combat.as_mut().unwrap().enemies[0].enemy_id = EnemyId::from(ENEMY_SHADOW);
     assert!(!can_cast(&state), "an Arcane Immune enemy is not a cancel target");
 
-    state.combat.as_mut().unwrap().enemies[0].enemy_id = EnemyId::from(PROWLERS);
+    state.combat.as_mut().unwrap().enemies[0].enemy_id = EnemyId::from(ENEMY_PROWLERS);
     assert!(can_cast(&state));
 }
 
 #[test]
 fn shocktroops_taunt_is_not_offered() {
-    let mut state = setup(&[SHOCKTROOPS]);
+    let mut state = setup(&[UNIT_SHOCKTROOPS]);
     enter_combat(&mut state, CombatPhase::Block, true);
     let mut undo = UndoStack::new();
     apply(&mut state, &mut undo, cast_basic());
@@ -259,7 +253,7 @@ fn shocktroops_taunt_is_not_offered() {
 
 #[test]
 fn borrowed_enemy_selection_keeps_the_casting_cards_remaining_effects() {
-    let mut state = setup(&[SHOCKTROOPS]);
+    let mut state = setup(&[UNIT_SHOCKTROOPS]);
     enter_combat(&mut state, CombatPhase::Block, true);
     add_second_enemy(&mut state);
     let mut undo = UndoStack::new();
@@ -272,7 +266,7 @@ fn borrowed_enemy_selection_keeps_the_casting_cards_remaining_effects() {
             color: ManaColor::Red,
             amount: 1,
         },
-        source_card_id: Some(CardId::from(CALL)),
+        source_card_id: Some(CardId::from(CARD_CALL_TO_ARMS)),
     });
     apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
 
@@ -290,7 +284,7 @@ fn borrowed_enemy_selection_keeps_the_casting_cards_remaining_effects() {
 
 #[test]
 fn borrowed_unit_choice_resumes_the_casting_cards_remaining_effects() {
-    let mut state = setup(&[UTEM_SWORDSMEN]);
+    let mut state = setup(&[UNIT_UTEM_SWORDSMEN]);
     enter_combat(&mut state, CombatPhase::Block, true);
     let mut undo = UndoStack::new();
     apply(&mut state, &mut undo, cast_basic());
@@ -302,7 +296,7 @@ fn borrowed_unit_choice_resumes_the_casting_cards_remaining_effects() {
             color: ManaColor::Red,
             amount: 1,
         },
-        source_card_id: Some(CardId::from(CALL)),
+        source_card_id: Some(CardId::from(CARD_CALL_TO_ARMS)),
     });
     apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
 
@@ -334,7 +328,7 @@ fn borrowed_unit_choice_resumes_the_casting_cards_remaining_effects() {
     assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
     assert_eq!(
         state.offers.units,
-        vec![UnitId::from(UTEM_SWORDSMEN)],
+        vec![UnitId::from(UNIT_UTEM_SWORDSMEN)],
         "the borrowed unit stays in the offer"
     );
     assert!(state.players[0].pure_mana.iter().any(|t| t.color == ManaColor::Red));
@@ -342,7 +336,7 @@ fn borrowed_unit_choice_resumes_the_casting_cards_remaining_effects() {
 
 #[test]
 fn borrowed_utem_swordsmen_wound_self_ability_matches_attack_phase_only() {
-    let mut state = setup(&[UTEM_SWORDSMEN]);
+    let mut state = setup(&[UNIT_UTEM_SWORDSMEN]);
     enter_combat(&mut state, CombatPhase::Attack, true);
     let mut undo = UndoStack::new();
     apply(&mut state, &mut undo, cast_basic());
@@ -375,14 +369,14 @@ fn borrowed_utem_swordsmen_wound_self_ability_matches_attack_phase_only() {
     assert_eq!(state.players[0].combat_accumulator.block, 0);
     assert_eq!(
         state.offers.units,
-        vec![UnitId::from(UTEM_SWORDSMEN)],
+        vec![UnitId::from(UNIT_UTEM_SWORDSMEN)],
         "the borrowed unit stays in the offer"
     );
 }
 
 #[test]
 fn borrowed_two_step_ability_resumes_the_casting_cards_effects_once_after_both_steps() {
-    let mut state = setup(&[ALTEM_MAGES]);
+    let mut state = setup(&[UNIT_ALTEM_MAGES]);
     let mut undo = UndoStack::new();
     apply(&mut state, &mut undo, cast_basic());
     let Some(ActivePending::Choice(choice)) = state.players[0].pending.active.as_mut() else {
@@ -393,7 +387,7 @@ fn borrowed_two_step_ability_resumes_the_casting_cards_effects_once_after_both_s
             color: ManaColor::Green,
             amount: 1,
         },
-        source_card_id: Some(CardId::from(CALL)),
+        source_card_id: Some(CardId::from(CARD_CALL_TO_ARMS)),
     });
     // Outside combat only Altem Mages' "gain two mana tokens" ability is usable.
     while matches!(state.players[0].pending.active, Some(ActivePending::Choice(_))) {
@@ -424,8 +418,8 @@ fn borrowed_two_step_ability_resumes_the_casting_cards_effects_once_after_both_s
 fn second_borrowed_unit_gets_the_first_borrowed_coordinated_fire_bonus() {
     // Two casts in one combat (e.g. via spell-copying effects): Shocktroops'
     // Coordinated Fire gives every other unit +1, including a later borrowed one.
-    let mut state = setup(&[SHOCKTROOPS, UTEM_CROSSBOWMEN]);
-    state.players[0].hand = vec![CardId::from(CALL), CardId::from(CALL)];
+    let mut state = setup(&[UNIT_SHOCKTROOPS, UNIT_UTEM_CROSSBOWMEN]);
+    state.players[0].hand = vec![CardId::from(CARD_CALL_TO_ARMS), CardId::from(CARD_CALL_TO_ARMS)];
     state.players[0].pure_mana.push(token(ManaColor::White));
     enter_combat(&mut state, CombatPhase::RangedSiege, true);
     let mut undo = UndoStack::new();

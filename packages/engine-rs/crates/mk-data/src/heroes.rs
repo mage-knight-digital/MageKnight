@@ -8,38 +8,16 @@ use mk_types::enums::{BasicManaColor, Hero};
 use mk_types::ids::CardId;
 use mk_types::scoring::ExpansionId;
 
-use crate::cards::CARD_BRAEVALAR_DRUIDIC_PATHS;
-
-// Shared basic action card IDs.
-const CARD_RAGE: &str = "rage";
-const CARD_DETERMINATION: &str = "determination";
-const CARD_SWIFTNESS: &str = "swiftness";
-const CARD_MARCH: &str = "march";
-const CARD_STAMINA: &str = "stamina";
-const CARD_TRANQUILITY: &str = "tranquility";
-const CARD_PROMISE: &str = "promise";
-const CARD_THREATEN: &str = "threaten";
-const CARD_CRYSTALLIZE: &str = "crystallize";
-const CARD_MANA_DRAW: &str = "mana_draw";
-const CARD_CONCENTRATION: &str = "concentration";
-const CARD_IMPROVISATION: &str = "improvisation";
-
-// Hero-specific basic action card IDs.
-const CARD_ARYTHEA_BATTLE_VERSATILITY: &str = "arythea_battle_versatility";
-const CARD_ARYTHEA_MANA_PULL: &str = "arythea_mana_pull";
-const CARD_TOVAK_COLD_TOUGHNESS: &str = "tovak_cold_toughness";
-const CARD_TOVAK_INSTINCT: &str = "tovak_instinct";
-const CARD_GOLDYX_WILL_FOCUS: &str = "goldyx_will_focus";
-const CARD_GOLDYX_CRYSTAL_JOY: &str = "goldyx_crystal_joy";
-const CARD_NOROWAS_NOBLE_MANNERS: &str = "norowas_noble_manners";
-const CARD_NOROWAS_REJUVENATE: &str = "norowas_rejuvenate";
-const CARD_WOLFHAWK_SWIFT_REFLEXES: &str = "wolfhawk_swift_reflexes";
-const CARD_WOLFHAWK_TIRELESSNESS: &str = "wolfhawk_tirelessness";
-const CARD_AXE_THROW: &str = "axe_throw";
-const CARD_KRANG_SAVAGE_HARVESTING: &str = "krang_savage_harvesting";
-const CARD_KRANG_RUTHLESS_COERCION: &str = "krang_ruthless_coercion";
-const CARD_KRANG_BATTLE_RAGE: &str = "krang_battle_rage";
-const CARD_BRAEVALAR_ONE_WITH_THE_LAND: &str = "braevalar_one_with_the_land";
+use crate::cards::{
+    CARD_ARYTHEA_BATTLE_VERSATILITY, CARD_ARYTHEA_MANA_PULL, CARD_AXE_THROW,
+    CARD_BRAEVALAR_DRUIDIC_PATHS, CARD_BRAEVALAR_ONE_WITH_THE_LAND, CARD_CONCENTRATION,
+    CARD_CRYSTALLIZE, CARD_DETERMINATION, CARD_GOLDYX_CRYSTAL_JOY, CARD_GOLDYX_WILL_FOCUS,
+    CARD_IMPROVISATION, CARD_KRANG_BATTLE_RAGE, CARD_KRANG_RUTHLESS_COERCION,
+    CARD_KRANG_SAVAGE_HARVESTING, CARD_MANA_DRAW, CARD_MARCH, CARD_NOROWAS_NOBLE_MANNERS,
+    CARD_NOROWAS_REJUVENATE, CARD_PROMISE, CARD_RAGE, CARD_STAMINA, CARD_SWIFTNESS,
+    CARD_THREATEN, CARD_TOVAK_COLD_TOUGHNESS, CARD_TOVAK_INSTINCT, CARD_TRANQUILITY,
+    CARD_WOLFHAWK_SWIFT_REFLEXES, CARD_WOLFHAWK_TIRELESSNESS,
+};
 
 /// Base game heroes (always available).
 pub const BASE_HEROES: [Hero; 4] = [

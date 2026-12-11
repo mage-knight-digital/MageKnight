@@ -1295,6 +1295,10 @@ fn apply_altem_mages_mana_cost(scalars: &mut [f32], mana_cost: AltemMagesManaSca
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mk_data::cards::{CARD_MARCH, CARD_RAGE, CARD_SWIFTNESS, CARD_THREATEN};
+    use mk_data::skills::SKILL_ARYTHEA_DARK_PATHS;
+    use mk_data::tactics::TACTIC_EARLY_BIRD;
+    use mk_data::units::UNIT_PEASANTS;
     use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
     use mk_engine::setup::{create_solo_game, place_initial_tiles};
     use mk_engine::undo::UndoStack;
@@ -1343,19 +1347,15 @@ mod tests {
         use mk_types::legal_action::{CardEndTurnDecision, TacticDecisionData};
         use mk_types::modifier::CombatValueType;
 
-        const TEST_CARD: &str = "march";
-        const TEST_UNIT: &str = "peasants";
         const TEST_UNIT_INST: &str = "unit_0";
         const TEST_ENEMY_INST: &str = "enemy_0";
-        const TEST_SKILL: &str = "arythea_dark_paths";
-        const TEST_TACTIC: &str = "early_bird";
 
-        let card = CardId::from(TEST_CARD);
-        let unit = UnitId::from(TEST_UNIT);
+        let card = CardId::from(CARD_MARCH);
+        let unit = UnitId::from(UNIT_PEASANTS);
         let unit_inst = UnitInstanceId::from(TEST_UNIT_INST);
         let enemy_inst = CombatInstanceId::from(TEST_ENEMY_INST);
-        let skill = SkillId::from(TEST_SKILL);
-        let tactic = TacticId::from(TEST_TACTIC);
+        let skill = SkillId::from(SKILL_ARYTHEA_DARK_PATHS);
+        let tactic = TacticId::from(TACTIC_EARLY_BIRD);
         let hex = HexCoord::new(0, 0);
 
         let all_variants = [
@@ -1484,7 +1484,7 @@ mod tests {
     fn march_basic_encodes_move_2() {
         let action = LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from("march"),
+            card_id: CardId::from(CARD_MARCH),
         };
         let s = scalars_for(&action);
         assert_eq!(s[2], 1.0, "is_basic flag");
@@ -1498,7 +1498,7 @@ mod tests {
     fn march_powered_encodes_move_4() {
         let action = LegalAction::PlayCardPowered {
             hand_index: 0,
-            card_id: CardId::from("march"),
+            card_id: CardId::from(CARD_MARCH),
             mana_color: Some(BasicManaColor::Green),
         };
         let s = scalars_for(&action);
@@ -1511,7 +1511,7 @@ mod tests {
     fn march_sideways_move_encodes_move_1() {
         let action = LegalAction::PlayCardSideways {
             hand_index: 0,
-            card_id: CardId::from("march"),
+            card_id: CardId::from(CARD_MARCH),
             sideways_as: SidewaysAs::Move,
         };
         let s = scalars_for(&action);
@@ -1526,7 +1526,7 @@ mod tests {
         // Max attack=2, max block=2 → headline=2
         let action = LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from("rage"),
+            card_id: CardId::from(CARD_RAGE),
         };
         let s = scalars_for(&action);
         assert_eq!(s[0], scale(2.0, 10.0), "headline amount (max of attack/block)");
@@ -1541,7 +1541,7 @@ mod tests {
     fn rage_powered_encodes_attack_4() {
         let action = LegalAction::PlayCardPowered {
             hand_index: 0,
-            card_id: CardId::from("rage"),
+            card_id: CardId::from(CARD_RAGE),
             mana_color: Some(BasicManaColor::Red),
         };
         let s = scalars_for(&action);
@@ -1554,7 +1554,7 @@ mod tests {
     fn swiftness_powered_encodes_ranged_attack_3() {
         let action = LegalAction::PlayCardPowered {
             hand_index: 0,
-            card_id: CardId::from("swiftness"),
+            card_id: CardId::from(CARD_SWIFTNESS),
             mana_color: Some(BasicManaColor::White),
         };
         let s = scalars_for(&action);
@@ -1569,7 +1569,7 @@ mod tests {
         // Threaten powered = Compound { Influence 5, RepChange -1 }
         let action = LegalAction::PlayCardPowered {
             hand_index: 0,
-            card_id: CardId::from("threaten"),
+            card_id: CardId::from(CARD_THREATEN),
             mana_color: Some(BasicManaColor::Red),
         };
         let s = scalars_for(&action);
@@ -1583,7 +1583,7 @@ mod tests {
     fn sideways_attack_encodes_attack_channel() {
         let action = LegalAction::PlayCardSideways {
             hand_index: 0,
-            card_id: CardId::from("march"),
+            card_id: CardId::from(CARD_MARCH),
             sideways_as: SidewaysAs::Attack,
         };
         let s = scalars_for(&action);
@@ -1638,15 +1638,12 @@ mod tests {
 
     #[test]
     fn resolve_meditation_encodes_card_and_selection_index() {
-        const MARCH: &str = "march";
-        const RAGE: &str = "rage";
-        const SWIFTNESS: &str = "swiftness";
         let mut state = create_solo_game(42, Hero::Arythea);
         state.round_phase = mk_types::enums::RoundPhase::PlayerTurns;
         state.players[0].discard = vec![
-            CardId::from(MARCH),
-            CardId::from(RAGE),
-            CardId::from(SWIFTNESS),
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_RAGE),
+            CardId::from(CARD_SWIFTNESS),
         ];
 
         // SelectCards phase: card_id comes from discard[selection_index]
@@ -1663,7 +1660,7 @@ mod tests {
             place_on_top: None,
         };
         let encoded_select = encode_actions(&state, 0, &[select_action]);
-        assert_eq!(encoded_select[0].card_id, CARD_VOCAB.encode(RAGE));
+        assert_eq!(encoded_select[0].card_id, CARD_VOCAB.encode(CARD_RAGE));
         assert_eq!(encoded_select[0].scalars[8], 1.0);
         assert_eq!(encoded_select[0].scalars[19], scale(1.0, 5.0));
 
@@ -1672,7 +1669,7 @@ mod tests {
             mk_types::pending::PendingMeditation {
                 version: mk_types::pending::EffectMode::Powered,
                 phase: mk_types::pending::MeditationPhase::PlaceCards,
-                selected_card_ids: vec![CardId::from(SWIFTNESS), CardId::from(MARCH)],
+                selected_card_ids: vec![CardId::from(CARD_SWIFTNESS), CardId::from(CARD_MARCH)],
                 selected_discard_indices: vec![2, 0],
             },
         ));
@@ -1681,7 +1678,7 @@ mod tests {
             place_on_top: Some(false),
         };
         let encoded_place = encode_actions(&state, 0, &[place_action]);
-        assert_eq!(encoded_place[0].card_id, CARD_VOCAB.encode(MARCH));
+        assert_eq!(encoded_place[0].card_id, CARD_VOCAB.encode(CARD_MARCH));
         assert_eq!(encoded_place[0].scalars[8], 1.0);
         assert_eq!(encoded_place[0].scalars[19], scale(1.0, 5.0));
     }

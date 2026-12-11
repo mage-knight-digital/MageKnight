@@ -15,10 +15,18 @@ use mk_types::{
     pending::{ActivePending, ChoiceResolution, PendingChoice},
     state::{GameState, ManaToken, ManaTokenSource, PlayerFlags, PlayerUnit},
 };
+use mk_data::cards::{
+    CARD_CHARM, CARD_CIRCLET_OF_PROFICIENCY, CARD_MARCH, CARD_RESTORATION, CARD_SWIFTNESS,
+    CARD_TOME_OF_ALL_SPELLS, CARD_WINGS_OF_WIND, CARD_WOUND,
+};
+use mk_data::enemies::ENEMY_PROWLERS;
+use mk_data::enemy_piles::format_enemy_token_id;
+use mk_data::skills::{
+    SKILL_ARYTHEA_DARK_NEGOTIATION, SKILL_ARYTHEA_DARK_PATHS, SKILL_GOLDYX_RED_CRYSTAL_CRAFT,
+    SKILL_GOLDYX_SOURCE_OPENING, SKILL_NOROWAS_BONDS_OF_LOYALTY, SKILL_TOVAK_SHIELD_MASTERY,
+};
+use mk_data::units::UNIT_MAGIC_FAMILIARS;
 
-const SOURCE_OPENING: &str = "goldyx_source_opening";
-const WINGS_OF_WIND: &str = "wings_of_wind";
-const MAGIC_FAMILIARS: &str = "magic_familiars";
 const FAMILIARS_INSTANCE: &str = "test_familiars";
 
 fn assert_choice_agrees(state: &GameState, index: usize, expected: &str) -> GameState {
@@ -49,10 +57,10 @@ fn assert_choice_agrees(state: &GameState, index: usize, expected: &str) -> Game
 fn source_opening_skip_and_die_keep_their_original_indices_and_are_private() {
     let mut state = create_two_player_game(42, Hero::Goldyx, Hero::Tovak);
     state.round_phase = RoundPhase::PlayerTurns;
-    state.players[0].skills.push(SkillId::from(SOURCE_OPENING));
+    state.players[0].skills.push(SkillId::from(SKILL_GOLDYX_SOURCE_OPENING));
     let mut undo = UndoStack::new();
     let action = LegalAction::UseSkill {
-        skill_id: SkillId::from(SOURCE_OPENING),
+        skill_id: SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
     };
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(legal.actions.contains(&action));
@@ -81,7 +89,7 @@ fn source_opening_skip_and_die_keep_their_original_indices_and_are_private() {
         &format!("Reroll {:?} die", selected_before.color),
     );
     assert!(skipped.interactive_skill_center.iter().any(|p| {
-        p.skill_id.as_str() == SOURCE_OPENING
+        p.skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING
             && p.owner_id == skipped.players[0].id
             && p.payload == mk_types::state::InteractiveSkillPayload::SourceOpening
     }));
@@ -123,7 +131,7 @@ fn source_opening_skip_and_die_keep_their_original_indices_and_are_private() {
 fn spell_payment_choice_describes_selected_source() {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
-    state.players[0].hand = vec![CardId::from(WINGS_OF_WIND)];
+    state.players[0].hand = vec![CardId::from(CARD_WINGS_OF_WIND)];
     state.source.dice.clear();
     state.players[0].pure_mana = vec![ManaToken {
         color: ManaColor::White,
@@ -134,7 +142,7 @@ fn spell_payment_choice_describes_selected_source() {
     let mut undo = UndoStack::new();
     let action = LegalAction::PlayCardBasic {
         hand_index: 0,
-        card_id: CardId::from(WINGS_OF_WIND),
+        card_id: CardId::from(CARD_WINGS_OF_WIND),
     };
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(legal.actions.contains(&action));
@@ -160,8 +168,8 @@ fn unit_ability_choice_describes_the_actual_selected_effect() {
     state.round_phase = RoundPhase::PlayerTurns;
     state.players[0].units.push(PlayerUnit {
         instance_id: UnitInstanceId::from(FAMILIARS_INSTANCE),
-        unit_id: UnitId::from(MAGIC_FAMILIARS),
-        level: mk_data::units::get_unit(MAGIC_FAMILIARS).unwrap().level,
+        unit_id: UnitId::from(UNIT_MAGIC_FAMILIARS),
+        level: mk_data::units::get_unit(UNIT_MAGIC_FAMILIARS).unwrap().level,
         state: UnitState::Ready,
         wounded: false,
         poisoned: false,
@@ -244,7 +252,7 @@ fn tactic_payloads_survive_projection_and_remain_private() {
         .is_empty());
 
     state.players[0].tactic_state.sparing_power_stored =
-        vec![CardId::from(WINGS_OF_WIND), CardId::from(WINGS_OF_WIND)];
+        vec![CardId::from(CARD_WINGS_OF_WIND), CardId::from(CARD_WINGS_OF_WIND)];
     state.players[0].pending.active = Some(ActivePending::TacticDecision(
         PendingTacticDecision::SparingPower,
     ));
@@ -305,15 +313,16 @@ fn scout_choice_labels_identify_public_targets_without_revealing_enemies() {
 #[test]
 fn forked_lightning_hides_summoner_name_without_changing_choice_indexes() {
     use mk_types::ids::EnemyTokenId;
-    const ENEMY_ONE: &str = "prowlers_1";
-    const ENEMY_TWO: &str = "prowlers_2";
 
     let mut state = create_solo_game(42, Hero::Braevalar);
     state.round_phase = RoundPhase::PlayerTurns;
     mk_engine::combat::execute_enter_combat(
         &mut state,
         0,
-        &[EnemyTokenId::from(ENEMY_ONE), EnemyTokenId::from(ENEMY_TWO)],
+        &[
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 2)),
+        ],
         false,
         None,
         Default::default(),
@@ -357,7 +366,7 @@ fn forked_lightning_hides_summoner_name_without_changing_choice_indexes() {
 fn discard_choice_uses_card_display_name() {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
-    state.players[0].hand = vec![CardId::from(WINGS_OF_WIND)];
+    state.players[0].hand = vec![CardId::from(CARD_WINGS_OF_WIND)];
     state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
         card_id: None,
         skill_id: None,
@@ -369,7 +378,7 @@ fn discard_choice_uses_card_display_name() {
             eligible_indices: vec![0],
         },
     }));
-    let name = mk_data::cards::get_card(WINGS_OF_WIND).unwrap().name;
+    let name = mk_data::cards::get_card(CARD_WINGS_OF_WIND).unwrap().name;
     let owner = to_client_state(&state, &state.players[0].id);
     assert_eq!(
         owner.players[0].pending.as_ref().unwrap().options[0],
@@ -391,41 +400,35 @@ fn discard_choice_uses_card_display_name() {
 
 #[test]
 fn circlet_of_proficiency_exposes_filtered_ordered_skill_ids_and_redacts_opponent() {
-    const CIRCLET: &str = "circlet_of_proficiency";
-    const BONDS_OF_LOYALTY: &str = "norowas_bonds_of_loyalty";
-    const SHIELD_MASTERY: &str = "tovak_shield_mastery";
-    const DARK_PATHS: &str = "arythea_dark_paths";
-    const DARK_NEGOTIATION: &str = "arythea_dark_negotiation";
-    const RED_CRYSTAL_CRAFT: &str = "goldyx_red_crystal_craft";
     const KIND_CIRCLET: &str = "circlet_of_proficiency";
 
     let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     state.round_phase = RoundPhase::PlayerTurns;
-    state.players[0].hand = vec![CardId::from(CIRCLET)];
+    state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
     // Passive, BlockOnly, and influence-only (outside interaction) skills must be filtered out
     // of basic Circlet; common-pool order precedes player-owned skills and duplicates are removed.
     state.offers.common_skills = vec![
-        SkillId::from(BONDS_OF_LOYALTY),
-        SkillId::from(DARK_PATHS),
-        SkillId::from(SHIELD_MASTERY),
-        SkillId::from(DARK_NEGOTIATION),
+        SkillId::from(SKILL_NOROWAS_BONDS_OF_LOYALTY),
+        SkillId::from(SKILL_ARYTHEA_DARK_PATHS),
+        SkillId::from(SKILL_TOVAK_SHIELD_MASTERY),
+        SkillId::from(SKILL_ARYTHEA_DARK_NEGOTIATION),
     ];
     state.players[0].skills = vec![
-        SkillId::from(DARK_PATHS),
-        SkillId::from(RED_CRYSTAL_CRAFT),
+        SkillId::from(SKILL_ARYTHEA_DARK_PATHS),
+        SkillId::from(SKILL_GOLDYX_RED_CRYSTAL_CRAFT),
     ];
 
     let mut undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let play_basic = LegalAction::PlayCardBasic {
         hand_index: 0,
-        card_id: CardId::from(CIRCLET),
+        card_id: CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
     };
     assert!(legal.actions.contains(&play_basic));
     apply_legal_action(&mut state, &mut undo, 0, &play_basic, legal.epoch).unwrap();
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
-    let expected_skills = vec![SkillId::from(DARK_PATHS), SkillId::from(RED_CRYSTAL_CRAFT)];
+    let expected_skills = vec![SkillId::from(SKILL_ARYTHEA_DARK_PATHS), SkillId::from(SKILL_GOLDYX_RED_CRYSTAL_CRAFT)];
     assert!(legal.actions.contains(&LegalAction::ResolveCircletOfProficiency {
         selection_index: 0,
     }));
@@ -483,17 +486,17 @@ fn circlet_of_proficiency_exposes_filtered_ordered_skill_ids_and_redacts_opponen
     // and redacts opponent view.
     let mut powered_state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     powered_state.round_phase = RoundPhase::PlayerTurns;
-    powered_state.players[0].hand = vec![CardId::from(CIRCLET)];
+    powered_state.players[0].hand = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
     powered_state.offers.common_skills = vec![
-        SkillId::from(BONDS_OF_LOYALTY),
-        SkillId::from(DARK_PATHS),
-        SkillId::from(SHIELD_MASTERY),
+        SkillId::from(SKILL_NOROWAS_BONDS_OF_LOYALTY),
+        SkillId::from(SKILL_ARYTHEA_DARK_PATHS),
+        SkillId::from(SKILL_TOVAK_SHIELD_MASTERY),
     ];
     let mut powered_undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&powered_state, 0, &powered_undo);
     let play_powered = LegalAction::PlayCardPowered {
         hand_index: 0,
-        card_id: CardId::from(CIRCLET),
+        card_id: CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
         mana_color: None,
     };
     assert!(legal.actions.contains(&play_powered));
@@ -514,7 +517,7 @@ fn circlet_of_proficiency_exposes_filtered_ordered_skill_ids_and_redacts_opponen
     );
     assert_eq!(
         owner_pending.skill_ids,
-        vec![SkillId::from(DARK_PATHS), SkillId::from(SHIELD_MASTERY)]
+        vec![SkillId::from(SKILL_ARYTHEA_DARK_PATHS), SkillId::from(SKILL_TOVAK_SHIELD_MASTERY)]
     );
     assert_eq!(
         owner_pending.options,
@@ -538,45 +541,39 @@ fn circlet_of_proficiency_exposes_filtered_ordered_skill_ids_and_redacts_opponen
     .unwrap();
     assert!(powered_state.players[0]
         .skills
-        .contains(&SkillId::from(SHIELD_MASTERY)));
+        .contains(&SkillId::from(SKILL_TOVAK_SHIELD_MASTERY)));
     assert!(!powered_state
         .offers
         .common_skills
-        .contains(&SkillId::from(SHIELD_MASTERY)));
+        .contains(&SkillId::from(SKILL_TOVAK_SHIELD_MASTERY)));
 }
 
 #[test]
 fn tome_of_all_spells_exposes_phase_and_filtered_ordered_options_and_redacts_opponent() {
     use mk_engine::client_state::{PENDING_PHASE_SELECT_CARD, PENDING_PHASE_SELECT_SPELL};
 
-    const TOME: &str = "tome_of_all_spells";
-    const WOUND: &str = "wound";
-    const RESTORATION: &str = "restoration";
-    const CHARM: &str = "charm";
-    const MARCH: &str = "march";
-    const SWIFTNESS: &str = "swiftness";
     const KIND_TOME: &str = "tome_of_all_spells";
 
     let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     state.round_phase = RoundPhase::PlayerTurns;
     state.players[0].hand = vec![
-        CardId::from(TOME),
-        CardId::from(WOUND),
-        CardId::from(WINGS_OF_WIND),
-        CardId::from(MARCH),
-        CardId::from(SWIFTNESS),
+        CardId::from(CARD_TOME_OF_ALL_SPELLS),
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_WINGS_OF_WIND),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_SWIFTNESS),
     ];
     state.offers.spells = vec![
-        CardId::from(RESTORATION),
-        CardId::from(WINGS_OF_WIND),
-        CardId::from(CHARM),
+        CardId::from(CARD_RESTORATION),
+        CardId::from(CARD_WINGS_OF_WIND),
+        CardId::from(CARD_CHARM),
     ];
 
     let mut undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let play_basic = LegalAction::PlayCardBasic {
         hand_index: 0,
-        card_id: CardId::from(TOME),
+        card_id: CardId::from(CARD_TOME_OF_ALL_SPELLS),
     };
     assert!(legal.actions.contains(&play_basic));
     apply_legal_action(&mut state, &mut undo, 0, &play_basic, legal.epoch).unwrap();
@@ -608,10 +605,10 @@ fn tome_of_all_spells_exposes_phase_and_filtered_ordered_options_and_redacts_opp
     assert_eq!(
         owner_pending.card_ids,
         vec![
-            CardId::from(WOUND),
-            CardId::from(WINGS_OF_WIND),
-            CardId::from(MARCH),
-            CardId::from(SWIFTNESS),
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_WINGS_OF_WIND),
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_SWIFTNESS),
         ]
     );
     assert_eq!(
@@ -668,7 +665,7 @@ fn tome_of_all_spells_exposes_phase_and_filtered_ordered_options_and_redacts_opp
     );
     assert_eq!(
         owner_pending.card_ids,
-        vec![CardId::from(WINGS_OF_WIND), CardId::from(CHARM)]
+        vec![CardId::from(CARD_WINGS_OF_WIND), CardId::from(CARD_CHARM)]
     );
     assert_eq!(owner_pending.options, ["Cast Wings of Wind", "Cast Charm"]);
     assert!(owner_pending.skill_ids.is_empty());
@@ -695,14 +692,14 @@ fn tome_of_all_spells_exposes_phase_and_filtered_ordered_options_and_redacts_opp
     assert_eq!(state.players[0].influence_points, 4);
     assert!(matches!(
         &state.players[0].pending.active,
-        Some(ActivePending::Choice(choice)) if choice.card_id == Some(CardId::from(CHARM))
+        Some(ActivePending::Choice(choice)) if choice.card_id == Some(CardId::from(CARD_CHARM))
     ));
 
     // Powered Tome SelectSpell label distinguishes powered mode while staying redacted to opponents.
     let mut powered = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     powered.round_phase = RoundPhase::PlayerTurns;
-    powered.players[0].hand = vec![CardId::from(TOME), CardId::from(SWIFTNESS)];
-    powered.offers.spells = vec![CardId::from(CHARM)];
+    powered.players[0].hand = vec![CardId::from(CARD_TOME_OF_ALL_SPELLS), CardId::from(CARD_SWIFTNESS)];
+    powered.offers.spells = vec![CardId::from(CARD_CHARM)];
     let mut powered_undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&powered, 0, &powered_undo);
     apply_legal_action(
@@ -711,7 +708,7 @@ fn tome_of_all_spells_exposes_phase_and_filtered_ordered_options_and_redacts_opp
         0,
         &LegalAction::PlayCardPowered {
             hand_index: 0,
-            card_id: CardId::from(TOME),
+            card_id: CardId::from(CARD_TOME_OF_ALL_SPELLS),
             mana_color: None,
         },
         legal.epoch,
@@ -736,7 +733,7 @@ fn tome_of_all_spells_exposes_phase_and_filtered_ordered_options_and_redacts_opp
         owner_pending.phase.as_deref(),
         Some(PENDING_PHASE_SELECT_SPELL)
     );
-    assert_eq!(owner_pending.card_ids, vec![CardId::from(CHARM)]);
+    assert_eq!(owner_pending.card_ids, vec![CardId::from(CARD_CHARM)]);
     assert_eq!(owner_pending.options, ["Cast Charm"]);
     let opponent = to_client_state(&powered, &powered.players[1].id);
     let opp_pending = opponent.players[0].pending.as_ref().unwrap();
