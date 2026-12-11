@@ -335,46 +335,15 @@ pub(crate) fn apply_select_enemy_effects(
 
     // defeat — NOT blocked by ArcaneImmunity (physical destruction)
     if template.defeat {
-        // Mark enemy as defeated and grant fame
-        let (fame_gain, rep_bonus) = {
-            let combat = state
-                .combat
-                .as_deref()
-                .ok_or_else(|| ApplyError::InternalError("SelectCombatEnemy: no combat".into()))?;
-            if let Some(enemy) = combat
-                .enemies
-                .iter()
-                .find(|e| e.instance_id.as_str() == enemy_instance_id)
-            {
-                if !enemy.is_summoned() && !enemy.is_defeated {
-                    if let Some(def) = get_enemy(enemy.enemy_id.as_str()) {
-                        (def.fame, def.reputation_bonus.map(|b| b as i8).unwrap_or(0))
-                    } else {
-                        (0, 0)
-                    }
-                } else {
-                    (0, 0)
-                }
-            } else {
-                (0, 0)
-            }
-        };
-
-        if let Some(combat) = state.combat.as_mut() {
-            if let Some(enemy) = combat
-                .enemies
-                .iter_mut()
-                .find(|e| e.instance_id.as_str() == enemy_instance_id)
-            {
-                enemy.is_defeated = true;
-            }
-            combat.fame_gained += fame_gain;
-        }
-
-        state.players[player_idx].fame += fame_gain;
-        if rep_bonus != 0 {
-            state.players[player_idx].reputation =
-                (state.players[player_idx].reputation + rep_bonus).clamp(-7, 7);
+        let enemy_idx = state
+            .combat
+            .as_deref()
+            .ok_or_else(|| ApplyError::InternalError("SelectCombatEnemy: no combat".into()))?
+            .enemies
+            .iter()
+            .position(|e| e.instance_id.as_str() == enemy_instance_id);
+        if let Some(idx) = enemy_idx {
+            crate::combat::settle_defeated_enemies(state, player_idx, &[idx])?;
         }
     }
 

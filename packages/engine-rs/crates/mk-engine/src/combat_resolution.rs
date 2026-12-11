@@ -524,8 +524,6 @@ pub struct AttackResult {
     pub success: bool,
     pub effective_attack: u32,
     pub total_armor: u32,
-    pub fame_gained: u32,
-    pub reputation_delta: i32,
 }
 
 /// Resolve an attack against one or more target enemies.
@@ -603,40 +601,14 @@ pub fn resolve_attack_with_city(
             cold_fire_resisted,
         ),
         total_armor,
-        targets,
     )
 }
 
-fn finish_attack(
-    effective_attack: u32,
-    total_armor: u32,
-    targets: &[(&CombatEnemy, &EnemyDefinition)],
-) -> AttackResult {
-    // Skip fame for summoned enemies
-    let fame_gained: u32 = targets
-        .iter()
-        .filter(|(enemy, _)| enemy.summoned_by_instance_id.is_none())
-        .map(|(_, def)| def.fame)
-        .sum();
-
-    let reputation_delta: i32 = targets
-        .iter()
-        .filter(|(enemy, _)| enemy.summoned_by_instance_id.is_none())
-        .map(|(_, def)| {
-            let bonus = def.reputation_bonus.unwrap_or(0) as i32;
-            let penalty = -(def.reputation_penalty.unwrap_or(0) as i32);
-            bonus + penalty
-        })
-        .sum();
-
-    let success = effective_attack >= total_armor;
-
+fn finish_attack(effective_attack: u32, total_armor: u32) -> AttackResult {
     AttackResult {
-        success,
+        success: effective_attack >= total_armor,
         effective_attack,
         total_armor,
-        fame_gained: if success { fame_gained } else { 0 },
-        reputation_delta: if success { reputation_delta } else { 0 },
     }
 }
 
@@ -775,7 +747,6 @@ pub(crate) fn evaluate_attack(
     let result = finish_attack(
         effective_attack_against_group(&available, &resistances, cold_fire_resisted),
         total_armor,
-        &targets,
     );
     Some(AttackEvaluation {
         result,
@@ -2160,7 +2131,6 @@ mod tests {
         assert!(result.success);
         assert_eq!(result.effective_attack, 4);
         assert_eq!(result.total_armor, 3);
-        assert_eq!(result.fame_gained, 2);
     }
 
     #[test]
@@ -2190,7 +2160,6 @@ mod tests {
 
         let result = resolve_attack(&attack, &[(&enemy, def)], CombatPhase::Attack, &BTreeMap::new());
         assert!(!result.success);
-        assert_eq!(result.fame_gained, 0);
     }
 
     #[test]
@@ -2351,66 +2320,6 @@ mod tests {
     }
 
     // ---- reputation on defeat ----
-
-    #[test]
-    fn resolve_attack_reputation_bonus() {
-        // Thugs (gray): reputation_bonus=1
-        let def = get_enemy("thugs_gray").unwrap();
-        let enemy = CombatEnemy {
-            instance_id: "enemy_0".into(),
-            enemy_id: "thugs_gray".into(),
-            is_blocked: false,
-            is_defeated: false,
-            damage_assigned: false,
-            is_required_for_conquest: false,
-            summoned_by_instance_id: None,
-            is_summoner_hidden: false,
-            attacks_blocked: vec![false],
-            attacks_damage_assigned: vec![false],
-            attacks_cancelled: vec![false],
-            origin: CombatEnemyOrigin::EncounterOnly,
-        };
-
-        let attack = ElementalValues {
-            physical: 10,
-            fire: 0,
-            ice: 0,
-            cold_fire: 0,
-        };
-        let result = resolve_attack(&attack, &[(&enemy, def)], CombatPhase::Attack, &BTreeMap::new());
-        assert!(result.success);
-        assert_eq!(result.reputation_delta, 1);
-    }
-
-    #[test]
-    fn resolve_attack_reputation_penalty() {
-        // Heroes (gray): reputation_penalty=1
-        let def = get_enemy("heroes").unwrap();
-        let enemy = CombatEnemy {
-            instance_id: "enemy_0".into(),
-            enemy_id: "heroes".into(),
-            is_blocked: false,
-            is_defeated: false,
-            damage_assigned: false,
-            is_required_for_conquest: false,
-            summoned_by_instance_id: None,
-            is_summoner_hidden: false,
-            attacks_blocked: vec![false; 2],
-            attacks_damage_assigned: vec![false; 2],
-            attacks_cancelled: vec![false; 2],
-            origin: CombatEnemyOrigin::EncounterOnly,
-        };
-
-        let attack = ElementalValues {
-            physical: 10,
-            fire: 0,
-            ice: 0,
-            cold_fire: 0,
-        };
-        let result = resolve_attack(&attack, &[(&enemy, def)], CombatPhase::Attack, &BTreeMap::new());
-        assert!(result.success);
-        assert_eq!(result.reputation_delta, -1);
-    }
 
     // ---- get_effective_armor ----
 
@@ -2694,32 +2603,6 @@ mod tests {
         let result = plan_defend(enemies.iter(), &target_ids, &used, &existing_bonuses, &[], None);
         // No new assignment because the target already has a bonus
         assert!(result.is_empty());
-    }
-
-    // ---- resolve_attack skips fame for summoned ----
-
-    #[test]
-    fn resolve_attack_no_fame_for_summoned() {
-        let def = get_enemy("prowlers").unwrap(); // fame 2
-        let enemy = CombatEnemy {
-            instance_id: "summoned_0_prowlers".into(),
-            enemy_id: "prowlers".into(),
-            is_blocked: false,
-            is_defeated: false,
-            damage_assigned: false,
-            is_required_for_conquest: false,
-            summoned_by_instance_id: Some("enemy_0".into()),
-            is_summoner_hidden: false,
-            attacks_blocked: vec![false],
-            attacks_damage_assigned: vec![false],
-            attacks_cancelled: vec![false],
-            origin: CombatEnemyOrigin::EncounterOnly,
-        };
-
-        let attack = ElementalValues { physical: 5, fire: 0, ice: 0, cold_fire: 0 };
-        let result = resolve_attack(&attack, &[(&enemy, def)], CombatPhase::Attack, &BTreeMap::new());
-        assert!(result.success);
-        assert_eq!(result.fame_gained, 0, "No fame for summoned enemies");
     }
 
     // =========================================================================

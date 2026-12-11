@@ -6271,3 +6271,647 @@ fn activate_unit_rejects_an_ability_outside_its_combat_phase() {
     assert_eq!(state.players[0].units[0].state, UnitState::Ready);
     assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
 }
+
+#[test]
+fn burning_shield_destroy_with_sword_of_justice_awards_bonus_fame_after_fire_resist_removal() {
+    use mk_types::ids::ModifierId;
+    use mk_types::modifier::*;
+
+    const ENEMY_SKELETAL_WARRIORS: &str = "skeletal_warriors";
+    const ENEMY_0: &str = "enemy_0";
+    const CARD_SWORD_OF_JUSTICE: &str = "sword_of_justice";
+    const CARD_CHILL: &str = "chill";
+    const MOD_REMOVE_FIRE: &str = "remove_fire_resist_mod";
+
+    // skeletal_warriors: Fire resistant, 3 physical, armor 4, fame 1.
+    let mut state = setup_combat_game(&[ENEMY_SKELETAL_WARRIORS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.players[0].hand = vec![CardId::from(CARD_SWORD_OF_JUSTICE)];
+    state.players[0].fame = 0;
+    state.players[0].enemies_defeated_this_turn = 0;
+    push_burning_shield_modifier(
+        &mut state,
+        0,
+        mk_types::modifier::BurningShieldMode::Destroy,
+        0,
+    );
+    let pid = state.players[0].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_REMOVE_FIRE),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_CHILL),
+            player_id: pid.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::OneEnemy {
+            enemy_id: ENEMY_0.to_string(),
+        },
+        effect: ModifierEffect::RemoveFireResistance,
+        created_at_round: state.round,
+        created_by_player_id: pid,
+    });
+    state.players[0].combat_accumulator.block_elements = ElementalValues {
+        physical: 5,
+        fire: 0,
+        ice: 0,
+        cold_fire: 0,
+    };
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::PlayCardPowered { card_id, .. }
+            if card_id.as_str() == CARD_SWORD_OF_JUSTICE
+        )
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::DeclareBlock { enemy_instance_id, attack_index: 0 }
+            if enemy_instance_id.as_str() == ENEMY_0
+        )
+    });
+
+    let combat = state.combat.as_ref().unwrap();
+    assert!(combat.enemies[0].is_defeated);
+    // Base fame (1) + Sword of Justice (+1) = 2
+    assert_eq!(state.players[0].fame, 2);
+    assert_eq!(combat.fame_gained, 2);
+    assert_eq!(state.players[0].enemies_defeated_this_turn, 1);
+}
+
+#[test]
+fn defeat_if_blocked_with_sword_of_justice_awards_bonus_fame_after_fire_resist_removal() {
+    use mk_data::units::UNIT_DELPHANA_MASTERS;
+    use mk_types::ids::UnitInstanceId;
+
+    const ENEMY_SKELETAL_WARRIORS: &str = "skeletal_warriors";
+    const ENEMY_0: &str = "enemy_0";
+    const CARD_SWORD_OF_JUSTICE: &str = "sword_of_justice";
+    const UNIT_DM_WHITE: &str = "unit_dm_white";
+    const UNIT_DM_RED: &str = "unit_dm_red";
+    const DELPHANA_DESTROY_IF_BLOCKED_ABILITY: usize = 1;
+    const DELPHANA_STRIP_DEFENSES_ABILITY: usize = 3;
+
+    // skeletal_warriors: Fire resistant, 3 physical, armor 4, fame 1.
+    let mut state = setup_combat_game(&[ENEMY_SKELETAL_WARRIORS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.players[0].hand = vec![CardId::from(CARD_SWORD_OF_JUSTICE)];
+    state.players[0].fame = 0;
+    state.players[0].enemies_defeated_this_turn = 0;
+    state.players[0].pure_mana = [ManaColor::White, ManaColor::Red]
+        .into_iter()
+        .map(|color| ManaToken {
+            color,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        })
+        .collect();
+    for uid in [UNIT_DM_WHITE, UNIT_DM_RED] {
+        state.players[0].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(uid),
+            unit_id: mk_types::ids::UnitId::from(UNIT_DELPHANA_MASTERS),
+            level: 4,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: vec![],
+            mana_token: None,
+        });
+    }
+    state.players[0].combat_accumulator.block_elements = ElementalValues {
+        physical: 5,
+        fire: 0,
+        ice: 0,
+        cold_fire: 0,
+    };
+
+    let mut undo = UndoStack::new();
+    // 1. Strip Fire resistance via Delphana Masters white ability.
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::ActivateUnit { unit_instance_id, ability_index }
+            if unit_instance_id.as_str() == UNIT_DM_WHITE
+                && *ability_index == DELPHANA_STRIP_DEFENSES_ABILITY
+        )
+    });
+    // 2. Apply DefeatIfBlocked via Delphana Masters red ability (now legal because Fire resist is stripped).
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::ActivateUnit { unit_instance_id, ability_index }
+            if unit_instance_id.as_str() == UNIT_DM_RED
+                && *ability_index == DELPHANA_DESTROY_IF_BLOCKED_ABILITY
+        )
+    });
+    // 3. Play powered Sword of Justice.
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::PlayCardPowered { card_id, .. }
+            if card_id.as_str() == CARD_SWORD_OF_JUSTICE
+        )
+    });
+    // 4. Block skeletal_warriors and end Block phase to trigger DefeatIfBlocked.
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::DeclareBlock { enemy_instance_id, attack_index: 0 }
+            if enemy_instance_id.as_str() == ENEMY_0
+        )
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::EndCombatPhase)
+    });
+
+    let combat = state.combat.as_ref().unwrap();
+    assert!(combat.enemies[0].is_defeated);
+    // Base fame (1) + Sword of Justice (+1) = 2
+    assert_eq!(state.players[0].fame, 2);
+    assert_eq!(combat.fame_gained, 2);
+    assert_eq!(state.players[0].enemies_defeated_this_turn, 1);
+}
+
+#[test]
+fn disintegrate_and_tornado_with_sword_of_justice_award_bonus_fame() {
+    const ENEMY_PROWLERS: &str = "prowlers";
+    const CARD_SWORD_OF_JUSTICE: &str = "sword_of_justice";
+    const CARD_DEMOLISH: &str = "demolish";
+    const CARD_WHIRLWIND: &str = "whirlwind";
+
+    for (spell_id, spell_mana) in [
+        (CARD_DEMOLISH, ManaColor::Red),
+        (CARD_WHIRLWIND, ManaColor::White),
+    ] {
+        // prowlers: fame 2, no resistances, no arcane immunity.
+        let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        state.time_of_day = TimeOfDay::Night;
+        state.source.dice.clear();
+        state.players[0].fame = 0;
+        state.players[0].enemies_defeated_this_turn = 0;
+        state.players[0].hand = vec![CardId::from(CARD_SWORD_OF_JUSTICE), CardId::from(spell_id)];
+        state.players[0].pure_mana = [spell_mana, ManaColor::Black]
+            .into_iter()
+            .map(|color| ManaToken {
+                color,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            })
+            .collect();
+
+        let mut undo = UndoStack::new();
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(
+                action,
+                LegalAction::PlayCardPowered { card_id, .. }
+                if card_id.as_str() == CARD_SWORD_OF_JUSTICE
+            )
+        });
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(
+                action,
+                LegalAction::PlayCardPowered { card_id, .. }
+                if card_id.as_str() == spell_id
+            )
+        });
+
+        let combat = state.combat.as_ref().unwrap();
+        assert!(
+            combat.enemies[0].is_defeated,
+            "{spell_id} powered should defeat prowlers"
+        );
+        // Base fame (2) + Sword of Justice (+1) = 3
+        assert_eq!(state.players[0].fame, 3, "{spell_id} player.fame");
+        assert_eq!(combat.fame_gained, 3, "{spell_id} combat.fame_gained");
+        assert_eq!(
+            state.players[0].enemies_defeated_this_turn, 1,
+            "{spell_id} enemies_defeated_this_turn"
+        );
+    }
+}
+
+#[test]
+fn summoned_enemy_defeat_awards_zero_fame_rep_and_count_across_all_paths() {
+    use mk_types::ids::ModifierId;
+    use mk_types::modifier::*;
+
+    const ENEMY_THUGS_GRAY: &str = "thugs_gray";
+    const ENEMY_MINOTAUR: &str = "minotaur";
+    const ENEMY_PROWLERS: &str = "prowlers";
+    const ENEMY_0: &str = "enemy_0";
+    const SUMMONER_ID: &str = "enemy_summoner";
+    const CARD_SWORD_OF_JUSTICE: &str = "sword_of_justice";
+    const CARD_DEMOLISH: &str = "demolish";
+    const CARD_MARCH: &str = "march";
+    const MOD_DEFEAT_IF_BLOCKED: &str = "defeat_if_blocked_summoned";
+    const MOD_SCOUT_BONUS: &str = "scout_bonus_summoned";
+
+    let setup_combat_with_artifact = |phase: CombatPhase, artifact_id: &str, is_summoned: bool| {
+        // thugs_gray: fame 2, reputation_bonus +1, attack 3 physical, armor 5.
+        let mut state = setup_combat_game(&[ENEMY_THUGS_GRAY]);
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.phase = phase;
+            if is_summoned {
+                combat.enemies[0].summoned_by_instance_id =
+                    Some(CombatInstanceId::from(SUMMONER_ID));
+            }
+        }
+        state.players[0].fame = 0;
+        state.players[0].reputation = 0;
+        state.players[0].enemies_defeated_this_turn = 0;
+        state.players[0].hand = vec![CardId::from(artifact_id)];
+        if is_summoned {
+            let pid = state.players[0].id.clone();
+            state.active_modifiers.push(ActiveModifier {
+                id: ModifierId::from(MOD_SCOUT_BONUS),
+                source: ModifierSource::Unit {
+                    unit_index: 0,
+                    player_id: pid.clone(),
+                },
+                duration: ModifierDuration::Turn,
+                scope: ModifierScope::SelfScope,
+                effect: ModifierEffect::ScoutFameBonus {
+                    revealed_enemy_ids: vec![ENEMY_THUGS_GRAY.to_string()],
+                    fame: 2,
+                },
+                created_at_round: state.round,
+                created_by_player_id: pid,
+            });
+        }
+        state
+    };
+
+    // 1. BurningShieldMode::Destroy with Sword of Justice powered:
+    //    paired outcomes prove Sword of Justice awards base+1 on an ordinary enemy and 0 on summoned.
+    for (artifact_id, is_summoned, expected_fame, expected_rep, expected_count) in [
+        (CARD_SWORD_OF_JUSTICE, false, 3u32, 1i8, 1u32),
+        (CARD_SWORD_OF_JUSTICE, true, 0u32, 0i8, 0u32),
+    ] {
+        let mut state = setup_combat_with_artifact(CombatPhase::Block, artifact_id, is_summoned);
+        push_burning_shield_modifier(
+            &mut state,
+            0,
+            mk_types::modifier::BurningShieldMode::Destroy,
+            0,
+        );
+        state.players[0].combat_accumulator.block_elements.physical = 6;
+
+        let mut undo = UndoStack::new();
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(
+                action,
+                LegalAction::PlayCardPowered { card_id, .. }
+                if card_id.as_str() == artifact_id
+            )
+        });
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(
+                action,
+                LegalAction::DeclareBlock { enemy_instance_id, attack_index: 0 }
+                if enemy_instance_id.as_str() == ENEMY_0
+            )
+        });
+
+        let combat = state.combat.as_ref().unwrap();
+        assert!(combat.enemies[0].is_defeated);
+        assert_eq!(
+            state.players[0].fame, expected_fame,
+            "{artifact_id} (summoned={is_summoned}) burning shield fame"
+        );
+        assert_eq!(
+            combat.fame_gained, expected_fame,
+            "{artifact_id} (summoned={is_summoned}) burning shield combat fame"
+        );
+        assert_eq!(state.players[0].reputation, expected_rep);
+        assert_eq!(state.players[0].enemies_defeated_this_turn, expected_count);
+    }
+
+    // 2. DefeatIfBlocked vs summoned enemy with Sword of Justice powered.
+    {
+        let mut state =
+            setup_combat_with_artifact(CombatPhase::Block, CARD_SWORD_OF_JUSTICE, true);
+        let pid = state.players[0].id.clone();
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_DEFEAT_IF_BLOCKED),
+            source: ModifierSource::Unit {
+                unit_index: 0,
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::OneEnemy {
+                enemy_id: ENEMY_0.to_string(),
+            },
+            effect: ModifierEffect::DefeatIfBlocked,
+            created_at_round: state.round,
+            created_by_player_id: pid,
+        });
+        state.players[0].combat_accumulator.block_elements.physical = 6;
+
+        let mut undo = UndoStack::new();
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(
+                action,
+                LegalAction::PlayCardPowered { card_id, .. }
+                if card_id.as_str() == CARD_SWORD_OF_JUSTICE
+            )
+        });
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(
+                action,
+                LegalAction::DeclareBlock { enemy_instance_id, attack_index: 0 }
+                if enemy_instance_id.as_str() == ENEMY_0
+            )
+        });
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(action, LegalAction::EndCombatPhase)
+        });
+
+        let combat = state.combat.as_ref().unwrap();
+        assert!(combat.enemies[0].is_defeated);
+        assert_eq!(state.players[0].fame, 0);
+        assert_eq!(combat.fame_gained, 0);
+        assert_eq!(state.players[0].reputation, 0);
+        assert_eq!(state.players[0].enemies_defeated_this_turn, 0);
+    }
+
+    // 3. ResolveAttack with basic Sword of Justice: paired outcomes prove
+    //    ordinary enemy gets base+1 fame while summoned enemy gets 0 fame and 0 count.
+    for (is_summoned, expected_fame, expected_rep, expected_count) in [
+        (false, 3u32, 1i8, 1u32),
+        (true, 0u32, 0i8, 0u32),
+    ] {
+        let mut state =
+            setup_combat_with_artifact(CombatPhase::Attack, CARD_SWORD_OF_JUSTICE, is_summoned);
+        state.players[0].hand.push(CardId::from(CARD_MARCH));
+        state.players[0].combat_accumulator.attack.normal = 10;
+        state.players[0].combat_accumulator.attack.normal_elements.physical = 10;
+
+        let mut undo = UndoStack::new();
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(
+                action,
+                LegalAction::PlayCardBasic { card_id, .. }
+                if card_id.as_str() == CARD_SWORD_OF_JUSTICE
+            )
+        });
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(action, LegalAction::SubsetSelect { index: 0 })
+        });
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(action, LegalAction::ResolveAttack)
+        });
+
+        let combat = state.combat.as_ref().unwrap();
+        assert!(combat.enemies[0].is_defeated);
+        assert_eq!(
+            state.players[0].fame, expected_fame,
+            "basic Sword of Justice (summoned={is_summoned}) fame"
+        );
+        assert_eq!(
+            combat.fame_gained, expected_fame,
+            "basic Sword of Justice (summoned={is_summoned}) combat fame"
+        );
+        assert_eq!(state.players[0].reputation, expected_rep);
+        assert_eq!(state.players[0].enemies_defeated_this_turn, expected_count);
+    }
+
+    // 4. SelectCombatEnemy template.defeat (powered Disintegrate) with an explicit
+    //    target choice between a summoned Minotaur and an ordinary Prowlers.
+    {
+        let mut state = setup_combat_game(&[ENEMY_MINOTAUR, ENEMY_PROWLERS]);
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::Attack;
+            combat.enemies[0].summoned_by_instance_id =
+                Some(CombatInstanceId::from(SUMMONER_ID));
+        }
+        state.time_of_day = TimeOfDay::Night;
+        state.source.dice.clear();
+        state.players[0].fame = 0;
+        state.players[0].reputation = 0;
+        state.players[0].enemies_defeated_this_turn = 0;
+        state.players[0].hand = vec![
+            CardId::from(CARD_SWORD_OF_JUSTICE),
+            CardId::from(CARD_DEMOLISH),
+        ];
+        state.players[0].pure_mana = [ManaColor::Red, ManaColor::Black]
+            .into_iter()
+            .map(|color| ManaToken {
+                color,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            })
+            .collect();
+        let pid = state.players[0].id.clone();
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_SCOUT_BONUS),
+            source: ModifierSource::Unit {
+                unit_index: 0,
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::ScoutFameBonus {
+                revealed_enemy_ids: vec![ENEMY_MINOTAUR.to_string()],
+                fame: 2,
+            },
+            created_at_round: state.round,
+            created_by_player_id: pid,
+        });
+
+        let mut undo = UndoStack::new();
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(
+                action,
+                LegalAction::PlayCardPowered { card_id, .. }
+                if card_id.as_str() == CARD_SWORD_OF_JUSTICE
+            )
+        });
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(
+                action,
+                LegalAction::PlayCardPowered { card_id, .. }
+                if card_id.as_str() == CARD_DEMOLISH
+            )
+        });
+        // Two eligible enemies create a pending choice; choose index 0 (summoned Minotaur).
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(action, LegalAction::ResolveChoice { choice_index: 0 })
+        });
+
+        let combat = state.combat.as_ref().unwrap();
+        assert!(combat.enemies[0].is_defeated, "summoned Minotaur must be defeated");
+        assert!(!combat.enemies[1].is_defeated, "ordinary Prowlers must remain alive");
+        assert_eq!(state.players[0].fame, 0);
+        assert_eq!(combat.fame_gained, 0);
+        assert_eq!(state.players[0].reputation, 0);
+        assert_eq!(state.players[0].enemies_defeated_this_turn, 0);
+    }
+}
+
+#[test]
+fn non_attack_defeat_paths_apply_scout_fame_reputation_and_defeat_counter() {
+    use mk_types::ids::ModifierId;
+    use mk_types::modifier::*;
+
+    const ENEMY_THUGS_GRAY: &str = "thugs_gray"; // fame 2, rep +1, attack 3 phys
+    const ENEMY_HEROES: &str = "heroes"; // fame 5, rep -1, attacks 5 phys + 3 phys
+    const ENEMY_0: &str = "enemy_0";
+    const CARD_WHIRLWIND: &str = "whirlwind";
+    const MOD_DEFEAT_IF_BLOCKED: &str = "defeat_if_blocked_mod";
+    const MOD_SCOUT_BONUS: &str = "scout_fame_bonus_mod";
+
+    let push_scout_bonus = |state: &mut GameState, enemy_id: &str| {
+        let pid = state.players[0].id.clone();
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_SCOUT_BONUS),
+            source: ModifierSource::Unit {
+                unit_index: 0,
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::ScoutFameBonus {
+                revealed_enemy_ids: vec![enemy_id.to_string()],
+                fame: 2,
+            },
+            created_at_round: state.round,
+            created_by_player_id: pid,
+        });
+    };
+
+    // 1. BurningShieldMode::Destroy vs thugs_gray (+1 rep) and heroes (-1 rep, including -7 clamp).
+    for (enemy_id, start_rep, expected_rep, expected_fame) in [
+        (ENEMY_THUGS_GRAY, 0, 1, 2 + 2),
+        (ENEMY_THUGS_GRAY, 7, 7, 2 + 2),
+        (ENEMY_HEROES, 0, -1, 5 + 2),
+        (ENEMY_HEROES, -7, -7, 5 + 2),
+    ] {
+        let mut state = setup_combat_game(&[enemy_id]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+        state.players[0].fame = 0;
+        state.players[0].reputation = start_rep;
+        state.players[0].enemies_defeated_this_turn = 0;
+        push_burning_shield_modifier(
+            &mut state,
+            0,
+            mk_types::modifier::BurningShieldMode::Destroy,
+            0,
+        );
+        push_scout_bonus(&mut state, enemy_id);
+        state.players[0].combat_accumulator.block_elements.physical = 10;
+
+        let mut undo = UndoStack::new();
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(
+                action,
+                LegalAction::DeclareBlock { enemy_instance_id, attack_index: 0 }
+                if enemy_instance_id.as_str() == ENEMY_0
+            )
+        });
+
+        let combat = state.combat.as_ref().unwrap();
+        assert!(combat.enemies[0].is_defeated);
+        assert_eq!(state.players[0].fame, expected_fame);
+        assert_eq!(combat.fame_gained, expected_fame);
+        assert_eq!(state.players[0].reputation, expected_rep);
+        assert_eq!(state.players[0].enemies_defeated_this_turn, 1);
+    }
+
+    // 2. DefeatIfBlocked vs thugs_gray (+1 rep) and heroes (-1 rep, 2 attacks blocked).
+    for (enemy_id, attack_count, expected_rep, expected_fame) in [
+        (ENEMY_THUGS_GRAY, 1usize, 1i8, 2 + 2),
+        (ENEMY_HEROES, 2usize, -1i8, 5 + 2),
+    ] {
+        let mut state = setup_combat_game(&[enemy_id]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+        state.players[0].fame = 0;
+        state.players[0].reputation = 0;
+        state.players[0].enemies_defeated_this_turn = 0;
+        let pid = state.players[0].id.clone();
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_DEFEAT_IF_BLOCKED),
+            source: ModifierSource::Unit {
+                unit_index: 0,
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::OneEnemy {
+                enemy_id: ENEMY_0.to_string(),
+            },
+            effect: ModifierEffect::DefeatIfBlocked,
+            created_at_round: state.round,
+            created_by_player_id: pid,
+        });
+        push_scout_bonus(&mut state, enemy_id);
+
+        let mut undo = UndoStack::new();
+        for attack_idx in 0..attack_count {
+            state.players[0].combat_accumulator.block_elements.physical += 10;
+            apply_enumerated(&mut state, &mut undo, |action| {
+                matches!(
+                    action,
+                    LegalAction::DeclareBlock { enemy_instance_id, attack_index }
+                    if enemy_instance_id.as_str() == ENEMY_0 && *attack_index == attack_idx
+                )
+            });
+        }
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(action, LegalAction::EndCombatPhase)
+        });
+
+        let combat = state.combat.as_ref().unwrap();
+        assert!(combat.enemies[0].is_defeated);
+        assert_eq!(state.players[0].fame, expected_fame);
+        assert_eq!(combat.fame_gained, expected_fame);
+        assert_eq!(state.players[0].reputation, expected_rep);
+        assert_eq!(state.players[0].enemies_defeated_this_turn, 1);
+    }
+
+    // 3. SelectCombatEnemy template.defeat (powered Whirlwind / Tornado) vs thugs_gray (+1 rep)
+    //    and heroes (-1 rep, previously skipped).
+    for (enemy_id, start_rep, expected_rep, expected_fame) in [
+        (ENEMY_THUGS_GRAY, 0, 1, 2 + 2),
+        (ENEMY_HEROES, 0, -1, 5 + 2),
+        (ENEMY_HEROES, -7, -7, 5 + 2),
+    ] {
+        let mut state = setup_combat_game(&[enemy_id]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        state.time_of_day = TimeOfDay::Night;
+        state.source.dice.clear();
+        state.players[0].fame = 0;
+        state.players[0].reputation = start_rep;
+        state.players[0].enemies_defeated_this_turn = 0;
+        state.players[0].hand = vec![CardId::from(CARD_WHIRLWIND)];
+        state.players[0].pure_mana = [ManaColor::White, ManaColor::Black]
+            .into_iter()
+            .map(|color| ManaToken {
+                color,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            })
+            .collect();
+        push_scout_bonus(&mut state, enemy_id);
+
+        let mut undo = UndoStack::new();
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(
+                action,
+                LegalAction::PlayCardPowered { card_id, .. }
+                if card_id.as_str() == CARD_WHIRLWIND
+            )
+        });
+
+        let combat = state.combat.as_ref().unwrap();
+        assert!(combat.enemies[0].is_defeated);
+        assert_eq!(state.players[0].fame, expected_fame);
+        assert_eq!(combat.fame_gained, expected_fame);
+        assert_eq!(state.players[0].reputation, expected_rep);
+        assert_eq!(state.players[0].enemies_defeated_this_turn, 1);
+    }
+}
