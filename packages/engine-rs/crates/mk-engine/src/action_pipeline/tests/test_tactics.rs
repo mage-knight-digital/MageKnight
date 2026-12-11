@@ -1,4 +1,14 @@
 use super::*;
+use mk_data::cards::{
+    CARD_CONCENTRATION, CARD_CRYSTALLIZE, CARD_DETERMINATION, CARD_IMPROVISATION, CARD_MARCH,
+    CARD_PROMISE, CARD_RAGE, CARD_STAMINA, CARD_SWIFTNESS, CARD_THREATEN,
+};
+use mk_data::enemies::ENEMY_PROWLERS;
+use mk_data::tactics::{
+    TACTIC_EARLY_BIRD, TACTIC_FROM_THE_DUSK, TACTIC_GREAT_START, TACTIC_LONG_NIGHT,
+    TACTIC_MANA_SEARCH, TACTIC_MANA_STEAL, TACTIC_MIDNIGHT_MEDITATION, TACTIC_PLANNING,
+    TACTIC_PREPARATION, TACTIC_RETHINK, TACTIC_SPARING_POWER, TACTIC_THE_RIGHT_MOMENT,
+};
 
 // =========================================================================
 // Tactic effects — integration tests
@@ -18,7 +28,7 @@ fn select_great_start_draws_two_cards() {
         &mut undo,
         0,
         &LegalAction::SelectTactic {
-            tactic_id: mk_types::ids::TacticId::from("great_start"),
+            tactic_id: mk_types::ids::TacticId::from(TACTIC_GREAT_START),
         },
         epoch,
     )
@@ -43,7 +53,7 @@ fn select_great_start_empty_deck_draws_nothing() {
         &mut undo,
         0,
         &LegalAction::SelectTactic {
-            tactic_id: mk_types::ids::TacticId::from("great_start"),
+            tactic_id: mk_types::ids::TacticId::from(TACTIC_GREAT_START),
         },
         epoch,
     )
@@ -63,7 +73,7 @@ fn select_rethink_creates_pending() {
         &mut undo,
         0,
         &LegalAction::SelectTactic {
-            tactic_id: mk_types::ids::TacticId::from("rethink"),
+            tactic_id: mk_types::ids::TacticId::from(TACTIC_RETHINK),
         },
         epoch,
     )
@@ -86,13 +96,13 @@ fn rethink_resolution_swaps_cards() {
     let mut state = create_solo_game(42, Hero::Arythea);
     // Set up known hand
     state.players[0].hand = vec![
-        CardId::from("march"),
-        CardId::from("stamina"),
-        CardId::from("rage"),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_STAMINA),
+        CardId::from(CARD_RAGE),
     ];
     state.players[0].deck = vec![
-        CardId::from("swiftness"),
-        CardId::from("concentration"),
+        CardId::from(CARD_SWIFTNESS),
+        CardId::from(CARD_CONCENTRATION),
     ];
     state.players[0].discard.clear();
 
@@ -105,7 +115,7 @@ fn rethink_resolution_swaps_cards() {
         &mut undo,
         0,
         &LegalAction::SelectTactic {
-            tactic_id: mk_types::ids::TacticId::from("rethink"),
+            tactic_id: mk_types::ids::TacticId::from(TACTIC_RETHINK),
         },
         epoch,
     )
@@ -133,15 +143,15 @@ fn rethink_resolution_swaps_cards() {
     // Pending should be cleared
     assert!(!state.players[0].pending.has_active());
     // march and rage were removed; stamina should still be there
-    assert!(state.players[0].hand.contains(&CardId::from("stamina")));
+    assert!(state.players[0].hand.contains(&CardId::from(CARD_STAMINA)));
 }
 
 #[test]
 fn rethink_empty_set_keeps_hand_unchanged() {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.players[0].hand = vec![
-        CardId::from("march"),
-        CardId::from("stamina"),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_STAMINA),
     ];
 
     let mut undo = UndoStack::new();
@@ -152,7 +162,7 @@ fn rethink_empty_set_keeps_hand_unchanged() {
         &mut undo,
         0,
         &LegalAction::SelectTactic {
-            tactic_id: mk_types::ids::TacticId::from("rethink"),
+            tactic_id: mk_types::ids::TacticId::from(TACTIC_RETHINK),
         },
         epoch,
     )
@@ -186,7 +196,7 @@ fn select_mana_steal_creates_pending() {
         &mut undo,
         0,
         &LegalAction::SelectTactic {
-            tactic_id: mk_types::ids::TacticId::from("mana_steal"),
+            tactic_id: mk_types::ids::TacticId::from(TACTIC_MANA_STEAL),
         },
         epoch,
     )
@@ -210,7 +220,7 @@ fn mana_steal_resolution_marks_die() {
         &mut undo,
         0,
         &LegalAction::SelectTactic {
-            tactic_id: mk_types::ids::TacticId::from("mana_steal"),
+            tactic_id: mk_types::ids::TacticId::from(TACTIC_MANA_STEAL),
         },
         epoch,
     )
@@ -257,7 +267,7 @@ fn mana_steal_die_counts_as_mana_source_for_card_playability() {
     state.players[0].crystals = Crystals::default();
 
     // Ensure march (green-powered, GainMove) is in hand
-    let march_id = CardId::from("march");
+    let march_id = CardId::from(CARD_MARCH);
     if !state.players[0].hand.iter().any(|c| *c == march_id) {
         state.players[0].hand.push(march_id.clone());
     }
@@ -355,7 +365,7 @@ fn select_preparation_creates_pending_with_deck_snapshot() {
         &mut undo,
         0,
         &LegalAction::SelectTactic {
-            tactic_id: mk_types::ids::TacticId::from("preparation"),
+            tactic_id: mk_types::ids::TacticId::from(TACTIC_PREPARATION),
         },
         epoch,
     )
@@ -380,7 +390,7 @@ fn preparation_resolution_moves_card_to_hand() {
         &mut undo,
         0,
         &LegalAction::SelectTactic {
-            tactic_id: mk_types::ids::TacticId::from("preparation"),
+            tactic_id: mk_types::ids::TacticId::from(TACTIC_PREPARATION),
         },
         epoch,
     )
@@ -418,8 +428,8 @@ fn preparation_resolution_moves_card_to_hand() {
 
 #[test]
 fn activate_the_right_moment_sets_extra_turn() {
-    let mut state = setup_playing_game(vec!["march"]);
-    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from("the_right_moment"));
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from(TACTIC_THE_RIGHT_MOMENT));
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -439,14 +449,14 @@ fn activate_the_right_moment_sets_extra_turn() {
 
 #[test]
 fn activate_long_night_moves_discard_to_deck() {
-    let mut state = setup_playing_game(vec!["march"]);
-    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from("long_night"));
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from(TACTIC_LONG_NIGHT));
     state.players[0].deck.clear();
     state.players[0].discard = vec![
-        CardId::from("stamina"),
-        CardId::from("rage"),
-        CardId::from("swiftness"),
-        CardId::from("concentration"),
+        CardId::from(CARD_STAMINA),
+        CardId::from(CARD_RAGE),
+        CardId::from(CARD_SWIFTNESS),
+        CardId::from(CARD_CONCENTRATION),
     ];
 
     let mut undo = UndoStack::new();
@@ -469,9 +479,9 @@ fn activate_long_night_moves_discard_to_deck() {
 
 #[test]
 fn activate_midnight_meditation_creates_pending() {
-    let mut state = setup_playing_game(vec!["march", "stamina", "rage"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH, CARD_STAMINA, CARD_RAGE]);
     state.players[0].selected_tactic =
-        Some(mk_types::ids::TacticId::from("midnight_meditation"));
+        Some(mk_types::ids::TacticId::from(TACTIC_MIDNIGHT_MEDITATION));
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -499,10 +509,10 @@ fn activate_midnight_meditation_creates_pending() {
 
 #[test]
 fn midnight_meditation_resolution_swaps_cards() {
-    let mut state = setup_playing_game(vec!["march", "stamina", "rage"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH, CARD_STAMINA, CARD_RAGE]);
     state.players[0].selected_tactic =
-        Some(mk_types::ids::TacticId::from("midnight_meditation"));
-    state.players[0].deck = vec![CardId::from("swiftness"), CardId::from("concentration")];
+        Some(mk_types::ids::TacticId::from(TACTIC_MIDNIGHT_MEDITATION));
+    state.players[0].deck = vec![CardId::from(CARD_SWIFTNESS), CardId::from(CARD_CONCENTRATION)];
     state.players[0].discard.clear();
 
     let mut undo = UndoStack::new();
@@ -537,14 +547,14 @@ fn midnight_meditation_resolution_swaps_cards() {
 
     // 3 cards: rage (kept) + 2 drawn
     assert_eq!(state.players[0].hand.len(), 3);
-    assert!(state.players[0].hand.contains(&CardId::from("rage")));
+    assert!(state.players[0].hand.contains(&CardId::from(CARD_RAGE)));
     assert!(!state.players[0].pending.has_active());
 }
 
 #[test]
 fn mana_search_single_die_via_subset() {
-    let mut state = setup_playing_game(vec!["march"]);
-    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from("mana_search"));
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from(TACTIC_MANA_SEARCH));
 
     let mut undo = UndoStack::new();
 
@@ -565,8 +575,8 @@ fn mana_search_single_die_via_subset() {
 
 #[test]
 fn mana_search_two_dice_auto_confirm() {
-    let mut state = setup_playing_game(vec!["march"]);
-    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from("mana_search"));
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from(TACTIC_MANA_SEARCH));
 
     let available_count = state
         .source
@@ -594,9 +604,9 @@ fn mana_search_two_dice_auto_confirm() {
 
 #[test]
 fn sparing_power_stash_moves_deck_top_to_storage() {
-    let mut state = setup_playing_game(vec!["march"]);
-    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from("sparing_power"));
-    state.players[0].deck = vec![CardId::from("swiftness"), CardId::from("concentration")];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from(TACTIC_SPARING_POWER));
+    state.players[0].deck = vec![CardId::from(CARD_SWIFTNESS), CardId::from(CARD_CONCENTRATION)];
     state.players[0].flags.insert(PlayerFlags::BEFORE_TURN_TACTIC_PENDING);
     state.players[0].pending.active = Some(ActivePending::TacticDecision(
         PendingTacticDecision::SparingPower,
@@ -619,7 +629,7 @@ fn sparing_power_stash_moves_deck_top_to_storage() {
     assert_eq!(state.players[0].tactic_state.sparing_power_stored.len(), 1);
     assert_eq!(
         state.players[0].tactic_state.sparing_power_stored[0],
-        CardId::from("swiftness")
+        CardId::from(CARD_SWIFTNESS)
     );
     assert_eq!(state.players[0].deck.len(), 1);
     assert!(!state.players[0].pending.has_active());
@@ -628,11 +638,11 @@ fn sparing_power_stash_moves_deck_top_to_storage() {
 
 #[test]
 fn sparing_power_take_moves_stored_to_hand() {
-    let mut state = setup_playing_game(vec!["march"]);
-    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from("sparing_power"));
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from(TACTIC_SPARING_POWER));
     state.players[0].tactic_state.sparing_power_stored = vec![
-        CardId::from("swiftness"),
-        CardId::from("concentration"),
+        CardId::from(CARD_SWIFTNESS),
+        CardId::from(CARD_CONCENTRATION),
     ];
     state.players[0].flags.insert(PlayerFlags::BEFORE_TURN_TACTIC_PENDING);
     state.players[0].pending.active = Some(ActivePending::TacticDecision(
@@ -656,8 +666,8 @@ fn sparing_power_take_moves_stored_to_hand() {
     .unwrap();
 
     assert_eq!(state.players[0].hand.len(), initial_hand + 2);
-    assert!(state.players[0].hand.contains(&CardId::from("swiftness")));
-    assert!(state.players[0].hand.contains(&CardId::from("concentration")));
+    assert!(state.players[0].hand.contains(&CardId::from(CARD_SWIFTNESS)));
+    assert!(state.players[0].hand.contains(&CardId::from(CARD_CONCENTRATION)));
     assert!(state.players[0].tactic_state.sparing_power_stored.is_empty());
     assert!(state.players[0].flags.contains(PlayerFlags::TACTIC_FLIPPED));
     assert!(!state.players[0].flags.contains(PlayerFlags::BEFORE_TURN_TACTIC_PENDING));
@@ -675,7 +685,7 @@ fn turn_order_sorted_by_tactic_number() {
         &mut undo,
         0,
         &LegalAction::SelectTactic {
-            tactic_id: mk_types::ids::TacticId::from("planning"),
+            tactic_id: mk_types::ids::TacticId::from(TACTIC_PLANNING),
         },
         epoch,
     )
@@ -694,8 +704,8 @@ fn turn_order_sorted_by_tactic_number() {
 fn rethink_pending_enumeration() {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.players[0].hand = vec![
-        CardId::from("march"),
-        CardId::from("stamina"),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_STAMINA),
     ];
 
     let mut undo = UndoStack::new();
@@ -707,7 +717,7 @@ fn rethink_pending_enumeration() {
         &mut undo,
         0,
         &LegalAction::SelectTactic {
-            tactic_id: mk_types::ids::TacticId::from("rethink"),
+            tactic_id: mk_types::ids::TacticId::from(TACTIC_RETHINK),
         },
         epoch,
     )
@@ -742,7 +752,7 @@ fn mana_steal_pending_enumeration() {
         &mut undo,
         0,
         &LegalAction::SelectTactic {
-            tactic_id: mk_types::ids::TacticId::from("mana_steal"),
+            tactic_id: mk_types::ids::TacticId::from(TACTIC_MANA_STEAL),
         },
         epoch,
     )
@@ -768,9 +778,9 @@ fn mana_steal_pending_enumeration() {
 
 #[test]
 fn activate_tactic_enumerated_for_trm() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.players[0].selected_tactic =
-        Some(mk_types::ids::TacticId::from("the_right_moment"));
+        Some(mk_types::ids::TacticId::from(TACTIC_THE_RIGHT_MOMENT));
 
     let undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -783,9 +793,9 @@ fn activate_tactic_enumerated_for_trm() {
 
 #[test]
 fn activate_tactic_not_enumerated_after_flip() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.players[0].selected_tactic =
-        Some(mk_types::ids::TacticId::from("the_right_moment"));
+        Some(mk_types::ids::TacticId::from(TACTIC_THE_RIGHT_MOMENT));
     state.players[0].flags.insert(PlayerFlags::TACTIC_FLIPPED);
 
     let undo = UndoStack::new();
@@ -799,8 +809,8 @@ fn activate_tactic_not_enumerated_after_flip() {
 
 #[test]
 fn mana_search_enumerated_for_mana_search_tactic() {
-    let mut state = setup_playing_game(vec!["march"]);
-    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from("mana_search"));
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from(TACTIC_MANA_SEARCH));
 
     let undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -813,8 +823,8 @@ fn mana_search_enumerated_for_mana_search_tactic() {
 
 #[test]
 fn mana_search_not_enumerated_after_use() {
-    let mut state = setup_playing_game(vec!["march"]);
-    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from("mana_search"));
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from(TACTIC_MANA_SEARCH));
     state.players[0].tactic_state.mana_search_used_this_turn = true;
 
     let undo = UndoStack::new();
@@ -828,9 +838,9 @@ fn mana_search_not_enumerated_after_use() {
 
 #[test]
 fn activate_trm_during_combat() {
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     state.players[0].selected_tactic =
-        Some(mk_types::ids::TacticId::from("the_right_moment"));
+        Some(mk_types::ids::TacticId::from(TACTIC_THE_RIGHT_MOMENT));
 
     let undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -843,10 +853,10 @@ fn activate_trm_during_combat() {
 
 #[test]
 fn long_night_enumerated_when_deck_empty() {
-    let mut state = setup_playing_game(vec!["march"]);
-    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from("long_night"));
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from(TACTIC_LONG_NIGHT));
     state.players[0].deck.clear();
-    state.players[0].discard = vec![CardId::from("stamina")];
+    state.players[0].discard = vec![CardId::from(CARD_STAMINA)];
 
     let undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -859,10 +869,10 @@ fn long_night_enumerated_when_deck_empty() {
 
 #[test]
 fn long_night_not_enumerated_when_deck_not_empty() {
-    let mut state = setup_playing_game(vec!["march"]);
-    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from("long_night"));
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from(TACTIC_LONG_NIGHT));
     // deck is not empty (default from setup)
-    state.players[0].discard = vec![CardId::from("stamina")];
+    state.players[0].discard = vec![CardId::from(CARD_STAMINA)];
 
     let undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -879,7 +889,7 @@ fn long_night_not_enumerated_when_deck_not_empty() {
 
 #[test]
 fn tactic_selection_not_enumerated_during_player_turns() {
-    let state = setup_playing_game(vec!["march"]);
+    let state = setup_playing_game(vec![CARD_MARCH]);
     // Already in PlayerTurns phase
     assert_eq!(state.round_phase, RoundPhase::PlayerTurns);
 
@@ -965,7 +975,7 @@ fn night_tactics_available_after_round_end() {
 
     // Empty deck AND reduce hand to 1 card so round ends after playing it
     state.players[0].deck.clear();
-    state.players[0].hand = vec![CardId::from("march")];
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
 
     // Play the last card and end turn — hand+deck both empty triggers round end
     play_card(&mut state, 0, 0, false, None).unwrap();
@@ -988,9 +998,9 @@ fn night_tactics_available_after_round_end() {
         })
         .collect();
 
-    assert!(tactic_ids.contains(&"from_the_dusk"), "Night tactic should be available");
+    assert!(tactic_ids.contains(&TACTIC_FROM_THE_DUSK), "Night tactic should be available");
     assert!(
-        !tactic_ids.contains(&"early_bird"),
+        !tactic_ids.contains(&TACTIC_EARLY_BIRD),
         "Day tactic should NOT be available at night"
     );
 }
@@ -1006,7 +1016,7 @@ fn pending_rethink_blocks_all_normal_actions() {
         &mut undo,
         0,
         &LegalAction::SelectTactic {
-            tactic_id: mk_types::ids::TacticId::from("rethink"),
+            tactic_id: mk_types::ids::TacticId::from(TACTIC_RETHINK),
         },
         epoch,
     )
@@ -1044,7 +1054,7 @@ fn pending_mana_steal_blocks_normal_actions() {
         &mut undo,
         0,
         &LegalAction::SelectTactic {
-            tactic_id: mk_types::ids::TacticId::from("mana_steal"),
+            tactic_id: mk_types::ids::TacticId::from(TACTIC_MANA_STEAL),
         },
         epoch,
     )
@@ -1077,7 +1087,7 @@ fn pending_preparation_blocks_normal_actions() {
         &mut undo,
         0,
         &LegalAction::SelectTactic {
-            tactic_id: mk_types::ids::TacticId::from("preparation"),
+            tactic_id: mk_types::ids::TacticId::from(TACTIC_PREPARATION),
         },
         epoch,
     )
@@ -1101,9 +1111,9 @@ fn pending_preparation_blocks_normal_actions() {
 
 #[test]
 fn midnight_meditation_not_activatable_after_move() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.players[0].selected_tactic =
-        Some(mk_types::ids::TacticId::from("midnight_meditation"));
+        Some(mk_types::ids::TacticId::from(TACTIC_MIDNIGHT_MEDITATION));
     state.players[0].flags.insert(PlayerFlags::HAS_MOVED_THIS_TURN);
 
     let undo = UndoStack::new();
@@ -1117,9 +1127,9 @@ fn midnight_meditation_not_activatable_after_move() {
 
 #[test]
 fn midnight_meditation_not_activatable_after_action() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.players[0].selected_tactic =
-        Some(mk_types::ids::TacticId::from("midnight_meditation"));
+        Some(mk_types::ids::TacticId::from(TACTIC_MIDNIGHT_MEDITATION));
     state.players[0]
         .flags
         .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
@@ -1137,7 +1147,7 @@ fn midnight_meditation_not_activatable_after_action() {
 fn midnight_meditation_not_activatable_with_empty_hand() {
     let mut state = setup_playing_game(vec![]);
     state.players[0].selected_tactic =
-        Some(mk_types::ids::TacticId::from("midnight_meditation"));
+        Some(mk_types::ids::TacticId::from(TACTIC_MIDNIGHT_MEDITATION));
 
     let undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -1150,9 +1160,9 @@ fn midnight_meditation_not_activatable_with_empty_hand() {
 
 #[test]
 fn the_right_moment_not_activatable_after_round_announced() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.players[0].selected_tactic =
-        Some(mk_types::ids::TacticId::from("the_right_moment"));
+        Some(mk_types::ids::TacticId::from(TACTIC_THE_RIGHT_MOMENT));
     state.end_of_round_announced_by = Some(state.players[0].id.clone());
 
     let undo = UndoStack::new();
@@ -1166,9 +1176,9 @@ fn the_right_moment_not_activatable_after_round_announced() {
 
 #[test]
 fn long_night_not_activatable_with_nonempty_deck() {
-    let mut state = setup_playing_game(vec!["march"]);
-    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from("long_night"));
-    state.players[0].discard = vec![CardId::from("stamina")];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from(TACTIC_LONG_NIGHT));
+    state.players[0].discard = vec![CardId::from(CARD_STAMINA)];
     // deck is not empty by default
 
     let undo = UndoStack::new();
@@ -1182,8 +1192,8 @@ fn long_night_not_activatable_with_nonempty_deck() {
 
 #[test]
 fn long_night_not_activatable_with_empty_discard() {
-    let mut state = setup_playing_game(vec!["march"]);
-    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from("long_night"));
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from(TACTIC_LONG_NIGHT));
     state.players[0].deck.clear();
     state.players[0].discard.clear();
 
@@ -1198,8 +1208,8 @@ fn long_night_not_activatable_with_empty_discard() {
 
 #[test]
 fn mana_search_not_enumerated_when_tactic_flipped() {
-    let mut state = setup_playing_game(vec!["march"]);
-    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from("mana_search"));
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].selected_tactic = Some(mk_types::ids::TacticId::from(TACTIC_MANA_SEARCH));
     state.players[0].flags.insert(PlayerFlags::TACTIC_FLIPPED);
 
     let undo = UndoStack::new();
@@ -1224,7 +1234,7 @@ fn rethink_skips_pending_with_empty_hand() {
         &mut undo,
         0,
         &LegalAction::SelectTactic {
-            tactic_id: mk_types::ids::TacticId::from("rethink"),
+            tactic_id: mk_types::ids::TacticId::from(TACTIC_RETHINK),
         },
         epoch,
     )
@@ -1250,7 +1260,7 @@ fn mana_steal_skips_pending_when_no_basic_dice() {
         &mut undo,
         0,
         &LegalAction::SelectTactic {
-            tactic_id: mk_types::ids::TacticId::from("mana_steal"),
+            tactic_id: mk_types::ids::TacticId::from(TACTIC_MANA_STEAL),
         },
         epoch,
     )
@@ -1273,7 +1283,7 @@ fn preparation_skips_pending_with_empty_deck() {
         &mut undo,
         0,
         &LegalAction::SelectTactic {
-            tactic_id: mk_types::ids::TacticId::from("preparation"),
+            tactic_id: mk_types::ids::TacticId::from(TACTIC_PREPARATION),
         },
         epoch,
     )
@@ -1286,10 +1296,10 @@ fn preparation_skips_pending_with_empty_deck() {
 #[test]
 fn midnight_meditation_duplicate_cards_in_hand() {
     // Test swapping duplicate cards from hand
-    let mut state = setup_playing_game(vec!["march", "march", "march", "rage"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH, CARD_MARCH, CARD_MARCH, CARD_RAGE]);
     state.players[0].selected_tactic =
-        Some(mk_types::ids::TacticId::from("midnight_meditation"));
-    state.players[0].deck = vec![CardId::from("stamina"), CardId::from("swiftness")];
+        Some(mk_types::ids::TacticId::from(TACTIC_MIDNIGHT_MEDITATION));
+    state.players[0].deck = vec![CardId::from(CARD_STAMINA), CardId::from(CARD_SWIFTNESS)];
     state.players[0].discard.clear();
 
     let mut undo = UndoStack::new();
@@ -1325,12 +1335,12 @@ fn midnight_meditation_duplicate_cards_in_hand() {
     // Should still have 4 cards in hand (rage + 1 march kept + 2 drawn)
     assert_eq!(state.players[0].hand.len(), 4);
     // Rage should still be in hand (index 3 was not swapped)
-    assert!(state.players[0].hand.contains(&CardId::from("rage")));
+    assert!(state.players[0].hand.contains(&CardId::from(CARD_RAGE)));
     // At least 1 march should remain (index 2 was kept)
     let march_count = state.players[0]
         .hand
         .iter()
-        .filter(|c| c.as_str() == "march")
+        .filter(|c| c.as_str() == CARD_MARCH)
         .count();
     assert!(march_count >= 1, "At least 1 march should remain (unswapped)");
     // Deck should have remaining pool cards
@@ -1344,11 +1354,11 @@ fn subset_select_auto_confirms_at_max() {
     // With 3-card hand and max_selections=3, selecting 3 cards should auto-confirm
     let mut state = create_solo_game(42, Hero::Arythea);
     state.players[0].hand = vec![
-        CardId::from("march"),
-        CardId::from("stamina"),
-        CardId::from("rage"),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_STAMINA),
+        CardId::from(CARD_RAGE),
     ];
-    state.players[0].deck = vec![CardId::from("swiftness"), CardId::from("concentration")];
+    state.players[0].deck = vec![CardId::from(CARD_SWIFTNESS), CardId::from(CARD_CONCENTRATION)];
     state.players[0].discard.clear();
 
     let mut undo = UndoStack::new();
@@ -1358,7 +1368,7 @@ fn subset_select_auto_confirms_at_max() {
     apply_legal_action(
         &mut state, &mut undo, 0,
         &LegalAction::SelectTactic {
-            tactic_id: mk_types::ids::TacticId::from("rethink"),
+            tactic_id: mk_types::ids::TacticId::from(TACTIC_RETHINK),
         },
         epoch,
     ).unwrap();
@@ -1381,9 +1391,9 @@ fn subset_select_auto_confirms_at_max() {
 fn subset_select_excludes_already_selected() {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.players[0].hand = vec![
-        CardId::from("march"),
-        CardId::from("stamina"),
-        CardId::from("rage"),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_STAMINA),
+        CardId::from(CARD_RAGE),
     ];
 
     let mut undo = UndoStack::new();
@@ -1392,7 +1402,7 @@ fn subset_select_excludes_already_selected() {
     apply_legal_action(
         &mut state, &mut undo, 0,
         &LegalAction::SelectTactic {
-            tactic_id: mk_types::ids::TacticId::from("rethink"),
+            tactic_id: mk_types::ids::TacticId::from(TACTIC_RETHINK),
         },
         epoch,
     ).unwrap();
@@ -1416,7 +1426,7 @@ fn subset_select_no_confirm_below_min() {
     // If min_selections > 0, SubsetConfirm should not appear until met.
     // Currently Rethink/MM have min_selections=0, so this tests the state directly.
     use mk_types::pending::{SubsetSelectionState, SubsetSelectionKind};
-    let mut state = setup_playing_game(vec!["march", "stamina"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH, CARD_STAMINA]);
 
     // Manually set a SubsetSelection with min_selections=1
     state.players[0].pending.active = Some(ActivePending::SubsetSelection(SubsetSelectionState {
@@ -1450,7 +1460,7 @@ fn non_active_player_gets_no_actions() {
 
 #[test]
 fn game_ended_returns_no_actions() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.game_ended = true;
 
     let undo = UndoStack::new();
@@ -1479,16 +1489,16 @@ fn stale_epoch_rejected_for_tactic_selection() {
 
 #[test]
 fn long_night_mid_draw_offers_activation_and_resumes_draw() {
-    let mut state = setup_playing_game(vec!["march", "rage"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH, CARD_RAGE]);
     state.time_of_day = TimeOfDay::Night;
     state.players[0].selected_tactic =
         Some(mk_types::ids::TacticId::from(mk_data::tactics::TACTIC_LONG_NIGHT));
-    state.players[0].deck = vec![CardId::from("stamina"), CardId::from("swiftness")];
+    state.players[0].deck = vec![CardId::from(CARD_STAMINA), CardId::from(CARD_SWIFTNESS)];
     state.players[0].discard = vec![
-        CardId::from("determination"),
-        CardId::from("promise"),
-        CardId::from("threaten"),
-        CardId::from("crystallize"),
+        CardId::from(CARD_DETERMINATION),
+        CardId::from(CARD_PROMISE),
+        CardId::from(CARD_THREATEN),
+        CardId::from(CARD_CRYSTALLIZE),
     ];
 
     let mut undo = UndoStack::new();
@@ -1499,7 +1509,7 @@ fn long_night_mid_draw_offers_activation_and_resumes_draw() {
         0,
         &LegalAction::PlayCardSideways {
             hand_index: 0,
-            card_id: CardId::from("march"),
+            card_id: CardId::from(CARD_MARCH),
             sideways_as: SidewaysAs::Move,
         },
         epoch,
@@ -1553,16 +1563,16 @@ fn long_night_mid_draw_offers_activation_and_resumes_draw() {
 
 #[test]
 fn long_night_mid_draw_skip_preserves_tactic_and_stops_draw() {
-    let mut state = setup_playing_game(vec!["march", "rage"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH, CARD_RAGE]);
     state.time_of_day = TimeOfDay::Night;
     state.players[0].selected_tactic =
         Some(mk_types::ids::TacticId::from(mk_data::tactics::TACTIC_LONG_NIGHT));
-    state.players[0].deck = vec![CardId::from("stamina"), CardId::from("swiftness")];
+    state.players[0].deck = vec![CardId::from(CARD_STAMINA), CardId::from(CARD_SWIFTNESS)];
     state.players[0].discard = vec![
-        CardId::from("determination"),
-        CardId::from("promise"),
-        CardId::from("threaten"),
-        CardId::from("crystallize"),
+        CardId::from(CARD_DETERMINATION),
+        CardId::from(CARD_PROMISE),
+        CardId::from(CARD_THREATEN),
+        CardId::from(CARD_CRYSTALLIZE),
     ];
 
     let mut undo = UndoStack::new();
@@ -1573,7 +1583,7 @@ fn long_night_mid_draw_skip_preserves_tactic_and_stops_draw() {
         0,
         &LegalAction::PlayCardSideways {
             hand_index: 0,
-            card_id: CardId::from("march"),
+            card_id: CardId::from(CARD_MARCH),
             sideways_as: SidewaysAs::Move,
         },
         epoch,
@@ -1608,15 +1618,15 @@ fn long_night_mid_draw_skip_preserves_tactic_and_stops_draw() {
 
 #[test]
 fn long_night_mid_draw_prevents_premature_round_end_when_activated() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.time_of_day = TimeOfDay::Night;
     state.players[0].selected_tactic =
         Some(mk_types::ids::TacticId::from(mk_data::tactics::TACTIC_LONG_NIGHT));
     state.players[0].deck.clear();
     state.players[0].discard = vec![
-        CardId::from("stamina"),
-        CardId::from("swiftness"),
-        CardId::from("rage"),
+        CardId::from(CARD_STAMINA),
+        CardId::from(CARD_SWIFTNESS),
+        CardId::from(CARD_RAGE),
     ];
 
     let mut undo = UndoStack::new();
@@ -1627,7 +1637,7 @@ fn long_night_mid_draw_prevents_premature_round_end_when_activated() {
         0,
         &LegalAction::PlayCardSideways {
             hand_index: 0,
-            card_id: CardId::from("march"),
+            card_id: CardId::from(CARD_MARCH),
             sideways_as: SidewaysAs::Move,
         },
         epoch,
@@ -1664,12 +1674,12 @@ fn long_night_mid_draw_prevents_premature_round_end_when_activated() {
 
 #[test]
 fn long_night_mid_draw_skip_with_empty_hand_ends_round() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.time_of_day = TimeOfDay::Night;
     state.players[0].selected_tactic =
         Some(mk_types::ids::TacticId::from(mk_data::tactics::TACTIC_LONG_NIGHT));
     state.players[0].deck.clear();
-    state.players[0].discard = vec![CardId::from("stamina")];
+    state.players[0].discard = vec![CardId::from(CARD_STAMINA)];
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -1679,7 +1689,7 @@ fn long_night_mid_draw_skip_with_empty_hand_ends_round() {
         0,
         &LegalAction::PlayCardSideways {
             hand_index: 0,
-            card_id: CardId::from("march"),
+            card_id: CardId::from(CARD_MARCH),
             sideways_as: SidewaysAs::Move,
         },
         epoch,
@@ -1710,13 +1720,13 @@ fn long_night_mid_draw_skip_with_empty_hand_ends_round() {
 
 #[test]
 fn long_night_no_mid_draw_prompt_when_deck_satisfies_hand_limit() {
-    let mut state = setup_playing_game(vec!["march", "rage", "stamina", "swiftness"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH, CARD_RAGE, CARD_STAMINA, CARD_SWIFTNESS]);
     state.time_of_day = TimeOfDay::Night;
     state.players[0].selected_tactic =
         Some(mk_types::ids::TacticId::from(mk_data::tactics::TACTIC_LONG_NIGHT));
     // Hand will have 3 cards after playing 1; deck has exactly 2 cards to reach hand_limit 5.
-    state.players[0].deck = vec![CardId::from("determination"), CardId::from("promise")];
-    state.players[0].discard = vec![CardId::from("threaten")];
+    state.players[0].deck = vec![CardId::from(CARD_DETERMINATION), CardId::from(CARD_PROMISE)];
+    state.players[0].discard = vec![CardId::from(CARD_THREATEN)];
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -1726,7 +1736,7 @@ fn long_night_no_mid_draw_prompt_when_deck_satisfies_hand_limit() {
         0,
         &LegalAction::PlayCardSideways {
             hand_index: 0,
-            card_id: CardId::from("march"),
+            card_id: CardId::from(CARD_MARCH),
             sideways_as: SidewaysAs::Move,
         },
         epoch,
@@ -1747,13 +1757,13 @@ fn long_night_no_mid_draw_prompt_when_deck_satisfies_hand_limit() {
 
 #[test]
 fn long_night_no_mid_draw_prompt_when_already_flipped() {
-    let mut state = setup_playing_game(vec!["march", "rage"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH, CARD_RAGE]);
     state.time_of_day = TimeOfDay::Night;
     state.players[0].selected_tactic =
         Some(mk_types::ids::TacticId::from(mk_data::tactics::TACTIC_LONG_NIGHT));
     state.players[0].flags.insert(PlayerFlags::TACTIC_FLIPPED);
-    state.players[0].deck = vec![CardId::from("stamina")];
-    state.players[0].discard = vec![CardId::from("determination"), CardId::from("promise")];
+    state.players[0].deck = vec![CardId::from(CARD_STAMINA)];
+    state.players[0].discard = vec![CardId::from(CARD_DETERMINATION), CardId::from(CARD_PROMISE)];
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -1763,7 +1773,7 @@ fn long_night_no_mid_draw_prompt_when_already_flipped() {
         0,
         &LegalAction::PlayCardSideways {
             hand_index: 0,
-            card_id: CardId::from("march"),
+            card_id: CardId::from(CARD_MARCH),
             sideways_as: SidewaysAs::Move,
         },
         epoch,
@@ -1779,16 +1789,16 @@ fn long_night_no_mid_draw_prompt_when_already_flipped() {
 
 #[test]
 fn long_night_mid_draw_respects_hand_limit_bonuses() {
-    let mut state = setup_playing_game(vec!["march", "rage", "stamina", "swiftness"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH, CARD_RAGE, CARD_STAMINA, CARD_SWIFTNESS]);
     state.time_of_day = TimeOfDay::Night;
     state.players[0].selected_tactic =
         Some(mk_types::ids::TacticId::from(mk_data::tactics::TACTIC_LONG_NIGHT));
     state.players[0].meditation_hand_limit_bonus = 2; // effective draw_limit = 5 + 2 = 7
-    state.players[0].deck = vec![CardId::from("determination"), CardId::from("promise")];
+    state.players[0].deck = vec![CardId::from(CARD_DETERMINATION), CardId::from(CARD_PROMISE)];
     state.players[0].discard = vec![
-        CardId::from("threaten"),
-        CardId::from("crystallize"),
-        CardId::from("improvisation"),
+        CardId::from(CARD_THREATEN),
+        CardId::from(CARD_CRYSTALLIZE),
+        CardId::from(CARD_IMPROVISATION),
     ];
 
     let mut undo = UndoStack::new();
@@ -1799,7 +1809,7 @@ fn long_night_mid_draw_respects_hand_limit_bonuses() {
         0,
         &LegalAction::PlayCardSideways {
             hand_index: 0,
-            card_id: CardId::from("march"),
+            card_id: CardId::from(CARD_MARCH),
             sideways_as: SidewaysAs::Move,
         },
         epoch,
@@ -1838,21 +1848,17 @@ fn long_night_mid_draw_after_scheduled_effect_and_level_up() {
     use mk_types::effect::{CardEndTurnEffect, ScheduledCardEffect};
     use mk_types::legal_action::CardEndTurnDecision;
 
-    const MARCH: &str = "march";
-    const STAMINA: &str = "stamina";
-    const SWIFTNESS: &str = "swiftness";
-    const RAGE: &str = "rage";
     const CRYSTAL_JOY: &str = "crystal_joy";
 
-    let mut state = setup_playing_game(vec![MARCH]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.time_of_day = TimeOfDay::Night;
     state.players[0].selected_tactic = Some(TacticId::from(mk_data::tactics::TACTIC_LONG_NIGHT));
     state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[1];
-    state.players[0].deck = vec![CardId::from(STAMINA)];
+    state.players[0].deck = vec![CardId::from(CARD_STAMINA)];
     state.players[0].discard = vec![
-        CardId::from(STAMINA),
-        CardId::from(SWIFTNESS),
-        CardId::from(RAGE),
+        CardId::from(CARD_STAMINA),
+        CardId::from(CARD_SWIFTNESS),
+        CardId::from(CARD_RAGE),
     ];
     state.players[0].play_area.push(CardId::from(CRYSTAL_JOY));
     state.players[0]
@@ -1892,7 +1898,7 @@ fn long_night_mid_draw_after_scheduled_effect_and_level_up() {
         reclaim.events.as_slice(),
         [GameEvent::LevelUp { .. }]
     ));
-    assert_eq!(state.players[0].hand, [CardId::from(STAMINA)]);
+    assert_eq!(state.players[0].hand, [CardId::from(CARD_STAMINA)]);
     assert!(state.players[0].scheduled_card_effects.is_empty());
 
     apply_enumerated(&mut state, &mut undo, |action| {

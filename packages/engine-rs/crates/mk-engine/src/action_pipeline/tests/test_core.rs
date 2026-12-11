@@ -1,8 +1,14 @@
 use super::*;
+use mk_data::cards::{
+    CARD_BLOOD_OF_ANCIENTS, CARD_BLOOD_RAGE, CARD_MARCH, CARD_MEDITATION, CARD_MOUNTAIN_LORE,
+    CARD_OFFERING, CARD_RAGE, CARD_SPACE_BENDING, CARD_STAMINA, CARD_SWIFTNESS, CARD_TRANQUILITY,
+    CARD_WOUND,
+};
+use mk_data::skills::{SKILL_ARYTHEA_DARK_PATHS, SKILL_KRANG_MASTER_OF_CHAOS};
 
 #[test]
 fn stale_epoch_rejected() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     let result = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, 999);
     assert!(matches!(result, Err(ApplyError::StaleActionSet { .. })));
@@ -10,7 +16,7 @@ fn stale_epoch_rejected() {
 
 #[test]
 fn epoch_increments_after_action() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
 
@@ -20,7 +26,7 @@ fn epoch_increments_after_action() {
         0,
         &LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from("march"),
+            card_id: CardId::from(CARD_MARCH),
         },
         epoch,
     )
@@ -54,7 +60,7 @@ fn select_tactic_transitions_to_player_turns() {
 
 #[test]
 fn play_card_basic_works() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
 
@@ -64,7 +70,7 @@ fn play_card_basic_works() {
         0,
         &LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from("march"),
+            card_id: CardId::from(CARD_MARCH),
         },
         epoch,
     )
@@ -78,9 +84,7 @@ fn play_card_basic_works() {
 
 #[test]
 fn offering_discards_for_a_crystal_through_the_legal_choice() {
-    const OFFERING: &str = "offering";
-    const MARCH: &str = "march";
-    let mut state = setup_playing_game(vec![OFFERING, MARCH]);
+    let mut state = setup_playing_game(vec![CARD_OFFERING, CARD_MARCH]);
     state.source.dice.clear();
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Red,
@@ -89,7 +93,7 @@ fn offering_discards_for_a_crystal_through_the_legal_choice() {
     });
     let mut undo = UndoStack::new();
     apply_enumerated(&mut state, &mut undo, |action| {
-        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == OFFERING)
+        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_OFFERING)
     });
 
     let self_id = state.players[0].id.clone();
@@ -97,7 +101,7 @@ fn offering_discards_for_a_crystal_through_the_legal_choice() {
     let pending = client.players[0].pending.as_ref().unwrap();
     assert_eq!(
         pending.options,
-        ["Skip".to_owned(), format!("Discard {MARCH}")]
+        ["Skip".to_owned(), format!("Discard {CARD_MARCH}")]
     );
 
     apply_enumerated(&mut state, &mut undo, |action| {
@@ -105,13 +109,13 @@ fn offering_discards_for_a_crystal_through_the_legal_choice() {
     });
     assert!(!state.players[0].pending.has_active());
     assert!(state.players[0].hand.is_empty());
-    assert_eq!(state.players[0].discard, [CardId::from(MARCH)]);
+    assert_eq!(state.players[0].discard, [CardId::from(CARD_MARCH)]);
     assert_eq!(state.players[0].crystals.green, 1);
 }
 
 #[test]
 fn play_card_powered_works() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.source.dice.clear(); // control mana sources explicitly
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Green,
@@ -127,7 +131,7 @@ fn play_card_powered_works() {
         0,
         &LegalAction::PlayCardPowered {
             hand_index: 0,
-            card_id: CardId::from("march"),
+            card_id: CardId::from(CARD_MARCH),
             mana_color: Some(BasicManaColor::Green),
         },
         epoch,
@@ -141,7 +145,7 @@ fn play_card_powered_works() {
 
 #[test]
 fn play_card_sideways_works() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
 
@@ -151,7 +155,7 @@ fn play_card_sideways_works() {
         0,
         &LegalAction::PlayCardSideways {
             hand_index: 0,
-            card_id: CardId::from("march"),
+            card_id: CardId::from(CARD_MARCH),
             sideways_as: SidewaysAs::Move,
         },
         epoch,
@@ -163,7 +167,7 @@ fn play_card_sideways_works() {
 
 #[test]
 fn move_works() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.players[0].move_points = 5;
     let mut undo = UndoStack::new();
 
@@ -180,7 +184,7 @@ fn move_works() {
 
 #[test]
 fn declare_rest_sets_flag() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
 
@@ -195,7 +199,7 @@ fn declare_rest_sets_flag() {
 
 #[test]
 fn complete_rest_sets_flag() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.players[0].flags.insert(PlayerFlags::IS_RESTING);
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -223,14 +227,14 @@ fn complete_rest_sets_flag() {
     assert!(state.players[0]
         .discard
         .iter()
-        .any(|c| c.as_str() == "march"));
+        .any(|c| c.as_str() == CARD_MARCH));
 }
 
 #[test]
 fn complete_rest_standard_enters_wound_discard_selection() {
     // Hand: march, wound → standard rest discarding march (index 0)
     // should enter SubsetSelection for wound discard.
-    let mut state = setup_playing_game(vec!["march", "wound"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH, CARD_WOUND]);
     state.players[0].flags.insert(PlayerFlags::IS_RESTING);
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -248,8 +252,8 @@ fn complete_rest_standard_enters_wound_discard_selection() {
 
     // march discarded, wound remains in hand, SubsetSelection active.
     assert_eq!(state.players[0].hand.len(), 1);
-    assert_eq!(state.players[0].hand[0].as_str(), "wound");
-    assert!(state.players[0].discard.iter().any(|c| c.as_str() == "march"));
+    assert_eq!(state.players[0].hand[0].as_str(), CARD_WOUND);
+    assert!(state.players[0].discard.iter().any(|c| c.as_str() == CARD_MARCH));
     assert!(state.players[0].flags.contains(PlayerFlags::IS_RESTING));
     assert!(matches!(
         state.players[0].pending.active,
@@ -277,7 +281,7 @@ fn complete_rest_standard_enters_wound_discard_selection() {
 #[test]
 fn complete_rest_standard_skip_wound_discard() {
     // Hand: march, wound → standard rest discarding march, then confirm with 0 wounds.
-    let mut state = setup_playing_game(vec!["march", "wound"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH, CARD_WOUND]);
     state.players[0].flags.insert(PlayerFlags::IS_RESTING);
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -306,7 +310,7 @@ fn complete_rest_standard_skip_wound_discard() {
 
     // Rest complete: wound still in hand, march discarded.
     assert_eq!(state.players[0].hand.len(), 1);
-    assert_eq!(state.players[0].hand[0].as_str(), "wound");
+    assert_eq!(state.players[0].hand[0].as_str(), CARD_WOUND);
     assert!(!state.players[0].flags.contains(PlayerFlags::IS_RESTING));
     assert!(state.players[0].flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN));
 }
@@ -315,7 +319,7 @@ fn complete_rest_standard_skip_wound_discard() {
 fn complete_rest_slow_recovery_discards_one_wound() {
     // Hand: wound, wound → slow recovery discarding index 0
     // should remove only that wound.
-    let mut state = setup_playing_game(vec!["wound", "wound"]);
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_WOUND]);
     state.players[0].flags.insert(PlayerFlags::IS_RESTING);
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -332,9 +336,9 @@ fn complete_rest_slow_recovery_discards_one_wound() {
     .unwrap();
 
     assert_eq!(state.players[0].hand.len(), 1); // one wound remains
-    assert_eq!(state.players[0].hand[0].as_str(), "wound");
+    assert_eq!(state.players[0].hand[0].as_str(), CARD_WOUND);
     assert_eq!(state.players[0].discard.len(), 1);
-    assert_eq!(state.players[0].discard[0].as_str(), "wound");
+    assert_eq!(state.players[0].discard[0].as_str(), CARD_WOUND);
 }
 
 #[test]
@@ -369,7 +373,7 @@ fn complete_rest_empty_hand_sets_flags() {
 #[test]
 fn undo_complete_rest_restores_hand() {
     // DeclareRest + CompleteRest + SubsetSelect (wound), then undo all.
-    let mut state = setup_playing_game(vec!["march", "wound"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH, CARD_WOUND]);
     let original_hand = state.players[0].hand.clone();
     let mut undo = UndoStack::new();
 
@@ -418,7 +422,7 @@ fn undo_complete_rest_restores_hand() {
 
 #[test]
 fn full_rest_flow_declare_complete_end() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
 
     // DeclareRest
@@ -454,7 +458,7 @@ fn full_rest_flow_declare_complete_end() {
 
 #[test]
 fn end_turn_after_card_play() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
 
@@ -465,7 +469,7 @@ fn end_turn_after_card_play() {
         0,
         &LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from("march"),
+            card_id: CardId::from(CARD_MARCH),
         },
         epoch,
     )
@@ -480,7 +484,7 @@ fn end_turn_after_card_play() {
 
 #[test]
 fn undo_restores_state() {
-    let mut state = setup_playing_game(vec!["march", "rage"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH, CARD_RAGE]);
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     let original_hand_len = state.players[0].hand.len();
@@ -492,7 +496,7 @@ fn undo_restores_state() {
         0,
         &LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from("march"),
+            card_id: CardId::from(CARD_MARCH),
         },
         epoch,
     )
@@ -511,7 +515,7 @@ fn undo_restores_state() {
 fn tranquility_draw_after_basic_play_clears_undo_stack() {
     // Tranquility basic: heal vs draw. With no wounds, only draw resolves and
     // reveals a card from the deck — undo must not rewind past hidden info.
-    let mut state = setup_playing_game(vec!["tranquility"]);
+    let mut state = setup_playing_game(vec![CARD_TRANQUILITY]);
     assert!(
         !state.players[0].deck.is_empty(),
         "test requires a non-empty deck so tranquility resolves to draw",
@@ -525,7 +529,7 @@ fn tranquility_draw_after_basic_play_clears_undo_stack() {
         0,
         &LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from("tranquility"),
+            card_id: CardId::from(CARD_TRANQUILITY),
         },
         epoch,
     )
@@ -550,13 +554,13 @@ fn tranquility_draw_after_basic_play_clears_undo_stack() {
 fn blood_powered_choice_events_have_descriptions() {
     use mk_types::pending::{ActivePending, ChoiceResolution, PendingChoice};
 
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     // Set up the offer with a known AA
-    state.offers.advanced_actions = vec![CardId::from("blood_rage")];
+    state.offers.advanced_actions = vec![CardId::from(CARD_BLOOD_RAGE)];
     // Set up the pending choice for wound destination
     state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
-        card_id: Some(CardId::from("blood_of_ancients")),
+        card_id: Some(CardId::from(CARD_BLOOD_OF_ANCIENTS)),
         skill_id: None,
         unit_instance_id: None,
         options: vec![CardEffect::Noop; 2],
@@ -616,20 +620,16 @@ fn blood_powered_choice_events_have_descriptions() {
 
 #[test]
 fn issue_1210_meditation_places_cards_on_top_and_bottom_of_deck() {
-    const MARCH: &str = "march";
-    const STAMINA: &str = "stamina";
-    const RAGE: &str = "rage";
-    const SWIFTNESS: &str = "swiftness";
 
     // Case 1: place both selected cards together on TOP of deck, choosing order [rage, swiftness]
-    let mut state = setup_playing_game(vec![MARCH]);
-    state.players[0].deck = vec![CardId::from(STAMINA)];
-    state.players[0].discard = vec![CardId::from(RAGE), CardId::from(SWIFTNESS)];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].deck = vec![CardId::from(CARD_STAMINA)];
+    state.players[0].discard = vec![CardId::from(CARD_RAGE), CardId::from(CARD_SWIFTNESS)];
     state.players[0].pending.active = Some(ActivePending::Meditation(
         mk_types::pending::PendingMeditation {
             version: EffectMode::Powered,
             phase: mk_types::pending::MeditationPhase::PlaceCards,
-            selected_card_ids: vec![CardId::from(RAGE), CardId::from(SWIFTNESS)],
+            selected_card_ids: vec![CardId::from(CARD_RAGE), CardId::from(CARD_SWIFTNESS)],
             selected_discard_indices: vec![0, 1],
         },
     ));
@@ -648,20 +648,20 @@ fn issue_1210_meditation_places_cards_on_top_and_bottom_of_deck() {
     )
     .unwrap();
     let deck_strs: Vec<&str> = state.players[0].deck.iter().map(|c| c.as_str()).collect();
-    assert_eq!(deck_strs, vec![RAGE, SWIFTNESS, STAMINA]);
+    assert_eq!(deck_strs, vec![CARD_RAGE, CARD_SWIFTNESS, CARD_STAMINA]);
     assert!(state.players[0].discard.is_empty());
     assert!(!state.players[0].pending.has_active());
     assert_eq!(state.players[0].meditation_hand_limit_bonus, 2);
 
     // Case 2: place both selected cards together on BOTTOM of deck, choosing reversed order [swiftness, rage]
-    let mut state = setup_playing_game(vec![MARCH]);
-    state.players[0].deck = vec![CardId::from(STAMINA)];
-    state.players[0].discard = vec![CardId::from(RAGE), CardId::from(SWIFTNESS)];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].deck = vec![CardId::from(CARD_STAMINA)];
+    state.players[0].discard = vec![CardId::from(CARD_RAGE), CardId::from(CARD_SWIFTNESS)];
     state.players[0].pending.active = Some(ActivePending::Meditation(
         mk_types::pending::PendingMeditation {
             version: EffectMode::Powered,
             phase: mk_types::pending::MeditationPhase::PlaceCards,
-            selected_card_ids: vec![CardId::from(RAGE), CardId::from(SWIFTNESS)],
+            selected_card_ids: vec![CardId::from(CARD_RAGE), CardId::from(CARD_SWIFTNESS)],
             selected_discard_indices: vec![0, 1],
         },
     ));
@@ -680,7 +680,7 @@ fn issue_1210_meditation_places_cards_on_top_and_bottom_of_deck() {
     )
     .unwrap();
     let deck_strs: Vec<&str> = state.players[0].deck.iter().map(|c| c.as_str()).collect();
-    assert_eq!(deck_strs, vec![STAMINA, SWIFTNESS, RAGE]);
+    assert_eq!(deck_strs, vec![CARD_STAMINA, CARD_SWIFTNESS, CARD_RAGE]);
     assert!(state.players[0].discard.is_empty());
     assert!(!state.players[0].pending.has_active());
     assert_eq!(state.players[0].meditation_hand_limit_bonus, 2);
@@ -688,9 +688,7 @@ fn issue_1210_meditation_places_cards_on_top_and_bottom_of_deck() {
 
 #[test]
 fn time_bending_extra_turn_survives_end_turn_level_up() {
-    const SPACE_BENDING: &str = "space_bending";
-    const MARCH: &str = "march";
-    let mut initial = setup_playing_game(vec![MARCH, SPACE_BENDING]);
+    let mut initial = setup_playing_game(vec![CARD_MARCH, CARD_SPACE_BENDING]);
     initial.time_of_day = TimeOfDay::Night;
     initial.source.dice.clear();
     initial.players[0].crystals.blue = 1;
@@ -709,12 +707,12 @@ fn time_bending_extra_turn_survives_end_turn_level_up() {
         apply_enumerated(
             &mut state,
             &mut undo,
-            |action| matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MARCH),
+            |action| matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MARCH),
         );
         apply_enumerated(
             &mut state,
             &mut undo,
-            |action| matches!(action, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == SPACE_BENDING),
+            |action| matches!(action, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_SPACE_BENDING),
         );
         let mut events = apply_enumerated(&mut state, &mut undo, |action| {
             matches!(action, LegalAction::EndTurn)
@@ -741,10 +739,10 @@ fn time_bending_extra_turn_survives_end_turn_level_up() {
             player.flags.contains(PlayerFlags::IS_TIME_BENT_TURN),
             "level_up={level_up}"
         );
-        assert_eq!(player.hand, [CardId::from(MARCH)]);
+        assert_eq!(player.hand, [CardId::from(CARD_MARCH)]);
         assert_eq!(
             player.time_bending_set_aside_cards,
-            [CardId::from(SPACE_BENDING)]
+            [CardId::from(CARD_SPACE_BENDING)]
         );
         assert_eq!(events.iter().filter(|event| matches!(event, GameEvent::TurnStarted { player_id, .. } if player_id == &player.id)).count(), 1);
     }
@@ -752,8 +750,7 @@ fn time_bending_extra_turn_survives_end_turn_level_up() {
 
 #[test]
 fn mountain_lore_draw_bonus_survives_end_turn_level_up() {
-    const MOUNTAIN_LORE: &str = "mountain_lore";
-    let mut initial = setup_playing_game(vec![MOUNTAIN_LORE]);
+    let mut initial = setup_playing_game(vec![CARD_MOUNTAIN_LORE]);
     let coord = initial.players[0].position.unwrap();
     initial.map.hexes.get_mut(&coord.key()).unwrap().terrain = Terrain::Hills;
 
@@ -766,7 +763,7 @@ fn mountain_lore_draw_bonus_survives_end_turn_level_up() {
         apply_enumerated(
             &mut state,
             &mut undo,
-            |action| matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MOUNTAIN_LORE),
+            |action| matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MOUNTAIN_LORE),
         );
         let end_turn = apply_enumerated(&mut state, &mut undo, |action| {
             matches!(action, LegalAction::EndTurn)
@@ -807,13 +804,11 @@ fn choose_drawn_level_up_skill(state: &mut GameState, undo: &mut UndoStack) -> A
 
 #[test]
 fn final_level_up_reward_precedes_round_transition_events() {
-    const MARCH: &str = "march";
-    const DARK_PATHS: &str = "arythea_dark_paths";
-    let mut state = setup_playing_game(vec![MARCH]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let player_id = state.players[0].id.clone();
     let round = state.round;
     state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[3];
-    state.offers.common_skills.push(SkillId::from(DARK_PATHS));
+    state.offers.common_skills.push(SkillId::from(SKILL_ARYTHEA_DARK_PATHS));
     let mut undo = UndoStack::new();
     apply_enumerated(&mut state, &mut undo, |action| {
         matches!(action, LegalAction::PlayCardBasic { .. })
@@ -862,9 +857,7 @@ fn final_level_up_reward_precedes_round_transition_events() {
 
 #[test]
 fn resuming_a_legacy_level_up_does_not_reset_the_turn_twice() {
-    const MARCH: &str = "march";
-    const MASTER_OF_CHAOS: &str = "krang_master_of_chaos";
-    let mut state = setup_playing_game(vec![MARCH]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[1];
     let mut undo = UndoStack::new();
     apply_enumerated(&mut state, &mut undo, |action| {
@@ -883,7 +876,7 @@ fn resuming_a_legacy_level_up_does_not_reset_the_turn_twice() {
     player
         .skill_cooldowns
         .used_this_turn
-        .push(SkillId::from(MASTER_OF_CHAOS));
+        .push(SkillId::from(SKILL_KRANG_MASTER_OF_CHAOS));
     crate::end_turn::reset_player_turn(&mut state, 0);
     let saved = serde_json::to_value(&state).unwrap();
     state = serde_json::from_value(saved).unwrap();
@@ -907,18 +900,14 @@ fn resuming_a_legacy_level_up_does_not_reset_the_turn_twice() {
 
 #[test]
 fn trance_selects_two_cards_and_enters_place_cards_phase() {
-    const MEDITATION: &str = "meditation";
-    const MARCH: &str = "march";
-    const RAGE: &str = "rage";
-    const SWIFTNESS: &str = "swiftness";
 
-    let mut state = setup_playing_game(vec![MEDITATION]);
+    let mut state = setup_playing_game(vec![CARD_MEDITATION]);
     state.time_of_day = TimeOfDay::Night;
     state.source.dice.clear();
     state.players[0].discard = vec![
-        CardId::from(MARCH),
-        CardId::from(RAGE),
-        CardId::from(SWIFTNESS),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_RAGE),
+        CardId::from(CARD_SWIFTNESS),
     ];
     state.players[0].pure_mana = vec![
         ManaToken {
@@ -937,7 +926,7 @@ fn trance_selects_two_cards_and_enters_place_cards_phase() {
     apply_enumerated(&mut state, &mut undo, |action| {
         matches!(
             action,
-            LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == MEDITATION
+            LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MEDITATION
         )
     });
 
@@ -1019,27 +1008,22 @@ fn setup_meditation_test_state(hand: Vec<&str>, discard: Vec<&str>, deck: Vec<&s
 
 #[test]
 fn meditation_basic_with_zero_one_two_and_three_discards() {
-    const MEDITATION: &str = "meditation";
-    const MARCH: &str = "march";
-    const RAGE: &str = "rage";
-    const STAMINA: &str = "stamina";
-    const SWIFTNESS: &str = "swiftness";
 
     // 0 discards (Compendium S4): playable, grants +2 hand limit immediately, undo allowed.
-    let mut state = setup_meditation_test_state(vec![MEDITATION], vec![], vec![STAMINA]);
+    let mut state = setup_meditation_test_state(vec![CARD_MEDITATION], vec![], vec![CARD_STAMINA]);
     let mut undo = UndoStack::new();
     apply_enumerated(&mut state, &mut undo, |action| {
-        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MEDITATION)
+        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MEDITATION)
     });
     assert!(!state.players[0].pending.has_active());
     assert_eq!(state.players[0].meditation_hand_limit_bonus, 2);
     assert!(undo.can_undo());
 
     // 1 discard: enters PlaceCards directly (2 placement options), no undo checkpoint, +2 bonus.
-    let mut state = setup_meditation_test_state(vec![MEDITATION], vec![MARCH], vec![STAMINA]);
+    let mut state = setup_meditation_test_state(vec![CARD_MEDITATION], vec![CARD_MARCH], vec![CARD_STAMINA]);
     let mut undo = UndoStack::new();
     apply_enumerated(&mut state, &mut undo, |action| {
-        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MEDITATION)
+        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MEDITATION)
     });
     assert!(undo.can_undo());
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -1054,16 +1038,16 @@ fn meditation_basic_with_zero_one_two_and_three_discards() {
     });
     assert_eq!(
         state.players[0].deck.iter().map(|c| c.as_str()).collect::<Vec<_>>(),
-        vec![MARCH, STAMINA]
+        vec![CARD_MARCH, CARD_STAMINA]
     );
     assert_eq!(state.players[0].meditation_hand_limit_bonus, 2);
 
     // 2 distinct discards: deterministic PlaceCards directly (4 placement options), undo allowed.
     let mut state =
-        setup_meditation_test_state(vec![MEDITATION], vec![MARCH, RAGE], vec![STAMINA]);
+        setup_meditation_test_state(vec![CARD_MEDITATION], vec![CARD_MARCH, CARD_RAGE], vec![CARD_STAMINA]);
     let mut undo = UndoStack::new();
     apply_enumerated(&mut state, &mut undo, |action| {
-        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MEDITATION)
+        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MEDITATION)
     });
     assert!(undo.can_undo());
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -1078,19 +1062,19 @@ fn meditation_basic_with_zero_one_two_and_three_discards() {
     });
     assert_eq!(
         state.players[0].deck.iter().map(|c| c.as_str()).collect::<Vec<_>>(),
-        vec![STAMINA, RAGE, MARCH]
+        vec![CARD_STAMINA, CARD_RAGE, CARD_MARCH]
     );
     assert_eq!(state.players[0].meditation_hand_limit_bonus, 2);
 
     // 3+ discards: random pick sets undo checkpoint, places both selected cards together, +2 bonus.
     let mut state = setup_meditation_test_state(
-        vec![MEDITATION],
-        vec![MARCH, RAGE, SWIFTNESS],
-        vec![STAMINA],
+        vec![CARD_MEDITATION],
+        vec![CARD_MARCH, CARD_RAGE, CARD_SWIFTNESS],
+        vec![CARD_STAMINA],
     );
     let mut undo = UndoStack::new();
     apply_enumerated(&mut state, &mut undo, |action| {
-        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MEDITATION)
+        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MEDITATION)
     });
     assert!(!undo.can_undo());
     let picked = match &state.players[0].pending.active {
@@ -1107,47 +1091,42 @@ fn meditation_basic_with_zero_one_two_and_three_discards() {
     assert_eq!(state.players[0].discard.len(), 1);
     assert_eq!(
         state.players[0].deck,
-        vec![picked[0].clone(), picked[1].clone(), CardId::from(STAMINA)]
+        vec![picked[0].clone(), picked[1].clone(), CardId::from(CARD_STAMINA)]
     );
     assert_eq!(state.players[0].meditation_hand_limit_bonus, 2);
 }
 
 #[test]
 fn trance_handles_zero_one_duplicate_and_wound_discards_and_all_orders() {
-    const MEDITATION: &str = "meditation";
-    const MARCH: &str = "march";
-    const RAGE: &str = "rage";
-    const STAMINA: &str = "stamina";
-    const WOUND: &str = "wound";
 
     // 0 discards: immediate +2 hand limit.
-    let mut state = setup_meditation_test_state(vec![MEDITATION], vec![], vec![STAMINA]);
+    let mut state = setup_meditation_test_state(vec![CARD_MEDITATION], vec![], vec![CARD_STAMINA]);
     let mut undo = UndoStack::new();
     apply_enumerated(&mut state, &mut undo, |action| {
-        matches!(action, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == MEDITATION)
+        matches!(action, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MEDITATION)
     });
     assert!(!state.players[0].pending.has_active());
     assert_eq!(state.players[0].meditation_hand_limit_bonus, 2);
 
     // 1 discard: directly enters PlaceCards.
-    let mut state = setup_meditation_test_state(vec![MEDITATION], vec![MARCH], vec![STAMINA]);
+    let mut state = setup_meditation_test_state(vec![CARD_MEDITATION], vec![CARD_MARCH], vec![CARD_STAMINA]);
     let mut undo = UndoStack::new();
     apply_enumerated(&mut state, &mut undo, |action| {
-        matches!(action, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == MEDITATION)
+        matches!(action, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MEDITATION)
     });
     assert!(matches!(
         &state.players[0].pending.active,
         Some(ActivePending::Meditation(m))
             if m.phase == mk_types::pending::MeditationPhase::PlaceCards
-            && m.selected_card_ids == vec![CardId::from(MARCH)]
+            && m.selected_card_ids == vec![CardId::from(CARD_MARCH)]
     ));
 
     // 2 identical discards: directly enters PlaceCards with only 2 placement options (top/bottom).
     let mut state =
-        setup_meditation_test_state(vec![MEDITATION], vec![MARCH, MARCH], vec![STAMINA]);
+        setup_meditation_test_state(vec![CARD_MEDITATION], vec![CARD_MARCH, CARD_MARCH], vec![CARD_STAMINA]);
     let mut undo = UndoStack::new();
     apply_enumerated(&mut state, &mut undo, |action| {
-        matches!(action, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == MEDITATION)
+        matches!(action, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MEDITATION)
     });
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let place_actions: Vec<_> = legal
@@ -1162,28 +1141,28 @@ fn trance_handles_zero_one_duplicate_and_wound_discards_and_all_orders() {
     assert!(state.players[0].discard.is_empty());
     assert_eq!(
         state.players[0].deck.iter().map(|c| c.as_str()).collect::<Vec<_>>(),
-        vec![MARCH, MARCH, STAMINA]
+        vec![CARD_MARCH, CARD_MARCH, CARD_STAMINA]
     );
     assert_eq!(state.players[0].meditation_hand_limit_bonus, 2);
 
     // 3+ discards including wounds and duplicates: wounds are selectable, duplicates tracked by index,
     // no MeditationDoneSelecting, and all 4 order choices produce [A,B,D], [B,A,D], [D,A,B], [D,B,A].
     let base = setup_meditation_test_state(
-        vec![MEDITATION],
-        vec![MARCH, WOUND, MARCH, RAGE],
-        vec![STAMINA],
+        vec![CARD_MEDITATION],
+        vec![CARD_MARCH, CARD_WOUND, CARD_MARCH, CARD_RAGE],
+        vec![CARD_STAMINA],
     );
     let cases = [
-        (0, true, vec![MARCH, WOUND, STAMINA]),
-        (1, true, vec![WOUND, MARCH, STAMINA]),
-        (0, false, vec![STAMINA, MARCH, WOUND]),
-        (1, false, vec![STAMINA, WOUND, MARCH]),
+        (0, true, vec![CARD_MARCH, CARD_WOUND, CARD_STAMINA]),
+        (1, true, vec![CARD_WOUND, CARD_MARCH, CARD_STAMINA]),
+        (0, false, vec![CARD_STAMINA, CARD_MARCH, CARD_WOUND]),
+        (1, false, vec![CARD_STAMINA, CARD_WOUND, CARD_MARCH]),
     ];
     for (order_idx, on_top, expected_deck) in cases {
         let mut s = base.clone();
         let mut u = UndoStack::new();
         apply_enumerated(&mut s, &mut u, |action| {
-            matches!(action, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == MEDITATION)
+            matches!(action, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MEDITATION)
         });
         let legal_before = enumerate_legal_actions_with_undo(&s, 0, &u);
         assert!(
@@ -1226,7 +1205,7 @@ fn trance_handles_zero_one_duplicate_and_wound_discards_and_all_orders() {
         );
         assert_eq!(
             s.players[0].discard.iter().map(|c| c.as_str()).collect::<Vec<_>>(),
-            vec![MARCH, RAGE]
+            vec![CARD_MARCH, CARD_RAGE]
         );
         assert_eq!(s.players[0].meditation_hand_limit_bonus, 2);
     }
@@ -1234,14 +1213,11 @@ fn trance_handles_zero_one_duplicate_and_wound_discards_and_all_orders() {
 
 #[test]
 fn two_meditations_in_same_turn_stack_to_plus_four_hand_limit() {
-    const MEDITATION: &str = "meditation";
-    const MARCH: &str = "march";
-    const RAGE: &str = "rage";
 
     let mut state = setup_meditation_test_state(
-        vec![MEDITATION, MEDITATION],
+        vec![CARD_MEDITATION, CARD_MEDITATION],
         vec![],
-        vec![MARCH; 10],
+        vec![CARD_MARCH; 10],
     );
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Green,
@@ -1254,13 +1230,13 @@ fn two_meditations_in_same_turn_stack_to_plus_four_hand_limit() {
     let mut undo = UndoStack::new();
     for _ in 0..2 {
         apply_enumerated(&mut state, &mut undo, |action| {
-            matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MEDITATION)
+            matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MEDITATION)
         });
     }
     assert_eq!(state.players[0].meditation_hand_limit_bonus, 4);
 
     // Put a card in discard so dummy doesn't run out before round/turn check; end turn draws 5 + 4 = 9.
-    state.players[0].discard = vec![CardId::from(RAGE)];
+    state.players[0].discard = vec![CardId::from(CARD_RAGE)];
     apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndTurn));
     assert_eq!(state.players[0].hand.len(), base_hand_limit + 4);
     assert_eq!(state.players[0].meditation_hand_limit_bonus, 0);
@@ -1268,21 +1244,18 @@ fn two_meditations_in_same_turn_stack_to_plus_four_hand_limit() {
 
 #[test]
 fn meditation_hand_limit_bonus_carries_over_on_last_turn_into_next_round() {
-    const MEDITATION: &str = "meditation";
-    const MARCH: &str = "march";
-    const RAGE: &str = "rage";
 
     // Case 1: Solo last turn (end_of_round_announced_by set), even with cards placed onto deck.
     let mut state = setup_meditation_test_state(
-        vec![MEDITATION],
-        vec![MARCH, RAGE],
-        vec![MARCH, MARCH, MARCH, MARCH, MARCH, MARCH],
+        vec![CARD_MEDITATION],
+        vec![CARD_MARCH, CARD_RAGE],
+        vec![CARD_MARCH, CARD_MARCH, CARD_MARCH, CARD_MARCH, CARD_MARCH, CARD_MARCH],
     );
     state.end_of_round_announced_by = Some(PlayerId::from(crate::dummy_player::DUMMY_PLAYER_ID));
     let base_hand_limit = state.players[0].hand_limit as usize;
     let mut undo = UndoStack::new();
     apply_enumerated(&mut state, &mut undo, |action| {
-        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MEDITATION)
+        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MEDITATION)
     });
     apply_enumerated(&mut state, &mut undo, |action| {
         matches!(action, LegalAction::ResolveMeditation { selection_index: 0, place_on_top: Some(true) })
@@ -1296,12 +1269,12 @@ fn meditation_hand_limit_bonus_carries_over_on_last_turn_into_next_round() {
     assert_eq!(state.players[0].meditation_hand_limit_bonus, 0);
 
     // Case 2: Solo auto-EoR (hand and deck empty after Meditation with empty discard).
-    let mut state = setup_meditation_test_state(vec![MEDITATION], vec![], vec![]);
+    let mut state = setup_meditation_test_state(vec![CARD_MEDITATION], vec![], vec![]);
     // Put 7 cards in play_area so next round's reshuffle has enough cards for 5 + 2 draw.
-    state.players[0].play_area = vec![CardId::from(MARCH); 7];
+    state.players[0].play_area = vec![CardId::from(CARD_MARCH); 7];
     let mut undo = UndoStack::new();
     apply_enumerated(&mut state, &mut undo, |action| {
-        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MEDITATION)
+        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MEDITATION)
     });
     assert_eq!(state.players[0].meditation_hand_limit_bonus, 2);
 
@@ -1318,17 +1291,17 @@ fn meditation_hand_limit_bonus_carries_over_on_last_turn_into_next_round() {
     state.source.dice.clear();
     state.end_of_round_announced_by = Some(state.players[1].id.clone());
     state.players_with_final_turn = vec![state.players[0].id.clone(), state.players[1].id.clone()];
-    state.players[0].hand = vec![CardId::from(MEDITATION)];
-    state.players[0].play_area = vec![CardId::from(MARCH); 8];
+    state.players[0].hand = vec![CardId::from(CARD_MEDITATION)];
+    state.players[0].play_area = vec![CardId::from(CARD_MARCH); 8];
     state.players[0].discard.clear();
-    state.players[0].deck = vec![CardId::from(RAGE); 4];
+    state.players[0].deck = vec![CardId::from(CARD_RAGE); 4];
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Green,
         source: ManaTokenSource::Effect,
         cannot_power_spells: false,
     });
-    state.players[1].hand = vec![CardId::from(MARCH)];
-    state.players[1].deck = vec![CardId::from(RAGE); 8];
+    state.players[1].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[1].deck = vec![CardId::from(CARD_RAGE); 8];
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -1338,7 +1311,7 @@ fn meditation_hand_limit_bonus_carries_over_on_last_turn_into_next_round() {
         0,
         &LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from(MEDITATION),
+            card_id: CardId::from(CARD_MEDITATION),
         },
         epoch,
     )
@@ -1356,7 +1329,7 @@ fn meditation_hand_limit_bonus_carries_over_on_last_turn_into_next_round() {
         1,
         &LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from(MARCH),
+            card_id: CardId::from(CARD_MARCH),
         },
         epoch,
     )
@@ -1372,22 +1345,18 @@ fn meditation_hand_limit_bonus_carries_over_on_last_turn_into_next_round() {
 
 #[test]
 fn pending_meditation_legacy_deserialization_without_discard_indices() {
-    const MARCH: &str = "march";
-    const RAGE: &str = "rage";
-    const STAMINA: &str = "stamina";
-    const SWIFTNESS: &str = "swiftness";
 
     let legacy_json = serde_json::json!({
         "version": "powered",
         "phase": "place_cards",
-        "selected_card_ids": [RAGE, SWIFTNESS]
+        "selected_card_ids": [CARD_RAGE, CARD_SWIFTNESS]
     });
     let pending: mk_types::pending::PendingMeditation = serde_json::from_value(legacy_json).unwrap();
     assert!(pending.selected_discard_indices.is_empty());
 
-    let mut state = setup_playing_game(vec![MARCH]);
-    state.players[0].deck = vec![CardId::from(STAMINA)];
-    state.players[0].discard = vec![CardId::from(RAGE), CardId::from(SWIFTNESS)];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].deck = vec![CardId::from(CARD_STAMINA)];
+    state.players[0].discard = vec![CardId::from(CARD_RAGE), CardId::from(CARD_SWIFTNESS)];
     state.players[0].pending.active = Some(ActivePending::Meditation(pending));
 
     let mut undo = UndoStack::new();
@@ -1406,22 +1375,19 @@ fn pending_meditation_legacy_deserialization_without_discard_indices() {
     assert!(state.players[0].discard.is_empty());
     assert_eq!(
         state.players[0].deck.iter().map(|c| c.as_str()).collect::<Vec<_>>(),
-        vec![RAGE, SWIFTNESS, STAMINA]
+        vec![CARD_RAGE, CARD_SWIFTNESS, CARD_STAMINA]
     );
     assert_eq!(state.players[0].meditation_hand_limit_bonus, 2);
 }
 
 #[test]
 fn meditation_bonus_preserved_when_deck_empty_with_card_in_hand_including_long_night_skip() {
-    const MEDITATION: &str = "meditation";
-    const MARCH: &str = "march";
-    const WOUND: &str = "wound";
 
     // EndTurn with empty deck and a Wound remaining in hand draws 0 cards, so bonus persists.
-    let mut state = setup_meditation_test_state(vec![MEDITATION, WOUND], vec![], vec![]);
+    let mut state = setup_meditation_test_state(vec![CARD_MEDITATION, CARD_WOUND], vec![], vec![]);
     let mut undo = UndoStack::new();
     apply_enumerated(&mut state, &mut undo, |action| {
-        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MEDITATION)
+        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MEDITATION)
     });
     assert_eq!(state.players[0].meditation_hand_limit_bonus, 2);
 
@@ -1430,13 +1396,13 @@ fn meditation_bonus_preserved_when_deck_empty_with_card_in_hand_including_long_n
     assert_eq!(state.players[0].meditation_hand_limit_bonus, 2);
 
     // LongNightSkip when 0 cards were drawn before the prompt also preserves the bonus.
-    let mut state = setup_meditation_test_state(vec![MEDITATION, WOUND], vec![], vec![]);
+    let mut state = setup_meditation_test_state(vec![CARD_MEDITATION, CARD_WOUND], vec![], vec![]);
     state.players[0].selected_tactic =
         Some(TacticId::from(mk_data::tactics::TACTIC_LONG_NIGHT));
-    state.players[0].play_area = vec![CardId::from(MARCH); 7];
+    state.players[0].play_area = vec![CardId::from(CARD_MARCH); 7];
     let mut undo = UndoStack::new();
     apply_enumerated(&mut state, &mut undo, |action| {
-        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MEDITATION)
+        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MEDITATION)
     });
     apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndTurn));
     apply_enumerated(&mut state, &mut undo, |action| {
@@ -1469,21 +1435,17 @@ fn meditation_bonus_preserved_when_deck_empty_with_card_in_hand_including_long_n
 
 #[test]
 fn legacy_select_cards_with_two_selected_completes_cleanly() {
-    const MARCH: &str = "march";
-    const RAGE: &str = "rage";
-    const STAMINA: &str = "stamina";
-    const SWIFTNESS: &str = "swiftness";
 
     let legacy_json = serde_json::json!({
         "version": "powered",
         "phase": "select_cards",
-        "selected_card_ids": [RAGE, SWIFTNESS]
+        "selected_card_ids": [CARD_RAGE, CARD_SWIFTNESS]
     });
     let pending: mk_types::pending::PendingMeditation = serde_json::from_value(legacy_json).unwrap();
 
-    let mut state = setup_playing_game(vec![MARCH]);
-    state.players[0].deck = vec![CardId::from(STAMINA)];
-    state.players[0].discard = vec![CardId::from(MARCH), CardId::from(RAGE), CardId::from(SWIFTNESS)];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].deck = vec![CardId::from(CARD_STAMINA)];
+    state.players[0].discard = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE), CardId::from(CARD_SWIFTNESS)];
     state.players[0].pending.active = Some(ActivePending::Meditation(pending));
 
     let mut undo = UndoStack::new();
@@ -1500,22 +1462,19 @@ fn legacy_select_cards_with_two_selected_completes_cleanly() {
     });
     assert_eq!(
         state.players[0].deck.iter().map(|c| c.as_str()).collect::<Vec<_>>(),
-        vec![RAGE, SWIFTNESS, STAMINA]
+        vec![CARD_RAGE, CARD_SWIFTNESS, CARD_STAMINA]
     );
     assert_eq!(
         state.players[0].discard.iter().map(|c| c.as_str()).collect::<Vec<_>>(),
-        vec![MARCH]
+        vec![CARD_MARCH]
     );
     assert_eq!(state.players[0].meditation_hand_limit_bonus, 2);
 }
 
 #[test]
 fn mountain_lore_bonus_does_not_persist_across_time_bending_or_zero_draw_turns() {
-    const MOUNTAIN_LORE: &str = "mountain_lore";
-    const SPACE_BENDING: &str = "space_bending";
-    const MARCH: &str = "march";
 
-    let mut state = setup_playing_game(vec![MOUNTAIN_LORE, SPACE_BENDING, MARCH]);
+    let mut state = setup_playing_game(vec![CARD_MOUNTAIN_LORE, CARD_SPACE_BENDING, CARD_MARCH]);
     state.time_of_day = TimeOfDay::Night;
     state.source.dice.clear();
     let coord = state.players[0].position.unwrap();
@@ -1529,10 +1488,10 @@ fn mountain_lore_bonus_does_not_persist_across_time_bending_or_zero_draw_turns()
 
     let mut undo = UndoStack::new();
     apply_enumerated(&mut state, &mut undo, |action| {
-        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MOUNTAIN_LORE)
+        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MOUNTAIN_LORE)
     });
     apply_enumerated(&mut state, &mut undo, |action| {
-        matches!(action, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == SPACE_BENDING)
+        matches!(action, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_SPACE_BENDING)
     });
     // End turn on Time Bending: no draw occurs, and Mountain Lore's turn modifier expires cleanly.
     apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndTurn));
@@ -1541,7 +1500,7 @@ fn mountain_lore_bonus_does_not_persist_across_time_bending_or_zero_draw_turns()
     // Move off Hills or stay on Hills on the extra turn without re-playing Mountain Lore:
     // hand_limit draw stays at base 5 (no leaked +1 from Turn 1's Mountain Lore).
     apply_enumerated(&mut state, &mut undo, |action| {
-        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MARCH)
+        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MARCH)
     });
     apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndTurn));
     assert_eq!(state.players[0].hand.len(), state.players[0].hand_limit as usize);
@@ -1549,17 +1508,15 @@ fn mountain_lore_bonus_does_not_persist_across_time_bending_or_zero_draw_turns()
 
 #[test]
 fn undo_reversible_move_and_heal_emit_only_undone_event() {
-    const MARCH: &str = "march";
-    const TRANQUILITY: &str = "tranquility";
 
     // 1. Undoing a reversible Move must not synthesize a spurious PlayerMoved event.
-    let mut state = setup_playing_game(vec![MARCH]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     crate::setup::place_initial_tiles(&mut state);
     let mut undo = UndoStack::new();
     let player_id = state.players[0].id.clone();
 
     apply_enumerated(&mut state, &mut undo, |action| {
-        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == MARCH)
+        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MARCH)
     });
     let pre_move_pos = state.players[0].position;
     apply_enumerated(&mut state, &mut undo, |action| {
@@ -1581,12 +1538,12 @@ fn undo_reversible_move_and_heal_emit_only_undone_event() {
     );
 
     // 2. Undoing a reversible wound-healing action must not synthesize a spurious WoundTaken event.
-    let mut heal_state = setup_playing_game(vec![TRANQUILITY, CARD_WOUND]);
+    let mut heal_state = setup_playing_game(vec![CARD_TRANQUILITY, CARD_WOUND]);
     let mut heal_undo = UndoStack::new();
     let heal_player_id = heal_state.players[0].id.clone();
 
     apply_enumerated(&mut heal_state, &mut heal_undo, |action| {
-        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == TRANQUILITY)
+        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_TRANQUILITY)
     });
     // Choice index 0 on Tranquility basic is GainHealing { amount: 1 }.
     apply_enumerated(&mut heal_state, &mut heal_undo, |action| {
@@ -1628,9 +1585,8 @@ fn undo_reversible_move_and_heal_emit_only_undone_event() {
 
 #[test]
 fn apply_checked_action_enforces_epoch_legality_and_no_mutation_on_error() {
-    const MARCH: &str = "march";
 
-    let mut state = setup_playing_game(vec![MARCH]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     let player_id = state.players[0].id.clone();
 
@@ -1682,7 +1638,7 @@ fn apply_checked_action_enforces_epoch_legality_and_no_mutation_on_error() {
             99,
             &LegalAction::PlayCardBasic {
                 hand_index: 0,
-                card_id: CardId::from(MARCH),
+                card_id: CardId::from(CARD_MARCH),
             },
             initial_epoch,
         )
@@ -1696,7 +1652,7 @@ fn apply_checked_action_enforces_epoch_legality_and_no_mutation_on_error() {
     // advancing epoch monotonically and emitting only GameEvent::Undone.
     let play_march = LegalAction::PlayCardBasic {
         hand_index: 0,
-        card_id: CardId::from(MARCH),
+        card_id: CardId::from(CARD_MARCH),
     };
     apply_checked_action(&mut state, &mut undo, 0, &play_march, initial_epoch).unwrap();
     let post_play_epoch = state.action_epoch;
@@ -1714,7 +1670,7 @@ fn apply_checked_action_enforces_epoch_legality_and_no_mutation_on_error() {
         }]
     );
     assert!(!undo.can_undo());
-    assert_eq!(state.players[0].hand, vec![CardId::from(MARCH)]);
+    assert_eq!(state.players[0].hand, vec![CardId::from(CARD_MARCH)]);
 
     // 4. Second Undo when stack is now empty returns ActionNotLegal without mutating state.
     let post_undo_snapshot = serde_json::to_value(&state).unwrap();
@@ -1735,20 +1691,19 @@ fn apply_checked_action_enforces_epoch_legality_and_no_mutation_on_error() {
 
 #[test]
 fn apply_checked_action_rejects_out_of_turn_actions_and_undo_without_mutation() {
-    const MARCH: &str = "march";
 
     let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     state.round_phase = RoundPhase::PlayerTurns;
     state.current_player_index = 0;
-    state.players[0].hand = vec![CardId::from(MARCH)];
-    state.players[1].hand = vec![CardId::from(MARCH)];
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[1].hand = vec![CardId::from(CARD_MARCH)];
     let mut undo = UndoStack::new();
 
     // Player 0 plays a reversible card so undo_stack is non-empty.
     let epoch0 = state.action_epoch;
     let play_march = LegalAction::PlayCardBasic {
         hand_index: 0,
-        card_id: CardId::from(MARCH),
+        card_id: CardId::from(CARD_MARCH),
     };
     apply_checked_action(&mut state, &mut undo, 0, &play_march, epoch0).unwrap();
     assert!(undo.can_undo());

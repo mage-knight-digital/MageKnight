@@ -1,4 +1,19 @@
 use super::*;
+use mk_data::cards::{
+    CARD_AMULET_OF_THE_SUN, CARD_BANNER_OF_COMMAND, CARD_BANNER_OF_COURAGE, CARD_BLOOD_RAGE,
+    CARD_CRYSTAL_MASTERY, CARD_FIREBALL, CARD_MARCH, CARD_POWER_OF_CRYSTALS, CARD_RAGE,
+    CARD_RESTORATION, CARD_SNOWSTORM, CARD_SWIFTNESS, CARD_WOUND,
+};
+use mk_data::enemies::{
+    ENEMY_CROSSBOWMEN, ENEMY_CRYPT_WORM, ENEMY_DIGGERS, ENEMY_GUARDSMEN, ENEMY_MONKS,
+    ENEMY_ORC_SUMMONERS, ENEMY_PROWLERS, ENEMY_SWORDSMEN, ENEMY_WEREWOLF,
+};
+use mk_data::enemy_piles::format_enemy_token_id;
+use mk_data::units::{
+    UNIT_ALTEM_GUARDIANS, UNIT_ALTEM_MAGES, UNIT_CATAPULTS, UNIT_FORESTERS, UNIT_HERBALIST,
+    UNIT_HERO_BLUE, UNIT_PEASANTS, UNIT_SCOUTS, UNIT_THUGS, UNIT_UTEM_CROSSBOWMEN,
+    UNIT_UTEM_GUARDSMEN,
+};
 
 // =========================================================================
 // Site interaction tests
@@ -50,7 +65,7 @@ pub(super) fn place_player_on_site(state: &mut GameState, site_type: SiteType) -
 
 #[test]
 fn enter_site_enumerated_on_dungeon() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Dungeon);
 
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
@@ -62,7 +77,7 @@ fn enter_site_enumerated_on_dungeon() {
 
 #[test]
 fn enter_site_not_after_action_taken() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Dungeon);
     state.players[0].flags.insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
 
@@ -75,7 +90,7 @@ fn enter_site_not_after_action_taken() {
 
 #[test]
 fn enter_site_not_at_conquered_monster_den() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::MonsterDen);
     state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_conquered = true;
 
@@ -88,7 +103,7 @@ fn enter_site_not_at_conquered_monster_den() {
 
 #[test]
 fn enter_site_at_conquered_dungeon() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::Dungeon);
     state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_conquered = true;
 
@@ -101,7 +116,7 @@ fn enter_site_at_conquered_dungeon() {
 
 #[test]
 fn enter_site_draws_one_brown_for_dungeon() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Dungeon);
     let brown_before = state.enemy_tokens.brown_draw.len();
 
@@ -117,7 +132,7 @@ fn enter_site_draws_one_brown_for_dungeon() {
 
 #[test]
 fn enter_site_spawning_grounds_draws_two() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::SpawningGrounds);
     let brown_before = state.enemy_tokens.brown_draw.len();
 
@@ -133,7 +148,7 @@ fn enter_site_spawning_grounds_draws_two() {
 
 #[test]
 fn enter_site_monster_den_reuses_existing_enemies() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::MonsterDen);
 
     // Place an existing enemy on the hex
@@ -158,7 +173,7 @@ fn enter_site_monster_den_reuses_existing_enemies() {
 
 #[test]
 fn enter_dungeon_no_units_night_mana() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Dungeon);
 
     let mut undo = UndoStack::new();
@@ -172,7 +187,7 @@ fn enter_dungeon_no_units_night_mana() {
 
 #[test]
 fn enter_tomb_red_enemy() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Tomb);
     let red_before = state.enemy_tokens.red_draw.len();
 
@@ -189,7 +204,7 @@ fn enter_tomb_red_enemy() {
 
 #[test]
 fn conquest_marks_site() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::Dungeon);
 
     let mut undo = UndoStack::new();
@@ -222,7 +237,7 @@ fn conquest_marks_site() {
 
 #[test]
 fn interact_site_enumerated_at_village() {
-    let mut state = setup_playing_game(vec!["wound", "march"]);
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].influence_points = 6; // enough for 2 heals at cost 3
 
@@ -238,7 +253,7 @@ fn interact_site_enumerated_at_village() {
 
 #[test]
 fn interact_site_enumerated_after_interaction_commits_action() {
-    let mut state = setup_playing_game(vec!["wound", "march"]);
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].influence_points = 3;
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
@@ -258,7 +273,7 @@ fn interact_site_enumerated_after_interaction_commits_action() {
 
 #[test]
 fn interact_site_not_without_wounds() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].influence_points = 6;
 
@@ -271,7 +286,7 @@ fn interact_site_not_without_wounds() {
 
 #[test]
 fn interact_site_not_without_influence() {
-    let mut state = setup_playing_game(vec!["wound", "march"]);
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].influence_points = 2; // not enough (cost 3)
 
@@ -284,7 +299,7 @@ fn interact_site_not_without_influence() {
 
 #[test]
 fn interact_site_heals_and_deducts() {
-    let mut state = setup_playing_game(vec!["wound", "march"]);
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].influence_points = 6;
 
@@ -299,13 +314,13 @@ fn interact_site_heals_and_deducts() {
     ).unwrap();
 
     assert_eq!(state.players[0].influence_points, 3); // 6 - 3
-    assert!(!state.players[0].hand.iter().any(|c| c.as_str() == "wound"));
+    assert!(!state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND));
     assert_eq!(state.players[0].hand.len(), 1); // just march
 }
 
 #[test]
 fn monastery_cheaper_healing() {
-    let mut state = setup_playing_game(vec!["wound", "march"]);
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Monastery);
     state.players[0].influence_points = 2;
 
@@ -319,7 +334,7 @@ fn monastery_cheaper_healing() {
 
 #[test]
 fn keep_only_when_conquered() {
-    let mut state = setup_playing_game(vec!["wound", "march"]);
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::Keep);
     state.players[0].influence_points = 10;
 
@@ -343,7 +358,7 @@ fn keep_only_when_conquered() {
 
 #[test]
 fn multiple_healing_levels_enumerated() {
-    let mut state = setup_playing_game(vec!["wound", "wound", "wound", "march"]);
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_WOUND, CARD_WOUND, CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].influence_points = 9; // enough for 3 heals at cost 3
 
@@ -357,7 +372,7 @@ fn multiple_healing_levels_enumerated() {
 
 #[test]
 fn burned_site_blocks_interaction() {
-    let mut state = setup_playing_game(vec!["wound", "march"]);
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::Village);
     state.players[0].influence_points = 6;
     state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_burned = true;
@@ -373,7 +388,7 @@ fn burned_site_blocks_interaction() {
 
 #[test]
 fn plunder_decision_offered_at_unconquered_village() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].pending.active = Some(ActivePending::PlunderDecision);
 
@@ -384,12 +399,12 @@ fn plunder_decision_offered_at_unconquered_village() {
 
 #[test]
 fn plunder_village_draws_cards_and_rep_hit_without_burning_site() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::Village);
     state.players[0].pending.active = Some(ActivePending::PlunderDecision);
     let rep_before = state.players[0].reputation;
     // Put cards in deck to test draw
-    state.players[0].deck = vec![CardId::from("rage"), CardId::from("swiftness")];
+    state.players[0].deck = vec![CardId::from(CARD_RAGE), CardId::from(CARD_SWIFTNESS)];
     let hand_before = state.players[0].hand.len();
 
     let mut undo = UndoStack::new();
@@ -411,14 +426,14 @@ fn plunder_village_draws_cards_and_rep_hit_without_burning_site() {
 
 #[test]
 fn plunder_village_leaves_unit_recruitment_available() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let _coord = place_player_on_site(&mut state, SiteType::Village);
     state.players[0].pending.active = Some(ActivePending::PlunderDecision);
-    state.players[0].deck = vec![CardId::from("rage"), CardId::from("swiftness")];
+    state.players[0].deck = vec![CardId::from(CARD_RAGE), CardId::from(CARD_SWIFTNESS)];
     state.offers.units = vec![
-        UnitId::from("peasants"),
-        UnitId::from("foresters"),
-        UnitId::from("herbalist"),
+        UnitId::from(UNIT_PEASANTS),
+        UnitId::from(UNIT_FORESTERS),
+        UnitId::from(UNIT_HERBALIST),
     ];
     state.players[0].influence_points = 20;
 
@@ -436,7 +451,7 @@ fn plunder_village_leaves_unit_recruitment_available() {
 
 #[test]
 fn plunder_site_errors_when_hex_has_no_site() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::Village);
     state.players[0].pending.active = Some(ActivePending::PlunderDecision);
     state.map.hexes.get_mut(&coord.key()).unwrap().site = None;
@@ -458,10 +473,10 @@ fn plunder_site_errors_when_hex_has_no_site() {
 
 #[test]
 fn plunder_draws_fewer_if_deck_small() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].pending.active = Some(ActivePending::PlunderDecision);
-    state.players[0].deck = vec![CardId::from("rage")]; // only 1 card in deck
+    state.players[0].deck = vec![CardId::from(CARD_RAGE)]; // only 1 card in deck
     let hand_before = state.players[0].hand.len();
 
     let mut undo = UndoStack::new();
@@ -473,7 +488,7 @@ fn plunder_draws_fewer_if_deck_small() {
 
 #[test]
 fn plunder_reputation_capped_at_minus_seven() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].pending.active = Some(ActivePending::PlunderDecision);
     state.players[0].reputation = -7;
@@ -487,7 +502,7 @@ fn plunder_reputation_capped_at_minus_seven() {
 
 #[test]
 fn decline_plunder_clears_pending() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].pending.active = Some(ActivePending::PlunderDecision);
 
@@ -500,7 +515,7 @@ fn decline_plunder_clears_pending() {
 
 #[test]
 fn no_plunder_at_conquered_site() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::Village);
     state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_conquered = true;
 
@@ -515,9 +530,9 @@ fn no_plunder_at_conquered_site() {
 
 #[test]
 fn glade_wound_choice_hand_removes_from_hand() {
-    let mut state = setup_playing_game(vec!["wound", "march"]);
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
     state.players[0].pending.active = Some(ActivePending::GladeWoundChoice);
-    state.players[0].discard.push(CardId::from("wound"));
+    state.players[0].discard.push(CardId::from(CARD_WOUND));
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -527,16 +542,16 @@ fn glade_wound_choice_hand_removes_from_hand() {
         epoch,
     ).unwrap();
 
-    assert!(!state.players[0].hand.iter().any(|c| c.as_str() == "wound"), "Hand wound removed");
-    assert!(state.players[0].discard.iter().any(|c| c.as_str() == "wound"), "Discard wound preserved");
+    assert!(!state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND), "Hand wound removed");
+    assert!(state.players[0].discard.iter().any(|c| c.as_str() == CARD_WOUND), "Discard wound preserved");
     assert!(!state.players[0].pending.has_active());
 }
 
 #[test]
 fn glade_wound_choice_discard_removes_from_discard() {
-    let mut state = setup_playing_game(vec!["wound", "march"]);
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
     state.players[0].pending.active = Some(ActivePending::GladeWoundChoice);
-    state.players[0].discard.push(CardId::from("wound"));
+    state.players[0].discard.push(CardId::from(CARD_WOUND));
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -546,16 +561,16 @@ fn glade_wound_choice_discard_removes_from_discard() {
         epoch,
     ).unwrap();
 
-    assert!(state.players[0].hand.iter().any(|c| c.as_str() == "wound"), "Hand wound preserved");
-    assert!(!state.players[0].discard.iter().any(|c| c.as_str() == "wound"), "Discard wound removed");
+    assert!(state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND), "Hand wound preserved");
+    assert!(!state.players[0].discard.iter().any(|c| c.as_str() == CARD_WOUND), "Discard wound removed");
     assert!(!state.players[0].pending.has_active());
 }
 
 #[test]
 fn glade_wound_choice_enumeration() {
-    let mut state = setup_playing_game(vec!["wound", "march"]);
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
     state.players[0].pending.active = Some(ActivePending::GladeWoundChoice);
-    state.players[0].discard.push(CardId::from("wound"));
+    state.players[0].discard.push(CardId::from(CARD_WOUND));
 
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(actions.actions.iter().any(|a| matches!(a,
@@ -574,7 +589,7 @@ fn glade_wound_choice_enumeration() {
 
 #[test]
 fn buy_spell_deducts_influence_and_adds_to_deck() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::MageTower);
     state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_conquered = true;
     state.players[0].influence_points = 10;
@@ -583,7 +598,7 @@ fn buy_spell_deducts_influence_and_adds_to_deck() {
         source: mk_types::state::ManaTokenSource::Effect,
         cannot_power_spells: false,
     });
-    state.offers.spells = vec![CardId::from("fireball"), CardId::from("snowstorm")];
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL), CardId::from(CARD_SNOWSTORM)];
     state.decks.spell_deck = vec![CardId::from("spare_spell")];
 
     let epoch = state.action_epoch;
@@ -593,7 +608,7 @@ fn buy_spell_deducts_influence_and_adds_to_deck() {
         &mut undo,
         0,
         &LegalAction::BuySpell {
-            card_id: CardId::from("fireball"),
+            card_id: CardId::from(CARD_FIREBALL),
             offer_index: 0,
             mana_color: BasicManaColor::Red,
         },
@@ -601,16 +616,16 @@ fn buy_spell_deducts_influence_and_adds_to_deck() {
     );
     assert!(result.is_ok());
     assert_eq!(state.players[0].influence_points, 3); // 10 - 7
-    assert_eq!(state.players[0].deck[0].as_str(), "fireball"); // top of deck
+    assert_eq!(state.players[0].deck[0].as_str(), CARD_FIREBALL); // top of deck
     // Mana token consumed
     assert!(state.players[0].pure_mana.is_empty());
     // Spell removed from offer, replenished from deck
-    assert!(!state.offers.spells.iter().any(|s| s.as_str() == "fireball"));
+    assert!(!state.offers.spells.iter().any(|s| s.as_str() == CARD_FIREBALL));
 }
 
 #[test]
 fn buy_spell_enumerated_at_conquered_mage_tower() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::MageTower);
     state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_conquered = true;
     state.players[0].influence_points = 7;
@@ -619,7 +634,7 @@ fn buy_spell_enumerated_at_conquered_mage_tower() {
         source: mk_types::state::ManaTokenSource::Effect,
         cannot_power_spells: false,
     });
-    state.offers.spells = vec![CardId::from("fireball")];
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
 
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
@@ -629,11 +644,11 @@ fn buy_spell_enumerated_at_conquered_mage_tower() {
 
 #[test]
 fn buy_spell_not_enumerated_without_enough_influence() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::MageTower);
     state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_conquered = true;
     state.players[0].influence_points = 6; // Need 7
-    state.offers.spells = vec![CardId::from("fireball")];
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
 
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let buy_spells: Vec<_> = actions.actions.iter().filter(|a| matches!(a, LegalAction::BuySpell { .. })).collect();
@@ -642,10 +657,10 @@ fn buy_spell_not_enumerated_without_enough_influence() {
 
 #[test]
 fn buy_spell_not_enumerated_at_unconquered_mage_tower() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::MageTower);
     state.players[0].influence_points = 10;
-    state.offers.spells = vec![CardId::from("fireball")];
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
 
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let buy_spells: Vec<_> = actions.actions.iter().filter(|a| matches!(a, LegalAction::BuySpell { .. })).collect();
@@ -654,12 +669,12 @@ fn buy_spell_not_enumerated_at_unconquered_mage_tower() {
 
 #[test]
 fn buy_spell_blocked_after_combat() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::MageTower);
     state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_conquered = true;
     state.players[0].influence_points = 10;
     state.players[0].flags.insert(PlayerFlags::HAS_COMBATTED_THIS_TURN);
-    state.offers.spells = vec![CardId::from("fireball")];
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
 
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let buy_spells: Vec<_> = actions.actions.iter().filter(|a| matches!(a, LegalAction::BuySpell { .. })).collect();
@@ -668,7 +683,7 @@ fn buy_spell_blocked_after_combat() {
 
 #[test]
 fn buy_spell_empty_offer_no_actions() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::MageTower);
     state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_conquered = true;
     state.players[0].influence_points = 10;
@@ -681,7 +696,7 @@ fn buy_spell_empty_offer_no_actions() {
 
 #[test]
 fn buy_spell_multiple_offers_enumerated() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::MageTower);
     state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_conquered = true;
     state.players[0].influence_points = 14;
@@ -691,7 +706,7 @@ fn buy_spell_multiple_offers_enumerated() {
         source: mk_types::state::ManaTokenSource::Effect,
         cannot_power_spells: false,
     });
-    state.offers.spells = vec![CardId::from("fireball"), CardId::from("snowstorm"), CardId::from("restoration")];
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL), CardId::from(CARD_SNOWSTORM), CardId::from(CARD_RESTORATION)];
 
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
@@ -701,7 +716,7 @@ fn buy_spell_multiple_offers_enumerated() {
 
 #[test]
 fn buy_spell_not_enumerated_without_matching_mana() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::MageTower);
     state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_conquered = true;
     state.players[0].influence_points = 10;
@@ -711,7 +726,7 @@ fn buy_spell_not_enumerated_without_matching_mana() {
         source: mk_types::state::ManaTokenSource::Effect,
         cannot_power_spells: false,
     });
-    state.offers.spells = vec![CardId::from("fireball")]; // Red spell
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)]; // Red spell
 
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let buy_spells: Vec<_> = actions.actions.iter().filter(|a| matches!(a, LegalAction::BuySpell { .. })).collect();
@@ -720,13 +735,13 @@ fn buy_spell_not_enumerated_without_matching_mana() {
 
 #[test]
 fn buy_spell_crystal_satisfies_mana_cost() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::MageTower);
     state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_conquered = true;
     state.players[0].influence_points = 10;
     state.players[0].pure_mana.clear();
     state.players[0].crystals.red = 1; // Red crystal can pay for red spell
-    state.offers.spells = vec![CardId::from("fireball")]; // Red spell
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)]; // Red spell
 
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
@@ -736,7 +751,7 @@ fn buy_spell_crystal_satisfies_mana_cost() {
 
 #[test]
 fn buy_spell_sets_has_taken_action() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::MageTower);
     state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_conquered = true;
     state.players[0].influence_points = 10;
@@ -745,13 +760,13 @@ fn buy_spell_sets_has_taken_action() {
         source: mk_types::state::ManaTokenSource::Effect,
         cannot_power_spells: false,
     });
-    state.offers.spells = vec![CardId::from("fireball")];
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
 
     let epoch = state.action_epoch;
     let mut undo = UndoStack::new();
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::BuySpell { card_id: CardId::from("fireball"), offer_index: 0, mana_color: BasicManaColor::Red },
+        &LegalAction::BuySpell { card_id: CardId::from(CARD_FIREBALL), offer_index: 0, mana_color: BasicManaColor::Red },
         epoch,
     ).unwrap();
     assert!(state.players[0].flags.contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN));
@@ -761,30 +776,30 @@ fn buy_spell_sets_has_taken_action() {
 
 #[test]
 fn learn_aa_deducts_influence_and_adds_to_deck() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Monastery);
     state.players[0].influence_points = 8;
-    state.offers.monastery_advanced_actions = vec![CardId::from("crystal_mastery"), CardId::from("power_of_crystals")];
+    state.offers.monastery_advanced_actions = vec![CardId::from(CARD_CRYSTAL_MASTERY), CardId::from(CARD_POWER_OF_CRYSTALS)];
 
     let epoch = state.action_epoch;
     let mut undo = UndoStack::new();
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::LearnAdvancedAction { card_id: CardId::from("crystal_mastery"), offer_index: 0 },
+        &LegalAction::LearnAdvancedAction { card_id: CardId::from(CARD_CRYSTAL_MASTERY), offer_index: 0 },
         epoch,
     ).unwrap();
     assert_eq!(state.players[0].influence_points, 2); // 8 - 6
-    assert_eq!(state.players[0].deck[0].as_str(), "crystal_mastery");
+    assert_eq!(state.players[0].deck[0].as_str(), CARD_CRYSTAL_MASTERY);
     // Removed from monastery offer, no replenishment
-    assert!(!state.offers.monastery_advanced_actions.iter().any(|c| c.as_str() == "crystal_mastery"));
+    assert!(!state.offers.monastery_advanced_actions.iter().any(|c| c.as_str() == CARD_CRYSTAL_MASTERY));
 }
 
 #[test]
 fn learn_aa_enumerated_at_monastery() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Monastery);
     state.players[0].influence_points = 6;
-    state.offers.monastery_advanced_actions = vec![CardId::from("crystal_mastery")];
+    state.offers.monastery_advanced_actions = vec![CardId::from(CARD_CRYSTAL_MASTERY)];
 
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
@@ -794,10 +809,10 @@ fn learn_aa_enumerated_at_monastery() {
 
 #[test]
 fn learn_aa_not_enumerated_without_enough_influence() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Monastery);
     state.players[0].influence_points = 5; // Need 6
-    state.offers.monastery_advanced_actions = vec![CardId::from("crystal_mastery")];
+    state.offers.monastery_advanced_actions = vec![CardId::from(CARD_CRYSTAL_MASTERY)];
 
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let learn_aas: Vec<_> = actions.actions.iter().filter(|a| matches!(a, LegalAction::LearnAdvancedAction { .. })).collect();
@@ -806,11 +821,11 @@ fn learn_aa_not_enumerated_without_enough_influence() {
 
 #[test]
 fn learn_aa_not_enumerated_at_burned_monastery() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::Monastery);
     state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_burned = true;
     state.players[0].influence_points = 10;
-    state.offers.monastery_advanced_actions = vec![CardId::from("crystal_mastery")];
+    state.offers.monastery_advanced_actions = vec![CardId::from(CARD_CRYSTAL_MASTERY)];
 
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let learn_aas: Vec<_> = actions.actions.iter().filter(|a| matches!(a, LegalAction::LearnAdvancedAction { .. })).collect();
@@ -819,7 +834,7 @@ fn learn_aa_not_enumerated_at_burned_monastery() {
 
 #[test]
 fn learn_aa_empty_monastery_offer_no_actions() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Monastery);
     state.players[0].influence_points = 10;
     state.offers.monastery_advanced_actions.clear();
@@ -831,10 +846,10 @@ fn learn_aa_empty_monastery_offer_no_actions() {
 
 #[test]
 fn learn_aa_not_enumerated_after_rest_even_if_interacting_flag_stuck() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Monastery);
     state.players[0].influence_points = 6;
-    state.offers.monastery_advanced_actions = vec![CardId::from("crystal_mastery")];
+    state.offers.monastery_advanced_actions = vec![CardId::from(CARD_CRYSTAL_MASTERY)];
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     state.players[0]
         .flags
@@ -852,7 +867,7 @@ fn learn_aa_not_enumerated_after_rest_even_if_interacting_flag_stuck() {
 
 #[test]
 fn declare_rest_clears_interaction_flag() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Monastery);
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
 
@@ -869,7 +884,7 @@ fn declare_rest_clears_interaction_flag() {
 
 #[test]
 fn complete_rest_clears_interaction_flag() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Monastery);
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     state.players[0].flags.insert(PlayerFlags::IS_RESTING);
@@ -900,16 +915,16 @@ fn complete_rest_clears_interaction_flag() {
 
 #[test]
 fn learn_aa_sets_has_taken_action() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Monastery);
     state.players[0].influence_points = 8;
-    state.offers.monastery_advanced_actions = vec![CardId::from("crystal_mastery")];
+    state.offers.monastery_advanced_actions = vec![CardId::from(CARD_CRYSTAL_MASTERY)];
 
     let epoch = state.action_epoch;
     let mut undo = UndoStack::new();
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::LearnAdvancedAction { card_id: CardId::from("crystal_mastery"), offer_index: 0 },
+        &LegalAction::LearnAdvancedAction { card_id: CardId::from(CARD_CRYSTAL_MASTERY), offer_index: 0 },
         epoch,
     ).unwrap();
     assert!(state.players[0].flags.contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN));
@@ -919,10 +934,10 @@ fn learn_aa_sets_has_taken_action() {
 
 #[test]
 fn burn_monastery_enumerated_at_monastery() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Monastery);
     // Need violet tokens available
-    state.enemy_tokens.violet_draw = vec![EnemyTokenId::from("monks_1")];
+    state.enemy_tokens.violet_draw = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_MONKS, 1))];
 
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
@@ -932,9 +947,9 @@ fn burn_monastery_enumerated_at_monastery() {
 
 #[test]
 fn burn_monastery_not_after_action() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Monastery);
-    state.enemy_tokens.violet_draw = vec![EnemyTokenId::from("monks_1")];
+    state.enemy_tokens.violet_draw = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_MONKS, 1))];
     state.players[0].flags.insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
 
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
@@ -944,9 +959,9 @@ fn burn_monastery_not_after_action() {
 
 #[test]
 fn burn_monastery_not_after_combat() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Monastery);
-    state.enemy_tokens.violet_draw = vec![EnemyTokenId::from("monks_1")];
+    state.enemy_tokens.violet_draw = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_MONKS, 1))];
     state.players[0].flags.insert(PlayerFlags::HAS_COMBATTED_THIS_TURN);
 
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
@@ -956,10 +971,10 @@ fn burn_monastery_not_after_combat() {
 
 #[test]
 fn burn_monastery_not_at_burned_monastery() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::Monastery);
     state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_burned = true;
-    state.enemy_tokens.violet_draw = vec![EnemyTokenId::from("monks_1")];
+    state.enemy_tokens.violet_draw = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_MONKS, 1))];
 
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let burns: Vec<_> = actions.actions.iter().filter(|a| matches!(a, LegalAction::BurnMonastery)).collect();
@@ -968,7 +983,7 @@ fn burn_monastery_not_at_burned_monastery() {
 
 #[test]
 fn burn_monastery_no_violet_tokens_blocks() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Monastery);
     state.enemy_tokens.violet_draw.clear();
     state.enemy_tokens.violet_discard.clear();
@@ -980,9 +995,9 @@ fn burn_monastery_no_violet_tokens_blocks() {
 
 #[test]
 fn burn_monastery_deducts_reputation() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Monastery);
-    state.enemy_tokens.violet_draw = vec![EnemyTokenId::from("monks_1")];
+    state.enemy_tokens.violet_draw = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_MONKS, 1))];
     let rep_before = state.players[0].reputation;
 
     let epoch = state.action_epoch;
@@ -997,9 +1012,9 @@ fn burn_monastery_deducts_reputation() {
 
 #[test]
 fn burn_monastery_rep_capped_at_minus_seven() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Monastery);
-    state.enemy_tokens.violet_draw = vec![EnemyTokenId::from("monks_1")];
+    state.enemy_tokens.violet_draw = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_MONKS, 1))];
     state.players[0].reputation = -5;
 
     let epoch = state.action_epoch;
@@ -1014,9 +1029,9 @@ fn burn_monastery_rep_capped_at_minus_seven() {
 
 #[test]
 fn burn_monastery_enters_combat() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Monastery);
-    state.enemy_tokens.violet_draw = vec![EnemyTokenId::from("monks_1")];
+    state.enemy_tokens.violet_draw = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_MONKS, 1))];
 
     let epoch = state.action_epoch;
     let mut undo = UndoStack::new();
@@ -1034,9 +1049,9 @@ fn burn_monastery_enters_combat() {
 
 #[test]
 fn burn_monastery_sets_flags() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Monastery);
-    state.enemy_tokens.violet_draw = vec![EnemyTokenId::from("monks_1")];
+    state.enemy_tokens.violet_draw = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_MONKS, 1))];
 
     let epoch = state.action_epoch;
     let mut undo = UndoStack::new();
@@ -1051,9 +1066,9 @@ fn burn_monastery_sets_flags() {
 
 #[test]
 fn burn_monastery_clears_is_interacting() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Monastery);
-    state.enemy_tokens.violet_draw = vec![EnemyTokenId::from("monks_1")];
+    state.enemy_tokens.violet_draw = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_MONKS, 1))];
 
     // Player was interacting with the monastery
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
@@ -1076,8 +1091,8 @@ fn burn_monastery_clears_is_interacting() {
 /// Helper: set up game, place player on monastery, initiate BurnMonastery, return state.
 fn setup_burn_monastery_combat(state: &mut GameState, undo: &mut UndoStack) {
     place_player_on_site(state, SiteType::Monastery);
-    state.enemy_tokens.violet_draw = vec![EnemyTokenId::from("monks_1")];
-    state.decks.artifact_deck = vec![CardId::from("banner_of_command")];
+    state.enemy_tokens.violet_draw = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_MONKS, 1))];
+    state.decks.artifact_deck = vec![CardId::from(CARD_BANNER_OF_COMMAND)];
     let epoch = state.action_epoch;
     apply_legal_action(
         state, undo, 0,
@@ -1105,7 +1120,7 @@ fn win_burn_monastery_combat(state: &mut GameState, undo: &mut UndoStack) {
 
 #[test]
 fn burn_monastery_victory_marks_conquered() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     setup_burn_monastery_combat(&mut state, &mut undo);
 
@@ -1125,7 +1140,7 @@ fn burn_monastery_victory_marks_conquered() {
 
 #[test]
 fn burn_monastery_victory_places_shield_token() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     setup_burn_monastery_combat(&mut state, &mut undo);
     let player_pos = state.players[0].position.unwrap();
@@ -1139,7 +1154,7 @@ fn burn_monastery_victory_places_shield_token() {
 
 #[test]
 fn burn_monastery_victory_burns_site() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     setup_burn_monastery_combat(&mut state, &mut undo);
     let player_pos = state.players[0].position.unwrap();
@@ -1152,7 +1167,7 @@ fn burn_monastery_victory_burns_site() {
 
 #[test]
 fn burn_monastery_victory_queues_artifact() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     setup_burn_monastery_combat(&mut state, &mut undo);
 
@@ -1160,14 +1175,14 @@ fn burn_monastery_victory_queues_artifact() {
 
     // Artifact should have been auto-drawn from artifact deck to top of deed deck
     assert!(
-        state.players[0].deck.iter().any(|c| c.as_str() == "banner_of_command"),
+        state.players[0].deck.iter().any(|c| c.as_str() == CARD_BANNER_OF_COMMAND),
         "Artifact reward should be drawn to player's deck"
     );
 }
 
 #[test]
 fn burn_monastery_defeat_does_not_burn() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     setup_burn_monastery_combat(&mut state, &mut undo);
     let player_pos = state.players[0].position.unwrap();
@@ -1189,7 +1204,7 @@ fn burn_monastery_defeat_does_not_burn() {
 
 #[test]
 fn burn_monastery_defeat_does_not_conquer() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     setup_burn_monastery_combat(&mut state, &mut undo);
     let player_pos = state.players[0].position.unwrap();
@@ -1211,7 +1226,7 @@ fn burn_monastery_defeat_does_not_conquer() {
 
 #[test]
 fn burn_monastery_defeat_no_shield_token() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     setup_burn_monastery_combat(&mut state, &mut undo);
     let player_pos = state.players[0].position.unwrap();
@@ -1232,7 +1247,7 @@ fn burn_monastery_defeat_no_shield_token() {
 
 #[test]
 fn burn_monastery_defeat_discards_enemy() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     setup_burn_monastery_combat(&mut state, &mut undo);
 
@@ -1248,14 +1263,14 @@ fn burn_monastery_defeat_discards_enemy() {
 
     // discard_enemies_on_failure means enemy should be discarded to violet pile
     assert!(
-        state.enemy_tokens.violet_discard.contains(&EnemyTokenId::from("monks_1")),
+        state.enemy_tokens.violet_discard.contains(&EnemyTokenId::from(format_enemy_token_id(ENEMY_MONKS, 1))),
         "Enemy token should be discarded to violet pile on defeat"
     );
 }
 
 #[test]
 fn burn_monastery_shield_counts_in_scoring() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     setup_burn_monastery_combat(&mut state, &mut undo);
 
@@ -1273,9 +1288,9 @@ fn burn_monastery_shield_counts_in_scoring() {
 #[test]
 fn burn_monastery_not_at_non_monastery_site() {
     for site_type in [SiteType::Village, SiteType::Keep, SiteType::MageTower] {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         place_player_on_site(&mut state, site_type);
-        state.enemy_tokens.violet_draw = vec![EnemyTokenId::from("monks_1")];
+        state.enemy_tokens.violet_draw = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_MONKS, 1))];
 
         let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
         let burns: Vec<_> = actions.actions.iter()
@@ -1287,11 +1302,11 @@ fn burn_monastery_not_at_non_monastery_site() {
 
 #[test]
 fn burn_monastery_available_with_discard_pile_tokens() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Monastery);
     // Draw pile empty, but discard has tokens (reshuffle should make it available)
     state.enemy_tokens.violet_draw.clear();
-    state.enemy_tokens.violet_discard = vec![EnemyTokenId::from("monks_1")];
+    state.enemy_tokens.violet_discard = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_MONKS, 1))];
 
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
@@ -1303,7 +1318,7 @@ fn burn_monastery_available_with_discard_pile_tokens() {
 
 #[test]
 fn burn_monastery_combat_no_units() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     setup_burn_monastery_combat(&mut state, &mut undo);
 
@@ -1313,9 +1328,9 @@ fn burn_monastery_combat_no_units() {
 
 #[test]
 fn burn_monastery_not_during_combat() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Monastery);
-    state.enemy_tokens.violet_draw = vec![EnemyTokenId::from("monks_1")];
+    state.enemy_tokens.violet_draw = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_MONKS, 1))];
     // Already in combat
     state.combat = Some(Box::new(CombatState::default()));
 
@@ -1328,9 +1343,9 @@ fn burn_monastery_not_during_combat() {
 
 #[test]
 fn burn_monastery_not_while_resting() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Monastery);
-    state.enemy_tokens.violet_draw = vec![EnemyTokenId::from("monks_1")];
+    state.enemy_tokens.violet_draw = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_MONKS, 1))];
     state.players[0].flags.insert(PlayerFlags::IS_RESTING);
 
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
@@ -1344,7 +1359,7 @@ fn burn_monastery_not_while_resting() {
 
 #[test]
 fn conquest_reward_fame_auto_granted() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let fame_before = state.players[0].fame;
     queue_site_reward(&mut state, 0, SiteReward::Fame { amount: 5 });
     assert_eq!(state.players[0].fame, fame_before + 5);
@@ -1352,9 +1367,9 @@ fn conquest_reward_fame_auto_granted() {
 
 #[test]
 fn conquest_reward_artifact_draw_n_plus_1_creates_selection() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.decks.artifact_deck = vec![
-        CardId::from("banner_of_command"),
+        CardId::from(CARD_BANNER_OF_COMMAND),
         CardId::from("ring_of_flame"),
         CardId::from("amulet_of_sun"),
     ];
@@ -1366,7 +1381,7 @@ fn conquest_reward_artifact_draw_n_plus_1_creates_selection() {
         Some(ActivePending::ArtifactSelection(sel)) => {
             assert_eq!(sel.choices.len(), 2, "Should draw N+1=2 cards");
             assert_eq!(sel.keep_count, 1);
-            assert_eq!(sel.choices[0].as_str(), "banner_of_command");
+            assert_eq!(sel.choices[0].as_str(), CARD_BANNER_OF_COMMAND);
             assert_eq!(sel.choices[1].as_str(), "ring_of_flame");
         }
         other => panic!("Expected ArtifactSelection, got {:?}", other),
@@ -1377,21 +1392,21 @@ fn conquest_reward_artifact_draw_n_plus_1_creates_selection() {
 
 #[test]
 fn conquest_reward_artifact_auto_grants_when_deck_has_one() {
-    let mut state = setup_playing_game(vec!["march"]);
-    state.decks.artifact_deck = vec![CardId::from("banner_of_command")];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.decks.artifact_deck = vec![CardId::from(CARD_BANNER_OF_COMMAND)];
     let deck_before = state.players[0].deck.len();
 
     // Only 1 card in deck → auto-grant (no choice needed)
     queue_site_reward(&mut state, 0, SiteReward::Artifact { count: 1 });
     assert_eq!(state.players[0].deck.len(), deck_before + 1);
-    assert_eq!(state.players[0].deck[0].as_str(), "banner_of_command");
+    assert_eq!(state.players[0].deck[0].as_str(), CARD_BANNER_OF_COMMAND);
     assert!(state.players[0].pending.active.is_none());
     assert_eq!(state.decks.artifact_deck.len(), 0);
 }
 
 #[test]
 fn conquest_reward_crystal_roll_grants_crystal_or_fame() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let fame_before = state.players[0].fame;
     let crystals_before = state.players[0].crystals.red as u32
         + state.players[0].crystals.blue as u32
@@ -1411,8 +1426,8 @@ fn conquest_reward_crystal_roll_grants_crystal_or_fame() {
 
 #[test]
 fn conquest_reward_spell_queued_as_deferred() {
-    let mut state = setup_playing_game(vec!["march"]);
-    state.offers.spells = vec![CardId::from("fireball")];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
 
     queue_site_reward(&mut state, 0, SiteReward::Spell { count: 1 });
 
@@ -1425,9 +1440,9 @@ fn conquest_reward_spell_queued_as_deferred() {
 
 #[test]
 fn conquest_reward_compound_flattened() {
-    let mut state = setup_playing_game(vec!["march"]);
-    state.decks.artifact_deck = vec![CardId::from("banner_of_command")];
-    state.offers.spells = vec![CardId::from("fireball")];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.decks.artifact_deck = vec![CardId::from(CARD_BANNER_OF_COMMAND)];
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
     let fame_before = state.players[0].fame;
 
     let compound = SiteReward::Compound {
@@ -1442,7 +1457,7 @@ fn conquest_reward_compound_flattened() {
     // Fame auto-granted
     assert_eq!(state.players[0].fame, fame_before + 2);
     // Artifact auto-drawn
-    assert!(state.players[0].deck.iter().any(|c| c.as_str() == "banner_of_command"));
+    assert!(state.players[0].deck.iter().any(|c| c.as_str() == CARD_BANNER_OF_COMMAND));
     // Spell queued as pending
     assert!(matches!(
         state.players[0].pending.active,
@@ -1454,8 +1469,8 @@ fn conquest_reward_compound_flattened() {
 
 #[test]
 fn select_reward_spell_moves_to_deck() {
-    let mut state = setup_playing_game(vec!["march"]);
-    state.offers.spells = vec![CardId::from("fireball"), CardId::from("snowstorm")];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL), CardId::from(CARD_SNOWSTORM)];
     state.decks.spell_deck = vec![CardId::from("spare_spell")];
     state.players[0].pending.active = Some(ActivePending::SiteRewardChoice {
         reward: SiteReward::Spell { count: 1 },
@@ -1466,20 +1481,20 @@ fn select_reward_spell_moves_to_deck() {
     let mut undo = UndoStack::new();
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::SelectReward { card_id: CardId::from("fireball"), reward_index: 0, unit_id: None },
+        &LegalAction::SelectReward { card_id: CardId::from(CARD_FIREBALL), reward_index: 0, unit_id: None },
         epoch,
     ).unwrap();
 
-    assert_eq!(state.players[0].deck[0].as_str(), "fireball");
-    assert!(!state.offers.spells.iter().any(|s| s.as_str() == "fireball"));
+    assert_eq!(state.players[0].deck[0].as_str(), CARD_FIREBALL);
+    assert!(!state.offers.spells.iter().any(|s| s.as_str() == CARD_FIREBALL));
     // Pending cleared (no more rewards)
     assert!(state.players[0].pending.active.is_none());
 }
 
 #[test]
 fn select_reward_aa_moves_to_deck() {
-    let mut state = setup_playing_game(vec!["march"]);
-    state.offers.advanced_actions = vec![CardId::from("crystal_mastery"), CardId::from("power_of_crystals")];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.offers.advanced_actions = vec![CardId::from(CARD_CRYSTAL_MASTERY), CardId::from(CARD_POWER_OF_CRYSTALS)];
     state.decks.advanced_action_deck = vec![CardId::from("spare_aa")];
     state.players[0].pending.active = Some(ActivePending::SiteRewardChoice {
         reward: SiteReward::AdvancedAction { count: 1 },
@@ -1490,19 +1505,19 @@ fn select_reward_aa_moves_to_deck() {
     let mut undo = UndoStack::new();
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::SelectReward { card_id: CardId::from("crystal_mastery"), reward_index: 0, unit_id: None },
+        &LegalAction::SelectReward { card_id: CardId::from(CARD_CRYSTAL_MASTERY), reward_index: 0, unit_id: None },
         epoch,
     ).unwrap();
 
-    assert_eq!(state.players[0].deck[0].as_str(), "crystal_mastery");
-    assert!(!state.offers.advanced_actions.iter().any(|a| a.as_str() == "crystal_mastery"));
+    assert_eq!(state.players[0].deck[0].as_str(), CARD_CRYSTAL_MASTERY);
+    assert!(!state.offers.advanced_actions.iter().any(|a| a.as_str() == CARD_CRYSTAL_MASTERY));
     assert!(state.players[0].pending.active.is_none());
 }
 
 #[test]
 fn select_reward_multiple_spells_promotes_next() {
-    let mut state = setup_playing_game(vec!["march"]);
-    state.offers.spells = vec![CardId::from("fireball"), CardId::from("snowstorm")];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL), CardId::from(CARD_SNOWSTORM)];
     state.decks.spell_deck = vec![CardId::from("spare_spell")];
     state.players[0].pending.active = Some(ActivePending::SiteRewardChoice {
         reward: SiteReward::Spell { count: 2 },
@@ -1513,11 +1528,11 @@ fn select_reward_multiple_spells_promotes_next() {
     let mut undo = UndoStack::new();
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::SelectReward { card_id: CardId::from("fireball"), reward_index: 0, unit_id: None },
+        &LegalAction::SelectReward { card_id: CardId::from(CARD_FIREBALL), reward_index: 0, unit_id: None },
         epoch,
     ).unwrap();
 
-    assert_eq!(state.players[0].deck[0].as_str(), "fireball");
+    assert_eq!(state.players[0].deck[0].as_str(), CARD_FIREBALL);
     // count was 2, so should have a remaining reward promoted
     assert!(matches!(
         state.players[0].pending.active,
@@ -1530,8 +1545,8 @@ fn select_reward_multiple_spells_promotes_next() {
 
 #[test]
 fn select_reward_enumerated_for_spell_offer() {
-    let mut state = setup_playing_game(vec!["march"]);
-    state.offers.spells = vec![CardId::from("fireball"), CardId::from("snowstorm")];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL), CardId::from(CARD_SNOWSTORM)];
     state.players[0].pending.active = Some(ActivePending::SiteRewardChoice {
         reward: SiteReward::Spell { count: 1 },
         reward_index: 0,
@@ -1544,8 +1559,8 @@ fn select_reward_enumerated_for_spell_offer() {
 
 #[test]
 fn select_reward_enumerated_for_aa_offer() {
-    let mut state = setup_playing_game(vec!["march"]);
-    state.offers.advanced_actions = vec![CardId::from("crystal_mastery"), CardId::from("power_of_crystals")];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.offers.advanced_actions = vec![CardId::from(CARD_CRYSTAL_MASTERY), CardId::from(CARD_POWER_OF_CRYSTALS)];
     state.players[0].pending.active = Some(ActivePending::SiteRewardChoice {
         reward: SiteReward::AdvancedAction { count: 1 },
         reward_index: 0,
@@ -1560,7 +1575,7 @@ fn select_reward_enumerated_for_aa_offer() {
 
 #[test]
 fn promote_site_reward_pops_first_deferred() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     // Set up deferred rewards
     let mut arr = ArrayVec::<SiteReward, MAX_REWARDS>::new();
     arr.push(SiteReward::Spell { count: 1 });
@@ -1588,7 +1603,7 @@ fn promote_site_reward_pops_first_deferred() {
 
 #[test]
 fn promote_site_reward_noop_when_active_pending_exists() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.players[0].pending.active = Some(ActivePending::PlunderDecision);
     let mut arr = ArrayVec::<SiteReward, MAX_REWARDS>::new();
     arr.push(SiteReward::Spell { count: 1 });
@@ -1602,7 +1617,7 @@ fn promote_site_reward_noop_when_active_pending_exists() {
 
 #[test]
 fn promote_site_reward_noop_when_no_deferred() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     promote_site_reward(&mut state, 0);
     assert!(state.players[0].pending.active.is_none());
 }
@@ -1674,7 +1689,7 @@ fn setup_ruins_discard_empty() {
 #[test]
 fn move_to_ruins_hex_reveals_token() {
     use crate::movement::execute_move;
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.players[0].move_points = 5;
 
     // Place an unrevealed ruins token on an adjacent hex
@@ -1727,7 +1742,7 @@ fn move_to_ruins_hex_reveals_token() {
 #[test]
 fn move_to_non_ruins_hex_no_change() {
     use crate::movement::execute_move;
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.players[0].move_points = 5;
 
     let from = HexCoord { q: 0, r: 0 };
@@ -1765,7 +1780,7 @@ fn move_to_non_ruins_hex_no_change() {
 
 #[test]
 fn dawn_reveals_all_face_down_ruins_tokens() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.time_of_day = TimeOfDay::Night;
 
     // Place face-down ruins tokens on two hexes
@@ -1810,7 +1825,7 @@ fn dawn_reveals_all_face_down_ruins_tokens() {
 
 #[test]
 fn dusk_does_not_reveal_tokens() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.time_of_day = TimeOfDay::Day;
 
     let coord = HexCoord { q: 10, r: 10 };
@@ -1850,7 +1865,7 @@ fn dusk_does_not_reveal_tokens() {
 
 #[test]
 fn altar_tribute_enumerated_when_affordable() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_ruins(&mut state, "altar_blue", true);
     // Give player 3 blue crystals
     state.players[0].crystals.blue = 3;
@@ -1864,7 +1879,7 @@ fn altar_tribute_enumerated_when_affordable() {
 
 #[test]
 fn altar_tribute_not_enumerated_when_unaffordable() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_ruins(&mut state, "altar_blue", true);
     // Player has no mana tokens and no blue crystals
     state.players[0].crystals = mk_types::state::Crystals::default();
@@ -1879,7 +1894,7 @@ fn altar_tribute_not_enumerated_when_unaffordable() {
 
 #[test]
 fn altar_tribute_affordable_with_tokens() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_ruins(&mut state, "altar_blue", true);
     // Give player 3 blue mana tokens
     for _ in 0..3 {
@@ -1899,7 +1914,7 @@ fn altar_tribute_affordable_with_tokens() {
 
 #[test]
 fn altar_tribute_affordable_with_gold_tokens() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_ruins(&mut state, "altar_blue", true);
     // Give player 3 gold mana tokens (wild)
     for _ in 0..3 {
@@ -1919,7 +1934,7 @@ fn altar_tribute_affordable_with_gold_tokens() {
 
 #[test]
 fn enter_site_enumerated_for_enemy_token() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_ruins(&mut state, "enemy_green_brown_artifact", true);
     // Ensure green and brown enemy token piles have tokens
     state.enemy_tokens.green_draw = vec![EnemyTokenId::from("orc_1")];
@@ -1934,7 +1949,7 @@ fn enter_site_enumerated_for_enemy_token() {
 
 #[test]
 fn enter_site_not_enumerated_without_enemy_tokens() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_ruins(&mut state, "enemy_green_brown_artifact", true);
     // Empty green pile = can't draw green enemies
     state.enemy_tokens.green_draw.clear();
@@ -1950,7 +1965,7 @@ fn enter_site_not_enumerated_without_enemy_tokens() {
 
 #[test]
 fn no_actions_for_face_down_token() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_ruins(&mut state, "altar_blue", false);
     state.players[0].crystals.blue = 3;
 
@@ -1967,7 +1982,7 @@ fn no_actions_for_face_down_token() {
 
 #[test]
 fn no_actions_for_conquered_ruins() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_ruins(&mut state, "altar_blue", true);
     state.players[0].crystals.blue = 3;
     // Mark as conquered
@@ -1982,7 +1997,7 @@ fn no_actions_for_conquered_ruins() {
 
 #[test]
 fn ruins_not_interactable_during_combat() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_ruins(&mut state, "altar_blue", true);
     state.players[0].crystals.blue = 3;
     // Put player in combat
@@ -1997,7 +2012,7 @@ fn ruins_not_interactable_during_combat() {
 
 #[test]
 fn ruins_not_interactable_while_resting() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_ruins(&mut state, "altar_blue", true);
     state.players[0].crystals.blue = 3;
     state.players[0].flags.insert(PlayerFlags::IS_RESTING);
@@ -2011,7 +2026,7 @@ fn ruins_not_interactable_while_resting() {
 
 #[test]
 fn ruins_not_interactable_after_action_taken() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_ruins(&mut state, "altar_blue", true);
     state.players[0].crystals.blue = 3;
     state.players[0].flags.insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
@@ -2027,7 +2042,7 @@ fn ruins_not_interactable_after_action_taken() {
 
 #[test]
 fn altar_tribute_consumes_crystals() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_ruins(&mut state, "altar_blue", true);
     state.players[0].crystals.blue = 3;
 
@@ -2046,7 +2061,7 @@ fn altar_tribute_consumes_crystals() {
 
 #[test]
 fn altar_tribute_grants_fame() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_ruins(&mut state, "altar_blue", true);
     state.players[0].crystals.blue = 3;
     let fame_before = state.players[0].fame;
@@ -2066,7 +2081,7 @@ fn altar_tribute_grants_fame() {
 
 #[test]
 fn altar_tribute_all_colors_grants_10_fame() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_ruins(&mut state, "altar_all_colors", true);
     // Need 1 of each basic color
     state.players[0].crystals.blue = 1;
@@ -2090,7 +2105,7 @@ fn altar_tribute_all_colors_grants_10_fame() {
 
 #[test]
 fn altar_tribute_conquers_site() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_ruins(&mut state, "altar_blue", true);
     state.players[0].crystals.blue = 3;
 
@@ -2112,7 +2127,7 @@ fn altar_tribute_conquers_site() {
 
 #[test]
 fn altar_tribute_places_shield_token() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_ruins(&mut state, "altar_blue", true);
     state.players[0].crystals.blue = 3;
 
@@ -2132,7 +2147,7 @@ fn altar_tribute_places_shield_token() {
 
 #[test]
 fn altar_tribute_removes_ruins_token() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_ruins(&mut state, "altar_blue", true);
     state.players[0].crystals.blue = 3;
 
@@ -2152,7 +2167,7 @@ fn altar_tribute_removes_ruins_token() {
 
 #[test]
 fn altar_tribute_discards_token_to_pile() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_ruins(&mut state, "altar_blue", true);
     state.players[0].crystals.blue = 3;
     let discard_before = state.ruins_tokens.discard.len();
@@ -2177,7 +2192,7 @@ fn altar_tribute_discards_token_to_pile() {
 
 #[test]
 fn altar_tribute_sets_has_taken_action() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_ruins(&mut state, "altar_blue", true);
     state.players[0].crystals.blue = 3;
 
@@ -2202,9 +2217,9 @@ fn altar_tribute_sets_has_taken_action() {
 /// Helper: set up ancient ruins combat (enter site with enemy token).
 fn setup_ruins_combat(state: &mut GameState, undo: &mut UndoStack) {
     place_player_on_ruins(state, "enemy_green_brown_artifact", true);
-    state.enemy_tokens.green_draw = vec![EnemyTokenId::from("orc_summoners_1")];
-    state.enemy_tokens.brown_draw = vec![EnemyTokenId::from("diggers_1")];
-    state.decks.artifact_deck = vec![CardId::from("banner_of_command")];
+    state.enemy_tokens.green_draw = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_ORC_SUMMONERS, 1))];
+    state.enemy_tokens.brown_draw = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1))];
+    state.decks.artifact_deck = vec![CardId::from(CARD_BANNER_OF_COMMAND)];
 
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -2232,7 +2247,7 @@ fn win_ruins_combat(state: &mut GameState, undo: &mut UndoStack) {
 
 #[test]
 fn enter_ruins_enters_combat() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     setup_ruins_combat(&mut state, &mut undo);
 
@@ -2241,7 +2256,7 @@ fn enter_ruins_enters_combat() {
 
 #[test]
 fn enter_ruins_draws_enemies_by_color() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     setup_ruins_combat(&mut state, &mut undo);
 
@@ -2251,7 +2266,7 @@ fn enter_ruins_draws_enemies_by_color() {
 
 #[test]
 fn enter_ruins_combat_context_is_ancient_ruins() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     setup_ruins_combat(&mut state, &mut undo);
 
@@ -2265,7 +2280,7 @@ fn enter_ruins_combat_context_is_ancient_ruins() {
 
 #[test]
 fn enter_ruins_sets_has_taken_action() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     setup_ruins_combat(&mut state, &mut undo);
 
@@ -2277,7 +2292,7 @@ fn enter_ruins_sets_has_taken_action() {
 
 #[test]
 fn ruins_combat_victory_conquers_site() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     setup_ruins_combat(&mut state, &mut undo);
     let player_pos = state.players[0].position.unwrap();
@@ -2291,7 +2306,7 @@ fn ruins_combat_victory_conquers_site() {
 
 #[test]
 fn ruins_combat_victory_places_shield() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     setup_ruins_combat(&mut state, &mut undo);
     let player_pos = state.players[0].position.unwrap();
@@ -2304,7 +2319,7 @@ fn ruins_combat_victory_places_shield() {
 
 #[test]
 fn ruins_combat_victory_removes_token() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     setup_ruins_combat(&mut state, &mut undo);
     let player_pos = state.players[0].position.unwrap();
@@ -2316,7 +2331,7 @@ fn ruins_combat_victory_removes_token() {
 
 #[test]
 fn ruins_combat_victory_discards_token() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     let discard_before = state.ruins_tokens.discard.len();
     setup_ruins_combat(&mut state, &mut undo);
@@ -2331,7 +2346,7 @@ fn ruins_combat_victory_discards_token() {
 
 #[test]
 fn ruins_combat_victory_queues_reward() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     setup_ruins_combat(&mut state, &mut undo);
     win_ruins_combat(&mut state, &mut undo);
@@ -2339,13 +2354,13 @@ fn ruins_combat_victory_queues_reward() {
     // enemy_green_brown_artifact → Artifact reward → drawn from artifact deck
     // (Artifact is auto-granted, so check player deck)
     let has_artifact = state.players[0].deck.iter()
-        .any(|c| c.as_str() == "banner_of_command");
+        .any(|c| c.as_str() == CARD_BANNER_OF_COMMAND);
     assert!(has_artifact, "Should have received artifact reward");
 }
 
 #[test]
 fn ruins_combat_defeat_keeps_token() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     setup_ruins_combat(&mut state, &mut undo);
     let player_pos = state.players[0].position.unwrap();
@@ -2373,7 +2388,7 @@ fn ruins_combat_defeat_keeps_token() {
 
 #[test]
 fn ruins_combat_defeat_enemies_stay_on_hex() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     setup_ruins_combat(&mut state, &mut undo);
     let player_pos = state.players[0].position.unwrap();
@@ -2404,7 +2419,7 @@ fn ruins_combat_defeat_enemies_stay_on_hex() {
 
 #[test]
 fn ruins_combat_defeat_enemies_not_discarded_to_piles() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
 
     let green_discard_before = state.enemy_tokens.green_discard.len();
@@ -2437,7 +2452,7 @@ fn ruins_combat_defeat_enemies_not_discarded_to_piles() {
 
 #[test]
 fn ruins_reentry_uses_existing_enemies() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     setup_ruins_combat(&mut state, &mut undo);
     let player_pos = state.players[0].position.unwrap();
@@ -2484,7 +2499,7 @@ fn ruins_reentry_uses_existing_enemies() {
 
 #[test]
 fn ruins_reentry_does_not_draw_from_piles() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     setup_ruins_combat(&mut state, &mut undo);
 
@@ -2529,7 +2544,7 @@ fn ruins_reentry_does_not_draw_from_piles() {
 
 #[test]
 fn ruins_reentry_enumerated_with_existing_enemies() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     setup_ruins_combat(&mut state, &mut undo);
 
@@ -2601,14 +2616,14 @@ fn setup_ruins_combat_with_token(
 fn ruins_victory_spell_reward_queues_deferred() {
     // enemy_brown_violet_spell_crystals → Spell + Crystals4
     // Test that the Spell portion creates a deferred reward (choice)
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
     // Ensure spell offer exists
-    state.offers.spells = vec![CardId::from("fireball")];
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
     setup_ruins_combat_with_token(
         &mut state, &mut undo,
         "enemy_brown_violet_spell_crystals",
-        vec![("brown", "diggers_1"), ("violet", "monks_1")],
+        vec![("brown", &format_enemy_token_id(ENEMY_DIGGERS, 1)), ("violet", &format_enemy_token_id(ENEMY_MONKS, 1))],
     );
     win_ruins_combat(&mut state, &mut undo);
 
@@ -2627,7 +2642,7 @@ fn ruins_victory_spell_reward_queues_deferred() {
 #[test]
 fn ruins_victory_crystal_reward_grants_crystals() {
     // enemy_green_green_crystals → Crystals4 (4 random crystals, auto-granted)
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
 
     let crystals_before = state.players[0].crystals.red
@@ -2638,7 +2653,7 @@ fn ruins_victory_crystal_reward_grants_crystals() {
     setup_ruins_combat_with_token(
         &mut state, &mut undo,
         "enemy_green_green_crystals",
-        vec![("green", "orc_summoners_1"), ("green", "orc_summoners_2")],
+        vec![("green", &format_enemy_token_id(ENEMY_ORC_SUMMONERS, 1)), ("green", &format_enemy_token_id(ENEMY_ORC_SUMMONERS, 2))],
     );
     win_ruins_combat(&mut state, &mut undo);
 
@@ -2657,21 +2672,21 @@ fn ruins_victory_crystal_reward_grants_crystals() {
 #[test]
 fn ruins_victory_compound_reward_processes_both() {
     // enemy_green_grey_artifact_spell → Artifact + Spell (compound)
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let mut undo = UndoStack::new();
-    state.decks.artifact_deck = vec![CardId::from("banner_of_courage")];
-    state.offers.spells = vec![CardId::from("fireball")];
+    state.decks.artifact_deck = vec![CardId::from(CARD_BANNER_OF_COURAGE)];
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
 
     setup_ruins_combat_with_token(
         &mut state, &mut undo,
         "enemy_green_grey_artifact_spell",
-        vec![("gray", "werewolf_1"), ("white", "zealots_1")],
+        vec![("gray", &format_enemy_token_id(ENEMY_WEREWOLF, 1)), ("white", "zealots_1")],
     );
     win_ruins_combat(&mut state, &mut undo);
 
     // Artifact is auto-granted → should be in player's deck
     let has_artifact = state.players[0].deck.iter()
-        .any(|c| c.as_str() == "banner_of_courage");
+        .any(|c| c.as_str() == CARD_BANNER_OF_COURAGE);
     assert!(has_artifact, "Artifact reward should be auto-granted to deck");
 
     // Spell is deferred → should be in active pending
@@ -2687,7 +2702,7 @@ fn ruins_victory_compound_reward_processes_both() {
 #[test]
 fn altar_token_does_not_enumerate_enter_site() {
     // Altar tokens should only produce AltarTribute, never EnterSite
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     // Give player enough crystals to afford the altar
     state.players[0].crystals.blue = 3;
     place_player_on_ruins(&mut state, "altar_blue", true);
@@ -2714,7 +2729,7 @@ fn altar_token_does_not_enumerate_enter_site() {
 #[test]
 fn no_actions_for_hex_with_no_ruins_token() {
     // When ruins_token is None (already claimed), no site actions should be available
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = HexCoord { q: 99, r: 99 };
     let hex = HexState {
         coord,
@@ -2760,7 +2775,7 @@ fn no_actions_for_hex_with_no_ruins_token() {
 
 #[test]
 fn keep_hand_bonus_on_owned_keep() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
 
     // Place player at (0,0)
     let player_pos = HexCoord { q: 0, r: 0 };
@@ -2814,7 +2829,7 @@ fn keep_hand_bonus_on_owned_keep() {
 
 #[test]
 fn keep_bonus_not_counted_without_shield_token() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
 
     let player_pos = HexCoord { q: 0, r: 0 };
     state.players[0].position = Some(player_pos);
@@ -2865,7 +2880,7 @@ fn keep_bonus_not_counted_without_shield_token() {
 
 #[test]
 fn keep_bonus_not_counted_for_distant_keep() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
 
     let player_pos = HexCoord { q: 0, r: 0 };
     state.players[0].position = Some(player_pos);
@@ -2917,7 +2932,7 @@ fn keep_bonus_not_counted_for_distant_keep() {
 
 #[test]
 fn crystal_roll_gold_creates_pending_choice() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     // Force the RNG to produce gold (roll=4)
     // next_int(0, 5) returns 0-5, gold is 4
     // We need to find a seed where the first roll is 4
@@ -2950,7 +2965,7 @@ fn crystal_roll_gold_creates_pending_choice() {
 
 #[test]
 fn crystal_roll_color_choice_enumerates_four_colors() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.players[0].pending.active = Some(ActivePending::CrystalRollColorChoice {
         remaining_rolls: 0,
     });
@@ -2965,7 +2980,7 @@ fn crystal_roll_color_choice_enumerates_four_colors() {
 
 #[test]
 fn crystal_roll_color_choice_filtered_by_crystal_cap() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.players[0].pending.active = Some(ActivePending::CrystalRollColorChoice {
         remaining_rolls: 0,
     });
@@ -2987,7 +3002,7 @@ fn crystal_roll_color_choice_filtered_by_crystal_cap() {
 
 #[test]
 fn resolve_crystal_roll_color_grants_crystal() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.players[0].pending.active = Some(ActivePending::CrystalRollColorChoice {
         remaining_rolls: 0,
     });
@@ -3008,7 +3023,7 @@ fn resolve_crystal_roll_color_grants_crystal() {
 
 #[test]
 fn crystal_roll_remaining_rolls_resume_after_choice() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.players[0].pending.active = Some(ActivePending::CrystalRollColorChoice {
         remaining_rolls: 2,
     });
@@ -3028,7 +3043,7 @@ fn crystal_roll_remaining_rolls_resume_after_choice() {
 
 #[test]
 fn crystal_roll_black_grants_fame() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let fame_before = state.players[0].fame;
 
     // Find a seed where the first roll is 5 (black)
@@ -3052,7 +3067,7 @@ fn crystal_roll_black_grants_fame() {
 
 #[test]
 fn crystal_roll_gold_all_colors_maxed_grants_fame() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let max = crate::mana::MAX_CRYSTALS_PER_COLOR;
     state.players[0].crystals.red = max;
     state.players[0].crystals.blue = max;
@@ -3083,14 +3098,14 @@ fn crystal_roll_gold_all_colors_maxed_grants_fame() {
 
 #[test]
 fn artifact_selection_select_keeps_chosen_returns_other() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
 
     // Set up ArtifactSelection with 2 choices
     state.players[0].pending.active = Some(ActivePending::ArtifactSelection(
         mk_types::pending::PendingArtifactSelection {
             choices: {
                 let mut c = arrayvec::ArrayVec::new();
-                c.push(CardId::from("banner_of_command"));
+                c.push(CardId::from(CARD_BANNER_OF_COMMAND));
                 c.push(CardId::from("ring_of_flame"));
                 c
             },
@@ -3105,13 +3120,13 @@ fn artifact_selection_select_keeps_chosen_returns_other() {
     let mut undo = UndoStack::new();
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::SelectArtifact { card_id: CardId::from("banner_of_command") },
+        &LegalAction::SelectArtifact { card_id: CardId::from(CARD_BANNER_OF_COMMAND) },
         epoch,
     ).unwrap();
 
     // Chosen card goes to deed deck top
     assert_eq!(state.players[0].deck.len(), deck_before + 1);
-    assert_eq!(state.players[0].deck[0].as_str(), "banner_of_command");
+    assert_eq!(state.players[0].deck[0].as_str(), CARD_BANNER_OF_COMMAND);
 
     // Unchosen card goes to artifact deck bottom
     assert_eq!(state.decks.artifact_deck.len(), artifact_deck_before + 1);
@@ -3122,12 +3137,12 @@ fn artifact_selection_select_keeps_chosen_returns_other() {
 
 #[test]
 fn artifact_selection_enumeration() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.players[0].pending.active = Some(ActivePending::ArtifactSelection(
         mk_types::pending::PendingArtifactSelection {
             choices: {
                 let mut c = arrayvec::ArrayVec::new();
-                c.push(CardId::from("banner_of_command"));
+                c.push(CardId::from(CARD_BANNER_OF_COMMAND));
                 c.push(CardId::from("ring_of_flame"));
                 c
             },
@@ -3145,7 +3160,7 @@ fn artifact_selection_enumeration() {
 
 #[test]
 fn artifact_reward_empty_deck_no_pending() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.decks.artifact_deck.clear();
 
     queue_site_reward(&mut state, 0, SiteReward::Artifact { count: 1 });
@@ -3158,8 +3173,8 @@ fn artifact_reward_empty_deck_no_pending() {
 
 #[test]
 fn dungeon_roll_spell_on_gold_or_black() {
-    let mut state = setup_playing_game(vec!["march"]);
-    state.offers.spells = vec![CardId::from("fireball")];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
 
     // Find a seed where the roll is >= 4 (gold or black)
     let mut found_seed = None;
@@ -3188,9 +3203,9 @@ fn dungeon_roll_spell_on_gold_or_black() {
 
 #[test]
 fn dungeon_roll_artifact_on_basic_color() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.decks.artifact_deck = vec![
-        CardId::from("banner_of_command"),
+        CardId::from(CARD_BANNER_OF_COMMAND),
         CardId::from("ring_of_flame"),
     ];
 
@@ -3223,11 +3238,11 @@ fn dungeon_roll_artifact_on_basic_color() {
 
 #[test]
 fn unit_reward_with_slots_offers_select_and_forfeit() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.players[0].command_tokens = 3;
     state.players[0].units.clear(); // 3 slots, 0 used → available
     state.offers.units = vec![
-        mk_types::ids::UnitId::from("peasants"),
+        mk_types::ids::UnitId::from(UNIT_PEASANTS),
         mk_types::ids::UnitId::from("herbalists"),
     ];
 
@@ -3256,13 +3271,13 @@ fn unit_reward_with_slots_offers_select_and_forfeit() {
 
 #[test]
 fn unit_reward_no_slots_offers_disband_and_forfeit() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.players[0].command_tokens = 1; // Only 1 slot
 
     // Fill the slot with an existing unit
     state.players[0].units.push(mk_types::state::PlayerUnit {
         instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -3274,7 +3289,7 @@ fn unit_reward_no_slots_offers_disband_and_forfeit() {
 
     state.offers.units = vec![
         mk_types::ids::UnitId::from("herbalists"),
-        mk_types::ids::UnitId::from("foresters"),
+        mk_types::ids::UnitId::from(UNIT_FORESTERS),
     ];
 
     state.players[0].pending.active = Some(ActivePending::SiteRewardChoice {
@@ -3303,7 +3318,7 @@ fn unit_reward_no_slots_offers_disband_and_forfeit() {
 
 #[test]
 fn forfeit_unit_reward_clears_pending() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.players[0].pending.active = Some(ActivePending::SiteRewardChoice {
         reward: SiteReward::Unit,
         reward_index: 0,
@@ -3323,12 +3338,12 @@ fn forfeit_unit_reward_clears_pending() {
 
 #[test]
 fn disband_unit_for_reward_replaces_unit() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.players[0].command_tokens = 1;
 
     state.players[0].units.push(mk_types::state::PlayerUnit {
         instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -3339,7 +3354,7 @@ fn disband_unit_for_reward_replaces_unit() {
     });
 
     state.offers.units = vec![mk_types::ids::UnitId::from("herbalists")];
-    state.decks.unit_deck = vec![mk_types::ids::UnitId::from("foresters")];
+    state.decks.unit_deck = vec![mk_types::ids::UnitId::from(UNIT_FORESTERS)];
 
     state.players[0].pending.active = Some(ActivePending::SiteRewardChoice {
         reward: SiteReward::Unit,
@@ -3358,7 +3373,7 @@ fn disband_unit_for_reward_replaces_unit() {
     ).unwrap();
 
     // Old unit gone
-    assert!(!state.players[0].units.iter().any(|u| u.unit_id.as_str() == "peasants"),
+    assert!(!state.players[0].units.iter().any(|u| u.unit_id.as_str() == UNIT_PEASANTS),
         "Peasants should be disbanded");
 
     // New unit added
@@ -3366,7 +3381,7 @@ fn disband_unit_for_reward_replaces_unit() {
         "Herbalists should be recruited");
 
     // Offer replenished from deck
-    assert!(state.offers.units.iter().any(|u| u.as_str() == "foresters"),
+    assert!(state.offers.units.iter().any(|u| u.as_str() == UNIT_FORESTERS),
         "Offer should be replenished from deck");
 
     assert!(state.players[0].pending.active.is_none());
@@ -3381,7 +3396,7 @@ fn disband_unit_for_reward_replaces_unit() {
 
 #[test]
 fn positive_rep_increases_effective_influence() {
-    let mut state = setup_playing_game(vec!["wound"]);
+    let mut state = setup_playing_game(vec![CARD_WOUND]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].reputation = 3; // bonus = +1
     state.players[0].influence_points = 2; // 2 + 1 = 3 effective
@@ -3402,7 +3417,7 @@ fn positive_rep_increases_effective_influence() {
 
 #[test]
 fn negative_rep_decreases_effective_influence() {
-    let mut state = setup_playing_game(vec!["wound"]);
+    let mut state = setup_playing_game(vec![CARD_WOUND]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].reputation = -3; // bonus = -1
     state.players[0].influence_points = 3; // 3 - 1 = 2 effective
@@ -3417,7 +3432,7 @@ fn negative_rep_decreases_effective_influence() {
 
 #[test]
 fn negative_rep_saturates_at_zero() {
-    let mut state = setup_playing_game(vec!["wound"]);
+    let mut state = setup_playing_game(vec![CARD_WOUND]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].reputation = -5; // bonus = -3
     state.players[0].influence_points = 1; // 1 - 3 would be negative → clamp to 0
@@ -3431,7 +3446,7 @@ fn negative_rep_saturates_at_zero() {
 
 #[test]
 fn reputation_bonus_applied_once_per_turn() {
-    let mut state = setup_playing_game(vec!["wound", "wound"]);
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_WOUND]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].reputation = 5; // bonus = +2
     state.players[0].influence_points = 4; // effective = 6
@@ -3463,7 +3478,7 @@ fn reputation_bonus_applied_once_per_turn() {
 
 #[test]
 fn reputation_bonus_flag_cleared_at_turn_start() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].flags.insert(PlayerFlags::REPUTATION_BONUS_APPLIED_THIS_TURN);
     state.players[0].flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -3476,7 +3491,7 @@ fn reputation_bonus_flag_cleared_at_turn_start() {
 
 #[test]
 fn max_rep_bonus_at_plus_seven() {
-    let mut state = setup_playing_game(vec!["wound"]);
+    let mut state = setup_playing_game(vec![CARD_WOUND]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].reputation = 7; // bonus = +5
     state.players[0].influence_points = 0; // effective = 5
@@ -3495,7 +3510,7 @@ fn max_rep_bonus_at_plus_seven() {
 
 #[test]
 fn reputation_bonus_only_at_inhabited_sites() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Dungeon);
     state.players[0].reputation = 5;
     state.players[0].influence_points = 0;
@@ -3509,7 +3524,7 @@ fn reputation_bonus_only_at_inhabited_sites() {
 
 #[test]
 fn x_space_blocks_healing_at_village() {
-    let mut state = setup_playing_game(vec!["wound"]);
+    let mut state = setup_playing_game(vec![CARD_WOUND]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].reputation = -7;
     state.players[0].influence_points = 100; // plenty of influence
@@ -3523,12 +3538,12 @@ fn x_space_blocks_healing_at_village() {
 
 #[test]
 fn x_space_blocks_buy_spell_at_mage_tower() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::MageTower);
     state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_conquered = true;
     state.players[0].reputation = -7;
     state.players[0].influence_points = 100;
-    state.offers.spells = vec![CardId::from("fireball")];
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
 
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(
@@ -3539,11 +3554,11 @@ fn x_space_blocks_buy_spell_at_mage_tower() {
 
 #[test]
 fn x_space_blocks_recruitment_at_village() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].reputation = -7;
     state.players[0].influence_points = 100;
-    state.offers.units = vec![mk_types::ids::UnitId::from("peasants")];
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
 
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(
@@ -3554,7 +3569,7 @@ fn x_space_blocks_recruitment_at_village() {
 
 #[test]
 fn x_space_does_not_block_enter_site_at_dungeon() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Dungeon);
     state.players[0].reputation = -7;
 
@@ -3569,7 +3584,7 @@ fn x_space_does_not_block_enter_site_at_dungeon() {
 
 #[test]
 fn shield_tokens_at_conquered_city_add_influence() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::City);
     let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
     hex.site.as_mut().unwrap().is_conquered = true;
@@ -3587,7 +3602,7 @@ fn shield_tokens_at_conquered_city_add_influence() {
 
 #[test]
 fn no_shield_bonus_at_unconquered_city() {
-    let mut state = setup_playing_game(vec!["wound"]);
+    let mut state = setup_playing_game(vec![CARD_WOUND]);
     let coord = place_player_on_site(&mut state, SiteType::City);
     let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
     // City NOT conquered
@@ -3603,7 +3618,7 @@ fn no_shield_bonus_at_unconquered_city() {
 
 #[test]
 fn no_shield_bonus_at_non_city_sites() {
-    let mut state = setup_playing_game(vec!["wound"]);
+    let mut state = setup_playing_game(vec![CARD_WOUND]);
     let coord = place_player_on_site(&mut state, SiteType::Village);
     let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
     hex.shield_tokens.push(state.players[0].id.clone());
@@ -3617,7 +3632,7 @@ fn no_shield_bonus_at_non_city_sites() {
 
 #[test]
 fn shield_bonus_combined_with_reputation_bonus() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::City);
     let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
     hex.site.as_mut().unwrap().is_conquered = true;
@@ -3633,7 +3648,7 @@ fn shield_bonus_combined_with_reputation_bonus() {
 
 #[test]
 fn shield_bonus_enables_recruitment_at_city() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::City);
     let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
     hex.site.as_mut().unwrap().is_conquered = true;
@@ -3644,7 +3659,7 @@ fn shield_bonus_enables_recruitment_at_city() {
     state.players[0].influence_points = 3; // 3 + 1 shield = 4 effective
 
     // Peasants cost 4, available at Village but scouts available at City
-    state.offers.units = vec![mk_types::ids::UnitId::from("scouts")]; // cost 4, City recruitable
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_SCOUTS)]; // cost 4, City recruitable
 
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
@@ -3658,12 +3673,12 @@ fn shield_bonus_enables_recruitment_at_city() {
 fn normal_unit_cost_uses_base_cost_only() {
     // With the two-layer system, normal units have no per-unit rep delta.
     // The blanket reputation bonus handles it.
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].reputation = 3; // +1 blanket bonus
     state.players[0].influence_points = 3; // effective = 4
 
-    state.offers.units = vec![mk_types::ids::UnitId::from("peasants")]; // cost 4
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)]; // cost 4
 
     // Peasants cost 4, effective influence = 4, should be affordable
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
@@ -3680,14 +3695,14 @@ fn normal_unit_cost_uses_base_cost_only() {
 fn thugs_cost_has_reversed_reputation_delta() {
     // Thugs have reversed_reputation. With blanket bonus already applying positive benefit,
     // thugs need a -2x delta to reverse it.
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].reputation = 3; // base_mod = -1 (cost reduction)
     // Thugs delta = -2 * (-1) = +2 (reversed: they pay MORE with positive rep)
     // base_cost = 5, delta = +2, total_cost = 7
     state.players[0].influence_points = 6; // effective = 6 + 1 = 7
 
-    state.offers.units = vec![mk_types::ids::UnitId::from("thugs")]; // cost 5
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_THUGS)]; // cost 5
 
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
@@ -3701,11 +3716,11 @@ fn thugs_cost_has_reversed_reputation_delta() {
 }
 
 fn thugs_recruit_actions_at_rep_and_influence(reputation: i8, influence: u32) -> Vec<LegalAction> {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].reputation = reputation;
     state.players[0].influence_points = influence;
-    state.offers.units = vec![mk_types::ids::UnitId::from("thugs")]; // cost 5
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_THUGS)]; // cost 5
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new())
         .actions
@@ -3744,14 +3759,14 @@ fn thugs_recruitable_at_reversed_threshold_and_pay_correct_amount() {
 #[test]
 fn heroes_cost_has_doubled_reputation_delta() {
     // Heroes have doubled reputation. Blanket applies 1x, hero delta adds 1x more.
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].reputation = 3; // base_mod = -1
     // Hero delta = base_mod = -1 (extra 1x reduction)
     // base_cost = 9, delta = -1, total_cost = 8
     state.players[0].influence_points = 7; // effective = 7 + 1 = 8
 
-    state.offers.units = vec![mk_types::ids::UnitId::from("hero_blue")]; // cost 9, is_hero
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_HERO_BLUE)]; // cost 9, is_hero
 
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
@@ -3851,13 +3866,13 @@ fn city_color_for_all_city_tiles() {
 
 #[test]
 fn blue_city_buy_spell_enumerated() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::Blue);
     state.players[0].influence_points = 7;
     // Give player red + blue mana to cover both spell colors
     state.players[0].pure_mana.push(ManaToken { color: ManaColor::Red, source: ManaTokenSource::Effect, cannot_power_spells: false });
     state.players[0].pure_mana.push(ManaToken { color: ManaColor::Blue, source: ManaTokenSource::Effect, cannot_power_spells: false });
-    state.offers.spells = vec![CardId::from("fireball"), CardId::from("snowstorm")];
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL), CardId::from(CARD_SNOWSTORM)];
 
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
@@ -3869,11 +3884,11 @@ fn blue_city_buy_spell_enumerated() {
 
 #[test]
 fn blue_city_buy_spell_not_enough_influence() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::Blue);
     state.players[0].influence_points = 6; // Not enough (need 7)
     state.players[0].pure_mana.push(ManaToken { color: ManaColor::Red, source: ManaTokenSource::Effect, cannot_power_spells: false });
-    state.offers.spells = vec![CardId::from("fireball")];
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
 
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let buy_spells: Vec<_> = actions.actions.iter()
@@ -3884,34 +3899,34 @@ fn blue_city_buy_spell_not_enough_influence() {
 
 #[test]
 fn blue_city_buy_spell_executes() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::Blue);
     state.players[0].influence_points = 10;
     state.players[0].pure_mana.push(ManaToken { color: ManaColor::Red, source: ManaTokenSource::Effect, cannot_power_spells: false });
-    state.offers.spells = vec![CardId::from("fireball"), CardId::from("snowstorm")];
-    state.decks.spell_deck = vec![CardId::from("restoration")];
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL), CardId::from(CARD_SNOWSTORM)];
+    state.decks.spell_deck = vec![CardId::from(CARD_RESTORATION)];
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::BuySpell { card_id: CardId::from("fireball"), offer_index: 0, mana_color: BasicManaColor::Red },
+        &LegalAction::BuySpell { card_id: CardId::from(CARD_FIREBALL), offer_index: 0, mana_color: BasicManaColor::Red },
         epoch,
     ).unwrap();
 
     assert_eq!(state.players[0].influence_points, 3, "Should deduct 7 influence");
-    assert_eq!(state.players[0].deck[0].as_str(), "fireball", "Spell goes to top of deck");
+    assert_eq!(state.players[0].deck[0].as_str(), CARD_FIREBALL, "Spell goes to top of deck");
     // Red mana token consumed
     assert!(state.players[0].pure_mana.is_empty());
     // Offer should be replenished
     assert_eq!(state.offers.spells.len(), 2, "Offer should replenish from deck");
-    assert!(state.offers.spells.iter().any(|c| c.as_str() == "snowstorm"));
-    assert!(state.offers.spells.iter().any(|c| c.as_str() == "restoration"));
+    assert!(state.offers.spells.iter().any(|c| c.as_str() == CARD_SNOWSTORM));
+    assert!(state.offers.spells.iter().any(|c| c.as_str() == CARD_RESTORATION));
 }
 
 #[test]
 fn green_city_buy_aa_enumerated() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::Green);
     state.players[0].influence_points = 6;
     state.offers.advanced_actions = vec![CardId::from("aa_1"), CardId::from("aa_2"), CardId::from("aa_3")];
@@ -3926,7 +3941,7 @@ fn green_city_buy_aa_enumerated() {
 
 #[test]
 fn green_city_buy_aa_not_enough_influence() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::Green);
     state.players[0].influence_points = 5; // Need 6
     state.offers.advanced_actions = vec![CardId::from("aa_1")];
@@ -3940,7 +3955,7 @@ fn green_city_buy_aa_not_enough_influence() {
 
 #[test]
 fn green_city_buy_aa_executes() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::Green);
     state.players[0].influence_points = 10;
     state.offers.advanced_actions = vec![CardId::from("aa_1"), CardId::from("aa_2")];
@@ -3964,7 +3979,7 @@ fn green_city_buy_aa_executes() {
 
 #[test]
 fn red_city_buy_artifact_enumerated() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::Red);
     state.players[0].influence_points = 12;
     state.decks.artifact_deck = vec![CardId::from("artifact_a")];
@@ -3979,7 +3994,7 @@ fn red_city_buy_artifact_enumerated() {
 
 #[test]
 fn red_city_no_artifact_when_deck_empty() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::Red);
     state.players[0].influence_points = 12;
     state.decks.artifact_deck.clear();
@@ -3993,7 +4008,7 @@ fn red_city_no_artifact_when_deck_empty() {
 
 #[test]
 fn red_city_no_artifact_insufficient_influence() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::Red);
     state.players[0].influence_points = 11; // Need 12
     state.decks.artifact_deck = vec![CardId::from("artifact_a")];
@@ -4008,7 +4023,7 @@ fn red_city_no_artifact_insufficient_influence() {
 #[test]
 fn red_city_buy_artifact_executes_single_card() {
     // With only 1 card in artifact deck, auto-grants (no choice)
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::Red);
     state.players[0].influence_points = 15;
     state.decks.artifact_deck = vec![CardId::from("art_1")];
@@ -4031,10 +4046,10 @@ fn red_city_buy_artifact_executes_single_card() {
 
 #[test]
 fn white_city_add_elite_enumerated() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::White);
     state.players[0].influence_points = 2;
-    state.decks.unit_deck = vec![mk_types::ids::UnitId::from("altem_mages")];
+    state.decks.unit_deck = vec![mk_types::ids::UnitId::from(UNIT_ALTEM_MAGES)];
 
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
@@ -4046,7 +4061,7 @@ fn white_city_add_elite_enumerated() {
 
 #[test]
 fn white_city_add_elite_empty_deck() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::White);
     state.players[0].influence_points = 5;
     state.decks.unit_deck.clear();
@@ -4060,10 +4075,10 @@ fn white_city_add_elite_empty_deck() {
 
 #[test]
 fn white_city_add_elite_executes() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::White);
     state.players[0].influence_points = 5;
-    state.decks.unit_deck = vec![mk_types::ids::UnitId::from("altem_mages")];
+    state.decks.unit_deck = vec![mk_types::ids::UnitId::from(UNIT_ALTEM_MAGES)];
     let pre_offer_len = state.offers.units.len();
 
     let mut undo = UndoStack::new();
@@ -4076,7 +4091,7 @@ fn white_city_add_elite_executes() {
 
     assert_eq!(state.players[0].influence_points, 3, "Should deduct 2 influence");
     assert_eq!(state.offers.units.len(), pre_offer_len + 1, "Unit offer grows by 1");
-    assert!(state.offers.units.iter().any(|u| u.as_str() == "altem_mages"), "Elite should be in offer");
+    assert!(state.offers.units.iter().any(|u| u.as_str() == UNIT_ALTEM_MAGES), "Elite should be in offer");
     assert!(state.decks.unit_deck.is_empty(), "Unit deck should be reduced");
     // Free action — HAS_TAKEN_ACTION not set
     assert!(
@@ -4088,11 +4103,11 @@ fn white_city_add_elite_executes() {
 #[test]
 fn white_city_recruit_all_types() {
     // White city should allow recruiting units that normally require Village-only
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::White);
     state.players[0].influence_points = 20;
     // Peasants only have Village as recruit site
-    state.offers.units = vec![mk_types::ids::UnitId::from("peasants")];
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
 
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
@@ -4105,11 +4120,11 @@ fn white_city_recruit_all_types() {
 #[test]
 fn non_white_city_no_village_units() {
     // Non-white cities should NOT allow recruiting village-only units
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::Red);
     state.players[0].influence_points = 20;
     // Peasants only have Village as recruit site
-    state.offers.units = vec![mk_types::ids::UnitId::from("peasants")];
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_PEASANTS)];
 
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let recruits: Vec<_> = actions.actions.iter()
@@ -4120,7 +4135,7 @@ fn non_white_city_no_village_units() {
 
 #[test]
 fn unconquered_city_no_commerce() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = HexCoord { q: 88, r: 88 };
     let hex = HexState {
         coord,
@@ -4161,11 +4176,11 @@ fn unconquered_city_no_commerce() {
 #[test]
 fn wrong_color_no_cross_commerce() {
     // Red city shouldn't show BuySpell (that's blue city)
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::Red);
     state.players[0].influence_points = 20;
     state.players[0].pure_mana.push(ManaToken { color: ManaColor::Red, source: ManaTokenSource::Effect, cannot_power_spells: false });
-    state.offers.spells = vec![CardId::from("fireball")];
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
     state.decks.artifact_deck = vec![CardId::from("art_1")];
 
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
@@ -4202,7 +4217,7 @@ fn wrong_color_no_cross_commerce() {
 
 #[test]
 fn shield_bonus_grants_influence_for_commerce() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_conquered_city(&mut state, BasicManaColor::Red);
     // Player has 10 influence + 2 shields on city = effective 12
     state.players[0].influence_points = 10;
@@ -4224,14 +4239,14 @@ fn shield_bonus_grants_influence_for_commerce() {
 #[test]
 fn shield_bonus_not_at_non_city_sites() {
     // Shield tokens at a MageTower should NOT grant influence bonus
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::MageTower);
     state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_conquered = true;
     state.players[0].influence_points = 5;
     state.players[0].pure_mana.push(ManaToken { color: ManaColor::Red, source: ManaTokenSource::Effect, cannot_power_spells: false });
     let pid = state.players[0].id.clone();
     state.map.hexes.get_mut(&coord.key()).unwrap().shield_tokens.push(pid);
-    state.offers.spells = vec![CardId::from("fireball")];
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
 
     // Needs 7 influence, has 5. Shield bonus only applies at Cities, not MageTower.
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
@@ -4243,13 +4258,13 @@ fn shield_bonus_not_at_non_city_sites() {
 
 #[test]
 fn shield_bonus_once_per_turn() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_conquered_city(&mut state, BasicManaColor::White);
     state.players[0].influence_points = 1;
     let pid = state.players[0].id.clone();
     let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
     hex.shield_tokens.push(pid.clone());
-    state.decks.unit_deck = vec![mk_types::ids::UnitId::from("altem_mages"), mk_types::ids::UnitId::from("utem_crossbowmen")];
+    state.decks.unit_deck = vec![mk_types::ids::UnitId::from(UNIT_ALTEM_MAGES), mk_types::ids::UnitId::from(UNIT_UTEM_CROSSBOWMEN)];
 
     // First purchase: 1 influence + 1 shield = 2 (enough for elite add at cost 2)
     let epoch = state.action_epoch;
@@ -4279,7 +4294,7 @@ fn shield_bonus_once_per_turn() {
 
 #[test]
 fn red_city_draw_2_creates_pending_selection() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::Red);
     state.players[0].influence_points = 15;
     state.decks.artifact_deck = vec![CardId::from("art_a"), CardId::from("art_b"), CardId::from("art_c")];
@@ -4309,7 +4324,7 @@ fn red_city_draw_2_creates_pending_selection() {
 
 #[test]
 fn select_artifact_keeps_chosen_returns_other_to_deck_bottom() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::Red);
     state.players[0].influence_points = 15;
     state.decks.artifact_deck = vec![CardId::from("art_a"), CardId::from("art_b"), CardId::from("art_c")];
@@ -4340,7 +4355,7 @@ fn select_artifact_keeps_chosen_returns_other_to_deck_bottom() {
 
 #[test]
 fn select_artifact_enumerated_during_pending() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::Red);
     state.players[0].influence_points = 15;
     state.decks.artifact_deck = vec![CardId::from("art_a"), CardId::from("art_b")];
@@ -4363,7 +4378,7 @@ fn select_artifact_enumerated_during_pending() {
 
 #[test]
 fn green_city_blind_draw_enumerated() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::Green);
     state.players[0].influence_points = 6;
     state.decks.advanced_action_deck = vec![CardId::from("deck_aa_1")];
@@ -4378,7 +4393,7 @@ fn green_city_blind_draw_enumerated() {
 
 #[test]
 fn green_city_blind_draw_empty_deck_no_action() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::Green);
     state.players[0].influence_points = 10;
     state.decks.advanced_action_deck.clear();
@@ -4392,7 +4407,7 @@ fn green_city_blind_draw_empty_deck_no_action() {
 
 #[test]
 fn green_city_blind_draw_executes() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::Green);
     state.players[0].influence_points = 10;
     state.decks.advanced_action_deck = vec![CardId::from("deck_aa_1"), CardId::from("deck_aa_2")];
@@ -4419,14 +4434,14 @@ fn green_city_blind_draw_executes() {
 
 #[test]
 fn spell_mana_no_mana_no_action() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::MageTower);
     state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_conquered = true;
     state.players[0].influence_points = 10;
     // No mana tokens at all
     state.players[0].pure_mana.clear();
     state.players[0].crystals = Crystals::default();
-    state.offers.spells = vec![CardId::from("fireball")]; // Red spell
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)]; // Red spell
 
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let buy_spells: Vec<_> = actions.actions.iter()
@@ -4437,13 +4452,13 @@ fn spell_mana_no_mana_no_action() {
 
 #[test]
 fn spell_mana_gold_token_works() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::MageTower);
     state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_conquered = true;
     state.players[0].influence_points = 10;
     // Gold mana token (wild) should satisfy any spell color
     state.players[0].pure_mana.push(ManaToken { color: ManaColor::Gold, source: ManaTokenSource::Effect, cannot_power_spells: false });
-    state.offers.spells = vec![CardId::from("fireball")]; // Red spell
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)]; // Red spell
 
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
@@ -4457,7 +4472,7 @@ fn spell_mana_gold_token_works() {
     let mut undo = UndoStack::new();
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::BuySpell { card_id: CardId::from("fireball"), offer_index: 0, mana_color: BasicManaColor::Red },
+        &LegalAction::BuySpell { card_id: CardId::from(CARD_FIREBALL), offer_index: 0, mana_color: BasicManaColor::Red },
         epoch,
     ).unwrap();
     assert!(state.players[0].pure_mana.is_empty(), "Gold token should be consumed");
@@ -4465,9 +4480,7 @@ fn spell_mana_gold_token_works() {
 
 #[test]
 fn spell_purchase_rejects_gold_at_night_without_spending_it() {
-    const FIREBALL: &str = "fireball";
-    const MARCH: &str = "march";
-    let mut state = setup_playing_game(vec![MARCH]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.source.dice.clear();
     let coord = place_player_on_site(&mut state, SiteType::MageTower);
     state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_conquered = true;
@@ -4475,8 +4488,8 @@ fn spell_purchase_rejects_gold_at_night_without_spending_it() {
     state.players[0].pure_mana = vec![ManaToken { color: ManaColor::Gold, source: ManaTokenSource::Effect, cannot_power_spells: false }];
     state.players[0].crystals = Crystals::default();
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
-    state.offers.spells = vec![CardId::from(FIREBALL)];
-    let action = LegalAction::BuySpell { card_id: CardId::from(FIREBALL), offer_index: 0, mana_color: BasicManaColor::Red };
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
+    let action = LegalAction::BuySpell { card_id: CardId::from(CARD_FIREBALL), offer_index: 0, mana_color: BasicManaColor::Red };
 
     assert!(enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new()).actions.contains(&action));
     state.time_of_day = TimeOfDay::Night;
@@ -4491,14 +4504,14 @@ fn spell_purchase_rejects_gold_at_night_without_spending_it() {
 
 #[test]
 fn spell_mana_crystal_works() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::MageTower);
     state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_conquered = true;
     state.players[0].influence_points = 10;
     // Red crystal instead of token or source die
     state.source.dice.clear();
     state.players[0].crystals.red = 1;
-    state.offers.spells = vec![CardId::from("fireball")]; // Red spell
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)]; // Red spell
 
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
@@ -4512,7 +4525,7 @@ fn spell_mana_crystal_works() {
     let mut undo = UndoStack::new();
     apply_legal_action(
         &mut state, &mut undo, 0,
-        &LegalAction::BuySpell { card_id: CardId::from("fireball"), offer_index: 0, mana_color: BasicManaColor::Red },
+        &LegalAction::BuySpell { card_id: CardId::from(CARD_FIREBALL), offer_index: 0, mana_color: BasicManaColor::Red },
         epoch,
     ).unwrap();
     assert_eq!(state.players[0].crystals.red, 0, "Crystal should be consumed");
@@ -4520,13 +4533,13 @@ fn spell_mana_crystal_works() {
 
 #[test]
 fn spell_mana_wrong_color_no_action() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::MageTower);
     state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_conquered = true;
     state.players[0].influence_points = 10;
     // Blue mana token, but spell is Red
     state.players[0].pure_mana.push(ManaToken { color: ManaColor::Blue, source: ManaTokenSource::Effect, cannot_power_spells: false });
-    state.offers.spells = vec![CardId::from("fireball")]; // Red spell
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)]; // Red spell
 
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let buy_spells: Vec<_> = actions.actions.iter()
@@ -4537,14 +4550,14 @@ fn spell_mana_wrong_color_no_action() {
 
 #[test]
 fn spell_mana_applies_at_blue_city_too() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_conquered_city(&mut state, BasicManaColor::Blue);
     state.players[0].influence_points = 10;
     // No mana at all
     state.players[0].pure_mana.clear();
     state.players[0].crystals = Crystals::default();
     state.source.dice.clear();
-    state.offers.spells = vec![CardId::from("fireball")]; // Red spell
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)]; // Red spell
 
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
@@ -4570,7 +4583,7 @@ fn spell_mana_applies_at_blue_city_too() {
 fn hand_limit_plus_one_near_conquered_city() {
     use crate::end_turn::end_turn;
 
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     // Player at (5,5), conquered city at (5,5) with shield
     let city_coord = HexCoord { q: 5, r: 5 };
     let pid = state.players[0].id.clone();
@@ -4616,7 +4629,7 @@ fn hand_limit_plus_one_near_conquered_city() {
 fn hand_limit_no_bonus_without_shield() {
     use crate::end_turn::end_turn;
 
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let city_coord = HexCoord { q: 5, r: 5 };
     // Conquered city but NO shield token for this player
     let city_hex = HexState {
@@ -4657,7 +4670,7 @@ fn hand_limit_no_bonus_without_shield() {
 fn hand_limit_bonus_from_adjacent_hex() {
     use crate::end_turn::end_turn;
 
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let player_coord = HexCoord { q: 5, r: 5 };
     // City is on a neighbor hex (q+1, r)
     let city_coord = HexCoord { q: 6, r: 5 };
@@ -4715,7 +4728,7 @@ fn hand_limit_bonus_from_adjacent_hex() {
 fn hand_limit_no_bonus_two_hexes_away() {
     use crate::end_turn::end_turn;
 
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let player_coord = HexCoord { q: 5, r: 5 };
     // City is 2 hexes away (q+2, r)
     let city_coord = HexCoord { q: 7, r: 5 };
@@ -4776,7 +4789,7 @@ fn city_garrison_revealed_at_night() {
     use crate::movement::execute_move;
     use mk_types::ids::EnemyTokenId;
 
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.time_of_day = TimeOfDay::Night;
     state.players[0].move_points = 10;
 
@@ -4834,7 +4847,7 @@ fn city_garrison_revealed_at_night() {
             enemies: {
                 let mut e = ArrayVec::new();
                 e.push(HexEnemy {
-                    token_id: EnemyTokenId::from("guardsmen_1"),
+                    token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_GUARDSMEN, 1)),
                     color: EnemyColor::Gray,
                     is_revealed: false,
                 });
@@ -4859,7 +4872,7 @@ fn keep_garrison_not_revealed_at_night() {
     use crate::movement::execute_move;
     use mk_types::ids::EnemyTokenId;
 
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.time_of_day = TimeOfDay::Night;
     state.players[0].move_points = 10;
 
@@ -4915,7 +4928,7 @@ fn keep_garrison_not_revealed_at_night() {
             enemies: {
                 let mut e = ArrayVec::new();
                 e.push(HexEnemy {
-                    token_id: EnemyTokenId::from("guardsmen_1"),
+                    token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_GUARDSMEN, 1)),
                     color: EnemyColor::Gray,
                     is_revealed: false,
                 });
@@ -4941,7 +4954,7 @@ fn keep_garrison_not_revealed_at_night() {
 
 #[test]
 fn city_conquest_places_shield_per_defeated_enemy() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let city_coord = HexCoord::new(5, 5);
     let pid = state.players[0].id.clone();
 
@@ -4974,7 +4987,7 @@ fn city_conquest_places_shield_per_defeated_enemy() {
         enemies: vec![
             CombatEnemy {
                 instance_id: CombatInstanceId::from("enemy_0"),
-                enemy_id: EnemyId::from("guardsmen"),
+                enemy_id: EnemyId::from(ENEMY_GUARDSMEN),
                 is_blocked: false,
                 is_defeated: true,
                 damage_assigned: false,
@@ -4988,7 +5001,7 @@ fn city_conquest_places_shield_per_defeated_enemy() {
             },
             CombatEnemy {
                 instance_id: CombatInstanceId::from("enemy_1"),
-                enemy_id: EnemyId::from("swordsmen"),
+                enemy_id: EnemyId::from(ENEMY_SWORDSMEN),
                 is_blocked: false,
                 is_defeated: true,
                 damage_assigned: false,
@@ -5002,7 +5015,7 @@ fn city_conquest_places_shield_per_defeated_enemy() {
             },
             CombatEnemy {
                 instance_id: CombatInstanceId::from("enemy_2"),
-                enemy_id: EnemyId::from("crossbowmen"),
+                enemy_id: EnemyId::from(ENEMY_CROSSBOWMEN),
                 is_blocked: false,
                 is_defeated: true,
                 damage_assigned: false,
@@ -5033,7 +5046,7 @@ fn city_conquest_places_shield_per_defeated_enemy() {
 
 #[test]
 fn keep_conquest_places_single_shield() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let keep_coord = HexCoord::new(5, 5);
     let pid = state.players[0].id.clone();
 
@@ -5065,7 +5078,7 @@ fn keep_conquest_places_single_shield() {
         enemies: vec![
             CombatEnemy {
                 instance_id: CombatInstanceId::from("enemy_0"),
-                enemy_id: EnemyId::from("guardsmen"),
+                enemy_id: EnemyId::from(ENEMY_GUARDSMEN),
                 is_blocked: false,
                 is_defeated: true,
                 damage_assigned: false,
@@ -5079,7 +5092,7 @@ fn keep_conquest_places_single_shield() {
             },
             CombatEnemy {
                 instance_id: CombatInstanceId::from("enemy_1"),
-                enemy_id: EnemyId::from("swordsmen"),
+                enemy_id: EnemyId::from(ENEMY_SWORDSMEN),
                 is_blocked: false,
                 is_defeated: true,
                 damage_assigned: false,
@@ -5113,7 +5126,7 @@ fn keep_conquest_places_single_shield() {
 fn city_leader_gets_plus_two_hand_bonus() {
     use crate::end_turn::end_turn;
 
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let city_coord = HexCoord::new(5, 5);
     let pid = state.players[0].id.clone();
 
@@ -5158,7 +5171,7 @@ fn city_leader_gets_plus_two_hand_bonus() {
 fn city_non_leader_gets_plus_one_hand_bonus() {
     use crate::end_turn::end_turn;
 
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let city_coord = HexCoord::new(5, 5);
     let pid = state.players[0].id.clone();
     let other_pid = mk_types::ids::PlayerId::from("player_1");
@@ -5204,7 +5217,7 @@ fn city_non_leader_gets_plus_one_hand_bonus() {
 fn city_leader_tiebreak_first_placed() {
     use crate::end_turn::end_turn;
 
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let city_coord = HexCoord::new(5, 5);
     let pid = state.players[0].id.clone();
     let other_pid = mk_types::ids::PlayerId::from("player_1");
@@ -5252,7 +5265,7 @@ fn city_leader_tiebreak_first_placed() {
 fn city_leader_tiebreak_first_placed_we_are_leader() {
     use crate::end_turn::end_turn;
 
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let city_coord = HexCoord::new(5, 5);
     let pid = state.players[0].id.clone();
     let other_pid = mk_types::ids::PlayerId::from("player_1");
@@ -5299,7 +5312,7 @@ fn city_leader_tiebreak_first_placed_we_are_leader() {
 fn keep_stays_at_plus_one() {
     use crate::end_turn::end_turn;
 
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let keep_coord = HexCoord::new(5, 5);
     let pid = state.players[0].id.clone();
 
@@ -5452,8 +5465,8 @@ fn failed_fortified_assault_withdraws_player_to_origin() {
 
     // Guardsman: a basic enemy the player won't defeat (skipping all phases)
     let (mut state, mut undo) = setup_fortified_assault(
-        vec!["march"],
-        &["prowlers"],
+        vec![CARD_MARCH],
+        &[ENEMY_PROWLERS],
         origin,
         target,
     );
@@ -5479,8 +5492,8 @@ fn successful_fortified_assault_player_stays_at_site() {
     let target = HexCoord { q: 1, r: 0 };
 
     let (mut state, mut undo) = setup_fortified_assault(
-        vec!["march"],
-        &["prowlers"],
+        vec![CARD_MARCH],
+        &[ENEMY_PROWLERS],
         origin,
         target,
     );
@@ -5520,8 +5533,8 @@ fn failed_fortified_assault_site_not_conquered() {
     let target = HexCoord { q: 1, r: 0 };
 
     let (mut state, mut undo) = setup_fortified_assault(
-        vec!["march"],
-        &["prowlers"],
+        vec![CARD_MARCH],
+        &[ENEMY_PROWLERS],
         origin,
         target,
     );
@@ -5544,8 +5557,8 @@ fn fortified_assault_rampaging_enemy_not_required_for_conquest() {
 
     // Set up assault with one garrison enemy
     let (mut state, mut undo) = setup_fortified_assault(
-        vec!["march"],
-        &["prowlers"],
+        vec![CARD_MARCH],
+        &[ENEMY_PROWLERS],
         origin,
         target,
     );
@@ -5554,7 +5567,7 @@ fn fortified_assault_rampaging_enemy_not_required_for_conquest() {
     let rampaging_instance = CombatInstanceId::from("enemy_1");
     state.combat.as_mut().unwrap().enemies.push(CombatEnemy {
         instance_id: rampaging_instance,
-        enemy_id: EnemyId::from("diggers"),
+        enemy_id: EnemyId::from(ENEMY_DIGGERS),
         is_blocked: false,
         is_defeated: false,
         damage_assigned: false,
@@ -5604,7 +5617,7 @@ fn setup_city_combat(state: &mut GameState, coord: HexCoord) {
         phase: CombatPhase::Attack,
         enemies: vec![CombatEnemy {
             instance_id: CombatInstanceId::from("enemy_0"),
-            enemy_id: EnemyId::from("diggers"),
+            enemy_id: EnemyId::from(ENEMY_DIGGERS),
             is_blocked: false,
             is_defeated: true,
             damage_assigned: false,
@@ -5624,7 +5637,7 @@ fn setup_city_combat(state: &mut GameState, coord: HexCoord) {
 
 #[test]
 fn city_conquest_triggers_scenario_end_when_last_city() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.scenario_config.end_trigger = ScenarioEndTrigger::CityConquered;
     state.scenario_config.city_tile_count = 1;
     let coord = place_player_on_site(&mut state, SiteType::City);
@@ -5658,7 +5671,7 @@ fn city_conquest_trigger_multiplayer_gives_one_countdown_per_player() {
 
 #[test]
 fn city_conquest_no_trigger_when_cities_remain() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.scenario_config.end_trigger = ScenarioEndTrigger::CityConquered;
     state.scenario_config.city_tile_count = 2;
     let coord = place_player_on_site(&mut state, SiteType::City);
@@ -5674,7 +5687,7 @@ fn city_conquest_no_trigger_when_cities_remain() {
 
 #[test]
 fn city_conquest_no_trigger_for_non_city_sites() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.scenario_config.end_trigger = ScenarioEndTrigger::CityConquered;
     state.scenario_config.city_tile_count = 1;
     // Conquer a dungeon, not a city
@@ -5683,7 +5696,7 @@ fn city_conquest_no_trigger_for_non_city_sites() {
         phase: CombatPhase::Attack,
         enemies: vec![CombatEnemy {
             instance_id: CombatInstanceId::from("enemy_0"),
-            enemy_id: EnemyId::from("diggers"),
+            enemy_id: EnemyId::from(ENEMY_DIGGERS),
             is_blocked: false,
             is_defeated: true,
             damage_assigned: false,
@@ -5708,7 +5721,7 @@ fn city_conquest_no_trigger_for_non_city_sites() {
 
 #[test]
 fn spawning_grounds_partial_defeat_replaces_defeated_enemy() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::SpawningGrounds);
 
     let mut undo = UndoStack::new();
@@ -5757,7 +5770,7 @@ fn spawning_grounds_partial_defeat_replaces_defeated_enemy() {
 
 #[test]
 fn spawning_grounds_victory_preserves_artifact_selection_when_crystal_roll_hits_gold() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::SpawningGrounds);
 
     let mut undo = UndoStack::new();
@@ -5766,9 +5779,9 @@ fn spawning_grounds_victory_preserves_artifact_selection_when_crystal_roll_hits_
 
     // Ensure artifact deck has 3 artifacts so Artifact{count:1} creates ArtifactSelection(2 choices).
     state.decks.artifact_deck = vec![
-        CardId::from("banner_of_command"),
+        CardId::from(CARD_BANNER_OF_COMMAND),
         CardId::from("ring_of_flame"),
-        CardId::from("amulet_of_the_sun"),
+        CardId::from(CARD_AMULET_OF_THE_SUN),
     ];
 
     // Pick a deterministic seed whose first crystal die roll is Gold (4).
@@ -5811,12 +5824,12 @@ fn spawning_grounds_victory_preserves_artifact_selection_when_crystal_roll_hits_
         &mut undo,
         0,
         &LegalAction::SelectArtifact {
-            card_id: CardId::from("banner_of_command"),
+            card_id: CardId::from(CARD_BANNER_OF_COMMAND),
         },
         epoch,
     )
     .unwrap();
-    assert_eq!(state.players[0].deck[0].as_str(), "banner_of_command");
+    assert_eq!(state.players[0].deck[0].as_str(), CARD_BANNER_OF_COMMAND);
 
     assert!(
         matches!(
@@ -5851,7 +5864,7 @@ fn spawning_grounds_victory_preserves_artifact_selection_when_crystal_roll_hits_
 
 #[test]
 fn spawning_grounds_total_failure_preserves_both_enemies_without_replacement() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::SpawningGrounds);
 
     let mut undo = UndoStack::new();
@@ -5884,7 +5897,7 @@ fn spawning_grounds_total_failure_preserves_both_enemies_without_replacement() {
 
 #[test]
 fn spawning_grounds_reentry_uses_surviving_and_replacement_enemies() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::SpawningGrounds);
 
     let mut undo = UndoStack::new();
@@ -5943,18 +5956,18 @@ fn spawning_grounds_reentry_uses_surviving_and_replacement_enemies() {
 
 #[test]
 fn spawning_grounds_partial_defeat_with_duplicate_enemy_id_keeps_second_copy() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::SpawningGrounds);
 
     // Put two tokens of the same base enemy ("crypt_worm") on Spawning Grounds.
     let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
     hex.enemies.push(HexEnemy {
-        token_id: EnemyTokenId::from("crypt_worm_1"),
+        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_CRYPT_WORM, 1)),
         color: EnemyColor::Brown,
         is_revealed: true,
     });
     hex.enemies.push(HexEnemy {
-        token_id: EnemyTokenId::from("crypt_worm_2"),
+        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_CRYPT_WORM, 2)),
         color: EnemyColor::Brown,
         is_revealed: true,
     });
@@ -5978,18 +5991,18 @@ fn spawning_grounds_partial_defeat_with_duplicate_enemy_id_keeps_second_copy() {
         2,
         "Undefeated duplicate enemy should remain + 1 replacement drawn"
     );
-    assert_eq!(hex_after.enemies[0].token_id.as_str(), "crypt_worm_2");
+    assert_eq!(hex_after.enemies[0].token_id.as_str(), &format_enemy_token_id(ENEMY_CRYPT_WORM, 2));
     assert!(
         state
             .enemy_tokens
             .brown_discard
-            .contains(&EnemyTokenId::from("crypt_worm_1"))
+            .contains(&EnemyTokenId::from(format_enemy_token_id(ENEMY_CRYPT_WORM, 1)))
     );
 }
 
 #[test]
 fn spawning_grounds_conquered_cannot_reenter_and_grants_three_crystals_plus_artifact() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::SpawningGrounds);
 
     let mut undo = UndoStack::new();
@@ -5997,7 +6010,7 @@ fn spawning_grounds_conquered_cannot_reenter_and_grants_three_crystals_plus_arti
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch).unwrap();
 
     state.decks.artifact_deck = vec![
-        CardId::from("banner_of_command"),
+        CardId::from(CARD_BANNER_OF_COMMAND),
         CardId::from("ring_of_flame"),
     ];
 
@@ -6038,7 +6051,7 @@ fn spawning_grounds_conquered_cannot_reenter_and_grants_three_crystals_plus_arti
     .unwrap();
 
     assert_eq!(state.players[0].deck[0].as_str(), "ring_of_flame");
-    assert_eq!(state.decks.artifact_deck.last().unwrap().as_str(), "banner_of_command");
+    assert_eq!(state.decks.artifact_deck.last().unwrap().as_str(), CARD_BANNER_OF_COMMAND);
     assert!(state.players[0].pending.active.is_none());
 
     let crystals_after = state.players[0].crystals.red as u32
@@ -6089,15 +6102,15 @@ fn make_test_unit(
 
 #[test]
 fn heal_unit_at_village_costs_level_times_three_influence() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
 
     // Level 1 (3 Inf), Level 2 (6 Inf), Level 3 (9 Inf), Level 4 (12 Inf)
-    state.players[0].units.push(make_test_unit("u1", "peasants", 1, UnitState::Ready, true, false));
-    state.players[0].units.push(make_test_unit("u2", "utem_guardsmen", 2, UnitState::Ready, true, false));
-    state.players[0].units.push(make_test_unit("u3", "catapults", 3, UnitState::Ready, true, false));
-    state.players[0].units.push(make_test_unit("u4", "altem_guardians", 4, UnitState::Ready, true, false));
+    state.players[0].units.push(make_test_unit("u1", UNIT_PEASANTS, 1, UnitState::Ready, true, false));
+    state.players[0].units.push(make_test_unit("u2", UNIT_UTEM_GUARDSMEN, 2, UnitState::Ready, true, false));
+    state.players[0].units.push(make_test_unit("u3", UNIT_CATAPULTS, 3, UnitState::Ready, true, false));
+    state.players[0].units.push(make_test_unit("u4", UNIT_ALTEM_GUARDIANS, 4, UnitState::Ready, true, false));
 
     // With 5 influence: only level 1 unit is affordable (3 <= 5 < 6)
     state.players[0].influence_points = 5;
@@ -6157,10 +6170,10 @@ fn heal_unit_at_village_costs_level_times_three_influence() {
 
 #[test]
 fn heal_unit_at_monastery_costs_level_times_two_influence() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Monastery);
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
-    state.players[0].units.push(make_test_unit("u2", "utem_guardsmen", 2, UnitState::Spent, true, false));
+    state.players[0].units.push(make_test_unit("u2", UNIT_UTEM_GUARDSMEN, 2, UnitState::Spent, true, false));
     state.players[0].influence_points = 4; // Monastery: 2 Inf/HP * level 2 = 4 Inf
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
@@ -6192,11 +6205,11 @@ fn heal_unit_at_monastery_costs_level_times_two_influence() {
 fn split_site_healing_between_hero_wounds_and_units() {
     // Player at Village with 9 Influence (3 HP): 2 hero wounds + Level 2 wounded unit.
     // Split: heal Level 2 unit (6 Inf = 2 HP) + heal 1 hero wound (3 Inf = 1 HP) = 9 Inf.
-    let mut state = setup_playing_game(vec!["wound", "wound", "march"]);
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_WOUND, CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     state.players[0].influence_points = 9;
-    state.players[0].units.push(make_test_unit("u2", "utem_guardsmen", 2, UnitState::Ready, true, false));
+    state.players[0].units.push(make_test_unit("u2", UNIT_UTEM_GUARDSMEN, 2, UnitState::Ready, true, false));
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -6226,7 +6239,7 @@ fn split_site_healing_between_hero_wounds_and_units() {
     let remaining_wounds = state.players[0]
         .hand
         .iter()
-        .filter(|c| c.as_str() == "wound")
+        .filter(|c| c.as_str() == CARD_WOUND)
         .count();
     assert_eq!(remaining_wounds, 1);
     assert_eq!(state.players[0].wounds_healed_from_hand_this_turn, 1);
@@ -6234,11 +6247,11 @@ fn split_site_healing_between_hero_wounds_and_units() {
 
 #[test]
 fn poisoned_unit_partial_and_full_healing_at_site() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Monastery); // 2 Inf/HP
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     // Poisoned Level 2 unit: 2 wounds, needs 2 HP (4 Inf) per wound = 8 Inf total
-    state.players[0].units.push(make_test_unit("u_poison", "utem_guardsmen", 2, UnitState::Ready, true, true));
+    state.players[0].units.push(make_test_unit("u_poison", UNIT_UTEM_GUARDSMEN, 2, UnitState::Ready, true, true));
     state.players[0].influence_points = 8;
 
     assert_eq!(state.players[0].units[0].wound_count(), 2);
@@ -6292,12 +6305,12 @@ fn combine_healing_points_pool_with_site_influence() {
     // Official rulebook §3c: "Add up all Healing points played or bought"
     // Player has 1 healing_points from a card + 3 Influence at Village (buys 1 HP) = 2 HP
     // Enough to heal a Level 2 unit!
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     state.players[0].healing_points = 1;
     state.players[0].influence_points = 3;
-    state.players[0].units.push(make_test_unit("u2", "utem_guardsmen", 2, UnitState::Ready, true, false));
+    state.players[0].units.push(make_test_unit("u2", UNIT_UTEM_GUARDSMEN, 2, UnitState::Ready, true, false));
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(legal.actions.iter().any(|a| matches!(
@@ -6328,12 +6341,12 @@ fn combine_healing_points_pool_with_site_influence() {
 fn healing_pool_heals_unit_without_duplicating_site_action() {
     // When healing_points >= unit.level, SpendHealingOnUnit is offered (0 Influence)
     // and HealUnitAtSite is not duplicated for that unit.
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     state.players[0].healing_points = 2;
     state.players[0].influence_points = 6;
-    state.players[0].units.push(make_test_unit("u2", "utem_guardsmen", 2, UnitState::Ready, true, false));
+    state.players[0].units.push(make_test_unit("u2", UNIT_UTEM_GUARDSMEN, 2, UnitState::Ready, true, false));
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(legal.actions.iter().any(|a| matches!(
@@ -6366,12 +6379,12 @@ fn healing_pool_heals_unit_without_duplicating_site_action() {
 fn resting_blocks_site_healing_but_allows_card_and_pool_healing() {
     // Official rulebook §7: "If Resting, you cannot move, initiate combat or interact with locals."
     // Official rulebook §3: "Players can Heal during their turn, even when Resting."
-    let mut state = setup_playing_game(vec!["wound", "march"]);
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].flags.insert(PlayerFlags::IS_RESTING);
     state.players[0].influence_points = 10;
     state.players[0].healing_points = 2;
-    state.players[0].units.push(make_test_unit("u2", "utem_guardsmen", 2, UnitState::Ready, true, false));
+    state.players[0].units.push(make_test_unit("u2", UNIT_UTEM_GUARDSMEN, 2, UnitState::Ready, true, false));
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     // Site interaction actions must NOT be enumerated while resting
@@ -6423,14 +6436,14 @@ fn resting_blocks_site_healing_but_allows_card_and_pool_healing() {
 #[test]
 fn herbalist_heal_ability_enumerated_for_wounded_unit_without_hero_wounds() {
     // Player has no wounds in hand, only a wounded Level 2 unit + ready Herbalist (Green mana: Heal 2).
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Green,
         source: ManaTokenSource::Effect,
         cannot_power_spells: false,
     });
-    state.players[0].units.push(make_test_unit("u_herb", "herbalist", 1, UnitState::Ready, false, false));
-    state.players[0].units.push(make_test_unit("u_target", "utem_guardsmen", 2, UnitState::Ready, true, false));
+    state.players[0].units.push(make_test_unit("u_herb", UNIT_HERBALIST, 1, UnitState::Ready, false, false));
+    state.players[0].units.push(make_test_unit("u_target", UNIT_UTEM_GUARDSMEN, 2, UnitState::Ready, true, false));
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let heal_act = legal
@@ -6459,11 +6472,11 @@ fn herbalist_heal_ability_enumerated_for_wounded_unit_without_hero_wounds() {
 
 #[test]
 fn refugee_camp_does_not_offer_site_healing() {
-    let mut state = setup_playing_game(vec!["wound", "march"]);
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::RefugeeCamp);
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     state.players[0].influence_points = 20;
-    state.players[0].units.push(make_test_unit("u1", "peasants", 1, UnitState::Ready, true, false));
+    state.players[0].units.push(make_test_unit("u1", UNIT_PEASANTS, 1, UnitState::Ready, true, false));
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(!legal.actions.iter().any(|a| matches!(
@@ -6493,12 +6506,12 @@ fn refugee_camp_does_not_offer_site_healing() {
 
 #[test]
 fn site_and_pool_healing_validation_rejects_invalid_requests() {
-    let mut state = setup_playing_game(vec!["wound", "march"]);
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     state.players[0].influence_points = 10;
-    state.players[0].units.push(make_test_unit("u_healthy", "peasants", 1, UnitState::Ready, false, false));
-    state.players[0].units.push(make_test_unit("u_wounded", "catapults", 3, UnitState::Ready, true, false));
+    state.players[0].units.push(make_test_unit("u_healthy", UNIT_PEASANTS, 1, UnitState::Ready, false, false));
+    state.players[0].units.push(make_test_unit("u_wounded", UNIT_CATAPULTS, 3, UnitState::Ready, true, false));
 
     let mut undo = UndoStack::new();
 
@@ -6591,13 +6604,13 @@ fn site_and_pool_healing_validation_rejects_invalid_requests() {
 
 #[test]
 fn client_state_reports_unit_wound_count_and_interaction_flags() {
-    let mut state = setup_playing_game(vec!["wound", "march"]);
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     state.players[0].flags.insert(PlayerFlags::REPUTATION_BONUS_APPLIED_THIS_TURN);
-    state.players[0].units.push(make_test_unit("u0", "peasants", 1, UnitState::Ready, false, false));
-    state.players[0].units.push(make_test_unit("u1", "utem_guardsmen", 2, UnitState::Ready, true, false));
-    state.players[0].units.push(make_test_unit("u2", "catapults", 3, UnitState::Spent, true, true));
+    state.players[0].units.push(make_test_unit("u0", UNIT_PEASANTS, 1, UnitState::Ready, false, false));
+    state.players[0].units.push(make_test_unit("u1", UNIT_UTEM_GUARDSMEN, 2, UnitState::Ready, true, false));
+    state.players[0].units.push(make_test_unit("u2", UNIT_CATAPULTS, 3, UnitState::Spent, true, true));
 
     let client = crate::client_state::to_client_state(&state, &state.players[0].id);
     let p = &client.players[0];
@@ -6611,8 +6624,8 @@ fn client_state_reports_unit_wound_count_and_interaction_flags() {
 #[test]
 fn single_wound_heal_effect_only_removes_one_wound_from_poisoned_unit() {
     // Rulebook §3c: "Effects that heal a Unit will heal one Wound on that Unit."
-    let mut state = setup_playing_game(vec!["march"]);
-    state.players[0].units.push(make_test_unit("u_poison", "utem_guardsmen", 2, UnitState::Ready, true, true));
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].units.push(make_test_unit("u_poison", UNIT_UTEM_GUARDSMEN, 2, UnitState::Ready, true, true));
 
     let mut queue = crate::effect_queue::EffectQueue::new();
     queue.push(mk_types::effect::CardEffect::HealUnit { max_level: 4 }, None);
@@ -6637,9 +6650,9 @@ fn single_wound_heal_effect_only_removes_one_wound_from_poisoned_unit() {
 
 #[test]
 fn issue_1210_burn_monastery_reachable_without_manual_flags() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Monastery);
-    state.enemy_tokens.violet_draw = vec![EnemyTokenId::from("monks_1")];
+    state.enemy_tokens.violet_draw = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_MONKS, 1))];
 
     // Normal gameplay: player has NOT called BeginInteraction and has NO manual flags set.
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
@@ -6656,7 +6669,7 @@ fn issue_1210_burn_monastery_reachable_without_manual_flags() {
 
 #[test]
 fn issue_1210_blue_city_buy_spell_respects_negative_reputation() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::City);
     let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
     let site = hex.site.as_mut().unwrap();
@@ -6667,7 +6680,7 @@ fn issue_1210_blue_city_buy_spell_respects_negative_reputation() {
     state.players[0].reputation = -6; // -5 influence penalty
     state.players[0].influence_points = 7; // effective = 2 (< 7 spell cost)
     state.players[0].crystals.red = 1;
-    state.offers.spells = vec![CardId::from("fireball")];
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
 
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let buy_spells: Vec<_> = actions
@@ -6683,7 +6696,7 @@ fn issue_1210_blue_city_buy_spell_respects_negative_reputation() {
 
 #[test]
 fn issue_1210_green_city_buy_aa_respects_reputation_and_shields() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = place_player_on_site(&mut state, SiteType::City);
     let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
     let site = hex.site.as_mut().unwrap();
@@ -6693,7 +6706,7 @@ fn issue_1210_green_city_buy_aa_respects_reputation_and_shields() {
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     state.players[0].reputation = 4; // +2 influence bonus
     state.players[0].influence_points = 4; // effective = 6 (== CITY_AA_PURCHASE_COST)
-    state.offers.advanced_actions = vec![CardId::from("blood_rage")];
+    state.offers.advanced_actions = vec![CardId::from(CARD_BLOOD_RAGE)];
 
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let buy_aa = actions
