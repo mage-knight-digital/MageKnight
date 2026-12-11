@@ -6496,7 +6496,6 @@ fn disintegrate_and_tornado_with_sword_of_justice_award_bonus_fame() {
 
 #[test]
 fn summoned_enemy_defeat_awards_zero_fame_rep_and_count_across_all_paths() {
-    use mk_data::cards::CARD_BANNER_OF_GLORY;
     use mk_types::ids::ModifierId;
     use mk_types::modifier::*;
 
@@ -6547,12 +6546,11 @@ fn summoned_enemy_defeat_awards_zero_fame_rep_and_count_across_all_paths() {
         state
     };
 
-    // 1. BurningShieldMode::Destroy with Sword of Justice & Banner of Glory powered:
-    //    paired outcomes prove Banner of Glory awards base+1 on an ordinary enemy and 0 on summoned.
+    // 1. BurningShieldMode::Destroy with Sword of Justice powered:
+    //    paired outcomes prove Sword of Justice awards base+1 on an ordinary enemy and 0 on summoned.
     for (artifact_id, is_summoned, expected_fame, expected_rep, expected_count) in [
+        (CARD_SWORD_OF_JUSTICE, false, 3u32, 1i8, 1u32),
         (CARD_SWORD_OF_JUSTICE, true, 0u32, 0i8, 0u32),
-        (CARD_BANNER_OF_GLORY, false, 3u32, 1i8, 1u32),
-        (CARD_BANNER_OF_GLORY, true, 0u32, 0i8, 0u32),
     ] {
         let mut state = setup_combat_with_artifact(CombatPhase::Block, artifact_id, is_summoned);
         push_burning_shield_modifier(

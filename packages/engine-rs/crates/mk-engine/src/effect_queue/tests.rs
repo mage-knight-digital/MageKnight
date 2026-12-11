@@ -130,6 +130,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             cards_played_this_turn: 0,
             wounds_healed_from_hand_this_turn: 0,
             units_healed_this_turn: vec![],
+            units_attacked_or_blocked_this_turn: vec![],
             units_recruited_this_interaction: vec![],
             spell_colors_cast_this_turn: vec![],
             spells_cast_by_color_this_turn: Default::default(),
@@ -6339,8 +6340,9 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
 
     #[test]
     fn fame_per_enemy_defeated_adds_modifier() {
+        const CARD_SWORD_OF_JUSTICE: &str = "sword_of_justice";
         let mut state = test_state();
-        state.players[0].play_area.push(CardId::from("banner_of_glory"));
+        state.players[0].play_area.push(CardId::from(CARD_SWORD_OF_JUSTICE));
         state.combat = Some(Box::new(CombatState::default()));
         let initial_mod_count = state.active_modifiers.len();
         let mut queue = EffectQueue::new();

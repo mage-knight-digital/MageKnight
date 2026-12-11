@@ -4157,15 +4157,23 @@ fn banner_of_glory() -> CardDefinition {
             effects: vec![
                 CardEffect::ApplyModifier {
                     effect: ModifierEffect::UnitCombatBonus {
-                        attack_bonus: 2,
-                        block_bonus: 2,
+                        attack_bonus: 1,
+                        block_bonus: 1,
                     },
-                    duration: ModifierDuration::Combat,
+                    duration: ModifierDuration::Turn,
                     scope: ModifierScope::AllUnits,
                 },
-                CardEffect::FamePerEnemyDefeated {
-                    amount: 1,
-                    exclude_summoned: true,
+                CardEffect::ApplyModifier {
+                    effect: ModifierEffect::UnitArmorBonus { amount: 1 },
+                    duration: ModifierDuration::Turn,
+                    scope: ModifierScope::AllUnits,
+                },
+                CardEffect::ApplyModifier {
+                    effect: ModifierEffect::BannerGloryFameTracking {
+                        unit_instance_ids_awarded: Vec::new(),
+                    },
+                    duration: ModifierDuration::Turn,
+                    scope: ModifierScope::SelfScope,
                 },
             ],
         },
@@ -6330,12 +6338,68 @@ mod tests {
 
     #[test]
     fn banner_of_command_powered_fame_and_free_recruit() {
-        let card = get_artifact_card("banner_of_command").unwrap();
+        let card = get_artifact_card(CARD_BANNER_OF_COMMAND).unwrap();
         match &card.powered_effect {
             CardEffect::Compound { effects } => {
                 assert_eq!(effects.len(), 2);
                 assert!(matches!(effects[0], CardEffect::GainFame { amount: 2 }));
                 assert!(matches!(effects[1], CardEffect::FreeRecruit));
+            }
+            _ => panic!("Expected Compound"),
+        }
+    }
+
+    #[test]
+    fn banner_of_glory_has_printed_powered_modifiers() {
+        use mk_types::modifier::*;
+        let card = get_artifact_card(CARD_BANNER_OF_GLORY).unwrap();
+        assert!(matches!(card.basic_effect, CardEffect::Noop));
+        match &card.powered_effect {
+            CardEffect::Compound { effects } => {
+                assert_eq!(effects.len(), 3);
+                assert!(matches!(
+                    &effects[0],
+                    CardEffect::ApplyModifier {
+                        effect: ModifierEffect::UnitCombatBonus {
+                            attack_bonus: 1,
+                            block_bonus: 1,
+                        },
+                        duration: ModifierDuration::Turn,
+                        scope: ModifierScope::AllUnits,
+                    }
+                ));
+                assert!(matches!(
+                    &effects[1],
+                    CardEffect::ApplyModifier {
+                        effect: ModifierEffect::UnitArmorBonus { amount: 1 },
+                        duration: ModifierDuration::Turn,
+                        scope: ModifierScope::AllUnits,
+                    }
+                ));
+                assert!(matches!(
+                    &effects[2],
+                    CardEffect::ApplyModifier {
+                        effect: ModifierEffect::BannerGloryFameTracking {
+                            unit_instance_ids_awarded,
+                        },
+                        duration: ModifierDuration::Turn,
+                        scope: ModifierScope::SelfScope,
+                    } if unit_instance_ids_awarded.is_empty()
+                ));
+                assert!(
+                    !effects
+                        .iter()
+                        .any(|e| matches!(e, CardEffect::FamePerEnemyDefeated { .. })),
+                    "Banner of Glory must not use FamePerEnemyDefeated"
+                );
+                let description = card
+                    .powered_effect
+                    .describe()
+                    .expect("Banner of Glory powered effect should have an activity-feed description");
+                assert_eq!(
+                    description,
+                    "Units +1 Attack/+1 Block, Units +1 Armor, +1 Fame per Unit that attacks or blocks"
+                );
             }
             _ => panic!("Expected Compound"),
         }

@@ -544,13 +544,14 @@ fn double_physical_and_fame_per_enemy_stack() {
     let mut state = setup_combat_game(&["prowlers"]); // armor 3, fame 2
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
 
+    const CARD_SWORD_OF_JUSTICE: &str = "sword_of_justice";
     // Both modifiers active
     add_double_physical_modifier(&mut state, 0);
     let pid = state.players[0].id.clone();
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("fame_bonus"),
         source: ModifierSource::Card {
-            card_id: CardId::from("banner_of_glory"),
+            card_id: CardId::from(CARD_SWORD_OF_JUSTICE),
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Combat,
@@ -585,13 +586,14 @@ fn soul_harvester_and_fame_per_enemy_both_fire() {
     let mut state = setup_combat_game(&["prowlers"]); // armor 3
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
 
+    const CARD_SWORD_OF_JUSTICE: &str = "sword_of_justice";
     // Both hooks active
     add_soul_harvester_modifier(&mut state, 0, 1);
     let pid = state.players[0].id.clone();
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("fame_bonus_2"),
         source: ModifierSource::Card {
-            card_id: CardId::from("banner_of_glory"),
+            card_id: CardId::from(CARD_SWORD_OF_JUSTICE),
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Combat,
@@ -630,12 +632,13 @@ fn combat_modifiers_expire_after_end_combat() {
     let mut state = setup_combat_game(&["prowlers"]);
     let pid = state.players[0].id.clone();
 
+    const CARD_SWORD_OF_JUSTICE: &str = "sword_of_justice";
     // Push two Combat-duration modifiers
     add_double_physical_modifier(&mut state, 0);
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("fame_combat"),
         source: ModifierSource::Card {
-            card_id: CardId::from("banner_of_glory"),
+            card_id: CardId::from(CARD_SWORD_OF_JUSTICE),
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Combat,

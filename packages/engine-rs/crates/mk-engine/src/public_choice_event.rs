@@ -135,7 +135,10 @@ pub(crate) fn public_effect_description(effect: &CardEffect) -> Option<String> {
             | ModifierEffect::DefeatIfBlocked
             | ModifierEffect::AddSiegeToAttacks
             | ModifierEffect::TransformAttacksColdFire
-            | ModifierEffect::RecruitDiscount { .. } => effect.describe(),
+            | ModifierEffect::RecruitDiscount { .. }
+            | ModifierEffect::UnitCombatBonus { .. }
+            | ModifierEffect::UnitArmorBonus { .. }
+            | ModifierEffect::BannerGloryFameTracking { .. } => effect.describe(),
             _ => None,
         },
         CardEffect::DiscardCost { then_effect, .. } => {
