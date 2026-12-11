@@ -1,4 +1,7 @@
 use super::*;
+use mk_data::cards::{CARD_MARCH, CARD_RAGE, CARD_STAMINA, CARD_SWIFTNESS};
+use mk_data::enemies::{ENEMY_PROWLERS, ENEMY_ZOMBIE_HORDE};
+use mk_data::units::{UNIT_FORESTERS, UNIT_PEASANTS};
 
 // =========================================================================
 // Pending choice
@@ -9,7 +12,7 @@ fn pending_choice_emits_resolve_choices() {
     use mk_types::effect::CardEffect;
     use mk_types::pending::{ChoiceResolution, PendingChoice};
 
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
         card_id: None,
         skill_id: None,
@@ -38,11 +41,11 @@ fn pending_choice_emits_resolve_choices() {
 
 #[test]
 fn pending_meditation_select_cards_enumeration() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     // Put 3 cards in discard so Trance requires manual selection (<= 2 auto-selects).
-    state.players[0].discard.push(mk_types::ids::CardId::from("rage"));
-    state.players[0].discard.push(mk_types::ids::CardId::from("stamina"));
-    state.players[0].discard.push(mk_types::ids::CardId::from("swiftness"));
+    state.players[0].discard.push(mk_types::ids::CardId::from(CARD_RAGE));
+    state.players[0].discard.push(mk_types::ids::CardId::from(CARD_STAMINA));
+    state.players[0].discard.push(mk_types::ids::CardId::from(CARD_SWIFTNESS));
     state.players[0].pending.active = Some(ActivePending::Meditation(
         mk_types::pending::PendingMeditation {
             version: mk_types::pending::EffectMode::Powered,
@@ -484,7 +487,7 @@ fn no_level_up_reward_at_odd_levels() {
 fn site_reward_unit_with_dummy_player_does_not_panic() {
     use mk_types::pending::SiteReward;
 
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     // Simulate solo mode: dummy is turn_order[0], human is turn_order[1]
     state.turn_order = vec![
         PlayerId::from("__dummy__"),
@@ -492,8 +495,8 @@ fn site_reward_unit_with_dummy_player_does_not_panic() {
     ];
     state.current_player_index = 1;
     state.offers.units = vec![
-        UnitId::from("peasants"),
-        UnitId::from("foresters"),
+        UnitId::from(UNIT_PEASANTS),
+        UnitId::from(UNIT_FORESTERS),
     ];
     state.players[0].command_tokens = 2;
     state.players[0].pending.active = Some(ActivePending::SiteRewardChoice {
@@ -546,13 +549,10 @@ fn pending_choice_prunes_by_interaction_and_combat_phase_and_preserves_fallback(
     use mk_types::ids::ModifierId;
     use mk_types::modifier::*;
 
-    const MARCH: &str = "march";
-    const PROWLERS: &str = "prowlers";
-    const ZOMBIE_HORDE: &str = "zombie_horde";
     const MOD_COLDFIRE: &str = "mod_coldfire";
 
     // Normal turn: not interacting prunes influence-only; interacting prunes move-only.
-    let mut state = setup_game(vec![MARCH]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     set_pending_choice(
         &mut state,
         vec![
@@ -577,7 +577,7 @@ fn pending_choice_prunes_by_interaction_and_combat_phase_and_preserves_fallback(
     assert_eq!(resolve_choice_indices(&state), vec![0, 1]);
 
     // RangedSiege: only ranged attack survives without conversion; melee joins with TransformAttacksColdFire.
-    let (mut rs_state, _undo) = setup_card_combat(MARCH, &[PROWLERS]);
+    let (mut rs_state, _undo) = setup_card_combat(CARD_MARCH, &[ENEMY_PROWLERS]);
     rs_state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
     set_pending_choice(
         &mut rs_state,
@@ -617,7 +617,7 @@ fn pending_choice_prunes_by_interaction_and_combat_phase_and_preserves_fallback(
     assert_eq!(resolve_choice_indices(&rs_state), vec![2, 3]);
 
     // Block without Cumbersome keeps only Block; with Cumbersome keeps Move + Block.
-    let (mut block_state, _undo) = setup_card_combat(MARCH, &[PROWLERS]);
+    let (mut block_state, _undo) = setup_card_combat(CARD_MARCH, &[ENEMY_PROWLERS]);
     block_state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     let block_options = vec![
         CardEffect::GainMove { amount: 2 },
@@ -634,13 +634,13 @@ fn pending_choice_prunes_by_interaction_and_combat_phase_and_preserves_fallback(
     set_pending_choice(&mut block_state, block_options.clone());
     assert_eq!(resolve_choice_indices(&block_state), vec![1]);
 
-    let (mut cumb_block_state, _undo) = setup_card_combat(MARCH, &[ZOMBIE_HORDE]);
+    let (mut cumb_block_state, _undo) = setup_card_combat(CARD_MARCH, &[ENEMY_ZOMBIE_HORDE]);
     cumb_block_state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     set_pending_choice(&mut cumb_block_state, block_options);
     assert_eq!(resolve_choice_indices(&cumb_block_state), vec![0, 1]);
 
     // Attack prunes Move, Block, and WingsOfNight; fallback restores all when every option is pruned.
-    let (mut attack_state, _undo) = setup_card_combat(MARCH, &[PROWLERS]);
+    let (mut attack_state, _undo) = setup_card_combat(CARD_MARCH, &[ENEMY_PROWLERS]);
     attack_state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     let mixed_attack_options = vec![
         CardEffect::GainMove { amount: 2 },
@@ -682,16 +682,14 @@ fn pending_discard_for_bonus_prunes_combat_phase_and_preserves_fallback() {
     use mk_types::effect::CardEffect;
     use mk_types::pending::PendingDiscardForBonus;
 
-    const MARCH: &str = "march";
-    const PROWLERS: &str = "prowlers";
 
-    let (mut state, _undo) = setup_card_combat(MARCH, &[PROWLERS]);
+    let (mut state, _undo) = setup_card_combat(CARD_MARCH, &[ENEMY_PROWLERS]);
     // Clear deck so DrawCards (index 4) is combat-useful yet unresolvable — exercising
     // both the first-pass and fallback is_resolvable guards independently of domination.
     state.players[0].deck.clear();
     state.players[0].pending.active = Some(ActivePending::DiscardForBonus(
         PendingDiscardForBonus {
-            source_card_id: CardId::from(MARCH),
+            source_card_id: CardId::from(CARD_MARCH),
             choice_options: vec![
                 CardEffect::GainMove { amount: 2 },
                 CardEffect::GainInfluence { amount: 2 },

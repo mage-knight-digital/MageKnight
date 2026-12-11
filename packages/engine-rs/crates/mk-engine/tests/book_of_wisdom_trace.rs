@@ -12,20 +12,14 @@ use mk_types::{
     state::GameState,
 };
 use serde_json::{json, Value};
-const BOOK: &str = "book_of_wisdom";
-const MARCH: &str = "march";
-const RAGE: &str = "rage";
-const WOUND: &str = "wound";
-const FIREBALL: &str = "fireball";
-const BLOOD_RAGE: &str = "blood_rage";
-const INTIMIDATE: &str = "intimidate";
-const ICE_BOLT: &str = "ice_bolt";
-const RESTORATION: &str = "restoration";
-const TREMOR: &str = "tremor";
+use mk_data::cards::{
+    CARD_BLOOD_RAGE, CARD_BOOK_OF_WISDOM, CARD_FIREBALL, CARD_ICE_BOLT, CARD_INTIMIDATE,
+    CARD_MARCH, CARD_RAGE, CARD_RESTORATION, CARD_TREMOR, CARD_WOUND,
+};
 fn setup(offer: &[&str], powered: bool) -> GameState {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
-    state.players[0].hand = [BOOK, WOUND, MARCH, RAGE]
+    state.players[0].hand = [CARD_BOOK_OF_WISDOM, CARD_WOUND, CARD_MARCH, CARD_RAGE]
         .into_iter()
         .map(CardId::from)
         .collect();
@@ -34,8 +28,8 @@ fn setup(offer: &[&str], powered: bool) -> GameState {
     } else {
         state.offers.advanced_actions = offer.iter().map(|id| CardId::from(*id)).collect();
     }
-    state.decks.spell_deck = vec![CardId::from(RESTORATION)];
-    state.decks.advanced_action_deck = vec![CardId::from(ICE_BOLT)];
+    state.decks.spell_deck = vec![CardId::from(CARD_RESTORATION)];
+    state.decks.advanced_action_deck = vec![CardId::from(CARD_ICE_BOLT)];
     state.source.dice.clear();
 
     state
@@ -74,13 +68,13 @@ fn play_trace(offer: &[&str], powered: bool, offer_choice: Option<usize>) -> Vec
     let action = if powered {
         LegalAction::PlayCardPowered {
             hand_index: 0,
-            card_id: CardId::from(BOOK),
+            card_id: CardId::from(CARD_BOOK_OF_WISDOM),
             mana_color: None,
         }
     } else {
         LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from(BOOK),
+            card_id: CardId::from(CARD_BOOK_OF_WISDOM),
         }
     };
     step(&mut state, &mut undo, action, &mut trace);
@@ -101,20 +95,20 @@ fn play_trace(offer: &[&str], powered: bool, offer_choice: Option<usize>) -> Vec
     trace
 }
 fn no_eligible() -> Value {
-    let mut state = setup(&[BLOOD_RAGE], false);
-    state.players[0].hand = vec![CardId::from(WOUND)];
+    let mut state = setup(&[CARD_BLOOD_RAGE], false);
+    state.players[0].hand = vec![CardId::from(CARD_WOUND)];
     let mut queue = EffectQueue::new();
     queue.push(
         CardEffect::BookOfWisdom {
             mode: EffectMode::Basic,
         },
-        Some(CardId::from(BOOK)),
+        Some(CardId::from(CARD_BOOK_OF_WISDOM)),
     );
     json!({"result": format!("{:?}", queue.drain(&mut state, 0)), "snapshot": snapshot(&state, &UndoStack::new(), json!([]))})
 }
 #[test]
 fn book_matches_main_baseline() {
-    let actual = json!({"no_eligible": no_eligible(), "basic_no_match": play_trace(&[ICE_BOLT], false, None), "basic_one": play_trace(&[BLOOD_RAGE], false, None), "basic_multiple_first": play_trace(&[BLOOD_RAGE, INTIMIDATE], false, Some(0)), "basic_multiple_second": play_trace(&[BLOOD_RAGE, INTIMIDATE], false, Some(1)), "powered_one": play_trace(&[FIREBALL], true, None), "powered_multiple_second": play_trace(&[FIREBALL, TREMOR], true, Some(1))});
+    let actual = json!({"no_eligible": no_eligible(), "basic_no_match": play_trace(&[CARD_ICE_BOLT], false, None), "basic_one": play_trace(&[CARD_BLOOD_RAGE], false, None), "basic_multiple_first": play_trace(&[CARD_BLOOD_RAGE, CARD_INTIMIDATE], false, Some(0)), "basic_multiple_second": play_trace(&[CARD_BLOOD_RAGE, CARD_INTIMIDATE], false, Some(1)), "powered_one": play_trace(&[CARD_FIREBALL], true, None), "powered_multiple_second": play_trace(&[CARD_FIREBALL, CARD_TREMOR], true, Some(1))});
     let expected: Value =
         serde_json::from_str(include_str!("fixtures/book_of_wisdom_main.json")).unwrap();
     assert_eq!(actual, expected);

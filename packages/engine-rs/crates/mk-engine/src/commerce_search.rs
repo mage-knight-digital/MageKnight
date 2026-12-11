@@ -760,6 +760,12 @@ fn dfs(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mk_data::cards::{CARD_DETERMINATION, CARD_MARCH, CARD_RAGE, CARD_THREATEN};
+    use mk_data::tactics::TACTIC_EARLY_BIRD;
+    use mk_data::units::{
+        UNIT_HERBALIST, UNIT_ILLUSIONISTS, UNIT_PEASANTS, UNIT_SHOCKTROOPS, UNIT_UTEM_GUARDSMEN,
+        UNIT_UTEM_SWORDSMEN,
+    };
     use crate::setup::{create_solo_game, place_initial_tiles};
     use mk_types::enums::Hero;
     use mk_types::hex::HexCoord;
@@ -790,8 +796,8 @@ mod tests {
             state.players[0].position = Some(HexCoord::new(parts[0], parts[1]));
 
             // Add wounds to hand
-            state.players[0].hand.push(CardId::from("wound"));
-            state.players[0].hand.push(CardId::from("wound"));
+            state.players[0].hand.push(CardId::from(CARD_WOUND));
+            state.players[0].hand.push(CardId::from(CARD_WOUND));
 
             // Set interacting flag
             state.players[0]
@@ -867,22 +873,22 @@ mod tests {
 
         // Set up hand: only non-wound cards (rage, determination)
         state.players[0].hand.clear();
-        state.players[0].hand.push(CardId::from("rage"));
-        state.players[0].hand.push(CardId::from("determination"));
+        state.players[0].hand.push(CardId::from(CARD_RAGE));
+        state.players[0].hand.push(CardId::from(CARD_DETERMINATION));
 
         // Set reputation to 3 (+1 influence bonus)
         state.players[0].reputation = 3;
 
         // Set unit offer to expensive units (cost 6 each)
         state.offers.units.clear();
-        state.offers.units.push(UnitId::from("utem_swordsmen"));
-        state.offers.units.push(UnitId::from("shocktroops"));
+        state.offers.units.push(UnitId::from(UNIT_UTEM_SWORDSMEN));
+        state.offers.units.push(UnitId::from(UNIT_SHOCKTROOPS));
 
         // Player already has 2 units and 2 command tokens — no room for more
         state.players[0].command_tokens = 2;
 
         // Simulate mid-turn: tactic already selected, action already taken
-        state.players[0].selected_tactic = Some(TacticId::from("early_bird"));
+        state.players[0].selected_tactic = Some(TacticId::from(TACTIC_EARLY_BIRD));
         state.players[0]
             .flags
             .insert(PlayerFlags::IS_INTERACTING);
@@ -961,8 +967,8 @@ mod tests {
         // Hand: threaten + rage (both can be played sideways for 1 influence each,
         // but threaten basic gives 2 influence)
         state.players[0].hand.clear();
-        state.players[0].hand.push(CardId::from("threaten"));
-        state.players[0].hand.push(CardId::from("rage"));
+        state.players[0].hand.push(CardId::from(CARD_THREATEN));
+        state.players[0].hand.push(CardId::from(CARD_RAGE));
 
         // Rep 1 gives +0 bonus, so we need exactly the card influence
         // Herbalist costs 3 influence
@@ -976,13 +982,13 @@ mod tests {
 
         // Offer a cheap unit
         state.offers.units.clear();
-        state.offers.units.push(UnitId::from("herbalist"));
+        state.offers.units.push(UnitId::from(UNIT_HERBALIST));
 
         // Give enough command tokens to recruit
         state.players[0].command_tokens = 3;
 
         // Mid-turn state
-        state.players[0].selected_tactic = Some(TacticId::from("early_bird"));
+        state.players[0].selected_tactic = Some(TacticId::from(TACTIC_EARLY_BIRD));
         state.players[0]
             .flags
             .insert(PlayerFlags::IS_INTERACTING);
@@ -1012,7 +1018,7 @@ mod tests {
         // Should use threaten basic (2 influence) not sideways (1 influence)
         // to minimize cards played
         let sideways_plays = result.actions.iter().filter(|a| {
-            matches!(a, LegalAction::PlayCardSideways { card_id, .. } if card_id.as_str() == "threaten")
+            matches!(a, LegalAction::PlayCardSideways { card_id, .. } if card_id.as_str() == CARD_THREATEN)
         }).count();
         assert_eq!(
             sideways_plays, 0,
@@ -1041,7 +1047,6 @@ mod tests {
         use mk_types::state::{BannerAttachment, PlayerUnit};
         use mk_types::enums::UnitState;
 
-        const PEASANTS: &str = "peasants";
         const UNIT_0: &str = "unit_0";
 
         let mut state = create_solo_game(42, Hero::Arythea);
@@ -1053,7 +1058,7 @@ mod tests {
         state.players[0].play_area.clear();
         state.players[0].units.push(PlayerUnit {
             instance_id: UnitInstanceId::from(UNIT_0),
-            unit_id: UnitId::from(PEASANTS),
+            unit_id: UnitId::from(UNIT_PEASANTS),
             level: 1,
             state: UnitState::Ready,
             wounded: false,
@@ -1120,9 +1125,6 @@ mod tests {
         use mk_types::ids::{CardId, UnitId, UnitInstanceId};
         use mk_types::state::{BannerAttachment, PlayerUnit};
 
-        const UNIT_UTEM_GUARDSMEN: &str = "utem_guardsmen";
-        const UNIT_UTEM_SWORDSMEN: &str = "utem_swordsmen";
-        const CARD_MARCH: &str = "march";
         const UNIT_0: &str = "unit_0";
 
         let mut state = create_solo_game(42, Hero::Arythea);
@@ -1208,8 +1210,6 @@ mod tests {
         use mk_types::ids::{CardId, UnitId, UnitInstanceId};
         use mk_types::state::{BannerAttachment, PlayerUnit};
 
-        const UNIT_ILLUSIONISTS: &str = "illusionists";
-        const CARD_MARCH: &str = "march";
         const UNIT_0: &str = "unit_0";
 
         let mut state = create_solo_game(42, Hero::Arythea);

@@ -9,6 +9,8 @@ use mk_types::ids::{CardId, EnemyTokenId, PlayerId, UnitId, UnitInstanceId};
 use mk_types::modifier::{EnemyStat as ModEnemyStat, ModifierEffect, ModifierScope};
 use mk_types::pending::ActivePending;
 use mk_types::state::Site;
+use mk_data::cards::{CARD_MARCH, CARD_RAGE};
+use mk_data::units::{UNIT_ALTEM_MAGES, UNIT_FORESTERS, UNIT_HERBALIST, UNIT_PEASANTS};
 
 mod cards;
 mod combat;
@@ -44,7 +46,7 @@ pub(super) fn assert_all_executable(state: &GameState, undo: &UndoStack, player_
 
 /// Helper: place player at a village hex with units in offer + influence.
 pub(super) fn setup_village_recruit() -> GameState {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     // Place a village on the player's hex (0,0)
     let hex = state.map.hexes.get_mut("0,0").unwrap();
     hex.site = Some(Site {
@@ -58,9 +60,9 @@ pub(super) fn setup_village_recruit() -> GameState {
     });
     // Populate the unit offer with village-recruitable units
     state.offers.units = vec![
-        UnitId::from("peasants"),
-        UnitId::from("foresters"),
-        UnitId::from("herbalist"),
+        UnitId::from(UNIT_PEASANTS),
+        UnitId::from(UNIT_FORESTERS),
+        UnitId::from(UNIT_HERBALIST),
     ];
     // Give player enough influence
     state.players[0].influence_points = 20;
@@ -69,11 +71,11 @@ pub(super) fn setup_village_recruit() -> GameState {
 
 /// Helper: create a game with a ready peasant unit on the player's side.
 pub(super) fn setup_unit_activation() -> GameState {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     // Add a ready peasant unit
     state.players[0].units.push(mk_types::state::PlayerUnit {
         instance_id: UnitInstanceId::from("unit_1"),
-        unit_id: UnitId::from("peasants"),
+        unit_id: UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -89,7 +91,7 @@ pub(super) fn setup_unit_activation() -> GameState {
 pub(super) fn setup_complex_unit(unit_id: &str, unit_instance_id: &str) -> (GameState, UndoStack) {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
-    state.players[0].hand = vec![CardId::from("march")]; // need a card to keep turn active
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)]; // need a card to keep turn active
     state.players[0].units.clear();
     state.players[0].units.push(mk_types::state::PlayerUnit {
         instance_id: UnitInstanceId::from(unit_instance_id),
@@ -114,7 +116,7 @@ pub(super) fn setup_select_enemy_combat(
 ) -> (GameState, UndoStack) {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
-    state.players[0].hand = vec![CardId::from("march")];
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
     state.players[0].units.clear();
     state.players[0].units.push(mk_types::state::PlayerUnit {
         instance_id: UnitInstanceId::from(unit_instance_id),
@@ -149,7 +151,7 @@ pub(super) fn setup_damage_assignment_combat(
 ) -> (GameState, UndoStack) {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
-    state.players[0].hand = vec![CardId::from("march"), CardId::from("rage")];
+    state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
     state.players[0].units.clear();
     state.players[0].units.push(mk_types::state::PlayerUnit {
         instance_id: UnitInstanceId::from(unit_instance_id),
@@ -215,7 +217,7 @@ pub(super) fn setup_card_combat(card_id: &str, enemy_ids: &[&str]) -> (GameState
 pub(super) fn setup_level_up_game(fame: u32) -> GameState {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
-    state.players[0].hand = vec![CardId::from("march")];
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
     state.players[0].fame = fame;
     state.players[0].level = 1; // Start at level 1
     // Ensure deck has cards for card draw after level-up
@@ -242,7 +244,7 @@ pub(super) fn setup_source_dice(state: &mut GameState, dice: Vec<(ManaColor, boo
 
 /// Helper: create combat with given enemies for fear testing.
 pub(super) fn setup_fear_combat(enemy_ids: &[&str]) -> GameState {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     let tokens: Vec<EnemyTokenId> = enemy_ids
         .iter()
         .map(|id| EnemyTokenId::from(format!("{}_1", id).as_str()))
@@ -255,7 +257,7 @@ pub(super) fn setup_fear_combat(enemy_ids: &[&str]) -> GameState {
 
 /// Helper: set up Altem Mages with combat state.
 pub(super) fn setup_altem_mages_combat(phase: CombatPhase) -> (GameState, UndoStack) {
-    let (mut state, undo) = setup_complex_unit("altem_mages", "unit_am");
+    let (mut state, undo) = setup_complex_unit(UNIT_ALTEM_MAGES, "unit_am");
     state.combat = Some(Box::new(CombatState {
         phase,
         ..CombatState::default()

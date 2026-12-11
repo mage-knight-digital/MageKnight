@@ -1,4 +1,7 @@
 use super::*;
+use mk_data::cards::CARD_MARCH;
+use mk_data::enemies::ENEMY_PROWLERS;
+use mk_data::enemy_piles::format_enemy_token_id;
 
 // =========================================================================
 // Normal turn: moves
@@ -6,7 +9,7 @@ use super::*;
 
 #[test]
 fn move_targets_with_points() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0].move_points = 5;
     let legal = enumerate_legal_actions(&state, 0);
 
@@ -23,7 +26,7 @@ fn move_targets_with_points() {
 
 #[test]
 fn no_move_targets_without_points() {
-    let state = setup_game(vec!["march"]);
+    let state = setup_game(vec![CARD_MARCH]);
     assert_eq!(state.players[0].move_points, 0);
     let legal = enumerate_legal_actions(&state, 0);
 
@@ -37,7 +40,7 @@ fn no_move_targets_without_points() {
 
 #[test]
 fn moves_sorted_by_coord() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0].move_points = 10;
     let legal = enumerate_legal_actions(&state, 0);
 
@@ -61,12 +64,12 @@ fn moves_sorted_by_coord() {
 #[test]
 fn challenge_rampaging_enumerated_for_adjacent_hex() {
     use mk_types::ids::EnemyTokenId;
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     // Place rampaging enemy with drawn token on adjacent hex (1,0)
     let hex = state.map.hexes.get_mut("1,0").unwrap();
     hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
     hex.enemies.push(HexEnemy {
-        token_id: EnemyTokenId::from("prowlers_1"),
+        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
         color: EnemyColor::Green,
         is_revealed: true,
     });
@@ -88,7 +91,7 @@ fn challenge_rampaging_enumerated_for_adjacent_hex() {
 
 #[test]
 fn no_challenge_without_drawn_enemies() {
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     // Rampaging type but no drawn enemy tokens
     let hex = state.map.hexes.get_mut("1,0").unwrap();
     hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
@@ -105,14 +108,14 @@ fn no_challenge_without_drawn_enemies() {
 #[test]
 fn no_challenge_after_action() {
     use mk_types::ids::EnemyTokenId;
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     state.players[0]
         .flags
         .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
     let hex = state.map.hexes.get_mut("1,0").unwrap();
     hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
     hex.enemies.push(HexEnemy {
-        token_id: EnemyTokenId::from("prowlers_1"),
+        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
         color: EnemyColor::Green,
         is_revealed: true,
     });
@@ -132,11 +135,11 @@ fn no_challenge_after_action() {
 #[test]
 fn contract_challenge_rampaging_executable() {
     use mk_types::ids::EnemyTokenId;
-    let mut state = setup_game(vec!["march"]);
+    let mut state = setup_game(vec![CARD_MARCH]);
     let hex = state.map.hexes.get_mut("1,0").unwrap();
     hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
     hex.enemies.push(HexEnemy {
-        token_id: EnemyTokenId::from("prowlers_1"),
+        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
         color: EnemyColor::Green,
         is_revealed: true,
     });

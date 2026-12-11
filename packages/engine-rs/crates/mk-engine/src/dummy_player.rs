@@ -182,6 +182,9 @@ pub fn process_dummy_offer_gains(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mk_data::cards::{
+        CARD_ARYTHEA_MANA_PULL, CARD_FIREBALL, CARD_MANA_DRAW, CARD_MARCH, CARD_RAGE, CARD_WOUND,
+    };
     use std::collections::BTreeMap;
 
     fn make_dummy_with_deck(cards: &[&str], crystals: &[(BasicManaColor, u32)]) -> DummyPlayer {
@@ -207,7 +210,7 @@ mod tests {
     fn precompute_no_crystal_match() {
         // 6 wound cards → no crystal match possible (wounds have no basic color)
         let dummy = make_dummy_with_deck(
-            &["wound", "wound", "wound", "wound", "wound", "wound"],
+            &[CARD_WOUND, CARD_WOUND, CARD_WOUND, CARD_WOUND, CARD_WOUND, CARD_WOUND],
             &[],
         );
         let turns = precompute_dummy_turns(&dummy);
@@ -224,7 +227,7 @@ mod tests {
     fn precompute_crystal_match_bonus() {
         // 8 cards: 3 base, last is red "rage", 2 red crystals → bonus 2
         let dummy = make_dummy_with_deck(
-            &["wound", "wound", "rage", "march", "march", "march", "march", "march"],
+            &[CARD_WOUND, CARD_WOUND, CARD_RAGE, CARD_MARCH, CARD_MARCH, CARD_MARCH, CARD_MARCH, CARD_MARCH],
             &[(BasicManaColor::Red, 2)],
         );
         let turns = precompute_dummy_turns(&dummy);
@@ -238,7 +241,7 @@ mod tests {
     fn precompute_partial_last_turn() {
         // 4 cards → first turn 3, second turn 1
         let dummy = make_dummy_with_deck(
-            &["wound", "wound", "wound", "wound"],
+            &[CARD_WOUND, CARD_WOUND, CARD_WOUND, CARD_WOUND],
             &[],
         );
         let turns = precompute_dummy_turns(&dummy);
@@ -258,7 +261,7 @@ mod tests {
     fn precompute_bonus_limited_by_remaining() {
         // 4 cards, last (3rd) is red, 5 red crystals → bonus limited to 1 remaining
         let dummy = make_dummy_with_deck(
-            &["wound", "wound", "rage", "march"],
+            &[CARD_WOUND, CARD_WOUND, CARD_RAGE, CARD_MARCH],
             &[(BasicManaColor::Red, 5)],
         );
         let turns = precompute_dummy_turns(&dummy);
@@ -272,7 +275,7 @@ mod tests {
     fn precompute_colorless_no_match() {
         // wound has CardColor::Wound → no basic mana color → no crystal bonus
         let dummy = make_dummy_with_deck(
-            &["rage", "rage", "wound"],
+            &[CARD_RAGE, CARD_RAGE, CARD_WOUND],
             &[(BasicManaColor::Red, 3), (BasicManaColor::Blue, 3)],
         );
         let turns = precompute_dummy_turns(&dummy);
@@ -371,7 +374,7 @@ mod tests {
             CardId::from("aa_middle"),
             CardId::from("aa_oldest"),
         ];
-        let spell_offer = vec![CardId::from("fireball")];
+        let spell_offer = vec![CardId::from(CARD_FIREBALL)];
 
         process_dummy_offer_gains(&mut dummy, &mut aa_offer, &spell_offer);
 
@@ -391,13 +394,13 @@ mod tests {
         // fireball is a red spell
         let spell_offer = vec![
             CardId::from("some_spell"),
-            CardId::from("fireball"),
+            CardId::from(CARD_FIREBALL),
         ];
 
         process_dummy_offer_gains(&mut dummy, &mut aa_offer, &spell_offer);
 
         // fireball is red → dummy should gain red crystal
-        let spell_color = get_spell_color("fireball");
+        let spell_color = get_spell_color(CARD_FIREBALL);
         if let Some(color) = spell_color {
             assert_eq!(
                 dummy.crystals.get(&color),
@@ -411,11 +414,11 @@ mod tests {
     fn offer_gains_no_crystal_cap() {
         let mut dummy = make_dummy_with_deck(&[], &[(BasicManaColor::Red, 10)]);
         let mut aa_offer = vec![CardId::from("aa_card")];
-        let spell_offer = vec![CardId::from("fireball")]; // red spell
+        let spell_offer = vec![CardId::from(CARD_FIREBALL)]; // red spell
 
         process_dummy_offer_gains(&mut dummy, &mut aa_offer, &spell_offer);
 
-        let spell_color = get_spell_color("fireball");
+        let spell_color = get_spell_color(CARD_FIREBALL);
         if let Some(color) = spell_color {
             assert_eq!(
                 dummy.crystals.get(&color),
@@ -492,13 +495,11 @@ mod tests {
 
     #[test]
     fn create_dummy_player_for_expansions_respects_lost_legion() {
-        const MANA_DRAW: &str = "mana_draw";
-        const MANA_PULL: &str = "arythea_mana_pull";
 
         let mut rng = RngState::new(42);
         let base_dummy = create_dummy_player_for_expansions(Hero::Arythea, &[], &mut rng);
-        assert!(base_dummy.deck.iter().any(|c| c.as_str() == MANA_DRAW));
-        assert!(!base_dummy.deck.iter().any(|c| c.as_str() == MANA_PULL));
+        assert!(base_dummy.deck.iter().any(|c| c.as_str() == CARD_MANA_DRAW));
+        assert!(!base_dummy.deck.iter().any(|c| c.as_str() == CARD_ARYTHEA_MANA_PULL));
 
         let mut rng = RngState::new(42);
         let ll_dummy = create_dummy_player_for_expansions(
@@ -506,8 +507,8 @@ mod tests {
             &[ExpansionId::LostLegion],
             &mut rng,
         );
-        assert!(ll_dummy.deck.iter().any(|c| c.as_str() == MANA_PULL));
-        assert!(!ll_dummy.deck.iter().any(|c| c.as_str() == MANA_DRAW));
+        assert!(ll_dummy.deck.iter().any(|c| c.as_str() == CARD_ARYTHEA_MANA_PULL));
+        assert!(!ll_dummy.deck.iter().any(|c| c.as_str() == CARD_MANA_DRAW));
     }
 
     // =========================================================================

@@ -14,9 +14,8 @@ use mk_types::ids::{CardId, SourceDieId};
 use mk_types::legal_action::LegalAction;
 use mk_types::pending::{ActivePending, ChoiceResolution, PendingChoice};
 use mk_types::state::{GameState, ManaToken, ManaTokenSource, SourceDie};
+use mk_data::cards::{CARD_ARYTHEA_MANA_PULL, CARD_MANA_DRAW};
 
-const MANA_DRAW: &str = "mana_draw";
-const MANA_PULL: &str = "arythea_mana_pull";
 const RED_DIE: &str = "test_red_die";
 const SECOND_RED_DIE: &str = "test_second_red_die";
 const GREEN_DIE: &str = "test_green_die";
@@ -137,7 +136,7 @@ fn token_colors(state: &GameState) -> Vec<ManaColor> {
 
 #[test]
 fn mana_pull_powered_takes_two_dice_with_one_token_each() {
-    let mut state = setup(&[MANA_PULL]);
+    let mut state = setup(&[CARD_ARYTHEA_MANA_PULL]);
     let mut undo = UndoStack::new();
     state.source.dice = vec![
         source_die(RED_DIE, ManaColor::Red, false),
@@ -146,7 +145,7 @@ fn mana_pull_powered_takes_two_dice_with_one_token_each() {
     ];
     give_token(&mut state, ManaColor::White);
 
-    play_powered(&mut state, &mut undo, MANA_PULL);
+    play_powered(&mut state, &mut undo, CARD_ARYTHEA_MANA_PULL);
     let mut steps = 0;
     while has_pending(&state) {
         resolve_choice(&mut state, &mut undo, 0);
@@ -167,7 +166,7 @@ fn mana_pull_powered_takes_two_dice_with_one_token_each() {
 
 #[test]
 fn mana_pull_powered_sets_each_die_to_its_own_chosen_color() {
-    let mut state = setup(&[MANA_PULL]);
+    let mut state = setup(&[CARD_ARYTHEA_MANA_PULL]);
     let mut undo = UndoStack::new();
     state.source.dice = vec![
         source_die(RED_DIE, ManaColor::Red, false),
@@ -176,7 +175,7 @@ fn mana_pull_powered_sets_each_die_to_its_own_chosen_color() {
     ];
     give_token(&mut state, ManaColor::White);
 
-    play_powered(&mut state, &mut undo, MANA_PULL);
+    play_powered(&mut state, &mut undo, CARD_ARYTHEA_MANA_PULL);
     resolve_choice(&mut state, &mut undo, 1); // green die
     resolve_choice(&mut state, &mut undo, COLOR_WHITE);
     // The green die is gone from the second pick: red and blue remain.
@@ -200,13 +199,13 @@ fn mana_pull_powered_sets_each_die_to_its_own_chosen_color() {
 
 #[test]
 fn mana_pull_powered_resolves_with_only_one_die() {
-    let mut state = setup(&[MANA_PULL]);
+    let mut state = setup(&[CARD_ARYTHEA_MANA_PULL]);
     let mut undo = UndoStack::new();
     state.source.dice = vec![source_die(GREEN_DIE, ManaColor::Green, false)];
     give_token(&mut state, ManaColor::White);
 
-    assert!(can_play_powered(&state, &undo, MANA_PULL));
-    play_powered(&mut state, &mut undo, MANA_PULL);
+    assert!(can_play_powered(&state, &undo, CARD_ARYTHEA_MANA_PULL));
+    play_powered(&mut state, &mut undo, CARD_ARYTHEA_MANA_PULL);
     // A single die skips the die step and goes straight to its color.
     assert!(matches!(
         pending_choice(&state).resolution,
@@ -221,7 +220,7 @@ fn mana_pull_powered_resolves_with_only_one_die() {
 
 #[test]
 fn mana_draw_powered_lets_the_player_take_a_depleted_die() {
-    let mut state = setup(&[MANA_DRAW]);
+    let mut state = setup(&[CARD_MANA_DRAW]);
     let mut undo = UndoStack::new();
     state.source.dice = vec![
         source_die(RED_DIE, ManaColor::Red, false),
@@ -229,7 +228,7 @@ fn mana_draw_powered_lets_the_player_take_a_depleted_die() {
     ];
     give_token(&mut state, ManaColor::White);
 
-    play_powered(&mut state, &mut undo, MANA_DRAW);
+    play_powered(&mut state, &mut undo, CARD_MANA_DRAW);
     match &pending_choice(&state).resolution {
         ChoiceResolution::ManaDrawDieSelect { die_colors, .. } => {
             assert_eq!(die_colors, &vec![ManaColor::Red, ManaColor::Black]);
@@ -260,12 +259,12 @@ fn mana_draw_powered_lets_the_player_take_a_depleted_die() {
 
 #[test]
 fn mana_draw_powered_offers_black_but_not_gold() {
-    let mut state = setup(&[MANA_DRAW]);
+    let mut state = setup(&[CARD_MANA_DRAW]);
     let mut undo = UndoStack::new();
     state.source.dice = vec![source_die(RED_DIE, ManaColor::Red, false)];
     give_token(&mut state, ManaColor::White);
 
-    play_powered(&mut state, &mut undo, MANA_DRAW);
+    play_powered(&mut state, &mut undo, CARD_MANA_DRAW);
     let colors: Vec<ManaColor> = pending_choice(&state)
         .options
         .iter()
@@ -299,7 +298,7 @@ fn mana_draw_powered_offers_black_but_not_gold() {
 
 #[test]
 fn mana_draw_powered_offers_interchangeable_dice_once() {
-    let mut state = setup(&[MANA_DRAW]);
+    let mut state = setup(&[CARD_MANA_DRAW]);
     let mut undo = UndoStack::new();
     state.source.dice = vec![
         source_die(RED_DIE, ManaColor::Red, false),
@@ -308,7 +307,7 @@ fn mana_draw_powered_offers_interchangeable_dice_once() {
     ];
     give_token(&mut state, ManaColor::White);
 
-    play_powered(&mut state, &mut undo, MANA_DRAW);
+    play_powered(&mut state, &mut undo, CARD_MANA_DRAW);
     match &pending_choice(&state).resolution {
         ChoiceResolution::ManaDrawDieSelect { die_ids, .. } => {
             let ids: Vec<&str> = die_ids.iter().map(|id| id.as_str()).collect();
@@ -320,35 +319,35 @@ fn mana_draw_powered_offers_interchangeable_dice_once() {
 
 #[test]
 fn mana_draw_powered_is_not_playable_without_a_die_to_take() {
-    let mut state = setup(&[MANA_DRAW, MANA_PULL]);
+    let mut state = setup(&[CARD_MANA_DRAW, CARD_ARYTHEA_MANA_PULL]);
     let undo = UndoStack::new();
     give_token(&mut state, ManaColor::White);
 
-    assert!(!can_play_powered(&state, &undo, MANA_DRAW));
-    assert!(!can_play_powered(&state, &undo, MANA_PULL));
+    assert!(!can_play_powered(&state, &undo, CARD_MANA_DRAW));
+    assert!(!can_play_powered(&state, &undo, CARD_ARYTHEA_MANA_PULL));
 
     // A die already taken by another effect isn't in the Source either.
     let mut taken = source_die(RED_DIE, ManaColor::Red, false);
     taken.taken_by_player_id = Some(state.players[0].id.clone());
     state.source.dice = vec![taken];
-    assert!(!can_play_powered(&state, &undo, MANA_DRAW));
+    assert!(!can_play_powered(&state, &undo, CARD_MANA_DRAW));
 }
 
 #[test]
 fn mana_draw_powered_cannot_take_the_die_that_paid_for_it() {
-    let mut state = setup(&[MANA_DRAW]);
+    let mut state = setup(&[CARD_MANA_DRAW]);
     let mut undo = UndoStack::new();
     state.source.dice = vec![source_die(WHITE_DIE, ManaColor::White, false)];
 
     // The white die is the only way to power the card, and then nothing is left to take.
-    assert!(!can_play_powered(&state, &undo, MANA_DRAW));
+    assert!(!can_play_powered(&state, &undo, CARD_MANA_DRAW));
 
     state
         .source
         .dice
         .push(source_die(RED_DIE, ManaColor::Red, false));
-    assert!(can_play_powered(&state, &undo, MANA_DRAW));
-    play_powered(&mut state, &mut undo, MANA_DRAW);
+    assert!(can_play_powered(&state, &undo, CARD_MANA_DRAW));
+    play_powered(&mut state, &mut undo, CARD_MANA_DRAW);
     // The red die is the only one left, so the color step comes straight away.
     match &pending_choice(&state).resolution {
         ChoiceResolution::ManaDrawTakeDie { die_id, .. } => assert_eq!(die_id.as_str(), RED_DIE),
@@ -358,7 +357,7 @@ fn mana_draw_powered_cannot_take_the_die_that_paid_for_it() {
 
 #[test]
 fn mana_pull_powered_dice_keep_their_colors_through_end_of_turn() {
-    let mut state = setup(&[MANA_PULL]);
+    let mut state = setup(&[CARD_ARYTHEA_MANA_PULL]);
     let mut undo = UndoStack::new();
     state.source.dice = vec![
         source_die(RED_DIE, ManaColor::Red, false),
@@ -367,7 +366,7 @@ fn mana_pull_powered_dice_keep_their_colors_through_end_of_turn() {
     ];
     give_token(&mut state, ManaColor::White);
 
-    play_powered(&mut state, &mut undo, MANA_PULL);
+    play_powered(&mut state, &mut undo, CARD_ARYTHEA_MANA_PULL);
     resolve_choice(&mut state, &mut undo, 0); // red die
     resolve_choice(&mut state, &mut undo, COLOR_BLUE);
     resolve_choice(&mut state, &mut undo, 0); // green die
@@ -393,7 +392,7 @@ fn mana_pull_powered_dice_keep_their_colors_through_end_of_turn() {
 
 #[test]
 fn mana_pull_powered_choices_stay_undoable() {
-    let mut state = setup(&[MANA_PULL]);
+    let mut state = setup(&[CARD_ARYTHEA_MANA_PULL]);
     let mut undo = UndoStack::new();
     state.source.dice = vec![
         source_die(RED_DIE, ManaColor::Red, false),
@@ -402,7 +401,7 @@ fn mana_pull_powered_choices_stay_undoable() {
     give_token(&mut state, ManaColor::White);
     let before = state.clone();
 
-    play_powered(&mut state, &mut undo, MANA_PULL);
+    play_powered(&mut state, &mut undo, CARD_ARYTHEA_MANA_PULL);
     resolve_choice(&mut state, &mut undo, 0);
     resolve_choice(&mut state, &mut undo, COLOR_BLUE);
     resolve_choice(&mut state, &mut undo, COLOR_WHITE); // last die: color step only

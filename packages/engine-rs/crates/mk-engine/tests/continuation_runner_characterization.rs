@@ -23,17 +23,13 @@ use mk_types::{
     state::{GameState, MasterOfChaosState},
 };
 use serde_json::{json, Value};
+use mk_data::cards::{
+    CARD_MARCH, CARD_MAXIMAL_EFFECT, CARD_PEACEFUL_MOMENT, CARD_RAGE, CARD_STAMINA, CARD_WOUND,
+};
+use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_PROWLERS};
+use mk_data::enemy_piles::format_enemy_token_id;
+use mk_data::skills::{SKILL_ARYTHEA_DARK_FIRE_MAGIC, SKILL_KRANG_MASTER_OF_CHAOS};
 
-const MAXIMAL_EFFECT: &str = "maximal_effect";
-const RAGE: &str = "rage";
-const MARCH: &str = "march";
-const STAMINA: &str = "stamina";
-const PEACEFUL_MOMENT: &str = "peaceful_moment";
-const WOUND: &str = "wound";
-const DARK_FIRE_MAGIC: &str = "arythea_dark_fire_magic";
-const MASTER_OF_CHAOS: &str = "krang_master_of_chaos";
-const PROWLERS_TOKEN: &str = "prowlers_1";
-const DIGGERS_TOKEN: &str = "diggers_1";
 const ENEMY_0: &str = "enemy_0";
 const ENEMY_1: &str = "enemy_1";
 
@@ -67,10 +63,13 @@ fn assert_state_round_trips(state: &GameState) {
     );
 }
 
-fn setup_combat(hero: Hero, tokens: &[&str], phase: CombatPhase) -> GameState {
+fn setup_combat(hero: Hero, enemies: &[(&str, u32)], phase: CombatPhase) -> GameState {
     let mut state = create_solo_game(42, hero);
     state.round_phase = RoundPhase::PlayerTurns;
-    let enemy_tokens: Vec<EnemyTokenId> = tokens.iter().map(|id| EnemyTokenId::from(*id)).collect();
+    let enemy_tokens: Vec<EnemyTokenId> = enemies
+        .iter()
+        .map(|&(enemy_id, copy)| EnemyTokenId::from(format_enemy_token_id(enemy_id, copy)))
+        .collect();
     execute_enter_combat(&mut state, 0, &enemy_tokens, false, None, Default::default()).unwrap();
     state.combat.as_mut().unwrap().phase = phase;
     state
@@ -78,8 +77,8 @@ fn setup_combat(hero: Hero, tokens: &[&str], phase: CombatPhase) -> GameState {
 
 #[test]
 fn maximal_effect_thrown_card_pending_characterization() {
-    let mut state = setup_combat(Hero::Arythea, &[PROWLERS_TOKEN], CombatPhase::Attack);
-    state.players[0].hand = vec![CardId::from(MAXIMAL_EFFECT), CardId::from(RAGE)];
+    let mut state = setup_combat(Hero::Arythea, &[(ENEMY_PROWLERS, 1)], CombatPhase::Attack);
+    state.players[0].hand = vec![CardId::from(CARD_MAXIMAL_EFFECT), CardId::from(CARD_RAGE)];
     let mut undo = UndoStack::new();
 
     apply_enumerated(
@@ -87,7 +86,7 @@ fn maximal_effect_thrown_card_pending_characterization() {
         &mut undo,
         &LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from(MAXIMAL_EFFECT),
+            card_id: CardId::from(CARD_MAXIMAL_EFFECT),
         },
     );
     apply_enumerated(
@@ -98,10 +97,10 @@ fn maximal_effect_thrown_card_pending_characterization() {
 
     assert_state_round_trips(&state);
 
-    let rage_basic = mk_data::cards::get_card(RAGE).unwrap().basic_effect.clone();
+    let rage_basic = mk_data::cards::get_card(CARD_RAGE).unwrap().basic_effect.clone();
     let expected_pending = PendingQueue {
         active: Some(ActivePending::Choice(PendingChoice {
-            card_id: Some(CardId::from(RAGE)),
+            card_id: Some(CardId::from(CARD_RAGE)),
             skill_id: None,
             unit_instance_id: None,
             options: vec![
@@ -118,11 +117,11 @@ fn maximal_effect_thrown_card_pending_characterization() {
             continuation: vec![
                 ContinuationEntry {
                     effect: rage_basic.clone(),
-                    source_card_id: Some(CardId::from(RAGE)),
+                    source_card_id: Some(CardId::from(CARD_RAGE)),
                 },
                 ContinuationEntry {
                     effect: rage_basic,
-                    source_card_id: Some(CardId::from(RAGE)),
+                    source_card_id: Some(CardId::from(CARD_RAGE)),
                 },
             ],
             movement_bonus_applied: false,
@@ -155,14 +154,14 @@ fn maximal_effect_thrown_card_pending_characterization() {
 fn generic_skill_choice_characterization() {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
-    state.players[0].skills = vec![SkillId::from(DARK_FIRE_MAGIC)];
+    state.players[0].skills = vec![SkillId::from(SKILL_ARYTHEA_DARK_FIRE_MAGIC)];
     let mut undo = UndoStack::new();
 
     apply_enumerated(
         &mut state,
         &mut undo,
         &LegalAction::UseSkill {
-            skill_id: SkillId::from(DARK_FIRE_MAGIC),
+            skill_id: SkillId::from(SKILL_ARYTHEA_DARK_FIRE_MAGIC),
         },
     );
 
@@ -171,7 +170,7 @@ fn generic_skill_choice_characterization() {
     let expected_pending = PendingQueue {
         active: Some(ActivePending::Choice(PendingChoice {
             card_id: None,
-            skill_id: Some(SkillId::from(DARK_FIRE_MAGIC)),
+            skill_id: Some(SkillId::from(SKILL_ARYTHEA_DARK_FIRE_MAGIC)),
             unit_instance_id: None,
             options: vec![
                 CardEffect::GainMana {
@@ -213,8 +212,8 @@ fn generic_skill_choice_characterization() {
 
 #[test]
 fn master_of_chaos_gold_choice_characterization() {
-    let mut state = setup_combat(Hero::Krang, &[PROWLERS_TOKEN], CombatPhase::Attack);
-    state.players[0].skills = vec![SkillId::from(MASTER_OF_CHAOS)];
+    let mut state = setup_combat(Hero::Krang, &[(ENEMY_PROWLERS, 1)], CombatPhase::Attack);
+    state.players[0].skills = vec![SkillId::from(SKILL_KRANG_MASTER_OF_CHAOS)];
     state.players[0].master_of_chaos_state = Some(MasterOfChaosState {
         position: ManaColor::Red,
         free_rotate_available: false,
@@ -225,7 +224,7 @@ fn master_of_chaos_gold_choice_characterization() {
         &mut state,
         &mut undo,
         &LegalAction::UseSkill {
-            skill_id: SkillId::from(MASTER_OF_CHAOS),
+            skill_id: SkillId::from(SKILL_KRANG_MASTER_OF_CHAOS),
         },
     );
 
@@ -234,7 +233,7 @@ fn master_of_chaos_gold_choice_characterization() {
     let expected_pending = PendingQueue {
         active: Some(ActivePending::Choice(PendingChoice {
             card_id: None,
-            skill_id: Some(SkillId::from(MASTER_OF_CHAOS)),
+            skill_id: Some(SkillId::from(SKILL_KRANG_MASTER_OF_CHAOS)),
             unit_instance_id: None,
             options: vec![
                 CardEffect::GainBlock {
@@ -284,7 +283,7 @@ fn master_of_chaos_gold_choice_characterization() {
 fn select_combat_enemy_with_continuation_characterization() {
     let mut state = setup_combat(
         Hero::Arythea,
-        &[PROWLERS_TOKEN, DIGGERS_TOKEN],
+        &[(ENEMY_PROWLERS, 1), (ENEMY_DIGGERS, 1)],
         CombatPhase::RangedSiege,
     );
     let choice_options = vec![
@@ -299,7 +298,7 @@ fn select_combat_enemy_with_continuation_characterization() {
     ];
     let trailing_move = ContinuationEntry {
         effect: CardEffect::GainMove { amount: 2 },
-        source_card_id: Some(CardId::from(STAMINA)),
+        source_card_id: Some(CardId::from(CARD_STAMINA)),
     };
     state.players[0].pending.active = Some(ActivePending::SelectCombatEnemy {
         unit_instance_id: None,
@@ -314,7 +313,7 @@ fn select_combat_enemy_with_continuation_characterization() {
                 effect: CardEffect::Choice {
                     options: choice_options.clone(),
                 },
-                source_card_id: Some(CardId::from(MARCH)),
+                source_card_id: Some(CardId::from(CARD_MARCH)),
             },
             trailing_move.clone(),
         ],
@@ -331,7 +330,7 @@ fn select_combat_enemy_with_continuation_characterization() {
 
     let expected_pending = PendingQueue {
         active: Some(ActivePending::Choice(PendingChoice {
-            card_id: Some(CardId::from(MARCH)),
+            card_id: Some(CardId::from(CARD_MARCH)),
             skill_id: None,
             unit_instance_id: None,
             options: choice_options,
@@ -367,7 +366,7 @@ fn select_combat_enemy_with_continuation_characterization() {
 fn select_combat_enemy_draw_continuation_sets_undo_checkpoint() {
     let mut state = setup_combat(
         Hero::Arythea,
-        &[PROWLERS_TOKEN, DIGGERS_TOKEN],
+        &[(ENEMY_PROWLERS, 1), (ENEMY_DIGGERS, 1)],
         CombatPhase::RangedSiege,
     );
     state.players[0].pending.active = Some(ActivePending::SelectCombatEnemy {
@@ -380,7 +379,7 @@ fn select_combat_enemy_draw_continuation_sets_undo_checkpoint() {
         },
         continuation: vec![ContinuationEntry {
             effect: CardEffect::DrawCards { count: 1 },
-            source_card_id: Some(CardId::from(MARCH)),
+            source_card_id: Some(CardId::from(CARD_MARCH)),
         }],
     });
     let mut undo = UndoStack::new();
@@ -402,9 +401,9 @@ fn peaceful_moment_conversion_characterization() {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
     state.players[0].hand = vec![
-        CardId::from(PEACEFUL_MOMENT),
-        CardId::from(WOUND),
-        CardId::from(WOUND),
+        CardId::from(CARD_PEACEFUL_MOMENT),
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_WOUND),
     ];
     let mut undo = UndoStack::new();
 
@@ -413,7 +412,7 @@ fn peaceful_moment_conversion_characterization() {
         &mut undo,
         &LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from(PEACEFUL_MOMENT),
+            card_id: CardId::from(CARD_PEACEFUL_MOMENT),
         },
     );
     apply_enumerated(&mut state, &mut undo, &LegalAction::BeginPeacefulMomentHealing);

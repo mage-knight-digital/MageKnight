@@ -1,5 +1,24 @@
 use super::*;
-use mk_data::skills::SKILL_KRANG_CURSE;
+use mk_data::cards::{
+    CARD_AMBUSH, CARD_BURNING_SHIELD, CARD_CHILL, CARD_DEMOLISH, CARD_DIPLOMACY, CARD_EXPOSE,
+    CARD_FORCE_OF_NATURE, CARD_GOLDEN_GRAIL, CARD_MARCH, CARD_RAGE, CARD_SHIELD_BASH, CARD_STAMINA,
+    CARD_SWIFTNESS, CARD_SWORD_OF_JUSTICE, CARD_WHIRLWIND, CARD_WOUND,
+};
+use mk_data::enemies::{
+    ENEMY_AIR_ELEMENTAL, ENEMY_CORRUPTED_PRIESTS, ENEMY_CRYPT_WORM, ENEMY_CRYSTAL_SPRITES,
+    ENEMY_CURSED_HAGS, ENEMY_DIGGERS, ENEMY_DRAGON_SUMMONER, ENEMY_FIRE_ELEMENTAL,
+    ENEMY_FIRE_GOLEMS, ENEMY_GARGOYLE, ENEMY_GIBBERING_GHOULS, ENEMY_GRIM_LEGIONNARIES,
+    ENEMY_GUARDSMEN, ENEMY_HEROES, ENEMY_HYDRA, ENEMY_ICE_GOLEMS, ENEMY_ICE_MAGES, ENEMY_MEDUSA,
+    ENEMY_MINOTAUR, ENEMY_ORC_STONETHROWERS, ENEMY_ORC_SUMMONERS, ENEMY_PROWLERS, ENEMY_SHADOW,
+    ENEMY_SHROUDED_NECROMANCERS, ENEMY_SKELETAL_WARRIORS, ENEMY_SWAMP_DRAGON, ENEMY_SWORDSMEN,
+    ENEMY_THUGS_GRAY, ENEMY_WOLF_RIDERS, ENEMY_ZOMBIE_HORDE,
+};
+use mk_data::enemy_piles::format_enemy_token_id;
+use mk_data::skills::{SKILL_KRANG_CURSE, SKILL_WOLFHAWK_DUELING};
+use mk_data::units::{
+    UNIT_ALTEM_GUARDIANS, UNIT_ALTEM_MAGES, UNIT_HERBALIST, UNIT_ILLUSIONISTS, UNIT_PEASANTS,
+    UNIT_SHOCKTROOPS, UNIT_UTEM_SWORDSMEN,
+};
 
 // =========================================================================
 // EndCombatPhase
@@ -7,7 +26,7 @@ use mk_data::skills::SKILL_KRANG_CURSE;
 
 #[test]
 fn end_combat_phase_advances_ranged_to_block() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
         ..CombatState::default()
@@ -29,7 +48,7 @@ fn end_combat_phase_advances_ranged_to_block() {
 
 #[test]
 fn end_combat_phase_attack_ends_combat() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Attack,
         ..CombatState::default()
@@ -57,7 +76,7 @@ fn end_combat_phase_attack_ends_combat() {
 
 #[test]
 fn end_combat_phase_full_cycle() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
         ..CombatState::default()
@@ -118,7 +137,7 @@ fn end_combat_phase_full_cycle() {
 
 #[test]
 fn end_ranged_siege_clears_normal_attack_accumulator() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
         ..CombatState::default()
@@ -154,7 +173,7 @@ fn end_ranged_siege_clears_normal_attack_accumulator() {
 
 #[test]
 fn explore_sets_checkpoint() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.players[0].move_points = 5;
     state.players[0].position = Some(mk_types::hex::HexCoord::new(1, 0));
     state.map.tile_deck.countryside = vec![TileId::Countryside1];
@@ -180,8 +199,7 @@ fn explore_sets_checkpoint() {
 
 #[test]
 fn curse_reduces_block_requirement_for_the_targeted_attack() {
-    const PROWLERS: &str = "prowlers";
-    let mut state = setup_combat_game(&[PROWLERS]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     let combat = state.combat.as_mut().unwrap();
     combat.phase = CombatPhase::Block;
     let target = combat.enemies[0].instance_id.clone();
@@ -210,12 +228,10 @@ fn scoped_resistance_removal_preserves_other_targets_resistance() {
         ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
     };
 
-    const GARGOYLE: &str = "gargoyle";
-    const ICE_GOLEMS: &str = "ice_golems";
     const KNOW_YOUR_PREY: &str = "know_your_prey";
     const MODIFIER_ID: &str = "scoped_resistance_removal";
 
-    let mut state = setup_combat_game(&[GARGOYLE, ICE_GOLEMS]);
+    let mut state = setup_combat_game(&[ENEMY_GARGOYLE, ENEMY_ICE_GOLEMS]);
     let combat = state.combat.as_mut().unwrap();
     combat.phase = CombatPhase::Attack;
     let targets: Vec<_> = combat
@@ -290,9 +306,7 @@ fn scoped_resistance_removal_preserves_other_targets_resistance() {
 
 #[test]
 fn whirlwind_keeps_the_surviving_declared_target_resolvable() {
-    const PROWLERS: &str = "prowlers";
-    const WHIRLWIND: &str = "whirlwind";
-    let mut state = setup_combat_game(&[PROWLERS, PROWLERS]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_PROWLERS]);
     let combat = state.combat.as_mut().unwrap();
     combat.phase = CombatPhase::Attack;
     let survivor = combat.enemies[1].instance_id.clone();
@@ -306,7 +320,7 @@ fn whirlwind_keeps_the_surviving_declared_target_resolvable() {
     combat.declared_attack_type = Some(CombatType::Melee);
     state.time_of_day = TimeOfDay::Night;
     state.source.dice.clear();
-    state.players[0].hand = vec![WHIRLWIND.into()];
+    state.players[0].hand = vec![CARD_WHIRLWIND.into()];
     state.players[0].pure_mana = [ManaColor::White, ManaColor::Black]
         .into_iter()
         .map(|color| ManaToken {
@@ -347,15 +361,12 @@ fn whirlwind_keeps_the_surviving_declared_target_resolvable() {
 
 #[test]
 fn zeroed_elusive_attack_is_blocked_before_interactive_damage() {
-    const AIR_ELEMENTAL: &str = "air_elemental";
-    const PROWLERS: &str = "prowlers";
-    const SHOCKTROOPS: &str = "shocktroops";
     const SHOCKTROOPS_INSTANCE: &str = "shocktroops_0";
     const TAUNT: usize = 2;
-    let mut state = setup_combat_game(&[AIR_ELEMENTAL, PROWLERS]);
+    let mut state = setup_combat_game(&[ENEMY_AIR_ELEMENTAL, ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].units.push(PlayerUnit {
-        unit_id: SHOCKTROOPS.into(),
+        unit_id: UNIT_SHOCKTROOPS.into(),
         instance_id: SHOCKTROOPS_INSTANCE.into(),
         level: 2,
         state: UnitState::Ready,
@@ -416,9 +427,7 @@ fn zeroed_elusive_attack_is_blocked_before_interactive_damage() {
 
 #[test]
 fn cold_fire_is_full_strength_against_separately_resistant_targets() {
-    const FIRE_GOLEMS: &str = "fire_golems";
-    const ICE_GOLEMS: &str = "ice_golems";
-    let mut state = setup_combat_game(&[FIRE_GOLEMS, ICE_GOLEMS]);
+    let mut state = setup_combat_game(&[ENEMY_FIRE_GOLEMS, ENEMY_ICE_GOLEMS]);
     let combat = state.combat.as_mut().unwrap();
     combat.phase = CombatPhase::Attack;
     combat.declared_attack_targets = Some(
@@ -449,8 +458,7 @@ fn cold_fire_is_full_strength_against_separately_resistant_targets() {
 
 #[test]
 fn cancelling_an_elusive_attack_keeps_the_higher_armor() {
-    const AIR_ELEMENTAL: &str = "air_elemental";
-    let mut state = setup_combat_game(&[AIR_ELEMENTAL]);
+    let mut state = setup_combat_game(&[ENEMY_AIR_ELEMENTAL]);
     let combat = state.combat.as_mut().unwrap();
     combat.phase = CombatPhase::Block;
     combat.enemies[0].attacks_cancelled[0] = true;
@@ -474,8 +482,7 @@ fn cancelling_an_elusive_attack_keeps_the_higher_armor() {
 
 #[test]
 fn resisted_attack_components_are_combined_before_halving() {
-    const FIRE_GOLEMS: &str = "fire_golems";
-    let mut state = setup_combat_game(&[FIRE_GOLEMS]);
+    let mut state = setup_combat_game(&[ENEMY_FIRE_GOLEMS]);
     let combat = state.combat.as_mut().unwrap();
     combat.phase = CombatPhase::Attack;
     combat.declared_attack_targets = Some(vec![combat.enemies[0].instance_id.clone()]);
@@ -495,10 +502,8 @@ fn resisted_attack_components_are_combined_before_halving() {
 
 #[test]
 fn blocking_the_summon_completes_the_block_phase_successfully() {
-    const ORC_SUMMONERS: &str = "orc_summoners";
-    const GARGOYLE_TOKEN: &str = "gargoyle_1";
-    let mut state = setup_combat_game(&[ORC_SUMMONERS]);
-    state.enemy_tokens.brown_draw = vec![GARGOYLE_TOKEN.into()];
+    let mut state = setup_combat_game(&[ENEMY_ORC_SUMMONERS]);
+    state.enemy_tokens.brown_draw = vec![format_enemy_token_id(ENEMY_GARGOYLE, 1).into()];
     let mut undo = UndoStack::new();
     apply_enumerated(&mut state, &mut undo, |action| {
         matches!(action, LegalAction::EndCombatPhase)
@@ -519,8 +524,7 @@ fn blocking_the_summon_completes_the_block_phase_successfully() {
 
 #[test]
 fn cancelling_a_zeroed_attack_keeps_a_partially_blocked_enemy_elusive() {
-    const CRYSTAL_SPRITES: &str = "crystal_sprites";
-    let mut state = setup_combat_game(&[CRYSTAL_SPRITES]);
+    let mut state = setup_combat_game(&[ENEMY_CRYSTAL_SPRITES]);
     let combat = state.combat.as_mut().unwrap();
     combat.phase = CombatPhase::Block;
     let target = combat.enemies[0].instance_id.clone();
@@ -548,7 +552,7 @@ fn cancelling_a_zeroed_attack_keeps_a_partially_blocked_enemy_elusive() {
 
 #[test]
 fn declare_block_marks_attack_blocked() {
-    let mut state = setup_combat_game(&["prowlers"]); // 4 physical
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // 4 physical
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].combat_accumulator.block_elements = ElementalValues {
         physical: 5,
@@ -583,7 +587,7 @@ fn declare_block_marks_attack_blocked() {
 
 #[test]
 fn declare_block_clears_accumulator() {
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].combat_accumulator.block = 5;
     state.players[0].combat_accumulator.block_elements = ElementalValues {
@@ -620,7 +624,7 @@ fn declare_block_clears_accumulator() {
 
 #[test]
 fn declare_attack_defeats_enemy_grants_fame() {
-    let mut state = setup_combat_game(&["prowlers"]); // armor 3, fame 2
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // armor 3, fame 2
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     state.players[0].combat_accumulator.attack.normal_elements = ElementalValues {
         physical: 5,
@@ -643,7 +647,7 @@ fn declare_attack_defeats_enemy_grants_fame() {
 #[test]
 fn declare_attack_reputation_update() {
     // Thugs (gray): reputation_bonus=1
-    let mut state = setup_combat_game(&["thugs_gray"]); // armor 5, fame 2, rep bonus 1
+    let mut state = setup_combat_game(&[ENEMY_THUGS_GRAY]); // armor 5, fame 2, rep bonus 1
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     state.players[0].combat_accumulator.attack.normal_elements = ElementalValues {
         physical: 10,
@@ -661,7 +665,7 @@ fn declare_attack_reputation_update() {
 
 #[test]
 fn declare_attack_consumes_attack_pool() {
-    let mut state = setup_combat_game(&["prowlers"]); // armor 3
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // armor 3
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     state.players[0].combat_accumulator.attack.normal_elements = ElementalValues {
         physical: 5,
@@ -690,7 +694,7 @@ fn declare_attack_consumes_attack_pool() {
 
 #[test]
 fn end_combat_phase_ranged_siege_clears_ranged_attack() {
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     state.players[0].combat_accumulator.attack.ranged = 5;
     state.players[0].combat_accumulator.attack.ranged_elements = ElementalValues {
         physical: 5,
@@ -725,7 +729,7 @@ fn end_combat_phase_ranged_siege_clears_ranged_attack() {
 
 #[test]
 fn end_combat_phase_block_to_assign_damage_applies_wounds() {
-    let mut state = setup_combat_game(&["prowlers"]); // 4 physical attack
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // 4 physical attack
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     // Don't block — all attacks unblocked
 
@@ -747,7 +751,7 @@ fn end_combat_phase_block_to_assign_damage_applies_wounds() {
     let wound_count = state.players[0]
         .hand
         .iter()
-        .filter(|c| c.as_str() == "wound")
+        .filter(|c| c.as_str() == CARD_WOUND)
         .count();
     assert_eq!(wound_count, 2);
     assert_eq!(
@@ -758,7 +762,7 @@ fn end_combat_phase_block_to_assign_damage_applies_wounds() {
 
 #[test]
 fn end_combat_phase_block_poison_adds_wounds_to_discard() {
-    let mut state = setup_combat_game(&["cursed_hags"]); // 3 physical, Poison
+    let mut state = setup_combat_game(&[ENEMY_CURSED_HAGS]); // 3 physical, Poison
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
 
     let initial_discard_len = state.players[0].discard.len();
@@ -786,7 +790,7 @@ fn end_combat_phase_block_poison_adds_wounds_to_discard() {
 #[test]
 fn end_combat_phase_attack_removes_defeated_from_hex() {
     let hex = mk_types::hex::HexCoord::new(1, -1);
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
 
     // Set up hex with enemies
     state.map.hexes.insert(
@@ -800,7 +804,7 @@ fn end_combat_phase_attack_removes_defeated_from_hex() {
             enemies: {
                 let mut arr = arrayvec::ArrayVec::new();
                 arr.push(HexEnemy {
-                    token_id: mk_types::ids::EnemyTokenId::from("prowlers_1"),
+                    token_id: mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
                     color: EnemyColor::Green,
                     is_revealed: true,
                 });
@@ -812,7 +816,7 @@ fn end_combat_phase_attack_removes_defeated_from_hex() {
     );
 
     // Enter combat with that hex
-    let tokens = vec![mk_types::ids::EnemyTokenId::from("prowlers_1")];
+    let tokens = vec![mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, Some(hex), Default::default(),
     )
@@ -841,7 +845,7 @@ fn end_combat_phase_attack_removes_defeated_from_hex() {
     assert!(state
         .enemy_tokens
         .green_discard
-        .contains(&mk_types::ids::EnemyTokenId::from("prowlers_1")));
+        .contains(&mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))));
 }
 
 // =========================================================================
@@ -853,7 +857,7 @@ fn full_combat_cycle_block_damage_attack_defeat() {
     // Enter combat with two enemies:
     // - prowlers (4 physical, armor 3, fame 2)
     // - diggers (3 physical Fortified, armor 3, fame 2)
-    let mut state = setup_combat_game(&["prowlers", "diggers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_DIGGERS]);
     let mut undo = UndoStack::new();
 
     // Verify we start in RangedSiege
@@ -969,7 +973,7 @@ fn contract_all_combat_actions_executable() {
     use crate::legal_actions::enumerate_legal_actions_with_undo;
 
     // Setup: combat with prowlers, accumulated block and attack
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     let mut undo = UndoStack::new();
 
     // Play through each phase, executing every enumerated action
@@ -1037,8 +1041,8 @@ fn contract_all_combat_actions_executable() {
 #[test]
 fn vampiric_enemy_gains_armor_after_auto_damage() {
     // Gibbering Ghouls: 4 physical attack, Vampiric, armor 4
-    let mut state = setup_playing_game(vec!["march"]);
-    let tokens = vec![EnemyTokenId::from("gibbering_ghouls_1")];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_GIBBERING_GHOULS, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -1063,10 +1067,11 @@ fn vampiric_enemy_gains_armor_after_auto_damage() {
 fn vampiric_growth_counts_only_wounds_from_its_own_attack() {
     // Need a Vampiric + non-poison enemy alongside a Poison enemy to verify
     // Use Gibbering Ghouls (Vampiric, 4 atk) + Cursed Hags (Poison, 3 atk)
-    let mut state = setup_playing_game(vec!["march"]);
-    const GHOULS: &str = "gibbering_ghouls_1";
-    const HAGS: &str = "cursed_hags_2";
-    let tokens = vec![EnemyTokenId::from(GHOULS), EnemyTokenId::from(HAGS)];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let tokens = vec![
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_GIBBERING_GHOULS, 1)),
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_CURSED_HAGS, 2)),
+    ];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -1088,8 +1093,8 @@ fn vampiric_growth_counts_only_wounds_from_its_own_attack() {
 #[test]
 fn vampiric_bonus_affects_attack_enumeration() {
     // Gibbering Ghouls: armor 4, Vampiric
-    let mut state = setup_playing_game(vec!["march"]);
-    let tokens = vec![EnemyTokenId::from("gibbering_ghouls_1")];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_GIBBERING_GHOULS, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -1148,8 +1153,8 @@ fn vampiric_bonus_affects_attack_enumeration() {
 #[test]
 fn cumbersome_spend_move_reduces_damage_in_auto_damage() {
     // Orc Stonethrowers: 7 physical attack, Cumbersome
-    let mut state = setup_playing_game(vec!["march"]);
-    let tokens = vec![EnemyTokenId::from("orc_stonethrowers_1")];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_ORC_STONETHROWERS, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -1186,15 +1191,14 @@ fn cumbersome_spend_move_reduces_damage_in_auto_damage() {
 
     // Should have 2 wounds (reduced from ceil(7/2)=4 without cumbersome)
     let wounds_in_hand = state.players[0].hand.iter()
-        .filter(|c| c.as_str() == "wound")
+        .filter(|c| c.as_str() == CARD_WOUND)
         .count();
     assert_eq!(wounds_in_hand, 2);
 }
 
 #[test]
 fn one_cumbersome_move_reduces_one_of_multiple_attacks() {
-    const ZOMBIE_HORDE: &str = "zombie_horde";
-    let mut state = setup_combat_game(&[ZOMBIE_HORDE]);
+    let mut state = setup_combat_game(&[ENEMY_ZOMBIE_HORDE]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].move_points = 1;
     let mut undo = UndoStack::new();
@@ -1212,8 +1216,8 @@ fn one_cumbersome_move_reduces_one_of_multiple_attacks() {
 #[test]
 fn cumbersome_reduced_to_zero_counts_as_blocked() {
     // Zombie Horde: 3×1 physical attacks, Cumbersome
-    let mut state = setup_playing_game(vec!["march"]);
-    let tokens = vec![EnemyTokenId::from("zombie_horde_1")];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_ZOMBIE_HORDE, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -1237,7 +1241,7 @@ fn cumbersome_reduced_to_zero_counts_as_blocked() {
     ).unwrap();
 
     let wounds_in_hand = state.players[0].hand.iter()
-        .filter(|c| c.as_str() == "wound")
+        .filter(|c| c.as_str() == CARD_WOUND)
         .count();
     assert_eq!(wounds_in_hand, 0, "All attacks reduced to 0 by cumbersome");
 
@@ -1255,8 +1259,8 @@ fn cumbersome_reduced_to_zero_counts_as_blocked() {
 #[test]
 fn paralyze_discards_non_wound_cards() {
     // Medusa: 6 physical attack, Paralyze
-    let mut state = setup_playing_game(vec!["march", "rage", "swiftness"]);
-    let tokens = vec![EnemyTokenId::from("medusa_1")];
+    let mut state = setup_playing_game(vec![CARD_MARCH, CARD_RAGE, CARD_SWIFTNESS]);
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_MEDUSA, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -1274,26 +1278,26 @@ fn paralyze_discards_non_wound_cards() {
     // Hero armor 2, Medusa attack 6: ceil(6/2) = 3 wounds to hand
     // Then Paralyze discards non-wound cards (march, rage, swiftness)
     let non_wounds_in_hand: Vec<_> = state.players[0].hand.iter()
-        .filter(|c| c.as_str() != "wound")
+        .filter(|c| c.as_str() != CARD_WOUND)
         .collect();
     assert!(non_wounds_in_hand.is_empty(), "All non-wound cards should be discarded");
 
     let wounds_in_hand = state.players[0].hand.iter()
-        .filter(|c| c.as_str() == "wound")
+        .filter(|c| c.as_str() == CARD_WOUND)
         .count();
     assert_eq!(wounds_in_hand, 3, "Wound cards remain in hand");
 
     // Original cards should be in discard
-    assert!(state.players[0].discard.iter().any(|c| c.as_str() == "march"));
-    assert!(state.players[0].discard.iter().any(|c| c.as_str() == "rage"));
-    assert!(state.players[0].discard.iter().any(|c| c.as_str() == "swiftness"));
+    assert!(state.players[0].discard.iter().any(|c| c.as_str() == CARD_MARCH));
+    assert!(state.players[0].discard.iter().any(|c| c.as_str() == CARD_RAGE));
+    assert!(state.players[0].discard.iter().any(|c| c.as_str() == CARD_SWIFTNESS));
 }
 
 #[test]
 fn paralyze_with_zero_damage_does_not_trigger() {
     // Block all of Medusa's attack → 0 damage → no Paralyze
-    let mut state = setup_playing_game(vec!["march", "rage"]);
-    let tokens = vec![EnemyTokenId::from("medusa_1")];
+    let mut state = setup_playing_game(vec![CARD_MARCH, CARD_RAGE]);
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_MEDUSA, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -1312,7 +1316,7 @@ fn paralyze_with_zero_damage_does_not_trigger() {
 
     // Non-wound cards should remain in hand
     let non_wounds_in_hand = state.players[0].hand.iter()
-        .filter(|c| c.as_str() != "wound")
+        .filter(|c| c.as_str() != CARD_WOUND)
         .count();
     assert_eq!(non_wounds_in_hand, 2, "Cards should not be discarded when attack is blocked");
 }
@@ -1320,8 +1324,8 @@ fn paralyze_with_zero_damage_does_not_trigger() {
 #[test]
 fn paralyze_keeps_wound_cards_in_hand() {
     // Put wounds in hand before paralyze
-    let mut state = setup_playing_game(vec!["wound", "march", "wound"]);
-    let tokens = vec![EnemyTokenId::from("medusa_1")];
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH, CARD_WOUND]);
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_MEDUSA, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -1337,21 +1341,21 @@ fn paralyze_keeps_wound_cards_in_hand() {
 
     // Original 2 wounds + 3 new wounds = 5 wounds in hand
     let wounds_in_hand = state.players[0].hand.iter()
-        .filter(|c| c.as_str() == "wound")
+        .filter(|c| c.as_str() == CARD_WOUND)
         .count();
     assert_eq!(wounds_in_hand, 5, "All wound cards stay in hand");
 
     // march should be discarded
-    assert!(state.players[0].discard.iter().any(|c| c.as_str() == "march"));
+    assert!(state.players[0].discard.iter().any(|c| c.as_str() == CARD_MARCH));
 }
 
 #[test]
 fn paralyze_combined_with_poison() {
     // Medusa (Paralyze, 6 atk) + Cursed Hags (Poison, 3 atk)
-    let mut state = setup_playing_game(vec!["march", "rage"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH, CARD_RAGE]);
     let tokens = vec![
-        EnemyTokenId::from("medusa_1"),
-        EnemyTokenId::from("cursed_hags_2"),
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_MEDUSA, 1)),
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_CURSED_HAGS, 2)),
     ];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
@@ -1371,18 +1375,18 @@ fn paralyze_combined_with_poison() {
     // Total wounds to hand: 5
     // Paralyze discards march and rage
     let non_wounds = state.players[0].hand.iter()
-        .filter(|c| c.as_str() != "wound")
+        .filter(|c| c.as_str() != CARD_WOUND)
         .count();
     assert_eq!(non_wounds, 0, "Paralyze discards non-wounds even with Poison present");
 
     let wounds_in_hand = state.players[0].hand.iter()
-        .filter(|c| c.as_str() == "wound")
+        .filter(|c| c.as_str() == CARD_WOUND)
         .count();
     assert_eq!(wounds_in_hand, 5);
 
     // Poison discard wounds
     let wounds_in_discard = state.players[0].discard.iter()
-        .filter(|c| c.as_str() == "wound")
+        .filter(|c| c.as_str() == CARD_WOUND)
         .count();
     assert_eq!(wounds_in_discard, 2, "Poison adds wounds to discard");
 }
@@ -1390,8 +1394,8 @@ fn paralyze_combined_with_poison() {
 #[test]
 fn non_paralyze_does_not_discard_hand() {
     // Prowlers: 4 physical, no Paralyze
-    let mut state = setup_playing_game(vec!["march", "rage"]);
-    let tokens = vec![EnemyTokenId::from("prowlers_1")];
+    let mut state = setup_playing_game(vec![CARD_MARCH, CARD_RAGE]);
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -1407,7 +1411,7 @@ fn non_paralyze_does_not_discard_hand() {
 
     // Cards should remain in hand
     let non_wounds = state.players[0].hand.iter()
-        .filter(|c| c.as_str() != "wound")
+        .filter(|c| c.as_str() != CARD_WOUND)
         .count();
     assert_eq!(non_wounds, 2, "Non-paralyze should not discard hand");
 }
@@ -1419,8 +1423,8 @@ fn non_paralyze_does_not_discard_hand() {
 #[test]
 fn summon_draws_from_brown_pile() {
     // Orc Summoners: 0 attack, Summon ability
-    let mut state = setup_playing_game(vec!["march"]);
-    let tokens = vec![EnemyTokenId::from("orc_summoners_1")];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_ORC_SUMMONERS, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -1466,8 +1470,8 @@ fn summon_draws_from_brown_pile() {
 #[test]
 fn summon_green_draws_from_green_pile() {
     // Shrouded Necromancers: SummonGreen
-    let mut state = setup_playing_game(vec!["march"]);
-    let tokens = vec![EnemyTokenId::from("shrouded_necromancers_1")];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_SHROUDED_NECROMANCERS, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -1493,8 +1497,8 @@ fn summon_green_draws_from_green_pile() {
 
 #[test]
 fn summoned_enemy_removed_at_assign_damage_to_attack() {
-    let mut state = setup_playing_game(vec!["march"]);
-    let tokens = vec![EnemyTokenId::from("orc_summoners_1")];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_ORC_SUMMONERS, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -1542,8 +1546,8 @@ fn summoned_enemy_removed_at_assign_damage_to_attack() {
 fn hidden_summoner_does_not_deal_damage() {
     // Orc Summoners has 0 attack anyway, but let's verify the hidden flag works
     // by checking that a hypothetical summoner with damage doesn't deal it
-    let mut state = setup_playing_game(vec!["march"]);
-    let tokens = vec![EnemyTokenId::from("orc_summoners_1")];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_ORC_SUMMONERS, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -1575,8 +1579,8 @@ fn hidden_summoner_does_not_deal_damage() {
 #[test]
 fn no_fame_for_defeating_summoned_enemy() {
     // Already tested in combat_resolution.rs, but verify here in integration
-    let mut state = setup_playing_game(vec!["march"]);
-    let tokens = vec![EnemyTokenId::from("orc_summoners_1")];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_ORC_SUMMONERS, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -1612,8 +1616,8 @@ fn no_fame_for_defeating_summoned_enemy() {
 
 #[test]
 fn empty_pile_no_summon() {
-    let mut state = setup_playing_game(vec!["march"]);
-    let tokens = vec![EnemyTokenId::from("orc_summoners_1")];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_ORC_SUMMONERS, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -1644,8 +1648,8 @@ fn empty_pile_no_summon() {
 #[test]
 fn dragon_summoner_draws_twice() {
     // Dragon Summoner: 2 Summon attacks → draws 2 from Brown
-    let mut state = setup_playing_game(vec!["march"]);
-    let tokens = vec![EnemyTokenId::from("dragon_summoner_1")];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_DRAGON_SUMMONER, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -1675,7 +1679,7 @@ fn dragon_summoner_draws_twice() {
 
 #[test]
 fn all_damage_blocked_flag_set_when_all_blocked() {
-    let mut state = setup_combat_game(&["prowlers"]); // 4 phys, single attack
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // 4 phys, single attack
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].combat_accumulator.block_elements = ElementalValues {
         physical: 5, fire: 0, ice: 0, cold_fire: 0,
@@ -1701,7 +1705,7 @@ fn all_damage_blocked_flag_set_when_all_blocked() {
 
 #[test]
 fn all_damage_blocked_flag_false_when_one_unblocked() {
-    let mut state = setup_combat_game(&["prowlers", "prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].combat_accumulator.block_elements = ElementalValues {
         physical: 5, fire: 0, ice: 0, cold_fire: 0,
@@ -1728,7 +1732,7 @@ fn all_damage_blocked_flag_false_when_one_unblocked() {
 
 #[test]
 fn all_damage_blocked_flag_true_when_all_defeated() {
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.combat.as_mut().unwrap().enemies[0].is_defeated = true;
 
@@ -1755,7 +1759,7 @@ fn push_burning_shield_modifier(
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("burning_shield_mod"),
         source: ModifierSource::Card {
-            card_id: CardId::from("burning_shield"),
+            card_id: CardId::from(CARD_BURNING_SHIELD),
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Combat,
@@ -1772,8 +1776,7 @@ fn push_burning_shield_modifier(
 
 #[test]
 fn burning_shield_can_block_an_attack_reduced_to_zero() {
-    const AIR_ELEMENTAL: &str = "air_elemental";
-    let mut state = setup_combat_game(&[AIR_ELEMENTAL]);
+    let mut state = setup_combat_game(&[ENEMY_AIR_ELEMENTAL]);
     let combat = state.combat.as_mut().unwrap();
     combat.phase = CombatPhase::Block;
     let target = combat.enemies[0].instance_id.clone();
@@ -1804,7 +1807,7 @@ fn burning_shield_can_block_an_attack_reduced_to_zero() {
 
 #[test]
 fn burning_shield_attack_mode_on_successful_block() {
-    let mut state = setup_combat_game(&["prowlers"]); // 4 phys, armor 3, fame 2
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // 4 phys, armor 3, fame 2
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     push_burning_shield_modifier(
         &mut state, 0,
@@ -1837,7 +1840,7 @@ fn burning_shield_attack_mode_on_successful_block() {
 
 #[test]
 fn burning_shield_not_consumed_on_failed_block() {
-    let mut state = setup_combat_game(&["prowlers"]); // 4 phys
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // 4 phys
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     push_burning_shield_modifier(
         &mut state, 0,
@@ -1869,7 +1872,7 @@ fn burning_shield_not_consumed_on_failed_block() {
 
 #[test]
 fn burning_shield_destroy_defeats_enemy() {
-    let mut state = setup_combat_game(&["prowlers"]); // no fire resist, no arcane immune
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // no fire resist, no arcane immune
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     push_burning_shield_modifier(
         &mut state, 0,
@@ -1902,7 +1905,7 @@ fn burning_shield_destroy_defeats_enemy() {
 #[test]
 fn burning_shield_destroy_blocked_by_fire_resistance() {
     // skeletal_warriors: fire resistant, 3 physical, armor 4, fame 1
-    let mut state = setup_combat_game(&["skeletal_warriors"]);
+    let mut state = setup_combat_game(&[ENEMY_SKELETAL_WARRIORS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     push_burning_shield_modifier(
         &mut state, 0,
@@ -1938,9 +1941,7 @@ fn burning_shield_destroy_respects_removed_fire_resistance() {
     use mk_types::ids::ModifierId;
     use mk_types::modifier::*;
 
-    const ENEMY_SKELETAL_WARRIORS: &str = "skeletal_warriors";
     const ENEMY_0: &str = "enemy_0";
-    const CARD_CHILL: &str = "chill";
     const MOD_REMOVE_FIRE: &str = "remove_fire_resist_mod";
 
     // skeletal_warriors: Fire resistant, 3 physical, armor 4, fame 1.
@@ -2024,7 +2025,7 @@ fn burning_shield_destroy_respects_removed_fire_resistance() {
 #[test]
 fn burning_shield_destroy_blocked_by_arcane_immunity() {
     // grim_legionnaries: arcane immune, no fire resist, 11 physical, armor 10
-    let mut state = setup_combat_game(&["grim_legionnaries"]);
+    let mut state = setup_combat_game(&[ENEMY_GRIM_LEGIONNARIES]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     push_burning_shield_modifier(
         &mut state, 0,
@@ -2066,7 +2067,7 @@ fn setup_rampaging_challenge(
     enemy_color: EnemyColor,
     hex_coord: mk_types::hex::HexCoord,
 ) -> (GameState, UndoStack) {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let hex_key = hex_coord.key();
 
     // Place rampaging enemy on the hex
@@ -2103,7 +2104,7 @@ fn challenge_orc_marauder_defeat_grants_rep_plus_1() {
     let hex_coord = mk_types::hex::HexCoord { q: 1, r: 0 };
     let (mut state, mut undo) = setup_rampaging_challenge(
         RampagingEnemyType::OrcMarauder,
-        "prowlers",
+        ENEMY_PROWLERS,
         EnemyColor::Green,
         hex_coord,
     );
@@ -2142,7 +2143,7 @@ fn challenge_orc_marauder_defeat_grants_rep_plus_1() {
 fn defend_protects_other_enemy() {
     // Corrupted Priests (defend=1, armor 5) + Prowlers (armor 3)
     // Attacking prowlers should require 4 attack (3 base + 1 defend)
-    let mut state = setup_combat_game(&["corrupted_priests", "prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_CORRUPTED_PRIESTS, ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
 
     // 3 physical attack — exactly prowlers' base armor, but defend adds +1
@@ -2173,7 +2174,7 @@ fn defend_protects_other_enemy() {
 #[test]
 fn defend_protects_other_enemy_sufficient_attack() {
     // Same setup but with enough attack to overcome defend
-    let mut state = setup_combat_game(&["corrupted_priests", "prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_CORRUPTED_PRIESTS, ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
 
     // 4 physical attack — enough for prowlers (3 armor + 1 defend)
@@ -2201,7 +2202,7 @@ fn defend_protects_other_enemy_sufficient_attack() {
 fn defend_used_once_per_combat() {
     // Corrupted Priests (defend=1, armor 5) + 2× Prowlers (armor 3 each)
     // First attack on prowlers uses the defend → +1. Second prowlers gets no defend.
-    let mut state = setup_combat_game(&["corrupted_priests", "prowlers", "prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_CORRUPTED_PRIESTS, ENEMY_PROWLERS, ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
 
     // First: attack prowlers (enemy_1). Eligible list: [corrupted_priests, prowlers, prowlers]
@@ -2264,7 +2265,7 @@ fn defend_bonus_persists_after_defender_killed() {
     //
     // Simpler approach: attack prowlers first (uses defend), then kill defender,
     // then verify defend_bonuses survived.
-    let mut state = setup_combat_game(&["corrupted_priests", "prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_CORRUPTED_PRIESTS, ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
 
     // Step 1: Attack prowlers (enemy_1), needs 4 = 3 + 1 defend
@@ -2318,7 +2319,7 @@ fn defend_bonus_persists_after_defender_killed() {
 fn defend_self_adds_armor() {
     // Corrupted Priests (defend=1, armor 5) alone: can defend itself
     // Attacking it needs 6 = 5 + 1 self-defend
-    let mut state = setup_combat_game(&["corrupted_priests"]);
+    let mut state = setup_combat_game(&[ENEMY_CORRUPTED_PRIESTS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
 
     // 5 physical — matches base armor but not defend
@@ -2350,7 +2351,7 @@ fn push_shield_bash_modifier(state: &mut GameState, player_idx: usize) {
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("shield_bash_mod"),
         source: ModifierSource::Card {
-            card_id: CardId::from("shield_bash"),
+            card_id: CardId::from(CARD_SHIELD_BASH),
             player_id: pid.clone(),
         },
         duration: ModifierDuration::Combat,
@@ -2365,7 +2366,7 @@ fn push_shield_bash_modifier(state: &mut GameState, player_idx: usize) {
 fn shield_bash_creates_armor_reduction_on_excess_block() {
     // Prowlers: 4 physical attack, armor 3
     // Block with 7 physical → excess = 7-4 = 3 → EnemyStat(Armor, -3, min 1)
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     push_shield_bash_modifier(&mut state, 0);
 
@@ -2402,7 +2403,7 @@ fn shield_bash_creates_armor_reduction_on_excess_block() {
 fn shield_bash_no_effect_on_exact_block() {
     // Prowlers: 4 physical attack
     // Block with exactly 4 → excess = 0 → no modifier
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     push_shield_bash_modifier(&mut state, 0);
 
@@ -2432,7 +2433,7 @@ fn shield_bash_no_effect_on_exact_block() {
 #[test]
 fn shield_bash_no_effect_without_modifier() {
     // No ShieldBashArmorReduction modifier → no armor reduction
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     // No push_shield_bash_modifier call
 
@@ -2462,7 +2463,7 @@ fn shield_bash_no_effect_without_modifier() {
 #[test]
 fn shield_bash_ice_resistant_immune() {
     // Ice Mages: 5 ice attack, Ice Resistant
-    let mut state = setup_combat_game(&["ice_mages"]);
+    let mut state = setup_combat_game(&[ENEMY_ICE_MAGES]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     push_shield_bash_modifier(&mut state, 0);
 
@@ -2495,9 +2496,7 @@ fn shield_bash_applies_armor_reduction_after_ice_resistance_removed() {
     use mk_types::ids::ModifierId;
     use mk_types::modifier::*;
 
-    const ENEMY_ICE_MAGES: &str = "ice_mages";
     const ENEMY_0: &str = "enemy_0";
-    const CARD_EXPOSE: &str = "expose";
     const MOD_REMOVE_ICE: &str = "remove_ice_resist_mod";
 
     // Ice Mages: 5 Ice attack, armor 6, Ice resistant.
@@ -2599,7 +2598,7 @@ fn shield_bash_applies_armor_reduction_after_ice_resistance_removed() {
 #[test]
 fn shield_bash_summoned_immune() {
     // Set up summoned enemy manually
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     push_shield_bash_modifier(&mut state, 0);
 
@@ -2633,7 +2632,7 @@ fn shield_bash_summoned_immune() {
 #[test]
 fn shield_bash_arcane_immune_immune() {
     // Grim Legionnaries: 11 physical, Arcane Immune
-    let mut state = setup_combat_game(&["grim_legionnaries"]);
+    let mut state = setup_combat_game(&[ENEMY_GRIM_LEGIONNARIES]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     push_shield_bash_modifier(&mut state, 0);
 
@@ -2663,7 +2662,7 @@ fn shield_bash_arcane_immune_immune() {
 #[test]
 fn shield_bash_modifier_not_consumed() {
     // Shield Bash modifier stays active after block — second block also creates reduction
-    let mut state = setup_combat_game(&["prowlers", "prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     push_shield_bash_modifier(&mut state, 0);
 
@@ -2719,7 +2718,7 @@ fn shield_bash_armor_reduction_affects_attack_resolution() {
     // Prowlers: armor 3, 4 physical attack
     // Block with 7 physical → excess 3 → armor reduced by 3, min 1 → effective armor 1
     // Then attack with 1 physical should succeed
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     push_shield_bash_modifier(&mut state, 0);
 
@@ -2765,7 +2764,7 @@ fn challenge_draconum_defeat_grants_rep_plus_2() {
     let hex_coord = mk_types::hex::HexCoord { q: 1, r: 0 };
     let (mut state, mut undo) = setup_rampaging_challenge(
         RampagingEnemyType::Draconum,
-        "swamp_dragon",
+        ENEMY_SWAMP_DRAGON,
         EnemyColor::Red,
         hex_coord,
     );
@@ -2799,7 +2798,7 @@ fn rampaging_type_slot_cleared_after_defeat() {
     let hex_coord = mk_types::hex::HexCoord { q: 1, r: 0 };
     let (mut state, mut undo) = setup_rampaging_challenge(
         RampagingEnemyType::OrcMarauder,
-        "prowlers",
+        ENEMY_PROWLERS,
         EnemyColor::Green,
         hex_coord,
     );
@@ -2829,7 +2828,7 @@ fn hex_unblocked_after_rampaging_defeat() {
     let hex_coord = mk_types::hex::HexCoord { q: 1, r: 0 };
     let (mut state, mut undo) = setup_rampaging_challenge(
         RampagingEnemyType::OrcMarauder,
-        "prowlers",
+        ENEMY_PROWLERS,
         EnemyColor::Green,
         hex_coord,
     );
@@ -2856,7 +2855,7 @@ fn rampaging_rep_not_granted_on_retreat() {
     let hex_coord = mk_types::hex::HexCoord { q: 1, r: 0 };
     let (mut state, mut undo) = setup_rampaging_challenge(
         RampagingEnemyType::OrcMarauder,
-        "prowlers",
+        ENEMY_PROWLERS,
         EnemyColor::Green,
         hex_coord,
     );
@@ -2890,7 +2889,7 @@ fn rampaging_rep_clamped_at_max_7() {
     let hex_coord = mk_types::hex::HexCoord { q: 1, r: 0 };
     let (mut state, mut undo) = setup_rampaging_challenge(
         RampagingEnemyType::Draconum,
-        "swamp_dragon",
+        ENEMY_SWAMP_DRAGON,
         EnemyColor::Red,
         hex_coord,
     );
@@ -2914,7 +2913,7 @@ fn rampaging_rep_clamped_at_max_7() {
 fn shield_bash_minimum_armor_one() {
     // Prowlers: armor 3, 4 physical attack
     // Block with 100 → excess = 96 → would reduce armor by 96, but minimum 1
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     push_shield_bash_modifier(&mut state, 0);
 
@@ -2956,8 +2955,8 @@ fn shield_bash_cumbersome_reduces_required() {
     // Orc Stonethrowers: 7 physical, Cumbersome, armor 3
     // Spend 3 move → cumbersome reduces required to 4
     // Block with 7 → excess = 7-4 = 3
-    let mut state = setup_playing_game(vec!["march"]);
-    let tokens = vec![EnemyTokenId::from("orc_stonethrowers_1")];
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_ORC_STONETHROWERS, 1))];
     crate::combat::execute_enter_combat(
         &mut state, 0, &tokens, false, None, Default::default(),
     ).unwrap();
@@ -3010,7 +3009,7 @@ fn shield_bash_swift_uses_undoubled_required() {
     // Swift doubles block requirement to 6, but undoubled damage is 3
     // Block with 8 physical → eff_block vs Swift-required is 8>=6 (success)
     // But undoubled excess: 8 - 3 = 5 → armor reduced by 5, min 1
-    let mut state = setup_combat_game(&["wolf_riders"]);
+    let mut state = setup_combat_game(&[ENEMY_WOLF_RIDERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     push_shield_bash_modifier(&mut state, 0);
 
@@ -3045,7 +3044,7 @@ fn enemy_stat_armor_applied_in_attack_resolution() {
     // Test that EnemyStat(Armor) modifiers (from Curse or Shield Bash) affect attack resolution
     // Prowlers: armor 3
     // Manually push EnemyStat(Armor, -2, min 1) → effective armor 1
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
 
     // Push a Curse-style armor modifier
@@ -3098,7 +3097,7 @@ fn end_combat_phase_available_with_insufficient_declared_attack() {
     // Regression: when attack targets are declared but attack power is insufficient,
     // EndCombatPhase must still be legal (abandons the declaration).
     // Previously this produced 0 legal actions → crash in RL training.
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
 
     // Simulate a declared attack with 0 accumulated attack power (insufficient).
@@ -3124,7 +3123,7 @@ fn end_combat_phase_available_with_insufficient_declared_attack() {
 #[test]
 fn end_combat_phase_clears_declared_attack() {
     // EndCombatPhase should clear declared_attack_targets and declared_attack_type.
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
 
     let combat = state.combat.as_mut().unwrap();
@@ -3154,7 +3153,7 @@ fn declare_block_emits_block_declared_event() {
     use mk_types::events::GameEvent;
 
     // Prowlers: 4 physical attack
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].combat_accumulator.block_elements = ElementalValues {
         physical: 5,
@@ -3195,7 +3194,7 @@ fn declare_block_emits_block_declared_event() {
     });
     let (enemy_id, attack_index, block_used, required_block, success, enemy_fully_blocked) =
         block_event.expect("Expected BlockDeclared event");
-    assert_eq!(enemy_id.as_str(), "prowlers");
+    assert_eq!(enemy_id.as_str(), ENEMY_PROWLERS);
     assert_eq!(attack_index, 0);
     assert_eq!(block_used, 5);
     assert_eq!(required_block, 4);
@@ -3208,7 +3207,7 @@ fn resolve_attack_emits_attack_resolved_for_victory_and_insufficient() {
     use mk_types::events::GameEvent;
 
     // Prowlers: armor 3, fame 2
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
 
     // Insufficient attack (2 vs 3 armor)
@@ -3243,7 +3242,7 @@ fn resolve_attack_emits_attack_resolved_for_victory_and_insufficient() {
     let (atk_type, enemies, eff_atk, armor, defeated, fame) = fail_evt.expect("Expected AttackResolved on insufficient attack");
     assert_eq!(atk_type, CombatType::Melee);
     assert_eq!(enemies.len(), 1);
-    assert_eq!(enemies[0].as_str(), "prowlers");
+    assert_eq!(enemies[0].as_str(), ENEMY_PROWLERS);
     assert_eq!(eff_atk, 2);
     assert_eq!(armor, 3);
     assert!(!defeated);
@@ -3275,7 +3274,7 @@ fn assign_damage_to_hero_unit_and_auto_damage_emit_damage_assigned() {
     use mk_types::events::GameEvent;
 
     // 1. Auto-damage when no units exist
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -3296,7 +3295,7 @@ fn assign_damage_to_hero_unit_and_auto_damage_emit_damage_assigned() {
     assert!(ended_idx < changed_idx && changed_idx < dmg_idx, "Events must be in chronological order");
 
     // 2. Explicit AssignDamageToHero
-    let mut state2 = setup_combat_game(&["prowlers"]);
+    let mut state2 = setup_combat_game(&[ENEMY_PROWLERS]);
     state2.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
     let mut undo2 = UndoStack::new();
     let epoch2 = state2.action_epoch;
@@ -3317,10 +3316,10 @@ fn assign_damage_to_hero_unit_and_auto_damage_emit_damage_assigned() {
     )));
 
     // 3. AssignDamageToUnit (wounded + destroyed + resisted via Banner of Fortitude)
-    let mut state3 = setup_combat_game(&["prowlers"]);
+    let mut state3 = setup_combat_game(&[ENEMY_PROWLERS]);
     state3.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
     state3.players[0].units.push(PlayerUnit {
-        unit_id: UnitId::from("peasants"),
+        unit_id: UnitId::from(UNIT_PEASANTS),
         instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
         level: 1,
         state: UnitState::Ready,
@@ -3351,14 +3350,14 @@ fn assign_damage_to_hero_unit_and_auto_damage_emit_damage_assigned() {
             wounds: 1,
             unit_destroyed: false,
             ..
-        } if uid.as_str() == "peasants"
+        } if uid.as_str() == UNIT_PEASANTS
     )));
 
     // Unwounded unit gets destroyed by Paralyze damage
-    let mut state4 = setup_combat_game(&["medusa"]);
+    let mut state4 = setup_combat_game(&[ENEMY_MEDUSA]);
     state4.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
     state4.players[0].units.push(PlayerUnit {
-        unit_id: UnitId::from("peasants"),
+        unit_id: UnitId::from(UNIT_PEASANTS),
         instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
         level: 1,
         state: UnitState::Ready,
@@ -3390,14 +3389,14 @@ fn assign_damage_to_hero_unit_and_auto_damage_emit_damage_assigned() {
             unit_destroyed: true,
             paralyze: true,
             ..
-        } if uid.as_str() == "peasants"
+        } if uid.as_str() == UNIT_PEASANTS
     )));
 
     // Unit with physical resistance (e.g. from Altem Guardians modifier) resists 4 physical damage (armor >= 1? Peasants armor is level 1 + 1 = 2; 4 >= 2, wait: level 1 unit armor is 2? Actually let's use level 4 unit or 1 dmg; with resistance, 4 <= 4? Wait: Altem Guardians level 4 -> armor 5 >= 4 so 0 wounds!)
-    let mut state5 = setup_combat_game(&["prowlers"]);
+    let mut state5 = setup_combat_game(&[ENEMY_PROWLERS]);
     state5.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
     state5.players[0].units.push(PlayerUnit {
-        unit_id: UnitId::from("altem_guardians"),
+        unit_id: UnitId::from(UNIT_ALTEM_GUARDIANS),
         instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
         level: 4,
         state: UnitState::Ready,
@@ -3441,7 +3440,7 @@ fn assign_damage_to_hero_unit_and_auto_damage_emit_damage_assigned() {
             wounds: 0,
             unit_destroyed: false,
             ..
-        } if uid.as_str() == "altem_guardians"
+        } if uid.as_str() == UNIT_ALTEM_GUARDIANS
     )));
 }
 
@@ -3449,7 +3448,7 @@ fn assign_damage_to_hero_unit_and_auto_damage_emit_damage_assigned() {
 fn end_combat_phase_summaries_and_combat_ended_totals() {
     use mk_types::events::GameEvent;
 
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     let mut undo = UndoStack::new();
 
     // 1. RangedSiege -> Block emits Skipped Ranged/Siege
@@ -3510,7 +3509,7 @@ fn end_combat_phase_summaries_and_combat_ended_totals() {
 fn summoned_enemy_defeated_emits_zero_fame() {
     use mk_types::events::GameEvent;
 
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     state.combat.as_mut().unwrap().enemies[0].summoned_by_instance_id =
         Some(CombatInstanceId::from("summoner_0"));
@@ -3535,9 +3534,9 @@ fn summoned_enemy_defeated_emits_zero_fame() {
 fn card_played_sideways_includes_boosted_value_and_powered_includes_mana_color() {
     use mk_types::events::{CardPlayMode, GameEvent};
 
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
-    state.players[0].hand = vec![CardId::from("ambush"), CardId::from("march")];
+    state.players[0].hand = vec![CardId::from(CARD_AMBUSH), CardId::from(CARD_MARCH)];
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Red,
         source: ManaTokenSource::Effect,
@@ -3553,7 +3552,7 @@ fn card_played_sideways_includes_boosted_value_and_powered_includes_mana_color()
         0,
         &LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from("ambush"),
+            card_id: CardId::from(CARD_AMBUSH),
         },
         epoch,
     ).unwrap();
@@ -3580,7 +3579,7 @@ fn card_played_sideways_includes_boosted_value_and_powered_includes_mana_color()
         0,
         &LegalAction::PlayCardSideways {
             hand_index: 0,
-            card_id: CardId::from("march"),
+            card_id: CardId::from(CARD_MARCH),
             sideways_as: SidewaysAs::Block,
         },
         epoch,
@@ -3595,9 +3594,9 @@ fn card_played_sideways_includes_boosted_value_and_powered_includes_mana_color()
     )));
 
     // Powered card play with mana_color: None falls back to card_def.powered_by primary color (Red for rage)
-    let mut state2 = setup_combat_game(&["prowlers"]);
+    let mut state2 = setup_combat_game(&[ENEMY_PROWLERS]);
     state2.combat.as_mut().unwrap().phase = CombatPhase::Attack;
-    state2.players[0].hand = vec![CardId::from("rage")];
+    state2.players[0].hand = vec![CardId::from(CARD_RAGE)];
     state2.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Red,
         source: ManaTokenSource::Effect,
@@ -3611,7 +3610,7 @@ fn card_played_sideways_includes_boosted_value_and_powered_includes_mana_color()
         0,
         &LegalAction::PlayCardPowered {
             hand_index: 0,
-            card_id: CardId::from("rage"),
+            card_id: CardId::from(CARD_RAGE),
             mana_color: None,
         },
         epoch2,
@@ -3635,10 +3634,10 @@ fn card_played_sideways_includes_boosted_value_and_powered_includes_mana_color()
 fn issue_1209_assign_damage_uses_unit_armor_not_level() {
     // Diggers: 3 Physical attack. Peasants: level 1, armor 3.
     // 3 <= 3 -> damage should be fully absorbed without wounding Peasants.
-    let mut state = setup_combat_game(&["diggers"]);
+    let mut state = setup_combat_game(&[ENEMY_DIGGERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
     state.players[0].units.push(PlayerUnit {
-        unit_id: UnitId::from("peasants"),
+        unit_id: UnitId::from(UNIT_PEASANTS),
         instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
         level: 1,
         state: UnitState::Ready,
@@ -3675,10 +3674,10 @@ fn issue_1209_assign_damage_respects_one_unit_resistance() {
     // Prowlers: 4 Physical attack. Peasants: level 1, armor 3.
     // Force of Nature basic grants Physical resistance via ModifierScope::OneUnit { unit_index: 0 }.
     // With resistance: ceil(4 / 2) = 2 <= armor 3 -> not wounded and resistance marked used.
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
     state.players[0].units.push(PlayerUnit {
-        unit_id: UnitId::from("peasants"),
+        unit_id: UnitId::from(UNIT_PEASANTS),
         instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
         level: 1,
         state: UnitState::Ready,
@@ -3691,7 +3690,7 @@ fn issue_1209_assign_damage_respects_one_unit_resistance() {
     state.active_modifiers.push(mk_types::modifier::ActiveModifier {
         id: mk_types::ids::ModifierId::from("select_unit_mod_unit_0"),
         source: mk_types::modifier::ModifierSource::Card {
-            card_id: CardId::from("force_of_nature"),
+            card_id: CardId::from(CARD_FORCE_OF_NATURE),
             player_id: state.players[0].id.clone(),
         },
         duration: mk_types::modifier::ModifierDuration::Combat,
@@ -3732,14 +3731,14 @@ fn issue_1209_assign_damage_respects_one_unit_resistance() {
 fn issue_1209_enemy_stat_exclude_resistance_checks_enemy_id() {
     // Fire Elemental: armor 6, attack 7 Physical, Fire resistant.
     // Modifiers with exclude_resistance: Some(Fire) (e.g. Demolish) must NOT apply to it.
-    let mut state = setup_combat_game(&["fire_elemental"]);
+    let mut state = setup_combat_game(&[ENEMY_FIRE_ELEMENTAL]);
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
     state.players[0].armor = 2;
 
     state.active_modifiers.push(mk_types::modifier::ActiveModifier {
         id: mk_types::ids::ModifierId::from("demolish_armor"),
         source: mk_types::modifier::ModifierSource::Card {
-            card_id: CardId::from("demolish"),
+            card_id: CardId::from(CARD_DEMOLISH),
             player_id: state.players[0].id.clone(),
         },
         duration: mk_types::modifier::ModifierDuration::Combat,
@@ -3759,7 +3758,7 @@ fn issue_1209_enemy_stat_exclude_resistance_checks_enemy_id() {
     state.active_modifiers.push(mk_types::modifier::ActiveModifier {
         id: mk_types::ids::ModifierId::from("fire_weaken_attack"),
         source: mk_types::modifier::ModifierSource::Card {
-            card_id: CardId::from("demolish"),
+            card_id: CardId::from(CARD_DEMOLISH),
             player_id: state.players[0].id.clone(),
         },
         duration: mk_types::modifier::ModifierDuration::Combat,
@@ -3840,14 +3839,14 @@ fn issue_1209_curse_attack_index_applies_only_to_targeted_attack() {
     // Hydra: 3 Physical attacks of damage 2 each. Hero armor = 2.
     // Curse targets attack_index = 0 with -2 attack (min 0).
     // Attack 0 -> 0 damage (0 wounds), Attack 1 -> 2 damage (1 wound).
-    let mut state = setup_combat_game(&["hydra"]);
+    let mut state = setup_combat_game(&[ENEMY_HYDRA]);
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
     state.players[0].armor = 2;
 
     execute_curse_attack_index(
         &mut state,
         0,
-        &mk_types::ids::SkillId::from("krang_curse"),
+        &mk_types::ids::SkillId::from(SKILL_KRANG_CURSE),
         "enemy_0",
         0,
     );
@@ -3899,11 +3898,11 @@ fn issue_1209_curse_attack_index_applies_only_to_targeted_attack() {
 fn issue_1209_consume_mana_for_unit_tracks_spent_crystals() {
     // Herbalist ability 0: Heal 2, costs Green mana.
     // Spending a Green crystal must increment spent_crystals_this_turn.green.
-    let mut state = setup_playing_game(vec!["march", mk_data::cards::CARD_WOUND]);
+    let mut state = setup_playing_game(vec![CARD_MARCH, mk_data::cards::CARD_WOUND]);
     state.players[0].pure_mana.clear();
     state.players[0].crystals.green = 1;
     state.players[0].units.push(PlayerUnit {
-        unit_id: UnitId::from("herbalist"),
+        unit_id: UnitId::from(UNIT_HERBALIST),
         instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
         level: 1,
         state: UnitState::Ready,
@@ -3937,10 +3936,8 @@ fn issue_1209_consume_mana_for_unit_tracks_spent_crystals() {
 
 #[test]
 fn unit_mana_cost_rejects_gold_at_night_and_uses_crystal_instead() {
-    const HERBALIST: &str = "herbalist";
     const UNIT_INSTANCE: &str = "unit_0";
-    const MARCH: &str = "march";
-    let mut state = setup_playing_game(vec![MARCH, mk_data::cards::CARD_WOUND]);
+    let mut state = setup_playing_game(vec![CARD_MARCH, mk_data::cards::CARD_WOUND]);
     state.source.dice.clear();
     state.players[0].pure_mana = vec![ManaToken {
         color: ManaColor::Gold,
@@ -3949,7 +3946,7 @@ fn unit_mana_cost_rejects_gold_at_night_and_uses_crystal_instead() {
     }];
     state.players[0].crystals = Default::default();
     state.players[0].units.push(PlayerUnit {
-        unit_id: UnitId::from(HERBALIST),
+        unit_id: UnitId::from(UNIT_HERBALIST),
         instance_id: mk_types::ids::UnitInstanceId::from(UNIT_INSTANCE),
         level: 1,
         state: UnitState::Ready,
@@ -3986,9 +3983,9 @@ fn issue_1209_unit_heal_triggers_golden_grail_draw_on_heal() {
         mk_data::cards::CARD_WOUND,
     ]);
     state.players[0].deck = vec![
-        CardId::from("march"),
-        CardId::from("rage"),
-        CardId::from("stamina"),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_RAGE),
+        CardId::from(CARD_STAMINA),
     ];
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Green,
@@ -3996,7 +3993,7 @@ fn issue_1209_unit_heal_triggers_golden_grail_draw_on_heal() {
         cannot_power_spells: false,
     });
     state.players[0].units.push(PlayerUnit {
-        unit_id: UnitId::from("herbalist"),
+        unit_id: UnitId::from(UNIT_HERBALIST),
         instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
         level: 1,
         state: UnitState::Ready,
@@ -4009,7 +4006,7 @@ fn issue_1209_unit_heal_triggers_golden_grail_draw_on_heal() {
     state.active_modifiers.push(mk_types::modifier::ActiveModifier {
         id: mk_types::ids::ModifierId::from("golden_grail_draw"),
         source: mk_types::modifier::ModifierSource::Card {
-            card_id: CardId::from("golden_grail"),
+            card_id: CardId::from(CARD_GOLDEN_GRAIL),
             player_id: state.players[0].id.clone(),
         },
         duration: mk_types::modifier::ModifierDuration::Turn,
@@ -4057,14 +4054,14 @@ fn issue_1209_early_return_unit_abilities_mark_dueling_involvement() {
     // are classed non-combat, so neither enumeration nor `apply_activate_unit`
     // allows them in combat.
     let cases: &[(&str, usize, Option<ManaColor>)] = &[
-        ("utem_swordsmen", 2, None),
-        ("illusionists", 1, Some(ManaColor::White)),
-        ("altem_mages", 1, None),
-        ("altem_mages", 2, Some(ManaColor::Black)),
+        (UNIT_UTEM_SWORDSMEN, 2, None),
+        (UNIT_ILLUSIONISTS, 1, Some(ManaColor::White)),
+        (UNIT_ALTEM_MAGES, 1, None),
+        (UNIT_ALTEM_MAGES, 2, Some(ManaColor::Black)),
     ];
 
     for &(unit_id, ability_index, mana) in cases {
-        let mut state = setup_combat_game(&["prowlers"]);
+        let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
         state.combat.as_mut().unwrap().phase = CombatPhase::Block;
         if let Some(color) = mana {
             if color == ManaColor::Black {
@@ -4090,7 +4087,7 @@ fn issue_1209_early_return_unit_abilities_mark_dueling_involvement() {
         state.active_modifiers.push(mk_types::modifier::ActiveModifier {
             id: mk_types::ids::ModifierId::from("dueling_target"),
             source: mk_types::modifier::ModifierSource::Skill {
-                skill_id: mk_types::ids::SkillId::from("wolfhawk_dueling"),
+                skill_id: mk_types::ids::SkillId::from(SKILL_WOLFHAWK_DUELING),
                 player_id: state.players[0].id.clone(),
             },
             duration: mk_types::modifier::ModifierDuration::Combat,
@@ -4149,10 +4146,10 @@ fn issue_1209_one_unit_resistance_scoped_and_survives_earlier_unit_destruction()
     //    ceil(6/2) = 3 <= 3 would absorb; instead 6 > 3 + Paralyze destroys unit_0, shifting unit_1 to index 0.
     // 2) Prowlers (4 Physical) hits unit_1 -> still has OneUnit Physical resistance:
     //    ceil(4/2) = 2 <= armor 3 -> unwounded and resistance marked used.
-    let mut state = setup_combat_game(&["medusa", "prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_MEDUSA, ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
     state.players[0].units.push(PlayerUnit {
-        unit_id: UnitId::from("peasants"),
+        unit_id: UnitId::from(UNIT_PEASANTS),
         instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
         level: 1,
         state: UnitState::Ready,
@@ -4163,7 +4160,7 @@ fn issue_1209_one_unit_resistance_scoped_and_survives_earlier_unit_destruction()
         mana_token: None,
     });
     state.players[0].units.push(PlayerUnit {
-        unit_id: UnitId::from("peasants"),
+        unit_id: UnitId::from(UNIT_PEASANTS),
         instance_id: mk_types::ids::UnitInstanceId::from("unit_1"),
         level: 1,
         state: UnitState::Ready,
@@ -4176,7 +4173,7 @@ fn issue_1209_one_unit_resistance_scoped_and_survives_earlier_unit_destruction()
     state.active_modifiers.push(mk_types::modifier::ActiveModifier {
         id: mk_types::ids::ModifierId::from("select_unit_mod_unit_1"),
         source: mk_types::modifier::ModifierSource::Card {
-            card_id: CardId::from("force_of_nature"),
+            card_id: CardId::from(CARD_FORCE_OF_NATURE),
             player_id: state.players[0].id.clone(),
         },
         duration: mk_types::modifier::ModifierDuration::Combat,
@@ -4233,10 +4230,10 @@ fn issue_1209_destroyed_one_unit_modifier_does_not_transfer_to_next_unit() {
     // unit_1 (Peasants, armor 3) has NO resistance.
     // Medusa (6 Physical Paralyze) destroys unit_0 (ceil(6/2) = 3 > armor 2 -> Paralyze destroys).
     // Its OneUnit { unit_index: 0 } modifier must be removed and NOT transfer to shifted unit_1.
-    let mut state = setup_combat_game(&["medusa", "prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_MEDUSA, ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
     state.players[0].units.push(PlayerUnit {
-        unit_id: UnitId::from("herbalist"),
+        unit_id: UnitId::from(UNIT_HERBALIST),
         instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
         level: 1,
         state: UnitState::Ready,
@@ -4247,7 +4244,7 @@ fn issue_1209_destroyed_one_unit_modifier_does_not_transfer_to_next_unit() {
         mana_token: None,
     });
     state.players[0].units.push(PlayerUnit {
-        unit_id: UnitId::from("peasants"),
+        unit_id: UnitId::from(UNIT_PEASANTS),
         instance_id: mk_types::ids::UnitInstanceId::from("unit_1"),
         level: 1,
         state: UnitState::Ready,
@@ -4260,7 +4257,7 @@ fn issue_1209_destroyed_one_unit_modifier_does_not_transfer_to_next_unit() {
     state.active_modifiers.push(mk_types::modifier::ActiveModifier {
         id: mk_types::ids::ModifierId::from("select_unit_mod_unit_0"),
         source: mk_types::modifier::ModifierSource::Card {
-            card_id: CardId::from("force_of_nature"),
+            card_id: CardId::from(CARD_FORCE_OF_NATURE),
             player_id: state.players[0].id.clone(),
         },
         duration: mk_types::modifier::ModifierDuration::Combat,
@@ -4315,7 +4312,7 @@ fn issue_1209_curse_attack_index_auto_assign_hero_only_reduces_targeted_attack()
     // Hydra: 3 attacks of damage 2 each. Hero armor = 2. No units -> auto-assign on Block->AssignDamage.
     // Curse targets attack_index = 1 (-2 attack, min 0).
     // Auto-assign should deal 1 wound (attack 0) + 0 wounds (attack 1) + 1 wound (attack 2) = 2 wounds.
-    let mut state = setup_combat_game(&["hydra"]);
+    let mut state = setup_combat_game(&[ENEMY_HYDRA]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].armor = 2;
     state.players[0].units.clear();
@@ -4323,7 +4320,7 @@ fn issue_1209_curse_attack_index_auto_assign_hero_only_reduces_targeted_attack()
     execute_curse_attack_index(
         &mut state,
         0,
-        &mk_types::ids::SkillId::from("krang_curse"),
+        &mk_types::ids::SkillId::from(SKILL_KRANG_CURSE),
         "enemy_0",
         1,
     );
@@ -4348,10 +4345,10 @@ fn issue_1209_curse_attack_index_skips_zeroed_attack_in_enumeration_and_unit_ass
     // Hydra: 3 attacks of damage 2 each. With a unit present, AssignDamage is interactive.
     // Curse reduces attack_index = 0 from 2 -> 0.
     // Enumeration should skip attack 0 and offer attack 1 first.
-    let mut state = setup_combat_game(&["hydra"]);
+    let mut state = setup_combat_game(&[ENEMY_HYDRA]);
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
     state.players[0].units.push(PlayerUnit {
-        unit_id: UnitId::from("herbalist"),
+        unit_id: UnitId::from(UNIT_HERBALIST),
         instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
         level: 1,
         state: UnitState::Ready,
@@ -4365,7 +4362,7 @@ fn issue_1209_curse_attack_index_skips_zeroed_attack_in_enumeration_and_unit_ass
     execute_curse_attack_index(
         &mut state,
         0,
-        &mk_types::ids::SkillId::from("krang_curse"),
+        &mk_types::ids::SkillId::from(SKILL_KRANG_CURSE),
         "enemy_0",
         0,
     );
@@ -4459,12 +4456,12 @@ fn issue_1209_arcane_immune_enemy_ignores_all_enemies_armor_modifier() {
     // Shadow: ArcaneImmunity + Elusive (armor 8 unblocked / 4 blocked), no resistances.
     // Demolish AllEnemies Armor -1 (exclude_resistance: Fire) must NOT reduce Shadow's armor
     // in either attack projection or execution.
-    let mut state = setup_combat_game(&["shadow"]);
+    let mut state = setup_combat_game(&[ENEMY_SHADOW]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
     state.active_modifiers.push(mk_types::modifier::ActiveModifier {
         id: mk_types::ids::ModifierId::from("demolish_armor"),
         source: mk_types::modifier::ModifierSource::Card {
-            card_id: CardId::from("demolish"),
+            card_id: CardId::from(CARD_DEMOLISH),
             player_id: state.players[0].id.clone(),
         },
         duration: mk_types::modifier::ModifierDuration::Combat,
@@ -4512,11 +4509,11 @@ fn issue_1209_removed_resistance_allows_exclude_resistance_modifier() {
     // Fire Elemental: armor 6, Fire resistant.
     // After RemoveFireResistance strips its Fire resistance, Demolish (exclude_resistance: Fire)
     // should reduce its armor from 6 to 5.
-    let mut state = setup_combat_game(&["fire_elemental"]);
+    let mut state = setup_combat_game(&[ENEMY_FIRE_ELEMENTAL]);
     state.active_modifiers.push(mk_types::modifier::ActiveModifier {
         id: mk_types::ids::ModifierId::from("remove_fire"),
         source: mk_types::modifier::ModifierSource::Card {
-            card_id: CardId::from("chill"),
+            card_id: CardId::from(CARD_CHILL),
             player_id: state.players[0].id.clone(),
         },
         duration: mk_types::modifier::ModifierDuration::Combat,
@@ -4530,7 +4527,7 @@ fn issue_1209_removed_resistance_allows_exclude_resistance_modifier() {
     state.active_modifiers.push(mk_types::modifier::ActiveModifier {
         id: mk_types::ids::ModifierId::from("demolish_armor"),
         source: mk_types::modifier::ModifierSource::Card {
-            card_id: CardId::from("demolish"),
+            card_id: CardId::from(CARD_DEMOLISH),
             player_id: state.players[0].id.clone(),
         },
         duration: mk_types::modifier::ModifierDuration::Combat,
@@ -4568,7 +4565,7 @@ fn issue_1209_unit_heal_golden_grail_empty_deck_and_player_scoping() {
         cannot_power_spells: false,
     });
     state.players[0].units.push(PlayerUnit {
-        unit_id: UnitId::from("herbalist"),
+        unit_id: UnitId::from(UNIT_HERBALIST),
         instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
         level: 1,
         state: UnitState::Ready,
@@ -4581,7 +4578,7 @@ fn issue_1209_unit_heal_golden_grail_empty_deck_and_player_scoping() {
     state.active_modifiers.push(mk_types::modifier::ActiveModifier {
         id: mk_types::ids::ModifierId::from("golden_grail_draw"),
         source: mk_types::modifier::ModifierSource::Card {
-            card_id: CardId::from("golden_grail"),
+            card_id: CardId::from(CARD_GOLDEN_GRAIL),
             player_id: state.players[0].id.clone(),
         },
         duration: mk_types::modifier::ModifierDuration::Turn,
@@ -4613,14 +4610,14 @@ fn issue_1209_unit_heal_golden_grail_empty_deck_and_player_scoping() {
 
     // 2) Another player's GoldenGrailDrawOnHeal modifier must NOT draw cards for player 0.
     let mut state2 = setup_playing_game(vec![mk_data::cards::CARD_WOUND]);
-    state2.players[0].deck = vec![CardId::from("march")];
+    state2.players[0].deck = vec![CardId::from(CARD_MARCH)];
     state2.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Green,
         source: ManaTokenSource::Effect,
         cannot_power_spells: false,
     });
     state2.players[0].units.push(PlayerUnit {
-        unit_id: UnitId::from("herbalist"),
+        unit_id: UnitId::from(UNIT_HERBALIST),
         instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
         level: 1,
         state: UnitState::Ready,
@@ -4633,7 +4630,7 @@ fn issue_1209_unit_heal_golden_grail_empty_deck_and_player_scoping() {
     state2.active_modifiers.push(mk_types::modifier::ActiveModifier {
         id: mk_types::ids::ModifierId::from("other_player_gg"),
         source: mk_types::modifier::ModifierSource::Card {
-            card_id: CardId::from("golden_grail"),
+            card_id: CardId::from(CARD_GOLDEN_GRAIL),
             player_id: mk_types::ids::PlayerId::from("other_player"),
         },
         duration: mk_types::modifier::ModifierDuration::Turn,
@@ -4667,11 +4664,11 @@ fn issue_1209_enemy_stat_exclude_resistance_still_applies_to_non_resistant_enemy
     // Prowlers (armor 3, no Fire resistance) vs Fire Elemental (armor 6, Fire resistant).
     // Demolish-style AllEnemies Armor -1 (min 1, exclude_resistance: Fire) should reduce Prowlers
     // to 2 while leaving Fire Elemental at 6.
-    let mut state = setup_combat_game(&["prowlers", "fire_elemental"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_FIRE_ELEMENTAL]);
     state.active_modifiers.push(mk_types::modifier::ActiveModifier {
         id: mk_types::ids::ModifierId::from("demolish_armor"),
         source: mk_types::modifier::ModifierSource::Card {
-            card_id: CardId::from("demolish"),
+            card_id: CardId::from(CARD_DEMOLISH),
             player_id: state.players[0].id.clone(),
         },
         duration: mk_types::modifier::ModifierDuration::Combat,
@@ -4707,7 +4704,7 @@ fn issue_1209_enemy_stat_exclude_resistance_still_applies_to_non_resistant_enemy
 fn provoked_duplicate_enemies_on_separate_hexes_removes_exact_defeated_token() {
     use mk_types::hex::HexCoord;
 
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let origin = HexCoord::new(0, 0);
     let target = HexCoord::new(1, 0);
     let hex_a = HexCoord::new(1, -1); // NE of (0,0) -> provoked first (enemy_0)
@@ -4727,7 +4724,10 @@ fn provoked_duplicate_enemies_on_separate_hexes_removes_exact_defeated_token() {
     }
 
     // Place identical printed enemy type ("diggers") on two provoked hexes.
-    for (coord, token_name) in [(hex_a, "diggers_1"), (hex_b, "diggers_2")] {
+    for (coord, token_name) in [
+        (hex_a, format_enemy_token_id(ENEMY_DIGGERS, 1)),
+        (hex_b, format_enemy_token_id(ENEMY_DIGGERS, 2)),
+    ] {
         let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
         hex.terrain = Terrain::Plains;
         hex.site = None;
@@ -4754,8 +4754,8 @@ fn provoked_duplicate_enemies_on_separate_hexes_removes_exact_defeated_token() {
 
     let combat = state.combat.as_ref().expect("Move should provoke combat");
     assert_eq!(combat.enemies.len(), 2);
-    assert_eq!(combat.enemies[0].enemy_id.as_str(), "diggers");
-    assert_eq!(combat.enemies[1].enemy_id.as_str(), "diggers");
+    assert_eq!(combat.enemies[0].enemy_id.as_str(), ENEMY_DIGGERS);
+    assert_eq!(combat.enemies[1].enemy_id.as_str(), ENEMY_DIGGERS);
 
     // Advance RangedSiege -> Block -> AssignDamage -> Attack
     for _ in 0..3 {
@@ -4801,7 +4801,7 @@ fn provoked_duplicate_enemies_on_separate_hexes_removes_exact_defeated_token() {
         1,
         "Undefeated diggers_1 on hex_a must remain on the map"
     );
-    assert_eq!(hex_a_after.enemies[0].token_id.as_str(), "diggers_1");
+    assert_eq!(hex_a_after.enemies[0].token_id.as_str(), &format_enemy_token_id(ENEMY_DIGGERS, 1));
     assert_eq!(
         hex_a_after.rampaging_enemies.len(),
         1,
@@ -4822,7 +4822,7 @@ fn provoked_duplicate_enemies_on_separate_hexes_removes_exact_defeated_token() {
             .enemy_tokens
             .green_discard
             .iter()
-            .any(|t| t.as_str() == "diggers_2"),
+            .any(|t| t.as_str() == format_enemy_token_id(ENEMY_DIGGERS, 2)),
         "diggers_2 should be discarded"
     );
     assert!(
@@ -4830,7 +4830,7 @@ fn provoked_duplicate_enemies_on_separate_hexes_removes_exact_defeated_token() {
             .enemy_tokens
             .green_discard
             .iter()
-            .any(|t| t.as_str() == "diggers_1"),
+            .any(|t| t.as_str() == format_enemy_token_id(ENEMY_DIGGERS, 1)),
         "diggers_1 must NOT be discarded"
     );
     assert_eq!(
@@ -4878,18 +4878,18 @@ fn defeat_enemy_by_index_in_attack(state: &mut GameState, undo: &mut UndoStack, 
 fn duplicate_enemies_on_single_hex_removes_exact_defeated_token() {
     use mk_types::hex::HexCoord;
 
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let hex_a = HexCoord::new(1, -1);
     clear_hex_for_plains(&mut state, hex_a);
     let hex = state.map.hexes.get_mut(&hex_a.key()).unwrap();
     hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
     hex.enemies.push(HexEnemy {
-        token_id: EnemyTokenId::from("diggers_1"),
+        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1)),
         color: EnemyColor::Green,
         is_revealed: true,
     });
     hex.enemies.push(HexEnemy {
-        token_id: EnemyTokenId::from("diggers_2"),
+        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 2)),
         color: EnemyColor::Green,
         is_revealed: true,
     });
@@ -4920,10 +4920,10 @@ fn duplicate_enemies_on_single_hex_removes_exact_defeated_token() {
 
     let hex_after = state.map.hexes.get(&hex_a.key()).unwrap();
     assert_eq!(hex_after.enemies.len(), 1);
-    assert_eq!(hex_after.enemies[0].token_id.as_str(), "diggers_1");
+    assert_eq!(hex_after.enemies[0].token_id.as_str(), &format_enemy_token_id(ENEMY_DIGGERS, 1));
     assert_eq!(hex_after.rampaging_enemies.len(), 1);
-    assert!(state.enemy_tokens.green_discard.contains(&EnemyTokenId::from("diggers_2")));
-    assert!(!state.enemy_tokens.green_discard.contains(&EnemyTokenId::from("diggers_1")));
+    assert!(state.enemy_tokens.green_discard.contains(&EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 2))));
+    assert!(!state.enemy_tokens.green_discard.contains(&EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1))));
     assert_eq!(state.players[0].reputation, initial_rep);
 }
 
@@ -4933,26 +4933,26 @@ fn summoned_enemy_kept_distinct_from_matching_map_token() {
 
     // Part A: Undefeated summon matching a map token on the same combat hex is discarded
     // at AssignDamage -> Attack without removing the map token.
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let hex_a = HexCoord::new(1, -1);
     clear_hex_for_plains(&mut state, hex_a);
     {
         let hex = state.map.hexes.get_mut(&hex_a.key()).unwrap();
         hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
         hex.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("shrouded_necromancers_1"),
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_SHROUDED_NECROMANCERS, 1)),
             color: EnemyColor::Green,
             is_revealed: true,
         });
         hex.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("diggers_1"),
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1)),
             color: EnemyColor::Green,
             is_revealed: true,
         });
     }
     // Stack green draw pile so Shrouded Necromancers summons diggers_2.
-    state.enemy_tokens.green_draw.retain(|t| t.as_str() != "diggers_2");
-    state.enemy_tokens.green_draw.insert(0, EnemyTokenId::from("diggers_2"));
+    state.enemy_tokens.green_draw.retain(|t| t.as_str() != format_enemy_token_id(ENEMY_DIGGERS, 2));
+    state.enemy_tokens.green_draw.insert(0, EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 2)));
     state.players[0].position = Some(HexCoord::new(0, 0));
 
     let mut undo = UndoStack::new();
@@ -4972,7 +4972,7 @@ fn summoned_enemy_kept_distinct_from_matching_map_token() {
     assert_eq!(state.combat.as_ref().unwrap().enemies.len(), 3);
     assert!(matches!(
         &state.combat.as_ref().unwrap().enemies[2].origin,
-        CombatEnemyOrigin::Summoned { token_id, color: EnemyColor::Green } if token_id.as_str() == "diggers_2"
+        CombatEnemyOrigin::Summoned { token_id, color: EnemyColor::Green } if token_id.as_str() == format_enemy_token_id(ENEMY_DIGGERS, 2)
     ));
 
     // Block -> AssignDamage -> Attack (undefeated summon discarded, map diggers_1 untouched)
@@ -4980,19 +4980,19 @@ fn summoned_enemy_kept_distinct_from_matching_map_token() {
         let epoch = state.action_epoch;
         apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
     }
-    assert!(state.enemy_tokens.green_discard.contains(&EnemyTokenId::from("diggers_2")));
-    assert!(!state.enemy_tokens.green_discard.contains(&EnemyTokenId::from("diggers_1")));
+    assert!(state.enemy_tokens.green_discard.contains(&EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 2))));
+    assert!(!state.enemy_tokens.green_discard.contains(&EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1))));
 
     // End Attack without defeating diggers_1 -> diggers_1 remains on hex_a
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
     let hex_after = state.map.hexes.get(&hex_a.key()).unwrap();
     assert_eq!(hex_after.enemies.len(), 2);
-    assert!(hex_after.enemies.iter().any(|e| e.token_id.as_str() == "diggers_1"));
+    assert!(hex_after.enemies.iter().any(|e| e.token_id.as_str() == format_enemy_token_id(ENEMY_DIGGERS, 1)));
 
     // Part B: Defeated summon matching a map token on a City hex does not remove the
     // map token and does not grant an extra city shield.
-    let mut city_state = setup_playing_game(vec!["march"]);
+    let mut city_state = setup_playing_game(vec![CARD_MARCH]);
     let city_hex = HexCoord::new(1, 0);
     clear_hex_for_plains(&mut city_state, city_hex);
     {
@@ -5007,27 +5007,27 @@ fn summoned_enemy_kept_distinct_from_matching_map_token() {
             deep_mine_colors: None,
         });
         hex.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("shrouded_necromancers_1"),
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_SHROUDED_NECROMANCERS, 1)),
             color: EnemyColor::Green,
             is_revealed: true,
         });
         hex.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("diggers_1"),
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1)),
             color: EnemyColor::Green,
             is_revealed: true,
         });
     }
-    city_state.enemy_tokens.green_draw.retain(|t| t.as_str() != "diggers_2");
-    city_state.enemy_tokens.green_draw.insert(0, EnemyTokenId::from("diggers_2"));
+    city_state.enemy_tokens.green_draw.retain(|t| t.as_str() != format_enemy_token_id(ENEMY_DIGGERS, 2));
+    city_state.enemy_tokens.green_draw.insert(0, EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 2)));
     let entries = vec![
         crate::combat::CombatEnemyEntry::map_token(
             city_hex,
-            EnemyTokenId::from("shrouded_necromancers_1"),
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_SHROUDED_NECROMANCERS, 1)),
             true,
         ),
         crate::combat::CombatEnemyEntry::map_token(
             city_hex,
-            EnemyTokenId::from("diggers_1"),
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1)),
             true,
         ),
     ];
@@ -5057,7 +5057,7 @@ fn summoned_enemy_kept_distinct_from_matching_map_token() {
             .enemy_tokens
             .green_discard
             .iter()
-            .filter(|t| t.as_str() == "diggers_2")
+            .filter(|t| t.as_str() == format_enemy_token_id(ENEMY_DIGGERS, 2))
             .count(),
         1,
         "Defeated summon token should be returned at AssignDamage -> Attack"
@@ -5070,21 +5070,21 @@ fn summoned_enemy_kept_distinct_from_matching_map_token() {
     assert!(!city_after.site.as_ref().unwrap().is_conquered);
     assert!(city_after.shield_tokens.is_empty());
     assert_eq!(city_after.enemies.len(), 2);
-    assert!(city_after.enemies.iter().any(|e| e.token_id.as_str() == "diggers_1"));
+    assert!(city_after.enemies.iter().any(|e| e.token_id.as_str() == format_enemy_token_id(ENEMY_DIGGERS, 1)));
     assert_eq!(
         city_state
             .enemy_tokens
             .green_discard
             .iter()
-            .filter(|t| t.as_str() == "diggers_2")
+            .filter(|t| t.as_str() == format_enemy_token_id(ENEMY_DIGGERS, 2))
             .count(),
         1,
         "Summoned token must not be discarded twice"
     );
-    assert!(!city_state.enemy_tokens.green_discard.contains(&EnemyTokenId::from("diggers_1")));
+    assert!(!city_state.enemy_tokens.green_discard.contains(&EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1))));
 
     // Part C: City victory with a defeated summon places shields ONLY for the 2 defenders.
-    let mut win_city = setup_playing_game(vec!["march"]);
+    let mut win_city = setup_playing_game(vec![CARD_MARCH]);
     clear_all_hexes_for_plains(&mut win_city);
     {
         let hex = win_city.map.hexes.get_mut(&city_hex.key()).unwrap();
@@ -5098,18 +5098,18 @@ fn summoned_enemy_kept_distinct_from_matching_map_token() {
             deep_mine_colors: None,
         });
         hex.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("shrouded_necromancers_1"),
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_SHROUDED_NECROMANCERS, 1)),
             color: EnemyColor::Green,
             is_revealed: true,
         });
         hex.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("diggers_1"),
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1)),
             color: EnemyColor::Green,
             is_revealed: true,
         });
     }
-    win_city.enemy_tokens.green_draw.retain(|t| t.as_str() != "diggers_2");
-    win_city.enemy_tokens.green_draw.insert(0, EnemyTokenId::from("diggers_2"));
+    win_city.enemy_tokens.green_draw.retain(|t| t.as_str() != format_enemy_token_id(ENEMY_DIGGERS, 2));
+    win_city.enemy_tokens.green_draw.insert(0, EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 2)));
     crate::combat::execute_enter_combat_entries(
         &mut win_city,
         0,
@@ -5150,7 +5150,7 @@ fn summoned_enemy_kept_distinct_from_matching_map_token() {
             .enemy_tokens
             .green_discard
             .iter()
-            .filter(|t| t.as_str() == "diggers_2")
+            .filter(|t| t.as_str() == format_enemy_token_id(ENEMY_DIGGERS, 2))
             .count(),
         1
     );
@@ -5160,11 +5160,11 @@ fn summoned_enemy_kept_distinct_from_matching_map_token() {
 fn encounter_only_enemy_does_not_remove_matching_map_token() {
     use mk_types::hex::HexCoord;
 
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let hex_a = HexCoord::new(1, -1);
     clear_hex_for_plains(&mut state, hex_a);
     state.map.hexes.get_mut(&hex_a.key()).unwrap().enemies.push(HexEnemy {
-        token_id: EnemyTokenId::from("diggers_1"),
+        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1)),
         color: EnemyColor::Green,
         is_revealed: true,
     });
@@ -5173,7 +5173,7 @@ fn encounter_only_enemy_does_not_remove_matching_map_token() {
     crate::combat::execute_enter_combat(
         &mut state,
         0,
-        &[EnemyTokenId::from("diggers_2")],
+        &[EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 2))],
         false,
         Some(hex_a),
         Default::default(),
@@ -5195,7 +5195,7 @@ fn encounter_only_enemy_does_not_remove_matching_map_token() {
 
     let hex_after = state.map.hexes.get(&hex_a.key()).unwrap();
     assert_eq!(hex_after.enemies.len(), 1);
-    assert_eq!(hex_after.enemies[0].token_id.as_str(), "diggers_1");
+    assert_eq!(hex_after.enemies[0].token_id.as_str(), &format_enemy_token_id(ENEMY_DIGGERS, 1));
     assert!(state.enemy_tokens.green_discard.is_empty());
 }
 
@@ -5211,7 +5211,7 @@ fn fortified_assault_and_provocation_partial_conquest_and_retreat() {
 
     // Helper closure to build a Keep assault + provoked rampaging hex with duplicate "diggers".
     let setup_assault = |defender_token: &str, provoked_token: &str| {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         clear_all_hexes_for_plains(&mut state);
         state.players[0].position = Some(origin);
         state.players[0].move_points = 10;
@@ -5262,7 +5262,7 @@ fn fortified_assault_and_provocation_partial_conquest_and_retreat() {
 
     // Case 1: Defeat ONLY site defender (diggers_1); provoked diggers_2 stays intact & Keep conquered.
     {
-        let (mut state, mut undo) = setup_assault("diggers_1", "diggers_2");
+        let (mut state, mut undo) = setup_assault(&format_enemy_token_id(ENEMY_DIGGERS, 1), &format_enemy_token_id(ENEMY_DIGGERS, 2));
         defeat_enemy_by_index_in_attack(&mut state, &mut undo, 0);
         let epoch = state.action_epoch;
         let res_end = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
@@ -5274,15 +5274,15 @@ fn fortified_assault_and_provocation_partial_conquest_and_retreat() {
         assert!(keep_after.site.as_ref().unwrap().is_conquered);
         assert!(keep_after.enemies.is_empty());
         assert_eq!(prov_after.enemies.len(), 1);
-        assert_eq!(prov_after.enemies[0].token_id.as_str(), "diggers_2");
+        assert_eq!(prov_after.enemies[0].token_id.as_str(), &format_enemy_token_id(ENEMY_DIGGERS, 2));
         assert_eq!(state.players[0].position, Some(keep_hex));
-        assert!(state.enemy_tokens.green_discard.contains(&EnemyTokenId::from("diggers_1")));
-        assert!(!state.enemy_tokens.green_discard.contains(&EnemyTokenId::from("diggers_2")));
+        assert!(state.enemy_tokens.green_discard.contains(&EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1))));
+        assert!(!state.enemy_tokens.green_discard.contains(&EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 2))));
     }
 
     // Case 2: Defeat ONLY provoked enemy (diggers_2); Keep stays unconquered with diggers_1, player withdraws.
     {
-        let (mut state, mut undo) = setup_assault("diggers_1", "diggers_2");
+        let (mut state, mut undo) = setup_assault(&format_enemy_token_id(ENEMY_DIGGERS, 1), &format_enemy_token_id(ENEMY_DIGGERS, 2));
         defeat_enemy_by_index_in_attack(&mut state, &mut undo, 1);
         let epoch = state.action_epoch;
         let res_end = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
@@ -5296,12 +5296,12 @@ fn fortified_assault_and_provocation_partial_conquest_and_retreat() {
         let prov_after = state.map.hexes.get(&prov_hex.key()).unwrap();
         assert!(!keep_after.site.as_ref().unwrap().is_conquered);
         assert_eq!(keep_after.enemies.len(), 1);
-        assert_eq!(keep_after.enemies[0].token_id.as_str(), "diggers_1");
+        assert_eq!(keep_after.enemies[0].token_id.as_str(), &format_enemy_token_id(ENEMY_DIGGERS, 1));
         assert!(prov_after.enemies.is_empty());
         assert!(prov_after.rampaging_enemies.is_empty());
         assert_eq!(state.players[0].position, Some(origin));
-        assert!(state.enemy_tokens.green_discard.contains(&EnemyTokenId::from("diggers_2")));
-        assert!(!state.enemy_tokens.green_discard.contains(&EnemyTokenId::from("diggers_1")));
+        assert!(state.enemy_tokens.green_discard.contains(&EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 2))));
+        assert!(!state.enemy_tokens.green_discard.contains(&EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1))));
     }
 
     // Case 3: OtherPlayerKeep retreat with provoked rampaging enemy discards ONLY temporary keep garrison.
@@ -5328,7 +5328,7 @@ fn fortified_assault_and_provocation_partial_conquest_and_retreat() {
         let prov = state.map.hexes.get_mut(&prov_hex.key()).unwrap();
         prov.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
         prov.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("diggers_2"),
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 2)),
             color: EnemyColor::Green,
             is_revealed: true,
         });
@@ -5366,9 +5366,9 @@ fn fortified_assault_and_provocation_partial_conquest_and_retreat() {
         assert!(keep_after.enemies.is_empty());
         assert!(state.enemy_tokens.gray_discard.contains(&drawn_garrison));
         assert_eq!(prov_after.enemies.len(), 1);
-        assert_eq!(prov_after.enemies[0].token_id.as_str(), "diggers_2");
+        assert_eq!(prov_after.enemies[0].token_id.as_str(), &format_enemy_token_id(ENEMY_DIGGERS, 2));
         assert_eq!(prov_after.rampaging_enemies.len(), 1);
-        assert!(!state.enemy_tokens.green_discard.contains(&EnemyTokenId::from("diggers_2")));
+        assert!(!state.enemy_tokens.green_discard.contains(&EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 2))));
         assert_eq!(state.players[0].position, Some(origin));
     }
 
@@ -5382,8 +5382,8 @@ fn fortified_assault_and_provocation_partial_conquest_and_retreat() {
         state.players[1].position = Some(HexCoord::new(-1, 0));
 
         // Stack gray draw pile so Keep garrison is Guardsmen (fame = 3).
-        state.enemy_tokens.gray_draw.retain(|t| t.as_str() != "guardsmen_1");
-        state.enemy_tokens.gray_draw.insert(0, EnemyTokenId::from("guardsmen_1"));
+        state.enemy_tokens.gray_draw.retain(|t| t.as_str() != format_enemy_token_id(ENEMY_GUARDSMEN, 1));
+        state.enemy_tokens.gray_draw.insert(0, EnemyTokenId::from(format_enemy_token_id(ENEMY_GUARDSMEN, 1)));
 
         let keep = state.map.hexes.get_mut(&keep_hex.key()).unwrap();
         keep.site = Some(Site {
@@ -5400,12 +5400,12 @@ fn fortified_assault_and_provocation_partial_conquest_and_retreat() {
         let prov = state.map.hexes.get_mut(&prov_hex.key()).unwrap();
         prov.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
         prov.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("prowlers_1"), // fame = 2
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)), // fame = 2
             color: EnemyColor::Green,
             is_revealed: true,
         });
         prov.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("diggers_2"), // left undefeated
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 2)), // left undefeated
             color: EnemyColor::Green,
             is_revealed: true,
         });
@@ -5443,7 +5443,7 @@ fn fortified_assault_and_provocation_partial_conquest_and_retreat() {
         assert_eq!(keep_after.site.as_ref().unwrap().owner, Some(state.players[0].id.clone()));
         assert_eq!(keep_after.shield_tokens, vec![state.players[0].id.clone()]);
         assert_eq!(prov_after.enemies.len(), 1);
-        assert_eq!(prov_after.enemies[0].token_id.as_str(), "diggers_2");
+        assert_eq!(prov_after.enemies[0].token_id.as_str(), &format_enemy_token_id(ENEMY_DIGGERS, 2));
         // Guardsmen (3 fame -> ceil(3/2)=2) + Prowlers (2 fame, unhalved) = 4 total fame.
         assert_eq!(state.players[0].fame - fame_before, 4);
     }
@@ -5459,8 +5459,8 @@ fn fortified_assault_and_provocation_partial_conquest_and_retreat() {
         state.players[1].position = Some(HexCoord::new(-1, 0));
 
         // Stack gray draw pile so Keep garrison is Swordsmen (fame = 4).
-        state.enemy_tokens.gray_draw.retain(|t| t.as_str() != "swordsmen_1");
-        state.enemy_tokens.gray_draw.insert(0, EnemyTokenId::from("swordsmen_1"));
+        state.enemy_tokens.gray_draw.retain(|t| t.as_str() != format_enemy_token_id(ENEMY_SWORDSMEN, 1));
+        state.enemy_tokens.gray_draw.insert(0, EnemyTokenId::from(format_enemy_token_id(ENEMY_SWORDSMEN, 1)));
 
         let keep = state.map.hexes.get_mut(&keep_hex.key()).unwrap();
         keep.site = Some(Site {
@@ -5477,12 +5477,12 @@ fn fortified_assault_and_provocation_partial_conquest_and_retreat() {
         let prov = state.map.hexes.get_mut(&prov_hex.key()).unwrap();
         prov.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
         prov.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("prowlers_1"), // fame = 2
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)), // fame = 2
             color: EnemyColor::Green,
             is_revealed: true,
         });
         prov.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("diggers_2"), // left undefeated
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 2)), // left undefeated
             color: EnemyColor::Green,
             is_revealed: true,
         });
@@ -5530,7 +5530,7 @@ fn fortified_assault_and_provocation_partial_conquest_and_retreat() {
         let prov_after = state.map.hexes.get(&prov_hex.key()).unwrap();
         assert_eq!(keep_after.site.as_ref().unwrap().owner, Some(state.players[0].id.clone()));
         assert_eq!(prov_after.enemies.len(), 1);
-        assert_eq!(prov_after.enemies[0].token_id.as_str(), "diggers_2");
+        assert_eq!(prov_after.enemies[0].token_id.as_str(), &format_enemy_token_id(ENEMY_DIGGERS, 2));
         // Swordsmen (4 fame -> ceil(4/2)=2) + Prowlers (2 fame, unhalved) = 4 total fame.
         assert_eq!(state.players[0].fame - fame_before, 4);
     }
@@ -5540,7 +5540,7 @@ fn fortified_assault_and_provocation_partial_conquest_and_retreat() {
 fn spawning_grounds_partial_defeat_of_second_duplicate_keeps_first_copy() {
     use mk_types::hex::HexCoord;
 
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let coord = HexCoord::new(1, 0);
     clear_hex_for_plains(&mut state, coord);
     state.players[0].position = Some(coord);
@@ -5556,12 +5556,12 @@ fn spawning_grounds_partial_defeat_of_second_duplicate_keeps_first_copy() {
             deep_mine_colors: None,
         });
         hex.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("crypt_worm_1"),
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_CRYPT_WORM, 1)),
             color: EnemyColor::Brown,
             is_revealed: true,
         });
         hex.enemies.push(HexEnemy {
-            token_id: EnemyTokenId::from("crypt_worm_2"),
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_CRYPT_WORM, 2)),
             color: EnemyColor::Brown,
             is_revealed: true,
         });
@@ -5584,19 +5584,19 @@ fn spawning_grounds_partial_defeat_of_second_duplicate_keeps_first_copy() {
     let hex_after = state.map.hexes.get(&coord.key()).unwrap();
     assert!(!hex_after.site.as_ref().unwrap().is_conquered);
     assert_eq!(hex_after.enemies.len(), 2);
-    assert_eq!(hex_after.enemies[0].token_id.as_str(), "crypt_worm_1");
-    assert_ne!(hex_after.enemies[1].token_id.as_str(), "crypt_worm_2");
+    assert_eq!(hex_after.enemies[0].token_id.as_str(), &format_enemy_token_id(ENEMY_CRYPT_WORM, 1));
+    assert_ne!(hex_after.enemies[1].token_id.as_str(), &format_enemy_token_id(ENEMY_CRYPT_WORM, 2));
     assert!(hex_after.enemies[1].is_revealed);
     assert_eq!(state.enemy_tokens.brown_draw.len(), brown_draw_before - 1);
-    assert!(state.enemy_tokens.brown_discard.contains(&EnemyTokenId::from("crypt_worm_2")));
-    assert!(!state.enemy_tokens.brown_discard.contains(&EnemyTokenId::from("crypt_worm_1")));
+    assert!(state.enemy_tokens.brown_discard.contains(&EnemyTokenId::from(format_enemy_token_id(ENEMY_CRYPT_WORM, 2))));
+    assert!(!state.enemy_tokens.brown_discard.contains(&EnemyTokenId::from(format_enemy_token_id(ENEMY_CRYPT_WORM, 1))));
 }
 
 #[test]
 fn client_state_hides_token_identity_and_unrevealed_garrison() {
     use mk_types::hex::HexCoord;
 
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     let origin = HexCoord::new(0, 0);
     let target = HexCoord::new(1, 0);
     let hex_a = HexCoord::new(1, -1);
@@ -5607,7 +5607,10 @@ fn client_state_hides_token_identity_and_unrevealed_garrison() {
     state.players[0].position = Some(origin);
     state.players[0].move_points = 10;
 
-    for (coord, token_name) in [(hex_a, "diggers_1"), (hex_b, "diggers_2")] {
+    for (coord, token_name) in [
+        (hex_a, format_enemy_token_id(ENEMY_DIGGERS, 1)),
+        (hex_b, format_enemy_token_id(ENEMY_DIGGERS, 2)),
+    ] {
         let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
         hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
         hex.enemies.push(HexEnemy {
@@ -5627,7 +5630,7 @@ fn client_state_hides_token_identity_and_unrevealed_garrison() {
         deep_mine_colors: None,
     });
     keep.enemies.push(HexEnemy {
-        token_id: EnemyTokenId::from("guardsmen_1"),
+        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_GUARDSMEN, 1)),
         color: EnemyColor::Gray,
         is_revealed: false,
     });
@@ -5645,14 +5648,14 @@ fn client_state_hides_token_identity_and_unrevealed_garrison() {
 
     let client = crate::client_state::to_client_state(&state, &state.players[0].id);
     let combat_json = serde_json::to_string(&client.combat).unwrap();
-    assert!(!combat_json.contains("diggers_1"));
-    assert!(!combat_json.contains("diggers_2"));
+    assert!(!combat_json.contains(&format_enemy_token_id(ENEMY_DIGGERS, 1)));
+    assert!(!combat_json.contains(&format_enemy_token_id(ENEMY_DIGGERS, 2)));
     assert!(!combat_json.contains("origin"));
     assert!(!combat_json.contains("tokenId"));
     assert!(!combat_json.contains("hexCoord"));
     assert!(combat_json.contains("enemy_0"));
     assert!(combat_json.contains("enemy_1"));
-    assert!(combat_json.contains("diggers"));
+    assert!(combat_json.contains(ENEMY_DIGGERS));
 
     let client_keep = client.map.hexes.get(&keep_hex.key()).unwrap();
     assert_eq!(client_keep.enemies[0].token_id, None);
@@ -5662,7 +5665,7 @@ fn client_state_hides_token_identity_and_unrevealed_garrison() {
 fn undo_restores_provoked_encounter_and_in_combat_origin() {
     use mk_types::hex::HexCoord;
 
-    let mut state = setup_playing_game(vec!["march", "rage"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH, CARD_RAGE]);
     let origin = HexCoord::new(0, 0);
     let target = HexCoord::new(1, 0);
     let hex_a = HexCoord::new(1, -1);
@@ -5672,7 +5675,10 @@ fn undo_restores_provoked_encounter_and_in_combat_origin() {
     state.players[0].position = Some(origin);
     state.players[0].move_points = 10;
 
-    for (coord, token_name) in [(hex_a, "diggers_1"), (hex_b, "diggers_2")] {
+    for (coord, token_name) in [
+        (hex_a, format_enemy_token_id(ENEMY_DIGGERS, 1)),
+        (hex_b, format_enemy_token_id(ENEMY_DIGGERS, 2)),
+    ] {
         let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
         hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
         hex.enemies.push(HexEnemy {
@@ -5701,11 +5707,11 @@ fn undo_restores_provoked_encounter_and_in_combat_origin() {
     assert_eq!(state.players[0].position, Some(origin));
     assert_eq!(
         state.map.hexes.get(&hex_a.key()).unwrap().enemies[0].token_id.as_str(),
-        "diggers_1"
+        &format_enemy_token_id(ENEMY_DIGGERS, 1)
     );
     assert_eq!(
         state.map.hexes.get(&hex_b.key()).unwrap().enemies[0].token_id.as_str(),
-        "diggers_2"
+        &format_enemy_token_id(ENEMY_DIGGERS, 2)
     );
 
     // Re-enter combat via Move, advance to Attack, play a reversible card, then Undo.
@@ -5729,7 +5735,7 @@ fn undo_restores_provoked_encounter_and_in_combat_origin() {
         0,
         &LegalAction::PlayCardSideways {
             hand_index: 0,
-            card_id: CardId::from("march"),
+            card_id: CardId::from(CARD_MARCH),
             sideways_as: SidewaysAs::Attack,
         },
         epoch,
@@ -5743,14 +5749,14 @@ fn undo_restores_provoked_encounter_and_in_combat_origin() {
         combat.enemies[0].origin,
         CombatEnemyOrigin::MapToken {
             hex_coord: hex_a,
-            token_id: EnemyTokenId::from("diggers_1"),
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1)),
         }
     );
     assert_eq!(
         combat.enemies[1].origin,
         CombatEnemyOrigin::MapToken {
             hex_coord: hex_b,
-            token_id: EnemyTokenId::from("diggers_2"),
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 2)),
         }
     );
 
@@ -5760,18 +5766,15 @@ fn undo_restores_provoked_encounter_and_in_combat_origin() {
 
     assert_eq!(
         state.map.hexes.get(&hex_a.key()).unwrap().enemies[0].token_id.as_str(),
-        "diggers_1"
+        &format_enemy_token_id(ENEMY_DIGGERS, 1)
     );
     assert!(state.map.hexes.get(&hex_b.key()).unwrap().enemies.is_empty());
 }
 
 #[test]
 fn auto_damage_honors_taunt_redirect_and_multi_attack_fallback() {
-    const UNIT_SHOCKTROOPS: &str = "shocktroops";
     const INST_SHOCKTROOPS: &str = "unit_st";
-    const ENEMY_HEROES: &str = "heroes";
     const ENEMY_INST: &str = "enemy_0";
-    const CARD_MARCH: &str = "march";
     const MOD_BOOST: &str = "mod_boost";
     const MOD_TAUNT: &str = "mod_taunt";
 
@@ -5870,8 +5873,6 @@ fn auto_damage_honors_taunt_redirect_and_multi_attack_fallback() {
 fn hero_damage_auto_and_manual_parity_with_reduction_and_immunity() {
     use mk_types::modifier::*;
 
-    const ENEMY_PROWLERS: &str = "prowlers"; // 4 Physical
-    const CARD_TEST: &str = "march";
     const MOD_ZERO: &str = "mod_reduce_zero";
 
     // Run once via auto damage, once via manual AssignDamageToHero
@@ -5883,7 +5884,7 @@ fn hero_damage_auto_and_manual_parity_with_reduction_and_immunity() {
         state.active_modifiers.push(ActiveModifier {
             id: mk_types::ids::ModifierId::from(MOD_ZERO),
             source: ModifierSource::Card {
-                card_id: CardId::from(CARD_TEST),
+                card_id: CardId::from(CARD_MARCH),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Combat,
@@ -5957,10 +5958,8 @@ fn hero_damage_auto_and_manual_parity_with_reduction_and_immunity() {
 
 #[test]
 fn knockout_triggers_only_from_hand_wounds_not_poison_and_resets_at_turn_end() {
-    const ENEMY_CENTAUR: &str = "cursed_hags"; // Poison 3 Physical
-    const CARD_MARCH: &str = "march";
 
-    let mut state = setup_combat_game(&[ENEMY_CENTAUR]);
+    let mut state = setup_combat_game(&[ENEMY_CURSED_HAGS]);
     state.players[0].armor = 2; // 3 dmg vs armor 2 => 2 hand + 2 discard wounds
     // Simulate Basic Temporal Portal raising hand_limit to 6 (printed limit at level 1 stays 5).
     state.players[0].hand_limit = 6;
@@ -6048,7 +6047,6 @@ fn knockout_triggers_only_from_hand_wounds_not_poison_and_resets_at_turn_end() {
 
 #[test]
 fn coop_players_track_knockout_hand_wounds_independently() {
-    const ENEMY_PROWLERS: &str = "prowlers"; // 4 Physical
     let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     state.players[0].armor = 2; // takes 2 hand wounds per hit
     state.players[1].armor = 2;
@@ -6119,7 +6117,7 @@ fn coop_players_track_knockout_hand_wounds_independently() {
 
 #[test]
 fn combat_actions_without_active_combat_return_err() {
-    let mut state = setup_playing_game(vec!["march"]);
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.combat = None;
     let mut undo = UndoStack::new();
 
@@ -6142,8 +6140,6 @@ fn combat_actions_without_active_combat_return_err() {
 fn convert_influence_to_block_uses_best_matching_rate_and_rejects_partial_spend() {
     use mk_types::modifier::*;
 
-    const ENEMY_PROWLERS: &str = "prowlers";
-    const CARD_DIPLOMACY: &str = "diplomacy";
     const MOD_RATE_4: &str = "conv_rate_4";
     const MOD_RATE_2: &str = "conv_rate_2";
 
@@ -6245,11 +6241,11 @@ fn assert_combat_ended(
 fn activate_unit_rejects_an_ability_outside_its_combat_phase() {
     // Enumeration never offers Peasants' Attack 2 (ability 0) in the Block
     // phase; applying it directly must fail the same shared check.
-    let mut state = setup_combat_game(&["prowlers"]);
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].units.push(PlayerUnit {
         instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
-        unit_id: mk_types::ids::UnitId::from("peasants"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -6282,10 +6278,7 @@ fn burning_shield_destroy_with_sword_of_justice_awards_bonus_fame_after_fire_res
     use mk_types::ids::ModifierId;
     use mk_types::modifier::*;
 
-    const ENEMY_SKELETAL_WARRIORS: &str = "skeletal_warriors";
     const ENEMY_0: &str = "enemy_0";
-    const CARD_SWORD_OF_JUSTICE: &str = "sword_of_justice";
-    const CARD_CHILL: &str = "chill";
     const MOD_REMOVE_FIRE: &str = "remove_fire_resist_mod";
 
     // skeletal_warriors: Fire resistant, 3 physical, armor 4, fame 1.
@@ -6351,9 +6344,7 @@ fn defeat_if_blocked_with_sword_of_justice_awards_bonus_fame_after_fire_resist_r
     use mk_data::units::UNIT_DELPHANA_MASTERS;
     use mk_types::ids::UnitInstanceId;
 
-    const ENEMY_SKELETAL_WARRIORS: &str = "skeletal_warriors";
     const ENEMY_0: &str = "enemy_0";
-    const CARD_SWORD_OF_JUSTICE: &str = "sword_of_justice";
     const UNIT_DM_WHITE: &str = "unit_dm_white";
     const UNIT_DM_RED: &str = "unit_dm_red";
     const DELPHANA_DESTROY_IF_BLOCKED_ABILITY: usize = 1;
@@ -6442,10 +6433,6 @@ fn defeat_if_blocked_with_sword_of_justice_awards_bonus_fame_after_fire_resist_r
 
 #[test]
 fn disintegrate_and_tornado_with_sword_of_justice_award_bonus_fame() {
-    const ENEMY_PROWLERS: &str = "prowlers";
-    const CARD_SWORD_OF_JUSTICE: &str = "sword_of_justice";
-    const CARD_DEMOLISH: &str = "demolish";
-    const CARD_WHIRLWIND: &str = "whirlwind";
 
     for (spell_id, spell_mana) in [
         (CARD_DEMOLISH, ManaColor::Red),
@@ -6504,14 +6491,8 @@ fn summoned_enemy_defeat_awards_zero_fame_rep_and_count_across_all_paths() {
     use mk_types::ids::ModifierId;
     use mk_types::modifier::*;
 
-    const ENEMY_THUGS_GRAY: &str = "thugs_gray";
-    const ENEMY_MINOTAUR: &str = "minotaur";
-    const ENEMY_PROWLERS: &str = "prowlers";
     const ENEMY_0: &str = "enemy_0";
     const SUMMONER_ID: &str = "enemy_summoner";
-    const CARD_SWORD_OF_JUSTICE: &str = "sword_of_justice";
-    const CARD_DEMOLISH: &str = "demolish";
-    const CARD_MARCH: &str = "march";
     const MOD_DEFEAT_IF_BLOCKED: &str = "defeat_if_blocked_summoned";
     const MOD_SCOUT_BONUS: &str = "scout_bonus_summoned";
 
@@ -6764,10 +6745,7 @@ fn non_attack_defeat_paths_apply_scout_fame_reputation_and_defeat_counter() {
     use mk_types::ids::ModifierId;
     use mk_types::modifier::*;
 
-    const ENEMY_THUGS_GRAY: &str = "thugs_gray"; // fame 2, rep +1, attack 3 phys
-    const ENEMY_HEROES: &str = "heroes"; // fame 5, rep -1, attacks 5 phys + 3 phys
     const ENEMY_0: &str = "enemy_0";
-    const CARD_WHIRLWIND: &str = "whirlwind";
     const MOD_DEFEAT_IF_BLOCKED: &str = "defeat_if_blocked_mod";
     const MOD_SCOUT_BONUS: &str = "scout_fame_bonus_mod";
 

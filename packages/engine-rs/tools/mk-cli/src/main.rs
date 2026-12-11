@@ -1426,6 +1426,7 @@ impl HeroName for PlayerState {
 #[cfg(test)]
 mod choice_label_tests {
     use super::*;
+    use mk_data::units::UNIT_PEASANTS;
     use mk_engine::{client_state::to_client_state, setup::create_solo_game};
     use mk_types::{
         effect::CardEffect,
@@ -1509,7 +1510,6 @@ mod choice_label_tests {
         use mk_data::cards::{CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_GLORY};
         use mk_types::ids::{CardId, UnitId};
 
-        const UNIT_PEASANTS: &str = "peasants";
         const OTHER_UNIT: &str = "unit_1";
 
         let unit = PlayerUnit {

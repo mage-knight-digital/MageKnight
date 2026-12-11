@@ -11,19 +11,16 @@ use mk_types::{
     state::{GameState, ManaToken, ManaTokenSource},
 };
 use serde_json::{json, Value};
-const CALL: &str = "call_to_arms";
-const MARCH: &str = "march";
-const PEASANTS: &str = "peasants";
-const FORESTERS: &str = "foresters";
-const HERBALIST: &str = "herbalist";
-const FAMILIARS: &str = "magic_familiars";
-const MONKS: &str = "red_cape_monks";
+use mk_data::cards::{CARD_CALL_TO_ARMS, CARD_MARCH};
+use mk_data::units::{
+    UNIT_FORESTERS, UNIT_HERBALIST, UNIT_MAGIC_FAMILIARS, UNIT_PEASANTS, UNIT_RED_CAPE_MONKS,
+};
 fn setup(units: &[&str], powered: bool, room: bool) -> GameState {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
-    state.players[0].hand = [CALL, MARCH].into_iter().map(CardId::from).collect();
+    state.players[0].hand = [CARD_CALL_TO_ARMS, CARD_MARCH].into_iter().map(CardId::from).collect();
     state.offers.units = units.iter().map(|id| UnitId::from(*id)).collect();
-    state.decks.unit_deck = vec![UnitId::from(MONKS)];
+    state.decks.unit_deck = vec![UnitId::from(UNIT_RED_CAPE_MONKS)];
     state.players[0].command_tokens = u32::from(room);
     state.source.dice.clear();
     state.players[0].pure_mana.push(ManaToken {
@@ -75,13 +72,13 @@ fn play_trace(units: &[&str], powered: bool, selections: &[usize]) -> Vec<Value>
     let action = if powered {
         LegalAction::PlayCardPowered {
             hand_index: 0,
-            card_id: CardId::from(CALL),
+            card_id: CardId::from(CARD_CALL_TO_ARMS),
             mana_color: Some(BasicManaColor::White),
         }
     } else {
         LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from(CALL),
+            card_id: CardId::from(CARD_CALL_TO_ARMS),
         }
     };
     step(&mut state, &mut undo, action, &mut trace);
@@ -104,7 +101,7 @@ fn no_eligible(powered: bool, room: bool, units: &[&str]) -> Value {
         } else {
             CardEffect::CallToArms
         },
-        Some(CardId::from(CALL)),
+        Some(CardId::from(CARD_CALL_TO_ARMS)),
     );
     json!({"result": format!("{:?}", queue.drain(&mut state, 0)), "snapshot": snapshot(&state, &UndoStack::new(), json!([]))})
 }
@@ -121,15 +118,15 @@ fn baseline() -> Value {
 }
 #[test]
 fn call_matches_main_baseline() {
-    let actual = json!({"basic_none": no_eligible(false, true, &[FAMILIARS]),
-      "basic_single_ability": play_trace(&[FORESTERS], false, &[0]),
-      "basic_no_converted_ability": play_trace(&[HERBALIST], false, &[0]),
-      "basic_multiple_ability_first": play_trace(&[PEASANTS], false, &[0, 0]),
-      "basic_multiple_ability_last": play_trace(&[PEASANTS], false, &[0, 1]),
-      "basic_offer_second": play_trace(&[FAMILIARS, PEASANTS, FORESTERS], false, &[1]),
-      "powered_none": no_eligible(true, false, &[PEASANTS]),
-      "powered_single": play_trace(&[PEASANTS], true, &[]),
-      "powered_multiple": play_trace(&[FAMILIARS, PEASANTS, FORESTERS], true, &[1])
+    let actual = json!({"basic_none": no_eligible(false, true, &[UNIT_MAGIC_FAMILIARS]),
+      "basic_single_ability": play_trace(&[UNIT_FORESTERS], false, &[0]),
+      "basic_no_converted_ability": play_trace(&[UNIT_HERBALIST], false, &[0]),
+      "basic_multiple_ability_first": play_trace(&[UNIT_PEASANTS], false, &[0, 0]),
+      "basic_multiple_ability_last": play_trace(&[UNIT_PEASANTS], false, &[0, 1]),
+      "basic_offer_second": play_trace(&[UNIT_MAGIC_FAMILIARS, UNIT_PEASANTS, UNIT_FORESTERS], false, &[1]),
+      "powered_none": no_eligible(true, false, &[UNIT_PEASANTS]),
+      "powered_single": play_trace(&[UNIT_PEASANTS], true, &[]),
+      "powered_multiple": play_trace(&[UNIT_MAGIC_FAMILIARS, UNIT_PEASANTS, UNIT_FORESTERS], true, &[1])
     });
     if std::env::var_os(UPDATE_BASELINE_ENV).is_some() {
         std::fs::write(BASELINE_PATH, serde_json::to_string(&actual).unwrap()).unwrap();
@@ -185,7 +182,7 @@ fn unit_and_ability_choices_preserve_attributed_continuation() {
     };
     pending.continuation.push(ContinuationEntry {
         effect: CardEffect::GainMove { amount: 2 },
-        source_card_id: Some(CardId::from(MARCH)),
+        source_card_id: Some(CardId::from(CARD_MARCH)),
     });
     let mut undo = UndoStack::new();
     let mut trace = Vec::new();
@@ -203,7 +200,7 @@ fn unit_and_ability_choices_preserve_attributed_continuation() {
             .source_card_id
             .as_ref()
             .map(CardId::as_str),
-        Some(MARCH)
+        Some(CARD_MARCH)
     );
     step(
         &mut state,
@@ -237,7 +234,7 @@ fn borrowed_ability_resumes_into_nested_continuation_choice() {
                 },
             ],
         },
-        source_card_id: Some(CardId::from(MARCH)),
+        source_card_id: Some(CardId::from(CARD_MARCH)),
     });
     let mut undo = UndoStack::new();
     let mut trace = Vec::new();
@@ -257,5 +254,5 @@ fn borrowed_ability_resumes_into_nested_continuation_choice() {
         panic!("expected nested choice")
     };
     assert_eq!(pending.options.len(), 2);
-    assert_eq!(pending.card_id.as_ref().map(CardId::as_str), Some(CALL));
+    assert_eq!(pending.card_id.as_ref().map(CardId::as_str), Some(CARD_CALL_TO_ARMS));
 }

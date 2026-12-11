@@ -11,13 +11,12 @@ use mk_types::{
     state::{GameState, ManaToken, ManaTokenSource, SourceDie},
 };
 use serde_json::{json, Value};
-const STORM: &str = "mana_storm";
-const MARCH: &str = "march";
+use mk_data::cards::{CARD_MANA_STORM, CARD_MARCH};
 const DICE: [&str; 4] = ["die_a", "die_b", "die_c", "die_d"];
 fn setup(colors: &[ManaColor], powered: bool, capped: bool, seed: u32) -> GameState {
     let mut state = create_solo_game(seed, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
-    state.players[0].hand = [STORM, MARCH].into_iter().map(CardId::from).collect();
+    state.players[0].hand = [CARD_MANA_STORM, CARD_MARCH].into_iter().map(CardId::from).collect();
     state.source.dice = colors
         .iter()
         .enumerate()
@@ -86,13 +85,13 @@ fn play_trace(
     let action = if powered {
         LegalAction::PlayCardPowered {
             hand_index: 0,
-            card_id: CardId::from(STORM),
+            card_id: CardId::from(CARD_MANA_STORM),
             mana_color: Some(BasicManaColor::White),
         }
     } else {
         LegalAction::PlayCardBasic {
             hand_index: 0,
-            card_id: CardId::from(STORM),
+            card_id: CardId::from(CARD_MANA_STORM),
         }
     };
     step(&mut state, &mut undo, action, &mut trace);
@@ -109,7 +108,7 @@ fn play_trace(
 fn no_eligible() -> Value {
     let mut state = setup(&[ManaColor::Gold, ManaColor::Black], false, false, 42);
     let mut queue = EffectQueue::new();
-    queue.push(CardEffect::ManaStormBasic, Some(CardId::from(STORM)));
+    queue.push(CardEffect::ManaStormBasic, Some(CardId::from(CARD_MANA_STORM)));
     json!({"result": format!("{:?}", queue.drain(&mut state, 0)), "snapshot": snapshot(&state, &UndoStack::new(), json!([]))})
 }
 fn unavailable_dice() -> Value {
@@ -117,7 +116,7 @@ fn unavailable_dice() -> Value {
     state.source.dice[0].is_depleted = true;
     state.source.dice[1].taken_by_player_id = Some(state.players[0].id.clone());
     let mut queue = EffectQueue::new();
-    queue.push(CardEffect::ManaStormBasic, Some(CardId::from(STORM)));
+    queue.push(CardEffect::ManaStormBasic, Some(CardId::from(CARD_MANA_STORM)));
     json!({"result": format!("{:?}", queue.drain(&mut state, 0)), "snapshot": snapshot(&state, &UndoStack::new(), json!([]))})
 }
 #[test]
@@ -190,7 +189,7 @@ fn selected_die_preserves_source_attributed_continuation() {
     };
     pending.continuation.push(ContinuationEntry {
         effect: CardEffect::GainMove { amount: 2 },
-        source_card_id: Some(CardId::from(MARCH)),
+        source_card_id: Some(CardId::from(CARD_MARCH)),
     });
     let mut undo = UndoStack::new();
     let mut trace = Vec::new();

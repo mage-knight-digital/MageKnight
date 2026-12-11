@@ -755,6 +755,18 @@ pub(crate) fn check_mana_enhancement_trigger(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mk_data::cards::{
+        CARD_AMBUSH, CARD_AMULET_OF_DARKNESS, CARD_AMULET_OF_THE_SUN, CARD_BURNING_SHIELD,
+        CARD_CONCENTRATION, CARD_CRYSTALLIZE, CARD_FIREBALL, CARD_FROST_BRIDGE,
+        CARD_GOLDYX_CRYSTAL_JOY, CARD_ICE_SHIELD, CARD_IMPROVISATION, CARD_KRANG_RUTHLESS_COERCION,
+        CARD_MANA_DRAW, CARD_MARCH, CARD_MIST_FORM, CARD_MYSTERIOUS_BOX, CARD_PATH_FINDING,
+        CARD_PROMISE, CARD_RAGE, CARD_REFRESHING_WALK, CARD_RESTORATION, CARD_RUBY_RING,
+        CARD_STAMINA, CARD_SWIFTNESS, CARD_THREATEN, CARD_TRANQUILITY,
+        CARD_WOLFHAWK_SWIFT_REFLEXES,
+    };
+    use mk_data::enemies::{
+        ENEMY_CRYSTAL_SPRITES, ENEMY_ORC_STONETHROWERS, ENEMY_ORC_WAR_BEASTS, ENEMY_PROWLERS,
+    };
     use mk_types::ids::CardId;
 
     /// Helper to create a game state with one player holding specific cards.
@@ -787,7 +799,7 @@ mod tests {
 
     #[test]
     fn crystal_joy_basic_play_schedules_reclaim_from_card_definition() {
-        let mut state = setup_game(vec!["goldyx_crystal_joy"]);
+        let mut state = setup_game(vec![CARD_GOLDYX_CRYSTAL_JOY]);
         let result = play_card(&mut state, 0, 0, false, None).unwrap();
 
         assert!(matches!(result, CardPlayResult::Complete));
@@ -798,7 +810,7 @@ mod tests {
                 effect: mk_types::effect::CardEndTurnEffect::OfferDiscardReclaim {
                     allow_wounds: false
                 }
-            }] if source_card_id.as_str() == "goldyx_crystal_joy"
+            }] if source_card_id.as_str() == CARD_GOLDYX_CRYSTAL_JOY
         ));
     }
 
@@ -806,7 +818,7 @@ mod tests {
     fn crystal_joy_powered_play_schedules_wound_eligible_reclaim_after_choice() {
         use crate::effect_queue::resolve_pending_choice;
 
-        let mut state = setup_game(vec!["goldyx_crystal_joy"]);
+        let mut state = setup_game(vec![CARD_GOLDYX_CRYSTAL_JOY]);
         give_mana(&mut state, ManaColor::Red);
         let result = play_card(
             &mut state,
@@ -828,13 +840,13 @@ mod tests {
                 effect: mk_types::effect::CardEndTurnEffect::OfferDiscardReclaim {
                     allow_wounds: true
                 }
-            }] if source_card_id.as_str() == "goldyx_crystal_joy"
+            }] if source_card_id.as_str() == CARD_GOLDYX_CRYSTAL_JOY
         ));
     }
 
     #[test]
     fn play_march_basic_gains_2_move() {
-        let mut state = setup_game(vec!["march", "rage"]);
+        let mut state = setup_game(vec![CARD_MARCH, CARD_RAGE]);
         assert_eq!(state.players[0].move_points, 0);
 
         let result = play_card(&mut state, 0, 0, false, None).unwrap();
@@ -843,12 +855,12 @@ mod tests {
         assert_eq!(state.players[0].move_points, 2);
         assert_eq!(state.players[0].hand.len(), 1); // rage remains
         assert_eq!(state.players[0].play_area.len(), 1);
-        assert_eq!(state.players[0].play_area[0].as_str(), "march");
+        assert_eq!(state.players[0].play_area[0].as_str(), CARD_MARCH);
     }
 
     #[test]
     fn play_march_powered_gains_4_move() {
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
         give_mana(&mut state, ManaColor::Green); // march powered by green
 
         let result = play_card(&mut state, 0, 0, true, None).unwrap();
@@ -860,7 +872,7 @@ mod tests {
 
     #[test]
     fn play_promise_basic_gains_2_influence() {
-        let mut state = setup_game(vec!["promise"]);
+        let mut state = setup_game(vec![CARD_PROMISE]);
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         assert_eq!(state.players[0].influence_points, 2);
@@ -868,7 +880,7 @@ mod tests {
 
     #[test]
     fn play_threaten_basic_gains_2_influence() {
-        let mut state = setup_game(vec!["threaten"]);
+        let mut state = setup_game(vec![CARD_THREATEN]);
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         assert_eq!(state.players[0].influence_points, 2);
@@ -876,7 +888,7 @@ mod tests {
 
     #[test]
     fn play_threaten_powered_gains_5_influence_minus_1_rep() {
-        let mut state = setup_game(vec!["threaten"]);
+        let mut state = setup_game(vec![CARD_THREATEN]);
         give_mana(&mut state, ManaColor::Red); // threaten powered by red
 
         play_card(&mut state, 0, 0, true, None).unwrap();
@@ -886,7 +898,7 @@ mod tests {
 
     #[test]
     fn play_rage_basic_returns_choice() {
-        let mut state = setup_game(vec!["rage"]);
+        let mut state = setup_game(vec![CARD_RAGE]);
         // Rage basic is a choice (attack or block), but no combat
         // so attack isn't resolvable. Only block might be if in combat.
         // Actually: both attack and block require combat.
@@ -901,7 +913,7 @@ mod tests {
 
     #[test]
     fn play_tranquility_basic_returns_choice() {
-        let mut state = setup_game(vec!["tranquility"]);
+        let mut state = setup_game(vec![CARD_TRANQUILITY]);
         // Tranquility basic: choice of heal 1 or draw 1
         // Heal requires wounds in hand or wounded units (false here)
         // Draw requires cards in deck (true)
@@ -914,19 +926,19 @@ mod tests {
 
     #[test]
     fn play_sideways_as_move() {
-        let mut state = setup_game(vec!["rage", "march"]);
+        let mut state = setup_game(vec![CARD_RAGE, CARD_MARCH]);
         assert_eq!(state.players[0].move_points, 0);
 
         play_card_sideways(&mut state, 0, 0, SidewaysAs::Move).unwrap();
 
         assert_eq!(state.players[0].move_points, 1);
         assert_eq!(state.players[0].hand.len(), 1); // march remains
-        assert_eq!(state.players[0].play_area[0].as_str(), "rage");
+        assert_eq!(state.players[0].play_area[0].as_str(), CARD_RAGE);
     }
 
     #[test]
     fn play_sideways_as_influence() {
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
 
         play_card_sideways(&mut state, 0, 0, SidewaysAs::Influence).unwrap();
         assert_eq!(state.players[0].influence_points, 1);
@@ -934,7 +946,7 @@ mod tests {
 
     #[test]
     fn play_sideways_as_attack_adds_physical_melee() {
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
 
         play_card_sideways(&mut state, 0, 0, SidewaysAs::Attack).unwrap();
         assert_eq!(state.players[0].combat_accumulator.attack.normal, 1);
@@ -950,7 +962,7 @@ mod tests {
 
     #[test]
     fn play_sideways_as_block_adds_physical() {
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
 
         play_card_sideways(&mut state, 0, 0, SidewaysAs::Block).unwrap();
         assert_eq!(state.players[0].combat_accumulator.block, 1);
@@ -962,7 +974,7 @@ mod tests {
 
     #[test]
     fn invalid_hand_index_returns_error() {
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
 
         let result = play_card(&mut state, 0, 5, false, None);
         assert_eq!(result.unwrap_err(), CardPlayError::InvalidHandIndex);
@@ -979,20 +991,20 @@ mod tests {
 
     #[test]
     fn card_moves_to_play_area() {
-        let mut state = setup_game(vec!["march", "stamina", "rage"]);
+        let mut state = setup_game(vec![CARD_MARCH, CARD_STAMINA, CARD_RAGE]);
 
         play_card(&mut state, 0, 1, false, None).unwrap(); // play stamina (index 1)
 
         assert_eq!(state.players[0].hand.len(), 2);
-        assert_eq!(state.players[0].hand[0].as_str(), "march");
-        assert_eq!(state.players[0].hand[1].as_str(), "rage");
+        assert_eq!(state.players[0].hand[0].as_str(), CARD_MARCH);
+        assert_eq!(state.players[0].hand[1].as_str(), CARD_RAGE);
         assert_eq!(state.players[0].play_area.len(), 1);
-        assert_eq!(state.players[0].play_area[0].as_str(), "stamina");
+        assert_eq!(state.players[0].play_area[0].as_str(), CARD_STAMINA);
     }
 
     #[test]
     fn played_card_from_hand_flag_set() {
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
         assert!(!state.players[0]
             .flags
             .contains(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN));
@@ -1006,7 +1018,7 @@ mod tests {
 
     #[test]
     fn multiple_cards_can_be_played() {
-        let mut state = setup_game(vec!["march", "stamina", "promise"]);
+        let mut state = setup_game(vec![CARD_MARCH, CARD_STAMINA, CARD_PROMISE]);
 
         play_card(&mut state, 0, 0, false, None).unwrap(); // play march
         play_card(&mut state, 0, 0, false, None).unwrap(); // play stamina (now at index 0)
@@ -1020,7 +1032,7 @@ mod tests {
 
     #[test]
     fn concentration_basic_sets_pending_choice() {
-        let mut state = setup_game(vec!["concentration"]);
+        let mut state = setup_game(vec![CARD_CONCENTRATION]);
 
         let result = play_card(&mut state, 0, 0, false, None).unwrap();
         // Concentration basic: choice of blue/white/red mana
@@ -1037,7 +1049,7 @@ mod tests {
 
     #[test]
     fn krang_ruthless_coercion_powered_compound() {
-        let mut state = setup_game(vec!["krang_ruthless_coercion"]);
+        let mut state = setup_game(vec![CARD_KRANG_RUTHLESS_COERCION]);
         give_mana(&mut state, ManaColor::Red); // krang_ruthless_coercion powered by red
 
         play_card(&mut state, 0, 0, true, None).unwrap();
@@ -1047,7 +1059,7 @@ mod tests {
 
     #[test]
     fn sideways_wound_has_zero_value() {
-        let mut state = setup_game(vec!["wound"]);
+        let mut state = setup_game(vec![CARD_WOUND]);
 
         play_card_sideways(&mut state, 0, 0, SidewaysAs::Move).unwrap();
         assert_eq!(state.players[0].move_points, 0); // wound sideways value = 0
@@ -1059,7 +1071,7 @@ mod tests {
     fn concentration_resolve_choice_gains_mana() {
         use crate::effect_queue::resolve_pending_choice;
 
-        let mut state = setup_game(vec!["concentration"]);
+        let mut state = setup_game(vec![CARD_CONCENTRATION]);
         let result = play_card(&mut state, 0, 0, false, None).unwrap();
         assert!(matches!(result, CardPlayResult::PendingChoice));
 
@@ -1076,7 +1088,7 @@ mod tests {
     #[test]
     fn concentration_powered_card_boost_no_targets_skips() {
         // Only "concentration" in hand — after playing it, hand is empty → boost skips
-        let mut state = setup_game(vec!["concentration"]);
+        let mut state = setup_game(vec![CARD_CONCENTRATION]);
         give_mana(&mut state, ManaColor::Green); // concentration powered by green
         let result = play_card(&mut state, 0, 0, true, None).unwrap();
         assert!(matches!(result, CardPlayResult::Complete));
@@ -1087,7 +1099,7 @@ mod tests {
     fn concentration_powered_card_boost_with_target() {
         // "concentration" + "march" in hand — plays concentration powered,
         // CardBoost auto-selects march (only eligible), resolves march powered +2
-        let mut state = setup_game(vec!["concentration", "march"]);
+        let mut state = setup_game(vec![CARD_CONCENTRATION, CARD_MARCH]);
         give_mana(&mut state, ManaColor::Green);
         let result = play_card(&mut state, 0, 0, true, None).unwrap();
         assert!(matches!(result, CardPlayResult::Complete));
@@ -1103,7 +1115,7 @@ mod tests {
         use crate::effect_queue::resolve_pending_choice;
         use mk_types::effect::CardEffect;
 
-        let mut state = setup_game(vec!["concentration", "wolfhawk_swift_reflexes"]);
+        let mut state = setup_game(vec![CARD_CONCENTRATION, CARD_WOLFHAWK_SWIFT_REFLEXES]);
         state.combat = Some(Box::new(CombatState {
             phase: CombatPhase::RangedSiege,
             ..CombatState::default()
@@ -1145,7 +1157,7 @@ mod tests {
 
     #[test]
     fn crystallize_basic_no_mana_skips() {
-        let mut state = setup_game(vec!["crystallize"]);
+        let mut state = setup_game(vec![CARD_CRYSTALLIZE]);
         // No mana tokens → ConvertManaToCrystal skips
         let result = play_card(&mut state, 0, 0, false, None).unwrap();
         assert!(matches!(result, CardPlayResult::Complete));
@@ -1153,7 +1165,7 @@ mod tests {
 
     #[test]
     fn crystallize_basic_with_mana_crystallizes() {
-        let mut state = setup_game(vec!["crystallize"]);
+        let mut state = setup_game(vec![CARD_CRYSTALLIZE]);
         state.players[0].pure_mana.push(mk_types::state::ManaToken {
             color: mk_types::enums::ManaColor::Red,
             source: mk_types::state::ManaTokenSource::Effect,
@@ -1169,7 +1181,7 @@ mod tests {
     fn crystallize_powered_offers_crystal_choice() {
         use crate::effect_queue::resolve_pending_choice;
 
-        let mut state = setup_game(vec!["crystallize"]);
+        let mut state = setup_game(vec![CARD_CRYSTALLIZE]);
         give_mana(&mut state, ManaColor::Blue); // crystallize powered by blue
         let result = play_card(&mut state, 0, 0, true, None).unwrap();
         // Powered crystallize: choice of 4 crystal colors
@@ -1182,7 +1194,7 @@ mod tests {
 
     #[test]
     fn mana_draw_basic_adds_rule_modifier() {
-        let mut state = setup_game(vec!["mana_draw"]);
+        let mut state = setup_game(vec![CARD_MANA_DRAW]);
         let result = play_card(&mut state, 0, 0, false, None).unwrap();
         assert!(matches!(result, CardPlayResult::Complete));
         assert_eq!(state.active_modifiers.len(), 1);
@@ -1192,7 +1204,7 @@ mod tests {
     fn mana_draw_powered_offers_color_choice() {
         use crate::effect_queue::resolve_pending_choice;
 
-        let mut state = setup_game(vec!["mana_draw"]);
+        let mut state = setup_game(vec![CARD_MANA_DRAW]);
         // mana_draw powered effect needs source dice to take from
         state.source.dice = vec![mk_types::state::SourceDie {
             id: mk_types::ids::SourceDieId::from("die_0"),
@@ -1215,7 +1227,7 @@ mod tests {
 
     #[test]
     fn improvisation_basic_discard_and_choice() {
-        let mut state = setup_game(vec!["improvisation", "march"]);
+        let mut state = setup_game(vec![CARD_IMPROVISATION, CARD_MARCH]);
         let result = play_card(&mut state, 0, 0, false, None).unwrap();
         // Improvisation: discard 1 non-wound, then choice of move/influence/attack/block
         // Only march left in hand → discard it → then present choice
@@ -1231,7 +1243,7 @@ mod tests {
         use mk_types::effect::CardEffect;
         // In combat, improvisation's choice should filter out Move and Influence.
         // Attack (melee) and Block remain as valid options → PendingChoice.
-        let mut state = setup_game(vec!["improvisation", "march"]);
+        let mut state = setup_game(vec![CARD_IMPROVISATION, CARD_MARCH]);
         state.combat = Some(Box::new(CombatState::default()));
         state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
 
@@ -1259,11 +1271,11 @@ mod tests {
         use mk_types::effect::CardEffect;
         // In Block phase with a cumbersome enemy, move should be available
         // (can be spent as block against cumbersome). Influence still filtered.
-        let mut state = setup_game(vec!["improvisation", "march"]);
+        let mut state = setup_game(vec![CARD_IMPROVISATION, CARD_MARCH]);
         let mut combat = CombatState::default();
         combat.phase = CombatPhase::Block;
         combat.enemies.push(mk_types::state::CombatEnemy {
-            enemy_id: mk_types::ids::EnemyId::from("orc_stonethrowers"),
+            enemy_id: mk_types::ids::EnemyId::from(ENEMY_ORC_STONETHROWERS),
             instance_id: "enemy_0".into(),
             is_blocked: false,
             is_defeated: false,
@@ -1298,7 +1310,7 @@ mod tests {
 
     #[test]
     fn improvisation_no_non_wound_cards_skips() {
-        let mut state = setup_game(vec!["improvisation"]);
+        let mut state = setup_game(vec![CARD_IMPROVISATION]);
         // After improvisation is played from hand, hand is empty → can't discard
         let result = play_card(&mut state, 0, 0, false, None).unwrap();
         assert!(matches!(result, CardPlayResult::Complete)); // skipped
@@ -1308,7 +1320,7 @@ mod tests {
 
     #[test]
     fn powered_without_mana_returns_error() {
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
         state.source.dice.clear(); // No source dice available
         let result = play_card(&mut state, 0, 0, true, None);
         assert_eq!(result.unwrap_err(), CardPlayError::ManaSourceRequired);
@@ -1319,7 +1331,7 @@ mod tests {
 
     #[test]
     fn powered_with_gold_mana_succeeds() {
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
         give_mana(&mut state, ManaColor::Gold); // gold is wild
         let result = play_card(&mut state, 0, 0, true, None).unwrap();
         assert!(matches!(result, CardPlayResult::Complete));
@@ -1329,7 +1341,7 @@ mod tests {
 
     #[test]
     fn powered_with_crystal_payment() {
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
         state.players[0].crystals.green = 2; // march powered by green
         let result = play_card(&mut state, 0, 0, true, None).unwrap();
         assert!(matches!(result, CardPlayResult::Complete));
@@ -1340,7 +1352,7 @@ mod tests {
 
     #[test]
     fn powered_with_multiple_sources_creates_pending_choice() {
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
         give_mana(&mut state, ManaColor::Green);
         state.players[0].crystals.green = 2;
         let result = play_card(&mut state, 0, 0, true, None).unwrap();
@@ -1359,7 +1371,7 @@ mod tests {
 
     #[test]
     fn powered_wrong_color_mana_fails() {
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
         state.source.dice.clear(); // No source dice available
         give_mana(&mut state, ManaColor::Red); // march needs green, not red
         let result = play_card(&mut state, 0, 0, true, None);
@@ -1370,14 +1382,14 @@ mod tests {
 
     #[test]
     fn get_effective_sideways_value_base_returns_1() {
-        let state = setup_game(vec!["march"]);
+        let state = setup_game(vec![CARD_MARCH]);
         let val = get_effective_sideways_value(&state, 0, false, DeedCardType::BasicAction, Some(BasicManaColor::Green));
         assert_eq!(val, 1);
     }
 
     #[test]
     fn get_effective_sideways_value_wound_returns_0() {
-        let state = setup_game(vec!["wound"]);
+        let state = setup_game(vec![CARD_WOUND]);
         let val = get_effective_sideways_value(&state, 0, true, DeedCardType::Wound, None);
         assert_eq!(val, 0);
     }
@@ -1386,7 +1398,7 @@ mod tests {
     fn get_effective_sideways_value_with_modifier() {
         use mk_types::modifier::*;
         use mk_types::ids::ModifierId;
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
         let pid = state.players[0].id.clone();
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("test_1"),
@@ -1407,7 +1419,7 @@ mod tests {
     fn get_effective_sideways_value_wound_with_for_wounds() {
         use mk_types::modifier::*;
         use mk_types::ids::ModifierId;
-        let mut state = setup_game(vec!["wound"]);
+        let mut state = setup_game(vec![CARD_WOUND]);
         let pid = state.players[0].id.clone();
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("test_1"),
@@ -1428,7 +1440,7 @@ mod tests {
     fn get_effective_sideways_value_card_type_filter() {
         use mk_types::modifier::*;
         use mk_types::ids::ModifierId;
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
         let pid = state.players[0].id.clone();
         // Modifier only for AA/Spell/Artifact
         state.active_modifiers.push(ActiveModifier {
@@ -1455,7 +1467,7 @@ mod tests {
     fn get_effective_sideways_value_no_mana_condition() {
         use mk_types::modifier::*;
         use mk_types::ids::ModifierId;
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
         let pid = state.players[0].id.clone();
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("test_1"),
@@ -1480,8 +1492,8 @@ mod tests {
     #[test]
     fn power_of_pain_wound_sideways_enhanced() {
         use crate::action_pipeline;
-        let mut state = setup_game(vec!["wound"]);
-        let skill_id = mk_types::ids::SkillId::from("arythea_power_of_pain");
+        let mut state = setup_game(vec![CARD_WOUND]);
+        let skill_id = mk_types::ids::SkillId::from(SKILL_ARYTHEA_POWER_OF_PAIN);
         state.players[0].skills.push(skill_id.clone());
         // Activate skill
         action_pipeline::apply_power_of_pain_pub(&mut state, 0, &skill_id);
@@ -1494,8 +1506,8 @@ mod tests {
     #[test]
     fn power_of_pain_consumed_after_wound_play() {
         use crate::action_pipeline;
-        let mut state = setup_game(vec!["wound"]);
-        let skill_id = mk_types::ids::SkillId::from("arythea_power_of_pain");
+        let mut state = setup_game(vec![CARD_WOUND]);
+        let skill_id = mk_types::ids::SkillId::from(SKILL_ARYTHEA_POWER_OF_PAIN);
         state.players[0].skills.push(skill_id.clone());
         // Activate skill
         action_pipeline::apply_power_of_pain_pub(&mut state, 0, &skill_id);
@@ -1566,7 +1578,7 @@ mod tests {
     #[test]
     fn refreshing_walk_basic_outside_combat_heals() {
         // InCombat=false → else branch: Compound(Move 2, Heal 1)
-        let mut state = setup_game(vec!["refreshing_walk", "wound"]);
+        let mut state = setup_game(vec![CARD_REFRESHING_WALK, CARD_WOUND]);
         let result = play_card(&mut state, 0, 0, false, None).unwrap();
         assert!(matches!(result, CardPlayResult::Complete));
         assert_eq!(state.players[0].move_points, 2);
@@ -1575,7 +1587,7 @@ mod tests {
             state.players[0]
                 .hand
                 .iter()
-                .filter(|c| c.as_str() == "wound")
+                .filter(|c| c.as_str() == CARD_WOUND)
                 .count(),
             0
         );
@@ -1584,7 +1596,7 @@ mod tests {
     #[test]
     fn refreshing_walk_basic_in_combat_no_heal() {
         // InCombat=true → then branch: GainMove 2 only
-        let mut state = setup_game(vec!["refreshing_walk", "wound"]);
+        let mut state = setup_game(vec![CARD_REFRESHING_WALK, CARD_WOUND]);
         state.combat = Some(Box::new(CombatState {
             phase: CombatPhase::RangedSiege,
             ..CombatState::default()
@@ -1594,17 +1606,17 @@ mod tests {
         assert_eq!(state.players[0].move_points, 2);
         // Wound stays in hand — no healing in the combat branch
         assert_eq!(state.players[0].hand.len(), 1);
-        assert_eq!(state.players[0].hand[0].as_str(), "wound");
+        assert_eq!(state.players[0].hand[0].as_str(), CARD_WOUND);
     }
 
     #[test]
     fn restoration_powered_on_forest_heals_5() {
         // OnTerrain{Forest} → then: Heal 5
-        let mut state = setup_game(vec!["restoration"]);
+        let mut state = setup_game(vec![CARD_RESTORATION]);
         give_strong_spell_mana(&mut state, ManaColor::Green);
         // Add 5 wounds to hand
         for _ in 0..5 {
-            state.players[0].hand.push(CardId::from("wound"));
+            state.players[0].hand.push(CardId::from(CARD_WOUND));
         }
         place_player_on_terrain(&mut state, Terrain::Forest);
         let result = play_card(&mut state, 0, 0, true, None).unwrap();
@@ -1614,7 +1626,7 @@ mod tests {
             state.players[0]
                 .hand
                 .iter()
-                .filter(|c| c.as_str() == "wound")
+                .filter(|c| c.as_str() == CARD_WOUND)
                 .count(),
             0
         );
@@ -1623,11 +1635,11 @@ mod tests {
     #[test]
     fn restoration_powered_off_forest_heals_3() {
         // OnTerrain{Forest} condition false → else: Heal 3
-        let mut state = setup_game(vec!["restoration"]);
+        let mut state = setup_game(vec![CARD_RESTORATION]);
         give_strong_spell_mana(&mut state, ManaColor::Green);
         // Add 5 wounds to hand
         for _ in 0..5 {
-            state.players[0].hand.push(CardId::from("wound"));
+            state.players[0].hand.push(CardId::from(CARD_WOUND));
         }
         place_player_on_terrain(&mut state, Terrain::Plains);
         let result = play_card(&mut state, 0, 0, true, None).unwrap();
@@ -1637,7 +1649,7 @@ mod tests {
             state.players[0]
                 .hand
                 .iter()
-                .filter(|c| c.as_str() == "wound")
+                .filter(|c| c.as_str() == CARD_WOUND)
                 .count(),
             2
         );
@@ -1647,9 +1659,9 @@ mod tests {
 
     #[test]
     fn fireball_basic_fire_ranged_5_in_combat() {
-        let mut state = setup_game(vec!["fireball"]);
+        let mut state = setup_game(vec![CARD_FIREBALL]);
         give_mana(&mut state, ManaColor::Red); // fireball is red spell
-        setup_combat_with_enemies(&mut state, &["prowlers"]);
+        setup_combat_with_enemies(&mut state, &[ENEMY_PROWLERS]);
         let result = play_card(&mut state, 0, 0, false, None).unwrap();
         assert!(matches!(result, CardPlayResult::Complete));
         assert_eq!(state.players[0].combat_accumulator.attack.ranged, 5);
@@ -1665,9 +1677,9 @@ mod tests {
 
     #[test]
     fn fireball_powered_wound_and_siege_fire_8() {
-        let mut state = setup_game(vec!["fireball"]);
+        let mut state = setup_game(vec![CARD_FIREBALL]);
         give_strong_spell_mana(&mut state, ManaColor::Red);
-        setup_combat_with_enemies(&mut state, &["prowlers"]);
+        setup_combat_with_enemies(&mut state, &[ENEMY_PROWLERS]);
         let result = play_card(&mut state, 0, 0, true, None).unwrap();
         assert!(matches!(result, CardPlayResult::Complete));
         // Compound: TakeWound + Siege Fire 8
@@ -1684,13 +1696,13 @@ mod tests {
         assert!(state.players[0]
             .hand
             .iter()
-            .any(|c| c.as_str() == "wound"));
+            .any(|c| c.as_str() == CARD_WOUND));
     }
 
     #[test]
     fn fireball_basic_skips_without_combat() {
         // Ranged attack is only resolvable in combat → skips
-        let mut state = setup_game(vec!["fireball"]);
+        let mut state = setup_game(vec![CARD_FIREBALL]);
         give_mana(&mut state, ManaColor::Red);
         let result = play_card(&mut state, 0, 0, false, None).unwrap();
         assert!(matches!(result, CardPlayResult::Complete));
@@ -1701,8 +1713,8 @@ mod tests {
     #[test]
     fn rage_basic_in_combat_presents_choice() {
         // Rage basic: Choice(Attack 2 melee, Block 2) — both resolvable in Attack phase
-        let mut state = setup_game(vec!["rage"]);
-        setup_combat_with_enemies(&mut state, &["prowlers"]);
+        let mut state = setup_game(vec![CARD_RAGE]);
+        setup_combat_with_enemies(&mut state, &[ENEMY_PROWLERS]);
         state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
         let result = play_card(&mut state, 0, 0, false, None).unwrap();
         assert!(matches!(result, CardPlayResult::PendingChoice));
@@ -1716,9 +1728,9 @@ mod tests {
     #[test]
     fn rage_powered_in_combat_attack_4() {
         // Rage powered: GainAttack 4 melee (no choice)
-        let mut state = setup_game(vec!["rage"]);
+        let mut state = setup_game(vec![CARD_RAGE]);
         give_mana(&mut state, ManaColor::Red);
-        setup_combat_with_enemies(&mut state, &["prowlers"]);
+        setup_combat_with_enemies(&mut state, &[ENEMY_PROWLERS]);
         let result = play_card(&mut state, 0, 0, true, None).unwrap();
         assert!(matches!(result, CardPlayResult::Complete));
         assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
@@ -1727,9 +1739,9 @@ mod tests {
     #[test]
     fn swiftness_powered_ranged_attack_3() {
         // Swiftness basic = Move 2, powered = Ranged Attack 3 (completely different!)
-        let mut state = setup_game(vec!["swiftness"]);
+        let mut state = setup_game(vec![CARD_SWIFTNESS]);
         give_mana(&mut state, ManaColor::White);
-        setup_combat_with_enemies(&mut state, &["prowlers"]);
+        setup_combat_with_enemies(&mut state, &[ENEMY_PROWLERS]);
         let result = play_card(&mut state, 0, 0, true, None).unwrap();
         assert!(matches!(result, CardPlayResult::Complete));
         assert_eq!(state.players[0].combat_accumulator.attack.ranged, 3);
@@ -1738,8 +1750,8 @@ mod tests {
 
     #[test]
     fn ice_shield_basic_ice_block_3() {
-        let mut state = setup_game(vec!["ice_shield"]);
-        setup_combat_with_enemies(&mut state, &["prowlers"]);
+        let mut state = setup_game(vec![CARD_ICE_SHIELD]);
+        setup_combat_with_enemies(&mut state, &[ENEMY_PROWLERS]);
         let result = play_card(&mut state, 0, 0, false, None).unwrap();
         assert!(matches!(result, CardPlayResult::Complete));
         assert_eq!(state.players[0].combat_accumulator.block, 3);
@@ -1751,11 +1763,11 @@ mod tests {
     #[test]
     fn ice_shield_powered_block_plus_select_enemy() {
         // Powered: Compound(Ice Block 3, SelectCombatEnemy{armor -3, min 1, exclude ice})
-        let mut state = setup_game(vec!["ice_shield"]);
+        let mut state = setup_game(vec![CARD_ICE_SHIELD]);
         give_mana(&mut state, ManaColor::Blue);
         // prowlers: no ice resistance → eligible
         // crystal_sprites: ice resistance → excluded
-        setup_combat_with_enemies(&mut state, &["prowlers", "crystal_sprites"]);
+        setup_combat_with_enemies(&mut state, &[ENEMY_PROWLERS, ENEMY_CRYSTAL_SPRITES]);
         let result = play_card(&mut state, 0, 0, true, None).unwrap();
         // Ice block 3 applied
         assert_eq!(state.players[0].combat_accumulator.block, 3);
@@ -1781,9 +1793,9 @@ mod tests {
     #[test]
     fn ice_shield_powered_all_ice_resistant_skips_targeting() {
         // If all enemies have ice resistance, SelectCombatEnemy fizzles
-        let mut state = setup_game(vec!["ice_shield"]);
+        let mut state = setup_game(vec![CARD_ICE_SHIELD]);
         give_mana(&mut state, ManaColor::Blue);
-        setup_combat_with_enemies(&mut state, &["crystal_sprites", "orc_war_beasts"]);
+        setup_combat_with_enemies(&mut state, &[ENEMY_CRYSTAL_SPRITES, ENEMY_ORC_WAR_BEASTS]);
         let result = play_card(&mut state, 0, 0, true, None).unwrap();
         assert!(matches!(result, CardPlayResult::Complete));
         assert_eq!(state.players[0].combat_accumulator.block, 3); // block still applied
@@ -1804,7 +1816,7 @@ mod tests {
 
     #[test]
     fn ambush_basic_move_2_plus_modifier() {
-        let mut state = setup_game(vec!["ambush"]);
+        let mut state = setup_game(vec![CARD_AMBUSH]);
         let result = play_card(&mut state, 0, 0, false, None).unwrap();
         assert!(matches!(result, CardPlayResult::Complete));
         assert_eq!(state.players[0].move_points, 2);
@@ -1824,7 +1836,7 @@ mod tests {
 
     #[test]
     fn ambush_powered_move_4_plus_enhanced_modifier() {
-        let mut state = setup_game(vec!["ambush"]);
+        let mut state = setup_game(vec![CARD_AMBUSH]);
         give_mana(&mut state, ManaColor::Green);
         let result = play_card(&mut state, 0, 0, true, None).unwrap();
         assert!(matches!(result, CardPlayResult::Complete));
@@ -1845,9 +1857,9 @@ mod tests {
     #[test]
     fn burning_shield_basic_fire_block_4_plus_modifier() {
         // Burning Shield: Compound(Fire Block 4, ApplyModifier BurningShieldActive{Attack})
-        let mut state = setup_game(vec!["burning_shield"]);
+        let mut state = setup_game(vec![CARD_BURNING_SHIELD]);
         give_mana(&mut state, ManaColor::Red); // spell cost
-        setup_combat_with_enemies(&mut state, &["prowlers"]);
+        setup_combat_with_enemies(&mut state, &[ENEMY_PROWLERS]);
         let result = play_card(&mut state, 0, 0, false, None).unwrap();
         assert!(matches!(result, CardPlayResult::Complete));
         assert_eq!(state.players[0].combat_accumulator.block, 4);
@@ -1870,9 +1882,9 @@ mod tests {
 
     #[test]
     fn burning_shield_powered_destroy_mode_modifier() {
-        let mut state = setup_game(vec!["burning_shield"]);
+        let mut state = setup_game(vec![CARD_BURNING_SHIELD]);
         give_strong_spell_mana(&mut state, ManaColor::Red);
-        setup_combat_with_enemies(&mut state, &["prowlers"]);
+        setup_combat_with_enemies(&mut state, &[ENEMY_PROWLERS]);
         let result = play_card(&mut state, 0, 0, true, None).unwrap();
         assert!(matches!(result, CardPlayResult::Complete));
         assert_eq!(state.players[0].combat_accumulator.block, 4);
@@ -1892,7 +1904,7 @@ mod tests {
 
     #[test]
     fn frost_bridge_basic_swamp_cost_modifier() {
-        let mut state = setup_game(vec!["frost_bridge"]);
+        let mut state = setup_game(vec![CARD_FROST_BRIDGE]);
         let result = play_card(&mut state, 0, 0, false, None).unwrap();
         assert!(matches!(result, CardPlayResult::Complete));
         assert_eq!(state.players[0].move_points, 2);
@@ -1923,7 +1935,7 @@ mod tests {
 
     #[test]
     fn frost_bridge_powered_lake_and_swamp_modifiers() {
-        let mut state = setup_game(vec!["frost_bridge"]);
+        let mut state = setup_game(vec![CARD_FROST_BRIDGE]);
         give_mana(&mut state, ManaColor::Blue);
         let result = play_card(&mut state, 0, 0, true, None).unwrap();
         assert!(matches!(result, CardPlayResult::Complete));
@@ -1954,7 +1966,7 @@ mod tests {
 
     #[test]
     fn mist_form_basic_all_terrain_modifier() {
-        let mut state = setup_game(vec!["mist_form"]);
+        let mut state = setup_game(vec![CARD_MIST_FORM]);
         give_mana(&mut state, ManaColor::Blue); // spell cost
         let result = play_card(&mut state, 0, 0, false, None).unwrap();
         assert!(matches!(result, CardPlayResult::Complete));
@@ -1978,7 +1990,7 @@ mod tests {
 
     #[test]
     fn mist_form_powered_resistances_and_wound_immunity() {
-        let mut state = setup_game(vec!["mist_form"]);
+        let mut state = setup_game(vec![CARD_MIST_FORM]);
         give_strong_spell_mana(&mut state, ManaColor::Blue);
         let result = play_card(&mut state, 0, 0, true, None).unwrap();
         assert!(matches!(result, CardPlayResult::Complete));
@@ -1999,7 +2011,7 @@ mod tests {
     #[test]
     fn crystallize_multiple_same_color_auto_resolves() {
         // 3 green tokens → single color available → auto-resolves (no choice)
-        let mut state = setup_game(vec!["crystallize"]);
+        let mut state = setup_game(vec![CARD_CRYSTALLIZE]);
         for _ in 0..3 {
             give_mana(&mut state, ManaColor::Green);
         }
@@ -2012,7 +2024,7 @@ mod tests {
     #[test]
     fn crystallize_only_black_mana_skips() {
         // Black mana is not crystallizable → ConvertManaToCrystal skips
-        let mut state = setup_game(vec!["crystallize"]);
+        let mut state = setup_game(vec![CARD_CRYSTALLIZE]);
         give_mana(&mut state, ManaColor::Black);
         let result = play_card(&mut state, 0, 0, false, None).unwrap();
         assert!(matches!(result, CardPlayResult::Complete));
@@ -2030,7 +2042,7 @@ mod tests {
     fn frost_bridge_powered_makes_lake_passable() {
         use crate::movement::evaluate_move_entry;
 
-        let mut state = setup_game(vec!["frost_bridge"]);
+        let mut state = setup_game(vec![CARD_FROST_BRIDGE]);
         give_mana(&mut state, ManaColor::Blue);
         play_card(&mut state, 0, 0, true, None).unwrap();
 
@@ -2062,7 +2074,7 @@ mod tests {
     fn frost_bridge_basic_lake_still_impassable() {
         use crate::movement::evaluate_move_entry;
 
-        let mut state = setup_game(vec!["frost_bridge"]);
+        let mut state = setup_game(vec![CARD_FROST_BRIDGE]);
         play_card(&mut state, 0, 0, false, None).unwrap(); // basic only
 
         let lake_coord = HexCoord { q: 6, r: 5 };
@@ -2091,7 +2103,7 @@ mod tests {
     fn mist_form_basic_reduces_forest_to_2() {
         use crate::movement::evaluate_move_entry;
 
-        let mut state = setup_game(vec!["mist_form"]);
+        let mut state = setup_game(vec![CARD_MIST_FORM]);
         give_mana(&mut state, ManaColor::Blue);
         play_card(&mut state, 0, 0, false, None).unwrap();
 
@@ -2119,7 +2131,7 @@ mod tests {
     fn mist_form_makes_lake_passable() {
         use crate::movement::evaluate_move_entry;
 
-        let mut state = setup_game(vec!["mist_form"]);
+        let mut state = setup_game(vec![CARD_MIST_FORM]);
         give_mana(&mut state, ManaColor::Blue);
         play_card(&mut state, 0, 0, false, None).unwrap();
 
@@ -2150,7 +2162,7 @@ mod tests {
     fn mist_form_prohibits_mountain() {
         use crate::movement::evaluate_move_entry;
 
-        let mut state = setup_game(vec!["mist_form"]);
+        let mut state = setup_game(vec![CARD_MIST_FORM]);
         give_mana(&mut state, ManaColor::Blue);
         play_card(&mut state, 0, 0, false, None).unwrap();
 
@@ -2191,7 +2203,7 @@ mod tests {
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("attack_block_bonus_mod"),
             source: ModifierSource::Card {
-                card_id: CardId::from("ambush"),
+                card_id: CardId::from(CARD_AMBUSH),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Turn,
@@ -2213,7 +2225,7 @@ mod tests {
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("movement_bonus_mod"),
             source: ModifierSource::Card {
-                card_id: CardId::from("path_finding"),
+                card_id: CardId::from(CARD_PATH_FINDING),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Turn,
@@ -2229,8 +2241,8 @@ mod tests {
 
     #[test]
     fn sideways_attack_consumes_attack_block_bonus() {
-        let mut state = setup_game(vec!["march"]);
-        setup_combat_with_enemies(&mut state, &["prowlers"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
+        setup_combat_with_enemies(&mut state, &[ENEMY_PROWLERS]);
         push_attack_block_bonus(&mut state, 0, 1, 2, None);
 
         play_card_sideways(&mut state, 0, 0, SidewaysAs::Attack).unwrap();
@@ -2246,8 +2258,8 @@ mod tests {
 
     #[test]
     fn sideways_block_consumes_attack_block_bonus() {
-        let mut state = setup_game(vec!["march"]);
-        setup_combat_with_enemies(&mut state, &["prowlers"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
+        setup_combat_with_enemies(&mut state, &[ENEMY_PROWLERS]);
         push_attack_block_bonus(&mut state, 0, 1, 2, None);
 
         play_card_sideways(&mut state, 0, 0, SidewaysAs::Block).unwrap();
@@ -2263,7 +2275,7 @@ mod tests {
 
     #[test]
     fn sideways_move_does_not_consume_attack_block_bonus() {
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
         state.round_phase = RoundPhase::PlayerTurns;
         push_attack_block_bonus(&mut state, 0, 1, 2, None);
 
@@ -2279,8 +2291,8 @@ mod tests {
 
     #[test]
     fn sideways_attack_uses_ranged_siege_bonus_in_ranged_phase() {
-        let mut state = setup_game(vec!["march"]);
-        setup_combat_with_enemies(&mut state, &["prowlers"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
+        setup_combat_with_enemies(&mut state, &[ENEMY_PROWLERS]);
         // ranged_siege_attack_bonus=3 vs normal attack_bonus=1
         push_attack_block_bonus(&mut state, 0, 1, 2, Some(3));
 
@@ -2295,7 +2307,7 @@ mod tests {
 
     #[test]
     fn sideways_move_consumes_movement_bonus() {
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
         state.round_phase = RoundPhase::PlayerTurns;
         push_movement_bonus(&mut state, 0, 2);
 
@@ -2315,7 +2327,7 @@ mod tests {
 
     #[test]
     fn non_depleted_die_always_available() {
-        let state = setup_game(vec!["march"]);
+        let state = setup_game(vec![CARD_MARCH]);
         let die = SourceDie {
             id: mk_types::ids::SourceDieId::from("die_1"),
             color: ManaColor::Gold,
@@ -2327,7 +2339,7 @@ mod tests {
 
     #[test]
     fn depleted_gold_die_unavailable_without_override() {
-        let state = setup_game(vec!["march"]);
+        let state = setup_game(vec![CARD_MARCH]);
         let die = SourceDie {
             id: mk_types::ids::SourceDieId::from("die_1"),
             color: ManaColor::Gold,
@@ -2341,12 +2353,12 @@ mod tests {
     fn depleted_gold_die_available_with_allow_gold_at_night() {
         use mk_types::modifier::*;
         use mk_types::ids::ModifierId;
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
         let pid = state.players[0].id.clone();
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("rule_1"),
             source: ModifierSource::Card {
-                card_id: CardId::from("amulet_of_the_sun"),
+                card_id: CardId::from(CARD_AMULET_OF_THE_SUN),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Turn,
@@ -2370,12 +2382,12 @@ mod tests {
     fn depleted_black_die_available_with_allow_black_at_day() {
         use mk_types::modifier::*;
         use mk_types::ids::ModifierId;
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
         let pid = state.players[0].id.clone();
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("rule_1"),
             source: ModifierSource::Card {
-                card_id: CardId::from("amulet_of_darkness"),
+                card_id: CardId::from(CARD_AMULET_OF_DARKNESS),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Turn,
@@ -2399,13 +2411,13 @@ mod tests {
     fn depleted_red_die_never_available_with_override() {
         use mk_types::modifier::*;
         use mk_types::ids::ModifierId;
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
         let pid = state.players[0].id.clone();
         // AllowGoldAtNight doesn't help a Red die
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("rule_1"),
             source: ModifierSource::Card {
-                card_id: CardId::from("amulet_of_the_sun"),
+                card_id: CardId::from(CARD_AMULET_OF_THE_SUN),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Turn,
@@ -2431,7 +2443,7 @@ mod tests {
 
     #[test]
     fn destroy_on_powered_removes_from_play_area() {
-        let mut state = setup_game(vec!["ruby_ring"]);
+        let mut state = setup_game(vec![CARD_RUBY_RING]);
         // ruby_ring is free-powered (no mana required)
 
         let result = play_card(&mut state, 0, 0, true, None).unwrap();
@@ -2439,12 +2451,12 @@ mod tests {
 
         // Card should NOT be in play area (destroyed)
         assert!(
-            !state.players[0].play_area.iter().any(|c| c.as_str() == "ruby_ring"),
+            !state.players[0].play_area.iter().any(|c| c.as_str() == CARD_RUBY_RING),
             "Destroyed artifact should not be in play_area"
         );
         // Card should be in removed_cards
         assert!(
-            state.players[0].removed_cards.iter().any(|c| c.as_str() == "ruby_ring"),
+            state.players[0].removed_cards.iter().any(|c| c.as_str() == CARD_RUBY_RING),
             "Destroyed artifact should be in removed_cards"
         );
     }
@@ -2453,7 +2465,7 @@ mod tests {
     fn destroy_on_powered_modifier_persists_after_destruction() {
         use mk_types::modifier::ModifierEffect;
 
-        let mut state = setup_game(vec!["ruby_ring"]);
+        let mut state = setup_game(vec![CARD_RUBY_RING]);
         // ruby_ring is free-powered (no mana required)
 
         play_card(&mut state, 0, 0, true, None).unwrap();
@@ -2468,7 +2480,7 @@ mod tests {
         );
         // Card is in removed_cards
         assert!(
-            state.players[0].removed_cards.iter().any(|c| c.as_str() == "ruby_ring"),
+            state.players[0].removed_cards.iter().any(|c| c.as_str() == CARD_RUBY_RING),
             "Card should be destroyed"
         );
     }
@@ -2478,15 +2490,15 @@ mod tests {
         use mk_types::state::MysteriousBoxState;
         use mk_types::state::MysteriousBoxUsage;
 
-        let mut state = setup_game(vec!["mysterious_box"]);
+        let mut state = setup_game(vec![CARD_MYSTERIOUS_BOX]);
         // Set up mysterious box state as Powered (simulates the usage tracking)
         state.players[0].mysterious_box_state = Some(MysteriousBoxState {
-            revealed_artifact_id: CardId::from("ruby_ring"),
+            revealed_artifact_id: CardId::from(CARD_RUBY_RING),
             used_as: MysteriousBoxUsage::Powered,
             played_card_from_hand_before_play: true,
         });
         // Card is in play_area (as it would be after being played)
-        state.players[0].play_area.push(CardId::from("mysterious_box"));
+        state.players[0].play_area.push(CardId::from(CARD_MYSTERIOUS_BOX));
 
         // Mark card played to satisfy end_turn minimum requirement
         state.players[0].flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -2502,12 +2514,12 @@ mod tests {
         assert!(state.players[0].mysterious_box_state.is_none());
         // Card should be in removed_cards
         assert!(
-            state.players[0].removed_cards.iter().any(|c| c.as_str() == "mysterious_box"),
+            state.players[0].removed_cards.iter().any(|c| c.as_str() == CARD_MYSTERIOUS_BOX),
             "Mysterious box should be in removed_cards after powered end-turn cleanup"
         );
         // Not in play_area
         assert!(
-            !state.players[0].play_area.iter().any(|c| c.as_str() == "mysterious_box"),
+            !state.players[0].play_area.iter().any(|c| c.as_str() == CARD_MYSTERIOUS_BOX),
             "Mysterious box should not be in play_area"
         );
     }
@@ -2521,14 +2533,14 @@ mod tests {
         use mk_types::modifier::*;
         use mk_types::ids::ModifierId;
 
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
         state.time_of_day = TimeOfDay::Night;
         let pid = state.players[0].id.clone();
 
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("sun_amulet"),
             source: ModifierSource::Card {
-                card_id: CardId::from("amulet_of_the_sun"),
+                card_id: CardId::from(CARD_AMULET_OF_THE_SUN),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Turn,
@@ -2557,14 +2569,14 @@ mod tests {
         use mk_types::modifier::*;
         use mk_types::ids::ModifierId;
 
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
         state.time_of_day = TimeOfDay::Day;
         let pid = state.players[0].id.clone();
 
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("dark_amulet"),
             source: ModifierSource::Card {
-                card_id: CardId::from("amulet_of_darkness"),
+                card_id: CardId::from(CARD_AMULET_OF_DARKNESS),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Turn,
@@ -2590,7 +2602,7 @@ mod tests {
 
     #[test]
     fn no_override_gold_die_stays_depleted_at_night() {
-        let mut state = setup_game(vec!["march"]);
+        let mut state = setup_game(vec![CARD_MARCH]);
         state.time_of_day = TimeOfDay::Night;
         // No override active
 
@@ -2612,7 +2624,7 @@ mod tests {
 
     #[test]
     fn artifact_free_powered_play_without_mana() {
-        let mut state = setup_game(vec!["ruby_ring"]);
+        let mut state = setup_game(vec![CARD_RUBY_RING]);
         // No mana available at all — dice cleared in setup_game, no tokens given
 
         let result = play_card(&mut state, 0, 0, true, None).unwrap();
@@ -2620,18 +2632,18 @@ mod tests {
 
         // Card destroyed (moved to removed_cards)
         assert!(
-            state.players[0].removed_cards.iter().any(|c| c.as_str() == "ruby_ring"),
+            state.players[0].removed_cards.iter().any(|c| c.as_str() == CARD_RUBY_RING),
             "Free-powered artifact should be destroyed"
         );
         assert!(
-            !state.players[0].play_area.iter().any(|c| c.as_str() == "ruby_ring"),
+            !state.players[0].play_area.iter().any(|c| c.as_str() == CARD_RUBY_RING),
             "Free-powered artifact should not remain in play area"
         );
     }
 
     #[test]
     fn artifact_free_powered_play_does_not_consume_mana() {
-        let mut state = setup_game(vec!["ruby_ring"]);
+        let mut state = setup_game(vec![CARD_RUBY_RING]);
         give_mana(&mut state, ManaColor::Red);
         let initial_mana_count = state.players[0].pure_mana.len();
 

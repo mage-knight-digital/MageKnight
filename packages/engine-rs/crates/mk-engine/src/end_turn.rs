@@ -1647,6 +1647,21 @@ fn apply_plunder_decision(state: &mut GameState, player_idx: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mk_data::cards::{
+        CARD_BANNER_OF_PROTECTION, CARD_GOLDYX_CRYSTAL_JOY, CARD_MANA_STORM, CARD_MARCH,
+        CARD_MOUNTAIN_LORE, CARD_PROMISE, CARD_RAGE, CARD_RUBY_RING, CARD_STAMINA,
+        CARD_STEADY_TEMPO, CARD_SWIFTNESS, CARD_THREATEN,
+    };
+    use mk_data::enemies::ENEMY_PROWLERS;
+    use mk_data::enemy_piles::format_enemy_token_id;
+    use mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_3P;
+    use mk_data::tactics::{
+        TACTIC_EARLY_BIRD, TACTIC_FROM_THE_DUSK, TACTIC_MANA_STEAL, TACTIC_THE_RIGHT_MOMENT,
+    };
+    use mk_data::units::{
+        UNIT_FIRE_MAGES, UNIT_FORESTERS, UNIT_HERBALIST, UNIT_ICE_MAGES, UNIT_PEASANTS,
+        UNIT_SCOUTS, UNIT_THUGS,
+    };
     use crate::card_play::{play_card, play_card_sideways};
     use crate::setup::create_solo_game;
     use mk_types::ids::{CardId, TacticId};
@@ -1663,7 +1678,7 @@ mod tests {
         state.players[0]
             .scheduled_card_effects
             .push(mk_types::effect::ScheduledCardEffect {
-                source_card_id: CardId::from("goldyx_crystal_joy"),
+                source_card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
                 effect: mk_types::effect::CardEndTurnEffect::OfferDiscardReclaim { allow_wounds },
             });
     }
@@ -1694,7 +1709,7 @@ mod tests {
 
     #[test]
     fn end_turn_requires_card_played() {
-        let mut state = setup_playing_game(vec!["march", "rage"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH, CARD_RAGE]);
         // Haven't played any card
         let result = end_turn(&mut state, 0);
         assert_eq!(
@@ -1707,10 +1722,10 @@ mod tests {
     fn end_turn_rule_5a_empty_hand_with_deck() {
         // Rule 5a: if hand is empty but deed deck has cards, end turn is allowed
         // without playing/discarding a card.
-        let mut state = setup_playing_game(vec!["march", "rage"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH, CARD_RAGE]);
         state.players[0].hand.clear();
         // Deck still has cards (setup_playing_game puts cards in hand, add some to deck)
-        state.players[0].deck.push(CardId::from("stamina"));
+        state.players[0].deck.push(CardId::from(CARD_STAMINA));
 
         let result = end_turn(&mut state, 0);
         assert!(result.is_ok(), "EndTurn should succeed with empty hand and non-empty deck");
@@ -1718,7 +1733,7 @@ mod tests {
 
     #[test]
     fn end_turn_succeeds_after_card_play() {
-        let mut state = setup_playing_game(vec!["march", "rage"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH, CARD_RAGE]);
         play_card(&mut state, 0, 0, false, None).unwrap(); // play march
 
         let result = end_turn(&mut state, 0).unwrap();
@@ -1737,11 +1752,11 @@ mod tests {
 
     #[test]
     fn end_turn_moves_play_area_to_discard() {
-        let mut state = setup_playing_game(vec!["march", "rage"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH, CARD_RAGE]);
         play_card(&mut state, 0, 0, false, None).unwrap(); // march → play area
 
         assert_eq!(state.players[0].play_area.len(), 1);
-        assert_eq!(state.players[0].play_area[0].as_str(), "march");
+        assert_eq!(state.players[0].play_area[0].as_str(), CARD_MARCH);
 
         end_turn(&mut state, 0).unwrap();
 
@@ -1750,12 +1765,12 @@ mod tests {
         assert!(state.players[0]
             .discard
             .iter()
-            .any(|c| c.as_str() == "march"));
+            .any(|c| c.as_str() == CARD_MARCH));
     }
 
     #[test]
     fn end_turn_draws_up_to_hand_limit() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         // Start with 1 card in hand, deck has ~15 cards
         // Ensure deck has cards
         state.players[0].deck = (0..10)
@@ -1774,7 +1789,7 @@ mod tests {
 
     #[test]
     fn end_turn_doesnt_reshuffle_mid_round() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = vec![CardId::from("only_card")];
         // hand=1, deck=1
 
@@ -1795,7 +1810,7 @@ mod tests {
 
     #[test]
     fn end_turn_resets_move_points() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         play_card(&mut state, 0, 0, false, None).unwrap();
         assert_eq!(state.players[0].move_points, 2);
 
@@ -1805,7 +1820,7 @@ mod tests {
 
     #[test]
     fn end_turn_resets_influence_points() {
-        let mut state = setup_playing_game(vec!["promise"]);
+        let mut state = setup_playing_game(vec![CARD_PROMISE]);
         play_card(&mut state, 0, 0, false, None).unwrap();
         assert_eq!(state.players[0].influence_points, 2);
 
@@ -1815,7 +1830,7 @@ mod tests {
 
     #[test]
     fn end_turn_clears_flags() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         play_card(&mut state, 0, 0, false, None).unwrap();
         assert!(state.players[0]
             .flags
@@ -1832,7 +1847,7 @@ mod tests {
 
     #[test]
     fn end_turn_clears_used_mana_from_source_flag() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state
             .players[0]
             .flags
@@ -1850,7 +1865,7 @@ mod tests {
 
     #[test]
     fn end_turn_clears_mana_tokens() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].pure_mana.push(ManaToken {
             color: ManaColor::Red,
             source: ManaTokenSource::Effect,
@@ -1864,7 +1879,7 @@ mod tests {
 
     #[test]
     fn end_turn_preserves_crystals() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].crystals.red = 2;
         state.players[0].crystals.blue = 1;
 
@@ -1881,7 +1896,7 @@ mod tests {
 
     #[test]
     fn end_turn_returns_dice() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         let die_id = state.source.dice[0].id.clone();
         let player_id = state.players[0].id.clone();
 
@@ -1904,7 +1919,7 @@ mod tests {
 
     #[test]
     fn end_turn_level_up_from_fame() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].fame = 8; // Level 3 threshold
         state.players[0].level = 1; // But still at level 1
 
@@ -1922,7 +1937,7 @@ mod tests {
         // Level thresholds: L2=3, L3=8. Start at fame=6 (L2), level=1.
         // Level-up: crosses L2 (lines_crossed=1) → bonus +1 fame → fame=7.
         // 7 < 8, so no further crossing. Final: level=2, fame=7.
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.scenario_config.fame_per_level_crossed = 1;
         state.players[0].fame = 6;
         state.players[0].level = 1;
@@ -1939,7 +1954,7 @@ mod tests {
         // Iteration 1: crosses L2+L3 (lines_crossed=2) → bonus +2 → fame=15.
         // Iteration 2: 15 >= L4=14, crosses L4 (lines_crossed=1) → bonus +1 → fame=16.
         // Iteration 3: get_level_from_fame(16)=4 == level=4 → break.
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.scenario_config.fame_per_level_crossed = 1;
         state.players[0].fame = 13;
         state.players[0].level = 1;
@@ -1952,7 +1967,7 @@ mod tests {
 
     #[test]
     fn blitz_zero_bonus_does_not_grant_extra_fame() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.scenario_config.fame_per_level_crossed = 0;
         state.players[0].fame = 6;
         state.players[0].level = 1;
@@ -1965,7 +1980,7 @@ mod tests {
 
     #[test]
     fn end_turn_no_level_down() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].fame = 3; // Level 2
         state.players[0].level = 3; // Already higher (shouldn't happen, but be safe)
 
@@ -1982,7 +1997,7 @@ mod tests {
 
     #[test]
     fn end_turn_triggers_round_end_when_empty() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         // Make deck empty so hand+deck = 0 after card flow
         state.players[0].deck.clear();
 
@@ -2000,7 +2015,7 @@ mod tests {
 
     #[test]
     fn round_end_toggles_time_of_day() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck.clear();
         assert_eq!(state.time_of_day, TimeOfDay::Day);
 
@@ -2012,7 +2027,7 @@ mod tests {
 
     #[test]
     fn round_end_increments_round() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck.clear();
         assert_eq!(state.round, 1);
 
@@ -2024,7 +2039,7 @@ mod tests {
 
     #[test]
     fn round_end_reshuffles_deck() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck.clear();
         state.players[0].discard = vec![
             CardId::from("card_a"),
@@ -2053,7 +2068,7 @@ mod tests {
 
     #[test]
     fn round_end_resets_mana_source() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck.clear();
         // Mark a die as taken
         state.source.dice[0].taken_by_player_id = Some(state.players[0].id.clone());
@@ -2073,7 +2088,7 @@ mod tests {
 
     #[test]
     fn round_end_night_depletes_gold() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck.clear();
         assert_eq!(state.time_of_day, TimeOfDay::Day);
 
@@ -2094,7 +2109,7 @@ mod tests {
 
     #[test]
     fn round_end_sets_tactics_selection_phase() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck.clear();
 
         play_card(&mut state, 0, 0, false, None).unwrap();
@@ -2105,21 +2120,21 @@ mod tests {
 
     #[test]
     fn round_end_updates_available_tactics() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck.clear();
         // Currently day tactics
-        assert_eq!(state.available_tactics[0].as_str(), "early_bird");
+        assert_eq!(state.available_tactics[0].as_str(), TACTIC_EARLY_BIRD);
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         end_turn(&mut state, 0).unwrap();
 
         // Now should have night tactics
-        assert_eq!(state.available_tactics[0].as_str(), "from_the_dusk");
+        assert_eq!(state.available_tactics[0].as_str(), TACTIC_FROM_THE_DUSK);
     }
 
     #[test]
     fn round_end_clears_announcement() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck.clear();
 
         play_card(&mut state, 0, 0, false, None).unwrap();
@@ -2131,11 +2146,11 @@ mod tests {
 
     #[test]
     fn round_end_units_readied() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck.clear();
         state.players[0].units.push(PlayerUnit {
             instance_id: UnitInstanceId::from("unit_0"),
-            unit_id: UnitId::from("peasants"),
+            unit_id: UnitId::from(UNIT_PEASANTS),
             level: 1,
             state: UnitState::Spent,
             wounded: true,
@@ -2155,9 +2170,9 @@ mod tests {
 
     #[test]
     fn round_end_clears_selected_tactic() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck.clear();
-        state.players[0].selected_tactic = Some(TacticId::from("planning"));
+        state.players[0].selected_tactic = Some(TacticId::from(TACTIC_PLANNING));
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         end_turn(&mut state, 0).unwrap();
@@ -2171,11 +2186,11 @@ mod tests {
 
     #[test]
     fn multiple_turns_drain_deck() {
-        let mut state = setup_playing_game(vec!["march", "stamina"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH, CARD_STAMINA]);
         state.players[0].deck = vec![
-            CardId::from("rage"),
-            CardId::from("promise"),
-            CardId::from("threaten"),
+            CardId::from(CARD_RAGE),
+            CardId::from(CARD_PROMISE),
+            CardId::from(CARD_THREATEN),
         ];
         // hand=2, deck=3
 
@@ -2201,7 +2216,7 @@ mod tests {
 
     #[test]
     fn two_round_cycle() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck.clear();
 
         // Round 1, Day
@@ -2235,7 +2250,7 @@ mod tests {
 
     #[test]
     fn end_turn_invalid_player_index() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         let result = end_turn(&mut state, 5);
         assert_eq!(result.unwrap_err(), EndTurnError::InvalidPlayerIndex);
     }
@@ -2246,8 +2261,8 @@ mod tests {
 
     #[test]
     fn planning_tactic_gives_plus_one_hand_limit() {
-        let mut state = setup_playing_game(vec!["march", "rage"]);
-        state.players[0].selected_tactic = Some(TacticId::from("planning"));
+        let mut state = setup_playing_game(vec![CARD_MARCH, CARD_RAGE]);
+        state.players[0].selected_tactic = Some(TacticId::from(TACTIC_PLANNING));
         state.players[0].deck = (0..10)
             .map(|i| CardId::from(format!("card_{}", i)))
             .collect();
@@ -2258,8 +2273,8 @@ mod tests {
         // hand.len() = 1 (rage) ≥ 2? No → no planning bonus
         // Actually hand has only 1 card when draw starts → no bonus
         // Let's set up properly: hand has 2 cards
-        let mut state2 = setup_playing_game(vec!["march", "rage", "swiftness"]);
-        state2.players[0].selected_tactic = Some(TacticId::from("planning"));
+        let mut state2 = setup_playing_game(vec![CARD_MARCH, CARD_RAGE, CARD_SWIFTNESS]);
+        state2.players[0].selected_tactic = Some(TacticId::from(TACTIC_PLANNING));
         state2.players[0].deck = (0..10)
             .map(|i| CardId::from(format!("card_{}", i)))
             .collect();
@@ -2276,8 +2291,8 @@ mod tests {
 
     #[test]
     fn planning_no_bonus_when_hand_less_than_two() {
-        let mut state = setup_playing_game(vec!["march"]);
-        state.players[0].selected_tactic = Some(TacticId::from("planning"));
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        state.players[0].selected_tactic = Some(TacticId::from(TACTIC_PLANNING));
         state.players[0].deck = (0..10)
             .map(|i| CardId::from(format!("card_{}", i)))
             .collect();
@@ -2297,7 +2312,7 @@ mod tests {
 
     #[test]
     fn extra_turn_keeps_same_player() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].tactic_state.extra_turn_pending = true;
 
         play_card(&mut state, 0, 0, false, None).unwrap();
@@ -2320,7 +2335,7 @@ mod tests {
 
     #[test]
     fn unused_mana_steal_die_remains_reserved_at_end_turn() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         // Simulate a stolen die
         let die_id = state.source.dice[0].id.clone();
         state.players[0].tactic_state.stored_mana_die = Some(StoredManaDie {
@@ -2350,8 +2365,8 @@ mod tests {
     fn sparing_power_before_turn_sets_pending() {
         // Need 2-player scenario to test advance_turn properly
         // In solo, advance wraps to same player
-        let mut state = setup_playing_game(vec!["march"]);
-        state.players[0].selected_tactic = Some(TacticId::from("sparing_power"));
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        state.players[0].selected_tactic = Some(TacticId::from(TACTIC_SPARING_POWER));
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         end_turn(&mut state, 0).unwrap();
@@ -2408,7 +2423,7 @@ mod tests {
 
     #[test]
     fn mine_grants_crystal_at_end_turn() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         place_on_site(&mut state, SiteType::Mine);
         assert_eq!(state.players[0].crystals.red, 0);
 
@@ -2420,7 +2435,7 @@ mod tests {
 
     #[test]
     fn mine_no_crystal_when_burned() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         let coord = place_on_site(&mut state, SiteType::Mine);
         state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_burned = true;
 
@@ -2432,7 +2447,7 @@ mod tests {
 
     #[test]
     fn deep_mine_creates_pending_multiple_colors() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         place_on_site(&mut state, SiteType::DeepMine);
 
         play_card(&mut state, 0, 0, false, None).unwrap();
@@ -2449,7 +2464,7 @@ mod tests {
 
     #[test]
     fn deep_mine_auto_grants_single_valid_color() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         place_on_site(&mut state, SiteType::DeepMine);
         // Test helper sets deep mine colors = [Blue, Green]
         // Max out blue, leave green open
@@ -2471,7 +2486,7 @@ mod tests {
 
     #[test]
     fn deep_mine_skips_all_maxed() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         place_on_site(&mut state, SiteType::DeepMine);
         // Test helper sets deep mine colors = [Blue, Green]
         state.players[0].crystals.blue = 3;
@@ -2492,17 +2507,17 @@ mod tests {
 
     #[test]
     fn glade_discards_wound_from_hand_only() {
-        let mut state = setup_playing_game(vec!["wound", "march"]);
+        let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
         place_on_site(&mut state, SiteType::MagicalGlade);
         // No wounds in discard — should auto-remove from hand
-        assert!(state.players[0].discard.iter().all(|c| c.as_str() != "wound"));
+        assert!(state.players[0].discard.iter().all(|c| c.as_str() != CARD_WOUND));
 
         play_card_sideways(&mut state, 0, 1, SidewaysAs::Move).unwrap(); // play march sideways
         end_turn(&mut state, 0).unwrap();
 
         // Wound should be removed from hand (auto — no pending)
         assert!(
-            !state.players[0].hand.iter().any(|c| c.as_str() == "wound"),
+            !state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND),
             "Glade should auto-remove wound from hand"
         );
         assert!(!state.players[0].pending.has_active(), "No pending when only hand has wounds");
@@ -2510,17 +2525,17 @@ mod tests {
 
     #[test]
     fn glade_discards_wound_from_discard_only() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         place_on_site(&mut state, SiteType::MagicalGlade);
         // Put a wound in discard but not hand
-        state.players[0].discard.push(CardId::from("wound"));
+        state.players[0].discard.push(CardId::from(CARD_WOUND));
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         end_turn(&mut state, 0).unwrap();
 
         // Wound should be auto-removed from discard
         assert!(
-            !state.players[0].discard.iter().any(|c| c.as_str() == "wound"),
+            !state.players[0].discard.iter().any(|c| c.as_str() == CARD_WOUND),
             "Glade should auto-remove wound from discard"
         );
         assert!(!state.players[0].pending.has_active(), "No pending when only discard has wounds");
@@ -2528,10 +2543,10 @@ mod tests {
 
     #[test]
     fn glade_creates_pending_when_both_have_wounds() {
-        let mut state = setup_playing_game(vec!["wound", "march"]);
+        let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
         place_on_site(&mut state, SiteType::MagicalGlade);
         // Put a wound in discard too
-        state.players[0].discard.push(CardId::from("wound"));
+        state.players[0].discard.push(CardId::from(CARD_WOUND));
 
         play_card_sideways(&mut state, 0, 1, SidewaysAs::Move).unwrap();
         end_turn(&mut state, 0).unwrap();
@@ -2548,7 +2563,7 @@ mod tests {
 
     #[test]
     fn glade_no_wound_no_op() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         place_on_site(&mut state, SiteType::MagicalGlade);
         play_card(&mut state, 0, 0, false, None).unwrap();
         // After play: hand empty, play_area has march
@@ -2560,7 +2575,7 @@ mod tests {
 
     #[test]
     fn glade_mana_at_turn_start_day() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         place_on_site(&mut state, SiteType::MagicalGlade);
         state.time_of_day = TimeOfDay::Day;
 
@@ -2577,7 +2592,7 @@ mod tests {
 
     #[test]
     fn glade_mana_at_turn_start_night() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         place_on_site(&mut state, SiteType::MagicalGlade);
         state.time_of_day = TimeOfDay::Night;
 
@@ -2593,7 +2608,7 @@ mod tests {
 
     #[test]
     fn plunder_decision_at_unconquered_village_on_turn_start() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         place_on_site(&mut state, SiteType::Village);
 
         play_card(&mut state, 0, 0, false, None).unwrap();
@@ -2611,7 +2626,7 @@ mod tests {
 
     #[test]
     fn no_plunder_at_conquered_village() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         let coord = place_on_site(&mut state, SiteType::Village);
         state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_conquered = true;
 
@@ -2630,7 +2645,7 @@ mod tests {
 
     #[test]
     fn no_plunder_when_deck_empty() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         place_on_site(&mut state, SiteType::Village);
 
         play_card(&mut state, 0, 0, false, None).unwrap();
@@ -2681,7 +2696,7 @@ mod tests {
     fn turn_end_expires_turn_modifiers_for_player() {
         use mk_types::modifier::ModifierDuration;
 
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         let player_id = state.players[0].id.clone();
 
         // Add modifiers of various durations
@@ -2704,7 +2719,7 @@ mod tests {
     fn round_end_expires_round_modifiers() {
         use mk_types::modifier::ModifierDuration;
 
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         let player_id = state.players[0].id.clone();
 
         state.active_modifiers.push(make_modifier(ModifierDuration::Round, player_id.as_str()));
@@ -2728,7 +2743,7 @@ mod tests {
     fn combat_end_expires_combat_modifiers() {
         use mk_types::modifier::ModifierDuration;
 
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         let player_id = state.players[0].id.clone();
 
         // Add combat and turn modifiers
@@ -2736,7 +2751,7 @@ mod tests {
         state.active_modifiers.push(make_modifier(ModifierDuration::Turn, player_id.as_str()));
 
         // Enter and immediately end combat
-        let tokens = vec![mk_types::ids::EnemyTokenId::from("prowlers_1")];
+        let tokens = vec![mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))];
         crate::combat::execute_enter_combat(
             &mut state, 0, &tokens, false, None, Default::default(),
         ).unwrap();
@@ -2758,11 +2773,11 @@ mod tests {
 
     #[test]
     fn combat_end_resets_unit_resistance() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].units.clear();
         state.players[0].units.push(mk_types::state::PlayerUnit {
             instance_id: mk_types::ids::UnitInstanceId::from("unit_test"),
-            unit_id: mk_types::ids::UnitId::from("peasants"),
+            unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
             level: 1,
             state: UnitState::Ready,
             wounded: false,
@@ -2773,7 +2788,7 @@ mod tests {
         });
 
         // Enter and immediately end combat
-        let tokens = vec![mk_types::ids::EnemyTokenId::from("prowlers_1")];
+        let tokens = vec![mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))];
         crate::combat::execute_enter_combat(
             &mut state, 0, &tokens, false, None, Default::default(),
         ).unwrap();
@@ -2796,7 +2811,7 @@ mod tests {
 
     #[test]
     fn round_end_during_final_turns_ends_game() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck.clear(); // Force round end on end_turn
 
         // Simulate scenario end triggered with 2 final turns remaining
@@ -2819,7 +2834,7 @@ mod tests {
 
     #[test]
     fn finalize_sets_winning_player_id() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("card_{}", i))).collect();
         state.players[0].fame = 15;
         state.players[0].level = 4; // Match level to fame to avoid pending level-up rewards
@@ -2841,7 +2856,7 @@ mod tests {
 
     #[test]
     fn finalize_populates_final_score_result() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("card_{}", i))).collect();
         state.players[0].fame = 20;
         state.players[0].level = 4; // Match level to fame to avoid pending level-up rewards
@@ -2865,7 +2880,7 @@ mod tests {
 
     #[test]
     fn round_limit_game_end_sets_scores() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck.clear();
         state.players[0].fame = 12;
         state.players[0].level = 3; // Match level to fame to avoid pending level-up rewards
@@ -2884,7 +2899,7 @@ mod tests {
 
     #[test]
     fn finalize_sets_final_turns_remaining_to_zero() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck.clear();
 
         state.scenario_end_triggered = true;
@@ -2918,8 +2933,8 @@ mod tests {
             PlayerId::from(crate::dummy_player::DUMMY_PLAYER_ID),
         ];
         state.current_player_index = 0;
-        state.players[0].hand = vec![CardId::from("march")];
-        state.players[0].deck = (0..10).map(|_| CardId::from("march")).collect();
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+        state.players[0].deck = (0..10).map(|_| CardId::from(CARD_MARCH)).collect();
         state
     }
 
@@ -2985,9 +3000,9 @@ mod tests {
     #[test]
     fn solo_conquest_end_round_removes_both_used_tactics() {
         let mut state = setup_solo_conquest_playing_game();
-        state.players[0].selected_tactic = Some(TacticId::from("early_bird"));
-        state.dummy_player_tactic = Some(TacticId::from("planning"));
-        state.available_tactics.retain(|t| t.as_str() != "early_bird" && t.as_str() != "planning");
+        state.players[0].selected_tactic = Some(TacticId::from(TACTIC_EARLY_BIRD));
+        state.dummy_player_tactic = Some(TacticId::from(TACTIC_PLANNING));
+        state.available_tactics.retain(|t| t.as_str() != TACTIC_EARLY_BIRD && t.as_str() != TACTIC_PLANNING);
 
         // Day 1 → Night 1 → Day 2
         end_round(&mut state);
@@ -3000,8 +3015,8 @@ mod tests {
 
         let available: Vec<&str> = state.available_tactics.iter().map(|t| t.as_str()).collect();
         assert_eq!(available.len(), 4, "both used day tactics removed: {available:?}");
-        assert!(!available.contains(&"early_bird"));
-        assert!(!available.contains(&"planning"));
+        assert!(!available.contains(&TACTIC_EARLY_BIRD));
+        assert!(!available.contains(&TACTIC_PLANNING));
     }
 
     #[test]
@@ -3034,7 +3049,7 @@ mod tests {
             );
         }
         // Final turn: player empties their last card in hand with an empty deck.
-        state.players[0].hand = vec![CardId::from("march")];
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
         state.players[0].deck.clear();
         state.scenario_end_triggered = true;
         state.final_turns_remaining = Some(1);
@@ -3173,7 +3188,7 @@ mod tests {
 
     #[test]
     fn crystal_mastery_returns_spent_crystals() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
         state.players[0]
             .flags
@@ -3197,7 +3212,7 @@ mod tests {
 
     #[test]
     fn crystal_mastery_caps_at_max() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
         state.players[0]
             .flags
@@ -3219,7 +3234,7 @@ mod tests {
 
     #[test]
     fn crystal_mastery_no_flag_no_return() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
         // No CRYSTAL_MASTERY_POWERED_ACTIVE flag
         state.players[0].crystals.red = 0;
@@ -3246,7 +3261,7 @@ mod tests {
         use mk_types::modifier::*;
         use std::collections::BTreeMap;
 
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
         let pid = state.players[0].id.clone();
 
@@ -3283,7 +3298,7 @@ mod tests {
     fn ring_fame_no_spells_no_bonus() {
         use mk_types::modifier::*;
 
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
         let pid = state.players[0].id.clone();
 
@@ -3319,7 +3334,7 @@ mod tests {
     fn mountain_lore_mountain_adds_2_to_hand_limit() {
         use mk_types::modifier::*;
 
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..10).map(|i| CardId::from(format!("c{}", i))).collect();
         let pid = state.players[0].id.clone();
 
@@ -3342,8 +3357,8 @@ mod tests {
 
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("mt_lore"),
-            source: ModifierSource::Skill {
-                skill_id: SkillId::from("mountain_lore"),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_MOUNTAIN_LORE),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Permanent,
@@ -3367,7 +3382,7 @@ mod tests {
     fn mountain_lore_hills_adds_1_to_hand_limit() {
         use mk_types::modifier::*;
 
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..10).map(|i| CardId::from(format!("c{}", i))).collect();
         let pid = state.players[0].id.clone();
 
@@ -3390,8 +3405,8 @@ mod tests {
 
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("mt_lore"),
-            source: ModifierSource::Skill {
-                skill_id: SkillId::from("mountain_lore"),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_MOUNTAIN_LORE),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Permanent,
@@ -3415,15 +3430,15 @@ mod tests {
     fn mountain_lore_plains_no_bonus() {
         use mk_types::modifier::*;
 
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..10).map(|i| CardId::from(format!("c{}", i))).collect();
         let pid = state.players[0].id.clone();
 
         // Player starts on plains (default starting position)
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("mt_lore"),
-            source: ModifierSource::Skill {
-                skill_id: SkillId::from("mountain_lore"),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_MOUNTAIN_LORE),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Permanent,
@@ -3449,11 +3464,11 @@ mod tests {
 
     #[test]
     fn mysterious_box_unused_returns_to_hand() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
         state.players[0]
             .play_area
-            .push(CardId::from("mysterious_box"));
+            .push(CardId::from(CARD_MYSTERIOUS_BOX));
         state.players[0].mysterious_box_state = Some(MysteriousBoxState {
             revealed_artifact_id: CardId::from("some_artifact"),
             used_as: MysteriousBoxUsage::Unused,
@@ -3469,7 +3484,7 @@ mod tests {
             state.players[0]
                 .hand
                 .iter()
-                .any(|c| c.as_str() == "mysterious_box"),
+                .any(|c| c.as_str() == CARD_MYSTERIOUS_BOX),
             "Unused: mysterious_box should be in hand"
         );
         // Artifact returned to deck
@@ -3478,11 +3493,11 @@ mod tests {
 
     #[test]
     fn mysterious_box_powered_goes_to_removed() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
         state.players[0]
             .play_area
-            .push(CardId::from("mysterious_box"));
+            .push(CardId::from(CARD_MYSTERIOUS_BOX));
         state.players[0].mysterious_box_state = Some(MysteriousBoxState {
             revealed_artifact_id: CardId::from("some_artifact"),
             used_as: MysteriousBoxUsage::Powered,
@@ -3497,25 +3512,25 @@ mod tests {
             state.players[0]
                 .removed_cards
                 .iter()
-                .any(|c| c.as_str() == "mysterious_box"),
+                .any(|c| c.as_str() == CARD_MYSTERIOUS_BOX),
             "Powered: mysterious_box should be in removed_cards"
         );
         assert!(
             !state.players[0]
                 .hand
                 .iter()
-                .any(|c| c.as_str() == "mysterious_box"),
+                .any(|c| c.as_str() == CARD_MYSTERIOUS_BOX),
             "Powered: mysterious_box should NOT be in hand"
         );
     }
 
     #[test]
     fn mysterious_box_banner_goes_to_discard() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
         state.players[0]
             .play_area
-            .push(CardId::from("mysterious_box"));
+            .push(CardId::from(CARD_MYSTERIOUS_BOX));
         state.players[0].mysterious_box_state = Some(MysteriousBoxState {
             revealed_artifact_id: CardId::from("some_artifact"),
             used_as: MysteriousBoxUsage::Banner,
@@ -3523,7 +3538,7 @@ mod tests {
         });
         // Add banner attachment
         state.players[0].attached_banners.push(BannerAttachment {
-            banner_id: CardId::from("mysterious_box"),
+            banner_id: CardId::from(CARD_MYSTERIOUS_BOX),
             unit_instance_id: UnitInstanceId::from("unit_0"),
             is_used_this_round: false,
         });
@@ -3538,7 +3553,7 @@ mod tests {
             state.players[0]
                 .discard
                 .iter()
-                .any(|c| c.as_str() == "mysterious_box"),
+                .any(|c| c.as_str() == CARD_MYSTERIOUS_BOX),
             "Banner: mysterious_box should be in discard"
         );
         // Banner attachment should be removed
@@ -3546,18 +3561,18 @@ mod tests {
             !state.players[0]
                 .attached_banners
                 .iter()
-                .any(|b| b.banner_id.as_str() == "mysterious_box"),
+                .any(|b| b.banner_id.as_str() == CARD_MYSTERIOUS_BOX),
             "Banner attachment should be removed"
         );
     }
 
     #[test]
     fn mysterious_box_basic_stays_in_play_area_for_normal_flow() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
         state.players[0]
             .play_area
-            .push(CardId::from("mysterious_box"));
+            .push(CardId::from(CARD_MYSTERIOUS_BOX));
         state.players[0].mysterious_box_state = Some(MysteriousBoxState {
             revealed_artifact_id: CardId::from("some_artifact"),
             used_as: MysteriousBoxUsage::Basic,
@@ -3572,7 +3587,7 @@ mod tests {
             state.players[0]
                 .discard
                 .iter()
-                .any(|c| c.as_str() == "mysterious_box"),
+                .any(|c| c.as_str() == CARD_MYSTERIOUS_BOX),
             "Basic: mysterious_box should end up in discard via normal card flow"
         );
     }
@@ -3583,7 +3598,7 @@ mod tests {
 
     #[test]
     fn crystal_joy_creates_pending_on_end_turn() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
         schedule_crystal_joy_reclaim(&mut state, false);
 
@@ -3605,12 +3620,12 @@ mod tests {
     fn crystal_joy_reclaim_basic_non_wound_only() {
         use crate::legal_actions::enumerate_legal_actions;
 
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         schedule_crystal_joy_reclaim(&mut state, false);
         state.players[0].discard = vec![
-            CardId::from("rage"),
-            CardId::from("wound"),
-            CardId::from("stamina"),
+            CardId::from(CARD_RAGE),
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_STAMINA),
         ];
 
         play_card(&mut state, 0, 0, false, None).unwrap();
@@ -3635,11 +3650,11 @@ mod tests {
     fn crystal_joy_reclaim_powered_all_eligible() {
         use crate::legal_actions::enumerate_legal_actions;
 
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         schedule_crystal_joy_reclaim(&mut state, true);
         state.players[0].discard = vec![
-            CardId::from("rage"),
-            CardId::from("wound"),
+            CardId::from(CARD_RAGE),
+            CardId::from(CARD_WOUND),
         ];
 
         play_card(&mut state, 0, 0, false, None).unwrap();
@@ -3665,10 +3680,10 @@ mod tests {
         use crate::undo::UndoStack;
         use mk_types::legal_action::LegalAction;
 
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
         schedule_crystal_joy_reclaim(&mut state, false);
-        state.players[0].discard = vec![CardId::from("rage"), CardId::from("stamina")];
+        state.players[0].discard = vec![CardId::from(CARD_RAGE), CardId::from(CARD_STAMINA)];
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         end_turn(&mut state, 0).unwrap();
@@ -3688,7 +3703,7 @@ mod tests {
             state.players[0]
                 .hand
                 .iter()
-                .any(|c| c.as_str() == "rage"),
+                .any(|c| c.as_str() == CARD_RAGE),
             "Reclaimed card should be in hand"
         );
         // stamina stays in discard (moved to discard by card flow)
@@ -3702,10 +3717,10 @@ mod tests {
         use crate::undo::UndoStack;
         use mk_types::legal_action::LegalAction;
 
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
         schedule_crystal_joy_reclaim(&mut state, false);
-        state.players[0].discard = vec![CardId::from("rage")];
+        state.players[0].discard = vec![CardId::from(CARD_RAGE)];
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         end_turn(&mut state, 0).unwrap();
@@ -3724,7 +3739,7 @@ mod tests {
             state.players[0]
                 .discard
                 .iter()
-                .any(|c| c.as_str() == "rage"),
+                .any(|c| c.as_str() == CARD_RAGE),
             "rage should stay in discard after skip"
         );
         assert!(!state.players[0].pending.has_active());
@@ -3736,7 +3751,7 @@ mod tests {
 
     #[test]
     fn steady_tempo_creates_pending_on_end_turn() {
-        let mut state = setup_playing_game(vec!["steady_tempo"]);
+        let mut state = setup_playing_game(vec![CARD_STEADY_TEMPO]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
 
         play_card(&mut state, 0, 0, false, None).unwrap();
@@ -3761,7 +3776,7 @@ mod tests {
         use crate::undo::UndoStack;
         use mk_types::legal_action::LegalAction;
 
-        let mut state = setup_playing_game(vec!["steady_tempo"]);
+        let mut state = setup_playing_game(vec![CARD_STEADY_TEMPO]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
 
         play_card(&mut state, 0, 0, false, None).unwrap();
@@ -3778,7 +3793,7 @@ mod tests {
         // steady_tempo should be at the bottom of deck
         assert_eq!(
             state.players[0].deck.last().map(|c| c.as_str()),
-            Some("steady_tempo"),
+            Some(CARD_STEADY_TEMPO),
             "Basic: steady_tempo should be at bottom of deck"
         );
     }
@@ -3790,7 +3805,7 @@ mod tests {
         use crate::undo::UndoStack;
         use mk_types::legal_action::LegalAction;
 
-        let mut state = setup_playing_game(vec!["steady_tempo"]);
+        let mut state = setup_playing_game(vec![CARD_STEADY_TEMPO]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
         state.players[0].pure_mana.push(ManaToken {
             color: ManaColor::Blue,
@@ -3816,7 +3831,7 @@ mod tests {
             state.players[0]
                 .hand
                 .iter()
-                .any(|c| c.as_str() == "steady_tempo"),
+                .any(|c| c.as_str() == CARD_STEADY_TEMPO),
             "Powered: steady_tempo placed at top should be drawn into hand"
         );
     }
@@ -3828,7 +3843,7 @@ mod tests {
         use crate::undo::UndoStack;
         use mk_types::legal_action::LegalAction;
 
-        let mut state = setup_playing_game(vec!["steady_tempo"]);
+        let mut state = setup_playing_game(vec![CARD_STEADY_TEMPO]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
 
         play_card(&mut state, 0, 0, false, None).unwrap();
@@ -3845,7 +3860,7 @@ mod tests {
             state.players[0]
                 .discard
                 .iter()
-                .any(|c| c.as_str() == "steady_tempo"),
+                .any(|c| c.as_str() == CARD_STEADY_TEMPO),
             "Skip: steady_tempo should end up in discard"
         );
     }
@@ -3855,7 +3870,7 @@ mod tests {
         use crate::legal_actions::enumerate_legal_actions;
         use mk_types::legal_action::LegalAction;
 
-        let mut state = setup_playing_game(vec!["steady_tempo"]);
+        let mut state = setup_playing_game(vec![CARD_STEADY_TEMPO]);
         state.players[0].deck.clear();
         play_card(&mut state, 0, 0, false, None).unwrap();
         assert!(matches!(end_turn(&mut state, 0), Ok(EndTurnResult::AwaitingEndTurnChoice)));
@@ -3872,7 +3887,7 @@ mod tests {
         use crate::undo::UndoStack;
         use mk_types::legal_action::LegalAction;
 
-        let mut state = setup_playing_game(vec!["steady_tempo"]);
+        let mut state = setup_playing_game(vec![CARD_STEADY_TEMPO]);
         state.players[0].deck.clear();
         state.players[0].pure_mana.push(ManaToken {
             color: ManaColor::Blue,
@@ -3887,7 +3902,7 @@ mod tests {
         assert!(legal.actions.contains(&place));
         let mut undo = UndoStack::new();
         apply_legal_action(&mut state, &mut undo, 0, &place, legal.epoch).unwrap();
-        assert!(state.players[0].hand.iter().any(|card| card.as_str() == "steady_tempo"));
+        assert!(state.players[0].hand.iter().any(|card| card.as_str() == CARD_STEADY_TEMPO));
     }
 
     #[test]
@@ -3897,11 +3912,11 @@ mod tests {
         use crate::undo::UndoStack;
         use mk_types::legal_action::LegalAction;
 
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
         schedule_test_deck_placement(
             &mut state,
-            "steady_tempo",
+            CARD_STEADY_TEMPO,
             mk_types::effect::CardDeckPosition::Bottom,
             true,
         );
@@ -3917,7 +3932,7 @@ mod tests {
         assert!(matches!(
             state.players[0].pending.active,
             Some(ActivePending::CardEndTurnEffect(ref pending))
-                if pending.source_card_id.as_str() == "steady_tempo"
+                if pending.source_card_id.as_str() == CARD_STEADY_TEMPO
         ));
 
         let mut undo = UndoStack::new();
@@ -3946,7 +3961,7 @@ mod tests {
         )
         .unwrap();
         assert!(state.players[0].hand.iter().any(|card| card.as_str() == "fixture_card"));
-        assert_eq!(state.players[0].deck.last().map(|card| card.as_str()), Some("steady_tempo"));
+        assert_eq!(state.players[0].deck.last().map(|card| card.as_str()), Some(CARD_STEADY_TEMPO));
     }
 
     // =========================================================================
@@ -3955,7 +3970,7 @@ mod tests {
 
     #[test]
     fn banner_protection_creates_pending_when_wounds_received() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
         state.players[0]
             .flags
@@ -3981,7 +3996,7 @@ mod tests {
 
     #[test]
     fn banner_protection_no_wounds_no_pending() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
         state.players[0]
             .flags
@@ -4008,7 +4023,7 @@ mod tests {
         use crate::undo::UndoStack;
         use mk_types::legal_action::LegalAction;
 
-        let mut state = setup_playing_game(vec!["march", "wound"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH, CARD_WOUND]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
         state.players[0]
             .flags
@@ -4017,10 +4032,10 @@ mod tests {
             hand: 1,
             discard: 1,
         };
-        state.players[0].discard.push(CardId::from("wound"));
+        state.players[0].discard.push(CardId::from(CARD_WOUND));
         state.players[0]
             .play_area
-            .push(CardId::from("banner_of_protection"));
+            .push(CardId::from(CARD_BANNER_OF_PROTECTION));
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         end_turn(&mut state, 0).unwrap();
@@ -4037,7 +4052,7 @@ mod tests {
             !state.players[0]
                 .hand
                 .iter()
-                .any(|c| c.as_str() == "wound"),
+                .any(|c| c.as_str() == CARD_WOUND),
             "Wounds should be removed from hand"
         );
         // banner_of_protection should be in removed_cards
@@ -4045,7 +4060,7 @@ mod tests {
             state.players[0]
                 .removed_cards
                 .iter()
-                .any(|c| c.as_str() == "banner_of_protection"),
+                .any(|c| c.as_str() == CARD_BANNER_OF_PROTECTION),
             "Banner should be destroyed (removed_cards)"
         );
     }
@@ -4057,7 +4072,7 @@ mod tests {
         use crate::undo::UndoStack;
         use mk_types::legal_action::LegalAction;
 
-        let mut state = setup_playing_game(vec!["march", "wound"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH, CARD_WOUND]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
         state.players[0]
             .flags
@@ -4068,7 +4083,7 @@ mod tests {
         };
         state.players[0]
             .play_area
-            .push(CardId::from("banner_of_protection"));
+            .push(CardId::from(CARD_BANNER_OF_PROTECTION));
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         end_turn(&mut state, 0).unwrap();
@@ -4085,7 +4100,7 @@ mod tests {
             !state.players[0]
                 .removed_cards
                 .iter()
-                .any(|c| c.as_str() == "banner_of_protection"),
+                .any(|c| c.as_str() == CARD_BANNER_OF_PROTECTION),
             "Banner should NOT be destroyed on decline"
         );
     }
@@ -4101,18 +4116,18 @@ mod tests {
         use crate::undo::UndoStack;
         use mk_types::legal_action::LegalAction;
 
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
 
         // Set both crystal joy and steady tempo
         schedule_crystal_joy_reclaim(&mut state, false);
         schedule_test_deck_placement(
             &mut state,
-            "steady_tempo",
+            CARD_STEADY_TEMPO,
             mk_types::effect::CardDeckPosition::Bottom,
             true,
         );
-        state.players[0].discard = vec![CardId::from("rage")];
+        state.players[0].discard = vec![CardId::from(CARD_RAGE)];
 
         play_card(&mut state, 0, 0, false, None).unwrap();
 
@@ -4156,13 +4171,13 @@ mod tests {
 
     #[test]
     fn steady_tempo_basic_play_schedules_bottom_placement() {
-        let mut state = setup_playing_game(vec!["steady_tempo"]);
+        let mut state = setup_playing_game(vec![CARD_STEADY_TEMPO]);
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         assert_eq!(state.players[0].scheduled_card_effects.len(), 1);
         assert_eq!(
             state.players[0].scheduled_card_effects[0].source_card_id.as_str(),
-            "steady_tempo"
+            CARD_STEADY_TEMPO
         );
         assert_eq!(
             state.players[0].scheduled_card_effects[0].effect,
@@ -4175,7 +4190,7 @@ mod tests {
 
     #[test]
     fn steady_tempo_powered_play_schedules_top_placement() {
-        let mut state = setup_playing_game(vec!["steady_tempo"]);
+        let mut state = setup_playing_game(vec![CARD_STEADY_TEMPO]);
         // steady_tempo is powered by blue
         state.players[0].pure_mana.push(ManaToken {
             color: ManaColor::Blue,
@@ -4203,7 +4218,7 @@ mod tests {
         use mk_types::modifier::*;
         use std::collections::BTreeMap;
 
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
         let pid = state.players[0].id.clone();
 
@@ -4242,7 +4257,7 @@ mod tests {
         use mk_types::modifier::*;
         use std::collections::BTreeMap;
 
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
         let pid = state.players[0].id.clone();
 
@@ -4298,12 +4313,12 @@ mod tests {
 
     #[test]
     fn crystal_joy_empty_discard_offers_skip_only() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
 
         // Set Crystal Joy version to basic
         schedule_crystal_joy_reclaim(&mut state, false);
-        state.players[0].play_area.push(CardId::from("goldyx_crystal_joy"));
+        state.players[0].play_area.push(CardId::from(CARD_GOLDYX_CRYSTAL_JOY));
         // Empty discard
         state.players[0].discard.clear();
 
@@ -4337,12 +4352,12 @@ mod tests {
 
     #[test]
     fn steady_tempo_basic_empty_deck_still_creates_pending() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck.clear(); // Empty deck!
 
         schedule_test_deck_placement(
             &mut state,
-            "steady_tempo",
+            CARD_STEADY_TEMPO,
             mk_types::effect::CardDeckPosition::Bottom,
             true,
         );
@@ -4370,13 +4385,13 @@ mod tests {
     #[test]
     fn mysterious_box_unused_returns_march_to_hand() {
         // When Mysterious Box is left unused (no basic/powered play), it returns to hand.
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
 
         // Mark mysterious box as in play with "unused" state
-        state.players[0].play_area.push(CardId::from("mysterious_box"));
+        state.players[0].play_area.push(CardId::from(CARD_MYSTERIOUS_BOX));
         state.players[0].mysterious_box_state = Some(mk_types::state::MysteriousBoxState {
-            revealed_artifact_id: CardId::from("ruby_ring"),
+            revealed_artifact_id: CardId::from(CARD_RUBY_RING),
             used_as: mk_types::state::MysteriousBoxUsage::Unused,
             played_card_from_hand_before_play: false,
         });
@@ -4386,7 +4401,7 @@ mod tests {
 
         // Card should return to hand
         assert!(
-            state.players[0].hand.iter().any(|c| c.as_str() == "mysterious_box"),
+            state.players[0].hand.iter().any(|c| c.as_str() == CARD_MYSTERIOUS_BOX),
             "Unused Mysterious Box should return to hand"
         );
         // State should be cleared
@@ -4395,12 +4410,12 @@ mod tests {
 
     #[test]
     fn mysterious_box_powered_cleanup_removes_card() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
 
-        state.players[0].play_area.push(CardId::from("mysterious_box"));
+        state.players[0].play_area.push(CardId::from(CARD_MYSTERIOUS_BOX));
         state.players[0].mysterious_box_state = Some(mk_types::state::MysteriousBoxState {
-            revealed_artifact_id: CardId::from("ruby_ring"),
+            revealed_artifact_id: CardId::from(CARD_RUBY_RING),
             used_as: mk_types::state::MysteriousBoxUsage::Powered,
             played_card_from_hand_before_play: false,
         });
@@ -4412,7 +4427,7 @@ mod tests {
 
         // Card should go to removed_cards
         assert!(
-            state.players[0].removed_cards.iter().any(|c| c.as_str() == "mysterious_box"),
+            state.players[0].removed_cards.iter().any(|c| c.as_str() == CARD_MYSTERIOUS_BOX),
             "Powered Mysterious Box should go to removed_cards"
         );
         assert!(state.players[0].mysterious_box_state.is_none());
@@ -4426,7 +4441,7 @@ mod tests {
     fn banner_protection_wounds_in_both_hand_and_discard() {
         // When wounds are tracked in both hand and discard,
         // both counts should trigger banner protection pending.
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
 
         state.players[0].flags.insert(PlayerFlags::BANNER_OF_PROTECTION_ACTIVE);
@@ -4447,7 +4462,7 @@ mod tests {
 
     #[test]
     fn banner_protection_zero_wounds_no_pending() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
 
         state.players[0].flags.insert(PlayerFlags::BANNER_OF_PROTECTION_ACTIVE);
@@ -4484,18 +4499,18 @@ mod tests {
         use crate::undo::UndoStack;
         use mk_types::legal_action::LegalAction;
 
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
 
         // Both active
         schedule_crystal_joy_reclaim(&mut state, false);
         schedule_test_deck_placement(
             &mut state,
-            "steady_tempo",
+            CARD_STEADY_TEMPO,
             mk_types::effect::CardDeckPosition::Bottom,
             true,
         );
-        state.players[0].discard = vec![CardId::from("rage")];
+        state.players[0].discard = vec![CardId::from(CARD_RAGE)];
 
         play_card(&mut state, 0, 0, false, None).unwrap();
 
@@ -4545,11 +4560,11 @@ mod tests {
         use crate::undo::UndoStack;
         use mk_types::legal_action::LegalAction;
 
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
 
         schedule_crystal_joy_reclaim(&mut state, false);
-        state.players[0].discard = vec![CardId::from("rage")];
+        state.players[0].discard = vec![CardId::from(CARD_RAGE)];
 
         play_card(&mut state, 0, 0, false, None).unwrap();
 
@@ -4580,7 +4595,7 @@ mod tests {
         use crate::undo::UndoStack;
         use mk_types::legal_action::LegalAction;
 
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
 
         // Banner protection flag set but NO wounds
@@ -4591,7 +4606,7 @@ mod tests {
         // Also set steady tempo so we can verify it fires after banner prot is skipped
         schedule_test_deck_placement(
             &mut state,
-            "steady_tempo",
+            CARD_STEADY_TEMPO,
             mk_types::effect::CardDeckPosition::Bottom,
             true,
         );
@@ -4638,8 +4653,8 @@ mod tests {
 
         // Put some elite units in elite deck to verify they don't appear
         state.decks.elite_unit_deck = vec![
-            UnitId::from("fire_mages"),
-            UnitId::from("ice_mages"),
+            UnitId::from(UNIT_FIRE_MAGES),
+            UnitId::from(UNIT_ICE_MAGES),
         ];
 
         end_round(&mut state);
@@ -4669,12 +4684,12 @@ mod tests {
 
         // Set up deterministic decks
         state.decks.unit_deck = vec![
-            UnitId::from("peasants"),
-            UnitId::from("foresters"),
+            UnitId::from(UNIT_PEASANTS),
+            UnitId::from(UNIT_FORESTERS),
         ];
         state.decks.elite_unit_deck = vec![
-            UnitId::from("fire_mages"),
-            UnitId::from("ice_mages"),
+            UnitId::from(UNIT_FIRE_MAGES),
+            UnitId::from(UNIT_ICE_MAGES),
         ];
         state.offers.units.clear();
 
@@ -4683,9 +4698,9 @@ mod tests {
         // Should alternate: E, R, E, R... (offer size = player_count+2 = 3)
         // fire_mages, peasants, ice_mages
         assert!(state.offers.units.len() >= 3);
-        assert_eq!(state.offers.units[0].as_str(), "fire_mages");
-        assert_eq!(state.offers.units[1].as_str(), "peasants");
-        assert_eq!(state.offers.units[2].as_str(), "ice_mages");
+        assert_eq!(state.offers.units[0].as_str(), UNIT_FIRE_MAGES);
+        assert_eq!(state.offers.units[1].as_str(), UNIT_PEASANTS);
+        assert_eq!(state.offers.units[2].as_str(), UNIT_ICE_MAGES);
     }
 
     #[test]
@@ -4695,13 +4710,13 @@ mod tests {
 
         // Put an elite unit in the offer
         state.offers.units = vec![
-            UnitId::from("peasants"),
-            UnitId::from("fire_mages"),
+            UnitId::from(UNIT_PEASANTS),
+            UnitId::from(UNIT_FIRE_MAGES),
         ];
         state.decks.unit_deck = vec![
-            UnitId::from("thugs"),
-            UnitId::from("scouts"),
-            UnitId::from("herbalist"),
+            UnitId::from(UNIT_THUGS),
+            UnitId::from(UNIT_SCOUTS),
+            UnitId::from(UNIT_HERBALIST),
         ];
         state.decks.elite_unit_deck = Vec::new();
 
@@ -4709,12 +4724,12 @@ mod tests {
 
         // fire_mages should have been returned to elite deck
         assert!(
-            state.decks.elite_unit_deck.iter().any(|u| u.as_str() == "fire_mages"),
+            state.decks.elite_unit_deck.iter().any(|u| u.as_str() == UNIT_FIRE_MAGES),
             "Elite unit should be returned to elite deck"
         );
         // peasants should be in regular deck
         assert!(
-            state.decks.unit_deck.iter().any(|u| u.as_str() == "peasants"),
+            state.decks.unit_deck.iter().any(|u| u.as_str() == UNIT_PEASANTS),
             "Regular unit should be returned to regular deck"
         );
     }
@@ -4733,9 +4748,9 @@ mod tests {
         });
 
         state.decks.unit_deck = vec![
-            UnitId::from("peasants"),
-            UnitId::from("foresters"),
-            UnitId::from("thugs"),
+            UnitId::from(UNIT_PEASANTS),
+            UnitId::from(UNIT_FORESTERS),
+            UnitId::from(UNIT_THUGS),
         ];
         state.decks.elite_unit_deck = Vec::new(); // Empty elite deck
         state.offers.units.clear();
@@ -4786,7 +4801,7 @@ mod tests {
         );
 
         // Set old monastery AA offer
-        state.offers.monastery_advanced_actions = vec![CardId::from("mana_storm")];
+        state.offers.monastery_advanced_actions = vec![CardId::from(CARD_MANA_STORM)];
         let aa_deck_size_before = state.decks.advanced_action_deck.len();
 
         end_round(&mut state);
@@ -4949,8 +4964,8 @@ mod tests {
         state.round_phase = RoundPhase::PlayerTurns;
 
         // Player 0 had tactic #6 (the_right_moment), Player 1 had tactic #1 (early_bird)
-        state.players[0].selected_tactic = Some(TacticId::from("the_right_moment"));
-        state.players[1].selected_tactic = Some(TacticId::from("early_bird"));
+        state.players[0].selected_tactic = Some(TacticId::from(TACTIC_THE_RIGHT_MOMENT));
+        state.players[1].selected_tactic = Some(TacticId::from(TACTIC_EARLY_BIRD));
 
         end_round(&mut state);
 
@@ -4974,7 +4989,7 @@ mod tests {
         state.round_phase = RoundPhase::PlayerTurns;
 
         // Player 0 had tactic #3 (mana_steal), Player 1 had no tactic
-        state.players[0].selected_tactic = Some(TacticId::from("mana_steal"));
+        state.players[0].selected_tactic = Some(TacticId::from(TACTIC_MANA_STEAL));
         state.players[1].selected_tactic = None;
 
         end_round(&mut state);
@@ -4991,14 +5006,14 @@ mod tests {
             42,
             &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
             config,
-            "first_reconnaissance_3p",
+            SCENARIO_FIRST_RECONNAISSANCE_3P,
         );
         state.round_phase = RoundPhase::PlayerTurns;
 
         // All three have the same tactic number (#3 = mana_steal)
-        state.players[0].selected_tactic = Some(TacticId::from("mana_steal"));
-        state.players[1].selected_tactic = Some(TacticId::from("mana_steal"));
-        state.players[2].selected_tactic = Some(TacticId::from("mana_steal"));
+        state.players[0].selected_tactic = Some(TacticId::from(TACTIC_MANA_STEAL));
+        state.players[1].selected_tactic = Some(TacticId::from(TACTIC_MANA_STEAL));
+        state.players[2].selected_tactic = Some(TacticId::from(TACTIC_MANA_STEAL));
 
         end_round(&mut state);
 
@@ -5094,12 +5109,12 @@ mod tests {
 
     #[test]
     fn issue_1210_deep_mine_pauses_end_turn_before_scheduled_effects() {
-        let mut state = setup_playing_game(vec!["march"]);
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
         place_on_site(&mut state, SiteType::DeepMine);
         play_card(&mut state, 0, 0, false, None).unwrap();
         state.players[0].scheduled_card_effects.push(
             mk_types::effect::ScheduledCardEffect {
-                source_card_id: CardId::from("march"),
+                source_card_id: CardId::from(CARD_MARCH),
                 effect: mk_types::effect::CardEndTurnEffect::OfferDeckPlacement {
                     destination: mk_types::effect::CardDeckPosition::Top,
                     requires_non_empty_deck: false,
@@ -5124,13 +5139,13 @@ mod tests {
 
     #[test]
     fn issue_1210_glade_wound_pauses_end_turn_before_scheduled_effects() {
-        let mut state = setup_playing_game(vec!["wound", "march"]);
+        let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
         place_on_site(&mut state, SiteType::MagicalGlade);
-        state.players[0].discard.push(CardId::from("wound"));
+        state.players[0].discard.push(CardId::from(CARD_WOUND));
         play_card_sideways(&mut state, 0, 1, SidewaysAs::Move).unwrap();
         state.players[0].scheduled_card_effects.push(
             mk_types::effect::ScheduledCardEffect {
-                source_card_id: CardId::from("march"),
+                source_card_id: CardId::from(CARD_MARCH),
                 effect: mk_types::effect::CardEndTurnEffect::OfferDeckPlacement {
                     destination: mk_types::effect::CardDeckPosition::Top,
                     requires_non_empty_deck: false,

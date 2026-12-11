@@ -19,15 +19,11 @@ use mk_types::state::{
     CombatState, GameState, ManaToken, ManaTokenSource, PlayerFlags, PlayerUnit, RuinsToken,
     Site, SourceDie, StoredManaDie,
 };
+use mk_data::cards::{CARD_AMULET_OF_THE_SUN, CARD_FIREBALL, CARD_MARCH, CARD_RAGE, CARD_SNOWSTORM};
+use mk_data::units::{UNIT_ALTEM_MAGES, UNIT_FIRE_MAGES};
 
-const UNIT_FIRE_MAGES: &str = "fire_mages";
-const UNIT_ALTEM_MAGES: &str = "altem_mages";
 const UNIT_INSTANCE_FM: &str = "unit_fm";
 const UNIT_INSTANCE_AM: &str = "unit_am";
-const CARD_MARCH: &str = "march";
-const CARD_RAGE: &str = "rage";
-const CARD_FIREBALL: &str = "fireball";
-const CARD_SPARE_SPELL: &str = "snowstorm";
 const ALTAR_BLUE: &str = "altar_blue";
 const ALTAR_ALL_COLORS: &str = "altar_all_colors";
 const DIE_RED: &str = "test_red_die";
@@ -37,7 +33,6 @@ const DIE_GREEN: &str = "test_green_die";
 const DIE_GOLD: &str = "test_gold_die";
 const DIE_BLACK: &str = "test_black_die";
 const MOD_OVERRIDE: &str = "test_rule_override";
-const CARD_OVERRIDE_SOURCE: &str = "amulet_of_the_sun";
 
 fn base_state(time_of_day: TimeOfDay) -> GameState {
     let mut state = create_solo_game(42, Hero::Arythea);
@@ -90,7 +85,7 @@ fn add_rule_override(state: &mut GameState, id: &str, rule: RuleOverride) {
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from(id),
         source: ModifierSource::Card {
-            card_id: CardId::from(CARD_OVERRIDE_SOURCE),
+            card_id: CardId::from(CARD_AMULET_OF_THE_SUN),
             player_id: player_id.clone(),
         },
         duration: ModifierDuration::Turn,
@@ -630,7 +625,7 @@ fn buy_spell_can_be_paid_with_matching_or_gold_source_die_and_blocks_gold_at_nig
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     state.players[0].influence_points = 7;
     state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
-    state.decks.spell_deck = vec![CardId::from(CARD_SPARE_SPELL)];
+    state.decks.spell_deck = vec![CardId::from(CARD_SNOWSTORM)];
     state
         .source
         .dice

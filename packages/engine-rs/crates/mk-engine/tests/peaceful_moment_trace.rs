@@ -10,10 +10,8 @@ use mk_types::{
     state::{GameState, ManaToken, ManaTokenSource, PlayerUnit},
 };
 use serde_json::{json, Value};
+use mk_data::cards::{CARD_MARCH, CARD_PEACEFUL_MOMENT, CARD_WOUND};
 
-const PEACEFUL: &str = "peaceful_moment";
-const WOUND: &str = "wound";
-const MARCH: &str = "march";
 const UNIT: &str = "test_unit";
 const UNIT_A: &str = "unit_a";
 const UNIT_B: &str = "unit_b";
@@ -39,7 +37,7 @@ fn unit(id: &str, level: u8, spent: bool, wounded: bool) -> PlayerUnit {
 fn setup(powered: bool) -> GameState {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
-    state.players[0].hand = [PEACEFUL, WOUND, WOUND, MARCH]
+    state.players[0].hand = [CARD_PEACEFUL_MOMENT, CARD_WOUND, CARD_WOUND, CARD_MARCH]
         .into_iter()
         .map(CardId::from)
         .collect();
@@ -98,7 +96,7 @@ fn trace(powered: bool, heal_unit: bool) -> Vec<Value> {
     let mut state = setup(powered);
     let mut undo = UndoStack::new();
     let mut trace = vec![record(&state, &undo, json!([]))];
-    let card_id = CardId::from(PEACEFUL);
+    let card_id = CardId::from(CARD_PEACEFUL_MOMENT);
     let play = if powered {
         LegalAction::PlayCardPowered {
             hand_index: 0,
@@ -117,7 +115,7 @@ fn trace(powered: bool, heal_unit: bool) -> Vec<Value> {
         &mut undo,
         LegalAction::PlayCardSideways {
             hand_index: 2,
-            card_id: CardId::from(MARCH),
+            card_id: CardId::from(CARD_MARCH),
             sideways_as: SidewaysAs::Influence,
         },
         &mut trace,
@@ -209,13 +207,13 @@ fn conversion_preserves_saved_continuation_until_done() {
     };
     let mut state = setup(false);
     state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
-        card_id: Some(CardId::from(PEACEFUL)),
+        card_id: Some(CardId::from(CARD_PEACEFUL_MOMENT)),
         skill_id: None,
         unit_instance_id: None,
         options: vec![CardEffect::Noop; 2],
         continuation: vec![ContinuationEntry {
             effect: CardEffect::GainMove { amount: 2 },
-            source_card_id: Some(CardId::from(MARCH)),
+            source_card_id: Some(CardId::from(CARD_MARCH)),
         }],
         movement_bonus_applied: false,
         resolution: ChoiceResolution::PeacefulMomentConversion {
@@ -238,13 +236,13 @@ fn conversion_preserves_saved_continuation_until_done() {
         Some(ActivePending::Choice(choice)) => choice,
         other => panic!("expected conversion choice, got {other:?}"),
     };
-    assert_eq!(pending.card_id.as_ref().map(CardId::as_str), Some(PEACEFUL));
+    assert_eq!(pending.card_id.as_ref().map(CardId::as_str), Some(CARD_PEACEFUL_MOMENT));
     assert_eq!(
         pending.continuation[0]
             .source_card_id
             .as_ref()
             .map(CardId::as_str),
-        Some(MARCH)
+        Some(CARD_MARCH)
     );
     step(
         &mut state,
