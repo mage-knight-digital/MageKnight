@@ -27,11 +27,7 @@ import {
   type Element,
 } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
-import { summarizeCityShields } from "../../utils/cityShields";
-import {
-  CityShieldSummary,
-  getCityShieldSectionTitle,
-} from "../CityShieldSummary/CityShieldSummary";
+import { CityShieldSummary } from "../CityShieldSummary/CityShieldSummary";
 import { getEnemyTokenBackUrl } from "../../assets/assetPaths";
 import { SiteIcon, GameIcon, type SiteIconType, type GameIconType } from "../Icons";
 import { getEnemyAttackElements, getEnemyAttacks, groupEnemyAttacks } from "../../utils/enemyAttacks";
@@ -732,13 +728,6 @@ export function SitePanel({
   // Compute fortification info (both modes)
   const fortificationInfo = computeFortificationInfo(siteType, hex?.enemies, isConquered);
 
-  // Summarize city shield stack & authoritative City Leader (conquered or partial assault)
-  const cityShieldEntries = summarizeCityShields(
-    site ? { ...site, siteType, isConquered } : null,
-    hex?.shieldTokens,
-    state?.players
-  );
-
   // Compute recruitable units from the current offer
   const recruitSite = getRecruitSiteFromType(siteType);
   const recruitableUnits = recruitSite && state?.offers.units
@@ -789,21 +778,12 @@ export function SitePanel({
         )}
 
         {/* City Shield Stack & Leader Summary (both conquered and partial assaults) */}
-        {cityShieldEntries.length > 0 && (
-          <section className="site-panel__section site-panel__shields" data-testid="site-panel-shields">
-            <h3 className="site-panel__section-title">
-              <GameIcon type="block" size={20} className="site-panel__section-icon" />
-              {getCityShieldSectionTitle(isConquered)}
-            </h3>
-            <div className="site-panel__section-content">
-              <CityShieldSummary
-                entries={cityShieldEntries}
-                isConquered={isConquered}
-                variant="panel"
-              />
-            </div>
-          </section>
-        )}
+        <CityShieldSummary
+          site={site ? { ...site, siteType, isConquered } : null}
+          shieldTokens={hex?.shieldTokens}
+          players={state?.players}
+          variant="panel"
+        />
 
         {/* === SCOUTING MODE: Show computed info when siteOptions unavailable === */}
         {computedInfo && (

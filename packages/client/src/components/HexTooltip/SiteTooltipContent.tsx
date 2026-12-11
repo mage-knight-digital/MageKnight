@@ -10,11 +10,7 @@
 
 import type { ClientSite, ClientHexEnemy, ClientPlayer, TimeOfDay } from "@mage-knight/shared";
 import { TIME_OF_DAY_NIGHT, getSiteTooltipInfo } from "@mage-knight/shared";
-import { summarizeCityShields } from "../../utils/cityShields";
-import {
-  CityShieldSummary,
-  getCityShieldSectionTitle,
-} from "../CityShieldSummary/CityShieldSummary";
+import { CityShieldSummary } from "../CityShieldSummary/CityShieldSummary";
 import { CrystalIcon, GameIcon } from "../Icons";
 import { getTooltipLineStyle } from "./tooltipAnimation";
 
@@ -248,7 +244,6 @@ export function SiteTooltipContent({
   players,
 }: SiteTooltipContentProps) {
   const info = getSiteInfo({ site, timeOfDay, enemies });
-  const cityShieldEntries = summarizeCityShields(site, shieldTokens, players);
   const fightIndex = startIndex + 2;
   const rewardIndex = fightIndex + (info.fight ? 1 : 0);
   const interactionIndex = rewardIndex + (info.reward ? 1 : 0);
@@ -308,22 +303,13 @@ export function SiteTooltipContent({
         </div>
       ))}
 
-      {cityShieldEntries.length > 0 && (
-        <div
-          className="site-tooltip__shields"
-          data-testid="site-tooltip-shields"
-          style={getTooltipLineStyle(shieldsIndex, isAnimating)}
-        >
-          <div className="site-tooltip__shields-title">
-            {getCityShieldSectionTitle(site.isConquered)}
-          </div>
-          <CityShieldSummary
-            entries={cityShieldEntries}
-            isConquered={site.isConquered}
-            variant="tooltip"
-          />
-        </div>
-      )}
+      <CityShieldSummary
+        site={site}
+        shieldTokens={shieldTokens}
+        players={players}
+        variant="tooltip"
+        style={getTooltipLineStyle(shieldsIndex, isAnimating)}
+      />
     </div>
   );
 }

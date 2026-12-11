@@ -4,10 +4,10 @@ import { act, useEffect, useRef } from "react";
 import {
   HERO_ARYTHEA,
   HERO_TOVAK,
-  MANA_BLUE,
   TERRAIN_PLAINS,
   TIME_OF_DAY_DAY,
   type ClientHexEnemy,
+  type ClientHexState,
   type ClientMapState,
   type ClientPlayer,
 } from "@mage-knight/shared";
@@ -26,9 +26,12 @@ import { createWorldLayers } from "../src/components/GameBoard/pixi/worldLayers"
 import { createInitialCameraState } from "../src/components/GameBoard/pixi/camera";
 import type { WorldLayers } from "../src/components/GameBoard/pixi/types";
 import {
+  createCityHexState,
   createMinimalPlayer,
   createMinimalState,
   createMockGameContext,
+  TEST_PLAYER_0 as PLAYER_0,
+  TEST_PLAYER_1 as PLAYER_1,
 } from "./helpers/clientStateFixtures";
 import {
   createMockPixiApp,
@@ -36,13 +39,12 @@ import {
   spyMockPixiApplicationInit,
 } from "./helpers/pixiDomHarness";
 
-const PLAYER_0 = "player_0";
-const PLAYER_1 = "player_1";
-const SITE_TYPE_CITY = "city";
 const TILE_STARTING_A = "starting_a";
+const TILE_COUNTRYSIDE_1 = "countryside_1";
 const ORIGIN_HEX_KEY = "0,0";
+const EXPLORED_HEX_KEY = "1,-3";
 const TOKEN_GUARDSMEN = "guardsmen_1";
-const ENEMY_COLOR_GRAY = "gray";
+const ENEMY_COLOR_GRAY: ClientHexEnemy["color"] = "gray";
 const noop = () => {};
 
 function createCityMap(
@@ -62,22 +64,14 @@ function createCityMap(
       },
     ],
     hexes: {
-      [ORIGIN_HEX_KEY]: {
+      [ORIGIN_HEX_KEY]: createCityHexState({
         coord: { q: 0, r: 0 },
-        terrain: TERRAIN_PLAINS,
         tileId: TILE_STARTING_A,
-        site: {
-          siteType: SITE_TYPE_CITY,
-          owner: options.owner ?? null,
-          isConquered: options.isConquered ?? false,
-          isBurned: false,
-          cityColor: MANA_BLUE,
-        },
-        rampagingEnemies: [],
-        enemies: options.enemies ?? [],
-        ruinsToken: null,
+        isConquered: options.isConquered,
+        owner: options.owner,
+        enemies: options.enemies,
         shieldTokens,
-      },
+      }),
     },
     tileSlots: {},
   };
@@ -107,6 +101,7 @@ interface RendererHarnessProps {
   readonly animationManager: AnimationManager | null;
   readonly particleManager: ParticleManager | null;
   readonly renderTick?: number;
+  readonly onRevealingRef?: (ref: { current: Set<string> }) => void;
 }
 
 function RendererHarness({
@@ -117,6 +112,7 @@ function RendererHarness({
   layers,
   animationManager,
   particleManager,
+  onRevealingRef,
 }: RendererHarnessProps) {
   const appRef = useRef<Application | null>(app);
   const worldRef = useRef<Container | null>(world);
@@ -130,7 +126,7 @@ function RendererHarness({
   const cameraReadyRef = useRef(false);
   const exploreTargetsRef = useRef([]);
 
-  useGameBoardRenderer({
+  const { revealingHexKeysRef } = useGameBoardRenderer({
     isInitialized: true,
     map,
     players,
@@ -153,6 +149,10 @@ function RendererHarness({
     isInCinematic: false,
     playCinematic: noop,
   });
+
+  useEffect(() => {
+    onRevealingRef?.(revealingHexKeysRef);
+  }, [onRevealingRef, revealingHexKeysRef]);
 
   return null;
 }
@@ -457,6 +457,177 @@ describe("useGameBoardRenderer shield layer behavior", () => {
 
       // The cancelled intro renderEnemies call must bail out and not append a second enemy sprite.
       expect(layers.enemies.children).toHaveLength(1);
+      animateSpy.mockRestore();
+    } finally {
+      try {
+        await harness.cleanup();
+      } finally {
+        loadSpy.mockRestore();
+      }
+    }
+  });
+
+  it("retries deferred exploration enemies and releases revealing-hex exclusions when interrupted by a shield-only update", async () => {
+    const harness = createPixiDomHarness({ width: 800, height: 600 });
+    let resolveStaleEnemyFace: ((texture: Texture) => void) | null = null;
+    let faceLoadCount = 0;
+    const loadSpy = spyOn(Assets, "load").mockImplementation((async (url: unknown) => {
+      if (typeof url === "string" && url.includes("guardsmen")) {
+        faceLoadCount += 1;
+        if (faceLoadCount === 1) {
+          return await new Promise<Texture>((resolve) => {
+            resolveStaleEnemyFace = resolve;
+          });
+        }
+      }
+      return Texture.WHITE;
+    }) as typeof Assets.load);
+
+    try {
+      const { app } = createMockPixiApp(800, 600);
+      const { world, layers } = createWorldLayers();
+      app.stage.addChild(world);
+
+      const animationManager = new AnimationManager();
+      const animateSpy = spyOn(animationManager, "animate").mockImplementation(
+        (id, _target, opts) => {
+          if (id === "board-fade-in" || id.startsWith("tile-reveal-")) {
+            opts.onComplete?.();
+          }
+        }
+      );
+      const particleManager = new ParticleManager();
+      const players = [
+        createMinimalPlayer({ id: PLAYER_0, hero: HERO_ARYTHEA }),
+        createMinimalPlayer({ id: PLAYER_1, hero: HERO_TOVAK }),
+      ];
+
+      const revealingHolder: { ref: { current: Set<string> } | null } = { ref: null };
+
+      // Frame 1 completes initial intro so Frame 2 triggers exploration reveal.
+      const frame1Map = createCityMap([PLAYER_0], { isConquered: false, owner: null });
+      await act(async () => {
+        harness.root.render(
+          <RendererHarness
+            map={frame1Map}
+            players={players}
+            app={app}
+            world={world}
+            layers={layers}
+            animationManager={animationManager}
+            particleManager={particleManager}
+            onRevealingRef={(ref) => {
+              revealingHolder.ref = ref;
+            }}
+          />
+        );
+      });
+      await flushAsyncRender(550);
+      expect(layers.tiles.children.length).toBeGreaterThan(0);
+
+      // Frame 2 explores a new tile with a revealed enemy; onRevealComplete starts deferred
+      // renderEnemies, which suspends on the first guardsmen face texture load.
+      const exploredHex: ClientHexState = {
+        coord: { q: 1, r: -3 },
+        terrain: TERRAIN_PLAINS,
+        tileId: TILE_COUNTRYSIDE_1,
+        site: null,
+        rampagingEnemies: [],
+        enemies: [
+          {
+            tokenId: TOKEN_GUARDSMEN,
+            color: ENEMY_COLOR_GRAY,
+            isRevealed: true,
+          },
+        ],
+        ruinsToken: null,
+        shieldTokens: [],
+      };
+      const frame2Map: ClientMapState = {
+        ...frame1Map,
+        tiles: [
+          ...frame1Map.tiles,
+          {
+            centerCoord: { q: 1, r: -3 },
+            revealed: true,
+            tileId: TILE_COUNTRYSIDE_1,
+          },
+        ],
+        hexes: {
+          ...frame1Map.hexes,
+          [EXPLORED_HEX_KEY]: exploredHex,
+        },
+      };
+
+      await act(async () => {
+        harness.root.render(
+          <RendererHarness
+            map={frame2Map}
+            players={players}
+            app={app}
+            world={world}
+            layers={layers}
+            animationManager={animationManager}
+            particleManager={particleManager}
+            onRevealingRef={(ref) => {
+              revealingHolder.ref = ref;
+            }}
+          />
+        );
+      });
+      await flushAsyncRender(150);
+
+      expect(faceLoadCount).toBe(1);
+      expect(resolveStaleEnemyFace).not.toBeNull();
+      expect(layers.enemies.children).toHaveLength(0);
+      expect(revealingHolder.ref?.current.has(EXPLORED_HEX_KEY)).toBe(true);
+
+      // Frame 3 changes ONLY shieldTokens while deferred exploration renderEnemies is pending.
+      const frame3Map: ClientMapState = {
+        ...frame2Map,
+        hexes: {
+          ...frame2Map.hexes,
+          [ORIGIN_HEX_KEY]: createCityHexState({
+            coord: { q: 0, r: 0 },
+            tileId: TILE_STARTING_A,
+            isConquered: false,
+            owner: null,
+            shieldTokens: [PLAYER_0, PLAYER_1],
+          }),
+        },
+      };
+
+      await act(async () => {
+        harness.root.render(
+          <RendererHarness
+            map={frame3Map}
+            players={players}
+            app={app}
+            world={world}
+            layers={layers}
+            animationManager={animationManager}
+            particleManager={particleManager}
+            onRevealingRef={(ref) => {
+              revealingHolder.ref = ref;
+            }}
+          />
+        );
+      });
+      await flushAsyncRender();
+
+      // Replacement pass must retry deferred enemy draw, release revealing-hex exclusions, and update shields.
+      expect(faceLoadCount).toBe(2);
+      expect(layers.enemies.children).toHaveLength(1);
+      expect(revealingHolder.ref?.current.size).toBe(0);
+      expect(readShieldInitials(layers)).toEqual(["A", "T"]);
+
+      // Resolving the stale cancelled exploration face load must not append a second enemy sprite.
+      await act(async () => {
+        resolveStaleEnemyFace?.(Texture.WHITE);
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      });
+      expect(layers.enemies.children).toHaveLength(1);
+
       animateSpy.mockRestore();
     } finally {
       try {

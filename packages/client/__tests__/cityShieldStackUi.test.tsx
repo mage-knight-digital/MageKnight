@@ -5,10 +5,6 @@ import {
   HERO_ARYTHEA,
   HERO_GOLDYX,
   HERO_TOVAK,
-  MANA_BLUE,
-  TERRAIN_PLAINS,
-  type ClientHexState,
-  type ClientSite,
 } from "@mage-knight/shared";
 import { GameContext } from "../src/context/GameContext";
 import { HexTooltip } from "../src/components/HexTooltip/HexTooltip";
@@ -18,17 +14,17 @@ import { createWorldLayers } from "../src/components/GameBoard/pixi/worldLayers"
 import { renderShieldTokens } from "../src/components/GameBoard/pixi/rendering/shieldTokens";
 import { getConqueredCityLeaderId, summarizeCityShields } from "../src/utils/cityShields";
 import {
+  createCityHexState,
   createMinimalPlayer,
   createMinimalState,
   createMockGameContext,
+  TEST_PLAYER_0 as PLAYER_0,
+  TEST_PLAYER_1 as PLAYER_1,
+  TEST_PLAYER_2 as PLAYER_2,
+  TEST_SITE_TYPE_CITY as SITE_TYPE_CITY,
 } from "./helpers/clientStateFixtures";
 
-const PLAYER_0 = "player_0";
-const PLAYER_1 = "player_1";
-const PLAYER_2 = "player_2";
-const SITE_TYPE_CITY = "city";
 const SITE_TYPE_KEEP = "keep";
-const TILE_CORE_CITY_BLUE = "core_city_blue";
 const CITY_HEX_KEY = "5,5";
 
 const PLAYERS = [
@@ -36,32 +32,6 @@ const PLAYERS = [
   createMinimalPlayer({ id: PLAYER_1, hero: HERO_TOVAK }),
   createMinimalPlayer({ id: PLAYER_2, hero: HERO_GOLDYX }),
 ];
-
-function createCityHex(
-  overrides: {
-    isConquered?: boolean;
-    owner?: string | null;
-    shieldTokens?: readonly string[];
-  } = {}
-): ClientHexState {
-  const site: ClientSite = {
-    siteType: SITE_TYPE_CITY,
-    owner: overrides.owner ?? null,
-    isConquered: overrides.isConquered ?? false,
-    isBurned: false,
-    cityColor: MANA_BLUE,
-  };
-  return {
-    coord: { q: 5, r: 5 },
-    terrain: TERRAIN_PLAINS,
-    tileId: TILE_CORE_CITY_BLUE,
-    site,
-    rampagingEnemies: [],
-    enemies: [],
-    ruinsToken: null,
-    shieldTokens: overrides.shieldTokens ?? [],
-  };
-}
 
 /**
  * Extract the exact `<li>` row markup for `playerId` so badge assertions are
@@ -136,7 +106,7 @@ describe("cityShields helpers", () => {
 
 describe("SiteTooltipContent & HexTooltip shield stack display", () => {
   it("renders City Leader and Participant badges scoped to each player row on a conquered city", () => {
-    const hex = createCityHex({
+    const hex = createCityHexState({
       isConquered: true,
       owner: PLAYER_1,
       shieldTokens: [PLAYER_0, PLAYER_1, PLAYER_1],
@@ -180,7 +150,7 @@ describe("SiteTooltipContent & HexTooltip shield stack display", () => {
   });
 
   it("renders partial-assault shields on an unconquered city without role badges", () => {
-    const hex = createCityHex({
+    const hex = createCityHexState({
       isConquered: false,
       owner: null,
       shieldTokens: [PLAYER_0],
@@ -206,7 +176,7 @@ describe("SiteTooltipContent & HexTooltip shield stack display", () => {
   });
 
   it("omits shield stack section when shieldTokens is empty or absent (historical replay)", () => {
-    const hex = createCityHex({ isConquered: false, shieldTokens: [] });
+    const hex = createCityHexState({ isConquered: false, shieldTokens: [] });
     const htmlEmpty = renderToStaticMarkup(
       <SiteTooltipContent
         site={hex.site!}
@@ -231,7 +201,7 @@ describe("SiteTooltipContent & HexTooltip shield stack display", () => {
 
 describe("SitePanel city shield stack display", () => {
   it("renders authoritative City Leader and Participant badges inside each player row", () => {
-    const hex = createCityHex({
+    const hex = createCityHexState({
       isConquered: true,
       owner: PLAYER_1,
       shieldTokens: [PLAYER_1, PLAYER_0, PLAYER_0, PLAYER_1],
@@ -271,7 +241,7 @@ describe("SitePanel city shield stack display", () => {
   });
 
   it("renders partial-assault shields on an unconquered city in SitePanel without role badges", () => {
-    const hex = createCityHex({
+    const hex = createCityHexState({
       isConquered: false,
       owner: null,
       shieldTokens: [PLAYER_0],
@@ -306,7 +276,7 @@ describe("Pixi renderShieldTokens", () => {
     expect(layers.shields.eventMode).toBe("none");
     expect(layers.shields.interactiveChildren).toBe(false);
 
-    const hex = createCityHex({
+    const hex = createCityHexState({
       isConquered: true,
       owner: PLAYER_1,
       shieldTokens: [PLAYER_0, PLAYER_1, PLAYER_1],
@@ -339,7 +309,7 @@ describe("Pixi renderShieldTokens", () => {
 
   it("renders partial-assault shields without leader marker and clears cleanly on scrub", () => {
     const { layers } = createWorldLayers();
-    const partialHex = createCityHex({
+    const partialHex = createCityHexState({
       isConquered: false,
       owner: null,
       shieldTokens: [PLAYER_0],
@@ -354,7 +324,7 @@ describe("Pixi renderShieldTokens", () => {
     expect(token0.children.some((c) => c.label === "shield-leader-marker")).toBe(false);
 
     // Scrubbing backward to no shields removes all previous shield containers.
-    renderShieldTokens(layers, { [CITY_HEX_KEY]: createCityHex({ shieldTokens: [] }) }, PLAYERS);
+    renderShieldTokens(layers, { [CITY_HEX_KEY]: createCityHexState({ shieldTokens: [] }) }, PLAYERS);
     expect(layers.shields.children.length).toBe(0);
   });
 });

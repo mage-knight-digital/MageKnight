@@ -162,17 +162,18 @@ export function planBoardLayerUpdates(
 
 /**
  * Resolve the signatures to commit after a render pass.
- * When a flip animation was already in flight before this render pass, enemy and ruins updates were skipped,
- * so their previous signatures must be preserved for the post-flip catch-up render.
+ * When enemy and ruins rendering was skipped or deferred (flip animation already in
+ * flight, or tile-reveal callback still pending), preserve their previous signatures
+ * so a catch-up or interrupting render pass will still draw them.
  */
 export function resolvePostRenderMapSignatures(
   prev: MapRenderSignatures | null,
   next: MapRenderSignatures,
   layerPlan: BoardLayerUpdatePlan,
-  wasFlipInProgress: boolean
+  deferEnemyCommit: boolean
 ): MapRenderSignatures {
   if (
-    wasFlipInProgress &&
+    deferEnemyCommit &&
     prev &&
     (layerPlan.renderEnemies || layerPlan.renderRuins)
   ) {

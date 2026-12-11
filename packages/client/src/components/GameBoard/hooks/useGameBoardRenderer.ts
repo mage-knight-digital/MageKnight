@@ -811,7 +811,7 @@ export function useGameBoardRenderer({
             () => {
               emitAnimationEvent("tiles-complete");
             },
-            () => {
+            async () => {
               if (sessionIdRef.current !== sessionId || !layersRef.current) return;
               if (cancelled) {
                 revealingHexKeysRef.current = new Set();
@@ -824,7 +824,7 @@ export function useGameBoardRenderer({
                 particleManager &&
                 hexKeysToReveal.size > 0
               ) {
-                renderEnemies(
+                await renderEnemies(
                   layers,
                   currentMap.hexes,
                   animManager,
@@ -840,9 +840,10 @@ export function useGameBoardRenderer({
                   pendingFlipTokenIdsRef.current,
                   isCancelledOrReset
                 );
+                if (isCancelledOrReset()) return;
 
                 // Render ruins tokens with drop animation (same timing as enemies)
-                renderRuinsTokens(
+                await renderRuinsTokens(
                   layers,
                   currentMap.hexes,
                   animManager,
@@ -850,6 +851,15 @@ export function useGameBoardRenderer({
                   true,
                   100
                 );
+                if (isCancelledOrReset()) return;
+
+                if (prevMapSignaturesRef.current) {
+                  prevMapSignaturesRef.current = {
+                    ...prevMapSignaturesRef.current,
+                    enemies: currentSignatures.enemies,
+                    ruins: currentSignatures.ruins,
+                  };
+                }
               } else {
                 revealingHexKeysRef.current = new Set();
                 setRevealingUpdateCounter((c) => c + 1);
@@ -859,14 +869,6 @@ export function useGameBoardRenderer({
           if (isCancelledOrReset()) return;
 
           revealingTileCount = revealingTileCoords.length;
-
-          if (
-            revealingTileCount === 0 &&
-            revealingHexKeysRef.current.size > 0
-          ) {
-            revealingHexKeysRef.current = new Set();
-            setRevealingUpdateCounter((c) => c + 1);
-          }
         }
 
         const deferredEnemiesToReveal = shouldDeferEnemiesToTileReveal({
@@ -876,6 +878,11 @@ export function useGameBoardRenderer({
           revealingTileCount,
           revealingHexCount: hexKeysToReveal.size,
         });
+
+        if (!deferredEnemiesToReveal && revealingHexKeysRef.current.size > 0) {
+          revealingHexKeysRef.current = new Set();
+          setRevealingUpdateCounter((c) => c + 1);
+        }
 
         if (!deferredEnemiesToReveal && !wasFlipInProgress) {
           if (layerPlan.renderEnemies) {
@@ -941,7 +948,7 @@ export function useGameBoardRenderer({
           prevSigs,
           currentSignatures,
           layerPlan,
-          wasFlipInProgress
+          wasFlipInProgress || deferredEnemiesToReveal
         );
       } catch (error) {
         console.error("[useGameBoardRenderer] Map render failed:", error);

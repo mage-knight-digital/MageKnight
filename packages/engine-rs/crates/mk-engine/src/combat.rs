@@ -278,31 +278,24 @@ fn is_city_shield_eligible(enemy: &CombatEnemy, has_any_required: bool) -> bool 
 }
 
 /// Collect chronological player IDs for city-shield-eligible defeats from
-/// `combat.defeat_order`, deduplicating by enemy index and skipping rampaging
-/// and summoned enemies.
+/// `combat.defeat_order`, skipping rampaging and summoned enemies.
+///
+/// Each enemy instance appears at most once in `combat.defeat_order` because
+/// `settle_defeated_enemies` (its sole writer) skips already-defeated enemies.
 pub(crate) fn collect_city_shield_owners(combat: &CombatState) -> Vec<PlayerId> {
     let has_any_required = combat.enemies.iter().any(|e| e.is_required_for_conquest);
-    let mut owners = Vec::new();
-    let mut recorded_indices = vec![false; combat.enemies.len()];
-
-    for (instance_id, player_id) in &combat.defeat_order {
-        if let Some((idx, enemy)) = combat
-            .enemies
-            .iter()
-            .enumerate()
-            .find(|(_, e)| e.instance_id == *instance_id)
-        {
-            if !recorded_indices[idx]
-                && enemy.is_defeated
-                && is_city_shield_eligible(enemy, has_any_required)
-            {
-                recorded_indices[idx] = true;
-                owners.push(player_id.clone());
-            }
-        }
-    }
-
-    owners
+    combat
+        .defeat_order
+        .iter()
+        .filter_map(|(instance_id, player_id)| {
+            let enemy = combat
+                .enemies
+                .iter()
+                .find(|e| e.instance_id == *instance_id)?;
+            (enemy.is_defeated && is_city_shield_eligible(enemy, has_any_required))
+                .then(|| player_id.clone())
+        })
+        .collect()
 }
 
 /// Settle one or more enemies defeated in combat across all defeat paths

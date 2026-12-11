@@ -1,12 +1,18 @@
 /**
- * Shared City Shield Stack & Leader summary list used by both HexTooltip and SitePanel.
+ * Shared City Shield Stack & Leader section used by both HexTooltip and SitePanel.
  */
 
-import type { CityShieldEntry } from "../../utils/cityShields";
+import type { CSSProperties } from "react";
+import type { ClientPlayer } from "@mage-knight/shared";
+import {
+  summarizeCityShields,
+  type ShieldSiteSummaryInput,
+} from "../../utils/cityShields";
+import { GameIcon } from "../Icons";
 import "./CityShieldSummary.css";
 
-export const CITY_SHIELDS_TITLE = "City Shields";
-export const PARTIAL_ASSAULT_SHIELDS_TITLE = "Partial Assault Shields";
+const CITY_SHIELDS_TITLE = "City Shields";
+const PARTIAL_ASSAULT_SHIELDS_TITLE = "Partial Assault Shields";
 
 const CONQUERED_BENEFIT_NOTE =
   "Leader: +2 hand limit • Participant: +1 hand limit • +1 Influence per own shield";
@@ -16,26 +22,30 @@ const UNCONQUERED_PERSISTENCE_NOTE =
 const ROLE_LEADER = "leader";
 const ROLE_PARTICIPANT = "participant";
 
-export function getCityShieldSectionTitle(isConquered: boolean): string {
-  return isConquered ? CITY_SHIELDS_TITLE : PARTIAL_ASSAULT_SHIELDS_TITLE;
-}
-
 export interface CityShieldSummaryProps {
-  readonly entries: readonly CityShieldEntry[];
-  readonly isConquered: boolean;
+  readonly site: ShieldSiteSummaryInput | null | undefined;
+  readonly shieldTokens: readonly string[] | undefined;
+  readonly players?: readonly Pick<ClientPlayer, "id" | "hero">[];
   readonly variant: "tooltip" | "panel";
+  readonly style?: CSSProperties;
 }
 
 export function CityShieldSummary({
-  entries,
-  isConquered,
+  site,
+  shieldTokens,
+  players,
   variant,
+  style,
 }: CityShieldSummaryProps) {
+  const entries = summarizeCityShields(site, shieldTokens, players);
   if (entries.length === 0) {
     return null;
   }
 
-  return (
+  const isConquered = site?.isConquered ?? false;
+  const title = isConquered ? CITY_SHIELDS_TITLE : PARTIAL_ASSAULT_SHIELDS_TITLE;
+
+  const body = (
     <div className={`city-shield-summary city-shield-summary--${variant}`}>
       <ul className="city-shield-summary__list">
         {entries.map((entry) => {
@@ -69,6 +79,29 @@ export function CityShieldSummary({
       <p className="city-shield-summary__note">
         {isConquered ? CONQUERED_BENEFIT_NOTE : UNCONQUERED_PERSISTENCE_NOTE}
       </p>
+    </div>
+  );
+
+  if (variant === "panel") {
+    return (
+      <section className="site-panel__section site-panel__shields" data-testid="site-panel-shields">
+        <h3 className="site-panel__section-title">
+          <GameIcon type="block" size={20} className="site-panel__section-icon" />
+          {title}
+        </h3>
+        <div className="site-panel__section-content">{body}</div>
+      </section>
+    );
+  }
+
+  return (
+    <div
+      className="site-tooltip__shields"
+      data-testid="site-tooltip-shields"
+      style={style}
+    >
+      <div className="site-tooltip__shields-title">{title}</div>
+      {body}
     </div>
   );
 }
