@@ -121,11 +121,7 @@ pub fn apply_legal_action(
             .filter(|c| c.as_str() == CARD_WOUND)
             .count()
     };
-    let pre_crystals: Vec<(PlayerId, Crystals)> = state
-        .players
-        .iter()
-        .map(|p| (p.id.clone(), p.crystals))
-        .collect();
+    let pre_crystals: Vec<Crystals> = state.players.iter().map(|p| p.crystals).collect();
     let pre_defeated: Vec<CombatInstanceId> = state
         .combat
         .as_ref()
@@ -1139,25 +1135,19 @@ pub fn apply_legal_action(
 
     // Detect crystal gains across all players (e.g. out-of-turn Source Opening settlement
     // crediting the skill owner on the returning player's EndTurn).
-    for (crystal_player_id, pre) in &pre_crystals {
-        if let Some(post) = state
-            .players
-            .iter()
-            .find(|p| &p.id == crystal_player_id)
-            .map(|p| p.crystals)
-        {
-            for (color, pre_count, post_count) in [
-                (BasicManaColor::Red, pre.red, post.red),
-                (BasicManaColor::Blue, pre.blue, post.blue),
-                (BasicManaColor::Green, pre.green, post.green),
-                (BasicManaColor::White, pre.white, post.white),
-            ] {
-                for _ in pre_count..post_count {
-                    delta_events.push(GameEvent::CrystalGained {
-                        player_id: crystal_player_id.clone(),
-                        color,
-                    });
-                }
+    for (player, pre) in state.players.iter().zip(pre_crystals.iter()) {
+        let post = player.crystals;
+        for (color, pre_count, post_count) in [
+            (BasicManaColor::Red, pre.red, post.red),
+            (BasicManaColor::Blue, pre.blue, post.blue),
+            (BasicManaColor::Green, pre.green, post.green),
+            (BasicManaColor::White, pre.white, post.white),
+        ] {
+            for _ in pre_count..post_count {
+                delta_events.push(GameEvent::CrystalGained {
+                    player_id: player.id.clone(),
+                    color,
+                });
             }
         }
     }
