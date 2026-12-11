@@ -74,6 +74,13 @@ impl UndoStack {
         true
     }
 
+    /// Discard a speculative snapshot pushed at `saved_depth` when an action fails.
+    pub(crate) fn rollback_speculative_save(&mut self, saved_depth: usize) {
+        if self.snapshots.len() > saved_depth {
+            self.snapshots.truncate(saved_depth);
+        }
+    }
+
     /// Set a checkpoint — clears the entire stack.
     /// Used after irreversible actions (tile reveal, RNG-consuming operations,
     /// hidden-information reveals, combat completion, etc.).
@@ -252,5 +259,24 @@ mod tests {
         assert!(!stack.restore_next_epoch(&mut state));
         assert_eq!(state.action_epoch, 4);
         assert_eq!(state.players[0].fame, 12);
+    }
+
+    #[test]
+    fn rollback_speculative_save_truncates_and_preserves_checkpoint_flag() {
+        let mut stack = UndoStack::new();
+        let state = create_solo_game(42, Hero::Arythea);
+
+        stack.set_checkpoint();
+        assert!(stack.is_checkpoint_active());
+        let saved_depth = stack.depth();
+        assert_eq!(saved_depth, 0);
+
+        stack.save(&state);
+        assert_eq!(stack.depth(), 1);
+
+        stack.rollback_speculative_save(saved_depth);
+        assert_eq!(stack.depth(), 0);
+        assert!(!stack.can_undo());
+        assert!(stack.is_checkpoint_active());
     }
 }

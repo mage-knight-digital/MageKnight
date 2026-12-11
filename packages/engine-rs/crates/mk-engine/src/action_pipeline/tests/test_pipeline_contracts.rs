@@ -607,3 +607,196 @@ fn dynamic_checkpoint_escalation_clears_stack_on_draw_and_hex_reveal() {
     assert_eq!(move_undo.depth(), 0);
     assert!(move_undo.is_checkpoint_active());
 }
+
+// =========================================================================
+// 5. Error-path undo & epoch preservation beyond commerce (RED -> GREEN)
+// =========================================================================
+
+#[test]
+fn rejected_non_commerce_and_cross_player_actions_preserve_state_epoch_and_undo() {
+    // 1. Rejected reversible CompleteRest (out-of-range hand index) must roll back speculative save.
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        state.players[0].flags.insert(PlayerFlags::IS_RESTING);
+        let mut undo = UndoStack::new();
+        undo.save(&state);
+        let before_state = state.clone();
+        let epoch = state.action_epoch;
+
+        let err = apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::CompleteRest {
+                discard_hand_index: Some(99),
+            },
+            epoch,
+        )
+        .unwrap_err();
+        assert!(matches!(err, ApplyError::InternalError(_)));
+        assert_eq!(state.action_epoch, epoch);
+        assert_eq!(state.players[0].hand, before_state.players[0].hand);
+        assert_eq!(state.players[0].flags, before_state.players[0].flags);
+        assert_eq!(undo.depth(), 1, "rejected CompleteRest must not leak a speculative save");
+        assert!(!undo.is_checkpoint_active());
+    }
+
+    // 2. Rejected irreversible ChooseLevelUpSkill (out-of-range index) must not checkpoint undo.
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        let mut drawn_skills = arrayvec::ArrayVec::new();
+        drawn_skills.push(SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER));
+        state.players[0].pending.active = Some(ActivePending::LevelUpReward(
+            mk_types::pending::PendingLevelUpReward {
+                level: 2,
+                drawn_skills,
+                phase: mk_types::pending::LevelUpRewardPhase::SelectSkill,
+            },
+        ));
+        let mut undo = UndoStack::new();
+        undo.save(&state);
+        let epoch = state.action_epoch;
+
+        let err = apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ChooseLevelUpSkill {
+                skill_index: 99,
+                from_common_pool: true,
+            },
+            epoch,
+        )
+        .unwrap_err();
+        assert!(matches!(err, ApplyError::InternalError(_)));
+        assert_eq!(state.action_epoch, epoch);
+        assert!(
+            matches!(
+                state.players[0].pending.active,
+                Some(ActivePending::LevelUpReward(_))
+            ),
+            "rejected ChooseLevelUpSkill must preserve active pending"
+        );
+        assert_eq!(undo.depth(), 1, "rejected ChooseLevelUpSkill must not clear undo stack");
+        assert!(!undo.is_checkpoint_active());
+    }
+
+    // 3. Rejected cross-player ResolveChoice (out-of-range choice_index) must preserve active player's undo.
+    {
+        let (mut state, mut undo) =
+            setup_two_player_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+        apply_enumerated(&mut state, &mut undo, |a| {
+            matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MARCH)
+        });
+        assert_eq!(undo.depth(), 1);
+        assert!(!undo.is_checkpoint_active());
+
+        state.players[1].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![CardEffect::GainMove { amount: 1 }],
+            continuation: Vec::new(),
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::Standard,
+        }));
+        let epoch = state.action_epoch;
+
+        let err = apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::ResolveChoice { choice_index: 99 },
+            epoch,
+        )
+        .unwrap_err();
+        assert!(matches!(err, ApplyError::InternalError(_)));
+        assert_eq!(state.action_epoch, epoch);
+        assert!(state.players[1].pending.has_active());
+        assert_eq!(undo.depth(), 1, "rejected cross-player ResolveChoice must preserve active undo");
+        assert!(!undo.is_checkpoint_active());
+    }
+
+    // 4. Rejected cross-player ReturnInteractiveSkill (skill not in center) must preserve active player's undo.
+    {
+        let (mut state, mut undo) =
+            setup_two_player_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+        apply_enumerated(&mut state, &mut undo, |a| {
+            matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MARCH)
+        });
+        assert_eq!(undo.depth(), 1);
+        assert!(!undo.is_checkpoint_active());
+        let epoch = state.action_epoch;
+
+        let err = apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::ReturnInteractiveSkill {
+                skill_id: SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER),
+            },
+            epoch,
+        )
+        .unwrap_err();
+        assert!(matches!(err, ApplyError::InternalError(_)));
+        assert_eq!(state.action_epoch, epoch);
+        assert_eq!(
+            undo.depth(),
+            1,
+            "rejected cross-player ReturnInteractiveSkill must preserve active undo"
+        );
+        assert!(!undo.is_checkpoint_active());
+    }
+}
+
+#[test]
+fn subset_select_and_confirm_undo_and_event_contracts() {
+    // 1. Lazy AttackTargets SubsetSelect saves once on first select, NoOp on second,
+    //    and SubsetConfirm saves once; emits SubsetSelectionStarted then SubsetSelectionConfirmed.
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].combat_accumulator.attack.normal = 10;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 10;
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    let first = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SubsetSelect { index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(undo.depth(), 1, "first SubsetSelect lazily saves once");
+    assert!(first.events.iter().any(|e| matches!(
+        e,
+        GameEvent::SubsetSelectionStarted { kind, .. } if kind == "attack_targets"
+    )));
+
+    let epoch = state.action_epoch;
+    let confirm = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SubsetConfirm,
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(undo.depth(), 2, "reversible AttackTargets SubsetConfirm saves once");
+    assert!(confirm.events.iter().any(|e| matches!(
+        e,
+        GameEvent::SubsetSelectionConfirmed { kind, count: 1, .. } if kind == "attack_targets"
+    )));
+
+    // 2. Rejected SubsetConfirm (no active pending) must not checkpoint undo.
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::SubsetConfirm, epoch)
+        .unwrap_err();
+    assert!(matches!(err, ApplyError::InternalError(_)));
+    assert_eq!(state.action_epoch, epoch);
+    assert_eq!(undo.depth(), 2, "rejected SubsetConfirm must not clear undo stack");
+    assert!(!undo.is_checkpoint_active());
+}

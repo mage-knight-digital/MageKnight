@@ -31,7 +31,6 @@ pub(super) fn apply_recruit_unit(
     unit_id: &mk_types::ids::UnitId,
     offer_index: usize,
     influence_cost: u32,
-    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let plan = commerce::validate_recruit_unit(
         state,
@@ -41,9 +40,6 @@ pub(super) fn apply_recruit_unit(
         influence_cost,
     )
     .map_err(ApplyError::InternalError)?;
-
-    // Reversible: save snapshot only after full validation succeeds
-    undo_stack.save(state);
 
     // Apply blanket reputation + shield bonus (once per turn)
     commerce::apply_interaction_bonus_if_needed(state, player_idx);
@@ -191,8 +187,6 @@ pub(super) fn apply_activate_unit(
             unit_id.as_str()
         )));
     }
-
-    undo_stack.save(state);
 
     execute_unit_ability(
         state,
@@ -641,14 +635,12 @@ pub(super) fn apply_resolve_unit_ability_choice(
     state: &mut GameState,
     player_idx: usize,
     choice_index: usize,
-    is_cross_player_action: bool,
     undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let result = resolve_unit_ability_choice_option(
         state,
         player_idx,
         choice_index,
-        is_cross_player_action,
         undo_stack,
     )?;
     // A borrowed (Call to Arms) ability parks the casting card's remaining
@@ -661,10 +653,9 @@ fn resolve_unit_ability_choice_option(
     state: &mut GameState,
     player_idx: usize,
     choice_index: usize,
-    is_cross_player_action: bool,
     undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
-    // Validate before saving undo or taking the pending so rejected choices leave both intact.
+    // Validate before taking the pending so rejected choices leave it intact.
     let combat_phase = state.combat.as_ref().map(|c| c.phase);
     let chosen = match state.players[player_idx].pending.active.as_ref() {
         Some(ActivePending::UnitAbilityChoice { options, .. }) => {
@@ -695,8 +686,6 @@ fn resolve_unit_ability_choice_option(
             return Err(ApplyError::InternalError("No active pending".into()));
         }
     };
-
-    super::choices::record_choice_undo(state, is_cross_player_action, undo_stack);
 
     let Some(ActivePending::UnitAbilityChoice {
         unit_instance_id,
@@ -877,7 +866,6 @@ pub(super) fn apply_resolve_select_enemy(
     state: &mut GameState,
     player_idx: usize,
     choice_index: usize,
-    is_cross_player_action: bool,
     undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     match state.players[player_idx].pending.active.as_ref() {
@@ -901,8 +889,6 @@ pub(super) fn apply_resolve_select_enemy(
             return Err(ApplyError::InternalError("No active pending".into()));
         }
     }
-
-    super::choices::record_choice_undo(state, is_cross_player_action, undo_stack);
 
     let Some(ActivePending::SelectCombatEnemy {
         unit_instance_id,

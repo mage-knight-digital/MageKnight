@@ -56,7 +56,7 @@ pub enum CardPlayResult {
 // =============================================================================
 
 /// Play a card from hand (basic or powered).
-/// For pipeline undo integration, use [`play_card_with_undo`].
+/// For pipeline dynamic-checkpoint integration, use [`play_card_with_undo`].
 pub fn play_card(
     state: &mut GameState,
     player_idx: usize,
@@ -73,7 +73,7 @@ pub(crate) fn play_card_with_undo(
     hand_index: usize,
     powered: bool,
     override_mana_color: Option<BasicManaColor>,
-    mut undo: Option<&mut UndoStack>,
+    undo: Option<&mut UndoStack>,
 ) -> Result<CardPlayResult, CardPlayError> {
     let player = &state.players[player_idx];
 
@@ -114,9 +114,6 @@ pub(crate) fn play_card_with_undo(
         card_def.basic_effect
     };
 
-    if let Some(stack) = undo.as_deref_mut() {
-        stack.save(state);
-    }
     let player = &mut state.players[player_idx];
     player.hand.remove(hand_index);
     player.play_area.push(card_id.clone());

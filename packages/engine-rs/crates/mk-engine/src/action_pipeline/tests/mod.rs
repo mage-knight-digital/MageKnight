@@ -14,6 +14,7 @@ use mk_types::effect::CardEffect;
 use mk_types::enums::*;
 use mk_types::ids::{CardId, CombatInstanceId, EnemyTokenId, PlayerId, SkillId, UnitId};
 use mk_types::legal_action::{LegalAction, TacticDecisionData};
+use mk_types::state::*;
 use mk_types::pending::{
     ActivePending, BookOfWisdomPhase, DeferredPending, EffectMode,
     PendingTacticDecision, SiteReward, MAX_REWARDS,
