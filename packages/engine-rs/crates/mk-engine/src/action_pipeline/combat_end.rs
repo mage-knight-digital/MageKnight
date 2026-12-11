@@ -68,7 +68,7 @@ fn final_turns_after_all_cities_conquered(state: &GameState) -> u32 {
 struct CombatEndSummary {
     site_conquered: bool,
     all_non_summoned_defeated: bool,
-    defeated_count_for_city: usize,
+    city_shield_owners: Vec<PlayerId>,
     combat_hex_coord: Option<HexCoord>,
     combat_context: CombatContext,
     fame_gained: u32,
@@ -99,7 +99,48 @@ fn completed_combat(combat: &CombatState) -> CompletedCombat {
     }
 }
 
-fn summarize_combat_end(combat: &CombatState) -> CombatEndSummary {
+/// Collect per-defeated-defender shield owners for city assaults in exact chronological
+/// defeat order, skipping rampaging and summoned enemies. Any eligible defeated enemy
+/// missing from `combat.defeat_order` (e.g., direct test fixture mutations) falls back
+/// to `active_player_id` in `combat.enemies` index order.
+fn collect_city_shield_owners(
+    combat: &CombatState,
+    has_any_required: bool,
+    active_player_id: &PlayerId,
+) -> Vec<PlayerId> {
+    let mut owners = Vec::new();
+    let mut recorded_indices = vec![false; combat.enemies.len()];
+
+    for (instance_id, player_id) in &combat.defeat_order {
+        if let Some((idx, enemy)) = combat
+            .enemies
+            .iter()
+            .enumerate()
+            .find(|(_, e)| e.instance_id == *instance_id)
+        {
+            if !recorded_indices[idx]
+                && enemy.is_defeated
+                && crate::combat::is_city_shield_eligible(enemy, has_any_required)
+            {
+                recorded_indices[idx] = true;
+                owners.push(player_id.clone());
+            }
+        }
+    }
+
+    for (idx, enemy) in combat.enemies.iter().enumerate() {
+        if !recorded_indices[idx]
+            && enemy.is_defeated
+            && crate::combat::is_city_shield_eligible(enemy, has_any_required)
+        {
+            owners.push(active_player_id.clone());
+        }
+    }
+
+    owners
+}
+
+fn summarize_combat_end(combat: &CombatState, active_player_id: &PlayerId) -> CombatEndSummary {
     let has_any_required = combat.enemies.iter().any(|e| e.is_required_for_conquest);
     let all_required_defeated = combat
         .enemies
@@ -116,19 +157,7 @@ fn summarize_combat_end(combat: &CombatState) -> CombatEndSummary {
     let site_conquered = (has_any_required && all_required_defeated)
         || (!has_any_required && all_non_summoned_defeated);
 
-    let defeated_count_for_city = if has_any_required {
-        combat
-            .enemies
-            .iter()
-            .filter(|e| e.is_required_for_conquest && e.is_defeated)
-            .count()
-    } else {
-        combat
-            .enemies
-            .iter()
-            .filter(|e| !e.is_summoned() && e.is_defeated)
-            .count()
-    };
+    let city_shield_owners = collect_city_shield_owners(combat, has_any_required, active_player_id);
 
     let mut defeated_map_tokens_by_hex: Vec<(HexCoord, Vec<EnemyTokenId>)> = Vec::new();
     let mut failure_discard_tokens_by_hex: Vec<(HexCoord, Vec<EnemyTokenId>)> = Vec::new();
@@ -185,7 +214,7 @@ fn summarize_combat_end(combat: &CombatState) -> CombatEndSummary {
     CombatEndSummary {
         site_conquered,
         all_non_summoned_defeated,
-        defeated_count_for_city,
+        city_shield_owners,
         combat_hex_coord: combat.combat_hex_coord,
         combat_context: combat.combat_context,
         fame_gained: combat.fame_gained,
@@ -399,14 +428,38 @@ fn resolve_site_conquest(
             }
         }
         CombatContext::Standard | CombatContext::CooperativeAssault => {
-            if summary.site_conquered {
-                if let Some(hex_coord) = summary.combat_hex_coord {
-                    if let Some(hex) = state.map.hexes.get_mut(&hex_coord.key()) {
-                        let is_city = hex
+            if let Some(hex_coord) = summary.combat_hex_coord {
+                if let Some(hex) = state.map.hexes.get_mut(&hex_coord.key()) {
+                    let is_city = hex
+                        .site
+                        .as_ref()
+                        .map(|s| s.site_type == SiteType::City)
+                        .unwrap_or(false);
+                    if is_city {
+                        let was_already_conquered = hex
                             .site
                             .as_ref()
-                            .map(|s| s.site_type == SiteType::City)
+                            .map(|s| s.is_conquered)
                             .unwrap_or(false);
+                        if !was_already_conquered {
+                            // Rulebook p.8 (Combat Outcomes): place 1 shield per defeated
+                            // city defender in chronological order, even on partial/failed
+                            // assaults so earlier waves retain credit and tie-break order.
+                            for shield_owner in &summary.city_shield_owners {
+                                hex.shield_tokens.push(shield_owner.clone());
+                            }
+                            if summary.site_conquered {
+                                let leader =
+                                    crate::end_turn::resolve_city_leader(&hex.shield_tokens)
+                                        .cloned();
+                                if let Some(ref mut site) = hex.site {
+                                    site.is_conquered = true;
+                                    site.owner = leader;
+                                    outcomes.conquered_site_type = Some(site.site_type);
+                                }
+                            }
+                        }
+                    } else if summary.site_conquered {
                         if let Some(ref mut site) = hex.site {
                             if !site.is_conquered {
                                 site.is_conquered = true;
@@ -414,21 +467,14 @@ fn resolve_site_conquest(
                                 outcomes.conquered_site_type = Some(site.site_type);
                             }
                         }
-                        // Place shield tokens: cities get 1 per defeated enemy, other sites get 1
-                        let token_count = if is_city {
-                            summary.defeated_count_for_city
-                        } else {
-                            1
-                        };
-                        for _ in 0..token_count {
-                            hex.shield_tokens.push(player_id.clone());
-                        }
+                        hex.shield_tokens.push(player_id.clone());
                     }
                 }
-                if outcomes.conquered_site_type == Some(SiteType::City) {
-                    check_city_conquered_scenario_end(state);
-                }
-            } else if summary.is_at_fortified_site {
+            }
+            if outcomes.conquered_site_type == Some(SiteType::City) {
+                check_city_conquered_scenario_end(state);
+            }
+            if !summary.site_conquered && summary.is_at_fortified_site {
                 outcomes.withdraw_to = summary.assault_origin;
             }
         }
@@ -440,7 +486,11 @@ fn resolve_site_conquest(
 /// End combat: remove defeated enemies from map hex, discard tokens, clean up state.
 pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
     state.completed_combat = state.combat.as_deref().map(completed_combat);
-    let summary = state.combat.as_deref().map(summarize_combat_end);
+    let active_player_id = state.players[player_idx].id.clone();
+    let summary = state
+        .combat
+        .as_deref()
+        .map(|combat| summarize_combat_end(combat, &active_player_id));
 
     let (outcomes, participant_player_ids) = if let Some(ref summary) = summary {
         reconcile_combat_tokens(state, player_idx, summary);

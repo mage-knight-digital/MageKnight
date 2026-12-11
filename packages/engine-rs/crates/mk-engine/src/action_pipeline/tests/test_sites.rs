@@ -6712,3 +6712,892 @@ fn issue_1210_green_city_buy_aa_respects_reputation_and_shields() {
         .expect("Applying enumerated BuyCityAdvancedAction must succeed with reputation bonus");
     assert_eq!(state.players[0].influence_points, 0);
 }
+
+// =========================================================================
+// Issue #474: Cooperative Assault Shield Stacking & Leader Tracking
+// =========================================================================
+
+fn setup_unconquered_city_hex(
+    state: &mut GameState,
+    city_coord: HexCoord,
+    city_color: BasicManaColor,
+    tokens: &[(&str, EnemyColor)],
+) {
+    let mut hex_enemies = ArrayVec::new();
+    for &(token, color) in tokens {
+        hex_enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(token),
+            color,
+            is_revealed: true,
+        });
+    }
+    state.map.hexes.insert(
+        city_coord.key(),
+        HexState {
+            coord: city_coord,
+            terrain: Terrain::Plains,
+            tile_id: TileId::StartingA,
+            site: Some(Site {
+                site_type: SiteType::City,
+                owner: None,
+                is_conquered: false,
+                is_burned: false,
+                city_color: Some(city_color),
+                mine_color: None,
+                deep_mine_colors: None,
+            }),
+            rampaging_enemies: ArrayVec::new(),
+            enemies: hex_enemies,
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        },
+    );
+}
+
+fn measure_hand_draw_at_end_turn(state: &GameState, player_idx: usize) -> usize {
+    let mut probe = state.clone();
+    probe.round_phase = RoundPhase::PlayerTurns;
+    probe.combat = None;
+    probe.scenario_end_triggered = false;
+    probe.final_turns_remaining = None;
+    let player_id = probe.players[player_idx].id.clone();
+    probe.turn_order = vec![player_id];
+    probe.current_player_index = 0;
+    probe.players[player_idx].pending = Default::default();
+    probe.players[player_idx].fame = 0;
+    probe.players[player_idx].hand.clear();
+    probe.players[player_idx].deck = (0..20)
+        .map(|_| CardId::from(mk_data::cards::CARD_MARCH))
+        .collect();
+    probe.players[player_idx]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    let result = crate::end_turn::end_turn(&mut probe, player_idx)
+        .expect("end_turn hand-draw probe must succeed");
+    assert!(
+        matches!(result, crate::end_turn::EndTurnResult::NextPlayer { .. }),
+        "end_turn probe must complete without pending interruption, got {result:?}"
+    );
+    probe.players[player_idx].hand.len()
+}
+
+#[test]
+fn issue_474_resolve_city_leader_counts_and_earliest_shield_tie_break() {
+    use crate::end_turn::resolve_city_leader;
+    use mk_types::ids::PlayerId;
+
+    let p0 = PlayerId::from("player_0");
+    let p1 = PlayerId::from("player_1");
+    let p2 = PlayerId::from("player_2");
+
+    assert_eq!(resolve_city_leader(&[]), None);
+    assert_eq!(resolve_city_leader(std::slice::from_ref(&p0)), Some(&p0));
+    assert_eq!(
+        resolve_city_leader(&[p0.clone(), p1.clone(), p1.clone()]),
+        Some(&p1)
+    );
+    // P0 reaches 2 shields before P1 does, but P1 placed the earliest shield (index 0).
+    assert_eq!(
+        resolve_city_leader(&[p1.clone(), p0.clone(), p0.clone(), p1.clone()]),
+        Some(&p1)
+    );
+    // Three-way 1-1-1 tie picks the earliest placement.
+    assert_eq!(
+        resolve_city_leader(&[p2.clone(), p0.clone(), p1.clone()]),
+        Some(&p2)
+    );
+}
+
+#[test]
+fn issue_474_coop_city_conquest_attributes_shields_in_chronological_defeat_order() {
+    use mk_data::enemies::{ENEMY_CROSSBOWMEN, ENEMY_GUARDSMEN, ENEMY_SWORDSMEN};
+    use std::collections::BTreeMap;
+
+    const TOKEN_GUARDSMEN: &str = "guardsmen_1";
+    const TOKEN_SWORDSMEN: &str = "swordsmen_1";
+    const TOKEN_CROSSBOWMEN: &str = "crossbowmen_1";
+    const INSTANCE_0: &str = "enemy_0";
+    const INSTANCE_1: &str = "enemy_1";
+    const INSTANCE_2: &str = "enemy_2";
+
+    let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    let p0_id = state.players[0].id.clone();
+    let p1_id = state.players[1].id.clone();
+    let city_coord = HexCoord::new(5, 5);
+    state.players[0].position = Some(city_coord);
+    state.players[1].position = Some(city_coord);
+    state.players[0].reputation = 0;
+    state.players[1].reputation = 0;
+
+    setup_unconquered_city_hex(
+        &mut state,
+        city_coord,
+        BasicManaColor::Blue,
+        &[
+            (TOKEN_GUARDSMEN, EnemyColor::Gray),
+            (TOKEN_SWORDSMEN, EnemyColor::Gray),
+            (TOKEN_CROSSBOWMEN, EnemyColor::Gray),
+        ],
+    );
+
+    let entries = vec![
+        crate::combat::CombatEnemyEntry::map_token(
+            city_coord,
+            EnemyTokenId::from(TOKEN_GUARDSMEN),
+            true,
+        ),
+        crate::combat::CombatEnemyEntry::map_token(
+            city_coord,
+            EnemyTokenId::from(TOKEN_SWORDSMEN),
+            true,
+        ),
+        crate::combat::CombatEnemyEntry::map_token(
+            city_coord,
+            EnemyTokenId::from(TOKEN_CROSSBOWMEN),
+            true,
+        ),
+    ];
+    let mut assignments = BTreeMap::new();
+    assignments.insert(p0_id.as_str().to_string(), vec![INSTANCE_1.to_string()]);
+    assignments.insert(
+        p1_id.as_str().to_string(),
+        vec![INSTANCE_0.to_string(), INSTANCE_2.to_string()],
+    );
+
+    crate::combat::execute_enter_combat_entries(
+        &mut state,
+        0,
+        &entries,
+        true,
+        Some(city_coord),
+        crate::combat::EnterCombatOptions {
+            combat_context: CombatContext::CooperativeAssault,
+            enemy_assignments: Some(assignments),
+            city_color: Some(BasicManaColor::Blue),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let combat = state.combat.as_ref().unwrap();
+    assert_eq!(combat.enemies[0].enemy_id.as_str(), ENEMY_GUARDSMEN);
+    assert_eq!(combat.enemies[1].enemy_id.as_str(), ENEMY_SWORDSMEN);
+    assert_eq!(combat.enemies[2].enemy_id.as_str(), ENEMY_CROSSBOWMEN);
+
+    // P0 defeats enemy_1 first; P1 then defeats enemy_0 and enemy_2 (out of slice index order).
+    crate::combat::settle_defeated_enemies(&mut state, 0, &[1]).unwrap();
+    crate::combat::settle_defeated_enemies(&mut state, 1, &[0, 2]).unwrap();
+
+    super::combat_end::end_combat(&mut state, 0);
+
+    let hex = state.map.hexes.get(&city_coord.key()).unwrap();
+    let site = hex.site.as_ref().unwrap();
+    assert!(site.is_conquered, "City must be conquered when all defenders defeated");
+    assert_eq!(
+        hex.shield_tokens,
+        vec![p0_id.clone(), p1_id.clone(), p1_id.clone()],
+        "City shields must preserve chronological defeat attribution (P0 first, then P1 x2)"
+    );
+    assert_eq!(
+        site.owner,
+        Some(p1_id),
+        "City owner/leader must be resolved from shield_tokens (P1 with 2 shields), not active initiator P0"
+    );
+
+    // Both conquering participants remain at the conquered city (no bounce-back).
+    assert_eq!(state.players[0].position, Some(city_coord));
+    assert_eq!(state.players[1].position, Some(city_coord));
+
+    // Hand-limit bonus: P1 (leader) gets +2, P0 (participant) gets +1.
+    let p0_base = state.players[0].hand_limit as usize;
+    let p1_base = state.players[1].hand_limit as usize;
+    assert_eq!(measure_hand_draw_at_end_turn(&state, 0), p0_base + 1);
+    assert_eq!(measure_hand_draw_at_end_turn(&state, 1), p1_base + 2);
+
+    // City interaction influence bonus (+1 per own shield, 0 rep, 0 base influence).
+    assert_eq!(crate::commerce::compute_effective_influence(&state, 0), 1);
+    assert_eq!(crate::commerce::compute_effective_influence(&state, 1), 2);
+}
+
+#[test]
+fn issue_474_tied_coop_city_shields_break_tie_by_first_defeat_not_slice_index() {
+    use std::collections::BTreeMap;
+
+    const TOKEN_GUARDSMEN_1: &str = "guardsmen_1";
+    const TOKEN_GUARDSMEN_2: &str = "guardsmen_2";
+    const TOKEN_SWORDSMEN_1: &str = "swordsmen_1";
+    const TOKEN_CROSSBOWMEN_1: &str = "crossbowmen_1";
+    const INSTANCE_0: &str = "enemy_0";
+    const INSTANCE_1: &str = "enemy_1";
+    const INSTANCE_2: &str = "enemy_2";
+    const INSTANCE_3: &str = "enemy_3";
+
+    let mut state = crate::setup::create_two_player_game(7, Hero::Arythea, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    let p0_id = state.players[0].id.clone();
+    let p1_id = state.players[1].id.clone();
+    let city_coord = HexCoord::new(5, 5);
+    state.players[0].position = Some(city_coord);
+    state.players[1].position = Some(city_coord);
+
+    setup_unconquered_city_hex(
+        &mut state,
+        city_coord,
+        BasicManaColor::Red,
+        &[
+            (TOKEN_GUARDSMEN_1, EnemyColor::Gray),
+            (TOKEN_GUARDSMEN_2, EnemyColor::Gray),
+            (TOKEN_SWORDSMEN_1, EnemyColor::Gray),
+            (TOKEN_CROSSBOWMEN_1, EnemyColor::Gray),
+        ],
+    );
+
+    let entries: Vec<_> = [
+        TOKEN_GUARDSMEN_1,
+        TOKEN_GUARDSMEN_2,
+        TOKEN_SWORDSMEN_1,
+        TOKEN_CROSSBOWMEN_1,
+    ]
+    .into_iter()
+    .map(|tok| crate::combat::CombatEnemyEntry::map_token(city_coord, EnemyTokenId::from(tok), true))
+    .collect();
+
+    let mut assignments = BTreeMap::new();
+    assignments.insert(
+        p0_id.as_str().to_string(),
+        vec![INSTANCE_0.to_string(), INSTANCE_1.to_string()],
+    );
+    assignments.insert(
+        p1_id.as_str().to_string(),
+        vec![INSTANCE_2.to_string(), INSTANCE_3.to_string()],
+    );
+
+    crate::combat::execute_enter_combat_entries(
+        &mut state,
+        0,
+        &entries,
+        true,
+        Some(city_coord),
+        crate::combat::EnterCombatOptions {
+            combat_context: CombatContext::CooperativeAssault,
+            enemy_assignments: Some(assignments),
+            city_color: Some(BasicManaColor::Red),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    // P1 kills enemy_2 FIRST, then P0 kills enemy_0 and enemy_1, then P1 kills enemy_3.
+    // Tied 2-2: P1 placed defeat_order[0] so P1 must win tie-break even though P0 owns enemies[0..2].
+    crate::combat::settle_defeated_enemies(&mut state, 1, &[2]).unwrap();
+    crate::combat::settle_defeated_enemies(&mut state, 0, &[0, 1]).unwrap();
+    crate::combat::settle_defeated_enemies(&mut state, 1, &[3]).unwrap();
+
+    super::combat_end::end_combat(&mut state, 0);
+
+    let hex = state.map.hexes.get(&city_coord.key()).unwrap();
+    assert_eq!(
+        hex.shield_tokens,
+        vec![p1_id.clone(), p0_id.clone(), p0_id.clone(), p1_id.clone()]
+    );
+    assert_eq!(hex.site.as_ref().unwrap().owner, Some(p1_id));
+
+    let p0_base = state.players[0].hand_limit as usize;
+    let p1_base = state.players[1].hand_limit as usize;
+    assert_eq!(measure_hand_draw_at_end_turn(&state, 0), p0_base + 1);
+    assert_eq!(measure_hand_draw_at_end_turn(&state, 1), p1_base + 2);
+}
+
+#[test]
+fn issue_474_initiator_with_zero_defeats_gets_no_shields_and_non_initiator_leads() {
+    use std::collections::BTreeMap;
+
+    const TOKEN_GUARDSMEN: &str = "guardsmen_1";
+    const TOKEN_SWORDSMEN: &str = "swordsmen_1";
+    const INSTANCE_0: &str = "enemy_0";
+    const INSTANCE_1: &str = "enemy_1";
+
+    let mut state = crate::setup::create_two_player_game(19, Hero::Arythea, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    let p0_id = state.players[0].id.clone();
+    let p1_id = state.players[1].id.clone();
+    let city_coord = HexCoord::new(5, 5);
+    state.players[0].position = Some(city_coord);
+    state.players[1].position = Some(city_coord);
+    state.players[0].reputation = 0;
+    state.players[1].reputation = 0;
+
+    setup_unconquered_city_hex(
+        &mut state,
+        city_coord,
+        BasicManaColor::Green,
+        &[
+            (TOKEN_GUARDSMEN, EnemyColor::Gray),
+            (TOKEN_SWORDSMEN, EnemyColor::Gray),
+        ],
+    );
+
+    let entries = vec![
+        crate::combat::CombatEnemyEntry::map_token(
+            city_coord,
+            EnemyTokenId::from(TOKEN_GUARDSMEN),
+            true,
+        ),
+        crate::combat::CombatEnemyEntry::map_token(
+            city_coord,
+            EnemyTokenId::from(TOKEN_SWORDSMEN),
+            true,
+        ),
+    ];
+    let mut assignments = BTreeMap::new();
+    assignments.insert(p0_id.as_str().to_string(), vec![INSTANCE_0.to_string()]);
+    assignments.insert(p1_id.as_str().to_string(), vec![INSTANCE_1.to_string()]);
+
+    crate::combat::execute_enter_combat_entries(
+        &mut state,
+        0,
+        &entries,
+        true,
+        Some(city_coord),
+        crate::combat::EnterCombatOptions {
+            combat_context: CombatContext::CooperativeAssault,
+            enemy_assignments: Some(assignments),
+            city_color: Some(BasicManaColor::Green),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    // P0 initiates and defeats 0 defenders; P1 defeats both.
+    crate::combat::settle_defeated_enemies(&mut state, 1, &[0, 1]).unwrap();
+
+    super::combat_end::end_combat(&mut state, 0);
+
+    let hex = state.map.hexes.get(&city_coord.key()).unwrap();
+    let site = hex.site.as_ref().unwrap();
+    assert!(site.is_conquered);
+    assert_eq!(hex.shield_tokens, vec![p1_id.clone(), p1_id.clone()]);
+    assert!(!hex.shield_tokens.contains(&p0_id));
+    assert_eq!(site.owner, Some(p1_id));
+
+    // P0 has 0 shields -> +0 hand limit bonus and +0 city influence bonus.
+    let p0_base = state.players[0].hand_limit as usize;
+    let p1_base = state.players[1].hand_limit as usize;
+    assert_eq!(measure_hand_draw_at_end_turn(&state, 0), p0_base);
+    assert_eq!(measure_hand_draw_at_end_turn(&state, 1), p1_base + 2);
+    assert_eq!(crate::commerce::compute_effective_influence(&state, 0), 0);
+    assert_eq!(crate::commerce::compute_effective_influence(&state, 1), 2);
+}
+
+#[test]
+fn issue_474_multi_wave_failed_city_assault_persists_shields_and_tie_breaks_later_conquest() {
+    use mk_data::scenarios::{first_reconnaissance_3p, SCENARIO_FIRST_RECONNAISSANCE_3P};
+
+    const TOKEN_GUARDSMEN: &str = "guardsmen_1";
+    const TOKEN_SWORDSMEN: &str = "swordsmen_1";
+    const TOKEN_CROSSBOWMEN: &str = "crossbowmen_1";
+
+    let mut state = crate::setup::create_multiplayer_game(
+        99,
+        &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+        first_reconnaissance_3p(),
+        SCENARIO_FIRST_RECONNAISSANCE_3P,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    let p0_id = state.players[0].id.clone();
+    let p1_id = state.players[1].id.clone();
+    let p2_id = state.players[2].id.clone();
+    let city_coord = HexCoord::new(5, 5);
+    let origin_coord = HexCoord::new(4, 5);
+
+    setup_unconquered_city_hex(
+        &mut state,
+        city_coord,
+        BasicManaColor::White,
+        &[
+            (TOKEN_GUARDSMEN, EnemyColor::Gray),
+            (TOKEN_SWORDSMEN, EnemyColor::Gray),
+            (TOKEN_CROSSBOWMEN, EnemyColor::Gray),
+        ],
+    );
+    for idx in 0..3 {
+        state.players[idx].reputation = 0;
+    }
+
+    // Wave 1: P0 assaults from origin_coord, defeats 1 of 3 defenders, then fails assault.
+    state.players[0].position = Some(city_coord);
+    let wave1_entries = vec![
+        crate::combat::CombatEnemyEntry::map_token(
+            city_coord,
+            EnemyTokenId::from(TOKEN_GUARDSMEN),
+            true,
+        ),
+        crate::combat::CombatEnemyEntry::map_token(
+            city_coord,
+            EnemyTokenId::from(TOKEN_SWORDSMEN),
+            true,
+        ),
+        crate::combat::CombatEnemyEntry::map_token(
+            city_coord,
+            EnemyTokenId::from(TOKEN_CROSSBOWMEN),
+            true,
+        ),
+    ];
+    crate::combat::execute_enter_combat_entries(
+        &mut state,
+        0,
+        &wave1_entries,
+        true,
+        Some(city_coord),
+        crate::combat::EnterCombatOptions {
+            assault_origin: Some(origin_coord),
+            city_color: Some(BasicManaColor::White),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    crate::combat::settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
+    super::combat_end::end_combat(&mut state, 0);
+
+    {
+        let hex = state.map.hexes.get(&city_coord.key()).unwrap();
+        let site = hex.site.as_ref().unwrap();
+        assert!(!site.is_conquered, "City remains unconquered after partial Wave 1");
+        assert_eq!(site.owner, None, "Unconquered city has no owner yet");
+        assert_eq!(
+            hex.shield_tokens,
+            vec![p0_id.clone()],
+            "Wave 1 shield must persist on unconquered city hex"
+        );
+        assert_eq!(
+            hex.enemies.len(),
+            2,
+            "Defeated garrison token must be removed from city hex after partial assault"
+        );
+        assert_eq!(
+            state.players[0].position,
+            Some(origin_coord),
+            "Failed city assault withdraws attacker to assault_origin"
+        );
+    }
+    // Unconquered city with partial shield grants no hand-limit bonus yet.
+    let p0_base = state.players[0].hand_limit as usize;
+    assert_eq!(measure_hand_draw_at_end_turn(&state, 0), p0_base);
+
+    // Wave 2: P1 and P2 assault the remaining 2 defenders cooperatively and conquer the city.
+    state.players[0].position = Some(city_coord);
+    state.players[1].position = Some(city_coord);
+    state.players[2].position = Some(city_coord);
+    let wave2_entries: Vec<_> = state
+        .map
+        .hexes
+        .get(&city_coord.key())
+        .unwrap()
+        .enemies
+        .iter()
+        .map(|he| {
+            crate::combat::CombatEnemyEntry::map_token(city_coord, he.token_id.clone(), true)
+        })
+        .collect();
+    assert_eq!(wave2_entries.len(), 2);
+
+    crate::combat::execute_enter_combat_entries(
+        &mut state,
+        1,
+        &wave2_entries,
+        true,
+        Some(city_coord),
+        crate::combat::EnterCombatOptions {
+            combat_context: CombatContext::CooperativeAssault,
+            city_color: Some(BasicManaColor::White),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    crate::combat::settle_defeated_enemies(&mut state, 1, &[0]).unwrap();
+    crate::combat::settle_defeated_enemies(&mut state, 2, &[1]).unwrap();
+    super::combat_end::end_combat(&mut state, 1);
+
+    let hex = state.map.hexes.get(&city_coord.key()).unwrap();
+    let site = hex.site.as_ref().unwrap();
+    assert!(site.is_conquered);
+    assert_eq!(
+        hex.shield_tokens,
+        vec![p0_id.clone(), p1_id.clone(), p2_id.clone()],
+        "Wave 2 shields append behind Wave 1 shield in chronological order"
+    );
+    assert_eq!(
+        site.owner,
+        Some(p0_id),
+        "Earliest shield from Wave 1 (P0) must win 1-1-1 tie for City Leader"
+    );
+
+    // Hand-limit (+2/+1/+1) and influence (+1 each) bonuses reflect Wave 1 leader P0.
+    let p1_base = state.players[1].hand_limit as usize;
+    let p2_base = state.players[2].hand_limit as usize;
+    assert_eq!(measure_hand_draw_at_end_turn(&state, 0), p0_base + 2);
+    assert_eq!(measure_hand_draw_at_end_turn(&state, 1), p1_base + 1);
+    assert_eq!(measure_hand_draw_at_end_turn(&state, 2), p2_base + 1);
+    assert_eq!(crate::commerce::compute_effective_influence(&state, 0), 1);
+    assert_eq!(crate::commerce::compute_effective_influence(&state, 1), 1);
+    assert_eq!(crate::commerce::compute_effective_influence(&state, 2), 1);
+}
+
+#[test]
+fn issue_474_all_four_defeat_mechanics_attribute_defeat_order_and_city_shields() {
+    use mk_data::cards::CARD_BURNING_SHIELD;
+    use mk_types::ids::ModifierId;
+    use mk_types::modifier::{
+        ActiveModifier, BurningShieldMode, ModifierDuration, ModifierEffect, ModifierScope,
+        ModifierSource,
+    };
+
+    const TOKEN_PROWLERS_1: &str = "prowlers_1";
+    const TOKEN_PROWLERS_2: &str = "prowlers_2";
+    const TOKEN_GUARDSMEN_1: &str = "guardsmen_1";
+    const TOKEN_SWORDSMEN_1: &str = "swordsmen_1";
+    const INSTANCE_0: &str = "enemy_0";
+    const INSTANCE_1: &str = "enemy_1";
+    const INSTANCE_2: &str = "enemy_2";
+    const INSTANCE_3: &str = "enemy_3";
+    const MOD_BURNING_SHIELD: &str = "test_burning_shield_destroy";
+    const MOD_DEFEAT_IF_BLOCKED: &str = "test_defeat_if_blocked";
+
+    let mut state = crate::setup::create_two_player_game(31, Hero::Arythea, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    let p0_id = state.players[0].id.clone();
+    let p1_id = state.players[1].id.clone();
+    let city_coord = HexCoord::new(5, 5);
+    state.players[0].position = Some(city_coord);
+    state.players[1].position = Some(city_coord);
+
+    setup_unconquered_city_hex(
+        &mut state,
+        city_coord,
+        BasicManaColor::Blue,
+        &[
+            (TOKEN_PROWLERS_1, EnemyColor::Green),
+            (TOKEN_PROWLERS_2, EnemyColor::Green),
+            (TOKEN_GUARDSMEN_1, EnemyColor::Gray),
+            (TOKEN_SWORDSMEN_1, EnemyColor::Gray),
+        ],
+    );
+
+    let entries: Vec<_> = [
+        TOKEN_PROWLERS_1,
+        TOKEN_PROWLERS_2,
+        TOKEN_GUARDSMEN_1,
+        TOKEN_SWORDSMEN_1,
+    ]
+    .into_iter()
+    .map(|tok| crate::combat::CombatEnemyEntry::map_token(city_coord, EnemyTokenId::from(tok), true))
+    .collect();
+
+    crate::combat::execute_enter_combat_entries(
+        &mut state,
+        0,
+        &entries,
+        true,
+        Some(city_coord),
+        crate::combat::EnterCombatOptions {
+            combat_context: CombatContext::CooperativeAssault,
+            city_color: Some(BasicManaColor::Blue),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let mut undo = UndoStack::new();
+
+    // 1. ResolveAttack (P0 defeats enemy_0 via Siege attack in RangedSiege)
+    state.players[0].combat_accumulator.attack.siege = 10;
+    state.players[0].combat_accumulator.attack.siege_elements.physical = 10;
+    state.combat.as_mut().unwrap().declared_attack_targets =
+        Some(vec![CombatInstanceId::from(INSTANCE_0)]);
+    state.combat.as_mut().unwrap().declared_attack_type = Some(CombatType::Siege);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch).unwrap();
+
+    // 2. BurningShieldMode::Destroy (P0 blocks & destroys enemy_1 in Block phase)
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_BURNING_SHIELD),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_BURNING_SHIELD),
+            player_id: p0_id.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::BurningShieldActive {
+            mode: BurningShieldMode::Destroy,
+            block_value: 0,
+            attack_value: 0,
+        },
+        created_at_round: state.round,
+        created_by_player_id: p0_id.clone(),
+    });
+    state.players[0].combat_accumulator.block_elements = ElementalValues {
+        physical: 10,
+        fire: 0,
+        ice: 0,
+        cold_fire: 0,
+    };
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DeclareBlock {
+            enemy_instance_id: CombatInstanceId::from(INSTANCE_1),
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // 3. DefeatIfBlocked (P0 blocks enemy_2 and exits Block phase via EndCombatPhase)
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_DEFEAT_IF_BLOCKED),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_BURNING_SHIELD),
+            player_id: p0_id.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::OneEnemy {
+            enemy_id: INSTANCE_2.to_string(),
+        },
+        effect: ModifierEffect::DefeatIfBlocked,
+        created_at_round: state.round,
+        created_by_player_id: p0_id.clone(),
+    });
+    state.players[0].combat_accumulator.block_elements = ElementalValues {
+        physical: 10,
+        fire: 0,
+        ice: 0,
+        cold_fire: 0,
+    };
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DeclareBlock {
+            enemy_instance_id: CombatInstanceId::from(INSTANCE_2),
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    // 4. SelectCombatEnemy template.defeat (P1 defeats enemy_3 via ResolveChoice)
+    state.players[1].pending.active = Some(ActivePending::SelectCombatEnemy {
+        unit_instance_id: None,
+        eligible_enemy_ids: vec![INSTANCE_3.to_string()],
+        template: mk_types::pending::SelectEnemyTemplate {
+            defeat: true,
+            ..Default::default()
+        },
+        continuation: Vec::new(),
+    });
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(
+        state.combat.as_ref().unwrap().defeat_order,
+        vec![
+            (CombatInstanceId::from(INSTANCE_0), p0_id.clone()),
+            (CombatInstanceId::from(INSTANCE_1), p0_id.clone()),
+            (CombatInstanceId::from(INSTANCE_2), p0_id.clone()),
+            (CombatInstanceId::from(INSTANCE_3), p1_id.clone()),
+        ],
+        "All 4 defeat paths must populate CombatState.defeat_order in exact order with acting PlayerId"
+    );
+
+    super::combat_end::end_combat(&mut state, 0);
+
+    let hex = state.map.hexes.get(&city_coord.key()).unwrap();
+    assert_eq!(
+        hex.shield_tokens,
+        vec![p0_id.clone(), p0_id.clone(), p0_id.clone(), p1_id]
+    );
+    assert_eq!(hex.site.as_ref().unwrap().owner, Some(p0_id));
+}
+
+#[test]
+fn issue_474_rampaging_and_summoned_enemies_yield_zero_city_shields() {
+    use mk_data::enemies::ENEMY_PROWLERS;
+
+    const TOKEN_GUARDSMEN: &str = "guardsmen_1";
+    const TOKEN_RAMPAGING: &str = "prowlers_1";
+    const TOKEN_SUMMONED: &str = "prowlers_2";
+    const INSTANCE_SUMMONED: &str = "enemy_summoned_0";
+    const INSTANCE_GARRISON: &str = "enemy_0";
+
+    let mut state = crate::setup::create_two_player_game(55, Hero::Arythea, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    let p0_id = state.players[0].id.clone();
+    let p1_id = state.players[1].id.clone();
+    let city_coord = HexCoord::new(5, 5);
+    let rampaging_coord = HexCoord::new(4, 5);
+
+    setup_unconquered_city_hex(
+        &mut state,
+        city_coord,
+        BasicManaColor::Blue,
+        &[(TOKEN_GUARDSMEN, EnemyColor::Gray)],
+    );
+
+    let entries = vec![
+        crate::combat::CombatEnemyEntry::map_token(
+            city_coord,
+            EnemyTokenId::from(TOKEN_GUARDSMEN),
+            true, // garrison defender
+        ),
+        crate::combat::CombatEnemyEntry::map_token(
+            rampaging_coord,
+            EnemyTokenId::from(TOKEN_RAMPAGING),
+            false, // provoked rampaging enemy
+        ),
+    ];
+    crate::combat::execute_enter_combat_entries(
+        &mut state,
+        0,
+        &entries,
+        true,
+        Some(city_coord),
+        crate::combat::EnterCombatOptions {
+            combat_context: CombatContext::CooperativeAssault,
+            city_color: Some(BasicManaColor::Blue),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    // Add a summoned enemy to combat as well.
+    state.combat.as_mut().unwrap().enemies.push(
+        crate::combat::build_combat_enemy(
+            CombatInstanceId::from(INSTANCE_SUMMONED),
+            EnemyId::from(ENEMY_PROWLERS),
+            1,
+            false,
+            Some(CombatInstanceId::from(INSTANCE_GARRISON)),
+            CombatEnemyOrigin::Summoned {
+                token_id: EnemyTokenId::from(TOKEN_SUMMONED),
+                color: EnemyColor::Green,
+            },
+        ),
+    );
+
+    // P0 defeats both the provoked rampaging enemy (idx 1) and summoned enemy (idx 2);
+    // P1 defeats the single city garrison defender (idx 0).
+    crate::combat::settle_defeated_enemies(&mut state, 0, &[1, 2]).unwrap();
+    crate::combat::settle_defeated_enemies(&mut state, 1, &[0]).unwrap();
+
+    super::combat_end::end_combat(&mut state, 0);
+
+    let hex = state.map.hexes.get(&city_coord.key()).unwrap();
+    let site = hex.site.as_ref().unwrap();
+    assert!(site.is_conquered);
+    assert_eq!(
+        hex.shield_tokens,
+        vec![p1_id.clone()],
+        "Neither provoked rampaging nor summoned enemies may award city shields"
+    );
+    assert_eq!(site.owner, Some(p1_id.clone()));
+
+    // A later provoked rampaging combat anchored on the already-conquered city must not add shields.
+    let post_conquest_entries = vec![crate::combat::CombatEnemyEntry::map_token(
+        rampaging_coord,
+        EnemyTokenId::from(TOKEN_RAMPAGING),
+        false,
+    )];
+    crate::combat::execute_enter_combat_entries(
+        &mut state,
+        0,
+        &post_conquest_entries,
+        false,
+        Some(city_coord),
+        crate::combat::EnterCombatOptions::default(),
+    )
+    .unwrap();
+    crate::combat::settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
+    super::combat_end::end_combat(&mut state, 0);
+
+    let hex_after = state.map.hexes.get(&city_coord.key()).unwrap();
+    assert_eq!(
+        hex_after.shield_tokens,
+        vec![p1_id.clone()],
+        "Already-conquered city must not gain extra shields from subsequent combats"
+    );
+    assert_eq!(hex_after.site.as_ref().unwrap().owner, Some(p1_id));
+    assert!(!hex_after.shield_tokens.contains(&p0_id));
+}
+
+#[test]
+fn issue_474_coop_failure_without_assault_origin_leaves_unmoved_positions_intact() {
+    const TOKEN_GUARDSMEN: &str = "guardsmen_1";
+    const TOKEN_SWORDSMEN: &str = "swordsmen_1";
+
+    let mut state = crate::setup::create_two_player_game(73, Hero::Arythea, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    let city_coord = HexCoord::new(5, 5);
+    let p0_start = HexCoord::new(4, 5);
+    let p1_start = HexCoord::new(5, 4);
+    state.players[0].position = Some(p0_start);
+    state.players[1].position = Some(p1_start);
+
+    setup_unconquered_city_hex(
+        &mut state,
+        city_coord,
+        BasicManaColor::Blue,
+        &[
+            (TOKEN_GUARDSMEN, EnemyColor::Gray),
+            (TOKEN_SWORDSMEN, EnemyColor::Gray),
+        ],
+    );
+
+    let entries = vec![
+        crate::combat::CombatEnemyEntry::map_token(
+            city_coord,
+            EnemyTokenId::from(TOKEN_GUARDSMEN),
+            true,
+        ),
+        crate::combat::CombatEnemyEntry::map_token(
+            city_coord,
+            EnemyTokenId::from(TOKEN_SWORDSMEN),
+            true,
+        ),
+    ];
+    crate::combat::execute_enter_combat_entries(
+        &mut state,
+        0,
+        &entries,
+        true,
+        Some(city_coord),
+        crate::combat::EnterCombatOptions {
+            combat_context: CombatContext::CooperativeAssault,
+            assault_origin: None,
+            city_color: Some(BasicManaColor::Blue),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    crate::combat::settle_defeated_enemies(&mut state, 1, &[1]).unwrap();
+    super::combat_end::end_combat(&mut state, 0);
+
+    let hex = state.map.hexes.get(&city_coord.key()).unwrap();
+    assert!(!hex.site.as_ref().unwrap().is_conquered);
+    assert_eq!(hex.shield_tokens, vec![state.players[1].id.clone()]);
+    assert_eq!(state.players[0].position, Some(p0_start));
+    assert_eq!(state.players[1].position, Some(p1_start));
+}

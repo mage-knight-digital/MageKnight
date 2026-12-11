@@ -2217,6 +2217,7 @@ fn build_combat_transposition_key(
             wounds_to_hand_by_player,
             ranged_siege_defeats,
             city_color,
+            defeat_order,
         } = combat_state.as_ref();
 
         e.write_u8(match phase {
@@ -2313,6 +2314,19 @@ fn build_combat_transposition_key(
         }
         e.write_u32(*ranged_siege_defeats);
         e.write_option(city_color, |e, c| e.write_basic_mana_color(*c));
+        // Encode only the chronological player sequence for city-shield-eligible defeats so
+        // solo combat permutations preserve transposition hits while multiplayer defeat order
+        // remains distinct for tie-breaking.
+        let has_any_required = enemies.iter().any(|en| en.is_required_for_conquest);
+        let eligible_defeat_players: Vec<&str> = defeat_order
+            .iter()
+            .filter_map(|(instance_id, player_id)| {
+                let enemy = enemies.iter().find(|en| en.instance_id == *instance_id)?;
+                (enemy.is_defeated && crate::combat::is_city_shield_eligible(enemy, has_any_required))
+                    .then_some(player_id.as_str())
+            })
+            .collect();
+        e.write_slice(&eligible_defeat_players, |e, pid| e.write_str(pid));
     });
 
     enc.write_slice(&source.dice, |e, die| e.write_source_die(die));

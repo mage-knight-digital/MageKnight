@@ -185,6 +185,7 @@ pub fn execute_enter_combat_entries(
         wounds_to_hand_by_player: BTreeMap::new(),
         ranged_siege_defeats: 0,
         city_color: options.city_color,
+        defeat_order: Vec::new(),
     };
 
     // Clear healing points (rulebook: unspent healing disappears when entering combat)
@@ -263,18 +264,42 @@ pub(crate) struct DefeatSettlement {
     pub defeated_summoned_flags: Vec<bool>,
 }
 
+/// Whether `enemy` counts as a city garrison defender that yields a shield token on defeat.
+///
+/// When a combat includes conquest-required garrison enemies, only those non-summoned
+/// defenders award city shields (provoked rampaging and summoned enemies award none).
+/// When no enemy is marked required (legacy test fixtures), all non-summoned enemies qualify.
+pub(crate) fn is_city_shield_eligible(enemy: &CombatEnemy, has_any_required: bool) -> bool {
+    if has_any_required {
+        enemy.is_required_for_conquest && !enemy.is_summoned()
+    } else {
+        !enemy.is_summoned()
+    }
+}
+
 /// Settle one or more enemies defeated in combat across all defeat paths
 /// (`ResolveAttack`, `BurningShieldMode::Destroy`, `DefeatIfBlocked`, and
 /// `SelectCombatEnemy` `template.defeat`).
 ///
 /// Validates all indices before mutating state, skips enemies already marked
-/// defeated, and applies base Fame, `FamePerEnemyDefeated`, `ScoutFameBonus`,
-/// clamped reputation modifiers, and `enemies_defeated_this_turn` consistently.
+/// defeated, records each new defeat in `combat.defeat_order`, and applies base
+/// Fame, `FamePerEnemyDefeated`, `ScoutFameBonus`, clamped reputation modifiers,
+/// and `enemies_defeated_this_turn` consistently.
 pub(crate) fn settle_defeated_enemies(
     state: &mut GameState,
     player_idx: usize,
     enemy_indices: &[usize],
 ) -> Result<DefeatSettlement, ApplyError> {
+    let defeated_by = state
+        .players
+        .get(player_idx)
+        .ok_or_else(|| {
+            ApplyError::InternalError(format!(
+                "settle_defeated_enemies: player index {player_idx} out of bounds"
+            ))
+        })?
+        .id
+        .clone();
     let combat = state
         .combat
         .as_deref_mut()
@@ -301,8 +326,8 @@ pub(crate) fn settle_defeated_enemies(
             continue;
         }
         enemy.is_defeated = true;
+        let instance_id = enemy.instance_id.clone();
         let is_summoned = enemy.is_summoned();
-        defeated_summoned_flags.push(is_summoned);
         if !is_summoned {
             non_summoned_count += 1;
             non_summoned_indices.push(idx);
@@ -312,6 +337,10 @@ pub(crate) fn settle_defeated_enemies(
                 rep_delta -= def.reputation_penalty.unwrap_or(0) as i32;
             }
         }
+        defeated_summoned_flags.push(is_summoned);
+        combat
+            .defeat_order
+            .push((instance_id, defeated_by.clone()));
     }
 
     if defeated_summoned_flags.is_empty() {
@@ -556,9 +585,15 @@ mod tests {
         let err = settle_defeated_enemies(&mut state, 0, &[0, 99]).unwrap_err();
         assert!(matches!(err, ApplyError::InternalError(_)));
         assert!(!state.combat.as_ref().unwrap().enemies[0].is_defeated);
+        assert!(state.combat.as_ref().unwrap().defeat_order.is_empty());
         assert_eq!(state.players[0].fame, 0);
         assert_eq!(state.combat.as_ref().unwrap().fame_gained, 0);
         assert_eq!(state.players[0].enemies_defeated_this_turn, 0);
+
+        let player_err = settle_defeated_enemies(&mut state, 99, &[0]).unwrap_err();
+        assert!(matches!(player_err, ApplyError::InternalError(_)));
+        assert!(!state.combat.as_ref().unwrap().enemies[0].is_defeated);
+        assert!(state.combat.as_ref().unwrap().defeat_order.is_empty());
     }
 
     #[test]
@@ -588,6 +623,13 @@ mod tests {
         assert_eq!(state.combat.as_ref().unwrap().fame_gained, 2);
         assert_eq!(state.players[0].reputation, 1);
         assert_eq!(state.players[0].enemies_defeated_this_turn, 1);
+        assert_eq!(
+            state.combat.as_ref().unwrap().defeat_order,
+            vec![(
+                state.combat.as_ref().unwrap().enemies[0].instance_id.clone(),
+                state.players[0].id.clone()
+            )]
+        );
 
         // Subsequent call on an already-defeated enemy is a no-op.
         let second = settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
@@ -595,6 +637,7 @@ mod tests {
         assert_eq!(state.players[0].fame, 2);
         assert_eq!(state.players[0].reputation, 1);
         assert_eq!(state.players[0].enemies_defeated_this_turn, 1);
+        assert_eq!(state.combat.as_ref().unwrap().defeat_order.len(), 1);
     }
 
     #[test]
