@@ -141,6 +141,10 @@ pub fn refresh_unit_offer(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::units::{
+        UNIT_FIRE_MAGES, UNIT_FORESTERS, UNIT_HERBALIST, UNIT_ICE_MAGES, UNIT_PEASANTS,
+        UNIT_SCOUTS, UNIT_THUGS,
+    };
     use mk_types::rng::RngState;
 
     #[test]
@@ -196,19 +200,19 @@ mod tests {
     #[test]
     fn take_removes_from_offer() {
         let mut offer = vec![
-            UnitId::from("peasants"),
-            UnitId::from("foresters"),
-            UnitId::from("thugs"),
+            UnitId::from(UNIT_PEASANTS),
+            UnitId::from(UNIT_FORESTERS),
+            UnitId::from(UNIT_THUGS),
         ];
-        assert!(take_from_unit_offer(&mut offer, "foresters"));
+        assert!(take_from_unit_offer(&mut offer, UNIT_FORESTERS));
         assert_eq!(offer.len(), 2);
-        assert_eq!(offer[0].as_str(), "peasants");
-        assert_eq!(offer[1].as_str(), "thugs");
+        assert_eq!(offer[0].as_str(), UNIT_PEASANTS);
+        assert_eq!(offer[1].as_str(), UNIT_THUGS);
     }
 
     #[test]
     fn take_nonexistent_returns_false() {
-        let mut offer = vec![UnitId::from("peasants")];
+        let mut offer = vec![UnitId::from(UNIT_PEASANTS)];
         assert!(!take_from_unit_offer(&mut offer, "nonexistent"));
         assert_eq!(offer.len(), 1);
     }
@@ -216,13 +220,13 @@ mod tests {
     #[test]
     fn refresh_regular_only() {
         let mut offer = vec![
-            UnitId::from("peasants"),
-            UnitId::from("foresters"),
+            UnitId::from(UNIT_PEASANTS),
+            UnitId::from(UNIT_FORESTERS),
         ];
         let mut regular_deck = vec![
-            UnitId::from("thugs"),
-            UnitId::from("scouts"),
-            UnitId::from("herbalist"),
+            UnitId::from(UNIT_THUGS),
+            UnitId::from(UNIT_SCOUTS),
+            UnitId::from(UNIT_HERBALIST),
         ];
         let mut elite_deck = Vec::new();
 
@@ -230,65 +234,65 @@ mod tests {
 
         // Old offer returned to regular deck bottom, new 3 drawn from top
         assert_eq!(offer.len(), 3);
-        assert_eq!(offer[0].as_str(), "thugs");
-        assert_eq!(offer[1].as_str(), "scouts");
-        assert_eq!(offer[2].as_str(), "herbalist");
+        assert_eq!(offer[0].as_str(), UNIT_THUGS);
+        assert_eq!(offer[1].as_str(), UNIT_SCOUTS);
+        assert_eq!(offer[2].as_str(), UNIT_HERBALIST);
         // Deck should have old offer cards
         assert_eq!(regular_deck.len(), 2);
     }
 
     #[test]
     fn refresh_alternation_elite_regular() {
-        let mut offer = vec![UnitId::from("peasants")];
+        let mut offer = vec![UnitId::from(UNIT_PEASANTS)];
         let mut regular_deck = vec![
-            UnitId::from("foresters"),
-            UnitId::from("thugs"),
+            UnitId::from(UNIT_FORESTERS),
+            UnitId::from(UNIT_THUGS),
         ];
         let mut elite_deck = vec![
-            UnitId::from("fire_mages"),
-            UnitId::from("ice_mages"),
+            UnitId::from(UNIT_FIRE_MAGES),
+            UnitId::from(UNIT_ICE_MAGES),
         ];
 
         refresh_unit_offer(&mut offer, &mut regular_deck, &mut elite_deck, 4, true, true);
 
         // Should alternate: E, R, E, R
         assert_eq!(offer.len(), 4);
-        assert_eq!(offer[0].as_str(), "fire_mages");  // Elite
-        assert_eq!(offer[1].as_str(), "foresters");    // Regular
-        assert_eq!(offer[2].as_str(), "ice_mages");    // Elite
-        assert_eq!(offer[3].as_str(), "thugs");        // Regular
+        assert_eq!(offer[0].as_str(), UNIT_FIRE_MAGES);  // Elite
+        assert_eq!(offer[1].as_str(), UNIT_FORESTERS);    // Regular
+        assert_eq!(offer[2].as_str(), UNIT_ICE_MAGES);    // Elite
+        assert_eq!(offer[3].as_str(), UNIT_THUGS);        // Regular
     }
 
     #[test]
     fn refresh_alternation_fallback_when_elite_empty() {
         let mut offer = Vec::new();
         let mut regular_deck = vec![
-            UnitId::from("peasants"),
-            UnitId::from("foresters"),
-            UnitId::from("thugs"),
+            UnitId::from(UNIT_PEASANTS),
+            UnitId::from(UNIT_FORESTERS),
+            UnitId::from(UNIT_THUGS),
         ];
         let mut elite_deck = vec![
-            UnitId::from("fire_mages"),
+            UnitId::from(UNIT_FIRE_MAGES),
         ];
 
         // Request 4 with alternation: E, R, (no elite → R fallback), R
         refresh_unit_offer(&mut offer, &mut regular_deck, &mut elite_deck, 4, true, true);
 
         assert_eq!(offer.len(), 4);
-        assert_eq!(offer[0].as_str(), "fire_mages");  // Elite
-        assert_eq!(offer[1].as_str(), "peasants");    // Regular
-        assert_eq!(offer[2].as_str(), "foresters");    // Regular (fallback — no elite left)
-        assert_eq!(offer[3].as_str(), "thugs");        // Regular
+        assert_eq!(offer[0].as_str(), UNIT_FIRE_MAGES);  // Elite
+        assert_eq!(offer[1].as_str(), UNIT_PEASANTS);    // Regular
+        assert_eq!(offer[2].as_str(), UNIT_FORESTERS);    // Regular (fallback — no elite left)
+        assert_eq!(offer[3].as_str(), UNIT_THUGS);        // Regular
     }
 
     #[test]
     fn refresh_returns_elite_to_correct_deck() {
         let mut offer = vec![
-            UnitId::from("peasants"),    // regular
-            UnitId::from("fire_mages"),  // elite
+            UnitId::from(UNIT_PEASANTS),    // regular
+            UnitId::from(UNIT_FIRE_MAGES),  // elite
         ];
-        let mut regular_deck = vec![UnitId::from("thugs")];
-        let mut elite_deck = vec![UnitId::from("ice_mages")];
+        let mut regular_deck = vec![UnitId::from(UNIT_THUGS)];
+        let mut elite_deck = vec![UnitId::from(UNIT_ICE_MAGES)];
 
         refresh_unit_offer(&mut offer, &mut regular_deck, &mut elite_deck, 2, true, true);
 
@@ -296,11 +300,11 @@ mod tests {
         // After return: regular=[thugs, peasants], elite=[ice_mages, fire_mages]
         // Draw alternation E,R: ice_mages, thugs
         assert_eq!(offer.len(), 2);
-        assert_eq!(offer[0].as_str(), "ice_mages");  // Elite
-        assert_eq!(offer[1].as_str(), "thugs");       // Regular
+        assert_eq!(offer[0].as_str(), UNIT_ICE_MAGES);  // Elite
+        assert_eq!(offer[1].as_str(), UNIT_THUGS);       // Regular
         // Check decks got returns
-        assert!(regular_deck.iter().any(|u| u.as_str() == "peasants"));
-        assert!(elite_deck.iter().any(|u| u.as_str() == "fire_mages"));
+        assert!(regular_deck.iter().any(|u| u.as_str() == UNIT_PEASANTS));
+        assert!(elite_deck.iter().any(|u| u.as_str() == UNIT_FIRE_MAGES));
     }
 
     #[test]
