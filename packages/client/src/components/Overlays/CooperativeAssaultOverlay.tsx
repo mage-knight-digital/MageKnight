@@ -12,9 +12,11 @@ import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import {
   extractCooperativeAssaultActions,
-  isCooperativeAssaultResponder,
+  isCooperativeAssaultViewerReady,
+  isCooperativeProposalResponder,
 } from "../../rust/legalActionUtils";
 import type { LegalAction } from "../../rust/types";
+import { capitalize } from "../CardInteraction";
 import "./CooperativeAssaultOverlay.css";
 
 export type CooperativeParticipantStatus = "initiator" | "accepted" | "pending";
@@ -79,14 +81,11 @@ function resolvePlayerInfo(
       ? players[idxOrId]
       : players.find((p) => p.id === idxOrId);
   if (!player) {
-    return {
-      playerId: typeof idxOrId === "string" ? idxOrId : `player_${idxOrId}`,
-      heroName: typeof idxOrId === "string" ? idxOrId : `Player ${idxOrId + 1}`,
-    };
+    throw new Error(`Missing cooperative assault player: ${String(idxOrId)}`);
   }
   return {
     playerId: player.id,
-    heroName: HERO_NAMES[player.hero] ?? player.hero,
+    heroName: HERO_NAMES[player.hero],
   };
 }
 
@@ -94,9 +93,7 @@ function formatCityName(
   coord: HexCoord,
   cityColor?: BasicManaColor | string,
 ): string {
-  const prefix = cityColor
-    ? `${cityColor.charAt(0).toUpperCase() + cityColor.slice(1)} City`
-    : "City";
+  const prefix = cityColor ? `${capitalize(cityColor)} City` : "City";
   return `${prefix} (${coord.q}, ${coord.r})`;
 }
 
@@ -151,10 +148,7 @@ export function buildCooperativeAssaultModel(
   player: ClientPlayer | null,
   legalActions: readonly LegalAction[],
 ): CooperativeAssaultViewModel {
-  if (!state || !player || state.combat != null) {
-    return HIDDEN_MODEL;
-  }
-  if (state.viewerPlayerId && state.viewerPlayerId !== player.id) {
+  if (!player || !isCooperativeAssaultViewerReady(state, player.id)) {
     return HIDDEN_MODEL;
   }
 
@@ -168,7 +162,7 @@ export function buildCooperativeAssaultModel(
     const cityName = formatCityName(proposal.hexCoord, cityColor);
     const participants = buildPendingParticipants(state, player.id);
 
-    if (isCooperativeAssaultResponder(state, player.id, legalActions)) {
+    if (isCooperativeProposalResponder(proposal, player.id, coopActions)) {
       const initiatorInfo = resolvePlayerInfo(state.players, proposal.initiatorId);
       return {
         mode: "respond",

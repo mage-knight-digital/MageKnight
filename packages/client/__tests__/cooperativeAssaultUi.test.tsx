@@ -223,6 +223,10 @@ function mountCoopSessionHarness(options: {
     dom: harness.dom,
     sentActions,
     getContext: () => capturedCtx,
+    socketCount: () => harness.sockets.length,
+    disconnectFromServer(): void {
+      activeCtx?.closeFromServer(1006, "network lost");
+    },
     flush,
     pushServerSnapshot(next: WireSnapshot): void {
       activeSnapshot = next;
@@ -1084,6 +1088,71 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
       proposeClearedDom.unmount();
     }
 
+    // Active player.pending suppresses the proposal launcher and clearing it restores the launcher
+    const pendingProposer = createMinimalPlayer({
+      id: "player_0",
+      hero: HERO_ARYTHEA,
+      pending: {
+        kind: "choice",
+        label: "Choose card",
+        options: ["March"],
+      },
+    });
+    const pendingProposerState = {
+      ...proposeEligibleState,
+      players: [pendingProposer, proposeEligibleState.players[1]!],
+    };
+    expect(
+      buildCooperativeAssaultModel(pendingProposerState, pendingProposer, [
+        proposeActionForGuard,
+      ]).mode,
+    ).toBe("hidden");
+    const pendingProposeDom = mountInDom(
+      <GameContext.Provider
+        value={createMockGameContext(pendingProposerState, [proposeActionForGuard], () => {}, {
+          myPlayerId: "player_0",
+          epoch: 11,
+        })}
+      >
+        <OverlayProvider>
+          <CooperativeAssaultOverlay />
+        </OverlayProvider>
+      </GameContext.Provider>,
+    );
+    try {
+      expect(pendingProposeDom.queryButton("coop-propose-open-btn")).toBeNull();
+    } finally {
+      pendingProposeDom.unmount();
+    }
+
+    const clearedPendingPlayer = createMinimalPlayer({
+      id: "player_0",
+      hero: HERO_ARYTHEA,
+      pending: null,
+    });
+    const clearedPendingDom = mountInDom(
+      <GameContext.Provider
+        value={createMockGameContext(
+          {
+            ...proposeEligibleState,
+            players: [clearedPendingPlayer, proposeEligibleState.players[1]!],
+          },
+          [proposeActionForGuard],
+          () => {},
+          { myPlayerId: "player_0", epoch: 12 },
+        )}
+      >
+        <OverlayProvider>
+          <CooperativeAssaultOverlay />
+        </OverlayProvider>
+      </GameContext.Provider>,
+    );
+    try {
+      expect(clearedPendingDom.queryButton("coop-propose-open-btn")).not.toBeNull();
+    } finally {
+      clearedPendingDom.unmount();
+    }
+
     // Direct sendAction(action, actionEpoch) assertions before GameProvider's fallback epoch logic
     const dispatchedCalls: Array<{ action: LegalAction; actionEpoch: number | undefined }> = [];
     const recordSendAction = (action: LegalAction, actionEpoch?: number) => {
@@ -1460,6 +1529,91 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
       expect(Object.is(document.activeElement, acceptBtn)).toBe(true);
     } finally {
       responderHarness.dispose();
+    }
+  });
+
+  it("suspends cooperative focus trap during online reconnect overlay and resumes when cleared", async () => {
+    const cancelAction: LegalAction = "CancelCooperativeProposal";
+    const cityMap: WireClientGameState["map"] = {
+      hexes: CITY_MAP_HEXES,
+      tiles: [],
+      tileSlots: {},
+    };
+    const reconnectHarness = mountCoopSessionHarness({
+      onlinePlayerId: "player_0",
+      initialSnapshot: {
+        epoch: 10,
+        legalActions: [cancelAction],
+        state: createWireState({
+          turnOrder: ["player_0", "player_1"],
+          currentPlayerId: "player_0",
+          viewerPlayerId: "player_0",
+          map: cityMap,
+          pendingCooperativeAssault: makeProposal({}),
+          players: [
+            createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA }),
+            createWirePlayer({ id: "player_1", hero: HERO_TOVAK }),
+          ],
+        }),
+      },
+      children: (
+        <>
+          <button type="button" data-testid="outside-coop-focus-target">
+            Outside
+          </button>
+          <CooperativeAssaultOverlay />
+        </>
+      ),
+    });
+
+    try {
+      const pendingDialog = reconnectHarness.dom.query(
+        '[data-testid="cooperative-assault-pending-overlay"]',
+      );
+      const outsideTarget = reconnectHarness.dom.queryButton("outside-coop-focus-target");
+      expect(pendingDialog).not.toBeNull();
+      expect(reconnectHarness.dom.queryButton("coop-cancel-btn")).not.toBeNull();
+      expect(outsideTarget).not.toBeNull();
+
+      // Disconnect triggers GameProvider's .online-reconnect-overlay above the waiting initiator dialog
+      reconnectHarness.disconnectFromServer();
+      expect(reconnectHarness.dom.query(".online-reconnect-overlay")).not.toBeNull();
+      expect(
+        reconnectHarness.dom.query('[data-testid="cooperative-assault-pending-overlay"]'),
+      ).not.toBeNull();
+
+      act(() => {
+        outsideTarget?.focus();
+      });
+      const tabWhileReconnecting = new KeyboardEvent("keydown", { key: "Tab", cancelable: true });
+      act(() => {
+        window.dispatchEvent(tabWhileReconnecting);
+      });
+      expect(tabWhileReconnecting.defaultPrevented).toBe(false);
+      expect(Object.is(document.activeElement, outsideTarget)).toBe(true);
+
+      // Allow reconnect socket to open & deliver authoritative state_update, clearing .online-reconnect-overlay
+      for (let attempt = 0; attempt < 40 && reconnectHarness.socketCount() < 2; attempt += 1) {
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        });
+      }
+      expect(reconnectHarness.socketCount()).toBeGreaterThanOrEqual(2);
+      reconnectHarness.flush();
+      expect(reconnectHarness.dom.query(".online-reconnect-overlay")).toBeNull();
+
+      // With reconnect overlay cleared, Tab traps back inside the waiting initiator dialog
+      act(() => {
+        outsideTarget?.focus();
+      });
+      const tabAfterReconnect = new KeyboardEvent("keydown", { key: "Tab", cancelable: true });
+      act(() => {
+        window.dispatchEvent(tabAfterReconnect);
+      });
+      expect(tabAfterReconnect.defaultPrevented).toBe(true);
+      expect(pendingDialog?.contains(document.activeElement)).toBe(true);
+    } finally {
+      reconnectHarness.dispose();
     }
   });
 });

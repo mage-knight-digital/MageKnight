@@ -1328,6 +1328,35 @@ export function extractCooperativeAssaultActions(
 }
 
 /**
+ * Return true when `playerId` matches `state.viewerPlayerId` (if set)
+ * and no combat is active, allowing cooperative assault controls to render.
+ */
+export function isCooperativeAssaultViewerReady(
+  state: ClientGameState | null,
+  playerId: string | null | undefined,
+): state is ClientGameState {
+  if (!state || !playerId || state.combat != null) return false;
+  if (state.viewerPlayerId && state.viewerPlayerId !== playerId) return false;
+  return true;
+}
+
+/**
+ * Return true when `playerId` is an unaccepted invitee of `proposal` and
+ * `coopActions` includes a server response action.
+ */
+export function isCooperativeProposalResponder(
+  proposal: ClientGameState["pendingCooperativeAssault"],
+  playerId: string,
+  coopActions: CooperativeAssaultActions,
+): boolean {
+  if (!proposal) return false;
+  if (proposal.initiatorId === playerId) return false;
+  if (!proposal.invitedPlayerIds.includes(playerId)) return false;
+  if (proposal.acceptedPlayerIds.includes(playerId)) return false;
+  return coopActions.acceptAction != null || coopActions.declineAction != null;
+}
+
+/**
  * Return true only when `playerId` is the active viewer of a pending
  * cooperative assault proposal, is an unaccepted invitee, and holds a server
  * response action.
@@ -1337,15 +1366,13 @@ export function isCooperativeAssaultResponder(
   playerId: string | null | undefined,
   actions: readonly LegalAction[],
 ): boolean {
-  if (!state || !playerId || state.combat != null) return false;
-  if (state.viewerPlayerId && state.viewerPlayerId !== playerId) return false;
+  if (!playerId || !isCooperativeAssaultViewerReady(state, playerId)) {
+    return false;
+  }
 
-  const proposal = state.pendingCooperativeAssault;
-  if (!proposal) return false;
-  if (proposal.initiatorId === playerId) return false;
-  if (!proposal.invitedPlayerIds.includes(playerId)) return false;
-  if (proposal.acceptedPlayerIds.includes(playerId)) return false;
-
-  const coopActions = extractCooperativeAssaultActions(actions);
-  return coopActions.acceptAction != null || coopActions.declineAction != null;
+  return isCooperativeProposalResponder(
+    state.pendingCooperativeAssault,
+    playerId,
+    extractCooperativeAssaultActions(actions),
+  );
 }
