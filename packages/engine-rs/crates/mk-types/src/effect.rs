@@ -961,6 +961,15 @@ impl CardEffect {
                     ModifierEffect::RecruitDiscount { discount, .. } => {
                         Some(format!("Recruit discount -{discount}"))
                     }
+                    ModifierEffect::UnitCombatBonus { attack_bonus, block_bonus } => {
+                        Some(format!("Units {attack_bonus:+} Attack/{block_bonus:+} Block"))
+                    }
+                    ModifierEffect::UnitArmorBonus { amount } => {
+                        Some(format!("Units {amount:+} Armor"))
+                    }
+                    ModifierEffect::BannerGloryFameTracking { .. } => {
+                        Some("+1 Fame per Unit that attacks or blocks".to_string())
+                    }
                     _ => None,
                 }
             }

@@ -433,6 +433,11 @@ pub fn forfeit_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnR
     // Return dice to source
     return_player_dice(state, player_idx);
 
+    // Expire Turn-duration modifiers owned by this player so forfeiting does not
+    // strand turn-scoped trackers/bonuses after clearing per-turn history.
+    let player_id = state.players[player_idx].id.clone();
+    crate::action_pipeline::expire_modifiers_turn_end(&mut state.active_modifiers, &player_id);
+
     // Minimal turn reset (clear flags, mana, etc.) — no site benefits and no card draw.
     reset_player_turn_preserving_hand_limit(state, player_idx);
 

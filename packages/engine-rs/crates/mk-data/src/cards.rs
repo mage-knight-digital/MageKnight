@@ -6392,6 +6392,14 @@ mod tests {
                         .any(|e| matches!(e, CardEffect::FamePerEnemyDefeated { .. })),
                     "Banner of Glory must not use FamePerEnemyDefeated"
                 );
+                let description = card
+                    .powered_effect
+                    .describe()
+                    .expect("Banner of Glory powered effect should have an activity-feed description");
+                assert_eq!(
+                    description,
+                    "Units +1 Attack/+1 Block, Units +1 Armor, +1 Fame per Unit that attacks or blocks"
+                );
             }
             _ => panic!("Expected Compound"),
         }

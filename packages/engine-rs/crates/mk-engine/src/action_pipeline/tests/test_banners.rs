@@ -1464,7 +1464,7 @@ fn banner_of_glory_powered_applies_printed_bonuses_and_fame() {
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
-    apply_legal_action(
+    let play_res = apply_legal_action(
         &mut state,
         &mut undo,
         0,
@@ -1476,6 +1476,16 @@ fn banner_of_glory_powered_applies_printed_bonuses_and_fame() {
         epoch,
     )
     .unwrap();
+    let played_desc = play_res.events.iter().find_map(|e| match e {
+        mk_types::events::GameEvent::CardPlayed {
+            effect_description, ..
+        } => effect_description.as_deref(),
+        _ => None,
+    });
+    assert_eq!(
+        played_desc,
+        Some("Units +1 Attack/+1 Block, Units +1 Armor, +1 Fame per Unit that attacks or blocks")
+    );
 
     // AssignDamage: Prowlers deals 4 damage vs Peasants base armor 3 + 1 (Banner of Glory) = 4 -> no wound
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
@@ -1617,10 +1627,17 @@ fn banner_of_glory_powered_awards_fame_once_per_distinct_unit_and_persists_throu
     assert_eq!(state.players[0].fame, 2);
     assert_eq!(state.combat.as_ref().unwrap().fame_gained, 2);
 
-    // End combat: Turn-duration Glory modifiers must survive end_combat.
+    // End combat 1: all three Turn-duration Glory modifiers must survive end_combat.
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
     assert!(state.combat.is_none());
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        m.effect,
+        ModifierEffect::UnitCombatBonus {
+            attack_bonus: 1,
+            block_bonus: 1
+        }
+    )));
     assert!(state
         .active_modifiers
         .iter()
@@ -1630,6 +1647,55 @@ fn banner_of_glory_powered_awards_fame_once_per_distinct_unit_and_persists_throu
         .iter()
         .any(|m| matches!(m.effect, ModifierEffect::BannerGloryFameTracking { .. })));
     assert_eq!(state.players[0].units_attacked_or_blocked_this_turn.len(), 2);
+
+    // Enter a second combat in the same turn before EndTurn: +1 Attack and +1 Block must
+    // still apply, while already-credited unit_0 must not earn duplicate powered Fame.
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[mk_types::ids::EnemyTokenId::from(format!("{ENEMY_PROWLERS}_2"))],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    state.players[0].units[0].state = UnitState::Ready;
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+            ability_index: 1,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.block, 3);
+    assert_eq!(state.players[0].fame, 2);
+
+    state.players[0].units[0].state = UnitState::Ready;
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+            ability_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 3);
+    assert_eq!(state.players[0].fame, 2);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert!(state.combat.is_none());
 
     // End turn: Turn-duration modifiers expire and per-turn unit tracking clears.
     state.players[0]
@@ -2585,5 +2651,146 @@ fn banner_of_glory_powered_applies_to_call_to_arms_borrowed_unit() {
     assert_eq!(state.players[0].combat_accumulator.attack.normal, 3);
     assert_eq!(state.players[0].fame, 1);
     assert_eq!(state.combat.as_ref().unwrap().fame_gained, 1);
+}
+
+#[test]
+fn banner_of_glory_retroactive_call_to_arms_non_combat_and_forfeit_expiry() {
+    use mk_data::cards::CARD_BANNER_OF_GLORY;
+    use mk_types::ids::{UnitId, UnitInstanceId};
+    use mk_types::modifier::ModifierEffect;
+    const CARD_CALL_TO_ARMS: &str = "call_to_arms";
+
+    // 1. Call to Arms borrowed attack BEFORE powered Glory -> retroactive +1 Fame when Glory
+    // is played, plus a distinct +1 Fame when recruited Peasants attacks afterward.
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].hand = vec![
+        CardId::from(CARD_CALL_TO_ARMS),
+        CardId::from(CARD_BANNER_OF_GLORY),
+    ];
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+    state.offers.units = vec![UnitId::from(UNIT_PEASANTS)];
+    push_mana_token(&mut state, 0, ManaColor::White);
+    state.players[0].fame = 0;
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CALL_TO_ARMS),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 2);
+    assert_eq!(state.players[0].fame, 0);
+    assert_eq!(state.players[0].units_attacked_or_blocked_this_turn.len(), 1);
+
+    // Play powered Banner of Glory -> retroactive +1 Fame for borrowed unit.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_GLORY),
+            mana_color: None,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].fame, 1);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 1);
+
+    // Activate recruited Peasants -> distinct ID earns second +1 Fame and +1 Attack.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+            ability_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 5); // 2 + 3
+    assert_eq!(state.players[0].fame, 2);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 2);
+
+    // 2. Playing powered Glory OUTSIDE combat after combat 1 ended credits earlier unit retroactively
+    // (state.combat == None), and ForfeitTurn retires all Turn-duration Glory modifiers + history.
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_GLORY)];
+    state.players[0].deck.clear();
+    state.players[0]
+        .units
+        .push(make_ready_unit(UNIT_INSTANCE_0, UNIT_PEASANTS, 1));
+    state.players[0].fame = 0;
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(UNIT_INSTANCE_0),
+            ability_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    // End combat before playing powered Glory.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert!(state.combat.is_none());
+
+    // Play powered Glory outside combat -> retroactive +1 Fame to player.fame.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_GLORY),
+            mana_color: None,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].fame, 1);
+
+    // ForfeitTurn must expire Turn-duration Banner of Glory modifiers and clear turn history.
+    state.end_of_round_announced_by = Some(mk_types::ids::PlayerId::from(
+        crate::dummy_player::DUMMY_PLAYER_ID,
+    ));
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ForfeitTurn, epoch).unwrap();
+    assert!(state.players[0].units_attacked_or_blocked_this_turn.is_empty());
+    assert!(!state.active_modifiers.iter().any(|m| matches!(
+        m.effect,
+        ModifierEffect::UnitCombatBonus { .. }
+            | ModifierEffect::UnitArmorBonus { .. }
+            | ModifierEffect::BannerGloryFameTracking { .. }
+    )));
 }
 
