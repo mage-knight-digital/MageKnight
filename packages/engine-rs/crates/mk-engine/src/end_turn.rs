@@ -125,7 +125,6 @@ pub fn end_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnResul
                 EndTurnStage::SourceOpening
             }
             EndTurnStage::SourceOpening => {
-                player.end_turn_step = EndTurnStage::PrepareLevelUps;
                 if check_source_opening_crystal(state, player_idx) {
                     return Ok(EndTurnResult::AwaitingEndTurnChoice);
                 }
@@ -231,7 +230,7 @@ pub(crate) fn check_source_opening_crystal(state: &mut GameState, player_idx: us
     while let Some(idx) = state
         .pending_source_opening_returns
         .iter()
-        .position(|r| r.returning_player_id == player_id)
+        .rposition(|r| r.returning_player_id == player_id)
     {
         let returned = state.pending_source_opening_returns.remove(idx);
 

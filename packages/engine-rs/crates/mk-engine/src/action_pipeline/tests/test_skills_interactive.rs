@@ -1841,4 +1841,127 @@ fn gamestate_serde_round_trip_preserves_explicit_interactive_skill_center() {
     );
 }
 
+#[test]
+fn multi_source_opening_returns_settle_all_entries_across_reroll_resume() {
+    use mk_data::cards::CARD_WINGS_OF_WIND;
+
+    const DIE_2: &str = "die_2";
+    const TEST_PLAYER_2: &str = "player_2";
+
+    // 3-player game where both player_0 and player_1 own Goldyx's Source Opening.
+    let mut state = crate::setup::create_multiplayer_game(
+        42,
+        &[Hero::Goldyx, Hero::Goldyx, Hero::Tovak],
+        mk_data::scenarios::first_reconnaissance_2p(),
+        "first_reconnaissance_3p_test",
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.turn_order = vec![
+        PlayerId::from(TEST_PLAYER_0),
+        PlayerId::from(TEST_PLAYER_1),
+        PlayerId::from(TEST_PLAYER_2),
+    ];
+    state.current_player_index = 2;
+    state.players[2].hand = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_SPACE_BENDING),
+        CardId::from(CARD_WINGS_OF_WIND),
+    ];
+    state.players[2].deck = vec![CardId::from(CARD_MARCH); 6];
+    state.source.dice = vec![
+        SourceDie {
+            id: mk_types::ids::SourceDieId::from(DIE_0),
+            color: ManaColor::Green,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+        SourceDie {
+            id: mk_types::ids::SourceDieId::from(DIE_1),
+            color: ManaColor::Blue,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+        SourceDie {
+            id: mk_types::ids::SourceDieId::from(DIE_2),
+            color: ManaColor::White,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+    ];
+
+    // Both Goldyx players placed Source Opening in the center on earlier turns.
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        0,
+        &SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
+        InteractiveSkillPayload::SourceOpening,
+    );
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        1,
+        &SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
+        InteractiveSkillPayload::SourceOpening,
+    );
+
+    let mut undo = UndoStack::new();
+
+    // Player 2 spends normal Green die, returns player_0's Source Opening, spends extra Blue die,
+    // returns player_1's Source Opening, and spends extra White die.
+    apply_enumerated_for(&mut state, &mut undo, 2, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    apply_enumerated_for(&mut state, &mut undo, 2, |a| {
+        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    apply_enumerated_for(&mut state, &mut undo, 2, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_SPACE_BENDING)
+    });
+    apply_enumerated_for(&mut state, &mut undo, 2, |a| {
+        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    apply_enumerated_for(&mut state, &mut undo, 2, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_WINGS_OF_WIND)
+    });
+    // Resolve Wings of Wind distance choice (0 hexes).
+    apply_enumerated_for(&mut state, &mut undo, 2, |a| {
+        *a == LegalAction::ResolveChoice { choice_index: 0 }
+    });
+    assert_eq!(state.players[2].used_die_ids.len(), 3);
+    assert_eq!(state.pending_source_opening_returns.len(), 2);
+
+    let p0_blue_before = state.players[0].crystals.blue;
+    let p1_white_before = state.players[1].crystals.white;
+
+    // EndTurn settles player_1's return first (LIFO: DIE_2 White), then pauses for reroll
+    // before settling player_0's earlier return.
+    apply_enumerated_for(&mut state, &mut undo, 2, |a| matches!(a, LegalAction::EndTurn));
+    assert_eq!(state.players[1].crystals.white, p1_white_before + 1);
+    assert_eq!(state.players[0].crystals.blue, p0_blue_before);
+    assert_eq!(state.pending_source_opening_returns.len(), 1);
+    assert!(matches!(
+        state.players[2].pending.active,
+        Some(mk_types::pending::ActivePending::SourceOpeningReroll { ref die_id })
+            if die_id.as_str() == DIE_2
+    ));
+
+    // Resolving the first reroll must resume EndTurnStage::SourceOpening and settle player_0's return (DIE_1 Blue).
+    apply_enumerated_for(&mut state, &mut undo, 2, |a| {
+        matches!(a, LegalAction::ResolveSourceOpeningReroll { reroll: false })
+    });
+    assert_eq!(state.players[0].crystals.blue, p0_blue_before + 1);
+    assert!(matches!(
+        state.players[2].pending.active,
+        Some(mk_types::pending::ActivePending::SourceOpeningReroll { ref die_id })
+            if die_id.as_str() == DIE_1
+    ));
+    assert!(state.pending_source_opening_returns.is_empty());
+
+    // Resolving the second reroll finishes Player 2's turn cleanly.
+    apply_enumerated_for(&mut state, &mut undo, 2, |a| {
+        matches!(a, LegalAction::ResolveSourceOpeningReroll { reroll: false })
+    });
+    assert_eq!(state.current_player_index, 0);
+}
+
 
