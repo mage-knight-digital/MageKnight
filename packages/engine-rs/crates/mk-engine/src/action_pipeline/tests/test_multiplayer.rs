@@ -636,6 +636,297 @@ fn flipped_token_expires_interactive_skills() {
 }
 
 #[test]
+fn coop_flipped_token_skip_returns_dice_and_expires_turn_modifiers() {
+    use mk_data::cards::CARD_MANA_DRAW;
+    use mk_types::ids::{ModifierId, SourceDieId};
+    use mk_types::modifier::*;
+
+    const DIE_USED: &str = "die_0";
+    const DIE_MANA_DRAW: &str = "die_1";
+    const DIE_STEAL: &str = "die_2";
+    const DIE_P2_USED: &str = "die_3";
+    const DIE_FREE: &str = "die_4";
+    const MOD_P1_EXTRA: &str = "p1_extra_source_die";
+    const MOD_P2_EXTRA: &str = "p2_extra_source_die";
+
+    let mut state = crate::setup::create_multiplayer_game(
+        42,
+        &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+        mk_data::scenarios::first_reconnaissance_2p(),
+        SCENARIO_FIRST_RECONNAISSANCE_3P,
+    );
+    let mut undo = UndoStack::new();
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.time_of_day = TimeOfDay::Day;
+    state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+    state.current_player_index = 0;
+
+    let p1_id = state.players[1].id.clone();
+    let p2_id = state.players[2].id.clone();
+
+    state.source.dice = vec![
+        SourceDie {
+            id: SourceDieId::from(DIE_USED),
+            color: ManaColor::Red,
+            is_depleted: false,
+            taken_by_player_id: Some(p1_id.clone()),
+        },
+        SourceDie {
+            id: SourceDieId::from(DIE_MANA_DRAW),
+            color: ManaColor::Blue,
+            is_depleted: false,
+            taken_by_player_id: Some(p1_id.clone()),
+        },
+        SourceDie {
+            id: SourceDieId::from(DIE_STEAL),
+            color: ManaColor::Green,
+            is_depleted: false,
+            taken_by_player_id: Some(p1_id.clone()),
+        },
+        SourceDie {
+            id: SourceDieId::from(DIE_P2_USED),
+            color: ManaColor::White,
+            is_depleted: false,
+            taken_by_player_id: Some(p2_id.clone()),
+        },
+        SourceDie {
+            id: SourceDieId::from(DIE_FREE),
+            color: ManaColor::Gold,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+    ];
+
+    // Player 1 holds a used die, a Mana Draw die, an unused Mana Steal die, and a Turn ExtraSourceDie.
+    state.players[1].used_die_ids.push(SourceDieId::from(DIE_USED));
+    state.players[1]
+        .mana_draw_die_ids
+        .push(SourceDieId::from(DIE_MANA_DRAW));
+    state.players[1]
+        .flags
+        .insert(PlayerFlags::USED_MANA_FROM_SOURCE | PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+    state.players[1].tactic_state.stored_mana_die = Some(StoredManaDie {
+        die_id: SourceDieId::from(DIE_STEAL),
+        color: ManaColor::Green,
+    });
+    state.players[1].tactic_state.mana_steal_used_this_turn = false;
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_P1_EXTRA),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_MANA_DRAW),
+            player_id: p1_id.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::RuleOverride {
+            rule: RuleOverride::ExtraSourceDie,
+        },
+        created_at_round: state.round,
+        created_by_player_id: p1_id.clone(),
+    });
+
+    // Player 2 also holds a used die and a Turn ExtraSourceDie that must survive skipping Player 1.
+    state.players[2]
+        .used_die_ids
+        .push(SourceDieId::from(DIE_P2_USED));
+    state.players[2]
+        .flags
+        .insert(PlayerFlags::USED_MANA_FROM_SOURCE);
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_P2_EXTRA),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_MANA_DRAW),
+            player_id: p2_id.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::RuleOverride {
+            rule: RuleOverride::ExtraSourceDie,
+        },
+        created_at_round: state.round,
+        created_by_player_id: p2_id.clone(),
+    });
+
+    // End Player 0's turn so advance_turn skips Player 1 and moves to Player 2.
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    apply_enumerated_for(&mut state, &mut undo, 0, |a| {
+        matches!(a, LegalAction::EndTurn)
+    });
+
+    assert_eq!(state.current_player_index, 2);
+    assert!(
+        !state.players[1]
+            .flags
+            .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
+    );
+    assert!(state.players[1].used_die_ids.is_empty());
+    assert!(state.players[1].mana_draw_die_ids.is_empty());
+    assert!(
+        !state.players[1]
+            .flags
+            .contains(PlayerFlags::USED_MANA_FROM_SOURCE)
+    );
+
+    // Used die returned & available in Source (taken_by_player_id cleared).
+    let used_die = state
+        .source
+        .dice
+        .iter()
+        .find(|d| d.id.as_str() == DIE_USED)
+        .unwrap();
+    assert!(
+        used_die.taken_by_player_id.is_none(),
+        "skipped player's used die must clear taken_by_player_id"
+    );
+    assert!(crate::mana::is_in_source(&state, used_die));
+
+    // Mana Draw die returned without reroll (color preserved, taken_by_player_id cleared).
+    let draw_die = state
+        .source
+        .dice
+        .iter()
+        .find(|d| d.id.as_str() == DIE_MANA_DRAW)
+        .unwrap();
+    assert!(
+        draw_die.taken_by_player_id.is_none(),
+        "skipped player's Mana Draw die must clear taken_by_player_id"
+    );
+    assert_eq!(
+        draw_die.color,
+        ManaColor::Blue,
+        "skipped player's Mana Draw die must keep its chosen color"
+    );
+    assert!(crate::mana::is_in_source(&state, draw_die));
+
+    // Unused Mana Steal die stays reserved for Player 1.
+    let steal_die = state
+        .source
+        .dice
+        .iter()
+        .find(|d| d.id.as_str() == DIE_STEAL)
+        .unwrap();
+    assert_eq!(steal_die.taken_by_player_id.as_ref(), Some(&p1_id));
+    assert!(!crate::mana::is_in_source(&state, steal_die));
+    assert!(state.players[1].tactic_state.stored_mana_die.is_some());
+
+    // Player 1's Turn-duration ExtraSourceDie expired; allowance back to 1.
+    assert_eq!(
+        crate::mana::source_dice_allowance(&state, 1, false),
+        1,
+        "skipped player's Turn ExtraSourceDie modifier must expire"
+    );
+
+    // Player 2's held die and Turn-duration ExtraSourceDie remain untouched.
+    let p2_die = state
+        .source
+        .dice
+        .iter()
+        .find(|d| d.id.as_str() == DIE_P2_USED)
+        .unwrap();
+    assert_eq!(p2_die.taken_by_player_id.as_ref(), Some(&p2_id));
+    assert_eq!(crate::mana::source_dice_allowance(&state, 2, false), 2);
+}
+
+#[test]
+fn coop_flipped_token_skip_returns_spent_mana_steal_and_expires_source_blocked() {
+    use mk_data::skills::SKILL_TOVAK_WHO_NEEDS_MAGIC;
+    use mk_types::ids::{ModifierId, SkillId, SourceDieId};
+    use mk_types::modifier::*;
+
+    const DIE_STEAL: &str = "die_0";
+    const DIE_FREE: &str = "die_1";
+    const MOD_P1_BLOCKED: &str = "p1_source_blocked";
+
+    let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    let mut undo = UndoStack::new();
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.time_of_day = TimeOfDay::Day;
+    state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+    state.current_player_index = 0;
+
+    let p1_id = state.players[1].id.clone();
+
+    state.source.dice = vec![
+        SourceDie {
+            id: SourceDieId::from(DIE_STEAL),
+            color: ManaColor::Red,
+            is_depleted: false,
+            taken_by_player_id: Some(p1_id.clone()),
+        },
+        SourceDie {
+            id: SourceDieId::from(DIE_FREE),
+            color: ManaColor::Blue,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+    ];
+
+    // Player 1 spent their Mana Steal die this turn, has Turn-scoped SourceBlocked,
+    // and carries a Meditation hand-limit bonus that must survive a no-draw skip.
+    state.players[1].tactic_state.stored_mana_die = Some(StoredManaDie {
+        die_id: SourceDieId::from(DIE_STEAL),
+        color: ManaColor::Red,
+    });
+    state.players[1].tactic_state.mana_steal_used_this_turn = true;
+    state.players[1].meditation_hand_limit_bonus = 2;
+    state.players[1]
+        .flags
+        .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_P1_BLOCKED),
+        source: ModifierSource::Skill {
+            skill_id: SkillId::from(SKILL_TOVAK_WHO_NEEDS_MAGIC),
+            player_id: p1_id.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::RuleOverride {
+            rule: RuleOverride::SourceBlocked,
+        },
+        created_at_round: state.round,
+        created_by_player_id: p1_id,
+    });
+
+    assert_eq!(crate::mana::source_dice_remaining(&state, 1, false), 0);
+
+    // End Player 0's turn -> advance_turn skips Player 1 and wraps back to Player 0.
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    apply_enumerated_for(&mut state, &mut undo, 0, |a| {
+        matches!(a, LegalAction::EndTurn)
+    });
+
+    assert_eq!(state.current_player_index, 0);
+    assert!(state.players[1].tactic_state.stored_mana_die.is_none());
+    assert!(!state.players[1].tactic_state.mana_steal_used_this_turn);
+    let steal_die = state
+        .source
+        .dice
+        .iter()
+        .find(|d| d.id.as_str() == DIE_STEAL)
+        .unwrap();
+    assert!(
+        steal_die.taken_by_player_id.is_none(),
+        "spent Mana Steal die must be returned and cleared when player is skipped"
+    );
+    assert!(crate::mana::is_in_source(&state, steal_die));
+    assert!(
+        !crate::modifiers::is_rule_active(&state, 1, RuleOverride::SourceBlocked),
+        "Turn-scoped SourceBlocked must expire when player is skipped"
+    );
+    assert_eq!(crate::mana::source_dice_remaining(&state, 1, false), 1);
+    assert_eq!(
+        state.players[1].meditation_hand_limit_bonus, 2,
+        "skipped turn without draw must preserve meditation_hand_limit_bonus"
+    );
+}
+
+#[test]
 fn flipped_token_removes_from_final_turn_list() {
     let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     let mut undo = UndoStack::new();

@@ -425,16 +425,9 @@ pub fn forfeit_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnR
         return Err(EndTurnError::InvalidPlayerIndex);
     }
 
-    // Return dice to source
-    return_player_dice(state, player_idx);
-
-    // Expire Turn-duration modifiers owned by this player so forfeiting does not
-    // strand turn-scoped trackers/bonuses after clearing per-turn history.
-    let player_id = state.players[player_idx].id.clone();
-    crate::action_pipeline::expire_modifiers_turn_end(&mut state.active_modifiers, &player_id);
-
-    // Minimal turn reset (clear flags, mana, etc.) — no site benefits and no card draw.
-    reset_player_turn_preserving_hand_limit(state, player_idx);
+    // Minimal turn cleanup (return dice, expire Turn modifiers, reset flags/mana) —
+    // no site benefits and no card draw.
+    cleanup_turn_without_draw(state, player_idx);
 
     // Advance to next player
     Ok(advance_turn(state, player_idx, false))
@@ -752,7 +745,13 @@ pub(crate) fn reset_player_turn(state: &mut GameState, player_idx: usize) {
     reset_player_turn_inner(player, true);
 }
 
-fn reset_player_turn_preserving_hand_limit(state: &mut GameState, player_idx: usize) {
+/// Clean up a turn that ends without drawing cards (forfeit or flipped-token skip).
+/// Returns held Source dice and expires `Turn`-duration modifiers before wiping per-turn
+/// mana tracking so `taken_by_player_id` and `ExtraSourceDie`/`SourceBlocked` never leak.
+fn cleanup_turn_without_draw(state: &mut GameState, player_idx: usize) {
+    return_player_dice(state, player_idx);
+    let player_id = state.players[player_idx].id.clone();
+    crate::action_pipeline::expire_modifiers_turn_end(&mut state.active_modifiers, &player_id);
     let player = &mut state.players[player_idx];
     reset_player_turn_mana(player);
     reset_player_turn_inner(player, false);
@@ -965,12 +964,11 @@ fn advance_turn(state: &mut GameState, current_player_idx: usize, is_time_bendin
                         &skipped_id,
                     );
 
-                    // 3. Reset turn state for the skipped turn (no draw occurred)
-                    reset_player_turn_preserving_hand_limit(state, pidx);
+                    // 3. Return held Source dice, expire Turn modifiers, and reset turn state (no draw occurred)
+                    cleanup_turn_without_draw(state, pidx);
 
                     // 4. Remove from players_with_final_turn if present
-                    let pid = state.players[pidx].id.clone();
-                    state.players_with_final_turn.retain(|id| *id != pid);
+                    state.players_with_final_turn.retain(|id| *id != skipped_id);
 
                     // 5. Advance past this player, skip any dummies
                     next_turn_idx = (next_turn_idx + 1) % turn_order_len;

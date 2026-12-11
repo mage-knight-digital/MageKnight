@@ -564,16 +564,22 @@ pub fn is_enemy_assigned_to_player(
 mod tests {
     use super::*;
     use mk_data::cards::{
-        CARD_BURNING_SHIELD, CARD_CHILL, CARD_ICE_BOLT, CARD_SHIELD_BASH, CARD_SWORD_OF_JUSTICE,
+        CARD_BURNING_SHIELD, CARD_CHILL, CARD_ICE_BOLT, CARD_MANA_DRAW, CARD_MANA_STORM,
+        CARD_MARCH, CARD_SHIELD_BASH, CARD_SWIFTNESS, CARD_SWORD_OF_JUSTICE,
     };
     use mk_data::enemies::{
         ENEMY_CROSSBOWMEN, ENEMY_GUARDSMEN, ENEMY_ICE_MAGES, ENEMY_PROWLERS,
         ENEMY_SKELETAL_WARRIORS, ENEMY_SWORDSMEN,
     };
     use mk_data::enemy_piles::format_enemy_token_id;
+    use mk_data::scenarios::{
+        first_reconnaissance_2p, SCENARIO_FIRST_RECONNAISSANCE_2P,
+        SCENARIO_FIRST_RECONNAISSANCE_3P,
+    };
+    use mk_data::skills::{SKILL_GOLDYX_SOURCE_OPENING, SKILL_TOVAK_WHO_NEEDS_MAGIC};
     use mk_data::tactics::TACTIC_PLANNING;
     use mk_data::units::{UNIT_AMOTEP_FREEZERS, UNIT_PEASANTS};
-    use crate::setup::create_two_player_game;
+    use crate::setup::create_multiplayer_game;
     use mk_types::enums::Hero;
     use mk_types::legal_action::LegalAction;
 
@@ -589,9 +595,18 @@ mod tests {
         (ENEMY_SWORDSMEN, 2, EnemyColor::Gray),
     ];
 
-    /// Set up a two-player game with a city hex at `city_pos` that has `garrison_count` enemies.
-    fn setup_coop_game(city_pos: HexCoord, garrison_count: usize) -> GameState {
-        let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    /// Set up a multiplayer game with a city hex at `city_pos` that has `garrison_count` enemies.
+    fn setup_coop_game_with_heroes(
+        city_pos: HexCoord,
+        garrison_count: usize,
+        heroes: &[Hero],
+    ) -> GameState {
+        let scenario_id = if heroes.len() == 2 {
+            SCENARIO_FIRST_RECONNAISSANCE_2P
+        } else {
+            SCENARIO_FIRST_RECONNAISSANCE_3P
+        };
+        let mut state = create_multiplayer_game(42, heroes, first_reconnaissance_2p(), scenario_id);
         state.round_phase = RoundPhase::PlayerTurns;
 
         // Clear tactic selection state so players can act
@@ -635,11 +650,17 @@ mod tests {
         state
     }
 
-    /// Place both players adjacent to the city hex.
+    /// Set up a two-player game with a city hex at `city_pos` that has `garrison_count` enemies.
+    fn setup_coop_game(city_pos: HexCoord, garrison_count: usize) -> GameState {
+        setup_coop_game_with_heroes(city_pos, garrison_count, &[Hero::Arythea, Hero::Tovak])
+    }
+
+    /// Place all players on distinct hexes adjacent to the city hex.
     fn place_players_adjacent(state: &mut GameState, city_pos: HexCoord) {
         let neighbors = city_pos.neighbors();
-        state.players[0].position = Some(neighbors[0]);
-        state.players[1].position = Some(neighbors[1]);
+        for (idx, player) in state.players.iter_mut().enumerate() {
+            player.position = Some(neighbors[idx]);
+        }
     }
 
     // ---- Proposal validation ----
@@ -2030,5 +2051,850 @@ mod tests {
             )),
             "Player 1's own RemoveIceResistance should allow Player 1's Shield Bash (-3 armor)"
         );
+    }
+
+    // ---- Cooperative Assault Source Dice Sharing (#473) ----
+
+    fn make_source_dice(specs: &[(&str, ManaColor, bool)]) -> Vec<SourceDie> {
+        specs
+            .iter()
+            .map(|&(id, color, is_depleted)| SourceDie {
+                id: SourceDieId::from(id),
+                color,
+                is_depleted,
+                taken_by_player_id: None,
+            })
+            .collect()
+    }
+
+    fn find_die<'a>(state: &'a GameState, die_id: &str) -> &'a SourceDie {
+        state
+            .source
+            .dice
+            .iter()
+            .find(|d| d.id.as_str() == die_id)
+            .expect("source die should exist")
+    }
+
+    /// If `play_card` opened a `ManaSourceSelect` choice, select the payment matching `predicate`.
+    fn resolve_mana_source_choice_if_pending(
+        state: &mut GameState,
+        player_idx: usize,
+        predicate: impl Fn(&mk_types::pending::CardManaPayment) -> bool,
+    ) {
+        use mk_types::pending::{ActivePending, ChoiceResolution};
+        let choice_idx = match &state.players[player_idx].pending.active {
+            Some(ActivePending::Choice(choice)) => match &choice.resolution {
+                ChoiceResolution::ManaSourceSelect { payments, .. } => Some(
+                    payments
+                        .iter()
+                        .position(predicate)
+                        .expect("expected matching mana payment option in ManaSourceSelect"),
+                ),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(idx) = choice_idx {
+            crate::effect_queue::resolve_pending_choice(state, player_idx, idx).unwrap();
+        }
+    }
+
+    fn is_token_payment(payment: &mk_types::pending::CardManaPayment) -> bool {
+        matches!(
+            payment,
+            mk_types::pending::CardManaPayment::Single(
+                mk_types::pending::CardManaSource::Spend(info)
+            ) if info.source_type == ManaSourceType::Token
+        )
+    }
+
+    #[test]
+    fn coop_initiator_used_die_before_assault_gets_no_extra_free_die() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::card_play::{play_card, CardPlayError};
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::mana;
+        use crate::undo::UndoStack;
+        use mk_types::ids::ModifierId;
+        use mk_types::modifier::*;
+
+        const DIE_0: &str = "die_0";
+        const DIE_1: &str = "die_1";
+        const DIE_2: &str = "die_2";
+        const DIE_3: &str = "die_3";
+        const MOD_GOLD_NIGHT: &str = "p0_allow_gold_at_night";
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        state.time_of_day = TimeOfDay::Day;
+        state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+        state.current_player_index = 0;
+
+        state.source.dice = make_source_dice(&[
+            (DIE_0, ManaColor::Green, false),
+            (DIE_1, ManaColor::White, false),
+            (DIE_2, ManaColor::Red, false),
+            (DIE_3, ManaColor::Blue, false),
+        ]);
+
+        let p0_id = state.players[0].id.clone();
+        state.players[0].hand = vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_SWIFTNESS),
+            CardId::from(CARD_MANA_DRAW),
+        ];
+        state.players[0].crystals = Crystals::default();
+        // Seed a non-White pre-assault mana token and Turn modifier to verify agreement preserves both
+        // without masking White-powered Swiftness checks in combat.
+        state.players[0].pure_mana = vec![ManaToken {
+            color: ManaColor::Blue,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        }];
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_GOLD_NIGHT),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_MANA_DRAW),
+                player_id: p0_id.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::RuleOverride {
+                rule: RuleOverride::AllowGoldAtNight,
+            },
+            created_at_round: state.round,
+            created_by_player_id: p0_id.clone(),
+        });
+
+        // Pre-assault: Initiator spends 1 Green Source die (DIE_0) to play March powered.
+        let mut undo = UndoStack::new();
+        let legal_pre = enumerate_legal_actions(&state, 0);
+        let play_march = legal_pre
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH))
+            .expect("March powered should be legal using Green Source die")
+            .clone();
+        apply_legal_action(&mut state, &mut undo, 0, &play_march, legal_pre.epoch).unwrap();
+
+        assert!(state.players[0].flags.contains(PlayerFlags::USED_MANA_FROM_SOURCE));
+        assert_eq!(state.players[0].used_die_ids, vec![SourceDieId::from(DIE_0)]);
+        assert_eq!(find_die(&state, DIE_0).taken_by_player_id.as_ref(), Some(&p0_id));
+        assert!(!mana::is_in_source(&state, find_die(&state, DIE_0)));
+        assert_eq!(mana::source_dice_remaining(&state, 0, false), 0);
+
+        // Proposing cooperative assault must remain legal after using a Source die pre-assault.
+        let legal_propose = enumerate_legal_actions(&state, 0);
+        let propose_action = legal_propose
+            .actions
+            .iter()
+            .find(|a| {
+                matches!(
+                    a,
+                    LegalAction::ProposeCooperativeAssault { hex_coord, .. }
+                    if *hex_coord == city_pos
+                )
+            })
+            .expect("USED_MANA_FROM_SOURCE must not block proposing cooperative assault")
+            .clone();
+        apply_legal_action(&mut state, &mut undo, 0, &propose_action, legal_propose.epoch)
+            .unwrap();
+
+        let legal_resp = enumerate_legal_actions(&state, 1);
+        let accept = legal_resp
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::RespondToCooperativeProposal { accept: true }))
+            .expect("Invitee should be able to accept proposal")
+            .clone();
+        apply_legal_action(&mut state, &mut undo, 1, &accept, legal_resp.epoch).unwrap();
+
+        assert_eq!(
+            state.combat.as_ref().unwrap().combat_context,
+            CombatContext::CooperativeAssault
+        );
+
+        // FAQ S13: Initiator gets NO second free Source die during the assault; pre-assault
+        // die hold, tokens, and Turn modifiers remain intact.
+        assert_eq!(mana::source_dice_remaining(&state, 0, false), 0);
+        assert_eq!(find_die(&state, DIE_0).taken_by_player_id.as_ref(), Some(&p0_id));
+        assert!(!mana::is_in_source(&state, find_die(&state, DIE_0)));
+        assert_eq!(state.players[0].used_die_ids, vec![SourceDieId::from(DIE_0)]);
+        assert!(state.players[0].flags.contains(PlayerFlags::USED_MANA_FROM_SOURCE));
+        assert_eq!(state.players[0].pure_mana.len(), 1);
+        assert!(crate::modifiers::is_rule_active(
+            &state,
+            0,
+            RuleOverride::AllowGoldAtNight
+        ));
+
+        // Even though DIE_1 (White) is in Source and Swiftness powered is valid in RangedSiege,
+        // initiator cannot power Swiftness without an extra Source die allowance.
+        let legal_combat = enumerate_legal_actions(&state, 0);
+        assert!(
+            !legal_combat
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_SWIFTNESS)),
+            "Initiator must not be offered powered Swiftness from a second free Source die"
+        );
+        let swiftness_idx = state.players[0]
+            .hand
+            .iter()
+            .position(|c| c.as_str() == CARD_SWIFTNESS)
+            .unwrap();
+        assert_eq!(
+            play_card(&mut state, 0, swiftness_idx, true, None).unwrap_err(),
+            CardPlayError::ManaSourceRequired
+        );
+
+        // Invitee has not spent a Source die yet and enters with 1 free shared die.
+        assert_eq!(mana::source_dice_remaining(&state, 1, false), 1);
+
+        // Positive control: explicit ExtraSourceDie (Mana Draw basic) unlocks powering Swiftness with DIE_1.
+        let play_mana_draw = legal_combat
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MANA_DRAW))
+            .expect("Mana Draw basic should be playable in combat")
+            .clone();
+        apply_legal_action(&mut state, &mut undo, 0, &play_mana_draw, legal_combat.epoch).unwrap();
+
+        assert_eq!(mana::source_dice_remaining(&state, 0, false), 1);
+        let legal_after_draw = enumerate_legal_actions(&state, 0);
+        let play_swiftness = legal_after_draw
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_SWIFTNESS))
+            .expect("ExtraSourceDie should unlock powering Swiftness with DIE_1")
+            .clone();
+        apply_legal_action(&mut state, &mut undo, 0, &play_swiftness, legal_after_draw.epoch)
+            .unwrap();
+
+        assert_eq!(
+            state.players[0].used_die_ids,
+            vec![SourceDieId::from(DIE_0), SourceDieId::from(DIE_1)]
+        );
+        assert_eq!(find_die(&state, DIE_1).taken_by_player_id.as_ref(), Some(&p0_id));
+        assert_eq!(mana::source_dice_remaining(&state, 0, false), 0);
+    }
+
+    #[test]
+    fn coop_each_participant_gets_one_die_held_across_combat_end() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::end_turn;
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::mana;
+        use crate::undo::UndoStack;
+        use mk_types::ids::{ModifierId, SkillId};
+        use mk_types::modifier::*;
+
+        const DIE_0: &str = "die_0";
+        const DIE_1: &str = "die_1";
+        const DIE_2: &str = "die_2";
+        const DIE_3: &str = "die_3";
+        const DIE_4: &str = "die_4";
+        const MOD_BLOCKED: &str = "p1_who_needs_magic";
+
+        // Test both city conquest and failed assault withdrawal (Rules 6b, 7a, 8).
+        for conquer_city in [true, false] {
+            let city_pos = HexCoord::new(2, 0);
+            // 3P game with turn_order [p0, p2, p1] so p0's EndTurn advances to p2 without
+            // triggering p1's flipped-token skip, proving p0's EndTurn never releases p1's die.
+            let mut state = setup_coop_game_with_heroes(
+                city_pos,
+                2,
+                &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+            );
+            place_players_adjacent(&mut state, city_pos);
+            let p0_id = state.players[0].id.clone();
+            let p1_id = state.players[1].id.clone();
+            let p2_id = state.players[2].id.clone();
+            let p0_origin = state.players[0].position;
+            state.turn_order = vec![p0_id.clone(), p2_id, p1_id.clone()];
+            state.current_player_index = 0;
+            state.time_of_day = TimeOfDay::Day;
+            state.source.dice = make_source_dice(&[
+                (DIE_0, ManaColor::Red, false),
+                (DIE_1, ManaColor::Blue, false),
+                (DIE_2, ManaColor::Green, false),
+                (DIE_3, ManaColor::White, false),
+                (DIE_4, ManaColor::Gold, false),
+            ]);
+
+            apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+            apply_respond(&mut state, 1, true).unwrap();
+
+            assert_eq!(mana::source_dice_remaining(&state, 0, false), 1);
+            assert_eq!(mana::source_dice_remaining(&state, 1, false), 1);
+
+            // SourceBlocked (e.g., Who Needs Magic) blocks invitee's shared die without affecting initiator.
+            {
+                let mut blocked = state.clone();
+                blocked.active_modifiers.push(ActiveModifier {
+                    id: ModifierId::from(MOD_BLOCKED),
+                    source: ModifierSource::Skill {
+                        skill_id: SkillId::from(SKILL_TOVAK_WHO_NEEDS_MAGIC),
+                        player_id: p1_id.clone(),
+                    },
+                    duration: ModifierDuration::Turn,
+                    scope: ModifierScope::SelfScope,
+                    effect: ModifierEffect::RuleOverride {
+                        rule: RuleOverride::SourceBlocked,
+                    },
+                    created_at_round: blocked.round,
+                    created_by_player_id: p1_id.clone(),
+                });
+                assert_eq!(mana::source_dice_remaining(&blocked, 1, false), 0);
+                assert!(!mana::spend_source_die(&mut blocked, 1, DIE_1, false));
+                assert_eq!(mana::source_dice_remaining(&blocked, 0, false), 1);
+            }
+
+            // Initiator spends DIE_0; cannot spend a second die; invitee cannot see or spend DIE_0.
+            assert!(mana::spend_source_die(&mut state, 0, DIE_0, false));
+            assert_eq!(find_die(&state, DIE_0).taken_by_player_id.as_ref(), Some(&p0_id));
+            assert!(!mana::is_in_source(&state, find_die(&state, DIE_0)));
+            assert_eq!(mana::source_dice_remaining(&state, 0, false), 0);
+            assert!(!mana::spend_source_die(&mut state, 0, DIE_2, false));
+            assert!(
+                !mana::spendable_source_dice(&state, 1, 1).any(|d| d.id.as_str() == DIE_0),
+                "Invitee must not see initiator's held die as spendable"
+            );
+            assert!(!mana::spend_source_die(&mut state, 1, DIE_0, false));
+
+            // Invitee spends DIE_1; cannot spend a second die.
+            assert!(mana::spend_source_die(&mut state, 1, DIE_1, false));
+            assert_eq!(find_die(&state, DIE_1).taken_by_player_id.as_ref(), Some(&p1_id));
+            assert!(!mana::is_in_source(&state, find_die(&state, DIE_1)));
+            assert_eq!(mana::source_dice_remaining(&state, 1, false), 0);
+            assert!(!mana::spend_source_die(&mut state, 1, DIE_2, false));
+
+            // Finish combat (either conquered or withdrawn) via pipeline EndCombatPhase.
+            {
+                let combat = state.combat.as_mut().unwrap();
+                combat.phase = CombatPhase::Attack;
+                for enemy in &mut combat.enemies {
+                    enemy.is_defeated = conquer_city;
+                }
+            }
+            let mut undo = UndoStack::new();
+            let legal_end = enumerate_legal_actions(&state, 0);
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::EndCombatPhase,
+                legal_end.epoch,
+            )
+            .unwrap();
+
+            assert!(state.combat.is_none());
+            let city_conquered = state
+                .map
+                .hexes
+                .get(&city_pos.key())
+                .and_then(|h| h.site.as_ref())
+                .is_some_and(|s| s.is_conquered);
+            assert_eq!(city_conquered, conquer_city);
+            if !conquer_city {
+                assert_eq!(state.players[0].position, p0_origin);
+            }
+
+            // Both dice remain held across combat_end on both conquest and withdrawal.
+            assert_eq!(find_die(&state, DIE_0).taken_by_player_id.as_ref(), Some(&p0_id));
+            assert_eq!(find_die(&state, DIE_1).taken_by_player_id.as_ref(), Some(&p1_id));
+            assert!(!mana::is_in_source(&state, find_die(&state, DIE_0)));
+            assert!(!mana::is_in_source(&state, find_die(&state, DIE_1)));
+            assert_eq!(state.players[0].used_die_ids, vec![SourceDieId::from(DIE_0)]);
+            assert_eq!(state.players[1].used_die_ids, vec![SourceDieId::from(DIE_1)]);
+
+            // Initiator finishes EndTurn -> DIE_0 returns & rerolls, while DIE_1 remains held by invitee.
+            let legal_turn = enumerate_legal_actions(&state, 0);
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::EndTurn,
+                legal_turn.epoch,
+            )
+            .unwrap();
+            assert!(find_die(&state, DIE_0).taken_by_player_id.is_none());
+            assert!(mana::is_in_source(&state, find_die(&state, DIE_0)));
+            assert_eq!(
+                find_die(&state, DIE_1).taken_by_player_id.as_ref(),
+                Some(&p1_id),
+                "Initiator's EndTurn must not release invitee's held die (conquer={conquer_city})"
+            );
+
+            // Invitee completes EndTurn -> DIE_1 returns & clears taken_by_player_id.
+            state.players[1]
+                .flags
+                .insert(PlayerFlags::HAS_COMBATTED_THIS_TURN);
+            end_turn::end_turn(&mut state, 1).unwrap();
+            assert!(find_die(&state, DIE_1).taken_by_player_id.is_none());
+            assert!(mana::is_in_source(&state, find_die(&state, DIE_1)));
+            assert!(state.players[1].used_die_ids.is_empty());
+        }
+    }
+
+    #[test]
+    fn coop_mana_storm_depletes_source_for_later_participant() {
+        use crate::card_play::{play_card, CardPlayError};
+        use crate::mana;
+        use crate::modifiers::is_rule_active;
+        use mk_types::modifier::RuleOverride;
+
+        const DIE_0: &str = "die_0";
+        const DIE_1: &str = "die_1";
+        const DIE_2: &str = "die_2";
+        const DIE_3: &str = "die_3";
+        const DIE_4: &str = "die_4";
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game_with_heroes(
+            city_pos,
+            3,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+        );
+        place_players_adjacent(&mut state, city_pos);
+        state.time_of_day = TimeOfDay::Day;
+
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+
+        state.source.dice = make_source_dice(&[
+            (DIE_0, ManaColor::Red, false),
+            (DIE_1, ManaColor::Blue, false),
+            (DIE_2, ManaColor::Green, false),
+            (DIE_3, ManaColor::White, false),
+            (DIE_4, ManaColor::Black, true),
+        ]);
+
+        apply_propose(&mut state, 0, city_pos, &[1, 2], &[(0, 1), (1, 1), (2, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+        apply_respond(&mut state, 2, true).unwrap();
+
+        // Participant 0 holds DIE_0 (Red).
+        assert!(mana::spend_source_die(&mut state, 0, DIE_0, false));
+        assert_eq!(find_die(&state, DIE_0).color, ManaColor::Red);
+
+        // Participant 1 casts Mana Storm powered using a White token (not a Source die).
+        state.players[1].hand = vec![CardId::from(CARD_MANA_STORM)];
+        state.players[1].crystals = Crystals::default();
+        state.players[1].pure_mana = vec![ManaToken {
+            color: ManaColor::White,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        }];
+        state.rng = mk_types::rng::RngState::new(27);
+        play_card(&mut state, 1, 0, true, None).unwrap();
+        resolve_mana_source_choice_if_pending(&mut state, 1, is_token_payment);
+
+        // Only the 4 in-Source dice were rerolled; Participant 0's held DIE_0 was untouched,
+        // and each rerolled die updated both face color and Day depletion state.
+        assert_eq!(
+            state.rng,
+            mk_types::rng::RngState {
+                seed: 27,
+                counter: 4,
+            },
+            "Mana Storm powered must reroll only the 4 in-Source dice, skipping DIE_0"
+        );
+        assert_eq!(find_die(&state, DIE_0).color, ManaColor::Red);
+        assert!(!find_die(&state, DIE_0).is_depleted);
+        assert_eq!(find_die(&state, DIE_0).taken_by_player_id.as_ref(), Some(&p0_id));
+
+        for (die_id, expected_color, expected_depleted) in [
+            (DIE_1, ManaColor::Green, false),
+            (DIE_2, ManaColor::Blue, false),
+            (DIE_3, ManaColor::Black, true),
+            (DIE_4, ManaColor::Gold, false),
+        ] {
+            let die = find_die(&state, die_id);
+            assert_eq!(die.color, expected_color, "{die_id} should reroll to {expected_color:?}");
+            assert_eq!(
+                die.is_depleted, expected_depleted,
+                "{die_id} Day depletion should match rerolled face"
+            );
+            assert!(die.taken_by_player_id.is_none());
+        }
+
+        // 3x ExtraSourceDie + BlackAsAnyColor + GoldAsAnyColor are SelfScope to Participant 1 only.
+        assert_eq!(mana::source_dice_allowance(&state, 1, false), 4);
+        assert!(is_rule_active(&state, 1, RuleOverride::BlackAsAnyColor));
+        assert!(is_rule_active(&state, 1, RuleOverride::GoldAsAnyColor));
+        assert_eq!(mana::source_dice_allowance(&state, 2, false), 1);
+        assert!(!is_rule_active(&state, 2, RuleOverride::BlackAsAnyColor));
+        assert!(!is_rule_active(&state, 2, RuleOverride::GoldAsAnyColor));
+
+        // Participant 1 spends all 4 remaining Source dice (1 base + 3 ExtraSourceDie).
+        for die_id in [DIE_1, DIE_2, DIE_3, DIE_4] {
+            assert!(
+                mana::spend_source_die(&mut state, 1, die_id, false),
+                "Participant 1 should be able to spend {die_id} with Mana Storm powered allowance"
+            );
+            assert_eq!(find_die(&state, die_id).taken_by_player_id.as_ref(), Some(&p1_id));
+        }
+        assert_eq!(mana::source_dice_remaining(&state, 1, false), 0);
+
+        // FAQ S14: Participant 2 still has a 1-die budget, but 0 shared dice remain in Source.
+        assert_eq!(mana::source_dice_remaining(&state, 2, false), 1);
+        assert_eq!(mana::spendable_source_dice(&state, 2, 1).count(), 0);
+        state.players[2].hand = vec![CardId::from(CARD_SWIFTNESS)];
+        state.players[2].pure_mana.clear();
+        state.players[2].crystals = Crystals::default();
+        assert_eq!(
+            play_card(&mut state, 2, 0, true, None).unwrap_err(),
+            CardPlayError::ManaSourceRequired
+        );
+    }
+
+    #[test]
+    fn coop_mana_steal_and_mana_draw_preserve_ownership() {
+        use crate::card_play::play_card;
+        use crate::effect_queue;
+        use crate::end_turn;
+        use crate::mana;
+        use mk_types::pending::{ActivePending, ChoiceResolution};
+
+        const DIE_0: &str = "die_0";
+        const DIE_1: &str = "die_1";
+        const DIE_2: &str = "die_2";
+        const DIE_3: &str = "die_3";
+        const DIE_4: &str = "die_4";
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game_with_heroes(
+            city_pos,
+            3,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+        );
+        place_players_adjacent(&mut state, city_pos);
+        state.time_of_day = TimeOfDay::Day;
+
+        let p0_id = state.players[0].id.clone();
+        let p2_id = state.players[2].id.clone();
+        state.turn_order = vec![p0_id.clone(), state.players[1].id.clone(), p2_id.clone()];
+        state.current_player_index = 0;
+
+        state.source.dice = make_source_dice(&[
+            (DIE_0, ManaColor::Red, false),
+            (DIE_1, ManaColor::Blue, false),
+            (DIE_2, ManaColor::White, false),
+            (DIE_3, ManaColor::Green, false),
+            (DIE_4, ManaColor::Gold, false),
+        ]);
+
+        // Participant 2 reserves DIE_2 via Mana Steal before the assault.
+        state.source.dice[2].taken_by_player_id = Some(p2_id.clone());
+        state.players[2].tactic_state.stored_mana_die = Some(StoredManaDie {
+            die_id: SourceDieId::from(DIE_2),
+            color: ManaColor::White,
+        });
+        state.players[2].tactic_state.mana_steal_used_this_turn = false;
+
+        apply_propose(&mut state, 0, city_pos, &[1, 2], &[(0, 1), (1, 1), (2, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+        apply_respond(&mut state, 2, true).unwrap();
+
+        // Participant 0 plays Mana Draw powered (using a White token), takes DIE_0 and sets it to Blue.
+        state.players[0].hand = vec![CardId::from(CARD_MANA_DRAW)];
+        state.players[0].crystals = Crystals::default();
+        state.players[0].pure_mana = vec![ManaToken {
+            color: ManaColor::White,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        }];
+        play_card(&mut state, 0, 0, true, None).unwrap();
+        resolve_mana_source_choice_if_pending(&mut state, 0, is_token_payment);
+
+        let die_0_choice_idx = match &state.players[0].pending.active {
+            Some(ActivePending::Choice(choice)) => match &choice.resolution {
+                ChoiceResolution::ManaDrawDieSelect { die_ids, .. } => {
+                    assert!(
+                        !die_ids.iter().any(|id| id.as_str() == DIE_2),
+                        "Mana Draw must not offer Participant 2's Mana Steal die"
+                    );
+                    die_ids
+                        .iter()
+                        .position(|id| id.as_str() == DIE_0)
+                        .expect("DIE_0 should be offered to Mana Draw")
+                }
+                other => panic!("Expected ManaDrawDieSelect, got {:?}", other),
+            },
+            other => panic!("Expected pending Choice, got {:?}", other),
+        };
+        effect_queue::resolve_pending_choice(&mut state, 0, die_0_choice_idx).unwrap();
+
+        let blue_choice_idx = match &state.players[0].pending.active {
+            Some(ActivePending::Choice(choice)) => choice
+                .options
+                .iter()
+                .position(|opt| {
+                    matches!(
+                        opt,
+                        mk_types::effect::CardEffect::GainMana {
+                            color: ManaColor::Blue,
+                            ..
+                        }
+                    )
+                })
+                .expect("Blue option should exist for Mana Draw"),
+            other => panic!("Expected ManaDrawTakeDie choice, got {:?}", other),
+        };
+        effect_queue::resolve_pending_choice(&mut state, 0, blue_choice_idx).unwrap();
+
+        assert_eq!(find_die(&state, DIE_0).color, ManaColor::Blue);
+        assert_eq!(find_die(&state, DIE_0).taken_by_player_id.as_ref(), Some(&p0_id));
+        assert_eq!(state.players[0].mana_draw_die_ids, vec![SourceDieId::from(DIE_0)]);
+        assert!(!mana::is_in_source(&state, find_die(&state, DIE_0)));
+
+        // Participant 1 casts Mana Storm powered and consumes all remaining in-Source dice.
+        state.players[1].hand = vec![CardId::from(CARD_MANA_STORM)];
+        state.players[1].crystals = Crystals::default();
+        state.players[1].pure_mana = vec![ManaToken {
+            color: ManaColor::White,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        }];
+        play_card(&mut state, 1, 0, true, None).unwrap();
+        resolve_mana_source_choice_if_pending(&mut state, 1, is_token_payment);
+
+        // Neither DIE_0 (Mana Draw) nor DIE_2 (Mana Steal) was rerolled or stolen by Mana Storm.
+        assert_eq!(find_die(&state, DIE_0).color, ManaColor::Blue);
+        assert_eq!(find_die(&state, DIE_0).taken_by_player_id.as_ref(), Some(&p0_id));
+        assert_eq!(find_die(&state, DIE_2).color, ManaColor::White);
+        assert_eq!(find_die(&state, DIE_2).taken_by_player_id.as_ref(), Some(&p2_id));
+
+        for die_id in [DIE_1, DIE_3, DIE_4] {
+            assert!(mana::spend_source_die(&mut state, 1, die_id, false));
+        }
+        assert!(!mana::spend_source_die(&mut state, 1, DIE_0, false));
+        assert!(!mana::spend_source_die(&mut state, 1, DIE_2, false));
+        assert_eq!(
+            state
+                .source
+                .dice
+                .iter()
+                .filter(|d| mana::is_in_source(&state, d))
+                .count(),
+            0
+        );
+
+        // Even with 0 shared Source dice remaining, Participant 2's private Mana Steal die is spendable.
+        let p2_spendable: Vec<&str> = mana::spendable_source_dice(&state, 2, 1)
+            .map(|d| d.id.as_str())
+            .collect();
+        assert_eq!(p2_spendable, vec![DIE_2]);
+
+        // Branch A: If Participant 2 does NOT spend their Mana Steal die, EndTurn preserves it.
+        {
+            let mut unused = state.clone();
+            unused.combat = None;
+            unused.players[2]
+                .flags
+                .insert(PlayerFlags::HAS_COMBATTED_THIS_TURN);
+            end_turn::end_turn(&mut unused, 2).unwrap();
+            assert!(unused.players[2].tactic_state.stored_mana_die.is_some());
+            assert_eq!(find_die(&unused, DIE_2).taken_by_player_id.as_ref(), Some(&p2_id));
+            assert_eq!(find_die(&unused, DIE_2).color, ManaColor::White);
+        }
+
+        // Branch B: Spending Mana Steal powers Swiftness without consuming Participant 2's 1 free shared die.
+        state.players[2].hand = vec![CardId::from(CARD_SWIFTNESS)];
+        state.players[2].pure_mana.clear();
+        state.players[2].crystals = Crystals::default();
+        play_card(&mut state, 2, 0, true, None).unwrap();
+        assert!(state.players[2].tactic_state.mana_steal_used_this_turn);
+        assert_eq!(
+            mana::source_dice_remaining(&state, 2, false),
+            1,
+            "Spending private Mana Steal die must not consume Participant 2's free shared Source die"
+        );
+
+        // When Participant 2 ends turn after spending Mana Steal, DIE_2 returns to Source and clears stored_mana_die.
+        state.combat = None;
+        state.players[2]
+            .flags
+            .insert(PlayerFlags::HAS_COMBATTED_THIS_TURN);
+        end_turn::end_turn(&mut state, 2).unwrap();
+        assert!(state.players[2].tactic_state.stored_mana_die.is_none());
+        assert!(find_die(&state, DIE_2).taken_by_player_id.is_none());
+        assert!(mana::is_in_source(&state, find_die(&state, DIE_2)));
+
+        // When Participant 0 ends turn, DIE_0 (Mana Draw) returns unrerolled with Blue preserved.
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::HAS_COMBATTED_THIS_TURN);
+        end_turn::end_turn(&mut state, 0).unwrap();
+        assert_eq!(find_die(&state, DIE_0).color, ManaColor::Blue);
+        assert!(find_die(&state, DIE_0).taken_by_player_id.is_none());
+        assert!(mana::is_in_source(&state, find_die(&state, DIE_0)));
+    }
+
+    #[test]
+    fn coop_source_opening_return_preserved_when_owner_ends_turn_before_returner() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::end_turn::{self, EndTurnResult};
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::mana;
+        use crate::undo::UndoStack;
+        use mk_types::ids::SkillId;
+        use mk_types::pending::ActivePending;
+
+        const DIE_0: &str = "die_0";
+        const DIE_1: &str = "die_1";
+        const DIE_2: &str = "die_2";
+        const DIE_3: &str = "die_3";
+        const DIE_4: &str = "die_4";
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game_with_heroes(
+            city_pos,
+            2,
+            &[Hero::Goldyx, Hero::Tovak, Hero::Arythea],
+        );
+        place_players_adjacent(&mut state, city_pos);
+        state.time_of_day = TimeOfDay::Day;
+
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        let p2_id = state.players[2].id.clone();
+        // Order [p0, p2, p1] lets p0 run a full EndTurn advancing to p2 before p1 settles Step 8.
+        state.turn_order = vec![p0_id.clone(), p2_id, p1_id.clone()];
+        state.current_player_index = 0;
+
+        state.players[0]
+            .skills
+            .push(SkillId::from(SKILL_GOLDYX_SOURCE_OPENING));
+        state.source.dice = make_source_dice(&[
+            (DIE_0, ManaColor::Green, false),
+            (DIE_1, ManaColor::Blue, false),
+            (DIE_2, ManaColor::Red, false),
+            (DIE_3, ManaColor::White, false),
+            (DIE_4, ManaColor::Gold, false),
+        ]);
+
+        // Goldyx activates Source Opening (skip reroll -> placed in center).
+        let mut undo = UndoStack::new();
+        let legal_skill = enumerate_legal_actions(&state, 0);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::UseSkill {
+                skill_id: SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
+            },
+            legal_skill.epoch,
+        )
+        .unwrap();
+        let legal_skip = enumerate_legal_actions(&state, 0);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveChoice { choice_index: 0 },
+            legal_skip.epoch,
+        )
+        .unwrap();
+        assert_eq!(state.interactive_skill_center.len(), 1);
+
+        // Enter 2-participant cooperative assault between Goldyx (p0) and Tovak (p1).
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        // Tovak returns Goldyx's Source Opening during the assault and spends 2 dice (DIE_2 + extra DIE_1).
+        let legal_return = enumerate_legal_actions(&state, 1);
+        assert!(legal_return.actions.contains(&LegalAction::ReturnInteractiveSkill {
+            skill_id: SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
+        }));
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::ReturnInteractiveSkill {
+                skill_id: SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
+            },
+            legal_return.epoch,
+        )
+        .unwrap();
+        assert_eq!(state.pending_source_opening_returns.len(), 1);
+        assert_eq!(mana::source_dice_allowance(&state, 1, true), 2);
+
+        assert!(mana::spend_source_die(&mut state, 0, DIE_0, false));
+        assert!(mana::spend_source_die(&mut state, 1, DIE_2, false));
+        assert!(mana::spend_source_die(&mut state, 1, DIE_1, true));
+
+        // End combat cleanly via pipeline.
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::Attack;
+            for enemy in &mut combat.enemies {
+                enemy.is_defeated = true;
+            }
+        }
+        let legal_end_combat = enumerate_legal_actions(&state, 0);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::EndCombatPhase,
+            legal_end_combat.epoch,
+        )
+        .unwrap();
+
+        // Owner (Goldyx) ends turn FIRST -> must NOT wipe Tovak's ReturnedSourceOpening,
+        // ExtraSourceDie, or held dice.
+        let blue_before = state.players[0].crystals.blue;
+        let legal_end_turn = enumerate_legal_actions(&state, 0);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::EndTurn,
+            legal_end_turn.epoch,
+        )
+        .unwrap();
+
+        assert_eq!(state.current_player_index, 1);
+        assert!(find_die(&state, DIE_0).taken_by_player_id.is_none());
+        assert_eq!(
+            state.pending_source_opening_returns.len(),
+            1,
+            "Owner ending turn first must preserve co-participant's ReturnedSourceOpening"
+        );
+        assert_eq!(mana::source_dice_allowance(&state, 1, true), 2);
+        assert_eq!(find_die(&state, DIE_1).taken_by_player_id.as_ref(), Some(&p1_id));
+        assert_eq!(find_die(&state, DIE_2).taken_by_player_id.as_ref(), Some(&p1_id));
+
+        // Co-participant (Tovak) now settles EndTurn -> Goldyx gains 1 Blue crystal and
+        // Tovak receives SourceOpeningReroll for DIE_1.
+        state.players[1]
+            .flags
+            .insert(PlayerFlags::HAS_COMBATTED_THIS_TURN);
+        let res = end_turn::end_turn(&mut state, 1).unwrap();
+        assert!(matches!(res, EndTurnResult::AwaitingEndTurnChoice));
+        assert_eq!(state.players[0].crystals.blue, blue_before + 1);
+        assert!(matches!(
+            state.players[1].pending.active,
+            Some(ActivePending::SourceOpeningReroll { ref die_id }) if die_id.as_str() == DIE_1
+        ));
+        assert!(state.pending_source_opening_returns.is_empty());
+
+        // Resolve reroll choice (keep color) -> DIE_1 keeps Blue and both Tovak's dice return.
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::ResolveSourceOpeningReroll { reroll: false },
+            epoch,
+        )
+        .unwrap();
+        assert_eq!(find_die(&state, DIE_1).color, ManaColor::Blue);
+        assert!(find_die(&state, DIE_1).taken_by_player_id.is_none());
+        assert!(find_die(&state, DIE_2).taken_by_player_id.is_none());
     }
 }
