@@ -19,41 +19,36 @@ use mk_types::modifier::{
 };
 
 // =============================================================================
-// Shared Card ID Constants
+// Shared Card ID Constants & Lookup Table Macro
 // =============================================================================
 
-pub const CARD_WOUND: &str = "wound";
+/// Defines canonical `pub const CARD_*` wire IDs, a canonical slice of those IDs,
+/// and the corresponding `get_*_card` lookup function from a single table so each
+/// wire string is declared once in production code.
+macro_rules! define_card_group {
+    (
+        $(#[$lookup_meta:meta])*
+        $lookup_vis:vis fn $lookup_fn:ident,
+        $(#[$ids_meta:meta])*
+        $ids_vis:vis const $ids_const:ident,
+        [
+            $($const_name:ident => ($id:literal, $builder:ident)),* $(,)?
+        ]
+    ) => {
+        $(pub const $const_name: &str = $id;)*
 
-// Runtime-referenced hero, advanced action, spell, and artifact card IDs.
-pub const CARD_BRAEVALAR_DRUIDIC_PATHS: &str = "braevalar_druidic_paths";
+        $(#[$ids_meta])*
+        $ids_vis const $ids_const: &[&str] = &[$($const_name),*];
 
-pub const CARD_FORCE_OF_NATURE: &str = "force_of_nature";
-pub const CARD_STOUT_RESOLVE: &str = "stout_resolve";
-pub const CARD_SHIELD_BASH: &str = "shield_bash";
-pub const CARD_MAXIMAL_EFFECT: &str = "maximal_effect";
-pub const CARD_MAGIC_TALENT: &str = "magic_talent";
-pub const CARD_TRAINING: &str = "training";
-pub const CARD_MANA_STORM: &str = "mana_storm";
-pub const CARD_RUSH_OF_ADRENALINE: &str = "rush_of_adrenaline";
-
-pub const CARD_MANA_CLAIM: &str = "mana_claim";
-pub const CARD_SPACE_BENDING: &str = "space_bending";
-pub const CARD_CURE: &str = "cure";
-pub const CARD_WINGS_OF_WIND: &str = "wings_of_wind";
-pub const CARD_CHARM: &str = "charm";
-
-pub const CARD_BOOK_OF_WISDOM: &str = "book_of_wisdom";
-pub const CARD_TOME_OF_ALL_SPELLS: &str = "tome_of_all_spells";
-pub const CARD_DRUIDIC_STAFF: &str = "druidic_staff";
-pub const CARD_MYSTERIOUS_BOX: &str = "mysterious_box";
-
-// Banner artifact card IDs (closed set of 6).
-pub const CARD_BANNER_OF_COMMAND: &str = "banner_of_command";
-pub const CARD_BANNER_OF_COURAGE: &str = "banner_of_courage";
-pub const CARD_BANNER_OF_FORTITUDE: &str = "banner_of_fortitude";
-pub const CARD_BANNER_OF_PROTECTION: &str = "banner_of_protection";
-pub const CARD_BANNER_OF_FEAR: &str = "banner_of_fear";
-pub const CARD_BANNER_OF_GLORY: &str = "banner_of_glory";
+        $(#[$lookup_meta])*
+        $lookup_vis fn $lookup_fn(id: &str) -> Option<CardDefinition> {
+            match id {
+                $($const_name => Some($builder()),)*
+                _ => None,
+            }
+        }
+    };
+}
 
 /// All 6 banner artifact card IDs that can be assigned to units.
 pub const BANNER_CARD_IDS: [&str; 6] = [
@@ -144,48 +139,52 @@ pub fn get_spell_color(id: &str) -> Option<BasicManaColor> {
     get_spell_card(id).and_then(|c| c.color.to_basic_mana_color())
 }
 
-/// Look up a basic action card by ID.
-pub fn get_basic_action_card(id: &str) -> Option<CardDefinition> {
-    match id {
-        "march" => Some(march()),
-        "stamina" => Some(stamina()),
-        "swiftness" => Some(swiftness()),
-        "rage" => Some(rage()),
-        "determination" => Some(determination()),
-        "tranquility" => Some(tranquility()),
-        "promise" => Some(promise()),
-        "threaten" => Some(threaten()),
-        "crystallize" => Some(crystallize()),
-        "mana_draw" => Some(mana_draw()),
-        "concentration" => Some(concentration()),
-        "improvisation" => Some(improvisation()),
-        CARD_WOUND => Some(wound()),
-        _ => None,
-    }
-}
+define_card_group!(
+    /// Look up a basic action card by ID.
+    pub fn get_basic_action_card,
+    /// All 13 basic action card IDs (12 standard + wound).
+    pub const BASIC_ACTION_IDS,
+    [
+        CARD_MARCH => ("march", march),
+        CARD_STAMINA => ("stamina", stamina),
+        CARD_SWIFTNESS => ("swiftness", swiftness),
+        CARD_RAGE => ("rage", rage),
+        CARD_DETERMINATION => ("determination", determination),
+        CARD_TRANQUILITY => ("tranquility", tranquility),
+        CARD_PROMISE => ("promise", promise),
+        CARD_THREATEN => ("threaten", threaten),
+        CARD_CRYSTALLIZE => ("crystallize", crystallize),
+        CARD_MANA_DRAW => ("mana_draw", mana_draw),
+        CARD_CONCENTRATION => ("concentration", concentration),
+        CARD_IMPROVISATION => ("improvisation", improvisation),
+        CARD_WOUND => ("wound", wound),
+    ]
+);
 
-/// Look up a hero-specific basic action card by ID.
-fn get_hero_card(id: &str) -> Option<CardDefinition> {
-    match id {
-        "arythea_battle_versatility" => Some(arythea_battle_versatility()),
-        "tovak_cold_toughness" => Some(tovak_cold_toughness()),
-        "goldyx_will_focus" => Some(goldyx_will_focus()),
-        "norowas_noble_manners" => Some(norowas_noble_manners()),
-        "wolfhawk_swift_reflexes" => Some(wolfhawk_swift_reflexes()),
-        "wolfhawk_tirelessness" => Some(wolfhawk_tirelessness()),
-        "krang_savage_harvesting" => Some(krang_savage_harvesting()),
-        "krang_ruthless_coercion" => Some(krang_ruthless_coercion()),
-        "krang_battle_rage" => Some(krang_battle_rage()),
-        "braevalar_one_with_the_land" => Some(braevalar_one_with_the_land()),
-        CARD_BRAEVALAR_DRUIDIC_PATHS => Some(braevalar_druidic_paths()),
-        "tovak_instinct" => Some(tovak_instinct()),
-        "goldyx_crystal_joy" => Some(goldyx_crystal_joy()),
-        "norowas_rejuvenate" => Some(norowas_rejuvenate()),
-        "axe_throw" => Some(axe_throw()),
-        "arythea_mana_pull" => Some(arythea_mana_pull()),
-        _ => None,
-    }
-}
+define_card_group!(
+    /// Look up a hero-specific basic action card by ID.
+    fn get_hero_card,
+    /// All 16 hero-specific basic action card IDs.
+    pub const HERO_CARD_IDS,
+    [
+        CARD_ARYTHEA_BATTLE_VERSATILITY => ("arythea_battle_versatility", arythea_battle_versatility),
+        CARD_TOVAK_COLD_TOUGHNESS => ("tovak_cold_toughness", tovak_cold_toughness),
+        CARD_GOLDYX_WILL_FOCUS => ("goldyx_will_focus", goldyx_will_focus),
+        CARD_NOROWAS_NOBLE_MANNERS => ("norowas_noble_manners", norowas_noble_manners),
+        CARD_WOLFHAWK_SWIFT_REFLEXES => ("wolfhawk_swift_reflexes", wolfhawk_swift_reflexes),
+        CARD_WOLFHAWK_TIRELESSNESS => ("wolfhawk_tirelessness", wolfhawk_tirelessness),
+        CARD_KRANG_SAVAGE_HARVESTING => ("krang_savage_harvesting", krang_savage_harvesting),
+        CARD_KRANG_RUTHLESS_COERCION => ("krang_ruthless_coercion", krang_ruthless_coercion),
+        CARD_KRANG_BATTLE_RAGE => ("krang_battle_rage", krang_battle_rage),
+        CARD_BRAEVALAR_ONE_WITH_THE_LAND => ("braevalar_one_with_the_land", braevalar_one_with_the_land),
+        CARD_BRAEVALAR_DRUIDIC_PATHS => ("braevalar_druidic_paths", braevalar_druidic_paths),
+        CARD_TOVAK_INSTINCT => ("tovak_instinct", tovak_instinct),
+        CARD_GOLDYX_CRYSTAL_JOY => ("goldyx_crystal_joy", goldyx_crystal_joy),
+        CARD_NOROWAS_REJUVENATE => ("norowas_rejuvenate", norowas_rejuvenate),
+        CARD_AXE_THROW => ("axe_throw", axe_throw),
+        CARD_ARYTHEA_MANA_PULL => ("arythea_mana_pull", arythea_mana_pull),
+    ]
+);
 
 // =============================================================================
 // Standard basic action cards (12 cards)
@@ -193,7 +192,7 @@ fn get_hero_card(id: &str) -> Option<CardDefinition> {
 
 fn march() -> CardDefinition {
     CardDefinition {
-        id: "march",
+        id: CARD_MARCH,
         name: "March",
         color: CardColor::Green,
         card_type: DeedCardType::BasicAction,
@@ -209,7 +208,7 @@ fn march() -> CardDefinition {
 
 fn stamina() -> CardDefinition {
     CardDefinition {
-        id: "stamina",
+        id: CARD_STAMINA,
         name: "Stamina",
         color: CardColor::Blue,
         card_type: DeedCardType::BasicAction,
@@ -225,7 +224,7 @@ fn stamina() -> CardDefinition {
 
 fn swiftness() -> CardDefinition {
     CardDefinition {
-        id: "swiftness",
+        id: CARD_SWIFTNESS,
         name: "Swiftness",
         color: CardColor::White,
         card_type: DeedCardType::BasicAction,
@@ -245,7 +244,7 @@ fn swiftness() -> CardDefinition {
 
 fn rage() -> CardDefinition {
     CardDefinition {
-        id: "rage",
+        id: CARD_RAGE,
         name: "Rage",
         color: CardColor::Red,
         card_type: DeedCardType::BasicAction,
@@ -277,7 +276,7 @@ fn rage() -> CardDefinition {
 
 fn determination() -> CardDefinition {
     CardDefinition {
-        id: "determination",
+        id: CARD_DETERMINATION,
         name: "Determination",
         color: CardColor::Blue,
         card_type: DeedCardType::BasicAction,
@@ -308,7 +307,7 @@ fn determination() -> CardDefinition {
 
 fn tranquility() -> CardDefinition {
     CardDefinition {
-        id: "tranquility",
+        id: CARD_TRANQUILITY,
         name: "Tranquility",
         color: CardColor::Green,
         card_type: DeedCardType::BasicAction,
@@ -334,7 +333,7 @@ fn tranquility() -> CardDefinition {
 
 fn promise() -> CardDefinition {
     CardDefinition {
-        id: "promise",
+        id: CARD_PROMISE,
         name: "Promise",
         color: CardColor::White,
         card_type: DeedCardType::BasicAction,
@@ -350,7 +349,7 @@ fn promise() -> CardDefinition {
 
 fn threaten() -> CardDefinition {
     CardDefinition {
-        id: "threaten",
+        id: CARD_THREATEN,
         name: "Threaten",
         color: CardColor::Red,
         card_type: DeedCardType::BasicAction,
@@ -371,7 +370,7 @@ fn threaten() -> CardDefinition {
 
 fn crystallize() -> CardDefinition {
     CardDefinition {
-        id: "crystallize",
+        id: CARD_CRYSTALLIZE,
         name: "Crystallize",
         color: CardColor::Blue,
         card_type: DeedCardType::BasicAction,
@@ -402,7 +401,7 @@ fn crystallize() -> CardDefinition {
 
 fn mana_draw() -> CardDefinition {
     CardDefinition {
-        id: "mana_draw",
+        id: CARD_MANA_DRAW,
         name: "Mana Draw",
         color: CardColor::White,
         card_type: DeedCardType::BasicAction,
@@ -427,7 +426,7 @@ fn mana_draw() -> CardDefinition {
 
 fn concentration() -> CardDefinition {
     CardDefinition {
-        id: "concentration",
+        id: CARD_CONCENTRATION,
         name: "Concentration",
         color: CardColor::Green,
         card_type: DeedCardType::BasicAction,
@@ -458,7 +457,7 @@ fn concentration() -> CardDefinition {
 
 fn improvisation() -> CardDefinition {
     CardDefinition {
-        id: "improvisation",
+        id: CARD_IMPROVISATION,
         name: "Improvisation",
         color: CardColor::Red,
         card_type: DeedCardType::BasicAction,
@@ -532,7 +531,7 @@ fn wound() -> CardDefinition {
 
 fn arythea_battle_versatility() -> CardDefinition {
     CardDefinition {
-        id: "arythea_battle_versatility",
+        id: CARD_ARYTHEA_BATTLE_VERSATILITY,
         name: "Battle Versatility",
         color: CardColor::Red,
         card_type: DeedCardType::BasicAction,
@@ -596,7 +595,7 @@ fn arythea_battle_versatility() -> CardDefinition {
 
 fn tovak_cold_toughness() -> CardDefinition {
     CardDefinition {
-        id: "tovak_cold_toughness",
+        id: CARD_TOVAK_COLD_TOUGHNESS,
         name: "Cold Toughness",
         color: CardColor::Blue,
         card_type: DeedCardType::BasicAction,
@@ -635,7 +634,7 @@ fn tovak_cold_toughness() -> CardDefinition {
 
 fn goldyx_will_focus() -> CardDefinition {
     CardDefinition {
-        id: "goldyx_will_focus",
+        id: CARD_GOLDYX_WILL_FOCUS,
         name: "Will Focus",
         color: CardColor::Green,
         card_type: DeedCardType::BasicAction,
@@ -685,7 +684,7 @@ fn goldyx_will_focus() -> CardDefinition {
 
 fn norowas_noble_manners() -> CardDefinition {
     CardDefinition {
-        id: "norowas_noble_manners",
+        id: CARD_NOROWAS_NOBLE_MANNERS,
         name: "Noble Manners",
         color: CardColor::White,
         card_type: DeedCardType::BasicAction,
@@ -706,7 +705,7 @@ fn norowas_noble_manners() -> CardDefinition {
 
 fn wolfhawk_swift_reflexes() -> CardDefinition {
     CardDefinition {
-        id: "wolfhawk_swift_reflexes",
+        id: CARD_WOLFHAWK_SWIFT_REFLEXES,
         name: "Swift Reflexes",
         color: CardColor::White,
         card_type: DeedCardType::BasicAction,
@@ -734,7 +733,7 @@ fn wolfhawk_swift_reflexes() -> CardDefinition {
 
 fn wolfhawk_tirelessness() -> CardDefinition {
     CardDefinition {
-        id: "wolfhawk_tirelessness",
+        id: CARD_WOLFHAWK_TIRELESSNESS,
         name: "Tirelessness",
         color: CardColor::Blue,
         card_type: DeedCardType::BasicAction,
@@ -755,7 +754,7 @@ fn wolfhawk_tirelessness() -> CardDefinition {
 
 fn krang_savage_harvesting() -> CardDefinition {
     CardDefinition {
-        id: "krang_savage_harvesting",
+        id: CARD_KRANG_SAVAGE_HARVESTING,
         name: "Savage Harvesting",
         color: CardColor::Green,
         card_type: DeedCardType::BasicAction,
@@ -776,7 +775,7 @@ fn krang_savage_harvesting() -> CardDefinition {
 
 fn krang_ruthless_coercion() -> CardDefinition {
     CardDefinition {
-        id: "krang_ruthless_coercion",
+        id: CARD_KRANG_RUTHLESS_COERCION,
         name: "Ruthless Coercion",
         color: CardColor::Red,
         card_type: DeedCardType::BasicAction,
@@ -797,7 +796,7 @@ fn krang_ruthless_coercion() -> CardDefinition {
 
 fn krang_battle_rage() -> CardDefinition {
     CardDefinition {
-        id: "krang_battle_rage",
+        id: CARD_KRANG_BATTLE_RAGE,
         name: "Battle Rage",
         color: CardColor::Red,
         card_type: DeedCardType::BasicAction,
@@ -834,7 +833,7 @@ fn krang_battle_rage() -> CardDefinition {
 
 fn braevalar_one_with_the_land() -> CardDefinition {
     CardDefinition {
-        id: "braevalar_one_with_the_land",
+        id: CARD_BRAEVALAR_ONE_WITH_THE_LAND,
         name: "One With The Land",
         color: CardColor::Green,
         card_type: DeedCardType::BasicAction,
@@ -892,7 +891,7 @@ fn braevalar_druidic_paths() -> CardDefinition {
 
 fn tovak_instinct() -> CardDefinition {
     CardDefinition {
-        id: "tovak_instinct",
+        id: CARD_TOVAK_INSTINCT,
         name: "Instinct",
         color: CardColor::Red,
         card_type: DeedCardType::BasicAction,
@@ -936,7 +935,7 @@ fn tovak_instinct() -> CardDefinition {
 
 fn goldyx_crystal_joy() -> CardDefinition {
     CardDefinition {
-        id: "goldyx_crystal_joy",
+        id: CARD_GOLDYX_CRYSTAL_JOY,
         name: "Crystal Joy",
         color: CardColor::Blue,
         card_type: DeedCardType::BasicAction,
@@ -981,7 +980,7 @@ fn goldyx_crystal_joy() -> CardDefinition {
 
 fn norowas_rejuvenate() -> CardDefinition {
     CardDefinition {
-        id: "norowas_rejuvenate",
+        id: CARD_NOROWAS_REJUVENATE,
         name: "Rejuvenate",
         color: CardColor::Green,
         card_type: DeedCardType::BasicAction,
@@ -1016,7 +1015,7 @@ fn norowas_rejuvenate() -> CardDefinition {
 
 fn axe_throw() -> CardDefinition {
     CardDefinition {
-        id: "axe_throw",
+        id: CARD_AXE_THROW,
         name: "Axe Throw",
         color: CardColor::White,
         card_type: DeedCardType::BasicAction,
@@ -1048,7 +1047,7 @@ fn axe_throw() -> CardDefinition {
 
 fn arythea_mana_pull() -> CardDefinition {
     CardDefinition {
-        id: "arythea_mana_pull",
+        id: CARD_ARYTHEA_MANA_PULL,
         name: "Mana Pull",
         color: CardColor::White,
         card_type: DeedCardType::BasicAction,
@@ -1086,61 +1085,63 @@ fn arythea_mana_pull() -> CardDefinition {
 // Advanced action cards
 // =============================================================================
 
-/// Look up an advanced action card by ID.
-pub fn get_advanced_action_card(id: &str) -> Option<CardDefinition> {
-    match id {
+define_card_group!(
+    /// Look up an advanced action card by ID.
+    pub fn get_advanced_action_card,
+    /// All 44 advanced action card IDs in canonical offer-deck shuffle order.
+    pub const ADVANCED_ACTION_IDS,
+    [
         // Red (10)
-        "blood_rage" => Some(blood_rage()),
-        "intimidate" => Some(intimidate()),
-        "blood_ritual" => Some(blood_ritual()),
-        "counterattack" => Some(counterattack()),
-        "fire_bolt" => Some(fire_bolt()),
-        "into_the_heat" => Some(into_the_heat()),
-        "explosive_bolt" => Some(explosive_bolt()),
-        "decompose" => Some(decompose()),
-        "ritual_attack" => Some(ritual_attack()),
-        CARD_MAXIMAL_EFFECT => Some(maximal_effect()),
-        "blood_of_ancients" => Some(blood_of_ancients()),
+        CARD_BLOOD_RAGE => ("blood_rage", blood_rage),
+        CARD_INTIMIDATE => ("intimidate", intimidate),
+        CARD_BLOOD_RITUAL => ("blood_ritual", blood_ritual),
+        CARD_COUNTERATTACK => ("counterattack", counterattack),
+        CARD_FIRE_BOLT => ("fire_bolt", fire_bolt),
+        CARD_INTO_THE_HEAT => ("into_the_heat", into_the_heat),
+        CARD_DECOMPOSE => ("decompose", decompose),
+        CARD_RITUAL_ATTACK => ("ritual_attack", ritual_attack),
+        CARD_MAXIMAL_EFFECT => ("maximal_effect", maximal_effect),
+        CARD_BLOOD_OF_ANCIENTS => ("blood_of_ancients", blood_of_ancients),
         // Blue (10)
-        "ice_bolt" => Some(ice_bolt()),
-        "steady_tempo" => Some(steady_tempo()),
-        "frost_bridge" => Some(frost_bridge()),
-        "ice_shield" => Some(ice_shield()),
-        "temporal_portal" => Some(temporal_portal()),
-        "pure_magic" => Some(pure_magic()),
-        CARD_SHIELD_BASH => Some(shield_bash()),
-        "crystal_mastery" => Some(crystal_mastery()),
-        CARD_MAGIC_TALENT => Some(magic_talent()),
-        "spell_forge" => Some(spell_forge()),
+        CARD_ICE_BOLT => ("ice_bolt", ice_bolt),
+        CARD_STEADY_TEMPO => ("steady_tempo", steady_tempo),
+        CARD_FROST_BRIDGE => ("frost_bridge", frost_bridge),
+        CARD_ICE_SHIELD => ("ice_shield", ice_shield),
+        CARD_TEMPORAL_PORTAL => ("temporal_portal", temporal_portal),
+        CARD_PURE_MAGIC => ("pure_magic", pure_magic),
+        CARD_SHIELD_BASH => ("shield_bash", shield_bash),
+        CARD_CRYSTAL_MASTERY => ("crystal_mastery", crystal_mastery),
+        CARD_MAGIC_TALENT => ("magic_talent", magic_talent),
+        CARD_SPELL_FORGE => ("spell_forge", spell_forge),
         // Green (11)
-        "refreshing_walk" => Some(refreshing_walk()),
-        "in_need" => Some(in_need()),
-        "crushing_bolt" => Some(crushing_bolt()),
-        "ambush" => Some(ambush()),
-        "path_finding" => Some(path_finding()),
-        "mountain_lore" => Some(mountain_lore()),
-        CARD_FORCE_OF_NATURE => Some(force_of_nature()),
-        "regeneration" => Some(regeneration()),
-        CARD_STOUT_RESOLVE => Some(stout_resolve()),
-        CARD_TRAINING => Some(training()),
-        "power_of_crystals" => Some(power_of_crystals()),
+        CARD_REFRESHING_WALK => ("refreshing_walk", refreshing_walk),
+        CARD_IN_NEED => ("in_need", in_need),
+        CARD_CRUSHING_BOLT => ("crushing_bolt", crushing_bolt),
+        CARD_AMBUSH => ("ambush", ambush),
+        CARD_PATH_FINDING => ("path_finding", path_finding),
+        CARD_MOUNTAIN_LORE => ("mountain_lore", mountain_lore),
+        CARD_FORCE_OF_NATURE => ("force_of_nature", force_of_nature),
+        CARD_REGENERATION => ("regeneration", regeneration),
+        CARD_STOUT_RESOLVE => ("stout_resolve", stout_resolve),
+        CARD_TRAINING => ("training", training),
+        CARD_POWER_OF_CRYSTALS => ("power_of_crystals", power_of_crystals),
         // White (10)
-        "swift_bolt" => Some(swift_bolt()),
-        "agility" => Some(agility()),
-        "diplomacy" => Some(diplomacy()),
-        "song_of_wind" => Some(song_of_wind()),
-        "heroic_tale" => Some(heroic_tale()),
-        "learning" => Some(learning()),
-        "chivalry" => Some(chivalry()),
-        CARD_MANA_STORM => Some(mana_storm()),
-        "peaceful_moment" => Some(peaceful_moment()),
-        "dodge_and_weave" => Some(dodge_and_weave()),
+        CARD_SWIFT_BOLT => ("swift_bolt", swift_bolt),
+        CARD_AGILITY => ("agility", agility),
+        CARD_DIPLOMACY => ("diplomacy", diplomacy),
+        CARD_SONG_OF_WIND => ("song_of_wind", song_of_wind),
+        CARD_HEROIC_TALE => ("heroic_tale", heroic_tale),
+        CARD_LEARNING => ("learning", learning),
+        CARD_CHIVALRY => ("chivalry", chivalry),
+        CARD_MANA_STORM => ("mana_storm", mana_storm),
+        CARD_PEACEFUL_MOMENT => ("peaceful_moment", peaceful_moment),
+        CARD_DODGE_AND_WEAVE => ("dodge_and_weave", dodge_and_weave),
         // Dual (3)
-        CARD_RUSH_OF_ADRENALINE => Some(rush_of_adrenaline()),
-        "chilling_stare" => Some(chilling_stare()),
-        _ => None,
-    }
-}
+        CARD_EXPLOSIVE_BOLT => ("explosive_bolt", explosive_bolt),
+        CARD_RUSH_OF_ADRENALINE => ("rush_of_adrenaline", rush_of_adrenaline),
+        CARD_CHILLING_STARE => ("chilling_stare", chilling_stare),
+    ]
+);
 
 /// Helper: Choice of any mana color (red, blue, green, white, gold, black).
 fn gain_mana_any_color() -> CardEffect {
@@ -1160,7 +1161,7 @@ fn gain_mana_any_color() -> CardEffect {
 
 fn blood_rage() -> CardDefinition {
     CardDefinition {
-        id: "blood_rage",
+        id: CARD_BLOOD_RAGE,
         name: "Blood Rage",
         color: CardColor::Red,
         card_type: DeedCardType::AdvancedAction,
@@ -1212,7 +1213,7 @@ fn blood_rage() -> CardDefinition {
 
 fn intimidate() -> CardDefinition {
     CardDefinition {
-        id: "intimidate",
+        id: CARD_INTIMIDATE,
         name: "Intimidate",
         color: CardColor::Red,
         card_type: DeedCardType::AdvancedAction,
@@ -1256,7 +1257,7 @@ fn intimidate() -> CardDefinition {
 
 fn blood_ritual() -> CardDefinition {
     CardDefinition {
-        id: "blood_ritual",
+        id: CARD_BLOOD_RITUAL,
         name: "Blood Ritual",
         color: CardColor::Red,
         card_type: DeedCardType::AdvancedAction,
@@ -1291,7 +1292,7 @@ fn blood_ritual() -> CardDefinition {
 
 fn counterattack() -> CardDefinition {
     CardDefinition {
-        id: "counterattack",
+        id: CARD_COUNTERATTACK,
         name: "Counterattack",
         color: CardColor::Red,
         card_type: DeedCardType::AdvancedAction,
@@ -1325,7 +1326,7 @@ fn counterattack() -> CardDefinition {
 
 fn fire_bolt() -> CardDefinition {
     CardDefinition {
-        id: "fire_bolt",
+        id: CARD_FIRE_BOLT,
         name: "Fire Bolt",
         color: CardColor::Red,
         card_type: DeedCardType::AdvancedAction,
@@ -1345,7 +1346,7 @@ fn fire_bolt() -> CardDefinition {
 
 fn into_the_heat() -> CardDefinition {
     CardDefinition {
-        id: "into_the_heat",
+        id: CARD_INTO_THE_HEAT,
         name: "Into the Heat",
         color: CardColor::Red,
         card_type: DeedCardType::AdvancedAction,
@@ -1399,7 +1400,7 @@ fn into_the_heat() -> CardDefinition {
 
 fn ice_bolt() -> CardDefinition {
     CardDefinition {
-        id: "ice_bolt",
+        id: CARD_ICE_BOLT,
         name: "Ice Bolt",
         color: CardColor::Blue,
         card_type: DeedCardType::AdvancedAction,
@@ -1419,7 +1420,7 @@ fn ice_bolt() -> CardDefinition {
 
 fn steady_tempo() -> CardDefinition {
     CardDefinition {
-        id: "steady_tempo",
+        id: CARD_STEADY_TEMPO,
         name: "Steady Tempo",
         color: CardColor::Blue,
         card_type: DeedCardType::AdvancedAction,
@@ -1455,7 +1456,7 @@ fn steady_tempo() -> CardDefinition {
 
 fn frost_bridge() -> CardDefinition {
     CardDefinition {
-        id: "frost_bridge",
+        id: CARD_FROST_BRIDGE,
         name: "Frost Bridge",
         color: CardColor::Blue,
         card_type: DeedCardType::AdvancedAction,
@@ -1514,7 +1515,7 @@ fn frost_bridge() -> CardDefinition {
 
 fn refreshing_walk() -> CardDefinition {
     CardDefinition {
-        id: "refreshing_walk",
+        id: CARD_REFRESHING_WALK,
         name: "Refreshing Walk",
         color: CardColor::Green,
         card_type: DeedCardType::AdvancedAction,
@@ -1548,7 +1549,7 @@ fn refreshing_walk() -> CardDefinition {
 
 fn in_need() -> CardDefinition {
     CardDefinition {
-        id: "in_need",
+        id: CARD_IN_NEED,
         name: "In Need",
         color: CardColor::Green,
         card_type: DeedCardType::AdvancedAction,
@@ -1574,7 +1575,7 @@ fn in_need() -> CardDefinition {
 
 fn crushing_bolt() -> CardDefinition {
     CardDefinition {
-        id: "crushing_bolt",
+        id: CARD_CRUSHING_BOLT,
         name: "Crushing Bolt",
         color: CardColor::Green,
         card_type: DeedCardType::AdvancedAction,
@@ -1594,7 +1595,7 @@ fn crushing_bolt() -> CardDefinition {
 
 fn ambush() -> CardDefinition {
     CardDefinition {
-        id: "ambush",
+        id: CARD_AMBUSH,
         name: "Ambush",
         color: CardColor::Green,
         card_type: DeedCardType::AdvancedAction,
@@ -1636,7 +1637,7 @@ fn ambush() -> CardDefinition {
 
 fn path_finding() -> CardDefinition {
     CardDefinition {
-        id: "path_finding",
+        id: CARD_PATH_FINDING,
         name: "Path Finding",
         color: CardColor::Green,
         card_type: DeedCardType::AdvancedAction,
@@ -1737,7 +1738,7 @@ fn path_finding() -> CardDefinition {
 
 fn mountain_lore() -> CardDefinition {
     CardDefinition {
-        id: "mountain_lore",
+        id: CARD_MOUNTAIN_LORE,
         name: "Mountain Lore",
         color: CardColor::Green,
         card_type: DeedCardType::AdvancedAction,
@@ -1796,7 +1797,7 @@ fn mountain_lore() -> CardDefinition {
 /// Regeneration: Heal 1 + Ready unit (level ≤ 2) / Heal 2 + Ready unit (level ≤ 3)
 fn regeneration() -> CardDefinition {
     CardDefinition {
-        id: "regeneration",
+        id: CARD_REGENERATION,
         name: "Regeneration",
         color: CardColor::Green,
         card_type: DeedCardType::AdvancedAction,
@@ -1859,7 +1860,7 @@ fn force_of_nature() -> CardDefinition {
 
 fn swift_bolt() -> CardDefinition {
     CardDefinition {
-        id: "swift_bolt",
+        id: CARD_SWIFT_BOLT,
         name: "Swift Bolt",
         color: CardColor::White,
         card_type: DeedCardType::AdvancedAction,
@@ -1879,7 +1880,7 @@ fn swift_bolt() -> CardDefinition {
 
 fn agility() -> CardDefinition {
     CardDefinition {
-        id: "agility",
+        id: CARD_AGILITY,
         name: "Agility",
         color: CardColor::White,
         card_type: DeedCardType::AdvancedAction,
@@ -1941,7 +1942,7 @@ fn agility() -> CardDefinition {
 
 fn diplomacy() -> CardDefinition {
     CardDefinition {
-        id: "diplomacy",
+        id: CARD_DIPLOMACY,
         name: "Diplomacy",
         color: CardColor::White,
         card_type: DeedCardType::AdvancedAction,
@@ -2010,7 +2011,7 @@ fn diplomacy() -> CardDefinition {
 /// Explosive Bolt: Take wound + gain 2 crystals / Ranged 3 with armor reduction on defeat
 fn explosive_bolt() -> CardDefinition {
     CardDefinition {
-        id: "explosive_bolt",
+        id: CARD_EXPLOSIVE_BOLT,
         name: "Explosive Bolt",
         color: CardColor::Red, // dual Red/White
         card_type: DeedCardType::AdvancedAction,
@@ -2047,7 +2048,7 @@ fn explosive_bolt() -> CardDefinition {
 /// Ice Shield: Block 3 ice / Block 3 ice + reduce enemy armor by 3
 fn ice_shield() -> CardDefinition {
     CardDefinition {
-        id: "ice_shield",
+        id: CARD_ICE_SHIELD,
         name: "Ice Shield",
         color: CardColor::Blue,
         card_type: DeedCardType::AdvancedAction,
@@ -2083,7 +2084,7 @@ fn ice_shield() -> CardDefinition {
 ///   Choice(Move 2 + same + HL 1, Move 1 + same + HL 2)
 fn temporal_portal() -> CardDefinition {
     CardDefinition {
-        id: "temporal_portal",
+        id: CARD_TEMPORAL_PORTAL,
         name: "Temporal Portal",
         color: CardColor::Blue,
         card_type: DeedCardType::AdvancedAction,
@@ -2177,7 +2178,7 @@ fn temporal_portal() -> CardDefinition {
 ///   Move 2 + deeper reductions + optional mana pay for lake traversal
 fn song_of_wind() -> CardDefinition {
     CardDefinition {
-        id: "song_of_wind",
+        id: CARD_SONG_OF_WIND,
         name: "Song of Wind",
         color: CardColor::White,
         card_type: DeedCardType::AdvancedAction,
@@ -2232,7 +2233,7 @@ fn song_of_wind() -> CardDefinition {
 /// Heroic Tale: Influence 3 + rep per recruit / Influence 6 + rep+fame per recruit
 fn heroic_tale() -> CardDefinition {
     CardDefinition {
-        id: "heroic_tale",
+        id: CARD_HEROIC_TALE,
         name: "Heroic Tale",
         color: CardColor::White,
         card_type: DeedCardType::AdvancedAction,
@@ -2273,7 +2274,7 @@ fn heroic_tale() -> CardDefinition {
 /// Learning: Influence 2 + recruit AA at cost 6 to discard / Influence 4 + recruit AA at cost 9 to hand
 fn learning() -> CardDefinition {
     CardDefinition {
-        id: "learning",
+        id: CARD_LEARNING,
         name: "Learning",
         color: CardColor::White,
         card_type: DeedCardType::AdvancedAction,
@@ -2405,7 +2406,7 @@ fn shield_bash() -> CardDefinition {
 /// Basic: value 4. Powered: value 7.
 fn pure_magic() -> CardDefinition {
     CardDefinition {
-        id: "pure_magic",
+        id: CARD_PURE_MAGIC,
         name: "Pure Magic",
         color: CardColor::Blue,
         card_type: DeedCardType::AdvancedAction,
@@ -2425,7 +2426,7 @@ fn pure_magic() -> CardDefinition {
 /// Basic: gain 2 crystals of matching color. Powered: gain 1 crystal of each non-matching.
 fn decompose() -> CardDefinition {
     CardDefinition {
-        id: "decompose",
+        id: CARD_DECOMPOSE,
         name: "Decompose",
         color: CardColor::Red,
         card_type: DeedCardType::AdvancedAction,
@@ -2448,7 +2449,7 @@ fn decompose() -> CardDefinition {
 /// Powered: Red→Fire 6, Blue→ColdFire 4, White→Ranged Fire 4, Green→Siege Fire 3.
 fn ritual_attack() -> CardDefinition {
     CardDefinition {
-        id: "ritual_attack",
+        id: CARD_RITUAL_ATTACK,
         name: "Ritual Attack",
         color: CardColor::Red,
         card_type: DeedCardType::AdvancedAction,
@@ -2536,7 +2537,7 @@ fn ritual_attack() -> CardDefinition {
 
 fn chivalry() -> CardDefinition {
     CardDefinition {
-        id: "chivalry",
+        id: CARD_CHIVALRY,
         name: "Chivalry",
         color: CardColor::White,
         card_type: DeedCardType::AdvancedAction,
@@ -2613,7 +2614,7 @@ fn maximal_effect() -> CardDefinition {
 /// Powered: take wound, select AA from offer, play powered for free.
 fn blood_of_ancients() -> CardDefinition {
     CardDefinition {
-        id: "blood_of_ancients",
+        id: CARD_BLOOD_OF_ANCIENTS,
         name: "Blood of Ancients",
         color: CardColor::Red,
         card_type: DeedCardType::AdvancedAction,
@@ -2631,7 +2632,7 @@ fn blood_of_ancients() -> CardDefinition {
 /// Powered: activate crystal mastery powered flag (crystals not consumed when used).
 fn crystal_mastery() -> CardDefinition {
     CardDefinition {
-        id: "crystal_mastery",
+        id: CARD_CRYSTAL_MASTERY,
         name: "Crystal Mastery",
         color: CardColor::Blue,
         card_type: DeedCardType::AdvancedAction,
@@ -2668,7 +2669,7 @@ fn magic_talent() -> CardDefinition {
 /// Powered: gain spell from offer to hand + gain crystal of spell color.
 fn spell_forge() -> CardDefinition {
     CardDefinition {
-        id: "spell_forge",
+        id: CARD_SPELL_FORGE,
         name: "Spell Forge",
         color: CardColor::Blue,
         card_type: DeedCardType::AdvancedAction,
@@ -2707,7 +2708,7 @@ fn training() -> CardDefinition {
 /// Powered: spend crystal → gain 5 of that effect.
 fn power_of_crystals() -> CardDefinition {
     CardDefinition {
-        id: "power_of_crystals",
+        id: CARD_POWER_OF_CRYSTALS,
         name: "Power of Crystals",
         color: CardColor::Green,
         card_type: DeedCardType::AdvancedAction,
@@ -2742,7 +2743,7 @@ fn mana_storm() -> CardDefinition {
 /// Peaceful Moment: Multiple non-combat utility options (convert mana, heal, refresh).
 fn peaceful_moment() -> CardDefinition {
     CardDefinition {
-        id: "peaceful_moment",
+        id: CARD_PEACEFUL_MOMENT,
         name: "Peaceful Moment",
         color: CardColor::White,
         card_type: DeedCardType::AdvancedAction,
@@ -2775,7 +2776,7 @@ fn peaceful_moment() -> CardDefinition {
 /// Dodge and Weave: Move 2 + block 2 / Move 4 + block 4, move usable in combat.
 fn dodge_and_weave() -> CardDefinition {
     CardDefinition {
-        id: "dodge_and_weave",
+        id: CARD_DODGE_AND_WEAVE,
         name: "Dodge and Weave",
         color: CardColor::White,
         card_type: DeedCardType::AdvancedAction,
@@ -2843,7 +2844,7 @@ fn rush_of_adrenaline() -> CardDefinition {
 /// Chilling Stare: Dual Blue card. Select enemy, reduce armor / paralyze.
 fn chilling_stare() -> CardDefinition {
     CardDefinition {
-        id: "chilling_stare",
+        id: CARD_CHILLING_STARE,
         name: "Chilling Stare",
         color: CardColor::Blue,
         card_type: DeedCardType::AdvancedAction,
@@ -2886,47 +2887,49 @@ fn chilling_stare() -> CardDefinition {
 // Spell cards (24)
 // =============================================================================
 
-/// Look up a spell card by ID.
-pub fn get_spell_card(id: &str) -> Option<CardDefinition> {
-    match id {
+define_card_group!(
+    /// Look up a spell card by ID.
+    pub fn get_spell_card,
+    /// All 24 spell card IDs in canonical offer-deck shuffle order.
+    pub const SPELL_IDS,
+    [
         // Red (7)
-        "fireball" => Some(fireball()),
-        "flame_wall" => Some(flame_wall()),
-        "tremor" => Some(tremor()),
-        "mana_meltdown" => Some(mana_meltdown()),
-        "demolish" => Some(demolish()),
-        "burning_shield" => Some(burning_shield()),
-        "offering" => Some(offering()),
+        CARD_FIREBALL => ("fireball", fireball),
+        CARD_FLAME_WALL => ("flame_wall", flame_wall),
+        CARD_TREMOR => ("tremor", tremor),
+        CARD_MANA_MELTDOWN => ("mana_meltdown", mana_meltdown),
+        CARD_DEMOLISH => ("demolish", demolish),
+        CARD_BURNING_SHIELD => ("burning_shield", burning_shield),
+        CARD_OFFERING => ("offering", offering),
         // Blue (6)
-        "snowstorm" => Some(snowstorm()),
-        "chill" => Some(chill()),
-        "mist_form" => Some(mist_form()),
-        CARD_MANA_CLAIM => Some(mana_claim()),
-        CARD_SPACE_BENDING => Some(space_bending()),
-        "mana_bolt" => Some(mana_bolt()),
+        CARD_SNOWSTORM => ("snowstorm", snowstorm),
+        CARD_CHILL => ("chill", chill),
+        CARD_MIST_FORM => ("mist_form", mist_form),
+        CARD_MANA_CLAIM => ("mana_claim", mana_claim),
+        CARD_SPACE_BENDING => ("space_bending", space_bending),
+        CARD_MANA_BOLT => ("mana_bolt", mana_bolt),
         // Green (4)
-        "restoration" => Some(restoration()),
-        "energy_flow" => Some(energy_flow()),
-        "underground_travel" => Some(underground_travel()),
-        "meditation" => Some(meditation()),
+        CARD_RESTORATION => ("restoration", restoration),
+        CARD_ENERGY_FLOW => ("energy_flow", energy_flow),
+        CARD_UNDERGROUND_TRAVEL => ("underground_travel", underground_travel),
+        CARD_MEDITATION => ("meditation", meditation),
         // White (7)
-        "whirlwind" => Some(whirlwind()),
-        "expose" => Some(expose()),
-        CARD_CURE => Some(cure()),
-        "call_to_arms" => Some(call_to_arms()),
-        "mind_read" => Some(mind_read()),
-        CARD_WINGS_OF_WIND => Some(wings_of_wind()),
-        CARD_CHARM => Some(charm()),
-        _ => None,
-    }
-}
+        CARD_WHIRLWIND => ("whirlwind", whirlwind),
+        CARD_EXPOSE => ("expose", expose),
+        CARD_CURE => ("cure", cure),
+        CARD_CALL_TO_ARMS => ("call_to_arms", call_to_arms),
+        CARD_MIND_READ => ("mind_read", mind_read),
+        CARD_WINGS_OF_WIND => ("wings_of_wind", wings_of_wind),
+        CARD_CHARM => ("charm", charm),
+    ]
+);
 
 // --- Red Spells ---
 
 /// Fireball: Ranged Fire 5 / Compound(TakeWound, Siege Fire 8)
 fn fireball() -> CardDefinition {
     CardDefinition {
-        id: "fireball",
+        id: CARD_FIREBALL,
         name: "Fireball",
         color: CardColor::Red,
         card_type: DeedCardType::Spell,
@@ -2956,7 +2959,7 @@ fn fireball() -> CardDefinition {
 /// Flame Wall: Choice(Fire Attack 5, Fire Block 7) / Choice(Fire Attack 7, Fire Block 9)
 fn flame_wall() -> CardDefinition {
     CardDefinition {
-        id: "flame_wall",
+        id: CARD_FLAME_WALL,
         name: "Flame Wall",
         color: CardColor::Red,
         card_type: DeedCardType::Spell,
@@ -2997,7 +3000,7 @@ fn flame_wall() -> CardDefinition {
 /// Tremor: Armor reduction (complex targeting)
 fn tremor() -> CardDefinition {
     CardDefinition {
-        id: "tremor",
+        id: CARD_TREMOR,
         name: "Tremor",
         color: CardColor::Red,
         card_type: DeedCardType::Spell,
@@ -3063,7 +3066,7 @@ fn tremor() -> CardDefinition {
 /// Mana Meltdown: Solo basic = skip, powered = crystal sacrifice for wounds.
 fn mana_meltdown() -> CardDefinition {
     CardDefinition {
-        id: "mana_meltdown",
+        id: CARD_MANA_MELTDOWN,
         name: "Mana Meltdown",
         color: CardColor::Red,
         card_type: DeedCardType::Spell,
@@ -3081,7 +3084,7 @@ fn mana_meltdown() -> CardDefinition {
 /// Powered (Disintegrate): Defeat one non-fire-resistant enemy + armor -1 to rest.
 fn demolish() -> CardDefinition {
     CardDefinition {
-        id: "demolish",
+        id: CARD_DEMOLISH,
         name: "Demolish",
         color: CardColor::Red,
         card_type: DeedCardType::Spell,
@@ -3145,7 +3148,7 @@ fn demolish() -> CardDefinition {
 /// Burning Shield: Fire block + conditional fire attack
 fn burning_shield() -> CardDefinition {
     CardDefinition {
-        id: "burning_shield",
+        id: CARD_BURNING_SHIELD,
         name: "Burning Shield",
         color: CardColor::Red,
         card_type: DeedCardType::Spell,
@@ -3195,7 +3198,7 @@ fn burning_shield() -> CardDefinition {
 /// Offering powered (Sacrifice): Choose crystal pair combo → convert to tokens + attack.
 fn offering() -> CardDefinition {
     CardDefinition {
-        id: "offering",
+        id: CARD_OFFERING,
         name: "Offering",
         color: CardColor::Red,
         card_type: DeedCardType::Spell,
@@ -3223,7 +3226,7 @@ fn offering() -> CardDefinition {
 /// Snowstorm: Ranged Ice 5 / Compound(TakeWound, Siege Ice 8)
 fn snowstorm() -> CardDefinition {
     CardDefinition {
-        id: "snowstorm",
+        id: CARD_SNOWSTORM,
         name: "Snowstorm",
         color: CardColor::Blue,
         card_type: DeedCardType::Spell,
@@ -3253,7 +3256,7 @@ fn snowstorm() -> CardDefinition {
 /// Chill: Freeze target enemy
 fn chill() -> CardDefinition {
     CardDefinition {
-        id: "chill",
+        id: CARD_CHILL,
         name: "Chill",
         color: CardColor::Blue,
         card_type: DeedCardType::Spell,
@@ -3290,7 +3293,7 @@ fn chill() -> CardDefinition {
 /// Powered (Veil of Mist): Grant resistances to all units + wound immunity.
 fn mist_form() -> CardDefinition {
     CardDefinition {
-        id: "mist_form",
+        id: CARD_MIST_FORM,
         name: "Mist Form",
         color: CardColor::Blue,
         card_type: DeedCardType::Spell,
@@ -3408,7 +3411,7 @@ fn space_bending() -> CardDefinition {
 /// Mana Bolt powered (Mana Thunderbolt): Same with base 11.
 fn mana_bolt() -> CardDefinition {
     CardDefinition {
-        id: "mana_bolt",
+        id: CARD_MANA_BOLT,
         name: "Mana Bolt",
         color: CardColor::Blue,
         card_type: DeedCardType::Spell,
@@ -3428,7 +3431,7 @@ fn mana_bolt() -> CardDefinition {
 /// Powered (Rebirth): Conditional heal + ReadyUnitsBudget (5 forest/3 otherwise).
 fn restoration() -> CardDefinition {
     CardDefinition {
-        id: "restoration",
+        id: CARD_RESTORATION,
         name: "Restoration",
         color: CardColor::Green,
         card_type: DeedCardType::Spell,
@@ -3470,7 +3473,7 @@ fn restoration() -> CardDefinition {
 /// Energy Flow: Ready a unit / Ready + heal a unit
 fn energy_flow() -> CardDefinition {
     CardDefinition {
-        id: "energy_flow",
+        id: CARD_ENERGY_FLOW,
         name: "Energy Flow",
         color: CardColor::Green,
         card_type: DeedCardType::Spell,
@@ -3487,7 +3490,7 @@ fn energy_flow() -> CardDefinition {
 /// Underground Travel: Move 3 + swamp/lake cost 1 / all terrain cost 1
 fn underground_travel() -> CardDefinition {
     CardDefinition {
-        id: "underground_travel",
+        id: CARD_UNDERGROUND_TRAVEL,
         name: "Underground Travel",
         color: CardColor::Green,
         card_type: DeedCardType::Spell,
@@ -3570,7 +3573,7 @@ fn underground_travel() -> CardDefinition {
 /// Powered (Trance): Choose cards from discard to deck top.
 fn meditation() -> CardDefinition {
     CardDefinition {
-        id: "meditation",
+        id: CARD_MEDITATION,
         name: "Meditation",
         color: CardColor::Green,
         card_type: DeedCardType::Spell,
@@ -3589,7 +3592,7 @@ fn meditation() -> CardDefinition {
 /// Whirlwind: Target enemy doesn't attack this combat
 fn whirlwind() -> CardDefinition {
     CardDefinition {
-        id: "whirlwind",
+        id: CARD_WHIRLWIND,
         name: "Whirlwind",
         color: CardColor::White,
         card_type: DeedCardType::Spell,
@@ -3618,7 +3621,7 @@ fn whirlwind() -> CardDefinition {
 /// Expose: Enemies lose fortification and resistances
 fn expose() -> CardDefinition {
     CardDefinition {
-        id: "expose",
+        id: CARD_EXPOSE,
         name: "Expose",
         color: CardColor::White,
         card_type: DeedCardType::Spell,
@@ -3696,7 +3699,7 @@ fn cure() -> CardDefinition {
 /// Call to Arms: Borrow unit ability / Powered: Free recruit from offer.
 fn call_to_arms() -> CardDefinition {
     CardDefinition {
-        id: "call_to_arms",
+        id: CARD_CALL_TO_ARMS,
         name: "Call to Arms",
         color: CardColor::White,
         card_type: DeedCardType::Spell,
@@ -3713,7 +3716,7 @@ fn call_to_arms() -> CardDefinition {
 /// Mind Read: Solo = gain crystal of chosen color.
 fn mind_read() -> CardDefinition {
     CardDefinition {
-        id: "mind_read",
+        id: CARD_MIND_READ,
         name: "Mind Read",
         color: CardColor::White,
         card_type: DeedCardType::Spell,
@@ -3839,78 +3842,51 @@ fn charm() -> CardDefinition {
 // Artifact cards (25)
 // =============================================================================
 
-/// Look up an artifact card by ID.
-pub fn get_artifact_card(id: &str) -> Option<CardDefinition> {
-    match id {
+define_card_group!(
+    /// Look up an artifact card by ID.
+    pub fn get_artifact_card,
+    /// All 25 artifact card IDs in canonical order.
+    pub const ARTIFACT_IDS,
+    [
         // Rings (4)
-        "ruby_ring" => Some(ruby_ring()),
-        "sapphire_ring" => Some(sapphire_ring()),
-        "diamond_ring" => Some(diamond_ring()),
-        "emerald_ring" => Some(emerald_ring()),
+        CARD_RUBY_RING => ("ruby_ring", ruby_ring),
+        CARD_SAPPHIRE_RING => ("sapphire_ring", sapphire_ring),
+        CARD_DIAMOND_RING => ("diamond_ring", diamond_ring),
+        CARD_EMERALD_RING => ("emerald_ring", emerald_ring),
         // Utility (1)
-        "endless_bag_of_gold" => Some(endless_bag_of_gold()),
+        CARD_ENDLESS_BAG_OF_GOLD => ("endless_bag_of_gold", endless_bag_of_gold),
         // Banners (6)
-        CARD_BANNER_OF_COMMAND => Some(banner_of_command()),
-        CARD_BANNER_OF_COURAGE => Some(banner_of_courage()),
-        CARD_BANNER_OF_FORTITUDE => Some(banner_of_fortitude()),
-        CARD_BANNER_OF_PROTECTION => Some(banner_of_protection()),
-        CARD_BANNER_OF_FEAR => Some(banner_of_fear()),
-        CARD_BANNER_OF_GLORY => Some(banner_of_glory()),
+        CARD_BANNER_OF_COMMAND => ("banner_of_command", banner_of_command),
+        CARD_BANNER_OF_COURAGE => ("banner_of_courage", banner_of_courage),
+        CARD_BANNER_OF_FORTITUDE => ("banner_of_fortitude", banner_of_fortitude),
+        CARD_BANNER_OF_PROTECTION => ("banner_of_protection", banner_of_protection),
+        CARD_BANNER_OF_FEAR => ("banner_of_fear", banner_of_fear),
+        CARD_BANNER_OF_GLORY => ("banner_of_glory", banner_of_glory),
         // Weapons (5)
-        "sword_of_justice" => Some(sword_of_justice()),
-        "horn_of_wrath" => Some(horn_of_wrath()),
-        "bow_of_starsdawn" => Some(bow_of_starsdawn()),
-        "soul_harvester" => Some(soul_harvester()),
-        "shield_of_the_fallen_kings" => Some(shield_of_the_fallen_kings()),
+        CARD_SWORD_OF_JUSTICE => ("sword_of_justice", sword_of_justice),
+        CARD_HORN_OF_WRATH => ("horn_of_wrath", horn_of_wrath),
+        CARD_BOW_OF_STARSDAWN => ("bow_of_starsdawn", bow_of_starsdawn),
+        CARD_SOUL_HARVESTER => ("soul_harvester", soul_harvester),
+        CARD_SHIELD_OF_THE_FALLEN_KINGS => ("shield_of_the_fallen_kings", shield_of_the_fallen_kings),
         // Amulets + Utility (4)
-        "amulet_of_the_sun" => Some(amulet_of_the_sun()),
-        "amulet_of_darkness" => Some(amulet_of_darkness()),
-        "golden_grail" => Some(golden_grail()),
-        "endless_gem_pouch" => Some(endless_gem_pouch()),
+        CARD_AMULET_OF_THE_SUN => ("amulet_of_the_sun", amulet_of_the_sun),
+        CARD_AMULET_OF_DARKNESS => ("amulet_of_darkness", amulet_of_darkness),
+        CARD_GOLDEN_GRAIL => ("golden_grail", golden_grail),
+        CARD_ENDLESS_GEM_POUCH => ("endless_gem_pouch", endless_gem_pouch),
         // Complex (5)
-        CARD_BOOK_OF_WISDOM => Some(book_of_wisdom()),
-        CARD_TOME_OF_ALL_SPELLS => Some(tome_of_all_spells()),
-        "circlet_of_proficiency" => Some(circlet_of_proficiency()),
-        CARD_DRUIDIC_STAFF => Some(druidic_staff()),
-        CARD_MYSTERIOUS_BOX => Some(mysterious_box()),
-        _ => None,
-    }
-}
-
-/// All artifact card IDs.
-pub const ARTIFACT_IDS: &[&str] = &[
-    "ruby_ring",
-    "sapphire_ring",
-    "diamond_ring",
-    "emerald_ring",
-    "endless_bag_of_gold",
-    CARD_BANNER_OF_COMMAND,
-    CARD_BANNER_OF_COURAGE,
-    CARD_BANNER_OF_FORTITUDE,
-    CARD_BANNER_OF_PROTECTION,
-    CARD_BANNER_OF_FEAR,
-    CARD_BANNER_OF_GLORY,
-    "sword_of_justice",
-    "horn_of_wrath",
-    "bow_of_starsdawn",
-    "soul_harvester",
-    "shield_of_the_fallen_kings",
-    "amulet_of_the_sun",
-    "amulet_of_darkness",
-    "golden_grail",
-    "endless_gem_pouch",
-    CARD_BOOK_OF_WISDOM,
-    CARD_TOME_OF_ALL_SPELLS,
-    "circlet_of_proficiency",
-    CARD_DRUIDIC_STAFF,
-    CARD_MYSTERIOUS_BOX,
-];
+        CARD_BOOK_OF_WISDOM => ("book_of_wisdom", book_of_wisdom),
+        CARD_TOME_OF_ALL_SPELLS => ("tome_of_all_spells", tome_of_all_spells),
+        CARD_CIRCLET_OF_PROFICIENCY => ("circlet_of_proficiency", circlet_of_proficiency),
+        CARD_DRUIDIC_STAFF => ("druidic_staff", druidic_staff),
+        CARD_MYSTERIOUS_BOX => ("mysterious_box", mysterious_box),
+    ]
+);
 
 // --- Rings ---
 
 fn ruby_ring() -> CardDefinition {
     CardDefinition {
-        id: "ruby_ring",
+        id: CARD_RUBY_RING,
         name: "Ruby Ring",
         color: CardColor::Red,
         card_type: DeedCardType::Artifact,
@@ -3938,7 +3914,7 @@ fn ruby_ring() -> CardDefinition {
 
 fn sapphire_ring() -> CardDefinition {
     CardDefinition {
-        id: "sapphire_ring",
+        id: CARD_SAPPHIRE_RING,
         name: "Sapphire Ring",
         color: CardColor::Blue,
         card_type: DeedCardType::Artifact,
@@ -3966,7 +3942,7 @@ fn sapphire_ring() -> CardDefinition {
 
 fn diamond_ring() -> CardDefinition {
     CardDefinition {
-        id: "diamond_ring",
+        id: CARD_DIAMOND_RING,
         name: "Diamond Ring",
         color: CardColor::White,
         card_type: DeedCardType::Artifact,
@@ -3994,7 +3970,7 @@ fn diamond_ring() -> CardDefinition {
 
 fn emerald_ring() -> CardDefinition {
     CardDefinition {
-        id: "emerald_ring",
+        id: CARD_EMERALD_RING,
         name: "Emerald Ring",
         color: CardColor::Green,
         card_type: DeedCardType::Artifact,
@@ -4024,7 +4000,7 @@ fn emerald_ring() -> CardDefinition {
 
 fn endless_bag_of_gold() -> CardDefinition {
     CardDefinition {
-        id: "endless_bag_of_gold",
+        id: CARD_ENDLESS_BAG_OF_GOLD,
         name: "Endless Bag of Gold",
         color: CardColor::Colorless,
         card_type: DeedCardType::Artifact,
@@ -4188,7 +4164,7 @@ fn banner_of_glory() -> CardDefinition {
 
 fn sword_of_justice() -> CardDefinition {
     CardDefinition {
-        id: "sword_of_justice",
+        id: CARD_SWORD_OF_JUSTICE,
         name: "Sword of Justice",
         color: CardColor::Colorless,
         card_type: DeedCardType::Artifact,
@@ -4244,7 +4220,7 @@ fn sword_of_justice() -> CardDefinition {
 
 fn horn_of_wrath() -> CardDefinition {
     CardDefinition {
-        id: "horn_of_wrath",
+        id: CARD_HORN_OF_WRATH,
         name: "Horn of Wrath",
         color: CardColor::Colorless,
         card_type: DeedCardType::Artifact,
@@ -4284,7 +4260,7 @@ fn horn_of_wrath() -> CardDefinition {
 
 fn bow_of_starsdawn() -> CardDefinition {
     CardDefinition {
-        id: "bow_of_starsdawn",
+        id: CARD_BOW_OF_STARSDAWN,
         name: "Bow of Starsdawn",
         color: CardColor::Colorless,
         card_type: DeedCardType::Artifact,
@@ -4330,7 +4306,7 @@ fn bow_of_starsdawn() -> CardDefinition {
 
 fn soul_harvester() -> CardDefinition {
     CardDefinition {
-        id: "soul_harvester",
+        id: CARD_SOUL_HARVESTER,
         name: "Soul Harvester",
         color: CardColor::Colorless,
         card_type: DeedCardType::Artifact,
@@ -4378,7 +4354,7 @@ fn soul_harvester() -> CardDefinition {
 
 fn shield_of_the_fallen_kings() -> CardDefinition {
     CardDefinition {
-        id: "shield_of_the_fallen_kings",
+        id: CARD_SHIELD_OF_THE_FALLEN_KINGS,
         name: "Shield of the Fallen Kings",
         color: CardColor::Colorless,
         card_type: DeedCardType::Artifact,
@@ -4439,7 +4415,7 @@ fn amulet_of_the_sun() -> CardDefinition {
         ],
     };
     CardDefinition {
-        id: "amulet_of_the_sun",
+        id: CARD_AMULET_OF_THE_SUN,
         name: "Amulet of the Sun",
         color: CardColor::Colorless,
         card_type: DeedCardType::Artifact,
@@ -4487,7 +4463,7 @@ fn amulet_of_darkness() -> CardDefinition {
         ],
     };
     CardDefinition {
-        id: "amulet_of_darkness",
+        id: CARD_AMULET_OF_DARKNESS,
         name: "Amulet of Darkness",
         color: CardColor::Colorless,
         card_type: DeedCardType::Artifact,
@@ -4515,7 +4491,7 @@ fn amulet_of_darkness() -> CardDefinition {
 
 fn golden_grail() -> CardDefinition {
     CardDefinition {
-        id: "golden_grail",
+        id: CARD_GOLDEN_GRAIL,
         name: "Golden Grail",
         color: CardColor::Colorless,
         card_type: DeedCardType::Artifact,
@@ -4551,7 +4527,7 @@ fn golden_grail() -> CardDefinition {
 
 fn endless_gem_pouch() -> CardDefinition {
     CardDefinition {
-        id: "endless_gem_pouch",
+        id: CARD_ENDLESS_GEM_POUCH,
         name: "Endless Gem Pouch",
         color: CardColor::Colorless,
         card_type: DeedCardType::Artifact,
@@ -4621,7 +4597,7 @@ fn tome_of_all_spells() -> CardDefinition {
 
 fn circlet_of_proficiency() -> CardDefinition {
     CardDefinition {
-        id: "circlet_of_proficiency",
+        id: CARD_CIRCLET_OF_PROFICIENCY,
         name: "Circlet of Proficiency",
         color: CardColor::Colorless,
         card_type: DeedCardType::Artifact,
@@ -4678,19 +4654,19 @@ mod tests {
     #[test]
     fn all_basic_cards_lookup() {
         let ids = [
-            "march",
-            "stamina",
-            "swiftness",
-            "rage",
-            "determination",
-            "tranquility",
-            "promise",
-            "threaten",
-            "crystallize",
-            "mana_draw",
-            "concentration",
-            "improvisation",
-            "wound",
+            CARD_MARCH,
+            CARD_STAMINA,
+            CARD_SWIFTNESS,
+            CARD_RAGE,
+            CARD_DETERMINATION,
+            CARD_TRANQUILITY,
+            CARD_PROMISE,
+            CARD_THREATEN,
+            CARD_CRYSTALLIZE,
+            CARD_MANA_DRAW,
+            CARD_CONCENTRATION,
+            CARD_IMPROVISATION,
+            CARD_WOUND,
         ];
         for id in ids {
             assert!(
@@ -4704,16 +4680,16 @@ mod tests {
     #[test]
     fn all_hero_cards_lookup() {
         let ids = [
-            "arythea_battle_versatility",
-            "tovak_cold_toughness",
-            "goldyx_will_focus",
-            "norowas_noble_manners",
-            "wolfhawk_swift_reflexes",
-            "wolfhawk_tirelessness",
-            "krang_savage_harvesting",
-            "krang_ruthless_coercion",
-            "krang_battle_rage",
-            "braevalar_one_with_the_land",
+            CARD_ARYTHEA_BATTLE_VERSATILITY,
+            CARD_TOVAK_COLD_TOUGHNESS,
+            CARD_GOLDYX_WILL_FOCUS,
+            CARD_NOROWAS_NOBLE_MANNERS,
+            CARD_WOLFHAWK_SWIFT_REFLEXES,
+            CARD_WOLFHAWK_TIRELESSNESS,
+            CARD_KRANG_SAVAGE_HARVESTING,
+            CARD_KRANG_RUTHLESS_COERCION,
+            CARD_KRANG_BATTLE_RAGE,
+            CARD_BRAEVALAR_ONE_WITH_THE_LAND,
             CARD_BRAEVALAR_DRUIDIC_PATHS,
         ];
         for id in ids {
@@ -4723,7 +4699,7 @@ mod tests {
 
     #[test]
     fn march_basic_is_gain_move_2() {
-        let card = get_card("march").unwrap();
+        let card = get_card(CARD_MARCH).unwrap();
         assert!(matches!(
             card.basic_effect,
             CardEffect::GainMove { amount: 2 }
@@ -4737,7 +4713,7 @@ mod tests {
 
     #[test]
     fn rage_basic_is_choice() {
-        let card = get_card("rage").unwrap();
+        let card = get_card(CARD_RAGE).unwrap();
         assert!(matches!(card.basic_effect, CardEffect::Choice { .. }));
         assert!(matches!(
             card.powered_effect,
@@ -4747,7 +4723,7 @@ mod tests {
 
     #[test]
     fn threaten_powered_is_compound() {
-        let card = get_card("threaten").unwrap();
+        let card = get_card(CARD_THREATEN).unwrap();
         match &card.powered_effect {
             CardEffect::Compound { effects } => {
                 assert_eq!(effects.len(), 2);
@@ -4766,7 +4742,7 @@ mod tests {
 
     #[test]
     fn wound_has_noop_effects() {
-        let card = get_card("wound").unwrap();
+        let card = get_card(CARD_WOUND).unwrap();
         assert!(matches!(card.basic_effect, CardEffect::Noop));
         assert_eq!(card.sideways_value, 0);
     }
@@ -4809,7 +4785,7 @@ mod tests {
 
     #[test]
     fn blood_rage_effects() {
-        let card = get_card("blood_rage").unwrap();
+        let card = get_card(CARD_BLOOD_RAGE).unwrap();
         assert_eq!(card.color, CardColor::Red);
         assert_eq!(card.powered_by, PoweredBy::Single(BasicManaColor::Red));
         // Basic: Choice(Attack 2, Compound(TakeWound, Attack 5))
@@ -4832,7 +4808,7 @@ mod tests {
 
     #[test]
     fn intimidate_effects() {
-        let card = get_card("intimidate").unwrap();
+        let card = get_card(CARD_INTIMIDATE).unwrap();
         assert_eq!(card.color, CardColor::Red);
         // Basic: Compound(Choice(Influence 4, Attack 3), ChangeRep -1)
         match &card.basic_effect {
@@ -4847,7 +4823,7 @@ mod tests {
 
     #[test]
     fn blood_ritual_basic_has_take_wound_and_crystal() {
-        let card = get_card("blood_ritual").unwrap();
+        let card = get_card(CARD_BLOOD_RITUAL).unwrap();
         match &card.basic_effect {
             CardEffect::Compound { effects } => {
                 assert_eq!(effects.len(), 3);
@@ -4865,7 +4841,7 @@ mod tests {
 
     #[test]
     fn blood_ritual_powered_has_three_mana_choices() {
-        let card = get_card("blood_ritual").unwrap();
+        let card = get_card(CARD_BLOOD_RITUAL).unwrap();
         match &card.powered_effect {
             CardEffect::Compound { effects } => {
                 assert_eq!(effects.len(), 5); // TakeWound + 3 mana choices + crystallize choice
@@ -4892,7 +4868,7 @@ mod tests {
 
     #[test]
     fn counterattack_is_scaling() {
-        let card = get_card("counterattack").unwrap();
+        let card = get_card(CARD_COUNTERATTACK).unwrap();
         match &card.basic_effect {
             CardEffect::Scaling { factor, base_effect, bonus_per_count, .. } => {
                 assert!(matches!(factor, ScalingFactor::PerEnemyBlocked));
@@ -4914,10 +4890,10 @@ mod tests {
     #[test]
     fn bolt_cards_basic_crystal_powered_attack() {
         let bolts = [
-            ("fire_bolt", BasicManaColor::Red, CombatType::Ranged, Element::Fire, 3),
-            ("ice_bolt", BasicManaColor::Blue, CombatType::Ranged, Element::Ice, 3),
-            ("crushing_bolt", BasicManaColor::Green, CombatType::Siege, Element::Physical, 3),
-            ("swift_bolt", BasicManaColor::White, CombatType::Ranged, Element::Physical, 4),
+            (CARD_FIRE_BOLT, BasicManaColor::Red, CombatType::Ranged, Element::Fire, 3),
+            (CARD_ICE_BOLT, BasicManaColor::Blue, CombatType::Ranged, Element::Ice, 3),
+            (CARD_CRUSHING_BOLT, BasicManaColor::Green, CombatType::Siege, Element::Physical, 3),
+            (CARD_SWIFT_BOLT, BasicManaColor::White, CombatType::Ranged, Element::Physical, 4),
         ];
         for (id, color, ct, elem, amt) in bolts {
             let card = get_card(id).unwrap();
@@ -4936,7 +4912,7 @@ mod tests {
 
     #[test]
     fn refreshing_walk_is_conditional() {
-        let card = get_card("refreshing_walk").unwrap();
+        let card = get_card(CARD_REFRESHING_WALK).unwrap();
         assert_eq!(card.color, CardColor::Green);
         match &card.basic_effect {
             CardEffect::Conditional { condition, then_effect, else_effect } => {
@@ -4958,7 +4934,7 @@ mod tests {
 
     #[test]
     fn in_need_is_scaling() {
-        let card = get_card("in_need").unwrap();
+        let card = get_card(CARD_IN_NEED).unwrap();
         assert_eq!(card.color, CardColor::Green);
         match &card.basic_effect {
             CardEffect::Scaling { factor, base_effect, bonus_per_count, .. } => {
@@ -4972,7 +4948,7 @@ mod tests {
 
     #[test]
     fn steady_tempo_declares_move_and_end_turn_deck_placement() {
-        let card = get_card("steady_tempo").unwrap();
+        let card = get_card(CARD_STEADY_TEMPO).unwrap();
         assert_eq!(card.color, CardColor::Blue);
         for (effect, move_amount, destination, requires_non_empty_deck) in [
             (&card.basic_effect, 2, CardDeckPosition::Bottom, true),
@@ -5002,7 +4978,7 @@ mod tests {
 
     #[test]
     fn into_the_heat_has_unit_combat_bonus_and_rule() {
-        let card = get_card("into_the_heat").unwrap();
+        let card = get_card(CARD_INTO_THE_HEAT).unwrap();
         assert_eq!(card.color, CardColor::Red);
         match &card.basic_effect {
             CardEffect::Compound { effects } => {
@@ -5041,7 +5017,7 @@ mod tests {
 
     #[test]
     fn frost_bridge_has_terrain_cost_modifiers() {
-        let card = get_card("frost_bridge").unwrap();
+        let card = get_card(CARD_FROST_BRIDGE).unwrap();
         assert_eq!(card.color, CardColor::Blue);
         // Basic: Move 2 + swamp costs 1
         match &card.basic_effect {
@@ -5076,7 +5052,7 @@ mod tests {
 
     #[test]
     fn ambush_has_attack_block_card_bonus() {
-        let card = get_card("ambush").unwrap();
+        let card = get_card(CARD_AMBUSH).unwrap();
         assert_eq!(card.color, CardColor::Green);
         match &card.basic_effect {
             CardEffect::Compound { effects } => {
@@ -5102,7 +5078,7 @@ mod tests {
 
     #[test]
     fn agility_has_move_to_attack_conversion() {
-        let card = get_card("agility").unwrap();
+        let card = get_card(CARD_AGILITY).unwrap();
         assert_eq!(card.color, CardColor::White);
         match &card.basic_effect {
             CardEffect::Compound { effects } => {
@@ -5122,7 +5098,7 @@ mod tests {
 
     #[test]
     fn diplomacy_basic_has_influence_to_block() {
-        let card = get_card("diplomacy").unwrap();
+        let card = get_card(CARD_DIPLOMACY).unwrap();
         assert_eq!(card.color, CardColor::White);
         match &card.basic_effect {
             CardEffect::Compound { effects } => {
@@ -5135,7 +5111,7 @@ mod tests {
 
     #[test]
     fn diplomacy_powered_has_element_choice() {
-        let card = get_card("diplomacy").unwrap();
+        let card = get_card(CARD_DIPLOMACY).unwrap();
         match &card.powered_effect {
             CardEffect::Compound { effects } => {
                 assert_eq!(effects.len(), 3); // Influence + Choice(ice/fire) + rule
@@ -5149,7 +5125,7 @@ mod tests {
 
     #[test]
     fn path_finding_basic_has_terrain_reduction() {
-        let card = get_card("path_finding").unwrap();
+        let card = get_card(CARD_PATH_FINDING).unwrap();
         assert_eq!(card.color, CardColor::Green);
         match &card.basic_effect {
             CardEffect::Compound { effects } => {
@@ -5176,7 +5152,7 @@ mod tests {
 
     #[test]
     fn path_finding_powered_has_six_terrain_replacements() {
-        let card = get_card("path_finding").unwrap();
+        let card = get_card(CARD_PATH_FINDING).unwrap();
         match &card.powered_effect {
             CardEffect::Compound { effects } => {
                 // Move 4 + 6 terrain cost modifiers
@@ -5192,7 +5168,7 @@ mod tests {
 
     #[test]
     fn mountain_lore_basic_has_hand_limit_bonus() {
-        let card = get_card("mountain_lore").unwrap();
+        let card = get_card(CARD_MOUNTAIN_LORE).unwrap();
         assert_eq!(card.color, CardColor::Green);
         match &card.basic_effect {
             CardEffect::Compound { effects } => {
@@ -5217,7 +5193,7 @@ mod tests {
 
     #[test]
     fn mountain_lore_powered_has_terrain_safe_and_cost() {
-        let card = get_card("mountain_lore").unwrap();
+        let card = get_card(CARD_MOUNTAIN_LORE).unwrap();
         match &card.powered_effect {
             CardEffect::Compound { effects } => {
                 // Move 5 + TerrainCost(mountain) + TerrainSafe(mountain) + HandLimit
@@ -5234,7 +5210,7 @@ mod tests {
 
     #[test]
     fn explosive_bolt_basic_is_wound_plus_crystals() {
-        let card = get_card("explosive_bolt").unwrap();
+        let card = get_card(CARD_EXPLOSIVE_BOLT).unwrap();
         assert_eq!(card.card_type, DeedCardType::AdvancedAction);
         match &card.basic_effect {
             CardEffect::Compound { effects } => {
@@ -5275,7 +5251,7 @@ mod tests {
 
     #[test]
     fn ice_shield_basic_is_ice_block() {
-        let card = get_card("ice_shield").unwrap();
+        let card = get_card(CARD_ICE_SHIELD).unwrap();
         assert_eq!(card.color, CardColor::Blue);
         match &card.basic_effect {
             CardEffect::GainBlock { amount, element } => {
@@ -5297,7 +5273,7 @@ mod tests {
 
     #[test]
     fn temporal_portal_basic_has_terrain_and_hand_limit() {
-        let card = get_card("temporal_portal").unwrap();
+        let card = get_card(CARD_TEMPORAL_PORTAL).unwrap();
         assert_eq!(card.color, CardColor::Blue);
         match &card.basic_effect {
             CardEffect::Compound { effects } => {
@@ -5338,7 +5314,7 @@ mod tests {
 
     #[test]
     fn temporal_portal_powered_is_choice_of_two_compounds() {
-        let card = get_card("temporal_portal").unwrap();
+        let card = get_card(CARD_TEMPORAL_PORTAL).unwrap();
         match &card.powered_effect {
             CardEffect::Choice { options } => {
                 assert_eq!(options.len(), 2);
@@ -5367,7 +5343,7 @@ mod tests {
 
     #[test]
     fn song_of_wind_basic_has_terrain_reductions() {
-        let card = get_card("song_of_wind").unwrap();
+        let card = get_card(CARD_SONG_OF_WIND).unwrap();
         assert_eq!(card.color, CardColor::White);
         match &card.basic_effect {
             CardEffect::Compound { effects } => {
@@ -5394,7 +5370,7 @@ mod tests {
 
     #[test]
     fn heroic_tale_basic_has_recruitment_bonus() {
-        let card = get_card("heroic_tale").unwrap();
+        let card = get_card(CARD_HEROIC_TALE).unwrap();
         assert_eq!(card.color, CardColor::White);
         match &card.basic_effect {
             CardEffect::Compound { effects } => {
@@ -5420,7 +5396,7 @@ mod tests {
 
     #[test]
     fn heroic_tale_powered_has_fame_per_recruit() {
-        let card = get_card("heroic_tale").unwrap();
+        let card = get_card(CARD_HEROIC_TALE).unwrap();
         match &card.powered_effect {
             CardEffect::Compound { effects } => {
                 assert_eq!(effects.len(), 2);
@@ -5444,7 +5420,7 @@ mod tests {
 
     #[test]
     fn learning_basic_has_learning_discount_to_discard() {
-        let card = get_card("learning").unwrap();
+        let card = get_card(CARD_LEARNING).unwrap();
         assert_eq!(card.color, CardColor::White);
         match &card.basic_effect {
             CardEffect::Compound { effects } => {
@@ -5469,7 +5445,7 @@ mod tests {
 
     #[test]
     fn learning_powered_has_learning_discount_to_hand() {
-        let card = get_card("learning").unwrap();
+        let card = get_card(CARD_LEARNING).unwrap();
         match &card.powered_effect {
             CardEffect::Compound { effects } => {
                 assert_eq!(effects.len(), 2);
@@ -5493,7 +5469,7 @@ mod tests {
 
     #[test]
     fn regeneration_basic_has_heal_and_ready_unit() {
-        let card = get_card("regeneration").unwrap();
+        let card = get_card(CARD_REGENERATION).unwrap();
         assert_eq!(card.color, CardColor::Green);
         match &card.basic_effect {
             CardEffect::Compound { effects } => {
@@ -5507,7 +5483,7 @@ mod tests {
 
     #[test]
     fn regeneration_powered_has_heal_and_ready_unit_level3() {
-        let card = get_card("regeneration").unwrap();
+        let card = get_card(CARD_REGENERATION).unwrap();
         match &card.powered_effect {
             CardEffect::Compound { effects } => {
                 assert_eq!(effects.len(), 2);
@@ -5520,7 +5496,7 @@ mod tests {
 
     #[test]
     fn force_of_nature_powered_is_choice() {
-        let card = get_card("force_of_nature").unwrap();
+        let card = get_card(CARD_FORCE_OF_NATURE).unwrap();
         assert_eq!(card.color, CardColor::Green);
         // Basic: SelectUnitForModifier (grant Physical resistance)
         assert!(matches!(card.basic_effect, CardEffect::SelectUnitForModifier { .. }));
@@ -5554,17 +5530,17 @@ mod tests {
     #[test]
     fn all_new_batch2_and_3_cards_exist() {
         let cards = [
-            "explosive_bolt",
-            "ice_shield",
-            "temporal_portal",
-            "song_of_wind",
-            "heroic_tale",
-            "learning",
-            "force_of_nature",
-            "regeneration",
-            "chivalry",
-            "stout_resolve",
-            "shield_bash",
+            CARD_EXPLOSIVE_BOLT,
+            CARD_ICE_SHIELD,
+            CARD_TEMPORAL_PORTAL,
+            CARD_SONG_OF_WIND,
+            CARD_HEROIC_TALE,
+            CARD_LEARNING,
+            CARD_FORCE_OF_NATURE,
+            CARD_REGENERATION,
+            CARD_CHIVALRY,
+            CARD_STOUT_RESOLVE,
+            CARD_SHIELD_BASH,
         ];
         for id in cards {
             assert!(
@@ -5580,7 +5556,7 @@ mod tests {
 
     #[test]
     fn chivalry_basic_is_choice_attack_or_defeat_bonus() {
-        let card = get_card("chivalry").unwrap();
+        let card = get_card(CARD_CHIVALRY).unwrap();
         assert_eq!(card.color, CardColor::White);
         match &card.basic_effect {
             CardEffect::Choice { options } => {
@@ -5620,7 +5596,7 @@ mod tests {
 
     #[test]
     fn chivalry_powered_has_fame_per_defeat() {
-        let card = get_card("chivalry").unwrap();
+        let card = get_card(CARD_CHIVALRY).unwrap();
         match &card.powered_effect {
             CardEffect::Choice { options } => {
                 assert_eq!(options.len(), 2);
@@ -5654,7 +5630,7 @@ mod tests {
 
     #[test]
     fn stout_resolve_basic_is_discard_for_bonus_wound_only() {
-        let card = get_card("stout_resolve").unwrap();
+        let card = get_card(CARD_STOUT_RESOLVE).unwrap();
         assert_eq!(card.color, CardColor::Green);
         assert_eq!(card.powered_by, PoweredBy::Single(BasicManaColor::Green));
         match &card.basic_effect {
@@ -5685,7 +5661,7 @@ mod tests {
 
     #[test]
     fn stout_resolve_powered_is_discard_for_bonus_any() {
-        let card = get_card("stout_resolve").unwrap();
+        let card = get_card(CARD_STOUT_RESOLVE).unwrap();
         match &card.powered_effect {
             CardEffect::DiscardForBonus {
                 choice_options,
@@ -5714,7 +5690,7 @@ mod tests {
 
     #[test]
     fn shield_bash_basic_is_block() {
-        let card = get_card("shield_bash").unwrap();
+        let card = get_card(CARD_SHIELD_BASH).unwrap();
         assert_eq!(card.color, CardColor::Blue);
         assert_eq!(card.powered_by, PoweredBy::Single(BasicManaColor::Blue));
         match &card.basic_effect {
@@ -5743,7 +5719,7 @@ mod tests {
 
     #[test]
     fn decompose_basic_is_decompose_basic_mode() {
-        let card = get_card("decompose").unwrap();
+        let card = get_card(CARD_DECOMPOSE).unwrap();
         assert_eq!(card.color, CardColor::Red);
         assert_eq!(card.powered_by, PoweredBy::Single(BasicManaColor::Red));
         match &card.basic_effect {
@@ -5756,7 +5732,7 @@ mod tests {
 
     #[test]
     fn decompose_powered_is_decompose_powered_mode() {
-        let card = get_card("decompose").unwrap();
+        let card = get_card(CARD_DECOMPOSE).unwrap();
         match &card.powered_effect {
             CardEffect::Decompose { mode } => {
                 assert_eq!(*mode, EffectMode::Powered);
@@ -5767,7 +5743,7 @@ mod tests {
 
     #[test]
     fn ritual_attack_basic_has_four_color_attacks() {
-        let card = get_card("ritual_attack").unwrap();
+        let card = get_card(CARD_RITUAL_ATTACK).unwrap();
         assert_eq!(card.color, CardColor::Red);
         match &card.basic_effect {
             CardEffect::DiscardForAttack { attacks_by_color } => {
@@ -5787,7 +5763,7 @@ mod tests {
 
     #[test]
     fn ritual_attack_powered_has_fire_attacks() {
-        let card = get_card("ritual_attack").unwrap();
+        let card = get_card(CARD_RITUAL_ATTACK).unwrap();
         match &card.powered_effect {
             CardEffect::DiscardForAttack { attacks_by_color } => {
                 assert_eq!(attacks_by_color.len(), 4);
@@ -5804,7 +5780,7 @@ mod tests {
 
     #[test]
     fn pure_magic_basic_is_amount_4() {
-        let card = get_card("pure_magic").unwrap();
+        let card = get_card(CARD_PURE_MAGIC).unwrap();
         assert_eq!(card.color, CardColor::Blue);
         assert_eq!(card.powered_by, PoweredBy::Single(BasicManaColor::Blue));
         match &card.basic_effect {
@@ -5817,7 +5793,7 @@ mod tests {
 
     #[test]
     fn pure_magic_powered_is_amount_7() {
-        let card = get_card("pure_magic").unwrap();
+        let card = get_card(CARD_PURE_MAGIC).unwrap();
         match &card.powered_effect {
             CardEffect::PureMagic { amount } => {
                 assert_eq!(*amount, 7);
@@ -5832,8 +5808,8 @@ mod tests {
 
     #[test]
     fn tovak_instinct_card_definition() {
-        let card = get_card("tovak_instinct").unwrap();
-        assert_eq!(card.id, "tovak_instinct");
+        let card = get_card(CARD_TOVAK_INSTINCT).unwrap();
+        assert_eq!(card.id, CARD_TOVAK_INSTINCT);
         assert_eq!(card.color, CardColor::Red);
         assert_eq!(card.card_type, DeedCardType::BasicAction);
         assert_eq!(card.powered_by, PoweredBy::Single(BasicManaColor::Red));
@@ -5853,8 +5829,8 @@ mod tests {
 
     #[test]
     fn goldyx_crystal_joy_card_definition() {
-        let card = get_card("goldyx_crystal_joy").unwrap();
-        assert_eq!(card.id, "goldyx_crystal_joy");
+        let card = get_card(CARD_GOLDYX_CRYSTAL_JOY).unwrap();
+        assert_eq!(card.id, CARD_GOLDYX_CRYSTAL_JOY);
         assert_eq!(card.color, CardColor::Blue);
         assert_eq!(card.card_type, DeedCardType::BasicAction);
         assert_eq!(card.powered_by, PoweredBy::AnyBasic);
@@ -5886,8 +5862,8 @@ mod tests {
 
     #[test]
     fn norowas_rejuvenate_card_definition() {
-        let card = get_card("norowas_rejuvenate").unwrap();
-        assert_eq!(card.id, "norowas_rejuvenate");
+        let card = get_card(CARD_NOROWAS_REJUVENATE).unwrap();
+        assert_eq!(card.id, CARD_NOROWAS_REJUVENATE);
         assert_eq!(card.color, CardColor::Green);
         assert_eq!(card.powered_by, PoweredBy::Single(BasicManaColor::Green));
         assert_eq!(card.sideways_value, 1);
@@ -5911,8 +5887,8 @@ mod tests {
 
     #[test]
     fn axe_throw_card_definition() {
-        let card = get_card("axe_throw").unwrap();
-        assert_eq!(card.id, "axe_throw");
+        let card = get_card(CARD_AXE_THROW).unwrap();
+        assert_eq!(card.id, CARD_AXE_THROW);
         assert_eq!(card.color, CardColor::White);
         assert_eq!(card.powered_by, PoweredBy::Single(BasicManaColor::White));
         assert_eq!(card.sideways_value, 1);
@@ -5942,8 +5918,8 @@ mod tests {
 
     #[test]
     fn arythea_mana_pull_card_definition() {
-        let card = get_card("arythea_mana_pull").unwrap();
-        assert_eq!(card.id, "arythea_mana_pull");
+        let card = get_card(CARD_ARYTHEA_MANA_PULL).unwrap();
+        assert_eq!(card.id, CARD_ARYTHEA_MANA_PULL);
         assert_eq!(card.color, CardColor::White);
         assert_eq!(card.powered_by, PoweredBy::Single(BasicManaColor::White));
         assert_eq!(card.sideways_value, 1);
@@ -6010,7 +5986,7 @@ mod tests {
     fn all_artifacts_except_mysterious_box_destroy_on_powered() {
         for id in ARTIFACT_IDS {
             let card = get_artifact_card(id).unwrap();
-            if id == &"mysterious_box" {
+            if id == &CARD_MYSTERIOUS_BOX {
                 assert!(
                     !card.destroy_on_powered,
                     "Mysterious Box should NOT destroy on powered"
@@ -6027,7 +6003,7 @@ mod tests {
 
     #[test]
     fn ruby_ring_basic_gives_mana_crystal_fame() {
-        let card = get_artifact_card("ruby_ring").unwrap();
+        let card = get_artifact_card(CARD_RUBY_RING).unwrap();
         assert_eq!(card.color, CardColor::Red);
         assert_eq!(card.powered_by, PoweredBy::Free);
         assert_eq!(card.sideways_value, 2);
@@ -6055,7 +6031,7 @@ mod tests {
 
     #[test]
     fn ruby_ring_powered_gives_endless_mana() {
-        let card = get_artifact_card("ruby_ring").unwrap();
+        let card = get_artifact_card(CARD_RUBY_RING).unwrap();
         match &card.powered_effect {
             CardEffect::ApplyModifier { effect, duration, .. } => {
                 assert!(matches!(duration, ModifierDuration::Turn));
@@ -6074,7 +6050,7 @@ mod tests {
 
     #[test]
     fn rings_have_sideways_value_2() {
-        for id in &["ruby_ring", "sapphire_ring", "diamond_ring", "emerald_ring"] {
+        for id in &[CARD_RUBY_RING, CARD_SAPPHIRE_RING, CARD_DIAMOND_RING, CARD_EMERALD_RING] {
             let card = get_artifact_card(id).unwrap();
             assert_eq!(card.sideways_value, 2, "Ring {} should have sideways_value 2", id);
         }
@@ -6082,7 +6058,7 @@ mod tests {
 
     #[test]
     fn endless_bag_of_gold_basic_influence_and_fame() {
-        let card = get_artifact_card("endless_bag_of_gold").unwrap();
+        let card = get_artifact_card(CARD_ENDLESS_BAG_OF_GOLD).unwrap();
         assert_eq!(card.color, CardColor::Colorless);
         assert_eq!(card.sideways_value, 2);
         match &card.basic_effect {
@@ -6097,7 +6073,7 @@ mod tests {
 
     #[test]
     fn endless_bag_of_gold_powered_influence_and_fame() {
-        let card = get_artifact_card("endless_bag_of_gold").unwrap();
+        let card = get_artifact_card(CARD_ENDLESS_BAG_OF_GOLD).unwrap();
         match &card.powered_effect {
             CardEffect::Compound { effects } => {
                 assert_eq!(effects.len(), 2);
@@ -6110,13 +6086,13 @@ mod tests {
 
     #[test]
     fn banner_of_courage_powered_readies_all_units() {
-        let card = get_artifact_card("banner_of_courage").unwrap();
+        let card = get_artifact_card(CARD_BANNER_OF_COURAGE).unwrap();
         assert!(matches!(card.powered_effect, CardEffect::ReadyAllUnits));
     }
 
     #[test]
     fn banner_of_fortitude_powered_readies_and_heals() {
-        let card = get_artifact_card("banner_of_fortitude").unwrap();
+        let card = get_artifact_card(CARD_BANNER_OF_FORTITUDE).unwrap();
         match &card.powered_effect {
             CardEffect::Compound { effects } => {
                 assert_eq!(effects.len(), 2);
@@ -6129,14 +6105,14 @@ mod tests {
 
     #[test]
     fn banner_of_protection_powered_activates() {
-        let card = get_artifact_card("banner_of_protection").unwrap();
+        let card = get_artifact_card(CARD_BANNER_OF_PROTECTION).unwrap();
         assert!(matches!(card.powered_effect, CardEffect::ActivateBannerProtection));
         assert_eq!(card.sideways_value, 0);
     }
 
     #[test]
     fn banner_of_fear_powered_skip_attack() {
-        let card = get_artifact_card("banner_of_fear").unwrap();
+        let card = get_artifact_card(CARD_BANNER_OF_FEAR).unwrap();
         match &card.powered_effect {
             CardEffect::SelectCombatEnemy { template } => {
                 assert!(template.skip_attack);
@@ -6147,7 +6123,7 @@ mod tests {
 
     #[test]
     fn horn_of_wrath_basic_siege_with_wound_risk() {
-        let card = get_artifact_card("horn_of_wrath").unwrap();
+        let card = get_artifact_card(CARD_HORN_OF_WRATH).unwrap();
         match &card.basic_effect {
             CardEffect::Compound { effects } => {
                 assert_eq!(effects.len(), 2);
@@ -6166,7 +6142,7 @@ mod tests {
 
     #[test]
     fn shield_of_fallen_kings_basic_block_options() {
-        let card = get_artifact_card("shield_of_the_fallen_kings").unwrap();
+        let card = get_artifact_card(CARD_SHIELD_OF_THE_FALLEN_KINGS).unwrap();
         match &card.basic_effect {
             CardEffect::Choice { options } => {
                 assert_eq!(options.len(), 2);
@@ -6181,7 +6157,7 @@ mod tests {
 
     #[test]
     fn shield_of_fallen_kings_powered_coldfire_block() {
-        let card = get_artifact_card("shield_of_the_fallen_kings").unwrap();
+        let card = get_artifact_card(CARD_SHIELD_OF_THE_FALLEN_KINGS).unwrap();
         match &card.powered_effect {
             CardEffect::Choice { options } => {
                 assert_eq!(options.len(), 2);
@@ -6196,7 +6172,7 @@ mod tests {
 
     #[test]
     fn amulet_of_the_sun_basic_gold_mana() {
-        let card = get_artifact_card("amulet_of_the_sun").unwrap();
+        let card = get_artifact_card(CARD_AMULET_OF_THE_SUN).unwrap();
         match &card.basic_effect {
             CardEffect::Compound { effects } => {
                 assert!(matches!(
@@ -6210,7 +6186,7 @@ mod tests {
 
     #[test]
     fn endless_gem_pouch_basic_rolls_dice() {
-        let card = get_artifact_card("endless_gem_pouch").unwrap();
+        let card = get_artifact_card(CARD_ENDLESS_GEM_POUCH).unwrap();
         assert!(matches!(
             card.basic_effect,
             CardEffect::RollForCrystals { die_count: 2 }
@@ -6219,7 +6195,7 @@ mod tests {
 
     #[test]
     fn book_of_wisdom_uses_book_effect() {
-        let card = get_artifact_card("book_of_wisdom").unwrap();
+        let card = get_artifact_card(CARD_BOOK_OF_WISDOM).unwrap();
         assert!(matches!(
             card.basic_effect,
             CardEffect::BookOfWisdom { mode: mk_types::pending::EffectMode::Basic }
@@ -6232,7 +6208,7 @@ mod tests {
 
     #[test]
     fn mysterious_box_single_effect_artifact() {
-        let card = get_artifact_card("mysterious_box").unwrap();
+        let card = get_artifact_card(CARD_MYSTERIOUS_BOX).unwrap();
         assert!(!card.destroy_on_powered);
         assert!(matches!(card.powered_by, PoweredBy::None));
         assert!(matches!(card.basic_effect, CardEffect::MysteriousBox));
@@ -6241,14 +6217,14 @@ mod tests {
 
     #[test]
     fn druidic_staff_basic_and_powered() {
-        let card = get_artifact_card("druidic_staff").unwrap();
+        let card = get_artifact_card(CARD_DRUIDIC_STAFF).unwrap();
         assert!(matches!(card.basic_effect, CardEffect::DruidicStaffBasic));
         assert!(matches!(card.powered_effect, CardEffect::DruidicStaffPowered));
     }
 
     #[test]
     fn soul_harvester_basic_melee_with_tracking() {
-        let card = get_artifact_card("soul_harvester").unwrap();
+        let card = get_artifact_card(CARD_SOUL_HARVESTER).unwrap();
         match &card.basic_effect {
             CardEffect::Compound { effects } => {
                 assert_eq!(effects.len(), 2);
@@ -6275,7 +6251,7 @@ mod tests {
 
     #[test]
     fn soul_harvester_powered_melee_8_unlimited_tracking() {
-        let card = get_artifact_card("soul_harvester").unwrap();
+        let card = get_artifact_card(CARD_SOUL_HARVESTER).unwrap();
         match &card.powered_effect {
             CardEffect::Compound { effects } => {
                 assert_eq!(effects.len(), 2);
@@ -6299,7 +6275,7 @@ mod tests {
 
     #[test]
     fn golden_grail_basic_fame_tracking_and_healing() {
-        let card = get_artifact_card("golden_grail").unwrap();
+        let card = get_artifact_card(CARD_GOLDEN_GRAIL).unwrap();
         match &card.basic_effect {
             CardEffect::Compound { effects } => {
                 assert_eq!(effects.len(), 2);
@@ -6320,7 +6296,7 @@ mod tests {
 
     #[test]
     fn golden_grail_powered_draw_on_heal_and_healing_6() {
-        let card = get_artifact_card("golden_grail").unwrap();
+        let card = get_artifact_card(CARD_GOLDEN_GRAIL).unwrap();
         match &card.powered_effect {
             CardEffect::Compound { effects } => {
                 assert_eq!(effects.len(), 2);
@@ -6412,7 +6388,7 @@ mod tests {
     #[test]
     fn amulet_of_the_sun_basic_has_forest_terrain_and_gold_override() {
         use mk_types::modifier::*;
-        let card = get_artifact_card("amulet_of_the_sun").unwrap();
+        let card = get_artifact_card(CARD_AMULET_OF_THE_SUN).unwrap();
         match &card.basic_effect {
             CardEffect::Compound { effects } => {
                 assert_eq!(effects.len(), 2);
@@ -6465,7 +6441,7 @@ mod tests {
 
     #[test]
     fn amulet_of_the_sun_powered_has_3_gold_mana() {
-        let card = get_artifact_card("amulet_of_the_sun").unwrap();
+        let card = get_artifact_card(CARD_AMULET_OF_THE_SUN).unwrap();
         match &card.powered_effect {
             CardEffect::Compound { effects } => {
                 assert!(effects.len() >= 2);
@@ -6485,7 +6461,7 @@ mod tests {
     #[test]
     fn amulet_of_darkness_basic_has_desert_terrain_and_black_override() {
         use mk_types::modifier::*;
-        let card = get_artifact_card("amulet_of_darkness").unwrap();
+        let card = get_artifact_card(CARD_AMULET_OF_DARKNESS).unwrap();
         match &card.basic_effect {
             CardEffect::Compound { effects } => {
                 assert_eq!(effects.len(), 2);
@@ -6530,7 +6506,7 @@ mod tests {
 
     #[test]
     fn amulet_of_darkness_powered_has_3_any_color_mana() {
-        let card = get_artifact_card("amulet_of_darkness").unwrap();
+        let card = get_artifact_card(CARD_AMULET_OF_DARKNESS).unwrap();
         match &card.powered_effect {
             CardEffect::Compound { effects } => {
                 // 3 × any_color + darkness_bonus
@@ -6544,34 +6520,154 @@ mod tests {
     #[test]
     fn exported_card_id_constants_resolve_and_match_wire_strings() {
         let cases: &[(&str, &str)] = &[
+            // Basic actions (13)
+            (CARD_MARCH, "march"),
+            (CARD_STAMINA, "stamina"),
+            (CARD_SWIFTNESS, "swiftness"),
+            (CARD_RAGE, "rage"),
+            (CARD_DETERMINATION, "determination"),
+            (CARD_TRANQUILITY, "tranquility"),
+            (CARD_PROMISE, "promise"),
+            (CARD_THREATEN, "threaten"),
+            (CARD_CRYSTALLIZE, "crystallize"),
+            (CARD_MANA_DRAW, "mana_draw"),
+            (CARD_CONCENTRATION, "concentration"),
+            (CARD_IMPROVISATION, "improvisation"),
             (CARD_WOUND, "wound"),
+            // Hero-specific basic actions (16)
+            (CARD_ARYTHEA_BATTLE_VERSATILITY, "arythea_battle_versatility"),
+            (CARD_TOVAK_COLD_TOUGHNESS, "tovak_cold_toughness"),
+            (CARD_GOLDYX_WILL_FOCUS, "goldyx_will_focus"),
+            (CARD_NOROWAS_NOBLE_MANNERS, "norowas_noble_manners"),
+            (CARD_WOLFHAWK_SWIFT_REFLEXES, "wolfhawk_swift_reflexes"),
+            (CARD_WOLFHAWK_TIRELESSNESS, "wolfhawk_tirelessness"),
+            (CARD_KRANG_SAVAGE_HARVESTING, "krang_savage_harvesting"),
+            (CARD_KRANG_RUTHLESS_COERCION, "krang_ruthless_coercion"),
+            (CARD_KRANG_BATTLE_RAGE, "krang_battle_rage"),
+            (CARD_BRAEVALAR_ONE_WITH_THE_LAND, "braevalar_one_with_the_land"),
             (CARD_BRAEVALAR_DRUIDIC_PATHS, "braevalar_druidic_paths"),
-            (CARD_FORCE_OF_NATURE, "force_of_nature"),
-            (CARD_STOUT_RESOLVE, "stout_resolve"),
-            (CARD_SHIELD_BASH, "shield_bash"),
+            (CARD_TOVAK_INSTINCT, "tovak_instinct"),
+            (CARD_GOLDYX_CRYSTAL_JOY, "goldyx_crystal_joy"),
+            (CARD_NOROWAS_REJUVENATE, "norowas_rejuvenate"),
+            (CARD_AXE_THROW, "axe_throw"),
+            (CARD_ARYTHEA_MANA_PULL, "arythea_mana_pull"),
+            // Advanced actions (44)
+            (CARD_BLOOD_RAGE, "blood_rage"),
+            (CARD_INTIMIDATE, "intimidate"),
+            (CARD_BLOOD_RITUAL, "blood_ritual"),
+            (CARD_COUNTERATTACK, "counterattack"),
+            (CARD_FIRE_BOLT, "fire_bolt"),
+            (CARD_INTO_THE_HEAT, "into_the_heat"),
+            (CARD_DECOMPOSE, "decompose"),
+            (CARD_RITUAL_ATTACK, "ritual_attack"),
             (CARD_MAXIMAL_EFFECT, "maximal_effect"),
+            (CARD_BLOOD_OF_ANCIENTS, "blood_of_ancients"),
+            (CARD_ICE_BOLT, "ice_bolt"),
+            (CARD_STEADY_TEMPO, "steady_tempo"),
+            (CARD_FROST_BRIDGE, "frost_bridge"),
+            (CARD_ICE_SHIELD, "ice_shield"),
+            (CARD_TEMPORAL_PORTAL, "temporal_portal"),
+            (CARD_PURE_MAGIC, "pure_magic"),
+            (CARD_SHIELD_BASH, "shield_bash"),
+            (CARD_CRYSTAL_MASTERY, "crystal_mastery"),
             (CARD_MAGIC_TALENT, "magic_talent"),
+            (CARD_SPELL_FORGE, "spell_forge"),
+            (CARD_REFRESHING_WALK, "refreshing_walk"),
+            (CARD_IN_NEED, "in_need"),
+            (CARD_CRUSHING_BOLT, "crushing_bolt"),
+            (CARD_AMBUSH, "ambush"),
+            (CARD_PATH_FINDING, "path_finding"),
+            (CARD_MOUNTAIN_LORE, "mountain_lore"),
+            (CARD_FORCE_OF_NATURE, "force_of_nature"),
+            (CARD_REGENERATION, "regeneration"),
+            (CARD_STOUT_RESOLVE, "stout_resolve"),
             (CARD_TRAINING, "training"),
+            (CARD_POWER_OF_CRYSTALS, "power_of_crystals"),
+            (CARD_SWIFT_BOLT, "swift_bolt"),
+            (CARD_AGILITY, "agility"),
+            (CARD_DIPLOMACY, "diplomacy"),
+            (CARD_SONG_OF_WIND, "song_of_wind"),
+            (CARD_HEROIC_TALE, "heroic_tale"),
+            (CARD_LEARNING, "learning"),
+            (CARD_CHIVALRY, "chivalry"),
             (CARD_MANA_STORM, "mana_storm"),
+            (CARD_PEACEFUL_MOMENT, "peaceful_moment"),
+            (CARD_DODGE_AND_WEAVE, "dodge_and_weave"),
+            (CARD_EXPLOSIVE_BOLT, "explosive_bolt"),
             (CARD_RUSH_OF_ADRENALINE, "rush_of_adrenaline"),
+            (CARD_CHILLING_STARE, "chilling_stare"),
+            // Spells (24)
+            (CARD_FIREBALL, "fireball"),
+            (CARD_FLAME_WALL, "flame_wall"),
+            (CARD_TREMOR, "tremor"),
+            (CARD_MANA_MELTDOWN, "mana_meltdown"),
+            (CARD_DEMOLISH, "demolish"),
+            (CARD_BURNING_SHIELD, "burning_shield"),
+            (CARD_OFFERING, "offering"),
+            (CARD_SNOWSTORM, "snowstorm"),
+            (CARD_CHILL, "chill"),
+            (CARD_MIST_FORM, "mist_form"),
             (CARD_MANA_CLAIM, "mana_claim"),
             (CARD_SPACE_BENDING, "space_bending"),
+            (CARD_MANA_BOLT, "mana_bolt"),
+            (CARD_RESTORATION, "restoration"),
+            (CARD_ENERGY_FLOW, "energy_flow"),
+            (CARD_UNDERGROUND_TRAVEL, "underground_travel"),
+            (CARD_MEDITATION, "meditation"),
+            (CARD_WHIRLWIND, "whirlwind"),
+            (CARD_EXPOSE, "expose"),
             (CARD_CURE, "cure"),
+            (CARD_CALL_TO_ARMS, "call_to_arms"),
+            (CARD_MIND_READ, "mind_read"),
             (CARD_WINGS_OF_WIND, "wings_of_wind"),
             (CARD_CHARM, "charm"),
-            (CARD_BOOK_OF_WISDOM, "book_of_wisdom"),
-            (CARD_TOME_OF_ALL_SPELLS, "tome_of_all_spells"),
-            (CARD_DRUIDIC_STAFF, "druidic_staff"),
-            (CARD_MYSTERIOUS_BOX, "mysterious_box"),
+            // Artifacts (25)
+            (CARD_RUBY_RING, "ruby_ring"),
+            (CARD_SAPPHIRE_RING, "sapphire_ring"),
+            (CARD_DIAMOND_RING, "diamond_ring"),
+            (CARD_EMERALD_RING, "emerald_ring"),
+            (CARD_ENDLESS_BAG_OF_GOLD, "endless_bag_of_gold"),
             (CARD_BANNER_OF_COMMAND, "banner_of_command"),
             (CARD_BANNER_OF_COURAGE, "banner_of_courage"),
             (CARD_BANNER_OF_FORTITUDE, "banner_of_fortitude"),
             (CARD_BANNER_OF_PROTECTION, "banner_of_protection"),
             (CARD_BANNER_OF_FEAR, "banner_of_fear"),
             (CARD_BANNER_OF_GLORY, "banner_of_glory"),
+            (CARD_SWORD_OF_JUSTICE, "sword_of_justice"),
+            (CARD_HORN_OF_WRATH, "horn_of_wrath"),
+            (CARD_BOW_OF_STARSDAWN, "bow_of_starsdawn"),
+            (CARD_SOUL_HARVESTER, "soul_harvester"),
+            (CARD_SHIELD_OF_THE_FALLEN_KINGS, "shield_of_the_fallen_kings"),
+            (CARD_AMULET_OF_THE_SUN, "amulet_of_the_sun"),
+            (CARD_AMULET_OF_DARKNESS, "amulet_of_darkness"),
+            (CARD_GOLDEN_GRAIL, "golden_grail"),
+            (CARD_ENDLESS_GEM_POUCH, "endless_gem_pouch"),
+            (CARD_BOOK_OF_WISDOM, "book_of_wisdom"),
+            (CARD_TOME_OF_ALL_SPELLS, "tome_of_all_spells"),
+            (CARD_CIRCLET_OF_PROFICIENCY, "circlet_of_proficiency"),
+            (CARD_DRUIDIC_STAFF, "druidic_staff"),
+            (CARD_MYSTERIOUS_BOX, "mysterious_box"),
         ];
-        for &(constant, expected_wire) in cases {
+        let all_groups: Vec<&str> = BASIC_ACTION_IDS
+            .iter()
+            .chain(HERO_CARD_IDS.iter())
+            .chain(ADVANCED_ACTION_IDS.iter())
+            .chain(SPELL_IDS.iter())
+            .chain(ARTIFACT_IDS.iter())
+            .copied()
+            .collect();
+        assert_eq!(cases.len(), 122);
+        assert_eq!(
+            all_groups.len(),
+            cases.len(),
+            "pinned wire-string table must cover every exported card group"
+        );
+        for (idx, &(constant, expected_wire)) in cases.iter().enumerate() {
             assert_eq!(constant, expected_wire);
+            assert_eq!(
+                all_groups[idx], expected_wire,
+                "canonical card slice order drifted at index {idx}"
+            );
             let def = get_card(constant)
                 .unwrap_or_else(|| panic!("exported card constant '{constant}' did not resolve"));
             assert_eq!(def.id, expected_wire);
