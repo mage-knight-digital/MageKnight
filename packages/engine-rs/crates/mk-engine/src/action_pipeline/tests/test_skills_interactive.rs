@@ -2139,8 +2139,7 @@ fn source_opening_settlement_emits_owner_crystal_and_reroll_turn_started_events(
             GameEvent::CrystalGained { player_id, color }
                 if player_id.as_str() == TEST_PLAYER_0 && *color == BasicManaColor::Blue
         )),
-        "EndTurn settling Source Opening must emit CrystalGained for the skill owner; got {:?}",
-        end_turn_res.events
+        "EndTurn settling Source Opening must emit CrystalGained for the skill owner"
     );
 
     let reroll_res = apply_enumerated_for(&mut state, &mut undo, 1, |a| {
@@ -2151,8 +2150,7 @@ fn source_opening_settlement_emits_owner_crystal_and_reroll_turn_started_events(
             e,
             GameEvent::TurnStarted { player_id, .. } if player_id.as_str() == TEST_PLAYER_0
         )),
-        "ResolveSourceOpeningReroll resuming EndTurn must emit TurnStarted; got {:?}",
-        reroll_res.events
+        "ResolveSourceOpeningReroll resuming EndTurn must emit TurnStarted"
     );
 
     // Overflow check: if the skill owner is already at max 3 crystals for the die color,
@@ -2202,10 +2200,16 @@ fn source_opening_settlement_emits_owner_crystal_and_reroll_turn_started_events(
             .events
             .iter()
             .any(|e| matches!(e, GameEvent::CrystalGained { .. })),
-        "mana-token overflow at max 3 crystals must not emit CrystalGained; got {:?}",
-        cap_res.events
+        "mana-token overflow at max 3 crystals must not emit CrystalGained"
     );
     assert_eq!(cap_state.players[0].crystals.blue, 3);
+    assert_eq!(cap_state.players[0].pure_mana.len(), 1);
+    assert_eq!(cap_state.players[0].pure_mana[0].color, ManaColor::Blue);
+    assert!(matches!(
+        cap_state.players[1].pending.active,
+        Some(mk_types::pending::ActivePending::SourceOpeningReroll { ref die_id })
+            if die_id.as_str() == DIE_1
+    ));
 
     // Solo self-settlement check: owner == returner emits exactly one CrystalGained (no duplicate).
     let (mut solo, mut solo_undo) = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_SOURCE_OPENING);
@@ -2257,8 +2261,7 @@ fn source_opening_settlement_emits_owner_crystal_and_reroll_turn_started_events(
     assert_eq!(
         crystal_events.len(),
         1,
-        "solo self-settlement must emit exactly one CrystalGained event; got {:?}",
-        solo_res.events
+        "solo self-settlement must emit exactly one CrystalGained event"
     );
 }
 
