@@ -25,7 +25,11 @@ import {
   TEST_PLAYER_0 as PROPOSER,
   TEST_PLAYER_1 as INVITEE,
 } from "./helpers/clientStateFixtures";
-import { createPixiDomHarness, spyMockPixiApplicationInit } from "./helpers/pixiDomHarness";
+import {
+  createPixiDomHarness,
+  spyMockPixiApplicationInit,
+  stubAtlasFetch,
+} from "./helpers/pixiDomHarness";
 
 const CITY_COORD = { q: 2, r: 0 } as const;
 const PROPOSE: LegalAction = {
@@ -45,6 +49,7 @@ describe("cooperative assault controls in the live game view", () => {
   it("lets the proposer open a proposal and the invitee answer it from GameView", async () => {
     const harness = createPixiDomHarness();
     const initSpy = spyMockPixiApplicationInit();
+    const fetchSpy = stubAtlasFetch();
     const loadSpy = spyOn(Assets, "load").mockImplementation(
       (async () => Texture.WHITE) as typeof Assets.load
     );
@@ -142,6 +147,7 @@ describe("cooperative assault controls in the live game view", () => {
         await harness.cleanup();
       } finally {
         loadSpy.mockRestore();
+        fetchSpy.mockRestore();
         initSpy.mockRestore();
       }
     }

@@ -3,6 +3,16 @@ import { Application, Container, Rectangle } from "pixi.js";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import type { Window } from "happy-dom";
+import {
+  CARD_MARCH,
+  CARD_WOUND,
+  TACTIC_EARLY_BIRD,
+  TACTIC_PLANNING,
+  TACTIC_RETHINK,
+  TACTIC_THE_RIGHT_MOMENT,
+  UNIT_PEASANTS,
+  UNIT_UTEM_SWORDSMEN,
+} from "@mage-knight/shared";
 import { installHappyDomGlobals } from "./domTestHarness";
 
 const noop = () => {};
@@ -146,4 +156,101 @@ export function createMockPixiApp(
   overlayLayer.sortableChildren = true;
   app.stage.addChild(overlayLayer);
   return { app, overlayLayer };
+}
+
+const MINIMAL_ATLAS = {
+  sheets: {
+    basic_actions: {
+      file: "sheets/basic_actions.webp",
+      width: 200,
+      height: 300,
+      cols: 1,
+      rows: 1,
+      cardWidth: 200,
+      cardHeight: 300,
+    },
+    spells: {
+      file: "sheets/spells.webp",
+      width: 200,
+      height: 300,
+      cols: 1,
+      rows: 1,
+      cardWidth: 200,
+      cardHeight: 300,
+    },
+    wound: {
+      file: "sheets/wound.webp",
+      width: 200,
+      height: 300,
+      cols: 1,
+      rows: 1,
+      cardWidth: 200,
+      cardHeight: 300,
+    },
+    tactics: {
+      file: "sheets/tactics.webp",
+      width: 400,
+      height: 600,
+      cols: 2,
+      rows: 2,
+      cardWidth: 200,
+      cardHeight: 300,
+    },
+    units_regular: {
+      file: "sheets/units_regular.webp",
+      width: 400,
+      height: 300,
+      cols: 2,
+      rows: 1,
+      cardWidth: 200,
+      cardHeight: 300,
+    },
+    crystals: {
+      file: "sheets/crystals.webp",
+      width: 64,
+      height: 64,
+      cols: 1,
+      rows: 1,
+      iconWidth: 64,
+      iconHeight: 64,
+    },
+  },
+  cards: {
+    basic_actions: {
+      [CARD_MARCH]: { col: 0, row: 0, color: "green" },
+    },
+    advanced_actions: {},
+    spells: {},
+    artifacts: {},
+    wound: {
+      [CARD_WOUND]: { col: 0, row: 0, color: "gray" },
+    },
+    tactics: {
+      [TACTIC_EARLY_BIRD]: { col: 0, row: 0, color: "day" },
+      [TACTIC_RETHINK]: { col: 1, row: 0, color: "day" },
+      [TACTIC_THE_RIGHT_MOMENT]: { col: 0, row: 1, color: "day" },
+      [TACTIC_PLANNING]: { col: 1, row: 1, color: "day" },
+    },
+  },
+  units: {
+    elite: {},
+    regular: {
+      [UNIT_PEASANTS]: { sheet: "units_regular", col: 0, row: 0 },
+      [UNIT_UTEM_SWORDSMEN]: { sheet: "units_regular", col: 1, row: 0 },
+    },
+  },
+  icons: {
+    crystals: {
+      red: { col: 0, row: 0 },
+    },
+  },
+};
+
+/** Serve a minimal `atlas.json`, so components that call `loadAtlas()` can mount outside a browser. */
+export function stubAtlasFetch() {
+  const impl = Object.assign(
+    async () => new Response(JSON.stringify(MINIMAL_ATLAS), { status: 200 }),
+    { preconnect: noop }
+  ) as unknown as typeof fetch;
+  return spyOn(globalThis, "fetch").mockImplementation(impl);
 }
