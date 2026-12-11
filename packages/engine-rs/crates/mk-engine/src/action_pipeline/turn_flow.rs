@@ -137,7 +137,7 @@ pub(super) fn apply_challenge_rampaging(
     })
 }
 
-pub(super) fn end_turn_result_to_apply(
+pub(crate) fn end_turn_result_to_apply(
     result: Result<end_turn::EndTurnResult, end_turn::EndTurnError>,
     state: &GameState,
 ) -> Result<ApplyResult, ApplyError> {

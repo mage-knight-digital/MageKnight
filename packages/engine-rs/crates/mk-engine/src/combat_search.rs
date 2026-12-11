@@ -1800,9 +1800,8 @@ fn build_combat_transposition_key(
         rng,
         wound_pile_count,
         game_ended,
-        mana_overload_center,
-        mana_enhancement_center,
-        source_opening_center,
+        interactive_skill_center,
+        pending_source_opening_returns,
     } = state;
 
     let player = &players[0];
@@ -1984,13 +1983,9 @@ fn build_combat_transposition_key(
         enc.write_slice(&sorted, |e, s| e.write_str(s.as_str()));
     }
 
-    let mk_types::state::SkillFlipState {
-        flipped_skills,
-        placement_turn,
-    } = skill_flip_state;
+    let mk_types::state::SkillFlipState { flipped_skills } = skill_flip_state;
     let sorted_flipped = sorted_clone(flipped_skills);
     enc.write_slice(&sorted_flipped, |e, s| e.write_str(s.as_str()));
-    enc.write_u32(*placement_turn);
 
     enc.write_if_changed(
         root_player.is_some_and(|rp| *remaining_hero_skills == rp.remaining_hero_skills),
@@ -2322,38 +2317,43 @@ fn build_combat_transposition_key(
     enc.write_option(wound_pile_count, |e, c| e.write_u32(*c));
     enc.write_bool(*game_ended);
 
-    enc.write_if_changed(
-        root.is_some_and(|r| *mana_overload_center == r.mana_overload_center),
-        |e| {
-            e.write_option(mana_overload_center, |e, c| {
-                e.write_mana_color(c.marked_color);
-                e.write_str(c.owner_id.as_str());
-                e.write_str(c.skill_id.as_str());
-            });
-        },
-    );
-    enc.write_if_changed(
-        root.is_some_and(|r| *mana_enhancement_center == r.mana_enhancement_center),
-        |e| {
-            e.write_option(mana_enhancement_center, |e, c| {
-                e.write_basic_mana_color(c.marked_color);
-                e.write_str(c.owner_id.as_str());
-                e.write_str(c.skill_id.as_str());
-                e.write_u32(c.placement_turn);
-            });
-        },
-    );
-    enc.write_if_changed(
-        root.is_some_and(|r| *source_opening_center == r.source_opening_center),
-        |e| {
-            e.write_option(source_opening_center, |e, c| {
-                e.write_str(c.owner_id.as_str());
-                e.write_str(c.skill_id.as_str());
-                e.write_option(&c.returning_player_id, |e, pid| e.write_str(pid.as_str()));
-                e.write_u32(c.used_die_count_at_return);
-            });
-        },
-    );
+    let sorted_center = sorted_clone(interactive_skill_center);
+    enc.write_slice(&sorted_center, |e, placement| {
+        let mk_types::state::InteractiveSkillPlacement {
+            skill_id,
+            owner_id,
+            placement_turn,
+            payload,
+        } = placement;
+        e.write_str(skill_id.as_str());
+        e.write_str(owner_id.as_str());
+        e.write_u32(*placement_turn);
+        match payload {
+            mk_types::state::InteractiveSkillPayload::PrayerOfWeather => e.write_u8(0),
+            mk_types::state::InteractiveSkillPayload::RitualOfPain => e.write_u8(1),
+            mk_types::state::InteractiveSkillPayload::NaturesVengeance => e.write_u8(2),
+            mk_types::state::InteractiveSkillPayload::ManaOverload { marked_color } => {
+                e.write_u8(3);
+                e.write_mana_color(*marked_color);
+            }
+            mk_types::state::InteractiveSkillPayload::ManaEnhancement { marked_color } => {
+                e.write_u8(4);
+                e.write_basic_mana_color(*marked_color);
+            }
+            mk_types::state::InteractiveSkillPayload::SourceOpening => e.write_u8(5),
+        }
+    });
+    let sorted_source_opening_returns = sorted_clone(pending_source_opening_returns);
+    enc.write_slice(&sorted_source_opening_returns, |e, returned| {
+        let mk_types::state::ReturnedSourceOpening {
+            owner_id,
+            returning_player_id,
+            used_die_count_at_return,
+        } = returned;
+        e.write_str(owner_id.as_str());
+        e.write_str(returning_player_id.as_str());
+        e.write_u32(*used_die_count_at_return);
+    });
 
     enc.write_if_changed(root.is_some_and(|r| *enemy_tokens == r.enemy_tokens), |e| {
         e.write_enemy_token_piles(enemy_tokens);
@@ -2934,11 +2934,38 @@ fn state_has_special_defeat_or_armor_reduction(state: &GameState) -> bool {
     }
 
     // Any unused skill can also supply attack or armor reduction
-    player.skills.iter().any(|skill_id| {
+    if player.skills.iter().any(|skill_id| {
         !player.skill_cooldowns.used_this_round.contains(skill_id)
             && !player.skill_cooldowns.used_this_turn.contains(skill_id)
             && !player.skill_cooldowns.used_this_combat.contains(skill_id)
             && !player.skill_flip_state.flipped_skills.contains(skill_id)
+    }) {
+        return true;
+    }
+
+    // Eligible center interactive skills can supply attack not counted by max_remaining_attack
+    // (RitualOfPain sideways wounds, ManaOverload +4 powered attack) without active_modifiers.
+    state.interactive_skill_center.iter().any(|placement| {
+        match placement.payload {
+            mk_types::state::InteractiveSkillPayload::RitualOfPain => {
+                crate::skills::skills_interactive::is_center_placement_returnable_by(
+                    state,
+                    placement,
+                    &player.id,
+                )
+            }
+            mk_types::state::InteractiveSkillPayload::ManaOverload { .. } => {
+                crate::skills::skills_interactive::is_center_placement_usable_by(
+                    state,
+                    placement,
+                    &player.id,
+                )
+            }
+            mk_types::state::InteractiveSkillPayload::PrayerOfWeather
+            | mk_types::state::InteractiveSkillPayload::NaturesVengeance
+            | mk_types::state::InteractiveSkillPayload::ManaEnhancement { .. }
+            | mk_types::state::InteractiveSkillPayload::SourceOpening => false,
+        }
     })
 }
 
@@ -4447,6 +4474,200 @@ mod tests {
             combat_transposition_key(&announced_round_end),
             "standalone key must distinguish end_of_round_announced_by for ReturnInteractiveSkill legality"
         );
+
+        let prayer_turn_0 = mk_types::state::InteractiveSkillPlacement {
+            skill_id: mk_types::ids::SkillId::from(mk_data::skills::SKILL_NOROWAS_PRAYER_OF_WEATHER),
+            owner_id: state.players[0].id.clone(),
+            placement_turn: 0,
+            payload: mk_types::state::InteractiveSkillPayload::PrayerOfWeather,
+        };
+        let prayer_turn_1 = mk_types::state::InteractiveSkillPlacement {
+            placement_turn: 1,
+            ..prayer_turn_0.clone()
+        };
+        let overload_red = mk_types::state::InteractiveSkillPlacement {
+            skill_id: mk_types::ids::SkillId::from(mk_data::skills::SKILL_TOVAK_MANA_OVERLOAD),
+            owner_id: state.players[0].id.clone(),
+            placement_turn: 0,
+            payload: mk_types::state::InteractiveSkillPayload::ManaOverload {
+                marked_color: mk_types::enums::ManaColor::Red,
+            },
+        };
+        let overload_blue = mk_types::state::InteractiveSkillPlacement {
+            payload: mk_types::state::InteractiveSkillPayload::ManaOverload {
+                marked_color: mk_types::enums::ManaColor::Blue,
+            },
+            ..overload_red.clone()
+        };
+
+        let mut with_prayer_t0 = state.clone();
+        with_prayer_t0.interactive_skill_center.push(prayer_turn_0.clone());
+        let mut with_prayer_t1 = state.clone();
+        with_prayer_t1.interactive_skill_center.push(prayer_turn_1);
+        assert_ne!(
+            combat_transposition_key(&state),
+            combat_transposition_key(&with_prayer_t0),
+            "key must distinguish empty vs populated interactive_skill_center"
+        );
+        assert_ne!(
+            combat_transposition_key(&with_prayer_t0),
+            combat_transposition_key(&with_prayer_t1),
+            "key must distinguish interactive skill placement_turn"
+        );
+        assert_ne!(
+            combat_transposition_key_with_root(&with_prayer_t0, &state),
+            combat_transposition_key_with_root(&with_prayer_t1, &state),
+            "root-relative key must distinguish interactive skill placement_turn"
+        );
+
+        let mut with_overload_red = state.clone();
+        with_overload_red.interactive_skill_center.push(overload_red.clone());
+        let mut with_overload_blue = state.clone();
+        with_overload_blue.interactive_skill_center.push(overload_blue);
+        assert_ne!(
+            combat_transposition_key(&with_overload_red),
+            combat_transposition_key(&with_overload_blue),
+            "key must distinguish interactive skill payload values"
+        );
+
+        let mut order_ab = state.clone();
+        order_ab.interactive_skill_center = vec![prayer_turn_0.clone(), overload_red.clone()];
+        let mut order_ba = state.clone();
+        order_ba.interactive_skill_center = vec![overload_red, prayer_turn_0];
+        assert_eq!(
+            combat_transposition_key(&order_ab),
+            combat_transposition_key(&order_ba),
+            "key must canonicalize interactive_skill_center order"
+        );
+        assert_eq!(
+            combat_transposition_key_with_root(&order_ab, &order_ab),
+            combat_transposition_key_with_root(&order_ba, &order_ab),
+            "root-relative key must canonicalize interactive_skill_center order"
+        );
+
+        let mut with_source_return_0 = state.clone();
+        with_source_return_0
+            .pending_source_opening_returns
+            .push(mk_types::state::ReturnedSourceOpening {
+                owner_id: state.players[0].id.clone(),
+                returning_player_id: state.players[0].id.clone(),
+                used_die_count_at_return: 0,
+            });
+        let mut with_source_return_1 = state.clone();
+        with_source_return_1
+            .pending_source_opening_returns
+            .push(mk_types::state::ReturnedSourceOpening {
+                owner_id: state.players[0].id.clone(),
+                returning_player_id: state.players[0].id.clone(),
+                used_die_count_at_return: 1,
+            });
+        assert_ne!(
+            combat_transposition_key(&state),
+            combat_transposition_key(&with_source_return_0),
+            "key must distinguish empty vs populated pending_source_opening_returns"
+        );
+        assert_ne!(
+            combat_transposition_key(&with_source_return_0),
+            combat_transposition_key(&with_source_return_1),
+            "key must distinguish used_die_count_at_return in pending_source_opening_returns"
+        );
+    }
+
+    #[test]
+    fn upper_bound_accounts_for_eligible_ritual_of_pain_and_mana_overload_in_center() {
+        use mk_data::cards::CARD_WOUND;
+        use mk_data::enemies::ENEMY_CURSED_HAGS;
+        use mk_data::skills::{SKILL_ARYTHEA_RITUAL_OF_PAIN, SKILL_TOVAK_MANA_OVERLOAD};
+        use mk_types::enums::{CombatPhase, ManaColor};
+        use mk_types::ids::SkillId;
+        use mk_types::state::{
+            InteractiveSkillPayload, InteractiveSkillPlacement, ManaToken, ManaTokenSource,
+        };
+
+        let weights = CombatEvalWeights::default();
+        let config = CombatSearchConfig {
+            node_limit: 50_000,
+            seed_rollouts: 0,
+            ..CombatSearchConfig::default()
+        };
+
+        // 1. Solo Turn 1 Attack phase: Ritual of Pain in center (placed Turn 0), only a Wound in hand
+        //    vs Prowlers (armor 3, fame 2). Returning Ritual of Pain lets the Wound play sideways for +3 Attack.
+        let mut ritual_state =
+            setup_combat_state(&[&format_enemy_token_id(ENEMY_PROWLERS, 1)], vec![CARD_WOUND]);
+        ritual_state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        ritual_state.turn_number = 1;
+        let ritual_id = SkillId::from(SKILL_ARYTHEA_RITUAL_OF_PAIN);
+        ritual_state.players[0].skills = vec![ritual_id.clone()];
+        ritual_state.players[0]
+            .skill_cooldowns
+            .used_this_round
+            .push(ritual_id.clone());
+        ritual_state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .push(ritual_id.clone());
+        ritual_state
+            .interactive_skill_center
+            .push(InteractiveSkillPlacement {
+                skill_id: ritual_id,
+                owner_id: ritual_state.players[0].id.clone(),
+                placement_turn: 0,
+                payload: InteractiveSkillPayload::RitualOfPain,
+            });
+        let ritual_pre = PreCombatSnapshot::from_state(&ritual_state);
+        let ritual_ub = upper_bound(&ritual_state, &ritual_pre, 2, &weights);
+        let ritual_res = search_combat(&ritual_state, &config);
+        assert!(
+            ritual_ub >= ritual_res.score,
+            "upper_bound ({ritual_ub}) must be >= achievable score ({}) with RitualOfPain in center",
+            ritual_res.score
+        );
+        assert_eq!(ritual_res.fame_gained, 2);
+
+        // 2. Solo Turn 1 Attack phase: Mana Overload (Red) in center (placed Turn 0) + Rage + Red mana
+        //    vs Cursed Hags (armor 5, fame 3). Powered Rage (4) + Mana Overload (+4) = 8 >= 5.
+        let mut overload_state = setup_combat_state(
+            &[&format_enemy_token_id(ENEMY_CURSED_HAGS, 1)],
+            vec![CARD_RAGE],
+        );
+        overload_state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        overload_state.turn_number = 1;
+        overload_state.source.dice.clear();
+        overload_state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        let overload_id = SkillId::from(SKILL_TOVAK_MANA_OVERLOAD);
+        overload_state.players[0].skills = vec![overload_id.clone()];
+        overload_state.players[0]
+            .skill_cooldowns
+            .used_this_round
+            .push(overload_id.clone());
+        overload_state.players[0]
+            .skill_flip_state
+            .flipped_skills
+            .push(overload_id.clone());
+        overload_state
+            .interactive_skill_center
+            .push(InteractiveSkillPlacement {
+                skill_id: overload_id,
+                owner_id: overload_state.players[0].id.clone(),
+                placement_turn: 0,
+                payload: InteractiveSkillPayload::ManaOverload {
+                    marked_color: ManaColor::Red,
+                },
+            });
+        let overload_pre = PreCombatSnapshot::from_state(&overload_state);
+        let overload_ub = upper_bound(&overload_state, &overload_pre, 3, &weights);
+        let overload_res = search_combat(&overload_state, &config);
+        assert!(
+            overload_ub >= overload_res.score,
+            "upper_bound ({overload_ub}) must be >= achievable score ({}) with ManaOverload in center",
+            overload_res.score
+        );
+        assert_eq!(overload_res.fame_gained, 3);
     }
 
     #[test]

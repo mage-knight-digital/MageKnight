@@ -88,7 +88,11 @@ fn source_opening_skip_and_die_keep_their_original_indices_and_are_private() {
         1,
         &format!("Reroll {:?} die", selected_before.color),
     );
-    assert!(skipped.source_opening_center.is_some());
+    assert!(skipped.interactive_skill_center.iter().any(|p| {
+        p.skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING
+            && p.owner_id == skipped.players[0].id
+            && p.payload == mk_types::state::InteractiveSkillPayload::SourceOpening
+    }));
     assert_eq!(skipped.rng.counter, state.rng.counter);
     assert_eq!(skipped.source.dice, state.source.dice);
     assert!(rerolled.rng.counter > state.rng.counter);

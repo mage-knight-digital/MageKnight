@@ -191,9 +191,6 @@ pub struct SkillCooldowns {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SkillFlipState {
     pub flipped_skills: Vec<SkillId>,
-    /// Turn number when the last interactive skill was placed in center.
-    /// Used for solo self-return window tracking.
-    pub placement_turn: u32,
 }
 
 /// Master of Chaos state (Krang).
@@ -871,30 +868,44 @@ pub struct CooperativeAssaultProposal {
     pub accepted_player_idxs: Vec<usize>,
 }
 
-/// Mana Overload skill center state.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct ManaOverloadCenter {
-    pub marked_color: ManaColor,
-    pub owner_id: PlayerId,
-    pub skill_id: SkillId,
+/// Skill-specific payload for an unreturned interactive skill placed in the center.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum InteractiveSkillPayload {
+    PrayerOfWeather,
+    RitualOfPain,
+    NaturesVengeance,
+    ManaOverload { marked_color: ManaColor },
+    ManaEnhancement { marked_color: BasicManaColor },
+    SourceOpening,
 }
 
-/// Mana Enhancement skill center state.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct ManaEnhancementCenter {
-    pub marked_color: BasicManaColor,
-    pub owner_id: PlayerId,
+impl InteractiveSkillPayload {
+    /// Whether this placement can be returned manually via `ReturnInteractiveSkill`.
+    /// Mana Overload auto-triggers on an eligible matching powered play and cannot be returned manually.
+    pub fn is_manually_returnable(&self) -> bool {
+        !matches!(self, Self::ManaOverload { .. })
+    }
+
+    /// Whether returning this placement requires active combat.
+    pub fn requires_combat_to_return(&self) -> bool {
+        matches!(self, Self::NaturesVengeance)
+    }
+}
+
+/// An unreturned interactive skill currently sitting in the center.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct InteractiveSkillPlacement {
     pub skill_id: SkillId,
-    /// Turn number when this was placed (for solo self-return window).
+    pub owner_id: PlayerId,
     pub placement_turn: u32,
+    pub payload: InteractiveSkillPayload,
 }
 
-/// Source Opening skill center state.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct SourceOpeningCenter {
+/// Post-return end-of-turn settlement tracking for Goldyx's Source Opening.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct ReturnedSourceOpening {
     pub owner_id: PlayerId,
-    pub skill_id: SkillId,
-    pub returning_player_id: Option<PlayerId>,
+    pub returning_player_id: PlayerId,
     pub used_die_count_at_return: u32,
 }
 
@@ -1043,10 +1054,9 @@ pub struct GameState {
     pub pending_cooperative_assault: Option<CooperativeAssaultProposal>,
     pub final_score_result: Option<crate::scoring::FinalScoreResult>,
 
-    // Interactive skill centers
-    pub mana_overload_center: Option<ManaOverloadCenter>,
-    pub mana_enhancement_center: Option<ManaEnhancementCenter>,
-    pub source_opening_center: Option<SourceOpeningCenter>,
+    // Interactive skill center
+    pub interactive_skill_center: Vec<InteractiveSkillPlacement>,
+    pub pending_source_opening_returns: Vec<ReturnedSourceOpening>,
 
     // Solo mode
     pub dummy_player: Option<DummyPlayer>,

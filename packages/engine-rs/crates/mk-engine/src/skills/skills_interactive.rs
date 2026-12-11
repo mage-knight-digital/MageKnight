@@ -1,16 +1,23 @@
 //! Interactive skills: prayer of weather, ritual of pain, nature's vengeance,
 //! return interactive skill, master of chaos, mana overload, source opening.
+//!
+//! Unreturned center occupancy lives explicitly in `GameState::interactive_skill_center`
+//! keyed by `(skill_id, owner_id)` with per-placement `placement_turn` and typed
+//! `InteractiveSkillPayload`, while post-return Source Opening end-of-turn settlement
+//! lives in `GameState::pending_source_opening_returns`. Genuine mechanical modifiers
+//! (such as Nature's Vengeance's `NaturesVengeanceAttackBonus`) are kept separate from
+//! occupancy.
 
 use mk_data::cards::CARD_WOUND;
 use mk_data::skills::{
     SKILL_ARYTHEA_RITUAL_OF_PAIN, SKILL_BRAEVALAR_NATURES_VENGEANCE, SKILL_GOLDYX_SOURCE_OPENING,
-    SKILL_KRANG_MANA_ENHANCEMENT, SKILL_KRANG_MASTER_OF_CHAOS, SKILL_NOROWAS_PRAYER_OF_WEATHER,
-    SKILL_TOVAK_MANA_OVERLOAD,
+    SKILL_KRANG_MASTER_OF_CHAOS, SKILL_TOVAK_MANA_OVERLOAD,
 };
 use mk_types::enums::*;
-use mk_types::ids::{SkillId, SourceDieId};
-use mk_types::state::*;
+use mk_types::ids::{PlayerId, SkillId, SourceDieId};
+use mk_types::modifier::{ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource};
 use mk_types::pending::ActivePending;
+use mk_types::state::*;
 
 use crate::{combat_resolution, effect_queue};
 use crate::undo::UndoStack;
@@ -20,86 +27,190 @@ use super::activation as skills;
 
 
 // =============================================================================
-// Interactive skill handlers
+// Interactive skill center lifecycle helpers
 // =============================================================================
 
-/// Public wrapper for `place_skill_in_center` (used by card_play.rs).
-pub fn place_skill_in_center_pub(state: &mut GameState, player_idx: usize, skill_id: &SkillId) {
-    place_skill_in_center(state, player_idx, skill_id);
+/// Remove only `OtherPlayers` mechanical modifiers created by `(skill_id, owner_id)`.
+/// Never touches `SelfScope` or `OneEnemy` modifiers owned by that player.
+fn remove_center_modifiers_for_placement(
+    active_modifiers: &mut Vec<ActiveModifier>,
+    skill_id: &SkillId,
+    owner_id: &PlayerId,
+) {
+    active_modifiers.retain(|m| {
+        !(matches!(
+            &m.source,
+            ModifierSource::Skill {
+                skill_id: sid,
+                player_id: oid,
+            } if sid == skill_id && oid == owner_id
+        ) && matches!(m.scope, ModifierScope::OtherPlayers))
+    });
+}
+
+/// Place an interactive skill in the center: flip face-down, upsert explicit placement
+/// with per-placement `placement_turn`, and attach any genuine `OtherPlayers` mechanical modifier.
+pub(crate) fn place_skill_in_center(
+    state: &mut GameState,
+    player_idx: usize,
+    skill_id: &SkillId,
+    payload: InteractiveSkillPayload,
+) {
+    let owner_id = state.players[player_idx].id.clone();
+
+    let flipped = &mut state.players[player_idx].skill_flip_state.flipped_skills;
+    if !flipped.contains(skill_id) {
+        flipped.push(skill_id.clone());
+    }
+
+    // Guarantee at most one placement (and mechanical center modifier) per (skill_id, owner_id).
+    state
+        .interactive_skill_center
+        .retain(|p| !(p.skill_id == *skill_id && p.owner_id == owner_id));
+    remove_center_modifiers_for_placement(&mut state.active_modifiers, skill_id, &owner_id);
+
+    state.interactive_skill_center.push(InteractiveSkillPlacement {
+        skill_id: skill_id.clone(),
+        owner_id,
+        placement_turn: state.turn_number,
+        payload,
+    });
+
+    if matches!(payload, InteractiveSkillPayload::NaturesVengeance) {
+        skills::push_skill_modifier(
+            state,
+            player_idx,
+            skill_id,
+            ModifierDuration::Round,
+            ModifierScope::OtherPlayers,
+            ModifierEffect::NaturesVengeanceAttackBonus { amount: 1 },
+        );
+    }
+}
+
+/// Uniform cooperative/solo eligibility shared by `ReturnInteractiveSkill` and `ManaOverload`.
+/// - Multiplayer (`dummy_player.is_none()`): any player other than the owner.
+/// - Solo (`dummy_player.is_some()`): the owner on the next turn only (`turn == placement_turn + 1`).
+pub(crate) fn is_center_placement_usable_by(
+    state: &GameState,
+    placement: &InteractiveSkillPlacement,
+    player_id: &PlayerId,
+) -> bool {
+    if state.dummy_player.is_some() {
+        placement.owner_id == *player_id
+            && state.turn_number == placement.placement_turn.saturating_add(1)
+    } else {
+        placement.owner_id != *player_id
+    }
+}
+
+/// End-of-round gate for `ReturnInteractiveSkill`: once end-of-round is announced, a player
+/// whose final turn has already ended can no longer return center skills.
+fn can_player_return_interactive_skills(state: &GameState, player_id: &PlayerId) -> bool {
+    if state.end_of_round_announced_by.is_none() {
+        return true;
+    }
+    let is_active = state
+        .turn_order
+        .get(state.current_player_index as usize)
+        .is_some_and(|active_id| active_id == player_id);
+    is_active || state.players_with_final_turn.contains(player_id)
+}
+
+/// Full manual-return eligibility predicate for a center placement: combines the end-of-round
+/// final-turn gate, manual returnability, combat requirement, and cooperative/solo ownership window.
+pub(crate) fn is_center_placement_returnable_by(
+    state: &GameState,
+    placement: &InteractiveSkillPlacement,
+    player_id: &PlayerId,
+) -> bool {
+    can_player_return_interactive_skills(state, player_id)
+        && placement.payload.is_manually_returnable()
+        && (!placement.payload.requires_combat_to_return() || state.combat.is_some())
+        && is_center_placement_usable_by(state, placement, player_id)
+}
+
+/// Auto-trigger and consume an eligible `ManaOverload` center placement matching `consumed_color`.
+pub(crate) fn consume_mana_overload_for_player(
+    state: &mut GameState,
+    player_idx: usize,
+    consumed_color: ManaColor,
+) -> bool {
+    let player_id = &state.players[player_idx].id;
+    let Some(idx) = state.interactive_skill_center.iter().position(|p| {
+        matches!(
+            p.payload,
+            InteractiveSkillPayload::ManaOverload { marked_color } if marked_color == consumed_color
+        ) && is_center_placement_usable_by(state, p, player_id)
+    }) else {
+        return false;
+    };
+    let placement = state.interactive_skill_center.remove(idx);
+    remove_center_modifiers_for_placement(
+        &mut state.active_modifiers,
+        &placement.skill_id,
+        &placement.owner_id,
+    );
+    true
+}
+
+/// Remove all center placements matching `should_expire` and strip their `OtherPlayers`
+/// mechanical modifiers.
+fn expire_interactive_skills_where(
+    state: &mut GameState,
+    mut should_expire: impl FnMut(&InteractiveSkillPlacement) -> bool,
+) {
+    let mut expired = Vec::new();
+    state.interactive_skill_center.retain(|p| {
+        if should_expire(p) {
+            expired.push((p.skill_id.clone(), p.owner_id.clone()));
+            false
+        } else {
+            true
+        }
+    });
+    for (skill_id, owner_id) in &expired {
+        remove_center_modifiers_for_placement(&mut state.active_modifiers, skill_id, owner_id);
+    }
+}
+
+/// Expire all center placements owned by `player_id` and their `OtherPlayers` mechanical modifiers.
+/// Used on multiplayer turn start, skipped flipped-token turns, and extended consecutive turns
+/// (`The Right Moment` and `Time Bending`).
+pub(crate) fn expire_interactive_skills_for_player(
+    state: &mut GameState,
+    player_id: &PlayerId,
+) {
+    expire_interactive_skills_where(state, |p| p.owner_id == *player_id);
+}
+
+/// Solo turn start: expire each placement owned by `player_id` independently once its next-turn
+/// return window (`placement_turn + 1`) has passed.
+pub(crate) fn expire_solo_interactive_skills(state: &mut GameState, player_id: &PlayerId) {
+    let turn_number = state.turn_number;
+    expire_interactive_skills_where(state, |p| {
+        p.owner_id == *player_id && turn_number > p.placement_turn.saturating_add(1)
+    });
+}
+
+/// Clear all remaining center placements (and their `OtherPlayers` modifiers) and unsettled
+/// Source Opening returns at round end or terminal game end, expiring any Turn-duration modifiers
+/// held by unsettled returners so allowances such as `ExtraSourceDie` cannot leak into the next round.
+pub(crate) fn clear_interactive_skill_center_for_round(state: &mut GameState) {
+    for entry in &state.pending_source_opening_returns {
+        crate::action_pipeline::expire_modifiers_turn_end(
+            &mut state.active_modifiers,
+            &entry.returning_player_id,
+        );
+    }
+    expire_interactive_skills_where(state, |_| true);
+    state.pending_source_opening_returns.clear();
 }
 
 
-/// Place an interactive skill in the center (flip + push Round/OtherPlayers markers).
-pub(crate) fn place_skill_in_center(state: &mut GameState, player_idx: usize, skill_id: &SkillId) {
-    use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope, RuleOverride, TerrainOrAll};
-
-    // Flip skill face-down and record placement turn
-    let player = &mut state.players[player_idx];
-    if !player.skill_flip_state.flipped_skills.contains(skill_id) {
-        player.skill_flip_state.flipped_skills.push(skill_id.clone());
-    }
-    player.skill_flip_state.placement_turn = state.turn_number;
-
-    // Add center marker modifiers (Round duration, OtherPlayers scope)
-    match skill_id.as_str() {
-        SKILL_NOROWAS_PRAYER_OF_WEATHER => {
-            skills::push_skill_modifier(state, player_idx, skill_id,
-                ModifierDuration::Round, ModifierScope::OtherPlayers,
-                ModifierEffect::TerrainCost {
-                    terrain: TerrainOrAll::All,
-                    amount: 0,
-                    minimum: 0,
-                    replace_cost: None,
-                    coordinate: None,
-                });
-        }
-        SKILL_ARYTHEA_RITUAL_OF_PAIN => {
-            skills::push_skill_modifier(state, player_idx, skill_id,
-                ModifierDuration::Round, ModifierScope::OtherPlayers,
-                ModifierEffect::RuleOverride { rule: RuleOverride::WoundsPlayableSideways });
-            skills::push_skill_modifier(state, player_idx, skill_id,
-                ModifierDuration::Round, ModifierScope::OtherPlayers,
-                ModifierEffect::SidewaysValue {
-                    new_value: 3, for_wounds: true, condition: None,
-                    mana_color: None, for_card_types: vec![],
-                });
-        }
-        SKILL_BRAEVALAR_NATURES_VENGEANCE => {
-            skills::push_skill_modifier(state, player_idx, skill_id,
-                ModifierDuration::Round, ModifierScope::OtherPlayers,
-                ModifierEffect::NaturesVengeanceAttackBonus { amount: 1 });
-        }
-        SKILL_TOVAK_MANA_OVERLOAD => {
-            // No OtherPlayers modifier — center state is in state.mana_overload_center.
-            // Auto-returns on trigger, not manually returnable.
-        }
-        SKILL_KRANG_MANA_ENHANCEMENT => {
-            // Dummy marker for returnable_skills detection
-            skills::push_skill_modifier(state, player_idx, skill_id,
-                ModifierDuration::Round, ModifierScope::OtherPlayers,
-                ModifierEffect::TerrainCost {
-                    terrain: TerrainOrAll::All,
-                    amount: 0,
-                    minimum: 0,
-                    replace_cost: None,
-                    coordinate: None,
-                });
-        }
-        SKILL_GOLDYX_SOURCE_OPENING => {
-            // Dummy marker for returnable_skills detection
-            skills::push_skill_modifier(state, player_idx, skill_id,
-                ModifierDuration::Round, ModifierScope::OtherPlayers,
-                ModifierEffect::TerrainCost {
-                    terrain: TerrainOrAll::All,
-                    amount: 0,
-                    minimum: 0,
-                    replace_cost: None,
-                    coordinate: None,
-                });
-        }
-        _ => {}
-    }
-}
+// =============================================================================
+// Interactive skill handlers
+// =============================================================================
 
 
 /// Prayer of Weather: terrain cost -2 for owner, place in center.
@@ -121,7 +232,12 @@ pub(crate) fn apply_prayer_of_weather(
             coordinate: None,
         });
 
-    place_skill_in_center(state, player_idx, skill_id);
+    place_skill_in_center(
+        state,
+        player_idx,
+        skill_id,
+        InteractiveSkillPayload::PrayerOfWeather,
+    );
 
     Ok(ApplyResult { needs_reenumeration: true, game_ended: false, events: Vec::new() })
 }
@@ -133,7 +249,6 @@ pub(crate) fn apply_ritual_of_pain(
     player_idx: usize,
     skill_id: &SkillId,
 ) -> Result<ApplyResult, ApplyError> {
-    use mk_types::effect::CardEffect;
     use mk_types::pending::ChoiceResolution;
 
     let wound_count = state.players[player_idx].hand.iter()
@@ -142,26 +257,22 @@ pub(crate) fn apply_ritual_of_pain(
 
     if wound_count == 0 {
         // No wounds — skip straight to center placement
-        place_skill_in_center(state, player_idx, skill_id);
+        place_skill_in_center(
+            state,
+            player_idx,
+            skill_id,
+            InteractiveSkillPayload::RitualOfPain,
+        );
     } else {
-        // Build options: "Discard 0", "Discard 1", optionally "Discard 2"
+        // Options 0..=max_wounds — choice_index IS the discard count
         let max_wounds = wound_count.min(2);
-        let mut options = Vec::new();
-        for _i in 0..=max_wounds {
-            options.push(CardEffect::Noop); // placeholder — choice_index IS the discard count
-        }
-
-        state.players[player_idx].pending.active = Some(ActivePending::Choice(
-            mk_types::pending::PendingChoice {
-                card_id: None,
-                skill_id: Some(skill_id.clone()),
-                unit_instance_id: None,
-                options,
-                continuation: vec![],
-                movement_bonus_applied: false,
-                resolution: ChoiceResolution::RitualOfPainDiscard { max_wounds },
-            },
-        ));
+        super::set_skill_placeholder_choice(
+            state,
+            player_idx,
+            skill_id,
+            max_wounds + 1,
+            ChoiceResolution::RitualOfPainDiscard { max_wounds },
+        );
     }
 
     Ok(ApplyResult { needs_reenumeration: true, game_ended: false, events: Vec::new() })
@@ -193,7 +304,12 @@ pub(crate) fn execute_ritual_of_pain_discard(
         *count += (choice_index - wounds_to_remove) as u32;
     }
 
-    place_skill_in_center(state, player_idx, &skill_id);
+    place_skill_in_center(
+        state,
+        player_idx,
+        &skill_id,
+        InteractiveSkillPayload::RitualOfPain,
+    );
 }
 
 
@@ -203,7 +319,6 @@ pub(crate) fn apply_natures_vengeance(
     player_idx: usize,
     skill_id: &SkillId,
 ) -> Result<ApplyResult, ApplyError> {
-    use mk_types::effect::CardEffect;
     use mk_types::pending::ChoiceResolution;
 
     let combat = state.combat.as_ref()
@@ -226,27 +341,24 @@ pub(crate) fn apply_natures_vengeance(
         }
         1 => {
             apply_natures_vengeance_effects(state, player_idx, &eligible[0]);
-            place_skill_in_center(state, player_idx, skill_id);
+            place_skill_in_center(
+                state,
+                player_idx,
+                skill_id,
+                InteractiveSkillPayload::NaturesVengeance,
+            );
         }
-        _ => {
-            let mut options = Vec::new();
-            for _ in &eligible {
-                options.push(CardEffect::Noop); // placeholder
-            }
-            state.players[player_idx].pending.active = Some(ActivePending::Choice(
-                mk_types::pending::PendingChoice {
-                    card_id: None,
-                    skill_id: Some(skill_id.clone()),
-                    unit_instance_id: None,
-                    options,
-                    continuation: vec![],
-                    movement_bonus_applied: false,
-                    resolution: ChoiceResolution::NaturesVengeanceTarget {
-                        eligible_enemy_ids: eligible,
-                        is_return: false,
-                    },
+        count => {
+            super::set_skill_placeholder_choice(
+                state,
+                player_idx,
+                skill_id,
+                count,
+                ChoiceResolution::NaturesVengeanceTarget {
+                    eligible_enemy_ids: eligible,
+                    is_return: false,
                 },
-            ));
+            );
         }
     }
 
@@ -294,7 +406,12 @@ pub(crate) fn execute_natures_vengeance_target(
         apply_natures_vengeance_effects(state, player_idx, enemy_id);
         if !is_return {
             let skill_id = SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE);
-            place_skill_in_center(state, player_idx, &skill_id);
+            place_skill_in_center(
+                state,
+                player_idx,
+                &skill_id,
+                InteractiveSkillPayload::NaturesVengeance,
+            );
         }
     }
 }
@@ -309,80 +426,89 @@ pub(crate) fn apply_return_interactive_skill(
     use mk_types::modifier::*;
     use mk_types::pending::ChoiceResolution;
 
-    // Find owner by scanning modifiers (prefer different-player owner; fallback to self in solo)
-    let returner_id = &state.players[player_idx].id;
-    let owner_id = state.active_modifiers.iter()
-        .find_map(|m| {
-            if let ModifierSource::Skill { skill_id: sid, player_id: owner } = &m.source {
-                if sid.as_str() == skill_id.as_str() && *owner != *returner_id {
-                    return Some(owner.clone());
-                }
-            }
-            None
-        })
-        .or_else(|| {
-            // Solo self-return: owner == returner
-            if state.dummy_player.is_some() {
-                state.active_modifiers.iter().find_map(|m| {
-                    if let ModifierSource::Skill { skill_id: sid, player_id: owner } = &m.source {
-                        if sid.as_str() == skill_id.as_str() && *owner == *returner_id {
-                            return Some(owner.clone());
-                        }
-                    }
-                    None
-                })
-            } else {
-                None
-            }
-        })
-        .ok_or_else(|| ApplyError::InternalError(
-            format!("ReturnInteractiveSkill: no center modifier for {}", skill_id.as_str())
-        ))?;
+    let returner_id = state.players[player_idx].id.clone();
 
-    // Remove ALL center modifiers matching this skill + owner
-    let skill_str = skill_id.as_str().to_string();
-    let owner_clone = owner_id.clone();
-    state.active_modifiers.retain(|m| {
-        !matches!(&m.source, ModifierSource::Skill { skill_id: sid, player_id: owner }
-            if sid.as_str() == skill_str && *owner == owner_clone)
-    });
+    let placement_idx = state
+        .interactive_skill_center
+        .iter()
+        .position(|p| {
+            p.skill_id == *skill_id && is_center_placement_returnable_by(state, p, &returner_id)
+        })
+        .ok_or_else(|| {
+            ApplyError::InternalError(format!(
+                "ReturnInteractiveSkill: no eligible center placement for {}",
+                skill_id.as_str()
+            ))
+        })?;
 
-    // Apply return benefit per skill
-    match skill_id.as_str() {
-        SKILL_NOROWAS_PRAYER_OF_WEATHER => {
-            skills::push_skill_modifier(state, player_idx, skill_id,
-                ModifierDuration::Turn, ModifierScope::SelfScope,
+    let placement = state.interactive_skill_center.remove(placement_idx);
+    remove_center_modifiers_for_placement(
+        &mut state.active_modifiers,
+        &placement.skill_id,
+        &placement.owner_id,
+    );
+
+    match placement.payload {
+        InteractiveSkillPayload::PrayerOfWeather => {
+            skills::push_skill_modifier(
+                state,
+                player_idx,
+                skill_id,
+                ModifierDuration::Turn,
+                ModifierScope::SelfScope,
                 ModifierEffect::TerrainCost {
                     terrain: TerrainOrAll::All,
                     amount: -1,
                     minimum: 1,
                     replace_cost: None,
                     coordinate: None,
-                });
+                },
+            );
         }
-        SKILL_ARYTHEA_RITUAL_OF_PAIN => {
-            skills::push_skill_modifier(state, player_idx, skill_id,
-                ModifierDuration::Turn, ModifierScope::SelfScope,
-                ModifierEffect::RuleOverride { rule: RuleOverride::WoundsPlayableSideways });
-            skills::push_skill_modifier(state, player_idx, skill_id,
-                ModifierDuration::Turn, ModifierScope::SelfScope,
+        InteractiveSkillPayload::RitualOfPain => {
+            skills::push_skill_modifier(
+                state,
+                player_idx,
+                skill_id,
+                ModifierDuration::Turn,
+                ModifierScope::SelfScope,
+                ModifierEffect::RuleOverride {
+                    rule: RuleOverride::WoundsPlayableSideways,
+                },
+            );
+            skills::push_skill_modifier(
+                state,
+                player_idx,
+                skill_id,
+                ModifierDuration::Turn,
+                ModifierScope::SelfScope,
                 ModifierEffect::SidewaysValue {
-                    new_value: 3, for_wounds: true, condition: None,
-                    mana_color: None, for_card_types: vec![],
-                });
+                    new_value: 3,
+                    for_wounds: true,
+                    condition: None,
+                    mana_color: None,
+                    for_card_types: vec![],
+                },
+            );
         }
-        SKILL_BRAEVALAR_NATURES_VENGEANCE => {
-            // Trigger enemy selection for returner
-            let combat = state.combat.as_ref()
-                .ok_or_else(|| ApplyError::InternalError("ReturnNaturesVengeance: no combat".into()))?;
+        InteractiveSkillPayload::NaturesVengeance => {
+            let combat = state.combat.as_ref().ok_or_else(|| {
+                ApplyError::InternalError("ReturnNaturesVengeance: no combat".into())
+            })?;
 
-            let eligible: Vec<String> = combat.enemies.iter()
+            let eligible: Vec<String> = combat
+                .enemies
+                .iter()
                 .filter(|e| {
-                    !e.is_defeated && !e.is_summoner_hidden
-                    && mk_data::enemies::get_enemy(e.enemy_id.as_str()).is_some_and( |def| {
-                        !combat_resolution::has_ability(def, EnemyAbilityType::Summon)
-                        && !combat_resolution::has_ability(def, EnemyAbilityType::SummonGreen)
-                    })
+                    !e.is_defeated
+                        && !e.is_summoner_hidden
+                        && mk_data::enemies::get_enemy(e.enemy_id.as_str()).is_some_and(|def| {
+                            !combat_resolution::has_ability(def, EnemyAbilityType::Summon)
+                                && !combat_resolution::has_ability(
+                                    def,
+                                    EnemyAbilityType::SummonGreen,
+                                )
+                        })
                 })
                 .map(|e| e.instance_id.as_str().to_string())
                 .collect();
@@ -392,55 +518,56 @@ pub(crate) fn apply_return_interactive_skill(
                 1 => {
                     apply_natures_vengeance_effects(state, player_idx, &eligible[0]);
                 }
-                _ => {
-                    let mut options = Vec::new();
-                    for _ in &eligible {
-                        options.push(mk_types::effect::CardEffect::Noop);
-                    }
-                    state.players[player_idx].pending.active = Some(ActivePending::Choice(
-                        mk_types::pending::PendingChoice {
-                            card_id: None,
-                            skill_id: Some(skill_id.clone()),
-                            unit_instance_id: None,
-                            options,
-                            continuation: vec![],
-                            movement_bonus_applied: false,
-                            resolution: ChoiceResolution::NaturesVengeanceTarget {
-                                eligible_enemy_ids: eligible,
-                                is_return: true,
-                            },
+                count => {
+                    super::set_skill_placeholder_choice(
+                        state,
+                        player_idx,
+                        skill_id,
+                        count,
+                        ChoiceResolution::NaturesVengeanceTarget {
+                            eligible_enemy_ids: eligible,
+                            is_return: true,
                         },
-                    ));
+                    );
                 }
             }
         }
-        SKILL_KRANG_MANA_ENHANCEMENT => {
-            // Grant returner 1 mana token of marked color
-            if let Some(center) = state.mana_enhancement_center.take() {
-                let mana_color = ManaColor::from(center.marked_color);
-                state.players[player_idx].pure_mana.push(ManaToken {
-                    color: mana_color,
-                    source: ManaTokenSource::Effect,
-                    cannot_power_spells: false,
+        InteractiveSkillPayload::ManaEnhancement { marked_color } => {
+            state.players[player_idx].pure_mana.push(ManaToken {
+                color: ManaColor::from(marked_color),
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            });
+        }
+        InteractiveSkillPayload::SourceOpening => {
+            skills::push_skill_modifier(
+                state,
+                player_idx,
+                skill_id,
+                ModifierDuration::Turn,
+                ModifierScope::SelfScope,
+                ModifierEffect::RuleOverride {
+                    rule: RuleOverride::ExtraSourceDie,
+                },
+            );
+            state
+                .pending_source_opening_returns
+                .push(ReturnedSourceOpening {
+                    owner_id: placement.owner_id,
+                    returning_player_id: returner_id,
+                    used_die_count_at_return: state.players[player_idx].used_die_ids.len() as u32,
                 });
-            }
         }
-        SKILL_GOLDYX_SOURCE_OPENING => {
-            // Grant ExtraSourceDie modifier to returner
-            skills::push_skill_modifier(state, player_idx, skill_id,
-                ModifierDuration::Turn, ModifierScope::SelfScope,
-                ModifierEffect::RuleOverride { rule: RuleOverride::ExtraSourceDie });
-
-            // Track returning player for end-of-turn crystal grant
-            if let Some(ref mut center) = state.source_opening_center {
-                center.returning_player_id = Some(state.players[player_idx].id.clone());
-                center.used_die_count_at_return = state.players[player_idx].used_die_ids.len() as u32;
-            }
+        InteractiveSkillPayload::ManaOverload { .. } => {
+            unreachable!("ManaOverload is filtered out by is_manually_returnable()")
         }
-        _ => {}
     }
 
-    Ok(ApplyResult { needs_reenumeration: true, game_ended: false, events: Vec::new() })
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
 }
 
 
@@ -549,14 +676,14 @@ pub(crate) fn execute_mana_overload_color_select(
     let color = COLORS.get(choice_index).copied().unwrap_or(ManaColor::Red);
     let skill_id = SkillId::from(SKILL_TOVAK_MANA_OVERLOAD);
 
-    // Set center state
-    state.mana_overload_center = Some(ManaOverloadCenter {
-        marked_color: color,
-        owner_id: state.players[player_idx].id.clone(),
-        skill_id: skill_id.clone(),
-    });
-
-    place_skill_in_center(state, player_idx, &skill_id);
+    place_skill_in_center(
+        state,
+        player_idx,
+        &skill_id,
+        InteractiveSkillPayload::ManaOverload {
+            marked_color: color,
+        },
+    );
 }
 
 
@@ -566,7 +693,6 @@ pub(crate) fn apply_source_opening(
     player_idx: usize,
     skill_id: &SkillId,
 ) -> Result<ApplyResult, ApplyError> {
-    use mk_types::effect::CardEffect;
     use mk_types::pending::ChoiceResolution;
 
     // Find available dice
@@ -577,32 +703,21 @@ pub(crate) fn apply_source_opening(
 
     if die_ids.is_empty() {
         // No dice to reroll — skip straight to center placement
-        state.source_opening_center = Some(SourceOpeningCenter {
-            owner_id: state.players[player_idx].id.clone(),
-            skill_id: skill_id.clone(),
-            returning_player_id: None,
-            used_die_count_at_return: 0,
-        });
-        place_skill_in_center(state, player_idx, skill_id);
+        place_skill_in_center(
+            state,
+            player_idx,
+            skill_id,
+            InteractiveSkillPayload::SourceOpening,
+        );
     } else {
-        // Build options: index 0 = "Skip", indices 1..=die_ids.len() = die_ids[i - 1]
-        let mut options = Vec::with_capacity(die_ids.len() + 1);
-        options.push(CardEffect::Noop); // skip option (index 0)
-        for _ in &die_ids {
-            options.push(CardEffect::Noop);
-        }
-
-        state.players[player_idx].pending.active = Some(ActivePending::Choice(
-            mk_types::pending::PendingChoice {
-                card_id: None,
-                skill_id: Some(skill_id.clone()),
-                unit_instance_id: None,
-                options,
-                continuation: vec![],
-                movement_bonus_applied: false,
-                resolution: ChoiceResolution::SourceOpeningDieSelect { die_ids },
-            },
-        ));
+        // Index 0 = "Skip", indices 1..=die_ids.len() = die_ids[i - 1]
+        super::set_skill_placeholder_choice(
+            state,
+            player_idx,
+            skill_id,
+            die_ids.len() + 1,
+            ChoiceResolution::SourceOpeningDieSelect { die_ids },
+        );
     }
 
     Ok(ApplyResult { needs_reenumeration: true, game_ended: false, events: Vec::new() })
@@ -632,14 +747,12 @@ pub(crate) fn execute_source_opening_die_select(
         }
     }
 
-    // Set center state
-    state.source_opening_center = Some(SourceOpeningCenter {
-        owner_id: state.players[player_idx].id.clone(),
-        skill_id: skill_id.clone(),
-        returning_player_id: None,
-        used_die_count_at_return: 0,
-    });
-    place_skill_in_center(state, player_idx, &skill_id);
+    place_skill_in_center(
+        state,
+        player_idx,
+        &skill_id,
+        InteractiveSkillPayload::SourceOpening,
+    );
 }
 
 
@@ -704,10 +817,11 @@ pub(crate) fn apply_resolve_source_opening_reroll(
         return Err(ApplyError::InternalError("Source Opening die is no longer held".into()));
     }
 
-    // Resume end-turn flow
-    match crate::end_turn::end_turn(state, player_idx) {
-        Ok(_) => Ok(ApplyResult { needs_reenumeration: true, game_ended: false, events: Vec::new() }),
-        Err(e) => Err(ApplyError::InternalError(format!("end_turn after source opening reroll: {:?}", e))),
-    }
+    // Resume end-turn flow using the shared EndTurnResult mapper so TurnStarted,
+    // RoundEnded, GameEnded, and follow-up pending choices propagate faithfully.
+    crate::action_pipeline::end_turn_result_to_apply(
+        crate::end_turn::end_turn(state, player_idx),
+        state,
+    )
 }
 

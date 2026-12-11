@@ -933,7 +933,12 @@ fn magic_talent_powered_mana_enhancement_claims_first_spent_color_consistently()
         }
 
         assert_eq!(
-            state.mana_enhancement_center.as_ref().map(|c| c.marked_color),
+            state.interactive_skill_center.iter().find_map(|p| match p.payload {
+                mk_types::state::InteractiveSkillPayload::ManaEnhancement { marked_color } => {
+                    Some(marked_color)
+                }
+                _ => None,
+            }),
             Some(BasicManaColor::Blue),
             "powering Blue mana was spent before gain Red mana (spells={spells:?})"
         );
@@ -966,7 +971,12 @@ fn magic_talent_powered_mana_enhancement_claims_first_spent_color_consistently()
         }
 
         assert_eq!(
-            state.mana_enhancement_center.as_ref().map(|c| c.marked_color),
+            state.interactive_skill_center.iter().find_map(|p| match p.payload {
+                mk_types::state::InteractiveSkillPayload::ManaEnhancement { marked_color } => {
+                    Some(marked_color)
+                }
+                _ => None,
+            }),
             Some(BasicManaColor::Red),
             "Gold powering mana does not trigger Mana Enhancement, so gain Red mana triggers it (spells={spells:?})"
         );

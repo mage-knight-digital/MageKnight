@@ -250,7 +250,7 @@ Units (max 8), banners (max 8), kept enemies (max 4) use `ArrayVec` to avoid hea
 - `apply_use_skill()` does NOT set `HAS_TAKEN_ACTION` or `PLAYED_CARD_FROM_HAND`
 - Custom handlers return early (sideways skills, etc.), generic path uses EffectQueue
 - `push_passive_skill_modifiers()` called when skill acquired (Permanent duration)
-- Interactive skills: `place_skill_in_center()` (flip + Round/OtherPlayers markers), `ReturnInteractiveSkill` for returner benefits
+- Interactive skills: explicit `GameState::interactive_skill_center` (`InteractiveSkillPlacement { skill_id, owner_id, placement_turn, payload }`) and `GameState::pending_source_opening_returns` (`ReturnedSourceOpening`), kept separate from genuine `OtherPlayers` mechanical modifiers (only `NaturesVengeanceAttackBonus`); `ReturnInteractiveSkill` and `ManaOverload` share uniform Cooperative Skills eligibility (other player in multiplayer; owner on `turn == placement_turn + 1` in solo) and expiration (multiplayer: owner's next turn start; solo: turn start opens the next-turn window and expires placements once `turn > placement_turn + 1`; plus skipped turns, consecutive extra turns from `The Right Moment`/`Time Bending`, and `end_round`)
 - Motivation cross-player cooldown: scan all players' `used_this_round`
 - SIDEWAYS_SKILLS mutual exclusivity: check `active_modifiers` for conflicting sources
 

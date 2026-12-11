@@ -125,7 +125,6 @@ pub fn end_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnResul
                 EndTurnStage::SourceOpening
             }
             EndTurnStage::SourceOpening => {
-                player.end_turn_step = EndTurnStage::PrepareLevelUps;
                 if check_source_opening_crystal(state, player_idx) {
                     return Ok(EndTurnResult::AwaitingEndTurnChoice);
                 }
@@ -221,51 +220,47 @@ fn apply_banner_protection_choice(state: &mut GameState, player_idx: usize) -> b
     true
 }
 
-/// Source Opening: if returning player used the extra die, grant crystal to owner + reroll pending.
-/// Returns true if a pending choice was created.
+/// Source Opening: settle any returned Source Opening for the ending player.
+/// If the returning player spent an extra die, grant a crystal of that die's basic color
+/// to the skill owner and prompt for reroll. Never clears unreturned center placements or
+/// another player's pending Source Opening settlement.
 pub(crate) fn check_source_opening_crystal(state: &mut GameState, player_idx: usize) -> bool {
     let player_id = state.players[player_idx].id.clone();
-    let center = match &state.source_opening_center {
-        Some(c) if c.returning_player_id.as_ref() == Some(&player_id) => c.clone(),
-        _ => {
-            // Not the returning player, or no center — clear center if owner is ending turn
-            if let Some(ref c) = state.source_opening_center {
-                if c.owner_id == player_id {
-                    state.source_opening_center = None;
-                }
-            }
-            return false;
-        }
-    };
+    let base_allowance = crate::mana::source_dice_allowance(state, player_idx, false) as u32;
 
-    let extra_dice_used = (state.players[player_idx].used_die_ids.len() as u32)
-        .saturating_sub(center.used_die_count_at_return);
+    while let Some(idx) = state
+        .pending_source_opening_returns
+        .iter()
+        .rposition(|r| r.returning_player_id == player_id)
+    {
+        let returned = state.pending_source_opening_returns.remove(idx);
 
-    if extra_dice_used > 0 {
-        // Find the extra die (last in used_die_ids)
-        if let Some(extra_die_id) = state.players[player_idx].used_die_ids.last().cloned() {
-            // Find die color
-            if let Some(die) = state.source.dice.iter().find(|d| d.id == extra_die_id) {
-                let die_color = die.color;
-                // Grant owner a crystal if basic color
-                if let Some(basic) = crate::card_play::to_basic_mana_color(die_color) {
-                    let owner_idx = state.players.iter().position(|p| p.id == center.owner_id);
-                    if let Some(oi) = owner_idx {
-                        crate::effect_queue::gain_crystal_color(state, oi, basic);
+        // Require dice spent beyond both the return-time baseline and the player's
+        // non-Source-Opening Source allowance so ordinary Source dice are never settled
+        // as Source Opening dice even when multiple returns happen before spending.
+        let required_baseline = returned.used_die_count_at_return.max(base_allowance);
+        let extra_dice_used = (state.players[player_idx].used_die_ids.len() as u32)
+            .saturating_sub(required_baseline);
+
+        if extra_dice_used > 0 {
+            if let Some(extra_die_id) = state.players[player_idx].used_die_ids.last().cloned() {
+                if let Some(die) = state.source.dice.iter().find(|d| d.id == extra_die_id) {
+                    let die_color = die.color;
+                    if let Some(basic) = crate::card_play::to_basic_mana_color(die_color) {
+                        if let Some(owner_idx) =
+                            state.players.iter().position(|p| p.id == returned.owner_id)
+                        {
+                            crate::effect_queue::gain_crystal_color(state, owner_idx, basic);
+                        }
                     }
+                    state.players[player_idx].pending.active =
+                        Some(ActivePending::SourceOpeningReroll { die_id: extra_die_id });
+                    return true;
                 }
-                // Set up reroll pending
-                state.players[player_idx].pending.active =
-                    Some(ActivePending::SourceOpeningReroll { die_id: extra_die_id });
-                // Clear center
-                state.source_opening_center = None;
-                return true;
             }
         }
     }
 
-    // No extra die used — clear center
-    state.source_opening_center = None;
     false
 }
 
@@ -886,6 +881,9 @@ fn advance_turn(state: &mut GameState, current_player_idx: usize, is_time_bendin
     // Extra turn check (The Right Moment tactic)
     if state.players[current_player_idx].tactic_state.extra_turn_pending {
         state.players[current_player_idx].tactic_state.extra_turn_pending = false;
+        state.turn_number += 1;
+        let owner_id = state.players[current_player_idx].id.clone();
+        crate::skills::skills_interactive::expire_interactive_skills_for_player(state, &owner_id);
         return EndTurnResult::NextPlayer {
             next_player_idx: current_player_idx,
         };
@@ -896,7 +894,8 @@ fn advance_turn(state: &mut GameState, current_player_idx: usize, is_time_bendin
         state.turn_number += 1;
         // Expire center interactive skills before the extra turn (rules: "interactive
         // Skills used during the first turn expire before the start of the second turn")
-        expire_interactive_skills_for_player(state, &state.players[current_player_idx].id.clone());
+        let owner_id = state.players[current_player_idx].id.clone();
+        crate::skills::skills_interactive::expire_interactive_skills_for_player(state, &owner_id);
         let player = &mut state.players[current_player_idx];
         player.flags.insert(PlayerFlags::IS_TIME_BENT_TURN);
         // Refresh once-per-turn skill cooldowns (but NOT once-per-round)
@@ -959,8 +958,12 @@ fn advance_turn(state: &mut GameState, current_player_idx: usize, is_time_bendin
                         .flags
                         .remove(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
 
-                    // 2. Expire interactive skill center modifiers owned by this player
-                    expire_interactive_skills_for_player(state, &state.players[pidx].id.clone());
+                    // 2. Expire interactive skill center placements owned by this player
+                    let skipped_id = state.players[pidx].id.clone();
+                    crate::skills::skills_interactive::expire_interactive_skills_for_player(
+                        state,
+                        &skipped_id,
+                    );
 
                     // 3. Reset turn state for the skipped turn (no draw occurred)
                     reset_player_turn_preserving_hand_limit(state, pidx);
@@ -1017,39 +1020,16 @@ fn advance_turn(state: &mut GameState, current_player_idx: usize, is_time_bendin
         );
     }
 
-    // Expire Mana Enhancement if the new current player is the owner
-    if let Some(ref center) = state.mana_enhancement_center {
-        let next_player_id = &state.players[next_player_idx].id;
-        if center.owner_id == *next_player_id {
-            // In solo, only expire if the return window has passed (placed turn + 1 < current turn)
-            let should_expire = if state.dummy_player.is_some() {
-                state.turn_number > center.placement_turn + 1
-            } else {
-                true // multiplayer: expire when owner's turn comes back
-            };
-            if should_expire {
-                let skill_str = center.skill_id.as_str().to_string();
-                let owner_id = center.owner_id.clone();
-                state.active_modifiers.retain(|m| {
-                    !matches!(&m.source, mk_types::modifier::ModifierSource::Skill { skill_id: sid, player_id: oid }
-                        if sid.as_str() == skill_str && *oid == owner_id)
-                });
-                state.mana_enhancement_center = None;
-            }
-        }
-    }
-
-    // Solo: expire center interactive skills whose return window has passed
-    if state.dummy_player.is_some() {
+    // Expire interactive skill center placements owned by the next player
+    {
         let next_pid = state.players[next_player_idx].id.clone();
-        let pt = state.players[next_player_idx].skill_flip_state.placement_turn;
-        if state.turn_number > pt + 1 {
-            state.active_modifiers.retain(|m| {
-                !matches!(&m.source, mk_types::modifier::ModifierSource::Skill { player_id: owner, .. }
-                    if *owner == next_pid
-                        && matches!(m.duration, mk_types::modifier::ModifierDuration::Round)
-                        && matches!(m.scope, mk_types::modifier::ModifierScope::OtherPlayers))
-            });
+        if state.dummy_player.is_some() {
+            crate::skills::skills_interactive::expire_solo_interactive_skills(state, &next_pid);
+        } else {
+            crate::skills::skills_interactive::expire_interactive_skills_for_player(
+                state,
+                &next_pid,
+            );
         }
     }
 
@@ -1154,6 +1134,7 @@ fn finalize_game_end(state: &mut GameState) {
     };
 
     state.final_score_result = Some(result);
+    crate::skills::skills_interactive::clear_interactive_skill_center_for_round(state);
 }
 
 // =============================================================================
@@ -1299,6 +1280,7 @@ pub(crate) fn end_round(state: &mut GameState) {
     // 7. Clear round-end state
     state.end_of_round_announced_by = None;
     state.players_with_final_turn.clear();
+    crate::skills::skills_interactive::clear_interactive_skill_center_for_round(state);
 
     // 8. Set up tactics selection for new round
     let new_time = state.time_of_day;
@@ -1577,46 +1559,6 @@ fn apply_magical_glade_mana(state: &mut GameState, player_idx: usize) {
         source: ManaTokenSource::Effect,
         cannot_power_spells: false,
     });
-}
-
-/// Expire interactive skill center modifiers owned by a specific player.
-///
-/// Used when a player's turn is skipped (flipped round-order token) —
-/// any cooperative/interactive skill tokens still in effect expire.
-/// Public wrapper for tests.
-pub fn expire_interactive_skills_for_player_pub(player_id: &PlayerId, state: &mut GameState) {
-    expire_interactive_skills_for_player(state, player_id);
-}
-
-fn expire_interactive_skills_for_player(state: &mut GameState, player_id: &PlayerId) {
-    state.active_modifiers.retain(|m| {
-        !matches!(
-            &m.source,
-            mk_types::modifier::ModifierSource::Skill {
-                player_id: owner, ..
-            } if *owner == *player_id
-                && matches!(m.duration, mk_types::modifier::ModifierDuration::Round)
-                && matches!(m.scope, mk_types::modifier::ModifierScope::OtherPlayers)
-        )
-    });
-
-    // Clear mana_enhancement_center if owned by this player
-    if let Some(ref center) = state.mana_enhancement_center {
-        if center.owner_id == *player_id {
-            let skill_str = center.skill_id.as_str().to_string();
-            let owner_id = center.owner_id.clone();
-            state.active_modifiers.retain(|m| {
-                !matches!(
-                    &m.source,
-                    mk_types::modifier::ModifierSource::Skill {
-                        skill_id: sid,
-                        player_id: oid
-                    } if sid.as_str() == skill_str && *oid == owner_id
-                )
-            });
-            state.mana_enhancement_center = None;
-        }
-    }
 }
 
 /// Plunder decision: if player starts turn at an unconquered, unburned Village.

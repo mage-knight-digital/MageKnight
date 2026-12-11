@@ -662,7 +662,7 @@ fn lake_payment_gold_mana_source_priority_and_mana_enhancement_end_to_end() {
     let play_song = find_powered_play(&krang_state, CARD_SONG_OF_WIND).unwrap();
     apply_action(&mut krang_state, &mut undo, &play_song);
     assert!(
-        krang_state.mana_enhancement_center.is_none(),
+        krang_state.interactive_skill_center.is_empty(),
         "Gold mana powering Song of Wind should not trigger ManaEnhancement"
     );
     apply_action(&mut krang_state, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
@@ -672,7 +672,12 @@ fn lake_payment_gold_mana_source_priority_and_mana_enhancement_end_to_end() {
         "Blue die spent instead of crystal (still 1) + 1 Blue crystal gained from ManaEnhancement"
     );
     assert_eq!(
-        krang_state.mana_enhancement_center.as_ref().map(|c| c.marked_color),
+        krang_state.interactive_skill_center.iter().find_map(|p| match p.payload {
+            mk_types::state::InteractiveSkillPayload::ManaEnhancement { marked_color } => {
+                Some(marked_color)
+            }
+            _ => None,
+        }),
         Some(BasicManaColor::Blue)
     );
 }
@@ -991,7 +996,7 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
         },
     );
     apply_action(&mut gold_no_enhance, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
-    assert!(gold_no_enhance.mana_enhancement_center.is_none());
+    assert!(gold_no_enhance.interactive_skill_center.is_empty());
     assert_eq!(gold_no_enhance.players[0].crystals, Default::default());
 
     //    b) Powering Song of Wind with White triggers ManaEnhancement (White), and subsequent
@@ -1008,14 +1013,24 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
     apply_action(&mut white_then_blue, &mut undo, &play_song);
     assert_eq!(white_then_blue.players[0].crystals.white, 1);
     assert_eq!(
-        white_then_blue.mana_enhancement_center.as_ref().map(|c| c.marked_color),
+        white_then_blue.interactive_skill_center.iter().find_map(|p| match p.payload {
+            mk_types::state::InteractiveSkillPayload::ManaEnhancement { marked_color } => {
+                Some(marked_color)
+            }
+            _ => None,
+        }),
         Some(BasicManaColor::White)
     );
     apply_action(&mut white_then_blue, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
     assert_eq!(white_then_blue.players[0].crystals.white, 1);
     assert_eq!(white_then_blue.players[0].crystals.blue, 0);
     assert_eq!(
-        white_then_blue.mana_enhancement_center.as_ref().map(|c| c.marked_color),
+        white_then_blue.interactive_skill_center.iter().find_map(|p| match p.payload {
+            mk_types::state::InteractiveSkillPayload::ManaEnhancement { marked_color } => {
+                Some(marked_color)
+            }
+            _ => None,
+        }),
         Some(BasicManaColor::White)
     );
 
@@ -1047,9 +1062,14 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
     );
     assert_eq!(
         lake_skill_crystal_enhance
-            .mana_enhancement_center
-            .as_ref()
-            .map(|c| c.marked_color),
+            .interactive_skill_center
+            .iter()
+            .find_map(|p| match p.payload {
+                mk_types::state::InteractiveSkillPayload::ManaEnhancement { marked_color } => {
+                    Some(marked_color)
+                }
+                _ => None,
+            }),
         Some(BasicManaColor::Blue)
     );
 }

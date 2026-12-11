@@ -474,65 +474,165 @@ fn flipped_token_auto_skips_turn_and_clears_flag() {
 
 #[test]
 fn flipped_token_expires_interactive_skills() {
-    let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
-    let mut undo = UndoStack::new();
-    setup_player_turns(&mut state);
+    use mk_data::skills::{
+        SKILL_ARYTHEA_RITUAL_OF_PAIN, SKILL_BRAEVALAR_NATURES_VENGEANCE,
+        SKILL_GOLDYX_SOURCE_OPENING, SKILL_KRANG_MANA_ENHANCEMENT, SKILL_TOVAK_MANA_OVERLOAD,
+    };
+    use mk_types::modifier::*;
 
-    let first_idx = first_player_idx(&state);
-    let second_idx = second_player_idx(&state);
+    // 3-player game so skipping player 1 advances to player 2 (not back to player 0),
+    // letting us prove skip cleanup expires ONLY the skipped owner's placements.
+    let mut state = crate::setup::create_multiplayer_game(
+        42,
+        &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+        mk_data::scenarios::first_reconnaissance_2p(),
+        SCENARIO_FIRST_RECONNAISSANCE_3P,
+    );
+    let mut undo = UndoStack::new();
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+    state.current_player_index = 0;
+
+    let first_idx = 0;
+    let second_idx = 1;
+    let first_id = state.players[first_idx].id.clone();
     let second_id = state.players[second_idx].id.clone();
 
-    // Place an interactive skill modifier owned by second player
-    use mk_types::modifier::*;
-    use mk_types::ids::ModifierId;
-    state.active_modifiers.push(ActiveModifier {
-        id: ModifierId::from("test_prayer"),
-        effect: ModifierEffect::TerrainCost {
-            terrain: TerrainOrAll::All,
-            amount: -1,
-            minimum: 1,
-            replace_cost: None,
-            coordinate: None,
+    // Place center skills owned by first player — these MUST survive skipping second player.
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        first_idx,
+        &SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER),
+        InteractiveSkillPayload::PrayerOfWeather,
+    );
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        first_idx,
+        &SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE),
+        InteractiveSkillPayload::NaturesVengeance,
+    );
+
+    // Place all 6 interactive skill payloads in center owned by the skipped second player.
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        second_idx,
+        &SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER),
+        InteractiveSkillPayload::PrayerOfWeather,
+    );
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        second_idx,
+        &SkillId::from(SKILL_ARYTHEA_RITUAL_OF_PAIN),
+        InteractiveSkillPayload::RitualOfPain,
+    );
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        second_idx,
+        &SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE),
+        InteractiveSkillPayload::NaturesVengeance,
+    );
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        second_idx,
+        &SkillId::from(SKILL_TOVAK_MANA_OVERLOAD),
+        InteractiveSkillPayload::ManaOverload {
+            marked_color: ManaColor::Red,
         },
-        source: ModifierSource::Skill {
-            skill_id: SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER),
-            player_id: second_id.clone(),
+    );
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        second_idx,
+        &SkillId::from(SKILL_KRANG_MANA_ENHANCEMENT),
+        InteractiveSkillPayload::ManaEnhancement {
+            marked_color: BasicManaColor::Blue,
         },
-        duration: ModifierDuration::Round,
-        scope: ModifierScope::OtherPlayers,
-        created_at_round: 1,
-        created_by_player_id: second_id.clone(),
-    });
+    );
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        second_idx,
+        &SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
+        InteractiveSkillPayload::SourceOpening,
+    );
+    // Also attach an unsettled Source Opening return owned by first_id (returned by second_id)
+    // and ensure second_id's placements expire without touching first_id's settlement tracking.
+    let seeded_return = ReturnedSourceOpening {
+        owner_id: first_id.clone(),
+        returning_player_id: second_id.clone(),
+        used_die_count_at_return: 0,
+    };
+    state
+        .pending_source_opening_returns
+        .push(seeded_return.clone());
 
     // Flip second player's token
     state.players[second_idx]
         .flags
         .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
 
-    // End first player's turn
+    // End first player's turn via enumerated EndTurn
     state.players[first_idx]
         .flags
         .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
-    let epoch = state.action_epoch;
-    apply_legal_action(
-        &mut state, &mut undo, first_idx,
-        &LegalAction::EndTurn,
-        epoch,
-    ).unwrap();
+    apply_enumerated_for(&mut state, &mut undo, first_idx, |a| {
+        matches!(a, LegalAction::EndTurn)
+    });
 
-    // Interactive skill modifiers owned by second player should be expired
-    let has_skill_mod = state.active_modifiers.iter().any(|m| {
+    assert_eq!(
+        state.current_player_index, 2,
+        "second player should be skipped so third player starts their turn"
+    );
+
+    // All 6 center placements and OtherPlayers modifiers owned by second player must be expired.
+    assert!(
+        !state
+            .interactive_skill_center
+            .iter()
+            .any(|p| p.owner_id == second_id),
+        "all interactive skill placements owned by skipped player should expire"
+    );
+    let has_second_skill_mod = state.active_modifiers.iter().any(|m| {
         matches!(
             &m.source,
             ModifierSource::Skill { player_id, .. }
             if *player_id == second_id
-        ) && matches!(m.duration, ModifierDuration::Round)
-            && matches!(m.scope, ModifierScope::OtherPlayers)
+        ) && matches!(m.scope, ModifierScope::OtherPlayers)
     });
     assert!(
-        !has_skill_mod,
-        "Interactive skill modifiers should be expired when turn is skipped"
+        !has_second_skill_mod,
+        "Interactive skill OtherPlayers modifiers should be expired when turn is skipped"
     );
+
+    // First player's placements and OtherPlayers modifier must survive skipping second player.
+    let first_placements: Vec<_> = state
+        .interactive_skill_center
+        .iter()
+        .filter(|p| p.owner_id == first_id)
+        .collect();
+    assert_eq!(
+        first_placements.len(),
+        2,
+        "skipping second player must preserve first player's center placements"
+    );
+    assert!(first_placements
+        .iter()
+        .any(|p| p.payload == InteractiveSkillPayload::PrayerOfWeather));
+    assert!(first_placements
+        .iter()
+        .any(|p| p.payload == InteractiveSkillPayload::NaturesVengeance));
+    assert!(
+        state.active_modifiers.iter().any(|m| {
+            matches!(
+                &m.source,
+                ModifierSource::Skill { player_id, .. } if *player_id == first_id
+            ) && matches!(m.scope, ModifierScope::OtherPlayers)
+                && matches!(m.effect, ModifierEffect::NaturesVengeanceAttackBonus { amount: 1 })
+        }),
+        "skipping second player must preserve first player's OtherPlayers modifier"
+    );
+
+    // Skipping second_id's turn does not clobber unrelated pending Source Opening returns.
+    assert_eq!(state.pending_source_opening_returns, vec![seeded_return]);
 }
 
 #[test]
