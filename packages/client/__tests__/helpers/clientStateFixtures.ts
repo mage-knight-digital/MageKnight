@@ -105,6 +105,7 @@ export function createMinimalPlayer(overrides: Partial<ClientPlayer> = {}): Clie
     combatAccumulator: createZeroCombatAccumulator(),
     selectedTactic: null,
     tacticFlipped: false,
+    roundOrderTokenFlipped: false,
     stolenManaDie: null,
     hasMovedThisTurn: false,
     hasTakenActionThisTurn: false,
@@ -202,6 +203,7 @@ export function createWirePlayer(overrides: Partial<WireClientPlayer> = {}): Wir
     knockedOut: false,
     isInteracting: false,
     reputationBonusAppliedThisTurn: false,
+    roundOrderTokenFlipped: false,
     pending: null,
     ...overrides,
   };

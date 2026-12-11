@@ -63,6 +63,11 @@ fn resolve_current_player_id(state: &GameState) -> PlayerId {
             if let Some(assignee) = crate::cooperative_assault::cooperative_damage_assignee(state) {
                 return state.players[assignee].id.clone();
             }
+            if let Some(step8_idx) =
+                crate::cooperative_assault::cooperative_end_turn_participant(state)
+            {
+                return state.players[step8_idx].id.clone();
+            }
             let idx = state.current_player_index as usize;
             state
                 .turn_order
@@ -163,6 +168,9 @@ fn to_client_player(player: &PlayerState, is_self: bool, state: &GameState) -> C
         reputation_bonus_applied_this_turn: player
             .flags
             .contains(PlayerFlags::REPUTATION_BONUS_APPLIED_THIS_TURN),
+        round_order_token_flipped: player
+            .flags
+            .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED),
 
         pending: player
             .pending

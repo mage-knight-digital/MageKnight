@@ -209,6 +209,7 @@ export interface ClientPlayer {
   readonly knockedOut: boolean;
   readonly selectedTactic: TacticId | null;
   readonly tacticFlipped: boolean;
+  readonly roundOrderTokenFlipped: boolean;
 
   // Pending state from Rust engine (label + option descriptions)
   readonly pending: ClientPendingInfo | null;
