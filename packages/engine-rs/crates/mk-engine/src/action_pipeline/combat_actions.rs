@@ -41,6 +41,7 @@ pub(super) fn apply_declare_block(
     player_idx: usize,
     enemy_instance_id: &CombatInstanceId,
     attack_index: usize,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let player_id = state.players[player_idx].id.clone();
 
@@ -58,6 +59,7 @@ pub(super) fn apply_declare_block(
     let def = get_enemy(enemy_id.as_str())
         .ok_or_else(|| ApplyError::InternalError("DeclareBlock: unknown enemy".into()))?;
     if attack_index >= attack_count(def)
+        || attack_index >= enemy.attacks_blocked.len()
         || !combat_resolution::can_attack_player(
             combat,
             enemy,
@@ -84,6 +86,8 @@ pub(super) fn apply_declare_block(
         attack.element,
         attack.is_swift,
     );
+
+    undo_stack.save(state);
 
     if block_result.success {
         {
@@ -331,6 +335,7 @@ fn apply_shield_bash_on_block(
 pub(super) fn apply_resolve_attack(
     state: &mut GameState,
     player_idx: usize,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let combat = state
         .combat
@@ -352,6 +357,9 @@ pub(super) fn apply_resolve_attack(
         attack_type,
     )
     .ok_or_else(|| ApplyError::InternalError("ResolveAttack: invalid targets".into()))?;
+
+    undo_stack.save(state);
+
     let combat = combat_mut(state, "ResolveAttack")?;
     combat.declared_attack_targets = None;
     combat.declared_attack_type = None;
@@ -515,7 +523,9 @@ pub(super) fn apply_spend_move_on_cumbersome(
 ///
 /// For enemies with per-attack Summon (like Dragon Summoner), each Summon attack
 /// triggers a separate draw.
-pub(super) fn resolve_summons(state: &mut GameState) -> Result<(), ApplyError> {
+/// Returns `Ok(true)` iff at least one call to `draw_enemy_token` drew a token
+/// (revealing hidden information / potentially reshuffling the discard pile via RNG).
+pub(super) fn resolve_summons(state: &mut GameState) -> Result<bool, ApplyError> {
     let combat = state
         .combat
         .as_ref()
@@ -606,7 +616,7 @@ pub(super) fn resolve_summons(state: &mut GameState) -> Result<(), ApplyError> {
     }
 
     if requests.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
 
     // Process summon requests — draw from piles (needs &mut state for rng + enemy_tokens)
@@ -621,6 +631,7 @@ pub(super) fn resolve_summons(state: &mut GameState) -> Result<(), ApplyError> {
 
     let mut summoned_enemies: Vec<SummonedEnemy> = Vec::new();
     let mut summoner_indices_to_hide: Vec<usize> = Vec::new();
+    let mut drew_any_token = false;
     let mut next_id = combat_ref(state, "ResolveSummons")?.enemies.len();
 
     for request in &requests {
@@ -631,7 +642,10 @@ pub(super) fn resolve_summons(state: &mut GameState) -> Result<(), ApplyError> {
                 draw_enemy_token(&mut state.enemy_tokens, request.color, &mut state.rng);
 
             let token_id = match token {
-                Some(t) => t,
+                Some(t) => {
+                    drew_any_token = true;
+                    t
+                }
                 None => continue,
             };
 
@@ -683,28 +697,33 @@ pub(super) fn resolve_summons(state: &mut GameState) -> Result<(), ApplyError> {
         combat.enemies[idx].is_summoner_hidden = true;
     }
 
-    Ok(())
+    Ok(drew_any_token)
 }
 
 
 pub(super) fn apply_end_combat_phase(
     state: &mut GameState,
     player_idx: usize,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let player_id = state.players[player_idx].id.clone();
     let mut phase_events: Vec<GameEvent> = Vec::new();
 
-    let combat = state
+    let phase = state
         .combat
-        .as_mut()
-        .ok_or_else(|| ApplyError::InternalError("EndCombatPhase with no combat".into()))?;
+        .as_ref()
+        .ok_or_else(|| ApplyError::InternalError("EndCombatPhase with no combat".into()))?
+        .phase;
 
-    // Clear any active attack declaration (player chose to end phase, abandoning the attack)
-    combat.declared_attack_targets = None;
-    combat.declared_attack_type = None;
-
-    match combat.phase {
+    match phase {
         CombatPhase::RangedSiege => {
+            undo_stack.save(state);
+            // Clear any active attack declaration (player chose to end phase, abandoning the attack)
+            {
+                let combat = combat_mut(state, "EndCombatPhase")?;
+                combat.declared_attack_targets = None;
+                combat.declared_attack_type = None;
+            }
             // Check whether any ranged/siege attack occurred in this phase
             let no_ranged_siege_attack = {
                 let c = combat_ref(state, "EndCombatPhase")?;
@@ -763,8 +782,10 @@ pub(super) fn apply_end_combat_phase(
 
             combat_mut(state, "EndCombatPhase")?.phase = CombatPhase::Block;
 
-            // Resolve summons at the start of Block phase
-            resolve_summons(state)?;
+            // Resolve summons at the start of Block phase; checkpoint only if a hidden token was drawn.
+            if resolve_summons(state)? {
+                undo_stack.set_checkpoint();
+            }
 
             phase_events.push(GameEvent::CombatPhaseChanged {
                 phase: CombatPhase::Block,
@@ -772,6 +793,12 @@ pub(super) fn apply_end_combat_phase(
             });
         }
         CombatPhase::Block => {
+            undo_stack.save(state);
+            {
+                let combat = combat_mut(state, "EndCombatPhase")?;
+                combat.declared_attack_targets = None;
+                combat.declared_attack_type = None;
+            }
             record_zeroed_attacks_as_blocked(state, &player_id)?;
 
             // Check whether player skipped blocking (unblocked attacks exist and nothing was blocked)
@@ -908,6 +935,12 @@ pub(super) fn apply_end_combat_phase(
             }
         }
         CombatPhase::AssignDamage => {
+            undo_stack.save(state);
+            {
+                let combat = combat_mut(state, "EndCombatPhase")?;
+                combat.declared_attack_targets = None;
+                combat.declared_attack_type = None;
+            }
             // Apply paralyze effect: if any unblocked Paralyze attack dealt wounds to hero,
             // discard all non-wound cards from hand
             if combat_ref(state, "EndCombatPhase")?.has_paralyze_damage_to_hero {
@@ -956,7 +989,9 @@ pub(super) fn apply_end_combat_phase(
             });
         }
         CombatPhase::Attack => {
-            // End combat — remove defeated enemies from map, discard tokens
+            // Combat completion is unconditionally irreversible (conquest rewards,
+            // RNG rolls, token reconciliation, and scenario end).
+            undo_stack.set_checkpoint();
             combat_end::end_combat(state, player_idx);
             return Ok(ApplyResult {
                 needs_reenumeration: true,

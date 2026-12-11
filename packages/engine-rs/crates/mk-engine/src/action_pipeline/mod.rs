@@ -216,9 +216,14 @@ pub fn apply_legal_action(
             enemy_instance_id,
             attack_index,
         } => {
-            // Irreversible: set checkpoint
-            undo_stack.set_checkpoint();
-            combat_actions::apply_declare_block(state, player_idx, enemy_instance_id, *attack_index)?
+            // Reversible: handler saves snapshot only after validation succeeds
+            combat_actions::apply_declare_block(
+                state,
+                player_idx,
+                enemy_instance_id,
+                *attack_index,
+                undo_stack,
+            )?
         }
 
         LegalAction::ResolveChoice { choice_index } => {
@@ -574,9 +579,8 @@ pub fn apply_legal_action(
         }
 
         LegalAction::ResolveAttack => {
-            // Irreversible: attack resolution (defeats enemies, triggers abilities)
-            undo_stack.set_checkpoint();
-            combat_actions::apply_resolve_attack(state, player_idx)?
+            // Reversible: handler saves snapshot only after validation succeeds
+            combat_actions::apply_resolve_attack(state, player_idx, undo_stack)?
         }
 
         LegalAction::EndCombatPhase => {
@@ -585,9 +589,8 @@ pub fn apply_legal_action(
                     "EndCombatPhase: cooperative damage still unresolved".into(),
                 ));
             }
-            // Irreversible: set checkpoint
-            undo_stack.set_checkpoint();
-            combat_actions::apply_end_combat_phase(state, player_idx)?
+            // Undo snapshot/checkpoint handled per phase after combat validation
+            combat_actions::apply_end_combat_phase(state, player_idx, undo_stack)?
         }
 
         LegalAction::UseSkill { skill_id } => {
