@@ -5,6 +5,7 @@ use mk_data::cards::{
     CARD_SWORD_OF_JUSTICE,
 };
 use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_GARGOYLE, ENEMY_MEDUSA, ENEMY_MUMMY, ENEMY_PROWLERS};
+use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::units::{
     UNIT_ALTEM_GUARDIANS, UNIT_CATAPULTS, UNIT_FORESTERS, UNIT_HERBALIST, UNIT_ILLUSIONISTS,
     UNIT_PEASANTS, UNIT_SHOCKTROOPS, UNIT_SORCERERS, UNIT_UTEM_CROSSBOWMEN, UNIT_UTEM_SWORDSMEN,
@@ -1578,7 +1579,7 @@ fn banner_of_glory_powered_awards_fame_once_per_distinct_unit_and_persists_throu
     crate::combat::execute_enter_combat(
         &mut state,
         0,
-        &[mk_types::ids::EnemyTokenId::from(format!("{ENEMY_PROWLERS}_1"))],
+        &[mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))],
         false,
         None,
         Default::default(),
@@ -1665,7 +1666,7 @@ fn banner_of_glory_powered_awards_fame_once_per_distinct_unit_and_persists_throu
     crate::combat::execute_enter_combat(
         &mut state,
         0,
-        &[mk_types::ids::EnemyTokenId::from(format!("{ENEMY_PROWLERS}_2"))],
+        &[mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 2))],
         false,
         None,
         Default::default(),
@@ -1865,9 +1866,9 @@ fn banner_of_glory_basic_assigned_grants_armor_attack_block_and_repeatable_fame_
         &mut state,
         0,
         &[
-            mk_types::ids::EnemyTokenId::from(format!("{ENEMY_PROWLERS}_1")),
-            mk_types::ids::EnemyTokenId::from(format!("{ENEMY_PROWLERS}_2")),
-            mk_types::ids::EnemyTokenId::from(format!("{ENEMY_GARGOYLE}_1")),
+            mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+            mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 2)),
+            mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_GARGOYLE, 1)),
         ],
         false,
         None,
@@ -2457,7 +2458,7 @@ fn banner_of_glory_unit_armor_bonus_respects_boundary_stacking_and_scope() {
     crate::combat::execute_enter_combat(
         &mut mp_state,
         1,
-        &[mk_types::ids::EnemyTokenId::from(format!("{ENEMY_PROWLERS}_1"))],
+        &[mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))],
         false,
         None,
         Default::default(),

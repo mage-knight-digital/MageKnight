@@ -3357,8 +3357,8 @@ mod tests {
 
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("mt_lore"),
-            source: ModifierSource::Skill {
-                skill_id: SkillId::from(CARD_MOUNTAIN_LORE),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_MOUNTAIN_LORE),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Permanent,
@@ -3405,8 +3405,8 @@ mod tests {
 
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("mt_lore"),
-            source: ModifierSource::Skill {
-                skill_id: SkillId::from(CARD_MOUNTAIN_LORE),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_MOUNTAIN_LORE),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Permanent,
@@ -3437,8 +3437,8 @@ mod tests {
         // Player starts on plains (default starting position)
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("mt_lore"),
-            source: ModifierSource::Skill {
-                skill_id: SkillId::from(CARD_MOUNTAIN_LORE),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_MOUNTAIN_LORE),
                 player_id: pid.clone(),
             },
             duration: ModifierDuration::Permanent,
