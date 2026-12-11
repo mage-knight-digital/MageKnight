@@ -627,7 +627,12 @@ pub fn create_multiplayer_game(
 /// Convenience wrapper around `create_multiplayer_game()` for tests.
 pub fn create_two_player_game(seed: u32, hero1: Hero, hero2: Hero) -> GameState {
     let scenario_config = mk_data::scenarios::first_reconnaissance_2p();
-    create_multiplayer_game(seed, &[hero1, hero2], scenario_config, "first_reconnaissance_2p")
+    create_multiplayer_game(
+        seed,
+        &[hero1, hero2],
+        scenario_config,
+        mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_2P,
+    )
 }
 
 /// Place initial countryside tiles adjacent to the starting tile.
@@ -1388,14 +1393,13 @@ mod tests {
 
     #[test]
     fn solo_and_multiplayer_decks_reflect_enabled_expansions() {
-        const MANA_DRAW: &str = "mana_draw";
-        const MANA_PULL: &str = "arythea_mana_pull";
-        const IMPROVISATION: &str = "improvisation";
-        const INSTINCT: &str = "tovak_instinct";
+        use mk_data::cards::{
+            CARD_ARYTHEA_MANA_PULL, CARD_IMPROVISATION, CARD_MANA_DRAW, CARD_TOVAK_INSTINCT,
+        };
 
         let solo_base = create_solo_game(42, Hero::Arythea);
-        assert!(player_has_card(&solo_base.players[0], MANA_DRAW));
-        assert!(!player_has_card(&solo_base.players[0], MANA_PULL));
+        assert!(player_has_card(&solo_base.players[0], CARD_MANA_DRAW));
+        assert!(!player_has_card(&solo_base.players[0], CARD_ARYTHEA_MANA_PULL));
 
         let mut ll_solo_cfg = mk_data::scenarios::first_reconnaissance();
         ll_solo_cfg.enabled_expansions = vec![ExpansionId::LostLegion];
@@ -1405,12 +1409,12 @@ mod tests {
             ll_solo_cfg,
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
         );
-        assert!(player_has_card(&solo_ll.players[0], MANA_PULL));
-        assert!(!player_has_card(&solo_ll.players[0], MANA_DRAW));
+        assert!(player_has_card(&solo_ll.players[0], CARD_ARYTHEA_MANA_PULL));
+        assert!(!player_has_card(&solo_ll.players[0], CARD_MANA_DRAW));
 
         let mp_base = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
-        assert!(player_has_card(&mp_base.players[0], MANA_DRAW));
-        assert!(player_has_card(&mp_base.players[1], IMPROVISATION));
+        assert!(player_has_card(&mp_base.players[0], CARD_MANA_DRAW));
+        assert!(player_has_card(&mp_base.players[1], CARD_IMPROVISATION));
 
         let mut ll_mp_cfg = mk_data::scenarios::first_reconnaissance_2p();
         ll_mp_cfg.enabled_expansions = vec![ExpansionId::LostLegion];
@@ -1418,16 +1422,15 @@ mod tests {
             42,
             &[Hero::Arythea, Hero::Tovak],
             ll_mp_cfg,
-            "first_reconnaissance_2p",
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_2P,
         );
-        assert!(player_has_card(&mp_ll.players[0], MANA_PULL));
-        assert!(player_has_card(&mp_ll.players[1], INSTINCT));
+        assert!(player_has_card(&mp_ll.players[0], CARD_ARYTHEA_MANA_PULL));
+        assert!(player_has_card(&mp_ll.players[1], CARD_TOVAK_INSTINCT));
     }
 
     #[test]
     fn solo_dummy_hero_and_deck_respect_enabled_expansions() {
-        const MANA_DRAW: &str = "mana_draw";
-        const MANA_PULL: &str = "arythea_mana_pull";
+        use mk_data::cards::{CARD_ARYTHEA_MANA_PULL, CARD_MANA_DRAW};
 
         for seed in 0..50 {
             let state = create_solo_game(seed, Hero::Tovak);
@@ -1438,8 +1441,8 @@ mod tests {
                 dummy.hero
             );
             if dummy.hero == Hero::Arythea {
-                assert!(dummy.deck.iter().any(|c| c.as_str() == MANA_DRAW));
-                assert!(!dummy.deck.iter().any(|c| c.as_str() == MANA_PULL));
+                assert!(dummy.deck.iter().any(|c| c.as_str() == CARD_MANA_DRAW));
+                assert!(!dummy.deck.iter().any(|c| c.as_str() == CARD_ARYTHEA_MANA_PULL));
             }
         }
 
@@ -1460,7 +1463,7 @@ mod tests {
                 saw_wolfhawk = true;
             }
             if dummy.hero == Hero::Arythea {
-                assert!(dummy.deck.iter().any(|c| c.as_str() == MANA_PULL));
+                assert!(dummy.deck.iter().any(|c| c.as_str() == CARD_ARYTHEA_MANA_PULL));
                 saw_arythea_ll = true;
             }
         }
