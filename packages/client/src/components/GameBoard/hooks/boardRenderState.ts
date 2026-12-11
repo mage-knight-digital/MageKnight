@@ -272,6 +272,32 @@ export function computeShieldRenderKey(
 }
 
 /**
+ * Determine whether the shield layer must be redrawn on this render pass.
+ * Redraws when the map layer plan marks shields dirty OR when the target shield
+ * key has not yet been committed (e.g. after a cancelled intro or player hero change).
+ */
+export function shouldRenderShieldLayer(
+  lastRenderedShieldKey: string | null,
+  targetShieldKey: string,
+  planRenderShields: boolean
+): boolean {
+  return planRenderShields || lastRenderedShieldKey !== targetShieldKey;
+}
+
+/**
+ * Resolve the committed shield render key after a render pass.
+ * Preserves the previous key when `renderShieldTokens` did not execute so an
+ * interrupted intro pass does not suppress a follow-up shield render.
+ */
+export function resolvePostRenderShieldKey(
+  lastRenderedShieldKey: string | null,
+  targetShieldKey: string,
+  didRenderShields: boolean
+): string | null {
+  return didRenderShields ? targetShieldKey : lastRenderedShieldKey;
+}
+
+/**
  * Compute the visual key for a single hero container so position-only moves avoid rebuilding sprites/masks.
  */
 export function computeHeroVisualKey(

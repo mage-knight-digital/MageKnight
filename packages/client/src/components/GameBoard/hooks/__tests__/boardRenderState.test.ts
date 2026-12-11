@@ -4,6 +4,7 @@ import {
   CARD_RAGE,
   HERO_ARYTHEA,
   HERO_TOVAK,
+  MANA_BLUE,
   MANA_RED,
   TERRAIN_PLAINS,
   type ClientMapState,
@@ -20,7 +21,9 @@ import {
   planBoardLayerUpdates,
   pruneKnownTileIds,
   resolvePostRenderMapSignatures,
+  resolvePostRenderShieldKey,
   shouldDeferEnemiesToTileReveal,
+  shouldRenderShieldLayer,
 } from "../boardRenderState";
 import { createMinimalPlayer } from "../../../../../__tests__/helpers/clientStateFixtures";
 
@@ -385,21 +388,26 @@ describe("boardRenderState", () => {
   });
 
   it("plans shield-only updates when shieldTokens or conquered city status change", () => {
+    const ORIGIN_HEX = "0,0";
+    const SITE_TYPE_CITY = "city";
+    const PLAYER_0 = "player_0";
+    const PLAYER_1 = "player_1";
+
     const baseMap = createBaseMap();
     const partialAssaultMap: ClientMapState = {
       ...baseMap,
       hexes: {
         ...baseMap.hexes,
-        "0,0": {
-          ...baseMap.hexes["0,0"]!,
+        [ORIGIN_HEX]: {
+          ...baseMap.hexes[ORIGIN_HEX]!,
           site: {
-            siteType: "city",
+            siteType: SITE_TYPE_CITY,
             owner: null,
             isConquered: false,
             isBurned: false,
-            cityColor: "blue",
+            cityColor: MANA_BLUE,
           },
-          shieldTokens: ["player_0"],
+          shieldTokens: [PLAYER_0],
         },
       },
     };
@@ -417,20 +425,21 @@ describe("boardRenderState", () => {
       renderShields: true,
     });
 
-    const conqueredCityMap: ClientMapState = {
+    // 1. Conquest-state invalidation isolated: shieldTokens stays UNCHANGED while site conquers/gains owner.
+    const conqueredSameTokensMap: ClientMapState = {
       ...partialAssaultMap,
       hexes: {
         ...partialAssaultMap.hexes,
-        "0,0": {
-          ...partialAssaultMap.hexes["0,0"]!,
+        [ORIGIN_HEX]: {
+          ...partialAssaultMap.hexes[ORIGIN_HEX]!,
           site: {
-            siteType: "city",
-            owner: "player_1",
+            siteType: SITE_TYPE_CITY,
+            owner: PLAYER_0,
             isConquered: true,
             isBurned: false,
-            cityColor: "blue",
+            cityColor: MANA_BLUE,
           },
-          shieldTokens: ["player_0", "player_1", "player_1"],
+          shieldTokens: [PLAYER_0],
         },
       },
     };
@@ -438,7 +447,7 @@ describe("boardRenderState", () => {
     expect(
       planBoardLayerUpdates(
         computeMapRenderSignatures(partialAssaultMap),
-        computeMapRenderSignatures(conqueredCityMap)
+        computeMapRenderSignatures(conqueredSameTokensMap)
       )
     ).toEqual({
       renderBoardShape: false,
@@ -448,17 +457,84 @@ describe("boardRenderState", () => {
       renderShields: true,
     });
 
-    // Shield render key changes when player hero bindings change even if shield layout is unchanged.
-    const shieldsSig = computeMapRenderSignatures(conqueredCityMap).shields;
-    const keyBefore = computeShieldRenderKey(shieldsSig, [
-      createMinimalPlayer({ id: "player_0", hero: HERO_ARYTHEA }),
-      createMinimalPlayer({ id: "player_1", hero: HERO_TOVAK }),
-    ]);
-    const keyAfterHeroChange = computeShieldRenderKey(shieldsSig, [
-      createMinimalPlayer({ id: "player_0", hero: HERO_TOVAK }),
-      createMinimalPlayer({ id: "player_1", hero: HERO_ARYTHEA }),
-    ]);
-    expect(keyAfterHeroChange).not.toBe(keyBefore);
+    // 2. Shield-token invalidation isolated: site stays UNCHANGED while shieldTokens adds/reorders tokens.
+    const addedShieldMap: ClientMapState = {
+      ...partialAssaultMap,
+      hexes: {
+        ...partialAssaultMap.hexes,
+        [ORIGIN_HEX]: {
+          ...partialAssaultMap.hexes[ORIGIN_HEX]!,
+          shieldTokens: [PLAYER_0, PLAYER_1],
+        },
+      },
+    };
+    const reorderedShieldMap: ClientMapState = {
+      ...partialAssaultMap,
+      hexes: {
+        ...partialAssaultMap.hexes,
+        [ORIGIN_HEX]: {
+          ...partialAssaultMap.hexes[ORIGIN_HEX]!,
+          shieldTokens: [PLAYER_1, PLAYER_0],
+        },
+      },
+    };
+
+    expect(
+      planBoardLayerUpdates(
+        computeMapRenderSignatures(partialAssaultMap),
+        computeMapRenderSignatures(addedShieldMap)
+      )
+    ).toEqual({
+      renderBoardShape: false,
+      renderTiles: false,
+      renderEnemies: false,
+      renderRuins: false,
+      renderShields: true,
+    });
+    expect(
+      planBoardLayerUpdates(
+        computeMapRenderSignatures(addedShieldMap),
+        computeMapRenderSignatures(reorderedShieldMap)
+      )
+    ).toEqual({
+      renderBoardShape: false,
+      renderTiles: false,
+      renderEnemies: false,
+      renderRuins: false,
+      renderShields: true,
+    });
+
+    // 3. Shield render-commit lifecycle:
+    //    - Cancelled intro (didRenderShields = false) preserves null key so next pass still renders
+    //      even when map signatures are unchanged (planRenderShields = false).
+    //    - Committed render suppresses redundant redraw on identical follow-up pass.
+    //    - Hero-binding change invalidates the shield key even when map signatures are unchanged.
+    const shieldsSig = computeMapRenderSignatures(conqueredSameTokensMap).shields;
+    const initialPlayers = [
+      createMinimalPlayer({ id: PLAYER_0, hero: HERO_ARYTHEA }),
+      createMinimalPlayer({ id: PLAYER_1, hero: HERO_TOVAK }),
+    ];
+    const swappedPlayers = [
+      createMinimalPlayer({ id: PLAYER_0, hero: HERO_TOVAK }),
+      createMinimalPlayer({ id: PLAYER_1, hero: HERO_ARYTHEA }),
+    ];
+
+    const keyInitial = computeShieldRenderKey(shieldsSig, initialPlayers);
+    const keyAfterCancelledIntro = resolvePostRenderShieldKey(null, keyInitial, false);
+    expect(keyAfterCancelledIntro).toBeNull();
+    expect(shouldRenderShieldLayer(keyAfterCancelledIntro, keyInitial, false)).toBe(true);
+
+    const keyAfterRender = resolvePostRenderShieldKey(
+      keyAfterCancelledIntro,
+      keyInitial,
+      true
+    );
+    expect(keyAfterRender).toBe(keyInitial);
+    expect(shouldRenderShieldLayer(keyAfterRender, keyInitial, false)).toBe(false);
+
+    const keyAfterHeroChange = computeShieldRenderKey(shieldsSig, swappedPlayers);
+    expect(keyAfterHeroChange).not.toBe(keyInitial);
+    expect(shouldRenderShieldLayer(keyAfterRender, keyAfterHeroChange, false)).toBe(true);
   });
 
   it("supports replay backward scrubbing for removed tiles and unrevealed enemies", () => {

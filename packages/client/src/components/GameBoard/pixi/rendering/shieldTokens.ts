@@ -9,10 +9,12 @@
 import { Container, Graphics, Text, TextStyle } from "pixi.js";
 import type { ClientHexState, ClientPlayer } from "@mage-knight/shared";
 import { hexKey } from "@mage-knight/shared";
-import { getShieldAppearance, resolveCityLeader } from "../../../../utils/cityShields";
+import { getShieldAppearance } from "../../../../utils/cityShields";
 import { hexToPixel } from "../hexMath";
 import type { WorldLayers } from "../types";
 import { HEX_SIZE } from "../types";
+
+const SITE_TYPE_CITY = "city";
 
 const SHIELD_HALF_WIDTH = 9;
 const SHIELD_HALF_HEIGHT = 11;
@@ -95,8 +97,8 @@ export function renderShieldTokens(
     }
 
     const isConqueredCity =
-      hex.site?.siteType === "city" && hex.site.isConquered === true;
-    const leaderId = isConqueredCity ? resolveCityLeader(shieldTokens) : null;
+      hex.site?.siteType === SITE_TYPE_CITY && hex.site.isConquered === true;
+    const leaderId = isConqueredCity ? (hex.site?.owner ?? null) : null;
 
     const hexCenter = hexToPixel(hex.coord);
     const stackContainer = new Container();

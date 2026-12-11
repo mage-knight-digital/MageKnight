@@ -100,14 +100,8 @@ fn completed_combat(combat: &CombatState) -> CompletedCombat {
 }
 
 /// Collect per-defeated-defender shield owners for city assaults in exact chronological
-/// defeat order, skipping rampaging and summoned enemies. Any eligible defeated enemy
-/// missing from `combat.defeat_order` (e.g., direct test fixture mutations) falls back
-/// to `active_player_id` in `combat.enemies` index order.
-fn collect_city_shield_owners(
-    combat: &CombatState,
-    has_any_required: bool,
-    active_player_id: &PlayerId,
-) -> Vec<PlayerId> {
+/// defeat order from `combat.defeat_order`, skipping rampaging and summoned enemies.
+fn collect_city_shield_owners(combat: &CombatState, has_any_required: bool) -> Vec<PlayerId> {
     let mut owners = Vec::new();
     let mut recorded_indices = vec![false; combat.enemies.len()];
 
@@ -128,19 +122,10 @@ fn collect_city_shield_owners(
         }
     }
 
-    for (idx, enemy) in combat.enemies.iter().enumerate() {
-        if !recorded_indices[idx]
-            && enemy.is_defeated
-            && crate::combat::is_city_shield_eligible(enemy, has_any_required)
-        {
-            owners.push(active_player_id.clone());
-        }
-    }
-
     owners
 }
 
-fn summarize_combat_end(combat: &CombatState, active_player_id: &PlayerId) -> CombatEndSummary {
+fn summarize_combat_end(combat: &CombatState) -> CombatEndSummary {
     let has_any_required = combat.enemies.iter().any(|e| e.is_required_for_conquest);
     let all_required_defeated = combat
         .enemies
@@ -157,7 +142,7 @@ fn summarize_combat_end(combat: &CombatState, active_player_id: &PlayerId) -> Co
     let site_conquered = (has_any_required && all_required_defeated)
         || (!has_any_required && all_non_summoned_defeated);
 
-    let city_shield_owners = collect_city_shield_owners(combat, has_any_required, active_player_id);
+    let city_shield_owners = collect_city_shield_owners(combat, has_any_required);
 
     let mut defeated_map_tokens_by_hex: Vec<(HexCoord, Vec<EnemyTokenId>)> = Vec::new();
     let mut failure_discard_tokens_by_hex: Vec<(HexCoord, Vec<EnemyTokenId>)> = Vec::new();
@@ -486,11 +471,7 @@ fn resolve_site_conquest(
 /// End combat: remove defeated enemies from map hex, discard tokens, clean up state.
 pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
     state.completed_combat = state.combat.as_deref().map(completed_combat);
-    let active_player_id = state.players[player_idx].id.clone();
-    let summary = state
-        .combat
-        .as_deref()
-        .map(|combat| summarize_combat_end(combat, &active_player_id));
+    let summary = state.combat.as_deref().map(summarize_combat_end);
 
     let (outcomes, participant_player_ids) = if let Some(ref summary) = summary {
         reconcile_combat_tokens(state, player_idx, summary);

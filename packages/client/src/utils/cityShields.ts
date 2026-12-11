@@ -1,5 +1,8 @@
 /**
- * Canonical City Leader & Shield Stack helpers mirroring Rust `end_turn::resolve_city_leader`.
+ * Client presentation helpers for city shield stacks.
+ *
+ * City Leader ownership is authoritative from the Rust engine (`ClientSite.owner`
+ * on conquered cities) — the client never recomputes leader tie-breaks.
  */
 
 import {
@@ -7,16 +10,15 @@ import {
   HERO_BRAEVALAR,
   HERO_GOLDYX,
   HERO_KRANG,
-  HERO_NAMES,
   HERO_NOROWAS,
   HERO_TOVAK,
   HERO_WOLFHAWK,
   type ClientPlayer,
   type HeroId,
 } from "@mage-knight/shared";
+import { getHeroDisplayName } from "../components/Setup/heroMeta";
 
 export interface ShieldAppearance {
-  readonly heroId: HeroId | null;
   readonly displayName: string;
   readonly initial: string;
   readonly fillColor: number;
@@ -30,12 +32,11 @@ export interface CityShieldEntry extends ShieldAppearance {
   readonly firstIndex: number;
 }
 
-export interface CityShieldSummary {
-  readonly leaderId: string | null;
-  readonly total: number;
-  readonly entries: readonly CityShieldEntry[];
-}
-
+/**
+ * Flat heraldic fill colors + CSS swatch hex strings for all 7 playable heroes.
+ * Separate from `PortalEffect.HERO_COLORS`, which stores 3-stop particle glow
+ * tuples and omits expansion heroes like Krang.
+ */
 const HERO_SHIELD_PALETTE: Record<HeroId, { fillColor: number; colorHex: string }> = {
   [HERO_ARYTHEA]: { fillColor: 0xb52b2b, colorHex: "#c93b3b" },
   [HERO_TOVAK]: { fillColor: 0x3b6fa8, colorHex: "#4d86c4" },
@@ -49,38 +50,6 @@ const HERO_SHIELD_PALETTE: Record<HeroId, { fillColor: number; colorHex: string 
 const FALLBACK_SHIELD_COLOR = { fillColor: 0x6b7280, colorHex: "#8b95a5" };
 
 /**
- * Resolve the City Leader from chronological `shieldTokens`.
- *
- * The player with the most shields leads; ties are broken by earliest first
- * appearance in `shieldTokens` (matching rulebook p.10 and Rust `resolve_city_leader`).
- */
-export function resolveCityLeader(
-  shieldTokens: readonly string[] | undefined
-): string | null {
-  if (!shieldTokens || shieldTokens.length === 0) {
-    return null;
-  }
-
-  // JS Map preserves first-insertion order, which is chronological first-shield order.
-  const counts = new Map<string, number>();
-  let maxCount = 0;
-  for (const playerId of shieldTokens) {
-    const next = (counts.get(playerId) ?? 0) + 1;
-    counts.set(playerId, next);
-    if (next > maxCount) {
-      maxCount = next;
-    }
-  }
-
-  for (const [playerId, count] of counts) {
-    if (count === maxCount) {
-      return playerId;
-    }
-  }
-  return null;
-}
-
-/**
  * Resolve hero display metadata and heraldic color for a shield owner.
  */
 export function getShieldAppearance(
@@ -89,11 +58,10 @@ export function getShieldAppearance(
 ): ShieldAppearance {
   const player = players?.find((p) => p.id === playerId);
   const heroId = player?.hero ?? null;
-  if (heroId && heroId in HERO_NAMES) {
-    const displayName = HERO_NAMES[heroId];
+  if (heroId && heroId in HERO_SHIELD_PALETTE) {
+    const displayName = getHeroDisplayName(heroId);
     const palette = HERO_SHIELD_PALETTE[heroId];
     return {
-      heroId,
       displayName,
       initial: displayName.charAt(0).toUpperCase(),
       fillColor: palette.fillColor,
@@ -103,7 +71,6 @@ export function getShieldAppearance(
 
   const trimmed = playerId.trim();
   return {
-    heroId: null,
     displayName: playerId,
     initial: trimmed.length > 0 ? trimmed.charAt(0).toUpperCase() : "?",
     fillColor: FALLBACK_SHIELD_COLOR.fillColor,
@@ -112,20 +79,21 @@ export function getShieldAppearance(
 }
 
 /**
- * Summarize a hex's chronological shield stack into per-player counts and leader status.
+ * Summarize a hex's chronological shield stack into per-player entries using the
+ * engine-provided `leaderId` (`site.owner` on conquered cities, `null` otherwise).
  *
- * Entries are ordered by shield count descending, then earliest placement ascending
- * so the City Leader always appears first.
+ * Entries are ordered with the authoritative City Leader first, then by shield
+ * count descending and earliest placement ascending.
  */
 export function summarizeCityShields(
   shieldTokens: readonly string[] | undefined,
-  players?: readonly Pick<ClientPlayer, "id" | "hero">[]
-): CityShieldSummary | null {
+  players: readonly Pick<ClientPlayer, "id" | "hero">[] | undefined,
+  leaderId: string | null
+): readonly CityShieldEntry[] {
   if (!shieldTokens || shieldTokens.length === 0) {
-    return null;
+    return [];
   }
 
-  const leaderId = resolveCityLeader(shieldTokens);
   const byPlayer = new Map<string, { count: number; firstIndex: number }>();
 
   for (let i = 0; i < shieldTokens.length; i++) {
@@ -140,22 +108,19 @@ export function summarizeCityShields(
   }
 
   if (byPlayer.size === 0) {
-    return null;
+    return [];
   }
 
-  const entries: CityShieldEntry[] = Array.from(byPlayer.entries())
+  return Array.from(byPlayer.entries())
     .map(([playerId, { count, firstIndex }]) => ({
       playerId,
       count,
       firstIndex,
-      isLeader: playerId === leaderId,
+      isLeader: leaderId !== null && playerId === leaderId,
       ...getShieldAppearance(playerId, players),
     }))
-    .sort((a, b) => b.count - a.count || a.firstIndex - b.firstIndex);
-
-  return {
-    leaderId,
-    total: shieldTokens.length,
-    entries,
-  };
+    .sort((a, b) => {
+      if (a.isLeader !== b.isLeader) return a.isLeader ? -1 : 1;
+      return b.count - a.count || a.firstIndex - b.firstIndex;
+    });
 }

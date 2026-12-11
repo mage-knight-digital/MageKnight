@@ -56,7 +56,9 @@ import {
   planBoardLayerUpdates,
   pruneKnownTileIds,
   resolvePostRenderMapSignatures,
+  resolvePostRenderShieldKey,
   shouldDeferEnemiesToTileReveal,
+  shouldRenderShieldLayer,
   type MapRenderSignatures,
 } from "./boardRenderState";
 
@@ -635,14 +637,19 @@ export function useGameBoardRenderer({
 
                   // Render placed shield tokens on sites/cities and commit shield key only after render
                   const introShieldPlayers = latestPlayersRef.current ?? [];
+                  const introShieldKey = computeShieldRenderKey(
+                    currentSignatures.shields,
+                    introShieldPlayers
+                  );
                   renderShieldTokens(
                     layers,
                     currentMap.hexes,
                     introShieldPlayers
                   );
-                  lastRenderedShieldKeyRef.current = computeShieldRenderKey(
-                    currentSignatures.shields,
-                    introShieldPlayers
+                  lastRenderedShieldKeyRef.current = resolvePostRenderShieldKey(
+                    lastRenderedShieldKeyRef.current,
+                    introShieldKey,
+                    true
                   );
 
                   // Render all heroes with intro animation using latest player state
@@ -909,13 +916,19 @@ export function useGameBoardRenderer({
           currentSignatures.shields,
           currentPlayers
         );
-        if (
-          layerPlan.renderShields ||
-          lastRenderedShieldKeyRef.current !== targetShieldKey
-        ) {
+        const didRenderShields = shouldRenderShieldLayer(
+          lastRenderedShieldKeyRef.current,
+          targetShieldKey,
+          layerPlan.renderShields
+        );
+        if (didRenderShields) {
           renderShieldTokens(layers, currentMap.hexes, currentPlayers);
-          lastRenderedShieldKeyRef.current = targetShieldKey;
         }
+        lastRenderedShieldKeyRef.current = resolvePostRenderShieldKey(
+          lastRenderedShieldKeyRef.current,
+          targetShieldKey,
+          didRenderShields
+        );
 
         prevMapSignaturesRef.current = resolvePostRenderMapSignatures(
           prevSigs,

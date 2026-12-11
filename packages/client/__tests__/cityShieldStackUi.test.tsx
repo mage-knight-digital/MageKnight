@@ -16,7 +16,7 @@ import { SiteTooltipContent } from "../src/components/HexTooltip/SiteTooltipCont
 import { SitePanel } from "../src/components/SitePanel/SitePanel";
 import { createWorldLayers } from "../src/components/GameBoard/pixi/worldLayers";
 import { renderShieldTokens } from "../src/components/GameBoard/pixi/rendering/shieldTokens";
-import { resolveCityLeader, summarizeCityShields } from "../src/utils/cityShields";
+import { summarizeCityShields } from "../src/utils/cityShields";
 import {
   createMinimalPlayer,
   createMinimalState,
@@ -62,35 +62,62 @@ function createCityHex(
   };
 }
 
+/**
+ * Extract the exact `<li>` row markup for `playerId` so badge assertions are
+ * scoped strictly to that player's row and cannot match benefit-note prose.
+ */
+function extractPlayerRowHtml(html: string, playerId: string): string {
+  const escapedId = playerId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = html.match(
+    new RegExp(`<li[^>]*data-player-id="${escapedId}"[^>]*>[\\s\\S]*?<\\/li>`)
+  );
+  expect(match).not.toBeNull();
+  return match![0];
+}
+
 describe("cityShields helpers", () => {
-  it("resolves City Leader by highest count and earliest shield tie-break", () => {
-    expect(resolveCityLeader(undefined)).toBeNull();
-    expect(resolveCityLeader([])).toBeNull();
-    expect(resolveCityLeader([PLAYER_0])).toBe(PLAYER_0);
-    expect(resolveCityLeader([PLAYER_0, PLAYER_1, PLAYER_1])).toBe(PLAYER_1);
-    // Interleaved 2-2 tie: PLAYER_0 reaches 2 before PLAYER_1 does, but PLAYER_1 placed index 0.
-    expect(resolveCityLeader([PLAYER_1, PLAYER_0, PLAYER_0, PLAYER_1])).toBe(PLAYER_1);
-    // 3-way 1-1-1 tie picks earliest placement.
-    expect(resolveCityLeader([PLAYER_2, PLAYER_0, PLAYER_1])).toBe(PLAYER_2);
+  it("returns an empty summary when shieldTokens is undefined or empty", () => {
+    expect(summarizeCityShields(undefined, PLAYERS, null)).toEqual([]);
+    expect(summarizeCityShields([], PLAYERS, PLAYER_0)).toEqual([]);
   });
 
-  it("summarizes shield entries leader-first with resolved hero display names", () => {
-    const summary = summarizeCityShields(
+  it("orders authoritative leader first with resolved hero display names", () => {
+    const entries = summarizeCityShields(
       [PLAYER_0, PLAYER_1, PLAYER_1],
-      PLAYERS
+      PLAYERS,
+      PLAYER_1
     );
-    expect(summary).not.toBeNull();
-    expect(summary!.leaderId).toBe(PLAYER_1);
-    expect(summary!.total).toBe(3);
-    expect(summary!.entries.map((e) => [e.playerId, e.displayName, e.count, e.isLeader])).toEqual([
+    expect(entries.map((e) => [e.playerId, e.displayName, e.count, e.isLeader])).toEqual([
       [PLAYER_1, "Tovak", 2, true],
       [PLAYER_0, "Arythea", 1, false],
+    ]);
+
+    // Authoritative engine leaderId wins ordering even on tied counts.
+    const tiedEntries = summarizeCityShields(
+      [PLAYER_1, PLAYER_0, PLAYER_0, PLAYER_1],
+      PLAYERS,
+      PLAYER_1
+    );
+    expect(tiedEntries.map((e) => [e.playerId, e.count, e.isLeader])).toEqual([
+      [PLAYER_1, 2, true],
+      [PLAYER_0, 2, false],
+    ]);
+
+    // Unconquered cities pass leaderId = null: no entry is marked leader, ordered by count then placement.
+    const partialEntries = summarizeCityShields(
+      [PLAYER_2, PLAYER_0, PLAYER_0],
+      PLAYERS,
+      null
+    );
+    expect(partialEntries.map((e) => [e.playerId, e.count, e.isLeader])).toEqual([
+      [PLAYER_0, 2, false],
+      [PLAYER_2, 1, false],
     ]);
   });
 });
 
 describe("SiteTooltipContent & HexTooltip shield stack display", () => {
-  it("renders City Leader and Participant badges on a conquered city", () => {
+  it("renders City Leader and Participant badges scoped to each player row on a conquered city", () => {
     const hex = createCityHex({
       isConquered: true,
       owner: PLAYER_1,
@@ -108,20 +135,33 @@ describe("SiteTooltipContent & HexTooltip shield stack display", () => {
 
     expect(html).toContain('data-testid="site-tooltip-shields"');
     expect(html).toContain("City Shields");
-    expect(html).toContain("Tovak");
-    expect(html).toContain("Leader");
-    expect(html).toContain("2 shields");
-    expect(html).toContain("Arythea");
-    expect(html).toContain("Participant");
-    expect(html).toContain("1 shield");
-    expect(html).toContain("Leader +2 / Participant +1 hand limit");
+    expect(html).toContain(
+      "Leader: +2 hand limit • Participant: +1 hand limit • +1 Influence per own shield"
+    );
+
+    const leaderRow = extractPlayerRowHtml(html, PLAYER_1);
+    expect(leaderRow).toContain("Tovak");
+    expect(leaderRow).toContain('data-role="leader"');
+    expect(leaderRow).toContain(">Leader<");
+    expect(leaderRow).toContain("2 shields");
+    expect(leaderRow).not.toContain('data-role="participant"');
+    expect(leaderRow).not.toContain(">Participant<");
+
+    const participantRow = extractPlayerRowHtml(html, PLAYER_0);
+    expect(participantRow).toContain("Arythea");
+    expect(participantRow).toContain('data-role="participant"');
+    expect(participantRow).toContain(">Participant<");
+    expect(participantRow).toContain("1 shield");
+    expect(participantRow).not.toContain('data-role="leader"');
+    expect(participantRow).not.toContain(">Leader<");
+
     // Leader row appears before participant row.
     expect(html.indexOf(`data-player-id="${PLAYER_1}"`)).toBeLessThan(
       html.indexOf(`data-player-id="${PLAYER_0}"`)
     );
   });
 
-  it("renders partial-assault shields on an unconquered city without a Leader badge", () => {
+  it("renders partial-assault shields on an unconquered city without role badges", () => {
     const hex = createCityHex({
       isConquered: false,
       owner: null,
@@ -138,10 +178,13 @@ describe("SiteTooltipContent & HexTooltip shield stack display", () => {
 
     expect(html).toContain('data-testid="site-tooltip-shields"');
     expect(html).toContain("Partial Assault Shields");
-    expect(html).toContain("Arythea");
-    expect(html).toContain("1 shield");
-    expect(html).toContain("Unconquered — shields persist across assault waves");
-    expect(html).not.toContain(">Leader<");
+    expect(html).toContain("City unconquered — shields persist across assault waves");
+
+    const row = extractPlayerRowHtml(html, PLAYER_0);
+    expect(row).toContain("Arythea");
+    expect(row).toContain("1 shield");
+    expect(row).not.toContain('data-role="leader"');
+    expect(row).not.toContain('data-role="participant"');
   });
 
   it("omits shield stack section when shieldTokens is empty or absent (historical replay)", () => {
@@ -169,7 +212,7 @@ describe("SiteTooltipContent & HexTooltip shield stack display", () => {
 });
 
 describe("SitePanel city shield stack display", () => {
-  it("renders tied City Leader vs Participant badges using earliest-shield tie-break", () => {
+  it("renders authoritative City Leader and Participant badges inside each player row", () => {
     const hex = createCityHex({
       isConquered: true,
       owner: PLAYER_1,
@@ -186,17 +229,30 @@ describe("SitePanel city shield stack display", () => {
 
     expect(html).toContain('data-testid="site-panel-shields"');
     expect(html).toContain("City Shields");
-    expect(html).toContain("Tovak");
-    expect(html).toContain("Leader");
-    expect(html).toContain("Arythea");
-    expect(html).toContain("Participant");
-    expect(html).toContain("Leader: +2 hand limit");
+    expect(html).toContain(
+      "Leader: +2 hand limit • Participant: +1 hand limit • +1 Influence per own shield"
+    );
+
+    const leaderRow = extractPlayerRowHtml(html, PLAYER_1);
+    expect(leaderRow).toContain("Tovak");
+    expect(leaderRow).toContain('data-role="leader"');
+    expect(leaderRow).toContain(">Leader<");
+    expect(leaderRow).toContain("2 shields");
+    expect(leaderRow).not.toContain('data-role="participant"');
+
+    const participantRow = extractPlayerRowHtml(html, PLAYER_0);
+    expect(participantRow).toContain("Arythea");
+    expect(participantRow).toContain('data-role="participant"');
+    expect(participantRow).toContain(">Participant<");
+    expect(participantRow).toContain("2 shields");
+    expect(participantRow).not.toContain('data-role="leader"');
+
     expect(html.indexOf(`data-player-id="${PLAYER_1}"`)).toBeLessThan(
       html.indexOf(`data-player-id="${PLAYER_0}"`)
     );
   });
 
-  it("renders partial-assault shields on an unconquered city in SitePanel", () => {
+  it("renders partial-assault shields on an unconquered city in SitePanel without role badges", () => {
     const hex = createCityHex({
       isConquered: false,
       owner: null,
@@ -213,15 +269,18 @@ describe("SitePanel city shield stack display", () => {
 
     expect(html).toContain('data-testid="site-panel-shields"');
     expect(html).toContain("Partial Assault Shields");
-    expect(html).toContain("Arythea");
-    expect(html).toContain("1 shield");
-    expect(html).toContain("City unconquered — shields remain in placement order");
-    expect(html).not.toContain("site-panel__shield-role--leader");
+    expect(html).toContain("City unconquered — shields persist across assault waves");
+
+    const row = extractPlayerRowHtml(html, PLAYER_0);
+    expect(row).toContain("Arythea");
+    expect(row).toContain("1 shield");
+    expect(row).not.toContain('data-role="leader"');
+    expect(row).not.toContain('data-role="participant"');
   });
 });
 
 describe("Pixi renderShieldTokens", () => {
-  it("renders shields above heroes (non-interactive) in chronological order and marks conquered City Leader", () => {
+  it("renders shields above heroes (non-interactive) in chronological order and marks authoritative site.owner", () => {
     const { world, layers } = createWorldLayers();
     expect(world.getChildIndex(layers.shields)).toBeGreaterThan(
       world.getChildIndex(layers.hero)
@@ -251,7 +310,7 @@ describe("Pixi renderShieldTokens", () => {
     expect(xs[0]!).toBeLessThan(xs[1]!);
     expect(xs[1]!).toBeLessThan(xs[2]!);
 
-    // Leader crown marker placed only on leader's first shield (index 1, PLAYER_1).
+    // Leader crown marker placed only on authoritative site.owner's first shield (index 1, PLAYER_1).
     const token0 = stack.children[0] as Container;
     const token1 = stack.children[1] as Container;
     const token2 = stack.children[2] as Container;

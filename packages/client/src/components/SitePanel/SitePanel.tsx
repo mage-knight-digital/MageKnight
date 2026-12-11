@@ -28,6 +28,10 @@ import {
 } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { summarizeCityShields } from "../../utils/cityShields";
+import {
+  CityShieldSummary,
+  getCityShieldSectionTitle,
+} from "../CityShieldSummary/CityShieldSummary";
 import { getEnemyTokenBackUrl } from "../../assets/assetPaths";
 import { SiteIcon, GameIcon, type SiteIconType, type GameIconType } from "../Icons";
 import { getEnemyAttackElements, getEnemyAttacks, groupEnemyAttacks } from "../../utils/enemyAttacks";
@@ -728,9 +732,15 @@ export function SitePanel({
   // Compute fortification info (both modes)
   const fortificationInfo = computeFortificationInfo(siteType, hex?.enemies, isConquered);
 
-  // Summarize city shield stack & City Leader (conquered or partial assault)
-  const cityShields =
-    siteType === "city" ? summarizeCityShields(hex?.shieldTokens, state?.players) : null;
+  // Summarize city shield stack & authoritative City Leader (conquered or partial assault)
+  const cityShieldEntries =
+    siteType === "city"
+      ? summarizeCityShields(
+          hex?.shieldTokens,
+          state?.players,
+          isConquered ? (site?.owner ?? null) : null
+        )
+      : [];
 
   // Compute recruitable units from the current offer
   const recruitSite = getRecruitSiteFromType(siteType);
@@ -782,47 +792,18 @@ export function SitePanel({
         )}
 
         {/* City Shield Stack & Leader Summary (both conquered and partial assaults) */}
-        {cityShields && (
+        {cityShieldEntries.length > 0 && (
           <section className="site-panel__section site-panel__shields" data-testid="site-panel-shields">
             <h3 className="site-panel__section-title">
               <GameIcon type="block" size={20} className="site-panel__section-icon" />
-              {isConquered ? "City Shields" : "Partial Assault Shields"}
+              {getCityShieldSectionTitle(isConquered)}
             </h3>
             <div className="site-panel__section-content">
-              <ul className="site-panel__shield-list">
-                {cityShields.entries.map((entry) => (
-                  <li
-                    key={entry.playerId}
-                    className="site-panel__shield-row"
-                    data-player-id={entry.playerId}
-                  >
-                    <span
-                      className="site-panel__shield-swatch"
-                      style={{ backgroundColor: entry.colorHex }}
-                    />
-                    <span className="site-panel__shield-name">{entry.displayName}</span>
-                    {isConquered && (
-                      <span
-                        className={`site-panel__shield-role ${
-                          entry.isLeader
-                            ? "site-panel__shield-role--leader"
-                            : "site-panel__shield-role--participant"
-                        }`}
-                      >
-                        {entry.isLeader ? "Leader" : "Participant"}
-                      </span>
-                    )}
-                    <span className="site-panel__shield-count">
-                      {entry.count} {entry.count === 1 ? "shield" : "shields"}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-              <p className="site-panel__shield-note">
-                {isConquered
-                  ? "Leader: +2 hand limit • Participants: +1 hand limit • +1 Influence per own shield"
-                  : "City unconquered — shields remain in placement order across assault waves"}
-              </p>
+              <CityShieldSummary
+                entries={cityShieldEntries}
+                isConquered={isConquered}
+                variant="panel"
+              />
             </div>
           </section>
         )}
