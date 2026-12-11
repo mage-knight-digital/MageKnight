@@ -9,9 +9,7 @@
 use mk_types::legal_action::LegalAction;
 use mk_types::state::GameState;
 
-use crate::skills::skills_interactive::{
-    can_player_return_interactive_skills, is_center_placement_usable_by,
-};
+use crate::skills::skills_interactive::is_center_placement_returnable_by;
 
 /// Enumerate `ReturnInteractiveSkill` actions for eligible placements in the center.
 pub(crate) fn enumerate_returnable_skills(
@@ -21,18 +19,8 @@ pub(crate) fn enumerate_returnable_skills(
 ) {
     let player_id = &state.players[player_idx].id;
 
-    if !can_player_return_interactive_skills(state, player_id) {
-        return;
-    }
-
     for placement in &state.interactive_skill_center {
-        if !placement.payload.is_manually_returnable() {
-            continue;
-        }
-        if placement.payload.requires_combat_to_return() && state.combat.is_none() {
-            continue;
-        }
-        if !is_center_placement_usable_by(state, placement, player_id) {
+        if !is_center_placement_returnable_by(state, placement, player_id) {
             continue;
         }
         let action = LegalAction::ReturnInteractiveSkill {

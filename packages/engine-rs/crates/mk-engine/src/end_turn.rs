@@ -226,6 +226,7 @@ fn apply_banner_protection_choice(state: &mut GameState, player_idx: usize) -> b
 /// another player's pending Source Opening settlement.
 pub(crate) fn check_source_opening_crystal(state: &mut GameState, player_idx: usize) -> bool {
     let player_id = state.players[player_idx].id.clone();
+    let base_allowance = crate::mana::source_dice_allowance(state, player_idx, false) as u32;
 
     while let Some(idx) = state
         .pending_source_opening_returns
@@ -234,8 +235,12 @@ pub(crate) fn check_source_opening_crystal(state: &mut GameState, player_idx: us
     {
         let returned = state.pending_source_opening_returns.remove(idx);
 
+        // Require dice spent beyond both the return-time baseline and the player's
+        // non-Source-Opening Source allowance so ordinary Source dice are never settled
+        // as Source Opening dice even when multiple returns happen before spending.
+        let required_baseline = returned.used_die_count_at_return.max(base_allowance);
         let extra_dice_used = (state.players[player_idx].used_die_ids.len() as u32)
-            .saturating_sub(returned.used_die_count_at_return);
+            .saturating_sub(required_baseline);
 
         if extra_dice_used > 0 {
             if let Some(extra_die_id) = state.players[player_idx].used_die_ids.last().cloned() {
@@ -1129,6 +1134,7 @@ fn finalize_game_end(state: &mut GameState) {
     };
 
     state.final_score_result = Some(result);
+    crate::skills::skills_interactive::clear_interactive_skill_center_for_round(state);
 }
 
 // =============================================================================

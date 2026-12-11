@@ -2946,21 +2946,21 @@ fn state_has_special_defeat_or_armor_reduction(state: &GameState) -> bool {
     // Eligible center interactive skills can supply attack not counted by max_remaining_attack
     // (RitualOfPain sideways wounds, ManaOverload +4 powered attack) without active_modifiers.
     state.interactive_skill_center.iter().any(|placement| {
-        if !crate::skills::skills_interactive::is_center_placement_usable_by(
-            state,
-            placement,
-            &player.id,
-        ) {
-            return false;
-        }
         match placement.payload {
             mk_types::state::InteractiveSkillPayload::RitualOfPain => {
-                crate::skills::skills_interactive::can_player_return_interactive_skills(
+                crate::skills::skills_interactive::is_center_placement_returnable_by(
                     state,
+                    placement,
                     &player.id,
                 )
             }
-            mk_types::state::InteractiveSkillPayload::ManaOverload { .. } => true,
+            mk_types::state::InteractiveSkillPayload::ManaOverload { .. } => {
+                crate::skills::skills_interactive::is_center_placement_usable_by(
+                    state,
+                    placement,
+                    &player.id,
+                )
+            }
             mk_types::state::InteractiveSkillPayload::PrayerOfWeather
             | mk_types::state::InteractiveSkillPayload::NaturesVengeance
             | mk_types::state::InteractiveSkillPayload::ManaEnhancement { .. }

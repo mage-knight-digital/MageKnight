@@ -1841,14 +1841,12 @@ fn gamestate_serde_round_trip_preserves_explicit_interactive_skill_center() {
     );
 }
 
-#[test]
-fn multi_source_opening_returns_settle_all_entries_across_reroll_resume() {
-    use mk_data::cards::CARD_WINGS_OF_WIND;
-
-    const DIE_2: &str = "die_2";
+fn setup_three_player_dual_source_opening(
+    p2_hand: Vec<CardId>,
+    dice: Vec<(&str, ManaColor)>,
+) -> (GameState, UndoStack) {
     const TEST_PLAYER_2: &str = "player_2";
 
-    // 3-player game where both player_0 and player_1 own Goldyx's Source Opening.
     let mut state = crate::setup::create_multiplayer_game(
         42,
         &[Hero::Goldyx, Hero::Goldyx, Hero::Tovak],
@@ -1863,34 +1861,18 @@ fn multi_source_opening_returns_settle_all_entries_across_reroll_resume() {
         PlayerId::from(TEST_PLAYER_2),
     ];
     state.current_player_index = 2;
-    state.players[2].hand = vec![
-        CardId::from(CARD_MARCH),
-        CardId::from(CARD_SPACE_BENDING),
-        CardId::from(CARD_WINGS_OF_WIND),
-    ];
+    state.players[2].hand = p2_hand;
     state.players[2].deck = vec![CardId::from(CARD_MARCH); 6];
-    state.source.dice = vec![
-        SourceDie {
-            id: mk_types::ids::SourceDieId::from(DIE_0),
-            color: ManaColor::Green,
+    state.source.dice = dice
+        .into_iter()
+        .map(|(id, color)| SourceDie {
+            id: mk_types::ids::SourceDieId::from(id),
+            color,
             is_depleted: false,
             taken_by_player_id: None,
-        },
-        SourceDie {
-            id: mk_types::ids::SourceDieId::from(DIE_1),
-            color: ManaColor::Blue,
-            is_depleted: false,
-            taken_by_player_id: None,
-        },
-        SourceDie {
-            id: mk_types::ids::SourceDieId::from(DIE_2),
-            color: ManaColor::White,
-            is_depleted: false,
-            taken_by_player_id: None,
-        },
-    ];
+        })
+        .collect();
 
-    // Both Goldyx players placed Source Opening in the center on earlier turns.
     crate::skills::skills_interactive::place_skill_in_center(
         &mut state,
         0,
@@ -1903,8 +1885,27 @@ fn multi_source_opening_returns_settle_all_entries_across_reroll_resume() {
         &SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
         InteractiveSkillPayload::SourceOpening,
     );
+    (state, UndoStack::new())
+}
 
-    let mut undo = UndoStack::new();
+#[test]
+fn multi_source_opening_returns_settle_all_entries_across_reroll_resume() {
+    use mk_data::cards::CARD_WINGS_OF_WIND;
+
+    const DIE_2: &str = "die_2";
+
+    let (mut state, mut undo) = setup_three_player_dual_source_opening(
+        vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_SPACE_BENDING),
+            CardId::from(CARD_WINGS_OF_WIND),
+        ],
+        vec![
+            (DIE_0, ManaColor::Green),
+            (DIE_1, ManaColor::Blue),
+            (DIE_2, ManaColor::White),
+        ],
+    );
 
     // Player 2 spends normal Green die, returns player_0's Source Opening, spends extra Blue die,
     // returns player_1's Source Opening, and spends extra White die.
@@ -1963,5 +1964,402 @@ fn multi_source_opening_returns_settle_all_entries_across_reroll_resume() {
     });
     assert_eq!(state.current_player_index, 0);
 }
+
+#[test]
+fn multi_source_opening_returns_before_spending_do_not_settle_normal_die() {
+    use mk_data::cards::CARD_WINGS_OF_WIND;
+    const DIE_2: &str = "die_2";
+
+    let (mut state, mut undo) = setup_three_player_dual_source_opening(
+        vec![CardId::from(CARD_MARCH), CardId::from(CARD_SPACE_BENDING)],
+        vec![(DIE_0, ManaColor::Green), (DIE_1, ManaColor::Blue)],
+    );
+
+    // Player 2 returns BOTH Source Openings BEFORE spending any dice (both record count 0).
+    apply_enumerated_for(&mut state, &mut undo, 2, |a| {
+        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    apply_enumerated_for(&mut state, &mut undo, 2, |a| {
+        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    assert_eq!(state.pending_source_opening_returns.len(), 2);
+
+    // Player 2 spends ONLY 1 normal Green die (March) + 1 extra Blue die (Space Bending).
+    apply_enumerated_for(&mut state, &mut undo, 2, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    apply_enumerated_for(&mut state, &mut undo, 2, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_SPACE_BENDING)
+    });
+    assert_eq!(state.players[2].used_die_ids.len(), 2);
+
+    let p0_before = state.players[0].crystals;
+    let p1_blue_before = state.players[1].crystals.blue;
+
+    // EndTurn settles player_1's return against the 1 extra Blue die (DIE_1).
+    apply_enumerated_for(&mut state, &mut undo, 2, |a| matches!(a, LegalAction::EndTurn));
+    assert_eq!(state.players[1].crystals.blue, p1_blue_before + 1);
+    assert_eq!(state.players[0].crystals, p0_before);
+    assert!(matches!(
+        state.players[2].pending.active,
+        Some(mk_types::pending::ActivePending::SourceOpeningReroll { ref die_id })
+            if die_id.as_str() == DIE_1
+    ));
+
+    // Resolving the single extra die's reroll must NOT settle player_0's return against the
+    // remaining normal Green die (DIE_0): no crystal for player_0, no second reroll prompt,
+    // and turn advances directly to player_0.
+    apply_enumerated_for(&mut state, &mut undo, 2, |a| {
+        matches!(a, LegalAction::ResolveSourceOpeningReroll { reroll: false })
+    });
+    assert_eq!(
+        state.players[0].crystals, p0_before,
+        "normal Source die must not grant a crystal to the second Source Opening owner"
+    );
+    assert!(
+        state.players[2].pending.active.is_none(),
+        "normal Source die must not open a second SourceOpeningReroll prompt"
+    );
+    assert!(state.pending_source_opening_returns.is_empty());
+    assert_eq!(state.current_player_index, 0);
+
+    // Companion check: returning BOTH placements before spending, then spending 1 normal die
+    // + 2 extra dice MUST pay BOTH owners (White to player_1, Blue to player_0) while still
+    // leaving the normal Green die untouched.
+    let (mut both, mut both_undo) = setup_three_player_dual_source_opening(
+        vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_SPACE_BENDING),
+            CardId::from(CARD_WINGS_OF_WIND),
+        ],
+        vec![
+            (DIE_0, ManaColor::Green),
+            (DIE_1, ManaColor::Blue),
+            (DIE_2, ManaColor::White),
+        ],
+    );
+    apply_enumerated_for(&mut both, &mut both_undo, 2, |a| {
+        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    apply_enumerated_for(&mut both, &mut both_undo, 2, |a| {
+        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    apply_enumerated_for(&mut both, &mut both_undo, 2, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    apply_enumerated_for(&mut both, &mut both_undo, 2, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_SPACE_BENDING)
+    });
+    apply_enumerated_for(&mut both, &mut both_undo, 2, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_WINGS_OF_WIND)
+    });
+    apply_enumerated_for(&mut both, &mut both_undo, 2, |a| {
+        *a == LegalAction::ResolveChoice { choice_index: 0 }
+    });
+    let both_p0_blue = both.players[0].crystals.blue;
+    let both_p1_white = both.players[1].crystals.white;
+
+    apply_enumerated_for(&mut both, &mut both_undo, 2, |a| matches!(a, LegalAction::EndTurn));
+    assert_eq!(both.players[1].crystals.white, both_p1_white + 1);
+    assert!(matches!(
+        both.players[2].pending.active,
+        Some(mk_types::pending::ActivePending::SourceOpeningReroll { ref die_id })
+            if die_id.as_str() == DIE_2
+    ));
+    apply_enumerated_for(&mut both, &mut both_undo, 2, |a| {
+        matches!(a, LegalAction::ResolveSourceOpeningReroll { reroll: false })
+    });
+    assert_eq!(both.players[0].crystals.blue, both_p0_blue + 1);
+    assert!(matches!(
+        both.players[2].pending.active,
+        Some(mk_types::pending::ActivePending::SourceOpeningReroll { ref die_id })
+            if die_id.as_str() == DIE_1
+    ));
+    apply_enumerated_for(&mut both, &mut both_undo, 2, |a| {
+        matches!(a, LegalAction::ResolveSourceOpeningReroll { reroll: false })
+    });
+    assert!(both.pending_source_opening_returns.is_empty());
+    assert_eq!(both.current_player_index, 0);
+}
+
+#[test]
+fn source_opening_settlement_emits_owner_crystal_and_reroll_turn_started_events() {
+    use mk_types::events::GameEvent;
+
+    // Out-of-turn Source Opening return: owner is player_0, returner is player_1.
+    let (mut state, mut undo) =
+        setup_two_player_with_skill(Hero::Goldyx, SKILL_GOLDYX_SOURCE_OPENING);
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH); 6];
+    state.players[1].hand = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_SPACE_BENDING),
+    ];
+    state.players[1].deck = vec![CardId::from(CARD_MARCH); 6];
+    state.source.dice = vec![
+        SourceDie {
+            id: mk_types::ids::SourceDieId::from(DIE_0),
+            color: ManaColor::Green,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+        SourceDie {
+            id: mk_types::ids::SourceDieId::from(DIE_1),
+            color: ManaColor::Blue,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+    ];
+
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    apply_enumerated(&mut state, &mut undo, |a| {
+        *a == LegalAction::ResolveChoice { choice_index: 0 }
+    });
+    // Player 1 returns out of turn during Goldyx's turn.
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    play_march_and_end_turn(&mut state, &mut undo, 0);
+
+    // Player 1 spends normal Green die (March) + extra Blue die (Space Bending), then EndTurn.
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_SPACE_BENDING)
+    });
+
+    let end_turn_res =
+        apply_enumerated_for(&mut state, &mut undo, 1, |a| matches!(a, LegalAction::EndTurn));
+    assert!(
+        end_turn_res.events.iter().any(|e| matches!(
+            e,
+            GameEvent::CrystalGained { player_id, color }
+                if player_id.as_str() == TEST_PLAYER_0 && *color == BasicManaColor::Blue
+        )),
+        "EndTurn settling Source Opening must emit CrystalGained for the skill owner; got {:?}",
+        end_turn_res.events
+    );
+
+    let reroll_res = apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::ResolveSourceOpeningReroll { reroll: false })
+    });
+    assert!(
+        reroll_res.events.iter().any(|e| matches!(
+            e,
+            GameEvent::TurnStarted { player_id, .. } if player_id.as_str() == TEST_PLAYER_0
+        )),
+        "ResolveSourceOpeningReroll resuming EndTurn must emit TurnStarted; got {:?}",
+        reroll_res.events
+    );
+
+    // Overflow check: if the skill owner is already at max 3 crystals for the die color,
+    // settlement overflows to a mana token and MUST NOT emit CrystalGained.
+    let (mut cap_state, mut cap_undo) =
+        setup_two_player_with_skill(Hero::Goldyx, SKILL_GOLDYX_SOURCE_OPENING);
+    cap_state.players[0].crystals.blue = 3;
+    cap_state.players[1].hand = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_SPACE_BENDING),
+    ];
+    cap_state.players[1].deck = vec![CardId::from(CARD_MARCH); 6];
+    cap_state.source.dice = vec![
+        SourceDie {
+            id: mk_types::ids::SourceDieId::from(DIE_0),
+            color: ManaColor::Green,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+        SourceDie {
+            id: mk_types::ids::SourceDieId::from(DIE_1),
+            color: ManaColor::Blue,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+    ];
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut cap_state,
+        0,
+        &SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
+        InteractiveSkillPayload::SourceOpening,
+    );
+    cap_state.current_player_index = 1;
+    apply_enumerated_for(&mut cap_state, &mut cap_undo, 1, |a| {
+        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    apply_enumerated_for(&mut cap_state, &mut cap_undo, 1, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    apply_enumerated_for(&mut cap_state, &mut cap_undo, 1, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_SPACE_BENDING)
+    });
+    let cap_res =
+        apply_enumerated_for(&mut cap_state, &mut cap_undo, 1, |a| matches!(a, LegalAction::EndTurn));
+    assert!(
+        !cap_res
+            .events
+            .iter()
+            .any(|e| matches!(e, GameEvent::CrystalGained { .. })),
+        "mana-token overflow at max 3 crystals must not emit CrystalGained; got {:?}",
+        cap_res.events
+    );
+    assert_eq!(cap_state.players[0].crystals.blue, 3);
+
+    // Solo self-settlement check: owner == returner emits exactly one CrystalGained (no duplicate).
+    let (mut solo, mut solo_undo) = setup_with_skill(Hero::Goldyx, SKILL_GOLDYX_SOURCE_OPENING);
+    solo.players[0].hand = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_SPACE_BENDING),
+    ];
+    solo.players[0].deck = vec![CardId::from(CARD_MARCH); 6];
+    solo.source.dice = vec![
+        SourceDie {
+            id: mk_types::ids::SourceDieId::from(DIE_0),
+            color: ManaColor::Green,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+        SourceDie {
+            id: mk_types::ids::SourceDieId::from(DIE_1),
+            color: ManaColor::Blue,
+            is_depleted: false,
+            taken_by_player_id: None,
+        },
+    ];
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut solo,
+        0,
+        &SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
+        InteractiveSkillPayload::SourceOpening,
+    );
+    solo.turn_number = 1;
+    apply_enumerated(&mut solo, &mut solo_undo, |a| {
+        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    apply_enumerated(&mut solo, &mut solo_undo, |a| {
+        matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MARCH)
+    });
+    apply_enumerated(&mut solo, &mut solo_undo, |a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_SPACE_BENDING)
+    });
+    let solo_res = apply_enumerated(&mut solo, &mut solo_undo, |a| matches!(a, LegalAction::EndTurn));
+    let crystal_events: Vec<_> = solo_res
+        .events
+        .iter()
+        .filter(|e| matches!(
+            e,
+            GameEvent::CrystalGained { player_id, color }
+                if player_id.as_str() == TEST_PLAYER_0 && *color == BasicManaColor::Blue
+        ))
+        .collect();
+    assert_eq!(
+        crystal_events.len(),
+        1,
+        "solo self-settlement must emit exactly one CrystalGained event; got {:?}",
+        solo_res.events
+    );
+}
+
+#[test]
+fn round_end_expires_unsettled_source_opening_extra_die_and_terminal_round_clears_center() {
+    use mk_types::modifier::{ModifierEffect, RuleOverride};
+
+    // Part 1: Normal round end expires a returned Source Opening's Turn-duration ExtraSourceDie
+    // modifier so it cannot leak into the next round when the returner didn't take a turn.
+    let (mut state, mut undo) =
+        setup_two_player_with_skill(Hero::Goldyx, SKILL_GOLDYX_SOURCE_OPENING);
+    state.source.dice.clear();
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH); 4];
+    state.players[1].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[1].deck = vec![CardId::from(CARD_MARCH); 4];
+
+    // Goldyx (player 0) places Source Opening, player 1 returns it during player 0's turn,
+    // and player 0 announces end of round while player 1's round-order token is flipped
+    // (skipping player 1's final turn so player 1's EndTurn never runs).
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        0,
+        &SkillId::from(SKILL_GOLDYX_SOURCE_OPENING),
+        InteractiveSkillPayload::SourceOpening,
+    );
+    apply_enumerated_for(&mut state, &mut undo, 1, |a| {
+        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING)
+    });
+    assert!(
+        crate::modifiers::is_rule_active(&state, 1, RuleOverride::ExtraSourceDie),
+        "returning Source Opening should grant ExtraSourceDie to player 1"
+    );
+    assert_eq!(state.pending_source_opening_returns.len(), 1);
+
+    // End of round already announced by player 1; player 0 is on the final turn of Round 1.
+    state.end_of_round_announced_by = Some(PlayerId::from(TEST_PLAYER_1));
+    state.players_with_final_turn = vec![PlayerId::from(TEST_PLAYER_0)];
+    state.current_player_index = 0;
+
+    play_march_and_end_turn(&mut state, &mut undo, 0);
+    assert_eq!(state.round, 2);
+    assert!(state.pending_source_opening_returns.is_empty());
+    assert!(
+        !crate::modifiers::is_rule_active(&state, 1, RuleOverride::ExtraSourceDie),
+        "round end must expire unsettled Source Opening ExtraSourceDie modifier before Round 2"
+    );
+
+    // Part 2: Terminal final-round end_round clears unreturned center placements, their
+    // OtherPlayers modifiers, and unsettled Source Opening returns while finalizing game end.
+    let (mut term, mut term_undo) =
+        setup_two_player_with_skill(Hero::Norowas, SKILL_NOROWAS_PRAYER_OF_WEATHER);
+    term.source.dice.clear();
+    term.round = term.scenario_config.total_rounds;
+    term.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    term.players[0].deck.clear();
+    term.players[1].hand = vec![CardId::from(CARD_MARCH)];
+    term.players[1].deck = vec![CardId::from(CARD_MARCH); 4];
+    term.end_of_round_announced_by = Some(PlayerId::from(TEST_PLAYER_0));
+    term.players_with_final_turn = vec![PlayerId::from(TEST_PLAYER_1)];
+    term.current_player_index = 1;
+
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut term,
+        0,
+        &SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER),
+        InteractiveSkillPayload::PrayerOfWeather,
+    );
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut term,
+        0,
+        &SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE),
+        InteractiveSkillPayload::NaturesVengeance,
+    );
+    term.pending_source_opening_returns
+        .push(ReturnedSourceOpening {
+            owner_id: PlayerId::from(TEST_PLAYER_1),
+            returning_player_id: PlayerId::from(TEST_PLAYER_0),
+            used_die_count_at_return: 0,
+        });
+
+    play_march_and_end_turn(&mut term, &mut term_undo, 1);
+    assert!(term.game_ended);
+    assert!(
+        term.interactive_skill_center.is_empty(),
+        "terminal end_round must clear unreturned interactive_skill_center placements"
+    );
+    assert!(
+        term.pending_source_opening_returns.is_empty(),
+        "terminal end_round must clear unsettled pending_source_opening_returns"
+    );
+    assert!(
+        !term
+            .active_modifiers
+            .iter()
+            .any(|m| matches!(m.effect, ModifierEffect::NaturesVengeanceAttackBonus { .. })),
+        "terminal end_round must clear center OtherPlayers modifiers"
+    );
+}
+
+
+
 
 

@@ -70,6 +70,37 @@ fn is_round_claim(state: &GameState, die_id: &SourceDieId) -> bool {
     })
 }
 
+/// Total shared Source dice a player may spend this turn (1 base die plus any applicable
+/// `ExtraSourceDie` modifiers, optionally including Source Opening's extra allowance).
+pub(crate) fn source_dice_allowance(
+    state: &GameState,
+    player_idx: usize,
+    include_source_opening: bool,
+) -> usize {
+    let player = &state.players[player_idx];
+    let extra = state
+        .active_modifiers
+        .iter()
+        .filter(|modifier| {
+            let is_source_opening = matches!(
+                &modifier.source,
+                ModifierSource::Skill { skill_id, .. }
+                    if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING
+            );
+            modifier_applies_to_player(modifier, &player.id)
+                && matches!(
+                    modifier.effect,
+                    ModifierEffect::RuleOverride {
+                        rule: RuleOverride::ExtraSourceDie
+                    }
+                )
+                // Source Opening still uses its existing spell allowance until its dedicated rules are implemented.
+                && (include_source_opening || !is_source_opening)
+        })
+        .count();
+    1 + extra
+}
+
 /// Remaining spends from the common pool. Mana Steal reserves its own die.
 pub(crate) fn source_dice_remaining(
     state: &GameState,
@@ -81,14 +112,6 @@ pub(crate) fn source_dice_remaining(
     }
 
     let player = &state.players[player_idx];
-    let extra = state.active_modifiers.iter().filter(|modifier| {
-        let is_source_opening = matches!(&modifier.source,
-            ModifierSource::Skill { skill_id, .. } if skill_id.as_str() == SKILL_GOLDYX_SOURCE_OPENING);
-        modifier_applies_to_player(modifier, &player.id)
-            && matches!(modifier.effect, ModifierEffect::RuleOverride { rule: RuleOverride::ExtraSourceDie })
-            // Source Opening still uses its existing spell allowance until its dedicated rules are implemented.
-            && (include_source_opening || !is_source_opening)
-    }).count();
     let used = if player.used_die_ids.is_empty() {
         usize::from(player.flags.contains(PlayerFlags::USED_MANA_FROM_SOURCE))
     } else {
@@ -102,7 +125,7 @@ pub(crate) fn source_dice_remaining(
             })
             .count()
     };
-    (1 + extra).saturating_sub(used)
+    source_dice_allowance(state, player_idx, include_source_opening).saturating_sub(used)
 }
 
 pub(crate) fn is_stored_mana_steal(player: &PlayerState, die_id: &str) -> bool {

@@ -644,19 +644,21 @@ fn mana_enhancement_trigger_on_unit_activation() {
 
 #[test]
 fn mana_enhancement_no_trigger_on_unit_gold_mana() {
-    // Unit activation with Gold mana should NOT trigger Mana Enhancement
-    let (mut state, _undo) = setup_two_player_with_skill(Hero::Krang, "krang_mana_enhancement");
+    const UNIT_HERBALIST: &str = "herbalist";
+    const UNIT_INSTANCE_0: &str = "unit_0";
 
+    // Paid unit activation paid with Gold (wild) mana should consume Gold and NOT trigger Mana Enhancement.
+    let (mut state, _undo) =
+        setup_two_player_with_skill(Hero::Krang, mk_data::skills::SKILL_KRANG_MANA_ENHANCEMENT);
+    state.source.dice.clear();
+    state.players[0].crystals.green = 0;
+
+    // Outside combat with a wound in hand so Herbalist's paid Heal 2 (Green cost) is usable.
     use mk_types::state::PlayerUnit;
-    // Attack phase, where Peasants' Attack 2 (ability 0) is usable.
-    state.combat = Some(Box::new(CombatState {
-        phase: CombatPhase::Attack,
-        ..CombatState::default()
-    }));
-
+    state.players[0].hand = vec![CardId::from(mk_data::cards::CARD_WOUND)];
     state.players[0].units.push(PlayerUnit {
-        unit_id: mk_types::ids::UnitId::from("peasants"),
-        instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+        unit_id: mk_types::ids::UnitId::from(UNIT_HERBALIST),
+        instance_id: mk_types::ids::UnitInstanceId::from(UNIT_INSTANCE_0),
         level: 1,
         state: UnitState::Ready,
         wounded: false,
@@ -666,21 +668,36 @@ fn mana_enhancement_no_trigger_on_unit_gold_mana() {
         mana_token: None,
     });
 
-    // Give only Gold mana
-    state.players[0].pure_mana.push(mk_types::state::ManaToken {
+    // Give only Gold mana so the Green cost MUST be paid with Gold.
+    state.players[0].pure_mana = vec![mk_types::state::ManaToken {
         color: ManaColor::Gold,
         source: mk_types::state::ManaTokenSource::Effect,
         cannot_power_spells: false,
-    });
+    }];
     let initial_crystals = state.players[0].crystals;
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
-    apply_legal_action(&mut state, &mut undo, 0,
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
         &LegalAction::ActivateUnit {
-            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+            unit_instance_id: mk_types::ids::UnitInstanceId::from(UNIT_INSTANCE_0),
             ability_index: 0,
-        }, epoch).unwrap();
-    // No crystal gain (Gold mana not basic)
+        },
+        epoch,
+    )
+    .unwrap();
+    // Gold payment must actually be consumed and the heal must apply.
+    assert!(
+        state.players[0].pure_mana.is_empty(),
+        "Herbalist activation must consume the Gold token"
+    );
+    assert!(
+        state.players[0].hand.is_empty(),
+        "Herbalist Heal 2 should remove the wound from hand"
+    );
+    // No crystal gain and no center placement (Gold is not a basic color).
     assert_eq!(state.players[0].crystals, initial_crystals);
     assert!(state.interactive_skill_center.is_empty());
 }
@@ -889,8 +906,8 @@ fn source_opening_crystal_capped_at_max() {
 }
 
 #[test]
-fn source_opening_center_cleared_after_end_turn_no_extra_die() {
-    // If returning player doesn't use extra die, center is cleared at end of turn
+fn source_opening_pending_return_cleared_after_end_turn_no_extra_die() {
+    // If returning player doesn't use extra die, pending Source Opening settlement is cleared at end of turn.
     let (mut state, mut undo) = setup_two_player_with_skill(Hero::Goldyx, "goldyx_source_opening");
     activate_skill(&mut state, &mut undo, "goldyx_source_opening");
     let skip_idx = 0;

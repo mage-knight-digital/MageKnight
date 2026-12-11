@@ -470,26 +470,57 @@ fn flipped_token_auto_skips_turn_and_clears_flag() {
 #[test]
 fn flipped_token_expires_interactive_skills() {
     use mk_data::skills::{
-        SKILL_BRAEVALAR_NATURES_VENGEANCE, SKILL_GOLDYX_SOURCE_OPENING,
-        SKILL_KRANG_MANA_ENHANCEMENT, SKILL_NOROWAS_PRAYER_OF_WEATHER, SKILL_TOVAK_MANA_OVERLOAD,
+        SKILL_ARYTHEA_RITUAL_OF_PAIN, SKILL_BRAEVALAR_NATURES_VENGEANCE,
+        SKILL_GOLDYX_SOURCE_OPENING, SKILL_KRANG_MANA_ENHANCEMENT,
+        SKILL_NOROWAS_PRAYER_OF_WEATHER, SKILL_TOVAK_MANA_OVERLOAD,
     };
     use mk_types::modifier::*;
 
-    let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    // 3-player game so skipping player 1 advances to player 2 (not back to player 0),
+    // letting us prove skip cleanup expires ONLY the skipped owner's placements.
+    let mut state = crate::setup::create_multiplayer_game(
+        42,
+        &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+        mk_data::scenarios::first_reconnaissance_2p(),
+        "first_reconnaissance_3p_test",
+    );
     let mut undo = UndoStack::new();
-    setup_player_turns(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+    state.current_player_index = 0;
 
-    let first_idx = first_player_idx(&state);
-    let second_idx = second_player_idx(&state);
+    let first_idx = 0;
+    let second_idx = 1;
     let first_id = state.players[first_idx].id.clone();
     let second_id = state.players[second_idx].id.clone();
 
-    // Place interactive skills in center owned by the second player (all center kinds + NV mechanical modifier).
+    // Place center skills owned by first player — these MUST survive skipping second player.
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        first_idx,
+        &SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER),
+        InteractiveSkillPayload::PrayerOfWeather,
+    );
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        first_idx,
+        &SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE),
+        InteractiveSkillPayload::NaturesVengeance,
+    );
+
+    // Place all 6 interactive skill payloads in center owned by the skipped second player.
     crate::skills::skills_interactive::place_skill_in_center(
         &mut state,
         second_idx,
         &SkillId::from(SKILL_NOROWAS_PRAYER_OF_WEATHER),
         InteractiveSkillPayload::PrayerOfWeather,
+    );
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        second_idx,
+        &SkillId::from(SKILL_ARYTHEA_RITUAL_OF_PAIN),
+        InteractiveSkillPayload::RitualOfPain,
     );
     crate::skills::skills_interactive::place_skill_in_center(
         &mut state,
@@ -521,13 +552,14 @@ fn flipped_token_expires_interactive_skills() {
     );
     // Also attach an unsettled Source Opening return owned by first_id (returned by second_id)
     // and ensure second_id's placements expire without touching first_id's settlement tracking.
+    let seeded_return = ReturnedSourceOpening {
+        owner_id: first_id.clone(),
+        returning_player_id: second_id.clone(),
+        used_die_count_at_return: 0,
+    };
     state
         .pending_source_opening_returns
-        .push(ReturnedSourceOpening {
-            owner_id: first_id.clone(),
-            returning_player_id: second_id.clone(),
-            used_die_count_at_return: 0,
-        });
+        .push(seeded_return.clone());
 
     // Flip second player's token
     state.players[second_idx]
@@ -542,7 +574,12 @@ fn flipped_token_expires_interactive_skills() {
         matches!(a, LegalAction::EndTurn)
     });
 
-    // All center placements and OtherPlayers modifiers owned by second player must be expired.
+    assert_eq!(
+        state.current_player_index, 2,
+        "second player should be skipped so third player starts their turn"
+    );
+
+    // All 6 center placements and OtherPlayers modifiers owned by second player must be expired.
     assert!(
         !state
             .interactive_skill_center
@@ -550,7 +587,7 @@ fn flipped_token_expires_interactive_skills() {
             .any(|p| p.owner_id == second_id),
         "all interactive skill placements owned by skipped player should expire"
     );
-    let has_skill_mod = state.active_modifiers.iter().any(|m| {
+    let has_second_skill_mod = state.active_modifiers.iter().any(|m| {
         matches!(
             &m.source,
             ModifierSource::Skill { player_id, .. }
@@ -558,11 +595,40 @@ fn flipped_token_expires_interactive_skills() {
         ) && matches!(m.scope, ModifierScope::OtherPlayers)
     });
     assert!(
-        !has_skill_mod,
+        !has_second_skill_mod,
         "Interactive skill OtherPlayers modifiers should be expired when turn is skipped"
     );
+
+    // First player's placements and OtherPlayers modifier must survive skipping second player.
+    let first_placements: Vec<_> = state
+        .interactive_skill_center
+        .iter()
+        .filter(|p| p.owner_id == first_id)
+        .collect();
+    assert_eq!(
+        first_placements.len(),
+        2,
+        "skipping second player must preserve first player's center placements"
+    );
+    assert!(first_placements
+        .iter()
+        .any(|p| p.payload == InteractiveSkillPayload::PrayerOfWeather));
+    assert!(first_placements
+        .iter()
+        .any(|p| p.payload == InteractiveSkillPayload::NaturesVengeance));
+    assert!(
+        state.active_modifiers.iter().any(|m| {
+            matches!(
+                &m.source,
+                ModifierSource::Skill { player_id, .. } if *player_id == first_id
+            ) && matches!(m.scope, ModifierScope::OtherPlayers)
+                && matches!(m.effect, ModifierEffect::NaturesVengeanceAttackBonus { amount: 1 })
+        }),
+        "skipping second player must preserve first player's OtherPlayers modifier"
+    );
+
     // Skipping second_id's turn does not clobber unrelated pending Source Opening returns.
-    assert_eq!(state.pending_source_opening_returns.len(), 1);
+    assert_eq!(state.pending_source_opening_returns, vec![seeded_return]);
 }
 
 #[test]

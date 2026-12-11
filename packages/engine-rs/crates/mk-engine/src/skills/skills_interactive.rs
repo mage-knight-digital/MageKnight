@@ -106,10 +106,7 @@ pub(crate) fn is_center_placement_usable_by(
 
 /// End-of-round gate for `ReturnInteractiveSkill`: once end-of-round is announced, a player
 /// whose final turn has already ended can no longer return center skills.
-pub(crate) fn can_player_return_interactive_skills(
-    state: &GameState,
-    player_id: &PlayerId,
-) -> bool {
+fn can_player_return_interactive_skills(state: &GameState, player_id: &PlayerId) -> bool {
     if state.end_of_round_announced_by.is_none() {
         return true;
     }
@@ -118,6 +115,19 @@ pub(crate) fn can_player_return_interactive_skills(
         .get(state.current_player_index as usize)
         .is_some_and(|active_id| active_id == player_id);
     is_active || state.players_with_final_turn.contains(player_id)
+}
+
+/// Full manual-return eligibility predicate for a center placement: combines the end-of-round
+/// final-turn gate, manual returnability, combat requirement, and cooperative/solo ownership window.
+pub(crate) fn is_center_placement_returnable_by(
+    state: &GameState,
+    placement: &InteractiveSkillPlacement,
+    player_id: &PlayerId,
+) -> bool {
+    can_player_return_interactive_skills(state, player_id)
+        && placement.payload.is_manually_returnable()
+        && (!placement.payload.requires_combat_to_return() || state.combat.is_some())
+        && is_center_placement_usable_by(state, placement, player_id)
 }
 
 /// Auto-trigger and consume an eligible `ManaOverload` center placement matching `consumed_color`.
@@ -144,6 +154,26 @@ pub(crate) fn consume_mana_overload_for_player(
     true
 }
 
+/// Remove all center placements matching `should_expire` and strip their `OtherPlayers`
+/// mechanical modifiers.
+fn expire_interactive_skills_where(
+    state: &mut GameState,
+    mut should_expire: impl FnMut(&InteractiveSkillPlacement) -> bool,
+) {
+    let mut expired = Vec::new();
+    state.interactive_skill_center.retain(|p| {
+        if should_expire(p) {
+            expired.push((p.skill_id.clone(), p.owner_id.clone()));
+            false
+        } else {
+            true
+        }
+    });
+    for (skill_id, owner_id) in &expired {
+        remove_center_modifiers_for_placement(&mut state.active_modifiers, skill_id, owner_id);
+    }
+}
+
 /// Expire all center placements owned by `player_id` and their `OtherPlayers` mechanical modifiers.
 /// Used on multiplayer turn start, skipped flipped-token turns, and extended consecutive turns
 /// (`The Right Moment` and `Time Bending`).
@@ -151,41 +181,29 @@ pub(crate) fn expire_interactive_skills_for_player(
     state: &mut GameState,
     player_id: &PlayerId,
 ) {
-    let mut expired_skills = Vec::new();
-    state.interactive_skill_center.retain(|p| {
-        if p.owner_id == *player_id {
-            expired_skills.push(p.skill_id.clone());
-            false
-        } else {
-            true
-        }
-    });
-    for skill_id in &expired_skills {
-        remove_center_modifiers_for_placement(&mut state.active_modifiers, skill_id, player_id);
-    }
+    expire_interactive_skills_where(state, |p| p.owner_id == *player_id);
 }
 
 /// Solo turn start: expire each placement owned by `player_id` independently once its next-turn
 /// return window (`placement_turn + 1`) has passed.
 pub(crate) fn expire_solo_interactive_skills(state: &mut GameState, player_id: &PlayerId) {
     let turn_number = state.turn_number;
-    let mut expired_skills = Vec::new();
-    state.interactive_skill_center.retain(|p| {
-        if p.owner_id == *player_id && turn_number > p.placement_turn.saturating_add(1) {
-            expired_skills.push(p.skill_id.clone());
-            false
-        } else {
-            true
-        }
+    expire_interactive_skills_where(state, |p| {
+        p.owner_id == *player_id && turn_number > p.placement_turn.saturating_add(1)
     });
-    for skill_id in &expired_skills {
-        remove_center_modifiers_for_placement(&mut state.active_modifiers, skill_id, player_id);
-    }
 }
 
-/// Clear all remaining center placements and unsettled Source Opening returns at round end.
+/// Clear all remaining center placements (and their `OtherPlayers` modifiers) and unsettled
+/// Source Opening returns at round end or terminal game end, expiring any Turn-duration modifiers
+/// held by unsettled returners so allowances such as `ExtraSourceDie` cannot leak into the next round.
 pub(crate) fn clear_interactive_skill_center_for_round(state: &mut GameState) {
-    state.interactive_skill_center.clear();
+    for entry in &state.pending_source_opening_returns {
+        crate::action_pipeline::expire_modifiers_turn_end(
+            &mut state.active_modifiers,
+            &entry.returning_player_id,
+        );
+    }
+    expire_interactive_skills_where(state, |_| true);
     state.pending_source_opening_returns.clear();
 }
 
@@ -409,21 +427,12 @@ pub(crate) fn apply_return_interactive_skill(
     use mk_types::pending::ChoiceResolution;
 
     let returner_id = state.players[player_idx].id.clone();
-    if !can_player_return_interactive_skills(state, &returner_id) {
-        return Err(ApplyError::InternalError(format!(
-            "ReturnInteractiveSkill: player {} cannot return skills after final turn",
-            returner_id.as_str()
-        )));
-    }
 
     let placement_idx = state
         .interactive_skill_center
         .iter()
         .position(|p| {
-            p.skill_id == *skill_id
-                && p.payload.is_manually_returnable()
-                && (!p.payload.requires_combat_to_return() || state.combat.is_some())
-                && is_center_placement_usable_by(state, p, &returner_id)
+            p.skill_id == *skill_id && is_center_placement_returnable_by(state, p, &returner_id)
         })
         .ok_or_else(|| {
             ApplyError::InternalError(format!(
@@ -808,10 +817,11 @@ pub(crate) fn apply_resolve_source_opening_reroll(
         return Err(ApplyError::InternalError("Source Opening die is no longer held".into()));
     }
 
-    // Resume end-turn flow
-    match crate::end_turn::end_turn(state, player_idx) {
-        Ok(_) => Ok(ApplyResult { needs_reenumeration: true, game_ended: false, events: Vec::new() }),
-        Err(e) => Err(ApplyError::InternalError(format!("end_turn after source opening reroll: {:?}", e))),
-    }
+    // Resume end-turn flow using the shared EndTurnResult mapper so TurnStarted,
+    // RoundEnded, GameEnded, and follow-up pending choices propagate faithfully.
+    crate::action_pipeline::end_turn_result_to_apply(
+        crate::end_turn::end_turn(state, player_idx),
+        state,
+    )
 }
 
