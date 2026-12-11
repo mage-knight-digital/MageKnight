@@ -159,6 +159,7 @@ export function useGameBoardRenderer({
   // Store latest non-triggering values in refs so map/hero effects only run when their visual signatures change
   const latestMapRef = useRef(map);
   const latestMapSignaturesRef = useRef(mapSignatures);
+  const latestShieldRenderKeyRef = useRef(shieldRenderKey);
   const latestPlayersRef = useRef(players);
   const latestMyPlayerIdRef = useRef(myPlayerId);
   const exploreTargetsRef = useRef(exploreTargets);
@@ -171,6 +172,7 @@ export function useGameBoardRenderer({
   useEffect(() => {
     latestMapRef.current = map;
     latestMapSignaturesRef.current = mapSignatures;
+    latestShieldRenderKeyRef.current = shieldRenderKey;
     latestPlayersRef.current = players;
     latestMyPlayerIdRef.current = myPlayerId;
     exploreTargetsRef.current = exploreTargets;
@@ -181,6 +183,7 @@ export function useGameBoardRenderer({
   }, [
     map,
     mapSignatures,
+    shieldRenderKey,
     players,
     myPlayerId,
     exploreTargets,
@@ -259,6 +262,7 @@ export function useGameBoardRenderer({
     const animManager = animationManagerRef.current;
     const particleManager = particleManagerRef.current;
     const currentSignatures = latestMapSignaturesRef.current;
+    const currentShieldRenderKey = latestShieldRenderKeyRef.current;
     const currentPlayers = latestPlayersRef.current ?? [];
     const currentMyPlayerId = latestMyPlayerIdRef.current;
     const localPlayer = currentPlayers.find((p) => p.id === currentMyPlayerId) ?? null;
@@ -452,6 +456,26 @@ export function useGameBoardRenderer({
       !layersRef.current ||
       !worldRef.current;
 
+    const renderAndCommitShields = (
+      playersForShields: readonly ClientPlayer[],
+      targetShieldKey: string,
+      planRenderShields: boolean
+    ) => {
+      const didRenderShields = shouldRenderShieldLayer(
+        lastRenderedShieldKeyRef.current,
+        targetShieldKey,
+        planRenderShields
+      );
+      if (didRenderShields) {
+        renderShieldTokens(layers, currentMap.hexes, playersForShields);
+      }
+      lastRenderedShieldKeyRef.current = resolvePostRenderShieldKey(
+        lastRenderedShieldKeyRef.current,
+        targetShieldKey,
+        didRenderShields
+      );
+    };
+
     const finalizeIntroState = (tileCount: number, enemyCount: number) => {
       if (introSettled) return;
       introSettled = true;
@@ -620,7 +644,10 @@ export function useGameBoardRenderer({
                     tileAnimationTime,
                     () => {
                       emitAnimationEvent("enemies-complete");
-                    }
+                    },
+                    undefined,
+                    undefined,
+                    isCancelledOrReset
                   );
                   if (isCancelledOrReset()) return;
 
@@ -636,19 +663,9 @@ export function useGameBoardRenderer({
                   if (isCancelledOrReset()) return;
 
                   // Render placed shield tokens on sites/cities and commit signatures only after layers render
-                  const introShieldPlayers = latestPlayersRef.current ?? [];
-                  const introShieldKey = computeShieldRenderKey(
-                    currentSignatures.shields,
-                    introShieldPlayers
-                  );
-                  renderShieldTokens(
-                    layers,
-                    currentMap.hexes,
-                    introShieldPlayers
-                  );
-                  lastRenderedShieldKeyRef.current = resolvePostRenderShieldKey(
-                    lastRenderedShieldKeyRef.current,
-                    introShieldKey,
+                  renderAndCommitShields(
+                    latestPlayersRef.current ?? [],
+                    latestShieldRenderKeyRef.current,
                     true
                   );
                   prevMapSignaturesRef.current = currentSignatures;
@@ -820,7 +837,8 @@ export function useGameBoardRenderer({
                     setRevealingUpdateCounter((c) => c + 1);
                   },
                   hexKeysToReveal,
-                  pendingFlipTokenIdsRef.current
+                  pendingFlipTokenIdsRef.current,
+                  isCancelledOrReset
                 );
 
                 // Render ruins tokens with drop animation (same timing as enemies)
@@ -872,7 +890,8 @@ export function useGameBoardRenderer({
                 emitAnimationEvent("enemies-complete");
               },
               undefined,
-              pendingFlipTokenIdsRef.current
+              pendingFlipTokenIdsRef.current,
+              isCancelledOrReset
             );
             if (isCancelledOrReset()) return;
 
@@ -912,22 +931,10 @@ export function useGameBoardRenderer({
           }
         }
 
-        const targetShieldKey = computeShieldRenderKey(
-          currentSignatures.shields,
-          currentPlayers
-        );
-        const didRenderShields = shouldRenderShieldLayer(
-          lastRenderedShieldKeyRef.current,
-          targetShieldKey,
+        renderAndCommitShields(
+          currentPlayers,
+          currentShieldRenderKey,
           layerPlan.renderShields
-        );
-        if (didRenderShields) {
-          renderShieldTokens(layers, currentMap.hexes, currentPlayers);
-        }
-        lastRenderedShieldKeyRef.current = resolvePostRenderShieldKey(
-          lastRenderedShieldKeyRef.current,
-          targetShieldKey,
-          didRenderShields
         );
 
         prevMapSignaturesRef.current = resolvePostRenderMapSignatures(

@@ -16,7 +16,7 @@ import { SiteTooltipContent } from "../src/components/HexTooltip/SiteTooltipCont
 import { SitePanel } from "../src/components/SitePanel/SitePanel";
 import { createWorldLayers } from "../src/components/GameBoard/pixi/worldLayers";
 import { renderShieldTokens } from "../src/components/GameBoard/pixi/rendering/shieldTokens";
-import { summarizeCityShields } from "../src/utils/cityShields";
+import { getConqueredCityLeaderId, summarizeCityShields } from "../src/utils/cityShields";
 import {
   createMinimalPlayer,
   createMinimalState,
@@ -27,6 +27,7 @@ const PLAYER_0 = "player_0";
 const PLAYER_1 = "player_1";
 const PLAYER_2 = "player_2";
 const SITE_TYPE_CITY = "city";
+const SITE_TYPE_KEEP = "keep";
 const TILE_CORE_CITY_BLUE = "core_city_blue";
 const CITY_HEX_KEY = "5,5";
 
@@ -76,38 +77,55 @@ function extractPlayerRowHtml(html: string, playerId: string): string {
 }
 
 describe("cityShields helpers", () => {
-  it("returns an empty summary when shieldTokens is undefined or empty", () => {
-    expect(summarizeCityShields(undefined, PLAYERS, null)).toEqual([]);
-    expect(summarizeCityShields([], PLAYERS, PLAYER_0)).toEqual([]);
+  it("exposes an authoritative leader only for conquered cities", () => {
+    expect(
+      getConqueredCityLeaderId({ siteType: SITE_TYPE_CITY, isConquered: true, owner: PLAYER_1 })
+    ).toBe(PLAYER_1);
+    expect(
+      getConqueredCityLeaderId({ siteType: SITE_TYPE_CITY, isConquered: false, owner: PLAYER_1 })
+    ).toBeNull();
+    expect(
+      getConqueredCityLeaderId({ siteType: SITE_TYPE_KEEP, isConquered: true, owner: PLAYER_0 })
+    ).toBeNull();
+    expect(getConqueredCityLeaderId(null)).toBeNull();
+  });
+
+  it("returns an empty summary for non-city sites or empty shieldTokens", () => {
+    const conqueredCity = { siteType: SITE_TYPE_CITY, isConquered: true, owner: PLAYER_0 };
+    const conqueredKeep = { siteType: SITE_TYPE_KEEP, isConquered: true, owner: PLAYER_0 };
+    expect(summarizeCityShields(conqueredCity, undefined, PLAYERS)).toEqual([]);
+    expect(summarizeCityShields(conqueredCity, [], PLAYERS)).toEqual([]);
+    expect(summarizeCityShields(conqueredKeep, [PLAYER_0], PLAYERS)).toEqual([]);
+    expect(summarizeCityShields(null, [PLAYER_0], PLAYERS)).toEqual([]);
   });
 
   it("orders authoritative leader first with resolved hero display names", () => {
     const entries = summarizeCityShields(
+      { siteType: SITE_TYPE_CITY, isConquered: true, owner: PLAYER_1 },
       [PLAYER_0, PLAYER_1, PLAYER_1],
-      PLAYERS,
-      PLAYER_1
+      PLAYERS
     );
     expect(entries.map((e) => [e.playerId, e.displayName, e.count, e.isLeader])).toEqual([
       [PLAYER_1, "Tovak", 2, true],
       [PLAYER_0, "Arythea", 1, false],
     ]);
 
-    // Authoritative engine leaderId wins ordering even on tied counts.
+    // Authoritative engine owner wins ordering even on tied counts.
     const tiedEntries = summarizeCityShields(
+      { siteType: SITE_TYPE_CITY, isConquered: true, owner: PLAYER_1 },
       [PLAYER_1, PLAYER_0, PLAYER_0, PLAYER_1],
-      PLAYERS,
-      PLAYER_1
+      PLAYERS
     );
     expect(tiedEntries.map((e) => [e.playerId, e.count, e.isLeader])).toEqual([
       [PLAYER_1, 2, true],
       [PLAYER_0, 2, false],
     ]);
 
-    // Unconquered cities pass leaderId = null: no entry is marked leader, ordered by count then placement.
+    // Unconquered cities expose no leader; ordered by count then earliest placement.
     const partialEntries = summarizeCityShields(
+      { siteType: SITE_TYPE_CITY, isConquered: false, owner: null },
       [PLAYER_2, PLAYER_0, PLAYER_0],
-      PLAYERS,
-      null
+      PLAYERS
     );
     expect(partialEntries.map((e) => [e.playerId, e.count, e.isLeader])).toEqual([
       [PLAYER_0, 2, false],

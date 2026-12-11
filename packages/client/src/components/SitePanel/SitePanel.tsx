@@ -733,14 +733,11 @@ export function SitePanel({
   const fortificationInfo = computeFortificationInfo(siteType, hex?.enemies, isConquered);
 
   // Summarize city shield stack & authoritative City Leader (conquered or partial assault)
-  const cityShieldEntries =
-    siteType === "city"
-      ? summarizeCityShields(
-          hex?.shieldTokens,
-          state?.players,
-          isConquered ? (site?.owner ?? null) : null
-        )
-      : [];
+  const cityShieldEntries = summarizeCityShields(
+    site ? { ...site, siteType, isConquered } : null,
+    hex?.shieldTokens,
+    state?.players
+  );
 
   // Compute recruitable units from the current offer
   const recruitSite = getRecruitSiteFromType(siteType);

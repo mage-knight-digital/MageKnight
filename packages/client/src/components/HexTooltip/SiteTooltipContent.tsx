@@ -248,14 +248,7 @@ export function SiteTooltipContent({
   players,
 }: SiteTooltipContentProps) {
   const info = getSiteInfo({ site, timeOfDay, enemies });
-  const cityShieldEntries =
-    site.siteType === SITE_CITY
-      ? summarizeCityShields(
-          shieldTokens,
-          players,
-          site.isConquered ? (site.owner ?? null) : null
-        )
-      : [];
+  const cityShieldEntries = summarizeCityShields(site, shieldTokens, players);
   const fightIndex = startIndex + 2;
   const rewardIndex = fightIndex + (info.fight ? 1 : 0);
   const interactionIndex = rewardIndex + (info.reward ? 1 : 0);

@@ -5,8 +5,12 @@
  * on conquered cities) — the client never recomputes leader tie-breaks.
  */
 
-import type { ClientPlayer } from "@mage-knight/shared";
+import type { ClientPlayer, ClientSite } from "@mage-knight/shared";
 import { getHeroDisplayName, HERO_COLOR_PALETTE } from "../components/Setup/heroMeta";
+
+const SITE_TYPE_CITY = "city";
+
+export type ShieldSiteSummaryInput = Pick<ClientSite, "siteType" | "isConquered" | "owner">;
 
 export interface ShieldAppearance {
   readonly displayName: string;
@@ -23,6 +27,18 @@ export interface CityShieldEntry extends ShieldAppearance {
 }
 
 const FALLBACK_SHIELD_COLOR = { fillColor: 0x6b7280, colorHex: "#8b95a5" };
+
+/**
+ * Single canonical rule for City Leader presentation: only conquered cities
+ * expose an authoritative City Leader (`site.owner`).
+ */
+export function getConqueredCityLeaderId(
+  site: ShieldSiteSummaryInput | null | undefined
+): string | null {
+  return site?.siteType === SITE_TYPE_CITY && site.isConquered
+    ? (site.owner ?? null)
+    : null;
+}
 
 /**
  * Resolve hero display metadata and heraldic color for a shield owner.
@@ -54,21 +70,23 @@ export function getShieldAppearance(
 }
 
 /**
- * Summarize a hex's chronological shield stack into per-player entries using the
- * engine-provided `leaderId` (`site.owner` on conquered cities, `null` otherwise).
+ * Summarize a city hex's chronological shield stack into per-player entries
+ * using `getConqueredCityLeaderId(site)`. Returns `[]` for non-city sites or
+ * empty stacks.
  *
  * Entries are ordered with the authoritative City Leader first, then by shield
  * count descending and earliest placement ascending.
  */
 export function summarizeCityShields(
+  site: ShieldSiteSummaryInput | null | undefined,
   shieldTokens: readonly string[] | undefined,
-  players: readonly Pick<ClientPlayer, "id" | "hero">[] | undefined,
-  leaderId: string | null
+  players?: readonly Pick<ClientPlayer, "id" | "hero">[]
 ): readonly CityShieldEntry[] {
-  if (!shieldTokens || shieldTokens.length === 0) {
+  if (site?.siteType !== SITE_TYPE_CITY || !shieldTokens || shieldTokens.length === 0) {
     return [];
   }
 
+  const leaderId = getConqueredCityLeaderId(site);
   const byPlayer = new Map<string, { count: number; firstIndex: number }>();
 
   for (let i = 0; i < shieldTokens.length; i++) {

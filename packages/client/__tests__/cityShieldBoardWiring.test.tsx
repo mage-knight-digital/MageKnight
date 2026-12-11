@@ -7,6 +7,7 @@ import {
   MANA_BLUE,
   TERRAIN_PLAINS,
   TIME_OF_DAY_DAY,
+  type ClientHexEnemy,
   type ClientMapState,
   type ClientPlayer,
 } from "@mage-knight/shared";
@@ -40,11 +41,17 @@ const PLAYER_1 = "player_1";
 const SITE_TYPE_CITY = "city";
 const TILE_STARTING_A = "starting_a";
 const ORIGIN_HEX_KEY = "0,0";
+const TOKEN_GUARDSMEN = "guardsmen_1";
+const ENEMY_COLOR_GRAY = "gray";
 const noop = () => {};
 
 function createCityMap(
   shieldTokens: readonly string[],
-  options: { isConquered?: boolean; owner?: string | null } = {}
+  options: {
+    isConquered?: boolean;
+    owner?: string | null;
+    enemies?: readonly ClientHexEnemy[];
+  } = {}
 ): ClientMapState {
   return {
     tiles: [
@@ -67,7 +74,7 @@ function createCityMap(
           cityColor: MANA_BLUE,
         },
         rampagingEnemies: [],
-        enemies: [],
+        enemies: options.enemies ?? [],
         ruinsToken: null,
         shieldTokens,
       },
@@ -341,6 +348,116 @@ describe("useGameBoardRenderer shield layer behavior", () => {
       });
       await flushAsyncRender();
       expect(layers.shields.children[0]).toBe(stack);
+    } finally {
+      try {
+        await harness.cleanup();
+      } finally {
+        loadSpy.mockRestore();
+      }
+    }
+  });
+
+  it("prevents a cancelled intro enemy texture load from appending duplicate enemy sprites", async () => {
+    const harness = createPixiDomHarness({ width: 800, height: 600 });
+    let resolveStaleEnemyFace: ((texture: Texture) => void) | null = null;
+    let faceLoadCount = 0;
+    const loadSpy = spyOn(Assets, "load").mockImplementation((async (url: unknown) => {
+      if (typeof url === "string" && url.includes("guardsmen")) {
+        faceLoadCount += 1;
+        if (faceLoadCount === 1) {
+          return await new Promise<Texture>((resolve) => {
+            resolveStaleEnemyFace = resolve;
+          });
+        }
+      }
+      return Texture.WHITE;
+    }) as typeof Assets.load);
+
+    try {
+      const { app } = createMockPixiApp(800, 600);
+      const { world, layers } = createWorldLayers();
+      app.stage.addChild(world);
+
+      const animationManager = new AnimationManager();
+      const animateSpy = spyOn(animationManager, "animate").mockImplementation(
+        (id, _target, opts) => {
+          if (id === "board-fade-in") {
+            opts.onComplete?.();
+          }
+        }
+      );
+      const particleManager = new ParticleManager();
+      const players = [
+        createMinimalPlayer({ id: PLAYER_0, hero: HERO_ARYTHEA }),
+        createMinimalPlayer({ id: PLAYER_1, hero: HERO_TOVAK }),
+      ];
+      const revealedEnemy: ClientHexEnemy = {
+        tokenId: TOKEN_GUARDSMEN,
+        color: ENEMY_COLOR_GRAY,
+        isRevealed: true,
+      };
+
+      // Frame 1 starts intro; board-fade-in completes immediately and PAUSE_BEFORE_INTRO (450ms)
+      // advances intro into renderEnemies, where the revealed face load stays pending.
+      const frame1Map = createCityMap([PLAYER_0], {
+        isConquered: false,
+        owner: null,
+        enemies: [revealedEnemy],
+      });
+      await act(async () => {
+        harness.root.render(
+          <RendererHarness
+            map={frame1Map}
+            players={players}
+            app={app}
+            world={world}
+            layers={layers}
+            animationManager={animationManager}
+            particleManager={particleManager}
+          />
+        );
+      });
+      await flushAsyncRender(550);
+
+      expect(faceLoadCount).toBe(1);
+      expect(resolveStaleEnemyFace).not.toBeNull();
+      expect(layers.enemies.children).toHaveLength(0);
+
+      // Interrupt the intro with a shield-only frame while the intro enemy face load is still pending.
+      const frame2Map = createCityMap([PLAYER_0, PLAYER_1], {
+        isConquered: false,
+        owner: null,
+        enemies: [revealedEnemy],
+      });
+      await act(async () => {
+        harness.root.render(
+          <RendererHarness
+            map={frame2Map}
+            players={players}
+            app={app}
+            world={world}
+            layers={layers}
+            animationManager={animationManager}
+            particleManager={particleManager}
+          />
+        );
+      });
+      await flushAsyncRender();
+
+      // Steady-state pass drew the enemy once and updated shields.
+      expect(faceLoadCount).toBe(2);
+      expect(layers.enemies.children).toHaveLength(1);
+      expect(layers.shields.children).toHaveLength(1);
+
+      // Now resolve the stale cancelled intro's pending texture load.
+      await act(async () => {
+        resolveStaleEnemyFace?.(Texture.WHITE);
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      });
+
+      // The cancelled intro renderEnemies call must bail out and not append a second enemy sprite.
+      expect(layers.enemies.children).toHaveLength(1);
+      animateSpy.mockRestore();
     } finally {
       try {
         await harness.cleanup();

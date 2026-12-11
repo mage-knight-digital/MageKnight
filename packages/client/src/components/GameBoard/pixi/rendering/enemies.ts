@@ -132,6 +132,7 @@ function animateEnemyDrop(
  * @param onIntroComplete - Callback when intro animation finishes
  * @param onlyAnimateHexKeys - If provided, only animate enemies on these hexes (others render static)
  * @param pendingFlipTokenIds - Token IDs that should render as unrevealed (back) even if state says revealed
+ * @param isCancelled - Optional cancellation predicate checked after each async texture load
  */
 export async function renderEnemies(
   layers: WorldLayers,
@@ -142,8 +143,10 @@ export async function renderEnemies(
   initialDelayMs: number = 0,
   onIntroComplete?: () => void,
   onlyAnimateHexKeys?: Set<string>,
-  pendingFlipTokenIds?: Set<string>
+  pendingFlipTokenIds?: Set<string>,
+  isCancelled?: () => boolean
 ): Promise<void> {
+  if (isCancelled?.()) return;
   layers.enemies.removeChildren();
 
   const enemyData: EnemyAnimData[] = [];
@@ -178,6 +181,7 @@ export async function renderEnemies(
 
       try {
         const texture = await loadTexture(imageUrl);
+        if (isCancelled?.()) return;
         const sprite = new Sprite(texture);
 
         sprite.anchor.set(0.5, 0.5);
@@ -216,6 +220,8 @@ export async function renderEnemies(
       }
     }
   }
+
+  if (isCancelled?.()) return;
 
   // Play intro animations only for enemies that should be animated
   if (playIntro && animManager && particleManager && enemyData.length > 0) {
