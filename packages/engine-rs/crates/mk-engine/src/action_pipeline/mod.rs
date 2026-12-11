@@ -41,11 +41,48 @@ pub(crate) use conversions::{effective_influence_to_block_cost, effective_move_t
 // Error & result types
 // =============================================================================
 
-pub use crate::action_result::{ApplyError, ApplyResult};
+pub use crate::action_result::{ApplyError, ApplyResult, CheckedApplyError};
 
 // =============================================================================
 // Public API
 // =============================================================================
+
+/// Validate epoch and current legality before applying an untrusted action.
+///
+/// Intended for untrusted boundaries (`mk-server`). Internal simulation callers
+/// (`mk-env`, `mk-adapter`, `combat_search`, `commerce_search`, `mk-cli`) call
+/// `apply_legal_action()` directly on freshly enumerated actions.
+///
+/// Any `Err` leaves `state`, `state.action_epoch`, and `undo_stack` untouched.
+pub fn apply_checked_action(
+    state: &mut GameState,
+    undo_stack: &mut UndoStack,
+    player_idx: usize,
+    action: &LegalAction,
+    expected_epoch: u64,
+) -> Result<ApplyResult, CheckedApplyError> {
+    if state.action_epoch != expected_epoch {
+        return Err(CheckedApplyError::StaleActionSet {
+            expected: state.action_epoch,
+            got: expected_epoch,
+        });
+    }
+
+    let action_set =
+        crate::legal_actions::enumerate_legal_actions_with_undo(state, player_idx, undo_stack);
+    if !action_set.actions.contains(action) {
+        return Err(CheckedApplyError::ActionNotLegal);
+    }
+
+    apply_legal_action(state, undo_stack, player_idx, action, expected_epoch).map_err(|err| {
+        match err {
+            ApplyError::StaleActionSet { expected, got } => {
+                CheckedApplyError::StaleActionSet { expected, got }
+            }
+            ApplyError::InternalError(msg) => CheckedApplyError::InternalError(msg),
+        }
+    })
+}
 
 /// Apply a legal action to the game state.
 ///
@@ -647,11 +684,10 @@ pub fn apply_legal_action(
         }
 
         LegalAction::Undo => {
-            let r = turn_flow::apply_undo(state, undo_stack)?;
-            events.push(GameEvent::Undone {
-                player_id: player_id.clone(),
-            });
-            r
+            let mut result = turn_flow::apply_undo(state, undo_stack)?;
+            state.action_epoch += 1;
+            result.events.push(GameEvent::Undone { player_id });
+            return Ok(result);
         }
 
         LegalAction::ResolveSourceOpeningReroll { reroll } => {

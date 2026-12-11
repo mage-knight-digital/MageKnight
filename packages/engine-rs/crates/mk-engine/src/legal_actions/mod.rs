@@ -326,7 +326,7 @@ fn can_activate_tactic_in_combat(state: &GameState, player_idx: usize) -> bool {
         && state.end_of_round_announced_by.is_none()
 }
 
-fn is_turn_start_tactic_pending(active: &mk_types::pending::ActivePending) -> bool {
+pub fn is_turn_start_tactic_pending(active: &mk_types::pending::ActivePending) -> bool {
     matches!(
         active,
         mk_types::pending::ActivePending::TacticDecision(_)

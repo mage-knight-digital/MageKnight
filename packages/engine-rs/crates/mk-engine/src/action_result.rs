@@ -11,6 +11,17 @@ pub enum ApplyError {
     InternalError(String),
 }
 
+/// Error from validating and applying an untrusted action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckedApplyError {
+    /// The action set was computed at a different epoch than the current state.
+    StaleActionSet { expected: u64, got: u64 },
+    /// The action is not currently legal for the acting player.
+    ActionNotLegal,
+    /// Internal error — should never happen for an enumerated legal action.
+    InternalError(String),
+}
+
 /// Result of applying a legal action.
 #[derive(Debug, Clone)]
 pub struct ApplyResult {

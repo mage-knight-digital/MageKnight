@@ -41,7 +41,6 @@ pub const ERR_NOT_IN_LOBBY: &str = "not_in_lobby";
 pub const ERR_NOT_IN_ROOM: &str = "not_in_room";
 pub const ERR_ACTION_NOT_LEGAL: &str = "action_not_legal";
 pub const ERR_STALE_EPOCH: &str = "stale_epoch";
-pub const ERR_NOTHING_TO_UNDO: &str = "nothing_to_undo";
 pub const ERR_INVALID_PAYLOAD: &str = "invalid_payload";
 pub const ERR_SERVER_AT_CAPACITY: &str = "server_at_capacity";
 pub const ERR_SLOW_CLIENT: &str = "slow_client";
@@ -198,7 +197,6 @@ pub enum ClientMessage {
         epoch: u64,
     },
     Ping,
-    Undo,
     CreateRoom {
         #[serde(rename = "playerCount")]
         player_count: usize,
