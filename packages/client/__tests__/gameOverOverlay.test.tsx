@@ -15,9 +15,7 @@ import {
   HERO_TOVAK,
   SCORING_MODULE_CITY_CONQUEST,
 } from "@mage-knight/shared";
-import type { ClientGameState as WireClientGameState } from "../src/rust";
-
-type WireFinalScoreResult = NonNullable<WireClientGameState["finalScoreResult"]>;
+import type { FinalScoreResult } from "../src/rust";
 import { GameContext } from "../src/context/GameContext";
 import { OverlayProvider, useOverlay } from "../src/contexts/OverlayContext";
 import { GameOverOverlay } from "../src/components/Overlays/GameOverOverlay";
@@ -37,7 +35,7 @@ function OverlayStatusProbe() {
 function createFullConquestFinalScore(options: {
   readonly isTied: boolean;
   readonly objectiveCompleted?: boolean;
-}): WireFinalScoreResult {
+}): FinalScoreResult {
   const { isTied, objectiveCompleted = true } = options;
   return {
     config: {
@@ -459,7 +457,7 @@ describe("GameOverOverlay & WaitingOverlay game-end behavior", () => {
   });
 
   it("renders Defeat without a Winner badge on solo mission failure even when winningPlayerId is populated", () => {
-    const soloFailScore: WireFinalScoreResult = {
+    const soloFailScore: FinalScoreResult = {
       config: {
         baseScoreMode: BASE_SCORE_INDIVIDUAL_FAME,
         achievements: {

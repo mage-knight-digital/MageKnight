@@ -5906,6 +5906,57 @@ fn multiplayer_full_conquest_flipped_round_order_token_forfeits_final_turn() {
 }
 
 #[test]
+fn multiplayer_full_conquest_announced_round_ends_when_last_pending_player_is_skipped() {
+    // P0 activates The Right Moment, conquers the last city with P1 participating
+    // (ROUND_ORDER_TOKEN_FLIPPED), and empties hand+deck to announce End of Round.
+    // After P0's immediate extra turn ends, skipping P1 empties players_with_final_turn,
+    // which must end the announced round and finalize the game instead of giving P0
+    // another turn.
+    let mut state = crate::setup::create_multiplayer_game(
+        42,
+        &[Hero::Arythea, Hero::Tovak],
+        mk_data::scenarios::full_conquest_2p(),
+        mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.scenario_config.city_tile_count = 1;
+    let coord = place_player_on_site(&mut state, SiteType::City);
+    setup_city_combat(&mut state, coord);
+    state.players[1]
+        .flags
+        .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert_eq!(state.final_turns_remaining, Some(3));
+
+    // P0 empties hand+deck (auto-announces End of Round leaving only P1 in players_with_final_turn)
+    // and has The Right Moment extra turn pending.
+    state.players[0].hand.clear();
+    state.players[0].deck.clear();
+    state.players[0].tactic_state.extra_turn_pending = true;
+
+    end_turn_after_playing_card(&mut state, &mut undo, 0);
+    assert!(!state.game_ended);
+    assert_eq!(state.end_of_round_announced_by, Some(state.players[0].id.clone()));
+    assert_eq!(state.players_with_final_turn, vec![state.players[1].id.clone()]);
+    assert_eq!(state.current_player_index, 0);
+    assert_eq!(state.final_turns_remaining, Some(3));
+
+    // P0 finishes the extra turn -> P1 is skipped, emptying players_with_final_turn ->
+    // announced round ends during final turns, finalizing the game immediately.
+    end_turn_after_playing_card(&mut state, &mut undo, 0);
+    assert!(
+        state.game_ended,
+        "Skipping the last player in players_with_final_turn must end the announced round and finalize the game"
+    );
+    assert_eq!(state.round, 1);
+    assert_eq!(state.phase, GamePhase::End);
+    assert_eq!(state.final_turns_remaining, Some(0));
+}
+
+#[test]
 fn city_conquest_no_trigger_when_cities_remain() {
     let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.scenario_config.end_trigger = ScenarioEndTrigger::CityConquered;

@@ -7,6 +7,7 @@ import {
   RUST_EVENT_GAME_STARTED,
   type ConnectionStatus,
   type LegalAction,
+  type RustClientGameStateFields,
   type SessionMode,
 } from "../rust";
 
@@ -26,7 +27,7 @@ export interface ActionLogEntry {
 }
 
 export interface GameContextValue {
-  state: ClientGameState | null;
+  state: (ClientGameState & RustClientGameStateFields) | null;
   events: readonly RustEvent[];
   sendAction: (action: LegalAction, actionEpoch?: number) => void;
   myPlayerId: string;

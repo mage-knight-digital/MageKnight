@@ -25,8 +25,10 @@ import type {
 export type { ClientGameState, ClientPlayer };
 
 export type {
+  AchievementCategory,
   ClientMessage,
   CreateGameRequest,
+  FinalScoreResult,
   GameEvent,
   Hero,
   HttpErrorResponse,
@@ -35,15 +37,21 @@ export type {
   LobbySlot,
   LobbyState,
   ManaSourceInfo,
+  PlayerScoreResult,
   RoomBootstrapResponse,
   RoomStateResponse,
+  ScoringModuleType,
   ServerMessage,
   SkillId,
 } from "./generated";
 
 // =============================================================================
-// Legacy ClientPlayer extensions derived from generated wire types (until #1326)
+// Legacy ClientGameState / ClientPlayer extensions derived from generated wire types (until #1326)
 // =============================================================================
+
+export type RustClientGameStateFields = Partial<
+  Pick<ClientGameState, "gameEnded" | "winningPlayerId" | "finalScoreResult">
+>;
 
 export type RustClientUnitFields = Partial<
   Pick<ClientPlayerUnit, "level" | "woundCount">

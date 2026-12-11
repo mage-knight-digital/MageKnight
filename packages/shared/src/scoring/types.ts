@@ -352,6 +352,4 @@ export interface FinalScoreResult {
   readonly rankings: readonly string[];
   /** Whether there was a tie for first place */
   readonly isTied: boolean;
-  /** Whether the scenario objective was achieved (omitted for round-limit scenarios) */
-  readonly objectiveCompleted?: boolean;
 }

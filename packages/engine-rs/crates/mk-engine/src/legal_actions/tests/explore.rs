@@ -487,11 +487,12 @@ fn open5_allows_core_on_interior_and_outer_cols_while_enforcing_width_and_back_c
     state.round_phase = RoundPhase::PlayerTurns;
     crate::setup::place_initial_tiles(&mut state);
 
-    // Pop 3 distinct unplaced countryside tiles before clearing so placed test tiles
+    // Pop 4 distinct unplaced countryside tiles before clearing so placed test tiles
     // never collide with TileIds already dealt by place_initial_tiles.
     let extra_tile_a = state.map.tile_deck.countryside.remove(0);
     let extra_tile_b = state.map.tile_deck.countryside.remove(0);
     let extra_tile_c = state.map.tile_deck.countryside.remove(0);
+    let extra_tile_d = state.map.tile_deck.countryside.remove(0);
 
     // Exhaust countryside so next tile is Core
     state.map.tile_deck.countryside.clear();
@@ -606,7 +607,7 @@ fn open5_allows_core_on_interior_and_outer_cols_while_enforcing_width_and_back_c
         );
     }
 
-    // Col -2 (2,-6) is allowed for countryside, while col -3 (3,-9) is outside Open5 bounds
+    // Col -2 (2,-6) is allowed for countryside.
     state.players[0].position = Some(HexCoord::new(1, -4));
     let legal = enumerate_legal_actions(&state, 0);
     let targets: Vec<HexCoord> = legal
@@ -621,9 +622,35 @@ fn open5_allows_core_on_interior_and_outer_cols_while_enforcing_width_and_back_c
         targets.contains(&HexCoord::new(2, -6)),
         "Countryside must be allowed on Open5 col -2 slot (2,-6), got {targets:?}"
     );
+
+    // Place the allowed col -2 boundary tile at (2,-6) and move the player to its
+    // edge hex (2,-7) so target (3,-9) [col = -3] satisfies proximity (dist 1 to (2,-8))
+    // AND countryside adjacency ((2,-6) borders (1,-3) and (4,-5)), ensuring rejection
+    // genuinely exercises the Open5 column-width bound.
+    let tile_hexes_c = mk_data::tiles::get_tile_hexes(extra_tile_c).unwrap();
+    crate::movement::place_tile_on_map(&mut state.map, extra_tile_c, HexCoord::new(2, -6), tile_hexes_c);
+    state.map.tiles.push(mk_types::state::TilePlacement {
+        tile_id: extra_tile_c,
+        center_coord: HexCoord::new(2, -6),
+        revealed: true,
+    });
+    if let Some(slot) = state.map.tile_slots.get_mut(&HexCoord::new(2, -6).key()) {
+        slot.filled = true;
+    }
+    state.map.tile_deck.countryside = vec![extra_tile_d];
+    state.players[0].position = Some(HexCoord::new(2, -7));
+    let legal = enumerate_legal_actions(&state, 0);
+    let targets: Vec<HexCoord> = legal
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::Explore { target_center } => Some(*target_center),
+            _ => None,
+        })
+        .collect();
     assert!(
         !targets.contains(&HexCoord::new(3, -9)),
-        "Open5 must reject col -3 slot (3,-9), got {targets:?}"
+        "Open5 must reject col -3 slot (3,-9) even from adjacent edge hex (2,-7), got {targets:?}"
     );
 }
 
@@ -704,16 +731,7 @@ fn open5_narrow_forward_corridor_dynamically_extends_slot_frontier_past_initial_
     // Advance strictly forward along the 2-column corridor (col = -1, col = 0):
     // row 1: NE (1,-3) [col -1], row 2: E (3,-2) [col 0] are already placed.
     // Each subsequent row r >= 3 in this 2-col corridor is adjacent to rows r-1 and r-2.
-    let ne = mk_types::hex::TILE_PLACEMENT_OFFSETS
-        .iter()
-        .find(|(d, _)| *d == mk_types::hex::HexDirection::NE)
-        .map(|(_, off)| *off)
-        .unwrap();
-    let e = mk_types::hex::TILE_PLACEMENT_OFFSETS
-        .iter()
-        .find(|(d, _)| *d == mk_types::hex::HexDirection::E)
-        .map(|(_, off)| *off)
-        .unwrap();
+    let (ne, e) = crate::setup::tile_lattice_basis();
     let target_max_row = initial_max_row + 2;
     let remaining_deck_tiles =
         state.map.tile_deck.countryside.len() + state.map.tile_deck.core.len();

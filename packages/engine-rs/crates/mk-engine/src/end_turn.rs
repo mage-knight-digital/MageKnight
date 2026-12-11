@@ -851,6 +851,21 @@ fn reset_player_turn_inner(player: &mut PlayerState, clear_hand_limit_bonus: boo
 // Turn advancement
 // =============================================================================
 
+/// Consume one scenario final turn if `scenario_end_triggered` is active.
+/// Finalizes the game and returns `true` when the countdown reaches `0`.
+fn consume_final_turn(state: &mut GameState) -> bool {
+    if state.scenario_end_triggered {
+        if let Some(ref mut remaining) = state.final_turns_remaining {
+            *remaining = remaining.saturating_sub(1);
+            if *remaining == 0 {
+                finalize_game_end(state);
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Determine next player or trigger round end.
 fn advance_turn(state: &mut GameState, current_player_idx: usize, is_time_bending: bool) -> EndTurnResult {
     let has_extra_turn =
@@ -910,14 +925,8 @@ fn advance_turn(state: &mut GameState, current_player_idx: usize, is_time_bendin
     }
 
     // Final turns countdown (scenario end was triggered, e.g. city conquered / city revealed)
-    if state.scenario_end_triggered {
-        if let Some(ref mut remaining) = state.final_turns_remaining {
-            *remaining = remaining.saturating_sub(1);
-            if *remaining == 0 {
-                finalize_game_end(state);
-                return EndTurnResult::GameEnded;
-            }
-        }
+    if consume_final_turn(state) {
+        return EndTurnResult::GameEnded;
     }
 
     // Advance through turn_order, auto-executing dummy player turns
@@ -982,18 +991,25 @@ fn advance_turn(state: &mut GameState, current_player_idx: usize, is_time_bendin
                     // 3. Return held Source dice, expire Turn modifiers, and reset turn state (no draw occurred)
                     cleanup_turn_without_draw(state, pidx);
 
-                    // 4. Remove from players_with_final_turn if present, and consume one
+                    // 4. Remove from players_with_final_turn if present, consume one
                     //    scenario final turn when scenario_end_triggered (FAQ S17: a flipped
-                    //    Round Order token forfeits the player's next turn, even their final turn).
+                    //    Round Order token forfeits the player's next turn, even their final turn),
+                    //    and end the announced round if skipping emptied players_with_final_turn.
                     state.players_with_final_turn.retain(|id| *id != skipped_id);
-                    if state.scenario_end_triggered {
-                        if let Some(ref mut remaining) = state.final_turns_remaining {
-                            *remaining = remaining.saturating_sub(1);
-                            if *remaining == 0 {
-                                finalize_game_end(state);
-                                return EndTurnResult::GameEnded;
-                            }
+                    if consume_final_turn(state) {
+                        return EndTurnResult::GameEnded;
+                    }
+                    if state.end_of_round_announced_by.is_some()
+                        && state.players.len() > 1
+                        && state.players_with_final_turn.is_empty()
+                    {
+                        end_round(state);
+                        if state.game_ended {
+                            return EndTurnResult::GameEnded;
                         }
+                        return EndTurnResult::RoundEnded {
+                            new_round: state.round,
+                        };
                     }
 
                     // 5. Advance past this player, skip any dummies

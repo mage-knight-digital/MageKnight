@@ -689,17 +689,8 @@ pub fn place_initial_tiles(state: &mut GameState) {
     }
 }
 
-/// Generate tile slots for a Wedge map shape.
-///
-/// The Wedge is a triangular grid expanding NE and E from origin.
-/// Row 0 = origin (1 slot). Row N = N+1 slots, computed by all
-/// combinations of NE and E steps that total N from origin.
-///
-/// `total_tiles` is the total number of map tiles (including starting tile),
-/// determining how many rows to generate.
-fn generate_wedge_slots(total_tiles: u32) -> BTreeMap<String, TileSlot> {
-    use mk_types::hex::TILE_PLACEMENT_OFFSETS;
-
+/// Return the `(NE, E)` basis offsets for the hex tile flower lattice.
+pub(crate) fn tile_lattice_basis() -> (HexCoord, HexCoord) {
     let ne_offset = TILE_PLACEMENT_OFFSETS
         .iter()
         .find(|(d, _)| *d == HexDirection::NE)
@@ -710,6 +701,19 @@ fn generate_wedge_slots(total_tiles: u32) -> BTreeMap<String, TileSlot> {
         .find(|(d, _)| *d == HexDirection::E)
         .map(|(_, off)| *off)
         .unwrap();
+    (ne_offset, e_offset)
+}
+
+/// Generate tile slots for a Wedge map shape.
+///
+/// The Wedge is a triangular grid expanding NE and E from origin.
+/// Row 0 = origin (1 slot). Row N = N+1 slots, computed by all
+/// combinations of NE and E steps that total N from origin.
+///
+/// `total_tiles` is the total number of map tiles (including starting tile),
+/// determining how many rows to generate.
+fn generate_wedge_slots(total_tiles: u32) -> BTreeMap<String, TileSlot> {
+    let (ne_offset, e_offset) = tile_lattice_basis();
 
     let mut slots = BTreeMap::new();
 
@@ -794,16 +798,7 @@ fn insert_open_slot_rows(
     start_row: u32,
     end_row: u32,
 ) {
-    let ne_offset = TILE_PLACEMENT_OFFSETS
-        .iter()
-        .find(|(d, _)| *d == HexDirection::NE)
-        .map(|(_, off)| *off)
-        .unwrap();
-    let e_offset = TILE_PLACEMENT_OFFSETS
-        .iter()
-        .find(|(d, _)| *d == HexDirection::E)
-        .map(|(_, off)| *off)
-        .unwrap();
+    let (ne_offset, e_offset) = tile_lattice_basis();
 
     for row in start_row..=end_row {
         let r = row as i32;

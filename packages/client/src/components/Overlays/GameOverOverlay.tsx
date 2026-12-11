@@ -15,12 +15,14 @@ import {
   SCORING_MODULE_RELIC,
   SCORING_MODULE_TIME_EFFICIENCY,
   SCORING_MODULE_VOLKARE,
-  type AchievementCategory,
   type ClientPlayer,
-  type FinalScoreResult,
-  type PlayerScoreResult,
-  type ScoringModuleType,
 } from "@mage-knight/shared";
+import type {
+  AchievementCategory,
+  FinalScoreResult,
+  PlayerScoreResult,
+  ScoringModuleType,
+} from "../../rust";
 import { useGame } from "../../hooks/useGame";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import "./GameOverOverlay.css";
