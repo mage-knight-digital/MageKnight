@@ -298,12 +298,10 @@ fn enumerate_powered_card(
         return;
     }
 
-    let player = &state.players[player_idx];
     // Time Bending chain / flipped-token prevention: cannot play Space Bending powered
     // during a time-bent turn or when extra turns are forbidden (flipped token / Step 8 invitee).
     let time_bending_blocked = entry.card_id.as_str() == CARD_SPACE_BENDING
-        && (player.flags.contains(PlayerFlags::IS_TIME_BENT_TURN)
-            || crate::cooperative_assault::is_extra_turn_forbidden(state, player_idx));
+        && crate::cooperative_assault::is_time_bending_blocked(state, player_idx);
     if time_bending_blocked
         || mode.is_effect_dominated(
             &entry.card_def.powered_effect,

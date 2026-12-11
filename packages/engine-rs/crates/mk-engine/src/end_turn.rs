@@ -853,6 +853,51 @@ fn reset_player_turn_inner(player: &mut PlayerState, clear_hand_limit_bonus: boo
 // Turn advancement
 // =============================================================================
 
+/// Refresh or clear a deferred turn-start tactic pending (`Rethink`, `Preparation`,
+/// `ManaSteal`) against the player's live hand, deck, and Mana Source so stale
+/// snapshots from `TacticsSelection` can never index out of bounds or deadlock.
+fn refresh_or_clear_turn_start_tactic_pending(state: &mut GameState, player_idx: usize) {
+    let Some(active) = state.players[player_idx].pending.active.take() else {
+        return;
+    };
+    let refreshed = match active {
+        ActivePending::SubsetSelection(mut ss)
+            if ss.kind == mk_types::pending::SubsetSelectionKind::Rethink =>
+        {
+            let hand_len = state.players[player_idx].hand.len();
+            if hand_len == 0 {
+                None
+            } else {
+                ss.pool_size = hand_len;
+                ss.max_selections = 3.min(hand_len);
+                ss.selected.clear();
+                Some(ActivePending::SubsetSelection(ss))
+            }
+        }
+        ActivePending::TacticDecision(PendingTacticDecision::Preparation { .. }) => {
+            let deck_snapshot = state.players[player_idx].deck.clone();
+            if deck_snapshot.is_empty() {
+                None
+            } else {
+                Some(ActivePending::TacticDecision(
+                    PendingTacticDecision::Preparation { deck_snapshot },
+                ))
+            }
+        }
+        ActivePending::TacticDecision(PendingTacticDecision::ManaSteal) => {
+            let has_available = state
+                .source
+                .dice
+                .iter()
+                .any(|die| mana::can_select_mana_steal_die(state, player_idx, die));
+            has_available
+                .then_some(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal))
+        }
+        other => Some(other),
+    };
+    state.players[player_idx].pending.active = refreshed;
+}
+
 /// Finish a player's `EndTurn`: either advance cooperative assault Step 8 to the
 /// next participant in cyclic Round Order, or run normal turn/round advancement.
 fn complete_player_end_turn(
@@ -868,6 +913,21 @@ fn complete_player_end_turn(
         .is_some_and(|first_id| *first_id == finishing_id);
 
     if is_current_step8_participant {
+        // Restore any turn-start tactic pending that was stashed while this invitee
+        // took their Step 8 window. Defer refreshing/clearing against Source/hand/deck
+        // until the player's own turn actually begins (`advance_turn_with_round_end_candidates`)
+        // so a temporarily depleted Source during Step 8 doesn't prematurely drop ManaSteal
+        // before earlier players reroll Source dice.
+        if let Some(stashed) = state
+            .pending_cooperative_assault_end_turn
+            .as_mut()
+            .and_then(|step8| step8.stashed_turn_start_pending.take())
+        {
+            if state.players[player_idx].pending.active.is_none() {
+                state.players[player_idx].pending.active = Some(stashed);
+            }
+        }
+
         let has_more = state
             .pending_cooperative_assault_end_turn
             .as_ref()
@@ -892,6 +952,23 @@ fn complete_player_end_turn(
                 .iter()
                 .position(|p| p.id == next_id)
                 .expect("Step 8 participant not found in players");
+
+            // Stash any deferred turn-start tactic pending (e.g., Rethink/ManaSteal/Preparation)
+            // on the incoming invitee so Step 8 runs cleanly without trapping or clobbering it.
+            let stashed_pending = if state.players[next_player_idx]
+                .pending
+                .active
+                .as_ref()
+                .is_some_and(crate::legal_actions::is_turn_start_tactic_pending)
+            {
+                state.players[next_player_idx].pending.active.take()
+            } else {
+                None
+            };
+            if let Some(ref mut step8) = state.pending_cooperative_assault_end_turn {
+                step8.stashed_turn_start_pending = stashed_pending;
+            }
+
             state.players[next_player_idx].flags.insert(
                 PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::HAS_COMBATTED_THIS_TURN,
             );
@@ -1145,6 +1222,10 @@ fn advance_turn_with_round_end_candidates(
     // Setup next player: Plunder decision at unconquered inhabited sites
     apply_plunder_decision(state, next_player_idx);
 
+    // Refresh or clear any deferred turn-start tactic pending (Rethink/Preparation/ManaSteal)
+    // against the player's current hand, deck, and Mana Source before their turn begins.
+    refresh_or_clear_turn_start_tactic_pending(state, next_player_idx);
+
     // Sparing Power before-turn setup: if next player has sparing_power and hasn't flipped
     {
         let next_player = &state.players[next_player_idx];
@@ -1177,11 +1258,18 @@ fn check_round_end_for_participants(
 ) -> bool {
     let was_announced_before = state.end_of_round_announced_by.is_some();
 
-    // Auto-announce if any candidate's hand and deck are both empty
+    // Auto-announce if any unflipped candidate's hand and deck are both empty.
+    // Rulebook 2d: a player whose Round Order token is flipped cannot declare End of Round
+    // on their flipped turn (they flip back on skip and announce on their next unflipped turn).
     if !was_announced_before {
         for candidate_id in candidates {
             if let Some(player) = state.players.iter().find(|p| p.id == *candidate_id) {
-                if player.hand.is_empty() && player.deck.is_empty() {
+                if !player
+                    .flags
+                    .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
+                    && player.hand.is_empty()
+                    && player.deck.is_empty()
+                {
                     let announcer_id = player.id.clone();
                     state.end_of_round_announced_by = Some(announcer_id.clone());
                     // In multiplayer: other players get their final turns.
@@ -1490,6 +1578,14 @@ fn reset_player_round(state: &mut GameState, player_idx: usize) {
     player.flags.remove(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
     player.flags.remove(PlayerFlags::IS_TIME_BENT_TURN);
     player.tactic_state = TacticState::default();
+    if player
+        .pending
+        .active
+        .as_ref()
+        .is_some_and(crate::legal_actions::is_turn_start_tactic_pending)
+    {
+        player.pending.active = None;
+    }
 
     // Reset skill cooldowns
     player.skill_cooldowns.used_this_round.clear();

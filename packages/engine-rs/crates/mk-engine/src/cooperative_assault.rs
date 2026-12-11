@@ -594,6 +594,7 @@ pub fn begin_post_assault_end_turn(
         participant_order,
         completed_participants: Vec::new(),
         proposer_time_bending: false,
+        stashed_turn_start_pending: None,
     });
 }
 
@@ -624,6 +625,15 @@ pub(crate) fn is_extra_turn_forbidden(state: &GameState, player_idx: usize) -> b
         .pending_cooperative_assault_end_turn
         .as_ref()
         .is_some_and(|step8| step8.proposer_idx != player_idx)
+}
+
+/// Return `true` when `player_idx` cannot cast powered `Space Bending` (Time Bending):
+/// already in a time-bent turn, Round Order token is flipped, or non-proposer in Step 8.
+pub(crate) fn is_time_bending_blocked(state: &GameState, player_idx: usize) -> bool {
+    state.players[player_idx]
+        .flags
+        .contains(PlayerFlags::IS_TIME_BENT_TURN)
+        || is_extra_turn_forbidden(state, player_idx)
 }
 /// An enemy belongs to its assigned player, or to everyone in non-cooperative combat.
 pub fn is_enemy_assigned_to_player(
@@ -3073,13 +3083,13 @@ mod tests {
             step8.participant_order,
             vec![p1_id.clone(), p2_id.clone(), p0_id.clone()]
         );
-        // Invitees must NOT have HAS_COMBATTED_THIS_TURN until they receive Step 8 control.
+        // Invitees must NOT have either post-combat turn flag until they receive Step 8 control.
         assert!(!state.players[2]
             .flags
-            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::HAS_COMBATTED_THIS_TURN));
+            .intersects(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::HAS_COMBATTED_THIS_TURN));
         assert!(!state.players[0]
             .flags
-            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::HAS_COMBATTED_THIS_TURN));
+            .intersects(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::HAS_COMBATTED_THIS_TURN));
 
         // Client current_player_id is p1; proposer CAN activate The Right Moment (not flipped),
         // and cannot AnnounceEndOfRound during Step 8.
@@ -3416,10 +3426,12 @@ mod tests {
     }
 
     #[test]
-    fn step8_invitee_auto_eor_preserves_proposer_final_turn() {
+    fn step8_flipped_invitee_empty_deck_does_not_declare_eor_or_swallow_proposer_extra_turn() {
         use crate::action_pipeline::apply_legal_action;
         use crate::legal_actions::enumerate_legal_actions;
         use crate::undo::UndoStack;
+        use mk_data::tactics::TACTIC_THE_RIGHT_MOMENT;
+        use mk_types::ids::TacticId;
 
         let city_pos = HexCoord::new(2, 0);
         let mut state = setup_coop_game(city_pos, 2);
@@ -3435,10 +3447,18 @@ mod tests {
         let mut undo = UndoStack::new();
         finish_coop_combat_via_pipeline(&mut state, &mut undo, 0);
 
-        // Proposer p0 still has cards; invitee p1 empties hand + deck during Step 8.
-        state.players[0].deck = vec![CardId::from(CARD_MARCH); 6];
+        // Proposer p0 activates The Right Moment during Step 8; invitee p1 has empty hand+deck.
+        state.players[0].selected_tactic = Some(TacticId::from(TACTIC_THE_RIGHT_MOMENT));
+        state.players[0].flags.remove(PlayerFlags::TACTIC_FLIPPED);
+        state.players[0].hand = vec![CardId::from(CARD_MARCH); 2];
+        state.players[0].deck = vec![CardId::from(CARD_MARCH); 12];
         state.players[1].hand.clear();
         state.players[1].deck.clear();
+
+        let p0_tactic = enumerate_legal_actions(&state, 0);
+        assert!(p0_tactic.actions.contains(&LegalAction::ActivateTactic));
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ActivateTactic, p0_tactic.epoch)
+            .unwrap();
 
         let p0_legal = enumerate_legal_actions(&state, 0);
         apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, p0_legal.epoch)
@@ -3447,16 +3467,338 @@ mod tests {
         apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndTurn, p1_legal.epoch)
             .unwrap();
 
-        // Invitee p1 auto-announced EoR, p1's flipped token was skipped, and proposer p0
-        // keeps their 1 final turn (round does NOT end prematurely!).
+        // Rulebook 2d: flipped invitee p1 does NOT declare EoR at Step 8, so p0 takes
+        // their extra turn with EoR still None (and draws normally at the end of it!).
         assert_eq!(state.round, 1);
         assert_eq!(state.round_phase, RoundPhase::PlayerTurns);
-        assert_eq!(state.end_of_round_announced_by.as_ref(), Some(&p1_id));
-        assert_eq!(state.players_with_final_turn, vec![p0_id]);
+        assert!(
+            state.end_of_round_announced_by.is_none(),
+            "Flipped invitee must not auto-declare EoR during Step 8 (Rulebook 2d)"
+        );
         assert_eq!(state.current_player_index, 0);
+        assert!(state.players[1]
+            .flags
+            .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED));
+
+        // p0 plays 1 card and finishes their extra turn -> p0 draws back up to hand limit
+        // (not suppressed by a premature EoR!), p1 flips back on skip without declaring EoR,
+        // and p0 gets their normal turn next.
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+        let p0_play = enumerate_legal_actions(&state, 0);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_MARCH),
+            },
+            p0_play.epoch,
+        )
+        .unwrap();
+        let p0_end_extra = enumerate_legal_actions(&state, 0);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::EndTurn,
+            p0_end_extra.epoch,
+        )
+        .unwrap();
+
+        assert_eq!(state.round, 1);
+        assert!(state.end_of_round_announced_by.is_none());
+        assert!(
+            state.players[0].hand.len() >= state.players[0].hand_limit as usize,
+            "Proposer's extra turn must draw normally instead of being swallowed as a final turn (hand len {})",
+            state.players[0].hand.len()
+        );
         assert!(!state.players[1]
             .flags
             .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED));
+        assert_eq!(state.current_player_index, 0);
+
+        // After p0's next normal turn, p1's unflipped turn arrives and forces AnnounceEndOfRound.
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        let p0_next_end = enumerate_legal_actions(&state, 0);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::EndTurn,
+            p0_next_end.epoch,
+        )
+        .unwrap();
+        assert_eq!(state.current_player_index, 1);
+        let p1_unflipped = enumerate_legal_actions(&state, 1);
+        assert!(p1_unflipped.actions.contains(&LegalAction::AnnounceEndOfRound));
+    }
+
+    #[test]
+    fn step8_stashes_and_refreshes_invitee_turn_start_tactic_pendings() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::undo::UndoStack;
+        use mk_types::pending::{
+            ActivePending, PendingTacticDecision, SubsetSelectionKind, SubsetSelectionState,
+        };
+
+        // Part A: Invitee has deferred Rethink { pool_size: 5 } from TacticsSelection, then gets
+        // Knocked Out in combat so hand shrinks to 1 wound + non-wounds in discard. Step 8 must
+        // stash Rethink instead of trapping/corrupting hand/discard, then restore & refresh pool_size.
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+        state.current_player_index = 0;
+
+        state.players[1].pending.active = Some(ActivePending::SubsetSelection(
+            SubsetSelectionState {
+                kind: SubsetSelectionKind::Rethink,
+                pool_size: 5,
+                max_selections: 3,
+                min_selections: 0,
+                selected: Vec::new(),
+            },
+        ));
+        state.players[1].hand = vec![CardId::from(CARD_MARCH); 5];
+        state.players[1].deck = vec![CardId::from(CARD_SWIFTNESS); 6];
+
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        // Simulate Knocked Out during combat: non-wounds discarded, only 1 wound left in hand.
+        state.players[1].discard = vec![CardId::from(CARD_MARCH); 5];
+        state.players[1].hand = vec![CardId::from(CARD_WOUND)];
+
+        let mut undo = UndoStack::new();
+        finish_coop_combat_via_pipeline(&mut state, &mut undo, 0);
+
+        let p0_end = enumerate_legal_actions(&state, 0);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, p0_end.epoch)
+            .unwrap();
+
+        // Entering p1's Step 8 stashes Rethink cleanly so p1 sees Step 8 EndTurn (NOT Rethink!).
+        assert_eq!(cooperative_end_turn_participant(&state), Some(1));
+        assert!(state.players[1].pending.active.is_none());
+        let p1_step8 = enumerate_legal_actions(&state, 1);
+        assert!(p1_step8.actions.contains(&LegalAction::EndTurn));
+        assert!(
+            !p1_step8
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::SubsetSelect { .. } | LegalAction::SubsetConfirm)),
+            "Deferred Rethink must be stashed during Step 8 rather than trapping invitee"
+        );
+
+        // Finishing p1's Step 8 draws cards, restores Rethink, and preserves combat discard
+        // (not shuffled back into deck!). After p1's flipped turn is skipped and p0 takes one
+        // turn, p1's actual unflipped turn refreshes Rethink pool_size to p1's current hand
+        // and allows SubsetConfirm cleanly.
+        apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndTurn, p1_step8.epoch)
+            .unwrap();
+        assert_eq!(state.players[1].discard.len(), 5);
+        assert_eq!(state.current_player_index, 0);
+
+        // Advance through p0's turn so p1's actual unflipped turn begins.
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        let p0_turn2 = enumerate_legal_actions(&state, 0);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, p0_turn2.epoch)
+            .unwrap();
+        assert_eq!(state.current_player_index, 1);
+
+        match &state.players[1].pending.active {
+            Some(ActivePending::SubsetSelection(ss)) => {
+                assert_eq!(ss.kind, SubsetSelectionKind::Rethink);
+                assert_eq!(ss.pool_size, state.players[1].hand.len());
+                assert_eq!(ss.max_selections, 3.min(state.players[1].hand.len()));
+            }
+            other => panic!("Expected refreshed Rethink pending on p1's turn, got {:?}", other),
+        }
+        let p1_rethink = enumerate_legal_actions(&state, 1);
+        assert!(p1_rethink.actions.contains(&LegalAction::SubsetConfirm));
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::SubsetConfirm,
+            p1_rethink.epoch,
+        )
+        .unwrap();
+        assert!(state.players[1].pending.active.is_none());
+
+        // Part B: Invitee has deferred ManaSteal while all Source dice are Gold/Black (0 eligible).
+        // Step 8 must stash ManaSteal (no deadlock!), preserve it across Step 8, and when p1's
+        // actual unflipped turn arrives with 0 eligible basic dice, clear it cleanly (no deadlock!).
+        let mut state_b = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state_b, city_pos);
+        state_b.turn_order = vec![state_b.players[0].id.clone(), state_b.players[1].id.clone()];
+        state_b.current_player_index = 0;
+        const DIE_G0: &str = "die_g0";
+        const DIE_B0: &str = "die_b0";
+        state_b.source.dice = make_source_dice(&[
+            (DIE_G0, ManaColor::Gold, false),
+            (DIE_B0, ManaColor::Black, true),
+        ]);
+        state_b.players[1].pending.active =
+            Some(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal));
+
+        apply_propose(&mut state_b, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state_b, 1, true).unwrap();
+
+        let mut undo_b = UndoStack::new();
+        finish_coop_combat_via_pipeline(&mut state_b, &mut undo_b, 0);
+
+        let b0_end = enumerate_legal_actions(&state_b, 0);
+        apply_legal_action(&mut state_b, &mut undo_b, 0, &LegalAction::EndTurn, b0_end.epoch)
+            .unwrap();
+        let b1_end = enumerate_legal_actions(&state_b, 1);
+        assert!(
+            b1_end.actions.contains(&LegalAction::EndTurn),
+            "ManaSteal with 0 eligible basic dice must not deadlock Step 8"
+        );
+        apply_legal_action(&mut state_b, &mut undo_b, 1, &LegalAction::EndTurn, b1_end.epoch)
+            .unwrap();
+        assert!(
+            matches!(
+                state_b.players[1].pending.active,
+                Some(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal))
+            ),
+            "ManaSteal remains deferred until p1's own turn so earlier rerolls can still replenish basic dice"
+        );
+
+        // Advance through p0's next turn (keeping Source dice non-basic) into p1's unflipped turn.
+        state_b.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        state_b.source.dice = make_source_dice(&[
+            (DIE_G0, ManaColor::Gold, false),
+            (DIE_B0, ManaColor::Black, true),
+        ]);
+        let b0_turn2 = enumerate_legal_actions(&state_b, 0);
+        apply_legal_action(&mut state_b, &mut undo_b, 0, &LegalAction::EndTurn, b0_turn2.epoch)
+            .unwrap();
+        assert_eq!(state_b.current_player_index, 1);
+        assert!(
+            state_b.players[1].pending.active.is_none(),
+            "Unresolvable ManaSteal pending must clear cleanly when p1's turn starts with 0 eligible basic dice"
+        );
+        let b1_turn = enumerate_legal_actions(&state_b, 1);
+        assert!(
+            !b1_turn.actions.is_empty(),
+            "p1 must have normal turn actions rather than deadlocking on empty ManaSteal"
+        );
+    }
+
+    #[test]
+    fn step8_invitee_cannot_cast_time_bending_via_tome_or_direct_play_card() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::card_play::{play_card, CardPlayError};
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::undo::UndoStack;
+        use mk_data::cards::{
+            CARD_CONCENTRATION, CARD_FIREBALL, CARD_SPACE_BENDING, CARD_TOME_OF_ALL_SPELLS,
+        };
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        state.time_of_day = TimeOfDay::Night;
+        state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+        state.current_player_index = 0;
+
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        let mut undo = UndoStack::new();
+        finish_coop_combat_via_pipeline(&mut state, &mut undo, 0);
+
+        let p0_end = enumerate_legal_actions(&state, 0);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, p0_end.epoch)
+            .unwrap();
+        assert_eq!(cooperative_end_turn_participant(&state), Some(1));
+
+        // 1) When Space Bending is the ONLY spell in the offer, Tome of All Spells powered
+        // must not even be offered to a Step 8 invitee (would destroy Tome for a no-op).
+        state.offers.spells = vec![CardId::from(CARD_SPACE_BENDING)];
+        state.players[1].hand = vec![
+            CardId::from(CARD_TOME_OF_ALL_SPELLS),
+            CardId::from(CARD_CONCENTRATION), // Green action card
+            CardId::from(CARD_SWIFTNESS),     // White action card
+            CardId::from(CARD_SPACE_BENDING), // Blue spell
+        ];
+        state.players[1].pure_mana = vec![
+            ManaToken {
+                color: ManaColor::Blue,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            },
+            ManaToken {
+                color: ManaColor::Black,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            },
+        ];
+
+        let legal_only_sb = enumerate_legal_actions(&state, 1);
+        assert!(
+            !legal_only_sb.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_TOME_OF_ALL_SPELLS
+            )),
+            "Tome of All Spells powered must not be resolvable when only blocked Space Bending is in offer"
+        );
+
+        // 2) Direct play_card of Space Bending powered must reject cleanly without mutating hand/mana.
+        let hand_before = state.players[1].hand.clone();
+        let mana_before = state.players[1].pure_mana.len();
+        assert_eq!(
+            play_card(&mut state, 1, 3, true, None).unwrap_err(),
+            CardPlayError::NotPowerable
+        );
+        assert_eq!(state.players[1].hand, hand_before);
+        assert_eq!(state.players[1].pure_mana.len(), mana_before);
+
+        // 3) When Fireball (Red) + Space Bending (Blue) are in the offer and invitee discards a
+        // Blue card via Tome of All Spells powered, Space Bending must be filtered out of available_spells.
+        state.offers.spells = vec![
+            CardId::from(CARD_FIREBALL),
+            CardId::from(CARD_SPACE_BENDING),
+        ];
+        state.players[1].hand = vec![
+            CardId::from(CARD_TOME_OF_ALL_SPELLS),
+            CardId::from(mk_data::cards::CARD_CRYSTALLIZE), // Blue action card
+        ];
+
+        let legal_tome = enumerate_legal_actions(&state, 1);
+        let play_tome = legal_tome
+            .actions
+            .iter()
+            .find(|a| matches!(
+                a,
+                LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_TOME_OF_ALL_SPELLS
+            ))
+            .cloned()
+            .expect("Tome of All Spells powered is legal when another offer spell exists");
+        apply_legal_action(&mut state, &mut undo, 1, &play_tome, legal_tome.epoch).unwrap();
+
+        let select_card = enumerate_legal_actions(&state, 1);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::ResolveTomeOfAllSpells { selection_index: 0 },
+            select_card.epoch,
+        )
+        .unwrap();
+        assert!(
+            state.players[1].pending.active.is_none(),
+            "Space Bending must be filtered out of Tome powered available_spells for Step 8 invitee"
+        );
     }
 
     #[test]

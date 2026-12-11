@@ -875,7 +875,7 @@ pub struct CooperativeAssaultProposal {
 }
 
 /// Post-assault Step 8 end-of-turn sequence across cooperative assault participants.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CooperativeAssaultEndTurn {
     /// Player index of the proposer (who owns `state.current_player_index`).
     pub proposer_idx: usize,
@@ -889,6 +889,10 @@ pub struct CooperativeAssaultEndTurn {
     /// Whether the proposer finished Step 8 with Time Bending (`Space Bending` powered) active.
     #[serde(default)]
     pub proposer_time_bending: bool,
+    /// Unresolved turn-start tactic pending (`Rethink`, `ManaSteal`, `Preparation`, `SparingPower`)
+    /// stashed while the current invitee takes their Step 8 window and restored afterward.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stashed_turn_start_pending: Option<crate::pending::ActivePending>,
 }
 
 /// Skill-specific payload for an unreturned interactive skill placed in the center.
