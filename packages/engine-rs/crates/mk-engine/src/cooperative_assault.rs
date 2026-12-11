@@ -3633,7 +3633,8 @@ mod tests {
 
         // Part B: Invitee has deferred ManaSteal while all Source dice are Gold/Black (0 eligible).
         // Step 8 must stash ManaSteal (no deadlock!), preserve it across Step 8, and when p1's
-        // actual unflipped turn arrives with 0 eligible basic dice, clear it cleanly (no deadlock!).
+        // actual unflipped turn arrives at an unconquered Village with 0 eligible basic dice,
+        // clear ManaSteal BEFORE plunder setup so PlunderDecision is still offered.
         let mut state_b = setup_coop_game(city_pos, 2);
         place_players_adjacent(&mut state_b, city_pos);
         state_b.turn_order = vec![state_b.players[0].id.clone(), state_b.players[1].id.clone()];
@@ -3671,7 +3672,30 @@ mod tests {
             "ManaSteal remains deferred until p1's own turn so earlier rerolls can still replenish basic dice"
         );
 
-        // Advance through p0's next turn (keeping Source dice non-basic) into p1's unflipped turn.
+        // Advance through p0's next turn (keeping Source dice non-basic) into p1's unflipped turn,
+        // with p1 positioned at an unconquered Village to prove cleared ManaSteal doesn't block plunder.
+        let village_pos = state_b.players[1].position.expect("p1 positioned on map");
+        state_b.map.hexes.insert(
+            village_pos.key(),
+            HexState {
+                coord: village_pos,
+                terrain: Terrain::Plains,
+                tile_id: TileId::StartingA,
+                site: Some(Site {
+                    site_type: SiteType::Village,
+                    owner: None,
+                    is_conquered: false,
+                    is_burned: false,
+                    city_color: None,
+                    mine_color: None,
+                    deep_mine_colors: None,
+                }),
+                rampaging_enemies: Default::default(),
+                enemies: Default::default(),
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
         state_b.players[0]
             .flags
             .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -3684,13 +3708,17 @@ mod tests {
             .unwrap();
         assert_eq!(state_b.current_player_index, 1);
         assert!(
-            state_b.players[1].pending.active.is_none(),
-            "Unresolvable ManaSteal pending must clear cleanly when p1's turn starts with 0 eligible basic dice"
+            matches!(
+                state_b.players[1].pending.active,
+                Some(ActivePending::PlunderDecision)
+            ),
+            "Cleared ManaSteal must not suppress turn-start PlunderDecision at an unconquered Village, got {:?}",
+            state_b.players[1].pending.active
         );
         let b1_turn = enumerate_legal_actions(&state_b, 1);
         assert!(
-            !b1_turn.actions.is_empty(),
-            "p1 must have normal turn actions rather than deadlocking on empty ManaSteal"
+            b1_turn.actions.contains(&LegalAction::DeclinePlunder),
+            "p1 must receive plunder decision actions rather than deadlocking on empty ManaSteal"
         );
     }
 
@@ -3701,8 +3729,10 @@ mod tests {
         use crate::legal_actions::enumerate_legal_actions;
         use crate::undo::UndoStack;
         use mk_data::cards::{
-            CARD_CONCENTRATION, CARD_FIREBALL, CARD_SPACE_BENDING, CARD_TOME_OF_ALL_SPELLS,
+            CARD_CONCENTRATION, CARD_CRYSTALLIZE, CARD_MIST_FORM, CARD_SPACE_BENDING,
+            CARD_TOME_OF_ALL_SPELLS,
         };
+        use mk_types::pending::{ActivePending, TomeOfAllSpellsPhase};
 
         let city_pos = HexCoord::new(2, 0);
         let mut state = setup_coop_game(city_pos, 2);
@@ -3763,15 +3793,16 @@ mod tests {
         assert_eq!(state.players[1].hand, hand_before);
         assert_eq!(state.players[1].pure_mana.len(), mana_before);
 
-        // 3) When Fireball (Red) + Space Bending (Blue) are in the offer and invitee discards a
-        // Blue card via Tome of All Spells powered, Space Bending must be filtered out of available_spells.
+        // 3) When Mist Form (Blue) + Space Bending (Blue) are in the offer and invitee discards a
+        // Blue card via Tome of All Spells powered, Space Bending must be filtered out while
+        // permitted same-color Mist Form remains selectable and resolves cleanly.
         state.offers.spells = vec![
-            CardId::from(CARD_FIREBALL),
+            CardId::from(CARD_MIST_FORM),
             CardId::from(CARD_SPACE_BENDING),
         ];
         state.players[1].hand = vec![
             CardId::from(CARD_TOME_OF_ALL_SPELLS),
-            CardId::from(mk_data::cards::CARD_CRYSTALLIZE), // Blue action card
+            CardId::from(CARD_CRYSTALLIZE), // Blue action card
         ];
 
         let legal_tome = enumerate_legal_actions(&state, 1);
@@ -3783,7 +3814,7 @@ mod tests {
                 LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_TOME_OF_ALL_SPELLS
             ))
             .cloned()
-            .expect("Tome of All Spells powered is legal when another offer spell exists");
+            .expect("Tome of All Spells powered is legal when another Blue offer spell exists");
         apply_legal_action(&mut state, &mut undo, 1, &play_tome, legal_tome.epoch).unwrap();
 
         let select_card = enumerate_legal_actions(&state, 1);
@@ -3795,9 +3826,37 @@ mod tests {
             select_card.epoch,
         )
         .unwrap();
+        match &state.players[1].pending.active {
+            Some(ActivePending::TomeOfAllSpells(tome)) => {
+                assert_eq!(tome.phase, TomeOfAllSpellsPhase::SelectSpell);
+                assert_eq!(
+                    tome.available_spells,
+                    vec![CardId::from(CARD_MIST_FORM)],
+                    "Space Bending must be filtered out while same-color Mist Form stays available"
+                );
+            }
+            other => panic!("Expected Tome SelectSpell with Mist Form only, got {:?}", other),
+        }
+
+        let select_spell = enumerate_legal_actions(&state, 1);
+        assert_eq!(
+            select_spell.actions,
+            vec![LegalAction::ResolveTomeOfAllSpells { selection_index: 0 }]
+        );
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::ResolveTomeOfAllSpells { selection_index: 0 },
+            select_spell.epoch,
+        )
+        .unwrap();
+        assert!(state.players[1].pending.active.is_none());
         assert!(
-            state.players[1].pending.active.is_none(),
-            "Space Bending must be filtered out of Tome powered available_spells for Step 8 invitee"
+            state.players[1]
+                .flags
+                .contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE),
+            "Selected Mist Form powered effect must resolve cleanly"
         );
     }
 

@@ -1219,12 +1219,13 @@ fn advance_turn_with_round_end_candidates(
     // Setup next player: Magical Glade mana
     apply_magical_glade_mana(state, next_player_idx);
 
+    // Refresh or clear any deferred turn-start tactic pending (Rethink/Preparation/ManaSteal)
+    // against the player's current hand, deck, and Mana Source BEFORE plunder setup so a
+    // cleared pending does not suppress PlunderDecision while a valid pending still blocks it.
+    refresh_or_clear_turn_start_tactic_pending(state, next_player_idx);
+
     // Setup next player: Plunder decision at unconquered inhabited sites
     apply_plunder_decision(state, next_player_idx);
-
-    // Refresh or clear any deferred turn-start tactic pending (Rethink/Preparation/ManaSteal)
-    // against the player's current hand, deck, and Mana Source before their turn begins.
-    refresh_or_clear_turn_start_tactic_pending(state, next_player_idx);
 
     // Sparing Power before-turn setup: if next player has sparing_power and hasn't flipped
     {
