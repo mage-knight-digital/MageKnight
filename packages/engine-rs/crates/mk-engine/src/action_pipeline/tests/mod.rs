@@ -11,7 +11,8 @@ use crate::setup::create_solo_game;
 use mk_data::cards::CARD_MARCH;
 use mk_data::enemies::get_enemy;
 use mk_types::effect::CardEffect;
-use mk_types::ids::{CardId, EnemyTokenId, SkillId};
+use mk_types::enums::*;
+use mk_types::ids::{CardId, CombatInstanceId, EnemyTokenId, PlayerId, SkillId, UnitId};
 use mk_types::legal_action::{LegalAction, TacticDecisionData};
 use mk_types::pending::{
     ActivePending, BookOfWisdomPhase, DeferredPending, EffectMode,
