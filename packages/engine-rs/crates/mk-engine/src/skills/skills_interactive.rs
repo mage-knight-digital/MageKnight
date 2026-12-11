@@ -133,7 +133,6 @@ pub(crate) fn apply_ritual_of_pain(
     player_idx: usize,
     skill_id: &SkillId,
 ) -> Result<ApplyResult, ApplyError> {
-    use mk_types::effect::CardEffect;
     use mk_types::pending::ChoiceResolution;
 
     let wound_count = state.players[player_idx].hand.iter()
@@ -144,24 +143,15 @@ pub(crate) fn apply_ritual_of_pain(
         // No wounds — skip straight to center placement
         place_skill_in_center(state, player_idx, skill_id);
     } else {
-        // Build options: "Discard 0", "Discard 1", optionally "Discard 2"
+        // Options 0..=max_wounds — choice_index IS the discard count
         let max_wounds = wound_count.min(2);
-        let mut options = Vec::new();
-        for _i in 0..=max_wounds {
-            options.push(CardEffect::Noop); // placeholder — choice_index IS the discard count
-        }
-
-        state.players[player_idx].pending.active = Some(ActivePending::Choice(
-            mk_types::pending::PendingChoice {
-                card_id: None,
-                skill_id: Some(skill_id.clone()),
-                unit_instance_id: None,
-                options,
-                continuation: vec![],
-                movement_bonus_applied: false,
-                resolution: ChoiceResolution::RitualOfPainDiscard { max_wounds },
-            },
-        ));
+        super::set_skill_placeholder_choice(
+            state,
+            player_idx,
+            skill_id,
+            max_wounds + 1,
+            ChoiceResolution::RitualOfPainDiscard { max_wounds },
+        );
     }
 
     Ok(ApplyResult { needs_reenumeration: true, game_ended: false, events: Vec::new() })
@@ -203,7 +193,6 @@ pub(crate) fn apply_natures_vengeance(
     player_idx: usize,
     skill_id: &SkillId,
 ) -> Result<ApplyResult, ApplyError> {
-    use mk_types::effect::CardEffect;
     use mk_types::pending::ChoiceResolution;
 
     let combat = state.combat.as_ref()
@@ -228,25 +217,17 @@ pub(crate) fn apply_natures_vengeance(
             apply_natures_vengeance_effects(state, player_idx, &eligible[0]);
             place_skill_in_center(state, player_idx, skill_id);
         }
-        _ => {
-            let mut options = Vec::new();
-            for _ in &eligible {
-                options.push(CardEffect::Noop); // placeholder
-            }
-            state.players[player_idx].pending.active = Some(ActivePending::Choice(
-                mk_types::pending::PendingChoice {
-                    card_id: None,
-                    skill_id: Some(skill_id.clone()),
-                    unit_instance_id: None,
-                    options,
-                    continuation: vec![],
-                    movement_bonus_applied: false,
-                    resolution: ChoiceResolution::NaturesVengeanceTarget {
-                        eligible_enemy_ids: eligible,
-                        is_return: false,
-                    },
+        count => {
+            super::set_skill_placeholder_choice(
+                state,
+                player_idx,
+                skill_id,
+                count,
+                ChoiceResolution::NaturesVengeanceTarget {
+                    eligible_enemy_ids: eligible,
+                    is_return: false,
                 },
-            ));
+            );
         }
     }
 
@@ -392,25 +373,17 @@ pub(crate) fn apply_return_interactive_skill(
                 1 => {
                     apply_natures_vengeance_effects(state, player_idx, &eligible[0]);
                 }
-                _ => {
-                    let mut options = Vec::new();
-                    for _ in &eligible {
-                        options.push(mk_types::effect::CardEffect::Noop);
-                    }
-                    state.players[player_idx].pending.active = Some(ActivePending::Choice(
-                        mk_types::pending::PendingChoice {
-                            card_id: None,
-                            skill_id: Some(skill_id.clone()),
-                            unit_instance_id: None,
-                            options,
-                            continuation: vec![],
-                            movement_bonus_applied: false,
-                            resolution: ChoiceResolution::NaturesVengeanceTarget {
-                                eligible_enemy_ids: eligible,
-                                is_return: true,
-                            },
+                count => {
+                    super::set_skill_placeholder_choice(
+                        state,
+                        player_idx,
+                        skill_id,
+                        count,
+                        ChoiceResolution::NaturesVengeanceTarget {
+                            eligible_enemy_ids: eligible,
+                            is_return: true,
                         },
-                    ));
+                    );
                 }
             }
         }
@@ -566,7 +539,6 @@ pub(crate) fn apply_source_opening(
     player_idx: usize,
     skill_id: &SkillId,
 ) -> Result<ApplyResult, ApplyError> {
-    use mk_types::effect::CardEffect;
     use mk_types::pending::ChoiceResolution;
 
     // Find available dice
@@ -585,24 +557,14 @@ pub(crate) fn apply_source_opening(
         });
         place_skill_in_center(state, player_idx, skill_id);
     } else {
-        // Build options: index 0 = "Skip", indices 1..=die_ids.len() = die_ids[i - 1]
-        let mut options = Vec::with_capacity(die_ids.len() + 1);
-        options.push(CardEffect::Noop); // skip option (index 0)
-        for _ in &die_ids {
-            options.push(CardEffect::Noop);
-        }
-
-        state.players[player_idx].pending.active = Some(ActivePending::Choice(
-            mk_types::pending::PendingChoice {
-                card_id: None,
-                skill_id: Some(skill_id.clone()),
-                unit_instance_id: None,
-                options,
-                continuation: vec![],
-                movement_bonus_applied: false,
-                resolution: ChoiceResolution::SourceOpeningDieSelect { die_ids },
-            },
-        ));
+        // Index 0 = "Skip", indices 1..=die_ids.len() = die_ids[i - 1]
+        super::set_skill_placeholder_choice(
+            state,
+            player_idx,
+            skill_id,
+            die_ids.len() + 1,
+            ChoiceResolution::SourceOpeningDieSelect { die_ids },
+        );
     }
 
     Ok(ApplyResult { needs_reenumeration: true, game_ended: false, events: Vec::new() })

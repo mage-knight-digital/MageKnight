@@ -36,22 +36,13 @@ pub(crate) fn apply_puppet_master(
     } else {
         // Multiple tokens: present selection
         let token_indices: Vec<usize> = (0..player.kept_enemy_tokens.len()).collect();
-        let options: Vec<mk_types::effect::CardEffect> = token_indices
-            .iter()
-            .map(|_| mk_types::effect::CardEffect::Noop)
-            .collect();
-        state.players[player_idx].pending.active =
-            Some(ActivePending::Choice(mk_types::pending::PendingChoice {
-                card_id: None,
-                skill_id: Some(skill_id.clone()),
-                unit_instance_id: None,
-                options,
-                continuation: vec![],
-                movement_bonus_applied: false,
-                resolution: mk_types::pending::ChoiceResolution::PuppetMasterSelectToken {
-                    token_indices,
-                },
-            }));
+        super::set_skill_placeholder_choice(
+            state,
+            player_idx,
+            skill_id,
+            token_indices.len(),
+            mk_types::pending::ChoiceResolution::PuppetMasterSelectToken { token_indices },
+        );
     }
 
     Ok(ApplyResult {
@@ -78,27 +69,19 @@ fn setup_puppet_master_use_mode(
     // Derive block element from enemy resistances
     let block_element = derive_block_element_from_enemy(token.enemy_id.as_str());
 
-    let options = vec![
-        mk_types::effect::CardEffect::Noop, // Attack
-        mk_types::effect::CardEffect::Noop, // Block
-    ];
-
-    state.players[player_idx].pending.active =
-        Some(ActivePending::Choice(mk_types::pending::PendingChoice {
-            card_id: None,
-            skill_id: Some(skill_id.clone()),
-            unit_instance_id: None,
-            options,
-            continuation: vec![],
-            movement_bonus_applied: false,
-            resolution: mk_types::pending::ChoiceResolution::PuppetMasterUseMode {
-                token_index,
-                attack_value,
-                attack_element,
-                block_value,
-                block_element,
-            },
-        }));
+    super::set_skill_placeholder_choice(
+        state,
+        player_idx,
+        skill_id,
+        2, // Attack or Block
+        mk_types::pending::ChoiceResolution::PuppetMasterUseMode {
+            token_index,
+            attack_value,
+            attack_element,
+            block_value,
+            block_element,
+        },
+    );
 }
 
 
@@ -175,7 +158,7 @@ pub(crate) fn apply_shapeshift(
     player_idx: usize,
     skill_id: &SkillId,
 ) -> Result<ApplyResult, ApplyError> {
-    use mk_types::pending::{ShapeshiftCardOption, ChoiceResolution, PendingChoice};
+    use mk_types::pending::{ChoiceResolution, ShapeshiftCardOption};
 
     let player = &state.players[player_idx];
     let mut options: Vec<ShapeshiftCardOption> = Vec::new();
@@ -203,20 +186,13 @@ pub(crate) fn apply_shapeshift(
         let opt = options[0].clone();
         setup_shapeshift_type_select(state, player_idx, skill_id, &opt);
     } else {
-        let choice_options: Vec<mk_types::effect::CardEffect> = options
-            .iter()
-            .map(|_| mk_types::effect::CardEffect::Noop)
-            .collect();
-        state.players[player_idx].pending.active =
-            Some(ActivePending::Choice(PendingChoice {
-                card_id: None,
-                skill_id: Some(skill_id.clone()),
-                unit_instance_id: None,
-                options: choice_options,
-                continuation: vec![],
-                movement_bonus_applied: false,
-                resolution: ChoiceResolution::ShapeshiftCardSelect { options },
-            }));
+        super::set_skill_placeholder_choice(
+            state,
+            player_idx,
+            skill_id,
+            options.len(),
+            ChoiceResolution::ShapeshiftCardSelect { options },
+        );
     }
 
     Ok(ApplyResult {
@@ -280,27 +256,19 @@ pub(crate) fn setup_shapeshift_type_select(
         .copied()
         .collect();
 
-    let options: Vec<mk_types::effect::CardEffect> = target_types
-        .iter()
-        .map(|_| mk_types::effect::CardEffect::Noop)
-        .collect();
-
-    state.players[player_idx].pending.active =
-        Some(ActivePending::Choice(mk_types::pending::PendingChoice {
-            card_id: None,
-            skill_id: Some(skill_id.clone()),
-            unit_instance_id: None,
-            options,
-            continuation: vec![],
-            movement_bonus_applied: false,
-            resolution: mk_types::pending::ChoiceResolution::ShapeshiftTypeSelect {
-                card_id: card_opt.card_id.clone(),
-                hand_index: card_opt.hand_index,
-                original_type: card_opt.original_type,
-                amount: card_opt.amount,
-                element: card_opt.element,
-            },
-        }));
+    super::set_skill_placeholder_choice(
+        state,
+        player_idx,
+        skill_id,
+        target_types.len(),
+        mk_types::pending::ChoiceResolution::ShapeshiftTypeSelect {
+            card_id: card_opt.card_id.clone(),
+            hand_index: card_opt.hand_index,
+            original_type: card_opt.original_type,
+            amount: card_opt.amount,
+            element: card_opt.element,
+        },
+    );
 }
 
 
@@ -475,8 +443,7 @@ pub(crate) fn apply_regenerate(
     bonus_color: BasicManaColor,
     undo: Option<&mut UndoStack>,
 ) -> Result<ApplyResult, ApplyError> {
-    use mk_types::effect::CardEffect;
-    use mk_types::pending::{ChoiceResolution, PendingChoice};
+    use mk_types::pending::ChoiceResolution;
 
     let sources = regenerate_sources(state, player_idx);
 
@@ -491,23 +458,16 @@ pub(crate) fn apply_regenerate(
         execute_regenerate(state, player_idx, &sources[0], bonus_color, undo)?;
     } else {
         // Multiple options: set pending choice
-        let options: Vec<CardEffect> = sources
-            .iter()
-            .map(|_| CardEffect::Noop)
-            .collect();
-        state.players[player_idx].pending.active =
-            Some(ActivePending::Choice(PendingChoice {
-                card_id: None,
-                skill_id: Some(skill_id.clone()),
-                unit_instance_id: None,
-                options,
-                continuation: vec![],
-                movement_bonus_applied: false,
-                resolution: ChoiceResolution::RegenerateMana {
-                    sources,
-                    bonus_color,
-                },
-            }));
+        super::set_skill_placeholder_choice(
+            state,
+            player_idx,
+            skill_id,
+            sources.len(),
+            ChoiceResolution::RegenerateMana {
+                sources,
+                bonus_color,
+            },
+        );
     }
 
     Ok(ApplyResult {
@@ -690,8 +650,7 @@ pub(crate) fn apply_dueling(
     player_idx: usize,
     skill_id: &SkillId,
 ) -> Result<ApplyResult, ApplyError> {
-    use mk_types::effect::CardEffect;
-    use mk_types::pending::{ChoiceResolution, PendingChoice};
+    use mk_types::pending::ChoiceResolution;
 
     let combat = state
         .combat
@@ -730,19 +689,15 @@ pub(crate) fn apply_dueling(
         apply_dueling_target(state, player_idx, skill_id, &eligible[0]);
     } else {
         // Multiple targets: set pending choice
-        let options: Vec<CardEffect> = eligible.iter().map(|_| CardEffect::Noop).collect();
-        state.players[player_idx].pending.active =
-            Some(ActivePending::Choice(PendingChoice {
-                card_id: None,
-                skill_id: Some(skill_id.clone()),
-                unit_instance_id: None,
-                options,
-                continuation: vec![],
-                movement_bonus_applied: false,
-                resolution: ChoiceResolution::DuelingTarget {
-                    eligible_enemy_ids: eligible,
-                },
-            }));
+        super::set_skill_placeholder_choice(
+            state,
+            player_idx,
+            skill_id,
+            eligible.len(),
+            ChoiceResolution::DuelingTarget {
+                eligible_enemy_ids: eligible,
+            },
+        );
     }
 
     Ok(ApplyResult {
@@ -918,8 +873,7 @@ pub(crate) fn apply_invocation(
     player_idx: usize,
     skill_id: &SkillId,
 ) -> Result<ApplyResult, ApplyError> {
-    use mk_types::effect::CardEffect;
-    use mk_types::pending::{ChoiceResolution, InvocationOption, PendingChoice};
+    use mk_types::pending::{ChoiceResolution, InvocationOption};
 
     let player = &state.players[player_idx];
     if player.hand.is_empty() {
@@ -969,17 +923,13 @@ pub(crate) fn apply_invocation(
         // Auto-resolve single option
         execute_invocation(state, player_idx, &options[0]);
     } else {
-        let choice_options: Vec<CardEffect> = options.iter().map(|_| CardEffect::Noop).collect();
-        state.players[player_idx].pending.active =
-            Some(ActivePending::Choice(PendingChoice {
-                card_id: None,
-                skill_id: Some(skill_id.clone()),
-                unit_instance_id: None,
-                options: choice_options,
-                continuation: vec![],
-                movement_bonus_applied: false,
-                resolution: ChoiceResolution::InvocationDiscard { options },
-            }));
+        super::set_skill_placeholder_choice(
+            state,
+            player_idx,
+            skill_id,
+            options.len(),
+            ChoiceResolution::InvocationDiscard { options },
+        );
     }
 
     Ok(ApplyResult {
@@ -1029,8 +979,7 @@ pub(crate) fn apply_polarization(
     player_idx: usize,
     skill_id: &SkillId,
 ) -> Result<ApplyResult, ApplyError> {
-    use mk_types::effect::CardEffect;
-    use mk_types::pending::{ChoiceResolution, PendingChoice, PolarizationOption, PolarizationSourceType};
+    use mk_types::pending::{ChoiceResolution, PolarizationOption, PolarizationSourceType};
 
     let is_day = state.time_of_day == TimeOfDay::Day;
 
@@ -1180,17 +1129,13 @@ pub(crate) fn apply_polarization(
             return Err(ApplyError::InternalError("Polarization die is unavailable".into()));
         }
     } else {
-        let choice_options: Vec<CardEffect> = options.iter().map(|_| CardEffect::Noop).collect();
-        state.players[player_idx].pending.active =
-            Some(ActivePending::Choice(PendingChoice {
-                card_id: None,
-                skill_id: Some(skill_id.clone()),
-                unit_instance_id: None,
-                options: choice_options,
-                continuation: vec![],
-                movement_bonus_applied: false,
-                resolution: ChoiceResolution::PolarizationConvert { options },
-            }));
+        super::set_skill_placeholder_choice(
+            state,
+            player_idx,
+            skill_id,
+            options.len(),
+            ChoiceResolution::PolarizationConvert { options },
+        );
     }
 
     Ok(ApplyResult {
@@ -1286,8 +1231,7 @@ pub(crate) fn apply_curse(
     player_idx: usize,
     skill_id: &SkillId,
 ) -> Result<ApplyResult, ApplyError> {
-    use mk_types::effect::CardEffect;
-    use mk_types::pending::{ChoiceResolution, PendingChoice};
+    use mk_types::pending::ChoiceResolution;
 
     let combat = state
         .combat
@@ -1316,19 +1260,15 @@ pub(crate) fn apply_curse(
         // Auto-target
         setup_curse_mode(state, player_idx, skill_id, &eligible[0]);
     } else {
-        let options: Vec<CardEffect> = eligible.iter().map(|_| CardEffect::Noop).collect();
-        state.players[player_idx].pending.active =
-            Some(ActivePending::Choice(PendingChoice {
-                card_id: None,
-                skill_id: Some(skill_id.clone()),
-                unit_instance_id: None,
-                options,
-                continuation: vec![],
-                movement_bonus_applied: false,
-                resolution: ChoiceResolution::CurseTarget {
-                    eligible_enemy_ids: eligible,
-                },
-            }));
+        super::set_skill_placeholder_choice(
+            state,
+            player_idx,
+            skill_id,
+            eligible.len(),
+            ChoiceResolution::CurseTarget {
+                eligible_enemy_ids: eligible,
+            },
+        );
     }
 
     Ok(ApplyResult {
@@ -1346,8 +1286,7 @@ pub(crate) fn setup_curse_mode(
     skill_id: &SkillId,
     enemy_instance_id: &str,
 ) {
-    use mk_types::effect::CardEffect;
-    use mk_types::pending::{ChoiceResolution, PendingChoice};
+    use mk_types::pending::ChoiceResolution;
 
     let Some(combat) = state.combat.as_deref() else {
         return;
@@ -1369,13 +1308,10 @@ pub(crate) fn setup_curse_mode(
         .unwrap_or(1);
     let has_multi_attack = num_attacks > 1;
 
-    // Build options: always Attack -2, optionally Armor -1 (blocked by AI)
-    let mut options = vec![CardEffect::Noop]; // index 0 = Attack -2
-    if !has_ai {
-        options.push(CardEffect::Noop); // index 1 = Armor -1
-    }
+    // Options: always Attack -2 (index 0), optionally Armor -1 (index 1, blocked by AI)
+    let option_count = if has_ai { 1 } else { 2 };
 
-    if options.len() == 1 && !has_multi_attack {
+    if option_count == 1 && !has_multi_attack {
         // Only Attack -2, single attack → auto-apply
         skills::push_skill_modifier(
             state,
@@ -1396,20 +1332,17 @@ pub(crate) fn setup_curse_mode(
             },
         );
     } else {
-        state.players[player_idx].pending.active =
-            Some(ActivePending::Choice(PendingChoice {
-                card_id: None,
-                skill_id: Some(skill_id.clone()),
-                unit_instance_id: None,
-                options,
-                continuation: vec![],
-                movement_bonus_applied: false,
-                resolution: ChoiceResolution::CurseMode {
-                    enemy_instance_id: enemy_instance_id.to_string(),
-                    has_arcane_immunity: has_ai,
-                    has_multi_attack,
-                },
-            }));
+        super::set_skill_placeholder_choice(
+            state,
+            player_idx,
+            skill_id,
+            option_count,
+            ChoiceResolution::CurseMode {
+                enemy_instance_id: enemy_instance_id.to_string(),
+                has_arcane_immunity: has_ai,
+                has_multi_attack,
+            },
+        );
     }
 }
 
@@ -1423,8 +1356,7 @@ pub(crate) fn execute_curse_mode(
     has_multi_attack: bool,
     choice_index: usize,
 ) {
-    use mk_types::effect::CardEffect;
-    use mk_types::pending::{ChoiceResolution, PendingChoice};
+    use mk_types::pending::ChoiceResolution;
 
     if choice_index == 0 {
         // Attack -2
@@ -1444,20 +1376,16 @@ pub(crate) fn execute_curse_mode(
                 mk_data::enemies::get_enemy(enemy.enemy_id.as_str())
             };
             let num_attacks = enemy_def.map(mk_data::enemies::attack_count).unwrap_or(1);
-            let options: Vec<CardEffect> = (0..num_attacks).map(|_| CardEffect::Noop).collect();
-            state.players[player_idx].pending.active =
-                Some(ActivePending::Choice(PendingChoice {
-                    card_id: None,
-                    skill_id: Some(skill_id.clone()),
-                    unit_instance_id: None,
-                    options,
-                    continuation: vec![],
-                    movement_bonus_applied: false,
-                    resolution: ChoiceResolution::CurseAttackIndex {
-                        enemy_instance_id: enemy_instance_id.to_string(),
-                        attack_count: num_attacks,
-                    },
-                }));
+            super::set_skill_placeholder_choice(
+                state,
+                player_idx,
+                skill_id,
+                num_attacks,
+                ChoiceResolution::CurseAttackIndex {
+                    enemy_instance_id: enemy_instance_id.to_string(),
+                    attack_count: num_attacks,
+                },
+            );
         } else {
             // Single attack: apply directly
             skills::push_skill_modifier(
@@ -1541,8 +1469,7 @@ pub(crate) fn apply_forked_lightning(
     player_idx: usize,
     skill_id: &SkillId,
 ) -> Result<ApplyResult, ApplyError> {
-    use mk_types::effect::CardEffect;
-    use mk_types::pending::{ChoiceResolution, PendingChoice};
+    use mk_types::pending::ChoiceResolution;
 
     let combat = state
         .combat
@@ -1568,20 +1495,16 @@ pub(crate) fn apply_forked_lightning(
         // Only 1 enemy, can't pick more
     } else {
         // First pick: no "Done" option
-        let options: Vec<CardEffect> = eligible.iter().map(|_| CardEffect::Noop).collect();
-        state.players[player_idx].pending.active =
-            Some(ActivePending::Choice(PendingChoice {
-                card_id: None,
-                skill_id: Some(skill_id.clone()),
-                unit_instance_id: None,
-                options,
-                continuation: vec![],
-                movement_bonus_applied: false,
-                resolution: ChoiceResolution::ForkedLightningTarget {
-                    remaining: 3,
-                    already_targeted: vec![],
-                },
-            }));
+        super::set_skill_placeholder_choice(
+            state,
+            player_idx,
+            skill_id,
+            eligible.len(),
+            ChoiceResolution::ForkedLightningTarget {
+                remaining: 3,
+                already_targeted: vec![],
+            },
+        );
     }
 
     Ok(ApplyResult {
@@ -1619,8 +1542,7 @@ pub(crate) fn execute_forked_lightning_target(
     already_targeted: &[String],
     choice_index: usize,
 ) {
-    use mk_types::effect::CardEffect;
-    use mk_types::pending::{ChoiceResolution, PendingChoice};
+    use mk_types::pending::ChoiceResolution;
 
     // Build eligible list (alive, not already targeted)
     let eligible: Vec<String> = {
@@ -1675,23 +1597,17 @@ pub(crate) fn execute_forked_lightning_target(
         return;
     }
 
-    // More picks available: present next choice with "Done" option
-    let mut options: Vec<CardEffect> = next_eligible.iter().map(|_| CardEffect::Noop).collect();
-    options.push(CardEffect::Noop); // "Done" option at the end
-
-    state.players[player_idx].pending.active =
-        Some(ActivePending::Choice(PendingChoice {
-            card_id: None,
-            skill_id: Some(skill_id.clone()),
-            unit_instance_id: None,
-            options,
-            continuation: vec![],
-            movement_bonus_applied: false,
-            resolution: ChoiceResolution::ForkedLightningTarget {
-                remaining: new_remaining,
-                already_targeted: new_targeted,
-            },
-        }));
+    // More picks available: present next choice with "Done" option at the end
+    super::set_skill_placeholder_choice(
+        state,
+        player_idx,
+        skill_id,
+        next_eligible.len() + 1,
+        ChoiceResolution::ForkedLightningTarget {
+            remaining: new_remaining,
+            already_targeted: new_targeted,
+        },
+    );
 }
 
 
@@ -1704,8 +1620,7 @@ pub(crate) fn apply_know_your_prey(
     player_idx: usize,
     skill_id: &SkillId,
 ) -> Result<ApplyResult, ApplyError> {
-    use mk_types::effect::CardEffect;
-    use mk_types::pending::{ChoiceResolution, PendingChoice};
+    use mk_types::pending::ChoiceResolution;
 
     let combat = state
         .combat
@@ -1725,19 +1640,15 @@ pub(crate) fn apply_know_your_prey(
     if eligible.len() == 1 {
         setup_know_your_prey_options(state, player_idx, skill_id, &eligible[0]);
     } else {
-        let options: Vec<CardEffect> = eligible.iter().map(|_| CardEffect::Noop).collect();
-        state.players[player_idx].pending.active =
-            Some(ActivePending::Choice(PendingChoice {
-                card_id: None,
-                skill_id: Some(skill_id.clone()),
-                unit_instance_id: None,
-                options,
-                continuation: vec![],
-                movement_bonus_applied: false,
-                resolution: ChoiceResolution::KnowYourPreyTarget {
-                    eligible_enemy_ids: eligible,
-                },
-            }));
+        super::set_skill_placeholder_choice(
+            state,
+            player_idx,
+            skill_id,
+            eligible.len(),
+            ChoiceResolution::KnowYourPreyTarget {
+                eligible_enemy_ids: eligible,
+            },
+        );
     }
 
     Ok(ApplyResult {
@@ -1755,8 +1666,7 @@ pub(crate) fn setup_know_your_prey_options(
     skill_id: &SkillId,
     enemy_instance_id: &str,
 ) {
-    use mk_types::effect::CardEffect;
-    use mk_types::pending::{ChoiceResolution, KnowYourPreyApplyOption, PendingChoice};
+    use mk_types::pending::{ChoiceResolution, KnowYourPreyApplyOption};
 
     let Some(combat) = state.combat.as_deref() else {
         return;
@@ -1805,20 +1715,16 @@ pub(crate) fn setup_know_your_prey_options(
             state, player_idx, skill_id, enemy_instance_id, &strip_options[0],
         );
     } else if !strip_options.is_empty() {
-        let options: Vec<CardEffect> = strip_options.iter().map(|_| CardEffect::Noop).collect();
-        state.players[player_idx].pending.active =
-            Some(ActivePending::Choice(PendingChoice {
-                card_id: None,
-                skill_id: Some(skill_id.clone()),
-                unit_instance_id: None,
-                options,
-                continuation: vec![],
-                movement_bonus_applied: false,
-                resolution: ChoiceResolution::KnowYourPreyOption {
-                    enemy_instance_id: enemy_instance_id.to_string(),
-                    options: strip_options,
-                },
-            }));
+        super::set_skill_placeholder_choice(
+            state,
+            player_idx,
+            skill_id,
+            strip_options.len(),
+            ChoiceResolution::KnowYourPreyOption {
+                enemy_instance_id: enemy_instance_id.to_string(),
+                options: strip_options,
+            },
+        );
     }
 }
 
