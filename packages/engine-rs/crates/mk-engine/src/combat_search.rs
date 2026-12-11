@@ -2212,6 +2212,7 @@ fn build_combat_transposition_key(
             wounds_to_hand_by_player,
             ranged_siege_defeats,
             city_color,
+            defeat_order: _,
         } = combat_state.as_ref();
 
         e.write_u8(match phase {
@@ -2308,6 +2309,11 @@ fn build_combat_transposition_key(
         }
         e.write_u32(*ranged_siege_defeats);
         e.write_option(city_color, |e, c| e.write_basic_mana_color(*c));
+        // Encode only the chronological player sequence for city-shield-eligible defeats via the
+        // canonical `combat::collect_city_shield_owners` helper so transposition keys and city
+        // shield attribution share one single source of truth.
+        let eligible_defeat_players = crate::combat::collect_city_shield_owners(combat_state);
+        e.write_slice(&eligible_defeat_players, |e, pid| e.write_str(pid.as_str()));
     });
 
     enc.write_slice(&source.dice, |e, die| e.write_source_die(die));
@@ -5217,6 +5223,59 @@ mod tests {
             combat_transposition_key(&ab),
             combat_transposition_key(&ba),
             "transposition key must be permutation-invariant over units_attacked_or_blocked_this_turn"
+        );
+    }
+
+    #[test]
+    fn transposition_key_distinguishes_multiplayer_defeat_order_and_preserves_solo_permutations() {
+        use mk_types::ids::{CombatInstanceId, PlayerId};
+
+        const INSTANCE_0: &str = "enemy_0";
+        const INSTANCE_1: &str = "enemy_1";
+        const PLAYER_0: &str = "player_0";
+        const PLAYER_1: &str = "player_1";
+
+        let mut base = setup_combat_state(&[ENEMY_PROWLERS, ENEMY_PROWLERS], vec![]);
+        {
+            let combat = base.combat.as_mut().unwrap();
+            for enemy in &mut combat.enemies {
+                enemy.is_required_for_conquest = true;
+                enemy.is_defeated = true;
+            }
+        }
+
+        // Different chronological player order for city-shield-eligible defeats must produce distinct keys.
+        let mut p0_then_p1 = base.clone();
+        p0_then_p1.combat.as_mut().unwrap().defeat_order = vec![
+            (CombatInstanceId::from(INSTANCE_0), PlayerId::from(PLAYER_0)),
+            (CombatInstanceId::from(INSTANCE_1), PlayerId::from(PLAYER_1)),
+        ];
+        let mut p1_then_p0 = base.clone();
+        p1_then_p0.combat.as_mut().unwrap().defeat_order = vec![
+            (CombatInstanceId::from(INSTANCE_1), PlayerId::from(PLAYER_1)),
+            (CombatInstanceId::from(INSTANCE_0), PlayerId::from(PLAYER_0)),
+        ];
+        assert_ne!(
+            combat_transposition_key(&p0_then_p1),
+            combat_transposition_key(&p1_then_p0),
+            "transposition key must distinguish different chronological multiplayer defeat orders"
+        );
+
+        // Solo permutation with identical player sequence must produce the exact same key.
+        let mut solo_01 = base.clone();
+        solo_01.combat.as_mut().unwrap().defeat_order = vec![
+            (CombatInstanceId::from(INSTANCE_0), PlayerId::from(PLAYER_0)),
+            (CombatInstanceId::from(INSTANCE_1), PlayerId::from(PLAYER_0)),
+        ];
+        let mut solo_10 = base;
+        solo_10.combat.as_mut().unwrap().defeat_order = vec![
+            (CombatInstanceId::from(INSTANCE_1), PlayerId::from(PLAYER_0)),
+            (CombatInstanceId::from(INSTANCE_0), PlayerId::from(PLAYER_0)),
+        ];
+        assert_eq!(
+            combat_transposition_key(&solo_01),
+            combat_transposition_key(&solo_10),
+            "transposition key must preserve solo defeat permutation invariance"
         );
     }
 }

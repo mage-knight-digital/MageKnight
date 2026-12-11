@@ -8,8 +8,9 @@
  * - Special rules (night mana, no units, etc.)
  */
 
-import type { ClientSite, ClientHexEnemy, TimeOfDay } from "@mage-knight/shared";
+import type { ClientSite, ClientHexEnemy, ClientPlayer, TimeOfDay } from "@mage-knight/shared";
 import { TIME_OF_DAY_NIGHT, getSiteTooltipInfo } from "@mage-knight/shared";
+import { CityShieldSummary } from "../CityShieldSummary/CityShieldSummary";
 import { CrystalIcon, GameIcon } from "../Icons";
 import { getTooltipLineStyle } from "./tooltipAnimation";
 
@@ -38,6 +39,10 @@ export interface SiteTooltipContentProps {
   timeOfDay?: TimeOfDay;
   /** Enemies on this hex (for showing enemy info) */
   enemies?: readonly ClientHexEnemy[];
+  /** Chronological shield tokens placed on this hex */
+  shieldTokens?: readonly string[];
+  /** Players in game (for resolving hero names & shield colors) */
+  players?: readonly Pick<ClientPlayer, "id" | "hero">[];
 }
 
 interface SiteInfo {
@@ -229,12 +234,21 @@ function getSiteInfo({ site, timeOfDay, enemies }: GetSiteInfoOptions): SiteInfo
   }
 }
 
-export function SiteTooltipContent({ site, isAnimating, startIndex = 0, timeOfDay, enemies }: SiteTooltipContentProps) {
+export function SiteTooltipContent({
+  site,
+  isAnimating,
+  startIndex = 0,
+  timeOfDay,
+  enemies,
+  shieldTokens,
+  players,
+}: SiteTooltipContentProps) {
   const info = getSiteInfo({ site, timeOfDay, enemies });
   const fightIndex = startIndex + 2;
   const rewardIndex = fightIndex + (info.fight ? 1 : 0);
   const interactionIndex = rewardIndex + (info.reward ? 1 : 0);
   const specialBaseIndex = interactionIndex + (info.interaction ? 1 : 0);
+  const shieldsIndex = specialBaseIndex + (info.special?.length ?? 0);
 
   return (
     <div className="site-tooltip">
@@ -288,6 +302,14 @@ export function SiteTooltipContent({ site, isAnimating, startIndex = 0, timeOfDa
           <span className="site-tooltip__line-text">{rule}</span>
         </div>
       ))}
+
+      <CityShieldSummary
+        site={site}
+        shieldTokens={shieldTokens}
+        players={players}
+        variant="tooltip"
+        style={getTooltipLineStyle(shieldsIndex, isAnimating)}
+      />
     </div>
   );
 }

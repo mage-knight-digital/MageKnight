@@ -10,6 +10,7 @@ export interface MapRenderSignatures {
   readonly tileSlots: string;
   readonly enemies: string;
   readonly ruins: string;
+  readonly shields: string;
 }
 
 export interface BoardLayerUpdatePlan {
@@ -17,6 +18,7 @@ export interface BoardLayerUpdatePlan {
   readonly renderTiles: boolean;
   readonly renderEnemies: boolean;
   readonly renderRuins: boolean;
+  readonly renderShields: boolean;
 }
 
 export interface DeferEnemiesParams {
@@ -37,6 +39,7 @@ const EMPTY_MAP_SIGNATURES: MapRenderSignatures = {
   tileSlots: "",
   enemies: "",
   ruins: "",
+  shields: "",
 };
 
 /**
@@ -101,12 +104,26 @@ export function computeMapRenderSignatures(
     .filter(Boolean)
     .join("|");
 
+  const shields = hexKeys
+    .map((k) => {
+      const hex = map.hexes[k];
+      const tokens = hex?.shieldTokens;
+      if (!hex || !tokens || tokens.length === 0) return "";
+      const siteState = hex.site
+        ? `${hex.site.siteType}:${hex.site.isConquered ? 1 : 0}:${hex.site.owner ?? ""}`
+        : "";
+      return `${k}:${siteState}:${tokens.join(",")}`;
+    })
+    .filter(Boolean)
+    .join("|");
+
   return {
-    combined: `${tiles}#${tileSlots}#${enemies}#${ruins}`,
+    combined: `${tiles}#${tileSlots}#${enemies}#${ruins}#${shields}`,
     tiles,
     tileSlots,
     enemies,
     ruins,
+    shields,
   };
 }
 
@@ -124,6 +141,7 @@ export function planBoardLayerUpdates(
       renderTiles: true,
       renderEnemies: true,
       renderRuins: true,
+      renderShields: true,
     };
   }
 
@@ -131,28 +149,31 @@ export function planBoardLayerUpdates(
   const renderTiles = prev.tiles !== next.tiles;
   const renderEnemies = prev.enemies !== next.enemies;
   const renderRuins = renderEnemies || prev.ruins !== next.ruins;
+  const renderShields = prev.shields !== next.shields;
 
   return {
     renderBoardShape,
     renderTiles,
     renderEnemies,
     renderRuins,
+    renderShields,
   };
 }
 
 /**
  * Resolve the signatures to commit after a render pass.
- * When a flip animation was already in flight before this render pass, enemy and ruins updates were skipped,
- * so their previous signatures must be preserved for the post-flip catch-up render.
+ * When enemy and ruins rendering was skipped or deferred (flip animation already in
+ * flight, or tile-reveal callback still pending), preserve their previous signatures
+ * so a catch-up or interrupting render pass will still draw them.
  */
 export function resolvePostRenderMapSignatures(
   prev: MapRenderSignatures | null,
   next: MapRenderSignatures,
   layerPlan: BoardLayerUpdatePlan,
-  wasFlipInProgress: boolean
+  deferEnemyCommit: boolean
 ): MapRenderSignatures {
   if (
-    wasFlipInProgress &&
+    deferEnemyCommit &&
     prev &&
     (layerPlan.renderEnemies || layerPlan.renderRuins)
   ) {
@@ -235,6 +256,46 @@ export function computeHeroRenderSignature(
     .join("|");
 
   return `${myPlayerId ?? ""}#${hasHeroRightClick ? 1 : 0}#${playerEntries}`;
+}
+
+/**
+ * Compute a deterministic key for shield token rendering combining hex shield stacks
+ * with player-to-hero bindings (used for shield color and hero initial).
+ */
+export function computeShieldRenderKey(
+  mapShieldsSignature: string,
+  players: readonly Pick<ClientPlayer, "id" | "hero">[] | null | undefined
+): string {
+  const playerHeroes = players
+    ? players.map((p) => `${p.id}:${p.hero}`).join("|")
+    : "";
+  return `${mapShieldsSignature}#${playerHeroes}`;
+}
+
+/**
+ * Determine whether the shield layer must be redrawn on this render pass.
+ * Redraws when the map layer plan marks shields dirty OR when the target shield
+ * key has not yet been committed (e.g. after a cancelled intro or player hero change).
+ */
+export function shouldRenderShieldLayer(
+  lastRenderedShieldKey: string | null,
+  targetShieldKey: string,
+  planRenderShields: boolean
+): boolean {
+  return planRenderShields || lastRenderedShieldKey !== targetShieldKey;
+}
+
+/**
+ * Resolve the committed shield render key after a render pass.
+ * Preserves the previous key when `renderShieldTokens` did not execute so an
+ * interrupted intro pass does not suppress a follow-up shield render.
+ */
+export function resolvePostRenderShieldKey(
+  lastRenderedShieldKey: string | null,
+  targetShieldKey: string,
+  didRenderShields: boolean
+): string | null {
+  return didRenderShields ? targetShieldKey : lastRenderedShieldKey;
 }
 
 /**

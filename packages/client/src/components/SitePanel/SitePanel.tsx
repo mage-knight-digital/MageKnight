@@ -27,6 +27,7 @@ import {
   type Element,
 } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
+import { CityShieldSummary } from "../CityShieldSummary/CityShieldSummary";
 import { getEnemyTokenBackUrl } from "../../assets/assetPaths";
 import { SiteIcon, GameIcon, type SiteIconType, type GameIconType } from "../Icons";
 import { getEnemyAttackElements, getEnemyAttacks, groupEnemyAttacks } from "../../utils/enemyAttacks";
@@ -775,6 +776,14 @@ export function SitePanel({
         {fortificationInfo && (
           <FortificationSummary info={fortificationInfo} />
         )}
+
+        {/* City Shield Stack & Leader Summary (both conquered and partial assaults) */}
+        <CityShieldSummary
+          site={site ? { ...site, siteType, isConquered } : null}
+          shieldTokens={hex?.shieldTokens}
+          players={state?.players}
+          variant="panel"
+        />
 
         {/* === SCOUTING MODE: Show computed info when siteOptions unavailable === */}
         {computedInfo && (

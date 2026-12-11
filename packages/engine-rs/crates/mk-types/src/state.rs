@@ -615,6 +615,11 @@ pub struct CombatState {
 
     // City defender bonuses (based on city color)
     pub city_color: Option<BasicManaColor>,
+
+    /// Chronological enemy defeat log (`(enemy_instance_id, defeating_player_id)`),
+    /// used to attribute city shields and tie-break City Leadership accurately.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub defeat_order: Vec<(CombatInstanceId, PlayerId)>,
 }
 
 impl Default for CombatState {
@@ -650,6 +655,7 @@ impl Default for CombatState {
             wounds_to_hand_by_player: BTreeMap::new(),
             ranged_siege_defeats: 0,
             city_color: None,
+            defeat_order: Vec::new(),
         }
     }
 }

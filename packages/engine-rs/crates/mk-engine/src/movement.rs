@@ -416,7 +416,7 @@ fn detect_assault(state: &GameState, player_idx: usize, target: HexCoord) -> Opt
     }
 
     Some(AssaultInfo {
-        needs_city_draw: site.site_type == SiteType::City,
+        needs_city_draw: site.site_type == SiteType::City && hex.enemies.is_empty(),
         city_color: site.city_color,
         city_level: city_level_at(state, target),
         is_other_player_keep: false,

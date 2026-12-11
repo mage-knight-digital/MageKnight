@@ -66,6 +66,96 @@ export const MANA_COLOR: Record<ManaAffinity, string> = {
   [MANA_WHITE]: "var(--mk-mana-white, #e8e2d0)",
 };
 
+export interface HeroPortalColors {
+  readonly primary: number;
+  readonly secondary: number;
+  readonly glow: number;
+  readonly energy: number;
+}
+
+export interface HeroColorPalette {
+  readonly shieldFill: number;
+  readonly shieldHex: string;
+  readonly portal: HeroPortalColors;
+}
+
+/**
+ * Single canonical per-hero color palette shared across shield tokens,
+ * shield UI swatches, and hero portal emergence effects.
+ */
+export const HERO_COLOR_PALETTE: Record<HeroId, HeroColorPalette> = {
+  [HERO_ARYTHEA]: {
+    shieldFill: 0xb52b2b,
+    shieldHex: "#c93b3b",
+    portal: {
+      primary: 0x8b1a1a,
+      secondary: 0xcc3333,
+      glow: 0x4a0a0a,
+      energy: 0xff6666,
+    },
+  },
+  [HERO_TOVAK]: {
+    shieldFill: 0x3b6fa8,
+    shieldHex: "#4d86c4",
+    portal: {
+      primary: 0x6b6b2a,
+      secondary: 0x9a9a3a,
+      glow: 0x3a3a15,
+      energy: 0xcccc66,
+    },
+  },
+  [HERO_GOLDYX]: {
+    shieldFill: 0x2f8a5b,
+    shieldHex: "#3ca670",
+    portal: {
+      primary: 0x4a6a7a,
+      secondary: 0x7a9aaa,
+      glow: 0x2a3a4a,
+      energy: 0x99ccdd,
+    },
+  },
+  [HERO_NOROWAS]: {
+    shieldFill: 0xb89a3d,
+    shieldHex: "#d1b34f",
+    portal: {
+      primary: 0x3a5a5a,
+      secondary: 0x5a8a8a,
+      glow: 0x1a2a2a,
+      energy: 0x88bbbb,
+    },
+  },
+  [HERO_WOLFHAWK]: {
+    shieldFill: 0x8e59b5,
+    shieldHex: "#a56fd1",
+    portal: {
+      primary: 0x8a6a5a,
+      secondary: 0xaa8a7a,
+      glow: 0x4a3a2a,
+      energy: 0xddaa99,
+    },
+  },
+  [HERO_KRANG]: {
+    shieldFill: 0xc26a2b,
+    shieldHex: "#d97e3b",
+    portal: {
+      primary: 0x8a4a1a,
+      secondary: 0xc26a2b,
+      glow: 0x4a240a,
+      energy: 0xf09a4a,
+    },
+  },
+  [HERO_BRAEVALAR]: {
+    shieldFill: 0x2c8a8a,
+    shieldHex: "#3aa6a6",
+    portal: {
+      primary: 0x2a5a4a,
+      secondary: 0x4a8a7a,
+      glow: 0x1a3a2a,
+      energy: 0x77aa99,
+    },
+  },
+};
+
 export interface HeroMeta {
   readonly name: string;
   readonly title: string;

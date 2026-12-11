@@ -575,14 +575,14 @@ fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usize) -> usize
     bonus
 }
 
-/// Determine the hand limit bonus for a player at a conquered city.
+/// Resolve the City Leader from a city hex's chronological `shield_tokens` slice.
 ///
-/// The leader (player with the most shield tokens) gets +2; other players
-/// with tokens get +1. Ties are broken by first placement order (the first
-/// player to reach the max count is the leader, since shield_tokens is
-/// ordered by placement time).
-fn city_leader_bonus(player_id: &mk_types::ids::PlayerId, shield_tokens: &[mk_types::ids::PlayerId]) -> usize {
-    // Count tokens per player, preserving insertion order for tie-breaking
+/// The player with the most shield tokens is the leader. Ties are broken by earliest
+/// placement order (the first player among those tied to have placed a shield in
+/// `shield_tokens`, matching rulebook p.10 "City Leader"). Returns `None` when empty.
+pub(crate) fn resolve_city_leader(
+    shield_tokens: &[mk_types::ids::PlayerId],
+) -> Option<&mk_types::ids::PlayerId> {
     let mut counts: Vec<(&mk_types::ids::PlayerId, usize)> = Vec::new();
     for token in shield_tokens {
         if let Some(entry) = counts.iter_mut().find(|(id, _)| *id == token) {
@@ -592,12 +592,21 @@ fn city_leader_bonus(player_id: &mk_types::ids::PlayerId, shield_tokens: &[mk_ty
         }
     }
 
-    // Find max count
-    let max_count = counts.iter().map(|(_, c)| *c).max().unwrap_or(0);
-    // Leader is the first player who reached max_count (tie-break = first placed)
-    let leader = counts.iter().find(|(_, c)| *c == max_count).map(|(id, _)| *id);
+    let max_count = counts.iter().map(|(_, c)| *c).max()?;
+    counts
+        .into_iter()
+        .find(|(_, c)| *c == max_count)
+        .map(|(id, _)| id)
+}
 
-    if leader == Some(player_id) {
+/// Determine the hand limit bonus for a player with at least one shield at a conquered city.
+///
+/// The City Leader gets +2; other players with tokens get +1.
+fn city_leader_bonus(
+    player_id: &mk_types::ids::PlayerId,
+    shield_tokens: &[mk_types::ids::PlayerId],
+) -> usize {
+    if resolve_city_leader(shield_tokens) == Some(player_id) {
         2
     } else {
         1
