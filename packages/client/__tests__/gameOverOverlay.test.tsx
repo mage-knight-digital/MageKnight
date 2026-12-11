@@ -1,0 +1,454 @@
+import { describe, expect, it, mock } from "bun:test";
+import {
+  ACHIEVEMENT_GREATEST_ADVENTURER,
+  ACHIEVEMENT_GREATEST_BEATING,
+  ACHIEVEMENT_GREATEST_CONQUEROR,
+  ACHIEVEMENT_GREATEST_KNOWLEDGE,
+  ACHIEVEMENT_GREATEST_LEADER,
+  ACHIEVEMENT_GREATEST_LOOT,
+  ACHIEVEMENT_MODE_COMPETITIVE,
+  BASE_SCORE_INDIVIDUAL_FAME,
+  GAME_PHASE_END,
+  HERO_ARYTHEA,
+  HERO_GOLDYX,
+  HERO_TOVAK,
+  SCORING_MODULE_CITY_CONQUEST,
+  type FinalScoreResult,
+} from "@mage-knight/shared";
+import { GameContext } from "../src/context/GameContext";
+import { OverlayProvider, useOverlay } from "../src/contexts/OverlayContext";
+import { GameOverOverlay } from "../src/components/Overlays/GameOverOverlay";
+import { WaitingOverlay } from "../src/components/WaitingOverlay";
+import {
+  createMockGameContext,
+  createWirePlayer,
+  createWireState,
+} from "./helpers/clientStateFixtures";
+import { mountInDom } from "./helpers/domTestHarness";
+
+function OverlayStatusProbe() {
+  const { isOverlayActive } = useOverlay();
+  return <div data-testid="overlay-active-probe">{String(isOverlayActive)}</div>;
+}
+
+function createFullConquestFinalScore(options: {
+  readonly isTied: boolean;
+  readonly objectiveCompleted?: boolean;
+}): FinalScoreResult {
+  const { isTied, objectiveCompleted = true } = options;
+  return {
+    config: {
+      baseScoreMode: BASE_SCORE_INDIVIDUAL_FAME,
+      achievements: {
+        enabled: true,
+        mode: ACHIEVEMENT_MODE_COMPETITIVE,
+        overrides: {},
+      },
+      modules: [
+        {
+          type: SCORING_MODULE_CITY_CONQUEST,
+          leaderPoints: 7,
+          participantPoints: 4,
+          titleName: "Greatest City Conqueror",
+          titleBonus: 5,
+          titleTiedBonus: 2,
+        },
+      ],
+    },
+    playerResults: [
+      {
+        playerId: "player_0",
+        baseScore: 20,
+        achievements: {
+          categoryScores: [
+            {
+              category: ACHIEVEMENT_GREATEST_KNOWLEDGE,
+              basePoints: 4,
+              titleBonus: 3,
+              totalPoints: 7,
+              hasTitle: true,
+              isTied: false,
+            },
+            {
+              category: ACHIEVEMENT_GREATEST_LOOT,
+              basePoints: 2,
+              titleBonus: 0,
+              totalPoints: 2,
+              hasTitle: false,
+              isTied: false,
+            },
+            {
+              category: ACHIEVEMENT_GREATEST_LEADER,
+              basePoints: 3,
+              titleBonus: 0,
+              totalPoints: 3,
+              hasTitle: false,
+              isTied: false,
+            },
+            {
+              category: ACHIEVEMENT_GREATEST_CONQUEROR,
+              basePoints: 2,
+              titleBonus: 0,
+              totalPoints: 2,
+              hasTitle: false,
+              isTied: false,
+            },
+            {
+              category: ACHIEVEMENT_GREATEST_ADVENTURER,
+              basePoints: 0,
+              titleBonus: 0,
+              totalPoints: 0,
+              hasTitle: false,
+              isTied: false,
+            },
+            {
+              category: ACHIEVEMENT_GREATEST_BEATING,
+              basePoints: -2,
+              titleBonus: -3,
+              totalPoints: -5,
+              hasTitle: true,
+              isTied: false,
+            },
+          ],
+          totalAchievementPoints: 9,
+        },
+        moduleResults: [
+          {
+            moduleType: SCORING_MODULE_CITY_CONQUEST,
+            points: isTied ? 9 : 7,
+            breakdown: isTied
+              ? [
+                  { description: "City leader", points: 7, quantity: 1 },
+                  { description: "Greatest City Conqueror (tied)", points: 2 },
+                ]
+              : [{ description: "City leader", points: 7, quantity: 1 }],
+            title: isTied
+              ? { name: "Greatest City Conqueror", bonus: 2, isTied: true }
+              : undefined,
+          },
+        ],
+        totalScore: isTied ? 38 : 36,
+      },
+      {
+        playerId: "player_1",
+        baseScore: isTied ? 25 : 22,
+        achievements: {
+          categoryScores: [
+            {
+              category: ACHIEVEMENT_GREATEST_KNOWLEDGE,
+              basePoints: 2,
+              titleBonus: 0,
+              totalPoints: 2,
+              hasTitle: false,
+              isTied: false,
+            },
+            {
+              category: ACHIEVEMENT_GREATEST_LOOT,
+              basePoints: 2,
+              titleBonus: 0,
+              totalPoints: 2,
+              hasTitle: false,
+              isTied: false,
+            },
+            {
+              category: ACHIEVEMENT_GREATEST_LEADER,
+              basePoints: 0,
+              titleBonus: 0,
+              totalPoints: 0,
+              hasTitle: false,
+              isTied: false,
+            },
+            {
+              category: ACHIEVEMENT_GREATEST_CONQUEROR,
+              basePoints: 0,
+              titleBonus: 0,
+              totalPoints: 0,
+              hasTitle: false,
+              isTied: false,
+            },
+            {
+              category: ACHIEVEMENT_GREATEST_ADVENTURER,
+              basePoints: 0,
+              titleBonus: 0,
+              totalPoints: 0,
+              hasTitle: false,
+              isTied: false,
+            },
+            {
+              category: ACHIEVEMENT_GREATEST_BEATING,
+              basePoints: 0,
+              titleBonus: 0,
+              totalPoints: 0,
+              hasTitle: false,
+              isTied: false,
+            },
+          ],
+          totalAchievementPoints: 4,
+        },
+        moduleResults: [
+          {
+            moduleType: SCORING_MODULE_CITY_CONQUEST,
+            points: isTied ? 9 : 16,
+            breakdown: isTied
+              ? [
+                  { description: "City leader", points: 7, quantity: 1 },
+                  { description: "Greatest City Conqueror (tied)", points: 2 },
+                ]
+              : [
+                  { description: "City leader", points: 7, quantity: 1 },
+                  { description: "City participant", points: 4, quantity: 1 },
+                  { description: "Greatest City Conqueror", points: 5 },
+                ],
+            title: {
+              name: "Greatest City Conqueror",
+              bonus: isTied ? 2 : 5,
+              isTied,
+            },
+          },
+        ],
+        totalScore: isTied ? 38 : 42,
+      },
+      {
+        playerId: "player_2",
+        baseScore: 12,
+        achievements: {
+          categoryScores: [],
+          totalAchievementPoints: 0,
+        },
+        moduleResults: [
+          {
+            moduleType: SCORING_MODULE_CITY_CONQUEST,
+            points: 0,
+            breakdown: [{ description: "No cities conquered", points: 0, quantity: 0 }],
+          },
+        ],
+        totalScore: 12,
+      },
+    ],
+    rankings: isTied
+      ? ["player_0", "player_1", "player_2"]
+      : ["player_1", "player_0", "player_2"],
+    isTied,
+    objectiveCompleted,
+  };
+}
+
+function createTwoOrThreePlayerEndedState(options: {
+  readonly gameEnded: boolean;
+  readonly isTied?: boolean;
+  readonly objectiveCompleted?: boolean;
+}) {
+  const { gameEnded, isTied = false, objectiveCompleted = true } = options;
+  const finalScore = gameEnded
+    ? createFullConquestFinalScore({ isTied, objectiveCompleted })
+    : undefined;
+  return createWireState({
+    phase: gameEnded ? GAME_PHASE_END : "round",
+    turnOrder: ["player_0", "player_1", "player_2"],
+    currentPlayerId: "player_1",
+    viewerPlayerId: "player_0",
+    players: [
+      createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA }),
+      createWirePlayer({ id: "player_1", hero: HERO_TOVAK }),
+      createWirePlayer({ id: "player_2", hero: HERO_GOLDYX }),
+    ],
+    gameEnded,
+    winningPlayerId: gameEnded ? (isTied ? null : "player_1") : null,
+    finalScoreResult: finalScore,
+  });
+}
+
+describe("GameOverOverlay & WaitingOverlay game-end behavior", () => {
+  it("renders sole winner standings, achievements, CityConquest title breakdown, and return-to-menu action", () => {
+    const onReturnToMenu = mock(() => {});
+    const state = createTwoOrThreePlayerEndedState({
+      gameEnded: true,
+      isTied: false,
+      objectiveCompleted: true,
+    });
+    const ctx = createMockGameContext(state, [], () => {}, { myPlayerId: "player_0" });
+
+    const dom = mountInDom(
+      <GameContext.Provider value={ctx}>
+        <OverlayProvider>
+          <OverlayStatusProbe />
+          <GameOverOverlay onReturnToMenu={onReturnToMenu} />
+        </OverlayProvider>
+      </GameContext.Provider>
+    );
+
+    try {
+      expect(dom.query('[data-testid="game-over-overlay"]')).not.toBeNull();
+      expect(dom.query('[data-testid="overlay-active-probe"]')?.textContent).toBe("true");
+      expect(dom.query('[data-testid="game-over-objective-banner"]')?.textContent).toBe(
+        "Victory — All Cities Conquered!"
+      );
+      expect(dom.query('[data-testid="game-over-headline"]')?.textContent).toBe("Tovak Wins!");
+
+      // Standings sorted by rankings: Tovak (#1, 42), Arythea (#2, 36), Goldyx (#3, 12)
+      const standingsRows = dom.queryAll('[data-testid="game-over-standings-table"] tbody tr');
+      expect(standingsRows.length).toBe(3);
+      expect(standingsRows[0]?.textContent).toContain("#1");
+      expect(standingsRows[0]?.textContent).toContain("Tovak");
+      expect(standingsRows[0]?.textContent).toContain("Winner");
+      expect(standingsRows[0]?.textContent).toContain("42");
+      expect(standingsRows[1]?.textContent).toContain("#2");
+      expect(standingsRows[1]?.textContent).toContain("Arythea");
+      expect(standingsRows[1]?.textContent).toContain("You");
+      expect(standingsRows[1]?.textContent).toContain("36");
+
+      // Achievements table shows categories & titles
+      const achievementsText =
+        dom.query('[data-testid="game-over-achievements-table"]')?.textContent ?? "";
+      expect(achievementsText).toContain("Greatest Knowledge");
+      expect(achievementsText).toContain("Title +3");
+      expect(achievementsText).toContain("Greatest Beating");
+      expect(achievementsText).toContain("Title -3");
+
+      // CityConquest module shows Tovak's Greatest City Conqueror (+5) + breakdown
+      const tovakModText =
+        dom.query('[data-testid="game-over-module-city_conquest-player_1"]')?.textContent ?? "";
+      expect(tovakModText).toContain("Greatest City Conqueror +5");
+      expect(tovakModText).toContain("City leader (×1)");
+      expect(tovakModText).toContain("City participant (×1)");
+      expect(tovakModText).toContain("+16");
+
+      // Return to Main Menu invokes callback
+      dom.clickButton("game-over-return-menu");
+      expect(onReturnToMenu).toHaveBeenCalledTimes(1);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("renders Shared Victory (Tie) with tied ranks and Mission Incomplete banner when applicable", () => {
+    const state = createTwoOrThreePlayerEndedState({
+      gameEnded: true,
+      isTied: true,
+      objectiveCompleted: false,
+    });
+    const ctx = createMockGameContext(state, [], () => {}, { myPlayerId: "player_0" });
+
+    const dom = mountInDom(
+      <GameContext.Provider value={ctx}>
+        <OverlayProvider>
+          <GameOverOverlay />
+        </OverlayProvider>
+      </GameContext.Provider>
+    );
+
+    try {
+      expect(dom.query('[data-testid="game-over-objective-banner"]')?.textContent).toBe(
+        "Game Over — Mission Incomplete"
+      );
+      expect(dom.query('[data-testid="game-over-headline"]')?.textContent).toBe(
+        "Shared Victory (Tie)"
+      );
+
+      // Tied #1 and #1, followed by #3
+      const standingsRows = dom.queryAll('[data-testid="game-over-standings-table"] tbody tr');
+      expect(standingsRows[0]?.textContent).toContain("#1");
+      expect(standingsRows[0]?.textContent).toContain("Tied");
+      expect(standingsRows[1]?.textContent).toContain("#1");
+      expect(standingsRows[1]?.textContent).toContain("Tied");
+      expect(standingsRows[2]?.textContent).toContain("#3");
+
+      const p0ModText =
+        dom.query('[data-testid="game-over-module-city_conquest-player_0"]')?.textContent ?? "";
+      expect(p0ModText).toContain("Greatest City Conqueror (Tied) +2");
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("toggles between full scoreboard modal and minimized board-inspection mode, and resets when gameEnded clears", () => {
+    const endedState = createTwoOrThreePlayerEndedState({ gameEnded: true });
+    const midGameState = createTwoOrThreePlayerEndedState({ gameEnded: false });
+    const endedCtx = createMockGameContext(endedState, [], () => {}, { myPlayerId: "player_0" });
+    const midCtx = createMockGameContext(midGameState, [], () => {}, { myPlayerId: "player_0" });
+
+    const dom = mountInDom(
+      <GameContext.Provider value={endedCtx}>
+        <OverlayProvider>
+          <OverlayStatusProbe />
+          <GameOverOverlay />
+        </OverlayProvider>
+      </GameContext.Provider>
+    );
+
+    try {
+      // Initially full modal is shown and overlay is registered
+      expect(dom.query('[data-testid="game-over-overlay"]')).not.toBeNull();
+      expect(dom.query('[data-testid="game-over-minimized-bar"]')).toBeNull();
+      expect(dom.query('[data-testid="overlay-active-probe"]')?.textContent).toBe("true");
+
+      // Minimize to inspect final board -> unregisters overlay so map tooltips/panning work
+      dom.clickButton("game-over-inspect-board");
+      expect(dom.query('[data-testid="game-over-overlay"]')).toBeNull();
+      expect(dom.query('[data-testid="game-over-minimized-bar"]')).not.toBeNull();
+      expect(dom.query('[data-testid="overlay-active-probe"]')?.textContent).toBe("false");
+
+      // Reopen scoreboard
+      dom.clickButton("game-over-show-scoreboard");
+      expect(dom.query('[data-testid="game-over-overlay"]')).not.toBeNull();
+      expect(dom.query('[data-testid="overlay-active-probe"]')?.textContent).toBe("true");
+
+      // Minimize again, then scrub back to mid-game frame (Replay) and forward to end frame:
+      // overlay must hide mid-game and reset to full modal on re-entering gameEnded.
+      dom.clickButton("game-over-inspect-board");
+      expect(dom.query('[data-testid="game-over-minimized-bar"]')).not.toBeNull();
+
+      dom.render(
+        <GameContext.Provider value={midCtx}>
+          <OverlayProvider>
+            <OverlayStatusProbe />
+            <GameOverOverlay />
+          </OverlayProvider>
+        </GameContext.Provider>
+      );
+      expect(dom.query('[data-testid="game-over-overlay"]')).toBeNull();
+      expect(dom.query('[data-testid="game-over-minimized-bar"]')).toBeNull();
+
+      dom.render(
+        <GameContext.Provider value={endedCtx}>
+          <OverlayProvider>
+            <OverlayStatusProbe />
+            <GameOverOverlay />
+          </OverlayProvider>
+        </GameContext.Provider>
+      );
+      expect(dom.query('[data-testid="game-over-overlay"]')).not.toBeNull();
+      expect(dom.query('[data-testid="game-over-minimized-bar"]')).toBeNull();
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("suppresses WaitingOverlay when gameEnded is true even when it is another player's turn", () => {
+    const midGameState = createTwoOrThreePlayerEndedState({ gameEnded: false });
+    const endedState = createTwoOrThreePlayerEndedState({ gameEnded: true });
+    // myPlayerId is player_0 while currentPlayerId is player_1 -> WaitingOverlay shows mid-game
+    const midCtx = createMockGameContext(midGameState, [], () => {}, { myPlayerId: "player_0" });
+    const endedCtx = createMockGameContext(endedState, [], () => {}, { myPlayerId: "player_0" });
+
+    const dom = mountInDom(
+      <GameContext.Provider value={midCtx}>
+        <WaitingOverlay />
+      </GameContext.Provider>
+    );
+
+    try {
+      expect(dom.query(".waiting-overlay")).not.toBeNull();
+      expect(dom.container.textContent).toContain("Waiting for tovak's turn");
+
+      dom.render(
+        <GameContext.Provider value={endedCtx}>
+          <WaitingOverlay />
+        </GameContext.Provider>
+      );
+      expect(dom.query(".waiting-overlay")).toBeNull();
+    } finally {
+      dom.unmount();
+    }
+  });
+});
