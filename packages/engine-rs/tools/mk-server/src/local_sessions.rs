@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
+use mk_data::cards::CARD_MARCH;
 use mk_data::heroes::validate_hero_available;
 use mk_engine::action_pipeline::{apply_checked_action, initial_events, CheckedApplyError};
 use mk_engine::legal_actions::is_turn_start_tactic_pending;
@@ -57,8 +58,8 @@ fn parse_scenario_string(s: &str) -> Result<TrainingScenario, String> {
         "recon_explore" => Ok(TrainingScenario::ExplorationDrill {
             countryside_count: Some(8),
             core_tile_count: Some(2),
-            hand_override: Some(vec!["march".into(); 5]),
-            extra_cards: Some(vec!["march".into(); 20]),
+            hand_override: Some(vec![CARD_MARCH.into(); 5]),
+            extra_cards: Some(vec![CARD_MARCH.into(); 20]),
             starting_move_points: Some(1000),
         }),
         _ => serde_json::from_str(s)

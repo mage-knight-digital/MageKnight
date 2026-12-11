@@ -1118,13 +1118,13 @@ fn broadcast_state_updates(entry: &mut RoomEntry, events: &[GameEvent], clock: &
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::{
-        SCENARIO_FULL_CONQUEST_2P, SCENARIO_FULL_CONQUEST_3P, SCENARIO_FULL_CONQUEST_4P,
+    use mk_data::scenarios::{
+        SCENARIO_BLITZ_CONQUEST_2P, SCENARIO_FULL_CONQUEST_2P, SCENARIO_FULL_CONQUEST_3P,
+        SCENARIO_FULL_CONQUEST_4P,
     };
     use mk_types::ids::TacticId;
 
     const TEST_PLAYER_1: &str = "player_1";
-    const TEST_SCENARIO_BLITZ_2P: &str = "blitz_conquest_2p";
 
     fn drain_messages(rx: &mut mpsc::Receiver<ServerMessage>) -> Vec<ServerMessage> {
         let mut out = Vec::new();
@@ -1220,9 +1220,9 @@ mod tests {
         }
 
         let blitz = reg
-            .create_room(2, Some(TEST_SCENARIO_BLITZ_2P.to_string()), Some(42), None)
+            .create_room(2, Some(SCENARIO_BLITZ_CONQUEST_2P.to_string()), Some(42), None)
             .unwrap();
-        assert_eq!(blitz.lobby.scenario_id, TEST_SCENARIO_BLITZ_2P);
+        assert_eq!(blitz.lobby.scenario_id, SCENARIO_BLITZ_CONQUEST_2P);
 
         let mismatch = reg.create_room(
             2,
@@ -1955,7 +1955,7 @@ mod tests {
         let err = reg
             .create_room(
                 2,
-                Some(crate::protocol::SCENARIO_FULL_CONQUEST_2P.to_string()),
+                Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
                 Some(42),
                 Some(Hero::Wolfhawk),
             )
@@ -1966,7 +1966,7 @@ mod tests {
         let p0 = reg
             .create_room(
                 2,
-                Some(crate::protocol::SCENARIO_FULL_CONQUEST_2P.to_string()),
+                Some(SCENARIO_FULL_CONQUEST_2P.to_string()),
                 Some(42),
                 Some(Hero::Arythea),
             )
