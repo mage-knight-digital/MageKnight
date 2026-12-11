@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   ACHIEVEMENT_GREATEST_ADVENTURER,
   ACHIEVEMENT_GREATEST_BEATING,
@@ -120,6 +120,10 @@ interface GameOverScoreboardProps {
   readonly onReturnToMenu?: () => void;
 }
 
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const RECONNECT_OVERLAY_SELECTOR = ".online-reconnect-overlay";
+
 function GameOverScoreboard({
   players,
   winningPlayerId,
@@ -128,8 +132,55 @@ function GameOverScoreboard({
   onReturnToMenu,
 }: GameOverScoreboardProps) {
   const [isMinimized, setIsMinimized] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const showScoreboardBtnRef = useRef<HTMLButtonElement>(null);
 
   useRegisterOverlay(!isMinimized);
+
+  useEffect(() => {
+    if (isMinimized) {
+      showScoreboardBtnRef.current?.focus();
+    } else if (!document.querySelector(RECONNECT_OVERLAY_SELECTOR)) {
+      dialogRef.current?.focus();
+    }
+  }, [isMinimized]);
+
+  const handleDialogKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (document.querySelector(RECONNECT_OVERLAY_SELECTOR)) return;
+
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setIsMinimized(true);
+      return;
+    }
+
+    if (e.key !== "Tab") return;
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    const focusables = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+    if (focusables.length === 0) {
+      e.preventDefault();
+      dialog.focus();
+      return;
+    }
+
+    const first = focusables[0]!;
+    const last = focusables[focusables.length - 1]!;
+    const active = document.activeElement;
+
+    if (e.shiftKey) {
+      if (active === first || active === dialog || !dialog.contains(active)) {
+        e.preventDefault();
+        last.focus();
+      }
+    } else if (active === last || active === dialog || !dialog.contains(active)) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
+
+  const isSoloFailure = players.length === 1 && finalScore?.objectiveCompleted === false;
 
   const rankedEntries = useMemo<readonly RankedEntry[]>(() => {
     if (!finalScore) return [];
@@ -154,9 +205,11 @@ function GameOverScoreboard({
       if (index > 0 && score.totalScore < orderedScores[index - 1]!.totalScore) {
         currentRank = index + 1;
       }
-      const isWinner = finalScore.isTied
-        ? score.totalScore === topScore
-        : winningPlayerId === score.playerId;
+      const isWinner = isSoloFailure
+        ? false
+        : finalScore.isTied
+          ? score.totalScore === topScore
+          : winningPlayerId === score.playerId;
       return {
         rank: currentRank,
         playerId: score.playerId,
@@ -166,26 +219,26 @@ function GameOverScoreboard({
         score,
       };
     });
-  }, [finalScore, players, myPlayerId, winningPlayerId]);
+  }, [finalScore, isSoloFailure, players, myPlayerId, winningPlayerId]);
 
   const objectiveBanner = finalScore ? formatObjectiveBanner(finalScore) : null;
 
   let headline = "Game Over";
   let subheadline: string | null = null;
-  if (finalScore?.isTied) {
+  if (isSoloFailure) {
+    const soloName = resolvePlayerName(players[0]!.id, players);
+    headline = `Defeat — ${soloName}`;
+  } else if (finalScore?.isTied) {
     headline = "Shared Victory (Tie)";
     const tiedNames = rankedEntries
       .filter((entry) => entry.isWinner)
       .map((entry) => entry.playerName);
     if (tiedNames.length > 0) {
-      subheadline = `${tiedNames.join(" & ")} tied for highest Fame`;
+      subheadline = `${tiedNames.join(" & ")} tied for highest total score`;
     }
   } else if (winningPlayerId) {
     const winnerName = resolvePlayerName(winningPlayerId, players);
     headline = players.length === 1 ? `Victory — ${winnerName}` : `${winnerName} Wins!`;
-  } else if (players.length === 1 && finalScore?.objectiveCompleted === false) {
-    const soloName = resolvePlayerName(players[0]!.id, players);
-    headline = `Defeat — ${soloName}`;
   }
 
   if (isMinimized) {
@@ -199,6 +252,7 @@ function GameOverScoreboard({
         <span className="game-over-minimized__headline">{headline}</span>
         <div className="game-over-minimized__actions">
           <button
+            ref={showScoreboardBtnRef}
             type="button"
             className="game-over__btn game-over__btn--primary"
             data-testid="game-over-show-scoreboard"
@@ -234,11 +288,14 @@ function GameOverScoreboard({
 
   return (
     <div
+      ref={dialogRef}
       className="game-over-overlay"
       data-testid="game-over-overlay"
       role="dialog"
       aria-modal="true"
       aria-labelledby="game-over-headline"
+      tabIndex={-1}
+      onKeyDown={handleDialogKeyDown}
     >
       <div className="game-over-card">
         <header className="game-over-card__header">

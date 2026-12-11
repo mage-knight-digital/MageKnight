@@ -786,16 +786,14 @@ pub(crate) fn open_map_col_bounds(shape: MapShape) -> Option<(i32, i32)> {
     }
 }
 
-/// Generate bounded tile slots for an Open map shape (`Open3`, `Open4`, `Open5`/`Open`).
-///
-/// Tile centers lie on the flower lattice `i * NE + j * E` with `col = -i` (`min_col <= col <= max_col`),
-/// forward-bounded by `j >= 0` and `i + j >= 0` (excluding `W`/`SW`/`NW` behind StartingB's coastline).
-/// Staggered row index `row = 2*j + i` puts origin at row 0, `NE`/`SE` at row 1, `E` at row 2, etc.
-fn generate_open_slots(
+/// Populate Open-map lattice slots for `start_row..=end_row` within `min_col..=max_col`.
+fn insert_open_slot_rows(
+    slots: &mut BTreeMap<String, TileSlot>,
     min_col: i32,
     max_col: i32,
-    total_tiles: u32,
-) -> BTreeMap<String, TileSlot> {
+    start_row: u32,
+    end_row: u32,
+) {
     let ne_offset = TILE_PLACEMENT_OFFSETS
         .iter()
         .find(|(d, _)| *d == HexDirection::NE)
@@ -807,6 +805,38 @@ fn generate_open_slots(
         .map(|(_, off)| *off)
         .unwrap();
 
+    for row in start_row..=end_row {
+        let r = row as i32;
+        for col in min_col..=max_col {
+            if col < -r || col > r || (r + col).rem_euclid(2) != 0 {
+                continue;
+            }
+            let i = -col;
+            let j = (r + col) / 2;
+            let coord = HexCoord::new(
+                ne_offset.q * i + e_offset.q * j,
+                ne_offset.r * i + e_offset.r * j,
+            );
+            slots.entry(coord.key()).or_insert(TileSlot {
+                coord,
+                row,
+                column: col,
+                filled: row == 0 && col == 0,
+            });
+        }
+    }
+}
+
+/// Generate bounded tile slots for an Open map shape (`Open3`, `Open4`, `Open5`/`Open`).
+///
+/// Tile centers lie on the flower lattice `i * NE + j * E` with `col = -i` (`min_col <= col <= max_col`),
+/// forward-bounded by `j >= 0` and `i + j >= 0` (excluding `W`/`SW`/`NW` behind StartingB's coastline).
+/// Staggered row index `row = 2*j + i` puts origin at row 0, `NE`/`SE` at row 1, `E` at row 2, etc.
+fn generate_open_slots(
+    min_col: i32,
+    max_col: i32,
+    total_tiles: u32,
+) -> BTreeMap<String, TileSlot> {
     let row_col_count = |row: u32| -> u32 {
         let r = row as i32;
         (min_col..=max_col)
@@ -821,36 +851,48 @@ fn generate_open_slots(
         cumulative += row_col_count(max_row);
     }
 
-    // Add 4 extra rows (2 full staggered periods) so core/city tiles always have
-    // interior non-coastline slots available even in narrow Open3 maps.
+    // Add 4 extra rows (2 full staggered periods) for initial board preview; forward
+    // exploration beyond this frontier extends rows dynamically via `ensure_open_slot_frontier`.
     max_row += 4;
 
     let mut slots = BTreeMap::new();
-    for row in 0..=max_row {
-        let r = row as i32;
-        for col in min_col..=max_col {
-            if col < -r || col > r || (r + col).rem_euclid(2) != 0 {
-                continue;
-            }
-            let i = -col;
-            let j = (r + col) / 2;
-            let coord = HexCoord::new(
-                ne_offset.q * i + e_offset.q * j,
-                ne_offset.r * i + e_offset.r * j,
-            );
-            slots.insert(
-                coord.key(),
-                TileSlot {
-                    coord,
-                    row,
-                    column: col,
-                    filled: row == 0 && col == 0,
-                },
-            );
-        }
-    }
-
+    insert_open_slot_rows(&mut slots, min_col, max_col, 0, max_row);
     slots
+}
+
+/// Extend forward rows on Open maps so narrow/sparse exploration corridors are
+/// never artificially blocked by the initial preview row count (rulebook bounds
+/// Open maps by column width only, with no forward row cap).
+pub(crate) fn ensure_open_slot_frontier(map: &mut MapState, shape: MapShape) {
+    let Some((min_col, max_col)) = open_map_col_bounds(shape) else {
+        return;
+    };
+    if map.tile_slots.is_empty() {
+        return;
+    }
+    let max_filled_row = map
+        .tile_slots
+        .values()
+        .filter(|s| s.filled)
+        .map(|s| s.row)
+        .max()
+        .unwrap_or(0);
+    let max_slot_row = map
+        .tile_slots
+        .values()
+        .map(|s| s.row)
+        .max()
+        .unwrap_or(0);
+    let needed_row = max_filled_row + 4;
+    if max_slot_row < needed_row {
+        insert_open_slot_rows(
+            &mut map.tile_slots,
+            min_col,
+            max_col,
+            max_slot_row + 1,
+            needed_row,
+        );
+    }
 }
 
 /// Generate tile slots for a map shape.

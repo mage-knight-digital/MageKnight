@@ -171,23 +171,20 @@ fn is_player_near_target_tile(
     })
 }
 
-/// Check if a tile slot is on the coastline.
+/// Check if a tile slot is on a Wedge coastline where Core tiles are forbidden.
 ///
-/// Row 0 is never coastline (it's the starting tile).
-/// For `Open*` shapes, coastline slots are the fixed outer columns (`min_col` and `max_col`)
-/// regardless of staggered row parity.
-/// For `Wedge`, coastline = leftmost (`0`) or rightmost (`row`) column in its row.
+/// Per Mage Knight rulebook (`docs/rules/rulebook.md:1144-1163`), banning Core tiles
+/// on the leftmost/rightmost coastline lane is specific to `MapShape::Wedge` ("one extra
+/// rule"). `Open3`/`Open4`/`Open5` maps bound column width and exclude hexes behind
+/// StartingB's coastline via `tile_slots`, without banning Core tiles on outer columns
+/// (which would softlock 3- and 4-column Open maps).
 fn is_coastline_slot(
     slot: &mk_types::state::TileSlot,
     map_shape: mk_types::enums::MapShape,
     all_slots: &std::collections::BTreeMap<String, mk_types::state::TileSlot>,
 ) -> bool {
-    if slot.row == 0 {
+    if slot.row == 0 || crate::setup::open_map_col_bounds(map_shape).is_some() {
         return false;
-    }
-
-    if let Some((min_col, max_col)) = crate::setup::open_map_col_bounds(map_shape) {
-        return slot.column == min_col || slot.column == max_col;
     }
 
     // Wedge: find the min and max columns in this row

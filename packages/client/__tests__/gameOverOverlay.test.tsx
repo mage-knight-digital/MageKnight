@@ -1,4 +1,5 @@
 import { describe, expect, it, mock } from "bun:test";
+import { act } from "react";
 import {
   ACHIEVEMENT_GREATEST_ADVENTURER,
   ACHIEVEMENT_GREATEST_BEATING,
@@ -13,8 +14,10 @@ import {
   HERO_GOLDYX,
   HERO_TOVAK,
   SCORING_MODULE_CITY_CONQUEST,
-  type FinalScoreResult,
 } from "@mage-knight/shared";
+import type { ClientGameState as WireClientGameState } from "../src/rust";
+
+type WireFinalScoreResult = NonNullable<WireClientGameState["finalScoreResult"]>;
 import { GameContext } from "../src/context/GameContext";
 import { OverlayProvider, useOverlay } from "../src/contexts/OverlayContext";
 import { GameOverOverlay } from "../src/components/Overlays/GameOverOverlay";
@@ -34,7 +37,7 @@ function OverlayStatusProbe() {
 function createFullConquestFinalScore(options: {
   readonly isTied: boolean;
   readonly objectiveCompleted?: boolean;
-}): FinalScoreResult {
+}): WireFinalScoreResult {
   const { isTied, objectiveCompleted = true } = options;
   return {
     config: {
@@ -344,6 +347,9 @@ describe("GameOverOverlay & WaitingOverlay game-end behavior", () => {
       expect(dom.query('[data-testid="game-over-headline"]')?.textContent).toBe(
         "Shared Victory (Tie)"
       );
+      expect(dom.query(".game-over-card__subheadline")?.textContent).toBe(
+        "Arythea & Tovak tied for highest total score"
+      );
 
       // Tied #1 and #1, followed by #3
       const standingsRows = dom.queryAll('[data-testid="game-over-standings-table"] tbody tr');
@@ -447,6 +453,153 @@ describe("GameOverOverlay & WaitingOverlay game-end behavior", () => {
         </GameContext.Provider>
       );
       expect(dom.query(".waiting-overlay")).toBeNull();
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("renders Defeat without a Winner badge on solo mission failure even when winningPlayerId is populated", () => {
+    const soloFailScore: WireFinalScoreResult = {
+      config: {
+        baseScoreMode: BASE_SCORE_INDIVIDUAL_FAME,
+        achievements: {
+          enabled: false,
+          mode: ACHIEVEMENT_MODE_COMPETITIVE,
+          overrides: {},
+        },
+        modules: [],
+      },
+      playerResults: [
+        {
+          playerId: "player_0",
+          baseScore: 14,
+          moduleResults: [],
+          totalScore: 14,
+        },
+      ],
+      rankings: ["player_0"],
+      isTied: false,
+      objectiveCompleted: false,
+    };
+    const state = createWireState({
+      phase: GAME_PHASE_END,
+      turnOrder: ["player_0"],
+      currentPlayerId: "player_0",
+      viewerPlayerId: "player_0",
+      players: [createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA })],
+      gameEnded: true,
+      winningPlayerId: "player_0",
+      finalScoreResult: soloFailScore,
+    });
+    const ctx = createMockGameContext(state, [], () => {}, { myPlayerId: "player_0" });
+
+    const dom = mountInDom(
+      <GameContext.Provider value={ctx}>
+        <OverlayProvider>
+          <GameOverOverlay />
+        </OverlayProvider>
+      </GameContext.Provider>
+    );
+
+    try {
+      expect(dom.query('[data-testid="game-over-objective-banner"]')?.textContent).toBe(
+        "Game Over — Mission Incomplete"
+      );
+      expect(dom.query('[data-testid="game-over-headline"]')?.textContent).toBe(
+        "Defeat — Arythea"
+      );
+      const row = dom.query('[data-testid="game-over-standing-player_0"]');
+      expect(row?.textContent).not.toContain("Winner");
+      expect(row?.classList.contains("game-over-table__row--winner")).toBe(false);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("manages initial focus, Tab containment, reconnect-overlay suspension, and minimize/reopen focus restoration", () => {
+    const state = createTwoOrThreePlayerEndedState({ gameEnded: true });
+    const ctx = createMockGameContext(state, [], () => {}, { myPlayerId: "player_0" });
+
+    const dom = mountInDom(
+      <GameContext.Provider value={ctx}>
+        <OverlayProvider>
+          <GameOverOverlay onReturnToMenu={() => {}} />
+        </OverlayProvider>
+      </GameContext.Provider>
+    );
+
+    try {
+      const dialog = dom.query('[data-testid="game-over-overlay"]')!;
+      const inspectBtn = dom.queryButton("game-over-inspect-board")!;
+      const returnBtn = dom.queryButton("game-over-return-menu")!;
+
+      // Initial focus moves into the modal dialog
+      expect(Object.is(dom.happyWindow.document.activeElement, dialog)).toBe(true);
+
+      // Tab from last button wraps to first button
+      returnBtn.focus();
+      dialog.dispatchEvent(
+        new dom.happyWindow.KeyboardEvent("keydown", {
+          key: "Tab",
+          bubbles: true,
+          cancelable: true,
+        }) as unknown as Event
+      );
+      expect(Object.is(dom.happyWindow.document.activeElement, inspectBtn)).toBe(true);
+
+      // Shift+Tab from first button wraps to last button
+      inspectBtn.focus();
+      dialog.dispatchEvent(
+        new dom.happyWindow.KeyboardEvent("keydown", {
+          key: "Tab",
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }) as unknown as Event
+      );
+      expect(Object.is(dom.happyWindow.document.activeElement, returnBtn)).toBe(true);
+
+      // When a higher-priority reconnect overlay is present, Escape and Tab both suspend
+      const reconnectEl = dom.happyWindow.document.createElement("div");
+      reconnectEl.className = "online-reconnect-overlay";
+      dom.happyWindow.document.body.appendChild(reconnectEl);
+      returnBtn.focus();
+      const suspendedTab = new dom.happyWindow.KeyboardEvent("keydown", {
+        key: "Tab",
+        bubbles: true,
+        cancelable: true,
+      });
+      dialog.dispatchEvent(suspendedTab as unknown as Event);
+      expect(suspendedTab.defaultPrevented).toBe(false);
+      expect(Object.is(dom.happyWindow.document.activeElement, returnBtn)).toBe(true);
+
+      const suspendedEsc = new dom.happyWindow.KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      });
+      dialog.dispatchEvent(suspendedEsc as unknown as Event);
+      expect(suspendedEsc.defaultPrevented).toBe(false);
+      expect(dom.query('[data-testid="game-over-overlay"]')).not.toBeNull();
+      reconnectEl.remove();
+
+      // Escape minimizes to Inspect Final Board and focuses "Show Scoreboard"
+      const escEvt = new dom.happyWindow.KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      });
+      act(() => {
+        dialog.dispatchEvent(escEvt as unknown as Event);
+      });
+      expect(escEvt.defaultPrevented).toBe(true);
+      expect(dom.query('[data-testid="game-over-overlay"]')).toBeNull();
+      const showBtn = dom.queryButton("game-over-show-scoreboard")!;
+      expect(Object.is(dom.happyWindow.document.activeElement, showBtn)).toBe(true);
+
+      dom.clickButton("game-over-show-scoreboard");
+      const reopenedDialog = dom.query('[data-testid="game-over-overlay"]')!;
+      expect(Object.is(dom.happyWindow.document.activeElement, reopenedDialog)).toBe(true);
     } finally {
       dom.unmount();
     }

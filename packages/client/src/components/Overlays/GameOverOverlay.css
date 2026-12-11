@@ -16,6 +16,10 @@
   overflow-y: auto;
 }
 
+.game-over-overlay:focus {
+  outline: none;
+}
+
 .game-over-card {
   width: min(880px, 94vw);
   max-height: calc(100vh - 6rem);
@@ -287,6 +291,11 @@
   font-weight: 600;
   cursor: pointer;
   transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease;
+}
+
+.game-over__btn:focus-visible {
+  outline: 2px solid var(--parchment-gold);
+  outline-offset: 2px;
 }
 
 .game-over__btn--primary {

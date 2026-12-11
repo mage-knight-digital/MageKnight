@@ -477,7 +477,7 @@ fn explore_from_adjacent_tile_edge() {
 }
 
 #[test]
-fn open5_coastline_blocks_core_on_outer_cols_but_allows_interior_odd_band_slots() {
+fn open5_allows_core_on_interior_and_outer_cols_while_enforcing_width_and_back_coastline() {
     let mut state = crate::setup::create_multiplayer_game(
         42,
         &[Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas],
@@ -487,6 +487,12 @@ fn open5_coastline_blocks_core_on_outer_cols_but_allows_interior_odd_band_slots(
     state.round_phase = RoundPhase::PlayerTurns;
     crate::setup::place_initial_tiles(&mut state);
 
+    // Pop 3 distinct unplaced countryside tiles before clearing so placed test tiles
+    // never collide with TileIds already dealt by place_initial_tiles.
+    let extra_tile_a = state.map.tile_deck.countryside.remove(0);
+    let extra_tile_b = state.map.tile_deck.countryside.remove(0);
+    let extra_tile_c = state.map.tile_deck.countryside.remove(0);
+
     // Exhaust countryside so next tile is Core
     state.map.tile_deck.countryside.clear();
     state.map.tile_deck.core = vec![TileId::Core1];
@@ -494,8 +500,6 @@ fn open5_coastline_blocks_core_on_outer_cols_but_allows_interior_odd_band_slots(
 
     // 1. Place player near interior odd-band slot (i=1, j=1) => (4, -5) [col = -1],
     //    which is adjacent to initial tiles NE (1,-3) and E (3,-2).
-    //    Row 3 only contains col -1 and col +1, so row-local min/max would falsely
-    //    treat (4,-5) as coastline!
     state.players[0].position = Some(HexCoord::new(3, -3));
     let legal = enumerate_legal_actions(&state, 0);
     let targets: Vec<HexCoord> = legal
@@ -528,12 +532,14 @@ fn open5_coastline_blocks_core_on_outer_cols_but_allows_interior_odd_band_slots(
         "Interior odd-band slot (5,-1) [col=+1] must allow Core tile, got {targets:?}"
     );
 
-    // 3. Place a countryside tile at (4,-5) so col -2 coastline slot (2,-6) touches 2 tiles
-    //    (NE (1,-3) and (4,-5)), then verify Core is STILL blocked on coastline col -2!
-    let tile_hexes = mk_data::tiles::get_tile_hexes(TileId::Countryside1).unwrap();
-    crate::movement::place_tile_on_map(&mut state.map, TileId::Countryside1, HexCoord::new(4, -5), tile_hexes);
+    // 3. Place countryside tiles at (4,-5) and (5,-1) so outer col -2 (2,-6) and
+    //    outer col +2 (4,2) each border 2 tiles. Per rulebook (p.14, Wedge-only
+    //    coastline ban), Open maps allow Core tiles on outer columns as long as
+    //    they border >= 2 tiles and stay within the 5-column width bound.
+    let tile_hexes_a = mk_data::tiles::get_tile_hexes(extra_tile_a).unwrap();
+    crate::movement::place_tile_on_map(&mut state.map, extra_tile_a, HexCoord::new(4, -5), tile_hexes_a);
     state.map.tiles.push(mk_types::state::TilePlacement {
-        tile_id: TileId::Countryside1,
+        tile_id: extra_tile_a,
         center_coord: HexCoord::new(4, -5),
         revealed: true,
     });
@@ -551,15 +557,14 @@ fn open5_coastline_blocks_core_on_outer_cols_but_allows_interior_odd_band_slots(
         })
         .collect();
     assert!(
-        !targets.contains(&HexCoord::new(2, -6)),
-        "Coastline col -2 slot (2,-6) must block Core tiles, got {targets:?}"
+        targets.contains(&HexCoord::new(2, -6)),
+        "Open5 outer col -2 slot (2,-6) adjacent to 2 tiles must allow Core tiles, got {targets:?}"
     );
 
-    // 4. Similarly verify coastline col +2 slot (4,2) blocks Core even when adjacent to 2 tiles
-    //    (SE (2,1) and (5,-1)), while rejecting col +3 (6,3) and back-coastline W/SW/NW.
-    crate::movement::place_tile_on_map(&mut state.map, TileId::Countryside2, HexCoord::new(5, -1), tile_hexes);
+    let tile_hexes_b = mk_data::tiles::get_tile_hexes(extra_tile_b).unwrap();
+    crate::movement::place_tile_on_map(&mut state.map, extra_tile_b, HexCoord::new(5, -1), tile_hexes_b);
     state.map.tiles.push(mk_types::state::TilePlacement {
-        tile_id: TileId::Countryside2,
+        tile_id: extra_tile_b,
         center_coord: HexCoord::new(5, -1),
         revealed: true,
     });
@@ -577,13 +582,13 @@ fn open5_coastline_blocks_core_on_outer_cols_but_allows_interior_odd_band_slots(
         })
         .collect();
     assert!(
-        !targets.contains(&HexCoord::new(4, 2)),
-        "Coastline col +2 slot (4,2) must block Core tiles, got {targets:?}"
+        targets.contains(&HexCoord::new(4, 2)),
+        "Open5 outer col +2 slot (4,2) adjacent to 2 tiles must allow Core tiles, got {targets:?}"
     );
 
-    // 5. With countryside available, verify col -2 (2,-6) and col +2 (4,2) ARE explorable,
-    //    while behind-StartingB coastline directions W (-3,2), SW (-1,3), NW (-2,-1) are rejected.
-    state.map.tile_deck.countryside = vec![TileId::Countryside3];
+    // 4. Behind-StartingB coastline directions W (-3,2), SW (-1,3), NW (-2,-1) are rejected,
+    //    and col -3 (3,-9) / col +3 (6,3) outside Open5 bounds are rejected.
+    state.map.tile_deck.countryside = vec![extra_tile_c];
     state.players[0].position = Some(HexCoord::new(-1, 0)); // W edge of StartingB
     let legal = enumerate_legal_actions(&state, 0);
     let targets: Vec<HexCoord> = legal
@@ -619,5 +624,151 @@ fn open5_coastline_blocks_core_on_outer_cols_but_allows_interior_odd_band_slots(
     assert!(
         !targets.contains(&HexCoord::new(3, -9)),
         "Open5 must reject col -3 slot (3,-9), got {targets:?}"
+    );
+}
+
+#[test]
+fn open3_first_reconnaissance_2p_places_entire_tile_deck_including_all_core_tiles() {
+    let mut state = crate::setup::create_multiplayer_game(
+        42,
+        &[Hero::Arythea, Hero::Tovak],
+        mk_data::scenarios::first_reconnaissance_2p(),
+        mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_2P,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    crate::setup::place_initial_tiles(&mut state);
+
+    let remaining_total =
+        state.map.tile_deck.countryside.len() + state.map.tile_deck.core.len();
+    assert!(
+        !state.map.tile_deck.core.is_empty(),
+        "First Reconnaissance 2P must have core/city tiles to explore"
+    );
+
+    // Exhaustively explore every remaining countryside and core/city tile by
+    // stepping onto any placed hex that can legally explore an open slot.
+    let mut placed_count = 0usize;
+    while !state.map.tile_deck.countryside.is_empty() || !state.map.tile_deck.core.is_empty() {
+        state.players[0].move_points = 10;
+        let hex_coords: Vec<HexCoord> = state.map.hexes.values().map(|h| h.coord).collect();
+        let mut found_target = None;
+        for coord in hex_coords {
+            state.players[0].position = Some(coord);
+            let legal = enumerate_legal_actions(&state, 0);
+            if let Some(target) = legal.actions.iter().find_map(|a| match a {
+                LegalAction::Explore { target_center } => Some(*target_center),
+                _ => None,
+            }) {
+                found_target = Some((coord, target));
+                break;
+            }
+        }
+        let (pos, target) = found_target.unwrap_or_else(|| {
+            panic!(
+                "Open3 exploration softlocked after placing {placed_count}/{remaining_total} \
+                 tiles (countryside left: {}, core left: {})",
+                state.map.tile_deck.countryside.len(),
+                state.map.tile_deck.core.len()
+            )
+        });
+        state.players[0].position = Some(pos);
+        crate::movement::execute_explore(&mut state, 0, target)
+            .expect("Enumerated Open3 explore target must succeed");
+        placed_count += 1;
+    }
+
+    assert_eq!(placed_count, remaining_total);
+    assert!(state.map.tile_deck.countryside.is_empty());
+    assert!(state.map.tile_deck.core.is_empty());
+}
+
+#[test]
+fn open5_narrow_forward_corridor_dynamically_extends_slot_frontier_past_initial_rows() {
+    let mut state = crate::setup::create_multiplayer_game(
+        42,
+        &[Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas],
+        mk_data::scenarios::full_conquest_4p(),
+        mk_data::scenarios::SCENARIO_FULL_CONQUEST_4P,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    crate::setup::place_initial_tiles(&mut state);
+
+    let initial_max_row = state
+        .map
+        .tile_slots
+        .values()
+        .map(|s| s.row)
+        .max()
+        .unwrap();
+
+    // Advance strictly forward along the 2-column corridor (col = -1, col = 0):
+    // row 1: NE (1,-3) [col -1], row 2: E (3,-2) [col 0] are already placed.
+    // Each subsequent row r >= 3 in this 2-col corridor is adjacent to rows r-1 and r-2.
+    let ne = mk_types::hex::TILE_PLACEMENT_OFFSETS
+        .iter()
+        .find(|(d, _)| *d == mk_types::hex::HexDirection::NE)
+        .map(|(_, off)| *off)
+        .unwrap();
+    let e = mk_types::hex::TILE_PLACEMENT_OFFSETS
+        .iter()
+        .find(|(d, _)| *d == mk_types::hex::HexDirection::E)
+        .map(|(_, off)| *off)
+        .unwrap();
+    let target_max_row = initial_max_row + 2;
+    let remaining_deck_tiles =
+        state.map.tile_deck.countryside.len() + state.map.tile_deck.core.len();
+    assert!(
+        remaining_deck_tiles as u32 >= target_max_row - 2,
+        "full_conquest_4p must have enough real tiles ({remaining_deck_tiles}) to reach row {target_max_row}"
+    );
+
+    for row in 3..=target_max_row {
+        let col = if row % 2 == 1 { -1 } else { 0 };
+        let i = -col;
+        let j = (row as i32 + col) / 2;
+        let expected_target = HexCoord::new(ne.q * i + e.q * j, ne.r * i + e.r * j);
+
+        // Place player on a placed hex adjacent to expected_target.
+        let adjacent_placed_hex = state
+            .map
+            .hexes
+            .values()
+            .map(|h| h.coord)
+            .find(|&coord| {
+                mk_types::hex::TILE_HEX_OFFSETS.iter().any(|off| {
+                    let h = HexCoord::new(expected_target.q + off.q, expected_target.r + off.r);
+                    coord.distance(h) == 1
+                })
+            })
+            .expect("corridor step must have an adjacent placed hex");
+
+        state.players[0].position = Some(adjacent_placed_hex);
+        state.players[0].move_points = 10;
+
+        let legal = enumerate_legal_actions(&state, 0);
+        let offered = legal.actions.iter().any(|a| {
+            matches!(a, LegalAction::Explore { target_center } if *target_center == expected_target)
+        });
+        assert!(
+            offered,
+            "Open5 narrow corridor slot at row={row}, col={col} ({expected_target}) must be \
+             offered even past initial_max_row={initial_max_row}"
+        );
+
+        crate::movement::execute_explore(&mut state, 0, expected_target)
+            .expect("Open5 narrow corridor explore must succeed");
+    }
+
+    let grown_max_row = state
+        .map
+        .tile_slots
+        .values()
+        .map(|s| s.row)
+        .max()
+        .unwrap();
+    assert!(
+        grown_max_row >= target_max_row + 4,
+        "ensure_open_slot_frontier must extend forward rows beyond initial preview \
+         (initial={initial_max_row}, grown={grown_max_row}, reached={target_max_row})"
     );
 }
