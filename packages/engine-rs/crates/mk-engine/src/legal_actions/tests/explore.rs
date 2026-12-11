@@ -475,3 +475,149 @@ fn explore_from_adjacent_tile_edge() {
          both countryside_1 and countryside_2"
     );
 }
+
+#[test]
+fn open5_coastline_blocks_core_on_outer_cols_but_allows_interior_odd_band_slots() {
+    let mut state = crate::setup::create_multiplayer_game(
+        42,
+        &[Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas],
+        mk_data::scenarios::full_conquest_4p(),
+        mk_data::scenarios::SCENARIO_FULL_CONQUEST_4P,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    crate::setup::place_initial_tiles(&mut state);
+
+    // Exhaust countryside so next tile is Core
+    state.map.tile_deck.countryside.clear();
+    state.map.tile_deck.core = vec![TileId::Core1];
+    state.players[0].move_points = 10;
+
+    // 1. Place player near interior odd-band slot (i=1, j=1) => (4, -5) [col = -1],
+    //    which is adjacent to initial tiles NE (1,-3) and E (3,-2).
+    //    Row 3 only contains col -1 and col +1, so row-local min/max would falsely
+    //    treat (4,-5) as coastline!
+    state.players[0].position = Some(HexCoord::new(3, -3));
+    let legal = enumerate_legal_actions(&state, 0);
+    let targets: Vec<HexCoord> = legal
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::Explore { target_center } => Some(*target_center),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        targets.contains(&HexCoord::new(4, -5)),
+        "Interior odd-band slot (4,-5) [col=-1] must allow Core tile, got {targets:?}"
+    );
+
+    // 2. Place player near interior odd-band slot (i=-1, j=2) => (5, -1) [col = +1],
+    //    adjacent to E (3,-2) and SE (2,1).
+    state.players[0].position = Some(HexCoord::new(4, -2));
+    let legal = enumerate_legal_actions(&state, 0);
+    let targets: Vec<HexCoord> = legal
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::Explore { target_center } => Some(*target_center),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        targets.contains(&HexCoord::new(5, -1)),
+        "Interior odd-band slot (5,-1) [col=+1] must allow Core tile, got {targets:?}"
+    );
+
+    // 3. Place a countryside tile at (4,-5) so col -2 coastline slot (2,-6) touches 2 tiles
+    //    (NE (1,-3) and (4,-5)), then verify Core is STILL blocked on coastline col -2!
+    let tile_hexes = mk_data::tiles::get_tile_hexes(TileId::Countryside1).unwrap();
+    crate::movement::place_tile_on_map(&mut state.map, TileId::Countryside1, HexCoord::new(4, -5), tile_hexes);
+    state.map.tiles.push(mk_types::state::TilePlacement {
+        tile_id: TileId::Countryside1,
+        center_coord: HexCoord::new(4, -5),
+        revealed: true,
+    });
+    if let Some(slot) = state.map.tile_slots.get_mut(&HexCoord::new(4, -5).key()) {
+        slot.filled = true;
+    }
+    state.players[0].position = Some(HexCoord::new(2, -4));
+    let legal = enumerate_legal_actions(&state, 0);
+    let targets: Vec<HexCoord> = legal
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::Explore { target_center } => Some(*target_center),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !targets.contains(&HexCoord::new(2, -6)),
+        "Coastline col -2 slot (2,-6) must block Core tiles, got {targets:?}"
+    );
+
+    // 4. Similarly verify coastline col +2 slot (4,2) blocks Core even when adjacent to 2 tiles
+    //    (SE (2,1) and (5,-1)), while rejecting col +3 (6,3) and back-coastline W/SW/NW.
+    crate::movement::place_tile_on_map(&mut state.map, TileId::Countryside2, HexCoord::new(5, -1), tile_hexes);
+    state.map.tiles.push(mk_types::state::TilePlacement {
+        tile_id: TileId::Countryside2,
+        center_coord: HexCoord::new(5, -1),
+        revealed: true,
+    });
+    if let Some(slot) = state.map.tile_slots.get_mut(&HexCoord::new(5, -1).key()) {
+        slot.filled = true;
+    }
+    state.players[0].position = Some(HexCoord::new(3, 1));
+    let legal = enumerate_legal_actions(&state, 0);
+    let targets: Vec<HexCoord> = legal
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::Explore { target_center } => Some(*target_center),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !targets.contains(&HexCoord::new(4, 2)),
+        "Coastline col +2 slot (4,2) must block Core tiles, got {targets:?}"
+    );
+
+    // 5. With countryside available, verify col -2 (2,-6) and col +2 (4,2) ARE explorable,
+    //    while behind-StartingB coastline directions W (-3,2), SW (-1,3), NW (-2,-1) are rejected.
+    state.map.tile_deck.countryside = vec![TileId::Countryside3];
+    state.players[0].position = Some(HexCoord::new(-1, 0)); // W edge of StartingB
+    let legal = enumerate_legal_actions(&state, 0);
+    let targets: Vec<HexCoord> = legal
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::Explore { target_center } => Some(*target_center),
+            _ => None,
+        })
+        .collect();
+    for forbidden in [HexCoord::new(-3, 2), HexCoord::new(-1, 3), HexCoord::new(-2, -1)] {
+        assert!(
+            !targets.contains(&forbidden),
+            "Behind-StartingB target {forbidden} must be rejected in Open5, got {targets:?}"
+        );
+    }
+
+    // Col -2 (2,-6) is allowed for countryside, while col -3 (3,-9) is outside Open5 bounds
+    state.players[0].position = Some(HexCoord::new(1, -4));
+    let legal = enumerate_legal_actions(&state, 0);
+    let targets: Vec<HexCoord> = legal
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::Explore { target_center } => Some(*target_center),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        targets.contains(&HexCoord::new(2, -6)),
+        "Countryside must be allowed on Open5 col -2 slot (2,-6), got {targets:?}"
+    );
+    assert!(
+        !targets.contains(&HexCoord::new(3, -9)),
+        "Open5 must reject col -3 slot (3,-9), got {targets:?}"
+    );
+}

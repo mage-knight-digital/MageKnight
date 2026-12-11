@@ -125,7 +125,9 @@ fn enumerate_explores_slotted(
         }
 
         // Coastline filtering: core tiles cannot be placed on coastline slots.
-        if next_tile_is_core && is_coastline_slot(slot, &state.map.tile_slots) {
+        if next_tile_is_core
+            && is_coastline_slot(slot, state.scenario_config.map_shape, &state.map.tile_slots)
+        {
             continue;
         }
 
@@ -169,19 +171,26 @@ fn is_player_near_target_tile(
     })
 }
 
-/// Check if a tile slot is on the coastline (leftmost or rightmost column in its row).
+/// Check if a tile slot is on the coastline.
 ///
 /// Row 0 is never coastline (it's the starting tile).
-/// For rows > 0, coastline = column 0 or column == row (the edges of the triangle).
+/// For `Open*` shapes, coastline slots are the fixed outer columns (`min_col` and `max_col`)
+/// regardless of staggered row parity.
+/// For `Wedge`, coastline = leftmost (`0`) or rightmost (`row`) column in its row.
 fn is_coastline_slot(
     slot: &mk_types::state::TileSlot,
+    map_shape: mk_types::enums::MapShape,
     all_slots: &std::collections::BTreeMap<String, mk_types::state::TileSlot>,
 ) -> bool {
     if slot.row == 0 {
         return false;
     }
 
-    // Find the min and max columns in this row
+    if let Some((min_col, max_col)) = crate::setup::open_map_col_bounds(map_shape) {
+        return slot.column == min_col || slot.column == max_col;
+    }
+
+    // Wedge: find the min and max columns in this row
     let (min_col, max_col) = all_slots
         .values()
         .filter(|s| s.row == slot.row)

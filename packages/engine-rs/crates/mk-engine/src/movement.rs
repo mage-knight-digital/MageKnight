@@ -1458,19 +1458,19 @@ mod tests {
         );
         assert_eq!(
             calculate_tile_placement(origin, HexDirection::NW),
-            HexCoord::new(-1, -2)
+            HexCoord::new(-2, -1)
         );
         assert_eq!(
             calculate_tile_placement(origin, HexDirection::W),
-            HexCoord::new(-3, 1)
+            HexCoord::new(-3, 2)
         );
         assert_eq!(
             calculate_tile_placement(origin, HexDirection::SW),
-            HexCoord::new(-2, 3)
+            HexCoord::new(-1, 3)
         );
         assert_eq!(
             calculate_tile_placement(origin, HexDirection::SE),
-            HexCoord::new(1, 2)
+            HexCoord::new(2, 1)
         );
     }
 
