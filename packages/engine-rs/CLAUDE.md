@@ -115,7 +115,7 @@ The TS `Player` had 20+ separate `pending*` Option fields. In Rust these are con
 `GameState.combat` is `Option<Box<CombatState>>` — boxed because CombatState is large and combat is the uncommon path.
 
 ### 5. ArrayVec for Bounded Collections
-Units (max 8), banners (max 4), kept enemies (max 4) use `ArrayVec` to avoid heap allocation for small, bounded collections.
+Units (max 8), banners (max 8), kept enemies (max 4) use `ArrayVec` to avoid heap allocation for small, bounded collections.
 
 ### 6. Queue-Based Effect System
 ```

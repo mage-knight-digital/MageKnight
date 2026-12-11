@@ -513,8 +513,13 @@ fn enumerate_site_reward_choice(
                     });
                 }
             } else {
-                // No room: must disband an existing unit to take reward, or forfeit
+                // No room: must disband an existing (non-Bonds) unit to take reward, or forfeit
                 for existing_unit in &player.units {
+                    if player.bonds_of_loyalty_unit_instance_id.as_ref()
+                        == Some(&existing_unit.instance_id)
+                    {
+                        continue;
+                    }
                     for offer_unit_id in &state.offers.units {
                         actions.push(LegalAction::DisbandUnitForReward {
                             unit_instance_id: existing_unit.instance_id.clone(),

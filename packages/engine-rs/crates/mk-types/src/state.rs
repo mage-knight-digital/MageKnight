@@ -44,8 +44,8 @@ pub const MAX_TILES: usize = 24;
 pub const MAX_HEX_ENEMIES: usize = 8;
 /// Max rampaging enemies on a hex.
 pub const MAX_RAMPAGING_PER_HEX: usize = 4;
-/// Max attached banners.
-pub const MAX_BANNERS: usize = 4;
+/// Max attached banners (matches MAX_UNITS; covers all 6 banners plus temporary Mysterious Box).
+pub const MAX_BANNERS: usize = 8;
 /// Max kept enemy tokens (Puppet Master).
 pub const MAX_KEPT_ENEMIES: usize = 4;
 /// Max removed cards per player.

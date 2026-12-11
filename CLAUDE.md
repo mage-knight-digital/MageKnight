@@ -238,7 +238,7 @@ Mulberry32 PRNG with seed-for-seed parity with the TS engine.
 `GameState.combat` is `Option<Box<CombatState>>` — boxed because CombatState is large and combat is uncommon.
 
 ### ArrayVec for Bounded Collections
-Units (max 8), banners (max 4), kept enemies (max 4) use `ArrayVec` to avoid heap allocation.
+Units (max 8), banners (max 8), kept enemies (max 4) use `ArrayVec` to avoid heap allocation.
 
 ### PoweredBy Enum
 - `PoweredBy::None` (wounds), `PoweredBy::Single(color)` (most cards), `PoweredBy::AnyBasic` (Crystal Joy)
