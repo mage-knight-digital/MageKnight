@@ -876,7 +876,7 @@ fn rejected_recruitment_and_healing_preserve_state_and_undo_stack() {
 
         // Undo snapshot saved before all rejected attempts is still intact and usable
         assert_eq!(undo.depth(), 1);
-        assert!(undo.undo().is_some());
+        assert!(undo.restore_preserving_epoch(&mut state));
     }
 
     // 2. InteractSite & HealUnitAtSite rejections keep undo stack intact

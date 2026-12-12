@@ -408,12 +408,18 @@ fn undo_complete_rest_restores_hand() {
     assert!(state.players[0].hand.is_empty());
 
     // Undo SubsetSelect+CompleteRest (snapshot restores to IS_RESTING with original hand)
-    state = undo.undo().expect("should have undo snapshot");
+    assert!(
+        undo.restore_preserving_epoch(&mut state),
+        "should have undo snapshot"
+    );
     assert!(state.players[0].flags.contains(PlayerFlags::IS_RESTING));
     assert_eq!(state.players[0].hand, original_hand);
 
     // Undo DeclareRest
-    state = undo.undo().expect("should have undo snapshot");
+    assert!(
+        undo.restore_preserving_epoch(&mut state),
+        "should have undo snapshot"
+    );
     assert!(!state.players[0].flags.contains(PlayerFlags::IS_RESTING));
     assert!(!state.players[0]
         .flags

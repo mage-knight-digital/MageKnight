@@ -136,7 +136,7 @@ The queue is ephemeral (created per-action, not persisted). When resolution paus
 RngState { seed: u32, counter: u32 } with `next_f64()`, `next_int()`, `shuffle()`. Counter starts at 0, increments by 1 each call. Input to mulberry32 is `seed.wrapping_add(counter)`.
 
 ### 8. Snapshot-Based Undo
-Replaces TS closure-based undo. `save()` stores full GameState clone. `set_checkpoint()` clears stack for irreversible actions (tile reveals, RNG, conquest). `undo()` returns `Option<GameState>`; `restore_preserving_epoch()` and `restore_next_epoch()` restore in place while keeping `action_epoch` monotonic.
+Replaces TS closure-based undo. `save()` stores full GameState clone. `set_checkpoint()` clears stack for irreversible actions (tile reveals, RNG, conquest). `restore_preserving_epoch()` and `restore_next_epoch()` restore in place while keeping `action_epoch` monotonic; `peek_snapshot()` inspects the top snapshot read-only.
 
 ## Build Notes
 

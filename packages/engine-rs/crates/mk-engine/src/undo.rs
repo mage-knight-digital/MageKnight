@@ -43,9 +43,9 @@ impl UndoStack {
         self.snapshots.len()
     }
 
-    /// Pop the most recent snapshot. Returns `None` if stack is empty.
-    pub fn undo(&mut self) -> Option<GameState> {
-        self.snapshots.pop()
+    /// Inspect the most recent saved snapshot without popping it.
+    pub fn peek_snapshot(&self) -> Option<&GameState> {
+        self.snapshots.last()
     }
 
     /// Pop the most recent snapshot into `state`, preserving `state.action_epoch`.
@@ -125,40 +125,54 @@ mod tests {
     }
 
     #[test]
-    fn save_and_undo_restores_state() {
+    fn save_and_restore_restores_state() {
         let mut stack = UndoStack::new();
-        let state = create_solo_game(42, Hero::Arythea);
+        let mut state = create_solo_game(42, Hero::Arythea);
+        let original_hand = state.players[0].hand.clone();
 
         // Save state
         stack.save(&state);
         assert!(stack.can_undo());
         assert_eq!(stack.depth(), 1);
 
-        // Modify some fields (simulating an action)
-        // ... (the actual state would be modified by the caller)
+        // Mutate state (simulating a reversible action)
+        state.players[0].hand.clear();
 
-        // Undo
-        let restored = stack.undo().unwrap();
-        assert_eq!(restored.players[0].hand, state.players[0].hand);
+        // Restore
+        assert!(stack.restore_preserving_epoch(&mut state));
+        assert_eq!(state.players[0].hand, original_hand);
         assert!(!stack.can_undo());
     }
 
     #[test]
-    fn multiple_saves_and_undos() {
+    fn multiple_saves_and_restores() {
         let mut stack = UndoStack::new();
         let state1 = create_solo_game(42, Hero::Arythea);
         let state2 = create_solo_game(99, Hero::Tovak);
+        let mut current = create_solo_game(7, Hero::Goldyx);
 
         stack.save(&state1);
         stack.save(&state2);
         assert_eq!(stack.depth(), 2);
 
-        // Undo in reverse order
-        let restored2 = stack.undo().unwrap();
-        assert_eq!(restored2.players[0].hero, Hero::Tovak);
+        // Peek observes latest snapshot without popping
+        assert_eq!(
+            stack.peek_snapshot().map(|s| s.players[0].hero),
+            Some(Hero::Tovak)
+        );
+        assert_eq!(stack.depth(), 2);
 
-        let restored1 = stack.undo().unwrap();
-        assert_eq!(restored1.players[0].hero, Hero::Arythea);
+        // Restore in reverse order (LIFO)
+        assert!(stack.restore_preserving_epoch(&mut current));
+        assert_eq!(current.players[0].hero, Hero::Tovak);
+        assert_eq!(
+            stack.peek_snapshot().map(|s| s.players[0].hero),
+            Some(Hero::Arythea)
+        );
+
+        assert!(stack.restore_preserving_epoch(&mut current));
+        assert_eq!(current.players[0].hero, Hero::Arythea);
+        assert!(stack.peek_snapshot().is_none());
 
         assert!(!stack.can_undo());
     }
@@ -193,9 +207,11 @@ mod tests {
     }
 
     #[test]
-    fn undo_empty_returns_none() {
+    fn restore_empty_returns_false_and_peek_returns_none() {
         let mut stack = UndoStack::new();
-        assert!(stack.undo().is_none());
+        let mut state = create_solo_game(42, Hero::Arythea);
+        assert!(stack.peek_snapshot().is_none());
+        assert!(!stack.restore_preserving_epoch(&mut state));
     }
 
     #[test]
