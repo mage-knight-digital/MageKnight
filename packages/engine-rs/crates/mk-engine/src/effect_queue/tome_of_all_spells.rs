@@ -4,7 +4,7 @@
 use super::{eligible_colored_hand_cards, ColoredHandCardScope, ResolveResult};
 use crate::action_result::{ApplyError, ApplyResult};
 use crate::undo::UndoStack;
-use mk_data::cards::CARD_TOME_OF_ALL_SPELLS;
+use mk_data::cards::{CARD_SPACE_BENDING, CARD_TOME_OF_ALL_SPELLS};
 use mk_types::ids::CardId;
 use mk_types::legal_action::LegalAction;
 use mk_types::pending::{ActivePending, EffectMode, PendingTomeOfAllSpells};
@@ -81,14 +81,17 @@ pub(crate) fn apply_resolve_tome_of_all_spells(
                 ));
             };
 
-            // Find matching-color spells in offer
+            // Find matching-color spells in offer (excluding blocked Time Bending casts)
             let available_spells: Vec<mk_types::ids::CardId> =
                 super::utils::colored_card_offer_entries(
                     &state.offers.spells,
                     mk_data::cards::get_spell_color,
                 )
                     .into_iter()
-                    .filter(|(_, _, color)| *color == card_color)
+                    .filter(|(_, card_id, color)| {
+                        *color == card_color
+                            && is_tome_offer_spell_allowed(state, player_idx, pending.mode, card_id)
+                    })
                     .map(|(_, card_id, _)| card_id)
                     .collect();
 
@@ -183,8 +186,23 @@ pub(crate) fn enumerate_tome_choices(
     }
 }
 
-pub(super) fn is_resolvable(state: &GameState, player_idx: usize) -> bool {
-    !state.offers.spells.is_empty()
+fn is_tome_offer_spell_allowed(
+    state: &GameState,
+    player_idx: usize,
+    mode: EffectMode,
+    spell_id: &CardId,
+) -> bool {
+    !(mode == EffectMode::Powered
+        && spell_id.as_str() == CARD_SPACE_BENDING
+        && crate::cooperative_assault::is_time_bending_blocked(state, player_idx))
+}
+
+pub(super) fn is_resolvable(state: &GameState, player_idx: usize, mode: EffectMode) -> bool {
+    state
+        .offers
+        .spells
+        .iter()
+        .any(|spell_id| is_tome_offer_spell_allowed(state, player_idx, mode, spell_id))
         && !eligible_colored_hand_cards(
             &state.players[player_idx].hand,
             CARD_TOME_OF_ALL_SPELLS,

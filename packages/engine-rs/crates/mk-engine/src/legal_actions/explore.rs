@@ -46,70 +46,11 @@ pub(super) fn enumerate_explores(
 
     let explore_distance = if is_rule_active(state, player_idx, RuleOverride::ExtendedExplore) { 2 } else { 1 };
 
-    if state.map.tile_slots.is_empty() {
-        // Open maps: no tile_slots, use directional approach from placed tiles.
-        enumerate_explores_open(state, pos, next_tile_is_core, explore_distance, actions);
-    } else {
-        // Slot-based maps (Wedge): iterate unfilled slots.
-        enumerate_explores_slotted(state, pos, next_tile_is_core, explore_distance, actions);
-    }
+    enumerate_explores_slotted(state, pos, next_tile_is_core, explore_distance, actions);
 }
 
-/// Open map exploration: iterate placed tiles, check directional targets.
-fn enumerate_explores_open(
-    state: &GameState,
-    pos: HexCoord,
-    next_tile_is_core: bool,
-    explore_distance: u32,
-    actions: &mut Vec<LegalAction>,
-) {
-    let allowed_directions = state.scenario_config.map_shape.expansion_directions();
-    let mut seen_targets: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    let mut candidates: Vec<(HexCoord, std::collections::BTreeSet<TileId>)> = Vec::new();
-
-    for tile_placement in &state.map.tiles {
-        let tile_center = tile_placement.center_coord;
-
-        for dir in allowed_directions {
-            let target_center = crate::movement::calculate_tile_placement(tile_center, *dir);
-
-            let target_key = target_center.key();
-            if !seen_targets.insert(target_key) {
-                continue;
-            }
-
-            let tile_exists = state
-                .map
-                .tiles
-                .iter()
-                .any(|t| t.center_coord == target_center);
-
-            if tile_exists {
-                continue;
-            }
-
-            if !is_player_near_target_tile(pos, target_center, explore_distance) {
-                continue;
-            }
-
-            let would_overlap = TILE_HEX_OFFSETS.iter().any(|offset| {
-                let hex_coord =
-                    HexCoord::new(target_center.q + offset.q, target_center.r + offset.r);
-                state.map.hexes.contains_key(&hex_coord.key())
-            });
-
-            if !would_overlap {
-                let adj = collect_adjacent_tile_ids(state, target_center);
-                candidates.push((target_center, adj));
-            }
-        }
-    }
-
-    apply_adjacency_filter(state, next_tile_is_core, &candidates, actions);
-}
-
-/// Slot-based exploration (Wedge maps): iterate unfilled slots, check physical
-/// adjacency to existing map hexes.
+/// Slot-based exploration for all map shapes (Wedge and Open3/Open4/Open5): iterate
+/// unfilled slots and check physical adjacency to existing map hexes.
 fn enumerate_explores_slotted(
     state: &GameState,
     pos: HexCoord,
@@ -125,7 +66,9 @@ fn enumerate_explores_slotted(
         }
 
         // Coastline filtering: core tiles cannot be placed on coastline slots.
-        if next_tile_is_core && is_coastline_slot(slot, &state.map.tile_slots) {
+        if next_tile_is_core
+            && is_coastline_slot(slot, state.scenario_config.map_shape, &state.map.tile_slots)
+        {
             continue;
         }
 
@@ -169,19 +112,23 @@ fn is_player_near_target_tile(
     })
 }
 
-/// Check if a tile slot is on the coastline (leftmost or rightmost column in its row).
+/// Check if a tile slot is on a Wedge coastline where Core tiles are forbidden.
 ///
-/// Row 0 is never coastline (it's the starting tile).
-/// For rows > 0, coastline = column 0 or column == row (the edges of the triangle).
+/// Per Mage Knight rulebook (`docs/rules/rulebook.md:1144-1163`), banning Core tiles
+/// on the leftmost/rightmost coastline lane is specific to `MapShape::Wedge` ("one extra
+/// rule"). `Open3`/`Open4`/`Open5` maps bound column width and exclude hexes behind
+/// StartingB's coastline via `tile_slots`, without banning Core tiles on outer columns
+/// (which would softlock 3- and 4-column Open maps).
 fn is_coastline_slot(
     slot: &mk_types::state::TileSlot,
+    map_shape: mk_types::enums::MapShape,
     all_slots: &std::collections::BTreeMap<String, mk_types::state::TileSlot>,
 ) -> bool {
-    if slot.row == 0 {
+    if slot.row == 0 || crate::setup::open_map_col_bounds(map_shape).is_some() {
         return false;
     }
 
-    // Find the min and max columns in this row
+    // Wedge: find the min and max columns in this row
     let (min_col, max_col) = all_slots
         .values()
         .filter(|s| s.row == slot.row)

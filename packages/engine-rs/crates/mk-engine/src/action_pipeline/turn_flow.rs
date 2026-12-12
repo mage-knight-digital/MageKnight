@@ -152,10 +152,14 @@ pub(crate) fn end_turn_result_to_apply(
             events.push(GameEvent::RoundEnded {
                 round: new_round.saturating_sub(1),
             });
-            // After round end, a new turn starts for the first player
-            if let Some(player) = state.players.first() {
+            // After round end, a new round starts for the active player (current_tactic_selector
+            // during TacticsSelection, falling back to the first player).
+            if let Some(player_id) = crate::legal_actions::active_player_id(state)
+                .cloned()
+                .or_else(|| state.players.first().map(|p| p.id.clone()))
+            {
                 events.push(GameEvent::TurnStarted {
-                    player_id: player.id.clone(),
+                    player_id,
                     round: state.round,
                     time_of_day: state.time_of_day,
                 });
@@ -199,6 +203,16 @@ pub(super) fn apply_announce_end_of_round(
     state: &mut GameState,
     player_idx: usize,
 ) -> Result<ApplyResult, ApplyError> {
+    if state.pending_cooperative_assault_end_turn.is_some()
+        || state.players[player_idx]
+            .flags
+            .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
+    {
+        return Err(ApplyError::InternalError(
+            "AnnounceEndOfRound: forbidden with flipped Round Order token or during cooperative Step 8"
+                .into(),
+        ));
+    }
     let player_id = state.players[player_idx].id.clone();
     state.end_of_round_announced_by = Some(player_id.clone());
 

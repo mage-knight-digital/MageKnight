@@ -53,10 +53,9 @@ fn is_offer_spell_castable(
     spell_def: &CardDefinition,
     mode: EffectMode,
 ) -> bool {
-    let player = &state.players[player_idx];
     if mode == EffectMode::Powered
         && spell_def.id == CARD_SPACE_BENDING
-        && player.flags.contains(PlayerFlags::IS_TIME_BENT_TURN)
+        && crate::cooperative_assault::is_time_bending_blocked(state, player_idx)
     {
         return false;
     }

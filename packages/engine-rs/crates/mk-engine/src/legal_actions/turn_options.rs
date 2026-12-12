@@ -67,6 +67,10 @@ pub(super) fn enumerate_turn_options(
         && state.players.len() > 1
         && state.end_of_round_announced_by.is_none()
         && state.combat.is_none()
+        && state.pending_cooperative_assault_end_turn.is_none()
+        && !player
+            .flags
+            .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
         && player.deck.is_empty()
     {
         actions.push(LegalAction::AnnounceEndOfRound);
@@ -128,7 +132,10 @@ fn can_activate_tactic(state: &GameState, player_idx: usize) -> bool {
         return false;
     }
     match player.selected_tactic.as_ref().map(|t| t.as_str()) {
-        Some(mk_data::tactics::TACTIC_THE_RIGHT_MOMENT) => state.end_of_round_announced_by.is_none(),
+        Some(mk_data::tactics::TACTIC_THE_RIGHT_MOMENT) => {
+            state.end_of_round_announced_by.is_none()
+                && !crate::cooperative_assault::is_extra_turn_forbidden(state, player_idx)
+        }
         Some(mk_data::tactics::TACTIC_LONG_NIGHT) => crate::end_turn::can_activate_long_night(player),
         Some(mk_data::tactics::TACTIC_MIDNIGHT_MEDITATION) => {
             !player

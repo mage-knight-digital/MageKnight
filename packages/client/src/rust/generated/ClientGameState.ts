@@ -6,6 +6,7 @@ import type { ClientManaSource } from "./ClientManaSource";
 import type { ClientMapState } from "./ClientMapState";
 import type { ClientOffers } from "./ClientOffers";
 import type { ClientPlayer } from "./ClientPlayer";
+import type { FinalScoreResult } from "./FinalScoreResult";
 import type { GamePhase } from "./GamePhase";
 import type { PlayerId } from "./PlayerId";
 import type { RoundPhase } from "./RoundPhase";
@@ -18,4 +19,4 @@ export type ClientGameState = { phase: GamePhase, roundPhase: RoundPhase, timeOf
 /**
  * The player whose private view this filtered snapshot was built for.
  */
-viewerPlayerId?: PlayerId, turnOrder: Array<PlayerId>, endOfRoundAnnouncedBy: PlayerId | null, players: Array<ClientPlayer>, map: ClientMapState, source: ClientManaSource, offers: ClientOffers, deckCounts: ClientDeckCounts, combat: ClientCombatState | null, woundPileCount: number | null, scenarioEndTriggered: boolean, gameEnded: boolean, totalRounds: number, dummyPlayer: ClientDummyPlayer | null, };
+viewerPlayerId?: PlayerId, turnOrder: Array<PlayerId>, endOfRoundAnnouncedBy: PlayerId | null, players: Array<ClientPlayer>, map: ClientMapState, source: ClientManaSource, offers: ClientOffers, deckCounts: ClientDeckCounts, combat: ClientCombatState | null, woundPileCount: number | null, scenarioEndTriggered: boolean, gameEnded: boolean, winningPlayerId: PlayerId | null, finalScoreResult?: FinalScoreResult, totalRounds: number, dummyPlayer: ClientDummyPlayer | null, };

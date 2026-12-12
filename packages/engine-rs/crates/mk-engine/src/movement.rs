@@ -1119,10 +1119,11 @@ pub fn execute_explore(
         revealed: true,
     });
 
-    // Mark tile slot as filled
+    // Mark tile slot as filled and extend Open-map forward frontier if needed
     if let Some(slot) = state.map.tile_slots.get_mut(&new_center.key()) {
         slot.filled = true;
     }
+    crate::setup::ensure_open_slot_frontier(&mut state.map, state.scenario_config.map_shape);
 
     // Deduct move points
     state.players[player_idx].move_points -= explore_cost;
