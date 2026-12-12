@@ -186,8 +186,9 @@ fn duplicate_token_same_turn_and_one_per_name_per_turn_restrictions() {
 
     // Even if we manually clear used_faction_tokens_this_turn, acquired_this_turn still blocks it.
     state.players[0].used_faction_tokens_this_turn.clear();
-    assert!(!crate::faction_tokens::is_faction_token_usable_core(
-        &state.players[0],
+    assert!(!crate::faction_tokens::can_discard_faction_token_for_bonus(
+        &state,
+        0,
         &fire_gem
     ));
     let blocked_epoch = state.action_epoch;
@@ -210,8 +211,10 @@ fn duplicate_token_same_turn_and_one_per_name_per_turn_restrictions() {
     assert!(state.players[0].used_faction_tokens_this_turn.is_empty());
     assert_eq!(state.players[0].faction_tokens.len(), 1);
     assert!(!state.players[0].faction_tokens[0].acquired_this_turn);
-    assert!(crate::faction_tokens::is_faction_token_usable_core(
-        &state.players[0],
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    assert!(crate::faction_tokens::can_discard_faction_token_for_bonus(
+        &state,
+        0,
         &fire_gem
     ));
 }
@@ -306,8 +309,10 @@ fn two_prior_turn_copies_same_name_cooldown_blocks_second_copy() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
     assert!(state.players[0].used_faction_tokens_this_turn.is_empty());
-    assert!(crate::faction_tokens::is_faction_token_usable_core(
-        &state.players[0],
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    assert!(crate::faction_tokens::can_discard_faction_token_for_bonus(
+        &state,
+        0,
         &fire_gem
     ));
 }

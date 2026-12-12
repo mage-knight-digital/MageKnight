@@ -3,28 +3,29 @@
 use mk_types::rng::RngState;
 
 /// Key-indexed pair of `(draw, discard)` token vectors with shared draw-with-reshuffle and discard operations.
-pub(crate) trait TokenPileStore<K, T> {
+pub trait TokenPileStore<K, T> {
+    /// When `true`, tokens are drawn from the back (`pop()`) rather than index `0` (`remove(0)`).
+    const DRAW_FROM_BACK: bool = false;
+
     fn piles_mut(&mut self, key: K) -> (&mut Vec<T>, &mut Vec<T>);
 
-    /// Draw the top token (index 0) from `key`'s draw pile.
+    /// Draw the next token from `key`'s draw pile.
     ///
     /// If `draw` is empty and `discard` is non-empty, reshuffles `discard` into `draw`
     /// before drawing. Returns `None` when both piles are empty.
     fn draw_token(&mut self, key: K, rng: &mut RngState) -> Option<T> {
         let (draw, discard) = self.piles_mut(key);
-        if !draw.is_empty() {
-            return Some(draw.remove(0));
-        }
-        if discard.is_empty() {
-            return None;
-        }
-
-        let mut reshuffled = std::mem::take(discard);
-        rng.shuffle(&mut reshuffled);
-        *draw = reshuffled;
-
         if draw.is_empty() {
-            None
+            if discard.is_empty() {
+                return None;
+            }
+            let mut reshuffled = std::mem::take(discard);
+            rng.shuffle(&mut reshuffled);
+            *draw = reshuffled;
+        }
+
+        if Self::DRAW_FROM_BACK {
+            draw.pop()
         } else {
             Some(draw.remove(0))
         }

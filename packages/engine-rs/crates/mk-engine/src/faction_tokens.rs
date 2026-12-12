@@ -1,33 +1,49 @@
 //! Shades of Tezla Faction Token core lifecycle helpers and action handlers.
 //!
-//! Covers shared token usability checks, atomic consumption (play-area removal,
-//! same-name per-turn cooldown tracking, faction discard pile placement), ability
-//! activation dispatch (`#527` hook), and free-action interaction discard for
+//! Covers single-point discardability checks, atomic token consumption (play-area
+//! removal, same-name per-turn cooldown tracking, faction discard pile placement),
+//! `#527` ability stub rejection, and free-action interaction discard for
 //! `+1` Fame or `+3` Influence.
 
 use mk_data::faction_tokens::{
-    discard_faction_token, get_faction_token, FACTION_TOKEN_INTERACTION_FAME,
-    FACTION_TOKEN_INTERACTION_INFLUENCE,
+    get_faction_token, FACTION_TOKEN_INTERACTION_FAME, FACTION_TOKEN_INTERACTION_INFLUENCE,
 };
-use mk_types::enums::FactionTokenDiscardBonus;
+use mk_data::pile_helpers::TokenPileStore;
+use mk_types::enums::{Faction, FactionTokenDiscardBonus};
 use mk_types::ids::FactionTokenId;
-use mk_types::state::{GameState, PlayerFlags, PlayerState};
+use mk_types::state::{GameState, PlayerFlags};
 
 use crate::action_result::{ApplyError, ApplyResult};
 
-/// Core usability check shared by ability activation and interaction discard:
+/// Validate and locate one usable (`!acquired_this_turn`) copy of `token_id`
+/// for interaction discard:
 ///
-/// - Player owns at least one copy of `token_id` that was NOT acquired this turn.
-/// - Player has NOT already used/discarded a token with the same `token_id` this turn.
-pub(crate) fn is_faction_token_usable_core(
-    player: &PlayerState,
+/// - Player is outside combat, `IS_INTERACTING`, and not resting/rested.
+/// - `token_id` is not already in `used_faction_tokens_this_turn`.
+/// - `token_id` exists in the faction token registry.
+/// - Player owns at least one copy of `token_id` with `!acquired_this_turn`.
+fn find_discardable_faction_token(
+    state: &GameState,
+    player_idx: usize,
     token_id: &FactionTokenId,
-) -> bool {
-    !player.used_faction_tokens_this_turn.contains(token_id)
-        && player
-            .faction_tokens
-            .iter()
-            .any(|t| &t.token_id == token_id && !t.acquired_this_turn)
+) -> Option<(usize, Faction)> {
+    if state.combat.is_some() {
+        return None;
+    }
+    let player = state.players.get(player_idx)?;
+    if !player.flags.contains(PlayerFlags::IS_INTERACTING)
+        || player.flags.contains(PlayerFlags::IS_RESTING)
+        || player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN)
+        || player.used_faction_tokens_this_turn.contains(token_id)
+    {
+        return None;
+    }
+    let def = get_faction_token(token_id.as_str())?;
+    let owned_idx = player
+        .faction_tokens
+        .iter()
+        .position(|t| &t.token_id == token_id && !t.acquired_this_turn)?;
+    Some((owned_idx, def.faction))
 }
 
 /// Whether `token_id` can be discarded as a free action while interacting for
@@ -37,47 +53,7 @@ pub(crate) fn can_discard_faction_token_for_bonus(
     player_idx: usize,
     token_id: &FactionTokenId,
 ) -> bool {
-    if get_faction_token(token_id.as_str()).is_none() {
-        return false;
-    }
-    if state.combat.is_some() {
-        return false;
-    }
-    let player = &state.players[player_idx];
-    player.flags.contains(PlayerFlags::IS_INTERACTING)
-        && !player.flags.contains(PlayerFlags::IS_RESTING)
-        && !player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN)
-        && is_faction_token_usable_core(player, token_id)
-}
-
-/// Consume one usable (`!acquired_this_turn`) copy of `token_id`, assuming
-/// caller already validated usability via `can_discard_faction_token_for_bonus`.
-pub(crate) fn consume_faction_token(
-    state: &mut GameState,
-    player_idx: usize,
-    token_id: &FactionTokenId,
-) -> Result<(), ApplyError> {
-    let def = get_faction_token(token_id.as_str()).ok_or_else(|| {
-        ApplyError::InternalError(format!("Unknown faction token: {}", token_id.as_str()))
-    })?;
-
-    let player = &mut state.players[player_idx];
-    let owned_idx = player
-        .faction_tokens
-        .iter()
-        .position(|t| &t.token_id == token_id && !t.acquired_this_turn)
-        .ok_or_else(|| {
-            ApplyError::InternalError(format!(
-                "No usable copy of faction token '{}' available",
-                token_id.as_str()
-            ))
-        })?;
-
-    player.faction_tokens.remove(owned_idx);
-    player.used_faction_tokens_this_turn.push(token_id.clone());
-    discard_faction_token(&mut state.faction_tokens, token_id, def.faction);
-
-    Ok(())
+    find_discardable_faction_token(state, player_idx, token_id).is_some()
 }
 
 /// Execute `LegalAction::UseFactionToken`.
@@ -105,16 +81,18 @@ pub(crate) fn apply_discard_faction_token_for_bonus(
     token_id: &FactionTokenId,
     bonus: FactionTokenDiscardBonus,
 ) -> Result<ApplyResult, ApplyError> {
-    if !can_discard_faction_token_for_bonus(state, player_idx, token_id) {
+    let Some((owned_idx, faction)) =
+        find_discardable_faction_token(state, player_idx, token_id)
+    else {
         return Err(ApplyError::InternalError(format!(
             "Faction token '{}' cannot be discarded for bonus in current state",
             token_id.as_str()
         )));
-    }
-
-    consume_faction_token(state, player_idx, token_id)?;
+    };
 
     let player = &mut state.players[player_idx];
+    player.faction_tokens.remove(owned_idx);
+    player.used_faction_tokens_this_turn.push(token_id.clone());
     match bonus {
         FactionTokenDiscardBonus::Fame => {
             player.fame += FACTION_TOKEN_INTERACTION_FAME;
@@ -123,6 +101,7 @@ pub(crate) fn apply_discard_faction_token_for_bonus(
             player.influence_points += FACTION_TOKEN_INTERACTION_INFLUENCE;
         }
     }
+    state.faction_tokens.discard_token(faction, token_id);
 
     Ok(ApplyResult {
         needs_reenumeration: true,

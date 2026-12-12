@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use crate::action_result::ApplyError;
 use mk_data::enemies::{attack_count, get_enemy};
 use mk_data::enemy_piles::enemy_id_from_token;
-use mk_data::faction_tokens::draw_faction_token;
+use mk_data::pile_helpers::TokenPileStore;
 use mk_types::enums::*;
 use mk_types::events::GameEvent;
 use mk_types::hex::HexCoord;
@@ -410,7 +410,7 @@ pub(crate) fn settle_defeated_enemies(
         let player_id = state.players[player_idx].id.clone();
         for faction in defeated_factions {
             if let Some(token_id) =
-                draw_faction_token(&mut state.faction_tokens, faction, &mut state.rng)
+                state.faction_tokens.draw_token(faction, &mut state.rng)
             {
                 state.players[player_idx]
                     .faction_tokens

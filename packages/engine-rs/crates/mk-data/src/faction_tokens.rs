@@ -163,27 +163,6 @@ pub fn create_faction_token_piles(rng: &mut RngState) -> FactionTokenPiles {
     piles
 }
 
-/// Draw the top faction token from `faction`'s draw pile.
-///
-/// If the draw pile is empty, reshuffles `faction`'s discard pile into its draw
-/// pile and draws from the top. Returns `None` if both piles are empty.
-pub fn draw_faction_token(
-    piles: &mut FactionTokenPiles,
-    faction: Faction,
-    rng: &mut RngState,
-) -> Option<FactionTokenId> {
-    piles.draw_token(faction, rng)
-}
-
-/// Discard a used faction token to `faction`'s discard pile.
-pub fn discard_faction_token(
-    piles: &mut FactionTokenPiles,
-    token_id: &FactionTokenId,
-    faction: Faction,
-) {
-    piles.discard_token(faction, token_id);
-}
-
 // =============================================================================
 // Tests
 // =============================================================================
@@ -300,11 +279,11 @@ mod tests {
 
         // Exhaust Elementalist draw pile.
         for _ in 0..12 {
-            assert!(draw_faction_token(&mut piles, Faction::Elementalist, &mut rng).is_some());
+            assert!(piles.draw_token(Faction::Elementalist, &mut rng).is_some());
         }
         assert!(piles.elementalist_draw.is_empty());
         // Empty draw + empty discard -> None without error.
-        assert!(draw_faction_token(&mut piles, Faction::Elementalist, &mut rng).is_none());
+        assert!(piles.draw_token(Faction::Elementalist, &mut rng).is_none());
 
         // Discard 4 distinct tokens in a fixed order and reshuffle with a fixed seed
         // that produces a non-identity permutation, then assert the exact redrawn sequence.
@@ -315,7 +294,7 @@ mod tests {
             FactionTokenId::from(MYSTICAL_MAP),
         ];
         for token in &discarded {
-            discard_faction_token(&mut piles, token, Faction::Elementalist);
+            piles.discard_token(Faction::Elementalist, token);
         }
         assert_eq!(piles.elementalist_discard.len(), 4);
 
@@ -330,9 +309,7 @@ mod tests {
         let mut actual_rng = RngState::new(42);
         let mut redrawn = Vec::new();
         for _ in 0..4 {
-            redrawn.push(
-                draw_faction_token(&mut piles, Faction::Elementalist, &mut actual_rng).unwrap(),
-            );
+            redrawn.push(piles.draw_token(Faction::Elementalist, &mut actual_rng).unwrap());
             assert!(piles.elementalist_discard.is_empty());
         }
         assert_eq!(redrawn, expected);
@@ -341,6 +318,6 @@ mod tests {
             "Must not return tokens in raw discard order"
         );
         assert!(piles.elementalist_draw.is_empty());
-        assert!(draw_faction_token(&mut piles, Faction::Elementalist, &mut actual_rng).is_none());
+        assert!(piles.draw_token(Faction::Elementalist, &mut actual_rng).is_none());
     }
 }

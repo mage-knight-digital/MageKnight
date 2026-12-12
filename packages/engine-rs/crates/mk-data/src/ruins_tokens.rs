@@ -6,6 +6,17 @@
 use mk_types::enums::{BasicManaColor, EnemyColor};
 use mk_types::ids::RuinsTokenId;
 use mk_types::pending::SiteReward;
+use mk_types::state::RuinsTokenPiles;
+
+use crate::pile_helpers::TokenPileStore;
+
+impl TokenPileStore<(), RuinsTokenId> for RuinsTokenPiles {
+    const DRAW_FROM_BACK: bool = true;
+
+    fn piles_mut(&mut self, _key: ()) -> (&mut Vec<RuinsTokenId>, &mut Vec<RuinsTokenId>) {
+        (&mut self.draw, &mut self.discard)
+    }
+}
 
 // =============================================================================
 // Token definition types
@@ -358,5 +369,54 @@ mod tests {
                 id
             );
         }
+    }
+
+    #[test]
+    fn ruins_tokens_draw_token_reshuffles_discard_and_draws_from_back() {
+        use mk_types::rng::RngState;
+
+        let mut piles = RuinsTokenPiles {
+            draw: vec![RuinsTokenId::from("altar_blue"), RuinsTokenId::from("altar_red")],
+            discard: vec![],
+        };
+        let mut rng = RngState::new(42);
+
+        // Draws from the back (pop) without perturbing RNG while draw is non-empty.
+        assert_eq!(
+            piles.draw_token((), &mut rng),
+            Some(RuinsTokenId::from("altar_red"))
+        );
+        assert_eq!(rng.counter, 0);
+        assert_eq!(
+            piles.draw_token((), &mut rng),
+            Some(RuinsTokenId::from("altar_blue"))
+        );
+        assert!(piles.draw.is_empty());
+
+        // Empty draw + empty discard returns None.
+        assert_eq!(piles.draw_token((), &mut rng), None);
+
+        // Non-empty discard reshuffles into draw and pops from the back.
+        let discarded = [
+            RuinsTokenId::from("altar_blue"),
+            RuinsTokenId::from("altar_green"),
+            RuinsTokenId::from("altar_red"),
+            RuinsTokenId::from("altar_white"),
+        ];
+        for token in &discarded {
+            piles.discard_token((), token);
+        }
+
+        let mut expected_rng = RngState::new(42);
+        let mut expected = discarded.to_vec();
+        expected_rng.shuffle(&mut expected);
+        let mut actual = Vec::new();
+        for _ in 0..discarded.len() {
+            actual.push(piles.draw_token((), &mut rng).unwrap());
+            assert!(piles.discard.is_empty());
+        }
+        expected.reverse();
+        assert_eq!(actual, expected);
+        assert!(piles.draw.is_empty());
     }
 }

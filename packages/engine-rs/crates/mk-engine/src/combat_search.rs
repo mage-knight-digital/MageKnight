@@ -6146,7 +6146,11 @@ mod tests {
         let chalice = FactionTokenId::from(VAMPIRIC_CHALICE);
         let vial = FactionTokenId::from(VIAL_OF_TOXIN);
 
-        let mut order_ab = setup_combat_state(&[ENEMY_PROWLERS], vec![]);
+        let mut root = setup_combat_state(&[ENEMY_PROWLERS], vec![]);
+        root.faction_tokens.elementalist_draw = vec![fire_gem.clone()];
+        root.faction_tokens.dark_crusaders_discard = vec![chalice.clone()];
+
+        let mut order_ab = root.clone();
         order_ab.faction_tokens.elementalist_draw = vec![fire_gem.clone(), ice_shard.clone()];
         order_ab.faction_tokens.dark_crusaders_discard = vec![chalice.clone(), vial.clone()];
 
@@ -6167,9 +6171,14 @@ mod tests {
             "Dark Crusaders discard pile order must produce distinct standalone transposition keys"
         );
         assert_ne!(
-            combat_transposition_key_with_root(&order_ab, &order_ab),
-            combat_transposition_key_with_root(&order_ba, &order_ab),
-            "with_root must distinguish changed shared faction piles from root"
+            combat_transposition_key_with_root(&order_ab, &root),
+            combat_transposition_key_with_root(&order_ba, &root),
+            "with_root must distinguish changed shared draw pile orders relative to a third root"
+        );
+        assert_ne!(
+            combat_transposition_key_with_root(&order_ab, &root),
+            combat_transposition_key_with_root(&discard_ba, &root),
+            "with_root must distinguish changed shared discard pile orders relative to a third root"
         );
     }
 }

@@ -268,6 +268,14 @@ pub fn are_faction_tokens_enabled(config: &ScenarioConfig) -> bool {
     config.enabled_expansions.contains(&ExpansionId::ShadesOfTezla)
 }
 
+fn init_faction_tokens(config: &ScenarioConfig, rng: &mut RngState) -> FactionTokenPiles {
+    if are_faction_tokens_enabled(config) {
+        create_faction_token_piles(rng)
+    } else {
+        FactionTokenPiles::default()
+    }
+}
+
 /// Spell IDs the scenario removes from the Spell deck before shuffling.
 fn scenario_excluded_spells(config: &ScenarioConfig) -> &'static [&'static str] {
     if config.remove_competitive_spells {
@@ -377,11 +385,7 @@ pub fn create_solo_game_with_scenario(
     let dummy_id = PlayerId::from(dummy_player::DUMMY_PLAYER_ID);
 
     let ruins_tokens = create_ruins_token_piles(&mut rng);
-    let faction_tokens = if are_faction_tokens_enabled(&scenario_config) {
-        create_faction_token_piles(&mut rng)
-    } else {
-        FactionTokenPiles::default()
-    };
+    let faction_tokens = init_faction_tokens(&scenario_config, &mut rng);
 
     GameState {
         phase: GamePhase::Round,
@@ -560,11 +564,7 @@ pub fn create_multiplayer_game(
     let current_tactic_selector = tactics_selection_order.first().cloned();
 
     let ruins_tokens = create_ruins_token_piles(&mut rng);
-    let faction_tokens = if are_faction_tokens_enabled(&scenario_config) {
-        create_faction_token_piles(&mut rng)
-    } else {
-        FactionTokenPiles::default()
-    };
+    let faction_tokens = init_faction_tokens(&scenario_config, &mut rng);
 
     GameState {
         phase: GamePhase::Round,

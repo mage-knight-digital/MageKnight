@@ -11,7 +11,7 @@ pub mod faction_tokens;
 pub mod heroes;
 pub mod levels;
 pub mod offers;
-pub(crate) mod pile_helpers;
+pub mod pile_helpers;
 pub mod ruins_tokens;
 pub mod scenarios;
 pub mod sites;

@@ -1201,6 +1201,8 @@ pub(crate) fn draw_enemies_on_tile(
     }
 }
 
+use mk_data::pile_helpers::TokenPileStore;
+
 /// Draw ruins tokens onto Ancient Ruins hexes of a newly placed tile.
 ///
 /// For each hex with `SiteType::AncientRuins`, pop a token from the ruins draw pile
@@ -1219,14 +1221,7 @@ pub(crate) fn draw_ruins_tokens_on_tile(
 
         let coord = rotated_world_coord(center, tile_hex.local, rotation);
 
-        // Draw from ruins pile (reshuffle if needed)
-        if state.ruins_tokens.draw.is_empty() && !state.ruins_tokens.discard.is_empty() {
-            let mut reshuffled = std::mem::take(&mut state.ruins_tokens.discard);
-            state.rng.shuffle(&mut reshuffled);
-            state.ruins_tokens.draw = reshuffled;
-        }
-
-        if let Some(token_id) = state.ruins_tokens.draw.pop() {
+        if let Some(token_id) = state.ruins_tokens.draw_token((), &mut state.rng) {
             let is_revealed = state.time_of_day == TimeOfDay::Day;
             if let Some(hex) = state.map.hexes.get_mut(&coord.key()) {
                 hex.ruins_token = Some(RuinsToken {
