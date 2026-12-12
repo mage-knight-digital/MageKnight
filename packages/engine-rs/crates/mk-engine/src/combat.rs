@@ -104,8 +104,10 @@ impl CombatEnemyEntry {
     /// Construct an encounter-only entry not linked to any map hex.
     pub fn encounter_only(token_id: EnemyTokenId, is_required_for_conquest: bool) -> Self {
         Self {
+            origin: CombatEnemyOrigin::EncounterOnly {
+                token_id: Some(token_id.clone()),
+            },
             token_id,
-            origin: CombatEnemyOrigin::EncounterOnly,
             is_required_for_conquest,
         }
     }
@@ -339,7 +341,7 @@ pub(crate) fn settle_defeated_enemies(
     let mut rep_delta = 0i32;
     let mut non_summoned_count = 0u32;
     let mut defeated_summoned_flags = Vec::with_capacity(enemy_indices.len());
-    let mut non_summoned_indices = Vec::with_capacity(enemy_indices.len());
+    let mut defeated_token_ids = Vec::with_capacity(enemy_indices.len());
 
     for &idx in enemy_indices {
         let enemy = &mut combat.enemies[idx];
@@ -351,7 +353,9 @@ pub(crate) fn settle_defeated_enemies(
         let is_summoned = enemy.is_summoned();
         if !is_summoned {
             non_summoned_count += 1;
-            non_summoned_indices.push(idx);
+            if let Some(token_id) = enemy.token_id() {
+                defeated_token_ids.push(token_id.clone());
+            }
             if let Some(def) = get_enemy(enemy.enemy_id.as_str()) {
                 base_fame += def.fame;
                 rep_delta += def.reputation_bonus.unwrap_or(0) as i32;
@@ -374,14 +378,10 @@ pub(crate) fn settle_defeated_enemies(
         &player.id,
         &defeated_summoned_flags,
     );
-    let non_summoned_enemy_ids: Vec<&str> = non_summoned_indices
-        .iter()
-        .map(|&idx| combat.enemies[idx].enemy_id.as_str())
-        .collect();
-    let scout_bonus = count_scout_fame_bonus(
-        &state.active_modifiers,
+    let scout_bonus = consume_scout_fame_bonus(
+        &mut state.active_modifiers,
         &player.id,
-        &non_summoned_enemy_ids,
+        &defeated_token_ids,
     );
     let total_fame_gained = base_fame + bonus_fame + scout_bonus;
 
@@ -435,32 +435,32 @@ fn count_fame_per_enemy_bonus(
     total_bonus
 }
 
-/// Count bonus fame from `ScoutFameBonus` modifiers when matching non-summoned enemies are defeated.
-fn count_scout_fame_bonus(
-    modifiers: &[mk_types::modifier::ActiveModifier],
+/// Consume matching `ScoutFameBonus` modifiers for `player_id` when matching non-summoned
+/// enemy tokens are defeated, removing each matched modifier so it pays at most once.
+fn consume_scout_fame_bonus(
+    modifiers: &mut Vec<mk_types::modifier::ActiveModifier>,
     player_id: &PlayerId,
-    defeated_enemy_ids: &[&str],
+    defeated_token_ids: &[EnemyTokenId],
 ) -> u32 {
     use mk_types::modifier::ModifierEffect;
 
+    if defeated_token_ids.is_empty() {
+        return 0;
+    }
+
     let mut total = 0u32;
-    for m in crate::modifiers::modifiers_for(
-        modifiers,
-        crate::modifiers::ModifierTarget::Player(player_id),
-    ) {
-        if let ModifierEffect::ScoutFameBonus {
-            revealed_enemy_ids,
-            fame,
-        } = &m.effect
-        {
-            if defeated_enemy_ids
-                .iter()
-                .any(|&eid| revealed_enemy_ids.iter().any(|r| r == eid))
-            {
+    modifiers.retain(|m| {
+        if !crate::modifiers::modifier_applies_to_player(m, player_id) {
+            return true;
+        }
+        if let ModifierEffect::ScoutFameBonus { token_id, fame } = &m.effect {
+            if defeated_token_ids.contains(token_id) {
                 total += fame;
+                return false;
             }
         }
-    }
+        true
+    });
     total
 }
 
@@ -715,5 +715,68 @@ mod tests {
         assert_eq!(state.combat.as_ref().unwrap().fame_gained, 5);
         assert_eq!(state.players[0].reputation, -1);
         assert_eq!(state.players[0].enemies_defeated_this_turn, 1);
+    }
+
+    #[test]
+    fn settle_defeated_enemies_scout_bonus_respects_player_scope_and_none_token_id() {
+        use mk_types::modifier::{
+            ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+        };
+
+        const MOD_SCOUT_P0: &str = "scout_p0";
+        const PLAYER_1: &str = "player_1";
+
+        let mut state = setup_playing_game();
+        let mut p1 = state.players[0].clone();
+        p1.id = PlayerId::from(PLAYER_1);
+        p1.hero = Hero::Tovak;
+        state.players.push(p1);
+
+        let token_1 = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+        execute_enter_combat(
+            &mut state,
+            0,
+            &[token_1.clone(), token_1.clone()],
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        // Strip token identity from enemy 1 to exercise EncounterOnly { token_id: None }.
+        state.combat.as_mut().unwrap().enemies[1].origin = CombatEnemyOrigin::default();
+        state.players[0].fame = 0;
+        state.players[1].fame = 0;
+
+        let p0_id = state.players[0].id.clone();
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_SCOUT_P0),
+            source: ModifierSource::Unit {
+                unit_index: 0,
+                player_id: p0_id.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::ScoutFameBonus {
+                token_id: token_1.clone(),
+                fame: 2,
+            },
+            created_at_round: state.round,
+            created_by_player_id: p0_id,
+        });
+
+        // Synthetic EncounterOnly { token_id: None } defeated by player 0 does not match or consume.
+        let untagged = settle_defeated_enemies(&mut state, 0, &[1]).unwrap();
+        assert_eq!(untagged.total_fame_gained, 2, "only base fame for untagged enemy");
+        assert_eq!(state.active_modifiers.len(), 1);
+
+        // Another player defeating player 0's peeked token does not receive or consume player 0's bonus.
+        let by_other = settle_defeated_enemies(&mut state, 1, &[0]).unwrap();
+        assert_eq!(by_other.total_fame_gained, 2, "only base fame for other player");
+        assert_eq!(state.players[1].fame, 2);
+        assert_eq!(
+            state.active_modifiers.len(),
+            1,
+            "player 0's ScoutFameBonus must remain intact when another player defeats the token"
+        );
     }
 }

@@ -1092,10 +1092,10 @@ fn resolve_scout_peek_hex(
     let hex_enemy = hex_state.enemies.get(enemy_index)
         .ok_or_else(|| ApplyError::InternalError("ScoutPeekHex: invalid enemy index".into()))?;
 
-    let enemy_id = mk_data::enemy_piles::enemy_id_from_token(&hex_enemy.token_id);
+    let token_id = hex_enemy.token_id.clone();
 
     // Do NOT reveal the token on the map — private peek only
-    push_scout_fame_bonus_modifier(state, player_idx, unit_instance_id, vec![enemy_id], fame_bonus);
+    push_scout_fame_bonus_modifier(state, player_idx, unit_instance_id, token_id, fame_bonus);
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -1114,12 +1114,12 @@ fn resolve_scout_peek_pile(
 ) -> Result<ApplyResult, ApplyError> {
     let draw_pile = mk_data::enemy_piles::get_draw_pile(&state.enemy_tokens, color);
 
-    let token_id = draw_pile.first()
-        .ok_or_else(|| ApplyError::InternalError("ScoutPeekPile: empty draw pile".into()))?;
+    let token_id = draw_pile
+        .first()
+        .ok_or_else(|| ApplyError::InternalError("ScoutPeekPile: empty draw pile".into()))?
+        .clone();
 
-    let enemy_id = mk_data::enemy_piles::enemy_id_from_token(token_id);
-
-    push_scout_fame_bonus_modifier(state, player_idx, unit_instance_id, vec![enemy_id], fame_bonus);
+    push_scout_fame_bonus_modifier(state, player_idx, unit_instance_id, token_id, fame_bonus);
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -1133,7 +1133,7 @@ fn push_scout_fame_bonus_modifier(
     state: &mut GameState,
     player_idx: usize,
     unit_instance_id: &mk_types::ids::UnitInstanceId,
-    revealed_enemy_ids: Vec<String>,
+    token_id: mk_types::ids::EnemyTokenId,
     fame_bonus: u32,
 ) {
     use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope, ModifierSource};
@@ -1156,7 +1156,7 @@ fn push_scout_fame_bonus_modifier(
         ModifierDuration::Turn,
         ModifierScope::SelfScope,
         ModifierEffect::ScoutFameBonus {
-            revealed_enemy_ids,
+            token_id,
             fame: fame_bonus,
         },
     );

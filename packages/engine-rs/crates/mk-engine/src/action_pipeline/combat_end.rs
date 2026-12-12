@@ -143,7 +143,7 @@ fn summarize_combat_end(combat: &CombatState) -> CombatEndSummary {
             CombatEnemyOrigin::Summoned { token_id, color } => {
                 summoned_tokens_to_discard.push((token_id.clone(), *color));
             }
-            CombatEnemyOrigin::EncounterOnly | CombatEnemyOrigin::SummonedReturned => {}
+            CombatEnemyOrigin::EncounterOnly { .. } | CombatEnemyOrigin::SummonedReturned => {}
         }
     }
 

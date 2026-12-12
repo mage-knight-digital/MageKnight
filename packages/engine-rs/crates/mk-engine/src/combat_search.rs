@@ -1553,7 +1553,10 @@ impl KeyEncoder {
                 });
             }
             CombatEnemyOrigin::SummonedReturned => self.write_u8(2),
-            CombatEnemyOrigin::EncounterOnly => self.write_u8(3),
+            CombatEnemyOrigin::EncounterOnly { token_id } => {
+                self.write_u8(3);
+                self.write_option(token_id, |e, id| e.write_str(id.as_str()));
+            }
         }
     }
 
@@ -5277,6 +5280,39 @@ mod tests {
             combat_transposition_key(&solo_01),
             combat_transposition_key(&solo_10),
             "transposition key must preserve solo defeat permutation invariance"
+        );
+    }
+
+    #[test]
+    fn transposition_key_distinguishes_encounter_only_token_identities() {
+        use mk_data::enemy_piles::format_enemy_token_id;
+        use mk_types::ids::EnemyTokenId;
+        use mk_types::state::CombatEnemyOrigin;
+
+        let mut token_1_state = setup_combat_state(&[ENEMY_PROWLERS], vec![]);
+        token_1_state.combat.as_mut().unwrap().enemies[0].origin =
+            CombatEnemyOrigin::EncounterOnly {
+                token_id: Some(EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))),
+            };
+
+        let mut token_2_state = token_1_state.clone();
+        token_2_state.combat.as_mut().unwrap().enemies[0].origin =
+            CombatEnemyOrigin::EncounterOnly {
+                token_id: Some(EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 2))),
+            };
+
+        let mut untagged_state = token_1_state.clone();
+        untagged_state.combat.as_mut().unwrap().enemies[0].origin = CombatEnemyOrigin::default();
+
+        assert_ne!(
+            combat_transposition_key(&token_1_state),
+            combat_transposition_key(&token_2_state),
+            "EncounterOnly enemies with different token IDs must produce distinct transposition keys"
+        );
+        assert_ne!(
+            combat_transposition_key(&token_1_state),
+            combat_transposition_key(&untagged_state),
+            "EncounterOnly enemy with a token ID must differ from an untagged EncounterOnly enemy"
         );
     }
 }

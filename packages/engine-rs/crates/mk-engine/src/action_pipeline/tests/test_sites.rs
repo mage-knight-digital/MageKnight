@@ -5002,7 +5002,7 @@ fn city_conquest_places_shield_per_defeated_enemy() {
                     attacks_blocked: vec![],
                     attacks_damage_assigned: vec![],
                     attacks_cancelled: vec![],
-                    origin: CombatEnemyOrigin::EncounterOnly,
+                    origin: CombatEnemyOrigin::default(),
                 },
                 CombatEnemy {
                     instance_id: CombatInstanceId::from(INSTANCE_1),
@@ -5016,7 +5016,7 @@ fn city_conquest_places_shield_per_defeated_enemy() {
                     attacks_blocked: vec![],
                     attacks_damage_assigned: vec![],
                     attacks_cancelled: vec![],
-                    origin: CombatEnemyOrigin::EncounterOnly,
+                    origin: CombatEnemyOrigin::default(),
                 },
                 CombatEnemy {
                     instance_id: CombatInstanceId::from(INSTANCE_2),
@@ -5030,7 +5030,7 @@ fn city_conquest_places_shield_per_defeated_enemy() {
                     attacks_blocked: vec![],
                     attacks_damage_assigned: vec![],
                     attacks_cancelled: vec![],
-                    origin: CombatEnemyOrigin::EncounterOnly,
+                    origin: CombatEnemyOrigin::default(),
                 },
             ],
             ..CombatState::default()
@@ -5095,7 +5095,7 @@ fn keep_conquest_places_single_shield() {
                 attacks_blocked: vec![],
                 attacks_damage_assigned: vec![],
                 attacks_cancelled: vec![],
-                origin: CombatEnemyOrigin::EncounterOnly,
+                origin: CombatEnemyOrigin::default(),
             },
             CombatEnemy {
                 instance_id: CombatInstanceId::from("enemy_1"),
@@ -5109,7 +5109,7 @@ fn keep_conquest_places_single_shield() {
                 attacks_blocked: vec![],
                 attacks_damage_assigned: vec![],
                 attacks_cancelled: vec![],
-                origin: CombatEnemyOrigin::EncounterOnly,
+                origin: CombatEnemyOrigin::default(),
             },
         ],
         ..CombatState::default()
@@ -5584,7 +5584,7 @@ fn fortified_assault_rampaging_enemy_not_required_for_conquest() {
         attacks_blocked: vec![false],
         attacks_damage_assigned: vec![false],
         attacks_cancelled: vec![false],
-        origin: CombatEnemyOrigin::EncounterOnly,
+        origin: CombatEnemyOrigin::default(),
     });
 
     // Skip to Attack phase
@@ -5634,7 +5634,7 @@ fn setup_city_combat(state: &mut GameState, coord: HexCoord) {
             attacks_blocked: vec![false],
             attacks_damage_assigned: vec![false],
             attacks_cancelled: vec![false],
-            origin: CombatEnemyOrigin::EncounterOnly,
+            origin: CombatEnemyOrigin::default(),
         }],
         combat_hex_coord: Some(coord),
         is_at_fortified_site: true,
@@ -5993,7 +5993,7 @@ fn city_conquest_no_trigger_for_non_city_sites() {
             attacks_blocked: vec![false],
             attacks_damage_assigned: vec![false],
             attacks_cancelled: vec![false],
-            origin: CombatEnemyOrigin::EncounterOnly,
+            origin: CombatEnemyOrigin::default(),
         }],
         combat_hex_coord: Some(coord),
         ..CombatState::default()

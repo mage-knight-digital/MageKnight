@@ -508,7 +508,7 @@ impl PlayerState {
 
 /// Provenance of a combat enemy — keeps map-linked tokens, summoned tokens,
 /// and encounter-only enemies distinct during combat cleanup.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CombatEnemyOrigin {
     /// Linked to a specific enemy token on a specific map hex.
     MapToken {
@@ -523,8 +523,16 @@ pub enum CombatEnemyOrigin {
     /// Defeated summoned enemy whose token has already been returned to its discard pile.
     SummonedReturned,
     /// Encounter-only enemy not linked to any map hex (e.g., synthetic/training combat).
-    #[default]
-    EncounterOnly,
+    EncounterOnly {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token_id: Option<EnemyTokenId>,
+    },
+}
+
+impl Default for CombatEnemyOrigin {
+    fn default() -> Self {
+        Self::EncounterOnly { token_id: None }
+    }
 }
 
 /// Enemy instance in combat.
@@ -553,6 +561,16 @@ impl CombatEnemy {
                 self.origin,
                 CombatEnemyOrigin::Summoned { .. } | CombatEnemyOrigin::SummonedReturned
             )
+    }
+
+    /// Underlying enemy token identity, if this combat enemy originated from a concrete token.
+    pub fn token_id(&self) -> Option<&EnemyTokenId> {
+        match &self.origin {
+            CombatEnemyOrigin::MapToken { token_id, .. }
+            | CombatEnemyOrigin::Summoned { token_id, .. } => Some(token_id),
+            CombatEnemyOrigin::EncounterOnly { token_id } => token_id.as_ref(),
+            CombatEnemyOrigin::SummonedReturned => None,
+        }
     }
 }
 
