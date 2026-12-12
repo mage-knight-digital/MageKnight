@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import {
+  appendWsQueryParams,
   buildOnlineWsUrl,
   getRuntimeRustServerUrl,
   getRustServerHttpUrl,
@@ -56,5 +57,41 @@ describe("buildOnlineWsUrl", () => {
     expect(buildOnlineWsUrl("ws://localhost:3030/ws", "ABC123", "tok_xyz")).toBe(
       "ws://localhost:3030/ws?gameId=ABC123&sessionToken=tok_xyz"
     );
+  });
+});
+
+describe("appendWsQueryParams", () => {
+  it("merges query params onto absolute ws/wss URLs", () => {
+    expect(
+      appendWsQueryParams("wss://api.mageknightdigital.app/ws?gameId=ROOM1", {
+        protocolVersion: "1",
+      })
+    ).toBe("wss://api.mageknightdigital.app/ws?gameId=ROOM1&protocolVersion=1");
+  });
+
+  it("resolves relative WebSocket URLs against globalThis.location.href", () => {
+    const originalLocation = globalThis.location;
+    try {
+      Object.defineProperty(globalThis, "location", {
+        value: { href: "https://play.mageknightdigital.app/game/ABC" },
+        configurable: true,
+      });
+      expect(appendWsQueryParams("/ws?foo=bar", { protocolVersion: "1" })).toBe(
+        "wss://play.mageknightdigital.app/ws?foo=bar&protocolVersion=1"
+      );
+
+      Object.defineProperty(globalThis, "location", {
+        value: { href: "http://localhost:5173/" },
+        configurable: true,
+      });
+      expect(appendWsQueryParams("/ws", { protocolVersion: "1" })).toBe(
+        "ws://localhost:5173/ws?protocolVersion=1"
+      );
+    } finally {
+      Object.defineProperty(globalThis, "location", {
+        value: originalLocation,
+        configurable: true,
+      });
+    }
   });
 });

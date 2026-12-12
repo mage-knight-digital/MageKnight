@@ -6,9 +6,8 @@
 
 use mk_types::effect::{CardEffect, EffectCondition, ScalingFactor, UnitFilter};
 use mk_types::enums::{
-    BasicManaColor, CombatPhase, CombatType, Element, Hero, ManaColor, UnitState,
+    BasicManaColor, CombatPhase, CombatType, Element, Hero, ManaColor, Terrain, UnitState,
 };
-use mk_types::enums::Terrain;
 use mk_types::modifier::{
     CombatValueType, LeadershipBonusType, ModifierDuration, ModifierEffect, ModifierScope,
     RuleOverride, TerrainOrAll,
@@ -123,6 +122,14 @@ define_hero_skills!(BRAEVALAR_SKILLS => [
 // =============================================================================
 // Skill definition types
 // =============================================================================
+
+/// Stat reductions applied by Krang's Curse skill (shared across engine, UI labels, and RL encoding).
+pub const CURSE_ATTACK_REDUCTION: u32 = 1;
+pub const CURSE_ARMOR_REDUCTION: u32 = 1;
+
+/// Attack modifiers applied by Braevalar's Nature's Vengeance skill (shared across engine and narration).
+pub const NATURES_VENGEANCE_ATTACK_REDUCTION: u32 = 1;
+pub const NATURES_VENGEANCE_CENTER_ATTACK_BONUS: u32 = 1;
 
 /// How often a skill can be used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -656,7 +663,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         }),
         SKILL_GOLDYX_UNIVERSAL_POWER => Some(SkillDefinition {
             id: SKILL_GOLDYX_UNIVERSAL_POWER,
-            usage_type: SkillUsageType::OncePerRound,
+            usage_type: SkillUsageType::OncePerTurn,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: false,
             effect: Some(CardEffect::Noop),
@@ -786,7 +793,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
                 ],
             }),
         }),
-        // Leadership: +3 Block, +2 Attack, or +1 Ranged Attack bonus to next unit activation
+        // Leadership: Turn-duration LeadershipBonus modifier (+3 Block, +2 Attack, or +1 Ranged Attack)
         SKILL_NOROWAS_LEADERSHIP => Some(SkillDefinition {
             id: SKILL_NOROWAS_LEADERSHIP,
             usage_type: SkillUsageType::OncePerTurn,
@@ -948,7 +955,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         }),
         SKILL_WOLFHAWK_KNOW_YOUR_PREY => Some(SkillDefinition {
             id: SKILL_WOLFHAWK_KNOW_YOUR_PREY,
-            usage_type: SkillUsageType::OncePerTurn,
+            usage_type: SkillUsageType::OncePerRound,
             phase_restriction: SkillPhaseRestriction::CombatOnly,
             is_motivation: false,
             effect: Some(CardEffect::Noop), // Custom handler
@@ -1105,7 +1112,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         // draw 1 card if mana color is Red (bonus) or player has strictly lowest fame.
         SKILL_KRANG_REGENERATE => Some(SkillDefinition {
             id: SKILL_KRANG_REGENERATE,
-            usage_type: SkillUsageType::OncePerRound,
+            usage_type: SkillUsageType::OncePerTurn,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: false,
             effect: Some(CardEffect::Noop), // Custom handler
@@ -1293,7 +1300,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
         // draw 1 card if mana color is Green (bonus) or player has strictly lowest fame.
         SKILL_BRAEVALAR_REGENERATE => Some(SkillDefinition {
             id: SKILL_BRAEVALAR_REGENERATE,
-            usage_type: SkillUsageType::OncePerRound,
+            usage_type: SkillUsageType::OncePerTurn,
             phase_restriction: SkillPhaseRestriction::NoCombat,
             is_motivation: false,
             effect: Some(CardEffect::Noop), // Custom handler
@@ -1310,44 +1317,112 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
     }
 }
 
-/// Human-readable description of what a skill does when activated.
-/// Returns the effect's `describe()` for standard skills, or a manual
-/// description for custom-handler skills (whose effect is `Noop`).
+/// Human-readable description of what a skill does in the current engine.
+/// Uses manual descriptions only for custom-handler (`CardEffect::Noop`) and
+/// passive/stub skills, and derives data-driven skill descriptions directly from
+/// `SkillDefinition::effect` and `get_passive_modifiers()`.
 pub fn get_skill_description(id: &str) -> Option<String> {
-    // Manual descriptions for custom-handler skills
+    if id == SKILL_KRANG_CURSE {
+        return Some(format!(
+            "Enemy Attack -{CURSE_ATTACK_REDUCTION} (min 0), or Armor -{CURSE_ARMOR_REDUCTION} (min 1, not Arcane Immune)"
+        ));
+    }
+    if id == SKILL_BRAEVALAR_NATURES_VENGEANCE {
+        return Some(format!(
+            "Enemy Attack -{NATURES_VENGEANCE_ATTACK_REDUCTION} and Cumbersome; place in center (+{NATURES_VENGEANCE_CENTER_ATTACK_BONUS} enemy Attack to others not yet implemented)"
+        ));
+    }
+
+    // Manual descriptions strictly for custom-handler (`Noop`) and passive/stub skills.
     let manual: Option<&str> = match id {
         SKILL_ARYTHEA_POWER_OF_PAIN => Some("Wounds playable sideways as 2"),
-        SKILL_ARYTHEA_INVOCATION => Some("Discard a card, play an AA from offer"),
-        SKILL_ARYTHEA_POLARIZATION => Some("Convert a mana crystal to another color"),
-        SKILL_ARYTHEA_RITUAL_OF_PAIN => Some("Discard wounds for crystals and cards"),
-        SKILL_TOVAK_I_DONT_GIVE_A_DAMN => Some("Move 2, ignore terrain costs"),
-        SKILL_TOVAK_WHO_NEEDS_MAGIC => Some("Play next card as powered without mana"),
-        SKILL_TOVAK_MANA_OVERLOAD => Some("Take gold dice from the Source"),
-        SKILL_GOLDYX_UNIVERSAL_POWER => Some("Consume mana for color-matched bonuses"),
-        SKILL_GOLDYX_SOURCE_OPENING => Some("Reroll and swap Source dice"),
-        SKILL_NOROWAS_BONDS_OF_LOYALTY => Some("Extra command token (passive)"),
-        SKILL_NOROWAS_PRAYER_OF_WEATHER => Some("Gain mana matching time of day"),
-        SKILL_WOLFHAWK_KNOW_YOUR_PREY => Some("Negate an enemy ability"),
-        SKILL_WOLFHAWK_DUELING => Some("Auto-block one enemy"),
-        SKILL_WOLFHAWK_WOLFS_HOWL => Some("Recruit at -3 influence discount"),
-        SKILL_KRANG_REGENERATE => Some("Return Red mana to cure a wound"),
+        SKILL_ARYTHEA_INVOCATION => {
+            Some("Discard a card for White/Green mana, or throw away a Wound for Red/Black mana")
+        }
+        SKILL_ARYTHEA_POLARIZATION => {
+            Some("Convert 1 mana to opposite color (Day: Black to basic, no Spells; Night: Gold to Black)")
+        }
+        SKILL_ARYTHEA_RITUAL_OF_PAIN => {
+            Some("Throw away up to 2 Wounds; place in center (returner plays Wounds sideways as 3)")
+        }
+        SKILL_TOVAK_I_DONT_GIVE_A_DAMN => {
+            Some("Play cards sideways as 2 (or 3 for Advanced Actions, Spells, Artifacts)")
+        }
+        SKILL_TOVAK_WHO_NEEDS_MAGIC => {
+            Some("Play cards sideways as 2 (or 3 without using Source dice)")
+        }
+        SKILL_TOVAK_MANA_OVERLOAD => {
+            Some("Gain 1 non-Gold mana; place in center (+4 to next matching powered card)")
+        }
+        SKILL_GOLDYX_UNIVERSAL_POWER => {
+            Some("Spend 1 mana: play cards sideways as 3 (4 if card matches color)")
+        }
+        SKILL_GOLDYX_SOURCE_OPENING => {
+            Some("Optionally reroll a Source die; place in center (returner gets +1 Source die)")
+        }
+        SKILL_NOROWAS_BONDS_OF_LOYALTY => {
+            Some("Extra command slot and -5 Influence unit recruit discount (passive)")
+        }
+        SKILL_NOROWAS_PRAYER_OF_WEATHER => {
+            Some("Terrain costs -2 (min 1) this turn; place in center (returner gets -1)")
+        }
+        SKILL_WOLFHAWK_KNOW_YOUR_PREY => {
+            Some("Remove an enemy ability, resistance, or elemental attack property")
+        }
+        SKILL_WOLFHAWK_DUELING => {
+            Some("Block 1; +1 Attack vs target enemy (+1 Fame if defeated without units)")
+        }
+        SKILL_WOLFHAWK_WOLFS_HOWL => Some("Play cards sideways as 4 + empty command slots"),
+        SKILL_KRANG_REGENERATE => {
+            Some("Pay 1 mana to cure a Wound (draw 1 if Red/Gold mana or strictly lowest Fame in multiplayer)")
+        }
         SKILL_KRANG_PUPPET_MASTER => Some("Use a defeated enemy as Attack or Block"),
-        SKILL_KRANG_MASTER_OF_CHAOS => Some("Swap gold die for any color"),
-        SKILL_KRANG_CURSE => Some("Weaken an enemy's attacks or resistances"),
-        SKILL_BRAEVALAR_FORKED_LIGHTNING => Some("Deal Ice 3 split across enemies"),
-        SKILL_BRAEVALAR_SHAPESHIFT => Some("Copy a hand card as a different effect type"),
-        SKILL_BRAEVALAR_SECRET_WAYS => Some("Move through lake/swamp at reduced cost"),
-        SKILL_BRAEVALAR_REGENERATE => Some("Return Green mana to cure a wound and draw"),
-        SKILL_BRAEVALAR_NATURES_VENGEANCE => Some("Convert defeated enemies into combat bonuses"),
+        SKILL_KRANG_MASTER_OF_CHAOS => {
+            Some("Rotate chaos shield clockwise for a color-based effect")
+        }
+        SKILL_KRANG_MANA_ENHANCEMENT => {
+            Some("On powered card play or mana-powered unit/effect payment, gain that basic crystal; place in center (returner gains 1 mana)")
+        }
+        SKILL_BRAEVALAR_FORKED_LIGHTNING => {
+            Some("Ranged ColdFire Attack 1 against up to 3 different enemies")
+        }
+        SKILL_BRAEVALAR_SHAPESHIFT => {
+            Some("Select a Basic Action card's target type (transformation not yet implemented)")
+        }
+        SKILL_BRAEVALAR_SECRET_WAYS => {
+            Some("Move 1; pay Blue mana for Lakes at cost 2 (passive: Mountains cost 5, safe)")
+        }
+        SKILL_BRAEVALAR_REGENERATE => {
+            Some("Pay 1 mana to cure a Wound (draw 1 if Green/Gold mana or strictly lowest Fame in multiplayer)")
+        }
         _ => None,
     };
     if let Some(desc) = manual {
         return Some(desc.to_string());
     }
-    // Fall back to the effect's describe() for standard skills
-    get_skill(id)
+
+    let mut desc = get_skill(id)
         .and_then(|def| def.effect)
-        .and_then(|e| e.describe())
+        .and_then(|effect| effect.describe())?;
+
+    // Engine-level skill nuances not encoded in `CardEffect`.
+    if id == SKILL_KRANG_BATTLE_FRENZY {
+        desc.push_str(" (flips face-down)");
+    } else if id == SKILL_NOROWAS_LEADERSHIP {
+        desc.push_str(" (this turn; unit bonuses not yet implemented)");
+    }
+
+    let passives: Vec<String> = get_passive_modifiers(id)
+        .iter()
+        .filter_map(ModifierEffect::describe)
+        .collect();
+    if !passives.is_empty() {
+        desc.push_str(" (passive: ");
+        desc.push_str(&passives.join(", "));
+        desc.push(')');
+    }
+
+    Some(desc)
 }
 
 /// Helper to create a stub skill definition (effect not yet implemented).
@@ -1728,5 +1803,115 @@ mod tests {
                 .unwrap_or_else(|| panic!("exported skill constant '{constant}' did not resolve"));
             assert_eq!(def.id, expected_wire);
         }
+    }
+
+    #[test]
+    fn all_70_skills_have_exact_non_broken_descriptions() {
+        let expected: &[(&str, &str)] = &[
+            // Arythea (10)
+            (SKILL_ARYTHEA_DARK_PATHS, "Move 1 (Day) or Move 2 (Night/Underground)"),
+            (SKILL_ARYTHEA_BURNING_POWER, "Siege Attack 1 OR Siege Attack 1 Fire"),
+            (SKILL_ARYTHEA_HOT_SWORDSMANSHIP, "Attack 2 OR Attack 2 Fire"),
+            (SKILL_ARYTHEA_DARK_NEGOTIATION, "Influence 2 (Day) or Influence 3 (Night/Underground)"),
+            (SKILL_ARYTHEA_DARK_FIRE_MAGIC, "Red Crystal, (Red Mana 1 OR Black Mana 1)"),
+            (SKILL_ARYTHEA_POWER_OF_PAIN, "Wounds playable sideways as 2"),
+            (SKILL_ARYTHEA_INVOCATION, "Discard a card for White/Green mana, or throw away a Wound for Red/Black mana"),
+            (SKILL_ARYTHEA_POLARIZATION, "Convert 1 mana to opposite color (Day: Black to basic, no Spells; Night: Gold to Black)"),
+            (SKILL_ARYTHEA_MOTIVATION, "Draw 2, Red Mana 1 if lowest Fame"),
+            (SKILL_ARYTHEA_RITUAL_OF_PAIN, "Throw away up to 2 Wounds; place in center (returner plays Wounds sideways as 3)"),
+            // Tovak (10)
+            (SKILL_TOVAK_DOUBLE_TIME, "Move 2 (Day) or Move 1 (Night)"),
+            (SKILL_TOVAK_NIGHT_SHARPSHOOTING, "Ranged Attack 1 (Day) or Ranged Attack 2 (Night/Underground)"),
+            (SKILL_TOVAK_COLD_SWORDSMANSHIP, "Attack 2 OR Attack 2 Ice"),
+            (SKILL_TOVAK_SHIELD_MASTERY, "Block 3 OR Block 2 Fire OR Block 2 Ice"),
+            (SKILL_TOVAK_RESISTANCE_BREAK, "Enemy Armor -1 per resistance (min 1, not Arcane Immune)"),
+            (SKILL_TOVAK_I_FEEL_NO_PAIN, "Discard Wound → Draw 1"),
+            (SKILL_TOVAK_I_DONT_GIVE_A_DAMN, "Play cards sideways as 2 (or 3 for Advanced Actions, Spells, Artifacts)"),
+            (SKILL_TOVAK_WHO_NEEDS_MAGIC, "Play cards sideways as 2 (or 3 without using Source dice)"),
+            (SKILL_TOVAK_MOTIVATION, "Draw 2, Blue Mana 1 if lowest Fame"),
+            (SKILL_TOVAK_MANA_OVERLOAD, "Gain 1 non-Gold mana; place in center (+4 to next matching powered card)"),
+            // Goldyx (10)
+            (SKILL_GOLDYX_FREEZING_POWER, "Siege Attack 1 OR Siege Attack 1 Ice"),
+            (SKILL_GOLDYX_POTION_MAKING, "Healing 2"),
+            (SKILL_GOLDYX_WHITE_CRYSTAL_CRAFT, "Blue Crystal, White Mana 1"),
+            (SKILL_GOLDYX_GREEN_CRYSTAL_CRAFT, "Blue Crystal, Green Mana 1"),
+            (SKILL_GOLDYX_RED_CRYSTAL_CRAFT, "Blue Crystal, Red Mana 1"),
+            (SKILL_GOLDYX_GLITTERING_FORTUNE, "Influence 1 per crystal color"),
+            (SKILL_GOLDYX_FLIGHT, "All terrain cost 0, Ignore provocation, Move 1 OR All terrain cost 1, Ignore provocation, Move 2"),
+            (SKILL_GOLDYX_UNIVERSAL_POWER, "Spend 1 mana: play cards sideways as 3 (4 if card matches color)"),
+            (SKILL_GOLDYX_MOTIVATION, "Draw 2, Green Mana 1 if lowest Fame"),
+            (SKILL_GOLDYX_SOURCE_OPENING, "Optionally reroll a Source die; place in center (returner gets +1 Source die)"),
+            // Norowas (10)
+            (SKILL_NOROWAS_FORWARD_MARCH, "Move 1 per Ready unwounded unit (max 3)"),
+            (SKILL_NOROWAS_DAY_SHARPSHOOTING, "Ranged Attack 2 (Day) or Ranged Attack 1 (Night/Underground)"),
+            (SKILL_NOROWAS_INSPIRATION, "Ready unit OR Heal unit"),
+            (SKILL_NOROWAS_BRIGHT_NEGOTIATION, "Influence 3 (Day) or Influence 2 (Night/Underground)"),
+            (SKILL_NOROWAS_LEAVES_IN_THE_WIND, "Green Crystal, White Mana 1"),
+            (SKILL_NOROWAS_WHISPERS_IN_THE_TREETOPS, "White Crystal, Green Mana 1"),
+            (SKILL_NOROWAS_LEADERSHIP, "Units Block +3 OR Units Attack +2 OR Units Ranged Attack +1 (this turn; unit bonuses not yet implemented)"),
+            (SKILL_NOROWAS_BONDS_OF_LOYALTY, "Extra command slot and -5 Influence unit recruit discount (passive)"),
+            (SKILL_NOROWAS_MOTIVATION, "Draw 2, White Mana 1 if lowest Fame"),
+            (SKILL_NOROWAS_PRAYER_OF_WEATHER, "Terrain costs -2 (min 1) this turn; place in center (returner gets -1)"),
+            // Wolfhawk (10)
+            (SKILL_WOLFHAWK_REFRESHING_BATH, "Healing 1, Blue Crystal"),
+            (SKILL_WOLFHAWK_REFRESHING_BREEZE, "Healing 1, White Crystal"),
+            (SKILL_WOLFHAWK_HAWK_EYES, "Move 1, Moving reveals newly in-range garrisons at distance 2 (Day) or Explore cost -1 (Night/Underground)"),
+            (SKILL_WOLFHAWK_ON_HER_OWN, "Influence 3 (if no unit recruited this turn) or Influence 1"),
+            (SKILL_WOLFHAWK_DEADLY_AIM, "Ranged Attack 1 (Ranged/Siege phase) or Attack 2 (Attack phase)"),
+            (SKILL_WOLFHAWK_KNOW_YOUR_PREY, "Remove an enemy ability, resistance, or elemental attack property"),
+            (SKILL_WOLFHAWK_TAUNT, "Enemy Attack -1 OR Enemy Attack +2, Enemy Armor -2 (min 1)"),
+            (SKILL_WOLFHAWK_DUELING, "Block 1; +1 Attack vs target enemy (+1 Fame if defeated without units)"),
+            (SKILL_WOLFHAWK_MOTIVATION, "Draw 2, Fame 1 if lowest Fame"),
+            (SKILL_WOLFHAWK_WOLFS_HOWL, "Play cards sideways as 4 + empty command slots"),
+            // Krang (10)
+            (SKILL_KRANG_SPIRIT_GUIDES, "Move 1, Block +1"),
+            (SKILL_KRANG_BATTLE_HARDENED, "Reduce next matching Physical hit assigned to hero by 2 OR Reduce next matching Fire/Ice/ColdFire hit assigned to hero by 1"),
+            (SKILL_KRANG_BATTLE_FRENZY, "Attack 2 OR Attack 4 (flips face-down)"),
+            (SKILL_KRANG_SHAMANIC_RITUAL, "Red Mana 1 OR Blue Mana 1 OR Green Mana 1 OR White Mana 1 OR Gold Mana 1 OR Black Mana 1"),
+            (SKILL_KRANG_REGENERATE, "Pay 1 mana to cure a Wound (draw 1 if Red/Gold mana or strictly lowest Fame in multiplayer)"),
+            (SKILL_KRANG_ARCANE_DISGUISE, "Influence 2 OR Ignore reputation"),
+            (SKILL_KRANG_PUPPET_MASTER, "Use a defeated enemy as Attack or Block"),
+            (SKILL_KRANG_MASTER_OF_CHAOS, "Rotate chaos shield clockwise for a color-based effect"),
+            (SKILL_KRANG_CURSE, "Enemy Attack -1 (min 0), or Armor -1 (min 1, not Arcane Immune)"),
+            (SKILL_KRANG_MANA_ENHANCEMENT, "On powered card play or mana-powered unit/effect payment, gain that basic crystal; place in center (returner gains 1 mana)"),
+            // Braevalar (10)
+            (SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE, "Reduce next matching Fire/Ice hit assigned to hero by 2 OR Reduce next matching Physical/ColdFire hit assigned to hero by 1"),
+            (SKILL_BRAEVALAR_FERAL_ALLIES, "Attack 1 OR Enemy Attack -1 (passive: Explore cost -1)"),
+            (SKILL_BRAEVALAR_THUNDERSTORM, "(Green Mana 1 OR Blue Mana 1), (Green Mana 1 OR White Mana 1)"),
+            (SKILL_BRAEVALAR_LIGHTNING_STORM, "(Blue Mana 1 OR Green Mana 1), (Blue Mana 1 OR Red Mana 1)"),
+            (SKILL_BRAEVALAR_BEGUILE, "Influence 4 (Magical Glade) or Influence 2 (fortified site) or Influence 3"),
+            (SKILL_BRAEVALAR_FORKED_LIGHTNING, "Ranged ColdFire Attack 1 against up to 3 different enemies"),
+            (SKILL_BRAEVALAR_SHAPESHIFT, "Select a Basic Action card's target type (transformation not yet implemented)"),
+            (SKILL_BRAEVALAR_SECRET_WAYS, "Move 1; pay Blue mana for Lakes at cost 2 (passive: Mountains cost 5, safe)"),
+            (SKILL_BRAEVALAR_REGENERATE, "Pay 1 mana to cure a Wound (draw 1 if Green/Gold mana or strictly lowest Fame in multiplayer)"),
+            (SKILL_BRAEVALAR_NATURES_VENGEANCE, "Enemy Attack -1 and Cumbersome; place in center (+1 enemy Attack to others not yet implemented)"),
+        ];
+
+        let all_hero_skills: Vec<&str> = crate::heroes::ALL_HEROES
+            .iter()
+            .flat_map(|&hero| get_hero_skill_ids(hero).iter().copied())
+            .collect();
+        assert_eq!(all_hero_skills.len(), 70);
+        assert_eq!(expected.len(), all_hero_skills.len());
+
+        for (idx, &(id, expected_desc)) in expected.iter().enumerate() {
+            assert_eq!(
+                all_hero_skills[idx], id,
+                "canonical hero skill order drifted at index {idx}"
+            );
+            let actual = get_skill_description(id)
+                .unwrap_or_else(|| panic!("get_skill_description({id}) returned None"));
+            assert_eq!(
+                actual, expected_desc,
+                "get_skill_description({id}) mismatch"
+            );
+            for broken in ["Move 0", "Influence 0", "Target enemy"] {
+                assert!(
+                    !actual.contains(broken),
+                    "get_skill_description({id}) contained broken fallback '{broken}': {actual}"
+                );
+            }
+        }
+        assert!(get_skill_description("nonexistent_skill").is_none());
     }
 }

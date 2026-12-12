@@ -204,7 +204,7 @@ fn curse_reduces_block_requirement_for_the_targeted_attack() {
     combat.phase = CombatPhase::Block;
     let target = combat.enemies[0].instance_id.clone();
     execute_curse_attack_index(&mut state, 0, &SkillId::from(SKILL_KRANG_CURSE), target.as_str(), 0);
-    state.players[0].combat_accumulator.block_elements.physical = 2;
+    state.players[0].combat_accumulator.block_elements.physical = 3;
 
     let mut undo = UndoStack::new();
     let result = apply_enumerated(&mut state, &mut undo, |action| {
@@ -214,7 +214,7 @@ fn curse_reduces_block_requirement_for_the_targeted_attack() {
     assert!(result.events.iter().any(|event| matches!(
         event,
         mk_types::events::GameEvent::BlockDeclared {
-            required_block: 2,
+            required_block: 3,
             success: true,
             ..
         }
@@ -1747,7 +1747,7 @@ fn all_damage_blocked_flag_true_when_all_defeated() {
 // BurningShieldActive consumption tests
 // =========================================================================
 
-fn push_burning_shield_modifier(
+pub(super) fn push_burning_shield_modifier(
     state: &mut GameState,
     player_idx: usize,
     mode: mk_types::modifier::BurningShieldMode,
@@ -1780,7 +1780,7 @@ fn burning_shield_can_block_an_attack_reduced_to_zero() {
     let combat = state.combat.as_mut().unwrap();
     combat.phase = CombatPhase::Block;
     let target = combat.enemies[0].instance_id.clone();
-    for _ in 0..2 {
+    for _ in 0..3 {
         execute_curse_attack_index(&mut state, 0, &SkillId::from(SKILL_KRANG_CURSE), target.as_str(), 0);
     }
     push_burning_shield_modifier(
@@ -3856,19 +3856,22 @@ fn issue_1209_enemy_stat_exclude_resistance_checks_enemy_id() {
 #[test]
 fn issue_1209_curse_attack_index_applies_only_to_targeted_attack() {
     // Hydra: 3 Physical attacks of damage 2 each. Hero armor = 2.
-    // Curse targets attack_index = 0 with -2 attack (min 0).
+    // Two Curses target attack_index = 0 with -1 attack each (total -2, min 0).
     // Attack 0 -> 0 damage (0 wounds), Attack 1 -> 2 damage (1 wound).
     let mut state = setup_combat_game(&[ENEMY_HYDRA]);
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
     state.players[0].armor = 2;
 
-    execute_curse_attack_index(
-        &mut state,
-        0,
-        &mk_types::ids::SkillId::from(SKILL_KRANG_CURSE),
-        "enemy_0",
-        0,
-    );
+    let target = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+    for _ in 0..2 {
+        execute_curse_attack_index(
+            &mut state,
+            0,
+            &mk_types::ids::SkillId::from(SKILL_KRANG_CURSE),
+            target.as_str(),
+            0,
+        );
+    }
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -4355,20 +4358,23 @@ fn issue_1209_destroyed_one_unit_modifier_does_not_transfer_to_next_unit() {
 #[test]
 fn issue_1209_curse_attack_index_auto_assign_hero_only_reduces_targeted_attack() {
     // Hydra: 3 attacks of damage 2 each. Hero armor = 2. No units -> auto-assign on Block->AssignDamage.
-    // Curse targets attack_index = 1 (-2 attack, min 0).
+    // Two Curses target attack_index = 1 (-1 attack each, total -2, min 0).
     // Auto-assign should deal 1 wound (attack 0) + 0 wounds (attack 1) + 1 wound (attack 2) = 2 wounds.
     let mut state = setup_combat_game(&[ENEMY_HYDRA]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
     state.players[0].armor = 2;
     state.players[0].units.clear();
 
-    execute_curse_attack_index(
-        &mut state,
-        0,
-        &mk_types::ids::SkillId::from(SKILL_KRANG_CURSE),
-        "enemy_0",
-        1,
-    );
+    let target = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+    for _ in 0..2 {
+        execute_curse_attack_index(
+            &mut state,
+            0,
+            &mk_types::ids::SkillId::from(SKILL_KRANG_CURSE),
+            target.as_str(),
+            1,
+        );
+    }
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -4388,7 +4394,7 @@ fn issue_1209_curse_attack_index_auto_assign_hero_only_reduces_targeted_attack()
 #[test]
 fn issue_1209_curse_attack_index_skips_zeroed_attack_in_enumeration_and_unit_assign() {
     // Hydra: 3 attacks of damage 2 each. With a unit present, AssignDamage is interactive.
-    // Curse reduces attack_index = 0 from 2 -> 0.
+    // Two Curses reduce attack_index = 0 from 2 -> 0 (-1 each).
     // Enumeration should skip attack 0 and offer attack 1 first.
     let mut state = setup_combat_game(&[ENEMY_HYDRA]);
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
@@ -4404,13 +4410,16 @@ fn issue_1209_curse_attack_index_skips_zeroed_attack_in_enumeration_and_unit_ass
         mana_token: None,
     });
 
-    execute_curse_attack_index(
-        &mut state,
-        0,
-        &mk_types::ids::SkillId::from(SKILL_KRANG_CURSE),
-        "enemy_0",
-        0,
-    );
+    let target = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+    for _ in 0..2 {
+        execute_curse_attack_index(
+            &mut state,
+            0,
+            &mk_types::ids::SkillId::from(SKILL_KRANG_CURSE),
+            target.as_str(),
+            0,
+        );
+    }
 
     let undo = UndoStack::new();
     let legal = crate::legal_actions::enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -4916,7 +4925,7 @@ fn clear_hex_for_plains(state: &mut GameState, coord: mk_types::hex::HexCoord) {
     hex.shield_tokens.clear();
 }
 
-fn clear_all_hexes_for_plains(state: &mut GameState) {
+pub(super) fn clear_all_hexes_for_plains(state: &mut GameState) {
     for hex in state.map.hexes.values_mut() {
         hex.terrain = Terrain::Plains;
         hex.site = None;
@@ -6306,7 +6315,7 @@ fn convert_influence_to_block_uses_best_matching_rate_and_rejects_partial_spend(
 
 
 /// Assert exactly one `CombatEnded` with the given outcome.
-fn assert_combat_ended(
+pub(super) fn assert_combat_ended(
     events: &[mk_types::events::GameEvent],
     victory: bool,
     defeated: u32,
@@ -6989,4 +6998,65 @@ fn non_attack_defeat_paths_apply_scout_fame_reputation_and_defeat_counter() {
         assert_eq!(state.players[0].reputation, expected_rep);
         assert_eq!(state.players[0].enemies_defeated_this_turn, 1);
     }
+}
+
+#[test]
+fn sideways_and_unit_attacks_apply_coldfire_and_siege_modifiers_via_combat_helper() {
+    const PEASANTS_INSTANCE_ID: &str = "peasants_1";
+    const MOD_CF: &str = "altem_cf";
+    const MOD_SIEGE: &str = "altem_siege";
+
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0]
+        .units
+        .push(crate::make_unit(PEASANTS_INSTANCE_ID, UNIT_PEASANTS, 1, false));
+    let pid = state.players[0].id.clone();
+    for (mod_id, effect) in [
+        (MOD_CF, mk_types::modifier::ModifierEffect::TransformAttacksColdFire),
+        (MOD_SIEGE, mk_types::modifier::ModifierEffect::AddSiegeToAttacks),
+    ] {
+        state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+            id: mk_types::ids::ModifierId::from(mod_id),
+            source: mk_types::modifier::ModifierSource::Card {
+                card_id: CardId::from(UNIT_ALTEM_MAGES),
+                player_id: pid.clone(),
+            },
+            duration: mk_types::modifier::ModifierDuration::Combat,
+            scope: mk_types::modifier::ModifierScope::SelfScope,
+            effect,
+            created_at_round: 1,
+            created_by_player_id: pid.clone(),
+        });
+    }
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::PlayCardSideways {
+                sideways_as: SidewaysAs::Attack,
+                ..
+            }
+        )
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::ActivateUnit {
+                unit_instance_id,
+                ability_index: 0,
+            } if unit_instance_id.as_str() == PEASANTS_INSTANCE_ID
+        )
+    });
+
+    // Sideways Attack (1) + Peasants Attack (2) = 3 normal ColdFire + 3 siege ColdFire.
+    let atk = &state.players[0].combat_accumulator.attack;
+    assert_eq!(atk.normal, 3);
+    assert_eq!(atk.normal_elements.cold_fire, 3);
+    assert_eq!(atk.normal_elements.physical, 0);
+    assert_eq!(atk.siege, 3);
+    assert_eq!(atk.siege_elements.cold_fire, 3);
+    assert_eq!(atk.siege_elements.physical, 0);
 }

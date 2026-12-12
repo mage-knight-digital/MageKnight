@@ -4,6 +4,7 @@ import {
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
   SERVER_MSG_ERROR,
   SERVER_MSG_GAME_STARTED,
+  SERVER_MSG_HELLO,
   SERVER_MSG_LOBBY_UPDATE,
   SERVER_MSG_LOCAL_SESSION_CREATED,
   SERVER_MSG_PONG,
@@ -142,6 +143,8 @@ export function isActionToken(value: unknown): value is LegalAction {
 function isServerMessage(value: unknown): value is ServerMessage {
   if (!isRecord(value)) return false;
   switch (value["type"]) {
+    case SERVER_MSG_HELLO:
+      return isCounter(value["protocolVersion"]);
     case SERVER_MSG_STATE_UPDATE:
       return isSnapshot(value["state"]) &&
         isCounter(value["epoch"]) &&

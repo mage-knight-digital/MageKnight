@@ -147,3 +147,37 @@ fn contract_challenge_rampaging_executable() {
     let undo = UndoStack::new();
     assert_all_executable(&state, &undo, 0);
 }
+
+#[test]
+fn challenge_rampaging_only_adjacent_not_distance_2() {
+    use crate::movement::tests::{grant_ambush_modifier, place_test_rampaging};
+    let mut state = setup_game(vec![CARD_MARCH]);
+    // Grant Ambush globally via real modifier; distance-2 enemy must still NOT be challengeable.
+    grant_ambush_modifier(&mut state, ModifierScope::AllEnemies);
+    place_test_rampaging(&mut state, HexCoord::new(2, 0), ENEMY_PROWLERS, 1);
+
+    let legal_d2_only = enumerate_legal_actions(&state, 0);
+    let challenges_d2: Vec<_> = legal_d2_only
+        .actions
+        .iter()
+        .filter(|a| matches!(a, LegalAction::ChallengeRampaging { .. }))
+        .collect();
+    assert!(
+        challenges_d2.is_empty(),
+        "Rampaging Ambush enemy at distance 2 must not be challengeable"
+    );
+
+    // Place rampaging enemy at distance 1 (1,0) — only distance 1 is challengeable.
+    place_test_rampaging(&mut state, HexCoord::new(1, 0), ENEMY_PROWLERS, 2);
+
+    let legal_both = enumerate_legal_actions(&state, 0);
+    let challenges_both: Vec<_> = legal_both
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::ChallengeRampaging { hex } => Some(*hex),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(challenges_both, vec![HexCoord::new(1, 0)]);
+}

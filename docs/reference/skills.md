@@ -144,7 +144,7 @@ Braevalar focuses on nature, elemental magic, and terrain mastery.
 | **Forked Lightning** | Once/Turn | Ranged Cold Fire Attack 1 against up to 3 different enemies |
 | **Shapeshift** | Once/Turn | One Basic Action with fixed Move/Attack/Block instead gives same amount of one of the other two. Elements preserved. |
 | **Secret Ways** | Once/Turn | Move 1. May enter mountains for 5 Move (safe space). Pay blue mana: may enter lakes for 2 Move (safe at end of turn). |
-| **Regenerate** | Once/Turn | Pay mana of any color, discard Wound. If red mana or lowest Fame: also draw a card. |
+| **Regenerate** | Once/Turn | Pay mana of any color, discard Wound. If green mana or lowest Fame: also draw a card. |
 | **Nature's Vengeance** | Interactive | Once/Round: reduce enemy attack by 1, that enemy gains Cumbersome. Place in center: until your next turn, all other enemies get +1 attack in Block phase. |
 
 ---
@@ -153,7 +153,7 @@ Braevalar focuses on nature, elemental magic, and terrain mastery.
 
 - Each hero has 10 unique skills (70 total)
 - **Motivation** appears on all heroes but grants different colored mana based on the hero
-- **Regenerate** appears on both Krang and Braevalar with identical effects
+- **Regenerate** appears on both Krang and Braevalar (Krang draws on Red mana, Braevalar on Green mana)
 - Interactive skills affect all players and are placed in the center of the table
 - Skills cannot be used more than once per turn (even "once per turn" skills)
 - Flip-based skills remain face-down until the start of the next Round

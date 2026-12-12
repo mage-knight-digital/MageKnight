@@ -4,9 +4,11 @@
 //! (`SelfScope`, `OtherPlayers`, `AllPlayers`, `OneUnit`, `AllUnits`, `OneEnemy`,
 //! `AllEnemies`), and the **target** being queried (`Player`, `Unit`, `Enemy`).
 
+use mk_types::enums::Element;
 use mk_types::ids::{ModifierId, PlayerId};
 use mk_types::modifier::{
-    ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, RuleOverride,
+    ActiveModifier, CombatValueType, ModifierDuration, ModifierEffect, ModifierScope,
+    ModifierSource, RuleOverride,
 };
 use mk_types::state::GameState;
 
@@ -216,6 +218,54 @@ pub fn expire_modifiers_turn_start(modifiers: &mut Vec<ActiveModifier>, player_i
 /// Expire all modifiers with `Round` duration.
 pub fn expire_modifiers_round_end(modifiers: &mut Vec<ActiveModifier>) {
     modifiers.retain(|m| m.duration != ModifierDuration::Round);
+}
+
+/// Best (lowest) non-zero move-to-attack conversion rate for `attack_type`,
+/// optionally constrained to rates dividing `spend`.
+pub fn effective_move_to_attack_cost(
+    modifiers: &[ActiveModifier],
+    player_id: &PlayerId,
+    attack_type: CombatValueType,
+    spend: Option<u32>,
+) -> Option<u32> {
+    modifiers_for(modifiers, ModifierTarget::Player(player_id))
+        .filter_map(|m| match &m.effect {
+            ModifierEffect::MoveToAttackConversion {
+                cost_per_point,
+                attack_type: at,
+            } if *at == attack_type
+                && *cost_per_point > 0
+                && spend.is_none_or(|points| points > 0 && points.is_multiple_of(*cost_per_point)) =>
+            {
+                Some(*cost_per_point)
+            }
+            _ => None,
+        })
+        .min()
+}
+
+/// Best (lowest) non-zero influence-to-block conversion rate for `element`,
+/// optionally constrained to rates dividing `spend`.
+pub fn effective_influence_to_block_cost(
+    modifiers: &[ActiveModifier],
+    player_id: &PlayerId,
+    element: Option<Element>,
+    spend: Option<u32>,
+) -> Option<u32> {
+    modifiers_for(modifiers, ModifierTarget::Player(player_id))
+        .filter_map(|m| match &m.effect {
+            ModifierEffect::InfluenceToBlockConversion {
+                cost_per_point,
+                element: el,
+            } if *el == element
+                && *cost_per_point > 0
+                && spend.is_none_or(|points| points > 0 && points.is_multiple_of(*cost_per_point)) =>
+            {
+                Some(*cost_per_point)
+            }
+            _ => None,
+        })
+        .min()
 }
 
 #[cfg(test)]

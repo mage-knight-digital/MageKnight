@@ -110,6 +110,18 @@ pub enum Element {
     ColdFire,
 }
 
+impl Element {
+    /// Canonical human-readable label for event and choice descriptions.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Physical => "Physical",
+            Self::Fire => "Fire",
+            Self::Ice => "Ice",
+            Self::ColdFire => "ColdFire",
+        }
+    }
+}
+
 // =============================================================================
 // Terrain
 // =============================================================================
@@ -153,6 +165,21 @@ impl Terrain {
             Self::Desert => Some(3),
             Self::Swamp => Some(5),
             Self::Lake | Self::Mountain | Self::Ocean => None,
+        }
+    }
+
+    /// Display label for this terrain type.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Plains => "Plains",
+            Self::Hills => "Hills",
+            Self::Forest => "Forest",
+            Self::Wasteland => "Wasteland",
+            Self::Desert => "Desert",
+            Self::Swamp => "Swamp",
+            Self::Lake => "Lake",
+            Self::Mountain => "Mountain",
+            Self::Ocean => "Ocean",
         }
     }
 }
@@ -338,6 +365,7 @@ pub enum EnemyAbilityType {
     ArcaneImmunity,
     Assassination,
     Defend,
+    Ambush,
 }
 
 /// Resistance element (subset of Element — no ColdFire).
@@ -702,4 +730,17 @@ pub enum TacticRemovalMode {
 pub enum DiscardForBonusFilter {
     WoundOnly,
     AnyMaxOneWound,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enemy_ability_ambush_serde_round_trip() {
+        let json = serde_json::to_string(&EnemyAbilityType::Ambush).unwrap();
+        assert_eq!(json, "\"ambush\"");
+        let parsed: EnemyAbilityType = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, EnemyAbilityType::Ambush);
+    }
 }

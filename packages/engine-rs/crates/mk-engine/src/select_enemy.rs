@@ -48,51 +48,45 @@ fn select_enemy_targets<'a>(
     template: &'a SelectEnemyTemplate,
 ) -> impl Iterator<Item = &'a CombatEnemy> + 'a {
     let player_id = &state.players[player_idx].id;
-    combat.enemies.iter().filter(move |enemy| {
-        if enemy.is_defeated
-            || enemy.is_summoner_hidden
-            || !combat_resolution::player_faces_enemy(combat, player_id.as_str(), enemy)
-        {
-            return false;
-        }
-        let Some(def) = get_enemy(enemy.enemy_id.as_str()) else {
-            return false;
-        };
-        if template.exclude_fortified
-            && !combat_resolution::enemy_fortification(
-                combat,
-                enemy,
-                def,
-                &state.active_modifiers,
-                Some(player_id),
-            )
-            .allows(CombatType::Ranged)
-        {
-            return false;
-        }
-        if template.exclude_arcane_immune
-            && combat_resolution::has_ability(def, EnemyAbilityType::ArcaneImmunity)
-        {
-            return false;
-        }
-        if template.exclude_summoners
-            && (combat_resolution::has_ability(def, EnemyAbilityType::Summon)
-                || combat_resolution::has_ability(def, EnemyAbilityType::SummonGreen))
-        {
-            return false;
-        }
-        template
-            .exclude_resistance
-            .is_none_or(|resist| {
-                !combat_resolution::enemy_has_resistance(
+    combat_resolution::active_faced_enemies(combat, Some(player_id.as_str())).filter_map(
+        move |(enemy, def)| {
+            if template.exclude_fortified
+                && !combat_resolution::enemy_fortification(
+                    combat,
+                    enemy,
+                    def,
                     &state.active_modifiers,
-                    &enemy.instance_id,
-                    &enemy.enemy_id,
-                    resist,
                     Some(player_id),
                 )
-            })
-    })
+                .allows(CombatType::Ranged)
+            {
+                return None;
+            }
+            if template.exclude_arcane_immune
+                && combat_resolution::has_ability(def, EnemyAbilityType::ArcaneImmunity)
+            {
+                return None;
+            }
+            if template.exclude_summoners
+                && (combat_resolution::has_ability(def, EnemyAbilityType::Summon)
+                    || combat_resolution::has_ability(def, EnemyAbilityType::SummonGreen))
+            {
+                return None;
+            }
+            template
+                .exclude_resistance
+                .is_none_or(|resist| {
+                    !combat_resolution::enemy_has_resistance(
+                        &state.active_modifiers,
+                        &enemy.instance_id,
+                        &enemy.enemy_id,
+                        resist,
+                        Some(player_id),
+                    )
+                })
+                .then_some(enemy)
+        },
+    )
 }
 
 /// Public wrapper for applying select-enemy effects.

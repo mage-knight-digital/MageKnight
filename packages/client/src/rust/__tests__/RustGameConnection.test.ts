@@ -14,6 +14,14 @@ import {
   BASE_SCORE_LOWEST_FAME,
   BASE_SCORE_NONE,
   BASE_SCORE_VICTORY_POINTS,
+  MANA_SOURCE_CRYSTAL,
+  MANA_SOURCE_DIE,
+  MANA_SOURCE_TOKEN,
+  type ManaSourceType as SharedManaSourceType,
+  PLAY_SIDEWAYS_AS_ATTACK,
+  PLAY_SIDEWAYS_AS_BLOCK,
+  PLAY_SIDEWAYS_AS_INFLUENCE,
+  PLAY_SIDEWAYS_AS_MOVE,
   ROUND_PHASE_TACTICS_SELECTION,
   SCORING_MODULE_CITY_CONQUEST,
   SCORING_MODULE_FACTION,
@@ -22,6 +30,7 @@ import {
   SCORING_MODULE_RELIC,
   SCORING_MODULE_TIME_EFFICIENCY,
   SCORING_MODULE_VOLKARE,
+  type SidewaysAs as SharedSidewaysAs,
   TACTIC_RETHINK,
 } from "@mage-knight/shared";
 import { expect, mock, test } from "bun:test";
@@ -36,18 +45,30 @@ import type {
   ClientGameState,
   Element,
   FinalScoreResult,
+  ManaSourceType,
   ScoringModuleType,
+  SidewaysAs,
 } from "../generated";
 import {
   RustGameConnection,
   type RustGameConnectionOptions,
 } from "../RustGameConnection";
 import { findAction, hasAction } from "../legalActionUtils";
-import { LOBBY_STATUS_LOBBY } from "../onlineRoomApi";
+import {
+  ERR_GAME_NOT_FOUND,
+  ERR_PROTOCOL_MISMATCH,
+  LOBBY_STATUS_LOBBY,
+  PROTOCOL_MISMATCH_MESSAGE,
+  PROTOCOL_VERSION_QUERY_PARAM,
+  WS_CLOSE_POLICY_VIOLATION,
+} from "../onlineRoomApi";
 import { createMinimalState } from "../../../__tests__/helpers/clientStateFixtures";
 import {
+  PROTOCOL_VERSION,
+  SERVER_MSG_HELLO,
   SERVER_MSG_SESSION_JOINED,
   SERVER_MSG_STATE_UPDATE,
+  SESSION_MODE_LOCAL,
   SESSION_MODE_ONLINE,
   actionData,
   actionType,
@@ -121,28 +142,37 @@ function typecheckAgainstGeneratedWireTypes(sourceText: string): string[] {
   }
 }
 
-function openConnection(sessionMode?: LiveSessionMode) {
-  const wsHarness = installFakeWebSocket({ initialReadyState: 1 });
+function openConnection(
+  sessionMode?: LiveSessionMode,
+  config?: { readonly autoHello?: boolean; readonly serverUrl?: string; readonly protocolHandshakeTimeoutMs?: number }
+) {
+  const wsHarness = installFakeWebSocket({ autoHello: config?.autoHello ?? true });
   const options = {
-    serverUrl: "ws://localhost/ws",
+    serverUrl: config?.serverUrl ?? "ws://localhost/ws",
     sessionMode,
+    protocolHandshakeTimeoutMs: config?.protocolHandshakeTimeoutMs,
     onGameUpdate: mock<RustGameConnectionOptions["onGameUpdate"]>(),
     onError: mock((_message: string, _code?: string) => {}),
     onStatusChange: mock(() => {}),
     onLocalSessionCreated: mock(() => {}),
+    onLocalSessionLost: mock(() => {}),
     onSessionJoined: mock(() => {}),
     onLobbyUpdate: mock(() => {}),
     onGameStarted: mock(() => {}),
+    onTerminalClose: mock(() => {}),
   };
   const connection = new RustGameConnection(options);
   try {
     connection.connect();
+    wsHarness.sockets[0]!.open();
   } finally {
     wsHarness.restore();
   }
   return {
     connection,
     options,
+    socket: wsHarness.sockets[0]!,
+    sockets: wsHarness.sockets,
     sent: wsHarness.sentRawFrames,
     deliver: (data: unknown) => wsHarness.sockets[0]!.deliverRaw(data),
   };
@@ -153,7 +183,7 @@ type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 
 // Compile-time bidirectional contract checks between generated Rust wire types
-// and @mage-knight/shared runtime scoring constants (via built dist/index.d.ts).
+// and @mage-knight/shared runtime constants/types (via built dist/index.d.ts).
 export type WireContractParityChecks = [
   Assert<Equal<Extract<LegalAction, "PayHeroesAssaultInfluence">, "PayHeroesAssaultInfluence">>,
   Assert<Equal<Extract<LegalAction, { PayHeroesAssaultInfluence: unknown }>, never>>,
@@ -187,6 +217,25 @@ export type WireContractParityChecks = [
   Assert<Equal<(typeof ALL_ACHIEVEMENT_CATEGORIES)["length"], 6>>,
   Assert<Equal<(typeof ALL_SCORING_MODULE_TYPES)[number], ScoringModuleType>>,
   Assert<Equal<(typeof ALL_SCORING_MODULE_TYPES)["length"], 7>>,
+  Assert<Equal<SharedManaSourceType, ManaSourceType>>,
+  Assert<
+    Equal<
+      | typeof MANA_SOURCE_DIE
+      | typeof MANA_SOURCE_CRYSTAL
+      | typeof MANA_SOURCE_TOKEN,
+      ManaSourceType
+    >
+  >,
+  Assert<Equal<SharedSidewaysAs, SidewaysAs>>,
+  Assert<
+    Equal<
+      | typeof PLAY_SIDEWAYS_AS_MOVE
+      | typeof PLAY_SIDEWAYS_AS_INFLUENCE
+      | typeof PLAY_SIDEWAYS_AS_ATTACK
+      | typeof PLAY_SIDEWAYS_AS_BLOCK,
+      SidewaysAs
+    >
+  >,
 ];
 
 test("generated wire types enforce drifted variants and optionality at compile time", () => {
@@ -678,15 +727,205 @@ test("invalid Rust WebSocket frames are reported before callbacks", () => {
   }
 });
 
+test("protocol handshake gates connected status, queues outbound messages, and fails closed on mismatch", async () => {
+  // 1. Appends protocolVersion via new URL(...) while preserving existing query params
+  const onlinePending = openConnection(SESSION_MODE_ONLINE, {
+    autoHello: false,
+    serverUrl: "ws://localhost:3030/ws?gameId=ROOM1&sessionToken=TOK1",
+  });
+  try {
+    const parsedUrl = new URL(onlinePending.socket.url);
+    expect(parsedUrl.searchParams.get("gameId")).toBe("ROOM1");
+    expect(parsedUrl.searchParams.get("sessionToken")).toBe("TOK1");
+    expect(parsedUrl.searchParams.get(PROTOCOL_VERSION_QUERY_PARAM)).toBe(String(PROTOCOL_VERSION));
+
+    // Not connected yet and actions/hero selection are queued until hello arrives
+    expect(onlinePending.options.onStatusChange).toHaveBeenCalledTimes(1);
+    expect(onlinePending.options.onStatusChange).toHaveBeenLastCalledWith("connecting");
+    expect(onlinePending.connection.sendAction("EndTurn", 0)).toBe(false);
+    onlinePending.connection.sendSelectHero("arythea");
+    expect(onlinePending.sent).toHaveLength(0);
+
+    // Matching hello flips to connected and flushes queued select_hero
+    onlinePending.deliver(
+      JSON.stringify({ type: SERVER_MSG_HELLO, protocolVersion: PROTOCOL_VERSION })
+    );
+    expect(onlinePending.options.onStatusChange).toHaveBeenLastCalledWith("connected");
+    expect(onlinePending.sent).toHaveLength(1);
+    expect(JSON.parse(onlinePending.sent[0]!)).toEqual({
+      type: "select_hero",
+      heroId: "arythea",
+    });
+    expect(onlinePending.connection.sendAction("EndTurn", 0)).toBe(true);
+    expect(onlinePending.sent).toHaveLength(2);
+  } finally {
+    onlinePending.connection.disconnect();
+  }
+
+  // 2. Mismatched hello version fails closed in local mode and blocks retryReconnect
+  const badHelloLocal = openConnection(SESSION_MODE_LOCAL, { autoHello: false });
+  try {
+    badHelloLocal.deliver(
+      JSON.stringify({ type: SERVER_MSG_HELLO, protocolVersion: PROTOCOL_VERSION + 1 })
+    );
+    expect(badHelloLocal.options.onStatusChange).toHaveBeenLastCalledWith("error");
+    expect(badHelloLocal.options.onLocalSessionLost).toHaveBeenCalledWith(
+      PROTOCOL_MISMATCH_MESSAGE,
+      ERR_PROTOCOL_MISMATCH
+    );
+    badHelloLocal.connection.retryReconnect();
+    expect(badHelloLocal.sockets).toHaveLength(1);
+  } finally {
+    badHelloLocal.connection.disconnect();
+  }
+
+  // 3. Unversioned server sending session_joined without hello fails closed in online mode
+  const unversionedOnline = openConnection(SESSION_MODE_ONLINE, { autoHello: false });
+  try {
+    unversionedOnline.deliver(
+      JSON.stringify({
+        type: SERVER_MSG_SESSION_JOINED,
+        gameId: "FIXTURE",
+        playerId: "player_0",
+        sessionToken: "tok",
+        lobby: {
+          gameId: "FIXTURE",
+          scenarioId: "full_conquest_2p",
+          playerCount: 2,
+          status: LOBBY_STATUS_LOBBY,
+          slots: [
+            { playerId: "player_0", heroId: null, ready: false },
+            { playerId: null, heroId: null, ready: false },
+          ],
+        },
+      })
+    );
+    expect(unversionedOnline.options.onSessionJoined).not.toHaveBeenCalled();
+    expect(unversionedOnline.options.onStatusChange).toHaveBeenLastCalledWith("error");
+    expect(unversionedOnline.options.onError).toHaveBeenCalledWith(
+      PROTOCOL_MISMATCH_MESSAGE,
+      ERR_PROTOCOL_MISMATCH
+    );
+    expect(unversionedOnline.options.onTerminalClose).toHaveBeenCalledWith(
+      WS_CLOSE_POLICY_VIOLATION,
+      PROTOCOL_MISMATCH_MESSAGE
+    );
+  } finally {
+    unversionedOnline.connection.disconnect();
+  }
+
+  // 4. Handshake timeout fails closed when server never sends hello
+  const timedOut = openConnection(SESSION_MODE_ONLINE, {
+    autoHello: false,
+    protocolHandshakeTimeoutMs: 10,
+  });
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(timedOut.options.onStatusChange).toHaveBeenLastCalledWith("error");
+    expect(timedOut.options.onError).toHaveBeenCalledWith(
+      PROTOCOL_MISMATCH_MESSAGE,
+      ERR_PROTOCOL_MISMATCH
+    );
+    expect(timedOut.options.onTerminalClose).toHaveBeenCalledWith(
+      WS_CLOSE_POLICY_VIOLATION,
+      PROTOCOL_MISMATCH_MESSAGE
+    );
+  } finally {
+    timedOut.connection.disconnect();
+  }
+
+  // 5. Non-mismatch errors before hello (e.g. game_not_found) preserve existing terminal close behavior
+  const expiredOnline = openConnection(SESSION_MODE_ONLINE, { autoHello: false });
+  try {
+    expiredOnline.deliver(
+      JSON.stringify({
+        type: "error",
+        message: "Game not found",
+        errorCode: ERR_GAME_NOT_FOUND,
+      })
+    );
+    expiredOnline.socket.closeFromServer(WS_CLOSE_POLICY_VIOLATION, "room_attach_failed");
+    expect(expiredOnline.options.onError).toHaveBeenCalledWith("Game not found", ERR_GAME_NOT_FOUND);
+    expect(expiredOnline.options.onTerminalClose).toHaveBeenCalledWith(
+      WS_CLOSE_POLICY_VIOLATION,
+      "room_attach_failed"
+    );
+  } finally {
+    expiredOnline.connection.disconnect();
+  }
+
+  // 6. Close(1008, ERR_PROTOCOL_MISMATCH) without prior error frame still maps to user refresh message
+  const closeReasonLocal = openConnection(SESSION_MODE_LOCAL, { autoHello: false });
+  try {
+    closeReasonLocal.socket.closeFromServer(WS_CLOSE_POLICY_VIOLATION, ERR_PROTOCOL_MISMATCH);
+    expect(closeReasonLocal.options.onStatusChange).toHaveBeenLastCalledWith("error");
+    expect(closeReasonLocal.options.onLocalSessionLost).toHaveBeenCalledWith(
+      PROTOCOL_MISMATCH_MESSAGE,
+      ERR_PROTOCOL_MISMATCH
+    );
+    closeReasonLocal.connection.retryReconnect();
+    expect(closeReasonLocal.sockets).toHaveLength(1);
+  } finally {
+    closeReasonLocal.connection.disconnect();
+  }
+});
+
+test("preserves relative WebSocket URLs when appending protocolVersion", () => {
+  const originalLocation = globalThis.location;
+  try {
+    Object.defineProperty(globalThis, "location", {
+      value: { href: "http://localhost:5173/" },
+      configurable: true,
+    });
+    const relativePlain = openConnection(SESSION_MODE_LOCAL, {
+      autoHello: false,
+      serverUrl: "/ws",
+    });
+    try {
+      expect(relativePlain.socket.url).toBe(
+        `ws://localhost:5173/ws?${PROTOCOL_VERSION_QUERY_PARAM}=${PROTOCOL_VERSION}`
+      );
+    } finally {
+      relativePlain.connection.disconnect();
+    }
+
+    Object.defineProperty(globalThis, "location", {
+      value: { href: "https://play.mageknightdigital.app/game/ABC" },
+      configurable: true,
+    });
+    const relativeWithQuery = openConnection(SESSION_MODE_LOCAL, {
+      autoHello: false,
+      serverUrl: "/ws?foo=bar",
+    });
+    try {
+      expect(relativeWithQuery.socket.url).toBe(
+        `wss://play.mageknightdigital.app/ws?foo=bar&${PROTOCOL_VERSION_QUERY_PARAM}=${PROTOCOL_VERSION}`
+      );
+    } finally {
+      relativeWithQuery.connection.disconnect();
+    }
+  } finally {
+    Object.defineProperty(globalThis, "location", {
+      value: originalLocation,
+      configurable: true,
+    });
+  }
+});
+
 const fixturePath = process.env["MK_WS_CONTRACT_FIXTURE"];
 
 test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSocket frames", async () => {
   if (!fixturePath) throw new Error("MK_WS_CONTRACT_FIXTURE must point to the Rust fixture");
   const fixture: Record<string, unknown> = await Bun.file(fixturePath).json();
-  const solo = openConnection();
-  const online = openConnection(SESSION_MODE_ONLINE);
+  const solo = openConnection(undefined, { autoHello: false });
+  const online = openConnection(SESSION_MODE_ONLINE, { autoHello: false });
 
   try {
+    solo.deliver(JSON.stringify(fixture["hello"]));
+    expect(solo.options.onStatusChange).toHaveBeenLastCalledWith("connected");
+    online.deliver(JSON.stringify(fixture["hello"]));
+    expect(online.options.onStatusChange).toHaveBeenLastCalledWith("connected");
+
     solo.deliver(JSON.stringify(fixture["localSession"]));
     expect(solo.options.onLocalSessionCreated).toHaveBeenCalledTimes(1);
     expect(solo.connection.hasResumableLocalSession()).toBe(true);
@@ -811,6 +1050,7 @@ test.skipIf(fixturePath === undefined)("the client consumes live mk-server WebSo
       } from "${importPath}";
 
       export const liveServerFrames: ServerMessage[] = [
+        ${JSON.stringify(fixture["hello"])},
         ${JSON.stringify(fixture["localSession"])},
         ${JSON.stringify(fixture["initial"])},
         ${JSON.stringify(fixture["staleError"])},

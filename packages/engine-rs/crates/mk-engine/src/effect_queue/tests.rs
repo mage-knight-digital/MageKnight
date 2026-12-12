@@ -15,11 +15,15 @@ use mk_data::enemies::{
 };
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::skills::SKILL_BRAEVALAR_NATURES_VENGEANCE;
-use mk_data::units::{UNIT_MAGIC_FAMILIARS, UNIT_PEASANTS, UNIT_RED_CAPE_MONKS, UNIT_SHOCKTROOPS};
+use mk_data::units::{
+    UNIT_ALTEM_MAGES, UNIT_MAGIC_FAMILIARS, UNIT_PEASANTS, UNIT_RED_CAPE_MONKS, UNIT_SHOCKTROOPS,
+};
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::hex::HexCoord;
-use mk_types::ids::{CardId, CombatInstanceId, EnemyId, PlayerId, SourceDieId, UnitId};
+use mk_types::ids::{
+    CardId, CombatInstanceId, EnemyId, PlayerId, SourceDieId, UnitId, UnitInstanceId,
+};
 use mk_types::modifier::*;
 use mk_types::pending::{
     ChoiceResolution, DeferredPending, EffectMode, PeacefulMomentOption,
@@ -6337,6 +6341,38 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     }
 
     #[test]
+    fn fame_per_enemy_defeated_awards_retroactive_fame_for_earlier_defeats() {
+        let mut state = test_state();
+        state.players[0].play_area.push(CardId::from(CARD_SWORD_OF_JUSTICE));
+        state.players[0].fame = 3;
+        state.players[0].enemies_defeated_this_turn = 2;
+        state.combat = Some(Box::new(CombatState {
+            fame_gained: 3,
+            ..CombatState::default()
+        }));
+
+        let mut queue = EffectQueue::new();
+        queue.push(
+            CardEffect::FamePerEnemyDefeated {
+                amount: 1,
+                exclude_summoned: true,
+            },
+            None,
+        );
+        let result = queue.drain(&mut state, 0);
+        assert!(matches!(result, DrainResult::Complete));
+        assert_eq!(state.players[0].fame, 5);
+        assert_eq!(state.combat.as_ref().unwrap().fame_gained, 5);
+        assert!(matches!(
+            &state.active_modifiers.last().unwrap().effect,
+            ModifierEffect::FamePerEnemyDefeated {
+                fame_per_enemy: 1,
+                exclude_summoned: true,
+            }
+        ));
+    }
+
+    #[test]
     fn roll_die_for_wound_produces_wounds() {
         let mut state = test_state();
         // Set up RNG to produce known results
@@ -7882,4 +7918,216 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                 other
             ),
         }
+    }
+
+    #[test]
+    fn bow_transformed_attack_respects_altem_mages_coldfire_and_siege_modifiers() {
+        const MOD_CF: &str = "altem_cf";
+        const MOD_SIEGE: &str = "altem_siege";
+
+        let mut state = combat_state_with_bow();
+        let pid = state.players[0].id.clone();
+        for (mod_id, effect) in [
+            (MOD_CF, ModifierEffect::TransformAttacksColdFire),
+            (MOD_SIEGE, ModifierEffect::AddSiegeToAttacks),
+        ] {
+            state.active_modifiers.push(ActiveModifier {
+                id: mk_types::ids::ModifierId::from(mod_id),
+                source: ModifierSource::Card {
+                    card_id: CardId::from(UNIT_ALTEM_MAGES),
+                    player_id: pid.clone(),
+                },
+                duration: ModifierDuration::Combat,
+                scope: ModifierScope::SelfScope,
+                effect,
+                created_at_round: 1,
+                created_by_player_id: pid.clone(),
+            });
+        }
+
+        let mut queue = EffectQueue::new();
+        queue.push(
+            CardEffect::GainAttack {
+                amount: 3,
+                combat_type: CombatType::Ranged,
+                element: Element::Physical,
+            },
+            None,
+        );
+        let DrainResult::NeedsChoice {
+            options,
+            continuation,
+            resolution,
+        } = queue.drain(&mut state, 0)
+        else {
+            panic!("Expected Bow transformation choice");
+        };
+        state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: Some(CardId::from(CARD_BOW_OF_STARSDAWN)),
+            skill_id: None,
+            unit_instance_id: None,
+            options,
+            continuation: continuation
+                .into_iter()
+                .map(|q| mk_types::pending::ContinuationEntry {
+                    effect: q.effect,
+                    source_card_id: q.source_card_id,
+                })
+                .collect(),
+            movement_bonus_applied: false,
+            resolution,
+        }));
+
+        // Option 0: doubled ranged 6; TransformAttacksColdFire -> ColdFire; AddSiegeToAttacks -> also +6 ColdFire siege.
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+        let atk = &state.players[0].combat_accumulator.attack;
+        assert_eq!(atk.ranged, 6);
+        assert_eq!(atk.ranged_elements.cold_fire, 6);
+        assert_eq!(atk.ranged_elements.physical, 0);
+        assert_eq!(atk.siege, 6);
+        assert_eq!(atk.siege_elements.cold_fire, 6);
+        assert_eq!(atk.siege_elements.physical, 0);
+    }
+
+    #[test]
+    fn call_to_arms_parks_continuation_behind_unit_ability_choice_and_select_enemy() {
+        let trailing = mk_types::pending::ContinuationEntry {
+            effect: CardEffect::GainMove { amount: 2 },
+            source_card_id: None,
+        };
+
+        // 1. UnitAbilityChoice (Altem Mages ColdFire ability 1) parks continuation on PendingQueue.
+        let mut state_uac = test_state();
+        state_uac.offers.units = vec![UnitId::from(UNIT_ALTEM_MAGES)];
+        state_uac.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::Attack,
+            enemies: vec![make_combat_enemy(TEST_ENEMY_INSTANCE_0, ENEMY_PROWLERS, false)],
+            ..CombatState::default()
+        }));
+        let choice_uac = PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![CardEffect::Noop],
+            continuation: vec![trailing.clone()],
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::CallToArmsAbilitySelect {
+                unit_id: UnitId::from(UNIT_ALTEM_MAGES),
+                ability_indices: vec![1],
+            },
+        };
+        super::call_to_arms::resolve_choice(&mut state_uac, 0, 0, choice_uac, None).unwrap();
+        assert!(matches!(
+            state_uac.players[0].pending.active,
+            Some(ActivePending::UnitAbilityChoice { .. })
+        ));
+        assert_eq!(state_uac.players[0].pending.continuation.len(), 1);
+        assert!(matches!(
+            state_uac.players[0].pending.continuation[0].effect,
+            CardEffect::GainMove { amount: 2 }
+        ));
+
+        // 2. SelectCombatEnemy (Shocktroops Weaken ability 1 with 2 enemies) parks continuation on SelectCombatEnemy.
+        let mut state_sce = test_state();
+        state_sce.offers.units = vec![UnitId::from(UNIT_SHOCKTROOPS)];
+        state_sce.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::Block,
+            enemies: vec![
+                make_combat_enemy(TEST_ENEMY_INSTANCE_0, ENEMY_PROWLERS, false),
+                make_combat_enemy(TEST_ENEMY_INSTANCE_1, ENEMY_PROWLERS, false),
+            ],
+            ..CombatState::default()
+        }));
+        let choice_sce = PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![CardEffect::Noop],
+            continuation: vec![trailing],
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::CallToArmsAbilitySelect {
+                unit_id: UnitId::from(UNIT_SHOCKTROOPS),
+                ability_indices: vec![1],
+            },
+        };
+        super::call_to_arms::resolve_choice(&mut state_sce, 0, 0, choice_sce, None).unwrap();
+        match &state_sce.players[0].pending.active {
+            Some(ActivePending::SelectCombatEnemy { continuation, .. }) => {
+                assert_eq!(continuation.len(), 1);
+                assert!(matches!(
+                    continuation[0].effect,
+                    CardEffect::GainMove { amount: 2 }
+                ));
+            }
+            other => panic!("Expected SelectCombatEnemy pending, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn call_to_arms_rejects_unusable_borrowed_ability_with_exact_error() {
+        let mut state = test_state();
+        state.offers.units = vec![UnitId::from(UNIT_ALTEM_MAGES)];
+        state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::Attack,
+            enemies: vec![make_combat_enemy(TEST_ENEMY_INSTANCE_0, ENEMY_PROWLERS, false)],
+            ..CombatState::default()
+        }));
+        state.source.dice.clear();
+        state.players[0].pure_mana.clear();
+
+        let choice = PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![CardEffect::Noop],
+            continuation: Vec::new(),
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::CallToArmsAbilitySelect {
+                unit_id: UnitId::from(UNIT_ALTEM_MAGES),
+                ability_indices: vec![2],
+            },
+        };
+        let err = super::call_to_arms::resolve_choice(&mut state, 0, 0, choice, None).unwrap_err();
+        assert_eq!(
+            err,
+            ResolveChoiceError::InternalError(format!(
+                "Call to Arms: ability 2 of '{UNIT_ALTEM_MAGES}' is not usable now"
+            ))
+        );
+    }
+
+    #[test]
+    fn borrowed_unit_execute_unit_ability_returns_internal_error_without_black_mana() {
+        // `call_to_arms::ability_is_borrowable` mirrors `execute_unit_ability`'s preconditions
+        // and rejects unusable abilities before calling `execute_unit_ability`, so the defensive
+        // error path in `unit_abilities::execute_unit_ability` for `unit_idx: None` is exercised directly.
+        const BORROWED_UNIT_ID: &str = "call_to_arms_test_unit";
+
+        let mut state = test_state();
+        state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::Attack,
+            enemies: vec![make_combat_enemy(TEST_ENEMY_INSTANCE_0, ENEMY_PROWLERS, false)],
+            ..CombatState::default()
+        }));
+        state.source.dice.clear();
+        state.players[0].pure_mana.clear();
+
+        let borrowed_id = UnitInstanceId::from(BORROWED_UNIT_ID);
+        let slot = &mk_data::units::get_unit(UNIT_ALTEM_MAGES).unwrap().abilities[2];
+        let err = crate::unit_abilities::execute_unit_ability(
+            &mut state,
+            0,
+            crate::unit_abilities::UnitAbilityActor {
+                instance_id: &borrowed_id,
+                unit_idx: None,
+                unit_id: UNIT_ALTEM_MAGES,
+            },
+            slot,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(
+            format!("{err:?}"),
+            "InternalError(\"AltemMagesAttackModifier: no black mana available\")"
+        );
     }

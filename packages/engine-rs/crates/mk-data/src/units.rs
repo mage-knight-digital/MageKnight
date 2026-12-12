@@ -69,14 +69,6 @@ pub enum UnitAbility {
 impl UnitAbility {
     /// Human-readable description for event logging (e.g. "Attack 3 Fire", "Move 2").
     pub fn describe(&self) -> String {
-        fn elem(e: &Element) -> &str {
-            match e {
-                Element::Physical => "Physical",
-                Element::Fire => "Fire",
-                Element::Ice => "Ice",
-                Element::ColdFire => "ColdFire",
-            }
-        }
         fn color(c: &BasicManaColor) -> &str {
             match c {
                 BasicManaColor::White => "White",
@@ -86,10 +78,10 @@ impl UnitAbility {
             }
         }
         match self {
-            Self::Attack { value, element } => format!("Attack {} {}", value, elem(element)),
-            Self::Block { value, element } => format!("Block {} {}", value, elem(element)),
-            Self::RangedAttack { value, element } => format!("Ranged Attack {} {}", value, elem(element)),
-            Self::SiegeAttack { value, element } => format!("Siege Attack {} {}", value, elem(element)),
+            Self::Attack { value, element } => format!("Attack {} {}", value, element.label()),
+            Self::Block { value, element } => format!("Block {} {}", value, element.label()),
+            Self::RangedAttack { value, element } => format!("Ranged Attack {} {}", value, element.label()),
+            Self::SiegeAttack { value, element } => format!("Siege Attack {} {}", value, element.label()),
             Self::Move { value } => format!("Move {}", value),
             Self::Influence { value } => format!("Influence {}", value),
             Self::Heal { value } => format!("Heal {}", value),
@@ -97,20 +89,20 @@ impl UnitAbility {
             Self::GainCrystal { color: c } => format!("Gain {} Crystal", color(c)),
             Self::GainManaAndCrystal { color: c } => format!("Gain {} Mana + Crystal", color(c)),
             Self::AttackWithRepCost { value, element, rep_change } => {
-                format!("Attack {} {} (Rep {})", value, elem(element), rep_change)
+                format!("Attack {} {} (Rep {})", value, element.label(), rep_change)
             }
             Self::InfluenceWithRepCost { value, rep_change } => {
                 format!("Influence {} (Rep {})", value, rep_change)
             }
             Self::MoveOrInfluence { value } => format!("Move or Influence {}", value),
             Self::AttackOrBlockWoundSelf { value, element } => {
-                format!("Attack/Block {} {} (wound self)", value, elem(element))
+                format!("Attack/Block {} {} (wound self)", value, element.label())
             }
             Self::ReadyUnit { max_level } => format!("Ready Unit (level ≤{})", max_level),
             Self::GrantAllResistances => "Grant All Resistances".into(),
             Self::SelectCombatEnemy(_) => "Select Combat Enemy".into(),
             Self::CoordinatedFire { ranged_value, element, .. } => {
-                format!("Coordinated Fire {} {}", ranged_value, elem(element))
+                format!("Coordinated Fire {} {}", ranged_value, element.label())
             }
             Self::MoveWithTerrainReduction { move_value, .. } => {
                 format!("Move {} + Terrain Reduction", move_value)

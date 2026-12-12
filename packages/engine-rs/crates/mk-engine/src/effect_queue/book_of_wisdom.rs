@@ -1,8 +1,7 @@
 //! Book of Wisdom's artifact effect and saved selection workflow.
 //! The existing pending types, option ordering, and action boundaries remain unchanged.
 
-use super::{eligible_colored_hand_cards, ColoredHandCardScope, ResolveResult};
-use crate::action_result::{ApplyError, ApplyResult};
+use super::{eligible_colored_hand_cards, ColoredHandCardScope, ResolveChoiceError, ResolveResult};
 use crate::mana;
 use crate::undo::UndoStack;
 use mk_data::cards::CARD_BOOK_OF_WISDOM;
@@ -51,14 +50,14 @@ pub(crate) fn apply_resolve_book_of_wisdom(
     player_idx: usize,
     selection_index: usize,
     undo_stack: &mut UndoStack,
-) -> Result<ApplyResult, ApplyError> {
+) -> Result<(), ResolveChoiceError> {
     use mk_types::pending::{ActivePending, BookOfWisdomPhase, PendingBookOfWisdom};
 
     let pending = match state.players[player_idx].pending.active.take() {
         Some(ActivePending::BookOfWisdom(b)) => b,
         other => {
             state.players[player_idx].pending.active = other;
-            return Err(ApplyError::InternalError(
+            return Err(ResolveChoiceError::InternalError(
                 "ResolveBookOfWisdom: no active BookOfWisdom pending".to_string(),
             ));
         }
@@ -75,7 +74,7 @@ pub(crate) fn apply_resolve_book_of_wisdom(
             ) else {
                 state.players[player_idx].pending.active =
                     Some(ActivePending::BookOfWisdom(pending));
-                return Err(ApplyError::InternalError(
+                return Err(ResolveChoiceError::InternalError(
                     "ResolveBookOfWisdom: hand index is not an eligible card".to_string(),
                 ));
             };
@@ -102,20 +101,12 @@ pub(crate) fn apply_resolve_book_of_wisdom(
 
             if available.is_empty() {
                 // No matching cards — card was still removed
-                Ok(ApplyResult {
-                    needs_reenumeration: true,
-                    game_ended: false,
-                    events: vec![],
-                })
+                Ok(())
             } else if available.len() == 1 {
                 // Auto-select the only option
                 let selected_id = available[0].clone();
                 resolve_book_of_wisdom_selection(state, player_idx, &pending, &selected_id, undo_stack);
-                Ok(ApplyResult {
-                    needs_reenumeration: true,
-                    game_ended: false,
-                    events: vec![],
-                })
+                Ok(())
             } else {
                 state.players[player_idx].pending.active =
                     Some(ActivePending::BookOfWisdom(PendingBookOfWisdom {
@@ -124,29 +115,21 @@ pub(crate) fn apply_resolve_book_of_wisdom(
                         available_offer_cards: available,
                         ..pending
                     }));
-                Ok(ApplyResult {
-                    needs_reenumeration: true,
-                    game_ended: false,
-                    events: vec![],
-                })
+                Ok(())
             }
         }
         BookOfWisdomPhase::SelectFromOffer => {
             if selection_index >= pending.available_offer_cards.len() {
                 state.players[player_idx].pending.active =
                     Some(ActivePending::BookOfWisdom(pending));
-                return Err(ApplyError::InternalError(
+                return Err(ResolveChoiceError::InternalError(
                     "ResolveBookOfWisdom: offer selection index out of range".to_string(),
                 ));
             }
 
             let selected_id = pending.available_offer_cards[selection_index].clone();
             resolve_book_of_wisdom_selection(state, player_idx, &pending, &selected_id, undo_stack);
-            Ok(ApplyResult {
-                needs_reenumeration: true,
-                game_ended: false,
-                events: vec![],
-            })
+            Ok(())
         }
     }
 }

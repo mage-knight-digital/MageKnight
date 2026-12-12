@@ -8,54 +8,6 @@ use mk_types::state::*;
 
 use super::{ApplyError, ApplyResult};
 
-/// Best (lowest) non-zero move-to-attack conversion rate for `attack_type`,
-/// optionally constrained to rates dividing `spend`.
-pub(crate) fn effective_move_to_attack_cost(
-    modifiers: &[mk_types::modifier::ActiveModifier],
-    player_id: &mk_types::ids::PlayerId,
-    attack_type: mk_types::modifier::CombatValueType,
-    spend: Option<u32>,
-) -> Option<u32> {
-    crate::modifiers::modifiers_for(modifiers, crate::modifiers::ModifierTarget::Player(player_id))
-        .filter_map(|m| match &m.effect {
-            mk_types::modifier::ModifierEffect::MoveToAttackConversion {
-                cost_per_point,
-                attack_type: at,
-            } if *at == attack_type
-                && *cost_per_point > 0
-                && spend.is_none_or(|points| points > 0 && points.is_multiple_of(*cost_per_point)) =>
-            {
-                Some(*cost_per_point)
-            }
-            _ => None,
-        })
-        .min()
-}
-
-/// Best (lowest) non-zero influence-to-block conversion rate for `element`,
-/// optionally constrained to rates dividing `spend`.
-pub(crate) fn effective_influence_to_block_cost(
-    modifiers: &[mk_types::modifier::ActiveModifier],
-    player_id: &mk_types::ids::PlayerId,
-    element: Option<Element>,
-    spend: Option<u32>,
-) -> Option<u32> {
-    crate::modifiers::modifiers_for(modifiers, crate::modifiers::ModifierTarget::Player(player_id))
-        .filter_map(|m| match &m.effect {
-            mk_types::modifier::ModifierEffect::InfluenceToBlockConversion {
-                cost_per_point,
-                element: el,
-            } if *el == element
-                && *cost_per_point > 0
-                && spend.is_none_or(|points| points > 0 && points.is_multiple_of(*cost_per_point)) =>
-            {
-                Some(*cost_per_point)
-            }
-            _ => None,
-        })
-        .min()
-}
-
 pub(super) fn apply_convert_move_to_attack(
     state: &mut GameState,
     player_idx: usize,
@@ -69,7 +21,7 @@ pub(super) fn apply_convert_move_to_attack(
         )));
     }
 
-    let cost_per_point = effective_move_to_attack_cost(
+    let cost_per_point = crate::modifiers::effective_move_to_attack_cost(
         &state.active_modifiers,
         &state.players[player_idx].id,
         attack_type,
@@ -119,7 +71,7 @@ pub(super) fn apply_convert_influence_to_block(
         )));
     }
 
-    let cost_per_point = effective_influence_to_block_cost(
+    let cost_per_point = crate::modifiers::effective_influence_to_block_cost(
         &state.active_modifiers,
         &state.players[player_idx].id,
         element,

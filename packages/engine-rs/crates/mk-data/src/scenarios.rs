@@ -43,6 +43,36 @@ pub const SOLO_CONQUEST_FIRST_CITY_LEVEL: u32 = 5;
 /// Solo Conquest garrison level for the second revealed city.
 pub const SOLO_CONQUEST_SECOND_CITY_LEVEL: u32 = 8;
 
+/// Returns `true` if `config` represents a cooperative scenario.
+///
+/// Cooperative scenarios never enable PvP and identify themselves via at least
+/// one cooperative rule: dummy picks before humans, vote-one tactic removal,
+/// co-op achievement mode, or lowest-fame base scoring.
+pub fn is_cooperative_scenario(config: &ScenarioConfig) -> bool {
+    !config.pvp_enabled
+        && (config.dummy_tactic_order == DummyTacticOrder::BeforeHumans
+            || config.tactic_removal_mode == TacticRemovalMode::VoteOne
+            || config.scoring_config.as_ref().is_some_and(|s| {
+                s.achievements.mode == AchievementMode::CoopBestOnly
+                    || s.base_score_mode == BaseScoreMode::LowestFame
+            }))
+}
+
+/// Returns the effective tactic removal mode for `player_count` players.
+///
+/// In a 4-player cooperative scenario, all 6 Tactics remain in play every
+/// round (`TacticRemovalMode::None`) rather than removing or voting out tactics.
+pub fn effective_tactic_removal_mode(
+    player_count: usize,
+    config: &ScenarioConfig,
+) -> TacticRemovalMode {
+    if player_count == 4 && is_cooperative_scenario(config) {
+        TacticRemovalMode::None
+    } else {
+        config.tactic_removal_mode
+    }
+}
+
 /// First Reconnaissance — solo introductory scenario.
 ///
 /// Map: Wedge shape, 8 countryside + 2 non-city core + 1 city tile.
@@ -841,5 +871,232 @@ mod tests {
             assert_eq!(config.extra_source_dice, 0, "{id}: extra_source_dice should be 0");
             assert_eq!(config.extra_unit_offer_slots, 0, "{id}: extra_unit_offer_slots should be 0");
         }
+    }
+
+    fn coop_scoring(
+        base_score_mode: BaseScoreMode,
+        achievement_mode: AchievementMode,
+    ) -> ScenarioScoringConfig {
+        ScenarioScoringConfig {
+            base_score_mode,
+            achievements: AchievementsConfig {
+                enabled: true,
+                mode: achievement_mode,
+                overrides: BTreeMap::new(),
+            },
+            modules: vec![],
+        }
+    }
+
+    fn custom_scenario_config(
+        pvp_enabled: bool,
+        dummy_tactic_order: DummyTacticOrder,
+        tactic_removal_mode: TacticRemovalMode,
+        scoring_config: Option<ScenarioScoringConfig>,
+    ) -> ScenarioConfig {
+        let mut cfg = first_reconnaissance_4p();
+        cfg.pvp_enabled = pvp_enabled;
+        cfg.dummy_tactic_order = dummy_tactic_order;
+        cfg.tactic_removal_mode = tactic_removal_mode;
+        cfg.scoring_config = scoring_config;
+        cfg
+    }
+
+    #[test]
+    fn is_cooperative_scenario_matrix() {
+        // 1. Positive cooperative signals (when pvp_enabled == false)
+        assert!(is_cooperative_scenario(&custom_scenario_config(
+            false,
+            DummyTacticOrder::BeforeHumans,
+            TacticRemovalMode::RemoveOne,
+            None,
+        )));
+        assert!(is_cooperative_scenario(&custom_scenario_config(
+            false,
+            DummyTacticOrder::None,
+            TacticRemovalMode::VoteOne,
+            None,
+        )));
+        assert!(is_cooperative_scenario(&custom_scenario_config(
+            false,
+            DummyTacticOrder::None,
+            TacticRemovalMode::RemoveOne,
+            Some(coop_scoring(
+                BaseScoreMode::IndividualFame,
+                AchievementMode::CoopBestOnly,
+            )),
+        )));
+        assert!(is_cooperative_scenario(&custom_scenario_config(
+            false,
+            DummyTacticOrder::None,
+            TacticRemovalMode::RemoveOne,
+            Some(coop_scoring(
+                BaseScoreMode::LowestFame,
+                AchievementMode::Competitive,
+            )),
+        )));
+
+        // 2. PvP enabled always yields false, even if cooperative flags/modes appear
+        for (dummy_order, removal_mode, scoring) in [
+            (DummyTacticOrder::BeforeHumans, TacticRemovalMode::RemoveOne, None),
+            (DummyTacticOrder::None, TacticRemovalMode::VoteOne, None),
+            (
+                DummyTacticOrder::None,
+                TacticRemovalMode::None,
+                Some(coop_scoring(
+                    BaseScoreMode::LowestFame,
+                    AchievementMode::CoopBestOnly,
+                )),
+            ),
+        ] {
+            assert!(!is_cooperative_scenario(&custom_scenario_config(
+                true,
+                dummy_order,
+                removal_mode,
+                scoring,
+            )));
+        }
+
+        // 3. Non-PvP competitive 4p (no BeforeHumans, no VoteOne, no coop scoring)
+        assert!(!is_cooperative_scenario(&custom_scenario_config(
+            false,
+            DummyTacticOrder::None,
+            TacticRemovalMode::RemoveOne,
+            None,
+        )));
+        assert!(!is_cooperative_scenario(&custom_scenario_config(
+            false,
+            DummyTacticOrder::None,
+            TacticRemovalMode::RemoveOne,
+            Some(coop_scoring(
+                BaseScoreMode::IndividualFame,
+                AchievementMode::Competitive,
+            )),
+        )));
+
+        // 4. Built-in scenarios (1p, 2p, 3p, 4p) are all non-cooperative
+        for &id in ALL_SCENARIO_IDS {
+            let cfg = get_scenario(id).unwrap();
+            assert!(
+                !is_cooperative_scenario(&cfg),
+                "built-in scenario '{id}' should not be classified as cooperative"
+            );
+        }
+    }
+
+    #[test]
+    fn effective_tactic_removal_mode_matrix() {
+        // 4p cooperative overrides VoteOne / RemoveOne / AllUsed / RemoveTwo / None to None
+        // across all cooperative signals.
+        let coop_signals = [
+            (DummyTacticOrder::BeforeHumans, None),
+            (
+                DummyTacticOrder::None,
+                Some(coop_scoring(
+                    BaseScoreMode::IndividualFame,
+                    AchievementMode::CoopBestOnly,
+                )),
+            ),
+            (
+                DummyTacticOrder::None,
+                Some(coop_scoring(
+                    BaseScoreMode::LowestFame,
+                    AchievementMode::Competitive,
+                )),
+            ),
+        ];
+        for (dummy_order, scoring) in &coop_signals {
+            for mode in [
+                TacticRemovalMode::VoteOne,
+                TacticRemovalMode::RemoveOne,
+                TacticRemovalMode::RemoveTwo,
+                TacticRemovalMode::AllUsed,
+                TacticRemovalMode::None,
+            ] {
+                let cfg = custom_scenario_config(false, *dummy_order, mode, scoring.clone());
+                assert_eq!(
+                    effective_tactic_removal_mode(4, &cfg),
+                    TacticRemovalMode::None,
+                    "4p coop with {dummy_order:?} and {mode:?} must resolve to None"
+                );
+            }
+        }
+        // VoteOne alone also identifies cooperative and overrides to None at 4p.
+        let vote_only_cfg = custom_scenario_config(
+            false,
+            DummyTacticOrder::None,
+            TacticRemovalMode::VoteOne,
+            None,
+        );
+        assert_eq!(
+            effective_tactic_removal_mode(4, &vote_only_cfg),
+            TacticRemovalMode::None
+        );
+
+        // 2p and 3p cooperative preserve VoteOne (and other modes).
+        for count in [2, 3] {
+            let cfg_vote = custom_scenario_config(
+                false,
+                DummyTacticOrder::BeforeHumans,
+                TacticRemovalMode::VoteOne,
+                Some(coop_scoring(
+                    BaseScoreMode::LowestFame,
+                    AchievementMode::CoopBestOnly,
+                )),
+            );
+            assert_eq!(
+                effective_tactic_removal_mode(count, &cfg_vote),
+                TacticRemovalMode::VoteOne,
+                "{count}p coop must preserve VoteOne"
+            );
+
+            let cfg_remove_one = custom_scenario_config(
+                false,
+                DummyTacticOrder::BeforeHumans,
+                TacticRemovalMode::RemoveOne,
+                None,
+            );
+            assert_eq!(
+                effective_tactic_removal_mode(count, &cfg_remove_one),
+                TacticRemovalMode::RemoveOne,
+                "{count}p coop must preserve RemoveOne"
+            );
+        }
+
+        // Non-PvP competitive 4p preserves RemoveOne.
+        let non_pvp_competitive_4p = custom_scenario_config(
+            false,
+            DummyTacticOrder::None,
+            TacticRemovalMode::RemoveOne,
+            None,
+        );
+        assert_eq!(
+            effective_tactic_removal_mode(4, &non_pvp_competitive_4p),
+            TacticRemovalMode::RemoveOne
+        );
+
+        // Built-in 4p scenarios preserve their configured mode.
+        assert_eq!(
+            effective_tactic_removal_mode(4, &first_reconnaissance_4p()),
+            TacticRemovalMode::None
+        );
+        assert_eq!(
+            effective_tactic_removal_mode(4, &full_conquest_4p()),
+            TacticRemovalMode::None
+        );
+        assert_eq!(
+            effective_tactic_removal_mode(4, &blitz_conquest_4p()),
+            TacticRemovalMode::None
+        );
+
+        // 1p scenarios preserve AllUsed.
+        assert_eq!(
+            effective_tactic_removal_mode(1, &first_reconnaissance()),
+            TacticRemovalMode::AllUsed
+        );
+        assert_eq!(
+            effective_tactic_removal_mode(1, &solo_conquest()),
+            TacticRemovalMode::AllUsed
+        );
     }
 }

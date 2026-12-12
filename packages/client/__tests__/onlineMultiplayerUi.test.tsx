@@ -16,9 +16,13 @@ import {
   ERR_GAME_NOT_FOUND,
   ERR_HERO_ALREADY_TAKEN,
   ERR_HERO_NOT_AVAILABLE,
+  ERR_PROTOCOL_MISMATCH,
   LOBBY_STATUS_LOBBY,
   LOBBY_STATUS_STARTED,
   OnlineRoomApiError,
+  PROTOCOL_MISMATCH_MESSAGE,
+  PROTOCOL_VERSION,
+  PROTOCOL_VERSION_HEADER,
   buildGamePath,
   buildShareableGameUrl,
   clearOnlineSession,
@@ -35,6 +39,7 @@ import {
   type LobbyState,
 } from "../src/rust";
 import { SERVER_MSG_LOBBY_UPDATE } from "../src/rust/types";
+import { createWireState } from "./helpers/clientStateFixtures";
 import {
   JoinGame,
   LobbyScreen,
@@ -134,7 +139,7 @@ describe("online room HTTP API", () => {
   };
 
   it("creates, fetches, and joins rooms via HTTP", async () => {
-    const calls: Array<{ url: string; method: string; body?: string }> = [];
+    const calls: Array<{ url: string; method: string; body?: string; headers?: Headers }> = [];
     const mockFetch: typeof fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
       const method = init?.method ?? "GET";
@@ -142,11 +147,13 @@ describe("online room HTTP API", () => {
         url,
         method,
         body: typeof init?.body === "string" ? init.body : undefined,
+        headers: new Headers(init?.headers),
       });
 
       if (url.endsWith("/games") && method === "POST") {
         return new Response(
           JSON.stringify({
+            protocolVersion: PROTOCOL_VERSION,
             gameId: "ABC123",
             playerId: "player_0",
             sessionToken: "tok_0",
@@ -161,6 +168,7 @@ describe("online room HTTP API", () => {
       if (url.endsWith("/games/ABC123/join") && method === "POST") {
         return new Response(
           JSON.stringify({
+            protocolVersion: PROTOCOL_VERSION,
             gameId: "ABC123",
             playerId: "player_1",
             sessionToken: "tok_1",
@@ -183,6 +191,7 @@ describe("online room HTTP API", () => {
       { playerCount: 2, scenarioId: SCENARIO_FULL_CONQUEST_2P, heroId: HERO_ARYTHEA },
       mockFetch
     );
+    expect(created.protocolVersion).toBe(PROTOCOL_VERSION);
     expect(created.gameId).toBe("ABC123");
     expect(created.playerId).toBe("player_0");
 
@@ -190,12 +199,57 @@ describe("online room HTTP API", () => {
     expect(lobby.playerCount).toBe(2);
 
     const joined = await joinOnlineRoom("ws://localhost:3030/ws", "abc123", {}, mockFetch);
+    expect(joined.protocolVersion).toBe(PROTOCOL_VERSION);
     expect(joined.playerId).toBe("player_1");
     expect(joined.sessionToken).toBe("tok_1");
 
     expect(calls[0]?.url).toBe("http://localhost:3030/games");
+    expect(calls[0]?.headers?.get(PROTOCOL_VERSION_HEADER)).toBe(String(PROTOCOL_VERSION));
     expect(calls[1]?.url).toBe("http://localhost:3030/games/ABC123");
+    expect(calls[1]?.headers?.get(PROTOCOL_VERSION_HEADER)).toBeNull();
     expect(calls[2]?.url).toBe("http://localhost:3030/games/ABC123/join");
+    expect(calls[2]?.headers?.get(PROTOCOL_VERSION_HEADER)).toBe(String(PROTOCOL_VERSION));
+  });
+
+  it("rejects HTTP 426 protocol_mismatch and mismatched bootstrap protocolVersion", async () => {
+    const mismatchFetch: typeof fetch = Object.assign(
+      async () =>
+        new Response(
+          JSON.stringify({ error: ERR_PROTOCOL_MISMATCH, message: PROTOCOL_MISMATCH_MESSAGE }),
+          { status: 426 }
+        ),
+      { preconnect: fetch.preconnect }
+    );
+
+    await expect(
+      createOnlineRoom("ws://localhost:3030/ws", { playerCount: 2 }, mismatchFetch)
+    ).rejects.toMatchObject({
+      code: ERR_PROTOCOL_MISMATCH,
+      message: PROTOCOL_MISMATCH_MESSAGE,
+      status: 426,
+    });
+
+    const staleBodyFetch: typeof fetch = Object.assign(
+      async () =>
+        new Response(
+          JSON.stringify({
+            protocolVersion: PROTOCOL_VERSION + 1,
+            gameId: "ABC123",
+            playerId: "player_1",
+            sessionToken: "tok_1",
+            lobby: sampleLobby,
+          }),
+          { status: 200 }
+        ),
+      { preconnect: fetch.preconnect }
+    );
+
+    await expect(
+      joinOnlineRoom("ws://localhost:3030/ws", "ABC123", {}, staleBodyFetch)
+    ).rejects.toMatchObject({
+      code: ERR_PROTOCOL_MISMATCH,
+      message: PROTOCOL_MISMATCH_MESSAGE,
+    });
   });
 
   it("maps structured HTTP errors into OnlineRoomApiError", async () => {
@@ -685,6 +739,108 @@ describe("online setup & lobby UI rendering", () => {
       expect(dom.container.textContent).toBe("Starting game...");
     } finally {
       dispose();
+    }
+  });
+
+  it("shows refresh error in lobby and active online game on protocol mismatch without clearing stored credentials", () => {
+    const lobby: LobbyState = {
+      gameId: "VER123",
+      scenarioId: SCENARIO_FULL_CONQUEST_2P,
+      playerCount: 2,
+      status: LOBBY_STATUS_LOBBY,
+      slots: [
+        { playerId: "player_0", heroId: HERO_ARYTHEA, ready: true },
+        { playerId: null, heroId: null, ready: false },
+      ],
+    };
+
+    // 1. Lobby mode mismatch
+    let invalidSessionCalls = 0;
+    const lobbyHarness = mountGameProviderHarness({
+      autoHello: false,
+      onInvalidOnlineSession: () => {
+        invalidSessionCalls += 1;
+      },
+      onlineSession: {
+        gameId: "VER123",
+        playerId: "player_0",
+        sessionToken: "saved-secret-token",
+        initialLobby: lobby,
+      },
+      children: null,
+    });
+    try {
+      saveOnlineSession({
+        gameId: "VER123",
+        playerId: "player_0",
+        sessionToken: "saved-secret-token",
+      });
+      lobbyHarness.sockets[0]!.open();
+      lobbyHarness.sockets[0]!.deliver({
+        type: "error",
+        message: PROTOCOL_MISMATCH_MESSAGE,
+        errorCode: ERR_PROTOCOL_MISMATCH,
+      });
+      expect(lobbyHarness.dom.container.textContent).toContain(PROTOCOL_MISMATCH_MESSAGE);
+      expect(invalidSessionCalls).toBe(0);
+      expect(loadOnlineSession("VER123")).toEqual({
+        gameId: "VER123",
+        playerId: "player_0",
+        sessionToken: "saved-secret-token",
+      });
+    } finally {
+      lobbyHarness.dispose();
+    }
+
+    // 2. Active online game reconnect mismatch
+    const activeHarness = mountGameProviderHarness({
+      autoHello: false,
+      onInvalidOnlineSession: () => {
+        invalidSessionCalls += 1;
+      },
+      onlineSession: {
+        gameId: "VER123",
+        playerId: "player_0",
+        sessionToken: "saved-secret-token",
+        initialLobby: { ...lobby, status: LOBBY_STATUS_STARTED },
+      },
+      children: <div>active-game</div>,
+    });
+    try {
+      saveOnlineSession({
+        gameId: "VER123",
+        playerId: "player_0",
+        sessionToken: "saved-secret-token",
+      });
+      activeHarness.sockets[0]!.open();
+      activeHarness.sockets[0]!.deliver({
+        type: "hello",
+        protocolVersion: PROTOCOL_VERSION,
+      });
+      activeHarness.sockets[0]!.deliver({
+        type: "state_update",
+        state: createWireState(),
+        legal_actions: [],
+        epoch: 1,
+        events: [],
+      });
+      expect(activeHarness.dom.container.textContent).toContain("active-game");
+
+      // Mid-game mismatch on error or unverified reconnect renders terminal error and preserves token
+      activeHarness.sockets[0]!.deliver({
+        type: "error",
+        message: PROTOCOL_MISMATCH_MESSAGE,
+        errorCode: ERR_PROTOCOL_MISMATCH,
+      });
+      expect(activeHarness.dom.container.textContent).toContain(PROTOCOL_MISMATCH_MESSAGE);
+      expect(invalidSessionCalls).toBe(0);
+      expect(loadOnlineSession("VER123")).toEqual({
+        gameId: "VER123",
+        playerId: "player_0",
+        sessionToken: "saved-secret-token",
+      });
+    } finally {
+      activeHarness.dispose();
     }
   });
 });

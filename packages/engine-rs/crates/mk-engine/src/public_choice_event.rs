@@ -65,7 +65,6 @@ pub(crate) fn public_effect_description(effect: &CardEffect) -> Option<String> {
         | CardEffect::DiscardForBonus { .. }
         | CardEffect::MaximalEffect { .. }
         | CardEffect::DiscardForAttack { .. }
-        | CardEffect::SelectCombatEnemy { .. }
         | CardEffect::ManaBolt { .. }
         | CardEffect::ManaClaim { .. }
         | CardEffect::SelectUnitForModifier { .. }
@@ -97,6 +96,7 @@ pub(crate) fn public_effect_description(effect: &CardEffect) -> Option<String> {
         | CardEffect::AttackWithDefeatBonus { .. }
         | CardEffect::ReadyUnitsBudget { .. }
         | CardEffect::RollForCrystals { .. } => effect.describe(),
+        CardEffect::SelectCombatEnemy { .. } => Some("Target enemy".to_string()),
         CardEffect::ApplyModifier {
             effect: modifier, ..
         } => match modifier {
@@ -428,6 +428,26 @@ mod tests {
         assert_eq!(
             public_choice_description(&pending, &state.players[0], &state, 0, 0).as_deref(),
             Some("Scout an enemy")
+        );
+    }
+
+    #[test]
+    fn select_combat_enemy_keeps_static_public_description() {
+        let effect = CardEffect::SelectCombatEnemy {
+            template: mk_types::pending::SelectEnemyTemplate {
+                armor_change: -3,
+                armor_minimum: 1,
+                fortified_armor_change: Some(-6),
+                ..mk_types::pending::SelectEnemyTemplate::new()
+            },
+        };
+        assert_eq!(
+            effect.describe().as_deref(),
+            Some("Enemy Armor -3/-6 if fortified (min 1)")
+        );
+        assert_eq!(
+            public_effect_description(&effect).as_deref(),
+            Some("Target enemy")
         );
     }
 }

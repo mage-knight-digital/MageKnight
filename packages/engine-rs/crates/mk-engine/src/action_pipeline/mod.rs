@@ -34,11 +34,9 @@ pub use crate::modifiers::{
 pub use event_synthesis::initial_events;
 pub use sites::try_negate_wound_with_fortitude;
 pub use crate::select_enemy::apply_select_enemy_effects_pub;
-pub(crate) use units::{apply_attack_with_modifiers, execute_unit_ability, UnitAbilityActor};
 pub use skills::{apply_power_of_pain_pub, push_passive_skill_modifiers};
 
 // Crate-internal re-exports (used by other modules within this crate)
-pub(crate) use conversions::{effective_influence_to_block_cost, effective_move_to_attack_cost};
 pub(crate) use sites::try_negate_wound_with_fortitude_for_player;
 pub(crate) use tactics::build_turn_start_tactic_pending;
 pub(crate) use turn_flow::end_turn_result_to_apply;
@@ -330,23 +328,30 @@ fn dispatch_action(
         LegalAction::ResolveSourceOpeningReroll { reroll } => {
             skills_interactive::apply_resolve_source_opening_reroll(state, player_idx, *reroll)
         }
-        LegalAction::ResolveTraining { selection_index } => {
-            crate::effect_queue::apply_resolve_training(state, player_idx, *selection_index, undo_stack)
-        }
-        LegalAction::ResolveBookOfWisdom { selection_index } => {
+        LegalAction::ResolveTraining { selection_index } => choices::resolve_choice_to_apply(
+            crate::effect_queue::apply_resolve_training(
+                state,
+                player_idx,
+                *selection_index,
+                undo_stack,
+            ),
+        ),
+        LegalAction::ResolveBookOfWisdom { selection_index } => choices::resolve_choice_to_apply(
             crate::effect_queue::apply_resolve_book_of_wisdom(
                 state,
                 player_idx,
                 *selection_index,
                 undo_stack,
-            )
-        }
+            ),
+        ),
         LegalAction::ResolveTomeOfAllSpells { selection_index } => {
-            crate::effect_queue::apply_resolve_tome_of_all_spells(
-                state,
-                player_idx,
-                *selection_index,
-                undo_stack,
+            choices::resolve_choice_to_apply(
+                crate::effect_queue::apply_resolve_tome_of_all_spells(
+                    state,
+                    player_idx,
+                    *selection_index,
+                    undo_stack,
+                ),
             )
         }
         LegalAction::ResolveCircletOfProficiency { selection_index } => {

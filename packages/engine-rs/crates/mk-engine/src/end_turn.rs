@@ -189,7 +189,7 @@ pub(crate) fn finish_end_turn_after_level_ups(
 
     if needs_turn_reset {
         let player_id = &state.players[player_idx].id;
-        crate::action_pipeline::expire_modifiers_turn_end(&mut state.active_modifiers, player_id);
+        crate::modifiers::expire_modifiers_turn_end(&mut state.active_modifiers, player_id);
         // Compendium Meditation S1 / Trance S1: only consume the hand-limit bonus
         // when at least one card is actually drawn; otherwise preserve it until the next draw.
         let clear_hand_limit_bonus = cards_drawn > 0;
@@ -767,7 +767,7 @@ pub(crate) fn reset_player_turn(state: &mut GameState, player_idx: usize) {
 fn cleanup_turn_without_draw(state: &mut GameState, player_idx: usize) {
     return_player_dice(state, player_idx);
     let player_id = state.players[player_idx].id.clone();
-    crate::action_pipeline::expire_modifiers_turn_end(&mut state.active_modifiers, &player_id);
+    crate::modifiers::expire_modifiers_turn_end(&mut state.active_modifiers, &player_id);
     let player = &mut state.players[player_idx];
     reset_player_turn_mana(player);
     reset_player_turn_inner(player, false);
@@ -1132,7 +1132,7 @@ fn advance_turn_with_round_end_candidates(
 
                     // 2. Expire UntilNextTurn modifiers and interactive skill center placements owned by this player
                     let skipped_id = state.players[pidx].id.clone();
-                    crate::action_pipeline::expire_modifiers_turn_start(
+                    crate::modifiers::expire_modifiers_turn_start(
                         &mut state.active_modifiers,
                         &skipped_id,
                     );
@@ -1185,7 +1185,7 @@ fn advance_turn_with_round_end_candidates(
     // Expire UntilNextTurn modifiers for the next player (at their turn start)
     {
         let player_id = state.players[next_player_idx].id.clone();
-        crate::action_pipeline::expire_modifiers_turn_start(
+        crate::modifiers::expire_modifiers_turn_start(
             &mut state.active_modifiers,
             &player_id,
         );
@@ -1524,7 +1524,7 @@ pub(crate) fn end_round(state: &mut GameState) {
     state.current_tactic_selector = state.tactics_selection_order.first().cloned();
 
     // Expire round-duration modifiers
-    crate::action_pipeline::expire_modifiers_round_end(&mut state.active_modifiers);
+    crate::modifiers::expire_modifiers_round_end(&mut state.active_modifiers);
 }
 
 /// Reset a single player for a new round: reshuffle all cards, draw up to hand limit.

@@ -9,7 +9,8 @@ use mk_data::tactics::{TACTIC_EARLY_BIRD, TACTIC_RETHINK};
 use mk_data::units::UNIT_PEASANTS;
 use mk_server::protocol::{
     ClientMessage, CreateGameRequest, HttpErrorResponse, JoinGameRequest, LobbySlot, LobbyState,
-    LobbyStatus, RoomBootstrapResponse, RoomStateResponse, ERR_INVALID_PAYLOAD,
+    LobbyStatus, RoomBootstrapResponse, RoomStateResponse, ERR_INVALID_PAYLOAD, PROTOCOL_VERSION,
+    PROTOCOL_VERSION_QUERY_PARAM,
 };
 use mk_types::enums::{
     BasicManaColor, CombatPhase, CombatType, Element, EnemyColor, GladeWoundChoice, Hero,
@@ -850,10 +851,16 @@ async fn websocket_contract_fixture() {
         None,
     );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+    let url = format!(
+        "ws://{}/ws?{PROTOCOL_VERSION_QUERY_PARAM}={PROTOCOL_VERSION}",
+        listener.local_addr().unwrap()
+    );
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
     let (mut solo, _) = connect_async(&url).await.unwrap();
+    let hello = ws_recv_json(&mut solo).await;
+    assert_eq!(hello["type"], "hello");
+    assert_eq!(hello["protocolVersion"], PROTOCOL_VERSION);
     ws_send_json(
         &mut solo,
         json!({ "type": "new_game", "hero": "arythea", "seed": 42 }),
@@ -908,6 +915,7 @@ async fn websocket_contract_fixture() {
     assert_eq!(pong["type"], "pong");
 
     let (mut online, _) = connect_async(&url).await.unwrap();
+    assert_eq!(ws_recv_json(&mut online).await["type"], "hello");
     ws_send_json(
         &mut online,
         json!({ "type": "create_room", "playerCount": 2, "seed": 42 }),
@@ -927,6 +935,7 @@ async fn websocket_contract_fixture() {
     assert_eq!(p0_lobby_after_hero["type"], "lobby_update");
 
     let (mut online_p2, _) = connect_async(&url).await.unwrap();
+    assert_eq!(ws_recv_json(&mut online_p2).await["type"], "hello");
     ws_send_json(
         &mut online_p2,
         json!({ "type": "join_game", "gameId": actual_room_id }),
@@ -1096,6 +1105,7 @@ async fn websocket_contract_fixture() {
     replace_generated_id(&mut game_started["gameId"], FIXTURE_ROOM_ID);
 
     let (mut idle, _) = connect_async(&url).await.unwrap();
+    assert_eq!(ws_recv_json(&mut idle).await["type"], "hello");
     ws_send_json(&mut idle, action_frame.clone()).await;
     let plain_error = ws_recv_json(&mut idle).await;
     assert_eq!(plain_error["type"], "error");
@@ -1121,6 +1131,7 @@ async fn websocket_contract_fixture() {
         ],
     };
     let http_bootstrap = RoomBootstrapResponse {
+        protocol_version: PROTOCOL_VERSION,
         game_id: FIXTURE_ROOM_ID.to_string(),
         player_id: SAMPLE_PLAYER_ID.to_string(),
         session_token: FIXTURE_SESSION_TOKEN.to_string(),
@@ -1153,6 +1164,7 @@ async fn websocket_contract_fixture() {
 
     if let Some(path) = std::env::var_os(FIXTURE_PATH_ENV) {
         let fixture = json!({
+            "hello": hello,
             "localSession": local_session,
             "initial": initial,
             "action": action_frame,
