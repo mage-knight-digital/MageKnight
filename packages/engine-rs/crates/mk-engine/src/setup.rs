@@ -28,24 +28,6 @@ use crate::dummy_player;
 // Mana source creation
 // =============================================================================
 
-/// All 6 mana colors in dice-roll order.
-const ALL_MANA_COLORS_ARRAY: [ManaColor; 6] = [
-    ManaColor::Red,
-    ManaColor::Blue,
-    ManaColor::Green,
-    ManaColor::White,
-    ManaColor::Gold,
-    ManaColor::Black,
-];
-
-/// Roll a single die: pick a random color from 6 options.
-/// Matches TS: `Math.floor(value * 6)` with uniform distribution.
-fn roll_die_color(rng: &mut RngState) -> ManaColor {
-    let value = rng.next_f64();
-    let index = (value * 6.0) as usize;
-    ALL_MANA_COLORS_ARRAY[index]
-}
-
 /// Create the ruins token draw pile (shuffled) with empty discard.
 pub fn create_ruins_token_piles(rng: &mut RngState) -> RuinsTokenPiles {
     let mut draw = mk_data::ruins_tokens::all_ruins_token_ids();
@@ -71,7 +53,9 @@ pub fn create_mana_source(
     let min_basic = dice_count.div_ceil(2); // ceil(dice_count / 2)
 
     // Initial roll
-    let mut colors: Vec<ManaColor> = (0..dice_count).map(|_| roll_die_color(rng)).collect();
+    let mut colors: Vec<ManaColor> = (0..dice_count)
+        .map(|_| crate::mana::roll_die_color(rng))
+        .collect();
 
     // Reroll gold/black until enough basic colors
     loop {
@@ -81,7 +65,7 @@ pub fn create_mana_source(
         }
         for color in colors.iter_mut() {
             if !color.is_basic() {
-                *color = roll_die_color(rng);
+                *color = crate::mana::roll_die_color(rng);
             }
         }
     }

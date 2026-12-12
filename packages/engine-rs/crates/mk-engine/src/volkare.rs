@@ -115,8 +115,8 @@ pub fn execute_volkare_move(
 
 /// Execute Volkare's turn in `turn_order`.
 ///
-/// Skips immediately when absent, static, or defeated; clears `round_order_token_flipped`
-/// and skips action when slowed (#489 will introduce pause outcomes once Volkare combat lands).
+/// Returns immediately when absent, static, or defeated; clears `round_order_token_flipped`
+/// when slowed (Deed Deck movement and combat AI are deferred to `#494`, `#506`, `#508`, and `#489`).
 pub fn execute_volkare_turn(state: &mut GameState) {
     let Some(ref mut volkare) = state.volkare else {
         return;
@@ -590,6 +590,50 @@ mod tests {
             state.volkare.as_ref().unwrap().round_order_token_flipped,
             "Volkare turn execution must be skipped when end_of_round_announced_by is set"
         );
+    }
+
+    #[test]
+    fn end_round_resets_volkare_flipped_token_and_tactic() {
+        let mut state = create_two_player_game(59, Hero::Arythea, Hero::Tovak);
+        spawn_volkare(&mut state, Some(HexCoord::new(0, 0)), VolkareMovementMode::Moving);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = vec![
+            state.players[0].id.clone(),
+            PlayerId::from(VOLKARE_ACTOR_ID),
+            state.players[1].id.clone(),
+        ];
+        state.current_player_index = 0;
+        {
+            let v = state.volkare.as_mut().unwrap();
+            v.selected_tactic = Some(TacticId::from(TACTIC_EARLY_BIRD));
+            v.round_order_token_flipped = true;
+        }
+
+        state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_MARCH)];
+        state.players[1].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_MARCH)];
+        let mut undo = UndoStack::new();
+
+        // Player 0 announces End of Round and ends turn -> skips Volkare (flipped stays true).
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::AnnounceEndOfRound,
+            epoch,
+        )
+        .unwrap();
+        play_first_card_and_end_turn(&mut state, &mut undo, 0);
+        assert!(state.volkare.as_ref().unwrap().round_order_token_flipped);
+        assert_eq!(state.current_player_index, 2);
+
+        // Player 1 completes their final turn -> triggers end_round -> resets Volkare state.
+        play_first_card_and_end_turn(&mut state, &mut undo, 1);
+        assert_eq!(state.round, 2);
+        assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+        let v = state.volkare.as_ref().unwrap();
+        assert!(!v.round_order_token_flipped);
+        assert_eq!(v.selected_tactic, None);
     }
 
     #[test]
