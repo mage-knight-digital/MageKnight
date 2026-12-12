@@ -1122,7 +1122,7 @@ fn effect_driven_and_remaining_choice_resolutions_encode_cleanly() {
             LegalAction::ResolveChoice { choice_index: 1 },
         ],
     );
-    assert_eq!(encoded[0].scalars[SLOT_ATTACK_VALUE], scale(2.0, 10.0));
+    assert_eq!(encoded[0].scalars[SLOT_ATTACK_VALUE], scale(1.0, 10.0));
     assert_eq!(encoded[1].scalars[SLOT_ENEMY_ARMOR], scale(1.0, 20.0));
 
     state.players[0].pending.active = Some(make_choice(

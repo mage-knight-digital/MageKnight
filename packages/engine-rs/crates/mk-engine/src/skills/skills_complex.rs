@@ -2,6 +2,7 @@
 //! dueling, invocation, polarization, curse, forked lightning, know your prey.
 
 use mk_data::cards::CARD_WOUND;
+use mk_data::skills::{CURSE_ARMOR_REDUCTION, CURSE_ATTACK_REDUCTION};
 use mk_types::enums::*;
 use mk_types::ids::{CardId, SkillId};
 use mk_types::state::*;
@@ -1279,7 +1280,7 @@ pub(crate) fn apply_curse(
 }
 
 
-/// Set up the mode choice for Curse (Attack -2 or Armor -1).
+/// Set up the mode choice for Curse (Attack -1 or Armor -1).
 pub(crate) fn setup_curse_mode(
     state: &mut GameState,
     player_idx: usize,
@@ -1308,28 +1309,18 @@ pub(crate) fn setup_curse_mode(
         .unwrap_or(1);
     let has_multi_attack = num_attacks > 1;
 
-    // Options: always Attack -2 (index 0), optionally Armor -1 (index 1, blocked by AI)
+    // Options: always Attack -1 (index 0), optionally Armor -1 (index 1, blocked by AI)
     let option_count = if has_ai { 1 } else { 2 };
 
     if option_count == 1 && !has_multi_attack {
-        // Only Attack -2, single attack → auto-apply
-        skills::push_skill_modifier(
+        // Only Attack -1, single attack → auto-apply
+        skills::push_enemy_attack_modifier(
             state,
             player_idx,
             skill_id,
-            mk_types::modifier::ModifierDuration::Combat,
-            mk_types::modifier::ModifierScope::OneEnemy {
-                enemy_id: enemy_instance_id.to_string(),
-            },
-            mk_types::modifier::ModifierEffect::EnemyStat {
-                stat: mk_types::modifier::EnemyStat::Attack,
-                amount: -2,
-                minimum: 0,
-                attack_index: None,
-                per_resistance: false,
-                fortified_amount: None,
-                exclude_resistance: None,
-            },
+            enemy_instance_id,
+            -(CURSE_ATTACK_REDUCTION as i32),
+            None,
         );
     } else {
         super::set_skill_placeholder_choice(
@@ -1359,7 +1350,7 @@ pub(crate) fn execute_curse_mode(
     use mk_types::pending::ChoiceResolution;
 
     if choice_index == 0 {
-        // Attack -2
+        // Attack -1
         if has_multi_attack {
             // Need to choose which attack index
             let enemy_def = {
@@ -1388,23 +1379,13 @@ pub(crate) fn execute_curse_mode(
             );
         } else {
             // Single attack: apply directly
-            skills::push_skill_modifier(
+            skills::push_enemy_attack_modifier(
                 state,
                 player_idx,
                 skill_id,
-                mk_types::modifier::ModifierDuration::Combat,
-                mk_types::modifier::ModifierScope::OneEnemy {
-                    enemy_id: enemy_instance_id.to_string(),
-                },
-                mk_types::modifier::ModifierEffect::EnemyStat {
-                    stat: mk_types::modifier::EnemyStat::Attack,
-                    amount: -2,
-                    minimum: 0,
-                    attack_index: None,
-                    per_resistance: false,
-                    fortified_amount: None,
-                    exclude_resistance: None,
-                },
+                enemy_instance_id,
+                -(CURSE_ATTACK_REDUCTION as i32),
+                None,
             );
         }
     } else {
@@ -1419,7 +1400,7 @@ pub(crate) fn execute_curse_mode(
             },
             mk_types::modifier::ModifierEffect::EnemyStat {
                 stat: mk_types::modifier::EnemyStat::Armor,
-                amount: -1,
+                amount: -(CURSE_ARMOR_REDUCTION as i32),
                 minimum: 1,
                 attack_index: None,
                 per_resistance: false,
@@ -1439,23 +1420,13 @@ pub(crate) fn execute_curse_attack_index(
     enemy_instance_id: &str,
     choice_index: usize,
 ) {
-    skills::push_skill_modifier(
+    skills::push_enemy_attack_modifier(
         state,
         player_idx,
         skill_id,
-        mk_types::modifier::ModifierDuration::Combat,
-        mk_types::modifier::ModifierScope::OneEnemy {
-            enemy_id: enemy_instance_id.to_string(),
-        },
-        mk_types::modifier::ModifierEffect::EnemyStat {
-            stat: mk_types::modifier::EnemyStat::Attack,
-            amount: -2,
-            minimum: 0,
-            attack_index: Some(choice_index as u32),
-            per_resistance: false,
-            fortified_amount: None,
-            exclude_resistance: None,
-        },
+        enemy_instance_id,
+        -(CURSE_ATTACK_REDUCTION as i32),
+        Some(choice_index as u32),
     );
 }
 

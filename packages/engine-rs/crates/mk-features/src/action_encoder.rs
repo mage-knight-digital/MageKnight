@@ -1116,9 +1116,11 @@ fn enrich_choice_resolution_semantics(
         }
         Sem::CurseMode { reduce_attack } => {
             if reduce_attack {
-                scalars[SLOT_ATTACK_VALUE] = scale(2.0, 10.0);
+                scalars[SLOT_ATTACK_VALUE] =
+                    scale(mk_data::skills::CURSE_ATTACK_REDUCTION as f32, 10.0);
             } else {
-                scalars[SLOT_ENEMY_ARMOR] = scale(1.0, 20.0);
+                scalars[SLOT_ENEMY_ARMOR] =
+                    scale(mk_data::skills::CURSE_ARMOR_REDUCTION as f32, 20.0);
             }
         }
         Sem::CurseAttackIndex {
