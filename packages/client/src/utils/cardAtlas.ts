@@ -559,46 +559,6 @@ export function getCrystalSpriteStyle(color: CrystalColor, displayHeight: number
 }
 
 /**
- * Get raw sprite data for a unit (for use with SpriteImage component).
- * Returns sprite sheet info needed to render with an <img> element.
- */
-export function getUnitSpriteData(unitId: UnitId): SpriteData | null {
-  if (!atlasLoaded || !storedAtlasData) return null;
-
-  const id = unitId as string;
-
-  // Check elite units first
-  let position = storedAtlasData.units.elite[id];
-  let sheetKey = position?.sheet;
-
-  // Then check regular units
-  if (!position) {
-    position = storedAtlasData.units.regular[id];
-    sheetKey = position?.sheet;
-  }
-
-  if (!position || !sheetKey) return null;
-
-  const sheet = storedAtlasData.sheets[sheetKey];
-  if (!sheet) return null;
-
-  // For sheets with even/odd layout, a full card spans 2 rows
-  const fullCardHeight = sheet.hasEvenOddLayout ? sheet.cardHeight * 2 : sheet.cardHeight;
-  const physicalRow = sheet.hasEvenOddLayout ? position.row * 2 : position.row;
-
-  return {
-    src: assetUrl(sheet.file),
-    spriteWidth: sheet.cardWidth,
-    spriteHeight: fullCardHeight,
-    col: position.col,
-    row: physicalRow,
-    rowHeight: sheet.cardHeight, // Base row height for Y calculation
-    sheetWidth: sheet.width,
-    sheetHeight: sheet.height,
-  };
-}
-
-/**
  * Get raw sprite data for a card (spell, AA, etc) for use with SpriteImage component.
  */
 export function getCardSpriteData(cardId: CardId): SpriteData | null {

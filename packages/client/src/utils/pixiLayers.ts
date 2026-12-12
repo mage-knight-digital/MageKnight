@@ -1,5 +1,3 @@
-import type { Container } from "pixi.js";
-
 /**
  * Centralized z-index constants for PixiJS overlay layer.
  *
@@ -35,32 +33,3 @@ export const PIXI_Z_INDEX = {
   // Modal overlays (1000+)
   HAND_ACTIVE: 1100,
 } as const;
-
-export type PixiZIndex = (typeof PIXI_Z_INDEX)[keyof typeof PIXI_Z_INDEX];
-
-/**
- * Register a container on the overlay layer with proper z-index.
- * Handles sortChildren() call automatically.
- */
-export function addToOverlayLayer(
-  overlayLayer: Container,
-  container: Container,
-  zIndex: PixiZIndex
-): void {
-  container.zIndex = zIndex;
-  overlayLayer.addChild(container);
-  overlayLayer.sortChildren();
-}
-
-/**
- * Update a container's z-index and re-sort the overlay layer.
- * Use for dynamic state changes (selection, hover, etc.)
- */
-export function setOverlayZIndex(
-  overlayLayer: Container,
-  container: Container,
-  zIndex: PixiZIndex
-): void {
-  container.zIndex = zIndex;
-  overlayLayer.sortChildren();
-}
