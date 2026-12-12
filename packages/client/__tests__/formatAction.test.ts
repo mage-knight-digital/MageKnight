@@ -31,7 +31,7 @@ describe("formatAction", () => {
     expect(formatAction("EndTurn")).toBe("End Turn");
     expect(formatAction("BurnMonastery")).toBe("Burn Monastery");
     expect(formatAction({ SelectArtifact: { card_id: "banner_of_glory" } })).toBe(
-      "Select Artifact: Banner Of Glory"
+      "Select Artifact: Banner of Glory"
     );
   });
 

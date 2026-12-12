@@ -1,3 +1,4 @@
+import { formatEntityName } from "@mage-knight/shared";
 import {
   ACTION_CANCEL_COOPERATIVE_PROPOSAL,
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
@@ -6,15 +7,6 @@ import {
   actionData,
   actionType,
 } from "../rust/types";
-
-/** Convert underscore_case ID to Title Case display name. */
-function humanizeId(id: unknown): string {
-  if (typeof id !== "string") return String(id ?? "?");
-  return id
-    .split("_")
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join(" ");
-}
 
 /** Insert spaces before capitals in PascalCase: "EndTurn" → "End Turn". */
 function humanizeVariant(name: string): string {
@@ -51,18 +43,18 @@ export function formatAction(action: LegalAction): string {
   }
 
   if ("PlayCardBasic" in action) {
-    return `Play ${humanizeId(action.PlayCardBasic.card_id)} (basic)`;
+    return `Play ${formatEntityName(action.PlayCardBasic.card_id)} (basic)`;
   }
   if ("PlayCardPowered" in action) {
-    return `Play ${humanizeId(action.PlayCardPowered.card_id)} (${action.PlayCardPowered.mana_color} powered)`;
+    return `Play ${formatEntityName(action.PlayCardPowered.card_id)} (${action.PlayCardPowered.mana_color} powered)`;
   }
   if ("PlayCardSideways" in action) {
     const sideways = action.PlayCardSideways.sideways_as;
-    const suffix = sideways ? ` → ${humanizeId(sideways)}` : "";
-    return `${humanizeId(action.PlayCardSideways.card_id)} sideways${suffix}`;
+    const suffix = sideways ? ` → ${formatEntityName(sideways)}` : "";
+    return `${formatEntityName(action.PlayCardSideways.card_id)} sideways${suffix}`;
   }
   if ("SelectTactic" in action) {
-    return `Tactic: ${humanizeId(action.SelectTactic.tactic_id)}`;
+    return `Tactic: ${formatEntityName(action.SelectTactic.tactic_id)}`;
   }
   if ("Move" in action) {
     const t = action.Move.target;
@@ -78,26 +70,26 @@ export function formatAction(action: LegalAction): string {
     return "Challenge rampaging";
   }
   if ("UseSkill" in action) {
-    return `Skill: ${humanizeId(action.UseSkill.skill_id)}`;
+    return `Skill: ${formatEntityName(action.UseSkill.skill_id)}`;
   }
   if ("RecruitUnit" in action) {
-    return `Recruit ${humanizeId(action.RecruitUnit.unit_id)}`;
+    return `Recruit ${formatEntityName(action.RecruitUnit.unit_id)}`;
   }
   if ("ActivateUnit" in action) {
     return "Activate unit";
   }
   if ("BuySpell" in action) {
-    return `Buy spell: ${humanizeId(action.BuySpell.card_id)}`;
+    return `Buy spell: ${formatEntityName(action.BuySpell.card_id)}`;
   }
   if ("LearnAdvancedAction" in action) {
-    return `Learn AA: ${humanizeId(action.LearnAdvancedAction.card_id)}`;
+    return `Learn AA: ${formatEntityName(action.LearnAdvancedAction.card_id)}`;
   }
   if ("ChooseLevelUpSkill" in action) {
     const { skill_index, from_common_pool } = action.ChooseLevelUpSkill;
     return `Level skill #${skill_index}${from_common_pool ? " (common)" : ""}`;
   }
   if ("ChooseLevelUpAdvancedAction" in action) {
-    return `Level AA: ${humanizeId(action.ChooseLevelUpAdvancedAction.advanced_action_id)}`;
+    return `Level AA: ${formatEntityName(action.ChooseLevelUpAdvancedAction.advanced_action_id)}`;
   }
 
   // Fallback: humanize variant name + first string field value
@@ -106,7 +98,7 @@ export function formatAction(action: LegalAction): string {
   const label = humanizeVariant(type);
   if (data) {
     const firstVal = Object.values(data).find((v) => typeof v === "string");
-    if (firstVal) return `${label}: ${humanizeId(firstVal)}`;
+    if (firstVal) return `${label}: ${formatEntityName(firstVal)}`;
   }
   return label;
 }

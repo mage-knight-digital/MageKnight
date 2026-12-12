@@ -5,10 +5,11 @@
 import { formatEntityName } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
-import { extractManaStealOptions } from "../../rust/legalActionUtils";
 import { ChoicePlates } from "../ChoicePlates";
 import { TableQuestion } from "../TableQuestion";
-import { PENDING_KIND_TACTIC_DECISION } from "./tacticDecision";
+import { getTacticDecisionData, PENDING_KIND_TACTIC_DECISION } from "./tacticDecision";
+
+const DECISION_MANA_STEAL = "mana_steal";
 
 export function ManaStealDecision() {
   const { state, legalActions, sendAction } = useGame();
@@ -16,7 +17,10 @@ export function ManaStealDecision() {
 
   if (player?.pending?.kind !== PENDING_KIND_TACTIC_DECISION) return null;
 
-  const options = extractManaStealOptions(legalActions);
+  const options = legalActions.flatMap((action) => {
+    const data = getTacticDecisionData(action);
+    return data?.["type"] === DECISION_MANA_STEAL ? [{ dieIndex: data["die_index"] as number, action }] : [];
+  });
   if (options.length === 0) return null;
 
   const dice = state?.source.dice ?? [];

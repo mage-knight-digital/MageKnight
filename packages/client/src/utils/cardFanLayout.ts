@@ -85,9 +85,3 @@ export const CARD_FAN_HOVER = {
   /** Hover animation duration in seconds (synced to audio) */
   durationSec: 0.265,
 } as const;
-
-/**
- * Tactic card aspect ratio (width / height).
- * Standard Mage Knight card proportions.
- */
-export const TACTIC_ASPECT_RATIO = 1000 / 1400; // ~0.714

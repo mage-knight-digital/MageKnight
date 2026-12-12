@@ -16,7 +16,8 @@ import { useViewport } from "../../hooks/useViewport";
 import { extractTacticOptions, type TacticOption } from "../../rust/legalActionUtils";
 import { playSound } from "../../utils/audioManager";
 import { getTacticSpriteStyle } from "../../utils/cardAtlas";
-import { CARD_FAN_BASE_SCALE, TACTIC_ASPECT_RATIO, type CardFanViewMode } from "../../utils/cardFanLayout";
+import { CARD_FAN_BASE_SCALE, type CardFanViewMode } from "../../utils/cardFanLayout";
+import { CARD_ASPECT } from "../CardInteraction/cardStageGeometry";
 import { getTableMiddle } from "../../utils/tableLayout";
 import "./TacticRow.css";
 
@@ -72,7 +73,7 @@ export function TacticRow({ viewMode, isActive }: TacticRowProps) {
   const tableWidth = isFocus ? viewport.width * FOCUS_WIDTH_SHARE : viewport.width - tableLeft - TACTIC_GAP * 2;
   const widest = tableWidth / options.length - TACTIC_GAP;
   const tallest = viewport.height * (isFocus ? FOCUS_HEIGHT_SHARE : CARD_FAN_BASE_SCALE);
-  const height = Math.round(Math.min(tallest, widest / TACTIC_ASPECT_RATIO));
+  const height = Math.round(Math.min(tallest, widest / CARD_ASPECT));
   const raiseBy = Math.max(1, (viewport.height * RAISED_HEIGHT_SHARE) / height);
 
   const handlePick = (option: TacticOption) => {
@@ -104,7 +105,7 @@ export function TacticRow({ viewMode, isActive }: TacticRowProps) {
           const name = formatEntityName(option.tacticId);
           const isPicked = picked === option.tacticId;
           const style = {
-            width: Math.round(height * TACTIC_ASPECT_RATIO),
+            width: Math.round(height * CARD_ASPECT),
             height,
             ...getTacticSpriteStyle(option.tacticId as TacticId, height),
             "--deal-order": index,

@@ -10,6 +10,7 @@ import {
   CARD_WOUND,
   RECRUIT_SITE_MONASTERY,
   RECRUIT_SITE_VILLAGE,
+  formatEntityName,
   getUnit,
   type UnitState,
 } from "@mage-knight/shared";
@@ -626,31 +627,6 @@ export function extractThugsDamagePayment(actions: LegalAction[]): ThugsDamagePa
 }
 
 // =============================================================================
-// Tactic decisions: Mana Steal
-// =============================================================================
-
-export interface ManaStealOption {
-  dieIndex: number;
-  action: LegalAction;
-}
-
-export function extractManaStealOptions(actions: LegalAction[]): ManaStealOption[] {
-  const result: ManaStealOption[] = [];
-  for (const action of actions) {
-    if (actionType(action) !== "ResolveTacticDecision") continue;
-    const data = actionData(action)!;
-    const td = data["data"] as { type: string; die_index?: number };
-    if (td.type === "mana_steal" && td.die_index != null) {
-      result.push({
-        dieIndex: td.die_index,
-        action,
-      });
-    }
-  }
-  return result;
-}
-
-// =============================================================================
 // Site interaction actions
 // =============================================================================
 
@@ -1017,11 +993,7 @@ export interface HealingAllocationEvaluation {
 }
 
 export function formatUnitDisplayName(unitId: string): string {
-  return getUnit(unitId)?.name
-    ?? unitId
-      .split("_")
-      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-      .join(" ");
+  return getUnit(unitId)?.name ?? formatEntityName(unitId);
 }
 
 /** Compute healing budget and targets for the Healing Allocation UI. */
