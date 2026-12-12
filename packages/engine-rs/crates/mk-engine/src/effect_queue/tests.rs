@@ -19,7 +19,7 @@ use mk_data::units::{UNIT_MAGIC_FAMILIARS, UNIT_PEASANTS, UNIT_RED_CAPE_MONKS, U
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::hex::HexCoord;
-use mk_types::ids::{CardId, CombatInstanceId, EnemyId, PlayerId, SourceDieId, UnitId, UnitInstanceId};
+use mk_types::ids::{CardId, CombatInstanceId, EnemyId, PlayerId, SourceDieId, UnitId};
 use mk_types::modifier::*;
 use mk_types::pending::{
     ChoiceResolution, DeferredPending, EffectMode, PeacefulMomentOption,
