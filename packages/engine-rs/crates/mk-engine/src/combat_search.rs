@@ -1924,6 +1924,7 @@ fn build_combat_transposition_key(
         pending_cooperative_assault_end_turn: _,
         final_score_result: _,
         dummy_player,
+        volkare: _,
         // Monotonic counters/transient buffers (explicitly omitted).
         action_epoch: _,
         next_instance_counter: _,

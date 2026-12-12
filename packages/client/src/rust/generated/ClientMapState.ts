@@ -2,6 +2,7 @@
 import type { ClientHexState } from "./ClientHexState";
 import type { ClientTilePlacement } from "./ClientTilePlacement";
 import type { ClientTileSlot } from "./ClientTileSlot";
+import type { HexEdge } from "./HexEdge";
 
 /**
  * Filtered map state.
@@ -10,4 +11,4 @@ export type ClientMapState = { hexes: { [key in string]: ClientHexState }, tiles
 /**
  * Available tile slot positions (wedge shape ghost outlines), keyed by hex coord string.
  */
-tileSlots?: { [key in string]: ClientTileSlot }, };
+tileSlots?: { [key in string]: ClientTileSlot }, walls?: Array<HexEdge>, };

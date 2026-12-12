@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Axial hex coordinate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct HexCoord {
     pub q: i32,
@@ -85,6 +85,25 @@ pub const fn rotate_hex_offset(offset: HexCoord, rotation: u8) -> HexCoord {
 impl std::fmt::Display for HexCoord {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "({},{})", self.q, self.r)
+    }
+}
+
+/// Undirected edge between two hex coordinates, canonicalized so `a <= b`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub struct HexEdge {
+    pub a: HexCoord,
+    pub b: HexCoord,
+}
+
+impl HexEdge {
+    /// Construct a canonicalized edge with `a <= b` so `(A, B)` and `(B, A)` are equal.
+    pub fn new(c1: HexCoord, c2: HexCoord) -> Self {
+        if c1 <= c2 {
+            Self { a: c1, b: c2 }
+        } else {
+            Self { a: c2, b: c1 }
+        }
     }
 }
 
@@ -273,5 +292,21 @@ mod tests {
                 assert_eq!(rotate_hex_offset(start_offset, step + 12), expected);
             }
         }
+    }
+
+    #[test]
+    fn hex_edge_canonicalizes_order() {
+        let a = HexCoord::new(1, -2);
+        let b = HexCoord::new(1, -1);
+        let e1 = HexEdge::new(a, b);
+        let e2 = HexEdge::new(b, a);
+        assert_eq!(e1, e2);
+        assert_eq!(e1.a, a);
+        assert_eq!(e1.b, b);
+
+        let c = HexCoord::new(2, -2);
+        let e3 = HexEdge::new(c, b);
+        assert_eq!(e3, HexEdge::new(b, c));
+        assert!(e3.a <= e3.b);
     }
 }

@@ -3824,6 +3824,7 @@ fn city_color_populated_on_tile_placement() {
         tiles: Vec::new(),
         tile_deck: Default::default(),
         tile_slots: std::collections::BTreeMap::new(),
+        walls: std::collections::BTreeSet::new(),
     };
 
     let center = HexCoord::new(0, 0);

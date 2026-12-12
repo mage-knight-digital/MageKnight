@@ -19,7 +19,7 @@ use mk_data::sites::get_site_properties;
 use mk_data::tiles::{get_tile_hexes, is_core_tile};
 use mk_types::enums::*;
 use mk_types::hex::{
-    rotate_hex_offset, HexCoord, HexDirection, TILE_HEX_OFFSETS, TILE_PLACEMENT_OFFSETS,
+    rotate_hex_offset, HexCoord, HexDirection, HexEdge, TILE_HEX_OFFSETS, TILE_PLACEMENT_OFFSETS,
 };
 use mk_types::ids::EnemyTokenId;
 use mk_types::state::*;
@@ -380,6 +380,35 @@ pub fn evaluate_move_entry(
     MoveEntryResult::passable(cost)
 }
 
+/// Check whether a wall edge exists between two adjacent hexes.
+pub fn has_wall_between(map: &MapState, a: HexCoord, b: HexCoord) -> bool {
+    a.distance(b) == 1 && map.walls.contains(&HexEdge::new(a, b))
+}
+
+/// Evaluate whether a player can step from `from` to `to`, including wall-edge cost.
+///
+/// Calls `evaluate_move_entry` and adds `+1` when a wall separates `from` and `to`
+/// (unless `SpaceBendingAdjacency` is active) after terrain discounts.
+pub fn evaluate_move_step(
+    state: &GameState,
+    player_idx: usize,
+    from: HexCoord,
+    to: HexCoord,
+) -> MoveEntryResult {
+    let mut result = evaluate_move_entry(state, player_idx, to);
+    if let Some(cost) = result.cost {
+        if !is_rule_active(
+            state,
+            player_idx,
+            mk_types::modifier::RuleOverride::SpaceBendingAdjacency,
+        ) && has_wall_between(&state.map, from, to)
+        {
+            result.cost = Some(cost + 1);
+        }
+    }
+    result
+}
+
 // =============================================================================
 // Provocation detection
 // =============================================================================
@@ -452,7 +481,7 @@ pub fn find_provoked_rampaging_enemies(
     let mut provoked = Vec::new();
     // Pass 1: standard adjacent skirting (preserves deterministic common-neighbor order).
     for &hex_coord in &from_neighbors {
-        if to_neighbors.contains(&hex_coord) {
+        if to_neighbors.contains(&hex_coord) && !has_wall_between(&state.map, to, hex_coord) {
             if let Some(hex) = state.map.hexes.get(&hex_coord.key()) {
                 if !hex.rampaging_enemies.is_empty() && !hex.enemies.is_empty() {
                     provoked.push(hex_coord);
@@ -786,7 +815,7 @@ pub fn execute_move(
     }
 
     // Evaluate hex entry
-    let entry = evaluate_move_entry(state, player_idx, target);
+    let entry = evaluate_move_step(state, player_idx, from, target);
     let cost = match entry.cost {
         Some(c) => c,
         None => {
@@ -3724,5 +3753,113 @@ pub(crate) mod tests {
             state.map.tiles.iter().all(|t| t.rotation == 0),
             "standard execute_explore must place tiles with rotation == 0"
         );
+    }
+
+    #[test]
+    fn has_wall_between_checks_adjacency_and_symmetry() {
+        let mut map = MapState::default();
+        let a = HexCoord::new(0, 0);
+        let b = HexCoord::new(1, 0);
+        let far = HexCoord::new(2, 0);
+
+        map.walls.insert(HexEdge::new(b, a));
+        assert!(has_wall_between(&map, a, b));
+        assert!(has_wall_between(&map, b, a));
+        assert!(!has_wall_between(&map, a, far));
+
+        // Even if a non-adjacent edge were inserted directly, distance == 1 guard rejects it.
+        map.walls.insert(HexEdge::new(a, far));
+        assert!(!has_wall_between(&map, a, far));
+    }
+
+    #[test]
+    fn evaluate_move_step_adds_wall_cost_after_discounts() {
+        use mk_types::modifier::{
+            ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+            RuleOverride, TerrainOrAll,
+        };
+
+        let mut state = setup_game_with_move_points(10);
+        let from = HexCoord::new(0, 0);
+        let to = HexCoord::new(1, 0);
+        state.map.hexes.get_mut(&to.key()).unwrap().terrain = Terrain::Plains;
+        state.map.walls.insert(HexEdge::new(from, to));
+
+        // Base Plains cost is 2; wall adds +1 => 3.
+        assert_eq!(evaluate_move_entry(&state, 0, to).cost, Some(2));
+        assert_eq!(evaluate_move_step(&state, 0, from, to).cost, Some(3));
+
+        // Terrain discount reduces Plains to minimum 1; wall +1 is applied AFTER discounts => 2.
+        state.active_modifiers.push(ActiveModifier {
+            id: mk_types::ids::ModifierId::from("test_discount"),
+            source: ModifierSource::Card {
+                card_id: mk_types::ids::CardId::from(mk_data::cards::CARD_SWIFTNESS),
+                player_id: state.players[0].id.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::TerrainCost {
+                terrain: TerrainOrAll::All,
+                amount: -5,
+                minimum: 1,
+                replace_cost: None,
+                coordinate: None,
+            },
+            created_at_round: 1,
+            created_by_player_id: state.players[0].id.clone(),
+        });
+        assert_eq!(evaluate_move_entry(&state, 0, to).cost, Some(1));
+        assert_eq!(evaluate_move_step(&state, 0, from, to).cost, Some(2));
+
+        // SpaceBendingAdjacency bypasses the wall penalty.
+        state.active_modifiers.push(ActiveModifier {
+            id: mk_types::ids::ModifierId::from("test_space_bending"),
+            source: ModifierSource::Card {
+                card_id: mk_types::ids::CardId::from(mk_data::cards::CARD_SPACE_BENDING),
+                player_id: state.players[0].id.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::RuleOverride {
+                rule: RuleOverride::SpaceBendingAdjacency,
+            },
+            created_at_round: 1,
+            created_by_player_id: state.players[0].id.clone(),
+        });
+        assert_eq!(evaluate_move_step(&state, 0, from, to).cost, Some(1));
+    }
+
+    #[test]
+    fn enumerate_moves_and_execute_move_honor_walls() {
+        let mut state = setup_game_with_move_points(3);
+        let from = HexCoord::new(0, 0);
+        let to = HexCoord::new(1, 0);
+        state.players[0].position = Some(from);
+        state.map.hexes.get_mut(&to.key()).unwrap().terrain = Terrain::Plains;
+        state.map.walls.insert(HexEdge::new(from, to));
+
+        let legal = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        assert!(
+            legal.actions.contains(&mk_types::legal_action::LegalAction::Move {
+                target: to,
+                cost: 3,
+            }),
+            "Legal moves should reflect +1 wall cost (3 instead of 2)"
+        );
+
+        // With only 2 move points, stepping across the wall is neither legal nor executable.
+        state.players[0].move_points = 2;
+        let legal_insufficient = crate::legal_actions::enumerate_legal_actions(&state, 0);
+        assert!(
+            !legal_insufficient.actions.iter().any(|a| matches!(
+                a,
+                mk_types::legal_action::LegalAction::Move { target, .. } if *target == to
+            )),
+            "Move across wall should not be enumerated when move_points == 2"
+        );
+        assert!(matches!(
+            execute_move(&mut state, 0, to),
+            Err(MoveError::InsufficientMovePoints)
+        ));
     }
 }

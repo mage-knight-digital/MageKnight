@@ -92,14 +92,14 @@ pub(crate) fn place_skill_in_center(
 }
 
 /// Uniform cooperative/solo eligibility shared by `ReturnInteractiveSkill` and `ManaOverload`.
-/// - Multiplayer (`dummy_player.is_none()`): any player other than the owner.
-/// - Solo (`dummy_player.is_some()`): the owner on the next turn only (`turn == placement_turn + 1`).
+/// - Multiplayer (`players.len() > 1`): any player other than the owner.
+/// - Solo (`players.len() == 1`): the owner on the next turn only (`turn == placement_turn + 1`).
 pub(crate) fn is_center_placement_usable_by(
     state: &GameState,
     placement: &InteractiveSkillPlacement,
     player_id: &PlayerId,
 ) -> bool {
-    if state.dummy_player.is_some() {
+    if state.players.len() == 1 {
         placement.owner_id == *player_id
             && state.turn_number == placement.placement_turn.saturating_add(1)
     } else {

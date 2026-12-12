@@ -2,7 +2,7 @@
 //!
 //! Matches the TS `createGameWithPlayers` flow in `GameServer.ts`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use arrayvec::ArrayVec;
 use mk_data::heroes::{
@@ -248,6 +248,7 @@ pub(crate) fn place_starting_tile(tile_id: TileId) -> MapState {
         tiles,
         tile_deck: TileDeck::default(),
         tile_slots: BTreeMap::new(),
+        walls: BTreeSet::new(),
     }
 }
 
@@ -445,6 +446,7 @@ pub fn create_solo_game_with_scenario(
         pending_source_opening_returns: Vec::new(),
 
         dummy_player: Some(dummy),
+        volkare: None,
 
         turn_number: 0,
 
@@ -619,6 +621,7 @@ pub fn create_multiplayer_game(
         pending_source_opening_returns: Vec::new(),
 
         dummy_player: None,
+        volkare: None,
 
         turn_number: 0,
 

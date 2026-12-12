@@ -4,7 +4,7 @@ use mk_types::modifier::RuleOverride;
 use mk_types::state::{GameState, PlayerFlags};
 
 use crate::card_play::is_rule_active;
-use crate::movement::{evaluate_move_entry, is_pvp_keep_blocked};
+use crate::movement::{evaluate_move_step, is_pvp_keep_blocked};
 
 use super::utils::must_slow_recover;
 
@@ -81,7 +81,7 @@ pub(super) fn enumerate_moves(
             if coord == pos || is_pvp_keep_blocked(state, player_idx, coord) {
                 continue; // Can't move to current position or PvP-blocked Keep
             }
-            let entry = evaluate_move_entry(state, player_idx, coord);
+            let entry = evaluate_move_step(state, player_idx, pos, coord);
             if entry.block_reason.is_some() {
                 continue;
             }
@@ -97,7 +97,7 @@ pub(super) fn enumerate_moves(
             if is_pvp_keep_blocked(state, player_idx, neighbor) {
                 continue;
             }
-            let entry = evaluate_move_entry(state, player_idx, neighbor);
+            let entry = evaluate_move_step(state, player_idx, pos, neighbor);
 
             if entry.block_reason.is_some() {
                 continue;
