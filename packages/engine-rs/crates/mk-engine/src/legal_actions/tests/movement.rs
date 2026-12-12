@@ -148,51 +148,13 @@ fn contract_challenge_rampaging_executable() {
     assert_all_executable(&state, &undo, 0);
 }
 
-fn place_rampaging_at(state: &mut GameState, coord: HexCoord, counter: u32) {
-    let hex = state
-        .map
-        .hexes
-        .entry(coord.key())
-        .or_insert_with(|| HexState {
-            coord,
-            terrain: Terrain::Plains,
-            tile_id: TileId::StartingA,
-            site: None,
-            rampaging_enemies: arrayvec::ArrayVec::new(),
-            enemies: arrayvec::ArrayVec::new(),
-            ruins_token: None,
-            shield_tokens: Vec::new(),
-        });
-    hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
-    hex.enemies.push(HexEnemy {
-        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, counter)),
-        color: EnemyColor::Green,
-        is_revealed: true,
-    });
-}
-
 #[test]
 fn challenge_rampaging_only_adjacent_not_distance_2() {
-    use mk_types::ids::ModifierId;
-    use mk_types::modifier::*;
+    use crate::movement::tests::{grant_ambush_modifier, place_test_rampaging};
     let mut state = setup_game(vec![CARD_MARCH]);
     // Grant Ambush globally via real modifier; distance-2 enemy must still NOT be challengeable.
-    state.active_modifiers.push(ActiveModifier {
-        id: ModifierId::from("test_ambush"),
-        source: ModifierSource::Card {
-            card_id: CardId::from(CARD_MARCH),
-            player_id: state.players[0].id.clone(),
-        },
-        duration: ModifierDuration::Turn,
-        scope: ModifierScope::AllEnemies,
-        effect: ModifierEffect::GrantEnemyAbility {
-            ability: EnemyAbilityType::Ambush,
-        },
-        created_at_round: 0,
-        created_by_player_id: state.players[0].id.clone(),
-    });
-
-    place_rampaging_at(&mut state, HexCoord::new(2, 0), 1);
+    grant_ambush_modifier(&mut state, ModifierScope::AllEnemies);
+    place_test_rampaging(&mut state, HexCoord::new(2, 0), ENEMY_PROWLERS, 1);
 
     let legal_d2_only = enumerate_legal_actions(&state, 0);
     let challenges_d2: Vec<_> = legal_d2_only
@@ -206,7 +168,7 @@ fn challenge_rampaging_only_adjacent_not_distance_2() {
     );
 
     // Place rampaging enemy at distance 1 (1,0) — only distance 1 is challengeable.
-    place_rampaging_at(&mut state, HexCoord::new(1, 0), 2);
+    place_test_rampaging(&mut state, HexCoord::new(1, 0), ENEMY_PROWLERS, 2);
 
     let legal_both = enumerate_legal_actions(&state, 0);
     let challenges_both: Vec<_> = legal_both

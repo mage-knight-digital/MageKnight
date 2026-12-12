@@ -381,28 +381,18 @@ pub fn evaluate_move_entry(
 // Provocation detection
 // =============================================================================
 
-/// Whether a rampaging enemy token has the Ambush ability, either printed on its
-/// enemy definition or granted via `ModifierEffect::GrantEnemyAbility`.
+/// Whether a rampaging enemy token has the Ambush ability (printed or granted,
+/// and not suppressed by an applicable `AbilityNullifier`).
 pub fn hex_enemy_has_ambush(state: &GameState, enemy: &HexEnemy) -> bool {
     let enemy_id = enemy_id_from_token(&enemy.token_id);
-    if get_enemy(&enemy_id)
-        .is_some_and(|def| combat_resolution::has_ability(def, EnemyAbilityType::Ambush))
-    {
-        return true;
-    }
-    state.active_modifiers.iter().any(|m| {
-        matches!(
-            m.effect,
-            mk_types::modifier::ModifierEffect::GrantEnemyAbility {
-                ability: EnemyAbilityType::Ambush
-            }
-        ) && match &m.scope {
-            mk_types::modifier::ModifierScope::AllEnemies => true,
-            mk_types::modifier::ModifierScope::OneEnemy { enemy_id } => {
-                enemy_id == enemy.token_id.as_str()
-            }
-            _ => false,
-        }
+    get_enemy(&enemy_id).is_some_and(|def| {
+        combat_resolution::enemy_has_effective_ability(
+            def,
+            enemy.token_id.as_str(),
+            EnemyAbilityType::Ambush,
+            &state.active_modifiers,
+            None,
+        )
     })
 }
 
@@ -425,7 +415,7 @@ pub(crate) fn ambush_route_clear(
                 let Some(mid_hex) = state.map.hexes.get(&mid.key()) else {
                     return false;
                 };
-                mid_hex.terrain.day_cost().is_some()
+                get_terrain_cost(mid_hex.terrain, TimeOfDay::Day).is_some()
             })
         }
         _ => false,
@@ -1289,7 +1279,7 @@ pub fn execute_explore(
 // =============================================================================
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use mk_data::cards::{CARD_CRYSTAL_MASTERY, CARD_POWER_OF_CRYSTALS};
     use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_GUARDSMEN, ENEMY_PROWLERS, ENEMY_SORCERERS};
@@ -3118,7 +3108,12 @@ mod tests {
         );
     }
 
-    fn place_test_rampaging(state: &mut GameState, coord: HexCoord, enemy_id: &str, counter: u32) {
+    pub(crate) fn place_test_rampaging(
+        state: &mut GameState,
+        coord: HexCoord,
+        enemy_id: &str,
+        counter: u32,
+    ) {
         insert_test_hex(state, coord, Terrain::Plains);
         let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
         hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
@@ -3129,7 +3124,10 @@ mod tests {
         });
     }
 
-    fn grant_ambush_modifier(state: &mut GameState, scope: mk_types::modifier::ModifierScope) {
+    pub(crate) fn grant_ambush_modifier(
+        state: &mut GameState,
+        scope: mk_types::modifier::ModifierScope,
+    ) {
         use mk_types::modifier::*;
         state.active_modifiers.push(ActiveModifier {
             id: ModifierId::from("test_ambush"),
@@ -3268,6 +3266,16 @@ mod tests {
             find_provoked_rampaging_enemies(&state, 0, from, to).is_empty(),
             "Ambush must be blocked when single intervening hex is unrevealed"
         );
+
+        // Even when enemy has other revealed Plains neighbors that are NOT adjacent to `to`,
+        // Ambush must remain blocked when every common neighbor of `enemy` and `to` is blocked.
+        insert_test_hex(&mut state, HexCoord::new(1, 1), Terrain::Plains);
+        insert_test_hex(&mut state, HexCoord::new(3, 0), Terrain::Plains);
+        insert_test_hex(&mut state, mid, Terrain::Mountain);
+        assert!(
+            find_provoked_rampaging_enemies(&state, 0, from, to).is_empty(),
+            "Non-common Plains neighbors of enemy must not satisfy Ambush route"
+        );
     }
 
     #[test]
@@ -3393,20 +3401,65 @@ mod tests {
     }
 
     #[test]
+    fn ambush_suppressed_by_ability_nullifier() {
+        use mk_types::modifier::*;
+        let mut state = setup_game_with_move_points(10);
+        let from = HexCoord::new(0, 1);
+        let to = HexCoord::new(0, 0);
+        let mid = HexCoord::new(1, 0);
+        let enemy = HexCoord::new(2, 0);
+
+        for coord in [from, to, mid] {
+            insert_test_hex(&mut state, coord, Terrain::Plains);
+        }
+        place_test_rampaging(&mut state, enemy, ENEMY_PROWLERS, 1);
+        grant_ambush_modifier(&mut state, ModifierScope::AllEnemies);
+        assert_eq!(find_provoked_rampaging_enemies(&state, 0, from, to), vec![enemy]);
+
+        let token_id = state.map.hexes.get(&enemy.key()).unwrap().enemies[0]
+            .token_id
+            .as_str()
+            .to_string();
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from("test_nullify_ambush"),
+            source: ModifierSource::Card {
+                card_id: CardId::from("test_card"),
+                player_id: state.players[0].id.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::OneEnemy { enemy_id: token_id },
+            effect: ModifierEffect::AbilityNullifier {
+                ability: Some(EnemyAbilityType::Ambush),
+                ignore_arcane_immunity: false,
+            },
+            created_at_round: 0,
+            created_by_player_id: state.players[0].id.clone(),
+        });
+        assert!(
+            find_provoked_rampaging_enemies(&state, 0, from, to).is_empty(),
+            "AbilityNullifier for Ambush must prevent Ambush provocation"
+        );
+    }
+
+    #[test]
     fn ambush_one_enemy_scope_grants_only_target_and_pass1_before_pass2_order() {
         let mut state = setup_game_with_move_points(10);
         let from = HexCoord::new(0, 0);
         let to = HexCoord::new(1, 0);
         let skirt_hex = HexCoord::new(1, -1);
         let ambush_hex = HexCoord::new(2, 0);
-        let other_d2_hex = HexCoord::new(2, -1);
+        let other_d2_hex = HexCoord::new(0, 2);
+        let other_mid = HexCoord::new(0, 1);
 
-        for coord in [from, to] {
+        for coord in [from, to, other_mid] {
             insert_test_hex(&mut state, coord, Terrain::Plains);
         }
         place_test_rampaging(&mut state, skirt_hex, ENEMY_PROWLERS, 1);
         place_test_rampaging(&mut state, ambush_hex, ENEMY_DIGGERS, 1);
         place_test_rampaging(&mut state, other_d2_hex, ENEMY_PROWLERS, 2);
+
+        assert_eq!(from.distance(other_d2_hex), 2);
+        assert_eq!(to.distance(other_d2_hex), 2);
 
         let skirt_enemy = state.map.hexes.get(&skirt_hex.key()).unwrap().enemies[0].clone();
         let ambush_enemy = state.map.hexes.get(&ambush_hex.key()).unwrap().enemies[0].clone();
@@ -3432,10 +3485,17 @@ mod tests {
         assert!(!hex_enemy_has_ambush(&state, &skirt_enemy));
 
         // Pass 1 (skirt_hex) must appear before Pass 2 (ambush_hex), and non-Ambush
-        // other_d2_hex (d=2 from both from and to) must NOT provoke.
+        // other_d2_hex (d=2 from both from and to, with clear Plains mid) must NOT provoke.
         assert_eq!(
             find_provoked_rampaging_enemies(&state, 0, from, to),
             vec![skirt_hex, ambush_hex]
+        );
+
+        // Confirm other_d2_hex DOES provoke once AllEnemies grants Ambush to it too.
+        grant_ambush_modifier(&mut state, mk_types::modifier::ModifierScope::AllEnemies);
+        assert_eq!(
+            find_provoked_rampaging_enemies(&state, 0, from, to),
+            vec![skirt_hex, ambush_hex, other_d2_hex]
         );
     }
 }
