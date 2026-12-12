@@ -212,7 +212,7 @@ export const ABILITY_DESCRIPTIONS: Record<EnemyAbilityType, AbilityDescription> 
   [ABILITY_AMBUSH]: {
     name: "Ambush",
     shortDesc: "attacks from up to 2 spaces away",
-    fullDesc: "Enemies that Ambush may attack your Hero from up to 2 spaces away. To provoke an enemy with Ambush, your Hero must move directly from a space within 2 spaces of the enemy to another space within 2 spaces of the same enemy, and the destination must either be adjacent to the enemy or have a revealed space between the enemy and your Hero without mountains or lakes (and without crossing a wall in Lost Legion). Challenging a rampaging enemy with Ambush can still only be done from an adjacent space, and movement that does not provoke rampaging enemies also prevents Ambush.",
+    fullDesc: "Enemies that Ambush may attack your Hero from up to 2 spaces away. To provoke an enemy with Ambush, your Hero must move directly from a space within 2 spaces of the enemy to another space within 2 spaces of the same enemy, and the destination must either be adjacent to the enemy or have a revealed space between the enemy and your Hero without mountains, lakes, or oceans (and without crossing a wall in Lost Legion). Challenging a rampaging enemy with Ambush can still only be done from an adjacent space, and movement that does not provoke rampaging enemies also prevents Ambush.",
     icon: "attack",
   },
   // ===========================================================================
