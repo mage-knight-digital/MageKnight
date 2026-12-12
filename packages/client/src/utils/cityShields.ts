@@ -10,9 +10,7 @@ import { getHeroDisplayName, HERO_COLOR_PALETTE } from "../components/Setup/hero
 
 const SITE_TYPE_CITY = "city";
 
-export type ShieldSiteSummaryInput = Pick<ClientSite, "isConquered" | "owner"> & {
-  readonly siteType: string;
-};
+export type ShieldSiteSummaryInput = Pick<ClientSite, "siteType" | "isConquered" | "owner">;
 
 export interface ShieldAppearance {
   readonly displayName: string;

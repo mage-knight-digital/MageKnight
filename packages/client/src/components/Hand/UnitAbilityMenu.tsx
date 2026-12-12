@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import {
-  UNITS,
+  getUnit,
   UNIT_ABILITY_ATTACK,
   UNIT_ABILITY_BLOCK,
   UNIT_ABILITY_BRUTAL,
@@ -26,7 +26,6 @@ import {
   type ManaColor,
   type UnitAbility,
   type UnitAbilityType,
-  type UnitId,
 } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import type { UnitActivation } from "../../rust/legalActionUtils";
@@ -103,7 +102,7 @@ export function buildUnitAbilityItems(
   unitId: string,
   activations: readonly UnitActivation[]
 ): UnitAbilityItem[] {
-  const unitDef = UNITS[unitId as UnitId];
+  const unitDef = getUnit(unitId);
   const byIndex = new Map<number, LegalAction>();
   for (const activation of activations) {
     byIndex.set(activation.abilityIndex, activation.action);
@@ -166,7 +165,7 @@ export function UnitAbilityMenu({
   const { sendAction } = useGame();
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const unitDef = UNITS[unitId as UnitId];
+  const unitDef = getUnit(unitId);
   const abilityItems = useMemo(
     () => buildUnitAbilityItems(unitId, activations),
     [unitId, activations]

@@ -7,7 +7,7 @@
  * - "site_reward_choice": choose a spell, advanced action, or unit reward (SelectReward / DisbandUnitForReward / ForfeitUnitReward)
  */
 
-import { UNITS, type UnitId } from "@mage-knight/shared";
+import { getUnit } from "@mage-knight/shared";
 import { useCallback, useMemo, useState } from "react";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { useGame } from "../../hooks/useGame";
@@ -40,7 +40,7 @@ function formatCardName(cardId: string): string {
 }
 
 function getUnitDisplayName(unitId: string): string {
-  return UNITS[unitId as UnitId]?.name ?? formatCardName(unitId);
+  return getUnit(unitId)?.name ?? formatCardName(unitId);
 }
 
 export function RewardSelection() {

@@ -10,8 +10,7 @@ import {
   CARD_WOUND,
   RECRUIT_SITE_MONASTERY,
   RECRUIT_SITE_VILLAGE,
-  UNITS,
-  type UnitId as SharedUnitId,
+  getUnit,
   type UnitState,
 } from "@mage-knight/shared";
 import {
@@ -1004,7 +1003,7 @@ export interface HealingAllocationEvaluation {
 }
 
 function formatUnitDisplayName(unitId: string): string {
-  return UNITS[unitId as SharedUnitId]?.name
+  return getUnit(unitId)?.name
     ?? unitId
       .split("_")
       .map((part) => part.charAt(0).toUpperCase() + part.slice(1))

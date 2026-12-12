@@ -59,11 +59,10 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
   // Show combat overlay whenever state.combat is active, including during pending choice
   // resolution when combat actions may be temporarily paused while the player chooses.
   const activeCombat = state?.combat ?? null;
-  const inCombat = activeCombat !== null;
 
 
   // Register combat as an overlay to disable hex tooltips during combat
-  useRegisterOverlay(inCombat);
+  useRegisterOverlay(activeCombat !== null);
 
   // Handle offer view state from PlayerHand
   const handleOfferViewChange = useCallback((isVisible: boolean) => {
@@ -109,7 +108,7 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
   const appClassName = [
     "app",
     shouldDimForTactics && "app--tactic-selection",
-    inCombat && "app--combat",
+    activeCombat !== null && "app--combat",
     isInCinematic && "app--cinematic",
     isOverlayActive && "app--overlay-active",
   ].filter(Boolean).join(" ");
@@ -168,7 +167,7 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
             onNavigateToSpellOffer={handleNavigateToSpellOffer}
             onOpenHealing={handleOpenHealing}
           />
-          {!inCombat && <ManaSourceOverlay />}
+          {!activeCombat && <ManaSourceOverlay />}
         </div>
       </main>
 

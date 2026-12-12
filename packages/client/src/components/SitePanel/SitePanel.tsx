@@ -8,7 +8,7 @@
  */
 
 import { useEffect, useState } from "react";
-import type { SiteOptions, TimeOfDay, EnemyAbilityType, UnitId, RecruitSite } from "@mage-knight/shared";
+import type { SiteOptions, TimeOfDay, EnemyAbilityType, RecruitSite } from "@mage-knight/shared";
 import type { ClientHexEnemy, ClientHexState, ClientSite } from "../../rust";
 import {
   TIME_OF_DAY_NIGHT,
@@ -17,7 +17,7 @@ import {
   RESISTANCE_DESCRIPTIONS,
   ATTACK_ELEMENT_DESCRIPTIONS,
   getSitePanelInfo,
-  UNITS,
+  getUnit,
   canRecruitAt,
   RECRUIT_SITE_VILLAGE,
   RECRUIT_SITE_KEEP,
@@ -58,11 +58,13 @@ function getRecruitSiteFromType(siteType: string): RecruitSite | null {
 function getUnitsRecruitableAtSite(
   unitOffer: readonly string[],
   recruitSite: RecruitSite
-): Array<{ id: UnitId; name: string }> {
-  return unitOffer
-    .map((unitId) => UNITS[unitId as UnitId])
-    .filter((unit) => unit && canRecruitAt(unit, recruitSite))
-    .map((unit) => ({ id: unit.id, name: unit.name }));
+): Array<{ id: string; name: string }> {
+  return unitOffer.flatMap((unitId) => {
+    const unit = getUnit(unitId);
+    return unit && canRecruitAt(unit, recruitSite)
+      ? [{ id: unit.id, name: unit.name }]
+      : [];
+  });
 }
 
 // =============================================================================
@@ -783,7 +785,7 @@ export function SitePanel({
 
         {/* City Shield Stack & Leader Summary (both conquered and partial assaults) */}
         <CityShieldSummary
-          site={site ? { ...site, siteType, isConquered } : null}
+          site={site ? { ...site, isConquered } : null}
           shieldTokens={hex?.shieldTokens}
           players={state?.players}
           variant="panel"

@@ -24,7 +24,7 @@ import {
   TEST_SITE_TYPE_CITY as SITE_TYPE_CITY,
 } from "./helpers/clientStateFixtures";
 
-const SITE_TYPE_KEEP = "keep";
+const SITE_TYPE_KEEP = "keep" as const;
 const CITY_HEX_KEY = "5,5";
 
 const PLAYERS = [

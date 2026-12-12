@@ -21,9 +21,8 @@ import { getOfferCardTexture } from "../../utils/pixiTextureLoader";
 import { isEditableHotkeyTarget, matchesHotkey } from "../../utils/hotkeys";
 import { AnimationManager, Easing } from "../GameBoard/pixi/animations";
 import {
-  UNITS,
+  getUnit,
   UNIT_TYPE_ELITE,
-  type UnitId,
 } from "@mage-knight/shared";
 import {
   extractLevelUpAAOptions,
@@ -104,7 +103,7 @@ export function buildOfferPaneCards(
 
   if (pane === OFFER_PANE_UNITS) {
     const unitCards: OfferCardData[] = state.offers.units.map((unitId, offerIndex) => {
-      const unit = UNITS[unitId as UnitId];
+      const unit = getUnit(unitId);
       const isElite = unit?.type === UNIT_TYPE_ELITE;
 
       const unitRewardOpt =

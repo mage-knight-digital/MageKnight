@@ -39,7 +39,6 @@ export const UNDO_FAILED_NOTHING_TO_UNDO = "nothing_to_undo" as const;
 export const UNDO_FAILED_CHECKPOINT_REACHED = "checkpoint_reached" as const;
 export const UNDO_FAILED_NOT_YOUR_TURN = "not_your_turn" as const;
 
-// === Client state sub-unions ===
 // === Event sub-unions (targets) ===
 export const WOUND_TARGET_HERO = "hero" as const;
 

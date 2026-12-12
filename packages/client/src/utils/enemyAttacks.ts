@@ -1,13 +1,11 @@
-import type { Element, EnemyAttack } from "@mage-knight/shared";
-import type { ClientEnemyAttack } from "../rust";
+import type { Element, EnemyAttack, EnemyDefinition } from "@mage-knight/shared";
+import type { ClientCombatEnemy, ClientEnemyAttack } from "../rust";
 
 export type EnemyAttackEntry = EnemyAttack | ClientEnemyAttack;
 
-export interface EnemyAttackSource {
-  readonly attack: number;
-  readonly attackElement: Element;
-  readonly attacks?: readonly EnemyAttackEntry[] | null;
-}
+export type EnemyAttackSource =
+  | Pick<EnemyDefinition, "attack" | "attackElement" | "attacks">
+  | Pick<ClientCombatEnemy, "attack" | "attackElement" | "attacks">;
 
 export interface EnemyAttackGroup {
   readonly element: Element;

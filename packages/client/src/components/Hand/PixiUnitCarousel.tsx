@@ -18,10 +18,9 @@
 import { useEffect, useRef, useState, useMemo, useCallback } from "react";
 import { Sprite, Graphics, Container, Text, type Texture } from "pixi.js";
 import {
-  UNITS,
+  getUnit,
   UNIT_TYPE_ELITE,
   UNIT_STATE_READY,
-  type UnitId,
 } from "@mage-knight/shared";
 import type { ClientPlayerUnit } from "../../rust/types";
 import { getUnitTexture, getPlaceholderTexture } from "../../utils/pixiTextureLoader";
@@ -287,7 +286,7 @@ export function PixiUnitCarousel({
       // Preload all textures
       const textures: Texture[] = await Promise.all(
         units.map((unit) =>
-          unit ? getUnitTexture(unit.unitId as UnitId) : Promise.resolve(getPlaceholderTexture())
+          unit ? getUnitTexture(unit.unitId) : Promise.resolve(getPlaceholderTexture())
         )
       );
 
@@ -300,7 +299,7 @@ export function PixiUnitCarousel({
         if (!pos) continue;
 
         const texture = textures[i];
-        const unitDef = UNITS[unit.unitId as UnitId];
+        const unitDef = getUnit(unit.unitId);
         const isElite = unitDef?.type === UNIT_TYPE_ELITE;
         const isReady = unit.state === UNIT_STATE_READY;
         const isWounded = unit.wounded;
