@@ -10,6 +10,8 @@
 
     handle {
         try_files {path} /index.html
+        @index path /index.html
+        header @index Cache-Control "no-cache"
         file_server
     }
 }

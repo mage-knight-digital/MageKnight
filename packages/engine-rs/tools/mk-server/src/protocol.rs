@@ -17,6 +17,13 @@ use serde::{Deserialize, Serialize};
 pub const DEFAULT_PLAYER_ID: &str = "player_0";
 pub const PLAYER_ID_PREFIX: &str = "player_";
 
+pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION_HEADER: &str = "X-MK-Protocol-Version";
+pub const PROTOCOL_VERSION_QUERY_PARAM: &str = "protocolVersion";
+pub const ERR_PROTOCOL_MISMATCH: &str = "protocol_mismatch";
+pub const WS_CLOSE_REASON_PROTOCOL_MISMATCH: &str = "Client version mismatch. Please refresh the page.";
+pub const MSG_PROTOCOL_MISMATCH: &str = "Client version mismatch. Please refresh the page.";
+
 pub const MIN_ONLINE_PLAYERS: usize = 2;
 pub const MAX_ONLINE_PLAYERS: usize = 4;
 pub const REDACTED_ONLINE_SEED: u32 = 0;
@@ -90,6 +97,7 @@ pub struct LobbyState {
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RoomBootstrapResponse {
+    pub protocol_version: u32,
     pub game_id: String,
     pub player_id: String,
     pub session_token: String,
@@ -235,6 +243,10 @@ pub enum ClientMessage {
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMessage {
+    Hello {
+        #[serde(rename = "protocolVersion")]
+        protocol_version: u32,
+    },
     StateUpdate {
         state: Box<ClientGameState>,
         events: Vec<GameEvent>,

@@ -4,14 +4,15 @@
  */
 
 import { getRustServerHttpUrl } from "../runtime/rustServerUrl";
-import type {
-  CreateGameRequest,
-  Hero,
-  HttpErrorResponse,
-  JoinGameRequest,
-  LobbyState,
-  RoomBootstrapResponse,
-  RoomStateResponse,
+import {
+  PROTOCOL_VERSION,
+  type CreateGameRequest,
+  type Hero,
+  type HttpErrorResponse,
+  type JoinGameRequest,
+  type LobbyState,
+  type RoomBootstrapResponse,
+  type RoomStateResponse,
 } from "./types";
 
 // =============================================================================
@@ -38,7 +39,13 @@ export const ERR_HERO_NOT_AVAILABLE = "hero_not_available" as const;
 export const ERR_NOT_IN_LOBBY = "not_in_lobby" as const;
 export const ERR_INVALID_PAYLOAD = "invalid_payload" as const;
 export const ERR_SERVER_AT_CAPACITY = "server_at_capacity" as const;
+export const ERR_PROTOCOL_MISMATCH = "protocol_mismatch" as const;
 export const ERR_NETWORK = "network_error" as const;
+
+export const PROTOCOL_VERSION_HEADER = "X-MK-Protocol-Version" as const;
+export const PROTOCOL_VERSION_QUERY_PARAM = "protocolVersion" as const;
+export const PROTOCOL_MISMATCH_MESSAGE =
+  "Client version mismatch. Please refresh the page." as const;
 
 const SESSION_STORAGE_KEY_PREFIX = "mk_online_session:" as const;
 const GAME_ROUTE_PATH_REGEX = /^\/game\/([A-Za-z0-9_-]+)\/?$/;
@@ -95,6 +102,8 @@ export function formatOnlineError(code: string | undefined, fallbackMessage?: st
       return "This room is no longer in the pre-game lobby.";
     case ERR_SERVER_AT_CAPACITY:
       return "The game server is currently at room capacity. Please try again in a moment.";
+    case ERR_PROTOCOL_MISMATCH:
+      return PROTOCOL_MISMATCH_MESSAGE;
     case ERR_NETWORK:
       return "Could not reach the game server. Verify `mk-server` is running and try again.";
     default:
@@ -140,21 +149,35 @@ async function requestJson<T>(
   return (await response.json()) as T;
 }
 
+function validateBootstrapResponse(resp: RoomBootstrapResponse): RoomBootstrapResponse {
+  if (resp.protocolVersion !== PROTOCOL_VERSION) {
+    throw new OnlineRoomApiError(
+      ERR_PROTOCOL_MISMATCH,
+      formatOnlineError(ERR_PROTOCOL_MISMATCH)
+    );
+  }
+  return resp;
+}
+
 export async function createOnlineRoom(
   wsServerUrl: string,
   req: CreateGameRequest,
   fetchImpl: typeof fetch = fetch
 ): Promise<RoomBootstrapResponse> {
   const baseUrl = getRustServerHttpUrl(wsServerUrl);
-  return requestJson<RoomBootstrapResponse>(
+  const resp = await requestJson<RoomBootstrapResponse>(
     `${baseUrl}/games`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        [PROTOCOL_VERSION_HEADER]: String(PROTOCOL_VERSION),
+      },
       body: JSON.stringify(req),
     },
     fetchImpl
   );
+  return validateBootstrapResponse(resp);
 }
 
 export async function fetchOnlineRoomLobby(
@@ -182,15 +205,22 @@ export async function joinOnlineRoom(
   const baseUrl = getRustServerHttpUrl(wsServerUrl);
   const normalized = encodeURIComponent(gameId.trim().toUpperCase());
   const hasToken = Boolean(req.sessionToken);
-  return requestJson<RoomBootstrapResponse>(
+  const headers: Record<string, string> = {
+    [PROTOCOL_VERSION_HEADER]: String(PROTOCOL_VERSION),
+  };
+  if (hasToken) {
+    headers["Content-Type"] = "application/json";
+  }
+  const resp = await requestJson<RoomBootstrapResponse>(
     `${baseUrl}/games/${normalized}/join`,
     {
       method: "POST",
-      headers: hasToken ? { "Content-Type": "application/json" } : undefined,
+      headers,
       body: hasToken ? JSON.stringify(req) : undefined,
     },
     fetchImpl
   );
+  return validateBootstrapResponse(resp);
 }
 
 // =============================================================================

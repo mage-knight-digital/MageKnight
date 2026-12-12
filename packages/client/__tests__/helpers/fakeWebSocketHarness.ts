@@ -1,5 +1,10 @@
 import { act } from "react";
-import type { ClientMessage, ServerMessage } from "../../src/rust";
+import {
+  PROTOCOL_VERSION,
+  SERVER_MSG_HELLO,
+  type ClientMessage,
+  type ServerMessage,
+} from "../../src/rust";
 
 export interface FakeSocketContext {
   readonly connectionIndex: number;
@@ -13,6 +18,7 @@ export interface FakeSocketContext {
 
 export function installFakeWebSocket(options: {
   readonly initialReadyState?: number;
+  readonly autoHello?: boolean;
   readonly onConnect?: (ctx: FakeSocketContext) => void;
   readonly onClientMessage?: (msg: ClientMessage, ctx: FakeSocketContext) => void;
 }) {
@@ -70,6 +76,14 @@ export function installFakeWebSocket(options: {
       this.readyState = FakeWebSocket.OPEN;
       act(() => {
         this.onopen?.();
+        if (options.autoHello !== false) {
+          this.onmessage?.({
+            data: JSON.stringify({
+              type: SERVER_MSG_HELLO,
+              protocolVersion: PROTOCOL_VERSION,
+            }),
+          });
+        }
       });
     }
 

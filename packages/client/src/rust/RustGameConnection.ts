@@ -15,13 +15,18 @@ import {
   ERR_INVALID_PAYLOAD,
   ERR_INVALID_SESSION,
   ERR_LOCAL_SESSION_NOT_FOUND,
+  ERR_PROTOCOL_MISMATCH,
   ERR_SESSION_SUPERSEDED,
+  PROTOCOL_MISMATCH_MESSAGE,
+  PROTOCOL_VERSION_QUERY_PARAM,
   WS_CLOSE_POLICY_VIOLATION,
   WS_CLOSE_SESSION_SUPERSEDED,
 } from "./onlineRoomApi";
 import {
+  PROTOCOL_VERSION,
   SERVER_MSG_ERROR,
   SERVER_MSG_GAME_STARTED,
+  SERVER_MSG_HELLO,
   SERVER_MSG_LOBBY_UPDATE,
   SERVER_MSG_LOCAL_SESSION_CREATED,
   SERVER_MSG_PONG,
@@ -45,6 +50,7 @@ export interface RustGameConnectionOptions {
   sessionMode?: LiveSessionMode;
   reconnectBaseDelayMs?: number;
   maxReconnectAttempts?: number;
+  protocolHandshakeTimeoutMs?: number;
   onGameUpdate: (
     state: ClientGameState,
     legalActions: LegalAction[],
@@ -65,6 +71,7 @@ export interface RustGameConnectionOptions {
 const MAX_RECONNECT_ATTEMPTS = 5;
 const RECONNECT_BASE_DELAY_MS = 500;
 const HEARTBEAT_INTERVAL_MS = 25_000;
+const DEFAULT_PROTOCOL_HANDSHAKE_TIMEOUT_MS = 5_000;
 
 const CLIENT_MSG_NEW_GAME = "new_game" as const;
 const CLIENT_MSG_RESUME_LOCAL_GAME = "resume_local_game" as const;
@@ -95,9 +102,13 @@ export class RustGameConnection {
   private readonly sessionMode: LiveSessionMode;
   private readonly reconnectBaseDelayMs: number;
   private readonly maxReconnectAttempts: number;
+  private readonly protocolHandshakeTimeoutMs: number;
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private protocolHandshakeTimer: ReturnType<typeof setTimeout> | null = null;
+  private protocolVerified = false;
+  private protocolMismatch = false;
   private pendingNewGame: NewGameMessage | null = null;
   private pendingHeroSelection: Hero | null = null;
   private localSession: LocalSessionCredentials | null = null;
@@ -115,6 +126,8 @@ export class RustGameConnection {
     this.sessionMode = options.sessionMode ?? SESSION_MODE_LOCAL;
     this.reconnectBaseDelayMs = options.reconnectBaseDelayMs ?? RECONNECT_BASE_DELAY_MS;
     this.maxReconnectAttempts = options.maxReconnectAttempts ?? MAX_RECONNECT_ATTEMPTS;
+    this.protocolHandshakeTimeoutMs =
+      options.protocolHandshakeTimeoutMs ?? DEFAULT_PROTOCOL_HANDSHAKE_TIMEOUT_MS;
   }
 
   hasResumableLocalSession(): boolean {
@@ -134,12 +147,12 @@ export class RustGameConnection {
   }
 
   retryReconnect(): void {
-    if (this.localSessionLost) {
+    if (this.protocolMismatch || this.localSessionLost) {
       return;
     }
     this.awaitingNewGameStart = false;
     if (this.ws?.readyState === WebSocket.OPEN) {
-      if (this.sessionMode === SESSION_MODE_LOCAL && this.localSession) {
+      if (this.protocolVerified && this.sessionMode === SESSION_MODE_LOCAL && this.localSession) {
         this.awaitingLocalResume = true;
         this.sendResumeLocalGame(this.localSession);
       }
@@ -169,6 +182,11 @@ export class RustGameConnection {
   }
 
   connect(): void {
+    if (this.protocolMismatch) {
+      return;
+    }
+    this.stopProtocolHandshakeTimer();
+    this.protocolVerified = false;
     if (this.ws) {
       const oldSocket = this.ws;
       oldSocket.onopen = null;
@@ -180,30 +198,14 @@ export class RustGameConnection {
     }
 
     this.options.onStatusChange("connecting");
-    const socket = new WebSocket(this.options.serverUrl);
+    const wsUrl = new URL(this.options.serverUrl);
+    wsUrl.searchParams.set(PROTOCOL_VERSION_QUERY_PARAM, String(PROTOCOL_VERSION));
+    const socket = new WebSocket(wsUrl.toString());
     this.ws = socket;
 
     socket.onopen = () => {
       if (this.ws !== socket) return;
-      if (this.sessionMode === SESSION_MODE_ONLINE) {
-        this.reconnectAttempts = 0;
-      }
-      this.options.onStatusChange("connected");
-      this.startHeartbeat();
-      // Send pending new_game once (never replay it on future reconnects)
-      if (this.pendingNewGame) {
-        const message = this.pendingNewGame;
-        this.pendingNewGame = null;
-        this.sendRaw(message);
-      } else if (this.sessionMode === SESSION_MODE_LOCAL && this.localSession) {
-        this.awaitingLocalResume = true;
-        this.sendResumeLocalGame(this.localSession);
-      }
-      // Send queued hero selection if set before socket opened (online join flow)
-      if (this.pendingHeroSelection) {
-        this.sendRaw({ type: CLIENT_MSG_SELECT_HERO, heroId: this.pendingHeroSelection });
-        this.pendingHeroSelection = null;
-      }
+      this.startProtocolHandshakeTimer(socket);
     };
 
     socket.onmessage = (event) => {
@@ -213,7 +215,35 @@ export class RustGameConnection {
         this.options.onError("Received malformed message from server.");
         return;
       }
+
+      if (!this.protocolVerified) {
+        if (msg.type === SERVER_MSG_HELLO) {
+          if (msg.protocolVersion !== PROTOCOL_VERSION) {
+            this.failProtocolMismatch(PROTOCOL_MISMATCH_MESSAGE);
+            return;
+          }
+          this.completeProtocolHandshake();
+          return;
+        }
+        if (msg.type === SERVER_MSG_ERROR) {
+          if (msg.errorCode === ERR_PROTOCOL_MISMATCH) {
+            this.failProtocolMismatch(msg.message || PROTOCOL_MISMATCH_MESSAGE);
+            return;
+          }
+          this.options.onError(msg.message, msg.errorCode);
+          return;
+        }
+        // Any non-hello, non-error frame (e.g. an unversioned server sending session_joined) fails closed.
+        this.failProtocolMismatch(PROTOCOL_MISMATCH_MESSAGE);
+        return;
+      }
+
       switch (msg.type) {
+        case SERVER_MSG_HELLO:
+          if (msg.protocolVersion !== PROTOCOL_VERSION) {
+            this.failProtocolMismatch(PROTOCOL_MISMATCH_MESSAGE);
+          }
+          break;
         case SERVER_MSG_LOCAL_SESSION_CREATED:
           this.localSession = { sessionId: msg.sessionId, sessionToken: msg.sessionToken };
           this.previousLocalSession = null;
@@ -257,6 +287,10 @@ export class RustGameConnection {
           this.options.onGameStarted?.(msg.gameId);
           break;
         case SERVER_MSG_ERROR:
+          if (msg.errorCode === ERR_PROTOCOL_MISMATCH) {
+            this.failProtocolMismatch(msg.message || PROTOCOL_MISMATCH_MESSAGE);
+            return;
+          }
           if (this.sessionMode === SESSION_MODE_LOCAL && this.awaitingNewGameStart) {
             this.awaitingNewGameStart = false;
             this.replacementPendingReset = false;
@@ -283,6 +317,8 @@ export class RustGameConnection {
 
     socket.onclose = (event) => {
       if (this.ws !== socket) return;
+      this.stopProtocolHandshakeTimer();
+      this.protocolVerified = false;
       this.stopHeartbeat();
       this.awaitingLocalResume = false;
       this.ws = null;
@@ -352,6 +388,8 @@ export class RustGameConnection {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    this.stopProtocolHandshakeTimer();
+    this.protocolVerified = false;
     this.stopHeartbeat();
     this.pendingNewGame = null;
     this.pendingHeroSelection = null;
@@ -387,19 +425,19 @@ export class RustGameConnection {
     this.reconnectAttempts = 0;
 
     const message = buildNewGameMessage(config, seed, abandonCredentials ?? undefined);
-    if (this.ws?.readyState === WebSocket.OPEN) {
+    if (this.ws?.readyState === WebSocket.OPEN && this.protocolVerified) {
       this.pendingNewGame = null;
       this.sendRaw(message);
       return;
     }
     this.pendingNewGame = message;
-    if (!this.ws) {
+    if (!this.ws && !this.protocolMismatch) {
       this.connect();
     }
   }
 
   sendSelectHero(heroId: Hero): void {
-    if (this.ws?.readyState === WebSocket.OPEN) {
+    if (this.ws?.readyState === WebSocket.OPEN && this.protocolVerified) {
       this.pendingHeroSelection = null;
       this.sendRaw({ type: CLIENT_MSG_SELECT_HERO, heroId });
       return;
@@ -408,6 +446,9 @@ export class RustGameConnection {
   }
 
   sendAction(action: LegalAction, epoch: number): boolean {
+    if (!this.protocolVerified) {
+      return false;
+    }
     return this.sendRaw({ type: CLIENT_MSG_ACTION, action, epoch });
   }
 
@@ -417,6 +458,82 @@ export class RustGameConnection {
       return true;
     }
     return false;
+  }
+
+  private completeProtocolHandshake(): void {
+    this.protocolVerified = true;
+    this.stopProtocolHandshakeTimer();
+    if (this.sessionMode === SESSION_MODE_ONLINE) {
+      this.reconnectAttempts = 0;
+    }
+    this.options.onStatusChange("connected");
+    this.startHeartbeat();
+    // Send pending new_game once (never replay it on future reconnects)
+    if (this.pendingNewGame) {
+      const message = this.pendingNewGame;
+      this.pendingNewGame = null;
+      this.sendRaw(message);
+    } else if (this.sessionMode === SESSION_MODE_LOCAL && this.localSession) {
+      this.awaitingLocalResume = true;
+      this.sendResumeLocalGame(this.localSession);
+    }
+    // Send queued hero selection if set before handshake completed (online join flow)
+    if (this.pendingHeroSelection) {
+      this.sendRaw({ type: CLIENT_MSG_SELECT_HERO, heroId: this.pendingHeroSelection });
+      this.pendingHeroSelection = null;
+    }
+  }
+
+  private startProtocolHandshakeTimer(socket: WebSocket): void {
+    this.stopProtocolHandshakeTimer();
+    this.protocolHandshakeTimer = setTimeout(() => {
+      this.protocolHandshakeTimer = null;
+      if (this.ws !== socket || this.protocolVerified) return;
+      this.failProtocolMismatch(PROTOCOL_MISMATCH_MESSAGE);
+    }, this.protocolHandshakeTimeoutMs);
+  }
+
+  private stopProtocolHandshakeTimer(): void {
+    if (this.protocolHandshakeTimer) {
+      clearTimeout(this.protocolHandshakeTimer);
+      this.protocolHandshakeTimer = null;
+    }
+  }
+
+  private failProtocolMismatch(message: string): void {
+    if (this.protocolMismatch) return;
+    this.protocolMismatch = true;
+    this.protocolVerified = false;
+    this.stopProtocolHandshakeTimer();
+    this.stopHeartbeat();
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.pendingNewGame = null;
+    this.pendingHeroSelection = null;
+    this.awaitingLocalResume = false;
+    this.awaitingNewGameStart = false;
+    if (this.ws) {
+      const socket = this.ws;
+      this.ws = null;
+      socket.onopen = null;
+      socket.onmessage = null;
+      socket.onclose = null;
+      socket.onerror = null;
+      socket.close();
+    }
+    if (this.sessionMode === SESSION_MODE_LOCAL) {
+      this.localSession = null;
+      this.lastLocalEpoch = null;
+      this.localSessionLost = true;
+      this.options.onStatusChange("error");
+      this.options.onLocalSessionLost?.(message, ERR_PROTOCOL_MISMATCH);
+      return;
+    }
+    this.options.onStatusChange("error");
+    this.options.onError(message, ERR_PROTOCOL_MISMATCH);
+    this.options.onTerminalClose?.(WS_CLOSE_POLICY_VIOLATION, message);
   }
 
   private startHeartbeat(): void {
@@ -434,6 +551,10 @@ export class RustGameConnection {
   }
 
   private tryReconnect(): void {
+    if (this.protocolMismatch) {
+      this.options.onStatusChange("error");
+      return;
+    }
     if (this.reconnectAttempts >= this.maxReconnectAttempts) {
       if (this.sessionMode === SESSION_MODE_LOCAL && this.awaitingNewGameStart) {
         this.awaitingNewGameStart = false;

@@ -28,9 +28,11 @@ import {
   ERR_GAME_NOT_FOUND,
   ERR_INVALID_SESSION,
   ERR_LOCAL_SESSION_NOT_FOUND,
+  ERR_PROTOCOL_MISMATCH,
   ERR_SERVER_AT_CAPACITY,
   ERR_SESSION_SUPERSEDED,
   LOBBY_STATUS_LOBBY,
+  PROTOCOL_MISMATCH_MESSAGE,
   RustGameConnection,
   SESSION_MODE_LOCAL,
   SESSION_MODE_ONLINE,
@@ -135,6 +137,8 @@ function formatLocalSessionError(errorCode: string | undefined, fallbackMessage?
       return "Your previous local game session expired or is no longer available on the server.";
     case ERR_SERVER_AT_CAPACITY:
       return "The game server is currently at local session capacity. Please try again in a moment.";
+    case ERR_PROTOCOL_MISMATCH:
+      return PROTOCOL_MISMATCH_MESSAGE;
     default:
       return fallbackMessage?.trim() || "The connection to your local game was lost.";
   }
