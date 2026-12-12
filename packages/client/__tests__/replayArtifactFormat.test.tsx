@@ -259,6 +259,104 @@ describe("replay artifact boundary validation and format fixtures", () => {
     }
   });
 
+  it("rejects malformed actions and proposals, and accepts wire tokens and mk-cli debug strings", () => {
+    const validateFrame = (
+      legalActions: unknown,
+      stateFields: object = {},
+      entryFields: object = {}
+    ) =>
+      validateReplayArtifact({
+        run: { seed: 1, outcome: "ended", steps: 1 },
+        messageLog: [
+          {
+            player_id: "player_0",
+            message_type: "state_update",
+            payload: {
+              state: { ...createMinimalState(), ...stateFields },
+              events: [],
+              legal_actions: legalActions,
+            },
+            ...entryFields,
+          },
+        ],
+      });
+    const propose = {
+      hex_coord: { q: 2, r: 0 },
+      invited_player_idxs: [1],
+      distribution: [
+        [0, 2],
+        [1, 1],
+      ],
+    };
+
+    const accepted = validateFrame([
+      "EndTurn",
+      'PlayCardBasic { hand_index: 0, card_id: CardId("march") }',
+      { ProposeCooperativeAssault: propose },
+      { RespondToCooperativeProposal: { accept: false } },
+    ]);
+    expect(accepted.ok).toBe(true);
+
+    const proposal = {
+      initiatorId: "player_0",
+      initiatorIdx: 0,
+      hexCoord: { q: 2, r: 0 },
+      invitedPlayerIds: ["player_1"],
+      invitedPlayerIdxs: [1],
+      distribution: [{ playerId: "player_0", playerIdx: 0, enemyCount: 1 }],
+      acceptedPlayerIds: [],
+      acceptedPlayerIdxs: [],
+    };
+    expect(validateFrame([], { pendingCooperativeAssault: proposal }).ok).toBe(true);
+    const malformedProposal = validateFrame([], {
+      pendingCooperativeAssault: { ...proposal, distribution: null },
+    });
+    expect(malformedProposal.ok ? "accepted" : malformedProposal.code).toBe(
+      REPLAY_ERROR_INVALID_STRUCTURE
+    );
+
+    // The policy panel formats these actions while it renders, so they get the same check
+    const validatePolicy = (policyInfo: unknown) =>
+      validateFrame([], {}, { policy_info: policyInfo });
+    const policyEntry = (action: unknown) => ({ action, prob: 1, logit: 0 });
+    expect(validatePolicy(null).ok).toBe(true);
+    expect(
+      validatePolicy({
+        chosen_index: 0,
+        chosen_action: "EndTurn",
+        entropy: 0,
+        actions: [policyEntry("EndTurn"), policyEntry({ ProposeCooperativeAssault: propose })],
+      }).ok
+    ).toBe(true);
+    for (const malformedPolicy of [
+      "EndTurn",
+      {},
+      { actions: [null] },
+      { actions: [policyEntry(null)] },
+      { actions: [policyEntry({ ProposeCooperativeAssault: null })] },
+    ]) {
+      const result = validatePolicy(malformedPolicy);
+      expect(result.ok ? "accepted" : result.code, JSON.stringify(malformedPolicy)).toBe(
+        REPLAY_ERROR_INVALID_STRUCTURE
+      );
+    }
+
+    for (const malformed of [
+      null,
+      "EndTurn",
+      [null],
+      [{ ProposeCooperativeAssault: null }],
+      [{ ProposeCooperativeAssault: { ...propose, hex_coord: null } }],
+      [{ ProposeCooperativeAssault: { ...propose, distribution: [null] } }],
+      [{ RespondToCooperativeProposal: {} }],
+    ]) {
+      const result = validateFrame(malformed);
+      expect(result.ok ? "accepted" : result.code, JSON.stringify(malformed)).toBe(
+        REPLAY_ERROR_INVALID_STRUCTURE
+      );
+    }
+  });
+
   it("rejects malformed artifacts and empty messageLog artifacts explicitly", () => {
     const malformed = validateReplayArtifact({ foo: "bar" });
     expect(malformed.ok).toBe(false);

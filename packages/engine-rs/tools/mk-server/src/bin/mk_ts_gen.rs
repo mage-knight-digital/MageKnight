@@ -348,10 +348,18 @@ mod tests {
         assert!(
             client_state.contains("viewerPlayerId?: PlayerId,")
                 && !client_state.contains("viewerPlayerId?: PlayerId | null")
+                && client_state.contains("pendingCooperativeAssault?: ClientCooperativeAssaultProposal,")
+                && !client_state.contains("pendingCooperativeAssault?: ClientCooperativeAssaultProposal | null")
                 && client_state.contains("winningPlayerId: PlayerId | null,")
                 && client_state.contains("finalScoreResult?: FinalScoreResult,")
                 && !client_state.contains("finalScoreResult?: FinalScoreResult | null"),
             "ClientGameState skipped Option and end-game score fields mismatch:\n{client_state}"
+        );
+        let coop_proposal = &files["ClientCooperativeAssaultProposal.ts"];
+        assert!(
+            coop_proposal.contains("cityColor?: BasicManaColor,")
+                && !coop_proposal.contains("cityColor?: BasicManaColor | null"),
+            "ClientCooperativeAssaultProposal.cityColor must be optional without null:\n{coop_proposal}"
         );
         let final_score = files
             .get("FinalScoreResult.ts")

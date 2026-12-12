@@ -1,5 +1,7 @@
 export {
   type AchievementCategory,
+  type ClientCooperativeAssaultProposal,
+  type ClientCooperativeDistributionEntry,
   type ClientGameState,
   type ClientMessage,
   type ClientPlayer,
@@ -9,6 +11,7 @@ export {
   type LobbySlot,
   type LobbyState,
   type PlayerScoreResult,
+  type RustClientGameState,
   type RustClientPendingInfo,
   type ScoringModuleType,
   type ServerMessage,
@@ -23,6 +26,9 @@ export {
   PENDING_KIND_MANA_SEARCH,
   PENDING_PHASE_SELECT_CARD,
   PENDING_PHASE_SELECT_SPELL,
+  ACTION_PROPOSE_COOPERATIVE_ASSAULT,
+  ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
+  ACTION_CANCEL_COOPERATIVE_PROPOSAL,
   RUST_EVENT_GAME_STARTED,
   RUST_EVENT_TURN_STARTED,
   RUST_EVENT_TURN_ENDED,
@@ -48,6 +54,8 @@ export {
   extractManaSearchOptions,
   extractUnitActions,
   extractChallengeTargets,
+  extractCooperativeAssaultActions,
+  isCooperativeAssaultResponder,
   hasAction,
   findAction,
   type CardActionGroup,
@@ -61,6 +69,8 @@ export {
   type ManaSearchOptions,
   type UnitActivation,
   type ChallengeOption,
+  type CooperativeProposalOption,
+  type CooperativeAssaultActions,
 } from "./legalActionUtils";
 export {
   RustGameConnection,

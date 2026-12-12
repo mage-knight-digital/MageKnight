@@ -1,5 +1,10 @@
-import type { ClientPendingInfo as LegacyClientPendingInfo } from "@mage-knight/shared";
 import type {
+  ClientGameState as LegacyClientGameState,
+  ClientPendingInfo as LegacyClientPendingInfo,
+} from "@mage-knight/shared";
+import type {
+  ClientCooperativeAssaultProposal,
+  ClientCooperativeDistributionEntry,
   ClientGameState,
   ClientPendingInfo,
   ClientPlayer,
@@ -22,7 +27,12 @@ import type {
 // Generated wire protocol types
 // =============================================================================
 
-export type { ClientGameState, ClientPlayer };
+export type {
+  ClientCooperativeAssaultProposal,
+  ClientCooperativeDistributionEntry,
+  ClientGameState,
+  ClientPlayer,
+};
 
 export type {
   AchievementCategory,
@@ -46,8 +56,20 @@ export type {
 } from "./generated";
 
 // =============================================================================
-// Legacy ClientPlayer extensions derived from generated wire types (until #1326)
+// Legacy shared-type extensions derived from generated wire types (until #1326)
 // =============================================================================
+
+export type RustClientGameState = LegacyClientGameState &
+  Partial<
+    Pick<
+      ClientGameState,
+      | "viewerPlayerId"
+      | "pendingCooperativeAssault"
+      | "gameEnded"
+      | "winningPlayerId"
+      | "finalScoreResult"
+    >
+  >;
 
 export type RustClientUnitFields = Partial<
   Pick<ClientPlayerUnit, "level" | "woundCount">
@@ -76,6 +98,10 @@ export const PENDING_KIND_MANA_SEARCH = "mana_search" as const;
 
 export const PENDING_PHASE_SELECT_CARD = "select_card" as const;
 export const PENDING_PHASE_SELECT_SPELL = "select_spell" as const;
+
+export const ACTION_PROPOSE_COOPERATIVE_ASSAULT = "ProposeCooperativeAssault" as const;
+export const ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL = "RespondToCooperativeProposal" as const;
+export const ACTION_CANCEL_COOPERATIVE_PROPOSAL = "CancelCooperativeProposal" as const;
 
 export const SERVER_MSG_STATE_UPDATE = "state_update" as const;
 export const SERVER_MSG_LOCAL_SESSION_CREATED = "local_session_created" as const;
