@@ -602,7 +602,7 @@ fn capture_action_events(
     (pre_events, post_event)
 }
 
-fn player_site_type(state: &GameState, player_idx: usize) -> Option<SiteType> {
+pub(super) fn player_site_type(state: &GameState, player_idx: usize) -> Option<SiteType> {
     state.players[player_idx]
         .position
         .and_then(|hex| state.map.hexes.get(&hex.key()))
@@ -611,12 +611,7 @@ fn player_site_type(state: &GameState, player_idx: usize) -> Option<SiteType> {
 }
 
 fn count_player_wounds(player: &PlayerState) -> usize {
-    player
-        .hand
-        .iter()
-        .chain(player.deck.iter())
-        .chain(player.discard.iter())
-        .chain(player.play_area.iter())
+    crate::scoring::owned_player_cards(player)
         .filter(|c| c.as_str() == CARD_WOUND)
         .count()
 }

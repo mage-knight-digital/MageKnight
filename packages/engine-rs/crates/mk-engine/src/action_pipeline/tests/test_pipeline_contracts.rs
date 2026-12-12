@@ -142,6 +142,24 @@ fn undo_after_wound_heal_advances_epoch_and_emits_only_undone() {
             .any(|c| c.as_str() == CARD_WOUND),
         "wound should be restored after undo"
     );
+    assert!(
+        state.players[0]
+            .play_area
+            .iter()
+            .any(|c| c.as_str() == CARD_TRANQUILITY),
+        "undoing ResolveChoice must keep Tranquility in play_area rather than reverting PlayCardBasic"
+    );
+    assert!(
+        matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::Choice(ref choice))
+                if choice
+                    .options
+                    .iter()
+                    .any(|effect| matches!(effect, CardEffect::GainHealing { .. }))
+        ),
+        "undoing ResolveChoice must restore the pending Heal choice"
+    );
     assert_eq!(undo_res.events, vec![GameEvent::Undone { player_id }]);
 }
 
@@ -241,6 +259,38 @@ fn end_combat_phase_deduplicates_combat_phase_changed_event() {
             summary: None,
         }],
         "delta synthesis must not duplicate CombatPhaseChanged already emitted by combat_actions"
+    );
+
+    // Block -> AssignDamage with all enemy attacks blocked emits a summary-bearing
+    // CombatPhaseChanged from combat_actions; if combat_actions dropped its event
+    // (fallback summary: None) or event_synthesis failed to deduplicate (two events),
+    // this assertion fails.
+    {
+        let enemy = &mut state.combat.as_mut().unwrap().enemies[0];
+        enemy.is_blocked = true;
+        enemy.attacks_blocked[0] = true;
+    }
+    let epoch = state.action_epoch;
+    let res = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::EndCombatPhase,
+        epoch,
+    )
+    .unwrap();
+    let assign_phase_events: Vec<_> = res
+        .events
+        .iter()
+        .filter(|e| matches!(e, GameEvent::CombatPhaseChanged { .. }))
+        .collect();
+    assert_eq!(
+        assign_phase_events,
+        vec![&GameEvent::CombatPhaseChanged {
+            phase: CombatPhase::AssignDamage,
+            summary: Some("No unblocked damage".to_string()),
+        }],
+        "pipeline must preserve combat_actions summary-bearing CombatPhaseChanged without synthesizing a duplicate"
     );
 }
 
@@ -679,6 +729,62 @@ fn rejected_non_commerce_and_cross_player_actions_preserve_state_epoch_and_undo(
         );
         assert_eq!(undo.depth(), 1, "rejected ChooseLevelUpSkill must not clear undo stack");
         assert!(!undo.is_checkpoint_active());
+
+        // 2b. Rejected drawn-skill ChooseLevelUpSkill (from_common_pool: false) must preserve
+        //     the exact LevelUpReward pending so a valid retry succeeds.
+        let (expected_level, expected_drawn_skills, expected_phase) =
+            match &state.players[0].pending.active {
+                Some(ActivePending::LevelUpReward(reward)) => {
+                    (reward.level, reward.drawn_skills.clone(), reward.phase)
+                }
+                other => panic!("expected LevelUpReward pending, got {other:?}"),
+            };
+        let err = apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ChooseLevelUpSkill {
+                skill_index: 99,
+                from_common_pool: false,
+            },
+            epoch,
+        )
+        .unwrap_err();
+        assert!(matches!(err, ApplyError::InternalError(_)));
+        assert_eq!(state.action_epoch, epoch);
+        match &state.players[0].pending.active {
+            Some(ActivePending::LevelUpReward(reward)) => {
+                assert_eq!(reward.level, expected_level);
+                assert_eq!(reward.drawn_skills, expected_drawn_skills);
+                assert_eq!(reward.phase, expected_phase);
+            }
+            other => panic!(
+                "rejected drawn-skill ChooseLevelUpSkill must restore exact pending reward, got {other:?}"
+            ),
+        }
+        assert_eq!(undo.depth(), 1, "rejected drawn-skill ChooseLevelUpSkill must not clear undo");
+        assert!(!undo.is_checkpoint_active());
+
+        // Valid retry succeeds and advances to SelectAdvancedAction (setting checkpoint on Ok).
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ChooseLevelUpSkill {
+                skill_index: 0,
+                from_common_pool: false,
+            },
+            epoch,
+        )
+        .unwrap();
+        assert_eq!(state.action_epoch, epoch + 1);
+        assert!(matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::LevelUpReward(ref reward))
+                if reward.phase == mk_types::pending::LevelUpRewardPhase::SelectAdvancedAction
+        ));
+        assert_eq!(undo.depth(), 0);
+        assert!(undo.is_checkpoint_active());
     }
 
     // 3. Rejected cross-player ResolveChoice (out-of-range choice_index) must preserve active player's undo.
@@ -753,12 +859,12 @@ fn rejected_non_commerce_and_cross_player_actions_preserve_state_epoch_and_undo(
 
 #[test]
 fn subset_select_and_confirm_undo_and_event_contracts() {
-    // 1. Lazy AttackTargets SubsetSelect saves once on first select, NoOp on second,
-    //    and SubsetConfirm saves once; emits SubsetSelectionStarted then SubsetSelectionConfirmed.
-    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_PROWLERS]);
+    // 1. Lazy AttackTargets SubsetSelect saves once on first select, NoOp on second
+    //    (without emitting another SubsetSelectionStarted), and SubsetConfirm saves once.
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_PROWLERS, ENEMY_PROWLERS]);
     state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
-    state.players[0].combat_accumulator.attack.normal = 10;
-    state.players[0].combat_accumulator.attack.normal_elements.physical = 10;
+    state.players[0].combat_accumulator.attack.normal = 15;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 15;
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -777,6 +883,24 @@ fn subset_select_and_confirm_undo_and_event_contracts() {
     )));
 
     let epoch = state.action_epoch;
+    let second = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SubsetSelect { index: 1 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(undo.depth(), 1, "subsequent SubsetSelect must be UndoPolicy::NoOp");
+    assert!(
+        !second
+            .events
+            .iter()
+            .any(|e| matches!(e, GameEvent::SubsetSelectionStarted { .. })),
+        "subsequent SubsetSelect must not emit another SubsetSelectionStarted"
+    );
+
+    let epoch = state.action_epoch;
     let confirm = apply_legal_action(
         &mut state,
         &mut undo,
@@ -788,7 +912,7 @@ fn subset_select_and_confirm_undo_and_event_contracts() {
     assert_eq!(undo.depth(), 2, "reversible AttackTargets SubsetConfirm saves once");
     assert!(confirm.events.iter().any(|e| matches!(
         e,
-        GameEvent::SubsetSelectionConfirmed { kind, count: 1, .. } if kind == "attack_targets"
+        GameEvent::SubsetSelectionConfirmed { kind, count: 2, .. } if kind == "attack_targets"
     )));
 
     // 2. Rejected SubsetConfirm (no active pending) must not checkpoint undo.
@@ -799,4 +923,95 @@ fn subset_select_and_confirm_undo_and_event_contracts() {
     assert_eq!(state.action_epoch, epoch);
     assert_eq!(undo.depth(), 2, "rejected SubsetConfirm must not clear undo stack");
     assert!(!undo.is_checkpoint_active());
+}
+
+#[test]
+fn end_combat_phase_rejects_unresolved_cooperative_damage_preserving_state_and_undo() {
+    let (mut state, mut undo) = setup_two_player_combat_with_skill(
+        Hero::Norowas,
+        SKILL_NOROWAS_PRAYER_OF_WEATHER,
+        &[ENEMY_PROWLERS, ENEMY_PROWLERS],
+    );
+    let p0_id = state.players[0].id.clone();
+    let p1_id = state.players[1].id.clone();
+    {
+        let combat = state.combat.as_mut().unwrap();
+        combat.phase = CombatPhase::AssignDamage;
+        let e0 = combat.enemies[0].instance_id.clone();
+        let e1 = combat.enemies[1].instance_id.clone();
+        combat.enemies[0].attacks_damage_assigned[0] = true;
+        combat.enemies[0].damage_assigned = true;
+        let mut assignments = std::collections::BTreeMap::new();
+        assignments.insert(p0_id.as_str().to_string(), vec![e0.as_str().to_string()]);
+        assignments.insert(p1_id.as_str().to_string(), vec![e1.as_str().to_string()]);
+        combat.enemy_assignments = Some(assignments);
+    }
+    undo.save(&state);
+    let epoch = state.action_epoch;
+
+    let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch)
+        .unwrap_err();
+    assert!(matches!(err, ApplyError::InternalError(_)));
+    assert_eq!(state.action_epoch, epoch);
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::AssignDamage);
+    assert_eq!(undo.depth(), 1, "rejected EndCombatPhase must roll back speculative save");
+    assert!(!undo.is_checkpoint_active());
+}
+
+#[test]
+fn begin_interaction_emits_site_interaction_started_only_on_site_hex() {
+    // On a site hex -> emits SiteInteractionStarted with that site's type.
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        super::test_sites::place_player_on_site(&mut state, SiteType::Village);
+        let player_id = state.players[0].id.clone();
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+
+        let res = apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::BeginInteraction,
+            epoch,
+        )
+        .unwrap();
+        assert!(state.players[0].flags.contains(PlayerFlags::IS_INTERACTING));
+        assert_eq!(undo.depth(), 1);
+        assert_eq!(
+            res.events,
+            vec![GameEvent::SiteInteractionStarted {
+                player_id,
+                site_type: SiteType::Village,
+            }]
+        );
+    }
+
+    // On a non-site hex -> no SiteInteractionStarted; falls back to ActionTaken.
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        let pos = state.players[0].position.unwrap();
+        state.map.hexes.get_mut(&pos.key()).unwrap().site = None;
+        let player_id = state.players[0].id.clone();
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+
+        let res = apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::BeginInteraction,
+            epoch,
+        )
+        .unwrap();
+        assert!(state.players[0].flags.contains(PlayerFlags::IS_INTERACTING));
+        assert_eq!(
+            res.events,
+            vec![GameEvent::ActionTaken {
+                player_id,
+                action_type: "BeginInteraction".to_string(),
+                detail: None,
+            }]
+        );
+    }
 }

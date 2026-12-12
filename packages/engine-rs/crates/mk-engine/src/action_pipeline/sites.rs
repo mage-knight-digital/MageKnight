@@ -36,11 +36,7 @@ fn take_from_offer_at(offer: &mut Vec<CardId>, deck: &mut Vec<CardId>, offer_ind
 
 pub(super) fn apply_begin_interaction(state: &mut GameState, player_idx: usize) -> ApplyResult {
     let player_id = state.players[player_idx].id.clone();
-    let site_type = state.players[player_idx]
-        .position
-        .and_then(|hex| state.map.hexes.get(&hex.key()))
-        .and_then(|h| h.site.as_ref())
-        .map(|s| s.site_type);
+    let site_type = super::event_synthesis::player_site_type(state, player_idx);
     state.players[player_idx]
         .flags
         .insert(PlayerFlags::IS_INTERACTING);
