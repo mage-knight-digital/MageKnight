@@ -14,6 +14,14 @@ import {
   BASE_SCORE_LOWEST_FAME,
   BASE_SCORE_NONE,
   BASE_SCORE_VICTORY_POINTS,
+  MANA_SOURCE_CRYSTAL,
+  MANA_SOURCE_DIE,
+  MANA_SOURCE_TOKEN,
+  type ManaSourceType as SharedManaSourceType,
+  PLAY_SIDEWAYS_AS_ATTACK,
+  PLAY_SIDEWAYS_AS_BLOCK,
+  PLAY_SIDEWAYS_AS_INFLUENCE,
+  PLAY_SIDEWAYS_AS_MOVE,
   ROUND_PHASE_TACTICS_SELECTION,
   SCORING_MODULE_CITY_CONQUEST,
   SCORING_MODULE_FACTION,
@@ -22,6 +30,7 @@ import {
   SCORING_MODULE_RELIC,
   SCORING_MODULE_TIME_EFFICIENCY,
   SCORING_MODULE_VOLKARE,
+  type SidewaysAs as SharedSidewaysAs,
   TACTIC_RETHINK,
 } from "@mage-knight/shared";
 import { expect, mock, test } from "bun:test";
@@ -36,7 +45,9 @@ import type {
   ClientGameState,
   Element,
   FinalScoreResult,
+  ManaSourceType,
   ScoringModuleType,
+  SidewaysAs,
 } from "../generated";
 import {
   RustGameConnection,
@@ -153,7 +164,7 @@ type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 
 // Compile-time bidirectional contract checks between generated Rust wire types
-// and @mage-knight/shared runtime scoring constants (via built dist/index.d.ts).
+// and @mage-knight/shared runtime constants/types (via built dist/index.d.ts).
 export type WireContractParityChecks = [
   Assert<Equal<Extract<LegalAction, "PayHeroesAssaultInfluence">, "PayHeroesAssaultInfluence">>,
   Assert<Equal<Extract<LegalAction, { PayHeroesAssaultInfluence: unknown }>, never>>,
@@ -187,6 +198,25 @@ export type WireContractParityChecks = [
   Assert<Equal<(typeof ALL_ACHIEVEMENT_CATEGORIES)["length"], 6>>,
   Assert<Equal<(typeof ALL_SCORING_MODULE_TYPES)[number], ScoringModuleType>>,
   Assert<Equal<(typeof ALL_SCORING_MODULE_TYPES)["length"], 7>>,
+  Assert<Equal<SharedManaSourceType, ManaSourceType>>,
+  Assert<
+    Equal<
+      | typeof MANA_SOURCE_DIE
+      | typeof MANA_SOURCE_CRYSTAL
+      | typeof MANA_SOURCE_TOKEN,
+      ManaSourceType
+    >
+  >,
+  Assert<Equal<SharedSidewaysAs, SidewaysAs>>,
+  Assert<
+    Equal<
+      | typeof PLAY_SIDEWAYS_AS_MOVE
+      | typeof PLAY_SIDEWAYS_AS_INFLUENCE
+      | typeof PLAY_SIDEWAYS_AS_ATTACK
+      | typeof PLAY_SIDEWAYS_AS_BLOCK,
+      SidewaysAs
+    >
+  >,
 ];
 
 test("generated wire types enforce drifted variants and optionality at compile time", () => {
