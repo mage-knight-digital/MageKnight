@@ -790,7 +790,7 @@ pub fn get_skill(id: &str) -> Option<SkillDefinition> {
                 ],
             }),
         }),
-        // Leadership: +3 Block, +2 Attack, or +1 Ranged Attack bonus to next unit activation
+        // Leadership: Turn-duration LeadershipBonus modifier (+3 Block, +2 Attack, or +1 Ranged Attack)
         SKILL_NOROWAS_LEADERSHIP => Some(SkillDefinition {
             id: SKILL_NOROWAS_LEADERSHIP,
             usage_type: SkillUsageType::OncePerTurn,
@@ -1419,7 +1419,9 @@ pub fn get_skill_description(id: &str) -> Option<String> {
         SKILL_NOROWAS_BRIGHT_NEGOTIATION => {
             Some("Influence 3 (Day) or Influence 2 (Night/Underground)")
         }
-        SKILL_NOROWAS_LEADERSHIP => Some("Unit bonus: Block +3, Attack +2, or Ranged Attack +1"),
+        SKILL_NOROWAS_LEADERSHIP => {
+            Some("Unit bonus this turn: Block +3, Attack +2, or Ranged Attack +1")
+        }
         SKILL_NOROWAS_MOTIVATION => Some("Draw 2 (+ White Mana 1 if lowest Fame)"),
         SKILL_WOLFHAWK_HAWK_EYES => {
             Some("Move 1; Explore cost -1 (Night/Underground) or reveal garrisons at distance 2 (Day)")

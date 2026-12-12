@@ -3843,12 +3843,13 @@ fn issue_1209_curse_attack_index_applies_only_to_targeted_attack() {
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
     state.players[0].armor = 2;
 
+    let target = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
     for _ in 0..2 {
         execute_curse_attack_index(
             &mut state,
             0,
             &mk_types::ids::SkillId::from(SKILL_KRANG_CURSE),
-            "enemy_0",
+            target.as_str(),
             0,
         );
     }
@@ -4319,12 +4320,13 @@ fn issue_1209_curse_attack_index_auto_assign_hero_only_reduces_targeted_attack()
     state.players[0].armor = 2;
     state.players[0].units.clear();
 
+    let target = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
     for _ in 0..2 {
         execute_curse_attack_index(
             &mut state,
             0,
             &mk_types::ids::SkillId::from(SKILL_KRANG_CURSE),
-            "enemy_0",
+            target.as_str(),
             1,
         );
     }
@@ -4363,12 +4365,13 @@ fn issue_1209_curse_attack_index_skips_zeroed_attack_in_enumeration_and_unit_ass
         mana_token: None,
     });
 
+    let target = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
     for _ in 0..2 {
         execute_curse_attack_index(
             &mut state,
             0,
             &mk_types::ids::SkillId::from(SKILL_KRANG_CURSE),
-            "enemy_0",
+            target.as_str(),
             0,
         );
     }

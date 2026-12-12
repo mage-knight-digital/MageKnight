@@ -2272,6 +2272,39 @@ fn circlet_basic_universal_power_runs_twice_and_skips_second_when_mana_exhausted
             state.players[0].pure_mana.is_empty(),
             "OncePerTurn Universal Power must execute twice via Circlet and consume both tokens"
         );
+        assert_eq!(
+            crate::card_play::get_effective_sideways_value(
+                &state,
+                0,
+                false,
+                DeedCardType::BasicAction,
+                Some(BasicManaColor::Red),
+            ),
+            4,
+            "First Universal Power execution (Red) must grant +4 to Red cards"
+        );
+        assert_eq!(
+            crate::card_play::get_effective_sideways_value(
+                &state,
+                0,
+                false,
+                DeedCardType::BasicAction,
+                Some(BasicManaColor::Blue),
+            ),
+            4,
+            "Second Universal Power execution (Blue) must grant +4 to Blue cards"
+        );
+        assert_eq!(
+            crate::card_play::get_effective_sideways_value(
+                &state,
+                0,
+                false,
+                DeedCardType::BasicAction,
+                Some(BasicManaColor::Green),
+            ),
+            3,
+            "Unmatched card color must receive base +3 sideways value"
+        );
         assert!(state.players[0].skill_cooldowns.used_this_turn.is_empty());
     }
 
