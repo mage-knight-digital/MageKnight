@@ -3522,6 +3522,17 @@ pub(crate) mod tests {
 
     #[test]
     fn execute_explore_with_rotation_rotates_hexes_cities_enemies_and_ruins() {
+        let target_center = HexCoord::new(3, -2);
+        // Independent world coords around (3,-2) in clockwise [NE, E, SE, SW, W, NW] order.
+        let world_ring = [
+            HexCoord::new(4, -3), // NE
+            HexCoord::new(4, -2), // E
+            HexCoord::new(3, -1), // SE
+            HexCoord::new(2, -1), // SW
+            HexCoord::new(2, -2), // W
+            HexCoord::new(3, -3), // NW
+        ];
+
         for raw_rotation in [1u8, 2, 3, 4, 5, 7] {
             let expected_rotation = raw_rotation % 6;
             let mut state = setup_game_with_move_points(10);
@@ -3529,7 +3540,6 @@ pub(crate) mod tests {
             state.map.tile_deck.countryside.clear();
             state.map.tile_deck.core = vec![TileId::Core8RedCity];
 
-            let target_center = HexCoord::new(3, -2);
             let placed_id =
                 execute_explore_with_rotation(&mut state, 0, target_center, raw_rotation).unwrap();
             assert_eq!(placed_id, TileId::Core8RedCity);
@@ -3539,59 +3549,81 @@ pub(crate) mod tests {
             assert_eq!(placement.center_coord, target_center);
             assert_eq!(placement.rotation, expected_rotation);
 
-            let tile_hexes = get_tile_hexes(TileId::Core8RedCity).unwrap();
-            for tile_hex in tile_hexes {
-                let world_coord =
-                    rotated_world_coord(target_center, tile_hex.local, expected_rotation);
-                let hex = state
-                    .map
-                    .hexes
-                    .get(&world_coord.key())
-                    .expect("rotated world hex must exist");
+            // Center hex (Red City on Wasteland) stays fixed at (3,-2).
+            let center_hex = state.map.hexes.get(&target_center.key()).unwrap();
+            assert_eq!(center_hex.coord, target_center);
+            assert_eq!(center_hex.terrain, Terrain::Wasteland);
+            assert_eq!(
+                center_hex.site.as_ref().map(|s| s.site_type),
+                Some(SiteType::City)
+            );
+            assert_eq!(
+                state.cities.get(&target_center.key()).map(|c| c.color),
+                Some(BasicManaColor::Red),
+                "city must be registered at center coord for rotation {expected_rotation}"
+            );
 
-                assert_eq!(hex.coord, world_coord);
-                assert_eq!(hex.terrain, tile_hex.terrain);
-                assert_eq!(
-                    hex.site.as_ref().map(|s| s.site_type),
-                    tile_hex.site_type,
-                    "site_type mismatch at rotation {expected_rotation}"
-                );
-                assert_eq!(
-                    hex.site.as_ref().and_then(|s| s.mine_color),
-                    tile_hex.mine_color,
-                    "mine_color mismatch at rotation {expected_rotation}"
-                );
-                assert_eq!(
-                    hex.rampaging_enemies.as_slice(),
-                    tile_hex.rampaging,
-                    "rampaging mismatch at rotation {expected_rotation}"
-                );
+            // Core8RedCity outer hexes in unrotated [NE, E, SE, SW, W, NW] order:
+            //   0 (NE): Hills + Red Mine
+            //   1 (E):  Desert
+            //   2 (SE): Desert + Draconum
+            //   3 (SW): Wasteland
+            //   4 (W):  Wasteland + Draconum
+            //   5 (NW): Desert + AncientRuins
+            let rot = expected_rotation as usize;
 
-                if tile_hex.site_type == Some(SiteType::City) {
-                    let city = state
-                        .cities
-                        .get(&world_coord.key())
-                        .expect("city must be registered at rotated coord");
-                    assert_eq!(city.color, BasicManaColor::Red);
-                }
+            let mine_coord = world_ring[rot % 6];
+            let mine_hex = state.map.hexes.get(&mine_coord.key()).unwrap();
+            assert_eq!(mine_hex.terrain, Terrain::Hills);
+            assert_eq!(
+                mine_hex.site.as_ref().map(|s| s.site_type),
+                Some(SiteType::Mine)
+            );
+            assert_eq!(
+                mine_hex.site.as_ref().and_then(|s| s.mine_color),
+                Some(BasicManaColor::Red)
+            );
 
-                if tile_hex.site_type == Some(SiteType::AncientRuins) {
-                    assert!(
-                        hex.ruins_token.is_some(),
-                        "ruins token must land on rotated AncientRuins hex at rotation {expected_rotation}"
-                    );
-                } else {
-                    assert!(hex.ruins_token.is_none());
-                }
+            let desert_e_coord = world_ring[(1 + rot) % 6];
+            let desert_e_hex = state.map.hexes.get(&desert_e_coord.key()).unwrap();
+            assert_eq!(desert_e_hex.terrain, Terrain::Desert);
+            assert!(desert_e_hex.site.is_none());
+            assert!(desert_e_hex.enemies.is_empty());
 
-                if !tile_hex.rampaging.is_empty() {
-                    assert_eq!(
-                        hex.enemies.len(),
-                        tile_hex.rampaging.len(),
-                        "rampaging enemies must be drawn onto rotated hex at rotation {expected_rotation}"
-                    );
-                }
-            }
+            let draconum_se_coord = world_ring[(2 + rot) % 6];
+            let draconum_se_hex = state.map.hexes.get(&draconum_se_coord.key()).unwrap();
+            assert_eq!(draconum_se_hex.terrain, Terrain::Desert);
+            assert_eq!(
+                draconum_se_hex.rampaging_enemies.as_slice(),
+                &[RampagingEnemyType::Draconum]
+            );
+            assert_eq!(draconum_se_hex.enemies.len(), 1);
+
+            let wasteland_sw_coord = world_ring[(3 + rot) % 6];
+            let wasteland_sw_hex = state.map.hexes.get(&wasteland_sw_coord.key()).unwrap();
+            assert_eq!(wasteland_sw_hex.terrain, Terrain::Wasteland);
+            assert!(wasteland_sw_hex.enemies.is_empty());
+
+            let draconum_w_coord = world_ring[(4 + rot) % 6];
+            let draconum_w_hex = state.map.hexes.get(&draconum_w_coord.key()).unwrap();
+            assert_eq!(draconum_w_hex.terrain, Terrain::Wasteland);
+            assert_eq!(
+                draconum_w_hex.rampaging_enemies.as_slice(),
+                &[RampagingEnemyType::Draconum]
+            );
+            assert_eq!(draconum_w_hex.enemies.len(), 1);
+
+            let ruins_coord = world_ring[(5 + rot) % 6];
+            let ruins_hex = state.map.hexes.get(&ruins_coord.key()).unwrap();
+            assert_eq!(ruins_hex.terrain, Terrain::Desert);
+            assert_eq!(
+                ruins_hex.site.as_ref().map(|s| s.site_type),
+                Some(SiteType::AncientRuins)
+            );
+            assert!(
+                ruins_hex.ruins_token.is_some(),
+                "ruins token must land on rotated AncientRuins hex at rotation {expected_rotation}"
+            );
         }
     }
 
@@ -3605,9 +3637,16 @@ pub(crate) mod tests {
             mine_color: None,
             deep_mine_colors: &[],
         }];
-        let center = HexCoord::new(10, -4);
+        let center = HexCoord::new(3, -2);
+        let expected_coords = [
+            (1u8, HexCoord::new(4, -2)), // NE -> E
+            (2u8, HexCoord::new(3, -1)), // NE -> SE
+            (3u8, HexCoord::new(2, -1)), // NE -> SW
+            (4u8, HexCoord::new(2, -2)), // NE -> W
+            (5u8, HexCoord::new(3, -3)), // NE -> NW
+        ];
 
-        for rotation in 1..=5u8 {
+        for (rotation, expected_coord) in expected_coords {
             let mut state = setup_game_with_move_points(5);
             register_revealed_cities(
                 &mut state,
@@ -3617,7 +3656,6 @@ pub(crate) mod tests {
                 rotation,
             );
 
-            let expected_coord = rotated_world_coord(center, HexCoord::new(1, -1), rotation);
             assert!(
                 state.cities.contains_key(&expected_coord.key()),
                 "city must register at rotated coord {expected_coord:?} for rotation {rotation}"

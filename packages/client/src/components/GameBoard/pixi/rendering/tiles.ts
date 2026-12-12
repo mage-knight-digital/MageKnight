@@ -383,7 +383,7 @@ export async function renderTiles(
       const texture = Assets.get<Texture>(imageUrl);
       const sprite = new Sprite(texture);
 
-      const rotSteps = ((tile.rotation ?? 0) % 6 + 6) % 6;
+      const rotSteps = tile.rotation % 6;
 
       sprite.anchor.set(0.5, 0.5);
       sprite.position.set(position.x, position.y);

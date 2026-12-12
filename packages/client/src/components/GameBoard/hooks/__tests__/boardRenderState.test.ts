@@ -595,7 +595,7 @@ describe("boardRenderState", () => {
     ).toBe(false);
   });
 
-  it("changes tile signature across rotations 0..=5 and treats missing rotation identically to 0", () => {
+  it("changes tile signature across rotations 0..=5", () => {
     const baseMap = createBaseMap();
     const signatures = [0, 1, 2, 3, 4, 5].map((rotation) =>
       computeMapRenderSignatures({
@@ -621,19 +621,5 @@ describe("boardRenderState", () => {
         renderShields: false,
       });
     }
-
-    // Legacy pre-#88 JSON payload omitting `rotation` must produce the same signature as rotation 0.
-    const legacyTile = JSON.parse(
-      JSON.stringify({
-        centerCoord: { q: 0, r: 0 },
-        revealed: true,
-        tileId: "starting_a",
-      })
-    ) as ClientMapState["tiles"][number];
-    const legacySig = computeMapRenderSignatures({
-      ...baseMap,
-      tiles: [legacyTile],
-    });
-    expect(legacySig).toEqual(signatures[0]!);
   });
 });

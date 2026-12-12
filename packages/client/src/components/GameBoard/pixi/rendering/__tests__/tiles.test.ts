@@ -1,5 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { Assets, Sprite, Texture } from "pixi.js";
+import { installHappyDomGlobals } from "../../../../../../__tests__/helpers/domTestHarness";
 import type { ClientTilePlacement } from "../../../../../rust";
 import { MAP_ROTATION } from "../../hexMath";
 import { TILE_HEIGHT, TILE_WIDTH } from "../../types";
@@ -8,6 +9,7 @@ import { renderTiles } from "../tiles";
 
 describe("renderTiles rotation", () => {
   it("applies clockwise 60-degree sprite rotation without distorting unrotated scale", async () => {
+    const domSession = installHappyDomGlobals();
     const loadSpy = spyOn(Assets, "load").mockImplementation(
       (async () => Texture.WHITE) as typeof Assets.load
     );
@@ -39,14 +41,7 @@ describe("renderTiles rotation", () => {
         expect(sprite.scale.y).toBeCloseTo(expectedScaleY, 6);
       }
 
-      // Legacy pre-#88 payload omitting rotation defaults to 0 and unrevealed tiles are skipped.
-      const legacyTile = JSON.parse(
-        JSON.stringify({
-          centerCoord: { q: 0, r: 0 },
-          revealed: true,
-          tileId: "starting_a",
-        })
-      ) as ClientTilePlacement;
+      // Unrevealed tiles must not be rendered even when rotation is non-zero.
       const hiddenTile: ClientTilePlacement = {
         centerCoord: { q: 1, r: -3 },
         revealed: false,
@@ -55,19 +50,21 @@ describe("renderTiles rotation", () => {
       };
       await renderTiles(
         layers,
-        [legacyTile, hiddenTile],
+        [hiddenTile],
         null,
         null,
         null,
         false,
         new Set()
       );
-      expect(layers.tiles.children).toHaveLength(1);
-      const legacySprite = layers.tiles.children[0] as Sprite;
-      expect(legacySprite.rotation).toBeCloseTo(MAP_ROTATION, 6);
+      expect(layers.tiles.children).toHaveLength(0);
     } finally {
-      getSpy.mockRestore();
-      loadSpy.mockRestore();
+      try {
+        getSpy.mockRestore();
+        loadSpy.mockRestore();
+      } finally {
+        domSession.restore();
+      }
     }
   });
 });

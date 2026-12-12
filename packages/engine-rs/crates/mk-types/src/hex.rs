@@ -66,11 +66,6 @@ impl HexCoord {
     pub fn key(self) -> String {
         format!("{},{}", self.q, self.r)
     }
-
-    /// Rotate this local hex offset clockwise by `rotation` 60° steps (`rotation % 6`).
-    pub const fn rotate_cw(self, rotation: u8) -> Self {
-        rotate_hex_offset(self, rotation)
-    }
 }
 
 /// Rotate a local hex offset clockwise by `rotation` 60° steps (`rotation % 6`),
@@ -261,7 +256,6 @@ mod tests {
         let origin = HexCoord::new(0, 0);
         for r in 0..12 {
             assert_eq!(rotate_hex_offset(origin, r), origin);
-            assert_eq!(origin.rotate_cw(r), origin);
         }
 
         // TILE_HEX_OFFSETS[1..=6] matches HexDirection::ALL clockwise ring [NE, E, SE, SW, W, NW]
@@ -274,7 +268,6 @@ mod tests {
                 let (eq, er) = HexDirection::ALL[expected_idx].offset();
                 let expected = HexCoord::new(eq, er);
                 assert_eq!(rotate_hex_offset(start_offset, step), expected);
-                assert_eq!(start_offset.rotate_cw(step), expected);
                 // Normalization for rotation >= 6
                 assert_eq!(rotate_hex_offset(start_offset, step + 6), expected);
                 assert_eq!(rotate_hex_offset(start_offset, step + 12), expected);
