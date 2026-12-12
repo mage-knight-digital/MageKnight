@@ -17,13 +17,28 @@ if [ ! -f "$ENV_FILE" ]; then
   exit 1
 fi
 
-set -a
+# Source without `set -a` and clear compose-interpolated vars from the shell
+# environment so Docker Compose always reads the updated values from --env-file.
+unset SERVER_IMAGE CLIENT_IMAGE DEPLOYED_SHA
 # shellcheck disable=SC1090
 . "$ENV_FILE"
-set +a
+unset SERVER_IMAGE CLIENT_IMAGE
 
 : "${SERVER_REPO:?SERVER_REPO must be set in $ENV_FILE}"
 : "${CLIENT_REPO:?CLIENT_REPO must be set in $ENV_FILE}"
+
+write_env_file() {
+  local strip_pattern="$1"
+  shift
+  local tmp_env
+  tmp_env="$(mktemp "$DEPLOY_DIR/.env.tmp.XXXXXX")"
+  chmod 600 "$tmp_env"
+  grep -v -E "$strip_pattern" "$ENV_FILE" >"$tmp_env" || true
+  if [ "$#" -gt 0 ]; then
+    printf '%s\n' "$@" >>"$tmp_env"
+  fi
+  mv "$tmp_env" "$ENV_FILE"
+}
 
 if [ -n "${GHCR_TOKEN:-}" ]; then
   printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io -u mage-knight-digital --password-stdin
@@ -37,12 +52,14 @@ if [ -z "$rev" ] || [ "$rev" = "<no value>" ]; then
 fi
 
 if [ "${DEPLOYED_SHA:-}" = "$rev" ]; then
+  unset DEPLOYED_SHA
   running_services="$(docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" ps --status running --services 2>/dev/null || true)"
   if printf '%s\n' "$running_services" | grep -qx 'mk-server' && \
      printf '%s\n' "$running_services" | grep -qx 'mk-client'; then
     exit 0
   fi
 fi
+unset DEPLOYED_SHA
 
 target_server_image="${SERVER_REPO}:${rev}"
 target_client_image="${CLIENT_REPO}:${rev}"
@@ -57,16 +74,12 @@ if [ "$server_rev" != "$rev" ] || [ "$client_rev" != "$rev" ]; then
   exit 1
 fi
 
-tmp_env="$(mktemp "$DEPLOY_DIR/.env.tmp.XXXXXX")"
-chmod 600 "$tmp_env"
-grep -v -E '^(SERVER_IMAGE|CLIENT_IMAGE|DEPLOYED_SHA)=' "$ENV_FILE" >"$tmp_env" || true
-{
-  printf 'SERVER_IMAGE=%s\n' "$target_server_image"
-  printf 'CLIENT_IMAGE=%s\n' "$target_client_image"
-  printf 'DEPLOYED_SHA=%s\n' "$rev"
-} >>"$tmp_env"
-mv "$tmp_env" "$ENV_FILE"
+write_env_file '^(SERVER_IMAGE|CLIENT_IMAGE|DEPLOYED_SHA)=' \
+  "SERVER_IMAGE=${target_server_image}" \
+  "CLIENT_IMAGE=${target_client_image}"
 
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" up -d --remove-orphans
+
+write_env_file '^DEPLOYED_SHA=' "DEPLOYED_SHA=${rev}"
 mkdir -p "$(dirname "$LOG")"
 echo "$(date -u +%FT%TZ) deployed $rev" >>"$LOG"

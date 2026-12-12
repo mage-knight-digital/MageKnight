@@ -1261,6 +1261,7 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       expect(overlay).not.toBeNull();
       expect(overlay?.textContent).toContain(PROTOCOL_MISMATCH_MESSAGE);
       expect(soloHarness.dom.queryButton("retry-local-reconnect-button")).toBeNull();
+      expect(soloHarness.dom.queryButton("restart-local-game-button")).toBeNull();
       expect(soloHarness.sockets).toHaveLength(1);
     } finally {
       soloHarness.dispose();
@@ -1310,6 +1311,8 @@ describe("Issue #1243: solo & hotseat disconnect preservation and explicit recov
       const overlay = hotseatHarness.dom.query('[data-testid="session-lost-overlay"]');
       expect(overlay).not.toBeNull();
       expect(overlay?.textContent).toContain(PROTOCOL_MISMATCH_MESSAGE);
+      expect(hotseatHarness.dom.queryButton("retry-local-reconnect-button")).toBeNull();
+      expect(hotseatHarness.dom.queryButton("restart-local-game-button")).toBeNull();
     } finally {
       hotseatHarness.dispose();
     }

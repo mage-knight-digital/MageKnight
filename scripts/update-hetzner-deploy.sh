@@ -22,11 +22,14 @@ DEPLOY_BIN="${DEPLOY_BIN:-/usr/local/bin/mage-knight-deploy}"
 SSH_CMD="${SSH_CMD:-ssh}"
 SCP_CMD="${SCP_CMD:-scp}"
 
-REMOTE_STAGE_DIR="/tmp/mage-knight-migrate-$$"
+REMOTE_STAGE_DIR="$("$SSH_CMD" "$SSH_TARGET" "mktemp -d /tmp/mage-knight-migrate.XXXXXX")"
+if [ -z "$REMOTE_STAGE_DIR" ]; then
+  echo "Failed to create remote staging directory" >&2
+  exit 1
+fi
 REMOTE_COMPOSE_STAGE="$REMOTE_STAGE_DIR/docker-compose.yml"
 REMOTE_DEPLOY_STAGE="$REMOTE_STAGE_DIR/mage-knight-deploy.sh"
 
-"$SSH_CMD" "$SSH_TARGET" "mkdir -p '$REMOTE_STAGE_DIR'"
 "$SCP_CMD" "$COMPOSE_SRC" "${SSH_TARGET}:${REMOTE_COMPOSE_STAGE}"
 "$SCP_CMD" "$DEPLOY_SRC" "${SSH_TARGET}:${REMOTE_DEPLOY_STAGE}"
 
@@ -46,10 +49,9 @@ if [ ! -f "$ENV_FILE" ]; then
   exit 1
 fi
 
-set -a
+# Source without `set -a` so legacy values are not exported into mage-knight-deploy.
 # shellcheck disable=SC1090
 . "$ENV_FILE"
-set +a
 
 strip_image_tag() {
   local img="$1"
@@ -109,5 +111,6 @@ mv "$REMOTE_COMPOSE_STAGE" "$COMPOSE_FILE"
 chmod 755 "$REMOTE_DEPLOY_STAGE"
 mv "$REMOTE_DEPLOY_STAGE" "$DEPLOY_BIN"
 
+unset SERVER_IMAGE CLIENT_IMAGE DEPLOYED_SHA
 DEPLOY_DIR="$DEPLOY_DIR" "$DEPLOY_BIN"
 REMOTE_EOF

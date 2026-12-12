@@ -407,6 +407,9 @@ export class RustGameConnection {
   }
 
   sendNewGame(config: GameConfig, seed?: number): void {
+    if (this.protocolMismatch) {
+      return;
+    }
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

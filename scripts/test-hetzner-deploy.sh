@@ -57,10 +57,11 @@ case "$cmd" in
     fi
     ;;
   compose)
-    # skip -f <file> --env-file <env>
+    env_file=""
     while [ "$#" -gt 0 ]; do
       case "$1" in
-        -f|--env-file) shift 2 ;;
+        -f) shift 2 ;;
+        --env-file) env_file="$2"; shift 2 ;;
         *) break ;;
       esac
     done
@@ -70,6 +71,18 @@ case "$cmd" in
       exit 0
     fi
     if [ "$sub" = "up" ]; then
+      # F1 guard: stale SERVER_IMAGE / CLIENT_IMAGE / DEPLOYED_SHA must NEVER be exported into compose up.
+      if [ -n "${SERVER_IMAGE:-}" ] || [ -n "${CLIENT_IMAGE:-}" ] || [ -n "${DEPLOYED_SHA:-}" ]; then
+        echo "FAIL: compose up received exported env vars: SERVER_IMAGE=${SERVER_IMAGE:-} CLIENT_IMAGE=${CLIENT_IMAGE:-} DEPLOYED_SHA=${DEPLOYED_SHA:-}" >&2
+        exit 1
+      fi
+      if [ -n "$env_file" ] && [ -f "$env_file" ]; then
+        grep -E '^(SERVER_IMAGE|CLIENT_IMAGE)=' "$env_file" >>"$MOCK_DOCKER_LOG" || true
+      fi
+      if [ "${MOCK_FAIL_COMPOSE_UP:-0}" = "1" ]; then
+        echo "mock compose up failure" >&2
+        exit 1
+      fi
       exit 0
     fi
     ;;
@@ -168,11 +181,14 @@ if PATH="$case3/bin:$PATH" \
 fi
 assert_no_compose_up "$case3/docker.log"
 
-# 4. Happy path -> writes pinned SERVER_IMAGE, CLIENT_IMAGE, DEPLOYED_SHA while preserving domains, runs compose up
+# 4. Happy path -> does not export stale env vars, writes pinned images, runs compose up, then writes DEPLOYED_SHA
 case4="$TMP_ROOT/case4"
 setup_mock_docker "$case4"
 write_base_env "$case4/deploy" "GHCR_TOKEN=tok_abc"
 : >"$case4/docker.log"
+SERVER_IMAGE="stale_exported_server" \
+CLIENT_IMAGE="stale_exported_client" \
+DEPLOYED_SHA="stale_exported_sha" \
 PATH="$case4/bin:$PATH" \
   DEPLOY_DIR="$case4/deploy" \
   LOCK="$case4/deploy.lock" \
@@ -192,6 +208,8 @@ grep -q '^SERVER_IMAGE=ghcr.io/mage-knight-digital/mk-server:sha444$' "$case4/de
 grep -q '^CLIENT_IMAGE=ghcr.io/mage-knight-digital/mk-client:sha444$' "$case4/deploy/.env"
 grep -q '^DEPLOYED_SHA=sha444$' "$case4/deploy/.env"
 grep -q 'compose .* up -d --remove-orphans' "$case4/docker.log"
+grep -q '^SERVER_IMAGE=ghcr.io/mage-knight-digital/mk-server:sha444$' "$case4/docker.log"
+grep -q '^CLIENT_IMAGE=ghcr.io/mage-knight-digital/mk-client:sha444$' "$case4/docker.log"
 
 # 5. Idempotent no-op when DEPLOYED_SHA == rev and both services are running
 : >"$case4/docker.log"
@@ -212,7 +230,50 @@ if grep -q 'pull ghcr.io/mage-knight-digital/mk-server:sha444' "$case4/docker.lo
   exit 1
 fi
 
-# 6. Existing-VM migration script migrates .env and runs new mage-knight-deploy
+# 6. F2: Failed compose up does NOT write DEPLOYED_SHA, and subsequent run retries compose up
+case_f2="$TMP_ROOT/case_f2"
+setup_mock_docker "$case_f2"
+write_base_env "$case_f2/deploy" "DEPLOYED_SHA=oldsha"
+: >"$case_f2/docker.log"
+if PATH="$case_f2/bin:$PATH" \
+  DEPLOY_DIR="$case_f2/deploy" \
+  LOCK="$case_f2/deploy.lock" \
+  LOG="$case_f2/deploy.log" \
+  MOCK_DOCKER_LOG="$case_f2/docker.log" \
+  MOCK_SERVER_REPO="ghcr.io/mage-knight-digital/mk-server" \
+  MOCK_CLIENT_REPO="ghcr.io/mage-knight-digital/mk-client" \
+  MOCK_LATEST_REV="sha555" \
+  MOCK_SERVER_TAG_REV="sha555" \
+  MOCK_CLIENT_TAG_REV="sha555" \
+  MOCK_RUNNING_SERVICES=$'mk-server\nmk-client\n' \
+  MOCK_FAIL_COMPOSE_UP=1 \
+  bash "$DEPLOY_SCRIPT" 2>/dev/null; then
+  echo "FAIL: expected failure when compose up fails" >&2
+  exit 1
+fi
+if grep -q '^DEPLOYED_SHA=sha555$' "$case_f2/deploy/.env"; then
+  echo "FAIL: DEPLOYED_SHA must not be recorded when compose up fails" >&2
+  exit 1
+fi
+
+: >"$case_f2/docker.log"
+PATH="$case_f2/bin:$PATH" \
+  DEPLOY_DIR="$case_f2/deploy" \
+  LOCK="$case_f2/deploy.lock" \
+  LOG="$case_f2/deploy.log" \
+  MOCK_DOCKER_LOG="$case_f2/docker.log" \
+  MOCK_SERVER_REPO="ghcr.io/mage-knight-digital/mk-server" \
+  MOCK_CLIENT_REPO="ghcr.io/mage-knight-digital/mk-client" \
+  MOCK_LATEST_REV="sha555" \
+  MOCK_SERVER_TAG_REV="sha555" \
+  MOCK_CLIENT_TAG_REV="sha555" \
+  MOCK_RUNNING_SERVICES=$'mk-server\nmk-client\n' \
+  bash "$DEPLOY_SCRIPT"
+
+grep -q 'compose .* up -d --remove-orphans' "$case_f2/docker.log"
+grep -q '^DEPLOYED_SHA=sha555$' "$case_f2/deploy/.env"
+
+# 7. Existing-VM migration script uses atomic mktemp staging, migrates .env without stale exports, and runs deploy
 case6="$TMP_ROOT/case6"
 setup_mock_docker "$case6"
 mkdir -p "$case6/remote_bin"
@@ -241,14 +302,12 @@ cat >"$case6/bin/ssh" <<'MOCK_SSH'
 set -euo pipefail
 shift # target
 cmd="$1"
-if [ -t 0 ]; then
-  bash -c "$cmd"
-else
-  bash -c "$cmd"
-fi
+printf '%s\n' "$cmd" >>"$MOCK_SSH_LOG"
+bash -c "$cmd"
 MOCK_SSH
 chmod +x "$case6/bin/scp" "$case6/bin/ssh"
 : >"$case6/docker.log"
+: >"$case6/ssh.log"
 
 PATH="$case6/bin:$PATH" \
   DEPLOY_DIR="$case6/deploy" \
@@ -256,6 +315,7 @@ PATH="$case6/bin:$PATH" \
   LOCK="$case6/deploy.lock" \
   LOG="$case6/deploy.log" \
   MOCK_DOCKER_LOG="$case6/docker.log" \
+  MOCK_SSH_LOG="$case6/ssh.log" \
   MOCK_SERVER_REPO="ghcr.io/mage-knight-digital/mk-server" \
   MOCK_CLIENT_REPO="ghcr.io/mage-knight-digital/mk-client" \
   MOCK_LATEST_REV="sha666" \
@@ -263,6 +323,7 @@ PATH="$case6/bin:$PATH" \
   MOCK_CLIENT_TAG_REV="sha666" \
   bash "$UPDATE_SCRIPT" root@mock-vm
 
+grep -q 'mktemp -d /tmp/mage-knight-migrate.XXXXXX' "$case6/ssh.log"
 grep -q '^APP_DOMAIN=play.mageknightdigital.app$' "$case6/deploy/.env"
 grep -q '^API_DOMAIN=api.mageknightdigital.app$' "$case6/deploy/.env"
 grep -q '^SERVER_REPO=ghcr.io/mage-knight-digital/mk-server$' "$case6/deploy/.env"
