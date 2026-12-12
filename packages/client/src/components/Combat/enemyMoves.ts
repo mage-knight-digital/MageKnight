@@ -2,12 +2,7 @@
  * What the player can do to each enemy right now, read from the legal actions.
  */
 
-import {
-  ABILITY_FORTIFIED,
-  ABILITY_UNFORTIFIED,
-  COMBAT_PHASE_RANGED_SIEGE,
-  ENEMIES,
-} from "@mage-knight/shared";
+import { COMBAT_PHASE_RANGED_SIEGE, ENEMIES } from "@mage-knight/shared";
 import type { CombatActions } from "../../hooks/useCombatActions";
 import { getEnemyDamageAssignment } from "../../rust/legalActionUtils";
 import type { ClientCombatEnemy, ClientCombatState, LegalAction } from "../../rust/types";
@@ -48,24 +43,14 @@ export function findEnemyDealingDamage(
   return canHit.length === 1 ? canHit[0] : undefined;
 }
 
-/** Siege reaches past one fortification. Two keep an enemy out of reach until the attack phase. */
-function isOutOfReach(enemy: ClientCombatEnemy, combat: ClientCombatState): boolean {
-  return (
-    combat.phase === COMBAT_PHASE_RANGED_SIEGE &&
-    combat.isAtFortifiedSite &&
-    enemy.abilities.includes(ABILITY_FORTIFIED) &&
-    !enemy.abilities.includes(ABILITY_UNFORTIFIED)
-  );
-}
-
-/** The enemies an attack can be aimed at, in the exact order the engine numbers them. */
+/**
+ * The enemies an attack can be aimed at, in the exact order the engine numbers
+ * them. None while the player is picking something else, such as dice.
+ */
 export function getAttackTargets(combat: ClientCombatState): readonly (ClientCombatEnemy | undefined)[] {
-  if (combat.eligibleAttackTargets !== undefined) {
-    return combat.eligibleAttackTargets.map((instanceId) =>
-      combat.enemies.find((enemy) => enemy.instanceId === instanceId),
-    );
-  }
-  return combat.enemies.filter((enemy) => !enemy.isDefeated && !isOutOfReach(enemy, combat));
+  return (combat.eligibleAttackTargets ?? []).map((instanceId) =>
+    combat.enemies.find((enemy) => enemy.instanceId === instanceId),
+  );
 }
 
 function nameAttack(verb: string, attackIndex: number, attackCount: number): string {

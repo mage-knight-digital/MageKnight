@@ -431,6 +431,7 @@ describe("narrateRustEvent", () => {
     expect(formatEntityName("the_right_moment")).toBe("The Right Moment");
     expect(formatEntityName("from_the_dusk")).toBe("From the Dusk");
     expect(formatEntityName("krang")).toBe("Krang");
+    expect(formatEntityName("constructor")).toBe("Constructor");
   });
 
   it("names a skill without the engine's short notes on it", () => {

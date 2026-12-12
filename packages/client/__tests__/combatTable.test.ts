@@ -182,11 +182,6 @@ describe("enemies in a fight", () => {
     const defeated = createEnemy({ instanceId: "enemy_2", enemyId: ENEMY_ORC_SUMMONERS, isDefeated: true });
     const enemies = [exposedDiggers, prowlers, defeated];
 
-    // Fallback when eligibleAttackTargets is omitted
-    const legacySiege = createCombat({ phase: COMBAT_PHASE_RANGED_SIEGE, isAtFortifiedSite: true, enemies });
-    expect(getAttackTargets(legacySiege)).toEqual([prowlers]);
-    expect(getAttackTargets({ ...legacySiege, phase: COMBAT_PHASE_ATTACK })).toEqual([exposedDiggers, prowlers]);
-
     // After Expose nullifies enemy_0's Fortified, Rust includes both enemy_0 (index 0) and enemy_1 (index 1).
     // Clicking prowlers (enemy_1) MUST dispatch SubsetSelect { index: 1 }, NOT index 0.
     const exposedSiege = createCombat({
@@ -209,17 +204,26 @@ describe("enemies in a fight", () => {
     expect(getEnemyMoves(prowlers, exposedSiege, actions)[0]?.action).toEqual(select1);
   });
 
+  it("does not take the dice of a Mana Search in a fight for enemies to attack", () => {
+    // The engine leaves eligibleAttackTargets out while the player picks something else.
+    const searching = createCombat({ phase: COMBAT_PHASE_ATTACK });
+    const pickDie: LegalAction = { SubsetSelect: { index: 0 } };
+    const actions = { ...NO_COMBAT_ACTIONS, subsetSelectOptions: [{ index: 0, action: pickDie }] };
+    expect(getAttackTargets(searching)).toEqual([]);
+    expect(searching.enemies.flatMap((enemy) => getEnemyMoves(enemy, searching, actions))).toEqual([]);
+  });
+
   it("holds back on attacking in the ranged phase until some attack is out", () => {
     const aim: LegalAction = { SubsetSelect: { index: 0 } };
     const actions = { ...NO_COMBAT_ACTIONS, subsetSelectOptions: [{ index: 0, action: aim }] };
-    const ranged = createCombat({ phase: COMBAT_PHASE_RANGED_SIEGE });
+    const ranged = createCombat({ phase: COMBAT_PHASE_RANGED_SIEGE, eligibleAttackTargets: ["enemy_0"] });
     const getAim = (combat: ClientCombatState, hasAttack: boolean) =>
       getEnemyMoves(combat.enemies[0]!, combat, actions, hasAttack)[0];
 
     expect(getAim(ranged, false)).toMatchObject({ action: aim, isQuiet: true });
     expect(getAim(ranged, true)?.isQuiet).toBe(false);
     // In the attack phase aiming comes first, so it always leads.
-    expect(getAim(createCombat(), false)?.isQuiet).toBe(false);
+    expect(getAim(createCombat({ eligibleAttackTargets: ["enemy_0"] }), false)?.isQuiet).toBe(false);
   });
 
   it("keeps a crowd on the screen and its plates apart", () => {

@@ -5,11 +5,11 @@ const HERO_PREFIX = /^(?:arythea|braevalar|goldyx|krang|norowas|tovak|wolfhawk)[
 const SMALL_WORDS: ReadonlySet<string> = new Set(["a", "and", "in", "of", "the", "to"]);
 
 /** Ids carry no apostrophes. */
-const APOSTROPHE_WORDS: Readonly<Record<string, string>> = {
-  dont: "Don't",
-  natures: "Nature's",
-  wolfs: "Wolf's",
-};
+const APOSTROPHE_WORDS: ReadonlyMap<string, string> = new Map([
+  ["dont", "Don't"],
+  ["natures", "Nature's"],
+  ["wolfs", "Wolf's"],
+]);
 
 /** "arythea_power_of_pain" reads as "Power of Pain". */
 export function formatEntityName(id: string): string {
@@ -18,7 +18,7 @@ export function formatEntityName(id: string): string {
     .split(/[_-]/)
     .map((word, index) => {
       if (index > 0 && SMALL_WORDS.has(word)) return word;
-      return APOSTROPHE_WORDS[word] ?? word.charAt(0).toUpperCase() + word.slice(1);
+      return APOSTROPHE_WORDS.get(word) ?? word.charAt(0).toUpperCase() + word.slice(1);
     })
     .join(" ");
 }
