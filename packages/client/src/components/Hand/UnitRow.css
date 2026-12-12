@@ -78,6 +78,17 @@
   z-index: 2;
   transform: translateX(-50%);
 }
+.unit-ability-menu--viewport {
+  position: fixed;
+  top: 50%;
+  bottom: auto;
+  left: 50%;
+  z-index: 260;
+  transform: translate(-50%, -50%);
+}
+.unit-ability-menu .choice-plates {
+  max-height: var(--unit-menu-max-height, 80vh);
+}
 
 @media (prefers-reduced-motion: reduce) {
   .unit-row__unit { transition: none; }

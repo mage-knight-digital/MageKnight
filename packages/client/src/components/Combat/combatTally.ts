@@ -106,10 +106,11 @@ export function getCombatTally(combat: ClientCombatState, accumulator: ClientCom
 }
 
 function getResistedElements(enemy: ClientCombatEnemy): readonly ElementKey[] {
-  const resistsFire = enemy.resistances.includes(RESIST_FIRE);
-  const resistsIce = enemy.resistances.includes(RESIST_ICE);
+  const resistances = enemy.effectiveResistances ?? enemy.resistances;
+  const resistsFire = resistances.includes(RESIST_FIRE);
+  const resistsIce = resistances.includes(RESIST_ICE);
   const isResisted: Record<ElementKey, boolean> = {
-    physical: enemy.resistances.includes(RESIST_PHYSICAL),
+    physical: resistances.includes(RESIST_PHYSICAL),
     fire: resistsFire,
     ice: resistsIce,
     // Cold fire is only weakened by an enemy that resists both halves of it.

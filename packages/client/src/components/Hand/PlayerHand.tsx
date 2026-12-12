@@ -21,7 +21,7 @@ import { isEditableHotkeyTarget, matchesHotkey } from "../../utils/hotkeys";
 // Menu state types
 type MenuState =
   | { type: "none" }
-  | { type: "card-action"; cardIndex: number; sourceRect: DOMRect }
+  | { type: "card-action"; cardIndex: number }
   | { type: "unit-action"; unitInstanceId: string };
 
 const NO_MENU_STATE: MenuState = { type: "none" };
@@ -103,7 +103,7 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (isEditableHotkeyTarget(e.target)) return;
+      if (isEditableHotkeyTarget(e.target) || cardInteractionState.type !== "idle") return;
 
       if (matchesHotkey(e, ["1"], ["Digit1", "Numpad1"])) showHand("focus");
       else if (matchesHotkey(e, ["2"], ["Digit2", "Numpad2"])) showHand("ready");
@@ -118,7 +118,7 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [needsTacticSelection, isOfferViewVisible, onOfferViewChange]);
+  }, [needsTacticSelection, isOfferViewVisible, onOfferViewChange, cardInteractionState.type]);
 
   // Derive card action groups from legalActions
   const cardActions = useMemo(
@@ -193,7 +193,7 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
     // Block interaction if not player's turn
     if (!isMyTurn) return;
 
-    const { index, rect } = info;
+    const { index } = info;
     const cardId = handArray[index];
     if (!cardId) return;
 
@@ -211,7 +211,7 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
       cardInteractionDispatch({ type: "CLOSE_MENU" });
     } else if (activeMenuState.type !== "card-action" || activeMenuState.cardIndex !== index) {
       // Show card action menu - dispatch to new unified system
-      setMenuState({ type: "card-action", cardIndex: index, sourceRect: rect });
+      setMenuState({ type: "card-action", cardIndex: index });
       cardInteractionDispatch({
         type: "OPEN_MENU",
         cardId,
@@ -219,7 +219,6 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
         snapshotEpoch: epoch,
         playability,
         cardActions: actions,
-        sourceRect: rect,
       });
     }
   }, [isMyTurn, handArray, playableCardMap, cardActions, activeMenuState, cardInteractionDispatch, epoch]);

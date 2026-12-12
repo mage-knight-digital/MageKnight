@@ -10,7 +10,7 @@ import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useCardInteraction } from "../CardInteraction";
 import { extractChoiceOptions, hasAction } from "../../rust/legalActionUtils";
-import { ChoicePlates, getChoiceQuestion, getDistinctAnswers } from "../ChoicePlates";
+import { ChoicePlates, getChoiceQuestion } from "../ChoicePlates";
 import { TableQuestion } from "../TableQuestion";
 
 const ACTION_UNDO = "Undo";
@@ -53,7 +53,7 @@ export function ChoiceSelection() {
     <TableQuestion>
       <ChoicePlates
         question={getChoiceQuestion(player?.pending?.label ?? DEFAULT_QUESTION, answers)}
-        plates={getDistinctAnswers(answers)}
+        plates={answers}
         onSelect={handleSelect}
         onUndo={canUndo ? () => sendAction(ACTION_UNDO, epoch) : undefined}
       />

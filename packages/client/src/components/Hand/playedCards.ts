@@ -30,6 +30,7 @@ const OTHER_REVERSIBLE_EVENTS: ReadonlySet<string> = new Set([
   "restCompleted",
   "subsetSelectionStarted",
   "subsetSelectionConfirmed",
+  "choiceResolved",
   "actionTaken",
 ]);
 
@@ -156,6 +157,8 @@ export interface PlayedCardSlot {
   readonly x: number;
   readonly y: number;
   readonly rotation: number;
+  /** Scale factor applied when a single card is wider than the available middle row. */
+  readonly scale: number;
 }
 
 export function getPlayedCardHeight(viewport: Viewport): number {
@@ -168,18 +171,26 @@ export function getPlayedCardSlots(
   viewport: Viewport,
   viewMode: CardFanViewMode,
 ): PlayedCardSlot[] {
-  const height = getPlayedCardHeight(viewport);
-  const width = height * CARD_ASPECT;
-  const gap = height * CARD_GAP_SHARE;
-  const margin = height * ROW_MARGIN_SHARE;
+  const baseHeight = getPlayedCardHeight(viewport);
+  const baseWidth = baseHeight * CARD_ASPECT;
   const middle = getTableMiddle(viewport);
+  const margin = Math.min(baseHeight * ROW_MARGIN_SHARE, middle.width * 0.1);
+  const available = Math.max(middle.width - margin * 2, 0);
+
+  const maxCardWidth = cards.reduce((max, card) => Math.max(max, card.isSideways ? baseHeight : baseWidth), 0);
+  const scale = maxCardWidth > 0 && maxCardWidth > available ? available / maxCardWidth : 1;
+  const height = baseHeight * scale;
+  const width = baseWidth * scale;
+  const gap = height * CARD_GAP_SHARE;
 
   const widths = cards.map((card) => (card.isSideways ? height : width));
   const natural = widths.reduce((sum, cardWidth) => sum + cardWidth, 0) + gap * Math.max(cards.length - 1, 0);
   // A long turn overlaps its cards rather than running under the plates.
-  const available = Math.max(middle.width - margin * 2, 0);
   const lastWidth = widths.at(-1) ?? 0;
-  const squeeze = natural > available ? Math.max(available - lastWidth, 0) / (natural - lastWidth) : 1;
+  const squeeze =
+    natural > available && natural > lastWidth
+      ? Math.max(available - lastWidth, 0) / (natural - lastWidth)
+      : 1;
   const total = squeeze < 1 ? available : natural;
 
   const handHeight = viewMode === "ready" ? viewport.height * CARD_FAN_BASE_SCALE : 0;
@@ -188,7 +199,7 @@ export function getPlayedCardSlots(
   let left = middle.left + (middle.width - total) / 2;
   return cards.map((card, index) => {
     const cardWidth = widths[index] ?? width;
-    const slot = { x: left + cardWidth / 2, y, rotation: card.isSideways ? Math.PI / 2 : 0 };
+    const slot = { x: left + cardWidth / 2, y, rotation: card.isSideways ? Math.PI / 2 : 0, scale };
     left += (cardWidth + gap) * squeeze;
     return slot;
   });

@@ -20,13 +20,13 @@ interface UnitAction {
 }
 
 interface DamageAssignmentPanelProps {
-  readonly enemyName: string;
+  readonly enemyName?: string;
   readonly heroAction?: LegalAction;
   readonly unitActions: readonly UnitAction[];
   readonly thugsPaymentActions?: readonly UnitAction[];
   readonly onPayThugsInfluence?: (action: LegalAction) => void;
   readonly onSendAction: (action: LegalAction) => void;
-  readonly onCancel: () => void;
+  readonly onCancel?: () => void;
 }
 
 interface DamagePlate extends ChoicePlate {
@@ -66,7 +66,7 @@ export function DamageAssignmentPanel({
       ? []
       : thugsPaymentActions.map(({ unitInstanceId, action }): DamagePlate => ({
           id: `pay-${unitInstanceId}`,
-          text: `Pay 2 Influence so ${nameUnit(unitInstanceId)} can take it`,
+          text: `Pay 2 Influence so ${nameUnit(unitInstanceId)} can take damage this combat`,
           testId: `pay-thugs-${unitInstanceId}`,
           onChoose: () => onPayThugsInfluence(action),
         }));
@@ -87,7 +87,7 @@ export function DamageAssignmentPanel({
   return createPortal(
     <TableQuestion testId="damage-assignment-panel">
       <ChoicePlates
-        question={`Who takes the damage from ${enemyName}?`}
+        question={enemyName ? `Who takes the damage from ${enemyName}?` : "Who takes the damage?"}
         plates={plates}
         onSelect={handleSelect}
         onCancel={onCancel}

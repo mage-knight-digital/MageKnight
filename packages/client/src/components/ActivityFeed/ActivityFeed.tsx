@@ -70,7 +70,7 @@ export function ActivityFeed() {
         onClick={toggle}
         aria-expanded={!collapsed}
         aria-controls={CHRONICLE_PANEL_ID}
-        aria-label={CHRONICLE_TOGGLE_LABEL}
+        aria-label={latestMessage ? `${CHRONICLE_TOGGLE_LABEL}: ${latestMessage}` : CHRONICLE_TOGGLE_LABEL}
         title={collapsed ? "Open the chronicle (L)" : "Close the chronicle (L)"}
       >
         <span className="activity-feed__latest">{latestMessage || CHRONICLE_TOGGLE_LABEL}</span>

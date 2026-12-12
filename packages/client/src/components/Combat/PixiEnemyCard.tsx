@@ -52,6 +52,8 @@ export interface EnemyCardData {
   readonly width: number;
   readonly isTargeted: boolean;
   readonly moves: readonly EnemyMove[];
+  /** Whether the enemy details button has keyboard focus in the page. */
+  readonly isNameFocused?: boolean;
   /** The move that has keyboard focus in the page. */
   readonly focusedMoveId?: string;
 }
@@ -70,19 +72,42 @@ function createText(text: string, style: TextStyleOptions): Text {
   });
 }
 
-function createPlate(width: number, height: number, fill: number, stroke?: number): Graphics {
+function createPlate(width: number, height: number, fill: number, stroke?: number, strokeWidth = 1): Graphics {
   const plate = new Graphics();
   plate.roundRect(0, 0, width, height, PLATE_RADIUS);
   plate.fill({ color: fill });
-  if (stroke !== undefined) plate.stroke({ color: stroke, width: 1 });
+  if (stroke !== undefined) plate.stroke({ color: stroke, width: strokeWidth });
   return plate;
 }
 
-function createNamePlate(enemy: ClientCombatEnemy, width: number, onClick: () => void): Container {
+/** Fit a badge inside its enemy card column without letting adjacent cards overlap. */
+export function fitBadgeWidth(contentWidth: number, maxWidth: number): { width: number; scale: number } {
+  const minWidth = Math.min(BADGE_MIN_WIDTH, maxWidth);
+  const naturalWidth = Math.ceil(contentWidth + BADGE_PADDING * 2);
+  const width = Math.min(maxWidth, Math.max(minWidth, naturalWidth));
+  const innerBudget = Math.max(width - BADGE_PADDING, 1);
+  const scale = contentWidth > innerBudget ? innerBudget / contentWidth : 1;
+  return { width, scale };
+}
+
+function createNamePlate(
+  enemy: ClientCombatEnemy,
+  width: number,
+  isFocused: boolean,
+  onClick: () => void,
+): Container {
   const section = new Container();
   section.label = "name-section";
   section.layout = { width, height: NAME_HEIGHT };
-  section.addChild(createPlate(width, NAME_HEIGHT, COLORS.PLATE));
+  section.addChild(
+    createPlate(
+      width,
+      NAME_HEIGHT,
+      COLORS.PLATE,
+      isFocused ? COLORS.MOVE_FOCUS : undefined,
+      isFocused ? 2 : 1,
+    ),
+  );
 
   const name = createText(enemy.name, { fontSize: 17, align: "center" });
   name.anchor.set(0.5);
@@ -97,7 +122,7 @@ function createNamePlate(enemy: ClientCombatEnemy, width: number, onClick: () =>
 }
 
 /** Shows the printed armor struck out beside what it is worth now. */
-function createArmorBadge(baseArmor: number, effectiveArmor: number): Container {
+function createArmorBadge(baseArmor: number, effectiveArmor: number, maxWidth: number): Container {
   const badge = new Container();
   badge.label = "armor-badge";
   const accent = effectiveArmor < baseArmor ? COLORS.ARMOR_REDUCED : COLORS.ARMOR_INCREASED;
@@ -111,15 +136,16 @@ function createArmorBadge(baseArmor: number, effectiveArmor: number): Container 
 
   const parts = [label, base, effective];
   const contentWidth = parts.reduce((total, part) => total + part.width, 0) + BADGE_GAP * (parts.length - 1);
-  const width = Math.max(BADGE_MIN_WIDTH, Math.ceil(contentWidth + BADGE_PADDING * 2));
+  const { width, scale } = fitBadgeWidth(contentWidth, maxWidth);
   badge.layout = { ...enemyCardBadgeLayout(), width, height: BADGE_HEIGHT };
   badge.addChild(createPlate(width, BADGE_HEIGHT, COLORS.PLATE, accent));
 
-  let x = (width - contentWidth) / 2;
+  let x = (width - contentWidth * scale) / 2;
   for (const part of parts) {
     part.anchor.set(0, 0.5);
+    part.scale.set(scale);
     part.position.set(x, BADGE_HEIGHT / 2);
-    x += part.width + BADGE_GAP;
+    x += (part.width + BADGE_GAP * scale);
     badge.addChild(part);
   }
 
@@ -143,14 +169,15 @@ function getStanding({ enemy, isTargeted }: EnemyCardData): EnemyStanding | null
   return enemy.isBlocked ? { label: "blocked-badge", text: "Blocked" } : null;
 }
 
-function createStandingBadge({ label, text }: EnemyStanding): Container {
+function createStandingBadge({ label, text }: EnemyStanding, maxWidth: number): Container {
   const badge = new Container();
   badge.label = label;
   const words = createText(text, {});
-  const width = Math.max(BADGE_MIN_WIDTH, Math.ceil(words.width + BADGE_PADDING * 2));
+  const { width, scale } = fitBadgeWidth(words.width, maxWidth);
   badge.layout = { ...enemyCardBadgeLayout(), width, height: BADGE_HEIGHT };
   badge.addChild(createPlate(width, BADGE_HEIGHT, COLORS.PLATE));
   words.anchor.set(0.5);
+  words.scale.set(scale);
   words.position.set(width / 2, BADGE_HEIGHT / 2);
   badge.addChild(words);
   return badge;
@@ -198,20 +225,20 @@ export function PixiEnemyCard({ enemies, onEnemyClick, onMove }: PixiEnemyCardPr
   });
 
   const buildEnemyCard = useCallback((data: EnemyCardData): Container => {
-    const { enemy, position, tokenRadius, width, moves, focusedMoveId } = data;
+    const { enemy, position, tokenRadius, width, moves, isNameFocused = false, focusedMoveId } = data;
     const card = new Container();
     card.label = `enemy-card-${enemy.instanceId}`;
     card.position.set(position.x - width / 2, position.y + tokenRadius + TOKEN_TO_PLATE_GAP);
     card.layout = { ...enemyCardRootLayout(), width };
 
-    card.addChild(createNamePlate(enemy, width, () => onEnemyClickRef.current?.(enemy.instanceId)));
+    card.addChild(createNamePlate(enemy, width, isNameFocused, () => onEnemyClickRef.current?.(enemy.instanceId)));
 
     const effectiveArmor = enemy.effectiveArmor;
     if (!enemy.isDefeated && effectiveArmor !== enemy.armor) {
-      card.addChild(createArmorBadge(enemy.armor, effectiveArmor));
+      card.addChild(createArmorBadge(enemy.armor, effectiveArmor, width));
     }
     const standing = getStanding(data);
-    if (standing) card.addChild(createStandingBadge(standing));
+    if (standing) card.addChild(createStandingBadge(standing, width));
     for (const move of moves) {
       card.addChild(createMoveButton(move, width, move.id === focusedMoveId, () => onMoveRef.current?.(enemy, move)));
     }

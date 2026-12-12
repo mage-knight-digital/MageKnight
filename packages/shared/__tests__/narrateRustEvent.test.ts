@@ -455,4 +455,19 @@ describe("narrateRustEvent", () => {
       "Arythea played Improvisation for Discard card: Move 3 or Attack 3",
     );
   });
+
+  it("distinguishes keeping all Wounds from discarding Wounds when resting", () => {
+    expect(
+      narrateRustEvent(
+        { type: "subsetSelectionConfirmed", player_id: "player_0", kind: "rest_wound_discard", count: 0 },
+        PLAYERS,
+      )?.text,
+    ).toBe("Krang kept their Wounds while resting");
+    expect(
+      narrateRustEvent(
+        { type: "subsetSelectionConfirmed", player_id: "player_0", kind: "rest_wound_discard", count: 2 },
+        PLAYERS,
+      )?.text,
+    ).toBe("Krang discarded Wounds while resting");
+  });
 });

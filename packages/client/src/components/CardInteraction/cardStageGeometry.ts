@@ -25,6 +25,8 @@ const ASIDE_GAP = 24;
 const ASIDE_BESIDE_MIN_WIDTH = 280;
 /** Width needed for two-column ChoicePlates (26.4rem + 2.2rem padding at 16px). */
 const ASIDE_TWO_COL_MIN_WIDTH = 460;
+/** Minimum height needed above a card for heading + Undo + at least one scrollable choice row. */
+const ASIDE_ABOVE_MIN_HEIGHT = 180;
 
 export interface Viewport {
   readonly width: number;
@@ -46,6 +48,8 @@ export interface CardStageAsideLayout {
   readonly maxHeight: number;
   /** True when the available inner width cannot fit two-column ChoicePlates. */
   readonly isNarrow: boolean;
+  /** True when the slot is too short for an inner scrolling list, so the whole panel scrolls. */
+  readonly isShort: boolean;
 }
 
 /** The card is held low and central, so the board or the enemy stays in view. */
@@ -82,11 +86,16 @@ export function getCardStageAsideLayout(
       maxWidth,
       maxHeight,
       isNarrow: maxWidth - ASIDE_GAP < ASIDE_TWO_COL_MIN_WIDTH,
+      isShort: maxHeight < ASIDE_ABOVE_MIN_HEIGHT,
     };
   }
 
   const maxWidth = Math.max(0, viewport.width - STAGE_EDGE_MARGIN * 2);
-  const maxHeight = Math.max(0, stage.top - STAGE_EDGE_MARGIN * 2);
+  const aboveHeight = Math.max(0, stage.top - STAGE_EDGE_MARGIN * 2);
+  const isShort = aboveHeight < ASIDE_ABOVE_MIN_HEIGHT;
+  // On very short viewports, let the question scroll across the full viewport height
+  // rather than collapsing the choice list to zero height above the card.
+  const maxHeight = isShort ? Math.max(0, viewport.height - STAGE_EDGE_MARGIN * 2) : aboveHeight;
   return {
     placement: "above",
     left: STAGE_EDGE_MARGIN,
@@ -94,6 +103,7 @@ export function getCardStageAsideLayout(
     maxWidth,
     maxHeight,
     isNarrow: maxWidth < ASIDE_TWO_COL_MIN_WIDTH,
+    isShort,
   };
 }
 

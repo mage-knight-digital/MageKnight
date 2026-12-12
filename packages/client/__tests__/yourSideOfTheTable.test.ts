@@ -1,13 +1,21 @@
 import { describe, expect, it } from "bun:test";
 import { CARD_MARCH, CARD_RAGE, CARD_WOUND, type CardId, type RustEvent } from "@mage-knight/shared";
+import { CARD_ASPECT } from "../src/components/CardInteraction/cardStageGeometry";
 import { extractSkillActions, getNextLevelFame } from "../src/components/HeroMat/heroMatData";
-import { countOwnTurns, getPlayedCards, getPlayedCardSlots, withoutHeldCard } from "../src/components/Hand/playedCards";
+import {
+  countOwnTurns,
+  getPlayedCardHeight,
+  getPlayedCards,
+  getPlayedCardSlots,
+  withoutHeldCard,
+} from "../src/components/Hand/playedCards";
 import { buildSiteActionItems } from "../src/components/SiteActionList";
 import { extractSiteActions } from "../src/rust/legalActionUtils";
 import type { LegalAction } from "../src/rust/types";
 import { getTableMiddle } from "../src/utils/tableLayout";
 
 const ME = "player_0";
+const CARD_TRANQUILITY = "tranquility" as CardId;
 const SOMEONE_ELSE = "player_1";
 const DESKTOP = { width: 1440, height: 900 };
 const SMALL_LAPTOP = { width: 1024, height: 768 };
@@ -55,20 +63,41 @@ describe("the cards in front of you", () => {
     });
   });
 
-  it("keeps distinct metadata for two surviving copies, ignores undone non-card moves, and resets across turns", () => {
+  it("keeps distinct metadata across non-card undo and choice-undo-replay sequences", () => {
     const moved = { type: "playerMoved", player_id: ME, from: { q: 0, r: 0 }, to: { q: 1, r: 0 } } as unknown as RustEvent;
-    const events = [
-      turnStarted(ME),
-      played(CARD_RAGE, "powered", "red"),
+    // Powered Rage -> move -> undo move -> basic Rage -> undo basic Rage:
+    // Without non-card undo accounting, the remaining Rage would lose powered/red metadata.
+    const nonCardUndoEvents = [
       turnStarted(ME),
       played(CARD_RAGE, "basic"),
+      turnStarted(ME),
+      played(CARD_RAGE, "powered", "red"),
       moved,
       undone(ME),
-      played(CARD_RAGE, "powered", "red"),
+      played(CARD_RAGE, "basic"),
+      undone(ME),
     ];
-    expect(getPlayedCards([CARD_RAGE, CARD_RAGE], events, ME)).toEqual([
-      { key: `${CARD_RAGE}-0`, cardId: CARD_RAGE, isSideways: false, isPowered: false, manaColor: undefined },
-      { key: `${CARD_RAGE}-1`, cardId: CARD_RAGE, isSideways: false, isPowered: true, manaColor: "red" },
+    expect(getPlayedCards([CARD_RAGE], nonCardUndoEvents, ME)).toEqual([
+      { key: `${CARD_RAGE}-0`, cardId: CARD_RAGE, isSideways: false, isPowered: true, manaColor: "red" },
+    ]);
+
+    // Choice frame alignment: March A sideways -> March B basic -> Tranquility basic -> choiceResolved ->
+    // undo Heal, Tranquility, March B -> replay March B basic -> undo March B: remaining March A stays sideways.
+    const choiceResolved = { type: "choiceResolved", player_id: ME, card_id: CARD_TRANQUILITY } as unknown as RustEvent;
+    const choiceUndoReplayEvents = [
+      turnStarted(ME),
+      played(CARD_MARCH, { sideways: "move" }),
+      played(CARD_MARCH, "basic"),
+      played(CARD_TRANQUILITY, "basic"),
+      choiceResolved,
+      undone(ME),
+      undone(ME),
+      undone(ME),
+      played(CARD_MARCH, "basic"),
+      undone(ME),
+    ];
+    expect(getPlayedCards([CARD_MARCH], choiceUndoReplayEvents, ME)).toEqual([
+      { key: `${CARD_MARCH}-0`, cardId: CARD_MARCH, isSideways: true, isPowered: false, manaColor: undefined },
     ]);
   });
 
@@ -78,13 +107,22 @@ describe("the cards in front of you", () => {
     expect(withoutHeldCard(cards, null)).toBe(cards);
   });
 
-  it("keeps a long turn's cards between the corner plates", () => {
+  it("keeps played card edges inside the middle region even in narrow 600x1000 viewports", () => {
     const many: CardId[] = Array.from({ length: 12 }, () => CARD_MARCH);
-    for (const viewport of [DESKTOP, SMALL_LAPTOP]) {
+    for (const viewport of [DESKTOP, SMALL_LAPTOP, { width: 600, height: 1000 }]) {
       const { left, width } = getTableMiddle(viewport);
-      const slots = getPlayedCardSlots(getPlayedCards(many, [], ME), viewport, "ready");
-      expect(slots.at(0)!.x).toBeGreaterThan(left);
-      expect(slots.at(-1)!.x).toBeLessThan(left + width);
+      const baseHeight = getPlayedCardHeight(viewport);
+      const baseWidth = baseHeight * CARD_ASPECT;
+      for (const count of [1, 2, 12]) {
+        const cards = getPlayedCards(many.slice(0, count), [], ME);
+        const slots = getPlayedCardSlots(cards, viewport, "board");
+        for (const slot of slots) {
+          const halfWidth = (baseWidth * slot.scale) / 2;
+          expect(Number.isFinite(slot.x)).toBe(true);
+          expect(slot.x - halfWidth).toBeGreaterThanOrEqual(left - 0.01);
+          expect(slot.x + halfWidth).toBeLessThanOrEqual(left + width + 0.01);
+        }
+      }
     }
   });
 

@@ -133,7 +133,10 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
       <GladeWoundDecision />
       <CrystalJoyReclaimDecision />
       <MeditationDecision />
-      <RestCompletionOverlay />
+      <RestCompletionOverlay
+        onOpenHealing={handleOpenHealing}
+        isHealingOpen={isHealingOverlayOpen}
+      />
       <HexCostReductionOverlay />
       <TerrainCostReductionOverlay />
       <PlunderDecisionOverlay />

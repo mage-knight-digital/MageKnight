@@ -6,12 +6,12 @@
  * pool: that takes the lowest one by itself.
  */
 
+import { formatEntityName } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { extractLevelUpAAOptions, extractLevelUpSkillOptions } from "../../rust/legalActionUtils";
 import type { SkillId } from "../../rust/types";
 import { getSkillText } from "../../data/skillTexts";
-import { formatCardName } from "../../utils/formatCardName";
 import { PIECE_CARD, PIECE_SKILL, PiecePicker, type PieceGroup } from "../PiecePicker";
 
 const PENDING_KIND_LEVEL_UP_REWARD = "level_up_reward";
@@ -35,7 +35,7 @@ export function LevelUpRewardSelection() {
             id: advancedActionId,
             kind: PIECE_CARD,
             artId: advancedActionId,
-            name: formatCardName(advancedActionId),
+            name: formatEntityName(advancedActionId),
             onPick: () => sendAction(action),
           })),
         }]}
@@ -49,7 +49,7 @@ export function LevelUpRewardSelection() {
       const option = skillOptions.find(
         (entry) => entry.skillIndex === index && entry.fromCommonPool === fromCommonPool
       );
-      const name = formatCardName(skillId);
+      const name = formatEntityName(skillId);
       return {
         id: skillId,
         kind: PIECE_SKILL,

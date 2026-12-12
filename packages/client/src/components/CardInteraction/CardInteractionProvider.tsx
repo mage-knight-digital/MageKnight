@@ -44,7 +44,6 @@ function cardInteractionReducer(
         snapshotEpoch: action.snapshotEpoch,
         playability: action.playability,
         cardActions: action.cardActions,
-        sourceRect: action.sourceRect,
       };
     }
 
@@ -64,7 +63,6 @@ function cardInteractionReducer(
         snapshotEpoch: state.snapshotEpoch,
         playability: state.playability,
         cardActions: state.cardActions,
-        sourceRect: state.sourceRect,
       };
     }
 
@@ -86,7 +84,6 @@ function cardInteractionReducer(
           snapshotEpoch: state.snapshotEpoch,
           playability: state.playability,
           cardActions: state.cardActions,
-          sourceRect: state.sourceRect,
           requiredColor: MANA_BLACK,
           availableSources: action.blackSources,
           spellStep: "black",
@@ -102,7 +99,6 @@ function cardInteractionReducer(
           snapshotEpoch: state.snapshotEpoch,
           playability: state.playability,
           cardActions: state.cardActions,
-          sourceRect: state.sourceRect,
         };
       }
 
@@ -116,7 +112,6 @@ function cardInteractionReducer(
           snapshotEpoch: state.snapshotEpoch,
           playability: state.playability,
           cardActions: state.cardActions,
-          sourceRect: state.sourceRect,
         };
       }
 
@@ -128,7 +123,6 @@ function cardInteractionReducer(
         snapshotEpoch: state.snapshotEpoch,
         playability: state.playability,
         cardActions: state.cardActions,
-        sourceRect: state.sourceRect,
         requiredColor: requiredMana as ManaColor,
         availableSources: action.availableSources,
       };
@@ -146,7 +140,6 @@ function cardInteractionReducer(
         snapshotEpoch: state.snapshotEpoch,
         playability: state.playability,
         cardActions: state.cardActions,
-        sourceRect: state.sourceRect,
       };
     }
 
@@ -168,7 +161,6 @@ function cardInteractionReducer(
           snapshotEpoch: state.snapshotEpoch,
           playability: state.playability,
           cardActions: state.cardActions,
-          sourceRect: state.sourceRect,
           requiredColor: state.playability.requiredMana as ManaColor,
           availableSources: [], // Will be populated by component
           spellStep: "color",
@@ -184,7 +176,6 @@ function cardInteractionReducer(
         snapshotEpoch: state.snapshotEpoch,
         playability: state.playability,
         cardActions: state.cardActions,
-        sourceRect: state.sourceRect,
       };
     }
 
@@ -203,7 +194,6 @@ function cardInteractionReducer(
           snapshotEpoch: state.snapshotEpoch,
           playability: state.playability,
           cardActions: state.cardActions,
-          sourceRect: state.sourceRect,
           requiredColor: MANA_BLACK,
           availableSources: [], // Will be populated by component
           spellStep: "black",
@@ -218,7 +208,6 @@ function cardInteractionReducer(
         snapshotEpoch: state.snapshotEpoch,
         playability: state.playability,
         cardActions: state.cardActions,
-        sourceRect: state.sourceRect,
       };
     }
 
@@ -236,7 +225,6 @@ function cardInteractionReducer(
         snapshotEpoch: action.snapshotEpoch,
         playability: state.playability,
         cardActions: state.cardActions,
-        sourceRect: state.sourceRect,
       };
     }
 
@@ -252,7 +240,6 @@ function cardInteractionReducer(
         snapshotEpoch: state.snapshotEpoch,
         playability: state.playability,
         cardActions: state.cardActions,
-        sourceRect: state.sourceRect,
         pendingChoice: action.pendingChoice,
       };
     }

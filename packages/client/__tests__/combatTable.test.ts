@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   ABILITY_DEFEND,
   ABILITY_FORTIFIED,
+  COMBAT_PHASE_ASSIGN_DAMAGE,
   COMBAT_PHASE_ATTACK,
   COMBAT_PHASE_BLOCK,
   COMBAT_PHASE_RANGED_SIEGE,
@@ -11,10 +12,17 @@ import {
   ENEMY_PROWLERS,
   RESIST_FIRE,
   RESIST_ICE,
+  RESIST_PHYSICAL,
 } from "@mage-knight/shared";
 import { getEnemyRow } from "../src/components/Combat/combatLayout";
 import { getCombatTally, getResistanceNotes } from "../src/components/Combat/combatTally";
-import { findEnemyDealingDamage, getAttackTargets, getEnemyMoves } from "../src/components/Combat/enemyMoves";
+import {
+  findEnemyDealingDamage,
+  getAttackTargets,
+  getEnemyMoves,
+  getUnmatchedDamage,
+} from "../src/components/Combat/enemyMoves";
+import { fitBadgeWidth } from "../src/components/Combat/PixiEnemyCard";
 import { EFFECT_ATTACK, EFFECT_BLOCK, EFFECT_DAMAGE } from "../src/components/Combat/PixiScreenEffects";
 import { getNewEffect } from "../src/components/Combat/useCombatEffects";
 import { resolveCombatSealState } from "../src/components/TurnActions/TurnActions";
@@ -125,15 +133,80 @@ describe("enemies in a fight", () => {
     expect(findEnemyDealingDamage([starting, summoned], 2)).toBe(summoned);
   });
 
-  it("numbers attack targets without the ones that are out of reach", () => {
-    const behindTwoWalls = createEnemy({ instanceId: "enemy_0", abilities: [ABILITY_FORTIFIED] });
-    const behindOneWall = createEnemy({ instanceId: "enemy_1" });
-    const defeated = createEnemy({ instanceId: "enemy_2", enemyId: ENEMY_ORC_SUMMONERS, isDefeated: true });
-    const enemies = [behindTwoWalls, behindOneWall, defeated];
-    const siege = createCombat({ phase: COMBAT_PHASE_RANGED_SIEGE, isAtFortifiedSite: true, enemies });
+  it("attaches each summoned hit to the exact summon from pendingDamageEnemyId and refuses ambiguous fallbacks", () => {
+    const summonA = createEnemy({ instanceId: "summon_0", name: "Prowlers" });
+    const summonB = createEnemy({ instanceId: "summon_1", name: "Wolf Riders" });
+    const heroHit1: LegalAction = { AssignDamageToHero: { enemy_index: 1, attack_index: 0 } };
+    const heroHit2: LegalAction = { AssignDamageToHero: { enemy_index: 2, attack_index: 0 } };
 
-    expect(getAttackTargets(siege)).toEqual([behindOneWall]);
-    expect(getAttackTargets({ ...siege, phase: COMBAT_PHASE_ATTACK })).toEqual([behindTwoWalls, behindOneWall]);
+    // Hit 1: pendingDamageEnemyId points to summon_0
+    const combat1 = createCombat({
+      phase: COMBAT_PHASE_ASSIGN_DAMAGE,
+      enemies: [summonA, summonB],
+      pendingDamageEnemyId: "summon_0",
+    });
+    const actions1 = {
+      ...NO_COMBAT_ACTIONS,
+      damageToHeroOptions: [{ enemyIndex: 1, attackIndex: 0, action: heroHit1 }],
+    };
+    expect(getEnemyMoves(summonA, combat1, actions1).map(({ id }) => id)).toEqual(["damage"]);
+    expect(getEnemyMoves(summonB, combat1, actions1)).toEqual([]);
+
+    // Hit 2 after resolving hit 1: summon_0 is still unblocked/undefeated, but pendingDamageEnemyId advanced to summon_1
+    const combat2 = createCombat({
+      phase: COMBAT_PHASE_ASSIGN_DAMAGE,
+      enemies: [summonA, summonB],
+      pendingDamageEnemyId: "summon_1",
+    });
+    const actions2 = {
+      ...NO_COMBAT_ACTIONS,
+      damageToHeroOptions: [{ enemyIndex: 2, attackIndex: 0, action: heroHit2 }],
+    };
+    expect(getEnemyMoves(summonA, combat2, actions2)).toEqual([]);
+    expect(getEnemyMoves(summonB, combat2, actions2).map(({ id }) => id)).toEqual(["damage"]);
+
+    // Without pendingDamageEnemyId and two unblocked summons, never attach to the wrong summon; expose unmatched neutral damage
+    const ambiguousCombat = createCombat({
+      phase: COMBAT_PHASE_ASSIGN_DAMAGE,
+      enemies: [summonA, summonB],
+    });
+    expect(findEnemyDealingDamage([summonA, summonB], 2)).toBeUndefined();
+    expect(getEnemyMoves(summonA, ambiguousCombat, actions2)).toEqual([]);
+    expect(getEnemyMoves(summonB, ambiguousCombat, actions2)).toEqual([]);
+    expect(getUnmatchedDamage(ambiguousCombat, actions2)?.heroAction).toEqual(heroHit2);
+  });
+
+  it("numbers attack targets from Rust's eligibleAttackTargets even after Expose removes Fortified", () => {
+    const exposedDiggers = createEnemy({ instanceId: "enemy_0", name: "Diggers", abilities: [ABILITY_FORTIFIED] });
+    const prowlers = createEnemy({ instanceId: "enemy_1", name: "Prowlers" });
+    const defeated = createEnemy({ instanceId: "enemy_2", enemyId: ENEMY_ORC_SUMMONERS, isDefeated: true });
+    const enemies = [exposedDiggers, prowlers, defeated];
+
+    // Fallback when eligibleAttackTargets is omitted
+    const legacySiege = createCombat({ phase: COMBAT_PHASE_RANGED_SIEGE, isAtFortifiedSite: true, enemies });
+    expect(getAttackTargets(legacySiege)).toEqual([prowlers]);
+    expect(getAttackTargets({ ...legacySiege, phase: COMBAT_PHASE_ATTACK })).toEqual([exposedDiggers, prowlers]);
+
+    // After Expose nullifies enemy_0's Fortified, Rust includes both enemy_0 (index 0) and enemy_1 (index 1).
+    // Clicking prowlers (enemy_1) MUST dispatch SubsetSelect { index: 1 }, NOT index 0.
+    const exposedSiege = createCombat({
+      phase: COMBAT_PHASE_RANGED_SIEGE,
+      isAtFortifiedSite: true,
+      enemies,
+      eligibleAttackTargets: ["enemy_0", "enemy_1"],
+    });
+    const select0: LegalAction = { SubsetSelect: { index: 0 } };
+    const select1: LegalAction = { SubsetSelect: { index: 1 } };
+    const actions = {
+      ...NO_COMBAT_ACTIONS,
+      subsetSelectOptions: [
+        { index: 0, action: select0 },
+        { index: 1, action: select1 },
+      ],
+    };
+    expect(getAttackTargets(exposedSiege)).toEqual([exposedDiggers, prowlers]);
+    expect(getEnemyMoves(exposedDiggers, exposedSiege, actions)[0]?.action).toEqual(select0);
+    expect(getEnemyMoves(prowlers, exposedSiege, actions)[0]?.action).toEqual(select1);
   });
 
   it("holds back on attacking in the ranged phase until some attack is out", () => {
@@ -171,6 +244,13 @@ describe("enemies in a fight", () => {
       expect(centers[7]!.x + plateWidth / 2).toBeLessThanOrEqual(viewport.width);
       expect(centers[1]!.x - centers[0]!.x).toBeGreaterThan(plateWidth);
     }
+
+    // Five enemies at 360px have ~65px plateWidth: badges must clamp to plateWidth so neighbors cannot overlap.
+    const crowded = getEnemyRow({ width: 360, height: 720 }, 5);
+    const badge = fitBadgeWidth(120, crowded.plateWidth);
+    expect(badge.width).toBeLessThanOrEqual(crowded.plateWidth);
+    expect(badge.scale).toBeLessThan(1);
+    expect(crowded.centers[1]!.x - crowded.centers[0]!.x).toBeGreaterThanOrEqual(badge.width);
   });
 });
 
@@ -225,6 +305,27 @@ describe("what your cards add up to in a fight", () => {
       declaredAttackTargets: ["enemy_0"],
     });
     expect(getResistanceNotes(combat, ELEMENTAL_RANGED)).toEqual([]);
+  });
+
+  it("uses effectiveResistances so removed resistances (e.g. Expose) stop warning", () => {
+    const exposed = createEnemy({
+      name: "Orc Stonethrowers",
+      resistances: [RESIST_PHYSICAL],
+      effectiveResistances: [],
+    });
+    const stillResistant = createEnemy({
+      instanceId: "enemy_1",
+      name: "Fire Mages",
+      resistances: [RESIST_FIRE],
+      effectiveResistances: [RESIST_FIRE],
+    });
+    const combat = createCombat({
+      phase: COMBAT_PHASE_RANGED_SIEGE,
+      enemies: [exposed, stillResistant],
+    });
+    expect(getResistanceNotes(combat, ELEMENTAL_RANGED)).toEqual([
+      "Half strength against Fire Mages: fire",
+    ]);
   });
 });
 

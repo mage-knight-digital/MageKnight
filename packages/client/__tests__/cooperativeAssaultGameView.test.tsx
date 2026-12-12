@@ -82,7 +82,9 @@ describe("cooperative assault controls in the live game view", () => {
             value={createMockGameContext(
               { ...state, viewerPlayerId: viewer },
               legalActions,
-              (action) => dispatched.push(action),
+              (action) => {
+                dispatched.push(action);
+              },
               { myPlayerId: viewer, epoch: 1 }
             )}
           >

@@ -87,7 +87,7 @@ function formatTimeOfDay(tod: string): string {
 }
 
 /** What a finished selection of cards, dice or enemies was for */
-function describeSelection(kind: string | undefined): string {
+function describeSelection(kind: string | undefined, count: number | undefined): string {
   switch (kind) {
     case "rethink":
       return "used Rethink";
@@ -98,7 +98,7 @@ function describeSelection(kind: string | undefined): string {
     case "attack_targets":
       return "chose who to attack";
     case "rest_wound_discard":
-      return "discarded Wounds while resting";
+      return count === 0 ? "kept their Wounds while resting" : "discarded Wounds while resting";
     default:
       return "made a selection";
   }
@@ -778,7 +778,12 @@ export function narrateRustEvent(
 
     case "subsetSelectionConfirmed": {
       const name = pid ? heroName(players, pid) : "Hero";
-      return msg(`${name} ${describeSelection(event["kind"] as string | undefined)}`, EVENT_CATEGORY.TACTICS, pid);
+      const count = event["count"] as number | undefined;
+      return msg(
+        `${name} ${describeSelection(event["kind"] as string | undefined, count)}`,
+        EVENT_CATEGORY.TACTICS,
+        pid,
+      );
     }
 
     // ---- Generic fallback ----

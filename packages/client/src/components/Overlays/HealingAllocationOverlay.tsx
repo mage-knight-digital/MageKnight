@@ -10,7 +10,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { hexKey } from "@mage-knight/shared";
+import { hexKey, UNIT_STATE_READY } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import {
@@ -232,6 +232,12 @@ function HealingAllocationDialog({ onClose }: { onClose: () => void }) {
           )}
           {budget.woundedUnits.map((unit) => {
             const allocated = draft.unitHeals[unit.instanceId] ?? 0;
+            const playerUnit = player.units.find((entry) => entry.instanceId === unit.instanceId);
+            const readiness = playerUnit
+              ? playerUnit.state === UNIT_STATE_READY
+                ? "Ready"
+                : "Spent"
+              : null;
             const canAdd =
               !isSubmitting &&
               evaluateHealingAllocation(budget, {
@@ -242,7 +248,11 @@ function HealingAllocationDialog({ onClose }: { onClose: () => void }) {
               <HealRow
                 key={unit.instanceId}
                 name={unit.name}
-                detail={`${unit.isPoisoned ? "Poisoned, so 2 Wounds. " : ""}${price(unit.level)}`}
+                detail={[
+                  readiness,
+                  unit.isPoisoned ? "Poisoned (2 Wounds)" : null,
+                  price(unit.level),
+                ].filter(Boolean).join(" · ")}
                 count={allocated}
                 countTestId={`unit-heal-count-${unit.instanceId}`}
                 canAdd={canAdd}

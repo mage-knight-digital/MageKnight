@@ -6,7 +6,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { TIME_OF_DAY_NIGHT } from "@mage-knight/shared";
+import { formatEntityName, TIME_OF_DAY_NIGHT } from "@mage-knight/shared";
 import type { TacticId } from "../../rust/types";
 import { useAnimationDispatcher } from "../../contexts/AnimationDispatcherContext";
 import { useGameIntro } from "../../contexts/GameIntroContext";
@@ -17,7 +17,6 @@ import { extractTacticOptions, type TacticOption } from "../../rust/legalActionU
 import { playSound } from "../../utils/audioManager";
 import { getTacticSpriteStyle } from "../../utils/cardAtlas";
 import { CARD_FAN_BASE_SCALE, TACTIC_ASPECT_RATIO, type CardFanViewMode } from "../../utils/cardFanLayout";
-import { formatCardName } from "../../utils/formatCardName";
 import { getTableMiddle } from "../../utils/tableLayout";
 import "./TacticRow.css";
 
@@ -102,7 +101,7 @@ export function TacticRow({ viewMode, isActive }: TacticRowProps) {
       </header>
       <ul className="tactic-row__cards" style={{ gap: TACTIC_GAP }}>
         {options.map((option, index) => {
-          const name = formatCardName(option.tacticId);
+          const name = formatEntityName(option.tacticId);
           const isPicked = picked === option.tacticId;
           const style = {
             width: Math.round(height * TACTIC_ASPECT_RATIO),

@@ -3,11 +3,11 @@
  * hand: Decompose and Maximal Effect.
  */
 
+import { formatEntityName } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { findAction } from "../../rust/legalActionUtils";
 import { actionData, isAction } from "../../rust/types";
-import { formatCardName } from "../../utils/formatCardName";
 import { PIECE_CARD, PiecePicker } from "../PiecePicker";
 
 const ACTION_UNDO = "Undo";
@@ -43,7 +43,7 @@ export function HandCardQuestion() {
       id: String(handIndex),
       kind: PIECE_CARD,
       artId: cardId,
-      name: formatCardName(cardId),
+      name: formatEntityName(cardId),
       onPick: () => sendAction(action),
     }];
   });

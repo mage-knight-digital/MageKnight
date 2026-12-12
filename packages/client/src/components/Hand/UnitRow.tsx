@@ -7,12 +7,11 @@
  */
 
 import { useState, type CSSProperties } from "react";
-import { UNIT_STATE_READY, getUnit } from "@mage-knight/shared";
+import { formatEntityName, UNIT_STATE_READY, getUnit } from "@mage-knight/shared";
 import type { ClientPlayerUnit } from "../../rust/types";
 import { useViewport } from "../../hooks/useViewport";
 import type { UnitActivation } from "../../rust/legalActionUtils";
 import { CARD_FAN_BASE_SCALE, type CardFanViewMode } from "../../utils/cardFanLayout";
-import { formatCardName } from "../../utils/formatCardName";
 import { getTableMiddle } from "../../utils/tableLayout";
 import { CARD_ASPECT } from "../CardInteraction/cardStageGeometry";
 import { getPieceStyle, PIECE_UNIT } from "../PiecePicker/pieceFace";
@@ -22,7 +21,36 @@ import "./UnitRow.css";
 /** A Command token is gained at each of these levels. */
 const COMMAND_TOKEN_LEVELS = [1, 3, 5, 7, 9];
 const FOCUS_HEIGHT_SHARE = 0.46;
+const FOCUS_BOTTOM_SHARE = 0.24;
+const ROW_PADDING_BOTTOM = 10;
+const MENU_GAP = 13;
+const VIEWPORT_MARGIN = 12;
+const MENU_MIN_ABOVE_HEIGHT = 320;
 const UNIT_GAP = 10;
+
+export interface UnitAbilityMenuLayout {
+  readonly placement: "above" | "viewport";
+  readonly maxHeight: number;
+}
+
+/** Keep the ability menu inside the viewport; fall back to viewport centering in focus mode or short screens. */
+export function getUnitAbilityMenuLayout(
+  viewport: { readonly width: number; readonly height: number },
+  isFocus: boolean,
+  unitHeight: number,
+): UnitAbilityMenuLayout {
+  const rowBottom = isFocus ? viewport.height * FOCUS_BOTTOM_SHARE : 0;
+  const availableAbove = Math.floor(
+    viewport.height - rowBottom - ROW_PADDING_BOTTOM - unitHeight - MENU_GAP - VIEWPORT_MARGIN,
+  );
+  if (availableAbove >= MENU_MIN_ABOVE_HEIGHT) {
+    return { placement: "above", maxHeight: availableAbove };
+  }
+  return {
+    placement: "viewport",
+    maxHeight: Math.max(120, Math.floor(viewport.height - VIEWPORT_MARGIN * 2)),
+  };
+}
 
 interface UnitRowProps {
   readonly units: readonly ClientPlayerUnit[];
@@ -60,6 +88,7 @@ export function UnitRow({ units, commandTokens, viewMode, activations, openUnitI
   const tallest = viewport.height * (isFocus ? FOCUS_HEIGHT_SHARE : CARD_FAN_BASE_SCALE);
   const height = Math.max(1, Math.round(Math.min(tallest, widest / CARD_ASPECT)));
   const size = { height, width: Math.max(1, Math.round(height * CARD_ASPECT)) };
+  const menuLayout = getUnitAbilityMenuLayout(viewport, isFocus, height);
 
   return (
     <ul className={`unit-row ${isFocus ? "unit-row--focus" : ""}`} aria-label="Your units" style={{ gap: UNIT_GAP }}>
@@ -68,7 +97,7 @@ export function UnitRow({ units, commandTokens, viewMode, activations, openUnitI
         const canAct = unitActivations.length > 0;
         const isOpen = openUnitId === unit.instanceId;
         const condition = describeCondition(unit);
-        const name = getUnit(unit.unitId)?.name ?? formatCardName(unit.unitId);
+        const name = getUnit(unit.unitId)?.name ?? formatEntityName(unit.unitId);
         const className = [
           "unit-row__unit",
           canAct && "unit-row__unit--ready",
@@ -82,6 +111,8 @@ export function UnitRow({ units, commandTokens, viewMode, activations, openUnitI
                 unitInstanceId={unit.instanceId}
                 unitId={unit.unitId}
                 activations={unitActivations}
+                placement={menuLayout.placement}
+                maxHeight={menuLayout.maxHeight}
                 onClose={() => onOpenChange(null)}
               />
             )}

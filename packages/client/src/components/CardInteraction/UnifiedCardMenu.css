@@ -136,6 +136,10 @@
 .card-stage__beside--narrow .choice-plates__list--wide { grid-template-columns: 1fr; }
 .card-stage__beside--narrow .choice-plates__plate { min-width: 0; }
 
+.card-stage__beside--short > * { margin-top: 0; }
+.card-stage__beside--short .choice-plates { max-height: none; }
+.card-stage__beside--short .choice-plates__list { overflow-y: visible; }
+
 .card-stage__sideways { display: flex; flex-direction: column; gap: 0.8rem; }
 .card-stage__sideways-title {
   font-family: var(--font-title);

@@ -45,6 +45,7 @@ interface TurnTallyProps {
 /** What the cards in front of you add up to, and the loose mana left to spend. */
 export function TurnTally({ player, combat }: TurnTallyProps) {
   const { movePoints, influencePoints, healingPoints, manaTokens, stolenManaDie, combatAccumulator } = player;
+  const availableStolenDie = stolenManaDie && !stolenManaDie.isUsed ? stolenManaDie : null;
   const combatEntries = combat ? getCombatTally(combat, combatAccumulator) : [];
   const resistanceNotes = combat ? getResistanceNotes(combat, combatAccumulator) : [];
   // In a fight, move and influence only show when there is some to trade in.
@@ -58,16 +59,16 @@ export function TurnTally({ player, combat }: TurnTallyProps) {
         {showsMove && <TallyEntry glyph={TABLE_GLYPH_MOVE} label="Move" points={movePoints} />}
         {showsInfluence && <TallyEntry glyph={TABLE_GLYPH_INFLUENCE} label="Influence" points={influencePoints} />}
         {healingPoints > 0 && <TallyEntry glyph={TABLE_GLYPH_HEAL} label="Healing" points={healingPoints} />}
-        {(manaTokens.length > 0 || stolenManaDie) && (
+        {(manaTokens.length > 0 || availableStolenDie) && (
           <ul className="turn-tally__mana" aria-label="Mana to spend this turn">
             {manaTokens.map((token, index) => (
               <li key={`${token.color}-${index}`} title={`${token.color} mana, gone at the end of your turn`}>
                 <ManaPiece color={token.color} alt={`${token.color} mana`} />
               </li>
             ))}
-            {stolenManaDie && (
-              <li title={`${stolenManaDie.color} die kept by Mana Steal`}>
-                <ManaPiece color={stolenManaDie.color} alt={`${stolenManaDie.color} die from Mana Steal`} />
+            {availableStolenDie && (
+              <li title={`${availableStolenDie.color} die kept by Mana Steal`}>
+                <ManaPiece color={availableStolenDie.color} alt={`${availableStolenDie.color} die from Mana Steal`} />
               </li>
             )}
           </ul>

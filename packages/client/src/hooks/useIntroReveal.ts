@@ -24,11 +24,16 @@ export function useIntroReveal({ delay, duration }: RevealTiming): RevealState {
   useEffect(() => {
     if (!shouldRevealUI || hasStartedRef.current) return;
     hasStartedRef.current = true;
+    let completed = false;
     const revealTimer = setTimeout(() => setRevealState(REVEAL_REVEALING), delay);
-    const visibleTimer = setTimeout(() => setRevealState(REVEAL_VISIBLE), delay + duration);
+    const visibleTimer = setTimeout(() => {
+      completed = true;
+      setRevealState(REVEAL_VISIBLE);
+    }, delay + duration);
     return () => {
       clearTimeout(revealTimer);
       clearTimeout(visibleTimer);
+      if (!completed) hasStartedRef.current = false;
     };
   }, [shouldRevealUI, delay, duration]);
 

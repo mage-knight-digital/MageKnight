@@ -6,10 +6,10 @@
  */
 
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { formatEntityName } from "@mage-knight/shared";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { useGame } from "../../hooks/useGame";
 import { useViewport } from "../../hooks/useViewport";
-import { formatCardName } from "../../utils/formatCardName";
 import { isEditableHotkeyTarget, matchesHotkey } from "../../utils/hotkeys";
 import { getPieceHeight, Piece, PIECE_CARD, PIECE_GAP, PIECE_UNIT } from "../PiecePicker";
 import {
@@ -114,7 +114,7 @@ function OfferTable({ onClose, initialTab = OFFER_PANE_UNITS }: Omit<OfferViewPr
             <Piece
               kind={pane === OFFER_PANE_UNITS && !card.isAction ? PIECE_UNIT : PIECE_CARD}
               artId={card.id}
-              name={formatCardName(card.id)}
+              name={formatEntityName(card.id)}
               height={height}
               caption={card.acquireLabel || undefined}
               hasGoldCaption={card.canAcquire}

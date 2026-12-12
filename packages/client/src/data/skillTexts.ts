@@ -19,7 +19,7 @@ const motivation = (reward: string): SkillText => [
 
 const regenerate = (color: string): SkillText => [
   EVERY_ROUND,
-  `pay 1 mana to throw away a Wound from your hand. If the mana is ${color}, or you have the least Fame, draw a card.`,
+  `pay 1 mana to throw away a Wound from your hand. If the mana is ${color}, or you have strictly the lowest Fame in multiplayer, draw a card.`,
 ];
 
 const SKILL_TEXTS: Readonly<Record<string, SkillText>> = {
@@ -120,7 +120,7 @@ const SKILL_TEXTS: Readonly<Record<string, SkillText>> = {
   ],
   wolfhawk_taunt: [
     EVERY_TURN,
-    "while blocking, an enemy's attack drops by 1, or rises by 2 while its Armor drops by 2.",
+    "while blocking, an enemy's attack drops by 1, or rises by 2 while its Armor drops by 2, down to 1.",
   ],
   wolfhawk_dueling: [
     EVERY_TURN,

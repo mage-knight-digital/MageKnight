@@ -1,5 +1,4 @@
 import { describe, expect, it } from "bun:test";
-import { renderToStaticMarkup } from "react-dom/server";
 import {
   UNITS,
   UNIT_FIRE_MAGES,
@@ -34,6 +33,7 @@ import {
   createMinimalState,
   createMockGameContext,
 } from "./helpers/clientStateFixtures";
+import { mountInDom } from "./helpers/domTestHarness";
 
 describe("issue #1212 client runtime bug fixes", () => {
   it("aligns shared UNITS ability slots with Rust ability_index and renders UnitAbilityMenu buttons", () => {
@@ -77,8 +77,11 @@ describe("issue #1212 client runtime bug fixes", () => {
     });
 
     const state = createMinimalState();
-    const ctx = createMockGameContext(state, [activateAction]);
-    const html = renderToStaticMarkup(
+    const dispatched: LegalAction[] = [];
+    const ctx = createMockGameContext(state, [activateAction], (action) => {
+      dispatched.push(action);
+    });
+    const dom = mountInDom(
       <GameContext.Provider value={ctx}>
         <UnitAbilityMenu
           unitInstanceId="unit_0"
@@ -88,16 +91,26 @@ describe("issue #1212 client runtime bug fixes", () => {
         />
       </GameContext.Provider>
     );
+    try {
+      expect(dom.container.textContent).toContain("Utem Crossbowmen");
+      const abilityButtons = dom.queryAll("button.choice-plates__plate") as HTMLButtonElement[];
+      expect(abilityButtons).toHaveLength(3);
+      expect(abilityButtons[0]?.textContent).toContain("Attack 3");
+      expect(abilityButtons[0]?.disabled).toBe(true);
+      expect(abilityButtons[1]?.textContent).toContain("Block 3");
+      expect(abilityButtons[1]?.disabled).toBe(true);
+      expect(abilityButtons[2]?.textContent).toContain("Ranged Attack 2");
+      expect(abilityButtons[2]?.disabled).toBe(false);
 
-    expect(html).toContain("Utem Crossbowmen");
-    const abilityButtons = html.match(/<button[\s\S]*?<\/button>/g) ?? [];
-    expect(abilityButtons).toHaveLength(3);
-    expect(abilityButtons[0]).toContain("disabled");
-    expect(abilityButtons[0]).toContain("Attack 3");
-    expect(abilityButtons[1]).toContain("disabled");
-    expect(abilityButtons[1]).toContain("Block 3");
-    expect(abilityButtons[2]).not.toContain("disabled");
-    expect(abilityButtons[2]).toContain("Ranged Attack 2");
+      abilityButtons[0]?.click();
+      abilityButtons[1]?.click();
+      expect(dispatched).toEqual([]);
+
+      dom.clickText("button", "Ranged Attack 2");
+      expect(dispatched).toEqual([activateAction]);
+    } finally {
+      dom.unmount();
+    }
   });
 
   it("derives the offers eligibility from legalActions and dispatches Rust LegalActions", () => {

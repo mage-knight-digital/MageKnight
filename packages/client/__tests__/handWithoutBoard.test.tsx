@@ -191,11 +191,20 @@ it("rebuilds PixiFloatingHand after returning a staged card when viewport geomet
     });
     expect(getCardSpriteHeight()).toBe(Math.round(900 * CARD_FAN_BASE_SCALE));
 
-    // Cancel staging — return animation completes and rebuilds hand at the new height
+    // Cancel staging — card must retain its old height while returning, and rebuild only after return finishes
     await renderHand(null);
+    expect(getCardSpriteHeight()).toBe(Math.round(900 * CARD_FAN_BASE_SCALE));
+
+    const start = performance.now();
     await act(async () => {
-      const start = performance.now();
-      for (let step = 1; step <= 6; step++) {
+      // Mid-animation (~100ms of 300ms return): still returning, must NOT have rebuilt yet
+      app.ticker.update(start + 100);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(getCardSpriteHeight()).toBe(Math.round(900 * CARD_FAN_BASE_SCALE));
+
+    await act(async () => {
+      for (let step = 2; step <= 6; step++) {
         app.ticker.update(start + step * 80);
       }
       await new Promise((resolve) => setTimeout(resolve, 20));

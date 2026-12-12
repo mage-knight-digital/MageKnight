@@ -1,9 +1,9 @@
+import { formatEntityName } from "@mage-knight/shared";
 import type { ClientPlayer } from "../../rust/types";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { extractSiteActions, formatUnitDisplayName } from "../../rust/legalActionUtils";
 import { actionData, actionType, type LegalAction } from "../../rust/types";
-import { formatCardName } from "../../utils/formatCardName";
 import {
   OFFER_PANE_ADVANCED_ACTIONS,
   OFFER_PANE_SPELLS,
@@ -31,7 +31,7 @@ const FREE_MOVES: Readonly<Record<string, Describe>> = {
     return `Pay ${sources.map(({ color }) => color).join(", ")} mana at the altar`;
   },
   AssignBanner: (data, player) =>
-    `Give ${formatCardName(String(data["card_id"]))} to ${nameUnit(player, data["unit_instance_id"])}`,
+    `Give ${formatEntityName(String(data["card_id"]))} to ${nameUnit(player, data["unit_instance_id"])}`,
   UseBannerCourage: (data, player) => `Ready ${nameUnit(player, data["unit_instance_id"])} with Banner of Courage`,
   BeginPeacefulMomentHealing: () => "Turn Influence into Healing",
 };

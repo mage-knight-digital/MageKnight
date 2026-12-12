@@ -12,12 +12,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Container, Graphics, Sprite } from "pixi.js";
-import { CARD_WOUND, type PlayableCard } from "@mage-knight/shared";
+import { CARD_WOUND, formatEntityName, type PlayableCard } from "@mage-knight/shared";
 import type { CardId } from "../../rust/types";
 import { getCardTexture, getPlaceholderTexture } from "../../utils/pixiTextureLoader";
 import { calculateZIndex, CARD_FAN_BASE_SCALE, CARD_FAN_HOVER, type CardFanViewMode } from "../../utils/cardFanLayout";
 import { playSound } from "../../utils/audioManager";
-import { formatCardName } from "../../utils/formatCardName";
 import { prefersReducedMotion } from "../../utils/reducedMotion";
 import { useOverlay } from "../../contexts/OverlayContext";
 import { useViewport } from "../../hooks/useViewport";
@@ -56,7 +55,6 @@ export type HandViewMode = CardFanViewMode;
 
 export interface CardClickInfo {
   index: number;
-  rect: DOMRect;
 }
 
 interface PixiFloatingHandProps {
@@ -381,7 +379,6 @@ export function PixiFloatingHand({
       needsRebuildAfterReturnRef.current = true;
     }
     stagedIndexRef.current = index;
-    const bounds = container.getBounds();
     const stage = getCardStageRect(viewport);
     const spriteHeight = drawnCardHeightRef.current || card.height;
 
@@ -402,7 +399,7 @@ export function PixiFloatingHand({
       poseCard(otherIndex, { ...pose, y: pose.y + spriteHeight * LOWERED_HAND_SHARE }, CARD_TO_STAGE_DURATION_MS);
     });
 
-    onCardClick({ index, rect: new DOMRect(bounds.x, bounds.y, bounds.width, bounds.height) });
+    onCardClick({ index });
     return true;
   }, [playableCards, viewport, placement, card, restPoses, poseCard, onCardClick]);
 
@@ -508,7 +505,7 @@ export function PixiFloatingHand({
             data-card-id={cardId}
             data-card-index={index}
           >
-            {`Pick up ${formatCardName(cardId)}`}
+            {`Pick up ${formatEntityName(cardId)}`}
           </button>
         ) : null
       )}

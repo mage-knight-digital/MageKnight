@@ -1,7 +1,7 @@
+import { formatEntityName } from "@mage-knight/shared";
 import type { IndexedSelectionOption } from "../../rust/legalActionUtils";
 import { findAction } from "../../rust/legalActionUtils";
 import type { ClientPlayer, LegalAction, SkillId } from "../../rust/types";
-import { formatCardName } from "../../utils/formatCardName";
 import { ChoicePlates } from "../ChoicePlates";
 import { PIECE_CARD, PIECE_SKILL, PiecePicker, type PieceOption } from "../PiecePicker";
 import { TableQuestion } from "../TableQuestion";
@@ -92,7 +92,7 @@ export function buildIndexedCardChoiceModel(
       explicitLabel && explicitLabel.length > 0
         ? explicitLabel
         : fallbackId
-          ? formatCardName(fallbackId)
+          ? formatEntityName(fallbackId)
           : `Option ${opt.selectionIndex + 1}`;
     items.push({
       selectionIndex: opt.selectionIndex,
@@ -136,7 +136,7 @@ export function IndexedCardChoiceView({ model, epoch, testIdPrefix, onDispatch }
       id: String(item.selectionIndex),
       kind: item.skillId ? PIECE_SKILL : PIECE_CARD,
       artId,
-      name: formatCardName(artId),
+      name: formatEntityName(artId),
       caption: item.label,
       onPick: () => onDispatch(item.action, epoch),
       testId: `${testIdPrefix}-option-${item.selectionIndex}`,

@@ -27,7 +27,7 @@ const PHASE_STEPS: readonly PhaseStep[] = [
     phase: COMBAT_PHASE_RANGED_SIEGE,
     name: "Ranged and siege",
     glyph: TABLE_GLYPH_RANGED,
-    instruction: "Strike before they reach you. Only siege gets past fortifications.",
+    instruction: "Strike before they reach you. Siege gets past one fortification; double fortification stops both.",
   },
   {
     phase: COMBAT_PHASE_BLOCK,

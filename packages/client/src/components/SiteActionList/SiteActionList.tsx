@@ -25,6 +25,11 @@ export interface SiteActionListProps {
   onClose: () => void;
 }
 
+function isInsideButton(target: EventTarget | null): boolean {
+  const candidate = target as { closest?: (selector: string) => unknown } | null;
+  return typeof candidate?.closest === "function" && candidate.closest("button") !== null;
+}
+
 export function SiteActionList({ siteInfo, position, onAction, onClose }: SiteActionListProps) {
   const items = useMemo(() => [...buildSiteActionItems(siteInfo), DETAILS], [siteInfo]);
 
@@ -37,7 +42,7 @@ export function SiteActionList({ siteInfo, position, onAction, onClose }: SiteAc
         return;
       }
       if (key === " ") {
-        if (event.target instanceof globalThis.Element && event.target.closest("button") !== null) {
+        if (isInsideButton(event.target)) {
           return;
         }
         event.preventDefault();
@@ -61,7 +66,16 @@ export function SiteActionList({ siteInfo, position, onAction, onClose }: SiteAc
   return (
     <>
       <div className="site-action-list__backdrop" onClick={onClose} />
-      <ul className="site-action-list" style={{ left: position.x, top: position.y }}>
+      <ul
+        className="site-action-list"
+        style={{ left: position.x, top: position.y }}
+        onKeyDown={(event) => {
+          if (event.key === " " && isInsideButton(event.target)) {
+            event.stopPropagation();
+            event.nativeEvent.stopPropagation();
+          }
+        }}
+      >
         {items.map(({ id, label, shortcut, siteAction }) => (
           <li key={id}>
             <button type="button" className="site-action-list__item" onClick={() => onAction(siteAction)}>

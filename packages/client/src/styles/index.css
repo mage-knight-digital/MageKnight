@@ -251,8 +251,8 @@ body {
 
 .hex-grid { background: var(--surface-canvas); }
 
-/* The map fills the screen, so a ring around it would frame the whole game. */
-.hex-grid:focus-visible { outline: none; }
+/* Inset focus indicator so keyboard focus on the full-viewport map stays visible. */
+.hex-grid:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* ============================================
    Cinematic Mode

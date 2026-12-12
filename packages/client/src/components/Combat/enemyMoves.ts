@@ -26,17 +26,26 @@ export interface EnemyMove {
 const STARTING_ENEMY_PREFIX = "enemy_";
 
 /**
- * Find the enemy a damage action is about. The engine counts hidden summoners,
- * so its index can point past the enemies the player sees.
+ * Find the enemy a damage action is about. Uses the engine's canonical
+ * `pendingDamageEnemyId` when provided. Otherwise falls back to matching a
+ * starting enemy or a single unambiguous unblocked summon; returns `undefined`
+ * when multiple unblocked summons make the source ambiguous.
  */
 export function findEnemyDealingDamage(
   enemies: readonly ClientCombatEnemy[],
   engineIndex: number,
+  pendingDamageEnemyId?: string,
 ): ClientCombatEnemy | undefined {
+  if (pendingDamageEnemyId !== undefined) {
+    return enemies.find((enemy) => enemy.instanceId === pendingDamageEnemyId);
+  }
   const starting = enemies.find((enemy) => enemy.instanceId === `${STARTING_ENEMY_PREFIX}${engineIndex}`);
   if (starting) return starting;
   const canHit = enemies.filter((enemy) => !enemy.isDefeated && !enemy.isBlocked);
-  return canHit.find((enemy) => !enemy.instanceId.startsWith(STARTING_ENEMY_PREFIX)) ?? canHit[0];
+  const summons = canHit.filter((enemy) => !enemy.instanceId.startsWith(STARTING_ENEMY_PREFIX));
+  if (summons.length === 1) return summons[0];
+  if (summons.length > 1) return undefined;
+  return canHit.length === 1 ? canHit[0] : undefined;
 }
 
 /** Siege reaches past one fortification. Two keep an enemy out of reach until the attack phase. */
@@ -49,8 +58,13 @@ function isOutOfReach(enemy: ClientCombatEnemy, combat: ClientCombatState): bool
   );
 }
 
-/** The enemies an attack can be aimed at, in the order the engine numbers them. */
-export function getAttackTargets(combat: ClientCombatState): readonly ClientCombatEnemy[] {
+/** The enemies an attack can be aimed at, in the exact order the engine numbers them. */
+export function getAttackTargets(combat: ClientCombatState): readonly (ClientCombatEnemy | undefined)[] {
+  if (combat.eligibleAttackTargets !== undefined) {
+    return combat.eligibleAttackTargets.map((instanceId) =>
+      combat.enemies.find((enemy) => enemy.instanceId === instanceId),
+    );
+  }
   return combat.enemies.filter((enemy) => !enemy.isDefeated && !isOutOfReach(enemy, combat));
 }
 
@@ -101,6 +115,19 @@ export function getEnemyMoves(
 /** The damage this enemy is dealing now, with who may take it. */
 export function getEnemyDamage(enemy: ClientCombatEnemy, combat: ClientCombatState, actions: CombatActions) {
   const engineIndex = (actions.damageToHeroOptions[0] ?? actions.damageToUnitOptions[0])?.enemyIndex;
-  if (engineIndex === undefined || findEnemyDealingDamage(combat.enemies, engineIndex) !== enemy) return null;
+  if (
+    engineIndex === undefined ||
+    findEnemyDealingDamage(combat.enemies, engineIndex, combat.pendingDamageEnemyId) !== enemy
+  ) {
+    return null;
+  }
+  return getEnemyDamageAssignment(engineIndex, actions.damageToHeroOptions, actions.damageToUnitOptions);
+}
+
+/** Pending damage that could not be tied to one visible enemy card. */
+export function getUnmatchedDamage(combat: ClientCombatState, actions: CombatActions) {
+  const engineIndex = (actions.damageToHeroOptions[0] ?? actions.damageToUnitOptions[0])?.enemyIndex;
+  if (engineIndex === undefined) return null;
+  if (findEnemyDealingDamage(combat.enemies, engineIndex, combat.pendingDamageEnemyId)) return null;
   return getEnemyDamageAssignment(engineIndex, actions.damageToHeroOptions, actions.damageToUnitOptions);
 }

@@ -4,7 +4,7 @@ import { groupCardActions } from "../src/rust/legalActionUtils";
 import type { LegalAction } from "../src/rust/types";
 import { CARD_INTERACTION_STATE_ACTION_SELECT, type CardInteractionState } from "../src/components/CardInteraction/types";
 import { selectCardPlay } from "../src/components/CardInteraction/cardPlaySelection";
-import { buildCardPlayOptions } from "../src/components/CardInteraction/cardPlayOptions";
+import { buildCardPlayOptions, CARD_ACTION_POWERED } from "../src/components/CardInteraction/cardPlayOptions";
 
 const playability: PlayableCard = {
   cardId: CARD_MARCH,
@@ -23,7 +23,7 @@ function openMenu(index: number, actions: LegalAction[]): CardInteractionState {
   if (!cardActions) throw new Error("Missing hand slot");
   return {
     type: CARD_INTERACTION_STATE_ACTION_SELECT, cardId: CARD_MARCH, cardIndex: index,
-    snapshotEpoch: 12, playability, cardActions, sourceRect: {} as DOMRect,
+    snapshotEpoch: 12, playability, cardActions,
   };
 }
 
@@ -51,5 +51,25 @@ describe("card play selection", () => {
         expect(selectCardPlay(state, option, 13)).toBeNull();
       }
     }
+  });
+
+  it("refuses a powered option whose manaColor is missing or does not match any legal powered variant", () => {
+    const actions: LegalAction[] = [
+      { PlayCardPowered: { hand_index: 0, card_id: CARD_MARCH, mana_color: MANA_RED } },
+    ];
+    const state = openMenu(0, actions);
+
+    // Omitting manaColor must not fall back to the first legal powered variant.
+    expect(
+      selectCardPlay(state, { id: "powered-missing", actionType: CARD_ACTION_POWERED, isLegal: true }, 12)
+    ).toBeNull();
+    // A mismatched color must not fall back to red either.
+    expect(
+      selectCardPlay(state, { id: "powered-blue", actionType: CARD_ACTION_POWERED, manaColor: MANA_BLUE, isLegal: true }, 12)
+    ).toBeNull();
+    // Free powered (manaColor: null) must not fall back to paid red.
+    expect(
+      selectCardPlay(state, { id: "powered-free", actionType: CARD_ACTION_POWERED, manaColor: null, isLegal: true }, 12)
+    ).toBeNull();
   });
 });

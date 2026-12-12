@@ -2,16 +2,13 @@
  * ManaStealDecision - the Mana Steal tactic takes a die out of the Source.
  */
 
+import { formatEntityName } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { extractManaStealOptions } from "../../rust/legalActionUtils";
 import { ChoicePlates } from "../ChoicePlates";
 import { TableQuestion } from "../TableQuestion";
 import { PENDING_KIND_TACTIC_DECISION } from "./tacticDecision";
-
-function capitalize(word: string): string {
-  return word.charAt(0).toUpperCase() + word.slice(1);
-}
 
 export function ManaStealDecision() {
   const { state, legalActions, sendAction } = useGame();
@@ -32,7 +29,7 @@ export function ManaStealDecision() {
           const die = dice[dieIndex];
           return {
             id: String(dieIndex),
-            text: die ? `${capitalize(die.color)} die` : `Die ${dieIndex + 1}`,
+            text: die ? `${formatEntityName(die.color)} die` : `Die ${dieIndex + 1}`,
             detail: die?.takenByPlayerId != null ? "Another player holds it now." : undefined,
           };
         })}

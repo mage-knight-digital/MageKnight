@@ -1,30 +1,48 @@
 import { describe, expect, it, mock } from "bun:test";
-import { act, type ReactNode } from "react";
+import { act, StrictMode, useEffect, type ReactNode } from "react";
 import {
   CARD_MARCH,
   CARD_RAGE,
   CARD_WOUND,
+  MANA_RED,
   UNIT_PEASANTS,
   UNIT_STATE_READY,
+  UNIT_STATE_SPENT,
   type CardId,
 } from "@mage-knight/shared";
 import { GameContext } from "../src/context/GameContext";
+import {
+  AnimationDispatcherProvider,
+  useAnimationDispatcher,
+} from "../src/contexts/AnimationDispatcherContext";
+import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
+import { HeroMat } from "../src/components/HeroMat";
+import { getUnitAbilityMenuLayout, UnitRow } from "../src/components/Hand/UnitRow";
+import { CrystalJoyReclaimDecision } from "../src/components/Overlays/CrystalJoyReclaimDecision";
 import { HandCardQuestion } from "../src/components/Overlays/HandCardQuestion";
+import { HealingAllocationOverlay } from "../src/components/Overlays/HealingAllocationOverlay";
+import { LevelUpRewardSelection } from "../src/components/Overlays/LevelUpRewardSelection";
 import { RestCompletionOverlay } from "../src/components/Overlays/RestCompletionOverlay";
 import { RewardSelection } from "../src/components/Overlays/RewardSelection";
+import { SpokenQuestionOverlay } from "../src/components/Overlays/SpokenQuestionOverlay";
 import { getSpokenQuestion } from "../src/components/Overlays/spokenAnswers";
-import { getPieceHeight, PIECE_CARD, PIECE_GAP, PIECE_SKILL } from "../src/components/PiecePicker";
+import { getPieceHeight, PIECE_CARD, PIECE_SKILL } from "../src/components/PiecePicker";
 import { getPieceAspect } from "../src/components/PiecePicker/pieceFace";
 import { getRowCount } from "../src/components/PiecePicker/pieceLayout";
+import { SiteActionList } from "../src/components/SiteActionList";
 import { TableQuestion } from "../src/components/TableQuestion";
 import { HotkeyHelp } from "../src/components/RoundBoard/HotkeyHelp";
 import { getFreeMoves } from "../src/components/TurnActions/FreeMoves";
+import { TurnTally } from "../src/components/TurnActions/TurnTally";
+import { useIntroReveal } from "../src/hooks/useIntroReveal";
+import { extractSiteActions } from "../src/rust/legalActionUtils";
 import type { ClientPendingInfo, ClientPlayer, LegalAction } from "../src/rust/types";
 import { createMinimalPlayer, createMinimalState, createMockGameContext } from "./helpers/clientStateFixtures";
 import { mountInDom } from "./helpers/domTestHarness";
 
 const UNDO: LegalAction = "Undo";
+const CARD_AMBUSH = "ambush" as CardId;
 
 function ask(question: ReactNode, player: Partial<ClientPlayer>, legalActions: LegalAction[]) {
   const sendAction = mock((_action: LegalAction) => {});
@@ -109,6 +127,33 @@ describe("resting", () => {
       table.unmount();
     }
   });
+
+  it("keeps legal Unit healing reachable during initial rest and hides while healing is open", () => {
+    const openHealing = mock(() => {});
+    const healUnit: LegalAction = { SpendHealingOnUnit: { unit_instance_id: "unit_1" } };
+    const table = ask(
+      <RestCompletionOverlay onOpenHealing={openHealing} isHealingOpen={false} />,
+      { isResting: true, hand: [CARD_MARCH] },
+      [restWith(0), healUnit],
+    );
+    try {
+      table.press("Heal a Unit");
+      expect(openHealing).toHaveBeenCalledTimes(1);
+    } finally {
+      table.unmount();
+    }
+
+    const hidden = ask(
+      <RestCompletionOverlay onOpenHealing={openHealing} isHealingOpen={true} />,
+      { isResting: true, hand: [CARD_MARCH] },
+      [restWith(0), healUnit],
+    );
+    try {
+      expect(hidden.cards()).toHaveLength(0);
+    } finally {
+      hidden.unmount();
+    }
+  });
 });
 
 describe("a free Unit with every Command token in use", () => {
@@ -159,10 +204,18 @@ describe("a free Unit with every Command token in use", () => {
     const dom = mountInDom(renderReward(1, [swap, "ForfeitUnitReward"]));
     try {
       const firstCards = dom.queryAll("[data-card-id]") as HTMLButtonElement[];
+      expect(firstCards[0]?.textContent).toContain("Peasants");
+      expect(firstCards[1]?.textContent).toContain("Peasants");
       act(() => firstCards[0]!.click());
       expect((dom.queryAll("[data-card-id]")[1] as HTMLButtonElement).disabled).toBe(false);
 
-      // Next reward decision starts (even with the same pending kind and same disband option)
+      // Reconnect resends a new legalActions array at the same epoch -> keep outgoing unit selected
+      dom.render(renderReward(1, [{ ...swap }, "ForfeitUnitReward"]));
+      const reconnectedCards = dom.queryAll("[data-card-id]") as HTMLButtonElement[];
+      expect(reconnectedCards[0]?.getAttribute("aria-pressed")).toBe("true");
+      expect(reconnectedCards[1]?.disabled).toBe(false);
+
+      // Next reward decision starts (new epoch) -> reset selection
       dom.render(renderReward(2, [{ ...swap }, "ForfeitUnitReward"]));
       const nextCards = dom.queryAll("[data-card-id]") as HTMLButtonElement[];
       expect(nextCards[0]?.getAttribute("aria-pressed")).toBe("false");
@@ -227,12 +280,15 @@ describe("questions and moves without wording of their own", () => {
 describe("how large the pieces are", () => {
   const laptop = { width: 1440, height: 900 };
 
-  it("shrinks cards until the whole spread fits", () => {
+  it("shrinks cards until the whole spread fits including caption height", () => {
     const few = getPieceHeight(laptop, [{ kind: PIECE_CARD, count: 2, hasHeading: false }]);
     const many = getPieceHeight(laptop, [{ kind: PIECE_CARD, count: 20, hasHeading: false }]);
     expect(many).toBeLessThan(few);
-    const rows = getRowCount(20, many * getPieceAspect(PIECE_CARD), laptop.width);
-    expect(rows * (many + PIECE_GAP)).toBeLessThan(laptop.height);
+    const spreadWidth = laptop.width * 0.92;
+    const spreadHeight = laptop.height * 0.7;
+    const captionHeight = 56;
+    const rows = getRowCount(20, many * getPieceAspect(PIECE_CARD), spreadWidth);
+    expect(rows * (many + captionHeight)).toBeLessThanOrEqual(spreadHeight);
   });
 
   it("keeps skill tokens smaller than cards", () => {
@@ -361,6 +417,301 @@ describe("answering from the keyboard", () => {
 
       dom.render(renderHelp(false));
       expect(document.activeElement?.id).toBe("keys-trigger");
+    } finally {
+      dom.unmount();
+    }
+  });
+});
+
+describe("overlay, mat, and layout regressions", () => {
+  it("renders skip-only CrystalJoyReclaimDecision and dispatches Take nothing", () => {
+    const skip: LegalAction = { ResolveCardEndTurnEffect: { decision: { type: "skip" } } };
+    const table = ask(
+      <CrystalJoyReclaimDecision />,
+      { pending: pendingOf("crystal_joy_reclaim", { cardIds: [] }) },
+      [skip],
+    );
+    try {
+      table.press("Take nothing");
+      expect(table.sendAction).toHaveBeenCalledWith(skip);
+    } finally {
+      table.unmount();
+    }
+  });
+
+  it("dispatches spoken answers and Undo through SpokenQuestionOverlay", () => {
+    const moveAction: LegalAction = { ResolveDiscardForBonus: { choice_index: 0, discard_count: 1 } };
+    const table = ask(<SpokenQuestionOverlay />, {}, [moveAction, UNDO]);
+    try {
+      table.press("Move");
+      expect(table.sendAction).toHaveBeenCalledWith(moveAction);
+      table.press("Undo");
+      expect(table.sendAction).toHaveBeenLastCalledWith(UNDO);
+    } finally {
+      table.unmount();
+    }
+  });
+
+  it("distinguishes drawn vs common-pool skills at index 0 and advances to AA selection in LevelUpRewardSelection", () => {
+    const drawnAction: LegalAction = { ChooseLevelUpSkill: { skill_index: 0, from_common_pool: false } };
+    const commonAction: LegalAction = { ChooseLevelUpSkill: { skill_index: 0, from_common_pool: true } };
+    const aaAction: LegalAction = { ChooseLevelUpAdvancedAction: { advanced_action_id: CARD_AMBUSH } };
+    const sendAction = mock((_action: LegalAction) => {});
+    const pending = pendingOf("level_up_reward", {
+      levelUpData: {
+        level: 2,
+        drawnSkills: ["arythea_dark_paths"],
+        commonPoolSkills: ["tovak_double_time"],
+      },
+    });
+    const renderLevelUp = (actions: LegalAction[]) => (
+      <OverlayProvider>
+        <GameContext.Provider
+          value={createMockGameContext(
+            createMinimalState({ players: [createMinimalPlayer({ pending })] }),
+            actions,
+            sendAction,
+          )}
+        >
+          <LevelUpRewardSelection />
+        </GameContext.Provider>
+      </OverlayProvider>
+    );
+
+    const dom = mountInDom(renderLevelUp([drawnAction, commonAction]));
+    try {
+      const drawnBtn = dom.query('button[data-skill-id="arythea_dark_paths"]');
+      const commonBtn = dom.query('button[data-skill-id="tovak_double_time"]');
+      expect(drawnBtn !== null && commonBtn !== null).toBe(true);
+      act(() => drawnBtn?.click());
+      act(() => commonBtn?.click());
+      expect(sendAction.mock.calls.map((c) => c[0])).toEqual([drawnAction, commonAction]);
+
+      dom.render(renderLevelUp([aaAction]));
+      const aaBtn = dom.query(`button[data-card-id="${CARD_AMBUSH}"]`);
+      expect(aaBtn !== null).toBe(true);
+      act(() => aaBtn?.click());
+      expect(sendAction.mock.calls.at(-1)?.[0]).toEqual(aaAction);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("shows Ready vs Spent status for identical wounded units in HealingAllocationOverlay", () => {
+    const healA: LegalAction = { SpendHealingOnUnit: { unit_instance_id: "u_ready" } };
+    const healB: LegalAction = { SpendHealingOnUnit: { unit_instance_id: "u_spent" } };
+    const dom = mountInDom(
+      <OverlayProvider>
+        <GameContext.Provider
+          value={createMockGameContext(
+            createMinimalState({
+              players: [
+                createMinimalPlayer({
+                  healingPoints: 2,
+                  units: [
+                    { instanceId: "u_ready", unitId: UNIT_PEASANTS, level: 1, state: UNIT_STATE_READY, wounded: true, woundCount: 1 },
+                    { instanceId: "u_spent", unitId: UNIT_PEASANTS, level: 1, state: UNIT_STATE_SPENT, wounded: true, woundCount: 1 },
+                  ],
+                }),
+              ],
+            }),
+            [healA, healB],
+          )}
+        >
+          <HealingAllocationOverlay isOpen onClose={() => {}} />
+        </GameContext.Provider>
+      </OverlayProvider>,
+    );
+    try {
+      const rows = dom.queryAll("li.healing__row");
+      expect(rows).toHaveLength(2);
+      expect(rows[0]?.textContent).toContain("Ready");
+      expect(rows[1]?.textContent).toContain("Spent");
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("omits a spent Mana Steal die from TurnTally available mana", () => {
+    const availablePlayer = createMinimalPlayer({
+      stolenManaDie: { dieId: "die_0", color: MANA_RED },
+    });
+    const spentPlayer = createMinimalPlayer({
+      stolenManaDie: { dieId: "die_0", color: MANA_RED, isUsed: true },
+    });
+    const dom = mountInDom(<TurnTally player={availablePlayer} combat={null} />);
+    try {
+      expect(dom.query('ul[aria-label="Mana to spend this turn"]') !== null).toBe(true);
+      dom.render(<TurnTally player={spentPlayer} combat={null} />);
+      expect(dom.query('ul[aria-label="Mana to spend this turn"]') === null).toBe(true);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("dispatches skill, interactive-skill return, and tactic actions with epoch from HeroMat", () => {
+    const useSkill: LegalAction = { UseSkill: { skill_id: "arythea_burning_power" } };
+    const returnSkill: LegalAction = { ReturnInteractiveSkill: { skill_id: "arythea_ritual_of_pain" } };
+    const activateTactic: LegalAction = "ActivateTactic";
+    const sent: Array<{ action: LegalAction; epoch?: number }> = [];
+    const dom = mountInDom(
+      <AnimationDispatcherProvider>
+        <GameIntroProvider initialComplete>
+          <GameContext.Provider
+            value={createMockGameContext(
+              createMinimalState({
+                players: [
+                  createMinimalPlayer({
+                    skills: ["arythea_burning_power", "arythea_dark_paths"],
+                    selectedTactic: "rethink",
+                  }),
+                ],
+              }),
+              [useSkill, returnSkill, activateTactic],
+              (action, epoch) => {
+                sent.push({ action, epoch });
+              },
+              { epoch: 15 },
+            )}
+          >
+            <HeroMat tabs={null} />
+          </GameContext.Provider>
+        </GameIntroProvider>
+      </AnimationDispatcherProvider>,
+    );
+    try {
+      const skillButton = (alt: string) =>
+        dom.query(`button.hero-mat__skill img[alt="${alt}"]`)?.closest("button") as HTMLButtonElement | null;
+
+      // Unavailable skill is aria-disabled and clicking it must not dispatch
+      const unavailableBtn = skillButton("Dark Paths");
+      expect(unavailableBtn !== null).toBe(true);
+      expect(unavailableBtn?.getAttribute("aria-disabled")).toBe("true");
+      act(() => unavailableBtn?.click());
+      expect(sent).toEqual([]);
+
+      const useBtn = skillButton("Burning Power");
+      const returnBtn = skillButton("Return Ritual of Pain");
+      const tacticBtn = dom.query('button.hero-mat__tactic[aria-label*="Rethink"]');
+      expect(useBtn !== null && returnBtn !== null && tacticBtn !== null).toBe(true);
+      act(() => useBtn?.click());
+      act(() => returnBtn?.click());
+      act(() => tacticBtn?.click());
+
+      expect(sent).toEqual([
+        { action: useSkill, epoch: 15 },
+        { action: returnSkill, epoch: 15 },
+        { action: activateTactic, epoch: 15 },
+      ]);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("stops focused-button Space in SiteActionList from reaching the window grid listener", () => {
+    const windowSpaces = mock(() => {});
+    const onClose = mock(() => {});
+    const siteInfo = extractSiteActions(["BeginInteraction"]);
+    const dom = mountInDom(
+      <SiteActionList
+        siteInfo={siteInfo}
+        position={{ x: 100, y: 100 }}
+        onAction={() => {}}
+        onClose={onClose}
+      />,
+    );
+    dom.happyWindow.addEventListener("keydown", windowSpaces);
+    try {
+      const btn = dom.query("button.site-action-list__item");
+      expect(btn !== null).toBe(true);
+      btn?.focus();
+      const spaceEvent = new dom.happyWindow.KeyboardEvent("keydown", {
+        key: " ",
+        code: "Space",
+        bubbles: true,
+        cancelable: true,
+      });
+      act(() => void btn?.dispatchEvent(spaceEvent as unknown as Event));
+      expect(windowSpaces).toHaveBeenCalledTimes(0);
+      expect(onClose).toHaveBeenCalledTimes(0);
+      expect(spaceEvent.defaultPrevented).toBe(false);
+    } finally {
+      dom.happyWindow.removeEventListener("keydown", windowSpaces);
+      dom.unmount();
+    }
+  });
+
+  it("completes useIntroReveal transitions under React StrictMode during ui-settle", async () => {
+    let emitEvent: ((event: "tactics-complete") => void) | null = null;
+    function CaptureEmitter() {
+      const { emit } = useAnimationDispatcher();
+      useEffect(() => {
+        emitEvent = emit;
+      }, [emit]);
+      return null;
+    }
+    function RevealProbe() {
+      const state = useIntroReveal({ delay: 40, duration: 120 });
+      return <span data-reveal={state}>{state}</span>;
+    }
+    const renderTree = (mountProbe: boolean) => (
+      <AnimationDispatcherProvider>
+        <GameIntroProvider initialComplete={false}>
+          <CaptureEmitter />
+          {mountProbe && (
+            <StrictMode>
+              <RevealProbe />
+            </StrictMode>
+          )}
+        </GameIntroProvider>
+      </AnimationDispatcherProvider>
+    );
+    const dom = mountInDom(renderTree(false));
+    try {
+      // Trigger ui-settle after GameIntroProvider has subscribed to animation events.
+      act(() => emitEvent?.("tactics-complete"));
+      // Mounting RevealProbe under StrictMode runs setup -> cleanup -> setup during ui-settle.
+      dom.render(renderTree(true));
+      expect(dom.query("[data-reveal]")?.getAttribute("data-reveal")).toBe("hidden");
+
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 75));
+      });
+      expect(dom.query("[data-reveal]")?.getAttribute("data-reveal")).toBe("revealing");
+
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 130));
+      });
+      expect(dom.query("[data-reveal]")?.getAttribute("data-reveal")).toBe("visible");
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("moves UnitAbilityMenu to viewport placement in focus mode at 1280x720 so it never clips above the screen", () => {
+    const layout = getUnitAbilityMenuLayout({ width: 1280, height: 720 }, true, 331);
+    expect(layout.placement).toBe("viewport");
+    expect(layout.maxHeight).toBeLessThanOrEqual(720 - 24);
+
+    const activate: LegalAction = { ActivateUnit: { unit_instance_id: "u_peasants", ability_index: 0 } };
+    const dom = mountInDom(
+      <GameContext.Provider
+        value={createMockGameContext(createMinimalState(), [activate])}
+      >
+        <UnitRow
+          units={[{ instanceId: "u_peasants", unitId: UNIT_PEASANTS, level: 1, state: UNIT_STATE_READY, wounded: false, woundCount: 0 }]}
+          commandTokens={2}
+          viewMode="focus"
+          activations={new Map([["u_peasants", [{ abilityIndex: 0, action: activate }]]])}
+          openUnitId="u_peasants"
+          onOpenChange={() => {}}
+        />
+      </GameContext.Provider>,
+    );
+    try {
+      const menu = dom.happyWindow.document.body.querySelector('.unit-ability-menu[data-unit-instance-id="u_peasants"]');
+      expect(menu !== null).toBe(true);
+      expect(menu?.getAttribute("data-placement")).toBe("viewport");
     } finally {
       dom.unmount();
     }

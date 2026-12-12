@@ -43,8 +43,6 @@ interface CardInteractionBase {
   readonly playability: PlayableCard;
   /** Typed Rust LegalActions grouped for this card */
   readonly cardActions: CardActionGroup;
-  /** Source rect for animation positioning */
-  readonly sourceRect: DOMRect;
 }
 
 /**
@@ -139,7 +137,6 @@ interface OpenMenuAction {
   readonly snapshotEpoch: number;
   readonly playability: PlayableCard;
   readonly cardActions: CardActionGroup;
-  readonly sourceRect: DOMRect;
 }
 
 /**
@@ -246,15 +243,6 @@ export type CardInteractionAction =
  * Type guard for checking if state is active (not idle).
  */
 export function isActiveState(
-  state: CardInteractionState
-): state is Exclude<CardInteractionState, CardInteractionIdle> {
-  return state.type !== "idle";
-}
-
-/**
- * Type guard for checking if state has source rect for positioning.
- */
-export function hasSourceRect(
   state: CardInteractionState
 ): state is Exclude<CardInteractionState, CardInteractionIdle> {
   return state.type !== "idle";

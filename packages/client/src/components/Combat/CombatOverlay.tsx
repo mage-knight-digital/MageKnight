@@ -17,7 +17,7 @@ import { CombatPhaseTrack } from "./CombatPhaseTrack";
 import { getEnemyRow } from "./combatLayout";
 import { DamageAssignmentPanel } from "./DamageAssignmentPanel";
 import { EnemyDetailPanel } from "./EnemyDetailPanel";
-import { getAttackTargets, getEnemyDamage, getEnemyMoves, type EnemyMove } from "./enemyMoves";
+import { getAttackTargets, getEnemyDamage, getEnemyMoves, getUnmatchedDamage, type EnemyMove } from "./enemyMoves";
 import { PixiEnemyCard, type EnemyCardData } from "./PixiEnemyCard";
 import { PixiEnemyTokens } from "./PixiEnemyTokens";
 import { PixiScreenEffects } from "./PixiScreenEffects";
@@ -55,16 +55,24 @@ export function CombatOverlay({ combat }: CombatOverlayProps) {
   const { effect, count } = useCombatEffects(combat);
 
   const [detailEnemyId, setDetailEnemyId] = useState<string | null>(null);
+  const [focusedDetailEnemyId, setFocusedDetailEnemyId] = useState<string | null>(null);
   const [focusedMove, setFocusedMove] = useState<FocusedMove | null>(null);
   const detailEnemy = enemies.find((enemy) => enemy.instanceId === detailEnemyId);
 
-  // Kept with its phase, so the question goes away when the phase ends. The
-  // options are read fresh each time: paying the Thugs changes them in place.
+  // Kept with its phase and cleared as soon as combat leaves that phase, so
+  // undoing out of AssignDamage and returning later never reopens an old prompt.
   const [damageQuestion, setDamageQuestion] = useState<{ phase: typeof phase; instanceId: string } | null>(null);
+  if (damageQuestion && damageQuestion.phase !== phase) {
+    setDamageQuestion(null);
+  }
   const damagingEnemy = enemies.find(
     (enemy) => damageQuestion?.phase === phase && enemy.instanceId === damageQuestion.instanceId,
   );
   const damage = damagingEnemy ? getEnemyDamage(damagingEnemy, combat, combatActions) : null;
+  const unmatchedDamage = useMemo(
+    () => getUnmatchedDamage(combat, combatActions),
+    [combat, combatActions],
+  );
 
   // Targets still being picked are numbered; declared ones are named.
   const selectedTargets = combatActions.isSelectingTargets ? player?.pending?.selected : undefined;
@@ -87,10 +95,11 @@ export function CombatOverlay({ combat }: CombatOverlayProps) {
           combatActions.declaredAttackTargets.includes(enemy.instanceId) ||
           (selectedTargets?.some((target) => targets[target] === enemy) ?? false),
         moves: getEnemyMoves(enemy, combat, combatActions, hasAttack),
+        isNameFocused: focusedDetailEnemyId === enemy.instanceId,
         focusedMoveId: focusedMove?.instanceId === enemy.instanceId ? focusedMove.moveId : undefined,
       }];
     });
-  }, [combat, combatActions, enemies, focusedMove, hasAttack, selectedTargets, viewport]);
+  }, [combat, combatActions, enemies, focusedDetailEnemyId, focusedMove, hasAttack, selectedTargets, viewport]);
 
   const tokens = useMemo(() => cards.map(({ enemy, isTargeted }) => ({ enemy, isTargeted })), [cards]);
 
@@ -119,7 +128,12 @@ export function CombatOverlay({ combat }: CombatOverlayProps) {
       <ul className="visually-hidden" aria-label="Enemies">
         {cards.map(({ enemy, isTargeted, moves }) => (
           <li key={enemy.instanceId}>
-            <button type="button" onClick={() => setDetailEnemyId(enemy.instanceId)}>
+            <button
+              type="button"
+              onClick={() => setDetailEnemyId(enemy.instanceId)}
+              onFocus={() => setFocusedDetailEnemyId(enemy.instanceId)}
+              onBlur={() => setFocusedDetailEnemyId((current) => (current === enemy.instanceId ? null : current))}
+            >
               {describeEnemy(enemy, isTargeted)}
             </button>
             {moves.map((move) => (
@@ -151,6 +165,16 @@ export function CombatOverlay({ combat }: CombatOverlayProps) {
             setDamageQuestion(null);
           }}
           onCancel={() => setDamageQuestion(null)}
+        />
+      )}
+
+      {!damage && unmatchedDamage && (
+        <DamageAssignmentPanel
+          heroAction={unmatchedDamage.heroAction}
+          unitActions={unmatchedDamage.unitActions}
+          thugsPaymentActions={combatActions.thugsDamagePayment}
+          onPayThugsInfluence={(action) => sendAction(action)}
+          onSendAction={(action) => sendAction(action)}
         />
       )}
     </div>

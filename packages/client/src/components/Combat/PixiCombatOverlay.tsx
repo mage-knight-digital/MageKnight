@@ -18,13 +18,13 @@ import type { Viewport } from "../CardInteraction/cardStageGeometry";
 import { AnimationManager, Easing } from "../GameBoard/pixi/animations";
 
 interface Battleground {
-  readonly boardUrl: string;
+  readonly boardPath: string;
   /** The table colour the landscape fades into, as "r g b". */
   readonly shade: string;
 }
 
-const DAY_BATTLEGROUND: Battleground = { boardUrl: assetUrl("heroes/day_board.png"), shade: "27 36 56" };
-const NIGHT_BATTLEGROUND: Battleground = { boardUrl: assetUrl("heroes/night_board.png"), shade: "19 26 54" };
+const DAY_BATTLEGROUND: Battleground = { boardPath: "heroes/day_board.png", shade: "27 36 56" };
+const NIGHT_BATTLEGROUND: Battleground = { boardPath: "heroes/night_board.png", shade: "19 26 54" };
 
 /** The castle side of the board, clear of the printed terrain costs. */
 const LANDSCAPE_LEFT_SHARE = 0.46;
@@ -41,6 +41,17 @@ const SHADE_STOPS: readonly (readonly [at: number, alpha: number])[] = [
 ];
 
 const FADE_IN_MS = 400;
+
+function createSolidBackdrop(viewport: Viewport, shade: string): Texture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1;
+  canvas.height = Math.max(Math.round(viewport.height), 1);
+  const context = canvas.getContext("2d");
+  if (!context) return Texture.EMPTY;
+  context.fillStyle = `rgb(${shade})`;
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  return Texture.from(canvas, true);
+}
 
 function createShade(viewport: Viewport, shade: string): Texture {
   const canvas = document.createElement("canvas");
@@ -92,21 +103,19 @@ export function PixiCombatOverlay() {
 
     const animationManager = new AnimationManager();
     animationManager.attach(app.ticker);
-    const ownTextures: Texture[] = [];
+    const canvasTextures: Texture[] = [];
+    const croppedTextures: Texture[] = [];
 
-    const fill = (texture: Texture, isCanvas: boolean) => {
+    const fill = (texture: Texture, kind: "canvas" | "cropped") => {
       const sprite = new Sprite(texture);
       sprite.width = viewport.width;
       sprite.height = viewport.height;
       root.addChild(sprite);
-      if (isCanvas) ownTextures.push(texture);
+      if (kind === "canvas") canvasTextures.push(texture);
+      else croppedTextures.push(texture);
     };
 
-    const draw = async () => {
-      const board = await Assets.load<Texture>(battleground.boardUrl);
-      if (!isActive) return;
-      fill(createLandscape(board, viewport), false);
-      fill(createShade(viewport, battleground.shade), true);
+    const reveal = () => {
       if (prefersReducedMotion()) return;
       root.alpha = 0;
       animationManager.animate("battleground-fade-in", root, {
@@ -115,7 +124,21 @@ export function PixiCombatOverlay() {
         easing: Easing.easeOutQuad,
       });
     };
-    draw().catch((error: unknown) => console.warn("The battleground art could not be loaded", error));
+
+    const draw = async () => {
+      try {
+        const board = await Assets.load<Texture>(assetUrl(battleground.boardPath));
+        if (!isActive) return;
+        fill(createLandscape(board, viewport), "cropped");
+        fill(createShade(viewport, battleground.shade), "canvas");
+      } catch (error: unknown) {
+        console.warn("The battleground art could not be loaded", error);
+        if (!isActive) return;
+        fill(createSolidBackdrop(viewport, battleground.shade), "canvas");
+      }
+      reveal();
+    };
+    void draw();
 
     return () => {
       isActive = false;
@@ -123,7 +146,8 @@ export function PixiCombatOverlay() {
       animationManager.detach();
       root.parent?.removeChild(root);
       root.destroy({ children: true });
-      for (const texture of ownTextures) if (texture !== Texture.EMPTY) texture.destroy(true);
+      for (const texture of croppedTextures) if (texture !== Texture.EMPTY) texture.destroy(false);
+      for (const texture of canvasTextures) if (texture !== Texture.EMPTY) texture.destroy(true);
     };
   }, [app, overlayLayer, battleground, viewport]);
 

@@ -5,7 +5,8 @@
  * another moment. The engine says which can be used now.
  */
 
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import {
   getUnit,
   UNIT_ABILITY_ATTACK,
@@ -50,6 +51,10 @@ export interface UnitAbilityMenuProps {
   unitId: string;
   /** Legal ActivateUnit actions available for this unit */
   activations: readonly UnitActivation[];
+  /** Above the unit card, or centered in the viewport when space above is too short. */
+  placement?: "above" | "viewport";
+  /** Maximum height available inside the viewport for the menu panel. */
+  maxHeight?: number;
   /** Callback when menu should close */
   onClose: () => void;
 }
@@ -150,6 +155,8 @@ export function UnitAbilityMenu({
   unitInstanceId,
   unitId,
   activations,
+  placement = "above",
+  maxHeight,
   onClose,
 }: UnitAbilityMenuProps) {
   const { sendAction } = useGame();
@@ -205,8 +212,20 @@ export function UnitAbilityMenu({
 
   if (!unitDef) return null;
 
-  return (
-    <div ref={menuRef} className="unit-ability-menu" data-unit-instance-id={unitInstanceId}>
+  const menuClassName =
+    placement === "viewport" ? "unit-ability-menu unit-ability-menu--viewport" : "unit-ability-menu";
+  const menuStyle = maxHeight !== undefined
+    ? ({ "--unit-menu-max-height": `${maxHeight}px` } as CSSProperties)
+    : undefined;
+
+  const menu = (
+    <div
+      ref={menuRef}
+      className={menuClassName}
+      style={menuStyle}
+      data-unit-instance-id={unitInstanceId}
+      data-placement={placement}
+    >
       <ChoicePlates
         question={unitDef.name}
         plates={abilityItems.map((ability) => ({
@@ -219,4 +238,8 @@ export function UnitAbilityMenu({
       />
     </div>
   );
+
+  return placement === "viewport" && typeof document !== "undefined"
+    ? createPortal(menu, document.body)
+    : menu;
 }

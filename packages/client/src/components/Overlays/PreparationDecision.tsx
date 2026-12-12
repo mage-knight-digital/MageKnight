@@ -3,9 +3,9 @@
  * and take one card from it.
  */
 
+import { formatEntityName } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
-import { formatCardName } from "../../utils/formatCardName";
 import { PIECE_CARD, PiecePicker } from "../PiecePicker";
 import { getTacticDecisionData, PENDING_KIND_TACTIC_DECISION } from "./tacticDecision";
 
@@ -28,7 +28,7 @@ export function PreparationDecision() {
       id: String(deckIndex),
       kind: PIECE_CARD,
       artId: cardId,
-      name: formatCardName(cardId),
+      name: formatEntityName(cardId),
       onPick: () => sendAction(action),
     }];
   });

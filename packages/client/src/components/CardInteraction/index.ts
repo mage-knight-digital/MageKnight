@@ -7,7 +7,7 @@ export type {
   CardInteractionState,
   CardInteractionAction,
 } from "./types";
-export { isActiveState, hasSourceRect, INITIAL_STATE } from "./types";
+export { isActiveState, INITIAL_STATE } from "./types";
 
 // Context and Provider
 export { CardInteractionContext, type CardInteractionContextValue } from "./CardInteractionContext";

@@ -6,12 +6,11 @@
  * - If you healed your last card away while resting, there is nothing to discard.
  */
 
-import { CARD_WOUND } from "@mage-knight/shared";
+import { CARD_WOUND, formatEntityName } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
-import { extractSubsetSelectOptions, findAction } from "../../rust/legalActionUtils";
+import { extractSiteActions, extractSubsetSelectOptions, findAction } from "../../rust/legalActionUtils";
 import { actionData, isAction } from "../../rust/types";
-import { formatCardName } from "../../utils/formatCardName";
 import { ChoicePlates } from "../ChoicePlates";
 import { PIECE_CARD, PiecePicker } from "../PiecePicker";
 import { TableQuestion } from "../TableQuestion";
@@ -21,16 +20,23 @@ const ACTION_COMPLETE_REST = "CompleteRest";
 const ACTION_CONFIRM = "SubsetConfirm";
 const ACTION_UNDO = "Undo";
 const FINISH_RESTING = "Finish resting";
+const HEAL_UNIT_PLATE_ID = "heal-unit";
+const HEAL_UNIT_LABEL = "Heal a Unit";
+
+export interface RestCompletionOverlayProps {
+  readonly onOpenHealing?: () => void;
+  readonly isHealingOpen?: boolean;
+}
 
 function describeWoundDiscard(count: number): string {
   if (count === 0) return "Keep the Wounds";
   return count === 1 ? "Discard one Wound" : `Discard ${count} Wounds`;
 }
 
-export function RestCompletionOverlay() {
+export function RestCompletionOverlay({ onOpenHealing, isHealingOpen = false }: RestCompletionOverlayProps = {}) {
   const { sendAction, legalActions } = useGame();
   const player = useMyPlayer();
-  if (!player) return null;
+  if (!player || isHealingOpen) return null;
 
   const hand = Array.isArray(player.hand) ? player.hand : [];
   const undoAction = findAction(legalActions, ACTION_UNDO);
@@ -54,7 +60,7 @@ export function RestCompletionOverlay() {
               id: String(index),
               kind: PIECE_CARD,
               artId: cardId,
-              name: formatCardName(cardId),
+              name: formatEntityName(cardId),
               isPicked: picked.has(index),
               onPick: action ? () => sendAction(action) : undefined,
             };
@@ -70,6 +76,10 @@ export function RestCompletionOverlay() {
   const [firstAction] = restActions;
   if (!firstAction) return null;
 
+  const siteActions = extractSiteActions(legalActions);
+  const canHealUnits = Boolean(onOpenHealing) && (siteActions.canHealAtSite || siteActions.spendHealingUnitActions.length > 0);
+  const healUnitButton = canHealUnits && onOpenHealing ? { label: HEAL_UNIT_LABEL, onClick: onOpenHealing } : undefined;
+
   const pieces = restActions.flatMap((action) => {
     const handIndex = actionData(action)?.["discard_hand_index"] as number | null | undefined;
     const cardId = handIndex == null ? undefined : hand[handIndex];
@@ -78,19 +88,26 @@ export function RestCompletionOverlay() {
       id: String(handIndex),
       kind: PIECE_CARD,
       artId: cardId,
-      name: formatCardName(cardId),
+      name: formatEntityName(cardId),
       onPick: () => sendAction(action),
     }];
   });
 
   if (pieces.length === 0) {
+    const plates = [
+      { id: ACTION_COMPLETE_REST, text: FINISH_RESTING },
+      ...(healUnitButton ? [{ id: HEAL_UNIT_PLATE_ID, text: HEAL_UNIT_LABEL }] : []),
+    ];
     return (
       <TableQuestion>
         <ChoicePlates
           question="Your hand is empty"
           note="There is nothing left to discard."
-          plates={[{ id: ACTION_COMPLETE_REST, text: FINISH_RESTING }]}
-          onSelect={() => sendAction(firstAction)}
+          plates={plates}
+          onSelect={(id) => {
+            if (id === HEAL_UNIT_PLATE_ID) healUnitButton?.onClick();
+            else sendAction(firstAction);
+          }}
           onUndo={undo?.onClick}
         />
       </TableQuestion>
@@ -109,6 +126,7 @@ export function RestCompletionOverlay() {
             : undefined
       }
       groups={[{ id: ACTION_COMPLETE_REST, pieces }]}
+      extraAction={healUnitButton}
       undo={undo}
     />
   );

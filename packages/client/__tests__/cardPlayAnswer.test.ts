@@ -17,7 +17,6 @@ const sentPlay: CardInteractionState = {
   snapshotEpoch: SENT_AT_EPOCH,
   playability: {} as PlayableCard,
   cardActions: { handIndex: 0, cardId: CARD_MARCH, powered: [], sideways: [] },
-  sourceRect: {} as DOMRect,
 };
 
 const question: RustPendingInfo = { kind: "choice", label: "Choose an option", options: ["Move 3"] };

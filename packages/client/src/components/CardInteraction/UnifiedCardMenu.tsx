@@ -8,7 +8,7 @@
  */
 
 import { useCallback, useEffect, useMemo, type CSSProperties, type ReactNode } from "react";
-import type { BasicManaColor, SidewaysAs } from "@mage-knight/shared";
+import { formatEntityName, type BasicManaColor, type SidewaysAs } from "@mage-knight/shared";
 import type { CardId } from "../../rust/types";
 import { useGame } from "../../hooks/useGame";
 import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
@@ -25,8 +25,7 @@ import {
   getCardColor,
   getCardSpriteStyle,
 } from "../../utils/cardAtlas";
-import { formatCardName } from "../../utils/formatCardName";
-import { ChoicePlates, getChoiceQuestion, getDistinctAnswers, getOnlyPayment } from "../ChoicePlates";
+import { ChoicePlates, getChoiceQuestion, getOnlyPayment } from "../ChoicePlates";
 import { ManaPiece } from "../ManaPiece";
 import {
   TableGlyph,
@@ -144,20 +143,30 @@ export function UnifiedCardMenu() {
     dispatch(answer);
     if (answer.type !== CARD_INTERACTION_ENGINE_CHOICE_REQUIRED) return;
 
-    // Two dice of the color you just paid with are no decision. This only
-    // follows a play, so taking it back with Undo doesn't pay again.
+    // Only auto-pay when there is a single actual payment option and no Undo
+    // choice would be skipped.
+    if (canUndo) return;
     const payment = getOnlyPayment(getAnswers(choiceOptions, answer.pendingChoice.options));
     if (!payment) return;
-    sendAction(payment.action, epoch);
+    if (sendAction(payment.action, epoch) === false) return;
     dispatch({ type: CARD_INTERACTION_SELECT_CHOICE, choiceIndex: payment.choiceIndex, snapshotEpoch: epoch });
-  }, [interactionState, epoch, choiceOptions, player?.pending, dispatch, sendAction]);
+  }, [interactionState, epoch, choiceOptions, player?.pending, canUndo, dispatch, sendAction]);
 
-  // A play the server never answers must not hold the hand hostage.
+  // If keyboard Undo or another update clears the pending choice while the card is held up, release it.
   useEffect(() => {
-    if (interactionState.type !== "completing") return;
+    if (interactionState.type === "effect-choice" && (!player?.pending || choiceOptions.length === 0)) {
+      dispatch({ type: CARD_INTERACTION_ACTION_COMPLETED });
+    }
+  }, [interactionState.type, player?.pending, choiceOptions.length, dispatch]);
+
+  // A play the server never answers must not hold the hand hostage. Each new
+  // completing epoch gets its own full timeout window.
+  const completingEpoch = interactionState.type === "completing" ? interactionState.snapshotEpoch : null;
+  useEffect(() => {
+    if (completingEpoch === null) return;
     const timeout = setTimeout(() => dispatch({ type: CARD_INTERACTION_ACTION_COMPLETED }), UNANSWERED_PLAY_MS);
     return () => clearTimeout(timeout);
-  }, [interactionState.type, dispatch]);
+  }, [completingEpoch, dispatch]);
 
   const handleUndo = useCallback(() => {
     sendAction(ACTION_UNDO);
@@ -188,8 +197,8 @@ export function UnifiedCardMenu() {
         dispatch({ type: CARD_INTERACTION_CLOSE_MENU });
         return;
       }
+      if (sendAction(selection.action, selection.epoch) === false) return;
       playSound("cardPlay");
-      sendAction(selection.action, selection.epoch);
       // Payment is part of the action, so a powered play completes like a basic one.
       dispatch(
         option.sidewaysAs
@@ -204,8 +213,8 @@ export function UnifiedCardMenu() {
     (id: string) => {
       const option = choiceOptions.find((entry) => String(entry.choiceIndex) === id);
       if (!option) return;
+      if (sendAction(option.action) === false) return;
       playSound("cardPlay");
-      sendAction(option.action);
       dispatch({ type: CARD_INTERACTION_SELECT_CHOICE, choiceIndex: option.choiceIndex, snapshotEpoch: epoch });
     },
     [choiceOptions, sendAction, dispatch, epoch]
@@ -216,13 +225,14 @@ export function UnifiedCardMenu() {
   }
 
   const { cardId } = interactionState;
-  const cardName = formatCardName(cardId);
+  const cardName = formatEntityName(cardId);
   const stage = getCardStageRect(viewport);
   const aside = getCardStageAsideLayout(viewport, stage);
   const asideClassName = [
     "card-stage__beside",
     aside.placement === "above" && "card-stage__beside--above",
     aside.isNarrow && "card-stage__beside--narrow",
+    aside.isShort && "card-stage__beside--short",
   ]
     .filter(Boolean)
     .join(" ");
@@ -232,7 +242,7 @@ export function UnifiedCardMenu() {
       : { left: aside.left, top: aside.top, width: aside.maxWidth, height: aside.maxHeight };
 
   if (interactionState.type === "effect-choice") {
-    const { pendingChoice } = interactionState;
+    const pendingChoice = player?.pending ?? interactionState.pendingChoice;
     const answers = getAnswers(choiceOptions, pendingChoice.options);
     return (
       <CardStage label={cardName}>
@@ -242,7 +252,7 @@ export function UnifiedCardMenu() {
         <div className={asideClassName} style={asideStyle}>
           <ChoicePlates
             question={getChoiceQuestion(pendingChoice.label, answers)}
-            plates={getDistinctAnswers(answers)}
+            plates={answers}
             onSelect={handleChoice}
             onUndo={canUndo ? handleUndo : undefined}
           />

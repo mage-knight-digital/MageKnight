@@ -50,6 +50,8 @@ interface PiecePickerProps {
   readonly confirm?: PickerButton;
   /** Leaves without taking anything, where the rules allow it. */
   readonly decline?: PickerButton;
+  /** Optional side action reachable without leaving the picker (e.g. healing a Unit while resting). */
+  readonly extraAction?: PickerButton;
   readonly undo?: PickerButton;
   readonly testId?: string;
   readonly phase?: string;
@@ -71,7 +73,7 @@ function Group({ group, height }: { readonly group: PieceGroup; readonly height:
   );
 }
 
-export function PiecePicker({ question, note, groups, confirm, decline, undo, testId, phase }: PiecePickerProps) {
+export function PiecePicker({ question, note, groups, confirm, decline, extraAction, undo, testId, phase }: PiecePickerProps) {
   const viewport = useViewport();
   const height = getPieceHeight(
     viewport,
@@ -88,12 +90,17 @@ export function PiecePicker({ question, note, groups, confirm, decline, undo, te
         {groups.map((group) => (
           <Group key={group.id} group={group} height={height} />
         ))}
-        {(confirm ?? decline ?? undo) && (
+        {(confirm ?? decline ?? extraAction ?? undo) && (
           <div className="piece-picker__buttons">
             {undo && (
               <button type="button" className="piece-picker__button" onClick={undo.onClick} data-testid={undo.testId}>
                 <TableGlyph name={TABLE_GLYPH_UNDO} />
                 {undo.label}
+              </button>
+            )}
+            {extraAction && (
+              <button type="button" className="piece-picker__button" onClick={extraAction.onClick} data-testid={extraAction.testId}>
+                {extraAction.label}
               </button>
             )}
             {decline && (

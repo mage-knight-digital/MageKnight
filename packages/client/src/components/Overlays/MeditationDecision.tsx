@@ -3,12 +3,12 @@
  * Deed deck: first pick them, then say where they go.
  */
 
+import { formatEntityName } from "@mage-knight/shared";
 import type { CardId } from "../../rust/types";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { findAction } from "../../rust/legalActionUtils";
 import { actionData, isAction, type LegalAction } from "../../rust/types";
-import { formatCardName } from "../../utils/formatCardName";
 import { ChoicePlates } from "../ChoicePlates";
 import { PIECE_CARD, PiecePicker } from "../PiecePicker";
 import { TableQuestion } from "../TableQuestion";
@@ -41,7 +41,7 @@ function describePlacement({ index, onTop }: MeditationStep, cards: readonly Car
   const first = cards[index];
   const second = cards[1 - index];
   if (cards.length !== 2 || !first || !second || first === second) return place;
-  return `${place}: ${formatCardName(first)}, then ${formatCardName(second)}`;
+  return `${place}: ${formatEntityName(first)}, then ${formatEntityName(second)}`;
 }
 
 export function MeditationDecision() {
@@ -78,7 +78,7 @@ export function MeditationDecision() {
       id: String(index),
       kind: PIECE_CARD,
       artId: cardId,
-      name: formatCardName(cardId),
+      name: formatEntityName(cardId),
       onPick: () => sendAction(action),
     }];
   });

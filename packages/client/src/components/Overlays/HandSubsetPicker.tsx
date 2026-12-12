@@ -3,10 +3,10 @@
  * others. The engine keeps track of what has been picked.
  */
 
+import { formatEntityName } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { extractSubsetSelectOptions, findAction } from "../../rust/legalActionUtils";
-import { formatCardName } from "../../utils/formatCardName";
 import { PIECE_CARD, PiecePicker } from "../PiecePicker";
 
 const ACTION_CONFIRM = "SubsetConfirm";
@@ -41,11 +41,13 @@ export function HandSubsetPicker({ pendingKind, question, note }: HandSubsetPick
         id: pendingKind,
         pieces: hand.map((cardId, index) => {
           const action = options.get(index);
+          const name = formatEntityName(cardId);
           return {
             id: `${cardId}-${index}`,
             kind: PIECE_CARD,
             artId: cardId,
-            name: formatCardName(cardId),
+            name,
+            caption: name,
             isPicked: picked.has(index),
             onPick: action ? () => sendAction(action) : undefined,
           };

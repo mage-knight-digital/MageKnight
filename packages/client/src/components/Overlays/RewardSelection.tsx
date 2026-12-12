@@ -7,7 +7,7 @@
  *   need room under your Command tokens.
  */
 
-import { getUnit } from "@mage-knight/shared";
+import { formatEntityName, getUnit } from "@mage-knight/shared";
 import { useState } from "react";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
@@ -17,7 +17,6 @@ import {
   extractRewardSelectionActions,
 } from "../../rust/legalActionUtils";
 import type { LegalAction } from "../../rust/types";
-import { formatCardName } from "../../utils/formatCardName";
 import { ChoicePlates } from "../ChoicePlates";
 import { PIECE_CARD, PIECE_UNIT, PiecePicker, type PieceGroup } from "../PiecePicker";
 import { TableQuestion } from "../TableQuestion";
@@ -33,7 +32,7 @@ interface CardReward {
 }
 
 function nameUnit(unitId: string): string {
-  return getUnit(unitId)?.name ?? formatCardName(unitId);
+  return getUnit(unitId)?.name ?? formatEntityName(unitId);
 }
 
 function CardRewardPicker({ question, rewards, onTake }: {
@@ -51,7 +50,7 @@ function CardRewardPicker({ question, rewards, onTake }: {
           id: `${cardId}-${index}`,
           kind: PIECE_CARD,
           artId: cardId,
-          name: formatCardName(cardId),
+          name: formatEntityName(cardId),
           onPick: () => onTake(action),
         })),
       }]}
@@ -61,8 +60,8 @@ function CardRewardPicker({ question, rewards, onTake }: {
 
 interface DisbandSelection {
   readonly unitInstanceId: string;
+  readonly playerId: string;
   readonly epoch: number;
-  readonly legalActions: readonly LegalAction[];
 }
 
 export function RewardSelection() {
@@ -88,7 +87,7 @@ export function RewardSelection() {
         <ChoicePlates
           question={question}
           note="You rolled gold, so the color is yours to name."
-          plates={colors.map(({ color }) => ({ id: color, text: `${formatCardName(color)} crystal` }))}
+          plates={colors.map(({ color }) => ({ id: color, text: `${formatEntityName(color)} crystal` }))}
           onSelect={(id) => {
             const option = colors.find(({ color }) => color === id);
             if (option) sendAction(option.action);
@@ -112,7 +111,7 @@ export function RewardSelection() {
     disbandUnitOptions.some(({ unitInstanceId }) => unitInstanceId === instanceId)
   );
   const selectedUnitId =
-    selection && selection.epoch === epoch && selection.legalActions === legalActions
+    selection && selection.epoch === epoch && selection.playerId === player.id
       ? selection.unitInstanceId
       : null;
   const leavingId = leavingUnits.find(({ instanceId }) => instanceId === selectedUnitId)?.instanceId;
@@ -130,34 +129,42 @@ export function RewardSelection() {
     groups.push({
       id: "leaving",
       heading: "Who leaves to make room?",
-      pieces: leavingUnits.map(({ instanceId, unitId }) => ({
-        id: instanceId,
-        kind: PIECE_UNIT,
-        artId: unitId,
-        name: nameUnit(unitId),
-        isPicked: instanceId === leavingId,
-        onPick: () => setSelection({ unitInstanceId: instanceId, epoch, legalActions }),
-      })),
+      pieces: leavingUnits.map(({ instanceId, unitId }) => {
+        const name = nameUnit(unitId);
+        return {
+          id: instanceId,
+          kind: PIECE_UNIT,
+          artId: unitId,
+          name,
+          caption: name,
+          isPicked: instanceId === leavingId,
+          onPick: () => setSelection({ unitInstanceId: instanceId, playerId: player.id, epoch }),
+        };
+      }),
     });
   }
   if (offered.length > 0) {
     groups.push({
       id: "offered",
       heading: needsRoom ? "Who joins you instead?" : undefined,
-      pieces: offered.map(({ unitId, action }, index) => ({
-        id: `${unitId}-${index}`,
-        kind: PIECE_UNIT,
-        artId: unitId,
-        name: nameUnit(unitId),
-        // Waits, dimmed, until you have said who leaves.
-        isPicked: needsRoom ? false : undefined,
-        onPick: action
-          ? () => {
-              setSelection(null);
-              sendAction(action);
-            }
-          : undefined,
-      })),
+      pieces: offered.map(({ unitId, action }, index) => {
+        const name = nameUnit(unitId);
+        return {
+          id: `${unitId}-${index}`,
+          kind: PIECE_UNIT,
+          artId: unitId,
+          name,
+          caption: name,
+          // Waits, dimmed, until you have said who leaves.
+          isPicked: needsRoom ? false : undefined,
+          onPick: action
+            ? () => {
+                setSelection(null);
+                sendAction(action);
+              }
+            : undefined,
+        };
+      }),
     });
   }
 

@@ -97,15 +97,23 @@ export function getRaisedPose(
   viewport: Viewport,
   card: { readonly width: number; readonly height: number },
 ): CardPose {
-  const scale = Math.max(1, (viewport.height * HOVER_HEIGHT_SHARE) / (card.height * placement.scale));
+  const desiredScale = Math.max(1, (viewport.height * HOVER_HEIGHT_SHARE) / (card.height * placement.scale));
+  const maxWidthScale = Math.max(0.1, (viewport.width - SCREEN_MARGIN * 2) / (card.width * placement.scale));
+  const maxHeightScale = Math.max(0.1, (viewport.height - SCREEN_MARGIN * 2) / (card.height * placement.scale));
+  const scale = Math.min(desiredScale, maxWidthScale, maxHeightScale);
+
   const halfWidth = (card.width * scale * placement.scale) / 2;
+  const raisedHeight = card.height * scale * placement.scale;
+  const minX = halfWidth + SCREEN_MARGIN;
+  const maxX = viewport.width - halfWidth - SCREEN_MARGIN;
   const restScreenX = placement.x + rest.x * placement.scale;
-  const screenX = Math.min(
-    Math.max(restScreenX, halfWidth + SCREEN_MARGIN),
-    viewport.width - halfWidth - SCREEN_MARGIN,
-  );
+  const screenX = minX > maxX ? viewport.width / 2 : Math.min(Math.max(restScreenX, minX), maxX);
+
+  const minY = raisedHeight + SCREEN_MARGIN;
+  const maxY = viewport.height - SCREEN_MARGIN;
   const restScreenY = placement.y + rest.y * placement.scale;
-  const screenY = Math.min(restScreenY, viewport.height - SCREEN_MARGIN);
+  const screenY = minY > maxY ? viewport.height / 2 + raisedHeight / 2 : Math.min(Math.max(restScreenY, minY), maxY);
+
   return {
     x: (screenX - placement.x) / placement.scale,
     y: (screenY - placement.y) / placement.scale,

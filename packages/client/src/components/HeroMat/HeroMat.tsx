@@ -1,5 +1,6 @@
 import { useId, useMemo, type ReactNode } from "react";
 import {
+  formatEntityName,
   HERO_NAMES,
   MANA_BLUE,
   MANA_GREEN,
@@ -17,7 +18,6 @@ import { useViewport } from "../../hooks/useViewport";
 import { extractTurnOptions } from "../../rust/legalActionUtils";
 import type { LegalAction, TacticId } from "../../rust/types";
 import { getCrystalSpriteStyle, getTacticSpriteStyle } from "../../utils/cardAtlas";
-import { formatCardName } from "../../utils/formatCardName";
 import { skillImagePath } from "../../utils/skillImagePath";
 import { getSkillText } from "../../data/skillTexts";
 import { getTableUnit } from "../../utils/tableLayout";
@@ -73,7 +73,7 @@ interface TacticCardProps {
 }
 
 function TacticCard({ tacticId, isFlipped, height, action, onUse }: TacticCardProps) {
-  const name = formatCardName(tacticId);
+  const name = formatEntityName(tacticId);
   const sprite = getTacticSpriteStyle(tacticId, height);
   const closeUp = getTacticSpriteStyle(tacticId, height * TACTIC_CLOSE_UP_SCALE);
   const className = isFlipped ? "hero-mat__tactic hero-mat__tactic--spent" : "hero-mat__tactic";
@@ -139,7 +139,7 @@ export function HeroMat({ tabs }: HeroMatProps) {
               key={skillId}
               skillId={skillId}
               action={skillActions.usable.get(skillId)}
-              label={formatCardName(skillId)}
+              label={formatEntityName(skillId)}
               onUse={handleUse}
             />
           ))}
@@ -148,7 +148,7 @@ export function HeroMat({ tabs }: HeroMatProps) {
               key={`return-${skillId}`}
               skillId={skillId}
               action={action}
-              label={`Return ${formatCardName(skillId)}`}
+              label={`Return ${formatEntityName(skillId)}`}
               onUse={handleUse}
             />
           ))}

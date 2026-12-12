@@ -3,11 +3,11 @@
  * card from your discard pile back into your hand.
  */
 
+import { formatEntityName } from "@mage-knight/shared";
 import type { CardId } from "../../rust/types";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { actionData, isAction, type LegalAction } from "../../rust/types";
-import { formatCardName } from "../../utils/formatCardName";
 import { PIECE_CARD, PiecePicker } from "../PiecePicker";
 
 const PENDING_KIND_CRYSTAL_JOY_RECLAIM = "crystal_joy_reclaim";
@@ -41,7 +41,7 @@ export function CrystalJoyReclaimDecision() {
       id: String(decision.discard_index),
       kind: PIECE_CARD,
       artId: cardId,
-      name: formatCardName(cardId),
+      name: formatEntityName(cardId),
       onPick: () => sendAction(action),
     }];
   });

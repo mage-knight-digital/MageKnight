@@ -27,12 +27,31 @@ describe("hand fan", () => {
       for (const rest of getRestPoses(count, CARD.width, "ready")) {
         const raised = getRaisedPose(rest, placement, VIEWPORT, CARD);
         expect(CARD.height * raised.scale * placement.scale).toBeCloseTo(VIEWPORT.height / 2, 5);
-        expect(placement.y + raised.y * placement.scale).toBeLessThanOrEqual(VIEWPORT.height);
+        const screenBottom = placement.y + raised.y * placement.scale;
+        const screenTop = screenBottom - CARD.height * raised.scale * placement.scale;
+        expect(screenBottom).toBeLessThanOrEqual(VIEWPORT.height);
+        expect(screenTop).toBeGreaterThanOrEqual(0);
         const screenX = placement.x + raised.x * placement.scale;
         const halfWidth = (CARD.width * raised.scale * placement.scale) / 2;
         expect(screenX - halfWidth).toBeGreaterThanOrEqual(0);
         expect(screenX + halfWidth).toBeLessThanOrEqual(VIEWPORT.width);
       }
+    }
+  });
+
+  it("caps raised-card bounds inside all four edges of a narrow 320x900 viewport", () => {
+    const narrow = { width: 320, height: 900 };
+    const placement = getHandPlacement("ready", narrow, getHandWidth(5, CARD.width, "ready"), CARD.height);
+    for (const rest of getRestPoses(5, CARD.width, "ready")) {
+      const raised = getRaisedPose(rest, placement, narrow, CARD);
+      const halfWidth = (CARD.width * raised.scale * placement.scale) / 2;
+      const raisedHeight = CARD.height * raised.scale * placement.scale;
+      const screenX = placement.x + raised.x * placement.scale;
+      const screenBottom = placement.y + raised.y * placement.scale;
+      expect(screenX - halfWidth).toBeGreaterThanOrEqual(0);
+      expect(screenX + halfWidth).toBeLessThanOrEqual(narrow.width);
+      expect(screenBottom - raisedHeight).toBeGreaterThanOrEqual(0);
+      expect(screenBottom).toBeLessThanOrEqual(narrow.height);
     }
   });
 });
@@ -74,5 +93,15 @@ describe("card stage", () => {
       expect(aside.left + aside.maxWidth).toBeLessThanOrEqual(viewport.width);
       expect(aside.top + aside.maxHeight).toBeLessThanOrEqual(viewport.height);
     }
+
+    // In a very short viewport (480x240), the above-card slot switches to full-height compact scrolling
+    // so choice plates are never collapsed to zero height above the card.
+    const shortViewport = { width: 480, height: 240 };
+    const shortStage = getCardStageRect(shortViewport);
+    const shortAside = getCardStageAsideLayout(shortViewport, shortStage);
+    expect(shortAside.placement).toBe("above");
+    expect(shortAside.isShort).toBe(true);
+    expect(shortAside.maxHeight).toBeGreaterThanOrEqual(200);
+    expect(shortAside.top + shortAside.maxHeight).toBeLessThanOrEqual(shortViewport.height);
   });
 });

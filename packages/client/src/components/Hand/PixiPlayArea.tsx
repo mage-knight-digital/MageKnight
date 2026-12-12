@@ -7,11 +7,10 @@
 
 import { useEffect, useRef } from "react";
 import { Container, Graphics, Sprite } from "pixi.js";
-import { MANA_BLUE, MANA_GREEN, MANA_RED, MANA_WHITE, type BasicManaColor } from "@mage-knight/shared";
+import { formatEntityName, MANA_BLUE, MANA_GREEN, MANA_RED, MANA_WHITE, type BasicManaColor } from "@mage-knight/shared";
 import { usePixiApp } from "../../contexts/PixiAppContext";
 import { useViewport } from "../../hooks/useViewport";
 import type { CardFanViewMode } from "../../utils/cardFanLayout";
-import { formatCardName } from "../../utils/formatCardName";
 import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
 import { getCardTexture } from "../../utils/pixiTextureLoader";
 import { prefersReducedMotion } from "../../utils/reducedMotion";
@@ -39,7 +38,7 @@ interface PixiPlayAreaProps {
 }
 
 function describeCard(card: PlayedCard): string {
-  const name = formatCardName(card.cardId);
+  const name = formatEntityName(card.cardId);
   if (card.isSideways) return `${name}, turned sideways`;
   return card.isPowered ? `${name}, powered` : name;
 }
@@ -186,14 +185,14 @@ export function PixiPlayArea({ cards, viewMode, isVisible }: PixiPlayAreaProps) 
         if (skipsMotion) {
           container.position.set(slot.x, slot.y);
           container.rotation = slot.rotation;
-          container.scale.set(1);
+          container.scale.set(slot.scale);
           return;
         }
         animationManager.animate(`played-${card.key}`, container, {
           endX: slot.x,
           endY: slot.y,
           endRotation: slot.rotation,
-          endScale: 1,
+          endScale: slot.scale,
           duration: existing ? SHIFT_DURATION_MS : LAY_DOWN_DURATION_MS,
           easing: Easing.easeOutCubic,
         });
