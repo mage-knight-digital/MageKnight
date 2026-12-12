@@ -103,6 +103,31 @@ function resolveViewFromLocation(): AppView {
 const RUNTIME_RUST_CONFIG = getRuntimeRustConfig();
 const REPLAY_MODE_REQUESTED = isReplayModeRequested();
 
+function GameShell({ onReturnToMenu }: { readonly onReturnToMenu?: () => void }) {
+  return (
+    <TurnNotificationProvider>
+      <AnimationDispatcherProvider>
+        <GameIntroProvider>
+          <CinematicProvider>
+            <OverlayProvider>
+              <DebugDisplayProvider>
+                <PixiAppProvider>
+                  <CardMenuPositionProvider>
+                    <CardInteractionProvider>
+                      <GameView onReturnToMenu={onReturnToMenu} />
+                      <DebugPanel />
+                    </CardInteractionProvider>
+                  </CardMenuPositionProvider>
+                </PixiAppProvider>
+              </DebugDisplayProvider>
+            </OverlayProvider>
+          </CinematicProvider>
+        </GameIntroProvider>
+      </AnimationDispatcherProvider>
+    </TurnNotificationProvider>
+  );
+}
+
 export function App() {
   const [view, setView] = useState<AppView>(() => resolveViewFromLocation());
   const [isCreatingRoom, setIsCreatingRoom] = useState(false);
@@ -217,29 +242,6 @@ export function App() {
     });
   }, []);
 
-  const gameShell = (
-    <TurnNotificationProvider>
-      <AnimationDispatcherProvider>
-        <GameIntroProvider>
-          <CinematicProvider>
-            <OverlayProvider>
-              <DebugDisplayProvider>
-                <PixiAppProvider>
-                  <CardMenuPositionProvider>
-                    <CardInteractionProvider>
-                      <GameView />
-                      <DebugPanel />
-                    </CardInteractionProvider>
-                  </CardMenuPositionProvider>
-                </PixiAppProvider>
-              </DebugDisplayProvider>
-            </OverlayProvider>
-          </CinematicProvider>
-        </GameIntroProvider>
-      </AnimationDispatcherProvider>
-    </TurnNotificationProvider>
-  );
-
   // Replay mode: load artifact, then play back through existing UI
   if (REPLAY_MODE_REQUESTED) {
     if (!replayArtifact || !replayPlayerId) {
@@ -247,7 +249,7 @@ export function App() {
     }
     return (
       <ReplayProvider artifact={replayArtifact} playerId={replayPlayerId} artifactName={replayArtifactName ?? undefined}>
-        {gameShell}
+        <GameShell />
       </ReplayProvider>
     );
   }
@@ -332,7 +334,7 @@ export function App() {
         onExitOnline={handleExitOnline}
         onInvalidOnlineSession={handleInvalidOnlineSession}
       >
-        {gameShell}
+        <GameShell onReturnToMenu={handleExitOnline} />
       </GameProvider>
     );
   }
@@ -346,7 +348,7 @@ export function App() {
       playerId={RUNTIME_RUST_CONFIG.playerId}
       onExitLocal={navigateToMenu}
     >
-      {gameShell}
+      <GameShell onReturnToMenu={navigateToMenu} />
     </GameProvider>
   );
 }

@@ -874,6 +874,27 @@ pub struct CooperativeAssaultProposal {
     pub accepted_player_idxs: Vec<usize>,
 }
 
+/// Post-assault Step 8 end-of-turn sequence across cooperative assault participants.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CooperativeAssaultEndTurn {
+    /// Player index of the proposer (who owns `state.current_player_index`).
+    pub proposer_idx: usize,
+    /// Remaining participants in cyclic Round Order starting with the proposer.
+    /// `participant_order[0]` is currently taking their Step 8 window.
+    pub participant_order: Vec<PlayerId>,
+    /// Participants that have already completed Step 8 in cyclic Round Order,
+    /// preserved for deferred end-of-round evaluation after all participants draw.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub completed_participants: Vec<PlayerId>,
+    /// Whether the proposer finished Step 8 with Time Bending (`Space Bending` powered) active.
+    #[serde(default)]
+    pub proposer_time_bending: bool,
+    /// Unresolved turn-start tactic pending (`Rethink`, `ManaSteal`, `Preparation`, `SparingPower`)
+    /// stashed while the current invitee takes their Step 8 window and restored afterward.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stashed_turn_start_pending: Option<crate::pending::ActivePending>,
+}
+
 /// Skill-specific payload for an unreturned interactive skill placed in the center.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum InteractiveSkillPayload {
@@ -1058,6 +1079,8 @@ pub struct GameState {
 
     // Cooperative
     pub pending_cooperative_assault: Option<CooperativeAssaultProposal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_cooperative_assault_end_turn: Option<CooperativeAssaultEndTurn>,
     pub final_score_result: Option<crate::scoring::FinalScoreResult>,
 
     // Interactive skill center

@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 /// How the base score (before achievements/modules) is determined.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum BaseScoreMode {
     /// Each player's own Fame.
@@ -30,6 +31,7 @@ pub enum BaseScoreMode {
 
 /// How achievements are compared between players.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum AchievementMode {
     /// Compare players, award titles (+3/-3 for winner, +1/-1 for ties).
@@ -46,6 +48,7 @@ pub enum AchievementMode {
 
 /// The six standard achievement categories.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum AchievementCategory {
     /// +2 per Spell, +1 per Advanced Action.
@@ -78,6 +81,7 @@ pub const ALL_ACHIEVEMENT_CATEGORIES: [AchievementCategory; 6] = [
 
 /// Types of optional scoring modules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ScoringModuleType {
     CityConquest,
@@ -109,15 +113,27 @@ pub enum ExpansionId {
 
 /// Override scoring parameters for a specific achievement category.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct AchievementCategoryOverride {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub points_per_item: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub title_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub title_bonus: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub title_tied_bonus: Option<i32>,
 }
 
 /// Configuration for the achievement system within a scenario.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct AchievementsConfig {
     pub enabled: bool,
     pub mode: AchievementMode,
@@ -131,6 +147,8 @@ pub struct AchievementsConfig {
 
 /// City conquest scoring module.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct CityConquestModuleConfig {
     pub leader_points: i32,
     pub participant_points: i32,
@@ -143,6 +161,8 @@ pub struct CityConquestModuleConfig {
 ///
 /// Only awarded when the scenario objective was achieved.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct TimeEfficiencyModuleConfig {
     /// Points for each full Round left unplayed when the game ended.
     pub points_per_early_round: i32,
@@ -157,22 +177,32 @@ pub const OBJECTIVE_CITIES_CONQUERED: &str = "cities_conquered";
 
 /// Objective configuration within a scoring module.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct ObjectiveConfig {
     pub id: String,
     pub description: String,
     pub points_each: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub all_completed_bonus: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub every_player_participated_bonus: Option<i32>,
 }
 
 /// Objective completion scoring module.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct ObjectiveCompletionModuleConfig {
     pub objectives: Vec<ObjectiveConfig>,
 }
 
 /// Mine scoring module.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct MineModuleConfig {
     pub countryside_points: i32,
     pub core_points: i32,
@@ -183,17 +213,31 @@ pub struct MineModuleConfig {
 
 /// Relic scoring module.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct RelicModuleConfig {
     pub points_per_piece: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub every_player_found_bonus: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub all_pieces_found_bonus: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub title_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub title_bonus: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub title_tied_bonus: Option<i32>,
 }
 
 /// Faction scoring module.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct FactionModuleConfig {
     pub faction_name: String,
     pub title_name: String,
@@ -203,6 +247,8 @@ pub struct FactionModuleConfig {
 
 /// Volkare scoring module.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct VolkareModuleConfig {
     pub base_bonus: i32,
     pub points_per_card: i32,
@@ -211,6 +257,7 @@ pub struct VolkareModuleConfig {
 
 /// Tagged union of all scoring module configurations.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ScoringModuleConfig {
     CityConquest(CityConquestModuleConfig),
@@ -228,6 +275,8 @@ pub enum ScoringModuleConfig {
 
 /// Full scoring configuration for a scenario.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct ScenarioScoringConfig {
     pub base_score_mode: BaseScoreMode,
     pub achievements: AchievementsConfig,
@@ -269,6 +318,8 @@ pub const POINTS_PER_WOUND: i32 = -2;
 
 /// Score breakdown for a single achievement category.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct AchievementCategoryScore {
     pub category: AchievementCategory,
     /// Base points before title bonus.
@@ -283,6 +334,8 @@ pub struct AchievementCategoryScore {
 
 /// Achievement scoring result for one player.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct AchievementScoreResult {
     pub category_scores: Vec<AchievementCategoryScore>,
     pub total_achievement_points: i32,
@@ -290,14 +343,20 @@ pub struct AchievementScoreResult {
 
 /// Breakdown line for a scoring module.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct ModuleScoreBreakdown {
     pub description: String,
     pub points: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub quantity: Option<u32>,
 }
 
 /// Title info for a scoring module.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct ModuleTitle {
     pub name: String,
     pub bonus: i32,
@@ -306,18 +365,26 @@ pub struct ModuleTitle {
 
 /// Module scoring result for one player.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct ModuleScoreResult {
     pub module_type: ScoringModuleType,
     pub points: i32,
     pub breakdown: Vec<ModuleScoreBreakdown>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub title: Option<ModuleTitle>,
 }
 
 /// Full scoring result for one player.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct PlayerScoreResult {
     pub player_id: String,
     pub base_score: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub achievements: Option<AchievementScoreResult>,
     pub module_results: Vec<ModuleScoreResult>,
     pub total_score: i32,
@@ -325,6 +392,8 @@ pub struct PlayerScoreResult {
 
 /// Complete final scoring result for the game.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct FinalScoreResult {
     pub config: ScenarioScoringConfig,
     pub player_results: Vec<PlayerScoreResult>,
@@ -334,6 +403,7 @@ pub struct FinalScoreResult {
     /// Whether the scenario objective was achieved (e.g. all cities conquered).
     /// `None` for scenarios without a pass/fail objective (round limit only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub objective_completed: Option<bool>,
 }
 

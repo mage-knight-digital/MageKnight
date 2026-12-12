@@ -88,6 +88,12 @@ pub(crate) fn play_card_with_undo(
     let card_def = get_card(card_id.as_str()).ok_or(CardPlayError::CardNotFound)?;
 
     let mode = if powered { EffectMode::Powered } else { EffectMode::Basic };
+    if powered
+        && card_id.as_str() == mk_data::cards::CARD_SPACE_BENDING
+        && crate::cooperative_assault::is_time_bending_blocked(state, player_idx)
+    {
+        return Err(CardPlayError::NotPowerable);
+    }
     let cost = card_payment::cost(&card_def, mode, override_mana_color)
         .ok_or(CardPlayError::NotPowerable)?;
     let payments = match cost {

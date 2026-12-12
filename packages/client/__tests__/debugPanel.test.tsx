@@ -231,6 +231,7 @@ describe("Issue #1214: Read-only Rust Diagnostics Debug Panel", () => {
             attack: 3,
             attackElement: "physical",
             armor: 3,
+            effectiveArmor: 3,
             fame: 2,
             abilities: [],
             resistances: [],

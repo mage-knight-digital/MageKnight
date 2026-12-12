@@ -1,0 +1,548 @@
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import {
+  ACHIEVEMENT_GREATEST_ADVENTURER,
+  ACHIEVEMENT_GREATEST_BEATING,
+  ACHIEVEMENT_GREATEST_CONQUEROR,
+  ACHIEVEMENT_GREATEST_KNOWLEDGE,
+  ACHIEVEMENT_GREATEST_LEADER,
+  ACHIEVEMENT_GREATEST_LOOT,
+  ALL_ACHIEVEMENT_CATEGORIES,
+  HERO_NAMES,
+  SCORING_MODULE_CITY_CONQUEST,
+  SCORING_MODULE_FACTION,
+  SCORING_MODULE_MINE,
+  SCORING_MODULE_OBJECTIVE_COMPLETION,
+  SCORING_MODULE_RELIC,
+  SCORING_MODULE_TIME_EFFICIENCY,
+  SCORING_MODULE_VOLKARE,
+  type ClientPlayer,
+} from "@mage-knight/shared";
+import type {
+  AchievementCategory,
+  FinalScoreResult,
+  PlayerScoreResult,
+  ScoringModuleType,
+} from "../../rust";
+import { useGame } from "../../hooks/useGame";
+import { useRegisterOverlay } from "../../contexts/OverlayContext";
+import "./GameOverOverlay.css";
+
+const OBJECTIVE_CITIES_CONQUERED = "cities_conquered";
+
+const ACHIEVEMENT_LABELS: Record<AchievementCategory, string> = {
+  [ACHIEVEMENT_GREATEST_KNOWLEDGE]: "Greatest Knowledge",
+  [ACHIEVEMENT_GREATEST_LOOT]: "Greatest Loot",
+  [ACHIEVEMENT_GREATEST_LEADER]: "Greatest Leader",
+  [ACHIEVEMENT_GREATEST_CONQUEROR]: "Greatest Conqueror",
+  [ACHIEVEMENT_GREATEST_ADVENTURER]: "Greatest Adventurer",
+  [ACHIEVEMENT_GREATEST_BEATING]: "Greatest Beating",
+};
+
+const MODULE_LABELS: Record<ScoringModuleType, string> = {
+  [SCORING_MODULE_CITY_CONQUEST]: "City Conquest",
+  [SCORING_MODULE_TIME_EFFICIENCY]: "Time Efficiency",
+  [SCORING_MODULE_OBJECTIVE_COMPLETION]: "Objective Completion",
+  [SCORING_MODULE_MINE]: "Mine Liberation",
+  [SCORING_MODULE_RELIC]: "Relic Hunting",
+  [SCORING_MODULE_FACTION]: "Faction Standing",
+  [SCORING_MODULE_VOLKARE]: "Volkare's Defeat",
+};
+
+export interface GameOverOverlayProps {
+  readonly onReturnToMenu?: () => void;
+}
+
+interface RankedEntry {
+  readonly rank: number;
+  readonly playerId: string;
+  readonly playerName: string;
+  readonly isMe: boolean;
+  readonly isWinner: boolean;
+  readonly score: PlayerScoreResult;
+}
+
+function formatSignedPoints(points: number): string {
+  if (points > 0) return `+${points}`;
+  return String(points);
+}
+
+function resolvePlayerName(playerId: string, players: readonly ClientPlayer[]): string {
+  const player = players.find((p) => p.id === playerId);
+  if (!player) return playerId;
+  return HERO_NAMES[player.hero] ?? player.hero;
+}
+
+function formatObjectiveBanner(result: FinalScoreResult): {
+  readonly text: string;
+  readonly succeeded: boolean;
+} | null {
+  if (result.objectiveCompleted === undefined) {
+    return null;
+  }
+  if (!result.objectiveCompleted) {
+    return { text: "Game Over — Mission Incomplete", succeeded: false };
+  }
+  const isCityObjective = result.config.modules.some(
+    (m) =>
+      m.type === SCORING_MODULE_CITY_CONQUEST ||
+      (m.type === SCORING_MODULE_OBJECTIVE_COMPLETION &&
+        m.objectives.some((o) => o.id === OBJECTIVE_CITIES_CONQUERED))
+  );
+  return {
+    text: isCityObjective
+      ? "Victory — All Cities Conquered!"
+      : "Victory — Mission Accomplished!",
+    succeeded: true,
+  };
+}
+
+export function GameOverOverlay({ onReturnToMenu }: GameOverOverlayProps = {}) {
+  const { state, myPlayerId } = useGame();
+
+  if (!state?.gameEnded) {
+    return null;
+  }
+
+  return (
+    <GameOverScoreboard
+      players={state.players}
+      winningPlayerId={state.winningPlayerId ?? null}
+      finalScore={state.finalScoreResult}
+      myPlayerId={myPlayerId}
+      onReturnToMenu={onReturnToMenu}
+    />
+  );
+}
+
+interface GameOverScoreboardProps {
+  readonly players: readonly ClientPlayer[];
+  readonly winningPlayerId: string | null;
+  readonly finalScore: FinalScoreResult | undefined;
+  readonly myPlayerId: string;
+  readonly onReturnToMenu?: () => void;
+}
+
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const RECONNECT_OVERLAY_SELECTOR = ".online-reconnect-overlay";
+
+function GameOverScoreboard({
+  players,
+  winningPlayerId,
+  finalScore,
+  myPlayerId,
+  onReturnToMenu,
+}: GameOverScoreboardProps) {
+  const [isMinimized, setIsMinimized] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const showScoreboardBtnRef = useRef<HTMLButtonElement>(null);
+
+  useRegisterOverlay(!isMinimized);
+
+  useEffect(() => {
+    if (isMinimized) {
+      showScoreboardBtnRef.current?.focus();
+    } else if (!document.querySelector(RECONNECT_OVERLAY_SELECTOR)) {
+      dialogRef.current?.focus();
+    }
+  }, [isMinimized]);
+
+  const handleDialogKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (document.querySelector(RECONNECT_OVERLAY_SELECTOR)) return;
+
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setIsMinimized(true);
+      return;
+    }
+
+    if (e.key !== "Tab") return;
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    const focusables = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+    if (focusables.length === 0) {
+      e.preventDefault();
+      dialog.focus();
+      return;
+    }
+
+    const first = focusables[0]!;
+    const last = focusables[focusables.length - 1]!;
+    const active = document.activeElement;
+
+    if (e.shiftKey) {
+      if (active === first || active === dialog || !dialog.contains(active)) {
+        e.preventDefault();
+        last.focus();
+      }
+    } else if (active === last || active === dialog || !dialog.contains(active)) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
+
+  const isSoloFailure = players.length === 1 && finalScore?.objectiveCompleted === false;
+
+  const rankedEntries = useMemo<readonly RankedEntry[]>(() => {
+    if (!finalScore) return [];
+    const byId = new Map(finalScore.playerResults.map((pr) => [pr.playerId, pr]));
+    const orderedIds =
+      finalScore.rankings.length > 0
+        ? finalScore.rankings
+        : finalScore.playerResults.map((pr) => pr.playerId);
+
+    const orderedScores: PlayerScoreResult[] = [];
+    for (const id of orderedIds) {
+      const pr = byId.get(id);
+      if (pr) orderedScores.push(pr);
+    }
+    const topScore =
+      orderedScores.length > 0
+        ? Math.max(...orderedScores.map((pr) => pr.totalScore))
+        : 0;
+
+    let currentRank = 1;
+    return orderedScores.map((score, index) => {
+      if (index > 0 && score.totalScore < orderedScores[index - 1]!.totalScore) {
+        currentRank = index + 1;
+      }
+      const isWinner = isSoloFailure
+        ? false
+        : finalScore.isTied
+          ? score.totalScore === topScore
+          : winningPlayerId === score.playerId;
+      return {
+        rank: currentRank,
+        playerId: score.playerId,
+        playerName: resolvePlayerName(score.playerId, players),
+        isMe: score.playerId === myPlayerId,
+        isWinner,
+        score,
+      };
+    });
+  }, [finalScore, isSoloFailure, players, myPlayerId, winningPlayerId]);
+
+  const objectiveBanner = finalScore ? formatObjectiveBanner(finalScore) : null;
+
+  let headline = "Game Over";
+  let subheadline: string | null = null;
+  if (isSoloFailure) {
+    const soloName = resolvePlayerName(players[0]!.id, players);
+    headline = `Defeat — ${soloName}`;
+  } else if (finalScore?.isTied) {
+    headline = "Shared Victory (Tie)";
+    const tiedNames = rankedEntries
+      .filter((entry) => entry.isWinner)
+      .map((entry) => entry.playerName);
+    if (tiedNames.length > 0) {
+      subheadline = `${tiedNames.join(" & ")} tied for highest total score`;
+    }
+  } else if (winningPlayerId) {
+    const winnerName = resolvePlayerName(winningPlayerId, players);
+    headline = players.length === 1 ? `Victory — ${winnerName}` : `${winnerName} Wins!`;
+  }
+
+  if (isMinimized) {
+    return (
+      <div
+        className="game-over-minimized"
+        data-testid="game-over-minimized-bar"
+        role="region"
+        aria-label="Final game summary"
+      >
+        <span className="game-over-minimized__headline">{headline}</span>
+        <div className="game-over-minimized__actions">
+          <button
+            ref={showScoreboardBtnRef}
+            type="button"
+            className="game-over__btn game-over__btn--primary"
+            data-testid="game-over-show-scoreboard"
+            onClick={() => setIsMinimized(false)}
+          >
+            Show Scoreboard
+          </button>
+          {onReturnToMenu && (
+            <button
+              type="button"
+              className="game-over__btn game-over__btn--ghost"
+              data-testid="game-over-return-menu"
+              onClick={onReturnToMenu}
+            >
+              Return to Main Menu
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const hasAchievements = rankedEntries.some((entry) => entry.score.achievements != null);
+  const moduleTypes: ScoringModuleType[] = [];
+  for (const entry of rankedEntries) {
+    for (const mod of entry.score.moduleResults) {
+      if (!moduleTypes.includes(mod.moduleType)) {
+        moduleTypes.push(mod.moduleType);
+      }
+    }
+  }
+  const hasModules = moduleTypes.length > 0;
+
+  return (
+    <div
+      ref={dialogRef}
+      className="game-over-overlay"
+      data-testid="game-over-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="game-over-headline"
+      tabIndex={-1}
+      onKeyDown={handleDialogKeyDown}
+    >
+      <div className="game-over-card">
+        <header className="game-over-card__header">
+          {objectiveBanner && (
+            <div
+              className={`game-over-card__banner ${
+                objectiveBanner.succeeded
+                  ? "game-over-card__banner--success"
+                  : "game-over-card__banner--incomplete"
+              }`}
+              data-testid="game-over-objective-banner"
+            >
+              {objectiveBanner.text}
+            </div>
+          )}
+          <h1
+            id="game-over-headline"
+            className="game-over-card__headline"
+            data-testid="game-over-headline"
+          >
+            {headline}
+          </h1>
+          {subheadline && <p className="game-over-card__subheadline">{subheadline}</p>}
+        </header>
+
+        {rankedEntries.length > 0 ? (
+          <div className="game-over-card__body">
+            <section className="game-over-section" aria-label="Final Standings">
+              <h2 className="game-over-section__title">Final Standings</h2>
+              <table className="game-over-table" data-testid="game-over-standings-table">
+                <thead>
+                  <tr>
+                    <th>Rank</th>
+                    <th>Hero</th>
+                    <th className="game-over-table__num">Base Fame</th>
+                    {hasAchievements && <th className="game-over-table__num">Achievements</th>}
+                    {hasModules && <th className="game-over-table__num">Scenario Bonus</th>}
+                    <th className="game-over-table__num">Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rankedEntries.map((entry) => {
+                    const achievementTotal =
+                      entry.score.achievements?.totalAchievementPoints ?? 0;
+                    const moduleTotal = entry.score.moduleResults.reduce(
+                      (sum, mod) => sum + mod.points,
+                      0
+                    );
+                    return (
+                      <tr
+                        key={entry.playerId}
+                        className={entry.isWinner ? "game-over-table__row--winner" : undefined}
+                        data-testid={`game-over-standing-${entry.playerId}`}
+                      >
+                        <td className="game-over-table__rank">#{entry.rank}</td>
+                        <td className="game-over-table__hero">
+                          <span>{entry.playerName}</span>
+                          {entry.isMe && <span className="game-over-badge game-over-badge--you">You</span>}
+                          {entry.isWinner && (
+                            <span className="game-over-badge game-over-badge--winner">
+                              {finalScore?.isTied ? "Tied" : "Winner"}
+                            </span>
+                          )}
+                        </td>
+                        <td className="game-over-table__num">{entry.score.baseScore}</td>
+                        {hasAchievements && (
+                          <td className="game-over-table__num">
+                            {formatSignedPoints(achievementTotal)}
+                          </td>
+                        )}
+                        {hasModules && (
+                          <td className="game-over-table__num">
+                            {formatSignedPoints(moduleTotal)}
+                          </td>
+                        )}
+                        <td className="game-over-table__num game-over-table__total">
+                          {entry.score.totalScore}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </section>
+
+            {hasAchievements && (
+              <section className="game-over-section" aria-label="Achievements Breakdown">
+                <h2 className="game-over-section__title">Achievements</h2>
+                <table className="game-over-table" data-testid="game-over-achievements-table">
+                  <thead>
+                    <tr>
+                      <th>Category</th>
+                      {rankedEntries.map((entry) => (
+                        <th key={entry.playerId} className="game-over-table__num">
+                          {entry.playerName}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ALL_ACHIEVEMENT_CATEGORIES.map((category) => (
+                      <tr key={category}>
+                        <td>{ACHIEVEMENT_LABELS[category]}</td>
+                        {rankedEntries.map((entry) => {
+                          const catScore = entry.score.achievements?.categoryScores.find(
+                            (c) => c.category === category
+                          );
+                          if (!catScore) {
+                            return (
+                              <td key={entry.playerId} className="game-over-table__num">
+                                —
+                              </td>
+                            );
+                          }
+                          return (
+                            <td key={entry.playerId} className="game-over-table__num">
+                              <span className="game-over-achievement-cell">
+                                <span>{catScore.totalPoints}</span>
+                                {catScore.hasTitle && (
+                                  <span
+                                    className={`game-over-badge ${
+                                      catScore.titleBonus < 0
+                                        ? "game-over-badge--penalty"
+                                        : "game-over-badge--title"
+                                    }`}
+                                  >
+                                    {catScore.isTied ? "Tied" : "Title"}{" "}
+                                    {formatSignedPoints(catScore.titleBonus)}
+                                  </span>
+                                )}
+                              </span>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="game-over-table__footer">
+                      <td>Total Achievements</td>
+                      {rankedEntries.map((entry) => (
+                        <td key={entry.playerId} className="game-over-table__num">
+                          {formatSignedPoints(
+                            entry.score.achievements?.totalAchievementPoints ?? 0
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                  </tfoot>
+                </table>
+              </section>
+            )}
+
+            {hasModules && (
+              <section className="game-over-section" aria-label="Scenario Modules Breakdown">
+                <h2 className="game-over-section__title">Scenario Scoring</h2>
+                <div className="game-over-modules" data-testid="game-over-modules">
+                  {moduleTypes.map((moduleType) => (
+                    <div
+                      key={moduleType}
+                      className="game-over-module"
+                      data-testid={`game-over-module-${moduleType}`}
+                    >
+                      <h3 className="game-over-module__title">
+                        {MODULE_LABELS[moduleType] ?? moduleType}
+                      </h3>
+                      <div className="game-over-module__players">
+                        {rankedEntries.map((entry) => {
+                          const mod = entry.score.moduleResults.find(
+                            (m) => m.moduleType === moduleType
+                          );
+                          if (!mod) return null;
+                          return (
+                            <div
+                              key={entry.playerId}
+                              className="game-over-module__player"
+                              data-testid={`game-over-module-${moduleType}-${entry.playerId}`}
+                            >
+                              <div className="game-over-module__player-header">
+                                <span className="game-over-module__player-name">
+                                  {entry.playerName}
+                                  {mod.title && (
+                                    <span className="game-over-badge game-over-badge--title">
+                                      {mod.title.name}
+                                      {mod.title.isTied ? " (Tied)" : ""}{" "}
+                                      {formatSignedPoints(mod.title.bonus)}
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="game-over-module__player-points">
+                                  {formatSignedPoints(mod.points)}
+                                </span>
+                              </div>
+                              {mod.breakdown.length > 0 && (
+                                <ul className="game-over-module__breakdown">
+                                  {mod.breakdown.map((item, idx) => (
+                                    <li key={`${item.description}-${idx}`}>
+                                      <span>
+                                        {item.description}
+                                        {item.quantity !== undefined && item.quantity > 0
+                                          ? ` (×${item.quantity})`
+                                          : ""}
+                                      </span>
+                                      <span className="game-over-table__num">
+                                        {formatSignedPoints(item.points)}
+                                      </span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
+        ) : (
+          <p className="game-over-card__empty">Final scores are unavailable for this session.</p>
+        )}
+
+        <footer className="game-over-card__footer">
+          <button
+            type="button"
+            className="game-over__btn game-over__btn--secondary"
+            data-testid="game-over-inspect-board"
+            onClick={() => setIsMinimized(true)}
+          >
+            Inspect Final Board
+          </button>
+          {onReturnToMenu && (
+            <button
+              type="button"
+              className="game-over__btn game-over__btn--primary"
+              data-testid="game-over-return-menu"
+              onClick={onReturnToMenu}
+            >
+              Return to Main Menu
+            </button>
+          )}
+        </footer>
+      </div>
+    </div>
+  );
+}

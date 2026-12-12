@@ -1,11 +1,14 @@
 import { describe, expect, it } from "bun:test";
 import { act, useContext, type ReactNode } from "react";
 import {
+  ACHIEVEMENT_MODE_COMPETITIVE,
+  BASE_SCORE_INDIVIDUAL_FAME,
   CARD_MARCH,
   CARD_RAGE,
   CARD_WOUND,
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
+  GAME_PHASE_END,
   GAME_SEAT_CONTROLLER_LOCAL,
   ROUND_PHASE_TACTICS_SELECTION,
   SCENARIO_FULL_CONQUEST_2P,
@@ -23,6 +26,7 @@ import { OverlayProvider } from "../src/contexts/OverlayContext";
 import { BannerProtectionDecision } from "../src/components/Overlays/BannerProtectionDecision";
 import { BookOfWisdomDecision } from "../src/components/Overlays/BookOfWisdomDecision";
 import { CircletOfProficiencyDecision } from "../src/components/Overlays/CircletOfProficiencyDecision";
+import { GameOverOverlay } from "../src/components/Overlays/GameOverOverlay";
 import { ManaSearchReroll } from "../src/components/Overlays/ManaSearchReroll";
 import { TomeOfAllSpellsDecision } from "../src/components/Overlays/TomeOfAllSpellsDecision";
 import { TrainingDecision } from "../src/components/Overlays/TrainingDecision";
@@ -1128,6 +1132,144 @@ describe("issue #1242 mandatory Rust choices and Forfeit", () => {
       ],
     });
     expect(resolveHotseatViewerPlayerId(emptyHandCoopState)).toBe("player_1");
+  });
+
+  it("bypasses and clears the hotseat pass curtain when an ended snapshot arrives through GameProvider", () => {
+    const p0Snapshot: WireSnapshot = {
+      epoch: 1,
+      legalActions: ["EndTurn"],
+      state: createWireState({
+        turnOrder: ["player_0", "player_1"],
+        currentPlayerId: "player_0",
+        viewerPlayerId: "player_0",
+        players: [
+          createWirePlayer({ id: "player_0", hero: "arythea", hand: ["stamina"], handCount: 1 }),
+          createWirePlayer({ id: "player_1", hero: "tovak", hand: [], handCount: 1, pending: null }),
+        ],
+      }),
+    };
+
+    const p1PendingHandoffSnapshot: WireSnapshot = {
+      epoch: 2,
+      legalActions: [{ ResolveTraining: { selection_index: 0 } }],
+      state: createWireState({
+        turnOrder: ["player_0", "player_1"],
+        currentPlayerId: "player_0",
+        viewerPlayerId: "player_1",
+        players: [
+          createWirePlayer({ id: "player_0", hero: "arythea", hand: [], handCount: 1, pending: null }),
+          createWirePlayer({
+            id: "player_1",
+            hero: "tovak",
+            hand: ["march"],
+            handCount: 1,
+            pending: {
+              kind: PENDING_KIND_TRAINING,
+              label: "Training: Choose a card to throw away",
+              options: ["Throw away March"],
+              cardIds: ["march"],
+            },
+          }),
+        ],
+      }),
+    };
+
+    const p1EndedSnapshot: WireSnapshot = {
+      epoch: 3,
+      legalActions: [],
+      state: createWireState({
+        phase: GAME_PHASE_END,
+        turnOrder: ["player_0", "player_1"],
+        currentPlayerId: "player_1",
+        viewerPlayerId: "player_1",
+        players: [
+          createWirePlayer({ id: "player_0", hero: "arythea", fame: 18 }),
+          createWirePlayer({ id: "player_1", hero: "tovak", fame: 31 }),
+        ],
+        gameEnded: true,
+        winningPlayerId: "player_1",
+        finalScoreResult: {
+          config: {
+            baseScoreMode: BASE_SCORE_INDIVIDUAL_FAME,
+            achievements: {
+              enabled: false,
+              mode: ACHIEVEMENT_MODE_COMPETITIVE,
+              overrides: {},
+            },
+            modules: [],
+          },
+          playerResults: [
+            { playerId: "player_0", baseScore: 18, moduleResults: [], totalScore: 18 },
+            { playerId: "player_1", baseScore: 31, moduleResults: [], totalScore: 31 },
+          ],
+          rankings: ["player_1", "player_0"],
+          isTied: false,
+          objectiveCompleted: true,
+        },
+      }),
+    };
+
+    // Case 1: Direct ended snapshot with a different viewer applies immediately without a pass curtain
+    const directMounted = mountGameProviderWithFakeSocket({
+      gameConfig: HOTSEAT_CONFIG,
+      initialSnapshot: p0Snapshot,
+      children: (
+        <OverlayProvider>
+          <WaitingOverlay />
+          <GameOverOverlay />
+        </OverlayProvider>
+      ),
+    });
+
+    try {
+      expect(directMounted.dom.query('[data-testid="game-over-overlay"]')).toBeNull();
+
+      directMounted.pushServerSnapshot(p1EndedSnapshot);
+
+      expect(directMounted.dom.container.textContent).not.toContain("Pass to Tovak");
+      expect(directMounted.dom.container.textContent).not.toContain("Reveal turn");
+      expect(directMounted.dom.query(".waiting-overlay")).toBeNull();
+      expect(directMounted.dom.query('[data-testid="game-over-overlay"]')).not.toBeNull();
+      expect(directMounted.dom.query('[data-testid="game-over-headline"]')?.textContent).toBe(
+        "Tovak Wins!"
+      );
+    } finally {
+      directMounted.dispose();
+    }
+
+    // Case 2: Ended snapshot arriving after a handoff is already pending clears the pass curtain
+    // and ensures the pending handoff snapshot can no longer be revealed or restored
+    const pendingMounted = mountGameProviderWithFakeSocket({
+      gameConfig: HOTSEAT_CONFIG,
+      initialSnapshot: p0Snapshot,
+      children: (
+        <OverlayProvider>
+          <WaitingOverlay />
+          <TrainingDecision />
+          <GameOverOverlay />
+        </OverlayProvider>
+      ),
+    });
+
+    try {
+      pendingMounted.pushServerSnapshot(p1PendingHandoffSnapshot);
+      expect(pendingMounted.dom.container.textContent).toContain("Pass to Tovak");
+      expect(pendingMounted.dom.container.textContent).toContain("Reveal turn");
+      expect(pendingMounted.dom.query('[data-testid="game-over-overlay"]')).toBeNull();
+
+      pendingMounted.pushServerSnapshot(p1EndedSnapshot);
+
+      expect(pendingMounted.dom.container.textContent).not.toContain("Pass to Tovak");
+      expect(pendingMounted.dom.container.textContent).not.toContain("Reveal turn");
+      expect(pendingMounted.dom.queryButton("training-option-0")).toBeNull();
+      expect(pendingMounted.dom.query(".waiting-overlay")).toBeNull();
+      expect(pendingMounted.dom.query('[data-testid="game-over-overlay"]')).not.toBeNull();
+      expect(pendingMounted.dom.query('[data-testid="game-over-headline"]')?.textContent).toBe(
+        "Tovak Wins!"
+      );
+    } finally {
+      pendingMounted.dispose();
+    }
   });
 
   it("blocks duplicate in-flight clicks, retries after server error, and blocks stale clicks through GameProvider", () => {

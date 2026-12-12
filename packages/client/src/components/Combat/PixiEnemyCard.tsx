@@ -52,6 +52,9 @@ const COLORS = {
   BADGE_BLOCKED_TEXT: 0xe8e0d0,
   BADGE_TARGETED_BG: 0xd4a574, // Antique gold
   BADGE_TARGETED_TEXT: 0x2a2010,
+  BADGE_ARMOR_BG: 0x1a1d2e,
+  BADGE_ARMOR_REDUCED: 0x7dd87d,
+  BADGE_ARMOR_INCREASED: 0xd4a574,
 
   // Buttons
   BTN_READY_BG: 0x3a6a58,
@@ -284,6 +287,100 @@ export function PixiEnemyCard({
       });
       nameContainer.addChild(nameText);
       container.addChild(nameContainer);
+
+      // ========================================
+      // Modified Armor Badge (only when live effective armor differs from base)
+      // ========================================
+      const effectiveArmor = enemy.effectiveArmor ?? enemy.armor;
+      if (!enemy.isDefeated && effectiveArmor !== enemy.armor) {
+        const isReduced = effectiveArmor < enemy.armor;
+        const accentColor = isReduced
+          ? COLORS.BADGE_ARMOR_REDUCED
+          : COLORS.BADGE_ARMOR_INCREASED;
+
+        const badge = new Container();
+        badge.label = "armor-badge";
+
+        const labelText = new Text({
+          text: "ARM",
+          style: {
+            fontFamily: "Arial, sans-serif",
+            fontSize: 9,
+            fontWeight: "700",
+            fill: COLORS.TEXT_SECONDARY,
+            letterSpacing: 0.5,
+          },
+        });
+        labelText.label = "armor-label";
+        labelText.anchor.set(0, 0.5);
+
+        const baseText = new Text({
+          text: String(enemy.armor),
+          style: {
+            fontFamily: "Arial, sans-serif",
+            fontSize: 11,
+            fontWeight: "600",
+            fill: COLORS.TEXT_MUTED,
+          },
+        });
+        baseText.label = "armor-base";
+        baseText.anchor.set(0, 0.5);
+
+        const effectiveText = new Text({
+          text: String(effectiveArmor),
+          style: {
+            fontFamily: "Arial, sans-serif",
+            fontSize: 12,
+            fontWeight: "700",
+            fill: accentColor,
+          },
+        });
+        effectiveText.label = "armor-effective";
+        effectiveText.anchor.set(0, 0.5);
+
+        const padX = 8;
+        const gap = 5;
+        const contentWidth = labelText.width + gap + baseText.width + gap + effectiveText.width;
+        const badgeWidth = Math.max(80, Math.ceil(contentWidth + padX * 2));
+        badge.layout = { ...enemyCardBadgeLayout(), width: badgeWidth };
+
+        const bg = new Graphics();
+        createRoundedRect(
+          bg,
+          0,
+          0,
+          badgeWidth,
+          BADGE_HEIGHT,
+          4,
+          COLORS.BADGE_ARMOR_BG,
+          0.92,
+          accentColor,
+          1
+        );
+        badge.addChild(bg);
+
+        const startX = (badgeWidth - contentWidth) / 2;
+        const centerY = BADGE_HEIGHT / 2;
+
+        labelText.position.set(startX, centerY);
+        const baseX = startX + labelText.width + gap;
+        baseText.position.set(baseX, centerY);
+
+        const strikeLine = new Graphics();
+        strikeLine.label = "armor-strike";
+        strikeLine.moveTo(baseX - 1, centerY);
+        strikeLine.lineTo(baseX + baseText.width + 1, centerY);
+        strikeLine.stroke({ color: COLORS.TEXT_SECONDARY, width: 1.5 });
+
+        const effectiveX = baseX + baseText.width + gap;
+        effectiveText.position.set(effectiveX, centerY);
+
+        badge.addChild(labelText);
+        badge.addChild(baseText);
+        badge.addChild(strikeLine);
+        badge.addChild(effectiveText);
+        container.addChild(badge);
+      }
 
       // ========================================
       // Status Badges

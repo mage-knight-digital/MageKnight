@@ -49,20 +49,16 @@ fn remove_and_discard_hex_tokens(
     removed_tokens
 }
 
-/// Number of turn ends (counting the current turn) before the game ends once
-/// all cities are conquered.
+/// Number of turn ends (counting the current conquering turn) before the game
+/// ends once all cities are conquered.
 ///
-/// Solo (Dummy player present): "When all cities are conquered, you have one last
-/// turn (the Dummy player does not)" — the current turn plus one more player turn.
-/// Dummy turns are skipped during final turns (see `end_turn::advance_turn`).
-/// Multiplayer: one countdown step per player, starting with the current turn.
+/// Rulebook ("Full Conquest" / "Solo Conquest"): when all cities are conquered,
+/// every player — including the player who conquered the last city — takes one
+/// last turn (the Dummy player does not, and is skipped during final turns in
+/// `end_turn::advance_turn`). Counting the conquering turn itself plus one final
+/// turn per human player gives `players.len() + 1`.
 fn final_turns_after_all_cities_conquered(state: &GameState) -> u32 {
-    let player_count = state.players.len() as u32;
-    if state.players.len() == 1 && state.dummy_player.is_some() {
-        player_count + 1
-    } else {
-        player_count
-    }
+    state.players.len() as u32 + 1
 }
 
 struct CombatEndSummary {
@@ -447,12 +443,16 @@ pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
     state.completed_combat = state.combat.as_deref().map(completed_combat);
     let summary = state.combat.as_deref().map(summarize_combat_end);
 
-    let (outcomes, participant_player_ids) = if let Some(ref summary) = summary {
+    let (outcomes, combat_context, participant_player_ids) = if let Some(ref summary) = summary {
         reconcile_combat_tokens(state, player_idx, summary);
         let outcomes = resolve_site_conquest(state, player_idx, summary);
-        (outcomes, summary.participant_player_ids.clone())
+        (
+            outcomes,
+            Some(summary.combat_context),
+            summary.participant_player_ids.clone(),
+        )
     } else {
-        (CombatEndOutcomes::default(), Vec::new())
+        (CombatEndOutcomes::default(), None, Vec::new())
     };
 
     if outcomes.burn_monastery_reward {
@@ -493,6 +493,14 @@ pub(super) fn end_combat(state: &mut GameState, player_idx: usize) {
                 player.position = Some(origin);
             }
         }
+    }
+
+    if combat_context == Some(CombatContext::CooperativeAssault) {
+        crate::cooperative_assault::begin_post_assault_end_turn(
+            state,
+            player_idx,
+            &participant_player_ids,
+        );
     }
 }
 

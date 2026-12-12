@@ -142,6 +142,47 @@ pub(super) fn apply_select_tactic(
 }
 
 
+/// Build a deferred turn-start tactic pending (`Rethink`, `ManaSteal`, or `Preparation`)
+/// against `player_idx`'s live hand, deck, and Mana Source. Returns `None` when no legal
+/// target exists (empty hand/deck or no eligible basic Source die).
+pub(crate) fn build_turn_start_tactic_pending(
+    state: &GameState,
+    player_idx: usize,
+    tactic_id: &str,
+) -> Option<ActivePending> {
+    match tactic_id {
+        TACTIC_RETHINK => {
+            let hand_len = state.players[player_idx].hand.len();
+            (hand_len > 0).then(|| {
+                ActivePending::SubsetSelection(SubsetSelectionState {
+                    kind: SubsetSelectionKind::Rethink,
+                    pool_size: hand_len,
+                    max_selections: 3.min(hand_len),
+                    min_selections: 0,
+                    selected: Vec::new(),
+                })
+            })
+        }
+        TACTIC_MANA_STEAL => {
+            let has_available = state
+                .source
+                .dice
+                .iter()
+                .any(|die| mana::can_select_mana_steal_die(state, player_idx, die));
+            has_available.then_some(ActivePending::TacticDecision(
+                PendingTacticDecision::ManaSteal,
+            ))
+        }
+        TACTIC_PREPARATION => {
+            let deck_snapshot: Vec<CardId> = state.players[player_idx].deck.clone();
+            (!deck_snapshot.is_empty()).then_some(ActivePending::TacticDecision(
+                PendingTacticDecision::Preparation { deck_snapshot },
+            ))
+        }
+        _ => None,
+    }
+}
+
 /// Apply immediate effects when a tactic is selected (e.g., Great Start draws cards).
 pub(super) fn apply_tactic_on_pick_effects(
     state: &mut GameState,
@@ -159,34 +200,9 @@ pub(super) fn apply_tactic_on_pick_effects(
                 player.hand.push(card);
             }
         }
-        TACTIC_RETHINK => {
-            let hand_len = state.players[player_idx].hand.len();
-            if hand_len > 0 {
-                state.players[player_idx].pending.active =
-                    Some(ActivePending::SubsetSelection(SubsetSelectionState {
-                        kind: SubsetSelectionKind::Rethink,
-                        pool_size: hand_len,
-                        max_selections: 3.min(hand_len),
-                        min_selections: 0,
-                        selected: Vec::new(),
-                    }));
-            }
-        }
-        TACTIC_MANA_STEAL => {
-            let has_available = state.source.dice.iter()
-                .any(|die| mana::can_select_mana_steal_die(state, player_idx, die));
-            if has_available {
-                state.players[player_idx].pending.active =
-                    Some(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal));
-            }
-        }
-        TACTIC_PREPARATION => {
-            let deck_snapshot: Vec<CardId> = state.players[player_idx].deck.clone();
-            if !deck_snapshot.is_empty() {
-                state.players[player_idx].pending.active =
-                    Some(ActivePending::TacticDecision(PendingTacticDecision::Preparation {
-                        deck_snapshot,
-                    }));
+        TACTIC_RETHINK | TACTIC_MANA_STEAL | TACTIC_PREPARATION => {
+            if let Some(pending) = build_turn_start_tactic_pending(state, player_idx, tid) {
+                state.players[player_idx].pending.active = Some(pending);
             }
         }
         _ => {} // Other tactics: no on-pick effect
@@ -573,6 +589,15 @@ pub(super) fn apply_activate_tactic(
         .as_ref()
         .cloned()
         .ok_or_else(|| ApplyError::InternalError("ActivateTactic: no selected tactic".into()))?;
+
+    if tactic_id.as_str() == TACTIC_THE_RIGHT_MOMENT
+        && crate::cooperative_assault::is_extra_turn_forbidden(state, player_idx)
+    {
+        return Err(ApplyError::InternalError(
+            "ActivateTactic: The Right Moment is forbidden with flipped token or during Step 8"
+                .into(),
+        ));
+    }
 
     state.players[player_idx].flags.insert(PlayerFlags::TACTIC_FLIPPED);
 

@@ -152,7 +152,8 @@ fn is_adventure_site(site_type: SiteType) -> bool {
 // Card collection helper
 // =============================================================================
 
-/// Iterate all cards a player owns across deck zones and live banner attachments.
+/// Iterate all cards a player owns across deck zones, live banner attachments,
+/// and tactic/spell holding zones (`sparing_power_stored`, `time_bending_set_aside_cards`).
 /// Temporary Mysterious Box banner attachments are excluded because the physical
 /// `mysterious_box` card already lives in `play_area`.
 pub(crate) fn owned_player_cards(player: &PlayerState) -> impl Iterator<Item = &mk_types::ids::CardId> {
@@ -169,6 +170,8 @@ pub(crate) fn owned_player_cards(player: &PlayerState) -> impl Iterator<Item = &
                 .filter(|b| b.banner_id.as_str() != CARD_MYSTERIOUS_BOX)
                 .map(|b| &b.banner_id),
         )
+        .chain(player.tactic_state.sparing_power_stored.iter())
+        .chain(player.time_bending_set_aside_cards.iter())
 }
 
 /// Count wound cards owned by a player across all deck zones.
@@ -388,30 +391,152 @@ fn scenario_objective_completed(state: &GameState) -> Option<bool> {
 // Scoring modules
 // =============================================================================
 
-/// Score all configured modules. Modules are shared by every player (solo / co-op
-/// objectives), so the same results apply to each player.
+/// Score all configured modules for every player.
+///
+/// Shared modules (`ObjectiveCompletion`, `TimeEfficiency`) produce identical
+/// results for all players; per-player competitive modules (`CityConquest`)
+/// evaluate all players together so cross-player titles can be awarded.
 fn calculate_module_results(
     state: &GameState,
     modules: &[ScoringModuleConfig],
     objective_completed: Option<bool>,
-) -> Vec<ModuleScoreResult> {
-    modules
-        .iter()
-        .filter_map(|module| match module {
+) -> Vec<Vec<ModuleScoreResult>> {
+    let player_count = state.players.len();
+    let mut per_player: Vec<Vec<ModuleScoreResult>> = vec![Vec::new(); player_count];
+
+    for module in modules {
+        match module {
             ScoringModuleConfig::ObjectiveCompletion(config) => {
-                Some(score_objective_completion(state, config))
+                let shared = score_objective_completion(state, config);
+                for results in &mut per_player {
+                    results.push(shared.clone());
+                }
             }
-            ScoringModuleConfig::TimeEfficiency(config) => Some(score_time_efficiency(
-                state,
-                config,
-                objective_completed == Some(true),
-            )),
+            ScoringModuleConfig::TimeEfficiency(config) => {
+                let shared =
+                    score_time_efficiency(state, config, objective_completed == Some(true));
+                for results in &mut per_player {
+                    results.push(shared.clone());
+                }
+            }
+            ScoringModuleConfig::CityConquest(config) => {
+                let city_results = score_city_conquest(state, config);
+                for (results, city_result) in per_player.iter_mut().zip(city_results) {
+                    results.push(city_result);
+                }
+            }
             // Not yet implemented — contribute no points.
-            ScoringModuleConfig::CityConquest(_)
-            | ScoringModuleConfig::Mine(_)
+            ScoringModuleConfig::Mine(_)
             | ScoringModuleConfig::Relic(_)
             | ScoringModuleConfig::Faction(_)
-            | ScoringModuleConfig::Volkare(_) => None,
+            | ScoringModuleConfig::Volkare(_) => {}
+        }
+    }
+
+    per_player
+}
+
+/// City conquest scoring: +leader_points per led city, +participant_points per
+/// participated non-led city, and Greatest City Conqueror title across players.
+fn score_city_conquest(
+    state: &GameState,
+    config: &CityConquestModuleConfig,
+) -> Vec<ModuleScoreResult> {
+    let player_count = state.players.len();
+    let mut cities_led = vec![0u32; player_count];
+    let mut cities_participated = vec![0u32; player_count];
+
+    for hex in state.map.hexes.values() {
+        let is_conquered_city = hex
+            .site
+            .as_ref()
+            .is_some_and(|s| s.site_type == SiteType::City && s.is_conquered);
+        if !is_conquered_city || hex.shield_tokens.is_empty() {
+            continue;
+        }
+        let leader = crate::end_turn::resolve_city_leader(&hex.shield_tokens);
+        for (i, player) in state.players.iter().enumerate() {
+            if leader == Some(&player.id) {
+                cities_led[i] += 1;
+            } else if hex.shield_tokens.contains(&player.id) {
+                cities_participated[i] += 1;
+            }
+        }
+    }
+
+    let base_points: Vec<i32> = (0..player_count)
+        .map(|i| {
+            cities_led[i] as i32 * config.leader_points
+                + cities_participated[i] as i32 * config.participant_points
+        })
+        .collect();
+
+    let max_base = base_points.iter().copied().max().unwrap_or(0);
+    let max_count = if max_base > 0 {
+        base_points.iter().filter(|&&pts| pts == max_base).count()
+    } else {
+        0
+    };
+    let title_is_tied = max_count > 1;
+    let title_bonus = if title_is_tied {
+        config.title_tied_bonus
+    } else {
+        config.title_bonus
+    };
+
+    (0..player_count)
+        .map(|i| {
+            let mut breakdown = Vec::new();
+            if cities_led[i] > 0 {
+                breakdown.push(ModuleScoreBreakdown {
+                    description: "City leader".to_string(),
+                    points: cities_led[i] as i32 * config.leader_points,
+                    quantity: Some(cities_led[i]),
+                });
+            }
+            if cities_participated[i] > 0 {
+                breakdown.push(ModuleScoreBreakdown {
+                    description: "City participant".to_string(),
+                    points: cities_participated[i] as i32 * config.participant_points,
+                    quantity: Some(cities_participated[i]),
+                });
+            }
+
+            let title = if max_base > 0 && base_points[i] == max_base {
+                let title_desc = if title_is_tied {
+                    format!("{} (tied)", config.title_name)
+                } else {
+                    config.title_name.clone()
+                };
+                breakdown.push(ModuleScoreBreakdown {
+                    description: title_desc,
+                    points: title_bonus,
+                    quantity: None,
+                });
+                Some(ModuleTitle {
+                    name: config.title_name.clone(),
+                    bonus: title_bonus,
+                    is_tied: title_is_tied,
+                })
+            } else {
+                None
+            };
+
+            if breakdown.is_empty() {
+                breakdown.push(ModuleScoreBreakdown {
+                    description: "No cities conquered".to_string(),
+                    points: 0,
+                    quantity: Some(0),
+                });
+            }
+
+            let points = base_points[i] + title.as_ref().map_or(0, |t| t.bonus);
+            ModuleScoreResult {
+                module_type: ScoringModuleType::CityConquest,
+                points,
+                breakdown,
+                title,
+            }
         })
         .collect()
 }
@@ -552,9 +677,13 @@ pub fn calculate_final_scores(state: &GameState) -> FinalScoreResult {
         None
     };
 
-    // Step 3: Build player results
+    // Step 3: Calculate module scores across all players
+    let per_player_modules =
+        calculate_module_results(state, &scoring_config.modules, objective_completed);
+
+    // Step 4: Build player results
     let mut player_results: Vec<PlayerScoreResult> = Vec::with_capacity(players.len());
-    for (i, player) in players.iter().enumerate() {
+    for ((i, player), module_results) in players.iter().enumerate().zip(per_player_modules) {
         let base_score = base_scores[i];
         let achievements = achievement_results.as_ref().map(|r| r[i].clone());
         let achievement_points = achievements
@@ -562,8 +691,6 @@ pub fn calculate_final_scores(state: &GameState) -> FinalScoreResult {
             .map(|a| a.total_achievement_points)
             .unwrap_or(0);
 
-        let module_results =
-            calculate_module_results(state, &scoring_config.modules, objective_completed);
         let module_points: i32 = module_results.iter().map(|m| m.points).sum();
 
         let total_score = base_score + achievement_points + module_points;
@@ -859,10 +986,220 @@ mod tests {
     #[test]
     fn unimplemented_modules_contribute_nothing() {
         let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
-        state.scenario_config = mk_data::scenarios::full_conquest_2p();
+        let mut cfg = mk_data::scenarios::full_conquest_2p();
+        if let Some(ref mut scoring) = cfg.scoring_config {
+            scoring.modules = vec![ScoringModuleConfig::Mine(MineModuleConfig {
+                countryside_points: 4,
+                core_points: 7,
+                title_name: "Greatest Liberator".to_string(),
+                title_bonus: 5,
+                title_tied_bonus: 2,
+            })];
+        }
+        state.scenario_config = cfg;
         let result = calculate_final_scores(&state);
         assert!(result.player_results.iter().all(|r| r.module_results.is_empty()));
         assert_eq!(result.objective_completed, Some(false));
+    }
+
+    fn add_city_with_shields(
+        state: &mut GameState,
+        q: i32,
+        conquered: bool,
+        shields: Vec<PlayerId>,
+    ) {
+        let coord = HexCoord::new(q, 50);
+        state.map.hexes.insert(
+            coord.key(),
+            HexState {
+                coord,
+                terrain: Terrain::Plains,
+                tile_id: TileId::Core5GreenCity,
+                site: Some(Site {
+                    site_type: SiteType::City,
+                    owner: conquered
+                        .then(|| shields.first().cloned())
+                        .flatten(),
+                    is_conquered: conquered,
+                    is_burned: false,
+                    city_color: Some(BasicManaColor::Green),
+                    mine_color: None,
+                    deep_mine_colors: None,
+                }),
+                rampaging_enemies: ArrayVec::new(),
+                enemies: ArrayVec::new(),
+                ruins_token: None,
+                shield_tokens: shields,
+            },
+        );
+    }
+
+    #[test]
+    fn city_conquest_scores_leader_participant_tiebreak_and_title() {
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.scenario_config = mk_data::scenarios::full_conquest_2p();
+        let p0 = state.players[0].id.clone();
+        let p1 = state.players[1].id.clone();
+
+        // City 1: P0 and P1 tied at 2 shields, P0 placed first => P0 leader (+7), P1 participant (+4)
+        add_city_with_shields(
+            &mut state,
+            50,
+            true,
+            vec![p0.clone(), p1.clone(), p1.clone(), p0.clone()],
+        );
+        // City 2: P1 sole leader (+7)
+        add_city_with_shields(&mut state, 60, true, vec![p1.clone()]);
+        // Unconquered city with partial assault shields must be ignored
+        add_city_with_shields(&mut state, 70, false, vec![p0.clone(), p0.clone()]);
+
+        let result = calculate_final_scores(&state);
+        assert_eq!(result.objective_completed, Some(true));
+
+        let p0_mod = result.player_results[0]
+            .module_results
+            .iter()
+            .find(|m| m.module_type == ScoringModuleType::CityConquest)
+            .expect("P0 should have CityConquest module result");
+        let p1_mod = result.player_results[1]
+            .module_results
+            .iter()
+            .find(|m| m.module_type == ScoringModuleType::CityConquest)
+            .expect("P1 should have CityConquest module result");
+
+        // P0: 1 led (7) + 0 participated = 7, no title
+        assert_eq!(p0_mod.points, 7);
+        assert!(p0_mod.title.is_none());
+
+        // P1: 1 led (7) + 1 participated (4) = 11 base + 5 sole title = 16
+        assert_eq!(p1_mod.points, 16);
+        let title = p1_mod.title.as_ref().expect("P1 should hold Greatest City Conqueror");
+        assert_eq!(title.name, "Greatest City Conqueror");
+        assert_eq!(title.bonus, 5);
+        assert!(!title.is_tied);
+    }
+
+    #[test]
+    fn owned_player_cards_includes_sparing_power_and_time_bending_zones() {
+        let mut state = create_solo_game(42, Hero::Arythea);
+        let p = &mut state.players[0];
+        p.hand.clear();
+        p.deck.clear();
+        p.discard.clear();
+        p.play_area.clear();
+        // Spell (+2) and Artifact (+2) stored in Sparing Power
+        p.tactic_state.sparing_power_stored = vec![
+            mk_types::ids::CardId::from(mk_data::cards::CARD_FIREBALL),
+            mk_types::ids::CardId::from(mk_data::cards::CARD_RUBY_RING),
+        ];
+        // Advanced Action (+1) and Wound (-2) set aside by Time Bending
+        p.time_bending_set_aside_cards = vec![
+            mk_types::ids::CardId::from(mk_data::cards::CARD_BLOOD_RAGE),
+            mk_types::ids::CardId::from(CARD_WOUND),
+        ];
+
+        assert_eq!(calculate_greatest_knowledge(&state.players[0]), 3);
+        assert_eq!(calculate_greatest_loot(&state.players[0]), 2);
+        assert_eq!(calculate_greatest_beating(&state.players[0]), -2);
+    }
+
+    #[test]
+    fn city_conquest_tied_title_and_zero_conquered_guard() {
+        // Case 1: Zero cities conquered -> no title awarded, "No cities conquered" entry present
+        let mut zero_state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        zero_state.scenario_config = mk_data::scenarios::full_conquest_2p();
+        let zero_result = calculate_final_scores(&zero_state);
+        assert_eq!(zero_result.objective_completed, Some(false));
+        for pr in &zero_result.player_results {
+            let m = pr
+                .module_results
+                .iter()
+                .find(|m| m.module_type == ScoringModuleType::CityConquest)
+                .expect("CityConquest module result should be present");
+            assert_eq!(m.points, 0);
+            assert!(m.title.is_none());
+            assert_eq!(m.breakdown.len(), 1);
+            assert_eq!(m.breakdown[0].description, "No cities conquered");
+        }
+
+        // Case 2: Two players tied on CityConquest base points -> each gets +2 tied title
+        let mut tied_state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        tied_state.scenario_config = mk_data::scenarios::full_conquest_2p();
+        let p0 = tied_state.players[0].id.clone();
+        let p1 = tied_state.players[1].id.clone();
+        add_city_with_shields(&mut tied_state, 50, true, vec![p0.clone()]);
+        add_city_with_shields(&mut tied_state, 60, true, vec![p1.clone()]);
+        // Conquered city with 0 shields must be skipped without panicking
+        add_city_with_shields(&mut tied_state, 70, true, vec![]);
+
+        let tied_result = calculate_final_scores(&tied_state);
+        for pr in &tied_result.player_results {
+            let m = pr
+                .module_results
+                .iter()
+                .find(|m| m.module_type == ScoringModuleType::CityConquest)
+                .unwrap();
+            assert_eq!(m.points, 9);
+            let title = m.title.as_ref().expect("tied leader should receive title");
+            assert_eq!(title.name, "Greatest City Conqueror");
+            assert_eq!(title.bonus, 2);
+            assert!(title.is_tied);
+        }
+    }
+
+    #[test]
+    fn city_conquest_two_participations_outscore_one_leadership_and_blitz_uses_module() {
+        let mut state = crate::setup::create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+            mk_data::scenarios::blitz_conquest_3p(),
+            mk_data::scenarios::SCENARIO_BLITZ_CONQUEST_3P,
+        );
+        let p0 = state.players[0].id.clone();
+        let p1 = state.players[1].id.clone();
+        let p2 = state.players[2].id.clone();
+
+        // City 1: P0 leads (2 shields), P1 participates (1 shield)
+        add_city_with_shields(&mut state, 50, true, vec![p0.clone(), p0.clone(), p1.clone()]);
+        // City 2: P2 leads (2 shields), P1 participates (1 shield)
+        add_city_with_shields(&mut state, 60, true, vec![p2.clone(), p2.clone(), p1.clone()]);
+
+        let result = calculate_final_scores(&state);
+        let p0_mod = &result.player_results[0].module_results[0];
+        let p1_mod = &result.player_results[1].module_results[0];
+        let p2_mod = &result.player_results[2].module_results[0];
+
+        // P0: 7, P2: 7, P1: 2 * 4 = 8 -> P1 wins Greatest City Conqueror (+5) => 13
+        assert_eq!(p0_mod.points, 7);
+        assert!(p0_mod.title.is_none());
+        assert_eq!(p1_mod.points, 13);
+        assert_eq!(p1_mod.title.as_ref().map(|t| (t.bonus, t.is_tied)), Some((5, false)));
+        assert_eq!(p2_mod.points, 7);
+        assert!(p2_mod.title.is_none());
+    }
+
+    #[test]
+    fn attached_artifact_banner_counts_for_greatest_loot_and_mysterious_box_not_double_counted() {
+        let mut state = create_solo_game(42, Hero::Arythea);
+        let p = &mut state.players[0];
+        p.hand.clear();
+        p.deck.clear();
+        p.discard.clear();
+        p.play_area = vec![mk_types::ids::CardId::from(CARD_MYSTERIOUS_BOX)];
+        p.crystals = mk_types::state::Crystals::default();
+        p.attached_banners.push(mk_types::state::BannerAttachment {
+            banner_id: mk_types::ids::CardId::from(mk_data::cards::CARD_BANNER_OF_GLORY),
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+            is_used_this_round: false,
+        });
+        p.attached_banners.push(mk_types::state::BannerAttachment {
+            banner_id: mk_types::ids::CardId::from(CARD_MYSTERIOUS_BOX),
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_1"),
+            is_used_this_round: false,
+        });
+
+        // 2 artifacts total: Banner of Glory (+2) + Mysterious Box in play_area (+2) = 4
+        assert_eq!(calculate_greatest_loot(&state.players[0]), 4);
     }
 
     #[test]

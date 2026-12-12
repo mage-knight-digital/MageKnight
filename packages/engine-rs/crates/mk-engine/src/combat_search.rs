@@ -1778,6 +1778,7 @@ fn build_combat_transposition_key(
         final_turns_remaining: _,
         winning_player_id: _,
         pending_cooperative_assault: _,
+        pending_cooperative_assault_end_turn: _,
         final_score_result: _,
         dummy_player,
         // Monotonic counters/transient buffers (explicitly omitted).

@@ -2681,6 +2681,122 @@ mod tests {
     }
 
     #[test]
+    fn hotseat_step8_handoff_switches_active_player_and_blocks_cross_participant_undo() {
+        use mk_data::cards::CARD_MARCH;
+        use mk_data::enemies::ENEMY_GUARDSMEN;
+        use mk_types::enums::{BasicManaColor, CombatPhase, EnemyColor, SiteType, Terrain, TileId};
+        use mk_types::hex::HexCoord;
+        use mk_types::ids::{CardId, EnemyTokenId};
+        use mk_types::legal_action::LegalAction;
+        use mk_types::state::{HexEnemy, HexState, Site};
+
+        const PLAYER_0: &str = "player_0";
+        const PLAYER_1: &str = "player_1";
+
+        let players = [
+            NewGamePlayer {
+                player_id: PLAYER_0.to_owned(),
+                hero: Hero::Arythea,
+            },
+            NewGamePlayer {
+                player_id: PLAYER_1.to_owned(),
+                hero: Hero::Tovak,
+            },
+        ];
+        let mut session =
+            GameSession::new_hotseat(42, SCENARIO_FULL_CONQUEST_2P, &players, &[]).unwrap();
+        session.state.round_phase = RoundPhase::PlayerTurns;
+        session.state.turn_order = session
+            .state
+            .players
+            .iter()
+            .map(|player| player.id.clone())
+            .collect();
+        session.state.current_player_index = 0;
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut city_hex = HexState {
+            coord: city_pos,
+            terrain: Terrain::Plains,
+            tile_id: TileId::Core5GreenCity,
+            site: Some(Site {
+                site_type: SiteType::City,
+                owner: None,
+                is_conquered: false,
+                is_burned: false,
+                city_color: Some(BasicManaColor::Green),
+                mine_color: None,
+                deep_mine_colors: None,
+            }),
+            rampaging_enemies: Default::default(),
+            enemies: Default::default(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        };
+        for n in 1..=2 {
+            city_hex.enemies.push(HexEnemy {
+                token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_GUARDSMEN, n)),
+                color: EnemyColor::Gray,
+                is_revealed: true,
+            });
+        }
+        session.state.map.hexes.insert(city_pos.key(), city_hex);
+        session.state.players[0].position = Some(HexCoord::new(1, 0));
+        session.state.players[1].position = Some(HexCoord::new(2, -1));
+        session.state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+        session.state.players[1].hand = vec![CardId::from(CARD_MARCH)];
+
+        mk_engine::cooperative_assault::apply_propose(
+            &mut session.state,
+            0,
+            city_pos,
+            &[1],
+            &[(0, 1), (1, 1)],
+        )
+        .unwrap();
+        mk_engine::cooperative_assault::apply_respond(&mut session.state, 1, true).unwrap();
+
+        {
+            let combat = session.state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::Attack;
+            for enemy in &mut combat.enemies {
+                enemy.is_defeated = true;
+            }
+        }
+        let end_combat_epoch = session.state.action_epoch;
+        session
+            .apply_action(&LegalAction::EndCombatPhase, end_combat_epoch)
+            .unwrap();
+        assert_eq!(session.view_player_idx(), 0);
+        assert_eq!(session.hotseat_active_player_id().as_str(), PLAYER_0);
+
+        let p0_end_epoch = session.state.action_epoch;
+        session
+            .apply_action(&LegalAction::EndTurn, p0_end_epoch)
+            .unwrap();
+        // Hotseat switches to invitee player_1 for Step 8 while current_player_index stays 0.
+        assert_eq!(session.state.current_player_index, 0);
+        assert_eq!(session.view_player_idx(), 1);
+        assert_eq!(session.hotseat_active_player_id().as_str(), PLAYER_1);
+        assert!(!session.undo_stack.can_undo());
+        let p1_epoch = session.state.action_epoch;
+        assert_eq!(
+            session
+                .apply_action(&LegalAction::Undo, p1_epoch)
+                .unwrap_err(),
+            CheckedApplyError::ActionNotLegal
+        );
+
+        // Invitee finishes Step 8 -> player_1 skipped, turn returns to player_0.
+        session
+            .apply_action(&LegalAction::EndTurn, p1_epoch)
+            .unwrap();
+        assert!(session.state.pending_cooperative_assault_end_turn.is_none());
+        assert_eq!(session.view_player_idx(), 0);
+        assert_eq!(session.hotseat_active_player_id().as_str(), PLAYER_0);
+    }
+
+    #[test]
     fn issue_1242_pending_ownership_and_hotseat_privacy() {
         let players = vec![
             NewGamePlayer {

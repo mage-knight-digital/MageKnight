@@ -164,6 +164,29 @@
   line-height: 1;
 }
 
+.enemy-detail-stat-armor-modified {
+  display: inline-flex;
+  align-items: baseline;
+  gap: clamp(0.25rem, 0.45vw, 0.5rem);
+}
+
+.enemy-detail-stat-base {
+  font-size: clamp(0.95rem, 1.3vw, 1.45rem);
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.55);
+  text-decoration: line-through;
+  text-decoration-color: rgba(255, 255, 255, 0.7);
+  line-height: 1;
+}
+
+.enemy-detail-stat-value--reduced {
+  color: #7dd87d;
+}
+
+.enemy-detail-stat-value--increased {
+  color: #d4a574;
+}
+
 .enemy-detail-stat-label {
   font-size: clamp(0.55rem, 0.75vw, 0.9rem);
   font-weight: 600;

@@ -102,14 +102,15 @@ impl HexDirection {
 }
 
 /// Direction-specific offsets for tile placement.
-/// These position tile centers so they connect with exactly 3 adjacent hex pairs.
+/// These position tile centers on the consistent `(1, -3)` / `(3, -2)` flower lattice
+/// so adjacent tiles connect with exactly 3 hex pairs and tile the plane with no holes.
 pub const TILE_PLACEMENT_OFFSETS: [(HexDirection, HexCoord); 6] = [
     (HexDirection::E, HexCoord::new(3, -2)),
     (HexDirection::NE, HexCoord::new(1, -3)),
-    (HexDirection::NW, HexCoord::new(-1, -2)),
-    (HexDirection::W, HexCoord::new(-3, 1)),
-    (HexDirection::SW, HexCoord::new(-2, 3)),
-    (HexDirection::SE, HexCoord::new(1, 2)),
+    (HexDirection::NW, HexCoord::new(-2, -1)),
+    (HexDirection::W, HexCoord::new(-3, 2)),
+    (HexDirection::SW, HexCoord::new(-1, 3)),
+    (HexDirection::SE, HexCoord::new(2, 1)),
 ];
 
 /// Offsets for the 7 hexes that make up a tile (flower pattern).
@@ -171,5 +172,68 @@ mod tests {
         }
         // Self should not be included
         assert!(!hexes.contains(&origin));
+    }
+
+    #[test]
+    fn tile_placement_offsets_tile_plane_without_overlaps_or_holes() {
+        use std::collections::BTreeSet;
+
+        let mut all_hexes: BTreeSet<(i32, i32)> = BTreeSet::new();
+        // Origin tile (7 hexes)
+        for off in TILE_HEX_OFFSETS {
+            assert!(all_hexes.insert((off.q, off.r)));
+        }
+
+        // All 6 neighbors around origin must add 6 * 7 = 42 non-overlapping hexes
+        for (dir, center) in TILE_PLACEMENT_OFFSETS {
+            for off in TILE_HEX_OFFSETS {
+                let h = (center.q + off.q, center.r + off.r);
+                assert!(
+                    all_hexes.insert(h),
+                    "Direction {dir:?} center {center} overlaps existing hex ({}, {})",
+                    h.0,
+                    h.1
+                );
+            }
+        }
+        assert_eq!(all_hexes.len(), 7 * 7);
+
+        // No 1-hex holes: every neighbor of any hex in the origin tile must be in all_hexes,
+        // and consecutive neighbor tiles around origin must share 3 adjacent hex pairs.
+        let ordered = [
+            HexDirection::NE,
+            HexDirection::E,
+            HexDirection::SE,
+            HexDirection::SW,
+            HexDirection::W,
+            HexDirection::NW,
+        ];
+        let offset_for = |d: HexDirection| {
+            TILE_PLACEMENT_OFFSETS
+                .iter()
+                .find(|(dir, _)| *dir == d)
+                .unwrap()
+                .1
+        };
+        for i in 0..ordered.len() {
+            let c1 = offset_for(ordered[i]);
+            let c2 = offset_for(ordered[(i + 1) % ordered.len()]);
+            let mut adj_pairs = 0;
+            for o1 in TILE_HEX_OFFSETS {
+                let h1 = HexCoord::new(c1.q + o1.q, c1.r + o1.r);
+                for o2 in TILE_HEX_OFFSETS {
+                    let h2 = HexCoord::new(c2.q + o2.q, c2.r + o2.r);
+                    if h1.distance(h2) == 1 {
+                        adj_pairs += 1;
+                    }
+                }
+            }
+            assert_eq!(
+                adj_pairs, 3,
+                "Consecutive neighbors {:?} and {:?} must touch in 3 hex pairs (no holes)",
+                ordered[i],
+                ordered[(i + 1) % ordered.len()]
+            );
+        }
     }
 }

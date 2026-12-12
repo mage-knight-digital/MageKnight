@@ -12,6 +12,21 @@ use mk_types::state::*;
 
 use crate::cooperative_assault;
 
+fn is_pending_responder(proposal: &CooperativeAssaultProposal, player_idx: usize) -> bool {
+    proposal.invited_player_idxs.contains(&player_idx)
+        && !proposal.accepted_player_idxs.contains(&player_idx)
+}
+
+/// Return the first invited player index who has not yet accepted a pending cooperative proposal.
+pub(super) fn next_pending_responder_idx(state: &GameState) -> Option<usize> {
+    let proposal = state.pending_cooperative_assault.as_ref()?;
+    proposal
+        .invited_player_idxs
+        .iter()
+        .copied()
+        .find(|&idx| is_pending_responder(proposal, idx))
+}
+
 /// Check if a non-active player should receive cooperative assault response actions.
 ///
 /// Returns `Some(actions)` if the player is an invited non-respondent,
@@ -23,10 +38,7 @@ pub(super) fn enumerate_cooperative_response(
     let proposal = state.pending_cooperative_assault.as_ref()?;
 
     // Only invited players who haven't responded yet
-    if !proposal.invited_player_idxs.contains(&player_idx) {
-        return None;
-    }
-    if proposal.accepted_player_idxs.contains(&player_idx) {
+    if !is_pending_responder(proposal, player_idx) {
         return None;
     }
 

@@ -111,9 +111,10 @@ fn can_player_return_interactive_skills(state: &GameState, player_id: &PlayerId)
         return true;
     }
     let is_active = state
-        .turn_order
-        .get(state.current_player_index as usize)
-        .is_some_and(|active_id| active_id == player_id);
+        .players
+        .iter()
+        .position(|p| p.id == *player_id)
+        .is_some_and(|idx| crate::legal_actions::is_active_player(state, idx));
     is_active || state.players_with_final_turn.contains(player_id)
 }
 

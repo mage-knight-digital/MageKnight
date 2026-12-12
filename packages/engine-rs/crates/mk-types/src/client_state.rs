@@ -45,6 +45,10 @@ pub struct ClientGameState {
     pub wound_pile_count: Option<u32>,
     pub scenario_end_triggered: bool,
     pub game_ended: bool,
+    pub winning_player_id: Option<PlayerId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub final_score_result: Option<crate::scoring::FinalScoreResult>,
     pub total_rounds: u32,
     pub dummy_player: Option<ClientDummyPlayer>,
 }
@@ -116,6 +120,8 @@ pub struct ClientPlayer {
     pub is_interacting: bool,
     #[serde(default)]
     pub reputation_bonus_applied_this_turn: bool,
+    #[serde(default)]
+    pub round_order_token_flipped: bool,
 
     // Pending state description (for UI display)
     pub pending: Option<ClientPendingInfo>,
@@ -339,6 +345,9 @@ pub struct ClientCombatEnemy {
     pub attack: u32,
     pub attack_element: Element,
     pub armor: u32,
+    /// Effective armor after active combat modifiers, city bonuses, Defend, Vampiric, and Elusive rules.
+    #[serde(default)]
+    pub effective_armor: u32,
     pub fame: u32,
     pub resistances: Vec<ResistanceElement>,
     pub abilities: Vec<EnemyAbilityType>,
