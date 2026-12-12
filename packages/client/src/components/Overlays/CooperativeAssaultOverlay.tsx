@@ -13,7 +13,11 @@ import {
   isCooperativeAssaultViewerReady,
   isCooperativeProposalResponder,
 } from "../../rust/legalActionUtils";
-import type { LegalAction, RustClientGameState } from "../../rust/types";
+import {
+  SESSION_MODE_REPLAY,
+  type LegalAction,
+  type RustClientGameState,
+} from "../../rust/types";
 import { formatCityName } from "../../utils/formatCityName";
 import "./CooperativeAssaultOverlay.css";
 
@@ -30,13 +34,11 @@ interface CooperativeParticipantDisplay {
 interface CooperativeDistributionChoice {
   readonly key: string;
   readonly summary: string;
-  readonly participants: readonly CooperativeParticipantDisplay[];
   readonly action: LegalAction;
 }
 
 interface CooperativeCityProposalGroup {
   readonly hexKey: string;
-  readonly hexCoord: HexCoord;
   readonly cityName: string;
   readonly garrisonCount: number;
   readonly invitedHeroes: readonly string[];
@@ -52,14 +54,12 @@ type CooperativeAssaultViewModel =
   | {
       readonly mode: "waiting_initiator";
       readonly cityName: string;
-      readonly hexCoord: HexCoord;
       readonly participants: readonly CooperativeParticipantDisplay[];
       readonly cancelAction?: LegalAction;
     }
   | {
       readonly mode: "respond";
       readonly cityName: string;
-      readonly hexCoord: HexCoord;
       readonly initiatorHeroName: string;
       readonly participants: readonly CooperativeParticipantDisplay[];
       readonly acceptAction?: LegalAction;
@@ -152,7 +152,6 @@ export function buildCooperativeAssaultModel(
       return {
         mode: "respond",
         cityName,
-        hexCoord: proposal.hexCoord,
         initiatorHeroName: HERO_NAMES[initiator.hero],
         participants,
         acceptAction: coopActions.acceptAction,
@@ -167,7 +166,6 @@ export function buildCooperativeAssaultModel(
       return {
         mode: "waiting_initiator",
         cityName,
-        hexCoord: proposal.hexCoord,
         participants,
         cancelAction: coopActions.cancelAction,
       };
@@ -187,7 +185,6 @@ export function buildCooperativeAssaultModel(
   const groupMap = new Map<
     string,
     {
-      hexCoord: HexCoord;
       cityName: string;
       garrisonCount: number;
       invitedHeroes: string[];
@@ -209,7 +206,6 @@ export function buildCooperativeAssaultModel(
     let group = groupMap.get(key);
     if (!group) {
       group = {
-        hexCoord: opt.hexCoord,
         cityName: formatCityLabel(opt.hexCoord, state.map.hexes[key]?.site?.cityColor),
         garrisonCount: participants.reduce((sum, p) => sum + p.enemyCount, 0),
         invitedHeroes: participants.filter((p) => !p.isSelf).map((p) => p.heroName),
@@ -229,7 +225,6 @@ export function buildCooperativeAssaultModel(
     group.distributions.push({
       key: distKey,
       summary,
-      participants,
       action: opt.action,
     });
   }
@@ -309,6 +304,8 @@ function isTopmostDialog(dialog: HTMLElement): boolean {
 interface CooperativeAssaultViewProps {
   readonly model: CooperativeAssaultViewModel;
   readonly epoch: number;
+  /** Hold keyboard focus inside the open dialog. Off in replays, which are driven from outside it. */
+  readonly containFocus: boolean;
   readonly onDispatch: (action: LegalAction, actionEpoch: number) => void;
   readonly isProposeModalOpen: boolean;
   readonly onProposeModalOpenChange: (isOpen: boolean) => void;
@@ -317,6 +314,7 @@ interface CooperativeAssaultViewProps {
 function CooperativeAssaultView({
   model,
   epoch,
+  containFocus,
   onDispatch,
   isProposeModalOpen: proposeModalRequestedOpen,
   onProposeModalOpenChange,
@@ -351,6 +349,9 @@ function CooperativeAssaultView({
   // and restore focus on close. Re-checks on every snapshot so that dismissing the handoff screen
   // or finishing a reconnect, which can repeat the same epoch, moves focus back in.
   useEffect(() => {
+    if (!containFocus) {
+      return;
+    }
     const dialog = dialogRef.current;
     if (activeModalKind !== null && dialog) {
       if (!isTopmostDialog(dialog)) {
@@ -383,7 +384,7 @@ function CooperativeAssaultView({
     }
 
     wasAnyModalOpenRef.current = activeModalKind !== null;
-  }, [activeModalKind, epoch, model]);
+  }, [activeModalKind, containFocus, epoch, model]);
 
   // Trap Tab navigation while this dialog is topmost; suspend during HotseatPassScreen handoff
   useEffect(() => {
@@ -400,7 +401,7 @@ function CooperativeAssaultView({
         updateProposeModalOpen(false);
         return;
       }
-      if (event.key !== "Tab") {
+      if (event.key !== "Tab" || !containFocus) {
         return;
       }
       const focusables = getFocusableElements(dialog);
@@ -430,7 +431,7 @@ function CooperativeAssaultView({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [activeModalKind, updateProposeModalOpen]);
+  }, [activeModalKind, containFocus, updateProposeModalOpen]);
 
   if (model.mode === "hidden") {
     return null;
@@ -699,7 +700,7 @@ function CooperativeAssaultView({
 }
 
 export function CooperativeAssaultOverlay() {
-  const { state, legalActions, sendAction, epoch } = useGame();
+  const { state, legalActions, sendAction, epoch, sessionMode } = useGame();
   const player = useMyPlayer();
   const [openAtEpoch, setOpenAtEpoch] = useState<number | null>(null);
 
@@ -736,6 +737,7 @@ export function CooperativeAssaultOverlay() {
     <CooperativeAssaultView
       model={model}
       epoch={epoch}
+      containFocus={sessionMode !== SESSION_MODE_REPLAY}
       onDispatch={handleDispatch}
       isProposeModalOpen={isProposeModalOpen}
       onProposeModalOpenChange={handleProposeModalOpenChange}

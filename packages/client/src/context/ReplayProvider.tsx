@@ -143,6 +143,16 @@ export type ReplayArtifactValidationResult =
       readonly message: string;
     };
 
+/** `PolicyInfoPanel` formats these actions while rendering, so check them like `legal_actions`. */
+function hasValidPolicyActions(policyInfo: unknown): boolean {
+  if (policyInfo === undefined || policyInfo === null) return true;
+  const { actions } = policyInfo as { actions?: unknown };
+  return (
+    Array.isArray(actions) &&
+    actions.every((entry: { action?: unknown } | null) => isActionToken(entry?.action))
+  );
+}
+
 function isValidReplayPlayer(player: unknown): boolean {
   if (typeof player !== "object" || player === null) {
     return false;
@@ -354,6 +364,14 @@ export function validateReplayArtifact(data: unknown): ReplayArtifactValidationR
         code: REPLAY_ERROR_INVALID_STRUCTURE,
         message:
           "Invalid artifact format: state_update 'legal_actions' contains malformed actions.",
+      };
+    }
+    if (!hasValidPolicyActions(entry.policy_info)) {
+      return {
+        ok: false,
+        code: REPLAY_ERROR_INVALID_STRUCTURE,
+        message:
+          "Invalid artifact format: state_update 'policy_info' contains malformed actions.",
       };
     }
     const events = entry.payload.events;

@@ -30,12 +30,16 @@ import {
 import { WaitingOverlay } from "../src/components/WaitingOverlay";
 import {
   LOBBY_STATUS_STARTED,
+  SESSION_MODE_REPLAY,
   type LegalAction,
   type ServerMessage,
 } from "../src/rust";
-import type {
-  ClientCooperativeAssaultProposal as WireClientCooperativeAssaultProposal,
-  ClientGameState as WireClientGameState,
+import {
+  ACTION_CANCEL_COOPERATIVE_PROPOSAL,
+  ACTION_PROPOSE_COOPERATIVE_ASSAULT,
+  ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
+  type ClientCooperativeAssaultProposal as WireClientCooperativeAssaultProposal,
+  type ClientGameState as WireClientGameState,
 } from "../src/rust/types";
 import {
   createMinimalPlayer,
@@ -43,6 +47,9 @@ import {
   createMockGameContext,
   createWirePlayer,
   createWireState,
+  TEST_PLAYER_0,
+  TEST_PLAYER_1,
+  TEST_PLAYER_2,
 } from "./helpers/clientStateFixtures";
 import { mountInDom } from "./helpers/domTestHarness";
 import type { FakeSocketContext } from "./helpers/fakeWebSocketHarness";
@@ -52,10 +59,10 @@ const HOTSEAT_2P_CONFIG: GameConfig = {
   launchMode: GAME_LAUNCH_MODE_HOTSEAT,
   scenarioId: SCENARIO_FULL_CONQUEST_2P,
   heroIds: [HERO_ARYTHEA, HERO_TOVAK],
-  playerIds: ["player_0", "player_1"],
+  playerIds: [TEST_PLAYER_0, TEST_PLAYER_1],
   seats: [
-    { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
-    { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+    { playerId: TEST_PLAYER_0, heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+    { playerId: TEST_PLAYER_1, heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
   ],
 };
 
@@ -63,11 +70,11 @@ const HOTSEAT_3P_CONFIG: GameConfig = {
   launchMode: GAME_LAUNCH_MODE_HOTSEAT,
   scenarioId: SCENARIO_FULL_CONQUEST_3P,
   heroIds: [HERO_ARYTHEA, HERO_TOVAK, HERO_GOLDYX],
-  playerIds: ["player_0", "player_1", "player_2"],
+  playerIds: [TEST_PLAYER_0, TEST_PLAYER_1, TEST_PLAYER_2],
   seats: [
-    { playerId: "player_0", heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
-    { playerId: "player_1", heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
-    { playerId: "player_2", heroId: HERO_GOLDYX, controller: GAME_SEAT_CONTROLLER_LOCAL },
+    { playerId: TEST_PLAYER_0, heroId: HERO_ARYTHEA, controller: GAME_SEAT_CONTROLLER_LOCAL },
+    { playerId: TEST_PLAYER_1, heroId: HERO_TOVAK, controller: GAME_SEAT_CONTROLLER_LOCAL },
+    { playerId: TEST_PLAYER_2, heroId: HERO_GOLDYX, controller: GAME_SEAT_CONTROLLER_LOCAL },
   ],
 };
 
@@ -249,15 +256,15 @@ function makeProposal(
   overrides: Partial<WireClientCooperativeAssaultProposal> = {}
 ): WireClientCooperativeAssaultProposal {
   return {
-    initiatorId: "player_0",
+    initiatorId: TEST_PLAYER_0,
     initiatorIdx: 0,
     hexCoord: CITY_COORD,
     cityColor: CITY_COLOR_BLUE,
-    invitedPlayerIds: ["player_1"],
+    invitedPlayerIds: [TEST_PLAYER_1],
     invitedPlayerIdxs: [1],
     distribution: [
-      { playerId: "player_0", playerIdx: 0, enemyCount: 2 },
-      { playerId: "player_1", playerIdx: 1, enemyCount: 1 },
+      { playerId: TEST_PLAYER_0, playerIdx: 0, enemyCount: 2 },
+      { playerId: TEST_PLAYER_1, playerIdx: 1, enemyCount: 1 },
     ],
     acceptedPlayerIds: [],
     acceptedPlayerIdxs: [],
@@ -268,7 +275,7 @@ function makeProposal(
 describe("issue #1254 cooperative assault proposal, response, and cancel flows", () => {
   it("runs hotseat proposer -> handoff privacy -> decline -> re-propose -> accept -> combat flow", () => {
     const proposeSplitA: LegalAction = {
-      ProposeCooperativeAssault: {
+      [ACTION_PROPOSE_COOPERATIVE_ASSAULT]: {
         hex_coord: CITY_COORD,
         invited_player_idxs: [1],
         distribution: [
@@ -278,7 +285,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
       },
     };
     const proposeSplitB: LegalAction = {
-      ProposeCooperativeAssault: {
+      [ACTION_PROPOSE_COOPERATIVE_ASSAULT]: {
         hex_coord: CITY_COORD,
         invited_player_idxs: [1],
         distribution: [
@@ -287,20 +294,20 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
         ],
       },
     };
-    const acceptAction: LegalAction = { RespondToCooperativeProposal: { accept: true } };
-    const declineAction: LegalAction = { RespondToCooperativeProposal: { accept: false } };
+    const acceptAction: LegalAction = { [ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL]: { accept: true } };
+    const declineAction: LegalAction = { [ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL]: { accept: false } };
 
     const makeProposerReadySnapshot = (epoch: number): WireSnapshot => ({
       epoch,
       legalActions: [proposeSplitA, proposeSplitB, "EndTurn"],
       state: createWireState({
-        turnOrder: ["player_0", "player_1"],
-        currentPlayerId: "player_0",
-        viewerPlayerId: "player_0",
+        turnOrder: [TEST_PLAYER_0, TEST_PLAYER_1],
+        currentPlayerId: TEST_PLAYER_0,
+        viewerPlayerId: TEST_PLAYER_0,
         map: { hexes: CITY_MAP_HEXES, tiles: [], tileSlots: {} },
         players: [
-          createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA, hand: [CARD_MARCH], handCount: 1 }),
-          createWirePlayer({ id: "player_1", hero: HERO_TOVAK, hand: [], handCount: 1 }),
+          createWirePlayer({ id: TEST_PLAYER_0, hero: HERO_ARYTHEA, hand: [CARD_MARCH], handCount: 1 }),
+          createWirePlayer({ id: TEST_PLAYER_1, hero: HERO_TOVAK, hand: [], handCount: 1 }),
         ],
       }),
     });
@@ -309,15 +316,15 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
       gameConfig: HOTSEAT_2P_CONFIG,
       initialSnapshot: makeProposerReadySnapshot(10),
       onServerAction: (action, cur) => {
-        if (typeof action === "object" && "ProposeCooperativeAssault" in action) {
+        if (typeof action === "object" && ACTION_PROPOSE_COOPERATIVE_ASSAULT in action) {
           const dist = action.ProposeCooperativeAssault.distribution;
           return {
             epoch: cur.epoch + 1,
             legalActions: [acceptAction, declineAction],
             state: createWireState({
-              turnOrder: ["player_0", "player_1"],
-              currentPlayerId: "player_0",
-              viewerPlayerId: "player_1",
+              turnOrder: [TEST_PLAYER_0, TEST_PLAYER_1],
+              currentPlayerId: TEST_PLAYER_0,
+              viewerPlayerId: TEST_PLAYER_1,
               map: { hexes: CITY_MAP_HEXES, tiles: [], tileSlots: {} },
               pendingCooperativeAssault: makeProposal({
                 distribution: dist.map(([idx, count]) => ({
@@ -327,13 +334,13 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
                 })),
               }),
               players: [
-                createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA, hand: [], handCount: 1 }),
-                createWirePlayer({ id: "player_1", hero: HERO_TOVAK, hand: [CARD_RAGE], handCount: 1 }),
+                createWirePlayer({ id: TEST_PLAYER_0, hero: HERO_ARYTHEA, hand: [], handCount: 1 }),
+                createWirePlayer({ id: TEST_PLAYER_1, hero: HERO_TOVAK, hand: [CARD_RAGE], handCount: 1 }),
               ],
             }),
           };
         }
-        if (typeof action === "object" && "RespondToCooperativeProposal" in action) {
+        if (typeof action === "object" && ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL in action) {
           if (!action.RespondToCooperativeProposal.accept) {
             return makeProposerReadySnapshot(cur.epoch + 1);
           }
@@ -341,9 +348,9 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
             epoch: cur.epoch + 1,
             legalActions: ["EndCombatPhase"],
             state: createWireState({
-              turnOrder: ["player_0", "player_1"],
-              currentPlayerId: "player_0",
-              viewerPlayerId: "player_0",
+              turnOrder: [TEST_PLAYER_0, TEST_PLAYER_1],
+              currentPlayerId: TEST_PLAYER_0,
+              viewerPlayerId: TEST_PLAYER_0,
               map: { hexes: CITY_MAP_HEXES, tiles: [], tileSlots: {} },
               combat: {
                 phase: COMBAT_PHASE_RANGED_SIEGE,
@@ -356,8 +363,8 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
                 declaredAttackArmorNeeded: null,
               },
               players: [
-                createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA, hand: [CARD_MARCH], handCount: 1 }),
-                createWirePlayer({ id: "player_1", hero: HERO_TOVAK, hand: [], handCount: 1 }),
+                createWirePlayer({ id: TEST_PLAYER_0, hero: HERO_ARYTHEA, hand: [CARD_MARCH], handCount: 1 }),
+                createWirePlayer({ id: TEST_PLAYER_1, hero: HERO_TOVAK, hand: [], handCount: 1 }),
               ],
             }),
           };
@@ -458,12 +465,12 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
   });
 
   it("walks through 3-player hotseat partial acceptance across two invitees", () => {
-    const acceptAction: LegalAction = { RespondToCooperativeProposal: { accept: true } };
-    const declineAction: LegalAction = { RespondToCooperativeProposal: { accept: false } };
+    const acceptAction: LegalAction = { [ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL]: { accept: true } };
+    const declineAction: LegalAction = { [ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL]: { accept: false } };
     const basePlayers = [
-      createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA, hand: [], handCount: 1 }),
-      createWirePlayer({ id: "player_1", hero: HERO_TOVAK, hand: [CARD_RAGE], handCount: 1 }),
-      createWirePlayer({ id: "player_2", hero: HERO_GOLDYX, hand: [], handCount: 1 }),
+      createWirePlayer({ id: TEST_PLAYER_0, hero: HERO_ARYTHEA, hand: [], handCount: 1 }),
+      createWirePlayer({ id: TEST_PLAYER_1, hero: HERO_TOVAK, hand: [CARD_RAGE], handCount: 1 }),
+      createWirePlayer({ id: TEST_PLAYER_2, hero: HERO_GOLDYX, hand: [], handCount: 1 }),
     ];
 
     const mounted = mountCoopSessionHarness({
@@ -472,17 +479,17 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
         epoch: 30,
         legalActions: [acceptAction, declineAction],
         state: createWireState({
-          turnOrder: ["player_0", "player_1", "player_2"],
-          currentPlayerId: "player_0",
-          viewerPlayerId: "player_1",
+          turnOrder: [TEST_PLAYER_0, TEST_PLAYER_1, TEST_PLAYER_2],
+          currentPlayerId: TEST_PLAYER_0,
+          viewerPlayerId: TEST_PLAYER_1,
           map: { hexes: CITY_MAP_HEXES, tiles: [], tileSlots: {} },
           pendingCooperativeAssault: makeProposal({
-            invitedPlayerIds: ["player_1", "player_2"],
+            invitedPlayerIds: [TEST_PLAYER_1, TEST_PLAYER_2],
             invitedPlayerIdxs: [1, 2],
             distribution: [
-              { playerId: "player_0", playerIdx: 0, enemyCount: 1 },
-              { playerId: "player_1", playerIdx: 1, enemyCount: 1 },
-              { playerId: "player_2", playerIdx: 2, enemyCount: 1 },
+              { playerId: TEST_PLAYER_0, playerIdx: 0, enemyCount: 1 },
+              { playerId: TEST_PLAYER_1, playerIdx: 1, enemyCount: 1 },
+              { playerId: TEST_PLAYER_2, playerIdx: 2, enemyCount: 1 },
             ],
             acceptedPlayerIds: [],
             acceptedPlayerIdxs: [],
@@ -494,32 +501,32 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
         if (
           cur.epoch === 30 &&
           typeof action === "object" &&
-          "RespondToCooperativeProposal" in action &&
+          ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL in action &&
           action.RespondToCooperativeProposal.accept
         ) {
           return {
             epoch: 31,
             legalActions: [acceptAction, declineAction],
             state: createWireState({
-              turnOrder: ["player_0", "player_1", "player_2"],
-              currentPlayerId: "player_0",
-              viewerPlayerId: "player_2",
+              turnOrder: [TEST_PLAYER_0, TEST_PLAYER_1, TEST_PLAYER_2],
+              currentPlayerId: TEST_PLAYER_0,
+              viewerPlayerId: TEST_PLAYER_2,
               map: { hexes: CITY_MAP_HEXES, tiles: [], tileSlots: {} },
               pendingCooperativeAssault: makeProposal({
-                invitedPlayerIds: ["player_1", "player_2"],
+                invitedPlayerIds: [TEST_PLAYER_1, TEST_PLAYER_2],
                 invitedPlayerIdxs: [1, 2],
                 distribution: [
-                  { playerId: "player_0", playerIdx: 0, enemyCount: 1 },
-                  { playerId: "player_1", playerIdx: 1, enemyCount: 1 },
-                  { playerId: "player_2", playerIdx: 2, enemyCount: 1 },
+                  { playerId: TEST_PLAYER_0, playerIdx: 0, enemyCount: 1 },
+                  { playerId: TEST_PLAYER_1, playerIdx: 1, enemyCount: 1 },
+                  { playerId: TEST_PLAYER_2, playerIdx: 2, enemyCount: 1 },
                 ],
-                acceptedPlayerIds: ["player_1"],
+                acceptedPlayerIds: [TEST_PLAYER_1],
                 acceptedPlayerIdxs: [1],
               }),
               players: [
-                createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA, hand: [], handCount: 1 }),
-                createWirePlayer({ id: "player_1", hero: HERO_TOVAK, hand: [], handCount: 1 }),
-                createWirePlayer({ id: "player_2", hero: HERO_GOLDYX, hand: [CARD_MARCH], handCount: 1 }),
+                createWirePlayer({ id: TEST_PLAYER_0, hero: HERO_ARYTHEA, hand: [], handCount: 1 }),
+                createWirePlayer({ id: TEST_PLAYER_1, hero: HERO_TOVAK, hand: [], handCount: 1 }),
+                createWirePlayer({ id: TEST_PLAYER_2, hero: HERO_GOLDYX, hand: [CARD_MARCH], handCount: 1 }),
               ],
             }),
           };
@@ -578,7 +585,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
 
   it("supports online proposer waiting + cancel, online invitee response, and uninvited/accepted viewer gating", () => {
     const proposeAction: LegalAction = {
-      ProposeCooperativeAssault: {
+      [ACTION_PROPOSE_COOPERATIVE_ASSAULT]: {
         hex_coord: CITY_COORD,
         invited_player_idxs: [1],
         distribution: [
@@ -587,36 +594,36 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
         ],
       },
     };
-    const cancelAction: LegalAction = "CancelCooperativeProposal";
-    const acceptAction: LegalAction = { RespondToCooperativeProposal: { accept: true } };
-    const declineAction: LegalAction = { RespondToCooperativeProposal: { accept: false } };
+    const cancelAction: LegalAction = ACTION_CANCEL_COOPERATIVE_PROPOSAL;
+    const acceptAction: LegalAction = { [ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL]: { accept: true } };
+    const declineAction: LegalAction = { [ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL]: { accept: false } };
 
     // 1. Online proposer proposes and cancels
     const proposerOnline = mountCoopSessionHarness({
-      onlinePlayerId: "player_0",
+      onlinePlayerId: TEST_PLAYER_0,
       initialSnapshot: {
         epoch: 40,
         legalActions: [proposeAction, "EndTurn"],
         state: createWireState({
-          turnOrder: ["player_0", "player_1"],
-          currentPlayerId: "player_0",
-          viewerPlayerId: "player_0",
+          turnOrder: [TEST_PLAYER_0, TEST_PLAYER_1],
+          currentPlayerId: TEST_PLAYER_0,
+          viewerPlayerId: TEST_PLAYER_0,
           map: { hexes: CITY_MAP_HEXES, tiles: [], tileSlots: {} },
           players: [
-            createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA, hand: [CARD_MARCH], handCount: 1 }),
-            createWirePlayer({ id: "player_1", hero: HERO_TOVAK, hand: [], handCount: 1 }),
+            createWirePlayer({ id: TEST_PLAYER_0, hero: HERO_ARYTHEA, hand: [CARD_MARCH], handCount: 1 }),
+            createWirePlayer({ id: TEST_PLAYER_1, hero: HERO_TOVAK, hand: [], handCount: 1 }),
           ],
         }),
       },
       onServerAction: (action, cur) => {
-        if (typeof action === "object" && "ProposeCooperativeAssault" in action) {
+        if (typeof action === "object" && ACTION_PROPOSE_COOPERATIVE_ASSAULT in action) {
           return {
             epoch: cur.epoch + 1,
             legalActions: [cancelAction, "EndTurn"],
             state: createWireState({
-              turnOrder: ["player_0", "player_1"],
-              currentPlayerId: "player_0",
-              viewerPlayerId: "player_0",
+              turnOrder: [TEST_PLAYER_0, TEST_PLAYER_1],
+              currentPlayerId: TEST_PLAYER_0,
+              viewerPlayerId: TEST_PLAYER_0,
               map: { hexes: CITY_MAP_HEXES, tiles: [], tileSlots: {} },
               pendingCooperativeAssault: makeProposal(),
               players: cur.state.players,
@@ -628,9 +635,9 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
             epoch: cur.epoch + 1,
             legalActions: [proposeAction, "EndTurn"],
             state: createWireState({
-              turnOrder: ["player_0", "player_1"],
-              currentPlayerId: "player_0",
-              viewerPlayerId: "player_0",
+              turnOrder: [TEST_PLAYER_0, TEST_PLAYER_1],
+              currentPlayerId: TEST_PLAYER_0,
+              viewerPlayerId: TEST_PLAYER_0,
               map: { hexes: CITY_MAP_HEXES, tiles: [], tileSlots: {} },
               players: cur.state.players,
             }),
@@ -676,32 +683,32 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
 
     // 2. Online invitee sees response dialog without WaitingOverlay blocking it
     const inviteeOnline = mountCoopSessionHarness({
-      onlinePlayerId: "player_1",
+      onlinePlayerId: TEST_PLAYER_1,
       initialSnapshot: {
         epoch: 50,
         legalActions: [acceptAction, declineAction],
         state: createWireState({
-          turnOrder: ["player_0", "player_1", "player_2"],
-          currentPlayerId: "player_0",
-          viewerPlayerId: "player_1",
+          turnOrder: [TEST_PLAYER_0, TEST_PLAYER_1, TEST_PLAYER_2],
+          currentPlayerId: TEST_PLAYER_0,
+          viewerPlayerId: TEST_PLAYER_1,
           map: { hexes: CITY_MAP_HEXES, tiles: [], tileSlots: {} },
           pendingCooperativeAssault: makeProposal(),
           players: [
-            createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA, hand: [], handCount: 1 }),
-            createWirePlayer({ id: "player_1", hero: HERO_TOVAK, hand: [CARD_RAGE], handCount: 1 }),
-            createWirePlayer({ id: "player_2", hero: HERO_GOLDYX, hand: [], handCount: 1 }),
+            createWirePlayer({ id: TEST_PLAYER_0, hero: HERO_ARYTHEA, hand: [], handCount: 1 }),
+            createWirePlayer({ id: TEST_PLAYER_1, hero: HERO_TOVAK, hand: [CARD_RAGE], handCount: 1 }),
+            createWirePlayer({ id: TEST_PLAYER_2, hero: HERO_GOLDYX, hand: [], handCount: 1 }),
           ],
         }),
       },
       onServerAction: (action, cur) => {
-        if (typeof action === "object" && "RespondToCooperativeProposal" in action) {
+        if (typeof action === "object" && ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL in action) {
           return {
             epoch: cur.epoch + 1,
             legalActions: [],
             state: createWireState({
-              turnOrder: ["player_0", "player_1", "player_2"],
-              currentPlayerId: "player_0",
-              viewerPlayerId: "player_1",
+              turnOrder: [TEST_PLAYER_0, TEST_PLAYER_1, TEST_PLAYER_2],
+              currentPlayerId: TEST_PLAYER_0,
+              viewerPlayerId: TEST_PLAYER_1,
               map: { hexes: CITY_MAP_HEXES, tiles: [], tileSlots: {} },
               players: cur.state.players,
             }),
@@ -735,20 +742,20 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
 
     // 2b. Idle online invitee returns cleanly to waiting view if proposer cancels first
     const idleInviteeOnline = mountCoopSessionHarness({
-      onlinePlayerId: "player_1",
+      onlinePlayerId: TEST_PLAYER_1,
       initialSnapshot: {
         epoch: 50,
         legalActions: [acceptAction, declineAction],
         state: createWireState({
-          turnOrder: ["player_0", "player_1", "player_2"],
-          currentPlayerId: "player_0",
-          viewerPlayerId: "player_1",
+          turnOrder: [TEST_PLAYER_0, TEST_PLAYER_1, TEST_PLAYER_2],
+          currentPlayerId: TEST_PLAYER_0,
+          viewerPlayerId: TEST_PLAYER_1,
           map: { hexes: CITY_MAP_HEXES, tiles: [], tileSlots: {} },
           pendingCooperativeAssault: makeProposal(),
           players: [
-            createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA, hand: [], handCount: 1 }),
-            createWirePlayer({ id: "player_1", hero: HERO_TOVAK, hand: [CARD_RAGE], handCount: 1 }),
-            createWirePlayer({ id: "player_2", hero: HERO_GOLDYX, hand: [], handCount: 1 }),
+            createWirePlayer({ id: TEST_PLAYER_0, hero: HERO_ARYTHEA, hand: [], handCount: 1 }),
+            createWirePlayer({ id: TEST_PLAYER_1, hero: HERO_TOVAK, hand: [CARD_RAGE], handCount: 1 }),
+            createWirePlayer({ id: TEST_PLAYER_2, hero: HERO_GOLDYX, hand: [], handCount: 1 }),
           ],
         }),
       },
@@ -768,14 +775,14 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
         epoch: 51,
         legalActions: ["EndTurn"],
         state: createWireState({
-          turnOrder: ["player_0", "player_1", "player_2"],
-          currentPlayerId: "player_0",
-          viewerPlayerId: "player_1",
+          turnOrder: [TEST_PLAYER_0, TEST_PLAYER_1, TEST_PLAYER_2],
+          currentPlayerId: TEST_PLAYER_0,
+          viewerPlayerId: TEST_PLAYER_1,
           map: { hexes: CITY_MAP_HEXES, tiles: [], tileSlots: {} },
           players: [
-            createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA, hand: [], handCount: 1 }),
-            createWirePlayer({ id: "player_1", hero: HERO_TOVAK, hand: [CARD_RAGE], handCount: 1 }),
-            createWirePlayer({ id: "player_2", hero: HERO_GOLDYX, hand: [], handCount: 1 }),
+            createWirePlayer({ id: TEST_PLAYER_0, hero: HERO_ARYTHEA, hand: [], handCount: 1 }),
+            createWirePlayer({ id: TEST_PLAYER_1, hero: HERO_TOVAK, hand: [CARD_RAGE], handCount: 1 }),
+            createWirePlayer({ id: TEST_PLAYER_2, hero: HERO_GOLDYX, hand: [], handCount: 1 }),
           ],
         }),
       });
@@ -791,20 +798,20 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
     // 3. Online uninvited 3rd player sees WaitingOverlay, zero cooperative action buttons
     // (even if response tokens were injected alongside uninvited status)
     const uninvitedOnline = mountCoopSessionHarness({
-      onlinePlayerId: "player_2",
+      onlinePlayerId: TEST_PLAYER_2,
       initialSnapshot: {
         epoch: 50,
         legalActions: [acceptAction, declineAction],
         state: createWireState({
-          turnOrder: ["player_0", "player_1", "player_2"],
-          currentPlayerId: "player_0",
-          viewerPlayerId: "player_2",
+          turnOrder: [TEST_PLAYER_0, TEST_PLAYER_1, TEST_PLAYER_2],
+          currentPlayerId: TEST_PLAYER_0,
+          viewerPlayerId: TEST_PLAYER_2,
           map: { hexes: CITY_MAP_HEXES, tiles: [], tileSlots: {} },
           pendingCooperativeAssault: makeProposal(),
           players: [
-            createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA, hand: [], handCount: 1 }),
-            createWirePlayer({ id: "player_1", hero: HERO_TOVAK, hand: [], handCount: 1 }),
-            createWirePlayer({ id: "player_2", hero: HERO_GOLDYX, hand: [CARD_MARCH], handCount: 1 }),
+            createWirePlayer({ id: TEST_PLAYER_0, hero: HERO_ARYTHEA, hand: [], handCount: 1 }),
+            createWirePlayer({ id: TEST_PLAYER_1, hero: HERO_TOVAK, hand: [], handCount: 1 }),
+            createWirePlayer({ id: TEST_PLAYER_2, hero: HERO_GOLDYX, hand: [CARD_MARCH], handCount: 1 }),
           ],
         }),
       },
@@ -830,37 +837,37 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
   });
 
   it("enforces wrong-player, viewer mismatch, and non-offered action guards", () => {
-    const acceptAction: LegalAction = { RespondToCooperativeProposal: { accept: true } };
-    const declineAction: LegalAction = { RespondToCooperativeProposal: { accept: false } };
-    const cancelAction: LegalAction = "CancelCooperativeProposal";
+    const acceptAction: LegalAction = { [ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL]: { accept: true } };
+    const declineAction: LegalAction = { [ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL]: { accept: false } };
+    const cancelAction: LegalAction = ACTION_CANCEL_COOPERATIVE_PROPOSAL;
     const proposal = makeProposal({
-      invitedPlayerIds: ["player_1", "player_2"],
+      invitedPlayerIds: [TEST_PLAYER_1, TEST_PLAYER_2],
       invitedPlayerIdxs: [1, 2],
       distribution: [
-        { playerId: "player_0", playerIdx: 0, enemyCount: 1 },
-        { playerId: "player_1", playerIdx: 1, enemyCount: 1 },
-        { playerId: "player_2", playerIdx: 2, enemyCount: 1 },
+        { playerId: TEST_PLAYER_0, playerIdx: 0, enemyCount: 1 },
+        { playerId: TEST_PLAYER_1, playerIdx: 1, enemyCount: 1 },
+        { playerId: TEST_PLAYER_2, playerIdx: 2, enemyCount: 1 },
       ],
-      acceptedPlayerIds: ["player_2"],
+      acceptedPlayerIds: [TEST_PLAYER_2],
       acceptedPlayerIdxs: [2],
     });
 
     const sharedState = createMinimalState({
-      turnOrder: ["player_0", "player_1", "player_2", "player_3"],
-      currentPlayerId: "player_0",
-      viewerPlayerId: "player_1",
+      turnOrder: [TEST_PLAYER_0, TEST_PLAYER_1, TEST_PLAYER_2, "player_3"],
+      currentPlayerId: TEST_PLAYER_0,
+      viewerPlayerId: TEST_PLAYER_1,
       pendingCooperativeAssault: proposal,
       players: [
-        createMinimalPlayer({ id: "player_0", hero: HERO_ARYTHEA }),
-        createMinimalPlayer({ id: "player_1", hero: HERO_TOVAK }),
-        createMinimalPlayer({ id: "player_2", hero: HERO_GOLDYX }),
+        createMinimalPlayer({ id: TEST_PLAYER_0, hero: HERO_ARYTHEA }),
+        createMinimalPlayer({ id: TEST_PLAYER_1, hero: HERO_TOVAK }),
+        createMinimalPlayer({ id: TEST_PLAYER_2, hero: HERO_GOLDYX }),
         createMinimalPlayer({ id: "player_3", hero: HERO_ARYTHEA }),
       ],
     });
 
     // Wrong displayed player (initiator player_0, accepted player_2, uninvited player_3) with matching
     // viewerPlayerId still cannot render response controls even when response tokens are present
-    for (const wrongPlayerId of ["player_0", "player_2", "player_3"]) {
+    for (const wrongPlayerId of [TEST_PLAYER_0, TEST_PLAYER_2, "player_3"]) {
       const dom = mountInDom(
         <GameContext.Provider
           value={createMockGameContext(
@@ -907,9 +914,9 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
     }
 
     // An imported replay can name players who are not in the game: skip those splits, keep the rest
-    const replayProposer = { ...sharedState, viewerPlayerId: "player_0" };
+    const replayProposer = { ...sharedState, viewerPlayerId: TEST_PLAYER_0 };
     const makePropose = (invitedIdx: number): LegalAction => ({
-      ProposeCooperativeAssault: {
+      [ACTION_PROPOSE_COOPERATIVE_ASSAULT]: {
         hex_coord: CITY_COORD,
         invited_player_idxs: [invitedIdx],
         distribution: [
@@ -956,7 +963,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
 
     // Mismatched viewerPlayerId hides even for invited player_1
     const mismatchModel = buildCooperativeAssaultModel(
-      { ...sharedState, viewerPlayerId: "player_0" },
+      { ...sharedState, viewerPlayerId: TEST_PLAYER_0 },
       sharedState.players[1]!,
       [acceptAction, declineAction]
     );
@@ -964,7 +971,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
 
     // Initiator without CancelCooperativeProposal in legalActions does not get a Cancel button
     const initiatorNoCancelModel = buildCooperativeAssaultModel(
-      { ...sharedState, viewerPlayerId: "player_0" },
+      { ...sharedState, viewerPlayerId: TEST_PLAYER_0 },
       sharedState.players[0]!,
       ["EndTurn"]
     );
@@ -977,7 +984,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
     const declineOnlyDom = mountInDom(
       <GameContext.Provider
         value={createMockGameContext(sharedState, [declineAction], () => {}, {
-          myPlayerId: "player_1",
+          myPlayerId: TEST_PLAYER_1,
           epoch: 7,
         })}
       >
@@ -1004,7 +1011,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
       declaredAttackType: null,
       declaredAttackArmorNeeded: null,
     };
-    const combatState = { ...sharedState, viewerPlayerId: "player_1", combat: activeCombat };
+    const combatState = { ...sharedState, viewerPlayerId: TEST_PLAYER_1, combat: activeCombat };
     expect(
       buildCooperativeAssaultModel(combatState, combatState.players[1]!, [acceptAction, declineAction])
         .mode,
@@ -1013,7 +1020,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
     const combatDom = mountInDom(
       <GameContext.Provider
         value={createMockGameContext(combatState, [acceptAction, declineAction], () => {}, {
-          myPlayerId: "player_1",
+          myPlayerId: TEST_PLAYER_1,
           epoch: 7,
         })}
       >
@@ -1032,7 +1039,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
     }
 
     // Active combat also suppresses eligible proposer controls (Cancel & Propose) and clearing combat restores them
-    const initiatorCombatState = { ...sharedState, viewerPlayerId: "player_0", combat: activeCombat };
+    const initiatorCombatState = { ...sharedState, viewerPlayerId: TEST_PLAYER_0, combat: activeCombat };
     expect(
       buildCooperativeAssaultModel(initiatorCombatState, initiatorCombatState.players[0]!, [
         cancelAction,
@@ -1041,7 +1048,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
     const initiatorCombatDom = mountInDom(
       <GameContext.Provider
         value={createMockGameContext(initiatorCombatState, [cancelAction], () => {}, {
-          myPlayerId: "player_0",
+          myPlayerId: TEST_PLAYER_0,
           epoch: 7,
         })}
       >
@@ -1062,7 +1069,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
           { ...initiatorCombatState, combat: null },
           [cancelAction],
           () => {},
-          { myPlayerId: "player_0", epoch: 8 },
+          { myPlayerId: TEST_PLAYER_0, epoch: 8 },
         )}
       >
         <OverlayProvider>
@@ -1078,11 +1085,11 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
 
     const proposeEligibleState = {
       ...sharedState,
-      viewerPlayerId: "player_0",
+      viewerPlayerId: TEST_PLAYER_0,
       pendingCooperativeAssault: undefined,
     };
     const proposeActionForGuard: LegalAction = {
-      ProposeCooperativeAssault: {
+      [ACTION_PROPOSE_COOPERATIVE_ASSAULT]: {
         hex_coord: CITY_COORD,
         invited_player_idxs: [1],
         distribution: [
@@ -1104,7 +1111,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
           { ...proposeEligibleState, combat: activeCombat },
           [proposeActionForGuard],
           () => {},
-          { myPlayerId: "player_0", epoch: 9 },
+          { myPlayerId: TEST_PLAYER_0, epoch: 9 },
         )}
       >
         <OverlayProvider>
@@ -1123,7 +1130,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
           { ...proposeEligibleState, combat: null },
           [proposeActionForGuard],
           () => {},
-          { myPlayerId: "player_0", epoch: 10 },
+          { myPlayerId: TEST_PLAYER_0, epoch: 10 },
         )}
       >
         <OverlayProvider>
@@ -1139,7 +1146,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
 
     // Active player.pending suppresses the proposal launcher and clearing it restores the launcher
     const pendingProposer = createMinimalPlayer({
-      id: "player_0",
+      id: TEST_PLAYER_0,
       hero: HERO_ARYTHEA,
       pending: {
         kind: "choice",
@@ -1159,7 +1166,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
     const pendingProposeDom = mountInDom(
       <GameContext.Provider
         value={createMockGameContext(pendingProposerState, [proposeActionForGuard], () => {}, {
-          myPlayerId: "player_0",
+          myPlayerId: TEST_PLAYER_0,
           epoch: 11,
         })}
       >
@@ -1175,7 +1182,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
     }
 
     const clearedPendingPlayer = createMinimalPlayer({
-      id: "player_0",
+      id: TEST_PLAYER_0,
       hero: HERO_ARYTHEA,
       pending: null,
     });
@@ -1188,7 +1195,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
           },
           [proposeActionForGuard],
           () => {},
-          { myPlayerId: "player_0", epoch: 12 },
+          { myPlayerId: TEST_PLAYER_0, epoch: 12 },
         )}
       >
         <OverlayProvider>
@@ -1214,7 +1221,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
           { ...proposeEligibleState, combat: null },
           [proposeActionForGuard],
           recordSendAction,
-          { myPlayerId: "player_0", epoch: 41 },
+          { myPlayerId: TEST_PLAYER_0, epoch: 41 },
         )}
       >
         <OverlayProvider>
@@ -1232,10 +1239,10 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
     const cancelEpochDom = mountInDom(
       <GameContext.Provider
         value={createMockGameContext(
-          { ...sharedState, viewerPlayerId: "player_0" },
+          { ...sharedState, viewerPlayerId: TEST_PLAYER_0 },
           [cancelAction],
           recordSendAction,
-          { myPlayerId: "player_0", epoch: 42 },
+          { myPlayerId: TEST_PLAYER_0, epoch: 42 },
         )}
       >
         <OverlayProvider>
@@ -1252,7 +1259,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
     const acceptEpochDom = mountInDom(
       <GameContext.Provider
         value={createMockGameContext(sharedState, [acceptAction, declineAction], recordSendAction, {
-          myPlayerId: "player_1",
+          myPlayerId: TEST_PLAYER_1,
           epoch: 43,
         })}
       >
@@ -1270,7 +1277,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
     const declineEpochDom = mountInDom(
       <GameContext.Provider
         value={createMockGameContext(sharedState, [acceptAction, declineAction], recordSendAction, {
-          myPlayerId: "player_1",
+          myPlayerId: TEST_PLAYER_1,
           epoch: 44,
         })}
       >
@@ -1296,7 +1303,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
   it("blocks duplicate in-flight responses, recovers on error, and supports multi-city proposal selection", () => {
     const cityB = { q: -1, r: 2 } as const;
     const proposeCityA: LegalAction = {
-      ProposeCooperativeAssault: {
+      [ACTION_PROPOSE_COOPERATIVE_ASSAULT]: {
         hex_coord: CITY_COORD,
         invited_player_idxs: [1],
         distribution: [
@@ -1306,7 +1313,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
       },
     };
     const proposeCityB: LegalAction = {
-      ProposeCooperativeAssault: {
+      [ACTION_PROPOSE_COOPERATIVE_ASSAULT]: {
         hex_coord: cityB,
         invited_player_idxs: [1],
         distribution: [
@@ -1318,14 +1325,14 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
     let rejectFirst = true;
 
     const multiCity = mountCoopSessionHarness({
-      onlinePlayerId: "player_0",
+      onlinePlayerId: TEST_PLAYER_0,
       initialSnapshot: {
         epoch: 90,
         legalActions: [proposeCityA, proposeCityB],
         state: createWireState({
-          turnOrder: ["player_0", "player_1"],
-          currentPlayerId: "player_0",
-          viewerPlayerId: "player_0",
+          turnOrder: [TEST_PLAYER_0, TEST_PLAYER_1],
+          currentPlayerId: TEST_PLAYER_0,
+          viewerPlayerId: TEST_PLAYER_0,
           map: {
             hexes: {
               ...CITY_MAP_HEXES,
@@ -1350,8 +1357,8 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
             tileSlots: {},
           },
           players: [
-            createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA }),
-            createWirePlayer({ id: "player_1", hero: HERO_TOVAK }),
+            createWirePlayer({ id: TEST_PLAYER_0, hero: HERO_ARYTHEA }),
+            createWirePlayer({ id: TEST_PLAYER_1, hero: HERO_TOVAK }),
           ],
         }),
       },
@@ -1360,14 +1367,14 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
           rejectFirst = false;
           return null;
         }
-        if (typeof action === "object" && "ProposeCooperativeAssault" in action) {
+        if (typeof action === "object" && ACTION_PROPOSE_COOPERATIVE_ASSAULT in action) {
           return {
             epoch: cur.epoch + 1,
-            legalActions: ["CancelCooperativeProposal"],
+            legalActions: [ACTION_CANCEL_COOPERATIVE_PROPOSAL],
             state: createWireState({
-              turnOrder: ["player_0", "player_1"],
-              currentPlayerId: "player_0",
-              viewerPlayerId: "player_0",
+              turnOrder: [TEST_PLAYER_0, TEST_PLAYER_1],
+              currentPlayerId: TEST_PLAYER_0,
+              viewerPlayerId: TEST_PLAYER_0,
               pendingCooperativeAssault: makeProposal({
                 hexCoord: action.ProposeCooperativeAssault.hex_coord,
                 cityColor: CITY_COLOR_RED,
@@ -1425,7 +1432,7 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
 
   it("manages keyboard focus across proposal, waiting, and responder modal dialogs", () => {
     const proposeAction: LegalAction = {
-      ProposeCooperativeAssault: {
+      [ACTION_PROPOSE_COOPERATIVE_ASSAULT]: {
         hex_coord: CITY_COORD,
         invited_player_idxs: [1],
         distribution: [
@@ -1434,8 +1441,8 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
         ],
       },
     };
-    const acceptAction: LegalAction = { RespondToCooperativeProposal: { accept: true } };
-    const declineAction: LegalAction = { RespondToCooperativeProposal: { accept: false } };
+    const acceptAction: LegalAction = { [ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL]: { accept: true } };
+    const declineAction: LegalAction = { [ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL]: { accept: false } };
     const cityMap: WireClientGameState["map"] = {
       hexes: CITY_MAP_HEXES,
       tiles: [],
@@ -1444,30 +1451,30 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
 
     // 1. Propose modal: focuses dialog controls, traps Tab/Shift+Tab, and restores launcher focus on Escape
     const proposerHarness = mountCoopSessionHarness({
-      onlinePlayerId: "player_0",
+      onlinePlayerId: TEST_PLAYER_0,
       initialSnapshot: {
         epoch: 10,
         legalActions: [proposeAction, "EndTurn"],
         state: createWireState({
-          turnOrder: ["player_0", "player_1"],
-          currentPlayerId: "player_0",
-          viewerPlayerId: "player_0",
+          turnOrder: [TEST_PLAYER_0, TEST_PLAYER_1],
+          currentPlayerId: TEST_PLAYER_0,
+          viewerPlayerId: TEST_PLAYER_0,
           map: cityMap,
           players: [
-            createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA }),
-            createWirePlayer({ id: "player_1", hero: HERO_TOVAK }),
+            createWirePlayer({ id: TEST_PLAYER_0, hero: HERO_ARYTHEA }),
+            createWirePlayer({ id: TEST_PLAYER_1, hero: HERO_TOVAK }),
           ],
         }),
       },
       onServerAction: (action, cur) => {
-        if (typeof action === "object" && "ProposeCooperativeAssault" in action) {
+        if (typeof action === "object" && ACTION_PROPOSE_COOPERATIVE_ASSAULT in action) {
           return {
             epoch: cur.epoch + 1,
-            legalActions: ["CancelCooperativeProposal"],
+            legalActions: [ACTION_CANCEL_COOPERATIVE_PROPOSAL],
             state: createWireState({
-              turnOrder: ["player_0", "player_1"],
-              currentPlayerId: "player_0",
-              viewerPlayerId: "player_0",
+              turnOrder: [TEST_PLAYER_0, TEST_PLAYER_1],
+              currentPlayerId: TEST_PLAYER_0,
+              viewerPlayerId: TEST_PLAYER_0,
               map: cityMap,
               pendingCooperativeAssault: makeProposal({}),
               players: cur.state.players,
@@ -1538,19 +1545,19 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
 
     // 3. Responder modal moves initial focus inside dialog and traps Tab between Decline/Accept
     const responderHarness = mountCoopSessionHarness({
-      onlinePlayerId: "player_1",
+      onlinePlayerId: TEST_PLAYER_1,
       initialSnapshot: {
         epoch: 11,
         legalActions: [acceptAction, declineAction],
         state: createWireState({
-          turnOrder: ["player_0", "player_1"],
-          currentPlayerId: "player_0",
-          viewerPlayerId: "player_1",
+          turnOrder: [TEST_PLAYER_0, TEST_PLAYER_1],
+          currentPlayerId: TEST_PLAYER_0,
+          viewerPlayerId: TEST_PLAYER_1,
           map: cityMap,
           pendingCooperativeAssault: makeProposal({}),
           players: [
-            createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA }),
-            createWirePlayer({ id: "player_1", hero: HERO_TOVAK }),
+            createWirePlayer({ id: TEST_PLAYER_0, hero: HERO_ARYTHEA }),
+            createWirePlayer({ id: TEST_PLAYER_1, hero: HERO_TOVAK }),
           ],
         }),
       },
@@ -1583,26 +1590,26 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
   });
 
   it("suspends cooperative focus trap during online reconnect overlay and resumes when cleared", async () => {
-    const cancelAction: LegalAction = "CancelCooperativeProposal";
+    const cancelAction: LegalAction = ACTION_CANCEL_COOPERATIVE_PROPOSAL;
     const cityMap: WireClientGameState["map"] = {
       hexes: CITY_MAP_HEXES,
       tiles: [],
       tileSlots: {},
     };
     const reconnectHarness = mountCoopSessionHarness({
-      onlinePlayerId: "player_0",
+      onlinePlayerId: TEST_PLAYER_0,
       initialSnapshot: {
         epoch: 10,
         legalActions: [cancelAction],
         state: createWireState({
-          turnOrder: ["player_0", "player_1"],
-          currentPlayerId: "player_0",
-          viewerPlayerId: "player_0",
+          turnOrder: [TEST_PLAYER_0, TEST_PLAYER_1],
+          currentPlayerId: TEST_PLAYER_0,
+          viewerPlayerId: TEST_PLAYER_0,
           map: cityMap,
           pendingCooperativeAssault: makeProposal({}),
           players: [
-            createWirePlayer({ id: "player_0", hero: HERO_ARYTHEA }),
-            createWirePlayer({ id: "player_1", hero: HERO_TOVAK }),
+            createWirePlayer({ id: TEST_PLAYER_0, hero: HERO_ARYTHEA }),
+            createWirePlayer({ id: TEST_PLAYER_1, hero: HERO_TOVAK }),
           ],
         }),
       },
@@ -1666,6 +1673,55 @@ describe("issue #1254 cooperative assault proposal, response, and cancel flows",
       expect(pendingDialog?.contains(document.activeElement)).toBe(true);
     } finally {
       reconnectHarness.dispose();
+    }
+  });
+
+  it("leaves keyboard focus on replay controls while stepping through a pending proposal", () => {
+    const declineAction: LegalAction = {
+      [ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL]: { accept: false },
+    };
+    const renderReplayFrame = () => (
+      <GameContext.Provider
+        value={createMockGameContext(
+          createMinimalState({
+            currentPlayerId: TEST_PLAYER_0,
+            viewerPlayerId: TEST_PLAYER_1,
+            pendingCooperativeAssault: makeProposal({}),
+            players: [
+              createMinimalPlayer({ id: TEST_PLAYER_0, hero: HERO_ARYTHEA }),
+              createMinimalPlayer({ id: TEST_PLAYER_1, hero: HERO_TOVAK }),
+            ],
+          }),
+          [declineAction],
+          () => {},
+          { myPlayerId: TEST_PLAYER_1, epoch: 0, sessionMode: SESSION_MODE_REPLAY },
+        )}
+      >
+        <OverlayProvider>
+          <button type="button" data-testid="replay-step-btn">
+            Step
+          </button>
+          <CooperativeAssaultOverlay />
+        </OverlayProvider>
+      </GameContext.Provider>
+    );
+    const dom = mountInDom(renderReplayFrame());
+    try {
+      const stepButton = dom.queryButton("replay-step-btn");
+      expect(dom.query('[data-testid="cooperative-assault-response-overlay"]')).not.toBeNull();
+      act(() => stepButton?.focus());
+
+      // The next frame must not pull focus into the dialog, and Tab must be free to move on.
+      dom.render(renderReplayFrame());
+      expect(Object.is(document.activeElement, stepButton)).toBe(true);
+      const tab = new KeyboardEvent("keydown", { key: "Tab", cancelable: true });
+      act(() => {
+        window.dispatchEvent(tab);
+      });
+      expect(tab.defaultPrevented).toBe(false);
+      expect(Object.is(document.activeElement, stepButton)).toBe(true);
+    } finally {
+      dom.unmount();
     }
   });
 });

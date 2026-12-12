@@ -259,8 +259,12 @@ describe("replay artifact boundary validation and format fixtures", () => {
     }
   });
 
-  it("rejects malformed legal_actions and proposals, and accepts wire tokens and mk-cli debug strings", () => {
-    const validateFrame = (legalActions: unknown, stateFields: object = {}) =>
+  it("rejects malformed actions and proposals, and accepts wire tokens and mk-cli debug strings", () => {
+    const validateFrame = (
+      legalActions: unknown,
+      stateFields: object = {},
+      entryFields: object = {}
+    ) =>
       validateReplayArtifact({
         run: { seed: 1, outcome: "ended", steps: 1 },
         messageLog: [
@@ -272,6 +276,7 @@ describe("replay artifact boundary validation and format fixtures", () => {
               events: [],
               legal_actions: legalActions,
             },
+            ...entryFields,
           },
         ],
       });
@@ -309,6 +314,32 @@ describe("replay artifact boundary validation and format fixtures", () => {
     expect(malformedProposal.ok ? "accepted" : malformedProposal.code).toBe(
       REPLAY_ERROR_INVALID_STRUCTURE
     );
+
+    // The policy panel formats these actions while it renders, so they get the same check
+    const validatePolicy = (policyInfo: unknown) =>
+      validateFrame([], {}, { policy_info: policyInfo });
+    const policyEntry = (action: unknown) => ({ action, prob: 1, logit: 0 });
+    expect(validatePolicy(null).ok).toBe(true);
+    expect(
+      validatePolicy({
+        chosen_index: 0,
+        chosen_action: "EndTurn",
+        entropy: 0,
+        actions: [policyEntry("EndTurn"), policyEntry({ ProposeCooperativeAssault: propose })],
+      }).ok
+    ).toBe(true);
+    for (const malformedPolicy of [
+      "EndTurn",
+      {},
+      { actions: [null] },
+      { actions: [policyEntry(null)] },
+      { actions: [policyEntry({ ProposeCooperativeAssault: null })] },
+    ]) {
+      const result = validatePolicy(malformedPolicy);
+      expect(result.ok ? "accepted" : result.code, JSON.stringify(malformedPolicy)).toBe(
+        REPLAY_ERROR_INVALID_STRUCTURE
+      );
+    }
 
     for (const malformed of [
       null,
