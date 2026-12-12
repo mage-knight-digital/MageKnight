@@ -42,7 +42,7 @@ use protocol::{
     RoomStateResponse, ServerMessage, ERR_INVALID_PAYLOAD, ERR_NOT_IN_ROOM,
     ERR_PROTOCOL_MISMATCH, ERR_SESSION_SUPERSEDED, ERR_SLOW_CLIENT, MSG_PROTOCOL_MISMATCH,
     PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, WS_CLOSE_POLICY_VIOLATION,
-    WS_CLOSE_REASON_PROTOCOL_MISMATCH, WS_CLOSE_SESSION_SUPERSEDED, WS_CLOSE_TRY_AGAIN_LATER,
+    WS_CLOSE_SESSION_SUPERSEDED, WS_CLOSE_TRY_AGAIN_LATER,
 };
 
 type SharedRegistry = Arc<Mutex<RoomRegistry>>;
@@ -474,7 +474,7 @@ async fn handle_socket(
             &mut socket,
             &ServerMessage::error_with_code(MSG_PROTOCOL_MISMATCH, ERR_PROTOCOL_MISMATCH),
             WS_CLOSE_POLICY_VIOLATION,
-            WS_CLOSE_REASON_PROTOCOL_MISMATCH,
+            ERR_PROTOCOL_MISMATCH,
         )
         .await;
         return;
@@ -6576,7 +6576,7 @@ mod tests {
             {
                 Some(Ok(tokio_tungstenite::tungstenite::Message::Close(Some(frame)))) => {
                     assert_eq!(u16::from(frame.code), WS_CLOSE_POLICY_VIOLATION);
-                    assert_eq!(frame.reason, WS_CLOSE_REASON_PROTOCOL_MISMATCH);
+                    assert_eq!(frame.reason, ERR_PROTOCOL_MISMATCH);
                 }
                 other => panic!("expected Close(1008) for {bad_url}, got {other:?}"),
             }

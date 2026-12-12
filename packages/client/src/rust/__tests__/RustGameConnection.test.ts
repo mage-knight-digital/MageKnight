@@ -823,6 +823,21 @@ test("protocol handshake gates connected status, queues outbound messages, and f
   } finally {
     expiredOnline.connection.disconnect();
   }
+
+  // 6. Close(1008, ERR_PROTOCOL_MISMATCH) without prior error frame still maps to user refresh message
+  const closeReasonLocal = openConnection(SESSION_MODE_LOCAL, { autoHello: false });
+  try {
+    closeReasonLocal.socket.closeFromServer(WS_CLOSE_POLICY_VIOLATION, ERR_PROTOCOL_MISMATCH);
+    expect(closeReasonLocal.options.onStatusChange).toHaveBeenLastCalledWith("error");
+    expect(closeReasonLocal.options.onLocalSessionLost).toHaveBeenCalledWith(
+      PROTOCOL_MISMATCH_MESSAGE,
+      ERR_PROTOCOL_MISMATCH
+    );
+    closeReasonLocal.connection.retryReconnect();
+    expect(closeReasonLocal.sockets).toHaveLength(1);
+  } finally {
+    closeReasonLocal.connection.disconnect();
+  }
 });
 
 test("preserves relative WebSocket URLs when appending protocolVersion", () => {

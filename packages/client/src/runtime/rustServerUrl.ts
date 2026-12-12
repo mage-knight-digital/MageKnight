@@ -30,7 +30,10 @@ function parseWsUrl(wsServerUrl: string): URL {
   }
 }
 
-function appendWsQueryParams(
+/**
+ * Resolve an absolute or relative WebSocket URL and merge query parameters.
+ */
+export function appendWsQueryParams(
   wsServerUrl: string,
   params: Readonly<Record<string, string>>
 ): string {
@@ -89,16 +92,4 @@ export function getRustServerHttpUrl(wsServerUrl: string): string {
  */
 export function buildOnlineWsUrl(wsServerUrl: string, gameId: string, sessionToken: string): string {
   return appendWsQueryParams(wsServerUrl, { gameId, sessionToken });
-}
-
-/**
- * Resolve absolute or relative WebSocket URLs and append the `protocolVersion`
- * query parameter for `mk-server` handshake validation.
- */
-export function buildVersionedWsUrl(
-  wsServerUrl: string,
-  queryParam: string,
-  protocolVersion: number
-): string {
-  return appendWsQueryParams(wsServerUrl, { [queryParam]: String(protocolVersion) });
 }

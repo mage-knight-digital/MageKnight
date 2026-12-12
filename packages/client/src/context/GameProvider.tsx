@@ -32,7 +32,6 @@ import {
   ERR_SERVER_AT_CAPACITY,
   ERR_SESSION_SUPERSEDED,
   LOBBY_STATUS_LOBBY,
-  PROTOCOL_MISMATCH_MESSAGE,
   RustGameConnection,
   SESSION_MODE_LOCAL,
   SESSION_MODE_ONLINE,
@@ -138,7 +137,7 @@ function formatLocalSessionError(errorCode: string | undefined, fallbackMessage?
     case ERR_SERVER_AT_CAPACITY:
       return "The game server is currently at local session capacity. Please try again in a moment.";
     case ERR_PROTOCOL_MISMATCH:
-      return PROTOCOL_MISMATCH_MESSAGE;
+      return formatOnlineError(errorCode);
     default:
       return fallbackMessage?.trim() || "The connection to your local game was lost.";
   }

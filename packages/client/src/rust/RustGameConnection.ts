@@ -10,7 +10,7 @@ import {
   GAME_LAUNCH_MODE_HOTSEAT,
   type GameConfig,
 } from "@mage-knight/shared";
-import { buildVersionedWsUrl } from "../runtime/rustServerUrl";
+import { appendWsQueryParams } from "../runtime/rustServerUrl";
 import { decodeServerMessage } from "./decodeServerMessage";
 import {
   ERR_INVALID_PAYLOAD,
@@ -200,7 +200,9 @@ export class RustGameConnection {
 
     this.options.onStatusChange("connecting");
     const socket = new WebSocket(
-      buildVersionedWsUrl(this.options.serverUrl, PROTOCOL_VERSION_QUERY_PARAM, PROTOCOL_VERSION)
+      appendWsQueryParams(this.options.serverUrl, {
+        [PROTOCOL_VERSION_QUERY_PARAM]: String(PROTOCOL_VERSION),
+      })
     );
     this.ws = socket;
 
@@ -217,6 +219,11 @@ export class RustGameConnection {
         return;
       }
 
+      if (msg.type === SERVER_MSG_ERROR && msg.errorCode === ERR_PROTOCOL_MISMATCH) {
+        this.failProtocolMismatch(msg.message || PROTOCOL_MISMATCH_MESSAGE);
+        return;
+      }
+
       if (!this.protocolVerified) {
         if (msg.type === SERVER_MSG_HELLO) {
           if (msg.protocolVersion !== PROTOCOL_VERSION) {
@@ -227,10 +234,6 @@ export class RustGameConnection {
           return;
         }
         if (msg.type === SERVER_MSG_ERROR) {
-          if (msg.errorCode === ERR_PROTOCOL_MISMATCH) {
-            this.failProtocolMismatch(msg.message || PROTOCOL_MISMATCH_MESSAGE);
-            return;
-          }
           this.options.onError(msg.message, msg.errorCode);
           return;
         }
@@ -288,10 +291,6 @@ export class RustGameConnection {
           this.options.onGameStarted?.(msg.gameId);
           break;
         case SERVER_MSG_ERROR:
-          if (msg.errorCode === ERR_PROTOCOL_MISMATCH) {
-            this.failProtocolMismatch(msg.message || PROTOCOL_MISMATCH_MESSAGE);
-            return;
-          }
           if (this.sessionMode === SESSION_MODE_LOCAL && this.awaitingNewGameStart) {
             this.awaitingNewGameStart = false;
             this.replacementPendingReset = false;
@@ -323,6 +322,13 @@ export class RustGameConnection {
       this.stopHeartbeat();
       this.awaitingLocalResume = false;
       this.ws = null;
+      if (
+        event.code === WS_CLOSE_POLICY_VIOLATION &&
+        event.reason === ERR_PROTOCOL_MISMATCH
+      ) {
+        this.failProtocolMismatch(PROTOCOL_MISMATCH_MESSAGE);
+        return;
+      }
       if (
         event.code === WS_CLOSE_POLICY_VIOLATION ||
         event.code === WS_CLOSE_SESSION_SUPERSEDED

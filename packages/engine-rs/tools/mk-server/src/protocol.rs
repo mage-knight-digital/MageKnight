@@ -22,7 +22,6 @@ pub const PROTOCOL_VERSION_HEADER: &str = "X-MK-Protocol-Version";
 pub const PROTOCOL_VERSION_QUERY_PARAM: &str = "protocolVersion";
 pub const ERR_PROTOCOL_MISMATCH: &str = "protocol_mismatch";
 pub const MSG_PROTOCOL_MISMATCH: &str = "Client version mismatch. Please refresh the page.";
-pub const WS_CLOSE_REASON_PROTOCOL_MISMATCH: &str = MSG_PROTOCOL_MISMATCH;
 
 pub const MIN_ONLINE_PLAYERS: usize = 2;
 pub const MAX_ONLINE_PLAYERS: usize = 4;
