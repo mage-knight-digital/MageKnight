@@ -79,7 +79,7 @@ All core game systems are implemented:
 | `legal_actions/` | `get_legal_actions()` top-level dispatch, card playability, move targets, combat actions, site interactions, rewards |
 | `action_pipeline/` | `apply_legal_action()` dispatch (`mod.rs`), event synthesis & state-delta diffing (`event_synthesis.rs`), exhaustive error-safe undo classification (`undo_policy.rs`), and domain handlers (`choices`, `combat_actions`, `combat_end`, `conversions`, `sites`, `tactics`, `turn_flow`, `units`) |
 | `combat/` | Combat resolution, city bonuses, elemental calculations, enemy abilities |
-| `undo.rs` | `UndoStack` (snapshot-based): `save`, `undo`, monotonic-epoch `restore_preserving_epoch` / `restore_next_epoch`, `set_checkpoint`, `clear` |
+| `undo.rs` | `UndoStack` (snapshot-based): `save`, monotonic-epoch `restore_preserving_epoch` / `restore_next_epoch`, `peek_snapshot`, `set_checkpoint`, `clear` |
 
 ### mk-data Module Guide
 

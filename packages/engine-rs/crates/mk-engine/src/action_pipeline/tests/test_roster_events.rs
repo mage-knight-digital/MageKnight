@@ -13,20 +13,6 @@ use mk_types::ids::{UnitId, UnitInstanceId};
 const FIRST_PEASANT: &str = "unit_0";
 const SECOND_PEASANT: &str = "unit_1";
 
-fn peasant(instance_id: &str, wounded: bool) -> PlayerUnit {
-    PlayerUnit {
-        unit_id: UnitId::from(UNIT_PEASANTS),
-        instance_id: UnitInstanceId::from(instance_id),
-        level: 1,
-        state: UnitState::Ready,
-        wounded,
-        poisoned: false,
-        used_resistance_this_combat: false,
-        used_ability_indices: vec![],
-        mana_token: None,
-    }
-}
-
 fn recruited(events: &[GameEvent]) -> Vec<&UnitId> {
     events
         .iter()

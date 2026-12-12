@@ -19,20 +19,6 @@ use mk_types::pending::{ActivePending, ChoiceResolution, PendingChoice};
 const TEST_UNIT_INSTANCE: &str = "unit_0";
 const TEST_MOVE_TO_ATTACK_MOD: &str = "test_move_to_attack";
 
-fn make_peasant(wounded: bool) -> PlayerUnit {
-    PlayerUnit {
-        unit_id: UnitId::from(UNIT_PEASANTS),
-        instance_id: UnitInstanceId::from(TEST_UNIT_INSTANCE),
-        level: 1,
-        state: UnitState::Ready,
-        wounded,
-        poisoned: false,
-        used_resistance_this_combat: false,
-        used_ability_indices: Vec::new(),
-        mana_token: None,
-    }
-}
-
 // =========================================================================
 // 1. Monotonic undo & single Undone event (no phantom reverse-delta events)
 // =========================================================================
@@ -515,7 +501,9 @@ fn reversible_card_unit_site_and_damage_actions_increment_undo_depth_by_one() {
     // ActivateUnit
     {
         let mut state = setup_playing_game(vec![CARD_MARCH]);
-        state.players[0].units.push(make_peasant(false));
+        state.players[0]
+            .units
+            .push(peasant(TEST_UNIT_INSTANCE, false));
         let mut undo = UndoStack::new();
         apply_enumerated(&mut state, &mut undo, |a| {
             matches!(a, LegalAction::ActivateUnit { .. })
@@ -527,7 +515,9 @@ fn reversible_card_unit_site_and_damage_actions_increment_undo_depth_by_one() {
     {
         let mut state = setup_playing_game(vec![CARD_MARCH]);
         super::test_sites::place_player_on_site(&mut state, SiteType::Village);
-        state.players[0].units.push(make_peasant(true));
+        state.players[0]
+            .units
+            .push(peasant(TEST_UNIT_INSTANCE, true));
         state.players[0].influence_points = 10;
         state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
         let mut undo = UndoStack::new();
@@ -561,7 +551,9 @@ fn reversible_card_unit_site_and_damage_actions_increment_undo_depth_by_one() {
     {
         let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
         state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
-        state.players[0].units.push(make_peasant(false));
+        state.players[0]
+            .units
+            .push(peasant(TEST_UNIT_INSTANCE, false));
         let mut undo = UndoStack::new();
         let epoch = state.action_epoch;
         apply_legal_action(
