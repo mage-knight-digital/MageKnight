@@ -120,6 +120,8 @@ pub struct ClientPlayer {
     pub is_interacting: bool,
     #[serde(default)]
     pub reputation_bonus_applied_this_turn: bool,
+    #[serde(default)]
+    pub round_order_token_flipped: bool,
 
     // Pending state description (for UI display)
     pub pending: Option<ClientPendingInfo>,

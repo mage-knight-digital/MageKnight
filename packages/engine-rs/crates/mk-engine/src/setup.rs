@@ -437,6 +437,7 @@ pub fn create_solo_game_with_scenario(
         winning_player_id: None,
 
         pending_cooperative_assault: None,
+        pending_cooperative_assault_end_turn: None,
         final_score_result: None,
 
         interactive_skill_center: Vec::new(),
@@ -607,6 +608,7 @@ pub fn create_multiplayer_game(
         winning_player_id: None,
 
         pending_cooperative_assault: None,
+        pending_cooperative_assault_end_turn: None,
         final_score_result: None,
 
         interactive_skill_center: Vec::new(),

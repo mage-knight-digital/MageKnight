@@ -88,6 +88,8 @@ pub fn end_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnResul
                 }
 
                 player.end_turn_step = EndTurnStage::ScheduledEffects;
+                // Any unanswered cooperative assault proposal expires when the proposer ends turn.
+                state.pending_cooperative_assault = None;
                 if apply_magical_glade_wound(state, player_idx) {
                     return Ok(EndTurnResult::AwaitingEndTurnChoice);
                 }
@@ -146,7 +148,7 @@ pub fn end_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnResul
             }
             EndTurnStage::AfterLongNight => {
                 player.end_turn_step = EndTurnStage::Start;
-                return Ok(advance_turn(state, player_idx, false));
+                return Ok(complete_player_end_turn(state, player_idx, false));
             }
         };
         state.players[player_idx].end_turn_step = next_stage;
@@ -164,7 +166,9 @@ pub(crate) fn finish_end_turn_after_level_ups(
 
     // A legacy level-up snapshot has stage Start because the old flow already reset the turn.
     let needs_turn_reset = state.players[player_idx].end_turn_step == EndTurnStage::LevelUpRewards;
-    let is_time_bending = if needs_turn_reset {
+    let is_time_bending = if needs_turn_reset
+        && !crate::cooperative_assault::is_extra_turn_forbidden(state, player_idx)
+    {
         is_rule_active(state, player_idx, RuleOverride::TimeBendingActive)
     } else {
         false
@@ -196,7 +200,7 @@ pub(crate) fn finish_end_turn_after_level_ups(
         state.players[player_idx].end_turn_step = EndTurnStage::AfterLongNight;
         return EndTurnResult::AwaitingEndTurnChoice;
     }
-    advance_turn(state, player_idx, is_time_bending)
+    complete_player_end_turn(state, player_idx, is_time_bending)
 }
 
 // =============================================================================
@@ -424,6 +428,9 @@ pub fn forfeit_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnR
     if player_idx >= state.players.len() {
         return Err(EndTurnError::InvalidPlayerIndex);
     }
+
+    // Clear any unanswered cooperative assault proposal before forfeiting turn.
+    state.pending_cooperative_assault = None;
 
     // Minimal turn cleanup (return dice, expire Turn modifiers, reset flags/mana) —
     // no site benefits and no card draw.
@@ -851,6 +858,154 @@ fn reset_player_turn_inner(player: &mut PlayerState, clear_hand_limit_bonus: boo
 // Turn advancement
 // =============================================================================
 
+/// Refresh or clear a deferred turn-start tactic pending (`Rethink`, `Preparation`,
+/// `ManaSteal`) against the player's live hand, deck, and Mana Source using the shared
+/// builder in `action_pipeline::tactics`.
+fn refresh_or_clear_turn_start_tactic_pending(state: &mut GameState, player_idx: usize) {
+    use mk_data::tactics::{TACTIC_MANA_STEAL, TACTIC_PREPARATION, TACTIC_RETHINK};
+    use mk_types::pending::{SubsetSelectionKind, SubsetSelectionState};
+
+    let tactic_id = match state.players[player_idx].pending.active.as_ref() {
+        Some(ActivePending::SubsetSelection(SubsetSelectionState {
+            kind: SubsetSelectionKind::Rethink,
+            ..
+        })) => TACTIC_RETHINK,
+        Some(ActivePending::TacticDecision(PendingTacticDecision::Preparation { .. })) => {
+            TACTIC_PREPARATION
+        }
+        Some(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal)) => TACTIC_MANA_STEAL,
+        _ => return,
+    };
+    state.players[player_idx].pending.active =
+        crate::action_pipeline::build_turn_start_tactic_pending(state, player_idx, tactic_id);
+}
+
+/// Finish a player's `EndTurn`: either advance cooperative assault Step 8 to the
+/// next participant in cyclic Round Order, or run normal turn/round advancement.
+fn complete_player_end_turn(
+    state: &mut GameState,
+    player_idx: usize,
+    is_time_bending: bool,
+) -> EndTurnResult {
+    let finishing_id = state.players[player_idx].id.clone();
+    let is_current_step8_participant = state
+        .pending_cooperative_assault_end_turn
+        .as_ref()
+        .and_then(|step8| step8.participant_order.first())
+        .is_some_and(|first_id| *first_id == finishing_id);
+
+    if is_current_step8_participant {
+        // Restore any turn-start tactic pending that was stashed while this invitee
+        // took their Step 8 window. Defer refreshing/clearing against Source/hand/deck
+        // until the player's own turn actually begins (`advance_turn_with_round_end_candidates`)
+        // so a temporarily depleted Source during Step 8 doesn't prematurely drop ManaSteal
+        // before earlier players reroll Source dice.
+        if let Some(stashed) = state
+            .pending_cooperative_assault_end_turn
+            .as_mut()
+            .and_then(|step8| step8.stashed_turn_start_pending.take())
+        {
+            if state.players[player_idx].pending.active.is_none() {
+                state.players[player_idx].pending.active = Some(stashed);
+            }
+        }
+
+        let has_more = state
+            .pending_cooperative_assault_end_turn
+            .as_ref()
+            .is_some_and(|step8| step8.participant_order.len() > 1);
+
+        if has_more {
+            let next_id = {
+                let step8 = state
+                    .pending_cooperative_assault_end_turn
+                    .as_mut()
+                    .expect("pending_cooperative_assault_end_turn verified present");
+                if player_idx == step8.proposer_idx && is_time_bending {
+                    step8.proposer_time_bending = true;
+                }
+                let finished = step8.participant_order.remove(0);
+                step8.completed_participants.push(finished);
+                step8.participant_order[0].clone()
+            };
+
+            let next_player_idx = state
+                .players
+                .iter()
+                .position(|p| p.id == next_id)
+                .expect("Step 8 participant not found in players");
+
+            // Stash any deferred turn-start tactic pending (e.g., Rethink/ManaSteal/Preparation)
+            // on the incoming invitee so Step 8 runs cleanly without trapping or clobbering it.
+            let stashed_pending = if state.players[next_player_idx]
+                .pending
+                .active
+                .as_ref()
+                .is_some_and(crate::legal_actions::is_turn_start_tactic_pending)
+            {
+                state.players[next_player_idx].pending.active.take()
+            } else {
+                None
+            };
+            if let Some(ref mut step8) = state.pending_cooperative_assault_end_turn {
+                step8.stashed_turn_start_pending = stashed_pending;
+            }
+
+            state.players[next_player_idx].flags.insert(
+                PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::HAS_COMBATTED_THIS_TURN,
+            );
+
+            return EndTurnResult::NextPlayer { next_player_idx };
+        }
+
+        let mut step8 = state
+            .pending_cooperative_assault_end_turn
+            .take()
+            .expect("pending_cooperative_assault_end_turn verified present");
+        if player_idx == step8.proposer_idx && is_time_bending {
+            step8.proposer_time_bending = true;
+        }
+        let mut all_participants = step8.completed_participants;
+        all_participants.extend(step8.participant_order);
+
+        return advance_turn_with_round_end_candidates(
+            state,
+            step8.proposer_idx,
+            step8.proposer_time_bending,
+            &all_participants,
+        );
+    }
+
+    advance_turn(state, player_idx, is_time_bending)
+}
+
+/// Auto-execute any consecutive dummy player turns starting at `*next_turn_idx`.
+fn advance_past_dummy_turns(state: &mut GameState, next_turn_idx: &mut usize) {
+    let turn_order_len = state.turn_order.len();
+    let mut safety = 0;
+    while safety < turn_order_len
+        && crate::dummy_player::is_dummy_player(state.turn_order[*next_turn_idx].as_str())
+    {
+        // The Dummy player never takes final turns after the scenario end is
+        // triggered (Solo Conquest: "you have one last turn, the Dummy does not").
+        if !state.scenario_end_triggered {
+            if let Some(ref mut dummy) = state.dummy_player {
+                if crate::dummy_player::execute_dummy_turn(dummy).is_none()
+                    && state.end_of_round_announced_by.is_none()
+                {
+                    // Dummy deck exhausted → announce end of round
+                    state.end_of_round_announced_by =
+                        Some(PlayerId::from(crate::dummy_player::DUMMY_PLAYER_ID));
+                    state.players_with_final_turn =
+                        state.players.iter().map(|p| p.id.clone()).collect();
+                }
+            }
+        }
+        *next_turn_idx = (*next_turn_idx + 1) % turn_order_len;
+        safety += 1;
+    }
+}
+
 /// Consume one scenario final turn if `scenario_end_triggered` is active.
 /// Finalizes the game and returns `true` when the countdown reaches `0`.
 fn consume_final_turn(state: &mut GameState) -> bool {
@@ -880,6 +1035,18 @@ fn finish_round(state: &mut GameState) -> EndTurnResult {
 
 /// Determine next player or trigger round end.
 fn advance_turn(state: &mut GameState, current_player_idx: usize, is_time_bending: bool) -> EndTurnResult {
+    let candidate = state.players[current_player_idx].id.clone();
+    advance_turn_with_round_end_candidates(state, current_player_idx, is_time_bending, &[candidate])
+}
+
+/// Determine next player or trigger round end, checking `round_end_candidates`
+/// (in cyclic Round Order) for post-turn empty hand+deck auto-announcement.
+fn advance_turn_with_round_end_candidates(
+    state: &mut GameState,
+    current_player_idx: usize,
+    is_time_bending: bool,
+    round_end_candidates: &[PlayerId],
+) -> EndTurnResult {
     let has_extra_turn =
         state.players[current_player_idx].tactic_state.extra_turn_pending || is_time_bending;
 
@@ -894,7 +1061,8 @@ fn advance_turn(state: &mut GameState, current_player_idx: usize, is_time_bendin
     }
 
     // Check if round should end
-    let should_end_round = check_round_end(state, current_player_idx);
+    let should_end_round =
+        check_round_end_for_participants(state, current_player_idx, round_end_candidates);
 
     if should_end_round {
         return finish_round(state);
@@ -939,33 +1107,8 @@ fn advance_turn(state: &mut GameState, current_player_idx: usize, is_time_bendin
     let turn_order_len = state.turn_order.len();
     let mut next_turn_idx = (state.current_player_index as usize + 1) % turn_order_len;
 
-    // Auto-execute dummy player turns and skip flipped-token players (FAQ S17)
-    loop {
-        let turn_id = &state.turn_order[next_turn_idx];
-
-        if crate::dummy_player::is_dummy_player(turn_id.as_str()) {
-            // The Dummy player never takes final turns after the scenario end is
-            // triggered (Solo Conquest: "you have one last turn, the Dummy does not").
-            if state.scenario_end_triggered {
-                next_turn_idx = (next_turn_idx + 1) % turn_order_len;
-                continue;
-            }
-            if let Some(ref mut dummy) = state.dummy_player {
-                if crate::dummy_player::execute_dummy_turn(dummy).is_none() {
-                    // Dummy deck exhausted → announce end of round
-                    state.end_of_round_announced_by =
-                        Some(PlayerId::from(crate::dummy_player::DUMMY_PLAYER_ID));
-                    state.players_with_final_turn =
-                        state.players.iter().map(|p| p.id.clone()).collect();
-                }
-            }
-            next_turn_idx = (next_turn_idx + 1) % turn_order_len;
-            continue;
-        }
-
-        // Real player found — break out; flipped-token handling is below
-        break;
-    }
+    // Auto-execute dummy player turns before checking real players (FAQ S17)
+    advance_past_dummy_turns(state, &mut next_turn_idx);
 
     // Auto-skip players with flipped round-order tokens (from cooperative assaults)
     {
@@ -987,8 +1130,12 @@ fn advance_turn(state: &mut GameState, current_player_idx: usize, is_time_bendin
                         .flags
                         .remove(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
 
-                    // 2. Expire interactive skill center placements owned by this player
+                    // 2. Expire UntilNextTurn modifiers and interactive skill center placements owned by this player
                     let skipped_id = state.players[pidx].id.clone();
+                    crate::action_pipeline::expire_modifiers_turn_start(
+                        &mut state.active_modifiers,
+                        &skipped_id,
+                    );
                     crate::skills::skills_interactive::expire_interactive_skills_for_player(
                         state,
                         &skipped_id,
@@ -1014,23 +1161,7 @@ fn advance_turn(state: &mut GameState, current_player_idx: usize, is_time_bendin
 
                     // 5. Advance past this player, skip any dummies
                     next_turn_idx = (next_turn_idx + 1) % turn_order_len;
-                    while crate::dummy_player::is_dummy_player(
-                        state.turn_order[next_turn_idx].as_str(),
-                    ) {
-                        if state.scenario_end_triggered {
-                            next_turn_idx = (next_turn_idx + 1) % turn_order_len;
-                            continue;
-                        }
-                        if let Some(ref mut dummy) = state.dummy_player {
-                            if crate::dummy_player::execute_dummy_turn(dummy).is_none() {
-                                state.end_of_round_announced_by =
-                                    Some(PlayerId::from(crate::dummy_player::DUMMY_PLAYER_ID));
-                                state.players_with_final_turn =
-                                    state.players.iter().map(|p| p.id.clone()).collect();
-                            }
-                        }
-                        next_turn_idx = (next_turn_idx + 1) % turn_order_len;
-                    }
+                    advance_past_dummy_turns(state, &mut next_turn_idx);
 
                     safety += 1;
                     continue;
@@ -1079,6 +1210,11 @@ fn advance_turn(state: &mut GameState, current_player_idx: usize, is_time_bendin
     // Setup next player: Magical Glade mana
     apply_magical_glade_mana(state, next_player_idx);
 
+    // Refresh or clear any deferred turn-start tactic pending (Rethink/Preparation/ManaSteal)
+    // against the player's current hand, deck, and Mana Source BEFORE plunder setup so a
+    // cleared pending does not suppress PlunderDecision while a valid pending still blocks it.
+    refresh_or_clear_turn_start_tactic_pending(state, next_player_idx);
+
     // Setup next player: Plunder decision at unconquered inhabited sites
     apply_plunder_decision(state, next_player_idx);
 
@@ -1101,27 +1237,45 @@ fn advance_turn(state: &mut GameState, current_player_idx: usize, is_time_bendin
     }
 }
 
-/// Check if the round should end after this player's turn.
+/// Check if the round should end after this player's (or Step 8 participants') turn.
 ///
 /// In solo mode: round ends when the player's hand AND deck are both empty,
 /// or when end_of_round_announced_by is set and all final turns are done.
-/// In multiplayer: auto-announces when hand+deck empty, populating final turn list.
-fn check_round_end(state: &mut GameState, current_player_idx: usize) -> bool {
-    let player = &state.players[current_player_idx];
+/// In multiplayer: auto-announces when any candidate's hand+deck are empty,
+/// populating final turn list for all other players.
+fn check_round_end_for_participants(
+    state: &mut GameState,
+    current_player_idx: usize,
+    candidates: &[PlayerId],
+) -> bool {
+    let was_announced_before = state.end_of_round_announced_by.is_some();
 
-    // Auto-announce if hand and deck are both empty
-    if player.hand.is_empty() && player.deck.is_empty() && state.end_of_round_announced_by.is_none()
-    {
-        let announcer_id = player.id.clone();
-        state.end_of_round_announced_by = Some(announcer_id.clone());
-        // In multiplayer: other players get their final turns.
-        if state.players.len() > 1 {
-            state.players_with_final_turn = state
-                .players
-                .iter()
-                .filter(|p| p.id != announcer_id)
-                .map(|p| p.id.clone())
-                .collect();
+    // Auto-announce if any unflipped candidate's hand and deck are both empty.
+    // Rulebook 2d: a player whose Round Order token is flipped cannot declare End of Round
+    // on their flipped turn (they flip back on skip and announce on their next unflipped turn).
+    if !was_announced_before {
+        for candidate_id in candidates {
+            if let Some(player) = state.players.iter().find(|p| p.id == *candidate_id) {
+                if !player
+                    .flags
+                    .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
+                    && player.hand.is_empty()
+                    && player.deck.is_empty()
+                {
+                    let announcer_id = player.id.clone();
+                    state.end_of_round_announced_by = Some(announcer_id.clone());
+                    // In multiplayer: other players get their final turns.
+                    if state.players.len() > 1 {
+                        state.players_with_final_turn = state
+                            .players
+                            .iter()
+                            .filter(|p| p.id != announcer_id)
+                            .map(|p| p.id.clone())
+                            .collect();
+                    }
+                    break;
+                }
+            }
         }
     }
 
@@ -1131,10 +1285,13 @@ fn check_round_end(state: &mut GameState, current_player_idx: usize) -> bool {
         if state.players.len() == 1 {
             return true;
         }
-        // In multiplayer: check if playersWithFinalTurn is empty
-        // Remove current player from final turn list
-        let player_id = state.players[current_player_idx].id.clone();
-        state.players_with_final_turn.retain(|id| *id != player_id);
+        // Only remove current_player_idx when EoR was already announced before this
+        // turn completed; if a Step 8 invitee just auto-announced, the proposer still
+        // receives their final turn.
+        if was_announced_before {
+            let player_id = state.players[current_player_idx].id.clone();
+            state.players_with_final_turn.retain(|id| *id != player_id);
+        }
         if state.players_with_final_turn.is_empty() {
             return true;
         }
@@ -1320,6 +1477,8 @@ pub(crate) fn end_round(state: &mut GameState) {
     // 7. Clear round-end state
     state.end_of_round_announced_by = None;
     state.players_with_final_turn.clear();
+    state.pending_cooperative_assault = None;
+    state.pending_cooperative_assault_end_turn = None;
     crate::skills::skills_interactive::clear_interactive_skill_center_for_round(state);
 
     // 8. Set up tactics selection for new round
@@ -1412,6 +1571,14 @@ fn reset_player_round(state: &mut GameState, player_idx: usize) {
     player.flags.remove(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
     player.flags.remove(PlayerFlags::IS_TIME_BENT_TURN);
     player.tactic_state = TacticState::default();
+    if player
+        .pending
+        .active
+        .as_ref()
+        .is_some_and(crate::legal_actions::is_turn_start_tactic_pending)
+    {
+        player.pending.active = None;
+    }
 
     // Reset skill cooldowns
     player.skill_cooldowns.used_this_round.clear();
@@ -5147,6 +5314,614 @@ mod tests {
                 Some(ActivePending::GladeWoundChoice)
             ),
             "GladeWoundChoice must not be overwritten by Step 2 scheduled_card_effects"
+        );
+    }
+
+    #[test]
+    fn skipping_all_remaining_final_turn_players_ends_round_immediately() {
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.phase = GamePhase::Round;
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+        state.current_player_index = 0;
+
+        // P0 empties hand & deck (auto-EoR on end_turn) while P1's token is flipped.
+        state.players[0].hand.clear();
+        state.players[0].deck.clear();
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::HAS_COMBATTED_THIS_TURN);
+        state.players[1]
+            .flags
+            .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+
+        let result = end_turn(&mut state, 0).unwrap();
+        assert!(
+            matches!(result, EndTurnResult::RoundEnded { new_round: 2 }),
+            "Skipping the only remaining final-turn player must trigger end_round, got {:?}",
+            result
+        );
+        assert_eq!(state.round, 2);
+        assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+        assert!(state.end_of_round_announced_by.is_none());
+        assert!(state.players_with_final_turn.is_empty());
+    }
+
+    #[test]
+    fn faq_s17_skipping_flipped_player_decrements_final_turns_remaining_and_ends_game() {
+        // 2P: all cities conquered (final_turns_remaining = Some(2)), P1 flipped ->
+        // P0 ends turn (2 -> 1), P1 skipped (1 -> 0) -> immediate GameEnded.
+        let mut state_2p = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state_2p.phase = GamePhase::Round;
+        state_2p.round_phase = RoundPhase::PlayerTurns;
+        state_2p.turn_order = state_2p.players.iter().map(|p| p.id.clone()).collect();
+        state_2p.current_player_index = 0;
+        state_2p.scenario_end_triggered = true;
+        state_2p.final_turns_remaining = Some(2);
+        state_2p.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        state_2p.players[1]
+            .flags
+            .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+
+        let result_2p = end_turn(&mut state_2p, 0).unwrap();
+        assert!(
+            matches!(result_2p, EndTurnResult::GameEnded),
+            "FAQ S17: skipping last final-turn player must end the game, got {:?}",
+            result_2p
+        );
+        assert!(state_2p.game_ended);
+        assert_eq!(state_2p.final_turns_remaining, Some(0));
+
+        // 3P: final_turns_remaining = Some(3), P1 flipped, P2 unflipped ->
+        // P0 ends turn (3 -> 2), P1 skipped (2 -> 1), P2 gets their 1 final turn.
+        let mut state_3p = crate::setup::create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+            mk_data::scenarios::first_reconnaissance_2p(),
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_3P,
+        );
+        state_3p.phase = GamePhase::Round;
+        state_3p.round_phase = RoundPhase::PlayerTurns;
+        state_3p.turn_order = state_3p.players.iter().map(|p| p.id.clone()).collect();
+        state_3p.current_player_index = 0;
+        state_3p.scenario_end_triggered = true;
+        state_3p.final_turns_remaining = Some(3);
+        state_3p.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        state_3p.players[1]
+            .flags
+            .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+
+        let result_3p = end_turn(&mut state_3p, 0).unwrap();
+        assert!(
+            matches!(result_3p, EndTurnResult::NextPlayer { next_player_idx: 2 }),
+            "FAQ S17: 3P should skip P1 and advance to P2, got {:?}",
+            result_3p
+        );
+        assert!(!state_3p.game_ended);
+        assert_eq!(state_3p.final_turns_remaining, Some(1));
+    }
+
+    #[test]
+    fn dummy_deck_exhaustion_does_not_overwrite_existing_eor_announcement() {
+        let dummy_id = PlayerId::from(crate::dummy_player::DUMMY_PLAYER_ID);
+
+        // Case A: Dummy exhausts deck right after P0 ends turn while EoR is already announced.
+        let mut state_a = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state_a.phase = GamePhase::Round;
+        state_a.round_phase = RoundPhase::PlayerTurns;
+        let p0_id = state_a.players[0].id.clone();
+        let p1_id = state_a.players[1].id.clone();
+        state_a.turn_order = vec![p0_id.clone(), dummy_id.clone(), p1_id.clone()];
+        state_a.current_player_index = 0;
+        let mut dummy = crate::dummy_player::create_dummy_player(Hero::Goldyx, &mut state_a.rng);
+        while crate::dummy_player::execute_dummy_turn(&mut dummy).is_some() {}
+        state_a.dummy_player = Some(dummy);
+        state_a.end_of_round_announced_by = Some(p0_id.clone());
+        state_a.players_with_final_turn = vec![p1_id.clone()];
+        state_a.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+
+        let res_a = end_turn(&mut state_a, 0).unwrap();
+        assert!(matches!(res_a, EndTurnResult::NextPlayer { next_player_idx: 1 }));
+        assert_eq!(
+            state_a.end_of_round_announced_by.as_ref(),
+            Some(&p0_id),
+            "Dummy deck exhaustion must not overwrite existing end_of_round_announced_by"
+        );
+        assert_eq!(
+            state_a.players_with_final_turn,
+            vec![p1_id],
+            "Dummy deck exhaustion must not overwrite existing players_with_final_turn"
+        );
+
+        // Case B: Dummy exhausts deck inside the flipped-player skip loop while EoR is announced.
+        let mut state_b = crate::setup::create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+            mk_data::scenarios::first_reconnaissance_2p(),
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_3P,
+        );
+        state_b.phase = GamePhase::Round;
+        state_b.round_phase = RoundPhase::PlayerTurns;
+        let bp0 = state_b.players[0].id.clone();
+        let bp1 = state_b.players[1].id.clone();
+        let bp2 = state_b.players[2].id.clone();
+        state_b.turn_order = vec![bp0.clone(), bp1.clone(), dummy_id, bp2.clone()];
+        state_b.current_player_index = 0;
+        let mut dummy_b = crate::dummy_player::create_dummy_player(Hero::Norowas, &mut state_b.rng);
+        while crate::dummy_player::execute_dummy_turn(&mut dummy_b).is_some() {}
+        state_b.dummy_player = Some(dummy_b);
+        state_b.end_of_round_announced_by = Some(bp0.clone());
+        state_b.players_with_final_turn = vec![bp1, bp2.clone()];
+        state_b.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        state_b.players[1]
+            .flags
+            .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+
+        let res_b = end_turn(&mut state_b, 0).unwrap();
+        assert!(matches!(res_b, EndTurnResult::NextPlayer { next_player_idx: 2 }));
+        assert_eq!(state_b.end_of_round_announced_by.as_ref(), Some(&bp0));
+        assert_eq!(state_b.players_with_final_turn, vec![bp2]);
+    }
+
+    #[test]
+    fn skipping_flipped_player_expires_until_next_turn_modifiers() {
+        use mk_data::cards::CARD_MARCH;
+        use mk_types::ids::ModifierId;
+        use mk_types::modifier::*;
+
+        const MOD_P0: &str = "until_next_turn_p0";
+        const MOD_P1: &str = "until_next_turn_p1";
+        const MOD_P2: &str = "until_next_turn_p2";
+
+        let mut state = crate::setup::create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+            mk_data::scenarios::first_reconnaissance_2p(),
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_3P,
+        );
+        state.phase = GamePhase::Round;
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+        state.current_player_index = 0;
+
+        for (idx, mod_id) in [(0usize, MOD_P0), (1usize, MOD_P1), (2usize, MOD_P2)] {
+            let pid = state.players[idx].id.clone();
+            state.active_modifiers.push(ActiveModifier {
+                id: ModifierId::from(mod_id),
+                source: ModifierSource::Card {
+                    card_id: CardId::from(CARD_MARCH),
+                    player_id: pid.clone(),
+                },
+                duration: ModifierDuration::UntilNextTurn,
+                scope: ModifierScope::SelfScope,
+                effect: ModifierEffect::RuleOverride {
+                    rule: RuleOverride::MoveCardsInCombat,
+                },
+                created_at_round: state.round,
+                created_by_player_id: pid,
+            });
+        }
+
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        state.players[1]
+            .flags
+            .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+
+        let res = end_turn(&mut state, 0).unwrap();
+        assert!(matches!(res, EndTurnResult::NextPlayer { next_player_idx: 2 }));
+
+        assert!(
+            !state.active_modifiers.iter().any(|m| m.id.as_str() == MOD_P1),
+            "Skipped player's UntilNextTurn modifier must expire"
+        );
+        assert!(
+            !state.active_modifiers.iter().any(|m| m.id.as_str() == MOD_P2),
+            "Next active player's UntilNextTurn modifier must expire at turn start"
+        );
+        assert!(
+            state.active_modifiers.iter().any(|m| m.id.as_str() == MOD_P0),
+            "Ending player's UntilNextTurn modifier must persist until their next turn"
+        );
+    }
+
+    #[test]
+    fn end_round_clears_stale_turn_start_tactic_pendings() {
+        use mk_types::pending::{SubsetSelectionKind, SubsetSelectionState};
+
+        let mut state = crate::setup::create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+            mk_data::scenarios::first_reconnaissance_2p(),
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_3P,
+        );
+        state.phase = GamePhase::Round;
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+
+        state.players[0].pending.active = Some(ActivePending::SubsetSelection(
+            SubsetSelectionState {
+                kind: SubsetSelectionKind::Rethink,
+                pool_size: 5,
+                max_selections: 3,
+                min_selections: 0,
+                selected: Vec::new(),
+            },
+        ));
+        state.players[1].pending.active = Some(ActivePending::TacticDecision(
+            PendingTacticDecision::Preparation {
+                deck_snapshot: vec![CardId::from(CARD_MARCH)],
+            },
+        ));
+        state.players[2].pending.active = Some(ActivePending::TacticDecision(
+            PendingTacticDecision::ManaSteal,
+        ));
+
+        end_round(&mut state);
+
+        for idx in 0..3 {
+            assert!(
+                state.players[idx].pending.active.is_none(),
+                "end_round must clear stale turn-start tactic pending on player {idx}, got {:?}",
+                state.players[idx].pending.active
+            );
+        }
+    }
+
+    #[test]
+    fn turn_start_refresh_updates_preparation_and_preserves_available_mana_steal() {
+        const DIE_RED: &str = "die_red";
+
+        // 1) Preparation with non-empty deck refreshes stale deck_snapshot to live deck.
+        let mut state = crate::setup::create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak],
+            mk_data::scenarios::first_reconnaissance_2p(),
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_2P,
+        );
+        state.phase = GamePhase::Round;
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+        state.current_player_index = 0;
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        state.players[1].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_SWIFTNESS)];
+        state.players[1].pending.active = Some(ActivePending::TacticDecision(
+            PendingTacticDecision::Preparation {
+                deck_snapshot: vec![CardId::from(CARD_RAGE)],
+            },
+        ));
+
+        let res = end_turn(&mut state, 0).unwrap();
+        assert!(matches!(res, EndTurnResult::NextPlayer { next_player_idx: 1 }));
+        match &state.players[1].pending.active {
+            Some(ActivePending::TacticDecision(PendingTacticDecision::Preparation {
+                deck_snapshot,
+            })) => {
+                assert_eq!(
+                    deck_snapshot,
+                    &vec![CardId::from(CARD_MARCH), CardId::from(CARD_SWIFTNESS)],
+                    "Turn-start refresh must update Preparation deck_snapshot to current deck"
+                );
+            }
+            other => panic!("Expected refreshed Preparation pending, got {other:?}"),
+        }
+
+        // 2) Preparation with empty deck clears cleanly instead of presenting an empty choice.
+        state.current_player_index = 0;
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        state.players[1].deck.clear();
+        state.players[1].pending.active = Some(ActivePending::TacticDecision(
+            PendingTacticDecision::Preparation {
+                deck_snapshot: vec![CardId::from(CARD_RAGE)],
+            },
+        ));
+
+        let res_empty = end_turn(&mut state, 0).unwrap();
+        assert!(matches!(
+            res_empty,
+            EndTurnResult::NextPlayer { next_player_idx: 1 }
+        ));
+        assert!(
+            state.players[1].pending.active.is_none(),
+            "Preparation must clear when player's deck is empty at turn start"
+        );
+
+        // 3) ManaSteal stays active when an eligible basic Source die is available at turn start.
+        state.current_player_index = 0;
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        state.source.dice = vec![mk_types::state::SourceDie {
+            id: mk_types::ids::SourceDieId::from(DIE_RED),
+            color: ManaColor::Red,
+            is_depleted: false,
+            taken_by_player_id: None,
+        }];
+        state.players[1].pending.active = Some(ActivePending::TacticDecision(
+            PendingTacticDecision::ManaSteal,
+        ));
+
+        let res_steal = end_turn(&mut state, 0).unwrap();
+        assert!(matches!(
+            res_steal,
+            EndTurnResult::NextPlayer { next_player_idx: 1 }
+        ));
+        assert!(
+            matches!(
+                state.players[1].pending.active,
+                Some(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal))
+            ),
+            "ManaSteal must remain active when an eligible basic die exists in the Source, got {:?}",
+            state.players[1].pending.active
+        );
+    }
+
+    #[test]
+    fn faq_s17_extra_turn_does_not_double_decrement_final_turns_remaining() {
+        use mk_types::modifier::{ActiveModifier, ModifierDuration, ModifierScope, ModifierSource};
+        // 3P (P0, P1 flipped, P2 unflipped) with scenario_end_triggered and final_turns_remaining = Some(3).
+        // P0 activates The Right Moment: P0's regular turn + extra turn must consume only 1 step total
+        // (3 -> 2), P1's skip consumes 1 step (2 -> 1), and P2 still receives their final turn.
+        // Then P2 plays Time Bending on final_turns_remaining == Some(1): P2 still gets their
+        // Time Bending extra turn, and the game ends only when P2 finishes that extra turn.
+        let mut state = crate::setup::create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+            mk_data::scenarios::first_reconnaissance_2p(),
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_3P,
+        );
+        state.phase = GamePhase::Round;
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+        state.current_player_index = 0;
+        state.scenario_end_triggered = true;
+        state.final_turns_remaining = Some(3);
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        state.players[0].tactic_state.extra_turn_pending = true;
+        state.players[1]
+            .flags
+            .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+
+        // P0 finishes first turn -> takes extra turn, final_turns_remaining stays 3.
+        let r1 = end_turn(&mut state, 0).unwrap();
+        assert!(matches!(r1, EndTurnResult::NextPlayer { next_player_idx: 0 }));
+        assert!(!state.game_ended);
+        assert_eq!(state.final_turns_remaining, Some(3));
+
+        // P0 finishes extra turn -> decrements 3 -> 2, P1 skipped (2 -> 1), P2 gets final turn.
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        let r2 = end_turn(&mut state, 0).unwrap();
+        assert!(
+            matches!(r2, EndTurnResult::NextPlayer { next_player_idx: 2 }),
+            "P2 must still receive their final turn after P0's extra turn and P1's skip, got {r2:?}"
+        );
+        assert!(!state.game_ended);
+        assert_eq!(state.final_turns_remaining, Some(1));
+
+        // P2 uses Time Bending on final_turns_remaining == Some(1) -> gets extra turn first.
+        const MOD_P2_TIME_BENDING: &str = "mod_p2_time_bending";
+        let p2_id = state.players[2].id.clone();
+        state.players[2]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_P2_TIME_BENDING),
+            source: ModifierSource::Card {
+                card_id: CardId::from(mk_data::cards::CARD_SPACE_BENDING),
+                player_id: p2_id.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::RuleOverride {
+                rule: RuleOverride::TimeBendingActive,
+            },
+            created_at_round: state.round,
+            created_by_player_id: p2_id,
+        });
+        let r3 = end_turn(&mut state, 2).unwrap();
+        assert!(
+            matches!(r3, EndTurnResult::NextPlayer { next_player_idx: 2 }),
+            "Time Bending on the final turn must grant the extra turn before ending the game, got {r3:?}"
+        );
+        assert!(!state.game_ended);
+        assert_eq!(state.final_turns_remaining, Some(1));
+
+        // P2 finishes the Time Bending extra turn -> game ends cleanly.
+        state.players[2]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        let r4 = end_turn(&mut state, 2).unwrap();
+        assert!(matches!(r4, EndTurnResult::GameEnded));
+        assert!(state.game_ended);
+        assert_eq!(state.final_turns_remaining, Some(0));
+    }
+
+    #[test]
+    fn round_end_from_skip_emits_turn_started_for_current_tactic_selector() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::undo::UndoStack;
+        use mk_types::events::GameEvent;
+        use mk_types::legal_action::LegalAction;
+
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.phase = GamePhase::Round;
+        state.round_phase = RoundPhase::PlayerTurns;
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        state.turn_order = vec![p0_id.clone(), p1_id.clone()];
+        state.current_player_index = 0;
+
+        // Give P1 an earlier Round 1 tactic than P0 so in Round 2 TacticsSelection P1 selects first.
+        state.players[0].selected_tactic =
+            Some(mk_types::ids::TacticId::from(mk_data::tactics::TACTIC_THE_RIGHT_MOMENT));
+        state.players[1].selected_tactic =
+            Some(mk_types::ids::TacticId::from(mk_data::tactics::TACTIC_EARLY_BIRD));
+        state.players[0].hand.clear();
+        state.players[0].deck.clear();
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        state.players[1]
+            .flags
+            .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+
+        let mut undo = UndoStack::new();
+        let legal = enumerate_legal_actions(&state, 0);
+        let apply = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, legal.epoch)
+            .unwrap();
+
+        assert_eq!(state.round, 2);
+        assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+        assert_eq!(state.current_tactic_selector, Some(p1_id.clone()));
+        let has_selector_turn_started = apply.events.iter().any(|ev| {
+            matches!(
+                ev,
+                GameEvent::TurnStarted { player_id, round: 2, .. } if *player_id == p1_id
+            )
+        });
+        assert!(
+            has_selector_turn_started,
+            "RoundEnded TurnStarted event must name current_tactic_selector"
+        );
+    }
+
+    #[test]
+    fn flipped_player_time_bending_suppressed_after_level_up_rewards() {
+        use mk_types::modifier::{ActiveModifier, ModifierDuration, ModifierScope, ModifierSource};
+
+        const MOD_TIME_BENDING_LEVELUP: &str = "mod_tb_after_level_up";
+
+        // 2P game: P0 has ROUND_ORDER_TOKEN_FLIPPED, RuleOverride::TimeBendingActive, and enough
+        // fame for an even level-up (level 2 requires fame 3). Ending turn pauses at
+        // AwaitingLevelUpRewards; resuming through finish_end_turn_after_level_ups must suppress
+        // the Time Bending extra turn (advancing to P1, without setting IS_TIME_BENT_TURN).
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.phase = GamePhase::Round;
+        state.round_phase = RoundPhase::PlayerTurns;
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        state.turn_order = vec![p0_id.clone(), p1_id];
+        state.current_player_index = 0;
+
+        state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[1];
+        state.players[0].flags.insert(
+            PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN | PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED,
+        );
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_TIME_BENDING_LEVELUP),
+            source: ModifierSource::Card {
+                card_id: CardId::from(mk_data::cards::CARD_SPACE_BENDING),
+                player_id: p0_id.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::RuleOverride {
+                rule: RuleOverride::TimeBendingActive,
+            },
+            created_at_round: state.round,
+            created_by_player_id: p0_id,
+        });
+
+        let pause = end_turn(&mut state, 0).unwrap();
+        assert!(
+            matches!(pause, EndTurnResult::AwaitingLevelUpRewards),
+            "Expected pause for LevelUpRewards, got {pause:?}"
+        );
+        assert_eq!(state.players[0].end_turn_step, EndTurnStage::LevelUpRewards);
+
+        // Clear the level-up pending choices and resume via finish_end_turn_after_level_ups.
+        state.players[0].pending.active = None;
+        state.players[0].pending.deferred.clear();
+        let resumed = finish_end_turn_after_level_ups(&mut state, 0);
+        assert!(
+            matches!(resumed, EndTurnResult::NextPlayer { next_player_idx: 1 }),
+            "Flipped player with TimeBendingActive must not take an extra turn after LevelUpRewards, got {resumed:?}"
+        );
+        assert!(
+            !state.players[0]
+                .flags
+                .contains(PlayerFlags::IS_TIME_BENT_TURN),
+            "Suppressed Time Bending must not set IS_TIME_BENT_TURN"
+        );
+    }
+
+    #[test]
+    fn end_turn_and_forfeit_clear_pending_cooperative_proposal() {
+        use crate::legal_actions::enumerate_legal_actions;
+        use mk_types::legal_action::LegalAction;
+
+        let make_proposal = || CooperativeAssaultProposal {
+            proposer_idx: 0,
+            hex_coord: mk_types::hex::HexCoord::new(2, 0),
+            invited_player_idxs: vec![1],
+            distribution: vec![(0, 1), (1, 1)],
+            accepted_player_idxs: Vec::new(),
+        };
+
+        // 1) Ending turn clears any unanswered cooperative assault proposal so invitees cannot
+        // accept on a later player's turn and misattribute Step 8 / combat-end flags.
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.phase = GamePhase::Round;
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+        state.current_player_index = 0;
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        state.pending_cooperative_assault = Some(make_proposal());
+
+        let res = end_turn(&mut state, 0).unwrap();
+        assert!(matches!(res, EndTurnResult::NextPlayer { next_player_idx: 1 }));
+        assert!(
+            state.pending_cooperative_assault.is_none(),
+            "end_turn must clear pending_cooperative_assault"
+        );
+        let p1_legal = enumerate_legal_actions(&state, 1);
+        assert!(
+            !p1_legal
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::RespondToCooperativeProposal { .. })),
+            "Invitee must not see stale RespondToCooperativeProposal after proposer ended turn"
+        );
+
+        // 2) Forfeiting turn also clears any unanswered cooperative assault proposal.
+        state.current_player_index = 0;
+        state.pending_cooperative_assault = Some(make_proposal());
+        let res_forfeit = forfeit_turn(&mut state, 0).unwrap();
+        assert!(matches!(
+            res_forfeit,
+            EndTurnResult::NextPlayer { next_player_idx: 1 }
+        ));
+        assert!(
+            state.pending_cooperative_assault.is_none(),
+            "forfeit_turn must clear pending_cooperative_assault"
+        );
+
+        // 3) end_round also clears any leftover pending_cooperative_assault.
+        state.pending_cooperative_assault = Some(make_proposal());
+        end_round(&mut state);
+        assert!(
+            state.pending_cooperative_assault.is_none(),
+            "end_round must clear pending_cooperative_assault"
         );
     }
 }

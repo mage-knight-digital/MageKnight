@@ -36,6 +36,7 @@ pub use skills::{apply_power_of_pain_pub, push_passive_skill_modifiers};
 
 // Crate-internal re-exports (used by other modules within this crate)
 pub(crate) use conversions::{effective_influence_to_block_cost, effective_move_to_attack_cost};
+pub(crate) use tactics::build_turn_start_tactic_pending;
 pub(crate) use turn_flow::end_turn_result_to_apply;
 // =============================================================================
 // Error & result types
@@ -672,9 +673,10 @@ pub fn apply_legal_action(
         }
 
         LegalAction::AnnounceEndOfRound => {
+            let result = turn_flow::apply_announce_end_of_round(state, player_idx)?;
             // Irreversible: affects game flow for all players
             undo_stack.set_checkpoint();
-            turn_flow::apply_announce_end_of_round(state, player_idx)?
+            result
         }
 
         LegalAction::ForfeitTurn => {

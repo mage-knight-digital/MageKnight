@@ -64,23 +64,9 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
 // =============================================================================
 
 fn resolve_current_player_id(state: &GameState) -> PlayerId {
-    match state.round_phase {
-        RoundPhase::TacticsSelection => state
-            .current_tactic_selector
-            .clone()
-            .unwrap_or_else(|| PlayerId::from("")),
-        RoundPhase::PlayerTurns => {
-            if let Some(assignee) = crate::cooperative_assault::cooperative_damage_assignee(state) {
-                return state.players[assignee].id.clone();
-            }
-            let idx = state.current_player_index as usize;
-            state
-                .turn_order
-                .get(idx)
-                .cloned()
-                .unwrap_or_else(|| PlayerId::from(""))
-        }
-    }
+    crate::legal_actions::active_player_id(state)
+        .cloned()
+        .unwrap_or_else(|| PlayerId::from(""))
 }
 
 // =============================================================================
@@ -173,6 +159,9 @@ fn to_client_player(player: &PlayerState, is_self: bool, state: &GameState) -> C
         reputation_bonus_applied_this_turn: player
             .flags
             .contains(PlayerFlags::REPUTATION_BONUS_APPLIED_THIS_TURN),
+        round_order_token_flipped: player
+            .flags
+            .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED),
 
         pending: player
             .pending
@@ -994,6 +983,29 @@ mod tests {
         let tied_json = serde_json::to_value(&tied_client).unwrap();
         assert_eq!(tied_json["winningPlayerId"], serde_json::Value::Null);
         assert_eq!(tied_json["finalScoreResult"]["isTied"], serde_json::json!(true));
+    }
+
+    #[test]
+    fn to_client_state_exposes_round_order_token_flipped() {
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        let p0 = state.players[0].id.clone();
+        state.players[1]
+            .flags
+            .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+
+        let client = to_client_state(&state, &p0);
+        assert!(!client.players[0].round_order_token_flipped);
+        assert!(client.players[1].round_order_token_flipped);
+
+        let json = serde_json::to_value(&client).unwrap();
+        assert_eq!(
+            json["players"][0]["roundOrderTokenFlipped"],
+            serde_json::json!(false)
+        );
+        assert_eq!(
+            json["players"][1]["roundOrderTokenFlipped"],
+            serde_json::json!(true)
+        );
     }
 
     fn make_armor_modifier(
