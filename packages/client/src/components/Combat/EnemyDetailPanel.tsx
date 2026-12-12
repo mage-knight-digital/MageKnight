@@ -94,6 +94,8 @@ export function EnemyDetailPanel({ enemy, onClose }: EnemyDetailPanelProps) {
   const hasMultipleAttacks = attacks.length > 1;
   const primaryElement = attacks[0]?.element ?? enemy.attackElement;
   const primaryElementInfo = ELEMENT_INFO[primaryElement] ?? DEFAULT_ELEMENT_INFO;
+  const effectiveArmor = enemy.effectiveArmor ?? enemy.armor;
+  const isArmorModified = effectiveArmor !== enemy.armor;
 
   // Get list of active resistances (resistances is already an array)
   const activeResistances: ResistanceType[] = [...enemy.resistances];
@@ -169,7 +171,22 @@ export function EnemyDetailPanel({ enemy, onClose }: EnemyDetailPanelProps) {
           <div className="enemy-detail-stat">
             <GameIcon type="armor" className="enemy-detail-stat-icon" />
             <div className="enemy-detail-stat-content">
-              <span className="enemy-detail-stat-value">{enemy.armor}</span>
+              {isArmorModified ? (
+                <span className="enemy-detail-stat-armor-modified">
+                  <s className="enemy-detail-stat-base">{enemy.armor}</s>
+                  <span
+                    className={`enemy-detail-stat-value ${
+                      effectiveArmor < enemy.armor
+                        ? "enemy-detail-stat-value--reduced"
+                        : "enemy-detail-stat-value--increased"
+                    }`}
+                  >
+                    {effectiveArmor}
+                  </span>
+                </span>
+              ) : (
+                <span className="enemy-detail-stat-value">{enemy.armor}</span>
+              )}
               <span className="enemy-detail-stat-label">Armor</span>
             </div>
           </div>

@@ -35,8 +35,10 @@ export type {
 };
 
 export type {
+  AchievementCategory,
   ClientMessage,
   CreateGameRequest,
+  FinalScoreResult,
   GameEvent,
   Hero,
   HttpErrorResponse,
@@ -45,8 +47,10 @@ export type {
   LobbySlot,
   LobbyState,
   ManaSourceInfo,
+  PlayerScoreResult,
   RoomBootstrapResponse,
   RoomStateResponse,
+  ScoringModuleType,
   ServerMessage,
   SkillId,
 } from "./generated";
@@ -56,7 +60,16 @@ export type {
 // =============================================================================
 
 export type RustClientGameState = LegacyClientGameState &
-  Pick<ClientGameState, "viewerPlayerId" | "pendingCooperativeAssault">;
+  Partial<
+    Pick<
+      ClientGameState,
+      | "viewerPlayerId"
+      | "pendingCooperativeAssault"
+      | "gameEnded"
+      | "winningPlayerId"
+      | "finalScoreResult"
+    >
+  >;
 
 export type RustClientUnitFields = Partial<
   Pick<ClientPlayerUnit, "level" | "woundCount">

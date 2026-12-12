@@ -258,7 +258,9 @@ pub(crate) fn is_resolvable_excluding_hand_index(
         CardEffect::ChooseBonusWithRisk { .. } => state.combat.is_some(),
         CardEffect::RollForCrystals { .. } => true,
         CardEffect::BookOfWisdom { .. } => super::book_of_wisdom::is_resolvable(state, player_idx),
-        CardEffect::TomeOfAllSpells { .. } => super::tome_of_all_spells::is_resolvable(state, player_idx),
+        CardEffect::TomeOfAllSpells { mode } => {
+            super::tome_of_all_spells::is_resolvable(state, player_idx, *mode)
+        }
         CardEffect::CircletOfProficiencyBasic => {
             !super::artifacts::circlet_basic_available_skills(
                 state,

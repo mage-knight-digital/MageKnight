@@ -36,12 +36,17 @@ import { PlunderDecisionOverlay } from "./Overlays/PlunderDecisionOverlay";
 import { LevelUpRewardSelection } from "./Overlays/LevelUpRewardSelection";
 import { HealingAllocationOverlay } from "./Overlays/HealingAllocationOverlay";
 import { CooperativeAssaultOverlay } from "./Overlays/CooperativeAssaultOverlay";
+import { GameOverOverlay } from "./Overlays/GameOverOverlay";
 import { CombatOverlay, PixiCombatOverlay } from "./Combat";
 import { OfferView, type OfferPane } from "./OfferView";
 import { ReplayControls, PolicyInfoPanel } from "./Replay";
 import { ActivityFeed } from "./ActivityFeed/ActivityFeed";
 
-export function GameView() {
+export interface GameViewProps {
+  readonly onReturnToMenu?: () => void;
+}
+
+export function GameView({ onReturnToMenu }: GameViewProps = {}) {
   const { state, legalActions } = useGame();
   const player = useMyPlayer();
   const { isIntroComplete } = useGameIntro();
@@ -144,6 +149,7 @@ export function GameView() {
         onClose={handleCloseHealing}
       />
       <CooperativeAssaultOverlay />
+      <GameOverOverlay onReturnToMenu={onReturnToMenu} />
       {inCombat && (
         <>
           <PixiCombatOverlay combat={state.combat} />

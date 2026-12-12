@@ -2,7 +2,6 @@ import { useGame } from "../../hooks/useGame";
 import { useIsMyTurn } from "../../hooks/useIsMyTurn";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { isCooperativeAssaultResponder } from "../../rust/legalActionUtils";
-import type { RustClientGameState } from "../../rust/types";
 import "./WaitingOverlay.css";
 
 /**
@@ -12,14 +11,12 @@ import "./WaitingOverlay.css";
  * Uses pointer-events: none to allow viewing the game state without interaction.
  */
 export function WaitingOverlay() {
-  const game = useGame();
-  const { legalActions } = game;
-  const state: RustClientGameState | null = game.state;
+  const { state, legalActions } = useGame();
   const isMyTurn = useIsMyTurn();
   const myPlayer = useMyPlayer();
 
   // Don't show overlay if it's my turn, if I own an active pending choice
-  // or cooperative assault response, or if no state is loaded
+  // or cooperative assault response, if no state is loaded, or if the game ended
   const isCoopResponder = isCooperativeAssaultResponder(
     state,
     myPlayer?.id,
@@ -27,7 +24,7 @@ export function WaitingOverlay() {
   );
   const hasOwnPending =
     (myPlayer?.pending != null && legalActions.length > 0) || isCoopResponder;
-  if (isMyTurn || hasOwnPending || !state) return null;
+  if (isMyTurn || hasOwnPending || !state || state.gameEnded) return null;
 
   // Find current player's hero name
   const currentPlayer = state.players.find(

@@ -1,6 +1,6 @@
 import { spyOn } from "bun:test";
 import { Application, Container, Rectangle } from "pixi.js";
-import { act } from "react";
+import { act, Fragment, createElement, useEffect, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import type { Window } from "happy-dom";
 import {
@@ -13,6 +13,7 @@ import {
   UNIT_PEASANTS,
   UNIT_UTEM_SWORDSMEN,
 } from "@mage-knight/shared";
+import { usePixiApp } from "../../src/contexts/PixiAppContext";
 import { installHappyDomGlobals } from "./domTestHarness";
 
 const noop = () => {};
@@ -253,4 +254,26 @@ export function stubAtlasFetch() {
     { preconnect: noop }
   ) as unknown as typeof fetch;
   return spyOn(globalThis, "fetch").mockImplementation(impl);
+}
+
+/** Binds a headless mock Pixi app and overlay layer into `PixiAppProvider` for tests. */
+export function PixiTestBinder({
+  app,
+  overlayLayer,
+  children,
+}: {
+  app: Application;
+  overlayLayer: Container;
+  children: ReactNode;
+}) {
+  const { setApp, setOverlayLayer } = usePixiApp();
+  useEffect(() => {
+    setApp(app);
+    setOverlayLayer(overlayLayer);
+    return () => {
+      setApp(null);
+      setOverlayLayer(null);
+    };
+  }, [app, overlayLayer, setApp, setOverlayLayer]);
+  return createElement(Fragment, null, children);
 }

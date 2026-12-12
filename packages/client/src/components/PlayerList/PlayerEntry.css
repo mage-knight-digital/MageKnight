@@ -97,3 +97,15 @@
   letter-spacing: 0.03em;
   margin-left: var(--space-1);
 }
+
+/* Flipped Round Order token state (next turn skipped after cooperative assault) */
+.player-entry--token-flipped {
+  border-style: dashed;
+  border-color: color-mix(in oklch, var(--accent) 60%, transparent);
+}
+
+.player-entry__badge--flipped {
+  background: color-mix(in oklch, var(--accent) 22%, transparent);
+  color: var(--parchment-gold);
+  border: 1px solid color-mix(in oklch, var(--accent) 45%, transparent);
+}

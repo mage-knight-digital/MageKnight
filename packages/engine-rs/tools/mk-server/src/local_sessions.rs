@@ -7,13 +7,13 @@ use tokio::sync::oneshot;
 use mk_data::cards::CARD_MARCH;
 use mk_data::heroes::validate_hero_available;
 use mk_engine::action_pipeline::{apply_checked_action, initial_events, CheckedApplyError};
-use mk_engine::legal_actions::is_turn_start_tactic_pending;
+use mk_engine::legal_actions::interactive_player_id;
 use mk_engine::setup::{
     place_initial_tiles, try_create_multiplayer_game, try_create_solo_game_with_scenario,
 };
 use mk_engine::undo::UndoStack;
 use mk_env::training_scenario::{create_training_game_with_expansions, TrainingScenario};
-use mk_types::enums::{Hero, RoundPhase};
+use mk_types::enums::Hero;
 use mk_types::events::GameEvent;
 use mk_types::ids::PlayerId;
 use mk_types::legal_action::LegalAction;
@@ -294,48 +294,9 @@ impl GameSession {
     }
 
     pub(crate) fn hotseat_active_player_id(&self) -> PlayerId {
-        match self.state.round_phase {
-            RoundPhase::TacticsSelection => self
-                .state
-                .current_tactic_selector
-                .clone()
-                .unwrap_or_else(|| self.first_player_id()),
-            RoundPhase::PlayerTurns => {
-                // Any player with an immediate out-of-turn blocking pending choice (e.g., from
-                // returning an interactive skill out-of-turn) must resolve it before play continues.
-                // Start-of-turn tactic pendings (ManaSteal, Preparation, Rethink) wait until that
-                // player's own turn.
-                if let Some(pending_player) = self.state.players.iter().find(|p| {
-                    p.pending
-                        .active
-                        .as_ref()
-                        .is_some_and(|active| !is_turn_start_tactic_pending(active))
-                }) {
-                    return pending_player.id.clone();
-                }
-                // Invited players must respond to a pending cooperative assault proposal.
-                if let Some(ref proposal) = self.state.pending_cooperative_assault {
-                    if let Some(&responder_idx) = proposal
-                        .invited_player_idxs
-                        .iter()
-                        .find(|idx| !proposal.accepted_player_idxs.contains(idx))
-                    {
-                        if let Some(player) = self.state.players.get(responder_idx) {
-                            return player.id.clone();
-                        }
-                    }
-                }
-                if let Some(assignee) = mk_engine::cooperative_assault::cooperative_damage_assignee(&self.state) {
-                    return self.state.players[assignee].id.clone();
-                }
-                let idx = self.state.current_player_index as usize;
-                self.state
-                    .turn_order
-                    .get(idx)
-                    .cloned()
-                    .unwrap_or_else(|| self.first_player_id())
-            }
-        }
+        interactive_player_id(&self.state)
+            .cloned()
+            .unwrap_or_else(|| self.first_player_id())
     }
 
     fn first_player_id(&self) -> PlayerId {

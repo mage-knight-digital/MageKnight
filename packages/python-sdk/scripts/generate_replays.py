@@ -168,8 +168,8 @@ def run_game_for_replay(
 
     # Parse final scores
     scores = json.loads(engine.final_scores_json())
-    player_result = scores["player_results"][0]
-    game_score = player_result["total_score"]
+    player_result = scores["playerResults"][0]
+    game_score = player_result["totalScore"]
 
     result = {
         "seed": seed,

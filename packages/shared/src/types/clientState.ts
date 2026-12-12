@@ -209,6 +209,7 @@ export interface ClientPlayer {
   readonly knockedOut: boolean;
   readonly selectedTactic: TacticId | null;
   readonly tacticFlipped: boolean;
+  readonly roundOrderTokenFlipped: boolean;
 
   // Pending state from Rust engine (label + option descriptions)
   readonly pending: ClientPendingInfo | null;
@@ -415,6 +416,7 @@ export interface ClientCombatEnemy {
   readonly attack: number;
   readonly attackElement: Element;
   readonly armor: number;
+  readonly effectiveArmor?: number;
   readonly fame: number;
   readonly abilities: readonly EnemyAbilityType[];
   readonly resistances: EnemyResistances;

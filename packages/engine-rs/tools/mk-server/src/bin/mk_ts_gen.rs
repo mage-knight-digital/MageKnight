@@ -349,14 +349,27 @@ mod tests {
             client_state.contains("viewerPlayerId?: PlayerId,")
                 && !client_state.contains("viewerPlayerId?: PlayerId | null")
                 && client_state.contains("pendingCooperativeAssault?: ClientCooperativeAssaultProposal,")
-                && !client_state.contains("pendingCooperativeAssault?: ClientCooperativeAssaultProposal | null"),
-            "ClientGameState skipped Option fields must be optional without null:\n{client_state}"
+                && !client_state.contains("pendingCooperativeAssault?: ClientCooperativeAssaultProposal | null")
+                && client_state.contains("winningPlayerId: PlayerId | null,")
+                && client_state.contains("finalScoreResult?: FinalScoreResult,")
+                && !client_state.contains("finalScoreResult?: FinalScoreResult | null"),
+            "ClientGameState skipped Option and end-game score fields mismatch:\n{client_state}"
         );
         let coop_proposal = &files["ClientCooperativeAssaultProposal.ts"];
         assert!(
             coop_proposal.contains("cityColor?: BasicManaColor,")
                 && !coop_proposal.contains("cityColor?: BasicManaColor | null"),
             "ClientCooperativeAssaultProposal.cityColor must be optional without null:\n{coop_proposal}"
+        );
+        let final_score = files
+            .get("FinalScoreResult.ts")
+            .expect("FinalScoreResult.ts must be exported");
+        assert!(
+            final_score.contains("playerResults: Array<PlayerScoreResult>,")
+                && final_score.contains("isTied: boolean,")
+                && final_score.contains("objectiveCompleted?: boolean,")
+                && !final_score.contains("objectiveCompleted?: boolean | null"),
+            "FinalScoreResult.ts must use camelCase and non-nullable optional objectiveCompleted:\n{final_score}"
         );
         let client_pending = &files["ClientPendingInfo.ts"];
         assert!(
