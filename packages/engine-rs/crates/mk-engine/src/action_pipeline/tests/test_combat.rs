@@ -1747,7 +1747,7 @@ fn all_damage_blocked_flag_true_when_all_defeated() {
 // BurningShieldActive consumption tests
 // =========================================================================
 
-fn push_burning_shield_modifier(
+pub(super) fn push_burning_shield_modifier(
     state: &mut GameState,
     player_idx: usize,
     mode: mk_types::modifier::BurningShieldMode,
@@ -4859,7 +4859,7 @@ fn clear_hex_for_plains(state: &mut GameState, coord: mk_types::hex::HexCoord) {
     hex.shield_tokens.clear();
 }
 
-fn clear_all_hexes_for_plains(state: &mut GameState) {
+pub(super) fn clear_all_hexes_for_plains(state: &mut GameState) {
     for hex in state.map.hexes.values_mut() {
         hex.terrain = Terrain::Plains;
         hex.site = None;
@@ -6239,7 +6239,7 @@ fn convert_influence_to_block_uses_best_matching_rate_and_rejects_partial_spend(
 
 
 /// Assert exactly one `CombatEnded` with the given outcome.
-fn assert_combat_ended(
+pub(super) fn assert_combat_ended(
     events: &[mk_types::events::GameEvent],
     victory: bool,
     defeated: u32,
