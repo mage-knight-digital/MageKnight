@@ -8064,9 +8064,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     }
 
     #[test]
-    fn call_to_arms_borrowed_unit_error_propagates_to_resolve_choice_error() {
-        const BORROWED_UNIT_ID: &str = "call_to_arms_test_unit";
-
+    fn call_to_arms_rejects_unusable_borrowed_ability_with_exact_error() {
         let mut state = test_state();
         state.offers.units = vec![UnitId::from(UNIT_ALTEM_MAGES)];
         state.combat = Some(Box::new(CombatState {
@@ -8077,7 +8075,43 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.source.dice.clear();
         state.players[0].pure_mana.clear();
 
-        // Direct borrowed-unit call to execute_unit_ability fails when black mana is absent.
+        let choice = PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![CardEffect::Noop],
+            continuation: Vec::new(),
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::CallToArmsAbilitySelect {
+                unit_id: UnitId::from(UNIT_ALTEM_MAGES),
+                ability_indices: vec![2],
+            },
+        };
+        let err = super::call_to_arms::resolve_choice(&mut state, 0, 0, choice, None).unwrap_err();
+        assert_eq!(
+            err,
+            ResolveChoiceError::InternalError(format!(
+                "Call to Arms: ability 2 of '{UNIT_ALTEM_MAGES}' is not usable now"
+            ))
+        );
+    }
+
+    #[test]
+    fn borrowed_unit_execute_unit_ability_returns_internal_error_without_black_mana() {
+        // `call_to_arms::ability_is_borrowable` mirrors `execute_unit_ability`'s preconditions
+        // and rejects unusable abilities before calling `execute_unit_ability`, so the defensive
+        // error path in `unit_abilities::execute_unit_ability` for `unit_idx: None` is exercised directly.
+        const BORROWED_UNIT_ID: &str = "call_to_arms_test_unit";
+
+        let mut state = test_state();
+        state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::Attack,
+            enemies: vec![make_combat_enemy(TEST_ENEMY_INSTANCE_0, ENEMY_PROWLERS, false)],
+            ..CombatState::default()
+        }));
+        state.source.dice.clear();
+        state.players[0].pure_mana.clear();
+
         let borrowed_id = UnitInstanceId::from(BORROWED_UNIT_ID);
         let slot = &mk_data::units::get_unit(UNIT_ALTEM_MAGES).unwrap().abilities[2];
         let err = crate::unit_abilities::execute_unit_ability(
@@ -8092,27 +8126,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             None,
         )
         .unwrap_err();
-        assert!(
-            format!("{err:?}").contains("AltemMagesAttackModifier: no black mana available"),
-            "unexpected error: {err:?}"
+        assert_eq!(
+            format!("{err:?}"),
+            "InternalError(\"AltemMagesAttackModifier: no black mana available\")"
         );
-
-        // Call to Arms resolver rejects unusable borrowed ability with ResolveChoiceError::InternalError.
-        let choice = PendingChoice {
-            card_id: None,
-            skill_id: None,
-            unit_instance_id: None,
-            options: vec![CardEffect::Noop],
-            continuation: Vec::new(),
-            movement_bonus_applied: false,
-            resolution: ChoiceResolution::CallToArmsAbilitySelect {
-                unit_id: UnitId::from(UNIT_ALTEM_MAGES),
-                ability_indices: vec![2],
-            },
-        };
-        let err = super::call_to_arms::resolve_choice(&mut state, 0, 0, choice, None).unwrap_err();
-        assert!(matches!(
-            err,
-            ResolveChoiceError::InternalError(ref msg) if msg.starts_with("Call to Arms:")
-        ));
     }
