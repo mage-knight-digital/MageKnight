@@ -392,6 +392,155 @@ pub enum TerrainOrAll {
     All,
 }
 
+impl ModifierEffect {
+    /// Short human-readable description of this modifier effect, if one is defined.
+    pub fn describe(&self) -> Option<String> {
+        match self {
+            ModifierEffect::LeadershipBonus { bonus_type, amount } => {
+                let label = match bonus_type {
+                    LeadershipBonusType::Block => "Block",
+                    LeadershipBonusType::Attack => "Attack",
+                    LeadershipBonusType::RangedAttack => "Ranged Attack",
+                };
+                Some(format!("Units {label} +{amount}"))
+            }
+            ModifierEffect::RuleOverride { rule } => {
+                use RuleOverride as RO;
+                Some(match rule {
+                    RO::IgnoreReputation => "Ignore reputation".to_string(),
+                    RO::IgnoreFortification => "Ignore fortification".to_string(),
+                    RO::IgnoreRampagingProvoke => "Ignore provocation".to_string(),
+                    RO::WoundsPlayableSideways => "Wounds playable sideways".to_string(),
+                    RO::GoldAsBlack => "Gold mana as Black".to_string(),
+                    RO::BlackAsGold => "Black mana as Gold".to_string(),
+                    RO::BlackAsAnyColor => "Black mana as any color".to_string(),
+                    RO::GoldAsAnyColor => "Gold mana as any color".to_string(),
+                    RO::MoveCardsInCombat => "Play Move cards in combat".to_string(),
+                    RO::InfluenceCardsInCombat => "Play Influence cards in combat".to_string(),
+                    RO::ExtendedExplore => "Extended exploration".to_string(),
+                    RO::NoExploration => "No exploration".to_string(),
+                    RO::AllowGoldAtNight => "Use Gold mana at night".to_string(),
+                    RO::AllowBlackAtDay => "Use Black mana during day".to_string(),
+                    RO::GarrisonRevealDistance2 => {
+                        "Moving reveals newly in-range garrisons at distance 2".to_string()
+                    }
+                    _ => format!("{rule:?}"),
+                })
+            }
+            ModifierEffect::MoveToAttackConversion {
+                cost_per_point,
+                attack_type,
+            } => {
+                let label = match attack_type {
+                    CombatValueType::Attack => "Attack",
+                    CombatValueType::Ranged => "Ranged Attack",
+                    CombatValueType::Siege => "Siege Attack",
+                    CombatValueType::Block => "Block",
+                };
+                Some(format!("Convert Move to {label} ({cost_per_point}:1)"))
+            }
+            ModifierEffect::InfluenceToBlockConversion {
+                cost_per_point,
+                element,
+            } => {
+                let elem = match element {
+                    Some(Element::Fire) => " Fire",
+                    Some(Element::Ice) => " Ice",
+                    Some(Element::ColdFire) => " ColdFire",
+                    _ => "",
+                };
+                Some(format!(
+                    "Convert Influence to{elem} Block ({cost_per_point}:1)"
+                ))
+            }
+            ModifierEffect::CombatValue {
+                value_type,
+                element,
+                amount,
+            } => {
+                let label = match value_type {
+                    CombatValueType::Attack => "Attack",
+                    CombatValueType::Block => "Block",
+                    CombatValueType::Ranged => "Ranged Attack",
+                    CombatValueType::Siege => "Siege Attack",
+                };
+                let elem = match element {
+                    Some(Element::Fire) => " Fire",
+                    Some(Element::Ice) => " Ice",
+                    Some(Element::ColdFire) => " ColdFire",
+                    _ => "",
+                };
+                if *amount >= 0 {
+                    Some(format!("{label} +{amount}{elem}"))
+                } else {
+                    Some(format!("{label} {amount}{elem}"))
+                }
+            }
+            ModifierEffect::MovementCardBonus { amount, .. } => {
+                if *amount >= 0 {
+                    Some(format!("Move cards +{amount}"))
+                } else {
+                    Some(format!("Move cards {amount}"))
+                }
+            }
+            ModifierEffect::SidewaysValue { new_value, .. } => {
+                Some(format!("Sideways value {new_value}"))
+            }
+            ModifierEffect::AbilityNullifier { ability, .. } => match ability {
+                Some(a) => Some(format!("Nullify {a:?}")),
+                None => Some("Nullify enemy ability".to_string()),
+            },
+            ModifierEffect::EnemySkipAttack => Some("Skip enemy attack".to_string()),
+            ModifierEffect::RemoveResistances => Some("Remove resistances".to_string()),
+            ModifierEffect::DefeatIfBlocked => Some("Defeat if fully blocked".to_string()),
+            ModifierEffect::AddSiegeToAttacks => Some("Attacks gain Siege".to_string()),
+            ModifierEffect::TransformAttacksColdFire => {
+                Some("Attacks become ColdFire".to_string())
+            }
+            ModifierEffect::RecruitDiscount { discount, .. } => {
+                Some(format!("Recruit discount -{discount}"))
+            }
+            ModifierEffect::UnitCombatBonus {
+                attack_bonus,
+                block_bonus,
+            } => Some(format!(
+                "Units {attack_bonus:+} Attack/{block_bonus:+} Block"
+            )),
+            ModifierEffect::UnitArmorBonus { amount } => Some(format!("Units {amount:+} Armor")),
+            ModifierEffect::BannerGloryFameTracking { .. } => {
+                Some("+1 Fame per Unit that attacks or blocks".to_string())
+            }
+            ModifierEffect::HeroDamageReduction { amount, elements } => {
+                let elems: Vec<&str> = elements.iter().map(|e| e.label()).collect();
+                Some(format!(
+                    "Reduce next matching {} hit assigned to hero by {amount}",
+                    elems.join("/")
+                ))
+            }
+            ModifierEffect::TerrainCost {
+                terrain: TerrainOrAll::All,
+                replace_cost: Some(cost),
+                coordinate: None,
+                ..
+            } => Some(format!("All terrain cost {cost}")),
+            ModifierEffect::TerrainProhibition {
+                prohibited_terrains,
+            } => {
+                if prohibited_terrains.is_empty() {
+                    None
+                } else {
+                    let names: Vec<&str> = prohibited_terrains.iter().map(|t| t.label()).collect();
+                    Some(format!("Prohibit {}", names.join("/")))
+                }
+            }
+            ModifierEffect::ExploreCostReduction { amount } => {
+                Some(format!("Explore cost -{amount}"))
+            }
+            _ => None,
+        }
+    }
+}
+
 // =============================================================================
 // ActiveModifier — lives in game state
 // =============================================================================
@@ -499,5 +648,75 @@ mod tests {
                 coordinate: Some(c),
             } if c == target
         ));
+    }
+
+    #[test]
+    fn modifier_describe_covers_skill_and_rule_variants() {
+        assert_eq!(
+            ModifierEffect::HeroDamageReduction {
+                amount: 2,
+                elements: vec![Element::Fire, Element::Ice],
+            }
+            .describe()
+            .as_deref(),
+            Some("Reduce next matching Fire/Ice hit assigned to hero by 2")
+        );
+        assert_eq!(
+            ModifierEffect::TerrainCost {
+                terrain: TerrainOrAll::All,
+                amount: 0,
+                minimum: 0,
+                replace_cost: Some(0),
+                coordinate: None,
+            }
+            .describe()
+            .as_deref(),
+            Some("All terrain cost 0")
+        );
+        assert_eq!(
+            ModifierEffect::TerrainProhibition {
+                prohibited_terrains: vec![Terrain::Hills, Terrain::Mountain],
+            }
+            .describe()
+            .as_deref(),
+            Some("Prohibit Hills/Mountain")
+        );
+        assert!(ModifierEffect::TerrainProhibition {
+            prohibited_terrains: Vec::new(),
+        }
+        .describe()
+        .is_none());
+        assert!(ModifierEffect::TerrainCost {
+            terrain: TerrainOrAll::Specific(Terrain::Swamp),
+            amount: 0,
+            minimum: 0,
+            replace_cost: Some(1),
+            coordinate: None,
+        }
+        .describe()
+        .is_none());
+        assert!(ModifierEffect::TerrainCost {
+            terrain: TerrainOrAll::All,
+            amount: 0,
+            minimum: 0,
+            replace_cost: Some(1),
+            coordinate: Some(HexCoord::new(0, 0)),
+        }
+        .describe()
+        .is_none());
+        assert_eq!(
+            ModifierEffect::ExploreCostReduction { amount: 1 }
+                .describe()
+                .as_deref(),
+            Some("Explore cost -1")
+        );
+        assert_eq!(
+            ModifierEffect::RuleOverride {
+                rule: RuleOverride::GarrisonRevealDistance2,
+            }
+            .describe()
+            .as_deref(),
+            Some("Moving reveals newly in-range garrisons at distance 2")
+        );
     }
 }
