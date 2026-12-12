@@ -1721,23 +1721,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
 
     // ---- ReadyUnit effect ----
 
-    fn make_unit(instance_id: &str, level: u8, spent: bool) -> PlayerUnit {
-        PlayerUnit {
-            instance_id: UnitInstanceId::from(instance_id),
-            unit_id: UnitId::from("test_unit"),
-            level,
-            state: if spent {
-                UnitState::Spent
-            } else {
-                UnitState::Ready
-            },
-            wounded: false,
-            poisoned: false,
-            used_resistance_this_combat: false,
-            used_ability_indices: Vec::new(),
-            mana_token: None,
-        }
-    }
+    const TEST_UNIT_ID: &str = "test_unit";
 
     fn make_combat_enemy(instance_id: &str, enemy_id: &str, is_defeated: bool) -> CombatEnemy {
         CombatEnemy {
@@ -1770,7 +1754,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn ready_unit_no_spent_units_skips() {
         let mut state = test_state();
         // One unit but already Ready
-        state.players[0].units.push(make_unit("u0", 1, false));
+        state.players[0].units.push(crate::make_unit("u0", TEST_UNIT_ID, 1, false));
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::ReadyUnit { max_level: 3 }, None);
         let result = queue.drain(&mut state, 0);
@@ -1781,7 +1765,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn ready_unit_one_eligible_auto_readies() {
         let mut state = test_state();
-        state.players[0].units.push(make_unit("u0", 2, true)); // spent, level 2
+        state.players[0].units.push({ let mut u = crate::make_unit("u0", TEST_UNIT_ID, 2, false); u.state = UnitState::Spent; u }); // spent, level 2
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::ReadyUnit { max_level: 2 }, None);
         let result = queue.drain(&mut state, 0);
@@ -1792,7 +1776,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn ready_unit_level_filter_excludes_high_level() {
         let mut state = test_state();
-        state.players[0].units.push(make_unit("u0", 3, true)); // spent, level 3
+        state.players[0].units.push({ let mut u = crate::make_unit("u0", TEST_UNIT_ID, 3, false); u.state = UnitState::Spent; u }); // spent, level 3
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::ReadyUnit { max_level: 2 }, None); // max level 2
         let result = queue.drain(&mut state, 0);
@@ -1804,8 +1788,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn ready_unit_multiple_eligible_needs_choice() {
         let mut state = test_state();
-        state.players[0].units.push(make_unit("u0", 1, true)); // spent, level 1
-        state.players[0].units.push(make_unit("u1", 2, true)); // spent, level 2
+        state.players[0].units.push({ let mut u = crate::make_unit("u0", TEST_UNIT_ID, 1, false); u.state = UnitState::Spent; u }); // spent, level 1
+        state.players[0].units.push({ let mut u = crate::make_unit("u1", TEST_UNIT_ID, 2, false); u.state = UnitState::Spent; u }); // spent, level 2
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::ReadyUnit { max_level: 3 }, None);
         let result = queue.drain(&mut state, 0);
@@ -1831,8 +1815,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn ready_unit_choice_resolved_readies_selected() {
         let mut state = test_state();
-        state.players[0].units.push(make_unit("u0", 1, true));
-        state.players[0].units.push(make_unit("u1", 2, true));
+        state.players[0].units.push({ let mut u = crate::make_unit("u0", TEST_UNIT_ID, 1, false); u.state = UnitState::Spent; u });
+        state.players[0].units.push({ let mut u = crate::make_unit("u1", TEST_UNIT_ID, 2, false); u.state = UnitState::Spent; u });
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::ReadyUnit { max_level: 3 }, None);
         let result = queue.drain(&mut state, 0);
@@ -1875,7 +1859,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         // Add a wound to heal
         state.players[0].hand.push(CardId::from(CARD_WOUND));
         // Add a spent unit
-        state.players[0].units.push(make_unit("u0", 1, true));
+        state.players[0].units.push({ let mut u = crate::make_unit("u0", TEST_UNIT_ID, 1, false); u.state = UnitState::Spent; u });
         let mut queue = EffectQueue::new();
         queue.push(
             CardEffect::Compound {
@@ -2839,7 +2823,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn heal_unit_no_wounded_skips() {
         let mut state = test_state();
-        state.players[0].units.push(make_unit("u0", 1, false)); // not wounded
+        state.players[0].units.push(crate::make_unit("u0", TEST_UNIT_ID, 1, false)); // not wounded
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::HealUnit { max_level: 4 }, None);
         let result = queue.drain(&mut state, 0);
@@ -2850,7 +2834,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn heal_unit_one_wounded_auto_heals() {
         let mut state = test_state();
-        let mut u = make_unit("u0", 2, false);
+        let mut u = crate::make_unit("u0", TEST_UNIT_ID, 2, false);
         u.wounded = true;
         state.players[0].units.push(u);
         let mut queue = EffectQueue::new();
@@ -2863,7 +2847,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn heal_unit_level_filter_excludes_high_level() {
         let mut state = test_state();
-        let mut u = make_unit("u0", 3, false);
+        let mut u = crate::make_unit("u0", TEST_UNIT_ID, 3, false);
         u.wounded = true;
         state.players[0].units.push(u);
         let mut queue = EffectQueue::new();
@@ -2877,9 +2861,9 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn heal_unit_multiple_wounded_needs_choice() {
         let mut state = test_state();
-        let mut u0 = make_unit("u0", 1, false);
+        let mut u0 = crate::make_unit("u0", TEST_UNIT_ID, 1, false);
         u0.wounded = true;
-        let mut u1 = make_unit("u1", 2, false);
+        let mut u1 = crate::make_unit("u1", TEST_UNIT_ID, 2, false);
         u1.wounded = true;
         state.players[0].units.push(u0);
         state.players[0].units.push(u1);
@@ -2908,9 +2892,9 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn heal_unit_choice_resolved_heals_selected() {
         let mut state = test_state();
-        let mut u0 = make_unit("u0", 1, false);
+        let mut u0 = crate::make_unit("u0", TEST_UNIT_ID, 1, false);
         u0.wounded = true;
-        let mut u1 = make_unit("u1", 2, false);
+        let mut u1 = crate::make_unit("u1", TEST_UNIT_ID, 2, false);
         u1.wounded = true;
         state.players[0].units.push(u0);
         state.players[0].units.push(u1);
@@ -2956,7 +2940,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn energy_flow_no_spent_units_skips() {
         let mut state = test_state();
-        state.players[0].units.push(make_unit("u0", 2, false)); // Ready, not spent
+        state.players[0].units.push(crate::make_unit("u0", TEST_UNIT_ID, 2, false)); // Ready, not spent
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::EnergyFlow { heal: false }, None);
         let result = queue.drain(&mut state, 0);
@@ -2967,7 +2951,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn energy_flow_one_spent_auto_readies() {
         let mut state = test_state();
-        state.players[0].units.push(make_unit("u0", 2, true)); // Spent
+        state.players[0].units.push({ let mut u = crate::make_unit("u0", TEST_UNIT_ID, 2, false); u.state = UnitState::Spent; u }); // Spent
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::EnergyFlow { heal: false }, None);
         let result = queue.drain(&mut state, 0);
@@ -2978,8 +2962,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn energy_flow_multiple_spent_needs_choice() {
         let mut state = test_state();
-        state.players[0].units.push(make_unit("u0", 1, true));
-        state.players[0].units.push(make_unit("u1", 2, true));
+        state.players[0].units.push({ let mut u = crate::make_unit("u0", TEST_UNIT_ID, 1, false); u.state = UnitState::Spent; u });
+        state.players[0].units.push({ let mut u = crate::make_unit("u1", TEST_UNIT_ID, 2, false); u.state = UnitState::Spent; u });
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::EnergyFlow { heal: false }, None);
         let result = queue.drain(&mut state, 0);
@@ -3002,7 +2986,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn energy_flow_heal_readies_and_heals_wounded() {
         let mut state = test_state();
-        let mut u = make_unit("u0", 2, true);
+        let mut u = { let mut u = crate::make_unit("u0", TEST_UNIT_ID, 2, false); u.state = UnitState::Spent; u };
         u.wounded = true;
         state.players[0].units.push(u);
         let mut queue = EffectQueue::new();
@@ -3016,7 +3000,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn energy_flow_no_heal_keeps_wound() {
         let mut state = test_state();
-        let mut u = make_unit("u0", 2, true);
+        let mut u = { let mut u = crate::make_unit("u0", TEST_UNIT_ID, 2, false); u.state = UnitState::Spent; u };
         u.wounded = true;
         state.players[0].units.push(u);
         let mut queue = EffectQueue::new();
@@ -3030,8 +3014,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn energy_flow_choice_resolved_readies_selected() {
         let mut state = test_state();
-        state.players[0].units.push(make_unit("u0", 1, true));
-        state.players[0].units.push(make_unit("u1", 2, true));
+        state.players[0].units.push({ let mut u = crate::make_unit("u0", TEST_UNIT_ID, 1, false); u.state = UnitState::Spent; u });
+        state.players[0].units.push({ let mut u = crate::make_unit("u1", TEST_UNIT_ID, 2, false); u.state = UnitState::Spent; u });
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::EnergyFlow { heal: true }, None);
         let result = queue.drain(&mut state, 0);
@@ -3808,7 +3792,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn energy_flow_is_resolvable_with_spent_units() {
         let mut state = test_state();
-        state.players[0].units.push(make_unit("u0", 2, true));
+        state.players[0].units.push({ let mut u = crate::make_unit("u0", TEST_UNIT_ID, 2, false); u.state = UnitState::Spent; u });
         assert!(is_resolvable(
             &state,
             0,
@@ -3819,7 +3803,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn energy_flow_not_resolvable_without_spent_units() {
         let mut state = test_state();
-        state.players[0].units.push(make_unit("u0", 2, false)); // Ready
+        state.players[0].units.push(crate::make_unit("u0", TEST_UNIT_ID, 2, false)); // Ready
         assert!(!is_resolvable(
             &state,
             0,
@@ -4012,7 +3996,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn force_of_nature_basic_one_unit_auto_applies() {
         let mut state = test_state();
-        state.players[0].units.push(make_unit("u0", 2, false));
+        state.players[0].units.push(crate::make_unit("u0", TEST_UNIT_ID, 2, false));
         let mut queue = EffectQueue::new();
         queue.push(
             CardEffect::SelectUnitForModifier {
@@ -4035,8 +4019,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn force_of_nature_basic_multiple_units_needs_choice() {
         let mut state = test_state();
-        state.players[0].units.push(make_unit("u0", 2, false));
-        state.players[0].units.push(make_unit("u1", 1, true));
+        state.players[0].units.push(crate::make_unit("u0", TEST_UNIT_ID, 2, false));
+        state.players[0].units.push({ let mut u = crate::make_unit("u1", TEST_UNIT_ID, 1, false); u.state = UnitState::Spent; u });
         let mut queue = EffectQueue::new();
         queue.push(
             CardEffect::SelectUnitForModifier {
@@ -4060,8 +4044,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn force_of_nature_basic_choice_resolves_to_second_unit() {
         let mut state = test_state();
-        state.players[0].units.push(make_unit("u0", 2, false));
-        state.players[0].units.push(make_unit("u1", 1, true));
+        state.players[0].units.push(crate::make_unit("u0", TEST_UNIT_ID, 2, false));
+        state.players[0].units.push({ let mut u = crate::make_unit("u1", TEST_UNIT_ID, 1, false); u.state = UnitState::Spent; u });
         // Set up pending choice as if NeedsChoice was returned
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
             card_id: Some(CardId::from(CARD_FORCE_OF_NATURE)),
@@ -4083,7 +4067,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn force_of_nature_basic_resolvable_with_units() {
         let mut state = test_state();
-        state.players[0].units.push(make_unit("u0", 1, false));
+        state.players[0].units.push(crate::make_unit("u0", TEST_UNIT_ID, 1, false));
         assert!(is_resolvable(
             &state,
             0,
@@ -5752,8 +5736,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn peaceful_action_opens_for_any_affordable_spent_unit() {
         let mut state = test_state();
-        state.players[0].units.push(make_unit("u_expensive", 2, true));
-        state.players[0].units.push(make_unit("u_affordable", 1, true));
+        state.players[0].units.push({ let mut u = crate::make_unit("u_expensive", TEST_UNIT_ID, 2, false); u.state = UnitState::Spent; u });
+        state.players[0].units.push({ let mut u = crate::make_unit("u_affordable", TEST_UNIT_ID, 1, false); u.state = UnitState::Spent; u });
         let mut queue = EffectQueue::new();
         queue.push(
             CardEffect::PeacefulMomentAction { influence: 2, allow_refresh: true },
@@ -5769,8 +5753,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn peaceful_convert_offers_and_refreshes_later_affordable_spent_unit() {
         let mut state = test_state();
-        state.players[0].units.push(make_unit("u_expensive", 2, true));
-        state.players[0].units.push(make_unit("u_affordable", 1, true));
+        state.players[0].units.push({ let mut u = crate::make_unit("u_expensive", TEST_UNIT_ID, 2, false); u.state = UnitState::Spent; u });
+        state.players[0].units.push({ let mut u = crate::make_unit("u_affordable", TEST_UNIT_ID, 1, false); u.state = UnitState::Spent; u });
         let mut queue = EffectQueue::new();
         queue.push(
             CardEffect::PeacefulMomentConvert {
@@ -5936,7 +5920,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn peaceful_powered_offers_refresh() {
         let mut state = test_state();
-        state.players[0].units.push(make_unit("u0", 1, true)); // Spent unit
+        state.players[0].units.push({ let mut u = crate::make_unit("u0", TEST_UNIT_ID, 1, false); u.state = UnitState::Spent; u }); // Spent unit
         let mut queue = EffectQueue::new();
         queue.push(
             CardEffect::PeacefulMomentConvert { influence_remaining: 6, allow_refresh: true, refreshed: false },
@@ -5957,7 +5941,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         // No wound in hand, just a spent unit — option_map correctly maps index 1 to RefreshUnit.
         // (This previously required a workaround due to hardcoded index mapping.)
         let mut state = test_state();
-        state.players[0].units.push(make_unit("u0", 1, true)); // Spent unit, level 1
+        state.players[0].units.push({ let mut u = crate::make_unit("u0", TEST_UNIT_ID, 1, false); u.state = UnitState::Spent; u }); // Spent unit, level 1
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
             card_id: None,
             skill_id: None,
@@ -5983,7 +5967,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn peaceful_refresh_level2_costs_4() {
         let mut state = test_state();
-        state.players[0].units.push(make_unit("u0", 2, true)); // Level 2 spent unit
+        state.players[0].units.push({ let mut u = crate::make_unit("u0", TEST_UNIT_ID, 2, false); u.state = UnitState::Spent; u }); // Level 2 spent unit
         state.players[0].hand.push(CardId::from(CARD_WOUND));
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
             card_id: None,
@@ -6020,7 +6004,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn peaceful_refresh_not_offered_twice() {
         let mut state = test_state();
-        state.players[0].units.push(make_unit("u0", 1, true));
+        state.players[0].units.push({ let mut u = crate::make_unit("u0", TEST_UNIT_ID, 1, false); u.state = UnitState::Spent; u });
         state.players[0].hand.push(CardId::from(CARD_WOUND));
         let mut queue = EffectQueue::new();
         queue.push(
@@ -6044,7 +6028,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn peaceful_basic_no_refresh() {
         let mut state = test_state();
-        state.players[0].units.push(make_unit("u0", 1, true));
+        state.players[0].units.push({ let mut u = crate::make_unit("u0", TEST_UNIT_ID, 1, false); u.state = UnitState::Spent; u });
         state.players[0].hand.push(CardId::from(CARD_WOUND));
         let mut queue = EffectQueue::new();
         queue.push(
@@ -6067,7 +6051,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn peaceful_refresh_too_expensive_not_offered() {
         let mut state = test_state();
-        state.players[0].units.push(make_unit("u0", 2, true)); // Level 2 costs 4
+        state.players[0].units.push({ let mut u = crate::make_unit("u0", TEST_UNIT_ID, 2, false); u.state = UnitState::Spent; u }); // Level 2 costs 4
         let mut queue = EffectQueue::new();
         queue.push(
             CardEffect::PeacefulMomentConvert {
@@ -6147,7 +6131,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         // Wounded unit should appear as a conversion option.
         // Healing a level 2 wounded unit costs 4 influence (level × 2).
         let mut state = test_state();
-        let mut unit = make_unit("u0", 2, false);
+        let mut unit = crate::make_unit("u0", TEST_UNIT_ID, 2, false);
         unit.wounded = true;
         state.players[0].units.push(unit);
         let mut queue = EffectQueue::new();
@@ -6179,7 +6163,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn peaceful_heal_wounded_unit_removes_wound() {
         // Resolving the HealUnit option should unwound the unit and cost level × 2 influence.
         let mut state = test_state();
-        let mut unit = make_unit("u0", 2, false);
+        let mut unit = crate::make_unit("u0", TEST_UNIT_ID, 2, false);
         unit.wounded = true;
         state.players[0].units.push(unit);
         // Also add a wound in hand so the loop continues after healing the unit
@@ -6250,7 +6234,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.players[0].influence_points = 6;
         state.players[0].flags.insert(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING);
         state.players[0].flags.insert(PlayerFlags::PEACEFUL_MOMENT_ALLOW_REFRESH);
-        let mut unit = make_unit("u0", 1, false);
+        let mut unit = crate::make_unit("u0", TEST_UNIT_ID, 1, false);
         unit.state = UnitState::Spent;
         state.players[0].units.push(unit);
         enter_peaceful_moment_conversion(&mut state, 0);
@@ -6274,9 +6258,9 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn ready_all_units_readies_all_spent() {
         let mut state = test_state();
-        let mut u0 = make_unit("u0", 1, true); // spent
-        let u1 = make_unit("u1", 2, false); // ready
-        let mut u2 = make_unit("u2", 3, true); // spent
+        let mut u0 = { let mut u = crate::make_unit("u0", TEST_UNIT_ID, 1, false); u.state = UnitState::Spent; u }; // spent
+        let u1 = crate::make_unit("u1", TEST_UNIT_ID, 2, false); // ready
+        let mut u2 = { let mut u = crate::make_unit("u2", TEST_UNIT_ID, 3, false); u.state = UnitState::Spent; u }; // spent
         u0.state = UnitState::Spent;
         u2.state = UnitState::Spent;
         state.players[0].units.push(u0);
@@ -6303,10 +6287,10 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn heal_all_units_heals_all_wounded() {
         let mut state = test_state();
-        let mut u0 = make_unit("u0", 1, false);
+        let mut u0 = crate::make_unit("u0", TEST_UNIT_ID, 1, false);
         u0.wounded = true;
-        let u1 = make_unit("u1", 2, false); // not wounded
-        let mut u2 = make_unit("u2", 3, false);
+        let u1 = crate::make_unit("u1", TEST_UNIT_ID, 2, false); // not wounded
+        let mut u2 = crate::make_unit("u2", TEST_UNIT_ID, 3, false);
         u2.wounded = true;
         state.players[0].units.push(u0);
         state.players[0].units.push(u1);
@@ -6745,7 +6729,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let mut state = test_state();
         // ReadyAllUnits: need spent units
         assert!(!is_resolvable(&state, 0, &CardEffect::ReadyAllUnits));
-        state.players[0].units.push(make_unit("u0", 1, true));
+        state.players[0].units.push({ let mut u = crate::make_unit("u0", TEST_UNIT_ID, 1, false); u.state = UnitState::Spent; u });
         assert!(is_resolvable(&state, 0, &CardEffect::ReadyAllUnits));
 
         // HealAllUnits: need wounded units
@@ -6785,7 +6769,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn ready_unit_is_resolvable_with_spent_unit() {
         let mut state = test_state();
         assert!(!is_resolvable(&state, 0, &CardEffect::ReadyUnit { max_level: 3 }));
-        state.players[0].units.push(make_unit("u0", 2, true));
+        state.players[0].units.push({ let mut u = crate::make_unit("u0", TEST_UNIT_ID, 2, false); u.state = UnitState::Spent; u });
         assert!(is_resolvable(&state, 0, &CardEffect::ReadyUnit { max_level: 3 }));
         // Level filter: spent level 2 unit is NOT resolvable for max_level 1
         assert!(!is_resolvable(&state, 0, &CardEffect::ReadyUnit { max_level: 1 }));
@@ -6795,7 +6779,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn heal_unit_is_resolvable_with_wounded_unit() {
         let mut state = test_state();
         assert!(!is_resolvable(&state, 0, &CardEffect::HealUnit { max_level: 3 }));
-        state.players[0].units.push(make_unit("u0", 2, false));
+        state.players[0].units.push(crate::make_unit("u0", TEST_UNIT_ID, 2, false));
         // Ready but not wounded → not resolvable
         assert!(!is_resolvable(&state, 0, &CardEffect::HealUnit { max_level: 3 }));
         state.players[0].units[0].wounded = true;
@@ -6836,7 +6820,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     fn rejuvenate_choice_includes_ready_unit_when_spent_units_exist() {
         let mut state = test_state();
         state.players[0].hand.push(CardId::from(CARD_WOUND));
-        state.players[0].units.push(make_unit("u0", 1, true)); // spent level 1
+        state.players[0].units.push({ let mut u = crate::make_unit("u0", TEST_UNIT_ID, 1, false); u.state = UnitState::Spent; u }); // spent level 1
         let mut queue = EffectQueue::new();
         queue.push(
             CardEffect::Choice {
