@@ -57,7 +57,7 @@ fn make_enemy(instance_id: &str, enemy_id: &str) -> CombatEnemy {
         attacks_blocked: Vec::new(),
         attacks_damage_assigned: Vec::new(),
         attacks_cancelled: Vec::new(),
-        origin: mk_types::state::CombatEnemyOrigin::EncounterOnly,
+        origin: mk_types::state::CombatEnemyOrigin::default(),
     }
 }
 

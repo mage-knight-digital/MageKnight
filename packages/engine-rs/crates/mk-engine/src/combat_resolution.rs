@@ -2122,7 +2122,7 @@ mod tests {
             attacks_blocked: vec![false],
             attacks_damage_assigned: vec![false],
             attacks_cancelled: vec![false],
-            origin: CombatEnemyOrigin::EncounterOnly,
+            origin: CombatEnemyOrigin::default(),
         };
 
         let attack = ElementalValues {
@@ -2153,7 +2153,7 @@ mod tests {
             attacks_blocked: vec![false],
             attacks_damage_assigned: vec![false],
             attacks_cancelled: vec![false],
-            origin: CombatEnemyOrigin::EncounterOnly,
+            origin: CombatEnemyOrigin::default(),
         };
 
         let attack = ElementalValues {
@@ -2183,7 +2183,7 @@ mod tests {
             attacks_blocked: vec![false],
             attacks_damage_assigned: vec![false],
             attacks_cancelled: vec![false],
-            origin: CombatEnemyOrigin::EncounterOnly,
+            origin: CombatEnemyOrigin::default(),
         };
 
         // 5 physical → halved to 2 (5/2=2) → not enough vs armor 3
@@ -2366,7 +2366,7 @@ mod tests {
             attacks_blocked: vec![false],
             attacks_damage_assigned: vec![false],
             attacks_cancelled: vec![false],
-            origin: CombatEnemyOrigin::EncounterOnly,
+            origin: CombatEnemyOrigin::default(),
         };
 
         let attack = ElementalValues { physical: 6, fire: 0, ice: 0, cold_fire: 0 };
@@ -2400,7 +2400,7 @@ mod tests {
             attacks_blocked: vec![false],
             attacks_damage_assigned: vec![false],
             attacks_cancelled: vec![false],
-            origin: CombatEnemyOrigin::EncounterOnly,
+            origin: CombatEnemyOrigin::default(),
         };
         let target = CombatEnemy {
             instance_id: "enemy_1".into(),
@@ -2414,7 +2414,7 @@ mod tests {
             attacks_blocked: vec![false],
             attacks_damage_assigned: vec![false],
             attacks_cancelled: vec![false],
-            origin: CombatEnemyOrigin::EncounterOnly,
+            origin: CombatEnemyOrigin::default(),
         };
 
         let enemies = vec![defender, target];
@@ -2446,7 +2446,7 @@ mod tests {
             attacks_blocked: vec![false],
             attacks_damage_assigned: vec![false],
             attacks_cancelled: vec![false],
-            origin: CombatEnemyOrigin::EncounterOnly,
+            origin: CombatEnemyOrigin::default(),
         };
 
         let enemies = vec![defender];
@@ -2473,7 +2473,7 @@ mod tests {
             attacks_blocked: vec![false],
             attacks_damage_assigned: vec![false],
             attacks_cancelled: vec![false],
-            origin: CombatEnemyOrigin::EncounterOnly,
+            origin: CombatEnemyOrigin::default(),
         };
 
         let enemies = vec![defender];
@@ -2506,7 +2506,7 @@ mod tests {
             attacks_blocked: vec![false],
             attacks_damage_assigned: vec![false],
             attacks_cancelled: vec![false],
-            origin: CombatEnemyOrigin::EncounterOnly,
+            origin: CombatEnemyOrigin::default(),
         };
         let defender2 = CombatEnemy {
             instance_id: "enemy_1".into(),
@@ -2520,7 +2520,7 @@ mod tests {
             attacks_blocked: vec![false],
             attacks_damage_assigned: vec![false],
             attacks_cancelled: vec![false],
-            origin: CombatEnemyOrigin::EncounterOnly,
+            origin: CombatEnemyOrigin::default(),
         };
         let target = CombatEnemy {
             instance_id: "enemy_2".into(),
@@ -2534,7 +2534,7 @@ mod tests {
             attacks_blocked: vec![false],
             attacks_damage_assigned: vec![false],
             attacks_cancelled: vec![false],
-            origin: CombatEnemyOrigin::EncounterOnly,
+            origin: CombatEnemyOrigin::default(),
         };
 
         let enemies = vec![defender1, defender2, target];
@@ -2581,7 +2581,7 @@ mod tests {
             attacks_blocked: vec![false],
             attacks_damage_assigned: vec![false],
             attacks_cancelled: vec![false],
-            origin: CombatEnemyOrigin::EncounterOnly,
+            origin: CombatEnemyOrigin::default(),
         };
         let target = CombatEnemy {
             instance_id: "enemy_1".into(),
@@ -2595,7 +2595,7 @@ mod tests {
             attacks_blocked: vec![false],
             attacks_damage_assigned: vec![false],
             attacks_cancelled: vec![false],
-            origin: CombatEnemyOrigin::EncounterOnly,
+            origin: CombatEnemyOrigin::default(),
         };
 
         let enemies = vec![defender, target];
@@ -2821,7 +2821,7 @@ mod tests {
             attacks_blocked: vec![false; num_attacks],
             attacks_damage_assigned: vec![false; num_attacks],
             attacks_cancelled: vec![false; num_attacks],
-            origin: CombatEnemyOrigin::EncounterOnly,
+            origin: CombatEnemyOrigin::default(),
         }
     }
 

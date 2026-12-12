@@ -5181,7 +5181,9 @@ fn encounter_only_enemy_does_not_remove_matching_map_token() {
     .unwrap();
     assert_eq!(
         state.combat.as_ref().unwrap().enemies[0].origin,
-        CombatEnemyOrigin::EncounterOnly
+        CombatEnemyOrigin::EncounterOnly {
+            token_id: Some(EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 2))),
+        }
     );
 
     let mut undo = UndoStack::new();
@@ -6067,7 +6069,7 @@ fn coop_players_track_knockout_hand_wounds_independently() {
                 1,
                 true,
                 None,
-                CombatEnemyOrigin::EncounterOnly,
+                CombatEnemyOrigin::default(),
             ),
             crate::combat::build_combat_enemy(
                 CombatInstanceId::from("enemy_1"),
@@ -6075,7 +6077,7 @@ fn coop_players_track_knockout_hand_wounds_independently() {
                 1,
                 true,
                 None,
-                CombatEnemyOrigin::EncounterOnly,
+                CombatEnemyOrigin::default(),
             ),
         ],
         enemy_assignments: Some(assignments),
@@ -6536,7 +6538,7 @@ fn summoned_enemy_defeat_awards_zero_fame_rep_and_count_across_all_paths() {
                 duration: ModifierDuration::Turn,
                 scope: ModifierScope::SelfScope,
                 effect: ModifierEffect::ScoutFameBonus {
-                    revealed_enemy_ids: vec![ENEMY_THUGS_GRAY.to_string()],
+                    token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_THUGS_GRAY, 1)),
                     fame: 2,
                 },
                 created_at_round: state.round,
@@ -6717,7 +6719,7 @@ fn summoned_enemy_defeat_awards_zero_fame_rep_and_count_across_all_paths() {
             duration: ModifierDuration::Turn,
             scope: ModifierScope::SelfScope,
             effect: ModifierEffect::ScoutFameBonus {
-                revealed_enemy_ids: vec![ENEMY_MINOTAUR.to_string()],
+                token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_MINOTAUR, 1)),
                 fame: 2,
             },
             created_at_round: state.round,
@@ -6774,7 +6776,7 @@ fn non_attack_defeat_paths_apply_scout_fame_reputation_and_defeat_counter() {
             duration: ModifierDuration::Turn,
             scope: ModifierScope::SelfScope,
             effect: ModifierEffect::ScoutFameBonus {
-                revealed_enemy_ids: vec![enemy_id.to_string()],
+                token_id: EnemyTokenId::from(format_enemy_token_id(enemy_id, 1)),
                 fame: 2,
             },
             created_at_round: state.round,

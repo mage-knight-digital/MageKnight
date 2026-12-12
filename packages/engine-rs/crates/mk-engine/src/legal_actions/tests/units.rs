@@ -2,9 +2,9 @@ use super::*;
 use mk_data::cards::{CARD_CALL_TO_ARMS, CARD_EXPOSE, CARD_MARCH, CARD_RAGE, CARD_WOUND};
 use mk_data::enemies::{
     ENEMY_BLOOD_DEMON, ENEMY_CRYSTAL_SPRITES, ENEMY_DIGGERS, ENEMY_ELEMENTAL_PRIESTS,
-    ENEMY_GUARDSMEN, ENEMY_HEROES, ENEMY_ICE_MAGES, ENEMY_IRONCLADS, ENEMY_MEDUSA, ENEMY_MUMMY,
-    ENEMY_ORC_STONETHROWERS, ENEMY_ORC_TRACKER, ENEMY_ORC_WAR_BEASTS, ENEMY_PROWLERS, ENEMY_SHADOW,
-    ENEMY_WOLF_RIDERS,
+    ENEMY_GUARDSMEN, ENEMY_HEROES, ENEMY_ICE_MAGES, ENEMY_IRONCLADS, ENEMY_MEDUSA, ENEMY_MINOTAUR,
+    ENEMY_MUMMY, ENEMY_ORC_STONETHROWERS, ENEMY_ORC_SUMMONERS, ENEMY_ORC_TRACKER,
+    ENEMY_ORC_WAR_BEASTS, ENEMY_PROWLERS, ENEMY_SHADOW, ENEMY_WOLF_RIDERS,
 };
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::units::{
@@ -4222,9 +4222,20 @@ fn scouts_peek_pile_pushes_fame_modifier() {
         assert!(has_pile_option, "Should have ScoutPeekPile options");
 
         // Resolve the choice — pick the first pile option
-        let pile_idx = options.iter().position(|o| matches!(o,
-            mk_types::pending::UnitAbilityChoiceOption::ScoutPeekPile { .. }
-        )).unwrap();
+        let (pile_idx, expected_token) = options
+            .iter()
+            .enumerate()
+            .find_map(|(idx, o)| match o {
+                mk_types::pending::UnitAbilityChoiceOption::ScoutPeekPile { color, .. } => {
+                    let top = mk_data::enemy_piles::get_draw_pile(&state.enemy_tokens, *color)
+                        .first()
+                        .cloned()
+                        .expect("selected draw pile should be non-empty");
+                    Some((idx, top))
+                }
+                _ => None,
+            })
+            .unwrap();
 
         let legal2 = enumerate_legal_actions_with_undo(&state, 0, &undo);
         let resolve = legal2.actions.iter().find(|a| matches!(a,
@@ -4233,11 +4244,17 @@ fn scouts_peek_pile_pushes_fame_modifier() {
 
         let _ = apply_legal_action(&mut state, &mut undo, 0, resolve, legal2.epoch);
 
-        // ScoutFameBonus modifier should be active
-        let has_bonus = state.active_modifiers.iter().any(|m| matches!(&m.effect,
-            ModifierEffect::ScoutFameBonus { .. }
-        ));
-        assert!(has_bonus, "ScoutFameBonus modifier should be active after peek");
+        // ScoutFameBonus modifier should preserve the exact peeked EnemyTokenId
+        let has_exact_bonus = state.active_modifiers.iter().any(|m| {
+            matches!(
+                &m.effect,
+                ModifierEffect::ScoutFameBonus { token_id, fame: 1 } if *token_id == expected_token
+            )
+        });
+        assert!(
+            has_exact_bonus,
+            "ScoutFameBonus modifier should store exact peeked token {expected_token}"
+        );
     } else {
         panic!("Expected UnitAbilityChoice pending");
     }
@@ -4290,78 +4307,548 @@ fn scouts_peek_hex_pushes_fame_modifier_without_revealing() {
         let hex = state.map.hexes.get(&player_pos.key()).unwrap();
         assert!(!hex.enemies[0].is_revealed, "Enemy should NOT be revealed (private peek)");
 
-        // ScoutFameBonus modifier should be active
-        let has_bonus = state.active_modifiers.iter().any(|m| matches!(&m.effect,
-            ModifierEffect::ScoutFameBonus { .. }
-        ));
-        assert!(has_bonus, "ScoutFameBonus modifier should be active after hex peek");
+        // ScoutFameBonus modifier should preserve the exact peeked EnemyTokenId
+        let has_exact_bonus = state.active_modifiers.iter().any(|m| {
+            matches!(
+                &m.effect,
+                ModifierEffect::ScoutFameBonus { token_id: mod_token, fame: 1 }
+                if *mod_token == token_id
+            )
+        });
+        assert!(
+            has_exact_bonus,
+            "ScoutFameBonus modifier should store exact peeked hex token {token_id}"
+        );
     } else {
         panic!("Expected UnitAbilityChoice pending");
     }
 }
 
-#[test]
-fn scouts_fame_bonus_modifier_matches_correct_enemy() {
-    // Verify the ScoutFameBonus modifier structure matches correctly
-    use mk_types::modifier::*;
-    let pid = PlayerId::from("p0");
+/// Shared test helper: enter Attack phase against `tokens` on `combat_hex`,
+/// select `target_indices`, resolve one physical attack, and optionally end combat.
+fn defeat_combat_tokens_via_attack(
+    state: &mut GameState,
+    undo: &mut UndoStack,
+    tokens: &[mk_types::ids::EnemyTokenId],
+    combat_hex: Option<HexCoord>,
+    target_indices: &[usize],
+    end_combat_after: bool,
+) {
+    crate::combat::execute_enter_combat(
+        state,
+        0,
+        tokens,
+        false,
+        combat_hex,
+        Default::default(),
+    )
+    .unwrap();
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].combat_accumulator.attack.normal = 20;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 20;
 
-    let modifiers = vec![ActiveModifier {
-        id: mk_types::ids::ModifierId::from("scout_bonus_1"),
-        source: ModifierSource::Unit { unit_index: 0, player_id: pid.clone() },
-        duration: ModifierDuration::Turn,
-        scope: ModifierScope::SelfScope,
-        effect: ModifierEffect::ScoutFameBonus {
-            revealed_enemy_ids: vec![ENEMY_PROWLERS.to_string()],
-            fame: 1,
-        },
-        created_at_round: 1,
-        created_by_player_id: pid.clone(),
-    }];
+    for &idx in target_indices {
+        let legal_sel = enumerate_legal_actions_with_undo(state, 0, undo);
+        let select = legal_sel
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::SubsetSelect { index } if *index == idx))
+            .expect("SubsetSelect should be legal");
+        apply_legal_action(state, undo, 0, select, legal_sel.epoch).unwrap();
+    }
+    if state.players[0].pending.has_active() {
+        let legal_confirm = enumerate_legal_actions_with_undo(state, 0, undo);
+        let confirm = legal_confirm
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::SubsetConfirm))
+            .expect("SubsetConfirm should be legal");
+        apply_legal_action(state, undo, 0, confirm, legal_confirm.epoch).unwrap();
+    }
 
-    // Matching enemy: should find the modifier
-    let defeated_matching = vec![ENEMY_PROWLERS.to_string()];
-    let bonus_match = modifiers.iter().find(|m| {
-        if let ModifierEffect::ScoutFameBonus { revealed_enemy_ids, .. } = &m.effect {
-            defeated_matching.iter().any(|eid| revealed_enemy_ids.contains(eid))
-        } else {
-            false
-        }
-    });
-    assert!(bonus_match.is_some(), "ScoutFameBonus should match peeked enemy");
+    let legal_atk = enumerate_legal_actions_with_undo(state, 0, undo);
+    let attack = legal_atk
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::ResolveAttack))
+        .expect("ResolveAttack should be legal");
+    apply_legal_action(state, undo, 0, attack, legal_atk.epoch).unwrap();
+
+    if end_combat_after {
+        let legal_end = enumerate_legal_actions_with_undo(state, 0, undo);
+        let end = legal_end
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::EndCombatPhase))
+            .expect("EndCombatPhase should be legal");
+        apply_legal_action(state, undo, 0, end, legal_end.epoch).unwrap();
+    }
+}
+
+/// Shared test helper: activate `unit_instance_id` ability 1 (ScoutPeek) and pick `choose_option`.
+fn activate_scout_peek_choice(
+    state: &mut GameState,
+    undo: &mut UndoStack,
+    unit_instance_id: &str,
+    choose_option: impl Fn(&mk_types::pending::UnitAbilityChoiceOption) -> bool,
+) {
+    let legal = enumerate_legal_actions_with_undo(state, 0, undo);
+    let activate = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::ActivateUnit { unit_instance_id: id, ability_index: 1, .. }
+                if id.as_str() == unit_instance_id
+            )
+        })
+        .expect("ScoutPeek should be available");
+    apply_legal_action(state, undo, 0, activate, legal.epoch).unwrap();
+
+    let choice_idx = match &state.players[0].pending.active {
+        Some(ActivePending::UnitAbilityChoice { options, .. }) => options
+            .iter()
+            .position(choose_option)
+            .expect("expected ScoutPeek option"),
+        other => panic!("Expected UnitAbilityChoice pending, got {:?}", other),
+    };
+    let legal2 = enumerate_legal_actions_with_undo(state, 0, undo);
+    let resolve = legal2
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::ResolveChoice { choice_index } if *choice_index == choice_idx))
+        .expect("ResolveChoice should exist");
+    apply_legal_action(state, undo, 0, resolve, legal2.epoch).unwrap();
 }
 
 #[test]
-fn scouts_fame_bonus_not_on_non_matching_enemy() {
-    // The ScoutFameBonus should NOT trigger for an enemy that wasn't peeked
-    use mk_types::modifier::*;
-    let pid = PlayerId::from("p0");
+fn scouts_fame_bonus_matches_peeked_token_only_and_consumes_on_defeat() {
+    const UNIT_SCOUT_ID: &str = "unit_scout";
+    let (mut state, mut undo) = setup_complex_unit(UNIT_SCOUTS, UNIT_SCOUT_ID);
+    state.players[0].fame = 0;
 
-    let defeated_enemy_ids = vec!["orc_swordsmen".to_string()];
+    let player_pos = state.players[0].position.unwrap();
+    let peeked_token = mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+    let unpeeked_token = mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 2));
 
-    let modifiers = vec![ActiveModifier {
-        id: mk_types::ids::ModifierId::from("scout_bonus_1"),
-        source: ModifierSource::Unit { unit_index: 0, player_id: pid.clone() },
-        duration: ModifierDuration::Turn,
-        scope: ModifierScope::SelfScope,
-        effect: ModifierEffect::ScoutFameBonus {
-            revealed_enemy_ids: vec![ENEMY_PROWLERS.to_string()],
-            fame: 1,
-        },
-        created_at_round: 1,
-        created_by_player_id: pid.clone(),
-    }];
+    for hex in state.map.hexes.values_mut() {
+        hex.enemies.clear();
+    }
+    state.enemy_tokens.green_draw.clear();
+    state.enemy_tokens.gray_draw.clear();
+    state.enemy_tokens.brown_draw.clear();
+    state.enemy_tokens.violet_draw.clear();
+    state.enemy_tokens.white_draw.clear();
+    state.enemy_tokens.red_draw.clear();
 
-    // Directly call the combat hook function via state
-    // Since count_scout_fame_bonus is private, we verify through the modifier structure
-    let bonus_mod = modifiers.iter().find(|m| {
-        if let ModifierEffect::ScoutFameBonus { revealed_enemy_ids, .. } = &m.effect {
-            defeated_enemy_ids.iter().any(|eid| revealed_enemy_ids.contains(eid))
-        } else {
-            false
-        }
+    let hex = state.map.hexes.get_mut(&player_pos.key()).unwrap();
+    hex.enemies.push(mk_types::state::HexEnemy {
+        token_id: peeked_token.clone(),
+        color: mk_types::enums::EnemyColor::Green,
+        is_revealed: false,
     });
-    assert!(bonus_mod.is_none(), "ScoutFameBonus should NOT match non-peeked enemy");
+    hex.enemies.push(mk_types::state::HexEnemy {
+        token_id: unpeeked_token.clone(),
+        color: mk_types::enums::EnemyColor::Green,
+        is_revealed: false,
+    });
+
+    activate_scout_peek_choice(&mut state, &mut undo, UNIT_SCOUT_ID, |o| {
+        matches!(
+            o,
+            mk_types::pending::UnitAbilityChoiceOption::ScoutPeekHex {
+                coord,
+                enemy_index: 0,
+                ..
+            } if *coord == player_pos
+        )
+    });
+
+    // 1. Defeating the UNPEEKED copy (prowlers_2) must pay 0 Scout bonus (only Prowlers base fame = 2).
+    defeat_combat_tokens_via_attack(
+        &mut state,
+        &mut undo,
+        std::slice::from_ref(&unpeeked_token),
+        Some(player_pos),
+        &[0],
+        true,
+    );
+    assert_eq!(
+        state.players[0].fame, 2,
+        "Defeating unpeeked prowlers_2 must not trigger ScoutFameBonus for prowlers_1"
+    );
+    assert!(
+        state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            ModifierEffect::ScoutFameBonus { token_id, .. } if *token_id == peeked_token
+        )),
+        "ScoutFameBonus for prowlers_1 must remain unconsumed after defeating prowlers_2"
+    );
+
+    // 2. Defeating the PEEKED copy (prowlers_1) must pay base fame (2) + Scout bonus (1) = 3 and consume it.
+    defeat_combat_tokens_via_attack(
+        &mut state,
+        &mut undo,
+        std::slice::from_ref(&peeked_token),
+        Some(player_pos),
+        &[0],
+        true,
+    );
+    assert_eq!(
+        state.players[0].fame, 5,
+        "Defeating peeked prowlers_1 must award base fame (2) + Scout bonus (1)"
+    );
+    assert!(
+        !state
+            .active_modifiers
+            .iter()
+            .any(|m| matches!(&m.effect, ModifierEffect::ScoutFameBonus { .. })),
+        "ScoutFameBonus for prowlers_1 must be consumed after defeating prowlers_1"
+    );
+
+    // 3. Defeating prowlers_1 again in the same turn (EncounterOnly / reshuffled) must pay only base fame (2).
+    defeat_combat_tokens_via_attack(
+        &mut state,
+        &mut undo,
+        std::slice::from_ref(&peeked_token),
+        Some(player_pos),
+        &[0],
+        true,
+    );
+    assert_eq!(
+        state.players[0].fame, 7,
+        "Consumed ScoutFameBonus must not re-trigger on a subsequent defeat of prowlers_1"
+    );
+}
+
+#[test]
+fn scouts_peek_pile_matches_exact_encounter_only_token_and_consumes_on_defeat() {
+    const UNIT_SCOUT_ID: &str = "unit_scout";
+    let (mut state, mut undo) = setup_complex_unit(UNIT_SCOUTS, UNIT_SCOUT_ID);
+    state.players[0].fame = 0;
+
+    let peeked_token = mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+    let unpeeked_token = mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 2));
+
+    for hex in state.map.hexes.values_mut() {
+        hex.enemies.clear();
+    }
+    state.enemy_tokens.green_draw = vec![peeked_token.clone(), unpeeked_token.clone()];
+    state.enemy_tokens.gray_draw.clear();
+    state.enemy_tokens.brown_draw.clear();
+    state.enemy_tokens.violet_draw.clear();
+    state.enemy_tokens.white_draw.clear();
+    state.enemy_tokens.red_draw.clear();
+
+    activate_scout_peek_choice(&mut state, &mut undo, UNIT_SCOUT_ID, |o| {
+        matches!(
+            o,
+            mk_types::pending::UnitAbilityChoiceOption::ScoutPeekPile {
+                color: mk_types::enums::EnemyColor::Green,
+                ..
+            }
+        )
+    });
+
+    // EncounterOnly (combat_hex = None) preserves token identity for prowlers_2 -> 0 Scout bonus.
+    defeat_combat_tokens_via_attack(
+        &mut state,
+        &mut undo,
+        std::slice::from_ref(&unpeeked_token),
+        None,
+        &[0],
+        true,
+    );
+    assert_eq!(state.players[0].fame, 2);
+
+    // EncounterOnly with peeked prowlers_1 pays base (2) + Scout (1) = 3 and consumes the modifier.
+    defeat_combat_tokens_via_attack(
+        &mut state,
+        &mut undo,
+        std::slice::from_ref(&peeked_token),
+        None,
+        &[0],
+        true,
+    );
+    assert_eq!(state.players[0].fame, 5);
+    assert!(
+        !state
+            .active_modifiers
+            .iter()
+            .any(|m| matches!(&m.effect, ModifierEffect::ScoutFameBonus { .. })),
+        "ScoutFameBonus should be consumed after EncounterOnly defeat of peeked token"
+    );
+
+    // Second defeat of prowlers_1 pays base fame (2) only.
+    defeat_combat_tokens_via_attack(
+        &mut state,
+        &mut undo,
+        std::slice::from_ref(&peeked_token),
+        None,
+        &[0],
+        true,
+    );
+    assert_eq!(state.players[0].fame, 7);
+}
+
+#[test]
+fn scouts_peek_pile_ignores_summoned_matching_token_and_preserves_bonus() {
+    const UNIT_SCOUT_ID: &str = "unit_scout";
+    const MOD_BURNING_SHIELD: &str = "mod_burning_shield";
+    let (mut state, mut undo) = setup_complex_unit(UNIT_SCOUTS, UNIT_SCOUT_ID);
+    state.players[0].fame = 0;
+
+    let peeked_brown_token =
+        mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_MINOTAUR, 1));
+    let summoner_token =
+        mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_ORC_SUMMONERS, 1));
+
+    for hex in state.map.hexes.values_mut() {
+        hex.enemies.clear();
+    }
+    state.enemy_tokens.green_draw.clear();
+    state.enemy_tokens.gray_draw.clear();
+    state.enemy_tokens.brown_draw = vec![peeked_brown_token.clone()];
+    state.enemy_tokens.violet_draw.clear();
+    state.enemy_tokens.white_draw.clear();
+    state.enemy_tokens.red_draw.clear();
+
+    // Peek the top of the Brown draw pile (minotaur_1).
+    activate_scout_peek_choice(&mut state, &mut undo, UNIT_SCOUT_ID, |o| {
+        matches!(
+            o,
+            mk_types::pending::UnitAbilityChoiceOption::ScoutPeekPile {
+                color: mk_types::enums::EnemyColor::Brown,
+                ..
+            }
+        )
+    });
+
+    // Enter combat with Orc Summoners in RangedSiege and advance to Block so it summons minotaur_1.
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        std::slice::from_ref(&summoner_token),
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    let legal_phase = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let end_ranged = legal_phase
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::EndCombatPhase))
+        .expect("EndCombatPhase should advance to Block");
+    apply_legal_action(&mut state, &mut undo, 0, end_ranged, legal_phase.epoch).unwrap();
+
+    // Confirm the summoned combat enemy carries the exact peeked minotaur_1 token identity.
+    let summoned_instance_id = state
+        .combat
+        .as_ref()
+        .unwrap()
+        .enemies
+        .iter()
+        .find(|e| e.is_summoned() && e.token_id() == Some(&peeked_brown_token))
+        .expect("Orc Summoners should summon minotaur_1 from brown_draw")
+        .instance_id
+        .clone();
+
+    // Destroy the summoned minotaur_1 via BurningShieldMode::Destroy on DeclareBlock.
+    let pid = state.players[0].id.clone();
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from(MOD_BURNING_SHIELD),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from(mk_data::cards::CARD_BURNING_SHIELD),
+            player_id: pid.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Combat,
+        scope: mk_types::modifier::ModifierScope::SelfScope,
+        effect: ModifierEffect::BurningShieldActive {
+            mode: mk_types::modifier::BurningShieldMode::Destroy,
+            block_value: 0,
+            attack_value: 0,
+        },
+        created_at_round: state.round,
+        created_by_player_id: pid,
+    });
+    state.players[0].combat_accumulator.block_elements.physical = 10;
+
+    let legal_blk = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let block_action = legal_blk
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::DeclareBlock { enemy_instance_id, attack_index: 0 }
+                if *enemy_instance_id == summoned_instance_id
+            )
+        })
+        .expect("DeclareBlock for summoned minotaur_1 should be legal");
+    apply_legal_action(&mut state, &mut undo, 0, block_action, legal_blk.epoch).unwrap();
+
+    // Summoned defeat must award 0 fame AND must NOT consume the ScoutFameBonus for minotaur_1.
+    assert_eq!(state.players[0].fame, 0);
+    assert!(
+        state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            ModifierEffect::ScoutFameBonus { token_id, fame: 1 } if *token_id == peeked_brown_token
+        )),
+        "Defeating a summoned copy of minotaur_1 must not consume ScoutFameBonus"
+    );
+}
+
+#[test]
+fn scouts_fame_bonus_consumes_independently_and_restores_on_undo() {
+    const UNIT_SCOUT_1: &str = "unit_scout_1";
+    const UNIT_SCOUT_2: &str = "unit_scout_2";
+    let (mut state, mut undo) = setup_complex_unit(UNIT_SCOUTS, UNIT_SCOUT_1);
+    state
+        .players[0]
+        .units
+        .push(crate::make_unit(UNIT_SCOUT_2, UNIT_SCOUTS, 1, false));
+    state.players[0].fame = 0;
+
+    let player_pos = state.players[0].position.unwrap();
+    let token_1 = mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+    let token_2 = mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 2));
+
+    for hex in state.map.hexes.values_mut() {
+        hex.enemies.clear();
+    }
+    state.enemy_tokens.green_draw.clear();
+    state.enemy_tokens.gray_draw.clear();
+    state.enemy_tokens.brown_draw.clear();
+    state.enemy_tokens.violet_draw.clear();
+    state.enemy_tokens.white_draw.clear();
+    state.enemy_tokens.red_draw.clear();
+
+    let hex = state.map.hexes.get_mut(&player_pos.key()).unwrap();
+    hex.enemies.push(mk_types::state::HexEnemy {
+        token_id: token_1.clone(),
+        color: mk_types::enums::EnemyColor::Green,
+        is_revealed: false,
+    });
+    hex.enemies.push(mk_types::state::HexEnemy {
+        token_id: token_2.clone(),
+        color: mk_types::enums::EnemyColor::Green,
+        is_revealed: false,
+    });
+
+    // Peek prowlers_1 with Scout 1 and prowlers_2 with Scout 2.
+    activate_scout_peek_choice(&mut state, &mut undo, UNIT_SCOUT_1, |o| {
+        matches!(
+            o,
+            mk_types::pending::UnitAbilityChoiceOption::ScoutPeekHex {
+                coord,
+                enemy_index: 0,
+                ..
+            } if *coord == player_pos
+        )
+    });
+    activate_scout_peek_choice(&mut state, &mut undo, UNIT_SCOUT_2, |o| {
+        matches!(
+            o,
+            mk_types::pending::UnitAbilityChoiceOption::ScoutPeekHex {
+                coord,
+                enemy_index: 1,
+                ..
+            } if *coord == player_pos
+        )
+    });
+
+    // Enter combat with both tokens, defeat ONLY prowlers_1, and stay in Attack phase for Undo.
+    defeat_combat_tokens_via_attack(
+        &mut state,
+        &mut undo,
+        &[token_1.clone(), token_2.clone()],
+        Some(player_pos),
+        &[0],
+        false,
+    );
+    assert_eq!(state.players[0].fame, 3, "prowlers_1 base (2) + Scout (1)");
+    assert!(
+        !state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            ModifierEffect::ScoutFameBonus { token_id, .. } if *token_id == token_1
+        )),
+        "ScoutFameBonus for prowlers_1 should be consumed"
+    );
+    assert!(
+        state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            ModifierEffect::ScoutFameBonus { token_id, .. } if *token_id == token_2
+        )),
+        "ScoutFameBonus for prowlers_2 must remain active"
+    );
+
+    // Undo ResolveAttack: both fame and the consumed ScoutFameBonus for prowlers_1 must be restored.
+    let legal_undo = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let undo_action = legal_undo
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::Undo))
+        .expect("Undo should be legal after ResolveAttack");
+    apply_legal_action(&mut state, &mut undo, 0, undo_action, legal_undo.epoch).unwrap();
+    assert_eq!(state.players[0].fame, 0);
+    assert!(
+        state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            ModifierEffect::ScoutFameBonus { token_id, .. } if *token_id == token_1
+        )),
+        "Undo must restore the consumed ScoutFameBonus for prowlers_1"
+    );
+
+    // Undo SubsetConfirm and SubsetSelect(0) so target selection is clear before combined attack.
+    while state.combat.as_ref().unwrap().declared_attack_targets.is_some()
+        || state.players[0].pending.has_active()
+    {
+        let legal_undo_step = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let undo_step = legal_undo_step
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::Undo))
+            .expect("Undo should clear prior target selection");
+        apply_legal_action(&mut state, &mut undo, 0, undo_step, legal_undo_step.epoch).unwrap();
+    }
+
+    for idx in [0usize, 1usize] {
+        let legal_sel = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let select = legal_sel
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::SubsetSelect { index } if *index == idx))
+            .expect("SubsetSelect should be legal");
+        apply_legal_action(&mut state, &mut undo, 0, select, legal_sel.epoch).unwrap();
+    }
+    if state.players[0].pending.has_active() {
+        let legal_confirm = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let confirm = legal_confirm
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::SubsetConfirm))
+            .expect("SubsetConfirm should be legal");
+        apply_legal_action(&mut state, &mut undo, 0, confirm, legal_confirm.epoch).unwrap();
+    }
+    let legal_atk = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let attack = legal_atk
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::ResolveAttack))
+        .expect("ResolveAttack should be legal for combined attack");
+    apply_legal_action(&mut state, &mut undo, 0, attack, legal_atk.epoch).unwrap();
+
+    // Combined defeat of both peeked tokens pays 2*(2 base + 1 Scout) = 6 and consumes both bonuses.
+    assert_eq!(state.players[0].fame, 6);
+    assert!(
+        !state
+            .active_modifiers
+            .iter()
+            .any(|m| matches!(&m.effect, ModifierEffect::ScoutFameBonus { .. })),
+        "Both ScoutFameBonus modifiers should be consumed after combined defeat"
+    );
 }
 
 #[test]

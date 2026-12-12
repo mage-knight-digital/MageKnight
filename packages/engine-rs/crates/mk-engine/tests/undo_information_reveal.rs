@@ -2087,7 +2087,7 @@ fn combat_rejected_actions_and_cooperative_cross_player_undo_boundary() {
                 1,
                 true,
                 None,
-                CombatEnemyOrigin::EncounterOnly,
+                CombatEnemyOrigin::default(),
             ),
             build_combat_enemy(
                 CombatInstanceId::from(COOP_ENEMY_1_ID),
@@ -2095,7 +2095,7 @@ fn combat_rejected_actions_and_cooperative_cross_player_undo_boundary() {
                 1,
                 true,
                 None,
-                CombatEnemyOrigin::EncounterOnly,
+                CombatEnemyOrigin::default(),
             ),
         ],
         enemy_assignments: Some(assignments),
