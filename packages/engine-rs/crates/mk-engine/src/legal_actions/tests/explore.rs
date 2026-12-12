@@ -1,5 +1,15 @@
 use super::*;
+use std::collections::HashSet;
+
+use crate::movement::{calculate_tile_placement, execute_explore};
+use crate::setup::{create_multiplayer_game, place_initial_tiles};
 use mk_data::cards::CARD_MARCH;
+use mk_data::scenarios::{
+    get_scenario, SCENARIO_BLITZ_CONQUEST_4P, SCENARIO_FIRST_RECONNAISSANCE_2P,
+    SCENARIO_FIRST_RECONNAISSANCE_3P, SCENARIO_FIRST_RECONNAISSANCE_4P,
+    SCENARIO_FULL_CONQUEST_4P,
+};
+use mk_types::hex::{HexDirection, TILE_HEX_OFFSETS};
 
 // =========================================================================
 // Normal turn: explore
@@ -474,4 +484,85 @@ fn explore_from_adjacent_tile_edge() {
         "Player at (4,-3) should be able to explore slot (4,-5) which is adjacent to \
          both countryside_1 and countryside_2"
     );
+}
+
+// =========================================================================
+// Open maps: tiles fit together without gaps
+// =========================================================================
+
+/// Assert that every empty hex bordering the map can still be covered by a tile
+/// placed next to an existing one. A hex that fails this is a permanent hole.
+fn assert_no_stranded_hexes(state: &GameState, context: &str) {
+    let is_empty = |hex: HexCoord| !state.map.hexes.contains_key(&hex.key());
+
+    let coverable: HashSet<HexCoord> = state
+        .map
+        .tiles
+        .iter()
+        .flat_map(|tile| HexDirection::ALL.map(|dir| calculate_tile_placement(tile.center_coord, dir)))
+        .map(|center| TILE_HEX_OFFSETS.map(|off| HexCoord::new(center.q + off.q, center.r + off.r)))
+        .filter(|hexes| hexes.iter().all(|hex| is_empty(*hex)))
+        .flatten()
+        .collect();
+
+    for hex in state.map.hexes.values() {
+        for neighbor in hex.coord.neighbors() {
+            assert!(
+                !is_empty(neighbor) || coverable.contains(&neighbor),
+                "{context}: no tile can ever cover {neighbor}"
+            );
+        }
+    }
+}
+
+/// Find a hex on the map from which player 0 can explore, and a target it offers.
+fn find_explore(state: &mut GameState) -> Option<(HexCoord, HexCoord)> {
+    let positions: Vec<HexCoord> = state.map.hexes.values().map(|hex| hex.coord).collect();
+    positions.into_iter().find_map(|position| {
+        state.players[0].position = Some(position);
+        enumerate_legal_actions(state, 0)
+            .actions
+            .iter()
+            .find_map(|action| match action {
+                LegalAction::Explore { target_center } => Some((position, *target_center)),
+                _ => None,
+            })
+    })
+}
+
+/// Regression: the placement offsets mixed two mirror-image tilings, so open maps
+/// had holes that no tile could fill, some of them straight after setup.
+#[test]
+fn open_maps_never_strand_a_hex() {
+    let heroes = [Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas];
+
+    for scenario_id in [
+        SCENARIO_FIRST_RECONNAISSANCE_2P,
+        SCENARIO_FIRST_RECONNAISSANCE_3P,
+        SCENARIO_FIRST_RECONNAISSANCE_4P,
+        SCENARIO_FULL_CONQUEST_4P,
+        SCENARIO_BLITZ_CONQUEST_4P,
+    ] {
+        let config = get_scenario(scenario_id).expect("known scenario");
+        let player_count = config.max_players as usize;
+        let mut state =
+            create_multiplayer_game(42, &heroes[..player_count], config, scenario_id);
+        place_initial_tiles(&mut state);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.current_player_index = 0;
+        assert_no_stranded_hexes(&state, &format!("{scenario_id} after setup"));
+
+        // Explore until the tile deck runs out, checking the map after each tile.
+        while !state.map.tile_deck.countryside.is_empty() || !state.map.tile_deck.core.is_empty() {
+            state.players[0].move_points = 10;
+            let (position, target) =
+                find_explore(&mut state).expect("a tile should fit somewhere on an open map");
+            state.players[0].position = Some(position);
+            execute_explore(&mut state, 0, target).expect("enumerated explore should execute");
+            assert_no_stranded_hexes(
+                &state,
+                &format!("{scenario_id} after {} tiles", state.map.tiles.len()),
+            );
+        }
+    }
 }

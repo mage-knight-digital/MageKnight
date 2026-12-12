@@ -103,13 +103,18 @@ impl HexDirection {
 
 /// Direction-specific offsets for tile placement.
 /// These position tile centers so they connect with exactly 3 adjacent hex pairs.
+///
+/// A 7-hex tile can be repeated across the plane in two mirror-image ways. All six
+/// offsets must come from the same one, the one printed on the physical tiles:
+/// opposite directions are negatives of each other, and each offset is the sum of
+/// the two beside it (NE + SE = E). Mixing the two leaves holes and overlaps.
 pub const TILE_PLACEMENT_OFFSETS: [(HexDirection, HexCoord); 6] = [
     (HexDirection::E, HexCoord::new(3, -2)),
     (HexDirection::NE, HexCoord::new(1, -3)),
-    (HexDirection::NW, HexCoord::new(-1, -2)),
-    (HexDirection::W, HexCoord::new(-3, 1)),
-    (HexDirection::SW, HexCoord::new(-2, 3)),
-    (HexDirection::SE, HexCoord::new(1, 2)),
+    (HexDirection::NW, HexCoord::new(-2, -1)),
+    (HexDirection::W, HexCoord::new(-3, 2)),
+    (HexDirection::SW, HexCoord::new(-1, 3)),
+    (HexDirection::SE, HexCoord::new(2, 1)),
 ];
 
 /// Offsets for the 7 hexes that make up a tile (flower pattern).
@@ -171,5 +176,40 @@ mod tests {
         }
         // Self should not be included
         assert!(!hexes.contains(&origin));
+    }
+
+    /// The 7 hexes of a tile centered at `center`.
+    fn tile_hexes(center: HexCoord) -> [HexCoord; 7] {
+        TILE_HEX_OFFSETS.map(|off| HexCoord::new(center.q + off.q, center.r + off.r))
+    }
+
+    /// A tile and its six placement neighbors must fit together like the physical
+    /// tiles: no hex covered twice, and no hole left against the middle tile.
+    #[test]
+    fn six_placement_neighbors_surround_a_tile_without_gaps_or_overlaps() {
+        let origin = HexCoord::new(0, 0);
+        let mut covered = std::collections::HashSet::from(tile_hexes(origin));
+
+        for dir in HexDirection::ALL {
+            let (_, center) = TILE_PLACEMENT_OFFSETS
+                .into_iter()
+                .find(|(d, _)| *d == dir)
+                .expect("every direction has a placement offset");
+            for hex in tile_hexes(center) {
+                assert!(
+                    covered.insert(hex),
+                    "the {dir:?} tile overlaps another tile at {hex}"
+                );
+            }
+        }
+
+        for hex in tile_hexes(origin) {
+            for neighbor in hex.neighbors() {
+                assert!(
+                    covered.contains(&neighbor),
+                    "{neighbor} borders the middle tile but no neighboring tile covers it"
+                );
+            }
+        }
     }
 }

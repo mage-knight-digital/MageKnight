@@ -1458,51 +1458,41 @@ mod tests {
         );
         assert_eq!(
             calculate_tile_placement(origin, HexDirection::NW),
-            HexCoord::new(-1, -2)
+            HexCoord::new(-2, -1)
         );
         assert_eq!(
             calculate_tile_placement(origin, HexDirection::W),
-            HexCoord::new(-3, 1)
+            HexCoord::new(-3, 2)
         );
         assert_eq!(
             calculate_tile_placement(origin, HexDirection::SW),
-            HexCoord::new(-2, 3)
+            HexCoord::new(-1, 3)
         );
         assert_eq!(
             calculate_tile_placement(origin, HexDirection::SE),
-            HexCoord::new(1, 2)
+            HexCoord::new(2, 1)
         );
     }
 
     #[test]
     fn adjacent_tiles_connect_with_3_hex_pairs() {
-        // Verify that placing a tile to the East creates exactly 3 adjacent hex pairs
-        let _state = setup_game_with_move_points(0);
-        let new_center = calculate_tile_placement(HexCoord::new(0, 0), HexDirection::E);
+        let origin = HexCoord::new(0, 0);
+        for dir in HexDirection::ALL {
+            let new_center = calculate_tile_placement(origin, dir);
+            let new_hexes =
+                TILE_HEX_OFFSETS.map(|off| HexCoord::new(new_center.q + off.q, new_center.r + off.r));
 
-        // Collect all hex coords for each tile
-        let old_hexes: Vec<HexCoord> = TILE_HEX_OFFSETS
-            .iter()
-            .map(|off| HexCoord::new(off.q, off.r))
-            .collect();
-        let new_hexes: Vec<HexCoord> = TILE_HEX_OFFSETS
-            .iter()
-            .map(|off| HexCoord::new(new_center.q + off.q, new_center.r + off.r))
-            .collect();
-
-        // Count adjacent pairs (distance 1)
-        let mut adjacent_count = 0;
-        for old in &old_hexes {
-            for new in &new_hexes {
-                if old.distance(*new) == 1 {
-                    adjacent_count += 1;
-                }
-            }
+            // TILE_HEX_OFFSETS doubles as the hexes of the tile at the origin.
+            let adjacent_count = TILE_HEX_OFFSETS
+                .iter()
+                .flat_map(|old| new_hexes.iter().map(move |new| old.distance(*new)))
+                .filter(|distance| *distance == 1)
+                .count();
+            assert_eq!(
+                adjacent_count, 3,
+                "the {dir:?} tile should connect with exactly 3 hex pairs"
+            );
         }
-        assert_eq!(
-            adjacent_count, 3,
-            "Adjacent tiles should connect with exactly 3 hex pairs"
-        );
     }
 
     // ---- Explore tests ----
