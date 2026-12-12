@@ -1,9 +1,12 @@
 import type { Element, EnemyAttack } from "@mage-knight/shared";
+import type { ClientEnemyAttack } from "../rust";
+
+export type EnemyAttackEntry = EnemyAttack | ClientEnemyAttack;
 
 export interface EnemyAttackSource {
   readonly attack: number;
   readonly attackElement: Element;
-  readonly attacks?: readonly EnemyAttack[] | null;
+  readonly attacks?: readonly EnemyAttackEntry[] | null;
 }
 
 export interface EnemyAttackGroup {
@@ -12,7 +15,7 @@ export interface EnemyAttackGroup {
   readonly count: number;
 }
 
-export function getEnemyAttacks(source: EnemyAttackSource): readonly EnemyAttack[] {
+export function getEnemyAttacks(source: EnemyAttackSource): readonly EnemyAttackEntry[] {
   if (source.attacks && source.attacks.length > 0) {
     return source.attacks;
   }
@@ -26,7 +29,7 @@ export function getEnemyAttacks(source: EnemyAttackSource): readonly EnemyAttack
 }
 
 export function groupEnemyAttacks(
-  attacks: readonly EnemyAttack[]
+  attacks: readonly EnemyAttackEntry[]
 ): EnemyAttackGroup[] {
   const groups: EnemyAttackGroup[] = [];
 

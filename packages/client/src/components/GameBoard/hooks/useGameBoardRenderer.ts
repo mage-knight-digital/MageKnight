@@ -53,7 +53,6 @@ import {
   computeMapRenderSignatures,
   computeShieldRenderKey,
   getPositionedPlayerIds,
-  getTileSlots,
   planBoardLayerUpdates,
   pruneKnownTileIds,
   resolvePostRenderMapSignatures,
@@ -563,7 +562,7 @@ export function useGameBoardRenderer({
           app.renderer.render(app.stage);
         }
 
-        const tileSlots = getTileSlots(currentMap);
+        const tileSlots = currentMap.tileSlots;
 
         if (willPlayIntro && animManager && particleManager) {
           if (tileSlots) {

@@ -175,7 +175,7 @@ describe("SiteTooltipContent & HexTooltip shield stack display", () => {
     expect(row).not.toContain('data-role="participant"');
   });
 
-  it("omits shield stack section when shieldTokens is empty or absent (historical replay)", () => {
+  it("omits shield stack section when shieldTokens is empty or hex is absent", () => {
     const hex = createCityHexState({ isConquered: false, shieldTokens: [] });
     const htmlEmpty = renderToStaticMarkup(
       <SiteTooltipContent

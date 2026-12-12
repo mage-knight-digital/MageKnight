@@ -15,7 +15,6 @@ import {
   computeMapRenderSignatures,
   computeShieldRenderKey,
   getPositionedPlayerIds,
-  getTileSlots,
   planBoardLayerUpdates,
   pruneKnownTileIds,
   resolvePostRenderMapSignatures,
@@ -81,8 +80,6 @@ describe("boardRenderState", () => {
       shields: "",
     });
     expect(computeMapRenderSignatures(undefined)).toEqual(emptySig);
-    expect(getTileSlots(null)).toBeUndefined();
-    expect(getTileSlots(undefined)).toBeUndefined();
     expect(computeHeroRenderSignature(null, "player_0", true)).toBe("");
     expect(computeHeroRenderSignature(undefined, null, false)).toBe("");
 
@@ -592,23 +589,5 @@ describe("boardRenderState", () => {
         revealingHexCount: 7,
       })
     ).toBe(false);
-  });
-
-  it("resolves both camelCase tileSlots and legacy snake_case tile_slots", () => {
-    const camelMap = createBaseMap();
-    expect(getTileSlots(camelMap)).toBe(camelMap.tileSlots);
-
-    const legacySlots = {
-      "0,0": { coord: { q: 0, r: 0 }, row: 0, filled: true },
-      "2,-1": { coord: { q: 2, r: -1 }, row: 1, filled: false },
-    };
-    const snakeMap = {
-      tiles: camelMap.tiles,
-      hexes: camelMap.hexes,
-      tile_slots: legacySlots,
-    } as unknown as ClientMapState;
-
-    expect(getTileSlots(snakeMap)).toBe(legacySlots);
-    expect(computeMapRenderSignatures(snakeMap).tileSlots).toContain("2,-1:2,-1:0");
   });
 });

@@ -1,8 +1,4 @@
-import type {
-  ClientMapState,
-  ClientPlayer,
-  ClientTileSlot,
-} from "../../../rust";
+import type { ClientMapState, ClientPlayer } from "../../../rust";
 
 export interface MapRenderSignatures {
   readonly combined: string;
@@ -27,10 +23,6 @@ export interface DeferEnemiesParams {
   readonly revealingHexCount: number;
 }
 
-type ClientMapWithLegacyTileSlots = ClientMapState & {
-  readonly tile_slots?: Record<string, ClientTileSlot>;
-};
-
 const EMPTY_MAP_SIGNATURES: MapRenderSignatures = {
   combined: "",
   tiles: "",
@@ -38,16 +30,6 @@ const EMPTY_MAP_SIGNATURES: MapRenderSignatures = {
   enemies: "",
   shields: "",
 };
-
-/**
- * Resolve tile slots from either camelCase (`tileSlots`) or legacy snake_case (`tile_slots`).
- */
-export function getTileSlots(
-  map: ClientMapState | null | undefined
-): Record<string, ClientTileSlot> | undefined {
-  if (!map) return undefined;
-  return map.tileSlots ?? (map as ClientMapWithLegacyTileSlots).tile_slots;
-}
 
 /**
  * Compute deterministic string signatures for the map slices consumed by the Pixi board renderer.
@@ -65,7 +47,7 @@ export function computeMapRenderSignatures(
     )
     .join("|");
 
-  const rawTileSlots = getTileSlots(map);
+  const rawTileSlots = map.tileSlots;
   const tileSlots = rawTileSlots
     ? Object.keys(rawTileSlots)
         .sort()
@@ -95,12 +77,11 @@ export function computeMapRenderSignatures(
   const shields = hexKeys
     .map((k) => {
       const hex = map.hexes[k];
-      const tokens = hex?.shieldTokens;
-      if (!hex || !tokens || tokens.length === 0) return "";
+      if (!hex || hex.shieldTokens.length === 0) return "";
       const siteState = hex.site
         ? `${hex.site.siteType}:${hex.site.isConquered ? 1 : 0}:${hex.site.owner ?? ""}`
         : "";
-      return `${k}:${siteState}:${tokens.join(",")}`;
+      return `${k}:${siteState}:${hex.shieldTokens.join(",")}`;
     })
     .filter(Boolean)
     .join("|");

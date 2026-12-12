@@ -1041,16 +1041,14 @@ export function computeHealingBudget(
 
   const woundedUnits: WoundedUnitHealingInfo[] = [];
   for (const unit of player.units) {
-    const woundCount = unit.woundCount > 0 ? unit.woundCount : unit.wounded ? 1 : 0;
-    if (!unit.wounded || woundCount <= 0) continue;
-    const level = unit.level > 0 ? unit.level : UNITS[unit.unitId as SharedUnitId]?.level ?? 1;
+    if (!unit.wounded || unit.woundCount <= 0) continue;
     woundedUnits.push({
       instanceId: unit.instanceId,
       unitId: unit.unitId,
       name: formatUnitDisplayName(unit.unitId),
-      level,
-      woundCount,
-      isPoisoned: woundCount >= 2,
+      level: unit.level,
+      woundCount: unit.woundCount,
+      isPoisoned: unit.woundCount >= 2,
       state: unit.state,
     });
   }

@@ -290,8 +290,7 @@ export function PixiEnemyCard({
       // ========================================
       // Modified Armor Badge (only when live effective armor differs from base)
       // ========================================
-      // Preserve runtime fallback for historical pre-#54 replay snapshots lacking effectiveArmor.
-      const effectiveArmor = enemy.effectiveArmor ?? enemy.armor;
+      const effectiveArmor = enemy.effectiveArmor;
       if (!enemy.isDefeated && effectiveArmor !== enemy.armor) {
         const isReduced = effectiveArmor < enemy.armor;
         const accentColor = isReduced

@@ -11,6 +11,11 @@ import type { ClientCombatEnemy } from "../src/rust";
 import { EnemyDetailPanel } from "../src/components/Combat/EnemyDetailPanel";
 import { PixiEnemyCard, type EnemyCardData } from "../src/components/Combat/PixiEnemyCard";
 import { PixiAppProvider } from "../src/contexts/PixiAppContext";
+import {
+  getEnemyAttackElements,
+  getEnemyAttacks,
+  groupEnemyAttacks,
+} from "../src/utils/enemyAttacks";
 import { mountInDom } from "./helpers/domTestHarness";
 import {
   createMockPixiApp,
@@ -38,17 +43,6 @@ function createCombatEnemy(overrides: Partial<ClientCombatEnemy> = {}): ClientCo
     isDefeated: false,
     ...overrides,
   };
-}
-
-/** Historical pre-#54 replay snapshots omitted `effectiveArmor` on combat enemies. */
-function createLegacyReplayEnemy(
-  overrides: Partial<Omit<ClientCombatEnemy, "effectiveArmor">> = {}
-): ClientCombatEnemy {
-  const enemy: Partial<ClientCombatEnemy> = {
-    ...createCombatEnemy({ armor: 4, ...overrides }),
-  };
-  delete enemy.effectiveArmor;
-  return enemy as ClientCombatEnemy;
 }
 
 function createEnemyCardData(
@@ -158,13 +152,32 @@ describe("EnemyDetailPanel effective armor display", () => {
     }
   });
 
-  it("falls back cleanly to base armor when effectiveArmor is omitted (legacy replay)", () => {
-    const legacyEnemy = createLegacyReplayEnemy();
-    const mounted = mountInDom(<EnemyDetailPanel enemy={legacyEnemy} onClose={noop} />);
+  it("accepts wire ClientCombatEnemy with multi-attack entries directly when not in static ENEMIES table", () => {
+    const wireEnemy = createCombatEnemy({
+      enemyId: "unlisted_rust_hydra",
+      name: "Unlisted Hydra",
+      attack: 3,
+      attackElement: "fire",
+      armor: 6,
+      effectiveArmor: 6,
+      attacks: [
+        { damage: 3, element: "fire", ability: null },
+        { damage: 3, element: "fire", ability: null },
+        { damage: 2, element: "ice", ability: "poison" },
+      ],
+    });
+    const attacks = getEnemyAttacks(wireEnemy);
+    expect(attacks).toHaveLength(3);
+    expect(groupEnemyAttacks(attacks)).toEqual([
+      { element: "fire", damage: 3, count: 2 },
+      { element: "ice", damage: 2, count: 1 },
+    ]);
+    expect(getEnemyAttackElements(wireEnemy)).toEqual(["fire", "ice"]);
+
+    const mounted = mountInDom(<EnemyDetailPanel enemy={wireEnemy} onClose={noop} />);
     try {
       const armorContent = getArmorStatContent(mounted.happyWindow.document.body as unknown as Document["body"]);
-      expect(armorContent.querySelector(".enemy-detail-stat-base")).toBeNull();
-      expect(armorContent.querySelector(".enemy-detail-stat-value")?.textContent?.trim()).toBe("4");
+      expect(armorContent.querySelector(".enemy-detail-stat-value")?.textContent?.trim()).toBe("6");
     } finally {
       mounted.unmount();
     }
@@ -223,16 +236,13 @@ describe("PixiEnemyCard modified armor badge", () => {
     };
   }
 
-  it("omits armor-badge for unmodified enemies and legacy snapshots without effectiveArmor", async () => {
+  it("omits armor-badge for unmodified enemies", async () => {
     const unmodified = createCombatEnemy({ instanceId: "enemy_0", armor: 5, effectiveArmor: 5 });
-    const legacy = createLegacyReplayEnemy({ instanceId: "enemy_1" });
 
-    const mounted = await mountCards([createEnemyCardData(unmodified), createEnemyCardData(legacy)]);
+    const mounted = await mountCards([createEnemyCardData(unmodified)]);
     try {
       const card0 = mounted.getCardContainer("enemy_0");
-      const card1 = mounted.getCardContainer("enemy_1");
       expect(card0.children.find((c) => c.label === "armor-badge")).toBeUndefined();
-      expect(card1.children.find((c) => c.label === "armor-badge")).toBeUndefined();
     } finally {
       await mounted.cleanup();
     }

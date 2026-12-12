@@ -68,7 +68,7 @@ type CooperativeAssaultViewModel =
 
 const HIDDEN_MODEL: CooperativeAssaultViewModel = { mode: "hidden" };
 
-function formatCityLabel(coord: HexCoord, cityColor: string | undefined): string {
+function formatCityLabel(coord: HexCoord, cityColor: string | null | undefined): string {
   return `${cityColor ? formatCityName(cityColor) : "City"} (${coord.q}, ${coord.r})`;
 }
 
