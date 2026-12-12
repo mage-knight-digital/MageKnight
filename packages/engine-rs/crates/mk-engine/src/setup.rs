@@ -482,7 +482,7 @@ pub fn try_create_multiplayer_game(
 pub fn create_multiplayer_game(
     seed: u32,
     heroes: &[Hero],
-    scenario_config: ScenarioConfig,
+    mut scenario_config: ScenarioConfig,
     scenario_id: &str,
 ) -> GameState {
     let player_count = heroes.len();
@@ -491,6 +491,9 @@ pub fn create_multiplayer_game(
         "Multiplayer requires 2-4 players, got {}",
         player_count
     );
+
+    scenario_config.tactic_removal_mode =
+        mk_data::scenarios::effective_tactic_removal_mode(player_count, &scenario_config);
 
     let mut rng = RngState::new(seed);
 
@@ -1680,5 +1683,117 @@ mod tests {
             mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
         );
         assert_eq!(solo_open.map.tiles[0].tile_id, TileId::StartingB);
+    }
+
+    fn coop_4p_test_config(
+        tactic_removal_mode: TacticRemovalMode,
+        dummy_tactic_order: DummyTacticOrder,
+        coop_scoring: bool,
+    ) -> ScenarioConfig {
+        use mk_types::scoring::{
+            AchievementMode, AchievementsConfig, BaseScoreMode, ScenarioScoringConfig,
+        };
+        let mut cfg = mk_data::scenarios::first_reconnaissance_4p();
+        cfg.pvp_enabled = false;
+        cfg.tactic_removal_mode = tactic_removal_mode;
+        cfg.dummy_tactic_order = dummy_tactic_order;
+        cfg.scoring_config = coop_scoring.then(|| ScenarioScoringConfig {
+            base_score_mode: BaseScoreMode::LowestFame,
+            achievements: AchievementsConfig {
+                enabled: true,
+                mode: AchievementMode::CoopBestOnly,
+                overrides: BTreeMap::new(),
+            },
+            modules: vec![],
+        });
+        cfg
+    }
+
+    #[test]
+    fn four_player_cooperative_overrides_tactic_removal_mode_to_none() {
+        let four_heroes = [Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas];
+
+        for cfg in [
+            coop_4p_test_config(TacticRemovalMode::VoteOne, DummyTacticOrder::BeforeHumans, true),
+            coop_4p_test_config(TacticRemovalMode::RemoveOne, DummyTacticOrder::BeforeHumans, false),
+            coop_4p_test_config(TacticRemovalMode::AllUsed, DummyTacticOrder::None, true),
+        ] {
+            let state = create_multiplayer_game(
+                42,
+                &four_heroes,
+                cfg.clone(),
+                mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_4P,
+            );
+            assert_eq!(state.scenario_config.tactic_removal_mode, TacticRemovalMode::None);
+
+            let tried = try_create_multiplayer_game(
+                42,
+                &four_heroes,
+                cfg,
+                mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_4P,
+            )
+            .unwrap();
+            assert_eq!(tried.scenario_config.tactic_removal_mode, TacticRemovalMode::None);
+        }
+    }
+
+    #[test]
+    fn three_player_cooperative_preserves_vote_one_tactic_removal_mode() {
+        let cfg = coop_4p_test_config(
+            TacticRemovalMode::VoteOne,
+            DummyTacticOrder::BeforeHumans,
+            true,
+        );
+        let state = create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+            cfg,
+            SCENARIO_FIRST_RECONNAISSANCE_3P,
+        );
+        assert_eq!(state.scenario_config.tactic_removal_mode, TacticRemovalMode::VoteOne);
+    }
+
+    #[test]
+    fn four_player_competitive_preserves_tactic_removal_mode() {
+        use mk_types::scoring::{
+            AchievementMode, AchievementsConfig, BaseScoreMode, ScenarioScoringConfig,
+        };
+        let four_heroes = [Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas];
+
+        let mut comp_remove_one = mk_data::scenarios::full_conquest_4p();
+        comp_remove_one.pvp_enabled = true;
+        comp_remove_one.tactic_removal_mode = TacticRemovalMode::RemoveOne;
+        comp_remove_one.scoring_config = Some(ScenarioScoringConfig {
+            base_score_mode: BaseScoreMode::IndividualFame,
+            achievements: AchievementsConfig {
+                enabled: true,
+                mode: AchievementMode::Competitive,
+                overrides: BTreeMap::new(),
+            },
+            modules: vec![],
+        });
+        let state = create_multiplayer_game(
+            42,
+            &four_heroes,
+            comp_remove_one,
+            mk_data::scenarios::SCENARIO_FULL_CONQUEST_4P,
+        );
+        assert_eq!(state.scenario_config.tactic_removal_mode, TacticRemovalMode::RemoveOne);
+
+        let full = create_multiplayer_game(
+            42,
+            &four_heroes,
+            mk_data::scenarios::full_conquest_4p(),
+            mk_data::scenarios::SCENARIO_FULL_CONQUEST_4P,
+        );
+        assert_eq!(full.scenario_config.tactic_removal_mode, TacticRemovalMode::None);
+
+        let blitz = create_multiplayer_game(
+            42,
+            &four_heroes,
+            mk_data::scenarios::blitz_conquest_4p(),
+            mk_data::scenarios::SCENARIO_BLITZ_CONQUEST_4P,
+        );
+        assert_eq!(blitz.scenario_config.tactic_removal_mode, TacticRemovalMode::None);
     }
 }
