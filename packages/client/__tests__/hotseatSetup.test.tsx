@@ -253,6 +253,37 @@ describe("hotseat party step", () => {
     }
   });
 
+  it("keeps the same player choosing when the current step is clicked", () => {
+    const { dom, click, launched } = mountPartyStep();
+    try {
+      click("Goldyx");
+      click("Tovak");
+      click("IIParty");
+      click("Arythea");
+      click("Review the muster");
+      click("March out");
+      expect(launched.map((config) => config.heroIds)).toEqual([[HERO_GOLDYX, HERO_ARYTHEA]]);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("introduces the hero in the seat the keyboard is on", () => {
+    const { dom, button, click } = mountPartyStep();
+    const introduced = () => dom.query("h1")?.textContent;
+    try {
+      click("Goldyx");
+      click("Tovak");
+      expect(introduced()).toBe("Tovak");
+      act(() => button("Player 1").focus());
+      expect(introduced()).toBe("Goldyx");
+      act(() => button("Player 1").blur());
+      expect(introduced()).toBe("Tovak");
+    } finally {
+      dom.unmount();
+    }
+  });
+
   it("locks the March step again when a seat is cleared", () => {
     const { dom, button, click } = mountPartyStep();
     try {

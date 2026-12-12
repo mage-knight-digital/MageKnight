@@ -519,7 +519,8 @@ button.setup-hex.is-seated:hover:not(:disabled) { background: var(--day-accent);
   .setup-party .setup-feature { order: 2; padding-left: var(--day-gutter); }
   .setup-party__seats { flex-shrink: 0; display: grid; grid-template-columns: 1fr 1fr; padding: 0.25rem 0 0; }
   .setup-heroes { container-type: inline-size; flex-shrink: 0; padding: 0.75rem 1rem 0; order: 1; }
-  .setup-heroes__tile { --hex: min(100cqw / var(--across), 55vh / (var(--down) * var(--hex-ratio))); }
+  /* Hexes are never so small that a name and player number are cut off. */
+  .setup-heroes__tile { --hex: min(100cqw / var(--across), max(6.5rem, 55vh / (var(--down) * var(--hex-ratio)))); }
   .setup-party__next,
   .setup-march__actions {
     flex-shrink: 0; order: 3; position: sticky; bottom: 0; z-index: 1;
@@ -530,17 +531,17 @@ button.setup-hex.is-seated:hover:not(:disabled) { background: var(--day-accent);
   .setup-party__next .setup-button--ghost { flex-shrink: 0; }
   .setup-march__brief { padding-right: var(--day-gutter); }
   .setup-march .setup-heroes { place-items: center; padding: 0 1rem; }
-  /* Never so small that the name and player number are cut off. */
   .setup-march .setup-heroes__tile { --hex: min(100cqw / var(--across), max(6.5rem, 32vh / (var(--down) * var(--hex-ratio)))); }
   .setup-march .setup-adventure__map { order: 2; }
   .setup-menu {
     --menu-column: 100vw;
     display: grid;
-    grid-template-rows: minmax(9rem, 1fr) auto;
+    grid-template-rows: minmax(min(9rem, 35vh), 1fr) auto;
+    overflow-y: auto;
   }
   .setup-menu__scene { position: relative; inset: auto; clip-path: none; }
   .setup-menu__art { width: calc(100% / 0.56); }
-  .setup-menu__panel { height: auto; gap: 1rem; padding-top: 1.25rem; }
+  .setup-menu__panel { height: auto; overflow: visible; gap: 1rem; padding-top: 1.25rem; }
   .setup-lobby .setup-feature { order: 0; }
   .setup-lobby .setup-party__seats { order: 1; padding-top: 1.25rem; }
   .setup-lobby .setup-heroes { order: 2; padding-bottom: 1.5rem; }

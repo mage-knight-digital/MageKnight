@@ -55,6 +55,7 @@ export function MusterStep({
       {isShared && (
         <SeatList
           onPointAway={pointAway}
+          onBlur={() => setFocusedHeroId(null)}
           seats={seats.map((heroId, index) => {
             const isActive = index === activeSeatIndex;
             return {
@@ -70,6 +71,7 @@ export function MusterStep({
                 onSelectSeat(index);
               },
               onPointAt: () => setPointedHeroId(heroId),
+              onFocus: () => setFocusedHeroId(heroId),
               onClear: heroId
                 ? () => {
                     pointAway();

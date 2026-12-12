@@ -377,6 +377,7 @@ describe("online setup & lobby UI rendering", () => {
           polls[0]!();
           polls[0]!();
           await answer(1, HERO_TOVAK);
+          expect(dom.query(".setup-party__seats li")?.textContent).toContain("Tovak");
           act(() => button("Goldyx").click());
 
           await answer(0, HERO_GOLDYX);

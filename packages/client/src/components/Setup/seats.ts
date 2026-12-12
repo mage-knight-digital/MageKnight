@@ -15,6 +15,8 @@ export interface SeatRow {
   /** Leave out for seats that only show who is there. */
   readonly onSelect?: () => void;
   readonly onPointAt?: () => void;
+  /** Called when the keyboard reaches the seat. */
+  readonly onFocus?: () => void;
   readonly onClear?: () => void;
 }
 

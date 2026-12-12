@@ -501,12 +501,12 @@ export function SetupScreen({
 
   const goToStep = useCallback(
     (index: number) => {
-      if (index > reachableStep) return;
+      if (index === stepIndex || index > reachableStep) return;
       const target = STEP_ORDER[index]!;
       if (target === SETUP_STEP_PARTY) enterParty();
       else setStep(target);
     },
-    [enterParty, reachableStep]
+    [enterParty, reachableStep, stepIndex]
   );
 
   const toggleExpansion = useCallback(

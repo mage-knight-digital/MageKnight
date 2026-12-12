@@ -780,17 +780,42 @@ mod tests {
     // =========================================================================
 
     #[test]
-    fn every_preset_id_names_an_exploration_drill() {
-        for id in ALL_PRESET_IDS {
-            assert!(
-                matches!(
-                    TrainingScenario::preset(id),
-                    Some(TrainingScenario::ExplorationDrill { .. })
-                ),
+    fn presets_set_up_their_own_maps() {
+        // Countryside and core tiles still to explore; two countryside tiles
+        // are already placed, and the core pile ends with the city.
+        let cases = [
+            (PRESET_EXPLORATION, 2, 1),
+            (PRESET_EXPLORATION_TINY, 0, 1),
+            (PRESET_RECON_EXPLORE, 6, 3),
+        ];
+        assert_eq!(cases.map(|(id, ..)| id), ALL_PRESET_IDS);
+        for (id, countryside, core) in cases {
+            let drill = TrainingScenario::preset(id).unwrap();
+            let deck = create_training_game(42, Hero::Arythea, &drill).state.map.tile_deck;
+            assert_eq!(
+                (deck.countryside.len(), deck.core.len()),
+                (countryside, core),
                 "{id}"
             );
         }
         assert!(TrainingScenario::preset("no_such_drill").is_none());
+    }
+
+    #[test]
+    fn recon_explore_preset_supplies_marches_and_movement() {
+        let drill = TrainingScenario::preset(PRESET_RECON_EXPLORE).unwrap();
+        let game = create_training_game(42, Hero::Arythea, &drill);
+        let player = &game.state.players[0];
+        assert_eq!(player.move_points, 1000);
+        assert_eq!(player.hand.len(), 5);
+        assert!(player.hand.iter().all(|card| card.as_str() == CARD_MARCH));
+        let marches_in_deck = player
+            .deck
+            .iter()
+            .filter(|card| card.as_str() == CARD_MARCH)
+            .count();
+        // The 20 extras and the hero's own two, less the five in hand.
+        assert_eq!(marches_in_deck, 17);
     }
 
     #[test]

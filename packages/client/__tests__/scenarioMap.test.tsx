@@ -35,6 +35,11 @@ describe("scenario map preview", () => {
     }
   });
 
+  it("shows a drill's own small map, not its scenario's", () => {
+    expect(getSetupScenarioMap("exploration_tiny", 1)).toHaveLength(4);
+    expect(getSetupScenarioMap("exploration", 1)).toHaveLength(6);
+  });
+
   it("draws the selected scenario's map on the setup screen", () => {
     const html = renderToStaticMarkup(<SetupScreen scenarioFilter={SETUP_FILTER_SOLO} />);
     expect(html.match(/<image /g)).toHaveLength(12);

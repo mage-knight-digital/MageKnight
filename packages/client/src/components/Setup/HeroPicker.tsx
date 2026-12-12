@@ -3,6 +3,7 @@
  * joining a room, and the lobby.
  */
 
+import type { FocusEvent } from "react";
 import type { HeroId } from "@mage-knight/shared";
 import { getManaIconUrl } from "../../assets/assetPaths";
 import { HeroHexFace, HeroTile } from "./HeroTile";
@@ -10,6 +11,11 @@ import { MANA_LABEL, metaFor, openingSentences } from "./heroMeta";
 import type { SeatRow } from "./seats";
 
 const LORE_LENGTH = 420;
+
+/** A click focuses a button too, but then the pointer already says what to show. */
+function isKeyboardFocus(event: FocusEvent<HTMLElement>): boolean {
+  return event.currentTarget.matches(":focus-visible");
+}
 
 /** Who the hero is. */
 export function HeroIntro({ heroId }: { readonly heroId: HeroId }) {
@@ -32,12 +38,14 @@ export function HeroIntro({ heroId }: { readonly heroId: HeroId }) {
 interface SeatListProps {
   readonly seats: readonly SeatRow[];
   readonly onPointAway?: () => void;
+  /** Called when the keyboard leaves a seat. */
+  readonly onBlur?: () => void;
 }
 
-export function SeatList({ seats, onPointAway }: SeatListProps) {
+export function SeatList({ seats, onPointAway, onBlur }: SeatListProps) {
   return (
     <ul className="setup-party__seats" aria-label="Players" onMouseLeave={onPointAway}>
-      {seats.map(({ name, note, isActive, onSelect, onPointAt, onClear }) => {
+      {seats.map(({ name, note, isActive, onSelect, onPointAt, onFocus, onClear }) => {
         const className = `setup-choice ${isActive ? "is-selected" : ""}`;
         const current = isActive ? "true" : undefined;
         const text = (
@@ -55,6 +63,10 @@ export function SeatList({ seats, onPointAway }: SeatListProps) {
                 aria-current={current}
                 onClick={onSelect}
                 onMouseEnter={onPointAt}
+                onFocus={(event) => {
+                  if (isKeyboardFocus(event)) onFocus?.();
+                }}
+                onBlur={onBlur}
               >
                 {text}
               </button>
@@ -137,8 +149,7 @@ export function HeroChoices({
             onMouseEnter={() => onPointAt?.(heroId)}
             onMouseLeave={() => onPointAt?.(null)}
             onFocus={(event) => {
-              // A click focuses the hero too, but the pointer already speaks for it.
-              if (event.currentTarget.matches(":focus-visible")) onFocusHero?.(heroId);
+              if (isKeyboardFocus(event)) onFocusHero?.(heroId);
             }}
             onBlur={() => onFocusHero?.(null)}
           >
