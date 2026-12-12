@@ -7,6 +7,8 @@ interface PlayerEntryProps {
   isLocalPlayer: boolean;
 }
 
+const FLIPPED_TOKEN_TOOLTIP = "Round Order token flipped — next turn skipped";
+
 export function PlayerEntry({ player, isActive, isLocalPlayer }: PlayerEntryProps) {
   const isTokenFlipped = player.roundOrderTokenFlipped;
   const className = [
@@ -19,7 +21,7 @@ export function PlayerEntry({ player, isActive, isLocalPlayer }: PlayerEntryProp
 
   const statusText = isActive ? "Active Turn" : "Waiting";
   const title = isTokenFlipped
-    ? `${player.hero} - ${statusText} (Round Order token flipped — next turn skipped)`
+    ? `${player.hero} - ${statusText} (${FLIPPED_TOKEN_TOOLTIP})`
     : `${player.hero} - ${statusText}`;
 
   return (
@@ -66,7 +68,7 @@ export function PlayerEntry({ player, isActive, isLocalPlayer }: PlayerEntryProp
       {isTokenFlipped && (
         <span
           className="player-entry__badge player-entry__badge--flipped"
-          title="Round Order token flipped — next turn skipped"
+          title={FLIPPED_TOKEN_TOOLTIP}
         >
           SKIP NEXT
         </span>

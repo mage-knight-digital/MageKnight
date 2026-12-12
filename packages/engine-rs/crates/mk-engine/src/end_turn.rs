@@ -5796,4 +5796,64 @@ mod tests {
             "RoundEnded TurnStarted event must name current_tactic_selector"
         );
     }
+
+    #[test]
+    fn flipped_player_time_bending_suppressed_after_level_up_rewards() {
+        use mk_types::modifier::{ActiveModifier, ModifierDuration, ModifierScope, ModifierSource};
+
+        const MOD_TIME_BENDING_LEVELUP: &str = "mod_tb_after_level_up";
+
+        // 2P game: P0 has ROUND_ORDER_TOKEN_FLIPPED, RuleOverride::TimeBendingActive, and enough
+        // fame for an even level-up (level 2 requires fame 3). Ending turn pauses at
+        // AwaitingLevelUpRewards; resuming through finish_end_turn_after_level_ups must suppress
+        // the Time Bending extra turn (advancing to P1, without setting IS_TIME_BENT_TURN).
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.phase = GamePhase::Round;
+        state.round_phase = RoundPhase::PlayerTurns;
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        state.turn_order = vec![p0_id.clone(), p1_id];
+        state.current_player_index = 0;
+
+        state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[1];
+        state.players[0].flags.insert(
+            PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN | PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED,
+        );
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_TIME_BENDING_LEVELUP),
+            source: ModifierSource::Card {
+                card_id: CardId::from(mk_data::cards::CARD_SPACE_BENDING),
+                player_id: p0_id.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::RuleOverride {
+                rule: RuleOverride::TimeBendingActive,
+            },
+            created_at_round: state.round,
+            created_by_player_id: p0_id,
+        });
+
+        let pause = end_turn(&mut state, 0).unwrap();
+        assert!(
+            matches!(pause, EndTurnResult::AwaitingLevelUpRewards),
+            "Expected pause for LevelUpRewards, got {pause:?}"
+        );
+        assert_eq!(state.players[0].end_turn_step, EndTurnStage::LevelUpRewards);
+
+        // Clear the level-up pending choices and resume via finish_end_turn_after_level_ups.
+        state.players[0].pending.active = None;
+        state.players[0].pending.deferred.clear();
+        let resumed = finish_end_turn_after_level_ups(&mut state, 0);
+        assert!(
+            matches!(resumed, EndTurnResult::NextPlayer { next_player_idx: 1 }),
+            "Flipped player with TimeBendingActive must not take an extra turn after LevelUpRewards, got {resumed:?}"
+        );
+        assert!(
+            !state.players[0]
+                .flags
+                .contains(PlayerFlags::IS_TIME_BENT_TURN),
+            "Suppressed Time Bending must not set IS_TIME_BENT_TURN"
+        );
+    }
 }

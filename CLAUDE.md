@@ -204,7 +204,7 @@ Consolidated from 20+ TS fields into:
 - `ActivePending` — single blocking resolution (one at a time)
 - `DeferredPending` — entries that accumulate (rewards, level-ups, fame trackers)
 - `PendingQueue` — owns both, with `has_active()`, `is_empty()` helpers
-- Cooperative Assault Step 8 (`GameState::pending_cooperative_assault_end_turn`) — sequences post-assault Healing/Special Effects and `EndTurn` across participants in cyclic Round Order while keeping `current_player_index` on the proposer; turn/client/hotseat active-player routing flows through `legal_actions::turn_owner_player_id()` / `legal_actions::active_player_id()` (backed by `cooperative_assault::cooperative_end_turn_participant()`) and defers `check_round_end`/`advance_turn` until the final participant finishes.
+- Cooperative Assault Step 8 (`GameState::pending_cooperative_assault_end_turn`) — sequences post-assault Healing/Special Effects and `EndTurn` across participants in cyclic Round Order while keeping `current_player_index` on the proposer; turn/client/hotseat active-player routing flows through `legal_actions::{turn_owner_player_id, active_player_id, interactive_player_id}` (backed by `cooperative_assault::cooperative_end_turn_participant()`) and defers `check_round_end`/`advance_turn` until the final participant finishes.
 
 ### Reward System
 

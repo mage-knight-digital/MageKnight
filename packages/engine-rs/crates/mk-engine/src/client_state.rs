@@ -955,4 +955,27 @@ mod tests {
         assert_eq!(tied_json["winningPlayerId"], serde_json::Value::Null);
         assert_eq!(tied_json["finalScoreResult"]["isTied"], serde_json::json!(true));
     }
+
+    #[test]
+    fn to_client_state_exposes_round_order_token_flipped() {
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        let p0 = state.players[0].id.clone();
+        state.players[1]
+            .flags
+            .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+
+        let client = to_client_state(&state, &p0);
+        assert!(!client.players[0].round_order_token_flipped);
+        assert!(client.players[1].round_order_token_flipped);
+
+        let json = serde_json::to_value(&client).unwrap();
+        assert_eq!(
+            json["players"][0]["roundOrderTokenFlipped"],
+            serde_json::json!(false)
+        );
+        assert_eq!(
+            json["players"][1]["roundOrderTokenFlipped"],
+            serde_json::json!(true)
+        );
+    }
 }

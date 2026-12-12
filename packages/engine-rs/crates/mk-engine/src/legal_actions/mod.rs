@@ -110,30 +110,31 @@ pub fn enumerate_legal_actions_with_undo(
     // out-of-turn interactive skill return choice) must be resolved by its owner
     // before other players continue.
     if state.round_phase == RoundPhase::PlayerTurns {
-        if let Some(ref active) = state.players[player_idx].pending.active {
-            if !is_turn_start_tactic_pending(active) {
-                let empty_undo = UndoStack::new();
-                let effective_undo = if is_active_player(state, player_idx) {
-                    undo
-                } else {
-                    &empty_undo
-                };
-                enumerate_pending(active, state, player_idx, effective_undo, &mut actions);
-                return LegalActionSet {
-                    epoch,
-                    player_idx,
-                    actions,
-                };
-            }
+        if has_immediate_blocking_pending(&state.players[player_idx]) {
+            let active = state.players[player_idx]
+                .pending
+                .active
+                .as_ref()
+                .expect("verified present by has_immediate_blocking_pending");
+            let empty_undo = UndoStack::new();
+            let effective_undo = if is_active_player(state, player_idx) {
+                undo
+            } else {
+                &empty_undo
+            };
+            enumerate_pending(active, state, player_idx, effective_undo, &mut actions);
+            return LegalActionSet {
+                epoch,
+                player_idx,
+                actions,
+            };
         }
-        if state.players.iter().enumerate().any(|(idx, other)| {
-            idx != player_idx
-                && other
-                    .pending
-                    .active
-                    .as_ref()
-                    .is_some_and(|a| !is_turn_start_tactic_pending(a))
-        }) {
+        if state
+            .players
+            .iter()
+            .enumerate()
+            .any(|(idx, other)| idx != player_idx && has_immediate_blocking_pending(other))
+        {
             return LegalActionSet {
                 epoch,
                 player_idx,
@@ -341,6 +342,14 @@ pub fn is_turn_start_tactic_pending(active: &mk_types::pending::ActivePending) -
     )
 }
 
+fn has_immediate_blocking_pending(player: &PlayerState) -> bool {
+    player
+        .pending
+        .active
+        .as_ref()
+        .is_some_and(|active| !is_turn_start_tactic_pending(active))
+}
+
 /// Return the player ID owning the current turn slot (including Step 8 cooperative
 /// end-turn participants and `TacticsSelection` selector), excluding mid-combat
 /// cooperative damage-assignment handoffs.
@@ -358,7 +367,7 @@ pub(crate) fn turn_owner_player_id(state: &GameState) -> Option<&mk_types::ids::
     }
 }
 
-/// Return the currently acting player ID for client/hotseat routing:
+/// Return the currently acting player ID for client/event turn attribution:
 /// during `PlayerTurns`, prioritizes cooperative damage assignment before
 /// delegating to [`turn_owner_player_id`] (Step 8 participant → `turn_order[current_player_index]`).
 pub fn active_player_id(state: &GameState) -> Option<&mk_types::ids::PlayerId> {
@@ -368,6 +377,27 @@ pub fn active_player_id(state: &GameState) -> Option<&mk_types::ids::PlayerId> {
         }
     }
     turn_owner_player_id(state)
+}
+
+/// Return the player ID that must interact next in single-screen/hotseat routing:
+/// prioritizes any out-of-turn immediate blocking pending choice, then the first
+/// unanswered cooperative-assault invitee, then [`active_player_id`].
+pub fn interactive_player_id(state: &GameState) -> Option<&mk_types::ids::PlayerId> {
+    if state.round_phase == RoundPhase::PlayerTurns {
+        if let Some(pending_player) = state
+            .players
+            .iter()
+            .find(|player| has_immediate_blocking_pending(player))
+        {
+            return Some(&pending_player.id);
+        }
+        if let Some(responder_idx) = cooperative::next_pending_responder_idx(state) {
+            if let Some(player) = state.players.get(responder_idx) {
+                return Some(&player.id);
+            }
+        }
+    }
+    active_player_id(state)
 }
 
 pub(crate) fn is_active_player(state: &GameState, player_idx: usize) -> bool {
