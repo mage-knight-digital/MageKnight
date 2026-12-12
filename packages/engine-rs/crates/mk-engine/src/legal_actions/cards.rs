@@ -1,12 +1,13 @@
 use mk_data::cards::{
     get_card, CardCategory, CardDefinition, PoweredBy, CARD_SPACE_BENDING, CARD_WOUND,
 };
+use mk_data::enemies::get_enemy;
 use mk_types::effect::CardEffect;
 use mk_types::enums::*;
 use mk_types::ids::CardId;
 use mk_types::legal_action::LegalAction;
-use mk_types::modifier::{ModifierEffect, RuleOverride};
-use mk_types::pending::{CardManaPayment, EffectMode};
+use mk_types::modifier::{ModifierEffect, ModifierScope, RuleOverride};
+use mk_types::pending::{CardManaPayment, EffectMode, SelectEnemyTemplate};
 use mk_types::state::{GameState, PlayerFlags};
 
 use crate::card_payment::can_pay_from_hand;
@@ -47,6 +48,48 @@ fn has_cumbersome_enemy(state: &GameState, player_idx: usize) -> bool {
             &state.players[player_idx].id,
         )
     })
+}
+
+/// Returns `(has_non_fortified_enemy, has_non_arcane_immune_enemy)` across active
+/// undefeated enemies faced by `player_idx`.
+fn combat_enemy_targetability(state: &GameState, player_idx: usize) -> (bool, bool) {
+    let Some(combat) = state.combat.as_ref() else {
+        return (false, false);
+    };
+    let player_id = &state.players[player_idx].id;
+    let mut has_non_fortified_enemy = false;
+    let mut has_non_arcane_immune_enemy = false;
+
+    for enemy in &combat.enemies {
+        if enemy.is_defeated
+            || enemy.is_summoner_hidden
+            || !combat_resolution::player_faces_enemy(combat, player_id.as_str(), enemy)
+        {
+            continue;
+        }
+        let Some(def) = get_enemy(enemy.enemy_id.as_str()) else {
+            continue;
+        };
+        if combat_resolution::enemy_fortification(
+            combat,
+            enemy,
+            def,
+            &state.active_modifiers,
+            Some(player_id),
+        )
+        .allows(CombatType::Ranged)
+        {
+            has_non_fortified_enemy = true;
+        }
+        if !combat_resolution::has_ability(def, EnemyAbilityType::ArcaneImmunity) {
+            has_non_arcane_immune_enemy = true;
+        }
+        if has_non_fortified_enemy && has_non_arcane_immune_enemy {
+            break;
+        }
+    }
+
+    (has_non_fortified_enemy, has_non_arcane_immune_enemy)
 }
 
 /// State-dependent flags governing normal-turn card enumeration and pruning.
@@ -111,6 +154,8 @@ pub(super) struct CombatPlayabilityContext {
     phase: CombatPhase,
     has_attack_conversion: bool,
     has_cumbersome_enemy: bool,
+    has_non_fortified_enemy: bool,
+    has_non_arcane_immune_enemy: bool,
     move_cards_in_combat: bool,
     influence_cards_in_combat: bool,
 }
@@ -123,11 +168,22 @@ impl CombatPlayabilityContext {
     ) -> Self {
         let in_ranged_siege = phase == CombatPhase::RangedSiege;
         let in_block = phase == CombatPhase::Block;
+        let (has_non_fortified_enemy, has_non_arcane_immune_enemy) =
+            if matches!(
+                phase,
+                CombatPhase::RangedSiege | CombatPhase::Block | CombatPhase::Attack
+            ) {
+                combat_enemy_targetability(state, player_idx)
+            } else {
+                (false, false)
+            };
         Self {
             phase,
             has_attack_conversion: in_ranged_siege
                 && has_attack_conversion_modifier(state, player_idx),
             has_cumbersome_enemy: in_block && has_cumbersome_enemy(state, player_idx),
+            has_non_fortified_enemy,
+            has_non_arcane_immune_enemy,
             move_cards_in_combat: (in_ranged_siege || in_block)
                 && is_rule_active(state, player_idx, RuleOverride::MoveCardsInCombat),
             influence_cards_in_combat: (in_ranged_siege || in_block)
@@ -646,6 +702,9 @@ enum EffectLeafClass {
     /// `SelectCombatEnemy`: defeat-only templates (e.g. Whirlwind powered) are Attack-phase only;
     /// other targeting templates are useful in all combat phases.
     SelectCombatEnemy { defeat_only: bool },
+    /// `SelectCombatEnemy` / `ApplyModifier` that only strips enemy fortifications or
+    /// resistances (blocked by `ArcaneImmunity`).
+    StripFortificationOrResistance,
     /// Always-useful resource/card-flow effects (`GainMana`, `DrawCards`, `CardBoost`).
     ResourceFlow,
     /// Neutral for move/influence gating outside combat, yet tactically useful in all combat phases
@@ -694,6 +753,7 @@ impl EffectLeafClass {
                 | Self::NeutralCombatUseful
                 | Self::SpecialAlwaysPlayable => true,
                 Self::SelectCombatEnemy { defeat_only } => !defeat_only,
+                Self::StripFortificationOrResistance => ctx.has_non_arcane_immune_enemy,
                 Self::Move => ctx.move_cards_in_combat,
                 Self::Influence | Self::InfluenceWithUtility => ctx.influence_cards_in_combat,
                 Self::Block | Self::Healing | Self::Disease | Self::Neutral => false,
@@ -706,6 +766,7 @@ impl EffectLeafClass {
                 | Self::NeutralCombatUseful
                 | Self::SpecialAlwaysPlayable => true,
                 Self::SelectCombatEnemy { defeat_only } => !defeat_only,
+                Self::StripFortificationOrResistance => ctx.has_non_arcane_immune_enemy,
                 Self::Move => ctx.has_cumbersome_enemy || ctx.move_cards_in_combat,
                 Self::Influence | Self::InfluenceWithUtility => ctx.influence_cards_in_combat,
                 Self::Attack(_)
@@ -721,6 +782,7 @@ impl EffectLeafClass {
                 | Self::ResourceFlow
                 | Self::NeutralCombatUseful
                 | Self::SpecialAlwaysPlayable => true,
+                Self::StripFortificationOrResistance => ctx.has_non_arcane_immune_enemy,
                 Self::Influence
                 | Self::InfluenceWithUtility
                 | Self::Move
@@ -800,9 +862,13 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
         CardEffect::Disease => ClassifiedEffect::Leaf(EffectLeafClass::Disease),
         CardEffect::WingsOfNight => ClassifiedEffect::Leaf(EffectLeafClass::SkipEnemyAttack),
         CardEffect::SelectCombatEnemy { template } => {
-            ClassifiedEffect::Leaf(EffectLeafClass::SelectCombatEnemy {
-                defeat_only: template.defeat,
-            })
+            if is_strip_fortification_or_resistance_template(template) {
+                ClassifiedEffect::Leaf(EffectLeafClass::StripFortificationOrResistance)
+            } else {
+                ClassifiedEffect::Leaf(EffectLeafClass::SelectCombatEnemy {
+                    defeat_only: template.defeat,
+                })
+            }
         }
 
         // === Resource / card-flow leaves ===
@@ -811,6 +877,23 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
         | CardEffect::CardBoost { .. } => ClassifiedEffect::Leaf(EffectLeafClass::ResourceFlow),
 
         // === Neutral leaves that are still useful in all combat phases ===
+        CardEffect::ApplyModifier { effect, scope, .. }
+            if matches!(
+                scope,
+                ModifierScope::AllEnemies | ModifierScope::OneEnemy { .. }
+            ) && matches!(
+                effect,
+                ModifierEffect::AbilityNullifier {
+                    ability: Some(EnemyAbilityType::Fortified),
+                    ignore_arcane_immunity: false,
+                } | ModifierEffect::RemoveResistances
+                    | ModifierEffect::RemovePhysicalResistance
+                    | ModifierEffect::RemoveFireResistance
+                    | ModifierEffect::RemoveIceResistance
+            ) =>
+        {
+            ClassifiedEffect::Leaf(EffectLeafClass::StripFortificationOrResistance)
+        }
         CardEffect::GainCrystal { .. }
         | CardEffect::ConvertManaToCrystal
         | CardEffect::ApplyModifier { .. } => {
@@ -999,6 +1082,53 @@ fn contains_healing_effect(effect: &CardEffect) -> bool {
     }
 }
 
+/// Whether a `SelectEnemyTemplate` only strips fortifications or resistances (no other actions).
+fn is_strip_fortification_or_resistance_template(template: &SelectEnemyTemplate) -> bool {
+    (template.nullify_fortified || template.remove_resistances)
+        && !template.defeat
+        && !template.nullify_all_attack_abilities
+        && !template.skip_attack
+        && template.armor_change == 0
+        && template.fortified_armor_change.is_none()
+        && !template.armor_per_resistance
+        && template.attack_change == 0
+        && !template.defeat_if_blocked
+        && !template.damage_redirect_from_unit
+        && template.bundled_ranged_attack == 0
+        && !template.remove_fire_resistance
+}
+
+/// Whether `effects` is an Expose-style compound composed exclusively of
+/// `StripFortificationOrResistance` leaves (directly or inside `Choice`) plus
+/// `Attack(CombatType::Ranged)` leaves (with at least one of each).
+fn is_expose_style_compound(effects: &[CardEffect]) -> bool {
+    let mut has_strip = false;
+    let mut has_ranged_attack = false;
+    for sub in effects {
+        match classify_effect(sub) {
+            ClassifiedEffect::Leaf(EffectLeafClass::StripFortificationOrResistance) => {
+                has_strip = true;
+            }
+            ClassifiedEffect::Leaf(EffectLeafClass::Attack(CombatType::Ranged)) => {
+                has_ranged_attack = true;
+            }
+            ClassifiedEffect::Choice(options)
+                if !options.is_empty()
+                    && options.iter().all(|opt| {
+                        matches!(
+                            classify_effect(opt),
+                            ClassifiedEffect::Leaf(EffectLeafClass::StripFortificationOrResistance)
+                        )
+                    }) =>
+            {
+                has_strip = true;
+            }
+            _ => return false,
+        }
+    }
+    has_strip && has_ranged_attack
+}
+
 /// Returns true if the effect tree contains at least one leaf that provides tactical value
 /// during the combat phase described by `ctx`.
 ///
@@ -1008,6 +1138,9 @@ fn has_combat_useful_leaf(effect: &CardEffect, ctx: &CombatPlayabilityContext) -
     match classify_effect(effect) {
         ClassifiedEffect::Leaf(class) => class.is_useful_in_combat_phase(ctx),
         ClassifiedEffect::Compound(effects) => {
+            if ctx.phase == CombatPhase::RangedSiege && is_expose_style_compound(effects) {
+                return ctx.has_non_fortified_enemy || ctx.has_non_arcane_immune_enemy;
+            }
             effects.iter().any(|e| has_combat_useful_leaf(e, ctx))
         }
         ClassifiedEffect::Choice(options) => options.iter().any(|o| has_combat_useful_leaf(o, ctx)),
