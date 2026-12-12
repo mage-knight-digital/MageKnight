@@ -35,13 +35,6 @@ pub struct VolkareMoveResult {
     pub on_map: bool,
 }
 
-/// Outcome of executing Volkare's turn in `turn_order`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VolkareTurnOutcome {
-    Completed,
-    PausedForInteraction,
-}
-
 /// Spawn Volkare onto `state`, rolling his initial mana die via `state.rng`.
 ///
 /// When `movement_mode == VolkareMovementMode::Moving`, ensures `VOLKARE_ACTOR_ID`
@@ -123,19 +116,17 @@ pub fn execute_volkare_move(
 /// Execute Volkare's turn in `turn_order`.
 ///
 /// Skips immediately when absent, static, or defeated; clears `round_order_token_flipped`
-/// and skips action when slowed; otherwise completes (seam for future scenario AI).
-pub fn execute_volkare_turn(state: &mut GameState) -> VolkareTurnOutcome {
+/// and skips action when slowed (#489 will introduce pause outcomes once Volkare combat lands).
+pub fn execute_volkare_turn(state: &mut GameState) {
     let Some(ref mut volkare) = state.volkare else {
-        return VolkareTurnOutcome::Completed;
+        return;
     };
     if volkare.movement_mode == VolkareMovementMode::Static || volkare.is_defeated {
-        return VolkareTurnOutcome::Completed;
+        return;
     }
     if volkare.round_order_token_flipped {
         volkare.round_order_token_flipped = false;
-        return VolkareTurnOutcome::Completed;
     }
-    VolkareTurnOutcome::Completed
 }
 
 #[cfg(test)]
@@ -409,7 +400,12 @@ mod tests {
             execute_volkare_move(&mut state, HexCoord::new(1, 0)),
             Err(VolkareMoveError::Static)
         );
-        assert_eq!(execute_volkare_turn(&mut state), VolkareTurnOutcome::Completed);
+        state.volkare.as_mut().unwrap().round_order_token_flipped = true;
+        execute_volkare_turn(&mut state);
+        assert!(
+            state.volkare.as_ref().unwrap().round_order_token_flipped,
+            "Static Volkare must not execute or clear round_order_token_flipped"
+        );
 
         // DummyPlayer turn still executes normally in turn_order alongside static Volkare.
         let dummy_idx_before = state.dummy_player.as_ref().unwrap().current_turn_index;
@@ -593,6 +589,38 @@ mod tests {
         assert!(
             state.volkare.as_ref().unwrap().round_order_token_flipped,
             "Volkare turn execution must be skipped when end_of_round_announced_by is set"
+        );
+    }
+
+    #[test]
+    fn scenario_end_triggered_skips_volkare_turn() {
+        let mut state = create_two_player_game(57, Hero::Arythea, Hero::Tovak);
+        spawn_volkare(&mut state, Some(HexCoord::new(0, 0)), VolkareMovementMode::Moving);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = vec![
+            state.players[0].id.clone(),
+            PlayerId::from(VOLKARE_ACTOR_ID),
+            state.players[1].id.clone(),
+        ];
+        state.current_player_index = 0;
+        state.scenario_end_triggered = true;
+        state.final_turns_remaining = Some(2);
+        state.end_of_round_announced_by = None;
+        state.volkare.as_mut().unwrap().round_order_token_flipped = true;
+
+        state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_MARCH)];
+        state.players[1].hand = vec![CardId::from(CARD_MARCH)];
+        let mut undo = UndoStack::new();
+        play_first_card_and_end_turn(&mut state, &mut undo, 0);
+
+        assert!(state.end_of_round_announced_by.is_none());
+        assert_eq!(
+            state.current_player_index, 2,
+            "Turn must advance past Volkare directly to player_1"
+        );
+        assert!(
+            state.volkare.as_ref().unwrap().round_order_token_flipped,
+            "Volkare turn execution must be skipped when scenario_end_triggered is true"
         );
     }
 

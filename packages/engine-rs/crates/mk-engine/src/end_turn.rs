@@ -1014,12 +1014,8 @@ pub(crate) fn advance_past_non_player_turns(state: &mut GameState, next_turn_idx
         } else if crate::volkare::is_volkare_actor(actor_id) {
             // Volkare neither announces End of Round nor takes turns after a player
             // announces End of Round or scenario end triggers (#506).
-            if !state.scenario_end_triggered
-                && state.end_of_round_announced_by.is_none()
-                && crate::volkare::execute_volkare_turn(state)
-                    == crate::volkare::VolkareTurnOutcome::PausedForInteraction
-            {
-                break;
+            if !state.scenario_end_triggered && state.end_of_round_announced_by.is_none() {
+                crate::volkare::execute_volkare_turn(state);
             }
             *next_turn_idx = (*next_turn_idx + 1) % turn_order_len;
             safety += 1;

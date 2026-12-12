@@ -80,7 +80,7 @@ All core game systems are implemented:
 | `action_pipeline/` | `apply_legal_action()` dispatch (`mod.rs`), event synthesis & state-delta diffing (`event_synthesis.rs`), exhaustive error-safe undo classification (`undo_policy.rs`), and domain handlers (`choices`, `combat_actions`, `combat_end`, `conversions`, `sites`, `tactics`, `turn_flow`, `units`) |
 | `combat/` | Combat resolution, city bonuses, elemental calculations, enemy abilities |
 | `undo.rs` | `UndoStack` (snapshot-based): `save`, monotonic-epoch `restore_preserving_epoch` / `restore_next_epoch`, `peek_snapshot`, `set_checkpoint`, `clear` |
-| `volkare.rs` | Volkare lifecycle (`spawn_volkare`, `set_volkare_position`, `remove_volkare_from_map`), mana die (`roll_volkare_mana_die`), `execute_volkare_move()`, `execute_volkare_turn()` (`VolkareTurnOutcome`) |
+| `volkare.rs` | Volkare lifecycle (`spawn_volkare`, `set_volkare_position`, `remove_volkare_from_map`), mana die (`roll_volkare_mana_die`), `execute_volkare_move()`, `execute_volkare_turn()` |
 
 ### mk-data Module Guide
 
