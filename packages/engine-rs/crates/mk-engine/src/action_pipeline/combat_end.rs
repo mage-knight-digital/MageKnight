@@ -302,17 +302,7 @@ pub(crate) fn check_mines_liberation_scenario_end(state: &mut GameState) {
     {
         return;
     }
-    if !state.map.tile_deck.countryside.is_empty() || !state.map.tile_deck.core.is_empty() {
-        return;
-    }
-    let all_mines_conquered = state
-        .map
-        .hexes
-        .values()
-        .filter_map(|h| h.site.as_ref())
-        .filter(|s| s.site_type == SiteType::Mine)
-        .all(|s| s.is_conquered);
-    if all_mines_conquered {
+    if crate::scoring::are_all_tiles_revealed_and_mines_liberated(state) {
         state.scenario_end_triggered = true;
         state.final_turns_remaining = Some(final_turns_after_all_cities_conquered(state));
     }

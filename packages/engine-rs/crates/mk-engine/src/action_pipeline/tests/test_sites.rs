@@ -8648,7 +8648,7 @@ fn mine_liberation_order_independent_scenario_end_and_round_cutoff() {
         .filter(|s| !s.filled)
         .find_map(|s| {
             let adj = state.map.hexes.values().find(|h| {
-                crate::movement::TILE_HEX_OFFSETS_FOR_TEST
+                mk_types::hex::TILE_HEX_OFFSETS
                     .iter()
                     .any(|off| h.coord.distance(HexCoord::new(s.coord.q + off.q, s.coord.r + off.r)) <= 1)
             })?;

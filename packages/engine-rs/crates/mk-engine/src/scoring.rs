@@ -373,6 +373,20 @@ fn conquered_city_count(state: &GameState) -> u32 {
         .count() as u32
 }
 
+/// Returns true when both tile decks are empty and all mines on the map are conquered.
+pub(crate) fn are_all_tiles_revealed_and_mines_liberated(state: &GameState) -> bool {
+    let all_tiles_revealed =
+        state.map.tile_deck.countryside.is_empty() && state.map.tile_deck.core.is_empty();
+    let all_mines_conquered = state
+        .map
+        .hexes
+        .values()
+        .filter_map(|h| h.site.as_ref())
+        .filter(|s| s.site_type == SiteType::Mine)
+        .all(|s| s.is_conquered);
+    all_tiles_revealed && all_mines_conquered
+}
+
 /// Whether the scenario objective was achieved (victory vs. failure).
 ///
 /// `None` for scenarios that only end on the round limit (no pass/fail objective).
@@ -385,16 +399,7 @@ fn scenario_objective_completed(state: &GameState) -> Option<bool> {
             Some(total > 0 && conquered_city_count(state) >= total)
         }
         ScenarioEndTrigger::TilesRevealedAndMinesLiberated => {
-            let all_tiles_revealed = state.map.tile_deck.countryside.is_empty()
-                && state.map.tile_deck.core.is_empty();
-            let all_mines_conquered = state
-                .map
-                .hexes
-                .values()
-                .filter_map(|h| h.site.as_ref())
-                .filter(|s| s.site_type == SiteType::Mine)
-                .all(|s| s.is_conquered);
-            Some(all_tiles_revealed && all_mines_conquered)
+            Some(are_all_tiles_revealed_and_mines_liberated(state))
         }
     }
 }

@@ -548,17 +548,7 @@ fn promote_level_up_reward(state: &mut GameState, player_idx: usize) -> bool {
 /// **Keep**: +1 if player has a shield token there.
 /// **City**: +2 if player is the leader (most shield tokens; tie-break = first placed),
 ///           +1 if player has shield tokens but is not the leader.
-#[cfg(test)]
 pub(crate) fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usize) -> usize {
-    _count_adjacent_site_hand_bonus(state, player_idx)
-}
-
-#[cfg(not(test))]
-fn count_adjacent_site_hand_bonus(state: &GameState, player_idx: usize) -> usize {
-    _count_adjacent_site_hand_bonus(state, player_idx)
-}
-
-fn _count_adjacent_site_hand_bonus(state: &GameState, player_idx: usize) -> usize {
     let player_pos = match state.players[player_idx].position {
         Some(pos) => pos,
         None => return 0,
@@ -1445,13 +1435,7 @@ pub(crate) fn end_round(state: &mut GameState) {
             .collect();
         for (owner_id, color) in mine_grants {
             if let Some(player) = state.players.iter_mut().find(|p| p.id == owner_id) {
-                let current = match color {
-                    BasicManaColor::Red => player.crystals.red,
-                    BasicManaColor::Blue => player.crystals.blue,
-                    BasicManaColor::Green => player.crystals.green,
-                    BasicManaColor::White => player.crystals.white,
-                };
-                if current < mana::MAX_CRYSTALS_PER_COLOR {
+                if mana::crystal_count(&player.crystals, color) < mana::MAX_CRYSTALS_PER_COLOR {
                     mana::gain_crystal(player, color);
                 }
             }

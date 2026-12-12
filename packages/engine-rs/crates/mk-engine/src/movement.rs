@@ -29,9 +29,6 @@ use crate::combat::{CombatEnemyEntry, CombatError};
 use crate::combat_resolution;
 use crate::modifiers::{is_rule_active, modifiers_for, ModifierTarget};
 
-#[cfg(test)]
-pub(crate) const TILE_HEX_OFFSETS_FOR_TEST: &[HexCoord] = &TILE_HEX_OFFSETS;
-
 /// Hex state at `player_idx`'s current position, if any.
 pub(crate) fn player_hex(state: &GameState, player_idx: usize) -> Option<&HexState> {
     let pos = state.players[player_idx].position?;
