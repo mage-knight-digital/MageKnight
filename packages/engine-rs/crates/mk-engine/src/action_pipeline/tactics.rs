@@ -25,6 +25,14 @@ use super::turn_flow;
 // Action implementations
 // =============================================================================
 
+fn draw_auto_tactic(state: &mut GameState) -> Option<mk_types::ids::TacticId> {
+    if state.available_tactics.is_empty() {
+        return None;
+    }
+    let idx = state.rng.random_index(state.available_tactics.len())?;
+    Some(state.available_tactics.remove(idx))
+}
+
 pub(super) fn apply_select_tactic(
     state: &mut GameState,
     player_idx: usize,
@@ -62,28 +70,21 @@ pub(super) fn apply_select_tactic(
     // Auto-select dummy tactic if in solo mode
     if state.dummy_player.is_some()
         && state.scenario_config.dummy_tactic_order == DummyTacticOrder::AfterHumans
-        && !state.available_tactics.is_empty()
     {
-        let idx = state
-            .rng
-            .random_index(state.available_tactics.len())
-            .expect("Available tactics should not be empty");
-        let dummy_tactic = state.available_tactics.remove(idx);
-        state.dummy_player_tactic = Some(dummy_tactic);
+        if let Some(dummy_tactic) = draw_auto_tactic(state) {
+            state.dummy_player_tactic = Some(dummy_tactic);
+        }
     }
 
     // Auto-select moving Volkare tactic
-    if let Some(ref mut volkare) = state.volkare {
-        if volkare.movement_mode == VolkareMovementMode::Moving
-            && !volkare.is_defeated
-            && !state.available_tactics.is_empty()
-        {
-            let idx = state
-                .rng
-                .random_index(state.available_tactics.len())
-                .expect("Available tactics should not be empty");
-            let volkare_tactic = state.available_tactics.remove(idx);
-            volkare.selected_tactic = Some(volkare_tactic);
+    let should_pick_volkare_tactic = state.volkare.as_ref().is_some_and(|v| {
+        v.movement_mode == VolkareMovementMode::Moving && !v.is_defeated
+    });
+    if should_pick_volkare_tactic {
+        if let Some(volkare_tactic) = draw_auto_tactic(state) {
+            if let Some(ref mut volkare) = state.volkare {
+                volkare.selected_tactic = Some(volkare_tactic);
+            }
         }
     }
 

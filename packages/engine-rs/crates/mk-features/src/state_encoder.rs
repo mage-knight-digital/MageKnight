@@ -5,7 +5,7 @@
 use mk_data::cards::{get_card_color, CardCategory, CARD_WOUND};
 use mk_data::enemies::{get_enemy, EnemyDefinition};
 use mk_data::enemy_piles::enemy_id_from_token;
-use mk_engine::movement::evaluate_move_entry;
+use mk_engine::movement::evaluate_move_step;
 use mk_types::enums::{
     BasicManaColor, CombatPhase, Element, EnemyAbilityType, EnemyColor, ManaColor,
     ResistanceElement, SiteType, Terrain, TimeOfDay,
@@ -650,7 +650,7 @@ struct MapHexFeatures {
 }
 
 /// Extract neighbor, global spatial, visible site, and revealed hex features in a
-/// single pass over `state.map.hexes` so `evaluate_move_entry` runs once per hex.
+/// single pass over `state.map.hexes` so `evaluate_move_step` runs once per hex.
 fn extract_map_hex_features(
     state: &GameState,
     player_idx: usize,
@@ -684,7 +684,7 @@ fn extract_map_hex_features(
         let dq = dq_i32 as f32;
         let dr = dr_i32 as f32;
 
-        let move_result = evaluate_move_entry(state, player_idx, hex.coord);
+        let move_result = evaluate_move_step(state, player_idx, pos, hex.coord);
         let (move_cost, is_impassable) = if let Some(c) = move_result.cost {
             (c as f32, 0.0)
         } else {
@@ -1207,7 +1207,7 @@ mod tests {
             let neighbor = pos.neighbor(*dir);
             let base = i * 5;
             if let Some(hex) = state.map.hexes.get(&neighbor.key()) {
-                let expected = evaluate_move_entry(&state, 0, neighbor);
+                let expected = evaluate_move_step(&state, 0, pos, neighbor);
                 let (exp_cost, exp_imp) = expected
                     .cost
                     .map_or((0.0, 1.0), |c| (scale(c as f32, 10.0), 0.0));
@@ -1220,10 +1220,10 @@ mod tests {
             }
         }
 
-        // Every revealed hex and visible site matches independent evaluate_move_entry
+        // Every revealed hex and visible site matches independent evaluate_move_step
         let mut site_idx = 0;
         for (hex_idx, hex) in state.map.hexes.values().enumerate() {
-            let expected = evaluate_move_entry(&state, 0, hex.coord);
+            let expected = evaluate_move_step(&state, 0, pos, hex.coord);
             let (exp_cost, exp_imp) = expected
                 .cost
                 .map_or((0.0, 1.0), |c| (scale(c as f32, 10.0), 0.0));
@@ -1236,5 +1236,34 @@ mod tests {
             }
         }
         assert_eq!(site_idx, features.visible_site_scalars.len());
+    }
+
+    #[test]
+    fn state_encoder_reflects_wall_move_cost() {
+        use mk_engine::setup::{create_solo_game, place_initial_tiles};
+        use mk_types::enums::Hero;
+        use mk_types::hex::HexEdge;
+
+        let mut state = create_solo_game(42, Hero::Arythea);
+        place_initial_tiles(&mut state);
+        let pos = state.players[0].position.expect("player should have starting position");
+        let east_neighbor = pos.neighbor(HexDirection::E);
+        assert!(
+            state.map.hexes.contains_key(&east_neighbor.key()),
+            "starting tile should contain the East neighbor"
+        );
+
+        let before = encode_state(&state, 0);
+        // Neighbors start at scalars[48], with HexDirection::E at dir_idx = 0.
+        let base_cost_scalar = before.scalars[48];
+
+        state.map.walls.insert(HexEdge::new(pos, east_neighbor));
+        let after = encode_state(&state, 0);
+        let walled_cost_scalar = after.scalars[48];
+
+        assert!(
+            (walled_cost_scalar - base_cost_scalar - 0.1).abs() < 1e-6,
+            "Expected +0.1 (+1 / 10.0) move-cost scalar for walled neighbor: before={base_cost_scalar}, after={walled_cost_scalar}"
+        );
     }
 }

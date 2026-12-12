@@ -4,7 +4,7 @@
 //!
 //! ## Key concepts
 //!
-//! - `evaluate_move_entry` is the single source of truth for hex entry legality/cost.
+//! - `evaluate_move_step` is the single source of truth for step-movement legality/cost (wrapping `evaluate_move_entry` with wall-edge costs).
 //! - Rampaging enemies block direct entry but provoke combat when skirted past.
 //! - Explore places a new tile adjacent to the player's current tile.
 
@@ -312,13 +312,14 @@ pub fn get_effective_explore_cost(
 }
 
 // =============================================================================
-// evaluate_move_entry — single source of truth
+// evaluate_move_entry / evaluate_move_step
 // =============================================================================
 
-/// Evaluate whether a player can enter a hex and at what cost.
+/// Evaluate whether a player can enter a target hex (ignoring step-edge walls).
 ///
-/// This is the single source of truth for hex entry legality, matching
-/// the TS `evaluateMoveEntry` function. Checks in order:
+/// Used directly by coordinate-level checks without a source hex; step movement
+/// (`execute_move`, `enumerate_moves`, `state_encoder`) should call `evaluate_move_step`.
+/// Checks in order:
 /// 1. Hex must exist on the map
 /// 2. Terrain must be passable (day/night cost table)
 /// 3. No rampaging enemies blocking entry (both type slots AND drawn tokens present)

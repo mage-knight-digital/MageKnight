@@ -10,7 +10,7 @@ use mk_types::ids::PlayerId;
 use mk_types::state::{GameState, VolkareMovementMode, VolkareState};
 
 /// Volkare's actor ID in `turn_order`.
-pub const VOLKARE_ACTOR_ID: &str = mk_types::state::VOLKARE_ACTOR_ID;
+pub use mk_types::state::VOLKARE_ACTOR_ID;
 
 /// Check if an actor ID refers to Volkare.
 pub fn is_volkare_actor(id: &str) -> bool {
@@ -124,9 +124,7 @@ pub fn execute_volkare_turn(state: &mut GameState) {
     if volkare.movement_mode == VolkareMovementMode::Static || volkare.is_defeated {
         return;
     }
-    if volkare.round_order_token_flipped {
-        volkare.round_order_token_flipped = false;
-    }
+    volkare.round_order_token_flipped = false;
 }
 
 #[cfg(test)]
