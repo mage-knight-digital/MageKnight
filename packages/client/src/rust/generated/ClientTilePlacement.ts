@@ -9,4 +9,8 @@ export type ClientTilePlacement = { centerCoord: HexCoord, revealed: boolean,
 /**
  * Only present when `revealed` is true.
  */
-tileId: TileId | null, };
+tileId: TileId | null, 
+/**
+ * Clockwise 60° rotation steps (`0..=5`). Redacted to `0` when unrevealed.
+ */
+rotation: number, };

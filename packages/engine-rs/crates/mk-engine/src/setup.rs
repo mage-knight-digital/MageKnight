@@ -240,6 +240,7 @@ pub(crate) fn place_starting_tile(tile_id: TileId) -> MapState {
         tile_id,
         center_coord: center,
         revealed: true,
+        rotation: 0,
     }];
 
     MapState {
@@ -668,7 +669,7 @@ pub fn place_initial_tiles(state: &mut GameState) {
 
         // Place tile hexes on map
         if let Some(tile_hexes) = get_tile_hexes(tile_id) {
-            crate::movement::place_tile_on_map(&mut state.map, tile_id, new_center, tile_hexes);
+            crate::movement::place_tile_on_map(&mut state.map, tile_id, new_center, tile_hexes, 0);
         }
 
         // Track tile placement
@@ -676,6 +677,7 @@ pub fn place_initial_tiles(state: &mut GameState) {
             tile_id,
             center_coord: new_center,
             revealed: true,
+            rotation: 0,
         });
 
         // Mark tile slot as filled
@@ -689,7 +691,7 @@ pub fn place_initial_tiles(state: &mut GameState) {
     // Draw enemies onto initial countryside tiles (requires full state for RNG + token piles)
     for (tile_id, center) in placements {
         if let Some(tile_hexes) = get_tile_hexes(tile_id) {
-            crate::movement::draw_enemies_on_tile(state, center, tile_hexes);
+            crate::movement::draw_enemies_on_tile(state, center, tile_hexes, 0);
         }
     }
 }

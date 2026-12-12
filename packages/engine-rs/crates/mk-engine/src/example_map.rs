@@ -33,6 +33,7 @@ pub fn example_map(map: &MapState, shape: MapShape) -> Vec<TilePlacement> {
             tile_id,
             center_coord: free_slots.remove(index).coord,
             revealed: true,
+            rotation: 0,
         });
     }
     placed

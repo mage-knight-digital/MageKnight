@@ -18,7 +18,7 @@ use mk_data::enemy_piles::{
 use mk_data::sites::get_site_properties;
 use mk_data::tiles::get_tile_hexes;
 use mk_types::enums::*;
-use mk_types::hex::{HexCoord, HexDirection, TILE_HEX_OFFSETS, TILE_PLACEMENT_OFFSETS};
+use mk_types::hex::{rotate_hex_offset, HexCoord, HexDirection, TILE_HEX_OFFSETS, TILE_PLACEMENT_OFFSETS};
 use mk_types::state::*;
 
 use crate::combat;
@@ -554,6 +554,11 @@ pub fn city_level_at(state: &GameState, coord: HexCoord) -> u32 {
         .unwrap_or(state.scenario_config.default_city_level)
 }
 
+fn rotated_world_coord(center: HexCoord, local: HexCoord, rotation: u8) -> HexCoord {
+    let offset = rotate_hex_offset(local, rotation);
+    HexCoord::new(center.q + offset.q, center.r + offset.r)
+}
+
 /// Record cities on a newly revealed tile, fixing each city's garrison level by
 /// reveal order (`scenario_config.city_levels[n]`, else `default_city_level`).
 fn register_revealed_cities(
@@ -561,6 +566,7 @@ fn register_revealed_cities(
     tile_id: TileId,
     center: HexCoord,
     tile_hexes: &[mk_data::tiles::TileHex],
+    rotation: u8,
 ) {
     let Some(color) = mk_data::tiles::city_color_for_tile(tile_id) else {
         return;
@@ -569,7 +575,7 @@ fn register_revealed_cities(
         if tile_hex.site_type != Some(SiteType::City) {
             continue;
         }
-        let coord = HexCoord::new(center.q + tile_hex.local.q, center.r + tile_hex.local.r);
+        let coord = rotated_world_coord(center, tile_hex.local, rotation);
         let reveal_index = state.cities.len();
         let level = state
             .scenario_config
@@ -1004,15 +1010,16 @@ pub fn calculate_tile_placement(tile_center: HexCoord, direction: HexDirection) 
     HexCoord::new(tile_center.q + offset.q, tile_center.r + offset.r)
 }
 
-/// Place a tile's hexes onto the map at a given center coordinate.
+/// Place a tile's hexes onto the map at a given center coordinate and clockwise 60° rotation (`0..=5`).
 pub(crate) fn place_tile_on_map(
     map: &mut MapState,
     tile_id: TileId,
     center: HexCoord,
     tile_hexes: &[mk_data::tiles::TileHex],
+    rotation: u8,
 ) {
     for tile_hex in tile_hexes {
-        let coord = HexCoord::new(center.q + tile_hex.local.q, center.r + tile_hex.local.r);
+        let coord = rotated_world_coord(center, tile_hex.local, rotation);
         let site = tile_hex.site_type.map(|st| Site {
             site_type: st,
             owner: None,
@@ -1069,9 +1076,10 @@ pub(crate) fn draw_enemies_on_tile(
     state: &mut GameState,
     center: HexCoord,
     tile_hexes: &[mk_data::tiles::TileHex],
+    rotation: u8,
 ) {
     for tile_hex in tile_hexes {
-        let coord = HexCoord::new(center.q + tile_hex.local.q, center.r + tile_hex.local.r);
+        let coord = rotated_world_coord(center, tile_hex.local, rotation);
 
         let mut drawn: ArrayVec<HexEnemy, MAX_HEX_ENEMIES> = ArrayVec::new();
 
@@ -1131,13 +1139,14 @@ pub(crate) fn draw_ruins_tokens_on_tile(
     state: &mut GameState,
     center: HexCoord,
     tile_hexes: &[mk_data::tiles::TileHex],
+    rotation: u8,
 ) {
     for tile_hex in tile_hexes {
         if tile_hex.site_type != Some(SiteType::AncientRuins) {
             continue;
         }
 
-        let coord = HexCoord::new(center.q + tile_hex.local.q, center.r + tile_hex.local.r);
+        let coord = rotated_world_coord(center, tile_hex.local, rotation);
 
         // Draw from ruins pile (reshuffle if needed)
         if state.ruins_tokens.draw.is_empty() && !state.ruins_tokens.discard.is_empty() {
@@ -1177,6 +1186,17 @@ pub fn execute_explore(
     player_idx: usize,
     target_center: HexCoord,
 ) -> Result<TileId, ExploreError> {
+    execute_explore_with_rotation(state, player_idx, target_center, 0)
+}
+
+/// Execute an EXPLORE action with an explicit clockwise 60° tile rotation (`rotation % 6`).
+pub(crate) fn execute_explore_with_rotation(
+    state: &mut GameState,
+    player_idx: usize,
+    target_center: HexCoord,
+    rotation: u8,
+) -> Result<TileId, ExploreError> {
+    let rotation = rotation % 6;
     let pos = state.players[player_idx]
         .position
         .ok_or(ExploreError::NoPosition)?;
@@ -1220,14 +1240,15 @@ pub fn execute_explore(
     let tile_hexes = get_tile_hexes(tile_id).ok_or(ExploreError::UnknownTile)?;
 
     // Place hexes on the map
-    place_tile_on_map(&mut state.map, tile_id, new_center, tile_hexes);
-    register_revealed_cities(state, tile_id, new_center, tile_hexes);
+    place_tile_on_map(&mut state.map, tile_id, new_center, tile_hexes, rotation);
+    register_revealed_cities(state, tile_id, new_center, tile_hexes, rotation);
 
     // Track tile placement
     state.map.tiles.push(TilePlacement {
         tile_id,
         center_coord: new_center,
         revealed: true,
+        rotation,
     });
 
     // Mark tile slot as filled and extend Open-map forward frontier if needed
@@ -1240,10 +1261,10 @@ pub fn execute_explore(
     state.players[player_idx].move_points -= explore_cost;
 
     // Draw enemies from piles for rampaging hexes and site defenders
-    draw_enemies_on_tile(state, new_center, tile_hexes);
+    draw_enemies_on_tile(state, new_center, tile_hexes, rotation);
 
     // Draw ruins tokens for ancient ruins hexes on the new tile
-    draw_ruins_tokens_on_tile(state, new_center, tile_hexes);
+    draw_ruins_tokens_on_tile(state, new_center, tile_hexes, rotation);
 
     // Draw 1 Advanced Action per monastery on the new tile.
     for tile_hex in tile_hexes {
@@ -2268,8 +2289,8 @@ pub(crate) mod tests {
         state.scenario_config.default_city_level = 3;
         let green = get_tile_hexes(TileId::Core5GreenCity).unwrap();
         let blue = get_tile_hexes(TileId::Core6BlueCity).unwrap();
-        register_revealed_cities(&mut state, TileId::Core5GreenCity, HexCoord::new(20, 0), green);
-        register_revealed_cities(&mut state, TileId::Core6BlueCity, HexCoord::new(40, 0), blue);
+        register_revealed_cities(&mut state, TileId::Core5GreenCity, HexCoord::new(20, 0), green, 0);
+        register_revealed_cities(&mut state, TileId::Core6BlueCity, HexCoord::new(40, 0), blue, 0);
 
         let mut levels: Vec<(BasicManaColor, u32)> =
             state.cities.values().map(|c| (c.color, c.level)).collect();
@@ -3496,6 +3517,130 @@ pub(crate) mod tests {
         assert_eq!(
             find_provoked_rampaging_enemies(&state, 0, from, to),
             vec![skirt_hex, ambush_hex, other_d2_hex]
+        );
+    }
+
+    #[test]
+    fn execute_explore_with_rotation_rotates_hexes_cities_enemies_and_ruins() {
+        for raw_rotation in [1u8, 2, 3, 4, 5, 7] {
+            let expected_rotation = raw_rotation % 6;
+            let mut state = setup_game_with_move_points(10);
+            move_to_east_edge(&mut state);
+            state.map.tile_deck.countryside.clear();
+            state.map.tile_deck.core = vec![TileId::Core8RedCity];
+
+            let target_center = HexCoord::new(3, -2);
+            let placed_id =
+                execute_explore_with_rotation(&mut state, 0, target_center, raw_rotation).unwrap();
+            assert_eq!(placed_id, TileId::Core8RedCity);
+
+            let placement = state.map.tiles.last().unwrap();
+            assert_eq!(placement.tile_id, TileId::Core8RedCity);
+            assert_eq!(placement.center_coord, target_center);
+            assert_eq!(placement.rotation, expected_rotation);
+
+            let tile_hexes = get_tile_hexes(TileId::Core8RedCity).unwrap();
+            for tile_hex in tile_hexes {
+                let world_coord =
+                    rotated_world_coord(target_center, tile_hex.local, expected_rotation);
+                let hex = state
+                    .map
+                    .hexes
+                    .get(&world_coord.key())
+                    .expect("rotated world hex must exist");
+
+                assert_eq!(hex.coord, world_coord);
+                assert_eq!(hex.terrain, tile_hex.terrain);
+                assert_eq!(
+                    hex.site.as_ref().map(|s| s.site_type),
+                    tile_hex.site_type,
+                    "site_type mismatch at rotation {expected_rotation}"
+                );
+                assert_eq!(
+                    hex.site.as_ref().and_then(|s| s.mine_color),
+                    tile_hex.mine_color,
+                    "mine_color mismatch at rotation {expected_rotation}"
+                );
+                assert_eq!(
+                    hex.rampaging_enemies.as_slice(),
+                    tile_hex.rampaging,
+                    "rampaging mismatch at rotation {expected_rotation}"
+                );
+
+                if tile_hex.site_type == Some(SiteType::City) {
+                    let city = state
+                        .cities
+                        .get(&world_coord.key())
+                        .expect("city must be registered at rotated coord");
+                    assert_eq!(city.color, BasicManaColor::Red);
+                }
+
+                if tile_hex.site_type == Some(SiteType::AncientRuins) {
+                    assert!(
+                        hex.ruins_token.is_some(),
+                        "ruins token must land on rotated AncientRuins hex at rotation {expected_rotation}"
+                    );
+                } else {
+                    assert!(hex.ruins_token.is_none());
+                }
+
+                if !tile_hex.rampaging.is_empty() {
+                    assert_eq!(
+                        hex.enemies.len(),
+                        tile_hex.rampaging.len(),
+                        "rampaging enemies must be drawn onto rotated hex at rotation {expected_rotation}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn register_revealed_cities_rotates_off_center_city_coords() {
+        let synthetic_city_tile = [mk_data::tiles::TileHex {
+            local: HexCoord::new(1, -1), // NE offset
+            terrain: Terrain::Plains,
+            site_type: Some(SiteType::City),
+            rampaging: &[],
+            mine_color: None,
+            deep_mine_colors: &[],
+        }];
+        let center = HexCoord::new(10, -4);
+
+        for rotation in 1..=5u8 {
+            let mut state = setup_game_with_move_points(5);
+            register_revealed_cities(
+                &mut state,
+                TileId::Core6BlueCity,
+                center,
+                &synthetic_city_tile,
+                rotation,
+            );
+
+            let expected_coord = rotated_world_coord(center, HexCoord::new(1, -1), rotation);
+            assert!(
+                state.cities.contains_key(&expected_coord.key()),
+                "city must register at rotated coord {expected_coord:?} for rotation {rotation}"
+            );
+        }
+    }
+
+    #[test]
+    fn standard_setup_and_explore_retain_zero_rotation() {
+        let mut state = crate::setup::create_solo_game(42, Hero::Arythea);
+        crate::setup::place_initial_tiles(&mut state);
+        assert!(
+            state.map.tiles.iter().all(|t| t.rotation == 0),
+            "starting and initial tiles must retain rotation == 0"
+        );
+
+        state.players[0].move_points = 5;
+        state.players[0].position = Some(HexCoord::new(2, -4));
+        let target = HexCoord::new(4, -5);
+        execute_explore(&mut state, 0, target).unwrap();
+        assert!(
+            state.map.tiles.iter().all(|t| t.rotation == 0),
+            "standard execute_explore must place tiles with rotation == 0"
         );
     }
 }
