@@ -1282,18 +1282,22 @@ impl<'a> EnemyModifiers<'a> {
     }
 }
 
-fn effective_enemy_has_ability(
+/// Check whether an enemy effectively has `ability` (either printed on `def` or
+/// granted by an applicable `GrantEnemyAbility` modifier, and not suppressed by an
+/// applicable `AbilityNullifier` modifier).
+pub(crate) fn effective_enemy_has_ability(
     def: &EnemyDefinition,
     enemy_id: &str,
     player_id: Option<&PlayerId>,
     ability: EnemyAbilityType,
     modifiers: &[ActiveModifier],
 ) -> bool {
-    has_ability(def, ability)
-        && EnemyModifiers::new(def, enemy_id, modifiers, player_id)
-            .nullifiers(ability)
-            .next()
-            .is_none()
+    let effects = EnemyModifiers::new(def, enemy_id, modifiers, player_id);
+    effects.nullifiers(ability).next().is_none()
+        && (has_ability(def, ability)
+            || effects.applicable().any(|m| {
+                matches!(m.effect, ModifierEffect::GrantEnemyAbility { ability: a } if a == ability)
+            }))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1669,21 +1673,13 @@ pub(crate) fn next_cumbersome_attack(
     player_id: &PlayerId,
 ) -> Option<usize> {
     let def = get_enemy(enemy.enemy_id.as_str())?;
-    let effects = EnemyModifiers::new(def, enemy.instance_id.as_str(), modifiers, Some(player_id));
-    let granted = effects.applicable().any(|modifier| {
-        matches!(
-            modifier.effect,
-            ModifierEffect::GrantEnemyAbility {
-                ability: EnemyAbilityType::Cumbersome
-            }
-        )
-    });
-    if effects
-        .nullifiers(EnemyAbilityType::Cumbersome)
-        .next()
-        .is_some()
-        || (!has_ability(def, EnemyAbilityType::Cumbersome) && !granted)
-    {
+    if !effective_enemy_has_ability(
+        def,
+        enemy.instance_id.as_str(),
+        Some(player_id),
+        EnemyAbilityType::Cumbersome,
+        modifiers,
+    ) {
         return None;
     }
     (0..attack_count(def)).find(|&index| {
@@ -1718,23 +1714,13 @@ pub(crate) fn has_cumbersome_enemy_in_combat(
         let Some(def) = get_enemy(enemy.enemy_id.as_str()) else {
             return false;
         };
-        let effects = EnemyModifiers::new(def, enemy.instance_id.as_str(), modifiers, Some(player_id));
-        if effects
-            .nullifiers(EnemyAbilityType::Cumbersome)
-            .next()
-            .is_some()
-        {
-            return false;
-        }
-        has_ability(def, EnemyAbilityType::Cumbersome)
-            || effects.applicable().any(|m| {
-                matches!(
-                    &m.effect,
-                    ModifierEffect::GrantEnemyAbility {
-                        ability: EnemyAbilityType::Cumbersome,
-                    }
-                )
-            })
+        effective_enemy_has_ability(
+            def,
+            enemy.instance_id.as_str(),
+            Some(player_id),
+            EnemyAbilityType::Cumbersome,
+            modifiers,
+        )
     })
 }
 
@@ -2984,5 +2970,140 @@ mod tests {
         };
         assert!(!has_cumbersome_enemy_in_combat(&coop_combat, &[], &pid));
         assert!(has_cumbersome_enemy_in_combat(&coop_combat, &[], &other_pid));
+    }
+
+    #[test]
+    fn effective_enemy_has_ability_handles_printed_granted_nullified_and_arcane_immune() {
+        use mk_data::enemies::EnemyDefinition;
+        use mk_types::ids::{CardId, ModifierId};
+        use mk_types::modifier::*;
+
+        const TEST_ENEMY_ID: &str = "test_ambush_enemy";
+        const TEST_TOKEN_ID: &str = "test_ambush_enemy_1";
+        const MOD_GRANT: &str = "grant_ambush";
+        const MOD_NULLIFY: &str = "nullify_ambush";
+        const MOD_NULLIFY_IGNORE: &str = "nullify_ambush_ignore_ai";
+        const CARD_TEST: &str = "test_card";
+
+        let pid = PlayerId::from("player_0");
+        let make_mod = |id: &str, scope: ModifierScope, effect: ModifierEffect| ActiveModifier {
+            id: ModifierId::from(id),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_TEST),
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope,
+            effect,
+            created_at_round: 1,
+            created_by_player_id: pid.clone(),
+        };
+
+        let printed_def = EnemyDefinition {
+            id: TEST_ENEMY_ID,
+            name: "Test Ambushers",
+            color: EnemyColor::Green,
+            attack: 3,
+            attack_element: Element::Physical,
+            armor: 3,
+            fame: 2,
+            resistances: &[],
+            abilities: &[EnemyAbilityType::Ambush],
+            attacks: None,
+            reputation_penalty: None,
+            reputation_bonus: None,
+            armor_elusive: None,
+            defend: None,
+            copies: 1,
+        };
+        assert!(effective_enemy_has_ability(
+            &printed_def,
+            TEST_TOKEN_ID,
+            None,
+            EnemyAbilityType::Ambush,
+            &[],
+        ));
+
+        let plain_def = EnemyDefinition {
+            abilities: &[],
+            ..printed_def
+        };
+        assert!(!effective_enemy_has_ability(
+            &plain_def,
+            TEST_TOKEN_ID,
+            None,
+            EnemyAbilityType::Ambush,
+            &[],
+        ));
+
+        let grant = make_mod(
+            MOD_GRANT,
+            ModifierScope::OneEnemy {
+                enemy_id: TEST_TOKEN_ID.to_string(),
+            },
+            ModifierEffect::GrantEnemyAbility {
+                ability: EnemyAbilityType::Ambush,
+            },
+        );
+        assert!(effective_enemy_has_ability(
+            &plain_def,
+            TEST_TOKEN_ID,
+            None,
+            EnemyAbilityType::Ambush,
+            std::slice::from_ref(&grant),
+        ));
+
+        let nullify = make_mod(
+            MOD_NULLIFY,
+            ModifierScope::OneEnemy {
+                enemy_id: TEST_TOKEN_ID.to_string(),
+            },
+            ModifierEffect::AbilityNullifier {
+                ability: Some(EnemyAbilityType::Ambush),
+                ignore_arcane_immunity: false,
+            },
+        );
+        assert!(!effective_enemy_has_ability(
+            &printed_def,
+            TEST_TOKEN_ID,
+            None,
+            EnemyAbilityType::Ambush,
+            std::slice::from_ref(&nullify),
+        ));
+        assert!(!effective_enemy_has_ability(
+            &plain_def,
+            TEST_TOKEN_ID,
+            None,
+            EnemyAbilityType::Ambush,
+            &[grant, nullify.clone()],
+        ));
+
+        let immune_def = EnemyDefinition {
+            abilities: &[EnemyAbilityType::Ambush, EnemyAbilityType::ArcaneImmunity],
+            ..printed_def
+        };
+        assert!(effective_enemy_has_ability(
+            &immune_def,
+            TEST_TOKEN_ID,
+            None,
+            EnemyAbilityType::Ambush,
+            &[nullify],
+        ));
+
+        let nullify_ignore_ai = make_mod(
+            MOD_NULLIFY_IGNORE,
+            ModifierScope::AllEnemies,
+            ModifierEffect::AbilityNullifier {
+                ability: Some(EnemyAbilityType::Ambush),
+                ignore_arcane_immunity: true,
+            },
+        );
+        assert!(!effective_enemy_has_ability(
+            &immune_def,
+            TEST_TOKEN_ID,
+            None,
+            EnemyAbilityType::Ambush,
+            &[nullify_ignore_ai],
+        ));
     }
 }
