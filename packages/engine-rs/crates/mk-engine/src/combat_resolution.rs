@@ -930,6 +930,42 @@ pub(crate) fn attached_banner_of_glory_count(
         .count() as u32
 }
 
+/// Compute effective unit resistances: printed `unit_def.resistances` unioned with
+/// modifier-granted `GrantResistances` (AllUnits or OneUnit for this unit), deduplicated.
+pub(crate) fn effective_unit_resistances(
+    state: &GameState,
+    player_idx: usize,
+    unit_idx: usize,
+    printed_resistances: &[ResistanceElement],
+) -> Vec<ResistanceElement> {
+    let mut resistances = Vec::new();
+    for &r in printed_resistances {
+        if !resistances.contains(&r) {
+            resistances.push(r);
+        }
+    }
+    let player_id = &state.players[player_idx].id;
+    for m in crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Unit {
+            owner_id: player_id,
+            unit_index: Some(unit_idx),
+        },
+    ) {
+        if let ModifierEffect::GrantResistances {
+            resistances: granted,
+        } = &m.effect
+        {
+            for &r in granted {
+                if !resistances.contains(&r) {
+                    resistances.push(r);
+                }
+            }
+        }
+    }
+    resistances
+}
+
 /// Compute effective unit armor after `UnitArmorBonus` modifiers and attached Banner of Glory.
 pub(crate) fn effective_unit_armor(
     state: &GameState,
@@ -2966,5 +3002,74 @@ mod tests {
         };
         assert!(!has_cumbersome_enemy_in_combat(&coop_combat, &[], &pid));
         assert!(has_cumbersome_enemy_in_combat(&coop_combat, &[], &other_pid));
+    }
+
+    #[test]
+    fn effective_unit_resistances_unions_printed_and_granted_without_duplicates() {
+        use mk_data::cards::CARD_FORCE_OF_NATURE;
+        use mk_data::units::{get_unit, UNIT_ALTEM_MAGES, UNIT_FIRE_MAGES, UNIT_PEASANTS};
+        use mk_types::ids::{CardId, ModifierId};
+        use mk_types::modifier::*;
+
+        const MOD_GRANT_ICE: &str = "grant_ice";
+        const MOD_GRANT_DUP_FIRE: &str = "grant_dup_fire";
+
+        let mut state = crate::setup::create_solo_game(42, Hero::Arythea);
+        let pid = state.players[0].id.clone();
+
+        // Printed-only: Fire Mages have Fire, not ColdFire; Altem Mages have Fire + Ice -> ColdFire.
+        let fire_mages = get_unit(UNIT_FIRE_MAGES).unwrap();
+        let altem_mages = get_unit(UNIT_ALTEM_MAGES).unwrap();
+        let peasants = get_unit(UNIT_PEASANTS).unwrap();
+
+        let fm_printed = effective_unit_resistances(&state, 0, 0, fire_mages.resistances);
+        assert_eq!(fm_printed, vec![ResistanceElement::Fire]);
+        assert!(!is_attack_resisted(Element::ColdFire, &fm_printed));
+
+        let am_printed = effective_unit_resistances(&state, 0, 0, altem_mages.resistances);
+        assert!(is_attack_resisted(Element::ColdFire, &am_printed));
+        assert!(effective_unit_resistances(&state, 0, 0, peasants.resistances).is_empty());
+
+        // Grant Ice (OneUnit unit_index 0) + duplicate Fire (AllUnits): union should contain [Fire, Ice] deduplicated
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_GRANT_ICE),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_FORCE_OF_NATURE),
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::OneUnit { unit_index: 0 },
+            effect: ModifierEffect::GrantResistances {
+                resistances: vec![ResistanceElement::Ice],
+            },
+            created_at_round: 1,
+            created_by_player_id: pid.clone(),
+        });
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_GRANT_DUP_FIRE),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_FORCE_OF_NATURE),
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::AllUnits,
+            effect: ModifierEffect::GrantResistances {
+                resistances: vec![ResistanceElement::Fire],
+            },
+            created_at_round: 1,
+            created_by_player_id: pid,
+        });
+
+        let fm_combined = effective_unit_resistances(&state, 0, 0, fire_mages.resistances);
+        assert_eq!(
+            fm_combined,
+            vec![ResistanceElement::Fire, ResistanceElement::Ice]
+        );
+        assert!(is_attack_resisted(Element::ColdFire, &fm_combined));
+
+        // Unit index 1 only gets AllUnits (Fire), not OneUnit { unit_index: 0 } (Ice).
+        let other_unit = effective_unit_resistances(&state, 0, 1, peasants.resistances);
+        assert_eq!(other_unit, vec![ResistanceElement::Fire]);
+        assert!(!is_attack_resisted(Element::ColdFire, &other_unit));
     }
 }

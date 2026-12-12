@@ -1397,30 +1397,12 @@ pub(super) fn apply_assign_damage_to_unit(
 
     let unit = &state.players[player_idx].units[unit_idx];
 
-    // Collect unit's resistances: granted by modifiers (AllUnits or OneUnit for this unit)
-    let unit_resistances: Vec<ResistanceElement> = {
-        let mut resistances = Vec::new();
-        let player_id = &state.players[player_idx].id;
-        for m in crate::modifiers::modifiers_for(
-            &state.active_modifiers,
-            crate::modifiers::ModifierTarget::Unit {
-                owner_id: player_id,
-                unit_index: Some(unit_idx),
-            },
-        ) {
-            if let mk_types::modifier::ModifierEffect::GrantResistances {
-                resistances: granted,
-            } = &m.effect
-            {
-                for r in granted {
-                    if !resistances.contains(r) {
-                        resistances.push(*r);
-                    }
-                }
-            }
-        }
-        resistances
-    };
+    let unit_resistances = combat_resolution::effective_unit_resistances(
+        state,
+        player_idx,
+        unit_idx,
+        unit_def.resistances,
+    );
 
     let effective_armor =
         combat_resolution::effective_unit_armor(state, player_idx, unit_idx, unit_def.armor);
