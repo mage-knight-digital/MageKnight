@@ -42,6 +42,7 @@ import {
 import { AdventureStep } from "./AdventureStep";
 import { MusterStep } from "./MusterStep";
 import { MarchReview } from "./MarchReview";
+import { MAP_LAYOUT_OPEN, MAP_LAYOUT_WEDGE, type ScenarioMapTiles } from "./scenarioMap";
 import "./SetupScreen.css";
 
 const SETUP_MAX_PLAYERS = 4;
@@ -112,6 +113,8 @@ export interface SetupScenarioOption {
   readonly rounds: string;
   readonly tableLength: string;
   readonly objective: string;
+  /** Tiles dealt per player count; mirrors mk-data `scenarios.rs` and the mk-server drill presets. */
+  readonly mapTiles: Partial<Record<SetupPlayerCount, ScenarioMapTiles>>;
 }
 
 /**
@@ -123,35 +126,41 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     key: SETUP_SCENARIO_STANDARD,
     category: SETUP_CATEGORY_LEARNING,
     title: SCENARIO_DISPLAY_NAMES[SCENARIO_FIRST_RECONNAISSANCE],
-    tagline: "Reveal a city · 4 rounds",
+    tagline: "Reveal a city in 4 rounds",
     premise:
       "A lone scout slips into the wild fringe of the realm. Learn the rhythm of day and night, master your deck, and uncover the first great city before the rounds run out.",
     launchConfig: { scenarioId: SCENARIO_FIRST_RECONNAISSANCE },
     minPlayers: 1,
     maxPlayers: 1,
     rounds: "4 rounds",
-    tableLength: "~45 min",
+    tableLength: "About 45 minutes",
     objective: "Reveal a city",
+    mapTiles: {
+      1: { layout: MAP_LAYOUT_WEDGE, countryside: 8, core: 2, cities: 1 },
+    },
   },
   {
     key: SETUP_SCENARIO_SOLO_CONQUEST,
     category: SETUP_CATEGORY_CONQUEST,
     title: SCENARIO_DISPLAY_NAMES[SCENARIO_SOLO_CONQUEST],
-    tagline: "Conquer two cities · 6 rounds",
+    tagline: "Conquer two cities in 6 rounds",
     premise:
       "You ride alone, but the Council still needs its cities taken. Race the Dummy player's clock across three days and nights, then storm a level 5 and a level 8 city. Finish early for a hefty bonus.",
     launchConfig: { scenarioId: SCENARIO_SOLO_CONQUEST },
     minPlayers: 1,
     maxPlayers: 1,
     rounds: "6 rounds",
-    tableLength: "~2 hrs",
+    tableLength: "About 2 hours",
     objective: "Conquer every city",
+    mapTiles: {
+      1: { layout: MAP_LAYOUT_WEDGE, countryside: 7, core: 2, cities: 2 },
+    },
   },
   {
     key: SETUP_SCENARIO_FULL_CONQUEST,
     category: SETUP_CATEGORY_CONQUEST,
     title: "Full Conquest",
-    tagline: "Conquer every city · 6 rounds",
+    tagline: "Conquer every city in 6 rounds",
     premise:
       "The Council's full campaign. Two to four Mage Knights race across a sprawling map, building strength to storm and hold every city on the board before their rivals do.",
     launchVariants: {
@@ -162,14 +171,19 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     minPlayers: 2,
     maxPlayers: 4,
     rounds: "6 rounds",
-    tableLength: "2–3 hrs",
+    tableLength: "2 to 3 hours",
     objective: "Conquer every city",
+    mapTiles: {
+      2: { layout: MAP_LAYOUT_WEDGE, countryside: 8, core: 1, cities: 2 },
+      3: { layout: MAP_LAYOUT_WEDGE, countryside: 9, core: 2, cities: 3 },
+      4: { layout: MAP_LAYOUT_OPEN, countryside: 11, core: 3, cities: 4 },
+    },
   },
   {
     key: SETUP_SCENARIO_BLITZ_CONQUEST,
     category: SETUP_CATEGORY_CONQUEST,
     title: "Blitz Conquest",
-    tagline: "First to conquer · 4 rounds",
+    tagline: "Race for the cities in 4 rounds",
     premise:
       "A shorter, hotter war. Fame and the source of mana run faster here — strike early, strike hard, and seize the cities before anyone else can muster their strength.",
     launchVariants: {
@@ -180,14 +194,19 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     minPlayers: 2,
     maxPlayers: 4,
     rounds: "4 rounds",
-    tableLength: "60–90 min",
+    tableLength: "60 to 90 minutes",
     objective: "First to conquer",
+    mapTiles: {
+      2: { layout: MAP_LAYOUT_WEDGE, countryside: 6, core: 1, cities: 2 },
+      3: { layout: MAP_LAYOUT_WEDGE, countryside: 7, core: 2, cities: 3 },
+      4: { layout: MAP_LAYOUT_OPEN, countryside: 9, core: 3, cities: 4 },
+    },
   },
   {
     key: SETUP_SCENARIO_RECON_EXPLORE,
     category: SETUP_CATEGORY_DRILLS,
     title: "Wedge of Exploration",
-    tagline: "Chart the wilds · no enemies",
+    tagline: "Chart the wilds, no enemies",
     premise:
       "No enemies, no clock pressure — just you, the map, and your movement deck. A calm trial for learning how tiles reveal and how to read the terrain.",
     launchConfig: {
@@ -197,14 +216,17 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     minPlayers: 1,
     maxPlayers: 1,
     rounds: "Open drill",
-    tableLength: "~20 min",
+    tableLength: "About 20 minutes",
     objective: "Reach the city",
+    mapTiles: {
+      1: { layout: MAP_LAYOUT_WEDGE, countryside: 8, core: 2, cities: 1 },
+    },
   },
   {
     key: SETUP_SCENARIO_EXPLORATION,
     category: SETUP_CATEGORY_DRILLS,
     title: "Countryside Drill",
-    tagline: "Reveal a city · compact route",
+    tagline: "Reveal a city by a short route",
     premise:
       "A compact countryside route for fast map and movement checks — a short, enemy-free drill that still exercises every reveal decision.",
     launchConfig: {
@@ -214,14 +236,17 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     minPlayers: 1,
     maxPlayers: 1,
     rounds: "Short drill",
-    tableLength: "~12 min",
+    tableLength: "About 12 minutes",
     objective: "Reveal a city",
+    mapTiles: {
+      1: { layout: MAP_LAYOUT_WEDGE, countryside: 4, core: 0, cities: 1 },
+    },
   },
   {
     key: SETUP_SCENARIO_EXPLORATION_TINY,
     category: SETUP_CATEGORY_DRILLS,
     title: "Tiny Exploration",
-    tagline: "Smoke test · smallest map",
+    tagline: "The smallest map",
     premise:
       "The smallest supported setup — the fastest way from the muster to live board interaction. Handy for a quick smoke test.",
     launchConfig: {
@@ -231,8 +256,11 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     minPlayers: 1,
     maxPlayers: 1,
     rounds: "Tiny drill",
-    tableLength: "~5 min",
+    tableLength: "About 5 minutes",
     objective: "Reveal a city",
+    mapTiles: {
+      1: { layout: MAP_LAYOUT_WEDGE, countryside: 2, core: 0, cities: 1 },
+    },
   },
 ] as const;
 
@@ -373,7 +401,7 @@ export function SetupScreen({
     Array.from({ length: initialSeatCount }, () => null)
   );
   const [enabledExpansions, setEnabledExpansions] = useState<ExpansionId[]>([]);
-  /** Which seat the roster is currently filling (-1 = none / all full). */
+  /** Which seat the next hero picked goes to. */
   const [activeSeatIndex, setActiveSeatIndex] = useState(0);
 
   const effectiveExpansions = useMemo(
@@ -396,9 +424,11 @@ export function SetupScreen({
       selectedHeroes.every((h) => h !== null),
     [selectedHeroes, requiredSeatCount]
   );
-  const filledCount = selectedHeroes.filter((h) => h !== null).length;
+  /** A party that has since gained an empty seat cannot jump ahead to March. */
+  const reachableStep = allSelected ? maxStep : Math.min(maxStep, 1);
   const launchConfig = getLaunchConfig(scenario, playerCount);
   const isLaunchable = Boolean(launchConfig);
+  const mapTiles = scenario.mapTiles[toSetupPlayerCount(playerCount)];
 
   const resizeSeats = useCallback(
     (count: number) => {
@@ -435,27 +465,27 @@ export function SetupScreen({
   /** Advance from Adventure → Party / Your Hero, focusing the first open seat. */
   const enterParty = useCallback(() => {
     resizeSeats(playerCount);
-    setSelectedHeroes((seats) => {
-      const firstFree = seats.findIndex((s) => s == null);
-      setActiveSeatIndex(firstFree >= 0 ? firstFree : isOnlineCreate ? -1 : 0);
-      return seats;
-    });
+    setActiveSeatIndex(
+      Math.max(
+        selectedHeroes.findIndex((hero) => hero === null),
+        0
+      )
+    );
     setStep(SETUP_STEP_PARTY);
     setMaxStep((m) => Math.max(m, 1));
-  }, [isOnlineCreate, playerCount, resizeSeats]);
+  }, [playerCount, resizeSeats, selectedHeroes]);
 
   const assignHero = useCallback(
     (hero: HeroId) => {
-      setSelectedHeroes((prev) => {
-        if (activeSeatIndex < 0) return prev;
-        const next = [...prev];
-        next[activeSeatIndex] = hero;
-        const firstFree = next.findIndex((s) => s == null);
-        setActiveSeatIndex(firstFree);
-        return next;
-      });
+      const next = selectedHeroes.map((seated, index) =>
+        index === activeSeatIndex ? hero : seated
+      );
+      const firstFree = next.findIndex((seated) => seated === null);
+      setSelectedHeroes(next);
+      // Once the party is full, the last seat stays active so it can be changed.
+      if (firstFree >= 0) setActiveSeatIndex(firstFree);
     },
-    [activeSeatIndex]
+    [activeSeatIndex, selectedHeroes]
   );
 
   const clearSeat = useCallback((index: number) => {
@@ -485,15 +515,12 @@ export function SetupScreen({
 
   const goToStep = useCallback(
     (index: number) => {
-      if (index <= maxStep && (!isOnlineCreate || index < CREATE_ONLINE_STEPS.length)) {
-        if (STEP_ORDER[index] === SETUP_STEP_PARTY && activeSeatIndex < 0) {
-          const firstFree = selectedHeroes.findIndex((s) => s === null);
-          if (firstFree >= 0) setActiveSeatIndex(firstFree);
-        }
-        setStep(STEP_ORDER[index]!);
-      }
+      if (index > reachableStep) return;
+      const target = STEP_ORDER[index]!;
+      if (target === SETUP_STEP_PARTY) enterParty();
+      else setStep(target);
     },
-    [activeSeatIndex, isOnlineCreate, maxStep, selectedHeroes]
+    [enterParty, reachableStep]
   );
 
   const toggleExpansion = useCallback(
@@ -515,8 +542,6 @@ export function SetupScreen({
           hero && !nextAvailable.includes(hero) ? null : hero
         );
         setSelectedHeroes(nextSeats);
-        setActiveSeatIndex(nextSeats.findIndex((s) => s === null));
-        setMaxStep((m) => Math.min(m, 1));
       }
     },
     [enabledExpansions, selectedHeroes]
@@ -537,11 +562,8 @@ export function SetupScreen({
     <div className="setup-screen">
       <SetupSpine
         stepIndex={stepIndex}
-        maxStep={maxStep}
+        maxStep={reachableStep}
         scenarioTitle={scenario.title}
-        playerCount={requiredSeatCount}
-        filledCount={filledCount}
-        activeSeatIndex={activeSeatIndex}
         steps={stepOrder}
         subtitle={isOnlineCreate ? "Create Online Game" : "The Muster"}
         disableBackToMenu={isCreatingRoom}
@@ -556,9 +578,9 @@ export function SetupScreen({
           selectedScenarioKey={selectedScenarioKey}
           scenario={scenario}
           playerCount={playerCount}
-          maxPlayers={SETUP_MAX_PLAYERS}
+          mapTiles={mapTiles}
           isLaunchable={isLaunchable}
-          nextLabel={isOnlineCreate ? "Choose your hero →" : undefined}
+          nextLabel={isOnlineCreate ? "Choose your hero" : undefined}
           enabledExpansions={!isOnlineCreate ? enabledExpansions : undefined}
           onToggleExpansion={!isOnlineCreate ? toggleExpansion : undefined}
           onSelectScenario={handleScenarioChange}
@@ -571,7 +593,6 @@ export function SetupScreen({
         <MusterStep
           availableHeroes={availableHeroes}
           seats={selectedHeroes}
-          playerCount={requiredSeatCount}
           activeSeatIndex={activeSeatIndex}
           allSelected={allSelected}
           onlineRoomSize={isOnlineCreate ? playerCount : undefined}
@@ -588,9 +609,10 @@ export function SetupScreen({
         <MarchReview
           scenario={scenario}
           seats={selectedHeroes}
+          mapTiles={mapTiles}
           enabledExpansions={enabledExpansions}
           isLaunchable={isLaunchable}
-          onBack={() => setStep(SETUP_STEP_PARTY)}
+          onBack={enterParty}
           onLaunch={handleLaunch}
         />
       )}

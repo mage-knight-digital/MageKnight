@@ -1,8 +1,8 @@
 /**
  * Persistent progress spine for the setup flow.
- * Reads I · II · III across the top, shows the chosen scenario, and (on the
- * party step) a row of seat dots that fill as heroes are seated. Completed
- * steps are clickable to step back; future steps are locked.
+ * Reads I · II · III across the top and shows the chosen scenario while heroes
+ * are picked. Completed steps are clickable to step back; future steps are
+ * locked.
  */
 
 export const SETUP_STEP_ADVENTURE = "adventure" as const;
@@ -30,9 +30,6 @@ interface SetupSpineProps {
   readonly stepIndex: number;
   readonly maxStep: number;
   readonly scenarioTitle: string;
-  readonly playerCount: number;
-  readonly filledCount: number;
-  readonly activeSeatIndex: number;
   readonly steps?: readonly SetupSpineStep[];
   readonly subtitle?: string;
   readonly disableBackToMenu?: boolean;
@@ -44,9 +41,6 @@ export function SetupSpine({
   stepIndex,
   maxStep,
   scenarioTitle,
-  playerCount,
-  filledCount,
-  activeSeatIndex,
   steps = SETUP_SPINE_STEPS,
   subtitle = "The Muster",
   disableBackToMenu = false,
@@ -89,33 +83,11 @@ export function SetupSpine({
       </nav>
 
       <div className="setup-spine__context">
-        {stepIndex >= 1 ? (
-          <>
-            <span className="setup-spine__context-label">Scenario</span>
-            <span className="setup-spine__context-value">{scenarioTitle}</span>
-          </>
-        ) : (
-          <span className="setup-spine__context-label">Council of the Void</span>
-        )}
-        {stepIndex === 1 && (
-          <span
-            className="setup-spine__dots"
-            aria-label={`${filledCount} of ${playerCount} seats filled`}
-          >
-            {Array.from({ length: playerCount }, (_, index) => (
-              <i
-                key={`spine-dot-${index}`}
-                className={`${index < filledCount ? "on" : ""} ${
-                  index === activeSeatIndex ? "act" : ""
-                }`}
-              />
-            ))}
-          </span>
-        )}
+        {stepIndex === 1 && <span className="setup-spine__context-value">{scenarioTitle}</span>}
         {onBackToMenu && (
           <button
             type="button"
-            className="setup-button setup-button--ghost setup-button--compact"
+            className="setup-button setup-button--ghost"
             disabled={disableBackToMenu}
             onClick={onBackToMenu}
           >

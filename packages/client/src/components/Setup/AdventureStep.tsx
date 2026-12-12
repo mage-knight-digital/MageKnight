@@ -1,23 +1,17 @@
 /**
  * Beat I — Choose the Adventure.
  *
- * A scenario rail (grouped by category) on the left, a cinematic featured panel
- * on the right. The "players at the table" chooser lives HERE, bound to the
+ * Scenarios on the left, the selected one's details beside them, and an example
+ * of its map filling the rest. The player chooser lives HERE, bound to the
  * selected scenario's min/max, so picking the adventure and sizing the table
  * are one logical moment that flows into taking seats.
  */
 
 import type { ExpansionId } from "@mage-knight/shared";
 import { ALL_EXPANSIONS, EXPANSION_DISPLAY_NAMES } from "@mage-knight/shared";
-import { assetUrl } from "../../assets/assetPaths";
+import { ScenarioMapPreview } from "./ScenarioMapPreview";
+import type { ScenarioMapTiles } from "./scenarioMap";
 import type { SetupScenarioKey, SetupScenarioOption } from "./SetupScreen";
-
-/** Backdrop art per scenario category, sourced from existing site art. */
-const SETUP_SCENARIO_ART: Record<string, string> = {
-  learning: assetUrl("sites/keep.png"),
-  conquest: assetUrl("sites/city_red.png"),
-  drills: assetUrl("sites/keep.png"),
-};
 
 interface AdventureStepProps {
   readonly scenarios: readonly SetupScenarioOption[];
@@ -25,7 +19,7 @@ interface AdventureStepProps {
   readonly selectedScenarioKey: SetupScenarioKey;
   readonly scenario: SetupScenarioOption;
   readonly playerCount: number;
-  readonly maxPlayers: number;
+  readonly mapTiles?: ScenarioMapTiles;
   readonly isLaunchable: boolean;
   readonly nextLabel?: string;
   readonly enabledExpansions?: readonly ExpansionId[];
@@ -35,30 +29,15 @@ interface AdventureStepProps {
   readonly onNext: () => void;
 }
 
-function playersLabel(scenario: SetupScenarioOption): string {
-  return scenario.minPlayers === scenario.maxPlayers
-    ? `${scenario.maxPlayers}P`
-    : `${scenario.minPlayers}–${scenario.maxPlayers}P`;
-}
-
-function Plate({ k, v }: { k: string; v: string }) {
-  return (
-    <div className="setup-plate">
-      <span className="setup-plate__key">{k}</span>
-      <span className="setup-plate__value">{v}</span>
-    </div>
-  );
-}
-
 export function AdventureStep({
   scenarios,
   categoryLabels,
   selectedScenarioKey,
   scenario,
   playerCount,
-  maxPlayers,
+  mapTiles,
   isLaunchable,
-  nextLabel = "Take your seats →",
+  nextLabel = "Take your seats",
   enabledExpansions,
   onToggleExpansion,
   onSelectScenario,
@@ -76,144 +55,111 @@ export function AdventureStep({
     group.items.push(option);
   }
 
-  const soloOnly = scenario.minPlayers === scenario.maxPlayers;
-  const art = SETUP_SCENARIO_ART[scenario.category];
+  const playerCounts = Array.from(
+    { length: scenario.maxPlayers - scenario.minPlayers + 1 },
+    (_, index) => scenario.minPlayers + index
+  );
+  const facts = [
+    { term: "Goal", value: scenario.objective },
+    { term: "Length", value: scenario.rounds },
+    { term: "Time", value: scenario.tableLength },
+  ];
 
   return (
-    <div className="setup-beat setup-beat--enter setup-adventure">
-      <aside className="setup-adventure__rail">
-        <div className="setup-adventure__rail-head">
-          <p className="setup-eyebrow">Choose your adventure</p>
-          <b>{scenarios.length} scenarios</b>
-        </div>
-        <div className="setup-adventure__list">
-          {groups.map((group) => (
-            <div className="setup-adventure__group" key={group.category}>
-              <div className="setup-adventure__group-label">
-                {categoryLabels[group.category] ?? group.category}
-              </div>
+    <main className="setup-beat setup-adventure">
+      {mapTiles && <ScenarioMapPreview tiles={mapTiles} />}
+
+      <nav className="setup-adventure__list" aria-label="Scenarios">
+        {groups.map((group) => {
+          const label = categoryLabels[group.category] ?? group.category;
+          return (
+            <div
+              className="setup-adventure__group"
+              key={group.category}
+              role="group"
+              aria-label={label}
+            >
+              {groups.length > 1 && <p className="setup-adventure__group-label">{label}</p>}
               {group.items.map((option) => {
                 const isSelected = option.key === selectedScenarioKey;
                 return (
                   <button
                     key={option.key}
                     type="button"
-                    className={`setup-scenario-item ${isSelected ? "is-selected" : ""}`}
+                    className={`setup-choice ${isSelected ? "is-selected" : ""}`}
                     onClick={() => onSelectScenario(option.key)}
                     aria-pressed={isSelected}
                   >
-                    <span className="setup-scenario-item__top">
-                      <span className="setup-scenario-item__name">{option.title}</span>
-                      <span className="setup-scenario-item__seats">
-                        {playersLabel(option)}
-                      </span>
-                    </span>
-                    <span className="setup-scenario-item__tagline">{option.tagline}</span>
+                    <span className="setup-choice__name">{option.title}</span>
+                    <span className="setup-choice__note">{option.tagline}</span>
                   </button>
                 );
               })}
             </div>
-          ))}
-        </div>
-      </aside>
+          );
+        })}
+      </nav>
 
       <section className="setup-feature" aria-label="Scenario detail">
-        {art && (
-          <div
-            className="setup-feature__art"
-            style={{ backgroundImage: `url(${art})` }}
-            aria-hidden="true"
-          />
+        <h1 className="setup-feature__title">{scenario.title}</h1>
+        <p className="setup-feature__premise">{scenario.premise}</p>
+
+        <dl className="setup-feature__facts">
+          {facts.map(({ term, value }) => (
+            <div key={term}>
+              <dt>{term}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+
+        {playerCounts.length > 1 && (
+          <div className="setup-feature__option" role="group" aria-label="Number of players">
+            <span className="setup-feature__option-label">Players</span>
+            {playerCounts.map((count) => (
+              <button
+                key={`count-${count}`}
+                type="button"
+                className={`setup-toggle setup-toggle--count ${playerCount === count ? "is-on" : ""}`}
+                onClick={() => onPlayerCountChange(count)}
+                aria-pressed={playerCount === count}
+                aria-label={`${count} players`}
+              >
+                {count}
+              </button>
+            ))}
+          </div>
         )}
-        <div className="setup-feature__body">
-          <p className="setup-eyebrow">{categoryLabels[scenario.category]}</p>
-          <h1 className="setup-feature__title">{scenario.title}</h1>
-          <p className="setup-feature__premise">{scenario.premise}</p>
 
-          <div className="setup-feature__stats">
-            <Plate k="Players" v={playersLabel(scenario)} />
-            <Plate k="Length" v={scenario.rounds} />
-            <Plate k="At table" v={scenario.tableLength} />
-            <Plate k="Objective" v={scenario.objective} />
+        {enabledExpansions && onToggleExpansion && (
+          <div className="setup-feature__option" role="group" aria-label="Expansions">
+            <span className="setup-feature__option-label">Expansions</span>
+            {ALL_EXPANSIONS.map((expansionId) => {
+              const enabled = enabledExpansions.includes(expansionId);
+              return (
+                <button
+                  key={expansionId}
+                  type="button"
+                  className={`setup-toggle ${enabled ? "is-on" : ""}`}
+                  onClick={() => onToggleExpansion(expansionId)}
+                  aria-pressed={enabled}
+                >
+                  {EXPANSION_DISPLAY_NAMES[expansionId]}
+                </button>
+              );
+            })}
           </div>
-
-          <div className="setup-feature__spacer" />
-
-          <div className="setup-feature__seats">
-            <div className="setup-feature__seats-head">
-              <span className="setup-feature__seats-label">Players at the table</span>
-              <span className="setup-feature__seats-hint">
-                {soloOnly
-                  ? "A solo trial — one seat."
-                  : `This scenario seats ${scenario.minPlayers} to ${scenario.maxPlayers}.`}
-              </span>
-            </div>
-            <div className="setup-count" role="group" aria-label="Number of players">
-              {Array.from({ length: maxPlayers }, (_, index) => {
-                const count = index + 1;
-                const available =
-                  count >= scenario.minPlayers && count <= scenario.maxPlayers;
-                return (
-                  <button
-                    key={`count-${count}`}
-                    type="button"
-                    className={`setup-count__button ${playerCount === count ? "is-on" : ""}`}
-                    disabled={!available}
-                    onClick={() => onPlayerCountChange(count)}
-                    aria-pressed={playerCount === count}
-                    aria-label={`${count} player${count === 1 ? "" : "s"}`}
-                  >
-                    <span className="setup-count__n">{count}</span>
-                    <span className="setup-count__u">{count === 1 ? "player" : "players"}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {enabledExpansions && onToggleExpansion && (
-            <div className="setup-feature__seats">
-              <div className="setup-feature__seats-head">
-                <span className="setup-feature__seats-label">Expansions</span>
-                <span className="setup-feature__seats-hint">
-                  {enabledExpansions.length === 0
-                    ? "Base game only."
-                    : `${enabledExpansions.length} enabled.`}
-                </span>
-              </div>
-              <div className="setup-count setup-expansions" role="group" aria-label="Expansions">
-                {ALL_EXPANSIONS.map((expansionId) => {
-                  const enabled = enabledExpansions.includes(expansionId);
-                  return (
-                    <button
-                      key={expansionId}
-                      type="button"
-                      className={`setup-count__button setup-expansions__button ${enabled ? "is-on" : ""}`}
-                      onClick={() => onToggleExpansion(expansionId)}
-                      aria-pressed={enabled}
-                    >
-                      <span className="setup-expansions__name">
-                        {EXPANSION_DISPLAY_NAMES[expansionId]}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          <div className="setup-feature__foot">
-            <button
-              type="button"
-              className="setup-button setup-button--primary"
-              disabled={!isLaunchable}
-              onClick={onNext}
-            >
-              {nextLabel}
-            </button>
-          </div>
-        </div>
+        )}
       </section>
-    </div>
+
+      <button
+        type="button"
+        className="setup-button setup-button--primary setup-adventure__next"
+        disabled={!isLaunchable}
+        onClick={onNext}
+      >
+        {nextLabel}
+      </button>
+    </main>
   );
 }
