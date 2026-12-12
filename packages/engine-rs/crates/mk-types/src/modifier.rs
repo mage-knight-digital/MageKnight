@@ -520,6 +520,7 @@ impl ModifierEffect {
             ModifierEffect::TerrainCost {
                 terrain: TerrainOrAll::All,
                 replace_cost: Some(cost),
+                coordinate: None,
                 ..
             } => Some(format!("All terrain cost {cost}")),
             ModifierEffect::ExploreCostReduction { amount } => {
@@ -668,6 +669,15 @@ mod tests {
             minimum: 0,
             replace_cost: Some(1),
             coordinate: None,
+        }
+        .describe()
+        .is_none());
+        assert!(ModifierEffect::TerrainCost {
+            terrain: TerrainOrAll::All,
+            amount: 0,
+            minimum: 0,
+            replace_cost: Some(1),
+            coordinate: Some(HexCoord::new(0, 0)),
         }
         .describe()
         .is_none());
