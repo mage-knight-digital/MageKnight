@@ -67,14 +67,14 @@ function getArmorStatContent(body: Document["body"]): HTMLElement {
 
 function expectStrikeCrossesText(strike: Graphics, baseText: Text): void {
   expect(strike).toBeInstanceOf(Graphics);
-  const strikeBounds = strike.getLocalBounds();
-  const baseBounds = baseText.getLocalBounds();
+  const strikeBounds = strike.getBounds();
+  const baseBounds = baseText.getBounds();
   expect(strikeBounds.width).toBeGreaterThan(0);
   expect(strikeBounds.height).toBeGreaterThan(0);
-  expect(strikeBounds.minX).toBeLessThanOrEqual(baseText.x + baseBounds.minX);
-  expect(strikeBounds.maxX).toBeGreaterThanOrEqual(baseText.x + baseBounds.maxX);
-  expect(strikeBounds.minY).toBeGreaterThanOrEqual(baseText.y + baseBounds.minY);
-  expect(strikeBounds.maxY).toBeLessThanOrEqual(baseText.y + baseBounds.maxY);
+  expect(strikeBounds.minX).toBeLessThanOrEqual(baseBounds.minX);
+  expect(strikeBounds.maxX).toBeGreaterThanOrEqual(baseBounds.maxX);
+  expect(strikeBounds.minY).toBeGreaterThanOrEqual(baseBounds.minY);
+  expect(strikeBounds.maxY).toBeLessThanOrEqual(baseBounds.maxY);
 }
 
 describe("EnemyDetailPanel effective armor display", () => {
