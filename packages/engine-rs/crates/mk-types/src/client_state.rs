@@ -343,6 +343,9 @@ pub struct ClientCombatEnemy {
     pub attack: u32,
     pub attack_element: Element,
     pub armor: u32,
+    /// Effective armor after active combat modifiers, city bonuses, Defend, Vampiric, and Elusive rules.
+    #[serde(default)]
+    pub effective_armor: u32,
     pub fame: u32,
     pub resistances: Vec<ResistanceElement>,
     pub abilities: Vec<EnemyAbilityType>,

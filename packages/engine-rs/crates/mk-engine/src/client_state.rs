@@ -499,7 +499,7 @@ fn to_client_combat(
             .enemies
             .iter()
             .filter(|e| !e.is_summoner_hidden)
-            .map(hydrate_combat_enemy)
+            .map(|e| hydrate_combat_enemy(combat, state, e, current_player_id))
             .collect(),
         wounds_this_combat: combat.wounds_this_combat,
         fame_gained: combat.fame_gained,
@@ -510,8 +510,36 @@ fn to_client_combat(
     }
 }
 
-fn hydrate_combat_enemy(enemy: &CombatEnemy) -> ClientCombatEnemy {
+fn hydrate_combat_enemy(
+    combat: &CombatState,
+    state: &GameState,
+    enemy: &CombatEnemy,
+    current_player_id: &PlayerId,
+) -> ClientCombatEnemy {
     let def = get_enemy(enemy.enemy_id.as_str());
+    let armor = def.map(|d| d.armor).unwrap_or(0);
+    let acting_player_id = if combat.enemy_assignments.is_some() {
+        state
+            .players
+            .iter()
+            .find(|p| crate::combat_resolution::player_faces_enemy(combat, p.id.as_str(), enemy))
+            .map(|p| &p.id)
+            .unwrap_or(current_player_id)
+    } else {
+        current_player_id
+    };
+    let effective_armor = def
+        .map(|d| {
+            crate::combat_resolution::effective_enemy_armor(
+                combat,
+                enemy,
+                d,
+                &state.active_modifiers,
+                acting_player_id,
+                0,
+            )
+        })
+        .unwrap_or(armor);
 
     ClientCombatEnemy {
         instance_id: enemy.instance_id.clone(),
@@ -521,7 +549,8 @@ fn hydrate_combat_enemy(enemy: &CombatEnemy) -> ClientCombatEnemy {
         color: def.map(|d| d.color).unwrap_or(EnemyColor::Brown),
         attack: def.map(|d| d.attack).unwrap_or(0),
         attack_element: def.map(|d| d.attack_element).unwrap_or(Element::Physical),
-        armor: def.map(|d| d.armor).unwrap_or(0),
+        armor,
+        effective_armor,
         fame: def.map(|d| d.fame).unwrap_or(0),
         resistances: def
             .map(|d| d.resistances.to_vec())
@@ -965,5 +994,350 @@ mod tests {
         let tied_json = serde_json::to_value(&tied_client).unwrap();
         assert_eq!(tied_json["winningPlayerId"], serde_json::Value::Null);
         assert_eq!(tied_json["finalScoreResult"]["isTied"], serde_json::json!(true));
+    }
+
+    fn make_armor_modifier(
+        id: &str,
+        card_id: &str,
+        player_id: &PlayerId,
+        scope: mk_types::modifier::ModifierScope,
+        amount: i32,
+        minimum: u32,
+    ) -> mk_types::modifier::ActiveModifier {
+        mk_types::modifier::ActiveModifier {
+            id: mk_types::ids::ModifierId::from(id),
+            source: mk_types::modifier::ModifierSource::Card {
+                card_id: CardId::from(card_id),
+                player_id: player_id.clone(),
+            },
+            duration: mk_types::modifier::ModifierDuration::Combat,
+            scope,
+            effect: mk_types::modifier::ModifierEffect::EnemyStat {
+                stat: mk_types::modifier::EnemyStat::Armor,
+                amount,
+                minimum,
+                attack_index: None,
+                per_resistance: false,
+                fortified_amount: None,
+                exclude_resistance: None,
+            },
+            created_at_round: 1,
+            created_by_player_id: player_id.clone(),
+        }
+    }
+
+    #[test]
+    fn combat_enemy_effective_armor_reduction_clamp_and_wire_serde() {
+        use mk_data::cards::CARD_TREMOR;
+        use mk_data::enemies::ENEMY_PROWLERS;
+        use mk_data::enemy_piles::format_enemy_token_id;
+        use mk_types::modifier::ModifierScope;
+
+        let mut state = create_solo_game(42, Hero::Arythea);
+        let player_id = state.players[0].id.clone();
+        crate::combat::execute_enter_combat_entries(
+            &mut state,
+            0,
+            &[crate::combat::CombatEnemyEntry::encounter_only(
+                format_enemy_token_id(ENEMY_PROWLERS, 1).into(),
+                true,
+            )],
+            false,
+            None,
+            crate::combat::EnterCombatOptions::default(),
+        )
+        .unwrap();
+
+        // Unmodified Prowlers: base armor 3 == effective armor 3.
+        let unmodified = to_client_state(&state, &player_id);
+        let enemy = &unmodified.combat.as_ref().unwrap().enemies[0];
+        assert_eq!(enemy.armor, 3);
+        assert_eq!(enemy.effective_armor, 3);
+
+        // Tremor (-3, minimum 1) clamps effective armor at 1 while preserving printed armor 3.
+        state.active_modifiers.push(make_armor_modifier(
+            "mod_tremor",
+            CARD_TREMOR,
+            &player_id,
+            ModifierScope::AllEnemies,
+            -3,
+            1,
+        ));
+
+        let reduced = to_client_state(&state, &player_id);
+        let enemy = &reduced.combat.as_ref().unwrap().enemies[0];
+        assert_eq!(enemy.armor, 3);
+        assert_eq!(enemy.effective_armor, 1);
+
+        // Wire JSON emits camelCase `effectiveArmor`, and snapshots missing it still deserialize.
+        let mut json: serde_json::Value = serde_json::to_value(enemy).unwrap();
+        assert_eq!(json["armor"], 3);
+        assert_eq!(json["effectiveArmor"], 1);
+        json.as_object_mut().unwrap().remove("effectiveArmor");
+        let legacy: ClientCombatEnemy =
+            serde_json::from_value(json).expect("legacy snapshot without effectiveArmor should deserialize");
+        assert_eq!(legacy.armor, 3);
+        assert_eq!(legacy.effective_armor, 0);
+    }
+
+    #[test]
+    fn combat_enemy_effective_armor_respects_arcane_immunity_and_city_bonuses() {
+        use mk_data::cards::CARD_TREMOR;
+        use mk_data::enemies::ENEMY_GRIM_LEGIONNARIES;
+        use mk_data::enemy_piles::format_enemy_token_id;
+        use mk_types::modifier::ModifierScope;
+
+        let mut state = create_solo_game(42, Hero::Arythea);
+        let player_id = state.players[0].id.clone();
+        crate::combat::execute_enter_combat_entries(
+            &mut state,
+            0,
+            &[crate::combat::CombatEnemyEntry::encounter_only(
+                format_enemy_token_id(ENEMY_GRIM_LEGIONNARIES, 1).into(),
+                true,
+            )],
+            true,
+            None,
+            crate::combat::EnterCombatOptions {
+                city_color: Some(BasicManaColor::White),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        state.active_modifiers.push(make_armor_modifier(
+            "mod_tremor",
+            CARD_TREMOR,
+            &player_id,
+            ModifierScope::AllEnemies,
+            -3,
+            1,
+        ));
+
+        // Grim Legionnaries (armor 10, ArcaneImmunity): White City +1 applies, Tremor is ignored.
+        let client = to_client_state(&state, &player_id);
+        let enemy = &client.combat.as_ref().unwrap().enemies[0];
+        assert_eq!(enemy.armor, 10);
+        assert_eq!(enemy.effective_armor, 11);
+
+        // Without White City, ArcaneImmunity still ignores Tremor -> effective_armor == armor.
+        state.combat.as_mut().unwrap().city_color = None;
+        let client = to_client_state(&state, &player_id);
+        let enemy = &client.combat.as_ref().unwrap().enemies[0];
+        assert_eq!(enemy.armor, 10);
+        assert_eq!(enemy.effective_armor, 10);
+    }
+
+    #[test]
+    fn combat_enemy_effective_armor_tracks_elusive_phase_block_and_nullifier() {
+        use mk_data::enemies::ENEMY_ORC_TRACKER;
+        use mk_data::enemy_piles::format_enemy_token_id;
+        use mk_data::skills::SKILL_WOLFHAWK_KNOW_YOUR_PREY;
+        use mk_types::modifier::{
+            ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+        };
+
+        let mut state = create_solo_game(42, Hero::Arythea);
+        let player_id = state.players[0].id.clone();
+        crate::combat::execute_enter_combat_entries(
+            &mut state,
+            0,
+            &[crate::combat::CombatEnemyEntry::encounter_only(
+                format_enemy_token_id(ENEMY_ORC_TRACKER, 1).into(),
+                true,
+            )],
+            false,
+            None,
+            crate::combat::EnterCombatOptions::default(),
+        )
+        .unwrap();
+
+        // Orc Tracker: printed armor 3, elusive armor 6 across RangedSiege, Block, AssignDamage, unblocked Attack.
+        for phase in [
+            CombatPhase::RangedSiege,
+            CombatPhase::Block,
+            CombatPhase::AssignDamage,
+            CombatPhase::Attack,
+        ] {
+            state.combat.as_mut().unwrap().phase = phase;
+            let client = to_client_state(&state, &player_id);
+            let enemy = &client.combat.as_ref().unwrap().enemies[0];
+            assert_eq!(enemy.armor, 3);
+            assert_eq!(
+                enemy.effective_armor, 6,
+                "unblocked Orc Tracker should show elusive armor 6 in {phase:?}"
+            );
+        }
+
+        // Blocked in Attack phase drops effective armor back to base 3.
+        state.combat.as_mut().unwrap().enemies[0].is_blocked = true;
+        let client = to_client_state(&state, &player_id);
+        let enemy = &client.combat.as_ref().unwrap().enemies[0];
+        assert_eq!(enemy.armor, 3);
+        assert_eq!(enemy.effective_armor, 3);
+
+        // Unblocked in RangedSiege with Know Your Prey nullifying Elusive also shows base 3.
+        let combat = state.combat.as_mut().unwrap();
+        combat.phase = CombatPhase::RangedSiege;
+        combat.enemies[0].is_blocked = false;
+        let enemy_instance_id = combat.enemies[0].instance_id.as_str().to_string();
+        state.active_modifiers.push(ActiveModifier {
+            id: mk_types::ids::ModifierId::from("mod_nullify_elusive"),
+            source: ModifierSource::Skill {
+                skill_id: SkillId::from(SKILL_WOLFHAWK_KNOW_YOUR_PREY),
+                player_id: player_id.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::OneEnemy {
+                enemy_id: enemy_instance_id,
+            },
+            effect: ModifierEffect::AbilityNullifier {
+                ability: Some(EnemyAbilityType::Elusive),
+                ignore_arcane_immunity: false,
+            },
+            created_at_round: 1,
+            created_by_player_id: player_id.clone(),
+        });
+        let client = to_client_state(&state, &player_id);
+        let enemy = &client.combat.as_ref().unwrap().enemies[0];
+        assert_eq!(enemy.armor, 3);
+        assert_eq!(enemy.effective_armor, 3);
+    }
+
+    #[test]
+    fn combat_enemy_effective_armor_handles_increases_and_net_zero_cancellation() {
+        use mk_data::cards::CARD_CHILL;
+        use mk_data::enemies::ENEMY_PROWLERS;
+        use mk_data::enemy_piles::format_enemy_token_id;
+        use mk_types::modifier::ModifierScope;
+
+        let mut state = create_solo_game(42, Hero::Arythea);
+        let player_id = state.players[0].id.clone();
+        crate::combat::execute_enter_combat_entries(
+            &mut state,
+            0,
+            &[crate::combat::CombatEnemyEntry::encounter_only(
+                format_enemy_token_id(ENEMY_PROWLERS, 1).into(),
+                true,
+            )],
+            true,
+            None,
+            crate::combat::EnterCombatOptions {
+                city_color: Some(BasicManaColor::White),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let enemy_instance_id = state.combat.as_ref().unwrap().enemies[0]
+            .instance_id
+            .as_str()
+            .to_string();
+
+        // White City (+1) + Defend (+2) + Vampiric (+1) => 3 + 4 = 7.
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.defend_bonuses.insert(enemy_instance_id.clone(), 2);
+            combat.vampiric_armor_bonus.insert(enemy_instance_id.clone(), 1);
+        }
+        let increased = to_client_state(&state, &player_id);
+        let enemy = &increased.combat.as_ref().unwrap().enemies[0];
+        assert_eq!(enemy.armor, 3);
+        assert_eq!(enemy.effective_armor, 7);
+
+        // Net-zero cancellation: White City (+1) + -1 armor modifier => effective_armor == armor (3).
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.defend_bonuses.clear();
+            combat.vampiric_armor_bonus.clear();
+        }
+        state.active_modifiers.push(make_armor_modifier(
+            "mod_minus_one",
+            CARD_CHILL,
+            &player_id,
+            ModifierScope::OneEnemy {
+                enemy_id: enemy_instance_id,
+            },
+            -1,
+            1,
+        ));
+        let cancelled = to_client_state(&state, &player_id);
+        let enemy = &cancelled.combat.as_ref().unwrap().enemies[0];
+        assert_eq!(enemy.armor, 3);
+        assert_eq!(enemy.effective_armor, 3);
+    }
+
+    #[test]
+    fn combat_enemy_effective_armor_preserves_owner_modifiers_during_coop_assign_damage() {
+        use std::collections::BTreeMap;
+        use mk_data::cards::CARD_TREMOR;
+        use mk_data::enemies::{ENEMY_PROWLERS, ENEMY_WOLF_RIDERS};
+        use mk_data::enemy_piles::format_enemy_token_id;
+        use mk_types::modifier::ModifierScope;
+
+        const ENEMY_0: &str = "enemy_0";
+        const ENEMY_1: &str = "enemy_1";
+
+        let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        let p0 = state.players[0].id.clone();
+        let p1 = state.players[1].id.clone();
+
+        let mut assignments = BTreeMap::new();
+        assignments.insert(p0.as_str().to_string(), vec![ENEMY_0.to_string()]);
+        assignments.insert(p1.as_str().to_string(), vec![ENEMY_1.to_string()]);
+
+        crate::combat::execute_enter_combat_entries(
+            &mut state,
+            0,
+            &[
+                crate::combat::CombatEnemyEntry::encounter_only(
+                    format_enemy_token_id(ENEMY_PROWLERS, 1).into(),
+                    true,
+                ),
+                crate::combat::CombatEnemyEntry::encounter_only(
+                    format_enemy_token_id(ENEMY_WOLF_RIDERS, 1).into(),
+                    true,
+                ),
+            ],
+            true,
+            None,
+            crate::combat::EnterCombatOptions {
+                enemy_assignments: Some(assignments),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        // Player 0 casts Tremor (AllEnemies, -2): applies only to p0's assigned enemy (enemy_0).
+        state.active_modifiers.push(make_armor_modifier(
+            "mod_p0_tremor",
+            CARD_TREMOR,
+            &p0,
+            ModifierScope::AllEnemies,
+            -2,
+            1,
+        ));
+
+        // Advance to AssignDamage with enemy_0 already blocked so cooperative_damage_assignee rotates to Player 1.
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::AssignDamage;
+            combat.enemies[0].is_blocked = true;
+        }
+
+        // Verify current_player_id really rotated to Player 1 (proves the guard isn't masked).
+        let view_p1 = to_client_state(&state, &p1);
+        assert_eq!(view_p1.current_player_id, p1);
+        let enemies_p1 = &view_p1.combat.as_ref().unwrap().enemies;
+        assert_eq!(enemies_p1[0].armor, 3);
+        assert_eq!(enemies_p1[0].effective_armor, 1);
+        assert_eq!(enemies_p1[1].armor, 4);
+        assert_eq!(enemies_p1[1].effective_armor, 4);
+
+        // Player 0's view also sees the exact same per-owner effective armor.
+        let view_p0 = to_client_state(&state, &p0);
+        let enemies_p0 = &view_p0.combat.as_ref().unwrap().enemies;
+        assert_eq!(enemies_p0[0].effective_armor, 1);
+        assert_eq!(enemies_p0[1].effective_armor, 4);
     }
 }

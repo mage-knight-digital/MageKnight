@@ -1,6 +1,6 @@
 import { describe, expect, it, mock, spyOn } from "bun:test";
 import { type Application, Assets, Container, Graphics, Sprite, Text, Texture } from "pixi.js";
-import { act, useEffect, type ReactNode } from "react";
+import { act, useEffect } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   CARD_MARCH,
@@ -32,7 +32,7 @@ import { CinematicProvider } from "../src/contexts/CinematicContext";
 import { DebugDisplayProvider } from "../src/contexts/DebugDisplayContext";
 import { GameIntroProvider } from "../src/contexts/GameIntroContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
-import { PixiAppProvider, usePixiApp } from "../src/contexts/PixiAppContext";
+import { PixiAppProvider } from "../src/contexts/PixiAppContext";
 import { CardInteractionProvider } from "../src/components/CardInteraction";
 import { PieMenuRenderer } from "../src/components/CardInteraction/PieMenuRenderer";
 import { PixiPieMenu } from "../src/components/CardActionMenu/PixiPieMenu";
@@ -56,6 +56,7 @@ import {
 import {
   createMockPixiApp,
   createPixiDomHarness,
+  PixiTestBinder,
   spyMockPixiApplicationInit,
 } from "./helpers/pixiDomHarness";
 
@@ -163,27 +164,6 @@ function advanceTicker(app: Application, deltaMs = 1500): void {
   const now = performance.now();
   app.ticker.update(now);
   app.ticker.update(now + deltaMs);
-}
-
-function PixiTestBinder({
-  app,
-  overlayLayer,
-  children,
-}: {
-  app: Application;
-  overlayLayer: Container;
-  children: ReactNode;
-}) {
-  const { setApp, setOverlayLayer } = usePixiApp();
-  useEffect(() => {
-    setApp(app);
-    setOverlayLayer(overlayLayer);
-    return () => {
-      setApp(null);
-      setOverlayLayer(null);
-    };
-  }, [app, overlayLayer, setApp, setOverlayLayer]);
-  return <>{children}</>;
 }
 
 function collectDescendants<T>(
