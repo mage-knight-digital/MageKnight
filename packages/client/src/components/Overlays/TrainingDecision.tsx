@@ -1,10 +1,13 @@
 import { useCallback, useMemo } from "react";
-import type { ClientPlayer } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { extractTrainingOptions } from "../../rust/legalActionUtils";
-import { PENDING_KIND_TRAINING, type LegalAction } from "../../rust/types";
+import {
+  PENDING_KIND_TRAINING,
+  type ClientPlayer,
+  type LegalAction,
+} from "../../rust/types";
 import {
   IndexedCardChoiceView,
   buildIndexedCardChoiceModel,

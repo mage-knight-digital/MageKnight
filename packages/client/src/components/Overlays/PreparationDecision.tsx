@@ -1,9 +1,8 @@
 import { useCallback, useMemo } from "react";
-import type { CardId } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { CardSelectionOverlay } from "./CardSelectionOverlay";
-import { actionData } from "../../rust/types";
+import { actionData, type CardId } from "../../rust/types";
 
 export function PreparationDecision() {
   const { sendAction, legalActions } = useGame();
@@ -51,7 +50,7 @@ export function PreparationDecision() {
 
   return (
     <CardSelectionOverlay
-      cards={deckSnapshot as readonly CardId[]}
+      cards={deckSnapshot}
       instruction="Preparation: Choose a card from your deck to add to your hand"
       minSelect={1}
       maxSelect={1}

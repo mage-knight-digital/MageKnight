@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import {
-  UNITS,
+  getUnit,
   UNIT_ABILITY_ATTACK,
   UNIT_ABILITY_BLOCK,
   UNIT_ABILITY_BRUTAL,
@@ -26,7 +26,6 @@ import {
   type ManaColor,
   type UnitAbility,
   type UnitAbilityType,
-  type UnitId,
 } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import type { UnitActivation } from "../../rust/legalActionUtils";
@@ -48,7 +47,7 @@ export interface UnitAbilityMenuProps {
   /** The unit being acted on */
   unitInstanceId: string;
   /** Unit ID for definition lookup */
-  unitId: UnitId;
+  unitId: string;
   /** Legal ActivateUnit actions available for this unit */
   activations: readonly UnitActivation[];
   /** Position for menu placement (unit's bounding rect) */
@@ -100,10 +99,10 @@ function formatAbilityLabel(abilityDef: UnitAbility): { name: string; value?: nu
  * Build display items for all abilities on a unit paired with legal ActivateUnit actions.
  */
 export function buildUnitAbilityItems(
-  unitId: UnitId,
+  unitId: string,
   activations: readonly UnitActivation[]
 ): UnitAbilityItem[] {
-  const unitDef = UNITS[unitId];
+  const unitDef = getUnit(unitId);
   const byIndex = new Map<number, LegalAction>();
   for (const activation of activations) {
     byIndex.set(activation.abilityIndex, activation.action);
@@ -166,7 +165,7 @@ export function UnitAbilityMenu({
   const { sendAction } = useGame();
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const unitDef = UNITS[unitId];
+  const unitDef = getUnit(unitId);
   const abilityItems = useMemo(
     () => buildUnitAbilityItems(unitId, activations),
     [unitId, activations]

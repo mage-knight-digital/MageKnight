@@ -7,7 +7,6 @@ import { PixiTacticCarousel } from "./PixiTacticCarousel";
 import { UnitAbilityMenu } from "./UnitAbilityMenu";
 import {
   type CardId,
-  type UnitId,
   type ManaColor,
   type PlayableCard,
   type SidewaysAs,
@@ -28,7 +27,7 @@ import { isEditableHotkeyTarget, matchesHotkey } from "../../utils/hotkeys";
 type MenuState =
   | { type: "none" }
   | { type: "card-action"; cardIndex: number; sourceRect: DOMRect }
-  | { type: "unit-action"; unitIndex: number; unitInstanceId: string; unitId: UnitId; sourceRect: DOMRect };
+  | { type: "unit-action"; unitIndex: number; unitInstanceId: string; unitId: string; sourceRect: DOMRect };
 
 const NO_MENU_STATE: MenuState = { type: "none" };
 
@@ -186,9 +185,9 @@ export function PlayerHand({ onOfferViewChange }: PlayerHandProps = {}) {
     return map;
   }, [cardActions]);
 
-  // Cast hand to array - memoized for stable reference
+  // Memoized hand array for stable reference across PixiJS renders
   const handArray = useMemo(
-    () => (player?.hand ?? []) as readonly CardId[],
+    () => player?.hand ?? [],
     [player?.hand]
   );
 
@@ -298,7 +297,7 @@ export function PlayerHand({ onOfferViewChange }: PlayerHandProps = {}) {
   }, []);
 
   // Early return after all hooks
-  if (!player || !Array.isArray(player.hand) || !state) {
+  if (!player || !state) {
     return null;
   }
 

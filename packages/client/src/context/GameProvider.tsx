@@ -10,7 +10,6 @@ import {
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_ONLINE,
   ROUND_PHASE_PLAYER_TURNS,
-  type ClientGameState,
   type GameConfig,
   type HeroId,
   type RustEvent,
@@ -38,7 +37,7 @@ import {
   WS_CLOSE_SESSION_SUPERSEDED,
   clearOnlineSession,
   formatOnlineError,
-  type ClientGameState as WireClientGameState,
+  type ClientGameState,
   type ClientPlayer,
   type ConnectionStatus,
   type LegalAction,
@@ -65,7 +64,7 @@ interface GameProviderProps {
 }
 
 interface GameUpdatePayload {
-  readonly state: WireClientGameState;
+  readonly state: ClientGameState;
   readonly legalActions: LegalAction[];
   readonly epoch: number;
   readonly events: readonly RustEvent[];
@@ -95,7 +94,7 @@ function hasUnredactedPending(player: ClientPlayer): boolean {
  * and `currentPlayerId` when `viewerPlayerId` is absent.
  */
 export function resolveHotseatViewerPlayerId(
-  state: WireClientGameState
+  state: ClientGameState
 ): string {
   if (state.viewerPlayerId && state.viewerPlayerId.length > 0) {
     return state.viewerPlayerId;
@@ -229,7 +228,7 @@ export function GameProvider(props: GameProviderProps) {
   const epochRef = useRef(0);
   const inFlightEpochRef = useRef<number | null>(null);
   const pendingHotseatUpdateRef = useRef<GameUpdatePayload | null>(null);
-  const stateRef = useRef<WireClientGameState | null>(null);
+  const stateRef = useRef<ClientGameState | null>(null);
   const visiblePlayerIdRef = useRef(visiblePlayerId);
   const rustConnectionStatusRef = useRef<ConnectionStatus | null>(null);
   const awaitingAuthoritativeSnapshotRef = useRef(true);
@@ -266,10 +265,9 @@ export function GameProvider(props: GameProviderProps) {
 
   const applyGameUpdate = useCallback(
     (update: GameUpdatePayload, replaceEvents = false) => {
-      const legacyState = update.state as unknown as ClientGameState;
       stateRef.current = update.state;
       inFlightEpochRef.current = null;
-      setState(legacyState);
+      setState(update.state);
       setLegalActions([...update.legalActions]);
       setEpoch(update.epoch);
       epochRef.current = update.epoch;
@@ -304,7 +302,7 @@ export function GameProvider(props: GameProviderProps) {
 
       if (import.meta.env.DEV) {
         (window as unknown as { __MAGE_KNIGHT_STATE__: ClientGameState }).
-          __MAGE_KNIGHT_STATE__ = legacyState;
+          __MAGE_KNIGHT_STATE__ = update.state;
       }
     },
     [isHotseat, isOnline]

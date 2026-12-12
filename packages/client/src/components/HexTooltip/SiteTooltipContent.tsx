@@ -8,8 +8,9 @@
  * - Special rules (night mana, no units, etc.)
  */
 
-import type { ClientSite, ClientHexEnemy, ClientPlayer, TimeOfDay } from "@mage-knight/shared";
+import type { TimeOfDay } from "@mage-knight/shared";
 import { TIME_OF_DAY_NIGHT, getSiteTooltipInfo } from "@mage-knight/shared";
+import type { ClientHexEnemy, ClientPlayer, ClientSite } from "../../rust";
 import { CityShieldSummary } from "../CityShieldSummary/CityShieldSummary";
 import { CrystalIcon, GameIcon } from "../Icons";
 import { formatCityName } from "../../utils/formatCityName";
@@ -66,7 +67,7 @@ function getSiteInfo({ site, timeOfDay, enemies }: GetSiteInfoOptions): SiteInfo
   const hasUnrevealedEnemies = enemies?.some(e => !e.isRevealed) ?? false;
 
   // Get mine color for context (if applicable)
-  const mineColor = site.mineColor as "white" | "green" | "red" | "blue" | undefined;
+  const mineColor = site.mineColor ?? undefined;
 
   const sharedInfo = getSiteTooltipInfo({
     siteType: site.siteType,

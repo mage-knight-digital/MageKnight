@@ -56,15 +56,13 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
   const [offerViewInitialTab, setOfferViewInitialTab] = useState<OfferPane>("units");
   const [isHealingOverlayOpen, setIsHealingOverlayOpen] = useState(false);
 
-  // Show combat overlay when in combat
-  // Note: We check state.combat existence, not validActions.combat
-  // validActions.combat may be undefined during choice resolution, but we still want
-  // to show the combat scene (enemies, phase rail, etc.) while the player makes their choice
-  const inCombat = state?.combat != null;
+  // Show combat overlay whenever state.combat is active, including during pending choice
+  // resolution when combat actions may be temporarily paused while the player chooses.
+  const activeCombat = state?.combat ?? null;
 
 
   // Register combat as an overlay to disable hex tooltips during combat
-  useRegisterOverlay(inCombat);
+  useRegisterOverlay(activeCombat !== null);
 
   // Handle offer view state from PlayerHand
   const handleOfferViewChange = useCallback((isVisible: boolean) => {
@@ -110,7 +108,7 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
   const appClassName = [
     "app",
     shouldDimForTactics && "app--tactic-selection",
-    inCombat && "app--combat",
+    activeCombat !== null && "app--combat",
     isInCinematic && "app--cinematic",
     isOverlayActive && "app--overlay-active",
   ].filter(Boolean).join(" ");
@@ -150,10 +148,10 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
       />
       <CooperativeAssaultOverlay />
       <GameOverOverlay onReturnToMenu={onReturnToMenu} />
-      {inCombat && (
+      {activeCombat && (
         <>
-          <PixiCombatOverlay combat={state.combat} />
-          <CombatOverlay combat={state.combat} />
+          <PixiCombatOverlay combat={activeCombat} />
+          <CombatOverlay combat={activeCombat} />
         </>
       )}
 
@@ -169,7 +167,7 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
             onNavigateToSpellOffer={handleNavigateToSpellOffer}
             onOpenHealing={handleOpenHealing}
           />
-          {!inCombat && <ManaSourceOverlay />}
+          {!activeCombat && <ManaSourceOverlay />}
         </div>
       </main>
 

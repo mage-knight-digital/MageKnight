@@ -4,7 +4,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
   CARD_MARCH,
   CARD_RAGE,
-  type ClientPlayer,
 } from "@mage-knight/shared";
 import {
   createMinimalPlayer,
@@ -70,7 +69,7 @@ function createRustArtifactFixture(): ArtifactData {
             players: [
               {
                 ...basePlayer,
-                selectedTactic: "early_bird" as ClientPlayer["selectedTactic"],
+                selectedTactic: "early_bird",
               },
             ],
           },

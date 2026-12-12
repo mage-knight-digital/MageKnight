@@ -18,12 +18,11 @@
 import { useEffect, useRef, useState, useMemo, useCallback } from "react";
 import { Sprite, Graphics, Container, Text, type Texture } from "pixi.js";
 import {
-  UNITS,
+  getUnit,
   UNIT_TYPE_ELITE,
   UNIT_STATE_READY,
-  type ClientPlayerUnit,
-  type UnitId,
 } from "@mage-knight/shared";
+import type { ClientPlayerUnit } from "../../rust/types";
 import { getUnitTexture, getPlaceholderTexture } from "../../utils/pixiTextureLoader";
 import { loadAtlas } from "../../utils/cardAtlas";
 import { playSound } from "../../utils/audioManager";
@@ -287,7 +286,7 @@ export function PixiUnitCarousel({
       // Preload all textures
       const textures: Texture[] = await Promise.all(
         units.map((unit) =>
-          unit ? getUnitTexture(unit.unitId as UnitId) : Promise.resolve(getPlaceholderTexture())
+          unit ? getUnitTexture(unit.unitId) : Promise.resolve(getPlaceholderTexture())
         )
       );
 
@@ -300,7 +299,7 @@ export function PixiUnitCarousel({
         if (!pos) continue;
 
         const texture = textures[i];
-        const unitDef = UNITS[unit.unitId];
+        const unitDef = getUnit(unit.unitId);
         const isElite = unitDef?.type === UNIT_TYPE_ELITE;
         const isReady = unit.state === UNIT_STATE_READY;
         const isWounded = unit.wounded;
@@ -373,11 +372,8 @@ export function PixiUnitCarousel({
 
         // Status badge for wounded/exhausted
         if (isWounded || !isReady) {
-          const woundCount =
-            (unit as typeof unit & { readonly woundCount?: number }).woundCount ??
-            (isWounded ? 1 : 0);
           const badgeText = isWounded
-            ? woundCount >= 2
+            ? unit.woundCount >= 2
               ? "Poisoned (2)"
               : "Wounded"
             : "Exhausted";

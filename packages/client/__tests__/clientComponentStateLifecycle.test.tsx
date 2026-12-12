@@ -16,11 +16,6 @@ import {
   UNIT_PEASANTS,
   UNIT_STATE_READY,
   UNIT_UTEM_SWORDSMEN,
-  type CardId,
-  type ClientCombatState,
-  type ClientHexEnemy,
-  type ClientHexState,
-  type ClientSite,
 } from "@mage-knight/shared";
 import { CardMenuPositionProvider } from "../src/context/CardMenuPositionContext";
 import { GameContext } from "../src/context/GameContext";
@@ -45,7 +40,14 @@ import {
   SiteTooltipContent,
 } from "../src/components/HexTooltip";
 import { PixiCardSelectionOverlay } from "../src/components/Overlays/PixiCardSelectionOverlay";
-import type { LegalAction } from "../src/rust/types";
+import type {
+  CardId,
+  ClientCombatState,
+  ClientHexEnemy,
+  ClientHexState,
+  ClientSite,
+  LegalAction,
+} from "../src/rust/types";
 import { loadAtlas } from "../src/utils/cardAtlas";
 import { disposeAllTextures } from "../src/utils/pixiTextureLoader";
 import {
@@ -121,6 +123,8 @@ describe("tooltip animation stagger indices", () => {
       owner: null,
       isConquered: false,
       isBurned: false,
+      cityColor: null,
+      mineColor: null,
     };
 
     const animatedHtml = renderToStaticMarkup(
@@ -156,7 +160,7 @@ describe("tooltip animation stagger indices", () => {
     const enemies: ClientHexEnemy[] = [
       { tokenId: `${ENEMY_ORC}_1`, color: "green", isRevealed: true },
       { tokenId: "unknown_beast_1", color: "brown", isRevealed: true },
-      { color: "gray", isRevealed: false },
+      { tokenId: null, color: "gray", isRevealed: false },
     ];
 
     const animatedHtml = renderToStaticMarkup(
@@ -185,16 +189,17 @@ describe("tooltip animation stagger indices", () => {
     const hex: ClientHexState = {
       coord: { q: 0, r: 0 },
       terrain: "plains",
-      tileId: "tile_a",
+      tileId: "starting_a",
       site: {
         siteType: SITE_VILLAGE,
         owner: null,
         isConquered: false,
         isBurned: false,
+        cityColor: null,
+        mineColor: null,
       },
       enemies: [],
       rampagingEnemies: [],
-      ruinsToken: null,
       shieldTokens: [],
     };
     const html = renderToStaticMarkup(
@@ -623,16 +628,17 @@ describe("PixiHexGrid site action list lifecycle", () => {
     const villageHex: ClientHexState = {
       coord: { q: 0, r: 0 },
       terrain: "plains",
-      tileId: "tile_a",
+      tileId: "starting_a",
       site: {
         siteType: SITE_VILLAGE,
         owner: null,
         isConquered: false,
         isBurned: false,
+        cityColor: null,
+        mineColor: null,
       },
       enemies: [],
       rampagingEnemies: [],
-      ruinsToken: null,
       shieldTokens: [],
     };
     const siteLegalActions: LegalAction[] = ["BeginInteraction"];
@@ -752,8 +758,10 @@ describe("PlayerHand unit click with updated playerUnits", () => {
                   {
                     instanceId: "unit_0",
                     unitId,
+                    level: 1,
                     state: UNIT_STATE_READY,
                     wounded: false,
+                    woundCount: 0,
                   },
                 ],
               }),

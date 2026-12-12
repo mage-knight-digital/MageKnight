@@ -9,8 +9,9 @@
  */
 
 import { Graphics, Text, TextStyle } from "pixi.js";
-import type { HexCoord, ClientHexState } from "@mage-knight/shared";
+import type { HexCoord } from "@mage-knight/shared";
 import { hexKey } from "@mage-knight/shared";
+import type { ClientHexState } from "../../../../rust";
 import { hexToPixel, getHexVertices, rotatePoint } from "../hexMath";
 import type { WorldLayers, PixelPosition } from "../types";
 import { HEX_SIZE } from "../types";

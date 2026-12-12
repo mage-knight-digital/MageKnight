@@ -7,7 +7,7 @@
  * - "site_reward_choice": choose a spell, advanced action, or unit reward (SelectReward / DisbandUnitForReward / ForfeitUnitReward)
  */
 
-import { UNITS, type CardId, type UnitId } from "@mage-knight/shared";
+import { getUnit } from "@mage-knight/shared";
 import { useCallback, useMemo, useState } from "react";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { useGame } from "../../hooks/useGame";
@@ -17,6 +17,7 @@ import {
   extractCrystalRollColorOptions,
   extractRewardSelectionActions,
 } from "../../rust/legalActionUtils";
+import type { CardId } from "../../rust/types";
 import { CardSelectionOverlay } from "./CardSelectionOverlay";
 import "./RewardSelection.css";
 
@@ -39,7 +40,7 @@ function formatCardName(cardId: string): string {
 }
 
 function getUnitDisplayName(unitId: string): string {
-  return UNITS[unitId as UnitId]?.name ?? formatCardName(unitId);
+  return getUnit(unitId)?.name ?? formatCardName(unitId);
 }
 
 export function RewardSelection() {
@@ -69,7 +70,7 @@ export function RewardSelection() {
   );
 
   const artifactCardIds = useMemo(
-    () => artifactOptions.map((opt) => opt.cardId as CardId),
+    () => artifactOptions.map((opt) => opt.cardId),
     [artifactOptions]
   );
 
@@ -79,7 +80,7 @@ export function RewardSelection() {
   );
 
   const spellOrAaCardIds = useMemo(
-    () => spellOrAaOptions.map((opt) => opt.cardId as CardId),
+    () => spellOrAaOptions.map((opt) => opt.cardId),
     [spellOrAaOptions]
   );
 

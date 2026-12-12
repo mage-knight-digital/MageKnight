@@ -7,11 +7,10 @@
  */
 
 import { useCallback, useMemo } from "react";
-import type { CardId } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { CardSelectionOverlay } from "./CardSelectionOverlay";
-import { actionData } from "../../rust/types";
+import { actionData, type CardId } from "../../rust/types";
 
 export function CrystalJoyReclaimDecision() {
   const { sendAction, legalActions } = useGame();

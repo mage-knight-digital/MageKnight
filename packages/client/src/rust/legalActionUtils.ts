@@ -10,19 +10,17 @@ import {
   CARD_WOUND,
   RECRUIT_SITE_MONASTERY,
   RECRUIT_SITE_VILLAGE,
-  UNITS,
-  type ClientPlayer,
-  type UnitId,
+  getUnit,
   type UnitState,
 } from "@mage-knight/shared";
 import {
   ACTION_CANCEL_COOPERATIVE_PROPOSAL,
   ACTION_PROPOSE_COOPERATIVE_ASSAULT,
   ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
+  type ClientGameState,
+  type ClientPlayer,
   type LegalAction,
-  type RustClientGameState,
-  type RustClientPlayerFields,
-  type RustClientUnitFields,
+  type UnitId,
   actionType,
   actionData,
 } from "./types";
@@ -1005,7 +1003,7 @@ export interface HealingAllocationEvaluation {
 }
 
 function formatUnitDisplayName(unitId: string): string {
-  return UNITS[unitId as UnitId]?.name
+  return getUnit(unitId)?.name
     ?? unitId
       .split("_")
       .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
@@ -1014,7 +1012,7 @@ function formatUnitDisplayName(unitId: string): string {
 
 /** Compute healing budget and targets for the Healing Allocation UI. */
 export function computeHealingBudget(
-  player: ClientPlayer & RustClientPlayerFields,
+  player: ClientPlayer,
   siteType: string | null | undefined,
   legalActions: readonly LegalAction[],
 ): HealingBudgetSummary {
@@ -1024,7 +1022,7 @@ export function computeHealingBudget(
     healCost !== null &&
     !player.isResting &&
     player.reputation !== -7 &&
-    (Boolean(player.isInteracting) || siteInfo.canHealAtSite);
+    (player.isInteracting || siteInfo.canHealAtSite);
 
   const repPending =
     isSiteMode && !player.reputationBonusAppliedThisTurn
@@ -1035,26 +1033,21 @@ export function computeHealingBudget(
     : 0;
   const buyableHealingPoints =
     isSiteMode && healCost !== null ? Math.floor(effectiveInfluence / healCost) : 0;
-  const poolHealingPoints = Math.max(0, player.healingPoints ?? 0);
+  const poolHealingPoints = Math.max(0, player.healingPoints);
   const totalAvailablePoints = buyableHealingPoints + poolHealingPoints;
 
-  const heroWoundsInHand = Array.isArray(player.hand)
-    ? player.hand.filter((card) => card === CARD_WOUND).length
-    : 0;
+  const heroWoundsInHand = player.hand.filter((card) => card === CARD_WOUND).length;
 
   const woundedUnits: WoundedUnitHealingInfo[] = [];
-  for (const rawUnit of player.units) {
-    const unit = rawUnit as typeof rawUnit & RustClientUnitFields;
-    const woundCount = unit.woundCount ?? (unit.wounded ? 1 : 0);
-    if (!unit.wounded || woundCount <= 0) continue;
-    const level = unit.level ?? UNITS[unit.unitId]?.level ?? 1;
+  for (const unit of player.units) {
+    if (!unit.wounded || unit.woundCount <= 0) continue;
     woundedUnits.push({
       instanceId: unit.instanceId,
       unitId: unit.unitId,
       name: formatUnitDisplayName(unit.unitId),
-      level,
-      woundCount,
-      isPoisoned: woundCount >= 2,
+      level: unit.level,
+      woundCount: unit.woundCount,
+      isPoisoned: unit.woundCount >= 2,
       state: unit.state,
     });
   }
@@ -1308,9 +1301,9 @@ export function extractCooperativeAssaultActions(
  * and no combat is active, allowing cooperative assault controls to render.
  */
 export function isCooperativeAssaultViewerReady(
-  state: RustClientGameState | null,
+  state: ClientGameState | null,
   playerId: string | null | undefined,
-): state is RustClientGameState {
+): state is ClientGameState {
   if (!state || !playerId || state.combat != null) return false;
   if (state.viewerPlayerId && state.viewerPlayerId !== playerId) return false;
   return true;
@@ -1321,7 +1314,7 @@ export function isCooperativeAssaultViewerReady(
  * `coopActions` includes a server response action.
  */
 export function isCooperativeProposalResponder(
-  proposal: RustClientGameState["pendingCooperativeAssault"],
+  proposal: ClientGameState["pendingCooperativeAssault"],
   playerId: string,
   coopActions: CooperativeAssaultActions,
 ): boolean {
@@ -1338,7 +1331,7 @@ export function isCooperativeProposalResponder(
  * response action.
  */
 export function isCooperativeAssaultResponder(
-  state: RustClientGameState | null,
+  state: ClientGameState | null,
   playerId: string | null | undefined,
   actions: readonly LegalAction[],
 ): boolean {

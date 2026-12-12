@@ -122,19 +122,3 @@ export function getHeroTokenUrl(heroId: string): string {
   // Octagonal agon portrait tokens used on the board and setup splash (not circular chips).
   return assetUrl(`heroes/${heroId}_card.png`);
 }
-
-/**
- * Get the URL for a ruins token face image.
- * Used when the token is revealed (face-up).
- */
-export function getRuinsTokenFaceUrl(tokenId: string): string {
-  return assetUrl(`sites/ruins/${tokenId}.png`);
-}
-
-/**
- * Get the URL for the ruins token back image.
- * All unrevealed ruins tokens show the same yellow back.
- */
-export function getRuinsTokenBackUrl(): string {
-  return assetUrl("enemies/backs/yellow.png");
-}

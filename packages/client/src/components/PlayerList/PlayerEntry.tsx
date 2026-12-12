@@ -1,4 +1,4 @@
-import type { ClientPlayer } from "@mage-knight/shared";
+import type { ClientPlayer } from "../../rust";
 import "./PlayerEntry.css";
 
 interface PlayerEntryProps {

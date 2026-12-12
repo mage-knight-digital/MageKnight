@@ -4,7 +4,6 @@ import {
   HERO_ARYTHEA,
   UNIT_STATE_READY,
   UNIT_THUGS,
-  type ClientCombatState,
 } from "@mage-knight/shared";
 import { GameContext } from "../src/context/GameContext";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
@@ -15,7 +14,7 @@ import {
   shouldOpenDamageAssignmentPanel,
 } from "../src/components/Combat/CombatOverlay";
 import { DamageAssignmentPanel } from "../src/components/Combat/DamageAssignmentPanel";
-import type { LegalAction } from "../src/rust/types";
+import type { ClientCombatState, LegalAction } from "../src/rust/types";
 import {
   createMinimalPlayer,
   createMinimalState,
@@ -29,19 +28,20 @@ function createCombatState(): ClientCombatState {
     enemies: [
       {
         instanceId: "enemy_0",
-        enemyId: "ironclads" as never,
+        enemyId: "ironclads",
         name: "Ironclads",
-        color: "green" as never,
+        color: "green",
         attack: 4,
         attackElement: "physical",
         armor: 3,
+        effectiveArmor: 3,
         fame: 4,
         resistances: ["physical"],
         abilities: ["brutal"],
         attacks: null,
         isBlocked: false,
         isDefeated: false,
-      } as unknown as ClientCombatState["enemies"][number],
+      },
     ],
     woundsThisCombat: 0,
     fameGained: 0,
@@ -63,8 +63,10 @@ function createThugsCombatState(combat: ClientCombatState) {
           {
             instanceId: "unit_thug_0",
             unitId: UNIT_THUGS,
+            level: 1,
             state: UNIT_STATE_READY,
             wounded: false,
+            woundCount: 0,
           },
         ],
       }),

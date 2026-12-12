@@ -8,8 +8,8 @@
  */
 
 import { useEffect, useState } from "react";
-import type { SiteOptions, TimeOfDay, ClientHexEnemy, EnemyAbilityType, UnitId } from "@mage-knight/shared";
-import type { ClientHexState, ClientSite, RecruitSite } from "@mage-knight/shared";
+import type { SiteOptions, TimeOfDay, EnemyAbilityType, RecruitSite } from "@mage-knight/shared";
+import type { ClientHexEnemy, ClientHexState, ClientSite } from "../../rust";
 import {
   TIME_OF_DAY_NIGHT,
   ENEMIES,
@@ -17,7 +17,7 @@ import {
   RESISTANCE_DESCRIPTIONS,
   ATTACK_ELEMENT_DESCRIPTIONS,
   getSitePanelInfo,
-  UNITS,
+  getUnit,
   canRecruitAt,
   RECRUIT_SITE_VILLAGE,
   RECRUIT_SITE_KEEP,
@@ -56,13 +56,15 @@ function getRecruitSiteFromType(siteType: string): RecruitSite | null {
  * Get units from the offer that can be recruited at the given site
  */
 function getUnitsRecruitableAtSite(
-  unitOffer: readonly UnitId[],
+  unitOffer: readonly string[],
   recruitSite: RecruitSite
-): Array<{ id: UnitId; name: string }> {
-  return unitOffer
-    .map((unitId) => UNITS[unitId])
-    .filter((unit) => unit && canRecruitAt(unit, recruitSite))
-    .map((unit) => ({ id: unit.id, name: unit.name }));
+): Array<{ id: string; name: string }> {
+  return unitOffer.flatMap((unitId) => {
+    const unit = getUnit(unitId);
+    return unit && canRecruitAt(unit, recruitSite)
+      ? [{ id: unit.id, name: unit.name }]
+      : [];
+  });
 }
 
 // =============================================================================
@@ -444,7 +446,7 @@ function computeSiteInfo(
     isConquered: site.isConquered,
     timeOfDay,
     hasUnrevealedEnemies,
-    mineColor: site.mineColor as "white" | "green" | "red" | "blue" | undefined,
+    mineColor: site.mineColor ?? undefined,
   });
   if (sharedInfo) {
     return sharedInfo;
@@ -592,7 +594,10 @@ export interface SitePanelProps {
 }
 
 // Helper to format site name from type when siteOptions not available
-function formatSiteName(siteType: string, site?: { cityColor?: string; mineColor?: string } | null): string {
+function formatSiteName(
+  siteType: string,
+  site?: { cityColor?: string | null; mineColor?: string | null } | null
+): string {
   // Handle special cases with colors
   if (siteType === "city" && site?.cityColor) {
     return formatCityName(site.cityColor);
@@ -613,7 +618,7 @@ function capitalize(str: string): string {
 
 // Map site type string to SiteIconType for sprite rendering
 // Cities use color-specific sprites
-function getSiteIconType(siteType: string, cityColor?: string): SiteIconType | null {
+function getSiteIconType(siteType: string, cityColor?: string | null): SiteIconType | null {
   switch (siteType) {
     case "dungeon": return "dungeon";
     case "tomb": return "tomb";
@@ -720,7 +725,7 @@ export function SitePanel({
       isConquered: site.isConquered,
       timeOfDay,
       hasUnrevealedEnemies: hex?.enemies?.some(e => !e.isRevealed) ?? false,
-      mineColor: site.mineColor as "white" | "green" | "red" | "blue" | undefined,
+      mineColor: site.mineColor ?? undefined,
     })
     : null;
   const panelSections = computedInfo?.sections ?? sharedPanelInfo?.sections ?? null;
@@ -780,7 +785,7 @@ export function SitePanel({
 
         {/* City Shield Stack & Leader Summary (both conquered and partial assaults) */}
         <CityShieldSummary
-          site={site ? { ...site, siteType, isConquered } : null}
+          site={site ? { ...site, isConquered } : null}
           shieldTokens={hex?.shieldTokens}
           players={state?.players}
           variant="panel"

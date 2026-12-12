@@ -154,10 +154,15 @@ export const UNITS: Record<UnitId, UnitDefinition> = {
 // =============================================================================
 
 /**
- * Get a unit definition by ID
+ * Get a unit definition by ID. Accepts wire unit ID strings and returns
+ * `undefined` for unknown IDs.
  */
-export function getUnit(id: UnitId): UnitDefinition {
-  return UNITS[id];
+export function getUnit(id: UnitId): UnitDefinition;
+export function getUnit(id: string): UnitDefinition | undefined;
+export function getUnit(id: string): UnitDefinition | undefined {
+  return Object.prototype.hasOwnProperty.call(UNITS, id)
+    ? UNITS[id as UnitId]
+    : undefined;
 }
 
 /**

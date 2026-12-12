@@ -10,7 +10,7 @@
 
 import { useEffect, useMemo, useRef, useCallback, useId } from "react";
 import { Container, Graphics, Text, Sprite } from "pixi.js";
-import type { CardId } from "@mage-knight/shared";
+import type { CardId } from "../../rust/types";
 import { usePixiApp } from "../../contexts/PixiAppContext";
 import { getCardTexture, getPlaceholderTexture } from "../../utils/pixiTextureLoader";
 import { addToOverlayLayer, PIXI_Z_INDEX } from "../../utils/pixiLayers";

@@ -10,7 +10,8 @@
  */
 
 import { Container, Sprite, Assets, Texture, Graphics } from "pixi.js";
-import type { ClientGameState, HexCoord } from "@mage-knight/shared";
+import type { HexCoord } from "@mage-knight/shared";
+import type { ClientGameState, TileId } from "../../../../rust";
 import { getTileImageUrl } from "../../../../assets/assetPaths";
 import { hexToPixel, MAP_ROTATION, rotatePoint } from "../hexMath";
 import type { WorldLayers, PixelPosition } from "../types";
@@ -359,7 +360,7 @@ export async function renderTiles(
 
   // Only render tiles that are revealed (have a tileId)
   // Unrevealed tiles don't send tileId to prevent map hacking
-  const revealedTiles = tiles.filter((tile): tile is typeof tile & { tileId: string } =>
+  const revealedTiles = tiles.filter((tile): tile is typeof tile & { tileId: TileId } =>
     tile.tileId != null
   );
 

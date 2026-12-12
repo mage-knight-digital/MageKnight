@@ -11,8 +11,7 @@
  */
 
 import { createPortal } from "react-dom";
-import type { ClientCombatState } from "@mage-knight/shared";
-import type { LegalAction } from "../../rust/types";
+import type { ClientCombatState, LegalAction } from "../../rust/types";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import "./DamageAssignmentPanel.css";
 

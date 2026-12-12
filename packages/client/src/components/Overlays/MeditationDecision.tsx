@@ -10,13 +10,12 @@
  */
 
 import { useCallback, useMemo } from "react";
-import type { CardId } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { CardSelectionOverlay } from "./CardSelectionOverlay";
 import { useRegisterOverlay } from "../../contexts/OverlayContext";
 import { findAction } from "../../rust/legalActionUtils";
-import { actionData, type LegalAction } from "../../rust/types";
+import { actionData, type CardId, type LegalAction } from "../../rust/types";
 
 function formatCardName(cardId: string): string {
   return cardId

@@ -9,7 +9,6 @@
  */
 
 import { useState, useCallback, useEffect, useRef, useMemo } from "react";
-import type { ClientCombatState } from "@mage-knight/shared";
 import {
   COMBAT_PHASE_ATTACK,
   COMBAT_PHASE_BLOCK,
@@ -21,6 +20,7 @@ import {
   MANA_WHITE,
 } from "@mage-knight/shared";
 import type { BasicManaColor } from "@mage-knight/shared";
+import type { ClientCombatState } from "../../rust";
 import { PixiEnemyCard } from "./PixiEnemyCard";
 import { EnemyDetailPanel } from "./EnemyDetailPanel";
 import { PixiPhaseRail } from "./PixiPhaseRail";
