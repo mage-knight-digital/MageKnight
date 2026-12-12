@@ -198,9 +198,7 @@ export class RustGameConnection {
     }
 
     this.options.onStatusChange("connecting");
-    const wsUrl = new URL(this.options.serverUrl);
-    wsUrl.searchParams.set(PROTOCOL_VERSION_QUERY_PARAM, String(PROTOCOL_VERSION));
-    const socket = new WebSocket(wsUrl.toString());
+    const socket = new WebSocket(buildVersionedWsUrl(this.options.serverUrl));
     this.ws = socket;
 
     socket.onopen = () => {
@@ -578,6 +576,34 @@ export class RustGameConnection {
       this.connect();
     }, delay);
   }
+}
+
+const RELATIVE_WS_SENTINEL_BASE = "https://relative.invalid" as const;
+
+function buildVersionedWsUrl(serverUrl: string): string {
+  const baseHref = globalThis.location?.href;
+  let parsed: URL;
+  let isRelativeWithoutLocation = false;
+  try {
+    parsed = new URL(serverUrl);
+  } catch {
+    if (baseHref) {
+      parsed = new URL(serverUrl, baseHref);
+      if (parsed.protocol === "http:") {
+        parsed.protocol = "ws:";
+      } else if (parsed.protocol === "https:") {
+        parsed.protocol = "wss:";
+      }
+    } else {
+      parsed = new URL(serverUrl, RELATIVE_WS_SENTINEL_BASE);
+      isRelativeWithoutLocation = true;
+    }
+  }
+  parsed.searchParams.set(PROTOCOL_VERSION_QUERY_PARAM, String(PROTOCOL_VERSION));
+  if (isRelativeWithoutLocation) {
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  }
+  return parsed.toString();
 }
 
 function buildNewGameMessage(
