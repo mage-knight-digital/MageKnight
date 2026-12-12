@@ -18,7 +18,7 @@ const motivation = (reward: string): SkillText => [
 ];
 
 const regenerate = (color: string): SkillText => [
-  EVERY_ROUND,
+  EVERY_TURN,
   `pay 1 mana to throw away a Wound from your hand. If the mana is ${color}, or you have strictly the lowest Fame in multiplayer, draw a card.`,
 ];
 
@@ -77,7 +77,7 @@ const SKILL_TEXTS: Readonly<Record<string, SkillText>> = {
     "fly to the next space for free, or 2 spaces for 2 Move. Rampaging enemies let you pass.",
   ],
   goldyx_universal_power: [
-    EVERY_ROUND,
+    EVERY_TURN,
     "add 1 mana to a card played sideways: it counts 3, or 4 if the mana matches the card's color.",
   ],
   goldyx_motivation: motivation("a green mana token"),
@@ -115,7 +115,7 @@ const SKILL_TEXTS: Readonly<Record<string, SkillText>> = {
   wolfhawk_on_her_own: [EVERY_TURN, "Influence 3, or Influence 1 if you recruited a Unit this turn."],
   wolfhawk_deadly_aim: [EVERY_TURN, "Ranged Attack 1 before the block, or Attack 2 in the attack phase."],
   wolfhawk_know_your_prey: [
-    EVERY_TURN,
+    EVERY_ROUND,
     "ignore one of an enemy's abilities or resistances, or weaken the element of its attack.",
   ],
   wolfhawk_taunt: [
@@ -152,7 +152,7 @@ const SKILL_TEXTS: Readonly<Record<string, SkillText>> = {
     EVERY_TURN,
     "turn the wheel one step: Block 3, Move 1, Ranged Cold Fire Attack 1, Influence 2, Attack 2, then any of them.",
   ],
-  krang_curse: [EVERY_TURN, "an enemy loses 2 from an attack, or 1 Armor."],
+  krang_curse: [EVERY_TURN, "an enemy loses 1 from an attack, or 1 Armor."],
   krang_mana_enhancement: [
     EVERY_ROUND,
     "when you spend mana of a basic color, gain a crystal of it. Whoever returns the token gains that mana.",
