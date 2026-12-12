@@ -2,6 +2,8 @@ import { describe, expect, it } from "bun:test";
 import {
   CARD_WOUND,
   CARD_MARCH,
+  CITY_COLOR_BLUE,
+  COMBAT_PHASE_RANGED_SIEGE,
   HERO_ARYTHEA,
   MANA_RED,
   MANA_BLUE,
@@ -11,14 +13,13 @@ import {
   RECRUIT_SITE_VILLAGE,
   UNIT_STATE_READY,
   UNIT_STATE_SPENT,
-  type ClientPlayer,
-  type UnitId,
 } from "@mage-knight/shared";
 import {
   computeHealingBudget,
   evaluateHealingAllocation,
   extractArtifactSelectionOptions,
   extractCircletOfProficiencyOptions,
+  extractCooperativeAssaultActions,
   extractCrystalRollColorOptions,
   extractDamageToHeroOptions,
   extractDamageToUnitOptions,
@@ -29,11 +30,21 @@ import {
   getEnemyDamageAssignment,
   getSiteHealingCost,
   groupCardActions,
+  isCooperativeAssaultResponder,
   pickNextHealingAction,
   reputationInfluenceBonus,
 } from "../legalActionUtils";
-import type { LegalAction, RustClientPlayerFields, RustClientUnitFields } from "../types";
-import { createMinimalPlayer } from "../../../__tests__/helpers/clientStateFixtures";
+import type {
+  ClientCombatState,
+  ClientGameState,
+  ClientPlayer,
+  ClientPlayerUnit,
+  LegalAction,
+} from "../types";
+import {
+  createMinimalPlayer,
+  createMinimalState,
+} from "../../../__tests__/helpers/clientStateFixtures";
 
 it("keeps actions for duplicate cards in separate hand-slot groups", () => {
   const actions: LegalAction[] = [
@@ -137,29 +148,27 @@ describe("site & unit healing allocation helpers", () => {
   });
 
   it("computes site healing budget including pending reputation bonus and poisoned units", () => {
-    const unitLv2 = {
+    const unitLv2: ClientPlayerUnit = {
       instanceId: "u_guards",
-      unitId: "utem_guardsmen" as UnitId,
+      unitId: "utem_guardsmen",
       state: UNIT_STATE_SPENT,
       wounded: true,
       level: 2,
       woundCount: 2,
-    } as ClientPlayer["units"][number] & RustClientUnitFields;
+    };
 
-    const player: ClientPlayer & RustClientPlayerFields = {
-      ...createMinimalPlayer({
-        hero: HERO_ARYTHEA,
-        commandTokens: 2,
-        hand: [CARD_WOUND, CARD_WOUND, CARD_MARCH],
-        influencePoints: 4,
-        reputation: 5, // +2 pending bonus -> 6 effective influence -> 2 HP at Village
-        units: [unitLv2],
-        hasTakenActionThisTurn: true,
-        playedCardFromHandThisTurn: true,
-      }),
+    const player: ClientPlayer = createMinimalPlayer({
+      hero: HERO_ARYTHEA,
+      commandTokens: 2,
+      hand: [CARD_WOUND, CARD_WOUND, CARD_MARCH],
+      influencePoints: 4,
+      reputation: 5, // +2 pending bonus -> 6 effective influence -> 2 HP at Village
+      units: [unitLv2],
+      hasTakenActionThisTurn: true,
+      playedCardFromHandThisTurn: true,
       isInteracting: true,
       reputationBonusAppliedThisTurn: false,
-    };
+    });
 
     const budget = computeHealingBudget(player, RECRUIT_SITE_VILLAGE, [
       { InteractSite: { healing: 1 } },
@@ -180,28 +189,26 @@ describe("site & unit healing allocation helpers", () => {
   });
 
   it("validates split hero + unit allocations and prevents over-allocation", () => {
-    const unitLv2 = {
+    const unitLv2: ClientPlayerUnit = {
       instanceId: "u_guards",
-      unitId: "utem_guardsmen" as UnitId,
+      unitId: "utem_guardsmen",
       state: UNIT_STATE_READY,
       wounded: true,
       level: 2,
       woundCount: 1,
-    } as ClientPlayer["units"][number] & RustClientUnitFields;
+    };
 
-    const player: ClientPlayer & RustClientPlayerFields = {
-      ...createMinimalPlayer({
-        hero: HERO_ARYTHEA,
-        commandTokens: 2,
-        hand: [CARD_WOUND, CARD_WOUND, CARD_MARCH],
-        influencePoints: 9, // 3 HP at Village
-        units: [unitLv2],
-        hasTakenActionThisTurn: true,
-        playedCardFromHandThisTurn: true,
-      }),
+    const player: ClientPlayer = createMinimalPlayer({
+      hero: HERO_ARYTHEA,
+      commandTokens: 2,
+      hand: [CARD_WOUND, CARD_WOUND, CARD_MARCH],
+      influencePoints: 9, // 3 HP at Village
+      units: [unitLv2],
+      hasTakenActionThisTurn: true,
+      playedCardFromHandThisTurn: true,
       isInteracting: true,
       reputationBonusAppliedThisTurn: true,
-    };
+    });
     const budget = computeHealingBudget(player, RECRUIT_SITE_VILLAGE, [
       { InteractSite: { healing: 1 } },
       { HealUnitAtSite: { unit_instance_id: "u_guards" } },
@@ -235,30 +242,28 @@ describe("site & unit healing allocation helpers", () => {
   });
 
   it("supports partial and full healing on poisoned units and combines pool + site HP", () => {
-    const poisonedLv2 = {
+    const poisonedLv2: ClientPlayerUnit = {
       instanceId: "u_poison",
-      unitId: "utem_guardsmen" as UnitId,
+      unitId: "utem_guardsmen",
       state: UNIT_STATE_READY,
       wounded: true,
       level: 2,
       woundCount: 2,
-    } as ClientPlayer["units"][number] & RustClientUnitFields;
+    };
 
     // 1 pool HP + 6 Inf at Monastery (3 buyable HP) = 4 total HP -> enough for full 2-wound heal!
-    const player: ClientPlayer & RustClientPlayerFields = {
-      ...createMinimalPlayer({
-        hero: HERO_ARYTHEA,
-        commandTokens: 2,
-        hand: [CARD_WOUND, CARD_WOUND, CARD_MARCH],
-        influencePoints: 6,
-        healingPoints: 1,
-        units: [poisonedLv2],
-        hasTakenActionThisTurn: true,
-        playedCardFromHandThisTurn: true,
-      }),
+    const player: ClientPlayer = createMinimalPlayer({
+      hero: HERO_ARYTHEA,
+      commandTokens: 2,
+      hand: [CARD_WOUND, CARD_WOUND, CARD_MARCH],
+      influencePoints: 6,
+      healingPoints: 1,
+      units: [poisonedLv2],
+      hasTakenActionThisTurn: true,
+      playedCardFromHandThisTurn: true,
       isInteracting: true,
       reputationBonusAppliedThisTurn: true,
-    };
+    });
     const budget = computeHealingBudget(player, RECRUIT_SITE_MONASTERY, [
       { HealUnitAtSite: { unit_instance_id: "u_poison" } },
     ]);
@@ -284,30 +289,28 @@ describe("site & unit healing allocation helpers", () => {
   });
 
   it("uses pool-only mode during Resting (blocks site influence healing)", () => {
-    const unitLv2 = {
+    const unitLv2: ClientPlayerUnit = {
       instanceId: "u_guards",
-      unitId: "utem_guardsmen" as UnitId,
+      unitId: "utem_guardsmen",
       state: UNIT_STATE_READY,
       wounded: true,
       level: 2,
       woundCount: 1,
-    } as ClientPlayer["units"][number] & RustClientUnitFields;
+    };
 
-    const player: ClientPlayer & RustClientPlayerFields = {
-      ...createMinimalPlayer({
-        hero: HERO_ARYTHEA,
-        commandTokens: 2,
-        hand: [CARD_WOUND, CARD_WOUND, CARD_MARCH],
-        isResting: true,
-        influencePoints: 10,
-        healingPoints: 2,
-        units: [unitLv2],
-        hasTakenActionThisTurn: true,
-        playedCardFromHandThisTurn: true,
-      }),
+    const player: ClientPlayer = createMinimalPlayer({
+      hero: HERO_ARYTHEA,
+      commandTokens: 2,
+      hand: [CARD_WOUND, CARD_WOUND, CARD_MARCH],
+      isResting: true,
+      influencePoints: 10,
+      healingPoints: 2,
+      units: [unitLv2],
+      hasTakenActionThisTurn: true,
+      playedCardFromHandThisTurn: true,
       isInteracting: false,
       reputationBonusAppliedThisTurn: true,
-    };
+    });
     const budget = computeHealingBudget(player, RECRUIT_SITE_VILLAGE, [
       { SpendHealingOnUnit: { unit_instance_id: "u_guards" } },
     ]);
@@ -469,5 +472,126 @@ describe("getEnemyDamageAssignment", () => {
       { selectionIndex: 0, action: circlet0 },
       { selectionIndex: 1, action: circlet1 },
     ]);
+  });
+});
+
+describe("cooperative assault legal action extractors", () => {
+  it("extracts exact ProposeCooperativeAssault, RespondToCooperativeProposal, and CancelCooperativeProposal tokens", () => {
+    const propose1: LegalAction = {
+      ProposeCooperativeAssault: {
+        hex_coord: { q: 2, r: 0 },
+        invited_player_idxs: [1],
+        distribution: [
+          [0, 2],
+          [1, 1],
+        ],
+      },
+    };
+    const propose2: LegalAction = {
+      ProposeCooperativeAssault: {
+        hex_coord: { q: 2, r: 0 },
+        invited_player_idxs: [1],
+        distribution: [
+          [0, 1],
+          [1, 2],
+        ],
+      },
+    };
+    const accept: LegalAction = { RespondToCooperativeProposal: { accept: true } };
+    const decline: LegalAction = { RespondToCooperativeProposal: { accept: false } };
+    const cancel: LegalAction = "CancelCooperativeProposal";
+
+    const proposeExtracted = extractCooperativeAssaultActions(["EndTurn", propose1, propose2]);
+    expect(proposeExtracted.proposeOptions).toHaveLength(2);
+    expect(proposeExtracted.proposeOptions[0]?.action).toBe(propose1);
+    expect(proposeExtracted.proposeOptions[1]?.action).toBe(propose2);
+    expect(proposeExtracted.acceptAction).toBeUndefined();
+    expect(proposeExtracted.declineAction).toBeUndefined();
+    expect(proposeExtracted.cancelAction).toBeUndefined();
+
+    const respondExtracted = extractCooperativeAssaultActions([accept, decline]);
+    expect(respondExtracted.proposeOptions).toEqual([]);
+    expect(respondExtracted.acceptAction).toBe(accept);
+    expect(respondExtracted.declineAction).toBe(decline);
+    expect(respondExtracted.cancelAction).toBeUndefined();
+
+    const cancelExtracted = extractCooperativeAssaultActions([cancel, "EndTurn"]);
+    expect(cancelExtracted.cancelAction).toBe(cancel);
+  });
+
+  it("validates responder eligibility strictly against proposal, viewerPlayerId, and legalActions", () => {
+    const accept: LegalAction = { RespondToCooperativeProposal: { accept: true } };
+    const decline: LegalAction = { RespondToCooperativeProposal: { accept: false } };
+    const baseProposal: NonNullable<ClientGameState["pendingCooperativeAssault"]> = {
+      initiatorId: "player_0",
+      initiatorIdx: 0,
+      hexCoord: { q: 2, r: 0 },
+      cityColor: CITY_COLOR_BLUE,
+      invitedPlayerIds: ["player_1", "player_2"],
+      invitedPlayerIdxs: [1, 2],
+      distribution: [
+        { playerId: "player_0", playerIdx: 0, enemyCount: 1 },
+        { playerId: "player_1", playerIdx: 1, enemyCount: 1 },
+        { playerId: "player_2", playerIdx: 2, enemyCount: 1 },
+      ],
+      acceptedPlayerIds: ["player_2"],
+      acceptedPlayerIdxs: [2],
+    };
+    const state = createMinimalState({
+      turnOrder: ["player_0", "player_1", "player_2", "player_3"],
+      currentPlayerId: "player_0",
+      viewerPlayerId: "player_1",
+      players: [
+        createMinimalPlayer({ id: "player_0" }),
+        createMinimalPlayer({ id: "player_1" }),
+        createMinimalPlayer({ id: "player_2" }),
+        createMinimalPlayer({ id: "player_3" }),
+      ],
+      pendingCooperativeAssault: baseProposal,
+    });
+
+    expect(isCooperativeAssaultResponder(state, "player_1", [accept, decline])).toBe(true);
+    // Initiator is never a responder even if response tokens were injected
+    expect(isCooperativeAssaultResponder({ ...state, viewerPlayerId: "player_0" }, "player_0", [accept])).toBe(false);
+    // Unmasked initiator exclusion: even if initiator id appears in invitedPlayerIds, initiator cannot respond
+    expect(
+      isCooperativeAssaultResponder(
+        {
+          ...state,
+          viewerPlayerId: "player_0",
+          pendingCooperativeAssault: {
+            ...baseProposal,
+            invitedPlayerIds: ["player_0", "player_1", "player_2"],
+            invitedPlayerIdxs: [0, 1, 2],
+          },
+        },
+        "player_0",
+        [accept, decline],
+      ),
+    ).toBe(false);
+    // Already-accepted invitee cannot respond again
+    expect(isCooperativeAssaultResponder({ ...state, viewerPlayerId: "player_2" }, "player_2", [accept])).toBe(false);
+    // Non-initiator, uninvited player with matching viewerPlayerId and response actions is excluded
+    expect(
+      isCooperativeAssaultResponder({ ...state, viewerPlayerId: "player_3" }, "player_3", [accept, decline]),
+    ).toBe(false);
+    // Mismatched viewerPlayerId blocks submission under wrong player
+    expect(isCooperativeAssaultResponder({ ...state, viewerPlayerId: "player_0" }, "player_1", [accept])).toBe(false);
+    // Requires at least one RespondToCooperativeProposal legal action
+    expect(isCooperativeAssaultResponder(state, "player_1", ["EndTurn"])).toBe(false);
+    // Active combat suppresses cooperative responder gating even when proposal and response actions are present
+    const activeCombat: ClientCombatState = {
+      phase: COMBAT_PHASE_RANGED_SIEGE,
+      enemies: [],
+      woundsThisCombat: 0,
+      fameGained: 0,
+      isAtFortifiedSite: true,
+      declaredAttackTargets: null,
+      declaredAttackType: null,
+      declaredAttackArmorNeeded: null,
+    };
+    expect(
+      isCooperativeAssaultResponder({ ...state, combat: activeCombat }, "player_1", [accept, decline]),
+    ).toBe(false);
   });
 });

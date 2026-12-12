@@ -34,4 +34,26 @@ describe("formatAction", () => {
       "Select Artifact: Banner Of Glory"
     );
   });
+
+  it("formats cooperative assault actions", () => {
+    expect(
+      formatAction({
+        ProposeCooperativeAssault: {
+          hex_coord: { q: 2, r: -1 },
+          invited_player_idxs: [1],
+          distribution: [
+            [0, 1],
+            [1, 1],
+          ],
+        },
+      })
+    ).toBe("Propose cooperative assault (2,-1)");
+    expect(formatAction({ RespondToCooperativeProposal: { accept: true } })).toBe(
+      "Accept cooperative assault"
+    );
+    expect(formatAction({ RespondToCooperativeProposal: { accept: false } })).toBe(
+      "Decline cooperative assault"
+    );
+    expect(formatAction("CancelCooperativeProposal")).toBe("Cancel cooperative assault");
+  });
 });

@@ -6,13 +6,11 @@ import {
   COMBAT_PHASE_BLOCK,
   COMBAT_PHASE_RANGED_SIEGE,
   ELEMENT_PHYSICAL,
+  ENEMY_COLOR_GREEN,
   ENEMY_ORC_SUMMONERS,
   ENEMY_PROWLERS,
   RESIST_FIRE,
   RESIST_ICE,
-  type ClientCombatAccumulator,
-  type ClientCombatEnemy,
-  type ClientCombatState,
 } from "@mage-knight/shared";
 import { getEnemyRow } from "../src/components/Combat/combatLayout";
 import { getCombatTally, getResistanceNotes } from "../src/components/Combat/combatTally";
@@ -21,7 +19,12 @@ import { EFFECT_ATTACK, EFFECT_BLOCK, EFFECT_DAMAGE } from "../src/components/Co
 import { getNewEffect } from "../src/components/Combat/useCombatEffects";
 import { resolveCombatSealState } from "../src/components/TurnActions/TurnActions";
 import type { CombatActions } from "../src/hooks/useCombatActions";
-import type { LegalAction } from "../src/rust/types";
+import type {
+  ClientCombatAccumulator,
+  ClientCombatEnemy,
+  ClientCombatState,
+  LegalAction,
+} from "../src/rust/types";
 
 const NO_ELEMENTS = { physical: 0, fire: 0, ice: 0, coldFire: 0 };
 
@@ -33,12 +36,14 @@ function createEnemy(overrides: Partial<ClientCombatEnemy> = {}): ClientCombatEn
     attack: 4,
     attackElement: ELEMENT_PHYSICAL,
     armor: 3,
+    effectiveArmor: overrides.armor ?? 3,
+    color: ENEMY_COLOR_GREEN,
+    attacks: null,
     fame: 2,
     abilities: [],
     resistances: [],
     isBlocked: false,
     isDefeated: false,
-    damageAssigned: false,
     ...overrides,
   };
 }

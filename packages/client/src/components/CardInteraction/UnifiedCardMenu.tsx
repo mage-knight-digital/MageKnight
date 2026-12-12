@@ -8,7 +8,8 @@
  */
 
 import { useCallback, useEffect, useMemo, type CSSProperties, type ReactNode } from "react";
-import type { BasicManaColor, CardId, SidewaysAs } from "@mage-knight/shared";
+import type { BasicManaColor, SidewaysAs } from "@mage-knight/shared";
+import type { CardId } from "../../rust/types";
 import { useGame } from "../../hooks/useGame";
 import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
 import { useMyPlayer } from "../../hooks/useMyPlayer";

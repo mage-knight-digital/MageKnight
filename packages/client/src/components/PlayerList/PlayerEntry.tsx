@@ -1,4 +1,5 @@
-import { HERO_NAMES, type ClientPlayer } from "@mage-knight/shared";
+import { HERO_NAMES } from "@mage-knight/shared";
+import type { ClientPlayer } from "../../rust/types";
 import "./PlayerEntry.css";
 
 interface PlayerEntryProps {

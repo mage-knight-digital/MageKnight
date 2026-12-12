@@ -3,7 +3,7 @@
  * card from your discard pile back into your hand.
  */
 
-import type { CardId } from "@mage-knight/shared";
+import type { CardId } from "../../rust/types";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { actionData, isAction, type LegalAction } from "../../rust/types";

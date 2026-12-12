@@ -13,20 +13,6 @@ use mk_types::ids::{UnitId, UnitInstanceId};
 const FIRST_PEASANT: &str = "unit_0";
 const SECOND_PEASANT: &str = "unit_1";
 
-fn peasant(instance_id: &str, wounded: bool) -> PlayerUnit {
-    PlayerUnit {
-        unit_id: UnitId::from(UNIT_PEASANTS),
-        instance_id: UnitInstanceId::from(instance_id),
-        level: 1,
-        state: UnitState::Ready,
-        wounded,
-        poisoned: false,
-        used_resistance_this_combat: false,
-        used_ability_indices: vec![],
-        mana_token: None,
-    }
-}
-
 fn recruited(events: &[GameEvent]) -> Vec<&UnitId> {
     events
         .iter()
@@ -61,8 +47,12 @@ fn destroyed(events: &[GameEvent]) -> Vec<&UnitId> {
 fn two_peasants_taking_damage(enemy: &str, first_wounded: bool, second_wounded: bool) -> GameState {
     let mut state = setup_combat_game(&[enemy]);
     state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
-    state.players[0].units.push(peasant(FIRST_PEASANT, first_wounded));
-    state.players[0].units.push(peasant(SECOND_PEASANT, second_wounded));
+    state.players[0]
+        .units
+        .push(make_unit(FIRST_PEASANT, UNIT_PEASANTS, 1, first_wounded));
+    state.players[0]
+        .units
+        .push(make_unit(SECOND_PEASANT, UNIT_PEASANTS, 1, second_wounded));
     state
 }
 
@@ -87,7 +77,9 @@ fn assign_damage_to(state: &mut GameState, instance_id: &str) -> ApplyResult {
 fn recruiting_second_same_type_unit_emits_unit_recruited() {
     let mut state = setup_playing_game(vec![CARD_MARCH]);
     super::test_sites::place_player_on_site(&mut state, SiteType::Village);
-    state.players[0].units.push(peasant(FIRST_PEASANT, false));
+    state.players[0]
+        .units
+        .push(make_unit(FIRST_PEASANT, UNIT_PEASANTS, 1, false));
     state.offers.units = vec![UnitId::from(UNIT_PEASANTS)];
     state.players[0].influence_points = 20;
     state.players[0].level = 3; // two command slots

@@ -1,10 +1,10 @@
 import { useMemo } from "react";
-import type { ClientPlayer } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { extractCircletOfProficiencyOptions } from "../../rust/legalActionUtils";
 import {
   PENDING_KIND_CIRCLET_OF_PROFICIENCY,
+  type ClientPlayer,
   type LegalAction,
 } from "../../rust/types";
 import {

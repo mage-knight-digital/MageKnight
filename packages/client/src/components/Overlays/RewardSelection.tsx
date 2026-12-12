@@ -7,7 +7,7 @@
  *   need room under your Command tokens.
  */
 
-import { UNITS, type UnitId } from "@mage-knight/shared";
+import { getUnit } from "@mage-knight/shared";
 import { useState } from "react";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
@@ -33,7 +33,7 @@ interface CardReward {
 }
 
 function nameUnit(unitId: string): string {
-  return UNITS[unitId as UnitId]?.name ?? formatCardName(unitId);
+  return getUnit(unitId)?.name ?? formatCardName(unitId);
 }
 
 function CardRewardPicker({ question, rewards, onTake }: {

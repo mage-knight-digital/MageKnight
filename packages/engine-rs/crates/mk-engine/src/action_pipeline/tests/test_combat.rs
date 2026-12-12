@@ -5181,7 +5181,9 @@ fn encounter_only_enemy_does_not_remove_matching_map_token() {
     .unwrap();
     assert_eq!(
         state.combat.as_ref().unwrap().enemies[0].origin,
-        CombatEnemyOrigin::EncounterOnly
+        CombatEnemyOrigin::EncounterOnly {
+            token_id: Some(EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 2))),
+        }
     );
 
     let mut undo = UndoStack::new();
@@ -6067,7 +6069,7 @@ fn coop_players_track_knockout_hand_wounds_independently() {
                 1,
                 true,
                 None,
-                CombatEnemyOrigin::EncounterOnly,
+                CombatEnemyOrigin::default(),
             ),
             crate::combat::build_combat_enemy(
                 CombatInstanceId::from("enemy_1"),
@@ -6075,7 +6077,7 @@ fn coop_players_track_knockout_hand_wounds_independently() {
                 1,
                 true,
                 None,
-                CombatEnemyOrigin::EncounterOnly,
+                CombatEnemyOrigin::default(),
             ),
         ],
         enemy_assignments: Some(assignments),
@@ -6120,18 +6122,32 @@ fn combat_actions_without_active_combat_return_err() {
     let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.combat = None;
     let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
 
     assert!(super::combat_actions::apply_auto_damage(&mut state, 0).is_err());
     assert!(super::combat_actions::apply_end_combat_phase(&mut state, 0, &mut undo).is_err());
-    assert!(super::combat_actions::apply_resolve_attack(&mut state, 0, &mut undo).is_err());
+    assert!(super::combat_actions::apply_resolve_attack(&mut state, 0).is_err());
     assert!(super::combat_actions::apply_declare_block(
         &mut state,
         0,
         &CombatInstanceId::from("enemy_0"),
         0,
-        &mut undo,
     )
     .is_err());
+    assert!(apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch).is_err());
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DeclareBlock {
+            enemy_instance_id: CombatInstanceId::from("enemy_0"),
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .is_err());
+    assert!(apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).is_err());
+    assert_eq!(state.action_epoch, epoch);
     assert!(!undo.can_undo());
     assert!(!undo.is_checkpoint_active());
 }
@@ -6522,7 +6538,7 @@ fn summoned_enemy_defeat_awards_zero_fame_rep_and_count_across_all_paths() {
                 duration: ModifierDuration::Turn,
                 scope: ModifierScope::SelfScope,
                 effect: ModifierEffect::ScoutFameBonus {
-                    revealed_enemy_ids: vec![ENEMY_THUGS_GRAY.to_string()],
+                    token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_THUGS_GRAY, 1)),
                     fame: 2,
                 },
                 created_at_round: state.round,
@@ -6703,7 +6719,7 @@ fn summoned_enemy_defeat_awards_zero_fame_rep_and_count_across_all_paths() {
             duration: ModifierDuration::Turn,
             scope: ModifierScope::SelfScope,
             effect: ModifierEffect::ScoutFameBonus {
-                revealed_enemy_ids: vec![ENEMY_MINOTAUR.to_string()],
+                token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_MINOTAUR, 1)),
                 fame: 2,
             },
             created_at_round: state.round,
@@ -6760,7 +6776,7 @@ fn non_attack_defeat_paths_apply_scout_fame_reputation_and_defeat_counter() {
             duration: ModifierDuration::Turn,
             scope: ModifierScope::SelfScope,
             effect: ModifierEffect::ScoutFameBonus {
-                revealed_enemy_ids: vec![enemy_id.to_string()],
+                token_id: EnemyTokenId::from(format_enemy_token_id(enemy_id, 1)),
                 fame: 2,
             },
             created_at_round: state.round,

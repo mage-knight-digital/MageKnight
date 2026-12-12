@@ -6,7 +6,6 @@ import {
   MANA_RED,
   MANA_WHITE,
   type HeroId,
-  type TacticId,
 } from "@mage-knight/shared";
 import { assetUrl, getHeroTokenUrl } from "../../assets/assetPaths";
 import { UI_REVEAL_TIMING } from "../../contexts/GameIntroContext";
@@ -16,7 +15,7 @@ import { useIsMyTurn } from "../../hooks/useIsMyTurn";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useViewport } from "../../hooks/useViewport";
 import { extractTurnOptions } from "../../rust/legalActionUtils";
-import type { LegalAction } from "../../rust/types";
+import type { LegalAction, TacticId } from "../../rust/types";
 import { getCrystalSpriteStyle, getTacticSpriteStyle } from "../../utils/cardAtlas";
 import { formatCardName } from "../../utils/formatCardName";
 import { skillImagePath } from "../../utils/skillImagePath";

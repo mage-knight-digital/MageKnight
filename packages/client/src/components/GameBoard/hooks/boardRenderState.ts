@@ -1,15 +1,10 @@
-import type {
-  ClientMapState,
-  ClientPlayer,
-  ClientTileSlot,
-} from "@mage-knight/shared";
+import type { ClientMapState, ClientPlayer } from "../../../rust";
 
 export interface MapRenderSignatures {
   readonly combined: string;
   readonly tiles: string;
   readonly tileSlots: string;
   readonly enemies: string;
-  readonly ruins: string;
   readonly shields: string;
 }
 
@@ -17,7 +12,6 @@ export interface BoardLayerUpdatePlan {
   readonly renderBoardShape: boolean;
   readonly renderTiles: boolean;
   readonly renderEnemies: boolean;
-  readonly renderRuins: boolean;
   readonly renderShields: boolean;
 }
 
@@ -29,28 +23,13 @@ export interface DeferEnemiesParams {
   readonly revealingHexCount: number;
 }
 
-type ClientMapWithLegacyTileSlots = ClientMapState & {
-  readonly tile_slots?: Record<string, ClientTileSlot>;
-};
-
 const EMPTY_MAP_SIGNATURES: MapRenderSignatures = {
   combined: "",
   tiles: "",
   tileSlots: "",
   enemies: "",
-  ruins: "",
   shields: "",
 };
-
-/**
- * Resolve tile slots from either camelCase (`tileSlots`) or legacy snake_case (`tile_slots`).
- */
-export function getTileSlots(
-  map: ClientMapState | null | undefined
-): Record<string, ClientTileSlot> | undefined {
-  if (!map) return undefined;
-  return map.tileSlots ?? (map as ClientMapWithLegacyTileSlots).tile_slots;
-}
 
 /**
  * Compute deterministic string signatures for the map slices consumed by the Pixi board renderer.
@@ -68,7 +47,7 @@ export function computeMapRenderSignatures(
     )
     .join("|");
 
-  const rawTileSlots = getTileSlots(map);
+  const rawTileSlots = map.tileSlots;
   const tileSlots = rawTileSlots
     ? Object.keys(rawTileSlots)
         .sort()
@@ -95,41 +74,29 @@ export function computeMapRenderSignatures(
     .filter(Boolean)
     .join("|");
 
-  const ruins = hexKeys
-    .map((k) => {
-      const hex = map.hexes[k];
-      if (!hex || hex.ruinsToken == null) return "";
-      return `${k}:${hex.ruinsToken.isRevealed ? 1 : 0}:${hex.ruinsToken.tokenId ?? ""}`;
-    })
-    .filter(Boolean)
-    .join("|");
-
   const shields = hexKeys
     .map((k) => {
       const hex = map.hexes[k];
-      const tokens = hex?.shieldTokens;
-      if (!hex || !tokens || tokens.length === 0) return "";
+      if (!hex || hex.shieldTokens.length === 0) return "";
       const siteState = hex.site
         ? `${hex.site.siteType}:${hex.site.isConquered ? 1 : 0}:${hex.site.owner ?? ""}`
         : "";
-      return `${k}:${siteState}:${tokens.join(",")}`;
+      return `${k}:${siteState}:${hex.shieldTokens.join(",")}`;
     })
     .filter(Boolean)
     .join("|");
 
   return {
-    combined: `${tiles}#${tileSlots}#${enemies}#${ruins}#${shields}`,
+    combined: `${tiles}#${tileSlots}#${enemies}#${shields}`,
     tiles,
     tileSlots,
     enemies,
-    ruins,
     shields,
   };
 }
 
 /**
  * Determine which static map layers need re-rendering between two map signatures.
- * Ruins tokens live inside `layers.enemies`, so re-rendering enemies always requires re-rendering ruins.
  */
 export function planBoardLayerUpdates(
   prev: MapRenderSignatures | null,
@@ -140,7 +107,6 @@ export function planBoardLayerUpdates(
       renderBoardShape: true,
       renderTiles: true,
       renderEnemies: true,
-      renderRuins: true,
       renderShields: true,
     };
   }
@@ -148,23 +114,21 @@ export function planBoardLayerUpdates(
   const renderBoardShape = prev.tileSlots !== next.tileSlots;
   const renderTiles = prev.tiles !== next.tiles;
   const renderEnemies = prev.enemies !== next.enemies;
-  const renderRuins = renderEnemies || prev.ruins !== next.ruins;
   const renderShields = prev.shields !== next.shields;
 
   return {
     renderBoardShape,
     renderTiles,
     renderEnemies,
-    renderRuins,
     renderShields,
   };
 }
 
 /**
  * Resolve the signatures to commit after a render pass.
- * When enemy and ruins rendering was skipped or deferred (flip animation already in
- * flight, or tile-reveal callback still pending), preserve their previous signatures
- * so a catch-up or interrupting render pass will still draw them.
+ * When enemy rendering was skipped or deferred (flip animation already in
+ * flight, or tile-reveal callback still pending), preserve the previous signature
+ * so a catch-up or interrupting render pass will still draw enemies.
  */
 export function resolvePostRenderMapSignatures(
   prev: MapRenderSignatures | null,
@@ -172,15 +136,10 @@ export function resolvePostRenderMapSignatures(
   layerPlan: BoardLayerUpdatePlan,
   deferEnemyCommit: boolean
 ): MapRenderSignatures {
-  if (
-    deferEnemyCommit &&
-    prev &&
-    (layerPlan.renderEnemies || layerPlan.renderRuins)
-  ) {
+  if (deferEnemyCommit && prev && layerPlan.renderEnemies) {
     return {
       ...next,
       enemies: prev.enemies,
-      ruins: prev.ruins,
     };
   }
 
@@ -188,7 +147,7 @@ export function resolvePostRenderMapSignatures(
 }
 
 /**
- * Determine whether enemy/ruins rendering should be deferred to the tile reveal completion callback.
+ * Determine whether enemy rendering should be deferred to the tile reveal completion callback.
  * Only defer when `renderTiles` actually scheduled at least one reveal animation that will invoke `onRevealComplete`.
  */
 export function shouldDeferEnemiesToTileReveal(

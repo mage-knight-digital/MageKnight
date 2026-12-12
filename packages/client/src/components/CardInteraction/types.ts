@@ -9,13 +9,12 @@
  */
 
 import type {
-  CardId,
   ManaColor,
   ManaSourceInfo,
   PlayableCard,
-  ClientPendingInfo,
   SidewaysAs,
 } from "@mage-knight/shared";
+import type { CardId, ClientPendingInfo } from "../../rust/types";
 import type { CardActionGroup } from "../../rust/legalActionUtils";
 
 export const CARD_INTERACTION_STATE_ACTION_SELECT = "action-select" as const;

@@ -3,7 +3,7 @@
  * Deed deck: first pick them, then say where they go.
  */
 
-import type { CardId } from "@mage-knight/shared";
+import type { CardId } from "../../rust/types";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { findAction } from "../../rust/legalActionUtils";

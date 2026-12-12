@@ -3,7 +3,7 @@
  */
 
 import type { CSSProperties } from "react";
-import type { CardId, UnitId } from "@mage-knight/shared";
+import type { CardId, UnitId } from "../../rust/types";
 import { getCardSpriteStyle, getUnitSpriteStyle } from "../../utils/cardAtlas";
 import { skillImagePath } from "../../utils/skillImagePath";
 import { CARD_ASPECT } from "../CardInteraction/cardStageGeometry";

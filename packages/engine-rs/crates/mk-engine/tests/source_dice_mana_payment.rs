@@ -815,11 +815,12 @@ fn altar_tribute_accepts_source_dice_and_enforces_die_limit_and_night_gold_rules
     assert_eq!(night_altar.players[0].fame, 0);
     assert_eq!(night_altar.players[0].pure_mana.len(), 1);
     assert_eq!(night_altar.players[0].pure_mana[0].color, ManaColor::Gold);
-    let restored = undo
-        .undo()
-        .expect("Rejected AltarTribute must preserve the original undo snapshot");
+    assert!(
+        undo.restore_preserving_epoch(&mut night_altar),
+        "Rejected AltarTribute must preserve the original undo snapshot"
+    );
     assert_eq!(
-        restored.players[0].move_points, 3,
+        night_altar.players[0].move_points, 3,
         "Popped snapshot must be the original prior snapshot, not a newly saved one"
     );
     assert!(

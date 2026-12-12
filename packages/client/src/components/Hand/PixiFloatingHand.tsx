@@ -12,7 +12,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Container, Graphics, Sprite } from "pixi.js";
-import { CARD_WOUND, type CardId, type PlayableCard } from "@mage-knight/shared";
+import { CARD_WOUND, type PlayableCard } from "@mage-knight/shared";
+import type { CardId } from "../../rust/types";
 import { getCardTexture, getPlaceholderTexture } from "../../utils/pixiTextureLoader";
 import { calculateZIndex, CARD_FAN_BASE_SCALE, CARD_FAN_HOVER, type CardFanViewMode } from "../../utils/cardFanLayout";
 import { playSound } from "../../utils/audioManager";

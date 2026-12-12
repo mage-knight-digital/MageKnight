@@ -5,12 +5,7 @@ import { countOwnTurns, getPlayedCards, withoutHeldCard } from "./playedCards";
 import { HeroMat } from "../HeroMat";
 import { UnitRow } from "./UnitRow";
 import { TacticRow } from "./TacticRow";
-import {
-  type CardId,
-  type ManaColor,
-  type PlayableCard,
-  type SidewaysAs,
-} from "@mage-knight/shared";
+import type { CardId, ManaColor, PlayableCard, SidewaysAs } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useIsMyTurn } from "../../hooks/useIsMyTurn";
@@ -155,9 +150,9 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
     return map;
   }, [cardActions]);
 
-  // Cast hand to array - memoized for stable reference
+  // Memoized hand array for stable reference across PixiJS renders
   const handArray = useMemo(
-    () => (player?.hand ?? []) as readonly CardId[],
+    () => player?.hand ?? [],
     [player?.hand]
   );
 
@@ -251,7 +246,7 @@ export function PlayerHand({ isOfferViewVisible = false, onOfferViewChange }: Pl
   };
 
   // Early return after all hooks
-  if (!player || !Array.isArray(player.hand) || !state) {
+  if (!player || !state) {
     return null;
   }
 

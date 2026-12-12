@@ -7,8 +7,8 @@
  */
 
 import { Container, Graphics, Text, TextStyle } from "pixi.js";
-import type { ClientHexState, ClientPlayer } from "@mage-knight/shared";
 import { hexKey } from "@mage-knight/shared";
+import type { ClientHexState, ClientPlayer } from "../../../../rust";
 import { getConqueredCityLeaderId, getShieldAppearance } from "../../../../utils/cityShields";
 import { hexToPixel } from "../hexMath";
 import type { WorldLayers } from "../types";

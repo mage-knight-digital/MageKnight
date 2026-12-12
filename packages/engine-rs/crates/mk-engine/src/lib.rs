@@ -20,6 +20,7 @@ pub mod cooperative_assault;
 pub mod dummy_player;
 pub mod effect_queue;
 pub mod end_turn;
+pub mod example_map;
 pub mod legal_actions;
 pub mod mana;
 pub mod modifiers;
@@ -31,3 +32,23 @@ mod skills;
 pub mod setup;
 pub mod undo;
 mod unit_eligibility;
+
+#[cfg(test)]
+pub(crate) fn make_unit(
+    instance_id: &str,
+    unit_id: &str,
+    level: u8,
+    wounded: bool,
+) -> mk_types::state::PlayerUnit {
+    mk_types::state::PlayerUnit {
+        instance_id: mk_types::ids::UnitInstanceId::from(instance_id),
+        unit_id: mk_types::ids::UnitId::from(unit_id),
+        level,
+        state: mk_types::enums::UnitState::Ready,
+        wounded,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    }
+}

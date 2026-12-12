@@ -15,10 +15,10 @@ import {
   SCORING_MODULE_RELIC,
   SCORING_MODULE_TIME_EFFICIENCY,
   SCORING_MODULE_VOLKARE,
-  type ClientPlayer,
 } from "@mage-knight/shared";
 import type {
   AchievementCategory,
+  ClientPlayer,
   FinalScoreResult,
   PlayerScoreResult,
   ScoringModuleType,

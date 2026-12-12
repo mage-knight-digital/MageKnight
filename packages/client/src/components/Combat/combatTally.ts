@@ -11,11 +11,13 @@ import {
   RESIST_FIRE,
   RESIST_ICE,
   RESIST_PHYSICAL,
-  type ClientCombatAccumulator,
-  type ClientCombatEnemy,
-  type ClientCombatState,
-  type ClientElementalValues,
 } from "@mage-knight/shared";
+import type {
+  ClientCombatAccumulator,
+  ClientCombatEnemy,
+  ClientCombatState,
+  ElementalValues,
+} from "../../rust/types";
 import {
   TABLE_GLYPH_ATTACK,
   TABLE_GLYPH_BLOCK,
@@ -25,7 +27,7 @@ import {
   type TableGlyphName,
 } from "../TableGlyph";
 
-type ElementKey = keyof ClientElementalValues;
+type ElementKey = keyof ElementalValues;
 
 const ELEMENT_WORDS: Record<ElementKey, string> = {
   physical: "physical",
@@ -47,12 +49,12 @@ function joinWords(words: readonly string[]): string {
   return words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 }
 
-function addElements(...parts: readonly ClientElementalValues[]): ClientElementalValues {
+function addElements(...parts: readonly ElementalValues[]): ElementalValues {
   const sum = (key: ElementKey) => parts.reduce((total, part) => total + part[key], 0);
   return { physical: sum("physical"), fire: sum("fire"), ice: sum("ice"), coldFire: sum("coldFire") };
 }
 
-function describeElements(values: ClientElementalValues): string | undefined {
+function describeElements(values: ElementalValues): string | undefined {
   const present = ELEMENT_KEYS.filter((key) => key !== "physical" && values[key] > 0);
   return present.length > 0 ? joinWords(present.map((key) => `${values[key]} ${ELEMENT_WORDS[key]}`)) : undefined;
 }
@@ -61,7 +63,7 @@ function describeElements(values: ClientElementalValues): string | undefined {
 function describeDefend(combat: ClientCombatState, armorNeeded: number): string | undefined {
   const printed = combat.enemies
     .filter(({ instanceId }) => combat.declaredAttackTargets?.includes(instanceId))
-    .reduce((total, enemy) => total + (enemy.effectiveArmor ?? enemy.armor), 0);
+    .reduce((total, enemy) => total + enemy.effectiveArmor, 0);
   const isDefended = combat.enemies.some((enemy) => enemy.abilities.includes(ABILITY_DEFEND));
   return isDefended && armorNeeded > printed ? `${printed} and ${armorNeeded - printed} from Defend` : undefined;
 }

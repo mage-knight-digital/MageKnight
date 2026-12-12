@@ -1,9 +1,8 @@
 import { useCallback, useMemo } from "react";
-import type { ClientPlayer } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { extractBannerProtectionOptions } from "../../rust/legalActionUtils";
-import { PENDING_KIND_BANNER_PROTECTION, type LegalAction } from "../../rust/types";
+import { PENDING_KIND_BANNER_PROTECTION, type ClientPlayer, type LegalAction } from "../../rust/types";
 import { ChoicePlates } from "../ChoicePlates";
 import { TableQuestion } from "../TableQuestion";
 

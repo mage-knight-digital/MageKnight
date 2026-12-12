@@ -6,11 +6,13 @@ import {
   HERO_TOVAK,
   TERRAIN_PLAINS,
   TIME_OF_DAY_DAY,
-  type ClientHexEnemy,
-  type ClientHexState,
-  type ClientMapState,
-  type ClientPlayer,
 } from "@mage-knight/shared";
+import type {
+  ClientHexEnemy,
+  ClientHexState,
+  ClientMapState,
+  ClientPlayer,
+} from "../src/rust";
 import { GameContext } from "../src/context/GameContext";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
 import { CinematicProvider } from "../src/contexts/CinematicContext";
@@ -540,7 +542,6 @@ describe("useGameBoardRenderer shield layer behavior", () => {
             isRevealed: true,
           },
         ],
-        ruinsToken: null,
         shieldTokens: [],
       };
       const frame2Map: ClientMapState = {

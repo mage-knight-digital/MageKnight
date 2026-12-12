@@ -91,6 +91,7 @@
   gap: 0.35em;
   margin-bottom: 0.7em;
 }
+.turn-plate__moves:empty { display: none; }
 
 .turn-plate__btn,
 .turn-plate__announce {

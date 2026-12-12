@@ -7,11 +7,29 @@ use mk_data::enemies::get_enemy;
 use mk_types::client_state::*;
 use mk_types::enums::*;
 use mk_types::ids::{CardId, PlayerId, SkillId, TacticId};
-use mk_types::pending::{ActivePending, TomeOfAllSpellsPhase};
+use mk_types::pending::{ActivePending, SubsetSelectionKind, TomeOfAllSpellsPhase};
+use mk_types::state::*;
 
 pub const PENDING_PHASE_SELECT_CARD: &str = "select_card";
 pub const PENDING_PHASE_SELECT_SPELL: &str = "select_spell";
-use mk_types::state::*;
+
+const SUBSET_KIND_RETHINK: &str = "rethink";
+const SUBSET_KIND_MIDNIGHT_MEDITATION: &str = "midnight_meditation";
+const SUBSET_KIND_MANA_SEARCH: &str = "mana_search";
+const SUBSET_KIND_ATTACK_TARGETS: &str = "attack_targets";
+const SUBSET_KIND_REST_WOUND_DISCARD: &str = "rest_wound_discard";
+
+/// Canonical snake_case label for a `SubsetSelectionKind` shared by client state
+/// projection (`pending.kind`) and pipeline event synthesis.
+pub(crate) fn subset_selection_kind_label(kind: &SubsetSelectionKind) -> &'static str {
+    match kind {
+        SubsetSelectionKind::Rethink => SUBSET_KIND_RETHINK,
+        SubsetSelectionKind::MidnightMeditation => SUBSET_KIND_MIDNIGHT_MEDITATION,
+        SubsetSelectionKind::ManaSearch { .. } => SUBSET_KIND_MANA_SEARCH,
+        SubsetSelectionKind::AttackTargets { .. } => SUBSET_KIND_ATTACK_TARGETS,
+        SubsetSelectionKind::RestWoundDiscard { .. } => SUBSET_KIND_REST_WOUND_DISCARD,
+    }
+}
 
 /// Convert full game state to a client-visible view for a specific player.
 ///
@@ -56,7 +74,62 @@ pub fn to_client_state(state: &GameState, for_player_id: &PlayerId) -> ClientGam
         },
         total_rounds: state.scenario_config.total_rounds,
         dummy_player: state.dummy_player.as_ref().map(|d| to_client_dummy(d, &state.dummy_player_tactic)),
+        pending_cooperative_assault: state
+            .pending_cooperative_assault
+            .as_ref()
+            .and_then(|proposal| to_client_cooperative_assault(proposal, state)),
     }
+}
+
+fn to_client_cooperative_assault(
+    proposal: &CooperativeAssaultProposal,
+    state: &GameState,
+) -> Option<ClientCooperativeAssaultProposal> {
+    let initiator_id = state.players.get(proposal.proposer_idx)?.id.clone();
+    let city_color = state
+        .map
+        .hexes
+        .get(&proposal.hex_coord.key())
+        .and_then(|hex| hex.site.as_ref())
+        .and_then(|site| site.city_color);
+
+    let (invited_player_idxs, invited_player_ids): (Vec<usize>, Vec<PlayerId>) = proposal
+        .invited_player_idxs
+        .iter()
+        .filter_map(|&idx| state.players.get(idx).map(|p| (idx, p.id.clone())))
+        .unzip();
+
+    let (accepted_player_idxs, accepted_player_ids): (Vec<usize>, Vec<PlayerId>) = proposal
+        .accepted_player_idxs
+        .iter()
+        .filter_map(|&idx| state.players.get(idx).map(|p| (idx, p.id.clone())))
+        .unzip();
+
+    let distribution = proposal
+        .distribution
+        .iter()
+        .filter_map(|&(player_idx, enemy_count)| {
+            state.players.get(player_idx).map(|player| {
+                ClientCooperativeDistributionEntry {
+                    player_id: player.id.clone(),
+                    player_idx,
+                    enemy_count,
+                }
+            })
+        })
+        .collect();
+
+    Some(ClientCooperativeAssaultProposal {
+        initiator_id,
+        initiator_idx: proposal.proposer_idx,
+        hex_coord: proposal.hex_coord,
+        city_color,
+        invited_player_ids,
+        invited_player_idxs,
+        distribution,
+        accepted_player_ids,
+        accepted_player_idxs,
+    })
 }
 
 // =============================================================================
@@ -323,13 +396,7 @@ fn pending_kind(active: &ActivePending) -> &'static str {
             mk_types::effect::CardEndTurnEffect::OfferDeckPlacement { .. } => "card_end_turn_effect",
         },
         ActivePending::UnitAbilityChoice { .. } => "unit_ability_choice",
-        ActivePending::SubsetSelection(ss) => match &ss.kind {
-            mk_types::pending::SubsetSelectionKind::Rethink => "rethink",
-            mk_types::pending::SubsetSelectionKind::MidnightMeditation => "midnight_meditation",
-            mk_types::pending::SubsetSelectionKind::ManaSearch { .. } => "mana_search",
-            mk_types::pending::SubsetSelectionKind::AttackTargets { .. } => "attack_targets",
-            mk_types::pending::SubsetSelectionKind::RestWoundDiscard { .. } => "rest_wound_discard",
-        },
+        ActivePending::SubsetSelection(ss) => subset_selection_kind_label(&ss.kind),
         ActivePending::SelectCombatEnemy { .. } => "select_combat_enemy",
         ActivePending::SiteRewardChoice { .. } => "site_reward_choice",
         ActivePending::TomeOfAllSpells(_) => "tome_of_all_spells",
@@ -880,6 +947,195 @@ mod tests {
         let other_pending = other_view.players[0].pending.as_ref().unwrap();
         assert!(other_pending.card_ids.is_empty());
         assert!(other_pending.options.is_empty());
+    }
+
+    #[test]
+    fn cooperative_assault_proposal_omitted_when_none_and_projected_without_leaks() {
+        use mk_types::ids::EnemyTokenId;
+
+        const PLAYER_2_ID: &str = "player_2";
+        const HIDDEN_ENEMY_TOKEN: &str = "alchemists_1";
+        const GUARDSMEN_TOKEN: &str = "guardsmen_1";
+        const PROWLERS_TOKEN: &str = "prowlers_1";
+
+        let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        let mut p2 = state.players[1].clone();
+        p2.id = PlayerId::from(PLAYER_2_ID);
+        p2.hero = Hero::Goldyx;
+        p2.hand = vec![CardId::from(CARD_SWIFTNESS)];
+        state.players.push(p2);
+        state.turn_order.push(PlayerId::from(PLAYER_2_ID));
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+        state.players[1].hand = vec![CardId::from(CARD_RAGE)];
+
+        // Omitted on wire when None
+        let none_view = to_client_state(&state, &state.players[0].id);
+        assert!(none_view.pending_cooperative_assault.is_none());
+        let none_json = serde_json::to_value(&none_view).unwrap();
+        assert!(none_json.get("pendingCooperativeAssault").is_none());
+
+        // Set up an unconquered Blue City with an unrevealed enemy token and a pending proposal
+        let city_coord = mk_types::hex::HexCoord::new(2, 0);
+        let mut city_enemies = arrayvec::ArrayVec::new();
+        city_enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(HIDDEN_ENEMY_TOKEN),
+            color: EnemyColor::Violet,
+            is_revealed: false,
+        });
+        city_enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(GUARDSMEN_TOKEN),
+            color: EnemyColor::Gray,
+            is_revealed: true,
+        });
+        city_enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(PROWLERS_TOKEN),
+            color: EnemyColor::Gray,
+            is_revealed: true,
+        });
+        state.map.hexes.insert(
+            city_coord.key(),
+            HexState {
+                coord: city_coord,
+                terrain: Terrain::Plains,
+                tile_id: TileId::Core6BlueCity,
+                site: Some(Site {
+                    site_type: SiteType::City,
+                    owner: None,
+                    is_conquered: false,
+                    is_burned: false,
+                    city_color: Some(BasicManaColor::Blue),
+                    mine_color: None,
+                    deep_mine_colors: None,
+                }),
+                rampaging_enemies: arrayvec::ArrayVec::new(),
+                enemies: city_enemies,
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+        state.pending_cooperative_assault = Some(CooperativeAssaultProposal {
+            proposer_idx: 0,
+            hex_coord: city_coord,
+            invited_player_idxs: vec![1, 2],
+            distribution: vec![(0, 1), (1, 1), (2, 1)],
+            accepted_player_idxs: vec![1],
+        });
+
+        for (viewer_idx, expected_visible_card) in [
+            (0, CARD_MARCH),
+            (1, CARD_RAGE),
+            (2, CARD_SWIFTNESS),
+        ] {
+            let viewer_id = state.players[viewer_idx].id.clone();
+            let view = to_client_state(&state, &viewer_id);
+            let proposal = view
+                .pending_cooperative_assault
+                .as_ref()
+                .expect("pending_cooperative_assault must be projected");
+            assert_eq!(proposal.initiator_id, state.players[0].id);
+            assert_eq!(proposal.initiator_idx, 0);
+            assert_eq!(proposal.hex_coord, city_coord);
+            assert_eq!(proposal.city_color, Some(BasicManaColor::Blue));
+            assert_eq!(
+                proposal.invited_player_ids,
+                vec![state.players[1].id.clone(), state.players[2].id.clone()]
+            );
+            assert_eq!(proposal.invited_player_idxs, vec![1, 2]);
+            assert_eq!(proposal.accepted_player_ids, vec![state.players[1].id.clone()]);
+            assert_eq!(proposal.accepted_player_idxs, vec![1]);
+            assert_eq!(
+                proposal.distribution,
+                vec![
+                    ClientCooperativeDistributionEntry {
+                        player_id: state.players[0].id.clone(),
+                        player_idx: 0,
+                        enemy_count: 1,
+                    },
+                    ClientCooperativeDistributionEntry {
+                        player_id: state.players[1].id.clone(),
+                        player_idx: 1,
+                        enemy_count: 1,
+                    },
+                    ClientCooperativeDistributionEntry {
+                        player_id: state.players[2].id.clone(),
+                        player_idx: 2,
+                        enemy_count: 1,
+                    },
+                ]
+            );
+
+            // Private hands of other players and unrevealed enemy tokens remain redacted
+            for (idx, client_player) in view.players.iter().enumerate() {
+                if idx == viewer_idx {
+                    assert_eq!(client_player.hand, vec![CardId::from(expected_visible_card)]);
+                } else {
+                    assert!(client_player.hand.is_empty());
+                }
+            }
+            let serialized = serde_json::to_string(&view).unwrap();
+            assert!(!serialized.contains(HIDDEN_ENEMY_TOKEN));
+        }
+
+        // Missing hex gracefully omits cityColor without panicking
+        state.map.hexes.remove(&city_coord.key());
+        let missing_hex_view = to_client_state(&state, &state.players[0].id);
+        assert_eq!(
+            missing_hex_view
+                .pending_cooperative_assault
+                .as_ref()
+                .and_then(|p| p.city_color),
+            None
+        );
+
+        // Out-of-bounds proposer index yields None gracefully without panicking
+        state.pending_cooperative_assault = Some(CooperativeAssaultProposal {
+            proposer_idx: 99,
+            hex_coord: city_coord,
+            invited_player_idxs: vec![1],
+            distribution: vec![(99, 1), (1, 1)],
+            accepted_player_idxs: vec![],
+        });
+        let invalid_proposer_view = to_client_state(&state, &state.players[0].id);
+        assert!(invalid_proposer_view.pending_cooperative_assault.is_none());
+    }
+
+    #[test]
+    fn cooperative_assault_projection_skips_unknown_player_indices() {
+        const UNKNOWN_PLAYER_IDX: usize = 9;
+        let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.pending_cooperative_assault = Some(CooperativeAssaultProposal {
+            proposer_idx: 0,
+            hex_coord: mk_types::hex::HexCoord::new(5, 5),
+            invited_player_idxs: vec![UNKNOWN_PLAYER_IDX, 1],
+            distribution: vec![(0, 2), (UNKNOWN_PLAYER_IDX, 3), (1, 1)],
+            accepted_player_idxs: vec![UNKNOWN_PLAYER_IDX, 1],
+        });
+
+        let proposer_id = state.players[0].id.clone();
+        let invitee_id = state.players[1].id.clone();
+        let proposal = to_client_state(&state, &proposer_id)
+            .pending_cooperative_assault
+            .expect("a proposal with a valid proposer must be projected");
+
+        assert_eq!(proposal.invited_player_idxs, vec![1]);
+        assert_eq!(proposal.invited_player_ids, vec![invitee_id.clone()]);
+        assert_eq!(proposal.accepted_player_idxs, vec![1]);
+        assert_eq!(proposal.accepted_player_ids, vec![invitee_id.clone()]);
+        assert_eq!(
+            proposal.distribution,
+            vec![
+                ClientCooperativeDistributionEntry {
+                    player_id: proposer_id,
+                    player_idx: 0,
+                    enemy_count: 2,
+                },
+                ClientCooperativeDistributionEntry {
+                    player_id: invitee_id,
+                    player_idx: 1,
+                    enemy_count: 1,
+                },
+            ]
+        );
     }
 
     #[test]

@@ -6,11 +6,16 @@ import {
   ELEMENT_PHYSICAL,
   ENEMY_ORC_TRACKER,
   ENEMY_PROWLERS,
-  type ClientCombatEnemy,
 } from "@mage-knight/shared";
+import type { ClientCombatEnemy } from "../src/rust";
 import { EnemyDetailPanel } from "../src/components/Combat/EnemyDetailPanel";
 import { PixiEnemyCard, type EnemyCardData } from "../src/components/Combat/PixiEnemyCard";
 import { PixiAppProvider } from "../src/contexts/PixiAppContext";
+import {
+  getEnemyAttackElements,
+  getEnemyAttacks,
+  groupEnemyAttacks,
+} from "../src/utils/enemyAttacks";
 import { mountInDom } from "./helpers/domTestHarness";
 import {
   createMockPixiApp,
@@ -25,6 +30,7 @@ function createCombatEnemy(overrides: Partial<ClientCombatEnemy> = {}): ClientCo
     instanceId: "enemy_0",
     enemyId: ENEMY_PROWLERS,
     name: "Prowlers",
+    color: "green",
     attack: 4,
     attackElement: ELEMENT_PHYSICAL,
     armor: 5,
@@ -32,9 +38,9 @@ function createCombatEnemy(overrides: Partial<ClientCombatEnemy> = {}): ClientCo
     fame: 2,
     abilities: [],
     resistances: [],
+    attacks: null,
     isBlocked: false,
     isDefeated: false,
-    damageAssigned: false,
     ...overrides,
   };
 }
@@ -146,26 +152,47 @@ describe("EnemyDetailPanel effective armor display", () => {
     }
   });
 
-  it("falls back cleanly to base armor when effectiveArmor is omitted (legacy replay)", () => {
-    const legacyEnemy: ClientCombatEnemy = {
-      instanceId: "enemy_0",
-      enemyId: ENEMY_PROWLERS,
-      name: "Prowlers",
-      attack: 4,
-      attackElement: ELEMENT_PHYSICAL,
-      armor: 4,
-      fame: 2,
-      abilities: [],
-      resistances: [],
-      isBlocked: false,
-      isDefeated: false,
-      damageAssigned: false,
-    };
-    const mounted = mountInDom(<EnemyDetailPanel enemy={legacyEnemy} onClose={noop} />);
+  it("accepts wire ClientCombatEnemy with multi-attack entries directly when not in static ENEMIES table", () => {
+    const wireEnemy = createCombatEnemy({
+      enemyId: "unlisted_rust_hydra",
+      name: "Unlisted Hydra",
+      attack: 3,
+      attackElement: "fire",
+      armor: 6,
+      effectiveArmor: 6,
+      attacks: [
+        { damage: 3, element: "fire", ability: null },
+        { damage: 3, element: "fire", ability: null },
+        { damage: 2, element: "ice", ability: "poison" },
+      ],
+    });
+    const attacks = getEnemyAttacks(wireEnemy);
+    expect(attacks).toHaveLength(3);
+    expect(groupEnemyAttacks(attacks)).toEqual([
+      { element: "fire", damage: 3, count: 2 },
+      { element: "ice", damage: 2, count: 1 },
+    ]);
+    expect(getEnemyAttackElements(wireEnemy)).toEqual(["fire", "ice"]);
+
+    const mounted = mountInDom(<EnemyDetailPanel enemy={wireEnemy} onClose={noop} />);
     try {
-      const armorContent = getArmorStatContent(mounted.happyWindow.document.body as unknown as Document["body"]);
-      expect(armorContent.querySelector(".enemy-detail-stat-base")).toBeNull();
-      expect(armorContent.querySelector(".enemy-detail-stat-value")?.textContent?.trim()).toBe("4");
+      const body = mounted.happyWindow.document.body as unknown as Document["body"];
+      const armorContent = getArmorStatContent(body);
+      expect(armorContent.querySelector(".enemy-detail-stat-value")?.textContent?.trim()).toBe("6");
+
+      const attackStat = body.querySelector(".enemy-detail-stat--attacks");
+      expect(attackStat).not.toBeNull();
+      expect(attackStat?.querySelector(".enemy-detail-stat-label")?.textContent?.trim()).toBe("Attacks");
+
+      const attackValues = Array.from(
+        body.querySelectorAll(".enemy-detail-attack-group .enemy-detail-stat-value")
+      ).map((el) => el.textContent?.trim());
+      expect(attackValues).toEqual(["3×2", "2"]);
+
+      const elementLabels = Array.from(
+        body.querySelectorAll(".enemy-detail-element-badge")
+      ).map((el) => el.textContent?.trim());
+      expect(elementLabels).toEqual(["Fire", "Ice"]);
     } finally {
       mounted.unmount();
     }
@@ -224,29 +251,13 @@ describe("PixiEnemyCard modified armor badge", () => {
     };
   }
 
-  it("omits armor-badge for unmodified enemies and legacy snapshots without effectiveArmor", async () => {
+  it("omits armor-badge for unmodified enemies", async () => {
     const unmodified = createCombatEnemy({ instanceId: "enemy_0", armor: 5, effectiveArmor: 5 });
-    const legacy: ClientCombatEnemy = {
-      instanceId: "enemy_1",
-      enemyId: ENEMY_PROWLERS,
-      name: "Prowlers",
-      attack: 4,
-      attackElement: ELEMENT_PHYSICAL,
-      armor: 4,
-      fame: 2,
-      abilities: [],
-      resistances: [],
-      isBlocked: false,
-      isDefeated: false,
-      damageAssigned: false,
-    };
 
-    const mounted = await mountCards([createEnemyCardData(unmodified), createEnemyCardData(legacy)]);
+    const mounted = await mountCards([createEnemyCardData(unmodified)]);
     try {
       const card0 = mounted.getCardContainer("enemy_0");
-      const card1 = mounted.getCardContainer("enemy_1");
       expect(card0.children.find((c) => c.label === "armor-badge")).toBeUndefined();
-      expect(card1.children.find((c) => c.label === "armor-badge")).toBeUndefined();
     } finally {
       await mounted.cleanup();
     }

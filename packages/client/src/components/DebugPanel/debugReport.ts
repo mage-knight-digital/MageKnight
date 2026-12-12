@@ -1,10 +1,10 @@
-import type { ClientGameState, RustEvent } from "@mage-knight/shared";
+import type { RustEvent } from "@mage-knight/shared";
 import type { ActionLogEntry } from "../../context/GameContext";
 import type { ReplayContextValue } from "../../context/ReplayContext";
 import {
   actionData,
   actionType,
-  type ClientGameState as WireClientGameState,
+  type ClientGameState,
   type ConnectionStatus,
   type LegalAction,
   type SessionMode,
@@ -16,9 +16,6 @@ export const DEBUG_REPORT_SCHEMA_VERSION = 1 as const;
 
 const WIRE_ACTION_VARIANT_PATTERN = /^[A-Z][A-Za-z0-9]*$/;
 const DEBUG_VARIANT_PREFIX_PATTERN = /^([A-Za-z0-9_]+)/;
-
-export type RustDiagnosticState = ClientGameState &
-  Partial<Pick<WireClientGameState, "viewerPlayerId" | "totalRounds" | "gameEnded">>;
 
 export interface DebugFeedbackState {
   readonly isError: boolean;
@@ -62,7 +59,7 @@ export interface DebugReportV1 {
   readonly myPlayerId: string;
   readonly viewerPlayerId: string | null;
   readonly seed: number | null;
-  readonly state: ClientGameState | WireClientGameState | null;
+  readonly state: ClientGameState | null;
   readonly legalActions: readonly unknown[];
   readonly events: readonly RustEvent[];
   readonly actionLog: readonly DebugReportActionLogEntry[];
@@ -70,7 +67,7 @@ export interface DebugReportV1 {
 }
 
 export interface BuildDebugReportInput {
-  readonly state: ClientGameState | WireClientGameState | null;
+  readonly state: ClientGameState | null;
   readonly legalActions: readonly unknown[];
   readonly events: readonly RustEvent[];
   readonly actionLog: readonly ActionLogEntry[];
@@ -146,8 +143,7 @@ export function describeDebugLegalAction(entry: unknown): FormattedDebugAction {
  * Session tokens and unshown `pendingHotseatUpdate` payloads are never accepted or serialized.
  */
 export function buildDebugReport(input: BuildDebugReportInput): DebugReportV1 {
-  const wireState = input.state as RustDiagnosticState | null;
-  const viewerPlayerId = wireState?.viewerPlayerId ?? null;
+  const viewerPlayerId = input.state?.viewerPlayerId ?? null;
 
   return {
     schemaVersion: DEBUG_REPORT_SCHEMA_VERSION,

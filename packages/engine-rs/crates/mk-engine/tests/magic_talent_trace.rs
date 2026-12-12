@@ -68,9 +68,8 @@ fn setup_multi_discard(spells: &[&str]) -> GameState {
 }
 
 fn snapshot(state: &GameState, undo: &UndoStack, events: Value) -> Value {
-    let mut restore = undo.clone();
     json!({ "state": state, "legal": enumerate_legal_actions_with_undo(state, 0, undo),
-      "events": events, "undo_depth": undo.depth(), "checkpoint": undo.is_checkpoint_active(), "undo_state": restore.undo() })
+      "events": events, "undo_depth": undo.depth(), "checkpoint": undo.is_checkpoint_active(), "undo_state": undo.peek_snapshot() })
 }
 
 fn step(state: &mut GameState, undo: &mut UndoStack, action: LegalAction, trace: &mut Vec<Value>) {

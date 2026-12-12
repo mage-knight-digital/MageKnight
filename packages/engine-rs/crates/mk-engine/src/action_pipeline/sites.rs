@@ -9,6 +9,7 @@ use mk_data::offers::take_from_offer;
 use mk_data::sites::BURN_MONASTERY_REP_PENALTY;
 use mk_types::enums::*;
 use arrayvec::ArrayVec;
+use mk_types::events::GameEvent;
 use mk_types::ids::{CardId, CombatInstanceId, EnemyTokenId, UnitInstanceId};
 use mk_types::pending::{ActivePending, DeferredPending, SiteReward, MAX_REWARDS};
 use mk_types::state::*;
@@ -32,6 +33,29 @@ fn take_from_offer_at(offer: &mut Vec<CardId>, deck: &mut Vec<CardId>, offer_ind
 // =============================================================================
 // Site interactions
 // =============================================================================
+
+pub(super) fn apply_begin_interaction(state: &mut GameState, player_idx: usize) -> ApplyResult {
+    let player_id = state.players[player_idx].id.clone();
+    let site_type = crate::movement::player_site_type(state, player_idx);
+    state.players[player_idx]
+        .flags
+        .insert(PlayerFlags::IS_INTERACTING);
+    state.players[player_idx]
+        .flags
+        .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+    ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: if let Some(st) = site_type {
+            vec![GameEvent::SiteInteractionStarted {
+                player_id,
+                site_type: st,
+            }]
+        } else {
+            Vec::new()
+        },
+    }
+}
 
 pub(super) fn apply_enter_site(
     state: &mut GameState,
@@ -256,13 +280,9 @@ pub(super) fn apply_interact_site(
     state: &mut GameState,
     player_idx: usize,
     healing: u32,
-    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let plan = commerce::validate_interact_site(state, player_idx, healing)
         .map_err(ApplyError::InternalError)?;
-
-    // Irreversible: wound removal + influence deduction
-    undo_stack.set_checkpoint();
 
     // Apply blanket reputation + shield bonus (once per turn)
     commerce::apply_interaction_bonus_if_needed(state, player_idx);
@@ -312,13 +332,9 @@ pub(super) fn apply_heal_unit_at_site(
     state: &mut GameState,
     player_idx: usize,
     unit_instance_id: &UnitInstanceId,
-    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let plan = commerce::validate_heal_unit_at_site(state, player_idx, unit_instance_id)
         .map_err(ApplyError::InternalError)?;
-
-    // Reversible: unit wound removal + influence/healing point deduction (no RNG)
-    undo_stack.save(state);
 
     // Apply blanket reputation + shield bonus (once per turn)
     commerce::apply_interaction_bonus_if_needed(state, player_idx);
@@ -356,7 +372,6 @@ pub(super) fn apply_spend_healing_on_unit(
     state: &mut GameState,
     player_idx: usize,
     unit_instance_id: &UnitInstanceId,
-    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     if state.combat.is_some() {
         return Err(ApplyError::InternalError(
@@ -384,9 +399,6 @@ pub(super) fn apply_spend_healing_on_unit(
             "SpendHealingOnUnit: not enough healing points".into(),
         ));
     }
-
-    // Reversible: spend accumulated healing points on a wounded unit
-    undo_stack.save(state);
 
     {
         let player = &mut state.players[player_idx];
@@ -482,13 +494,9 @@ pub(super) fn apply_buy_spell(
     card_id: &CardId,
     offer_index: usize,
     mana_color: BasicManaColor,
-    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let plan = commerce::validate_buy_spell(state, player_idx, card_id, offer_index, mana_color)
         .map_err(ApplyError::InternalError)?;
-
-    // Irreversible: consumes mana and replenishes offer
-    undo_stack.set_checkpoint();
 
     // Apply blanket reputation + shield bonus (once per turn)
     commerce::apply_interaction_bonus_if_needed(state, player_idx);
@@ -527,13 +535,9 @@ pub(super) fn apply_learn_advanced_action(
     player_idx: usize,
     card_id: &CardId,
     offer_index: usize,
-    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let plan = commerce::validate_learn_advanced_action(state, player_idx, card_id, offer_index)
         .map_err(ApplyError::InternalError)?;
-
-    // Reversible: save snapshot after full validation
-    undo_stack.save(state);
 
     // Apply blanket reputation + shield bonus (once per turn)
     commerce::apply_interaction_bonus_if_needed(state, player_idx);
@@ -640,7 +644,6 @@ pub(super) fn apply_altar_tribute(
     state: &mut GameState,
     player_idx: usize,
     mana_sources: &[mk_types::legal_action::ManaSourceInfo],
-    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     if state.combat.is_some() {
         return Err(ApplyError::InternalError(
@@ -714,9 +717,6 @@ pub(super) fn apply_altar_tribute(
     let plan = mana::validate_mana_sources_for_costs(state, player_idx, &costs, mana_sources)
         .map_err(|msg| ApplyError::InternalError(format!("AltarTribute: {msg}")))?;
 
-    // Irreversible: consumes mana, grants fame (checkpoint only after full validation)
-    undo_stack.set_checkpoint();
-
     mana::consume_mana_payment_plan(state, player_idx, &plan)
         .map_err(|msg| ApplyError::InternalError(format!("AltarTribute: {msg}")))?;
 
@@ -764,7 +764,6 @@ pub(super) fn apply_assign_banner(
     hand_index: usize,
     card_id: &CardId,
     unit_instance_id: &mk_types::ids::UnitInstanceId,
-    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     if state.combat.is_some() {
         return Err(ApplyError::InternalError(
@@ -821,9 +820,6 @@ pub(super) fn apply_assign_banner(
             "AssignBanner: attached banner capacity reached".into(),
         ));
     }
-
-    // Free action: save snapshot only after full validation succeeds
-    undo_stack.save(state);
 
     let player = &mut state.players[player_idx];
     // Rulebook 8a: assigning another Banner to the same Unit sends the previous Banner to discard.
@@ -996,13 +992,9 @@ pub fn try_negate_wound_with_fortitude(
 pub(super) fn apply_buy_artifact(
     state: &mut GameState,
     player_idx: usize,
-    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let cost = commerce::validate_buy_artifact(state, player_idx)
         .map_err(ApplyError::InternalError)?;
-
-    // Irreversible: draws from artifact deck
-    undo_stack.set_checkpoint();
 
     // Apply blanket reputation + shield bonus (once per turn)
     commerce::apply_interaction_bonus_if_needed(state, player_idx);
@@ -1044,13 +1036,9 @@ pub(super) fn apply_buy_city_advanced_action(
     player_idx: usize,
     card_id: &CardId,
     offer_index: usize,
-    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let plan = commerce::validate_buy_city_advanced_action(state, player_idx, card_id, offer_index)
         .map_err(ApplyError::InternalError)?;
-
-    // Irreversible: modifies offers
-    undo_stack.set_checkpoint();
 
     // Apply blanket reputation + shield bonus (once per turn)
     commerce::apply_interaction_bonus_if_needed(state, player_idx);
@@ -1084,13 +1072,9 @@ pub(super) fn apply_buy_city_advanced_action(
 pub(super) fn apply_buy_city_aa_from_deck(
     state: &mut GameState,
     player_idx: usize,
-    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let cost = commerce::validate_buy_city_aa_from_deck(state, player_idx)
         .map_err(ApplyError::InternalError)?;
-
-    // Irreversible: draws from AA deck
-    undo_stack.set_checkpoint();
 
     // Apply blanket reputation + shield bonus (once per turn)
     commerce::apply_interaction_bonus_if_needed(state, player_idx);
@@ -1119,13 +1103,9 @@ pub(super) fn apply_buy_city_aa_from_deck(
 pub(super) fn apply_add_elite_to_offer(
     state: &mut GameState,
     player_idx: usize,
-    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let cost = commerce::validate_add_elite_to_offer(state, player_idx)
         .map_err(ApplyError::InternalError)?;
-
-    // Irreversible: draws from unit deck
-    undo_stack.set_checkpoint();
 
     // Apply blanket reputation + shield bonus (once per turn)
     commerce::apply_interaction_bonus_if_needed(state, player_idx);
@@ -1570,7 +1550,6 @@ pub(super) fn apply_disband_unit_for_reward(
     player_idx: usize,
     unit_instance_id: &mk_types::ids::UnitInstanceId,
     reward_unit_id: &mk_types::ids::UnitId,
-    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     match state.players[player_idx].pending.active.as_ref() {
         Some(ActivePending::SiteRewardChoice { reward: SiteReward::Unit, .. }) => {}
@@ -1620,8 +1599,6 @@ pub(super) fn apply_disband_unit_for_reward(
             ))
         })?;
 
-    undo_stack.set_checkpoint();
-
     state.players[player_idx].pending.active = None;
     super::units::remove_player_unit(state, player_idx, unit_idx);
     state.offers.units.remove(offer_idx);
@@ -1665,7 +1642,7 @@ pub(super) fn apply_resolve_glade_wound(
     state: &mut GameState,
     player_idx: usize,
     choice: &GladeWoundChoice,
-    undo_stack: &mut crate::undo::UndoStack,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let player = &mut state.players[player_idx];
 

@@ -59,13 +59,6 @@ export const MANA_LABEL: Record<ManaAffinity, string> = {
   [MANA_WHITE]: "White affinity",
 };
 
-export const MANA_COLOR: Record<ManaAffinity, string> = {
-  [MANA_RED]: "var(--mk-mana-red, #d6483b)",
-  [MANA_BLUE]: "var(--mk-mana-blue, #4a7fd6)",
-  [MANA_GREEN]: "var(--mk-mana-green, #4caf6a)",
-  [MANA_WHITE]: "var(--mk-mana-white, #e8e2d0)",
-};
-
 export interface HeroPortalColors {
   readonly primary: number;
   readonly secondary: number;
@@ -170,6 +163,17 @@ export function metaFor(heroId: HeroId): HeroMeta {
     mana: HERO_MANA[heroId],
     flavor: HERO_LORE[heroId].flavorText,
   };
+}
+
+/** The start of a longer text, cut only where a sentence ends. */
+export function openingSentences(text: string, maxLength: number): string {
+  const sentences = text.split(/(?<=[.?!])\s+/);
+  let opening = sentences[0] ?? "";
+  for (const sentence of sentences.slice(1)) {
+    if (opening.length + 1 + sentence.length > maxLength) break;
+    opening += ` ${sentence}`;
+  }
+  return opening;
 }
 
 export function getHeroDisplayName(heroId: string): string {

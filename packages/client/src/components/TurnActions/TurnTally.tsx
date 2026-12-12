@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ClientCombatState, ClientPlayer } from "@mage-knight/shared";
+import type { ClientCombatState, ClientPlayer } from "../../rust/types";
 import { getCombatTally, getResistanceNotes } from "../Combat/combatTally";
 import { ManaPiece } from "../ManaPiece";
 import {

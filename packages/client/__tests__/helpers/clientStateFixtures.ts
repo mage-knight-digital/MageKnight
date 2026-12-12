@@ -9,34 +9,33 @@ import {
   TERRAIN_PLAINS,
   TIME_OF_DAY_DAY,
   UNIT_PEASANTS,
+  type HexCoord,
+} from "@mage-knight/shared";
+import type { GameContextValue } from "../../src/context/GameContext";
+import {
+  SESSION_MODE_LOCAL,
   type CardId,
   type ClientGameState,
   type ClientHexEnemy,
   type ClientHexState,
   type ClientPlayer,
   type ClientSite,
-  type HexCoord,
-} from "@mage-knight/shared";
-import type { GameContextValue } from "../../src/context/GameContext";
-import {
-  SESSION_MODE_LOCAL,
-  type ClientGameState as WireClientGameState,
-  type ClientPlayer as WireClientPlayer,
   type LegalAction,
+  type TileId,
 } from "../../src/rust";
 
-const DEFAULT_OFFER_AA: CardId = "ambush" as CardId;
-const DEFAULT_OFFER_SPELL: CardId = "fireball" as CardId;
-const DEFAULT_CITY_TILE_ID = "core_city_blue";
+const DEFAULT_OFFER_AA: CardId = "ambush";
+const DEFAULT_OFFER_SPELL: CardId = "fireball";
+const DEFAULT_CITY_TILE_ID: TileId = "core_6_blue_city";
 
 export const TEST_PLAYER_0 = "player_0";
 export const TEST_PLAYER_1 = "player_1";
 export const TEST_PLAYER_2 = "player_2";
-export const TEST_SITE_TYPE_CITY = "city";
+export const TEST_SITE_TYPE_CITY = "city" as const;
 
 export interface CityHexOverrides {
   readonly coord?: HexCoord;
-  readonly tileId?: string;
+  readonly tileId?: TileId;
   readonly isConquered?: boolean;
   readonly owner?: string | null;
   readonly shieldTokens?: readonly string[];
@@ -50,6 +49,7 @@ export function createCityHexState(overrides: CityHexOverrides = {}): ClientHexS
     isConquered: overrides.isConquered ?? false,
     isBurned: false,
     cityColor: MANA_BLUE,
+    mineColor: null,
   };
   return {
     coord: overrides.coord ?? { q: 5, r: 5 },
@@ -57,9 +57,8 @@ export function createCityHexState(overrides: CityHexOverrides = {}): ClientHexS
     tileId: overrides.tileId ?? DEFAULT_CITY_TILE_ID,
     site,
     rampagingEnemies: [],
-    enemies: overrides.enemies ?? [],
-    ruinsToken: null,
-    shieldTokens: overrides.shieldTokens ?? [],
+    enemies: overrides.enemies ? [...overrides.enemies] : [],
+    shieldTokens: overrides.shieldTokens ? [...overrides.shieldTokens] : [],
   };
 }
 
@@ -79,6 +78,7 @@ function createZeroCombatAccumulator(): ClientPlayer["combatAccumulator"] {
 }
 
 export function createMinimalPlayer(overrides: Partial<ClientPlayer> = {}): ClientPlayer {
+  const hand = overrides.hand ?? [];
   return {
     id: "player_0",
     hero: HERO_KRANG,
@@ -89,7 +89,8 @@ export function createMinimalPlayer(overrides: Partial<ClientPlayer> = {}): Clie
     armor: 2,
     handLimit: 5,
     commandTokens: 1,
-    hand: [],
+    hand,
+    handCount: overrides.handCount ?? hand.length,
     deckCount: 10,
     discardCount: 0,
     playArea: [],
@@ -105,7 +106,6 @@ export function createMinimalPlayer(overrides: Partial<ClientPlayer> = {}): Clie
     combatAccumulator: createZeroCombatAccumulator(),
     selectedTactic: null,
     tacticFlipped: false,
-    roundOrderTokenFlipped: false,
     stolenManaDie: null,
     hasMovedThisTurn: false,
     hasTakenActionThisTurn: false,
@@ -114,20 +114,17 @@ export function createMinimalPlayer(overrides: Partial<ClientPlayer> = {}): Clie
     playedCardFromHandThisTurn: false,
     isResting: false,
     knockedOut: false,
+    isInteracting: false,
+    reputationBonusAppliedThisTurn: false,
+    roundOrderTokenFlipped: false,
     pending: null,
-    pendingChoice: null,
-    pendingRewards: [],
-    pendingGladeWoundChoice: false,
-    pendingDiscard: null,
-    pendingDeepMineChoice: null,
-    pendingUnitMaintenance: null,
-    pendingLevelUpRewards: [],
-    pendingLevelUps: [],
     ...overrides,
   };
 }
 
-export function createMinimalState(overrides: Partial<ClientGameState> = {}): ClientGameState {
+export function createMinimalState(
+  overrides: Partial<ClientGameState> = {}
+): ClientGameState {
   return {
     phase: GAME_PHASE_ROUND,
     roundPhase: ROUND_PHASE_PLAYER_TURNS,
@@ -146,88 +143,13 @@ export function createMinimalState(overrides: Partial<ClientGameState> = {}): Cl
       units: [UNIT_PEASANTS],
       advancedActions: [DEFAULT_OFFER_AA],
       spells: [DEFAULT_OFFER_SPELL],
-      commonSkills: [],
-      monasteryAdvancedActions: [],
     },
     deckCounts: {
       spells: 10,
       advancedActions: 10,
       artifacts: 10,
-      regularUnits: 10,
-      eliteUnits: 10,
+      units: 20,
     },
-    combat: null,
-    woundPileCount: 16,
-    scenarioEndTriggered: false,
-    dummyPlayer: null,
-    validActions: { mode: "cannot_act", reason: "test fixture" },
-    ...overrides,
-  };
-}
-
-export function createWirePlayer(overrides: Partial<WireClientPlayer> = {}): WireClientPlayer {
-  return {
-    id: "player_0",
-    hero: HERO_ARYTHEA,
-    position: { q: 0, r: 0 },
-    fame: 0,
-    level: 1,
-    reputation: 0,
-    armor: 2,
-    handLimit: 5,
-    commandTokens: 1,
-    hand: [CARD_MARCH],
-    handCount: 1,
-    deckCount: 10,
-    discardCount: 0,
-    playArea: [],
-    units: [],
-    attachedBanners: [],
-    skills: [],
-    crystals: { red: 0, blue: 0, green: 0, white: 0 },
-    manaTokens: [],
-    keptEnemyTokens: [],
-    movePoints: 0,
-    influencePoints: 0,
-    healingPoints: 0,
-    combatAccumulator: createZeroCombatAccumulator(),
-    selectedTactic: TACTIC_EARLY_BIRD,
-    tacticFlipped: false,
-    stolenManaDie: null,
-    hasMovedThisTurn: false,
-    hasTakenActionThisTurn: false,
-    hasCombattedThisTurn: false,
-    usedManaFromSource: false,
-    playedCardFromHandThisTurn: false,
-    isResting: false,
-    knockedOut: false,
-    isInteracting: false,
-    reputationBonusAppliedThisTurn: false,
-    roundOrderTokenFlipped: false,
-    pending: null,
-    ...overrides,
-  };
-}
-
-export function createWireState(overrides: Partial<WireClientGameState> = {}): WireClientGameState {
-  return {
-    phase: GAME_PHASE_ROUND,
-    roundPhase: ROUND_PHASE_PLAYER_TURNS,
-    timeOfDay: TIME_OF_DAY_DAY,
-    round: 1,
-    turnOrder: ["player_0"],
-    currentPlayerId: "player_0",
-    viewerPlayerId: "player_0",
-    endOfRoundAnnouncedBy: null,
-    players: [createWirePlayer()],
-    map: { hexes: {}, tiles: [], tileSlots: {} },
-    source: { dice: [] },
-    offers: {
-      units: [],
-      advancedActions: [],
-      spells: [],
-    },
-    deckCounts: { spells: 10, advancedActions: 10, artifacts: 10, units: 10 },
     combat: null,
     woundPileCount: 16,
     scenarioEndTriggered: false,
@@ -239,8 +161,32 @@ export function createWireState(overrides: Partial<WireClientGameState> = {}): W
   };
 }
 
+export function createWirePlayer(overrides: Partial<ClientPlayer> = {}): ClientPlayer {
+  return createMinimalPlayer({
+    hero: HERO_ARYTHEA,
+    hand: [CARD_MARCH],
+    selectedTactic: TACTIC_EARLY_BIRD,
+    ...overrides,
+  });
+}
+
+export function createWireState(overrides: Partial<ClientGameState> = {}): ClientGameState {
+  return createMinimalState({
+    turnOrder: ["player_0"],
+    viewerPlayerId: "player_0",
+    players: [createWirePlayer()],
+    offers: {
+      units: [],
+      advancedActions: [],
+      spells: [],
+    },
+    deckCounts: { spells: 10, advancedActions: 10, artifacts: 10, units: 10 },
+    ...overrides,
+  });
+}
+
 export function createMockGameContext(
-  state: ClientGameState | WireClientGameState,
+  state: ClientGameState,
   legalActions: LegalAction[],
   sendAction: GameContextValue["sendAction"] = () => {},
   overrides: Partial<
@@ -259,8 +205,7 @@ export function createMockGameContext(
   > = {}
 ): GameContextValue {
   return {
-    // Legacy GameContextValue still uses @mage-knight/shared ClientGameState until #1326.
-    state: state as unknown as ClientGameState,
+    state,
     events: [],
     sendAction,
     myPlayerId: "player_0",

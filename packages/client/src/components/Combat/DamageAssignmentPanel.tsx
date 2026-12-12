@@ -7,7 +7,7 @@
 
 import { useCallback, useMemo } from "react";
 import { createPortal } from "react-dom";
-import { HERO_NAMES, UNITS } from "@mage-knight/shared";
+import { HERO_NAMES, getUnit } from "@mage-knight/shared";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { formatUnitDisplayName } from "../../rust/legalActionUtils";
 import type { LegalAction } from "../../rust/types";
@@ -50,7 +50,7 @@ export function DamageAssignmentPanel({
 
     const units = unitActions.map(({ unitInstanceId, action }): DamagePlate => {
       const unit = findUnit(unitInstanceId);
-      const armor = unit && UNITS[unit.unitId]?.armor;
+      const armor = unit && getUnit(unit.unitId)?.armor;
       return {
         id: `unit-${unitInstanceId}`,
         text: [

@@ -7,17 +7,14 @@ import {
   MANA_BLUE,
   MANA_RED,
   TERRAIN_PLAINS,
-  type ClientMapState,
-  type ClientPlayer,
-  type RuinsTokenId,
 } from "@mage-knight/shared";
+import type { ClientMapState, ClientPlayer } from "../../../../rust";
 import {
   computeHeroRenderSignature,
   computeHeroVisualKey,
   computeMapRenderSignatures,
   computeShieldRenderKey,
   getPositionedPlayerIds,
-  getTileSlots,
   planBoardLayerUpdates,
   pruneKnownTileIds,
   resolvePostRenderMapSignatures,
@@ -44,7 +41,6 @@ function createBaseMap(): ClientMapState {
         site: null,
         rampagingEnemies: [],
         enemies: [],
-        ruinsToken: null,
         shieldTokens: [],
       },
       "1,0": {
@@ -53,8 +49,7 @@ function createBaseMap(): ClientMapState {
         tileId: "starting_a",
         site: null,
         rampagingEnemies: [],
-        enemies: [{ color: "green", isRevealed: false }],
-        ruinsToken: null,
+        enemies: [{ color: "green", isRevealed: false, tokenId: null }],
         shieldTokens: [],
       },
       "0,1": {
@@ -64,7 +59,6 @@ function createBaseMap(): ClientMapState {
         site: null,
         rampagingEnemies: [],
         enemies: [],
-        ruinsToken: { isRevealed: false },
         shieldTokens: [],
       },
     },
@@ -83,12 +77,9 @@ describe("boardRenderState", () => {
       tiles: "",
       tileSlots: "",
       enemies: "",
-      ruins: "",
       shields: "",
     });
     expect(computeMapRenderSignatures(undefined)).toEqual(emptySig);
-    expect(getTileSlots(null)).toBeUndefined();
-    expect(getTileSlots(undefined)).toBeUndefined();
     expect(computeHeroRenderSignature(null, "player_0", true)).toBe("");
     expect(computeHeroRenderSignature(undefined, null, false)).toBe("");
 
@@ -97,14 +88,12 @@ describe("boardRenderState", () => {
       renderBoardShape: true,
       renderTiles: true,
       renderEnemies: true,
-      renderRuins: true,
       renderShields: true,
     });
     expect(planBoardLayerUpdates(emptySig, nextSig)).toEqual({
       renderBoardShape: true,
       renderTiles: true,
       renderEnemies: true,
-      renderRuins: true,
       renderShields: true,
     });
   });
@@ -127,7 +116,7 @@ describe("boardRenderState", () => {
         hand: [CARD_RAGE],
         playArea: [CARD_MARCH],
         playedCardFromHandThisTurn: true,
-        manaTokens: [{ color: MANA_RED, source: "card" }],
+        manaTokens: [{ color: MANA_RED }],
         crystals: { red: 1, blue: 0, green: 0, white: 0 },
       })
     ) as ClientPlayer;
@@ -152,8 +141,8 @@ describe("boardRenderState", () => {
         "0,0": mapA.hexes["0,0"]!,
       },
       tileSlots: {
-        "1,-3": mapA.tileSlots["1,-3"]!,
-        "0,0": mapA.tileSlots["0,0"]!,
+        "1,-3": mapA.tileSlots!["1,-3"]!,
+        "0,0": mapA.tileSlots!["0,0"]!,
       },
     };
 
@@ -238,12 +227,11 @@ describe("boardRenderState", () => {
       renderBoardShape: true,
       renderTiles: true,
       renderEnemies: false,
-      renderRuins: false,
       renderShields: false,
     });
   });
 
-  it("plans enemy + ruins updates (and skips tiles/boardShape) when an enemy is revealed, killed, or reordered in multi-enemy hexes", () => {
+  it("plans enemy updates (and skips tiles/boardShape) when an enemy is revealed, killed, or reordered in multi-enemy hexes", () => {
     const baseMap = createBaseMap();
     const twoEnemiesMap: ClientMapState = {
       ...baseMap,
@@ -252,8 +240,8 @@ describe("boardRenderState", () => {
         "1,0": {
           ...baseMap.hexes["1,0"]!,
           enemies: [
-            { color: "green", isRevealed: false },
-            { color: "brown", isRevealed: false },
+            { color: "green", isRevealed: false, tokenId: null },
+            { color: "brown", isRevealed: false, tokenId: null },
           ],
         },
       },
@@ -267,7 +255,7 @@ describe("boardRenderState", () => {
           ...twoEnemiesMap.hexes["1,0"]!,
           enemies: [
             { color: "green", isRevealed: true, tokenId: "orc_1" },
-            { color: "brown", isRevealed: false },
+            { color: "brown", isRevealed: false, tokenId: null },
           ],
         },
       },
@@ -282,7 +270,6 @@ describe("boardRenderState", () => {
       renderBoardShape: false,
       renderTiles: false,
       renderEnemies: true,
-      renderRuins: true,
       renderShields: false,
     });
 
@@ -293,7 +280,7 @@ describe("boardRenderState", () => {
         "1,0": {
           ...oneRevealedMap.hexes["1,0"]!,
           enemies: [
-            { color: "brown", isRevealed: false },
+            { color: "brown", isRevealed: false, tokenId: null },
             { color: "green", isRevealed: true, tokenId: "orc_1" },
           ],
         },
@@ -309,7 +296,6 @@ describe("boardRenderState", () => {
       renderBoardShape: false,
       renderTiles: false,
       renderEnemies: true,
-      renderRuins: true,
       renderShields: false,
     });
 
@@ -319,7 +305,7 @@ describe("boardRenderState", () => {
         ...oneRevealedMap.hexes,
         "1,0": {
           ...oneRevealedMap.hexes["1,0"]!,
-          enemies: [{ color: "brown", isRevealed: false }],
+          enemies: [{ color: "brown", isRevealed: false, tokenId: null }],
         },
       },
     };
@@ -333,56 +319,6 @@ describe("boardRenderState", () => {
       renderBoardShape: false,
       renderTiles: false,
       renderEnemies: true,
-      renderRuins: true,
-      renderShields: false,
-    });
-  });
-
-  it("plans ruins-only updates when only a ruins token changes", () => {
-    const prevMap = createBaseMap();
-    const revealedRuinsMap: ClientMapState = {
-      ...prevMap,
-      hexes: {
-        ...prevMap.hexes,
-        "0,1": {
-          ...prevMap.hexes["0,1"]!,
-          ruinsToken: { isRevealed: true, tokenId: "altar_blue" as RuinsTokenId },
-        },
-      },
-    };
-
-    const revealPlan = planBoardLayerUpdates(
-      computeMapRenderSignatures(prevMap),
-      computeMapRenderSignatures(revealedRuinsMap)
-    );
-    expect(revealPlan).toEqual({
-      renderBoardShape: false,
-      renderTiles: false,
-      renderEnemies: false,
-      renderRuins: true,
-      renderShields: false,
-    });
-
-    const removedRuinsMap: ClientMapState = {
-      ...revealedRuinsMap,
-      hexes: {
-        ...revealedRuinsMap.hexes,
-        "0,1": {
-          ...revealedRuinsMap.hexes["0,1"]!,
-          ruinsToken: null,
-        },
-      },
-    };
-
-    const removePlan = planBoardLayerUpdates(
-      computeMapRenderSignatures(revealedRuinsMap),
-      computeMapRenderSignatures(removedRuinsMap)
-    );
-    expect(removePlan).toEqual({
-      renderBoardShape: false,
-      renderTiles: false,
-      renderEnemies: false,
-      renderRuins: true,
       renderShields: false,
     });
   });
@@ -406,6 +342,7 @@ describe("boardRenderState", () => {
             isConquered: false,
             isBurned: false,
             cityColor: MANA_BLUE,
+            mineColor: null,
           },
           shieldTokens: [PLAYER_0],
         },
@@ -421,7 +358,6 @@ describe("boardRenderState", () => {
       renderBoardShape: false,
       renderTiles: false,
       renderEnemies: false,
-      renderRuins: false,
       renderShields: true,
     });
 
@@ -438,6 +374,7 @@ describe("boardRenderState", () => {
             isConquered: true,
             isBurned: false,
             cityColor: MANA_BLUE,
+            mineColor: null,
           },
           shieldTokens: [PLAYER_0],
         },
@@ -453,7 +390,6 @@ describe("boardRenderState", () => {
       renderBoardShape: false,
       renderTiles: false,
       renderEnemies: false,
-      renderRuins: false,
       renderShields: true,
     });
 
@@ -488,7 +424,6 @@ describe("boardRenderState", () => {
       renderBoardShape: false,
       renderTiles: false,
       renderEnemies: false,
-      renderRuins: false,
       renderShields: true,
     });
     expect(
@@ -500,7 +435,6 @@ describe("boardRenderState", () => {
       renderBoardShape: false,
       renderTiles: false,
       renderEnemies: false,
-      renderRuins: false,
       renderShields: true,
     });
 
@@ -576,7 +510,6 @@ describe("boardRenderState", () => {
       renderBoardShape: false,
       renderTiles: false,
       renderEnemies: true,
-      renderRuins: true,
       renderShields: false,
     });
     expect(
@@ -612,12 +545,12 @@ describe("boardRenderState", () => {
     const nextSig = computeMapRenderSignatures(revealedMap);
     const plan = planBoardLayerUpdates(prevSig, nextSig);
 
-    // Normal reveal (wasFlipInProgress=false) commits the newly rendered enemies/ruins signatures
+    // Normal reveal (wasFlipInProgress=false) commits the newly rendered enemies signature
     expect(resolvePostRenderMapSignatures(prevSig, nextSig, plan, false)).toEqual(
       nextSig
     );
 
-    // Update arriving while flip was already in flight (wasFlipInProgress=true) preserves old enemies/ruins
+    // Update arriving while flip was already in flight (wasFlipInProgress=true) preserves old enemies
     const deferredSig = resolvePostRenderMapSignatures(
       prevSig,
       nextSig,
@@ -626,14 +559,12 @@ describe("boardRenderState", () => {
     );
     expect(deferredSig.tiles).toBe(nextSig.tiles);
     expect(deferredSig.enemies).toBe(prevSig.enemies);
-    expect(deferredSig.ruins).toBe(prevSig.ruins);
 
-    // Next pass after flip finishes sees the pending enemy/ruins diff
+    // Next pass after flip finishes sees the pending enemy diff
     expect(planBoardLayerUpdates(deferredSig, nextSig)).toEqual({
       renderBoardShape: false,
       renderTiles: false,
       renderEnemies: true,
-      renderRuins: true,
       renderShields: false,
     });
   });
@@ -658,23 +589,5 @@ describe("boardRenderState", () => {
         revealingHexCount: 7,
       })
     ).toBe(false);
-  });
-
-  it("resolves both camelCase tileSlots and legacy snake_case tile_slots", () => {
-    const camelMap = createBaseMap();
-    expect(getTileSlots(camelMap)).toBe(camelMap.tileSlots);
-
-    const legacySlots = {
-      "0,0": { coord: { q: 0, r: 0 }, row: 0, filled: true },
-      "2,-1": { coord: { q: 2, r: -1 }, row: 1, filled: false },
-    };
-    const snakeMap = {
-      tiles: camelMap.tiles,
-      hexes: camelMap.hexes,
-      tile_slots: legacySlots,
-    } as unknown as ClientMapState;
-
-    expect(getTileSlots(snakeMap)).toBe(legacySlots);
-    expect(computeMapRenderSignatures(snakeMap).tileSlots).toContain("2,-1:2,-1:0");
   });
 });

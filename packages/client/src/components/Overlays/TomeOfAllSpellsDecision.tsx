@@ -1,5 +1,4 @@
 import { useMemo } from "react";
-import type { ClientPlayer } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { extractTomeOfAllSpellsOptions } from "../../rust/legalActionUtils";
@@ -7,6 +6,7 @@ import {
   PENDING_KIND_TOME_OF_ALL_SPELLS,
   PENDING_PHASE_SELECT_CARD,
   PENDING_PHASE_SELECT_SPELL,
+  type ClientPlayer,
   type LegalAction,
 } from "../../rust/types";
 import {

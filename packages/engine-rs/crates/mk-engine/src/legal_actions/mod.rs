@@ -20,7 +20,7 @@
 pub(crate) mod cards;
 pub mod combat;
 mod cooperative;
-mod explore;
+pub(crate) mod explore;
 mod movement;
 mod pending;
 mod returnable_skills;
@@ -192,6 +192,16 @@ pub fn enumerate_legal_actions_with_undo(
             epoch,
             player_idx,
             actions,
+        };
+    }
+
+    // An unanswered cooperative assault proposal holds the proposer's turn.
+    if let Some(proposal_actions) = cooperative::enumerate_pending_proposal(state, player_idx, undo)
+    {
+        return LegalActionSet {
+            epoch,
+            player_idx,
+            actions: proposal_actions,
         };
     }
 

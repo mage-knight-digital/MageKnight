@@ -7,12 +7,10 @@ import {
   ABILITY_UNFORTIFIED,
   COMBAT_PHASE_RANGED_SIEGE,
   ENEMIES,
-  type ClientCombatEnemy,
-  type ClientCombatState,
 } from "@mage-knight/shared";
 import type { CombatActions } from "../../hooks/useCombatActions";
 import { getEnemyDamageAssignment } from "../../rust/legalActionUtils";
-import type { LegalAction } from "../../rust/types";
+import type { ClientCombatEnemy, ClientCombatState, LegalAction } from "../../rust/types";
 import { getEnemyAttacks } from "../../utils/enemyAttacks";
 
 export interface EnemyMove {

@@ -34,13 +34,12 @@ const ENEMY_0: &str = "enemy_0";
 const ENEMY_1: &str = "enemy_1";
 
 fn snapshot(state: &GameState, undo: &UndoStack) -> Value {
-    let mut copy = undo.clone();
     json!({
         "pending": state.players[0].pending,
         "legal": enumerate_legal_actions_with_undo(state, 0, undo),
         "depth": undo.depth(),
         "checkpoint": undo.is_checkpoint_active(),
-        "undo_available": copy.undo().is_some(),
+        "undo_available": undo.can_undo(),
     })
 }
 

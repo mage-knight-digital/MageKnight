@@ -1,9 +1,13 @@
 import { useCallback, useMemo } from "react";
-import type { ClientGameState, ClientPlayer } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { extractManaSearchOptions } from "../../rust/legalActionUtils";
-import { PENDING_KIND_MANA_SEARCH, type LegalAction } from "../../rust/types";
+import {
+  PENDING_KIND_MANA_SEARCH,
+  type ClientGameState,
+  type ClientPlayer,
+  type LegalAction,
+} from "../../rust/types";
 import { ChoicePlates } from "../ChoicePlates";
 import { TableQuestion } from "../TableQuestion";
 import "./ManaSearchReroll.css";

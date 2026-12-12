@@ -1,4 +1,4 @@
-import type { ClientPlayer } from "@mage-knight/shared";
+import type { ClientPlayer } from "../../rust/types";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { extractSiteActions, formatUnitDisplayName } from "../../rust/legalActionUtils";

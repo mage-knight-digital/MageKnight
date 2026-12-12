@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { ClientCombatState } from "@mage-knight/shared";
+import type { ClientCombatState } from "../../rust/types";
 import { EFFECT_ATTACK, EFFECT_BLOCK, EFFECT_DAMAGE, type CombatEffect } from "./PixiScreenEffects";
 
 const EFFECT_DURATION_MS = 550;

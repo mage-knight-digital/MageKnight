@@ -7,7 +7,8 @@
  */
 
 import { useState, type CSSProperties } from "react";
-import { UNIT_STATE_READY, UNITS, type ClientPlayerUnit } from "@mage-knight/shared";
+import { UNIT_STATE_READY, getUnit } from "@mage-knight/shared";
+import type { ClientPlayerUnit } from "../../rust/types";
 import { useViewport } from "../../hooks/useViewport";
 import type { UnitActivation } from "../../rust/legalActionUtils";
 import { CARD_FAN_BASE_SCALE, type CardFanViewMode } from "../../utils/cardFanLayout";
@@ -65,7 +66,7 @@ export function UnitRow({ units, commandTokens, viewMode, activations, openUnitI
         const canAct = unitActivations.length > 0;
         const isOpen = openUnitId === unit.instanceId;
         const condition = describeCondition(unit);
-        const name = UNITS[unit.unitId]?.name ?? formatCardName(unit.unitId);
+        const name = getUnit(unit.unitId)?.name ?? formatCardName(unit.unitId);
         const className = [
           "unit-row__unit",
           canAct && "unit-row__unit--ready",
@@ -93,7 +94,6 @@ export function UnitRow({ units, commandTokens, viewMode, activations, openUnitI
               onPointerLeave={() => setRaisedId(null)}
               onClick={() => canAct && onOpenChange(isOpen ? null : unit.instanceId)}
             >
-              {unit.attachedBannerId && <span className="unit-row__banner">{formatCardName(unit.attachedBannerId)}</span>}
               {condition && <span className="unit-row__condition">{condition}</span>}
             </button>
           </li>

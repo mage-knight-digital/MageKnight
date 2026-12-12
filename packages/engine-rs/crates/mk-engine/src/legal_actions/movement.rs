@@ -4,7 +4,7 @@ use mk_types::modifier::RuleOverride;
 use mk_types::state::{GameState, PlayerFlags};
 
 use crate::card_play::is_rule_active;
-use crate::movement::evaluate_move_entry;
+use crate::movement::{evaluate_move_entry, is_pvp_keep_blocked};
 
 use super::utils::must_slow_recover;
 
@@ -78,8 +78,8 @@ pub(super) fn enumerate_moves(
         // SpaceBendingAdjacency: can move to any passable hex on the map.
         for hex_state in state.map.hexes.values() {
             let coord = hex_state.coord;
-            if coord == pos {
-                continue; // Can't move to current position
+            if coord == pos || is_pvp_keep_blocked(state, player_idx, coord) {
+                continue; // Can't move to current position or PvP-blocked Keep
             }
             let entry = evaluate_move_entry(state, player_idx, coord);
             if entry.block_reason.is_some() {
@@ -94,6 +94,9 @@ pub(super) fn enumerate_moves(
     } else {
         for dir in &HexDirection::ALL {
             let neighbor = pos.neighbor(*dir);
+            if is_pvp_keep_blocked(state, player_idx, neighbor) {
+                continue;
+            }
             let entry = evaluate_move_entry(state, player_idx, neighbor);
 
             if entry.block_reason.is_some() {

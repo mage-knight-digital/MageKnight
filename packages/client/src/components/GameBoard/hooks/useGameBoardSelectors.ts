@@ -9,7 +9,7 @@ import { useMemo } from "react";
 import type { HexCoord, MoveTarget, ReachableHex } from "@mage-knight/shared";
 import type { ExploreTarget } from "../pixi/rendering";
 import { findPath } from "../pixi/pathfinding";
-import type { LegalAction } from "../../../rust/types";
+import type { ClientGameState, LegalAction } from "../../../rust/types";
 import {
   extractMoveTargets,
   extractExploreTargets,
@@ -17,7 +17,7 @@ import {
 } from "../../../rust/legalActionUtils";
 
 interface UseGameBoardSelectorsParams {
-  state: import("@mage-knight/shared").ClientGameState | null;
+  state: ClientGameState | null;
   hoveredHex: HexCoord | null;
   playerPosition: HexCoord | null;
   legalActions?: LegalAction[];

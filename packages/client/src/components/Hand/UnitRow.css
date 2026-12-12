@@ -44,9 +44,9 @@
 .unit-row__unit--out:hover,
 .unit-row__unit--out:focus-visible { filter: none; }
 
-.unit-row__condition,
-.unit-row__banner {
+.unit-row__condition {
   position: absolute;
+  top: 46%;
   right: 0;
   left: 0;
   padding: 0.15rem 0.3rem 0.25rem;
@@ -55,8 +55,6 @@
   text-align: center;
   background: var(--table-deep);
 }
-.unit-row__condition { top: 46%; }
-.unit-row__banner { bottom: 0; border-radius: 0 0 8px 8px; }
 
 .unit-row__empty {
   display: grid;

@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useId, useRef } from "react";
 import { Container, Graphics, Text, type TextStyleOptions } from "pixi.js";
 import "@pixi/layout";
-import type { ClientCombatEnemy } from "@mage-knight/shared";
+import type { ClientCombatEnemy } from "../../rust/types";
 import { usePixiApp } from "../../contexts/PixiAppContext";
 import { PIXI_FONT_UI } from "../../utils/pixiFonts";
 import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
@@ -206,7 +206,7 @@ export function PixiEnemyCard({ enemies, onEnemyClick, onMove }: PixiEnemyCardPr
 
     card.addChild(createNamePlate(enemy, width, () => onEnemyClickRef.current?.(enemy.instanceId)));
 
-    const effectiveArmor = enemy.effectiveArmor ?? enemy.armor;
+    const effectiveArmor = enemy.effectiveArmor;
     if (!enemy.isDefeated && effectiveArmor !== enemy.armor) {
       card.addChild(createArmorBadge(enemy.armor, effectiveArmor));
     }

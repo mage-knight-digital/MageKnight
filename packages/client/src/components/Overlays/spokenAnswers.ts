@@ -2,7 +2,7 @@
  * Words for the questions the engine asks without wording the answers itself.
  */
 
-import type { ClientPlayer } from "@mage-knight/shared";
+import type { ClientPlayer } from "../../rust/types";
 import { formatUnitDisplayName } from "../../rust/legalActionUtils";
 import { actionData, actionType, type LegalAction } from "../../rust/types";
 

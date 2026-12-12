@@ -10,7 +10,7 @@
  */
 
 import { Assets } from "pixi.js";
-import type { ClientMapState, ClientPlayer } from "@mage-knight/shared";
+import type { ClientMapState, ClientPlayer } from "../../../rust";
 import {
   getTileImageUrl,
   getEnemyTokenBackUrl,

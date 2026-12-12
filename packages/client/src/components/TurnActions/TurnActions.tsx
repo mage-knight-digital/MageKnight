@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, useMemo, type ReactNode } from "react";
+import { useEffect, useState, useRef, useMemo, type ReactNode, type Ref } from "react";
 import {
   COMBAT_PHASE_ASSIGN_DAMAGE,
   COMBAT_PHASE_ATTACK,
@@ -40,6 +40,8 @@ export interface TurnActionsProps {
   areOffersOpen?: boolean;
   /** The chronicle, which hangs on the plate's top edge */
   chronicle?: ReactNode;
+  /** Receives the slot where CooperativeAssaultOverlay puts its button */
+  assaultLauncherRef?: Ref<HTMLDivElement>;
 }
 
 export interface TurnSealState {
@@ -139,7 +141,7 @@ export function TurnSealButton({
   );
 }
 
-export function TurnActions({ onOpenHealing, onOpenOffer, areOffersOpen = false, chronicle }: TurnActionsProps = {}) {
+export function TurnActions({ onOpenHealing, onOpenOffer, areOffersOpen = false, chronicle, assaultLauncherRef }: TurnActionsProps = {}) {
   const { state, sendAction, legalActions, epoch } = useGame();
   const player = useMyPlayer();
   const { isIntroComplete } = useGameIntro();
@@ -265,6 +267,7 @@ export function TurnActions({ onOpenHealing, onOpenOffer, areOffersOpen = false,
       {chronicle}
       {showSeal && <TurnTally player={player} combat={state.combat} />}
       {showSeal && (combatSeal ? <CombatMoves phaseMove={combatSeal.phaseMove} /> : isMyTurn && !areOffersOpen && <FreeMoves onOpenOffer={onOpenOffer} />)}
+      <div className="turn-plate__moves" ref={assaultLauncherRef} />
 
       {showSeal && canAnnounceEndOfRound && (
         <button

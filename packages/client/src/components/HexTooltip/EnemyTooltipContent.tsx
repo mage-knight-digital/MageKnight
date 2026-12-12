@@ -11,8 +11,9 @@
  * - Rampaging indicator if applicable
  */
 
-import type { ClientHexEnemy, EnemyAbilityType, Element } from "@mage-knight/shared";
+import type { EnemyAbilityType, Element } from "@mage-knight/shared";
 import { ENEMIES, ABILITY_DESCRIPTIONS } from "@mage-knight/shared";
+import type { ClientHexEnemy } from "../../rust";
 import { GameIcon, type GameIconType } from "../Icons";
 import { getEnemyAttacks, groupEnemyAttacks } from "../../utils/enemyAttacks";
 import { getEnemyTokenBackUrl } from "../../assets/assetPaths";

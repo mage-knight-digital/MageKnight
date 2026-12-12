@@ -5002,7 +5002,7 @@ fn city_conquest_places_shield_per_defeated_enemy() {
                     attacks_blocked: vec![],
                     attacks_damage_assigned: vec![],
                     attacks_cancelled: vec![],
-                    origin: CombatEnemyOrigin::EncounterOnly,
+                    origin: CombatEnemyOrigin::default(),
                 },
                 CombatEnemy {
                     instance_id: CombatInstanceId::from(INSTANCE_1),
@@ -5016,7 +5016,7 @@ fn city_conquest_places_shield_per_defeated_enemy() {
                     attacks_blocked: vec![],
                     attacks_damage_assigned: vec![],
                     attacks_cancelled: vec![],
-                    origin: CombatEnemyOrigin::EncounterOnly,
+                    origin: CombatEnemyOrigin::default(),
                 },
                 CombatEnemy {
                     instance_id: CombatInstanceId::from(INSTANCE_2),
@@ -5030,7 +5030,7 @@ fn city_conquest_places_shield_per_defeated_enemy() {
                     attacks_blocked: vec![],
                     attacks_damage_assigned: vec![],
                     attacks_cancelled: vec![],
-                    origin: CombatEnemyOrigin::EncounterOnly,
+                    origin: CombatEnemyOrigin::default(),
                 },
             ],
             ..CombatState::default()
@@ -5095,7 +5095,7 @@ fn keep_conquest_places_single_shield() {
                 attacks_blocked: vec![],
                 attacks_damage_assigned: vec![],
                 attacks_cancelled: vec![],
-                origin: CombatEnemyOrigin::EncounterOnly,
+                origin: CombatEnemyOrigin::default(),
             },
             CombatEnemy {
                 instance_id: CombatInstanceId::from("enemy_1"),
@@ -5109,7 +5109,7 @@ fn keep_conquest_places_single_shield() {
                 attacks_blocked: vec![],
                 attacks_damage_assigned: vec![],
                 attacks_cancelled: vec![],
-                origin: CombatEnemyOrigin::EncounterOnly,
+                origin: CombatEnemyOrigin::default(),
             },
         ],
         ..CombatState::default()
@@ -5584,7 +5584,7 @@ fn fortified_assault_rampaging_enemy_not_required_for_conquest() {
         attacks_blocked: vec![false],
         attacks_damage_assigned: vec![false],
         attacks_cancelled: vec![false],
-        origin: CombatEnemyOrigin::EncounterOnly,
+        origin: CombatEnemyOrigin::default(),
     });
 
     // Skip to Attack phase
@@ -5634,7 +5634,7 @@ fn setup_city_combat(state: &mut GameState, coord: HexCoord) {
             attacks_blocked: vec![false],
             attacks_damage_assigned: vec![false],
             attacks_cancelled: vec![false],
-            origin: CombatEnemyOrigin::EncounterOnly,
+            origin: CombatEnemyOrigin::default(),
         }],
         combat_hex_coord: Some(coord),
         is_at_fortified_site: true,
@@ -5993,7 +5993,7 @@ fn city_conquest_no_trigger_for_non_city_sites() {
             attacks_blocked: vec![false],
             attacks_damage_assigned: vec![false],
             attacks_cancelled: vec![false],
-            origin: CombatEnemyOrigin::EncounterOnly,
+            origin: CombatEnemyOrigin::default(),
         }],
         combat_hex_coord: Some(coord),
         ..CombatState::default()
@@ -6366,27 +6366,6 @@ fn spawning_grounds_conquered_cannot_reenter_and_grants_three_crystals_plus_arti
 // Issue #83: Site Healing, Unit Healing, Poisoned Units, and Healing Pool
 // =============================================================================
 
-fn make_test_unit(
-    instance_id: &str,
-    unit_id: &str,
-    level: u8,
-    state: UnitState,
-    wounded: bool,
-    poisoned: bool,
-) -> PlayerUnit {
-    PlayerUnit {
-        instance_id: mk_types::ids::UnitInstanceId::from(instance_id),
-        unit_id: UnitId::from(unit_id),
-        level,
-        state,
-        wounded,
-        poisoned,
-        used_resistance_this_combat: false,
-        used_ability_indices: Vec::new(),
-        mana_token: None,
-    }
-}
-
 #[test]
 fn heal_unit_at_village_costs_level_times_three_influence() {
     let mut state = setup_playing_game(vec![CARD_MARCH]);
@@ -6394,10 +6373,10 @@ fn heal_unit_at_village_costs_level_times_three_influence() {
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
 
     // Level 1 (3 Inf), Level 2 (6 Inf), Level 3 (9 Inf), Level 4 (12 Inf)
-    state.players[0].units.push(make_test_unit("u1", UNIT_PEASANTS, 1, UnitState::Ready, true, false));
-    state.players[0].units.push(make_test_unit("u2", UNIT_UTEM_GUARDSMEN, 2, UnitState::Ready, true, false));
-    state.players[0].units.push(make_test_unit("u3", UNIT_CATAPULTS, 3, UnitState::Ready, true, false));
-    state.players[0].units.push(make_test_unit("u4", UNIT_ALTEM_GUARDIANS, 4, UnitState::Ready, true, false));
+    state.players[0].units.push(make_unit("u1", UNIT_PEASANTS, 1, true));
+    state.players[0].units.push(make_unit("u2", UNIT_UTEM_GUARDSMEN, 2, true));
+    state.players[0].units.push(make_unit("u3", UNIT_CATAPULTS, 3, true));
+    state.players[0].units.push(make_unit("u4", UNIT_ALTEM_GUARDIANS, 4, true));
 
     // With 5 influence: only level 1 unit is affordable (3 <= 5 < 6)
     state.players[0].influence_points = 5;
@@ -6460,7 +6439,7 @@ fn heal_unit_at_monastery_costs_level_times_two_influence() {
     let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_site(&mut state, SiteType::Monastery);
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
-    state.players[0].units.push(make_test_unit("u2", UNIT_UTEM_GUARDSMEN, 2, UnitState::Spent, true, false));
+    state.players[0].units.push({ let mut u = make_unit("u2", UNIT_UTEM_GUARDSMEN, 2, true); u.state = UnitState::Spent; u });
     state.players[0].influence_points = 4; // Monastery: 2 Inf/HP * level 2 = 4 Inf
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
@@ -6496,7 +6475,7 @@ fn split_site_healing_between_hero_wounds_and_units() {
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     state.players[0].influence_points = 9;
-    state.players[0].units.push(make_test_unit("u2", UNIT_UTEM_GUARDSMEN, 2, UnitState::Ready, true, false));
+    state.players[0].units.push(make_unit("u2", UNIT_UTEM_GUARDSMEN, 2, true));
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -6538,7 +6517,7 @@ fn poisoned_unit_partial_and_full_healing_at_site() {
     place_player_on_site(&mut state, SiteType::Monastery); // 2 Inf/HP
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     // Poisoned Level 2 unit: 2 wounds, needs 2 HP (4 Inf) per wound = 8 Inf total
-    state.players[0].units.push(make_test_unit("u_poison", UNIT_UTEM_GUARDSMEN, 2, UnitState::Ready, true, true));
+    state.players[0].units.push({ let mut u = make_unit("u_poison", UNIT_UTEM_GUARDSMEN, 2, true); u.poisoned = true; u });
     state.players[0].influence_points = 8;
 
     assert_eq!(state.players[0].units[0].wound_count(), 2);
@@ -6597,7 +6576,7 @@ fn combine_healing_points_pool_with_site_influence() {
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     state.players[0].healing_points = 1;
     state.players[0].influence_points = 3;
-    state.players[0].units.push(make_test_unit("u2", UNIT_UTEM_GUARDSMEN, 2, UnitState::Ready, true, false));
+    state.players[0].units.push(make_unit("u2", UNIT_UTEM_GUARDSMEN, 2, true));
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(legal.actions.iter().any(|a| matches!(
@@ -6633,7 +6612,7 @@ fn healing_pool_heals_unit_without_duplicating_site_action() {
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     state.players[0].healing_points = 2;
     state.players[0].influence_points = 6;
-    state.players[0].units.push(make_test_unit("u2", UNIT_UTEM_GUARDSMEN, 2, UnitState::Ready, true, false));
+    state.players[0].units.push(make_unit("u2", UNIT_UTEM_GUARDSMEN, 2, true));
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(legal.actions.iter().any(|a| matches!(
@@ -6671,7 +6650,7 @@ fn resting_blocks_site_healing_but_allows_card_and_pool_healing() {
     state.players[0].flags.insert(PlayerFlags::IS_RESTING);
     state.players[0].influence_points = 10;
     state.players[0].healing_points = 2;
-    state.players[0].units.push(make_test_unit("u2", UNIT_UTEM_GUARDSMEN, 2, UnitState::Ready, true, false));
+    state.players[0].units.push(make_unit("u2", UNIT_UTEM_GUARDSMEN, 2, true));
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     // Site interaction actions must NOT be enumerated while resting
@@ -6729,8 +6708,8 @@ fn herbalist_heal_ability_enumerated_for_wounded_unit_without_hero_wounds() {
         source: ManaTokenSource::Effect,
         cannot_power_spells: false,
     });
-    state.players[0].units.push(make_test_unit("u_herb", UNIT_HERBALIST, 1, UnitState::Ready, false, false));
-    state.players[0].units.push(make_test_unit("u_target", UNIT_UTEM_GUARDSMEN, 2, UnitState::Ready, true, false));
+    state.players[0].units.push(make_unit("u_herb", UNIT_HERBALIST, 1, false));
+    state.players[0].units.push(make_unit("u_target", UNIT_UTEM_GUARDSMEN, 2, true));
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let heal_act = legal
@@ -6763,7 +6742,7 @@ fn refugee_camp_does_not_offer_site_healing() {
     place_player_on_site(&mut state, SiteType::RefugeeCamp);
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     state.players[0].influence_points = 20;
-    state.players[0].units.push(make_test_unit("u1", UNIT_PEASANTS, 1, UnitState::Ready, true, false));
+    state.players[0].units.push(make_unit("u1", UNIT_PEASANTS, 1, true));
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(!legal.actions.iter().any(|a| matches!(
@@ -6797,8 +6776,8 @@ fn site_and_pool_healing_validation_rejects_invalid_requests() {
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     state.players[0].influence_points = 10;
-    state.players[0].units.push(make_test_unit("u_healthy", UNIT_PEASANTS, 1, UnitState::Ready, false, false));
-    state.players[0].units.push(make_test_unit("u_wounded", UNIT_CATAPULTS, 3, UnitState::Ready, true, false));
+    state.players[0].units.push(make_unit("u_healthy", UNIT_PEASANTS, 1, false));
+    state.players[0].units.push(make_unit("u_wounded", UNIT_CATAPULTS, 3, true));
 
     let mut undo = UndoStack::new();
 
@@ -6895,9 +6874,9 @@ fn client_state_reports_unit_wound_count_and_interaction_flags() {
     place_player_on_site(&mut state, SiteType::Village);
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     state.players[0].flags.insert(PlayerFlags::REPUTATION_BONUS_APPLIED_THIS_TURN);
-    state.players[0].units.push(make_test_unit("u0", UNIT_PEASANTS, 1, UnitState::Ready, false, false));
-    state.players[0].units.push(make_test_unit("u1", UNIT_UTEM_GUARDSMEN, 2, UnitState::Ready, true, false));
-    state.players[0].units.push(make_test_unit("u2", UNIT_CATAPULTS, 3, UnitState::Spent, true, true));
+    state.players[0].units.push(make_unit("u0", UNIT_PEASANTS, 1, false));
+    state.players[0].units.push(make_unit("u1", UNIT_UTEM_GUARDSMEN, 2, true));
+    state.players[0].units.push({ let mut u = make_unit("u2", UNIT_CATAPULTS, 3, true); u.state = UnitState::Spent; u.poisoned = true; u });
 
     let client = crate::client_state::to_client_state(&state, &state.players[0].id);
     let p = &client.players[0];
@@ -6912,7 +6891,7 @@ fn client_state_reports_unit_wound_count_and_interaction_flags() {
 fn single_wound_heal_effect_only_removes_one_wound_from_poisoned_unit() {
     // Rulebook §3c: "Effects that heal a Unit will heal one Wound on that Unit."
     let mut state = setup_playing_game(vec![CARD_MARCH]);
-    state.players[0].units.push(make_test_unit("u_poison", UNIT_UTEM_GUARDSMEN, 2, UnitState::Ready, true, true));
+    state.players[0].units.push({ let mut u = make_unit("u_poison", UNIT_UTEM_GUARDSMEN, 2, true); u.poisoned = true; u });
 
     let mut queue = crate::effect_queue::EffectQueue::new();
     queue.push(mk_types::effect::CardEffect::HealUnit { max_level: 4 }, None);

@@ -367,9 +367,8 @@ mod tests {
     }
 
     fn snapshot(state: &GameState, undo: &UndoStack) -> Value {
-        let mut copy = undo.clone();
         json!({ "state": state, "legal": enumerate_legal_actions_with_undo(state, 0, undo),
-            "depth": undo.depth(), "checkpoint": undo.is_checkpoint_active(), "undo": copy.undo() })
+            "depth": undo.depth(), "checkpoint": undo.is_checkpoint_active(), "undo": undo.peek_snapshot() })
     }
 
     #[test]

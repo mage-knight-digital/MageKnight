@@ -9,8 +9,8 @@
  */
 
 import { Container, Sprite, Graphics, Assets, Texture } from "pixi.js";
-import type { ClientHexState } from "@mage-knight/shared";
 import { hexKey } from "@mage-knight/shared";
+import type { ClientHexState } from "../../../../rust";
 import {
   getEnemyImageUrl,
   getEnemyTokenBackUrl,

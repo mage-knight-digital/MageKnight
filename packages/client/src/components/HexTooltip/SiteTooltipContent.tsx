@@ -8,10 +8,12 @@
  * - Special rules (night mana, no units, etc.)
  */
 
-import type { ClientSite, ClientHexEnemy, ClientPlayer, TimeOfDay } from "@mage-knight/shared";
+import type { TimeOfDay } from "@mage-knight/shared";
 import { TIME_OF_DAY_NIGHT, getSiteTooltipInfo } from "@mage-knight/shared";
+import type { ClientHexEnemy, ClientPlayer, ClientSite } from "../../rust";
 import { CityShieldSummary } from "../CityShieldSummary/CityShieldSummary";
 import { CrystalIcon, GameIcon } from "../Icons";
+import { formatCityName } from "../../utils/formatCityName";
 import { getTooltipLineStyle } from "./tooltipAnimation";
 
 // Site type constants (matching core SiteType enum values)
@@ -65,7 +67,7 @@ function getSiteInfo({ site, timeOfDay, enemies }: GetSiteInfoOptions): SiteInfo
   const hasUnrevealedEnemies = enemies?.some(e => !e.isRevealed) ?? false;
 
   // Get mine color for context (if applicable)
-  const mineColor = site.mineColor as "white" | "green" | "red" | "blue" | undefined;
+  const mineColor = site.mineColor ?? undefined;
 
   const sharedInfo = getSiteTooltipInfo({
     siteType: site.siteType,
@@ -177,17 +179,16 @@ function getSiteInfo({ site, timeOfDay, enemies }: GetSiteInfoOptions): SiteInfo
       };
 
     case SITE_CITY: {
-      const cityColor = site.cityColor || "blue";
-      const capitalizedColor = cityColor.charAt(0).toUpperCase() + cityColor.slice(1);
+      const name = formatCityName(site.cityColor || "blue");
       if (site.isConquered) {
         return {
-          name: `${capitalizedColor} City`,
+          name,
           interaction: "Full city services",
         };
       }
       // Unconquered city
       return {
-        name: `${capitalizedColor} City`,
+        name,
         fight: hasUnrevealedEnemies
           ? isNight
             ? "City garrison (revealed on assault)"

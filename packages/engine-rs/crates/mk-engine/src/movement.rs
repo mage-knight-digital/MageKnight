@@ -23,6 +23,46 @@ use crate::modifiers::{is_rule_active, modifiers_for, ModifierTarget};
 use crate::combat;
 use crate::combat::{CombatEnemyEntry, CombatError};
 
+/// Hex state at `player_idx`'s current position, if any.
+pub(crate) fn player_hex(state: &GameState, player_idx: usize) -> Option<&HexState> {
+    let pos = state.players[player_idx].position?;
+    state.map.hexes.get(&pos.key())
+}
+
+/// Site type on the hex currently occupied by `player_idx`, if any.
+pub(crate) fn player_site_type(state: &GameState, player_idx: usize) -> Option<SiteType> {
+    player_hex(state, player_idx)
+        .and_then(|h| h.site.as_ref())
+        .map(|s| s.site_type)
+}
+
+/// Whether moving `player_idx` onto `target` is blocked because `target` is a
+/// conquered Keep owned by another player who is currently occupying that hex
+/// (PvP is not yet supported).
+pub(crate) fn is_pvp_keep_blocked(state: &GameState, player_idx: usize, target: HexCoord) -> bool {
+    let Some(site) = state
+        .map
+        .hexes
+        .get(&target.key())
+        .and_then(|h| h.site.as_ref())
+    else {
+        return false;
+    };
+    if !site.is_conquered || site.site_type != SiteType::Keep {
+        return false;
+    }
+    let Some(ref owner) = site.owner else {
+        return false;
+    };
+    if *owner == state.players[player_idx].id {
+        return false;
+    }
+    state
+        .players
+        .iter()
+        .any(|p| p.id == *owner && p.position == Some(target))
+}
+
 // =============================================================================
 // Error / result types
 // =============================================================================
@@ -664,6 +704,11 @@ pub fn execute_move(
         return Err(MoveError::InsufficientMovePoints);
     }
 
+    // Reject moves into another player's occupied Keep before mutating state
+    if is_pvp_keep_blocked(state, player_idx, target) {
+        return Err(MoveError::PvPNotSupported);
+    }
+
     // Detect provocation before mutating state
     let provoked_hexes = find_provoked_rampaging_enemies(state, player_idx, from, target);
     let provocation = if provoked_hexes.is_empty() {
@@ -699,17 +744,6 @@ pub fn execute_move(
 
         // Other-player keep assault: draw a grey enemy as garrison
         if info.is_other_player_keep {
-            // Check if the owner is present on the hex — PvP not yet supported
-            let owner_id = state.map.hexes.get(&target.key())
-                .and_then(|h| h.site.as_ref())
-                .and_then(|s| s.owner.clone());
-            if let Some(ref owner) = owner_id {
-                let owner_present = state.players.iter().any(|p| p.id == *owner && p.position == Some(target));
-                if owner_present {
-                    return Err(MoveError::PvPNotSupported);
-                }
-            }
-
             // Draw a random grey enemy token as garrison
             if let Some(token_id) = draw_enemy_token(&mut state.enemy_tokens, EnemyColor::Gray, &mut state.rng) {
                 if let Some(hex) = state.map.hexes.get_mut(&target.key()) {

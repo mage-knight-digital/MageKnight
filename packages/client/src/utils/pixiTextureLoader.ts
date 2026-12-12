@@ -16,7 +16,7 @@
  */
 
 import { Texture, Rectangle, Assets } from "pixi.js";
-import type { CardId } from "@mage-knight/shared";
+import type { CardId } from "../rust/types";
 import { assetUrl } from "../assets/assetPaths";
 import {
   getAtlasSheetFiles,

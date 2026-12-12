@@ -10,7 +10,8 @@
  * controlled by user settings later.
  */
 
-import type { HexCoord, ClientHexState, ClientPlayer, ClientSite, TimeOfDay } from "@mage-knight/shared";
+import type { HexCoord, TimeOfDay } from "@mage-knight/shared";
+import type { ClientHexState, ClientPlayer, ClientSite } from "../../rust";
 import { SiteTooltipContent } from "./SiteTooltipContent";
 import { EnemyTooltipContent } from "./EnemyTooltipContent";
 import { getTooltipLineStyle } from "./tooltipAnimation";

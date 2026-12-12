@@ -1,5 +1,7 @@
 import { LOBBY_STATUS_LOBBY, LOBBY_STATUS_STARTED } from "./onlineRoomApi";
 import {
+  ACTION_PROPOSE_COOPERATIVE_ASSAULT,
+  ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL,
   SERVER_MSG_ERROR,
   SERVER_MSG_GAME_STARTED,
   SERVER_MSG_LOBBY_UPDATE,
@@ -7,6 +9,7 @@ import {
   SERVER_MSG_PONG,
   SERVER_MSG_SESSION_JOINED,
   SERVER_MSG_STATE_UPDATE,
+  type LegalAction,
   type ServerMessage,
 } from "./types";
 
@@ -20,6 +23,12 @@ function isId(value: unknown): value is string {
 
 function isCounter(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isHexCoord(value: unknown): boolean {
+  return isRecord(value) &&
+    typeof value["q"] === "number" && Number.isSafeInteger(value["q"]) &&
+    typeof value["r"] === "number" && Number.isSafeInteger(value["r"]);
 }
 
 function isLobby(value: unknown): boolean {
@@ -37,6 +46,36 @@ function isLobby(value: unknown): boolean {
     );
 }
 
+export function isCooperativeProposal(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const {
+    initiatorId,
+    initiatorIdx,
+    hexCoord,
+    cityColor,
+    invitedPlayerIds,
+    invitedPlayerIdxs,
+    distribution,
+    acceptedPlayerIds,
+    acceptedPlayerIdxs,
+  } = value;
+  return isId(initiatorId) &&
+    isCounter(initiatorIdx) &&
+    isHexCoord(hexCoord) &&
+    (cityColor === undefined || isId(cityColor)) &&
+    Array.isArray(invitedPlayerIds) && invitedPlayerIds.every(isId) &&
+    Array.isArray(invitedPlayerIdxs) && invitedPlayerIdxs.every(isCounter) &&
+    Array.isArray(distribution) &&
+    distribution.every((entry: unknown) =>
+      isRecord(entry) &&
+      isId(entry["playerId"]) &&
+      isCounter(entry["playerIdx"]) &&
+      isCounter(entry["enemyCount"])
+    ) &&
+    Array.isArray(acceptedPlayerIds) && acceptedPlayerIds.every(isId) &&
+    Array.isArray(acceptedPlayerIdxs) && acceptedPlayerIdxs.every(isCounter);
+}
+
 // Validate the snapshot containers the client needs to consume an update.
 // The contents of the Rust game snapshot may grow independently of the envelope.
 function isSnapshot(value: unknown): boolean {
@@ -44,6 +83,7 @@ function isSnapshot(value: unknown): boolean {
   const {
     phase, roundPhase, timeOfDay, round, currentPlayerId, viewerPlayerId,
     turnOrder, players, map, source, offers, deckCounts, combat,
+    pendingCooperativeAssault,
   } = value;
   return isId(phase) &&
     isId(roundPhase) &&
@@ -58,16 +98,45 @@ function isSnapshot(value: unknown): boolean {
     isRecord(source) && Array.isArray(source["dice"]) &&
     isRecord(offers) &&
     isRecord(deckCounts) &&
-    (combat === null || isRecord(combat));
+    (combat === null || isRecord(combat)) &&
+    (pendingCooperativeAssault === undefined || isCooperativeProposal(pendingCooperativeAssault));
 }
 
-// Action tokens stay opaque so the exact value can be sent back to Rust.
-function isActionToken(value: unknown): boolean {
+function isCooperativeProposePayload(payload: Record<string, unknown>): boolean {
+  const invited = payload["invited_player_idxs"];
+  const dist = payload["distribution"];
+  return isHexCoord(payload["hex_coord"]) &&
+    Array.isArray(invited) && invited.every(isCounter) &&
+    Array.isArray(dist) &&
+    dist.every((entry: unknown) =>
+      Array.isArray(entry) &&
+      entry.length === 2 &&
+      isCounter(entry[0]) &&
+      isCounter(entry[1])
+    );
+}
+
+function isCooperativeRespondPayload(payload: Record<string, unknown>): boolean {
+  return typeof payload["accept"] === "boolean";
+}
+
+// Action tokens stay opaque so the exact value can be sent back to Rust,
+// while structured UI actions validate the payload fields consumed on render.
+export function isActionToken(value: unknown): value is LegalAction {
   if (isId(value)) return true;
   if (!isRecord(value)) return false;
   const keys = Object.keys(value);
   const [variant] = keys;
-  return keys.length === 1 && isId(variant) && isRecord(value[variant]);
+  if (keys.length !== 1 || !isId(variant)) return false;
+  const payload = value[variant];
+  if (!isRecord(payload)) return false;
+  if (variant === ACTION_PROPOSE_COOPERATIVE_ASSAULT) {
+    return isCooperativeProposePayload(payload);
+  }
+  if (variant === ACTION_RESPOND_TO_COOPERATIVE_PROPOSAL) {
+    return isCooperativeRespondPayload(payload);
+  }
+  return true;
 }
 
 function isServerMessage(value: unknown): value is ServerMessage {

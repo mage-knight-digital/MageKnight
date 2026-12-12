@@ -1,6 +1,7 @@
 /** The cards lying in front of the player this turn, and how each was played. */
 
-import type { BasicManaColor, CardId, RustEvent } from "@mage-knight/shared";
+import type { BasicManaColor, RustEvent } from "@mage-knight/shared";
+import type { CardId } from "../../rust/types";
 import type { GameEvent } from "../../rust/generated/GameEvent";
 import { CARD_ASPECT, type Viewport } from "../CardInteraction/cardStageGeometry";
 import { CARD_FAN_BASE_SCALE, type CardFanViewMode } from "../../utils/cardFanLayout";

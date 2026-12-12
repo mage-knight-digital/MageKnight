@@ -1,8 +1,8 @@
 /**
  * Persistent progress spine for the setup flow.
- * Reads I · II · III across the top, shows the chosen scenario, and (on the
- * party step) a row of seat dots that fill as heroes are seated. Completed
- * steps are clickable to step back; future steps are locked.
+ * Reads I · II · III across the top and shows the chosen scenario while heroes
+ * are picked. Completed steps are clickable to step back; future steps are
+ * locked.
  */
 
 export const SETUP_STEP_ADVENTURE = "adventure" as const;
@@ -30,12 +30,10 @@ interface SetupSpineProps {
   readonly stepIndex: number;
   readonly maxStep: number;
   readonly scenarioTitle: string;
-  readonly playerCount: number;
-  readonly filledCount: number;
-  readonly activeSeatIndex: number;
   readonly steps?: readonly SetupSpineStep[];
   readonly subtitle?: string;
-  readonly disableBackToMenu?: boolean;
+  /** Keeps the player here while something they started is still under way. */
+  readonly isLocked?: boolean;
   readonly onGoToStep: (index: number) => void;
   readonly onBackToMenu?: () => void;
 }
@@ -44,12 +42,9 @@ export function SetupSpine({
   stepIndex,
   maxStep,
   scenarioTitle,
-  playerCount,
-  filledCount,
-  activeSeatIndex,
   steps = SETUP_SPINE_STEPS,
   subtitle = "The Muster",
-  disableBackToMenu = false,
+  isLocked = false,
   onGoToStep,
   onBackToMenu,
 }: SetupSpineProps) {
@@ -64,7 +59,7 @@ export function SetupSpine({
         {steps.map((spineStep, index) => {
           const state =
             index === stepIndex ? "is-active" : index < stepIndex ? "is-done" : "";
-          const reachable = index <= maxStep;
+          const reachable = index <= maxStep && !isLocked;
           return (
             <div className="setup-spine__step-wrap" key={spineStep.key}>
               {index > 0 && (
@@ -77,11 +72,11 @@ export function SetupSpine({
                 type="button"
                 className={`setup-spine__step ${state}`}
                 disabled={!reachable}
-                onClick={() => reachable && onGoToStep(index)}
+                onClick={() => onGoToStep(index)}
                 aria-current={index === stepIndex ? "step" : undefined}
               >
-                <span className="setup-spine__numeral">{spineStep.numeral}</span>
-                <span className="setup-spine__label">{spineStep.label}</span>
+                <span>{spineStep.numeral}</span>
+                <span>{spineStep.label}</span>
               </button>
             </div>
           );
@@ -89,34 +84,12 @@ export function SetupSpine({
       </nav>
 
       <div className="setup-spine__context">
-        {stepIndex >= 1 ? (
-          <>
-            <span className="setup-spine__context-label">Scenario</span>
-            <span className="setup-spine__context-value">{scenarioTitle}</span>
-          </>
-        ) : (
-          <span className="setup-spine__context-label">Council of the Void</span>
-        )}
-        {stepIndex === 1 && (
-          <span
-            className="setup-spine__dots"
-            aria-label={`${filledCount} of ${playerCount} seats filled`}
-          >
-            {Array.from({ length: playerCount }, (_, index) => (
-              <i
-                key={`spine-dot-${index}`}
-                className={`${index < filledCount ? "on" : ""} ${
-                  index === activeSeatIndex ? "act" : ""
-                }`}
-              />
-            ))}
-          </span>
-        )}
+        {stepIndex === 1 && <span className="setup-spine__context-value">{scenarioTitle}</span>}
         {onBackToMenu && (
           <button
             type="button"
-            className="setup-button setup-button--ghost setup-button--compact"
-            disabled={disableBackToMenu}
+            className="setup-button setup-button--ghost"
+            disabled={isLocked}
             onClick={onBackToMenu}
           >
             Main Menu

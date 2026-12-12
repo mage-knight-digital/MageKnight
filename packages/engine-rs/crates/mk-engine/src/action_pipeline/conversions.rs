@@ -6,7 +6,6 @@ use mk_types::enums::*;
 use mk_types::ids::CardId;
 use mk_types::state::*;
 
-use crate::undo::UndoStack;
 use super::{ApplyError, ApplyResult};
 
 /// Best (lowest) non-zero move-to-attack conversion rate for `attack_type`,
@@ -214,12 +213,9 @@ pub(super) fn apply_block_boost(
 pub(super) fn apply_pay_heroes_assault_influence(
     state: &mut GameState,
     player_idx: usize,
-    undo_stack: &mut crate::undo::UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     crate::combat_resolution::validate_pay_heroes_assault_influence(state, player_idx)
         .map_err(|msg| ApplyError::InternalError(msg.into()))?;
-
-    undo_stack.save(state);
 
     state.players[player_idx].influence_points -= mk_data::units::HEROES_ASSAULT_INFLUENCE_COST;
     let combat = state.combat.as_deref_mut().ok_or_else(|| {
@@ -238,7 +234,6 @@ pub(super) fn apply_pay_thugs_damage_influence(
     state: &mut GameState,
     player_idx: usize,
     unit_instance_id: &mk_types::ids::UnitInstanceId,
-    undo_stack: &mut crate::undo::UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     crate::combat_resolution::validate_pay_thugs_damage_influence(
         state,
@@ -246,8 +241,6 @@ pub(super) fn apply_pay_thugs_damage_influence(
         unit_instance_id,
     )
     .map_err(|msg| ApplyError::InternalError(msg.into()))?;
-
-    undo_stack.save(state);
 
     let player_id = state.players[player_idx].id.clone();
     state.players[player_idx].influence_points -= mk_data::units::THUGS_DAMAGE_INFLUENCE_COST;
@@ -346,7 +339,6 @@ pub(super) fn apply_resolve_unit_maintenance(
 
 pub(super) fn apply_resolve_hex_cost_reduction(
     state: &mut GameState,
-    undo_stack: &mut UndoStack,
     player_idx: usize,
     coordinate: mk_types::hex::HexCoord,
 ) -> Result<ApplyResult, ApplyError> {
@@ -379,7 +371,6 @@ pub(super) fn apply_resolve_hex_cost_reduction(
         )));
     }
 
-    undo_stack.save(state);
     state.players[player_idx].pending.active = None;
 
     let player_id = state.players[player_idx].id.clone();
@@ -411,7 +402,6 @@ pub(super) fn apply_resolve_hex_cost_reduction(
 
 pub(super) fn apply_resolve_terrain_cost_reduction(
     state: &mut GameState,
-    undo_stack: &mut UndoStack,
     player_idx: usize,
     terrain: Terrain,
 ) -> Result<ApplyResult, ApplyError> {
@@ -438,7 +428,6 @@ pub(super) fn apply_resolve_terrain_cost_reduction(
         }
     };
 
-    undo_stack.save(state);
     state.players[player_idx].pending.active = None;
 
     let player_id = state.players[player_idx].id.clone();

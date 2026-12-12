@@ -6,7 +6,7 @@ import {
   useMemo,
   type ReactNode,
 } from "react";
-import { isRustEvent, type ClientGameState, type RustEvent } from "@mage-knight/shared";
+import { isRustEvent, type RustEvent } from "@mage-knight/shared";
 import {
   ACTION_LOG_TYPE_EVENTS,
   GameContext,
@@ -15,7 +15,8 @@ import {
   type ActionLogEntry,
   type GameContextValue,
 } from "./GameContext";
-import { SESSION_MODE_REPLAY, type LegalAction } from "../rust";
+import { SESSION_MODE_REPLAY, type ClientGameState, type LegalAction } from "../rust";
+import { isActionToken, isCooperativeProposal } from "../rust/decodeServerMessage";
 import { ReplayContext, type ReplayContextValue } from "./ReplayContext";
 
 // ---------------------------------------------------------------------------
@@ -141,6 +142,16 @@ export type ReplayArtifactValidationResult =
       readonly code: ReplayArtifactErrorCode;
       readonly message: string;
     };
+
+/** `PolicyInfoPanel` formats these actions while rendering, so check them like `legal_actions`. */
+function hasValidPolicyActions(policyInfo: unknown): boolean {
+  if (policyInfo === undefined || policyInfo === null) return true;
+  const { actions } = policyInfo as { actions?: unknown };
+  return (
+    Array.isArray(actions) &&
+    actions.every((entry: { action?: unknown } | null) => isActionToken(entry?.action))
+  );
+}
 
 function isValidReplayPlayer(player: unknown): boolean {
   if (typeof player !== "object" || player === null) {
@@ -320,17 +331,47 @@ export function validateReplayArtifact(data: unknown): ReplayArtifactValidationR
     if (entry.message_type !== "state_update" || !entry.payload?.state) {
       continue;
     }
-    const state = entry.payload.state as unknown;
-    const players =
-      typeof state === "object" && state !== null
-        ? (state as { players?: unknown }).players
-        : undefined;
+    const { players, pendingCooperativeAssault } = entry.payload.state as {
+      players?: unknown;
+      pendingCooperativeAssault?: unknown;
+    };
     if (!Array.isArray(players) || !players.every(isValidReplayPlayer)) {
       return {
         ok: false,
         code: REPLAY_ERROR_INVALID_STRUCTURE,
         message:
           "Invalid artifact format: state_update entry must include a valid 'players' array.",
+      };
+    }
+    if (
+      pendingCooperativeAssault !== undefined &&
+      !isCooperativeProposal(pendingCooperativeAssault)
+    ) {
+      return {
+        ok: false,
+        code: REPLAY_ERROR_INVALID_STRUCTURE,
+        message:
+          "Invalid artifact format: state_update entry contains a malformed 'pendingCooperativeAssault'.",
+      };
+    }
+    const legalActions: unknown = entry.payload.legal_actions;
+    if (
+      legalActions !== undefined &&
+      !(Array.isArray(legalActions) && legalActions.every(isActionToken))
+    ) {
+      return {
+        ok: false,
+        code: REPLAY_ERROR_INVALID_STRUCTURE,
+        message:
+          "Invalid artifact format: state_update 'legal_actions' contains malformed actions.",
+      };
+    }
+    if (!hasValidPolicyActions(entry.policy_info)) {
+      return {
+        ok: false,
+        code: REPLAY_ERROR_INVALID_STRUCTURE,
+        message:
+          "Invalid artifact format: state_update 'policy_info' contains malformed actions.",
       };
     }
     const events = entry.payload.events;

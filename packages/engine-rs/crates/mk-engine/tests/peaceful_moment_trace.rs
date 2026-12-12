@@ -59,9 +59,8 @@ fn setup(powered: bool) -> GameState {
 
 fn record(state: &GameState, undo: &UndoStack, events: Value) -> Value {
     let snapshot = serde_json::to_value(state).unwrap();
-    let mut restored_undo = undo.clone();
-    let restored = restored_undo
-        .undo()
+    let restored = undo
+        .peek_snapshot()
         .map(|s| serde_json::to_value(s).unwrap());
     json!({ "state": snapshot, "legal": enumerate_legal_actions_with_undo(state, 0, undo),
         "events": events, "undo_depth": undo.depth(), "checkpoint": undo.is_checkpoint_active(), "undo_state": restored })

@@ -230,7 +230,7 @@ pub enum ModifierEffect {
         element: Option<Element>,
     },
     ScoutFameBonus {
-        revealed_enemy_ids: Vec<String>,
+        token_id: EnemyTokenId,
         fame: u32,
     },
     UnitAttackBonus {

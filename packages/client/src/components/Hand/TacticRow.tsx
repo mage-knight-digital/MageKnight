@@ -6,7 +6,8 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { TIME_OF_DAY_NIGHT, type TacticId } from "@mage-knight/shared";
+import { TIME_OF_DAY_NIGHT } from "@mage-knight/shared";
+import type { TacticId } from "../../rust/types";
 import { useAnimationDispatcher } from "../../contexts/AnimationDispatcherContext";
 import { useGameIntro } from "../../contexts/GameIntroContext";
 import { useGame } from "../../hooks/useGame";

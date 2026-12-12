@@ -34,6 +34,7 @@ import { HandCardQuestion } from "./Overlays/HandCardQuestion";
 import { SpokenQuestionOverlay } from "./Overlays/SpokenQuestionOverlay";
 import { LevelUpRewardSelection } from "./Overlays/LevelUpRewardSelection";
 import { HealingAllocationOverlay } from "./Overlays/HealingAllocationOverlay";
+import { CooperativeAssaultOverlay } from "./Overlays/CooperativeAssaultOverlay";
 import { GameOverOverlay } from "./Overlays/GameOverOverlay";
 import { CombatOverlay, PixiCombatOverlay } from "./Combat";
 import { OfferView, type OfferPane } from "./OfferView";
@@ -54,13 +55,11 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
   const [isOfferViewVisible, setIsOfferViewVisible] = useState(false);
   const [offerViewInitialTab, setOfferViewInitialTab] = useState<OfferPane>("units");
   const [isHealingOverlayOpen, setIsHealingOverlayOpen] = useState(false);
+  const [assaultLauncherHost, setAssaultLauncherHost] = useState<HTMLElement | null>(null);
 
-  // Show combat overlay when in combat
-  // Note: We check state.combat existence, not validActions.combat
-  // validActions.combat may be undefined during choice resolution, but we still want
-  // to show the combat scene (enemies, phase rail, etc.) while the player makes their choice
-  const inCombat = state?.combat != null;
-
+  // Show combat overlay whenever state.combat is active, including during pending choice
+  // resolution when combat actions may be temporarily paused while the player chooses.
+  const activeCombat = state?.combat ?? null;
 
   // The whole table changes colour with the sky
   const timeOfDay = state?.timeOfDay;
@@ -71,7 +70,7 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
   }, [timeOfDay]);
 
   // Register combat as an overlay to disable hex tooltips during combat
-  useRegisterOverlay(inCombat);
+  useRegisterOverlay(activeCombat !== null);
 
   // Handle offer view state from PlayerHand
   const handleOfferViewChange = useCallback((isVisible: boolean) => {
@@ -104,7 +103,7 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
 
   const appClassName = [
     "app",
-    inCombat && "app--combat",
+    activeCombat !== null && "app--combat",
     isInCinematic && "app--cinematic",
     isOverlayActive && "app--overlay-active",
   ].filter(Boolean).join(" ");
@@ -144,11 +143,12 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
         isOpen={isHealingOverlayOpen}
         onClose={handleCloseHealing}
       />
+      <CooperativeAssaultOverlay launcherHost={assaultLauncherHost} />
       <GameOverOverlay onReturnToMenu={onReturnToMenu} />
-      {inCombat && (
+      {activeCombat && (
         <>
           <PixiCombatOverlay />
-          <CombatOverlay combat={state.combat} />
+          <CombatOverlay combat={activeCombat} />
         </>
       )}
 
@@ -174,6 +174,7 @@ export function GameView({ onReturnToMenu }: GameViewProps = {}) {
         onOpenOffer={handleOpenOffer}
         areOffersOpen={isOfferViewVisible}
         chronicle={<ActivityFeed />}
+        assaultLauncherRef={setAssaultLauncherHost}
       />
       <ReplayControls />
     </div>

@@ -19,7 +19,6 @@ import {
   pickNextHealingAction,
   type HealingAllocationDraft,
 } from "../../rust/legalActionUtils";
-import type { RustClientPlayerFields } from "../../rust/types";
 import { TableQuestion } from "../TableQuestion";
 import "./HealingAllocationOverlay.css";
 
@@ -95,11 +94,7 @@ function HealingAllocationDialog({ onClose }: { onClose: () => void }) {
 
   const budget = useMemo(() => {
     if (!player) return null;
-    return computeHealingBudget(
-      player as typeof player & RustClientPlayerFields,
-      currentSiteType,
-      legalActions,
-    );
+    return computeHealingBudget(player, currentSiteType, legalActions);
   }, [player, currentSiteType, legalActions]);
 
   const evaluation = useMemo(() => {

@@ -18,25 +18,10 @@ use crate::skills::skills_interactive;
 
 // Card play, move, explore, challenge delegated to turn_flow module
 
-pub(super) fn record_choice_undo(
-    state: &GameState,
-    is_cross_player_action: bool,
-    undo_stack: &mut UndoStack,
-) {
-    // Reversible for the active player; cross-player resolutions (e.g., out-of-turn
-    // interactive skill returns) must not be rolled back by the active player's Undo.
-    if is_cross_player_action {
-        undo_stack.set_checkpoint();
-    } else {
-        undo_stack.save(state);
-    }
-}
-
 pub(super) fn apply_resolve_choice(
     state: &mut GameState,
     player_idx: usize,
     choice_index: usize,
-    is_cross_player_action: bool,
     undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     // Check if this is a DeepMineChoice (handled separately from standard Choice)
@@ -49,7 +34,6 @@ pub(super) fn apply_resolve_choice(
             ));
         }
         let color = colors[choice_index];
-        record_choice_undo(state, is_cross_player_action, undo_stack);
         state.players[player_idx].pending.active = None;
         mana::gain_crystal(&mut state.players[player_idx], color);
         if state.players[player_idx].end_turn_step != EndTurnStage::Start {
@@ -74,7 +58,6 @@ pub(super) fn apply_resolve_choice(
             state,
             player_idx,
             choice_index,
-            is_cross_player_action,
             undo_stack,
         );
     }
@@ -87,12 +70,9 @@ pub(super) fn apply_resolve_choice(
             state,
             player_idx,
             choice_index,
-            is_cross_player_action,
             undo_stack,
         );
     }
-
-    record_choice_undo(state, is_cross_player_action, undo_stack);
 
     // Capture skill_id before resolving (pending is consumed)
     let skill_id_for_flip = if let Some(ActivePending::Choice(ref pc)) =
@@ -459,6 +439,8 @@ pub(super) fn apply_choose_level_up_skill(
     if from_common_pool {
         // Pick from common pool — add BOTH drawn skills back to common pool
         if skill_index >= state.offers.common_skills.len() {
+            state.players[player_idx].pending.active =
+                Some(mk_types::pending::ActivePending::LevelUpReward(reward));
             return Err(ApplyError::InternalError(format!(
                 "ChooseLevelUpSkill: common pool index {} out of range (len {})",
                 skill_index,
@@ -492,10 +474,13 @@ pub(super) fn apply_choose_level_up_skill(
     } else {
         // Pick from drawn pair — transition to SelectAdvancedAction phase
         if skill_index >= reward.drawn_skills.len() {
+            let len = reward.drawn_skills.len();
+            state.players[player_idx].pending.active =
+                Some(mk_types::pending::ActivePending::LevelUpReward(reward));
             return Err(ApplyError::InternalError(format!(
                 "ChooseLevelUpSkill: drawn skill index {} out of range (len {})",
                 skill_index,
-                reward.drawn_skills.len()
+                len
             )));
         }
         let chosen_skill = reward.drawn_skills[skill_index].clone();

@@ -7,8 +7,6 @@ import {
   UNIT_PEASANTS,
   UNIT_STATE_READY,
   type CardId,
-  type ClientPendingInfo,
-  type ClientPlayer,
 } from "@mage-knight/shared";
 import { GameContext } from "../src/context/GameContext";
 import { OverlayProvider } from "../src/contexts/OverlayContext";
@@ -21,7 +19,7 @@ import { getPieceAspect } from "../src/components/PiecePicker/pieceFace";
 import { getRowCount } from "../src/components/PiecePicker/pieceLayout";
 import { TableQuestion } from "../src/components/TableQuestion";
 import { getFreeMoves } from "../src/components/TurnActions/FreeMoves";
-import type { LegalAction } from "../src/rust/types";
+import type { ClientPendingInfo, ClientPlayer, LegalAction } from "../src/rust/types";
 import { createMinimalPlayer, createMinimalState, createMockGameContext } from "./helpers/clientStateFixtures";
 import { mountInDom } from "./helpers/domTestHarness";
 
@@ -120,7 +118,7 @@ describe("a free Unit with every Command token in use", () => {
     const table = ask(
       <RewardSelection />,
       {
-        units: [{ instanceId: "unit_1", unitId: UNIT_PEASANTS, state: UNIT_STATE_READY, wounded: false }],
+        units: [{ instanceId: "unit_1", unitId: UNIT_PEASANTS, state: UNIT_STATE_READY, wounded: false, level: 1, woundCount: 0 }],
         pending: pendingOf("site_reward_choice"),
       },
       [swap, "ForfeitUnitReward"]
@@ -155,7 +153,7 @@ describe("cards that ask for another card", () => {
 
 describe("questions and moves without wording of their own", () => {
   const player = createMinimalPlayer({
-    units: [{ instanceId: "unit_1", unitId: UNIT_PEASANTS, state: UNIT_STATE_READY, wounded: false }],
+    units: [{ instanceId: "unit_1", unitId: UNIT_PEASANTS, state: UNIT_STATE_READY, wounded: false, level: 1, woundCount: 0 }],
   });
 
   it("gives every answer its own words", () => {
