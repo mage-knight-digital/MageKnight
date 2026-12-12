@@ -6018,4 +6018,98 @@ mod tests {
         assert!(!resist_end.players[0].units[0].wounded);
         assert_eq!(resist_res.wounds_taken, 0);
     }
+
+    #[test]
+    fn transposition_key_distinguishes_faction_tokens_and_used_cooldowns() {
+        use mk_data::faction_tokens::{FIRE_GEM, ICE_SHARD};
+        use mk_types::ids::FactionTokenId;
+        use mk_types::state::OwnedFactionToken;
+
+        let base = setup_combat_state(&[ENEMY_PROWLERS], vec![]);
+        let fire_gem = FactionTokenId::from(FIRE_GEM);
+        let ice_shard = FactionTokenId::from(ICE_SHARD);
+
+        let mut with_usable = base.clone();
+        with_usable.players[0].faction_tokens.push(OwnedFactionToken {
+            token_id: fire_gem.clone(),
+            acquired_this_turn: false,
+        });
+
+        let mut with_acquired = base.clone();
+        with_acquired.players[0].faction_tokens.push(OwnedFactionToken {
+            token_id: fire_gem.clone(),
+            acquired_this_turn: true,
+        });
+
+        let mut with_other_token = base.clone();
+        with_other_token.players[0].faction_tokens.push(OwnedFactionToken {
+            token_id: ice_shard.clone(),
+            acquired_this_turn: false,
+        });
+
+        let mut with_used_cooldown = base.clone();
+        with_used_cooldown
+            .players[0]
+            .used_faction_tokens_this_turn
+            .push(fire_gem.clone());
+
+        assert_ne!(
+            combat_transposition_key(&base),
+            combat_transposition_key(&with_usable),
+            "faction_tokens must distinguish transposition keys"
+        );
+        assert_ne!(
+            combat_transposition_key(&with_usable),
+            combat_transposition_key(&with_acquired),
+            "acquired_this_turn must distinguish transposition keys"
+        );
+        assert_ne!(
+            combat_transposition_key(&with_usable),
+            combat_transposition_key(&with_other_token),
+            "distinct faction token_id must distinguish transposition keys"
+        );
+        assert_ne!(
+            combat_transposition_key(&base),
+            combat_transposition_key(&with_used_cooldown),
+            "used_faction_tokens_this_turn must distinguish transposition keys"
+        );
+        assert_ne!(
+            combat_transposition_key_with_root(&base, &base),
+            combat_transposition_key_with_root(&with_usable, &base),
+            "with_root must distinguish changed faction_tokens from root"
+        );
+        assert_ne!(
+            combat_transposition_key_with_root(&base, &base),
+            combat_transposition_key_with_root(&with_used_cooldown, &base),
+            "with_root must distinguish used_faction_tokens_this_turn"
+        );
+
+        let mut order_ab = base.clone();
+        order_ab.players[0].faction_tokens = vec![
+            OwnedFactionToken {
+                token_id: fire_gem.clone(),
+                acquired_this_turn: false,
+            },
+            OwnedFactionToken {
+                token_id: ice_shard.clone(),
+                acquired_this_turn: true,
+            },
+        ];
+        let mut order_ba = base.clone();
+        order_ba.players[0].faction_tokens = vec![
+            OwnedFactionToken {
+                token_id: ice_shard,
+                acquired_this_turn: true,
+            },
+            OwnedFactionToken {
+                token_id: fire_gem,
+                acquired_this_turn: false,
+            },
+        ];
+        assert_eq!(
+            combat_transposition_key(&order_ab),
+            combat_transposition_key(&order_ba),
+            "transposition key must be permutation-invariant over faction_tokens order"
+        );
+    }
 }

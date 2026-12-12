@@ -341,11 +341,10 @@ pub(crate) fn apply_select_enemy_effects(
             .position(|e| e.instance_id.as_str() == enemy_instance_id);
         if let Some(idx) = enemy_idx {
             let settlement = crate::combat::settle_defeated_enemies(state, player_idx, &[idx])?;
-            if settlement.faction_tokens_drawn > 0 {
-                if let Some(undo) = undo_stack {
-                    undo.set_checkpoint();
-                }
-            }
+            crate::combat::maybe_checkpoint_faction_draw(
+                undo_stack,
+                settlement.faction_tokens_drawn,
+            );
         }
     }
 

@@ -1704,4 +1704,81 @@ mod tests {
         assert_eq!(encoded_place[0].scalars[8], 1.0);
         assert_eq!(encoded_place[0].scalars[19], scale(1.0, 5.0));
     }
+
+    #[test]
+    fn faction_token_actions_encode_type_source_and_amount() {
+        use crate::vocab::SOURCE_VOCAB;
+        use mk_data::faction_tokens::FIRE_GEM;
+        use mk_types::ids::FactionTokenId;
+
+        let token_id = FactionTokenId::from(FIRE_GEM);
+        let normal_state = {
+            let mut s = create_solo_game(42, Hero::Arythea);
+            mk_engine::setup::place_initial_tiles(&mut s);
+            s
+        };
+        let mut combat_state = normal_state.clone();
+        combat_state.combat = Some(Box::default());
+
+        let cases = [
+            (
+                "normal use",
+                &normal_state,
+                LegalAction::UseFactionToken {
+                    token_id: token_id.clone(),
+                },
+                "USE_FACTION_TOKEN",
+                "normal.faction_tokens.activate",
+                0.0,
+            ),
+            (
+                "combat use",
+                &combat_state,
+                LegalAction::UseFactionToken {
+                    token_id: token_id.clone(),
+                },
+                "USE_FACTION_TOKEN",
+                "combat.faction_tokens.activate",
+                0.0,
+            ),
+            (
+                "discard fame",
+                &normal_state,
+                LegalAction::DiscardFactionTokenForBonus {
+                    token_id: token_id.clone(),
+                    bonus: FactionTokenDiscardBonus::Fame,
+                },
+                "DISCARD_FACTION_TOKEN_FOR_BONUS",
+                "normal.faction_tokens.discard_fame",
+                scale(1.0, 10.0),
+            ),
+            (
+                "discard influence",
+                &normal_state,
+                LegalAction::DiscardFactionTokenForBonus {
+                    token_id,
+                    bonus: FactionTokenDiscardBonus::Influence,
+                },
+                "DISCARD_FACTION_TOKEN_FOR_BONUS",
+                "normal.faction_tokens.discard_influence",
+                scale(3.0, 10.0),
+            ),
+        ];
+
+        for (label, state, action, expected_type, expected_source, expected_amount) in cases {
+            let encoded = encode_actions(state, 0, &[action]);
+            let feat = &encoded[0];
+            assert_eq!(
+                ACTION_TYPE_VOCAB.decode(feat.action_type_id),
+                Some(expected_type),
+                "{label}: action_type_id"
+            );
+            assert_eq!(
+                SOURCE_VOCAB.decode(feat.source_id),
+                Some(expected_source),
+                "{label}: source_id"
+            );
+            assert_eq!(feat.scalars[SLOT_AMOUNT], expected_amount, "{label}: SLOT_AMOUNT");
+        }
+    }
 }

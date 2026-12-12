@@ -219,9 +219,10 @@ pub(super) fn apply_burning_shield_on_block(
             };
             if let Some(enemy_idx) = destroy_idx {
                 let settlement = crate::combat::settle_defeated_enemies(state, player_idx, &[enemy_idx])?;
-                if settlement.faction_tokens_drawn > 0 {
-                    undo_stack.set_checkpoint();
-                }
+                crate::combat::maybe_checkpoint_faction_draw(
+                    Some(undo_stack),
+                    settlement.faction_tokens_drawn,
+                );
             }
         }
     }
@@ -387,9 +388,10 @@ pub(super) fn apply_resolve_attack(
         let in_ranged_siege = combat_ref(state, "ResolveAttack")?.phase == CombatPhase::RangedSiege;
         let settlement =
             crate::combat::settle_defeated_enemies(state, player_idx, &target_indices)?;
-        if settlement.faction_tokens_drawn > 0 {
-            undo_stack.set_checkpoint();
-        }
+        crate::combat::maybe_checkpoint_faction_draw(
+            Some(undo_stack),
+            settlement.faction_tokens_drawn,
+        );
         if in_ranged_siege && settlement.non_summoned_count > 0 {
             combat_mut(state, "ResolveAttack")?.ranged_siege_defeats +=
                 settlement.non_summoned_count;
@@ -870,9 +872,10 @@ pub(super) fn apply_end_combat_phase(
             };
             if !defeat_indices.is_empty() {
                 let settlement = crate::combat::settle_defeated_enemies(state, player_idx, &defeat_indices)?;
-                if settlement.faction_tokens_drawn > 0 {
-                    undo_stack.set_checkpoint();
-                }
+                crate::combat::maybe_checkpoint_faction_draw(
+                    Some(undo_stack),
+                    settlement.faction_tokens_drawn,
+                );
             }
 
             // Clear block accumulator

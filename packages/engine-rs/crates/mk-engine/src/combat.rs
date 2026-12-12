@@ -436,6 +436,18 @@ pub(crate) fn settle_defeated_enemies(
     })
 }
 
+/// Set an undo checkpoint when combat enemy settlement drew one or more hidden faction tokens.
+pub(crate) fn maybe_checkpoint_faction_draw(
+    undo_stack: Option<&mut crate::undo::UndoStack>,
+    faction_tokens_drawn: u32,
+) {
+    if faction_tokens_drawn > 0 {
+        if let Some(undo) = undo_stack {
+            undo.set_checkpoint();
+        }
+    }
+}
+
 /// Count bonus fame from `FamePerEnemyDefeated` modifiers for defeated enemies.
 fn count_fame_per_enemy_bonus(
     modifiers: &[mk_types::modifier::ActiveModifier],

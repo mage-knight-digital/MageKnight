@@ -128,18 +128,6 @@ pub(crate) fn apply_use_faction_token(
     player_idx: usize,
     token_id: &FactionTokenId,
 ) -> Result<ApplyResult, ApplyError> {
-    let Some(def) = get_faction_token(token_id.as_str()) else {
-        return Err(ApplyError::InternalError(format!(
-            "Unknown faction token: {}",
-            token_id.as_str()
-        )));
-    };
-    if !def.is_implemented {
-        return Err(ApplyError::InternalError(format!(
-            "Faction token ability '{}' is not yet implemented",
-            token_id.as_str()
-        )));
-    }
     if !can_use_faction_token_ability(state, player_idx, token_id) {
         return Err(ApplyError::InternalError(format!(
             "Faction token '{}' cannot be used in current state",

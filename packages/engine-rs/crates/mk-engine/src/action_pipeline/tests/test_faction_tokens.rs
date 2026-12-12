@@ -3,10 +3,10 @@
 use super::*;
 use crate::legal_actions::enumerate_legal_actions;
 use arrayvec::ArrayVec;
-use mk_data::cards::{CARD_MARCH, CARD_SHIELD_BASH, CARD_WOUND};
+use mk_data::cards::{CARD_MARCH, CARD_SHIELD_BASH, CARD_WHIRLWIND, CARD_WOUND};
 use mk_data::enemies::{
-    ENEMY_AIR_ELEMENTAL, ENEMY_CENTAUR_OUTRIDERS, ENEMY_DIGGERS, ENEMY_FIRE_ELEMENTAL,
-    ENEMY_PROWLERS, ENEMY_SKELETAL_WARRIORS, ENEMY_VAMPIRE,
+    ENEMY_AIR_ELEMENTAL, ENEMY_CENTAUR_OUTRIDERS, ENEMY_DIGGERS, ENEMY_ELVEN_PROTECTORS,
+    ENEMY_FIRE_ELEMENTAL, ENEMY_PROWLERS, ENEMY_SKELETAL_WARRIORS, ENEMY_VAMPIRE,
 };
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::faction_tokens::{
@@ -14,9 +14,10 @@ use mk_data::faction_tokens::{
     FACTION_TOKEN_INTERACTION_INFLUENCE, FIRE_GEM, ICE_SHARD, VAMPIRIC_CHALICE, VIAL_OF_TOXIN,
 };
 use mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE;
+use mk_data::units::{UnitAbility, UnitAbilitySlot, UNIT_DELPHANA_MASTERS};
 use mk_types::events::GameEvent;
 use mk_types::hex::HexCoord;
-use mk_types::ids::{EnemyId, FactionTokenId};
+use mk_types::ids::{EnemyId, FactionTokenId, UnitInstanceId};
 
 const TEST_SUMMONED_INSTANCE: &str = "summoned_0";
 const TEST_SUMMONER_INSTANCE: &str = "summoner_0";
@@ -214,6 +215,102 @@ fn duplicate_token_same_turn_and_one_per_name_per_turn_restrictions() {
     ));
 }
 
+#[test]
+fn two_prior_turn_copies_same_name_cooldown_blocks_second_copy() {
+    let mut state = setup_sot_playing_game(43, vec![CARD_MARCH]);
+    let mut undo = UndoStack::new();
+    let fire_gem = FactionTokenId::from(FIRE_GEM);
+
+    // Player owns TWO prior-turn copies of FIRE_GEM (both acquired_this_turn = false).
+    state.players[0].faction_tokens.push(OwnedFactionToken {
+        token_id: fire_gem.clone(),
+        acquired_this_turn: false,
+    });
+    state.players[0].faction_tokens.push(OwnedFactionToken {
+        token_id: fire_gem.clone(),
+        acquired_this_turn: false,
+    });
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+
+    let fame_before = state.players[0].fame;
+    let inf_before = state.players[0].influence_points;
+
+    // Discard one prior-turn copy for +1 Fame.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DiscardFactionTokenForBonus {
+            token_id: fire_gem.clone(),
+            bonus: FactionTokenDiscardBonus::Fame,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(
+        state.players[0].fame,
+        fame_before + FACTION_TOKEN_INTERACTION_FAME
+    );
+    assert_eq!(state.players[0].faction_tokens.len(), 1);
+    assert!(!state.players[0].faction_tokens[0].acquired_this_turn);
+    assert_eq!(state.players[0].used_faction_tokens_this_turn, vec![fire_gem.clone()]);
+    assert_eq!(state.faction_tokens.elementalist_discard.len(), 1);
+
+    // Enumeration must omit the second prior-turn copy due to same-name per-turn limit.
+    let legal_after = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!legal_after.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::DiscardFactionTokenForBonus { token_id, .. }
+            | LegalAction::UseFactionToken { token_id }
+            if token_id == &fire_gem
+    )));
+
+    // Forced execution must reject without mutating ownership, discard pile, or bonuses.
+    let blocked_epoch = state.action_epoch;
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::DiscardFactionTokenForBonus {
+            token_id: fire_gem.clone(),
+            bonus: FactionTokenDiscardBonus::Influence,
+        },
+        blocked_epoch,
+    )
+    .is_err());
+    assert_eq!(
+        state.players[0].fame,
+        fame_before + FACTION_TOKEN_INTERACTION_FAME
+    );
+    assert_eq!(state.players[0].influence_points, inf_before);
+    assert_eq!(state.players[0].faction_tokens.len(), 1);
+    assert!(!state.players[0].faction_tokens[0].acquired_this_turn);
+    assert_eq!(state.faction_tokens.elementalist_discard.len(), 1);
+
+    // Play a card sideways so minimum turn requirement is met, then end turn to unlock remaining copy.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+            sideways_as: SidewaysAs::Influence,
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert!(state.players[0].used_faction_tokens_this_turn.is_empty());
+    assert!(crate::faction_tokens::is_faction_token_usable_core(
+        &state.players[0],
+        &fire_gem
+    ));
+}
+
 // =============================================================================
 // Edge Case 2: Summoned enemy, empty-pile reshuffle, & undo checkpoint parity
 // =============================================================================
@@ -260,6 +357,11 @@ fn summoned_faction_enemy_draws_no_token_and_reshuffle_with_undo_checkpoint() {
     let epoch = state.action_epoch;
     let res = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch)
         .unwrap();
+    assert!(
+        state.combat.as_ref().unwrap().enemies[0].is_defeated,
+        "Summoned Vampire must actually be defeated"
+    );
+    assert_eq!(state.players[0].enemies_defeated_this_turn, 0);
     assert!(state.players[0].faction_tokens.is_empty());
     assert!(!res
         .events
@@ -290,6 +392,8 @@ fn summoned_faction_enemy_draws_no_token_and_reshuffle_with_undo_checkpoint() {
     let epoch = state.action_epoch;
     let res = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch)
         .unwrap();
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+    assert_eq!(state.players[0].enemies_defeated_this_turn, 1);
     assert_eq!(state.players[0].faction_tokens.len(), 1);
     assert_eq!(state.players[0].faction_tokens[0].token_id, vampiric_chalice);
     assert!(state.faction_tokens.dark_crusaders_draw.is_empty());
@@ -306,6 +410,7 @@ fn summoned_faction_enemy_draws_no_token_and_reshuffle_with_undo_checkpoint() {
 
     // 3. Defeating another faction enemy when BOTH draw and discard are empty returns None cleanly.
     state.combat = None;
+    state.players[0].faction_tokens.clear();
     enter_combat_with(&mut state, 0, &[ENEMY_VAMPIRE]);
     {
         let combat = state.combat.as_mut().unwrap();
@@ -317,8 +422,20 @@ fn summoned_faction_enemy_draws_no_token_and_reshuffle_with_undo_checkpoint() {
     state.players[0].combat_accumulator.attack.normal = 20;
     state.players[0].combat_accumulator.attack.normal_elements.physical = 20;
     let epoch = state.action_epoch;
-    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch).unwrap();
-    assert_eq!(state.players[0].faction_tokens.len(), 1);
+    let res = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch)
+        .unwrap();
+    assert!(
+        state.combat.as_ref().unwrap().enemies[0].is_defeated,
+        "Eligible Dark Crusaders enemy must actually be defeated"
+    );
+    assert_eq!(state.players[0].enemies_defeated_this_turn, 2);
+    assert!(state.faction_tokens.dark_crusaders_draw.is_empty());
+    assert!(state.faction_tokens.dark_crusaders_discard.is_empty());
+    assert!(state.players[0].faction_tokens.is_empty());
+    assert!(!res
+        .events
+        .iter()
+        .any(|e| matches!(e, GameEvent::FactionTokenDrawn { .. })));
 }
 
 #[test]
@@ -403,27 +520,199 @@ fn other_defeat_paths_set_checkpoint_and_interaction_discard_is_reversible_via_u
         assert!(!undo.can_undo(), "DefeatIfBlocked draw must checkpoint undo");
     }
 
-    // Path C: SelectCombatEnemy { defeat: true }
+    // Path C: Real spell action paths (powered Whirlwind: 1 eligible auto-resolve & 2 eligible pending)
+    // and real unit SelectCombatEnemy activation path (execute_unit_ability: 1 & 2 eligible).
     {
-        let mut state = setup_sot_playing_game(13, vec![CARD_MARCH]);
-        let mut undo = UndoStack::new();
+        // C1: Powered Whirlwind with 1 eligible faction enemy (auto-resolve via spells::resolve_select_combat_enemy)
+        let mut state = setup_sot_playing_game(13, vec![CARD_WHIRLWIND]);
+        state.time_of_day = TimeOfDay::Night;
+        state.source.dice.clear();
+        state.players[0].pure_mana = [ManaColor::White, ManaColor::Black]
+            .into_iter()
+            .map(|color| ManaToken {
+                color,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            })
+            .collect();
         enter_combat_with(&mut state, 0, &[ENEMY_CENTAUR_OUTRIDERS]);
-        let enemy_inst = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+        let mut undo = UndoStack::new();
         undo.save(&state);
-        crate::action_pipeline::apply_select_enemy_effects_pub(
+        assert!(undo.can_undo());
+
+        let epoch = state.action_epoch;
+        let res = apply_legal_action(
             &mut state,
+            &mut undo,
             0,
-            &None,
-            enemy_inst.as_str(),
-            &SelectEnemyTemplate {
-                defeat: true,
-                ..Default::default()
+            &LegalAction::PlayCardPowered {
+                hand_index: 0,
+                card_id: CardId::from(CARD_WHIRLWIND),
+                mana_color: Some(BasicManaColor::White),
             },
-            Some(&mut undo),
+            epoch,
         )
         .unwrap();
+        assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
         assert_eq!(state.players[0].faction_tokens.len(), 1);
-        assert!(!undo.can_undo(), "SelectCombatEnemy defeat draw must checkpoint undo");
+        assert!(res.events.iter().any(|e| matches!(
+            e,
+            GameEvent::FactionTokenDrawn { faction: Faction::Elementalist, .. }
+        )));
+        assert!(
+            !undo.can_undo(),
+            "Powered Whirlwind auto-resolve defeat must forward undo and checkpoint"
+        );
+    }
+
+    {
+        // C2: Powered Whirlwind with 2 eligible faction enemies (pending selection via units::apply_resolve_select_enemy)
+        let mut state = setup_sot_playing_game(15, vec![CARD_WHIRLWIND]);
+        state.time_of_day = TimeOfDay::Night;
+        state.source.dice.clear();
+        state.players[0].pure_mana = [ManaColor::White, ManaColor::Black]
+            .into_iter()
+            .map(|color| ManaToken {
+                color,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            })
+            .collect();
+        enter_combat_with(&mut state, 0, &[ENEMY_CENTAUR_OUTRIDERS, ENEMY_ELVEN_PROTECTORS]);
+        let mut undo = UndoStack::new();
+
+        let epoch = state.action_epoch;
+        let play_res = apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardPowered {
+                hand_index: 0,
+                card_id: CardId::from(CARD_WHIRLWIND),
+                mana_color: Some(BasicManaColor::White),
+            },
+            epoch,
+        )
+        .unwrap();
+        assert!(matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::SelectCombatEnemy { .. })
+        ));
+        assert!(state.players[0].faction_tokens.is_empty());
+        assert!(play_res.events.iter().all(|e| !matches!(e, GameEvent::FactionTokenDrawn { .. })));
+        assert!(undo.can_undo(), "Pending SelectCombatEnemy creation remains undoable");
+
+        let epoch = state.action_epoch;
+        let resolve_res = apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveChoice { choice_index: 0 },
+            epoch,
+        )
+        .unwrap();
+        assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+        assert_eq!(state.players[0].faction_tokens.len(), 1);
+        assert!(resolve_res.events.iter().any(|e| matches!(
+            e,
+            GameEvent::FactionTokenDrawn { faction: Faction::Elementalist, .. }
+        )));
+        assert!(
+            !undo.can_undo(),
+            "Resolving SelectCombatEnemy pending choice must forward undo and checkpoint"
+        );
+    }
+
+    {
+        // C3: Real unit SelectCombatEnemy activation path (execute_unit_ability: 1 eligible auto-resolve & 2 eligible pending)
+        let defeat_slot = UnitAbilitySlot {
+            ability: UnitAbility::SelectCombatEnemy(SelectEnemyTemplate {
+                defeat: true,
+                ..SelectEnemyTemplate::new()
+            }),
+            mana_cost: None,
+        };
+
+        // 1 eligible enemy -> auto-resolve branch at units::apply_select_combat_enemy_activation
+        let mut state_one = setup_sot_playing_game(16, vec![CARD_MARCH]);
+        enter_combat_with(&mut state_one, 0, &[ENEMY_CENTAUR_OUTRIDERS]);
+        let unit_inst = UnitInstanceId::from("unit_0");
+        let mut undo_one = UndoStack::new();
+        undo_one.save(&state_one);
+        assert!(undo_one.can_undo());
+
+        super::units::execute_unit_ability(
+            &mut state_one,
+            0,
+            super::units::UnitAbilityActor {
+                instance_id: &unit_inst,
+                unit_idx: Some(0),
+                unit_id: UNIT_DELPHANA_MASTERS,
+            },
+            &defeat_slot,
+            Some(&mut undo_one),
+        )
+        .unwrap();
+        assert!(state_one.combat.as_ref().unwrap().enemies[0].is_defeated);
+        assert_eq!(state_one.players[0].faction_tokens.len(), 1);
+        assert!(state_one.event_buffer.iter().any(|e| matches!(
+            e,
+            GameEvent::FactionTokenDrawn { faction: Faction::Elementalist, .. }
+        )));
+        assert!(
+            !undo_one.can_undo(),
+            "Unit SelectCombatEnemy auto-resolve defeat must forward undo and checkpoint"
+        );
+
+        // 2 eligible enemies -> pending ActivePending::SelectCombatEnemy -> ResolveChoice
+        let mut state_two = setup_sot_playing_game(17, vec![CARD_MARCH]);
+        enter_combat_with(
+            &mut state_two,
+            0,
+            &[ENEMY_CENTAUR_OUTRIDERS, ENEMY_ELVEN_PROTECTORS],
+        );
+        let mut undo_two = UndoStack::new();
+        undo_two.save(&state_two);
+        assert!(undo_two.can_undo());
+
+        super::units::execute_unit_ability(
+            &mut state_two,
+            0,
+            super::units::UnitAbilityActor {
+                instance_id: &unit_inst,
+                unit_idx: Some(0),
+                unit_id: UNIT_DELPHANA_MASTERS,
+            },
+            &defeat_slot,
+            Some(&mut undo_two),
+        )
+        .unwrap();
+        assert!(matches!(
+            state_two.players[0].pending.active,
+            Some(ActivePending::SelectCombatEnemy { .. })
+        ));
+        assert!(state_two.players[0].faction_tokens.is_empty());
+        assert!(undo_two.can_undo());
+
+        let epoch = state_two.action_epoch;
+        let resolve_res = apply_legal_action(
+            &mut state_two,
+            &mut undo_two,
+            0,
+            &LegalAction::ResolveChoice { choice_index: 0 },
+            epoch,
+        )
+        .unwrap();
+        assert!(state_two.combat.as_ref().unwrap().enemies[0].is_defeated);
+        assert_eq!(state_two.players[0].faction_tokens.len(), 1);
+        assert!(resolve_res.events.iter().any(|e| matches!(
+            e,
+            GameEvent::FactionTokenDrawn { faction: Faction::Elementalist, .. }
+        )));
+        assert!(
+            !undo_two.can_undo(),
+            "Resolving unit SelectCombatEnemy pending must forward undo and checkpoint"
+        );
     }
 
     // Path D: DiscardFactionTokenForBonus is reversible via Undo!

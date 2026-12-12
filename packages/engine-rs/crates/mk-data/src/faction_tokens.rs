@@ -8,6 +8,8 @@ use mk_types::ids::FactionTokenId;
 use mk_types::rng::RngState;
 use mk_types::state::FactionTokenPiles;
 
+use crate::pile_helpers;
+
 // =============================================================================
 // Token ID Constants (No Magic Strings)
 // =============================================================================
@@ -25,42 +27,6 @@ pub const TOME_OF_RELEARNING: &str = "tome_of_relearning";
 pub const VAMPIRIC_CHALICE: &str = "vampiric_chalice";
 pub const VIAL_OF_TOXIN: &str = "vial_of_toxin";
 
-/// All 12 faction token IDs in canonical order.
-pub const ALL_FACTION_TOKEN_IDS: &[&str] = &[
-    HEALING_HERBS,
-    ICE_SHARD,
-    FIRE_GEM,
-    MYSTICAL_MAP,
-    CLOAK_OF_SHIELDING,
-    TOME_OF_RELEARNING,
-    VIAL_OF_TOXIN,
-    VAMPIRIC_CHALICE,
-    GHOSTLY_ELIXIR,
-    STAFF_OF_CONCEALMENT,
-    AMULET_OF_REAWAKENING,
-    ORB_OF_TWILIGHT,
-];
-
-/// Elementalist faction token IDs (6 tokens, 2 copies each = 12).
-pub const ELEMENTALIST_FACTION_TOKEN_IDS: &[&str] = &[
-    HEALING_HERBS,
-    ICE_SHARD,
-    FIRE_GEM,
-    MYSTICAL_MAP,
-    CLOAK_OF_SHIELDING,
-    TOME_OF_RELEARNING,
-];
-
-/// Dark Crusaders faction token IDs (6 tokens, 2 copies each = 12).
-pub const DARK_CRUSADERS_FACTION_TOKEN_IDS: &[&str] = &[
-    VIAL_OF_TOXIN,
-    VAMPIRIC_CHALICE,
-    GHOSTLY_ELIXIR,
-    STAFF_OF_CONCEALMENT,
-    AMULET_OF_REAWAKENING,
-    ORB_OF_TWILIGHT,
-];
-
 /// Fame granted when discarding a faction token while interacting.
 pub const FACTION_TOKEN_INTERACTION_FAME: u32 = 1;
 
@@ -70,15 +36,6 @@ pub const FACTION_TOKEN_INTERACTION_INFLUENCE: u32 = 3;
 // =============================================================================
 // Token Definition Types
 // =============================================================================
-
-/// Functional category matching Reference Card 377/377 token symbol (+ Healing Herbs errata).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum FactionTokenCategory {
-    Combat,
-    Movement,
-    Healing,
-    Special,
-}
 
 /// Phase restriction for activating a faction token ability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -92,184 +49,133 @@ pub enum FactionTokenPhaseRestriction {
 #[derive(Debug, Clone, Copy)]
 pub struct FactionTokenDef {
     pub id: &'static str,
-    pub name: &'static str,
     pub faction: Faction,
     pub copies: u32,
-    pub category: FactionTokenCategory,
     pub phase_restriction: FactionTokenPhaseRestriction,
     /// Whether this token's ability is implemented (`false` skips `UseFactionToken` enumeration).
     pub is_implemented: bool,
 }
 
 // =============================================================================
-// Registry
+// Canonical Registry (Single Source of Truth)
 // =============================================================================
 
-static DEF_HEALING_HERBS: FactionTokenDef = FactionTokenDef {
-    id: HEALING_HERBS,
-    name: "Healing Herbs",
-    faction: Faction::Elementalist,
-    copies: 2,
-    category: FactionTokenCategory::Healing,
-    phase_restriction: FactionTokenPhaseRestriction::NoCombat,
-    is_implemented: false,
-};
-
-static DEF_ICE_SHARD: FactionTokenDef = FactionTokenDef {
-    id: ICE_SHARD,
-    name: "Ice Shard",
-    faction: Faction::Elementalist,
-    copies: 2,
-    category: FactionTokenCategory::Combat,
-    phase_restriction: FactionTokenPhaseRestriction::CombatOnly,
-    is_implemented: false,
-};
-
-static DEF_FIRE_GEM: FactionTokenDef = FactionTokenDef {
-    id: FIRE_GEM,
-    name: "Fire Gem",
-    faction: Faction::Elementalist,
-    copies: 2,
-    category: FactionTokenCategory::Combat,
-    phase_restriction: FactionTokenPhaseRestriction::CombatOnly,
-    is_implemented: false,
-};
-
-static DEF_MYSTICAL_MAP: FactionTokenDef = FactionTokenDef {
-    id: MYSTICAL_MAP,
-    name: "Mystical Map",
-    faction: Faction::Elementalist,
-    copies: 2,
-    category: FactionTokenCategory::Movement,
-    phase_restriction: FactionTokenPhaseRestriction::NoCombat,
-    is_implemented: false,
-};
-
-static DEF_CLOAK_OF_SHIELDING: FactionTokenDef = FactionTokenDef {
-    id: CLOAK_OF_SHIELDING,
-    name: "Cloak of Shielding",
-    faction: Faction::Elementalist,
-    copies: 2,
-    category: FactionTokenCategory::Combat,
-    phase_restriction: FactionTokenPhaseRestriction::CombatOnly,
-    is_implemented: false,
-};
-
-static DEF_TOME_OF_RELEARNING: FactionTokenDef = FactionTokenDef {
-    id: TOME_OF_RELEARNING,
-    name: "Tome of Relearning",
-    faction: Faction::Elementalist,
-    copies: 2,
-    category: FactionTokenCategory::Special,
-    phase_restriction: FactionTokenPhaseRestriction::None,
-    is_implemented: false,
-};
-
-static DEF_VIAL_OF_TOXIN: FactionTokenDef = FactionTokenDef {
-    id: VIAL_OF_TOXIN,
-    name: "Vial of Toxin",
-    faction: Faction::DarkCrusaders,
-    copies: 2,
-    category: FactionTokenCategory::Combat,
-    phase_restriction: FactionTokenPhaseRestriction::CombatOnly,
-    is_implemented: false,
-};
-
-static DEF_VAMPIRIC_CHALICE: FactionTokenDef = FactionTokenDef {
-    id: VAMPIRIC_CHALICE,
-    name: "Vampiric Chalice",
-    faction: Faction::DarkCrusaders,
-    copies: 2,
-    category: FactionTokenCategory::Combat,
-    phase_restriction: FactionTokenPhaseRestriction::None,
-    is_implemented: false,
-};
-
-static DEF_GHOSTLY_ELIXIR: FactionTokenDef = FactionTokenDef {
-    id: GHOSTLY_ELIXIR,
-    name: "Ghostly Elixir",
-    faction: Faction::DarkCrusaders,
-    copies: 2,
-    category: FactionTokenCategory::Combat,
-    phase_restriction: FactionTokenPhaseRestriction::CombatOnly,
-    is_implemented: false,
-};
-
-static DEF_STAFF_OF_CONCEALMENT: FactionTokenDef = FactionTokenDef {
-    id: STAFF_OF_CONCEALMENT,
-    name: "Staff of Concealment",
-    faction: Faction::DarkCrusaders,
-    copies: 2,
-    category: FactionTokenCategory::Movement,
-    phase_restriction: FactionTokenPhaseRestriction::NoCombat,
-    is_implemented: false,
-};
-
-static DEF_AMULET_OF_REAWAKENING: FactionTokenDef = FactionTokenDef {
-    id: AMULET_OF_REAWAKENING,
-    name: "Amulet of Reawakening",
-    faction: Faction::DarkCrusaders,
-    copies: 2,
-    category: FactionTokenCategory::Special,
-    phase_restriction: FactionTokenPhaseRestriction::None,
-    is_implemented: false,
-};
-
-static DEF_ORB_OF_TWILIGHT: FactionTokenDef = FactionTokenDef {
-    id: ORB_OF_TWILIGHT,
-    name: "Orb of Twilight",
-    faction: Faction::DarkCrusaders,
-    copies: 2,
-    category: FactionTokenCategory::Special,
-    phase_restriction: FactionTokenPhaseRestriction::None,
-    is_implemented: false,
-};
+/// All 12 faction token definitions in canonical order (6 Elementalist, 6 Dark Crusaders).
+pub const ALL_FACTION_TOKENS: &[FactionTokenDef] = &[
+    FactionTokenDef {
+        id: HEALING_HERBS,
+        faction: Faction::Elementalist,
+        copies: 2,
+        phase_restriction: FactionTokenPhaseRestriction::NoCombat,
+        is_implemented: false,
+    },
+    FactionTokenDef {
+        id: ICE_SHARD,
+        faction: Faction::Elementalist,
+        copies: 2,
+        phase_restriction: FactionTokenPhaseRestriction::CombatOnly,
+        is_implemented: false,
+    },
+    FactionTokenDef {
+        id: FIRE_GEM,
+        faction: Faction::Elementalist,
+        copies: 2,
+        phase_restriction: FactionTokenPhaseRestriction::CombatOnly,
+        is_implemented: false,
+    },
+    FactionTokenDef {
+        id: MYSTICAL_MAP,
+        faction: Faction::Elementalist,
+        copies: 2,
+        phase_restriction: FactionTokenPhaseRestriction::NoCombat,
+        is_implemented: false,
+    },
+    FactionTokenDef {
+        id: CLOAK_OF_SHIELDING,
+        faction: Faction::Elementalist,
+        copies: 2,
+        phase_restriction: FactionTokenPhaseRestriction::CombatOnly,
+        is_implemented: false,
+    },
+    FactionTokenDef {
+        id: TOME_OF_RELEARNING,
+        faction: Faction::Elementalist,
+        copies: 2,
+        phase_restriction: FactionTokenPhaseRestriction::None,
+        is_implemented: false,
+    },
+    FactionTokenDef {
+        id: VIAL_OF_TOXIN,
+        faction: Faction::DarkCrusaders,
+        copies: 2,
+        phase_restriction: FactionTokenPhaseRestriction::CombatOnly,
+        is_implemented: false,
+    },
+    FactionTokenDef {
+        id: VAMPIRIC_CHALICE,
+        faction: Faction::DarkCrusaders,
+        copies: 2,
+        phase_restriction: FactionTokenPhaseRestriction::None,
+        is_implemented: false,
+    },
+    FactionTokenDef {
+        id: GHOSTLY_ELIXIR,
+        faction: Faction::DarkCrusaders,
+        copies: 2,
+        phase_restriction: FactionTokenPhaseRestriction::CombatOnly,
+        is_implemented: false,
+    },
+    FactionTokenDef {
+        id: STAFF_OF_CONCEALMENT,
+        faction: Faction::DarkCrusaders,
+        copies: 2,
+        phase_restriction: FactionTokenPhaseRestriction::NoCombat,
+        is_implemented: false,
+    },
+    FactionTokenDef {
+        id: AMULET_OF_REAWAKENING,
+        faction: Faction::DarkCrusaders,
+        copies: 2,
+        phase_restriction: FactionTokenPhaseRestriction::None,
+        is_implemented: false,
+    },
+    FactionTokenDef {
+        id: ORB_OF_TWILIGHT,
+        faction: Faction::DarkCrusaders,
+        copies: 2,
+        phase_restriction: FactionTokenPhaseRestriction::None,
+        is_implemented: false,
+    },
+];
 
 /// Look up a faction token definition by ID.
 pub fn get_faction_token(id: &str) -> Option<&'static FactionTokenDef> {
-    match id {
-        HEALING_HERBS => Some(&DEF_HEALING_HERBS),
-        ICE_SHARD => Some(&DEF_ICE_SHARD),
-        FIRE_GEM => Some(&DEF_FIRE_GEM),
-        MYSTICAL_MAP => Some(&DEF_MYSTICAL_MAP),
-        CLOAK_OF_SHIELDING => Some(&DEF_CLOAK_OF_SHIELDING),
-        TOME_OF_RELEARNING => Some(&DEF_TOME_OF_RELEARNING),
-        VIAL_OF_TOXIN => Some(&DEF_VIAL_OF_TOXIN),
-        VAMPIRIC_CHALICE => Some(&DEF_VAMPIRIC_CHALICE),
-        GHOSTLY_ELIXIR => Some(&DEF_GHOSTLY_ELIXIR),
-        STAFF_OF_CONCEALMENT => Some(&DEF_STAFF_OF_CONCEALMENT),
-        AMULET_OF_REAWAKENING => Some(&DEF_AMULET_OF_REAWAKENING),
-        ORB_OF_TWILIGHT => Some(&DEF_ORB_OF_TWILIGHT),
-        _ => None,
-    }
+    ALL_FACTION_TOKENS.iter().find(|def| def.id == id)
 }
 
-/// All faction token IDs belonging to a faction in canonical order.
-pub fn all_faction_tokens_for(faction: Faction) -> &'static [&'static str] {
-    match faction {
-        Faction::Elementalist => ELEMENTALIST_FACTION_TOKEN_IDS,
-        Faction::DarkCrusaders => DARK_CRUSADERS_FACTION_TOKEN_IDS,
-    }
+/// Iterator over faction token definitions belonging to `faction` in canonical order.
+pub fn all_faction_tokens_for(
+    faction: Faction,
+) -> impl Iterator<Item = &'static FactionTokenDef> {
+    ALL_FACTION_TOKENS
+        .iter()
+        .filter(move |def| def.faction == faction)
 }
 
 // =============================================================================
 // Pile Creation, Draw, & Discard
 // =============================================================================
 
-fn get_draw_pile_mut(piles: &mut FactionTokenPiles, faction: Faction) -> &mut Vec<FactionTokenId> {
-    match faction {
-        Faction::Elementalist => &mut piles.elementalist_draw,
-        Faction::DarkCrusaders => &mut piles.dark_crusaders_draw,
-    }
-}
-
-fn get_discard_pile_mut(
+fn get_piles_mut(
     piles: &mut FactionTokenPiles,
     faction: Faction,
-) -> &mut Vec<FactionTokenId> {
+) -> (&mut Vec<FactionTokenId>, &mut Vec<FactionTokenId>) {
     match faction {
-        Faction::Elementalist => &mut piles.elementalist_discard,
-        Faction::DarkCrusaders => &mut piles.dark_crusaders_discard,
+        Faction::Elementalist => (&mut piles.elementalist_draw, &mut piles.elementalist_discard),
+        Faction::DarkCrusaders => (
+            &mut piles.dark_crusaders_draw,
+            &mut piles.dark_crusaders_discard,
+        ),
     }
 }
 
@@ -278,15 +184,13 @@ pub fn create_faction_token_piles(rng: &mut RngState) -> FactionTokenPiles {
     let mut piles = FactionTokenPiles::default();
 
     for faction in [Faction::Elementalist, Faction::DarkCrusaders] {
-        let mut tokens = Vec::new();
-        for &id in all_faction_tokens_for(faction) {
-            let copies = get_faction_token(id).map(|def| def.copies).unwrap_or(2);
-            for _ in 0..copies {
-                tokens.push(FactionTokenId::from(id));
-            }
-        }
-        rng.shuffle(&mut tokens);
-        *get_draw_pile_mut(&mut piles, faction) = tokens;
+        let tokens = pile_helpers::create_shuffled_pile(
+            all_faction_tokens_for(faction).map(|def| (def.id, def.copies)),
+            FactionTokenId::from,
+            rng,
+        );
+        let (draw, _) = get_piles_mut(&mut piles, faction);
+        *draw = tokens;
     }
 
     piles
@@ -301,27 +205,8 @@ pub fn draw_faction_token(
     faction: Faction,
     rng: &mut RngState,
 ) -> Option<FactionTokenId> {
-    let draw = get_draw_pile_mut(piles, faction);
-    if !draw.is_empty() {
-        return Some(draw.remove(0));
-    }
-
-    let discard = get_discard_pile_mut(piles, faction);
-    if discard.is_empty() {
-        return None;
-    }
-
-    let mut reshuffled = std::mem::take(discard);
-    rng.shuffle(&mut reshuffled);
-
-    let draw = get_draw_pile_mut(piles, faction);
-    *draw = reshuffled;
-
-    if draw.is_empty() {
-        None
-    } else {
-        Some(draw.remove(0))
-    }
+    let (draw, discard) = get_piles_mut(piles, faction);
+    pile_helpers::draw_from_piles(draw, discard, rng)
 }
 
 /// Discard a used faction token to `faction`'s discard pile.
@@ -330,7 +215,8 @@ pub fn discard_faction_token(
     token_id: &FactionTokenId,
     faction: Faction,
 ) {
-    get_discard_pile_mut(piles, faction).push(token_id.clone());
+    let (_, discard) = get_piles_mut(piles, faction);
+    pile_helpers::discard_to_pile(discard, token_id);
 }
 
 // =============================================================================
@@ -343,16 +229,21 @@ mod tests {
 
     #[test]
     fn registry_has_12_tokens_and_24_total_copies() {
-        assert_eq!(ALL_FACTION_TOKEN_IDS.len(), 12);
+        assert_eq!(ALL_FACTION_TOKENS.len(), 12);
         let mut total_copies = 0u32;
         let mut elementalist_copies = 0u32;
         let mut dark_crusaders_copies = 0u32;
 
-        for &id in ALL_FACTION_TOKEN_IDS {
-            let def = get_faction_token(id).unwrap_or_else(|| panic!("missing token: {id}"));
-            assert_eq!(def.id, id);
+        for def in ALL_FACTION_TOKENS {
+            let looked_up =
+                get_faction_token(def.id).unwrap_or_else(|| panic!("missing token: {}", def.id));
+            assert_eq!(looked_up.id, def.id);
+            assert_eq!(looked_up.faction, def.faction);
             assert_eq!(def.copies, 2);
-            assert!(!def.is_implemented, "#526 keeps abilities unimplemented until #527");
+            assert!(
+                !def.is_implemented,
+                "#526 keeps abilities unimplemented until #527"
+            );
             total_copies += def.copies;
             match def.faction {
                 Faction::Elementalist => elementalist_copies += def.copies,
@@ -363,8 +254,8 @@ mod tests {
         assert_eq!(total_copies, 24);
         assert_eq!(elementalist_copies, 12);
         assert_eq!(dark_crusaders_copies, 12);
-        assert_eq!(all_faction_tokens_for(Faction::Elementalist).len(), 6);
-        assert_eq!(all_faction_tokens_for(Faction::DarkCrusaders).len(), 6);
+        assert_eq!(all_faction_tokens_for(Faction::Elementalist).count(), 6);
+        assert_eq!(all_faction_tokens_for(Faction::DarkCrusaders).count(), 6);
         assert!(get_faction_token("unknown_token").is_none());
     }
 
@@ -384,22 +275,48 @@ mod tests {
         let mut piles = create_faction_token_piles(&mut rng);
 
         // Exhaust Elementalist draw pile.
-        let mut drawn = Vec::new();
         for _ in 0..12 {
-            drawn.push(draw_faction_token(&mut piles, Faction::Elementalist, &mut rng).unwrap());
+            assert!(draw_faction_token(&mut piles, Faction::Elementalist, &mut rng).is_some());
         }
         assert!(piles.elementalist_draw.is_empty());
         // Empty draw + empty discard -> None without error.
         assert!(draw_faction_token(&mut piles, Faction::Elementalist, &mut rng).is_none());
 
-        // Discard 2 tokens, draw should reshuffle discard into draw and yield one.
-        discard_faction_token(&mut piles, &drawn[0], Faction::Elementalist);
-        discard_faction_token(&mut piles, &drawn[1], Faction::Elementalist);
-        assert_eq!(piles.elementalist_discard.len(), 2);
+        // Discard 4 distinct tokens in a fixed order and reshuffle with a fixed seed
+        // that produces a non-identity permutation, then assert the exact redrawn sequence.
+        let discarded = [
+            FactionTokenId::from(HEALING_HERBS),
+            FactionTokenId::from(ICE_SHARD),
+            FactionTokenId::from(FIRE_GEM),
+            FactionTokenId::from(MYSTICAL_MAP),
+        ];
+        for token in &discarded {
+            discard_faction_token(&mut piles, token, Faction::Elementalist);
+        }
+        assert_eq!(piles.elementalist_discard.len(), 4);
 
-        let redrawn = draw_faction_token(&mut piles, Faction::Elementalist, &mut rng).unwrap();
-        assert!(redrawn == drawn[0] || redrawn == drawn[1]);
-        assert!(piles.elementalist_discard.is_empty());
-        assert_eq!(piles.elementalist_draw.len(), 1);
+        let mut reshuffle_rng = RngState::new(42);
+        let mut expected = discarded.to_vec();
+        reshuffle_rng.shuffle(&mut expected);
+        assert_ne!(
+            expected, discarded,
+            "Seed 42 must produce a non-identity shuffle"
+        );
+
+        let mut actual_rng = RngState::new(42);
+        let mut redrawn = Vec::new();
+        for _ in 0..4 {
+            redrawn.push(
+                draw_faction_token(&mut piles, Faction::Elementalist, &mut actual_rng).unwrap(),
+            );
+            assert!(piles.elementalist_discard.is_empty());
+        }
+        assert_eq!(redrawn, expected);
+        assert_ne!(
+            redrawn, discarded,
+            "Must not return tokens in raw discard order"
+        );
+        assert!(piles.elementalist_draw.is_empty());
+        assert!(draw_faction_token(&mut piles, Faction::Elementalist, &mut actual_rng).is_none());
     }
 }
