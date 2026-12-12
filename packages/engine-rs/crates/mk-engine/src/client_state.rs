@@ -7,10 +7,28 @@ use mk_data::enemies::get_enemy;
 use mk_types::client_state::*;
 use mk_types::enums::*;
 use mk_types::ids::{CardId, PlayerId, SkillId, TacticId};
-use mk_types::pending::{ActivePending, TomeOfAllSpellsPhase};
+use mk_types::pending::{ActivePending, SubsetSelectionKind, TomeOfAllSpellsPhase};
 
 pub const PENDING_PHASE_SELECT_CARD: &str = "select_card";
 pub const PENDING_PHASE_SELECT_SPELL: &str = "select_spell";
+
+const SUBSET_KIND_RETHINK: &str = "rethink";
+const SUBSET_KIND_MIDNIGHT_MEDITATION: &str = "midnight_meditation";
+const SUBSET_KIND_MANA_SEARCH: &str = "mana_search";
+const SUBSET_KIND_ATTACK_TARGETS: &str = "attack_targets";
+const SUBSET_KIND_REST_WOUND_DISCARD: &str = "rest_wound_discard";
+
+/// Canonical snake_case label for a `SubsetSelectionKind` shared by client state
+/// projection (`pending.kind`) and pipeline event synthesis.
+pub(crate) fn subset_selection_kind_label(kind: &SubsetSelectionKind) -> &'static str {
+    match kind {
+        SubsetSelectionKind::Rethink => SUBSET_KIND_RETHINK,
+        SubsetSelectionKind::MidnightMeditation => SUBSET_KIND_MIDNIGHT_MEDITATION,
+        SubsetSelectionKind::ManaSearch { .. } => SUBSET_KIND_MANA_SEARCH,
+        SubsetSelectionKind::AttackTargets { .. } => SUBSET_KIND_ATTACK_TARGETS,
+        SubsetSelectionKind::RestWoundDiscard { .. } => SUBSET_KIND_REST_WOUND_DISCARD,
+    }
+}
 use mk_types::state::*;
 
 /// Convert full game state to a client-visible view for a specific player.
@@ -324,13 +342,7 @@ fn pending_kind(active: &ActivePending) -> &'static str {
             mk_types::effect::CardEndTurnEffect::OfferDeckPlacement { .. } => "card_end_turn_effect",
         },
         ActivePending::UnitAbilityChoice { .. } => "unit_ability_choice",
-        ActivePending::SubsetSelection(ss) => match &ss.kind {
-            mk_types::pending::SubsetSelectionKind::Rethink => "rethink",
-            mk_types::pending::SubsetSelectionKind::MidnightMeditation => "midnight_meditation",
-            mk_types::pending::SubsetSelectionKind::ManaSearch { .. } => "mana_search",
-            mk_types::pending::SubsetSelectionKind::AttackTargets { .. } => "attack_targets",
-            mk_types::pending::SubsetSelectionKind::RestWoundDiscard { .. } => "rest_wound_discard",
-        },
+        ActivePending::SubsetSelection(ss) => subset_selection_kind_label(&ss.kind),
         ActivePending::SelectCombatEnemy { .. } => "select_combat_enemy",
         ActivePending::SiteRewardChoice { .. } => "site_reward_choice",
         ActivePending::TomeOfAllSpells(_) => "tome_of_all_spells",

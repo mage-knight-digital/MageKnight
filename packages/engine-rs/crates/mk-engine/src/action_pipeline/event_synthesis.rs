@@ -11,7 +11,7 @@ use mk_types::events::{CardPlayMode, GameEvent};
 use mk_types::hex::HexCoord;
 use mk_types::ids::{CardId, CombatInstanceId, PlayerId, SkillId, UnitId, UnitInstanceId};
 use mk_types::legal_action::{CardEndTurnDecision, LegalAction, TacticDecisionData};
-use mk_types::pending::{ActivePending, SubsetSelectionKind, UnitAbilityChoiceOption};
+use mk_types::pending::{ActivePending, UnitAbilityChoiceOption};
 use mk_types::state::{Crystals, GameState, PlayerState};
 
 use super::ApplyResult;
@@ -21,12 +21,6 @@ const INTERACTION_HEAL_UNIT: &str = "HealUnit";
 const INTERACTION_BUY_SPELL: &str = "BuySpell";
 const INTERACTION_LEARN_ADVANCED_ACTION: &str = "LearnAdvancedAction";
 const GAME_ENDED_REASON_GAME_OVER: &str = "game_over";
-
-const SUBSET_KIND_RETHINK: &str = "rethink";
-const SUBSET_KIND_MIDNIGHT_MEDITATION: &str = "midnight_meditation";
-const SUBSET_KIND_MANA_SEARCH: &str = "mana_search";
-const SUBSET_KIND_ATTACK_TARGETS: &str = "attack_targets";
-const SUBSET_KIND_REST_WOUND_DISCARD: &str = "rest_wound_discard";
 const SUBSET_KIND_FALLBACK: &str = "selection";
 
 /// Arm-level event finalized after action dispatch succeeds.
@@ -134,7 +128,7 @@ impl EventContext {
                 PostActionEvent::SubsetSelectFirst => {
                     let kind_label = match &state.players[player_idx].pending.active {
                         Some(ActivePending::SubsetSelection(ss)) => {
-                            subset_selection_kind_label(&ss.kind)
+                            crate::client_state::subset_selection_kind_label(&ss.kind).to_string()
                         }
                         _ => SUBSET_KIND_FALLBACK.to_string(),
                     };
@@ -565,9 +559,10 @@ fn capture_action_events(
         }
         LegalAction::SubsetConfirm => {
             let (kind_label, count) = match &state.players[player_idx].pending.active {
-                Some(ActivePending::SubsetSelection(ss)) => {
-                    (subset_selection_kind_label(&ss.kind), ss.selected.len())
-                }
+                Some(ActivePending::SubsetSelection(ss)) => (
+                    crate::client_state::subset_selection_kind_label(&ss.kind).to_string(),
+                    ss.selected.len(),
+                ),
                 _ => (SUBSET_KIND_FALLBACK.to_string(), 0),
             };
             pre_events.push(GameEvent::SubsetSelectionConfirmed {
@@ -677,17 +672,6 @@ fn roster_delta_events(
                 unit_id: unit.unit_id.clone(),
             });
         }
-    }
-}
-
-/// Derive a human-readable label for a SubsetSelectionKind.
-fn subset_selection_kind_label(kind: &SubsetSelectionKind) -> String {
-    match kind {
-        SubsetSelectionKind::Rethink => SUBSET_KIND_RETHINK.to_string(),
-        SubsetSelectionKind::MidnightMeditation => SUBSET_KIND_MIDNIGHT_MEDITATION.to_string(),
-        SubsetSelectionKind::ManaSearch { .. } => SUBSET_KIND_MANA_SEARCH.to_string(),
-        SubsetSelectionKind::AttackTargets { .. } => SUBSET_KIND_ATTACK_TARGETS.to_string(),
-        SubsetSelectionKind::RestWoundDiscard { .. } => SUBSET_KIND_REST_WOUND_DISCARD.to_string(),
     }
 }
 
