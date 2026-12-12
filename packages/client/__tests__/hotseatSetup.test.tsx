@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   BASE_HEROES,
@@ -10,6 +11,7 @@ import {
   GAME_SEAT_CONTROLLER_LOCAL,
   HERO_ARYTHEA,
   HERO_BRAEVALAR,
+  HERO_GOLDYX,
   HERO_KRANG,
   HERO_WOLFHAWK,
   SCENARIO_BLITZ_CONQUEST_3P,
@@ -18,12 +20,16 @@ import {
   SCENARIO_SOLO_CONQUEST,
   getAvailableHeroes,
   isHeroAvailable,
+  type GameConfig,
 } from "@mage-knight/shared";
 import {
+  SETUP_FILTER_HOTSEAT,
+  SetupScreen,
   createGameConfigForSetup,
   getSetupScenarioLaunchConfig,
 } from "../src/components/Setup/SetupScreen";
 import { HotseatPassScreen } from "../src/components/HotseatPassScreen";
+import { mountInDom } from "./helpers/domTestHarness";
 
 describe("hotseat setup", () => {
   it("emits hotseat config with stable engine player ids", () => {
@@ -130,5 +136,60 @@ describe("hotseat setup", () => {
     expect(hotseatKrang?.launchMode).toBe(GAME_LAUNCH_MODE_HOTSEAT);
     expect(hotseatKrang?.heroIds).toEqual([HERO_ARYTHEA, HERO_KRANG]);
     expect(hotseatKrang?.enabledExpansions).toEqual([EXPANSION_KRANG]);
+  });
+});
+
+describe("hotseat party step", () => {
+  function mountPartyStep() {
+    const launched: GameConfig[] = [];
+    const dom = mountInDom(
+      <SetupScreen
+        scenarioFilter={SETUP_FILTER_HOTSEAT}
+        onComplete={(config) => launched.push(config)}
+      />
+    );
+    const button = (label: string): HTMLButtonElement => {
+      const match = dom
+        .queryAll("button")
+        .find((el) => (el.getAttribute("aria-label") ?? el.textContent)?.startsWith(label));
+      if (!match) throw new Error(`No button starting with "${label}"`);
+      return match as HTMLButtonElement;
+    };
+    const click = (label: string) => act(() => button(label).click());
+    click("Take your seats");
+    return { dom, button, click, launched };
+  }
+
+  it("lets the last player switch hero once every seat is filled", () => {
+    const { dom, click, launched } = mountPartyStep();
+    try {
+      click("Goldyx");
+      click("Tovak");
+      click("Arythea");
+      click("Review the muster");
+      click("March out");
+      expect(launched.map((config) => config.heroIds)).toEqual([[HERO_GOLDYX, HERO_ARYTHEA]]);
+    } finally {
+      dom.unmount();
+    }
+  });
+
+  it("locks the March step again when a seat is cleared", () => {
+    const { dom, button, click } = mountPartyStep();
+    try {
+      click("Goldyx");
+      click("Tovak");
+      click("Review the muster");
+      click("IIParty");
+      expect(button("IIIMarch").disabled).toBe(false);
+
+      click("Clear Player 1's hero");
+      expect(button("IIIMarch").disabled).toBe(true);
+
+      click("Norowas");
+      expect(button("IIIMarch").disabled).toBe(false);
+    } finally {
+      dom.unmount();
+    }
   });
 });
